@@ -82,8 +82,10 @@ cannot be read or a tool exits with a code it does not document. Rationale:
 
 - **bandit** scans the tracked Python files under `src`, `react_frontend`, `apps` and `tools`,
   passed as an explicit list from `git ls-files` so a stray file is not scanned (bandit prefixes
-  `./` to such paths; the gate normalises them once). `python -m bandit -q -f json -o <file>`
-  exits 0 or 1 with a report; any other code is exit 2.
+  `./` to such paths; the gate normalises them once). `python -P -m bandit -q -f json -o <file>`
+  exits 0 or 1 with a report; any other code, or any stderr, is exit 2 (a crashing plugin only
+  logs there). `-P` (also on pip-audit and the preflight) keeps a repo-root `bandit/` package from
+  shadowing the tool.
 - **pip-audit** runs `--strict --disable-pip --require-hashes` over
   `uv export --locked --all-extras --all-groups --no-emit-project`. pip-audit skips a requirement
   whose environment marker is false on the runner (the Windows-only `colorama` was never audited),
@@ -96,14 +98,22 @@ mismatch that skipped every file and exited 0):
 
 - bandit's scanned set equals the tracked targets, and its `errors` list is empty;
 - pip-audit's audited (name, version) set equals the export's;
-- npm audits at least one production dependency.
+- the test IDs bandit loads (`python -P -m bandit --help`) equal `tests` in the baseline, so a
+  plugin that fails to load is a `FLOOR` finding naming it;
+- every `PINS` entry of `apps/issuer-library/packaging/runtime.py` (read with `ast.literal_eval`,
+  never imported; missing or unreadable is exit 2) is in the export, so the packaged runtime's
+  wheels are audited; a stale pin is a `FLOOR` finding;
+- npm audits at least one production dependency: the lockfile's non-root, non-`dev` entries
+  (`web/package-lock.json`) number at least 1 and equal npm's `prod` count minus 1 (npm counts the
+  root project), else `FLOOR`.
 
 Count baseline and ratchet: `tools/bandit-baseline.json` holds, per file and test id, the number
-of findings accepted today, and the `nosec` and `skipped_tests` totals (a blanket `# nosec` and a
+of findings accepted today, the loaded `tests`, and the `nosec` and `skipped_tests` totals (a blanket `# nosec` and a
 test-scoped `# nosec B101` respectively). A count above the baseline is a new finding. A count
 below it is stale and also fails, so the baseline only tightens. Regenerate with
 `uv run python tools/quality_gate.py --write-bandit-baseline`, which refuses to write while the
-floor fails. A raised count is justified in the PR description, as a `noqa` is. Suppression
+floor fails. The file must be exactly the regenerated text (no duplicate key, no hand layout), or
+the gate exits 2. A raised count is justified in the PR description, as a `noqa` is. Suppression
 totals may only fall.
 
 The ratchet's blind spot: it counts, so it cannot see one finding swapped for another of the
@@ -111,6 +121,20 @@ same test in the same file. Review the diff, not the count.
 
 A new advisory against a locked package fails every open PR until its pin is bumped to the fixed
 version (one small PR; there is no ignore list). A registry outage shows as exit 2: re-run.
+
+Known limits:
+
+- pip-audit and npm audit trust the endpoints the local configuration names (`PIP_AUDIT_*`,
+  the npm registry); a mirror that answers with nothing passes. pip-audit also reuses PyPI
+  answers cached up to 900 s (`cache-control: max-age=900`).
+- The pip-audit floor compares the audit with `uv export`, not with `uv.lock` itself. The bandit
+  target list uses git's glob pathspec, which `GIT_LITERAL_PATHSPECS` in the environment would
+  change (environment only; parked).
+- `main` has no branch protection, so the `security` job is advisory until the owner makes it a
+  required check.
+- Not scanned: Python outside `src`, `react_frontend`, `apps` and `tools` (`proof/*.py`, the
+  hook scripts in `.agents/hooks` and `.claude/hooks`, `conftest.py`, `tests`, `docs`, and the
+  web fixture builder `web/src/pages/connected/report/leads/fixtures/build_fixtures.py`).
 
 ## Baseline this gate does not try to clear
 

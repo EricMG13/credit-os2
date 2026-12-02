@@ -555,7 +555,16 @@ def test_ruff_pure_inserts_anchor_to_an_input_line(tmp_path, monkeypatch):
 REPO = Path(__file__).resolve().parents[1]
 TARGETS = ["src/a.py", "src/b.py"]
 BASE_RESULTS = [("src/a.py", "B101", 3), ("src/a.py", "B608", 9)]
-BASELINE = {"nosec": 0, "skipped_tests": 0, "counts": {"src/a.py": {"B101": 1, "B608": 1}}}
+TEST_IDS = ["B101", "B105", "B608"]
+BASELINE = {
+    "nosec": 0,
+    "skipped_tests": 0,
+    "tests": TEST_IDS,
+    "counts": {"src/a.py": {"B101": 1, "B608": 1}},
+}
+HELP = "options:\n  -h\n\nThe following tests were discovered and loaded:\n" + "".join(
+    f"\t{test}\tname_{test}\n" for test in TEST_IDS
+)
 BANDIT_JSON = "tools/bandit-baseline.json"
 GONE = [("src/a.py", "B101", 3)]
 SYNTAX = [{"filename": "src/b.py", "reason": "syntax error while parsing AST from file"}]
@@ -570,6 +579,7 @@ def bandit_doc(results, errors=(), nosec=0, skipped=0, scanned=("src/a.py", "src
             **{f: {"nosec": 0} for f in scanned},
         },
         "results": rows,
+        "tests": TEST_IDS,
     }
 
 
@@ -657,8 +667,8 @@ def test_bandit_findings(doc, baseline, expected, words):
 
 def test_baseline_counts_and_text_round_trip():
     doc = bandit_doc([*BASE_RESULTS, ("src/a.py", "B101", 7)])
-    expected = {"nosec": 0, "skipped_tests": 0, "counts": {"src/a.py": {"B101": 2, "B608": 1}}}
-    baseline = quality_gate.bandit_baseline(doc)
+    expected = {**BASELINE, "counts": {"src/a.py": {"B101": 2, "B608": 1}}}
+    baseline = quality_gate.bandit_baseline(doc, TEST_IDS)
     assert baseline == expected
     text = quality_gate.render_baseline(baseline)
     assert json.loads(text) == baseline
@@ -688,6 +698,7 @@ def test_real_bandit_reports_normalised_paths(tmp_path):
     assert set(out["metrics"]) - {"_totals"} == {"src/a.py", "src/b.py"}
     assert [(r["filename"], r["test_id"]) for r in out["results"]] == [("src/a.py", "B101")]
     assert out["errors"] == []
+    assert "B101" in out["tests"]
 
 
 PINS = {("pypdf", "6.21.2"), ("ok", "1.0")}
@@ -704,7 +715,9 @@ FLOOR_ROW = ("pip-audit", "uv.lock", 0, "FLOOR")
 EXPORT = "colorama==0.4.6 ; sys_platform == 'win32' \\\n    --hash=sha256:ab\n"
 EXPORT += "plain==1.0 \\\n    --hash=sha256:cd\n# via x\n"
 NO_PROD = {"auditReportVersion": 2, "vulnerabilities": {}, "metadata": {}}
-NPM_OK = {**NO_PROD, "metadata": {"dependencies": {"prod": 61, "dev": 539, "total": 599}}}
+NPM_AUDIT = {**NO_PROD, "metadata": {"dependencies": {"prod": 61, "dev": 539, "total": 599}}}
+LOCKED = 60  # npm counts the root project in `prod`; the lockfile's non-dev entries exclude it
+NPM_OK = {**NPM_AUDIT, "lockfilePackages": LOCKED}
 NPM_HIGH = {**NPM_OK, "vulnerabilities": {"lodash": {"severity": "high", "range": "<4.17.21"}}}
 NPM_ROW = ("npm-audit", "web/package-lock.json", 0)
 
@@ -760,15 +773,21 @@ def test_markers_are_stripped_and_pins_read():
     assert pins == {("colorama", "0.4.6"), ("plain", "1.0"), ("typing-extensions", "4.16.0")}
 
 
+def prod(count, locked=LOCKED):
+    return {**NPM_OK, "metadata": {"dependencies": {"prod": count}}, "lockfilePackages": locked}
+
+
 @pytest.mark.parametrize(
     ("doc", "expected", "words"),
     [
         (NPM_OK, [], ()),
-        ({**NPM_OK, "metadata": {"dependencies": {"prod": 0}}}, [(*NPM_ROW, "FLOOR")], ()),
-        (NO_PROD, [(*NPM_ROW, "FLOOR")], ()),
+        (prod(0), [(*NPM_ROW, "FLOOR")], ()),
+        ({**NO_PROD, "lockfilePackages": LOCKED}, [(*NPM_ROW, "FLOOR")], ()),
         (NPM_HIGH, [(*NPM_ROW, "high")], ("lodash", "<4.17.21")),
+        (prod(1, 0), [(*NPM_ROW, "FLOOR")], ("lockfile",)),  # root-only or all-dev lockfile
+        (prod(61, 59), [(*NPM_ROW, "FLOOR")], ("61", "59")),  # audit and lockfile disagree
     ],
-    ids=["clean", "no-prod", "no-metadata", "high"],
+    ids=["clean", "no-prod", "no-metadata", "high", "root-or-all-dev", "mismatch"],
 )
 def test_npm_findings(doc, expected, words):
     found = quality_gate.npm_findings(doc)
@@ -779,14 +798,23 @@ def test_npm_findings(doc, expected, words):
 @pytest.mark.parametrize(
     "call",
     [
-        lambda: quality_gate.npm_findings({"metadata": {"dependencies": {"prod": 1}}}),
+        lambda: quality_gate.npm_findings(
+            {"metadata": {"dependencies": {"prod": 2}}, "lockfilePackages": 1}
+        ),
         lambda: quality_gate.npm_findings({"metadata": [], "vulnerabilities": {}}),
+        lambda: quality_gate.npm_findings({"metadata": NPM_AUDIT["metadata"]}),
         lambda: quality_gate.audit_findings({"dependencies": [{"name": "x"}]}, set()),
         lambda: quality_gate.bandit_findings(
             {"metrics": {}, "results": [], "errors": []}, BASELINE, TARGETS
         ),
     ],
-    ids=["npm-no-vulnerabilities", "npm-metadata-list", "audit-no-version", "bandit-no-totals"],
+    ids=[
+        "npm-no-vulnerabilities",
+        "npm-metadata-list",
+        "npm-no-lock-count",
+        "audit-no-version",
+        "bandit-no-totals",
+    ],
 )
 def test_a_malformed_report_is_a_gate_error(call):
     with pytest.raises(quality_gate.GateError):
@@ -859,6 +887,8 @@ class Tools:
         self.argvs.append(argv)
         key = next((k for k in ("bandit", "pip_audit", "export") if k in argv), argv[0][-3:])
         quiet = (0, "", "", None)  # a `--version` probe always succeeds
+        if "--help" in argv:  # bandit's list of loaded tests
+            return subprocess.CompletedProcess(argv, 0, self.replies.get("help", HELP), "")
         rc, stdout, stderr, payload = quiet if "--version" in argv else self.replies.get(key, quiet)
         if payload is not None and "-o" in argv:
             body = payload if isinstance(payload, str) else json.dumps(payload)
@@ -868,7 +898,7 @@ class Tools:
         return subprocess.CompletedProcess(argv, rc, stdout, stderr)
 
     def scans(self):
-        return [a for a in self.argvs if "--version" not in a]
+        return [a for a in self.argvs if "--version" not in a and "--help" not in a]
 
 
 EXPORT_RAW = "pypdf==6.21.2 ; python_version >= '3.9' \\\n    --hash=sha256:ab\n"
@@ -879,10 +909,22 @@ def test_bandit_argv_and_exit_codes(monkeypatch):
     tools = Tools(monkeypatch, {"bandit": (0, "", "", bandit_doc(BASE_RESULTS))})
     quality_gate.bandit_report(REPO, "py", TARGETS)
     argv = tools.argvs[0]
-    assert argv == ["py", "-m", "bandit", "-q", "-f", "json", "-o", argv[7], *TARGETS]
-    assert argv[7].endswith(".json")
-    Tools(monkeypatch, {"bandit": (2, "", "x", bandit_doc(BASE_RESULTS))})
-    with pytest.raises(quality_gate.GateError):
+    assert argv == ["py", "-P", "-m", "bandit", "-q", "-f", "json", "-o", argv[8], *TARGETS]
+    assert argv[8].endswith(".json")
+
+
+@pytest.mark.parametrize(
+    ("reply", "words"),
+    [
+        ((2, "", "x", bandit_doc(BASE_RESULTS)), "exit 2"),
+        ((0, "", "Bandit internal error: plugin B101", bandit_doc(BASE_RESULTS)), "internal error"),
+        ((1, "", "WARNING no tests", bandit_doc(BASE_RESULTS)), "WARNING no tests"),
+    ],
+    ids=["exit-2", "stderr-on-exit-0", "stderr-on-exit-1"],
+)
+def test_a_bandit_failure_or_stderr_is_a_gate_error(monkeypatch, reply, words):
+    Tools(monkeypatch, {"bandit": reply})
+    with pytest.raises(quality_gate.GateError, match=words):
         quality_gate.bandit_report(REPO, "py", TARGETS)
 
 
@@ -904,8 +946,8 @@ def test_pip_audit_argv_and_stripped_requirements(monkeypatch):
         export[10],
     ]
     assert audit == [
-        *["py", "-m", "pip_audit", "--strict", "--disable-pip", "--require-hashes"],
-        *["--progress-spinner", "off", "-f", "json", "-o", audit[11], "-r", audit[13]],
+        *["py", "-P", "-m", "pip_audit", "--strict", "--disable-pip", "--require-hashes"],
+        *["--progress-spinner", "off", "-f", "json", "-o", audit[12], "-r", audit[14]],
     ]
     assert " ; " not in tools.req
     assert (report, pins) == (AUDIT_OK, {("pypdf", "6.21.2")})
@@ -928,13 +970,16 @@ def test_pip_audit_failures_carry_the_reason(monkeypatch, reply, words):
 
 @pytest.mark.parametrize(
     ("rc", "doc", "ok"),
-    [(0, NPM_OK, True), (1, NPM_OK, False), (3, NPM_OK, False), (0, [1], False)],
+    [(0, NPM_AUDIT, True), (1, NPM_AUDIT, False), (3, NPM_AUDIT, False), (0, [1], False)],
     ids=["clean", "exit-1-empty", "exit-3", "not-an-object"],
 )
 def test_npm_argv_and_exit_codes(monkeypatch, rc, doc, ok):
     tools = Tools(monkeypatch, {"npm": (rc, json.dumps(doc), "", None)})
     if ok:
-        assert quality_gate.npm_report(REPO) == NPM_OK
+        assert quality_gate.npm_report(REPO) == {
+            **NPM_AUDIT,
+            "lockfilePackages": quality_gate.npm_lock_count(REPO),
+        }
         assert tools.argvs[0] == ["/bin/npm", "--prefix", "web", "audit", "--omit=dev", "--json"]
     else:
         with pytest.raises(quality_gate.GateError):
@@ -981,10 +1026,30 @@ def test_a_sound_scan_writes_the_baseline(monkeypatch, tmp_path):
     assert json.loads((repo / BANDIT_JSON).read_text(encoding="utf-8")) == BASELINE
 
 
+RUNTIME = "apps/issuer-library/packaging/runtime.py"
+LOCK_JSON = {
+    "packages": {
+        "": {"name": "w"},
+        "node_modules/a": {"version": "1"},
+        "node_modules/b": {"version": "1", "dev": True},
+        "node_modules/c": {"version": "1", "dev": False},
+    }
+}
+
+
+def _runtime(repo, source):
+    (repo / RUNTIME).parent.mkdir(parents=True, exist_ok=True)
+    (repo / RUNTIME).write_text(source, encoding="utf-8")
+
+
 def test_security_findings_run_every_tool_and_keep_every_finding(monkeypatch, tmp_path):
     repo = _tracked_repo(tmp_path, TARGETS)
     (repo / "tools").mkdir()
-    (repo / BANDIT_JSON).write_text(json.dumps(BASELINE), encoding="utf-8")
+    (repo / "web").mkdir()
+    (repo / BANDIT_JSON).write_text(quality_gate.render_baseline(BASELINE), encoding="utf-8")
+    (repo / "web/package-lock.json").write_text(json.dumps(LOCK_JSON), encoding="utf-8")
+    _runtime(repo, 'PINS = {"pypdf": "6.21.2", "stale": "9"}\n')
+    npm = {**NPM_HIGH, "metadata": {"dependencies": {"prod": 3}}}
     new = bandit_doc([*BASE_RESULTS, ("src/a.py", "B608", 20)])
     tools = Tools(
         monkeypatch,
@@ -992,7 +1057,7 @@ def test_security_findings_run_every_tool_and_keep_every_finding(monkeypatch, tm
             "bandit": (1, "", "", new),
             "export": (0, "", "", "pypdf==6.21.2 \\\n    --hash=sha256:ab\nok==1.0 \\\n"),
             "pip_audit": (1, "", "", AUDIT),
-            "npm": (1, json.dumps(NPM_HIGH), "", None),
+            "npm": (1, json.dumps(npm), "", None),
         },
     )
     found = quality_gate.security_findings(repo, "py")
@@ -1001,5 +1066,126 @@ def test_security_findings_run_every_tool_and_keep_every_finding(monkeypatch, tm
         for argv in tools.scans()
     ] == ["bandit", "export", "pip_audit", "/bin/npm"]
     assert sorted(keyed(found)) == sorted(
-        [("bandit", "src/a.py", 0, "B608"), CVE_ROW, (*NPM_ROW, "high")]
+        [
+            ("bandit", "src/a.py", 0, "B608"),
+            CVE_ROW,
+            (*NPM_ROW, "high"),
+            ("pip-audit", RUNTIME, 0, "FLOOR"),
+        ]
     )
+    assert "stale==9" in next(f.message for f in found if f.path == RUNTIME)
+
+
+@pytest.mark.parametrize(
+    ("ids", "words"),
+    [
+        (TEST_IDS, ()),
+        ([*TEST_IDS[:2]], ("missing", "B608")),
+        ([*TEST_IDS, "B999"], ("extra", "B999")),
+    ],
+    ids=["same", "missing", "extra"],
+)
+def test_the_loaded_bandit_tests_equal_the_baseline_list(ids, words):
+    found = quality_gate.bandit_findings(
+        {**bandit_doc(BASE_RESULTS), "tests": ids}, BASELINE, TARGETS
+    )
+    assert keyed(found) == ([] if not words else [("bandit", BANDIT_JSON, 0, "FLOOR")])
+    assert all(word in found[0].message for word in words)
+
+
+def test_bandit_test_ids_come_from_the_scanning_interpreter(monkeypatch):
+    tools = Tools(monkeypatch, {})
+    assert quality_gate.bandit_test_ids(REPO, "py") == TEST_IDS
+    assert tools.argvs == [["py", "-P", "-m", "bandit", "--help"]]
+    Tools(monkeypatch, {"help": "no tests listed"})
+    with pytest.raises(quality_gate.GateError):
+        quality_gate.bandit_test_ids(REPO, "py")
+
+
+def test_real_bandit_lists_its_loaded_tests():
+    assert {"B101", "B501"} <= set(quality_gate.bandit_test_ids(REPO, sys.executable))
+
+
+def test_the_preflight_runs_each_tool_without_the_working_directory_on_the_path(monkeypatch):
+    tools = Tools(monkeypatch, {})
+    quality_gate.security_preflight(REPO, "py")
+    assert tools.argvs == [["py", "-P", "-m", m, "--version"] for m in ("bandit", "pip_audit")]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        None,
+        "not json",
+        '{"nosec": 0, "nosec": 1, "skipped_tests": 0, "tests": [], "counts": {}}',
+        json.dumps(BASELINE),  # the same data, not in the committed form
+        quality_gate.render_baseline(BASELINE).replace('"B101": 1', '"B101": 1, "B101": 2'),
+    ],
+    ids=["missing", "not-json", "duplicate-top", "not-rendered", "duplicate-nested"],
+)
+def test_a_baseline_is_read_only_in_its_committed_form(tmp_path, text):
+    (tmp_path / "tools").mkdir()
+    if text is not None:
+        (tmp_path / BANDIT_JSON).write_text(text, encoding="utf-8")
+    with pytest.raises(quality_gate.GateError):
+        quality_gate.load_baseline(tmp_path)
+    (tmp_path / "tools").joinpath("bandit-baseline.json").write_text(
+        quality_gate.render_baseline(BASELINE), encoding="utf-8"
+    )
+    assert quality_gate.load_baseline(tmp_path) == BASELINE
+
+
+@pytest.mark.parametrize(
+    ("source", "pins"),
+    [
+        ('PINS = {"Py_PDF": "1.0", "b": "2"}\n', {("py-pdf", "1.0"), ("b", "2")}),
+        ('X = 1\nPINS: dict = {"a": "1"}\n', {("a", "1")}),
+        ("X = 1\n", None),
+        ("PINS = dict(a='1')\n", None),
+        ('PINS = {"a": 1}\n', None),
+        ("PINS = (\n", None),
+    ],
+    ids=["assign", "annotated", "missing", "not-literal", "not-strings", "syntax"],
+)
+def test_the_packaged_runtime_pins_are_read_without_running_the_file(tmp_path, source, pins):
+    _runtime(tmp_path, source)
+    if pins is None:
+        with pytest.raises(quality_gate.GateError):
+            quality_gate.runtime_pins(tmp_path)
+    else:
+        assert quality_gate.runtime_pins(tmp_path) == pins
+
+
+@pytest.mark.parametrize(
+    ("runtime", "words"),
+    [
+        ({("pypdf", "6.21.2")}, ()),
+        (set(), ()),
+        ({("pypdf", "6.21.1")}, ("pypdf==6.21.1",)),
+    ],
+    ids=["subset", "empty", "stale"],
+)
+def test_a_runtime_pin_outside_the_export_is_a_floor_finding(runtime, words):
+    found = quality_gate.runtime_findings(runtime, {("pypdf", "6.21.2"), ("ok", "1.0")})
+    assert keyed(found) == ([("pip-audit", RUNTIME, 0, "FLOOR")] if words else [])
+    assert all(word in found[0].message for word in words)
+
+
+@pytest.mark.parametrize(
+    ("lock", "count"),
+    [(LOCK_JSON, 2), ({"packages": {"": {}}}, 0), ({"packages": {}}, 0)],
+    ids=["mixed", "root-only", "empty"],
+)
+def test_the_lockfile_counts_its_non_dev_packages_without_the_root(tmp_path, lock, count):
+    (tmp_path / "web").mkdir()
+    (tmp_path / "web/package-lock.json").write_text(json.dumps(lock), encoding="utf-8")
+    assert quality_gate.npm_lock_count(tmp_path) == count
+
+
+@pytest.mark.parametrize("content", [None, "[1]", '{"packages": []}', '{"name": "w"}'])
+def test_an_unusable_lockfile_is_a_gate_error(tmp_path, content):
+    (tmp_path / "web").mkdir()
+    if content is not None:
+        (tmp_path / "web/package-lock.json").write_text(content, encoding="utf-8")
+    with pytest.raises(quality_gate.GateError):
+        quality_gate.npm_lock_count(tmp_path)

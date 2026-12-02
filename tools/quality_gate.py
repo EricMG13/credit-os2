@@ -55,6 +55,8 @@ BANDIT_BASELINE = "tools/bandit-baseline.json"
 REGENERATE = "uv run python tools/quality_gate.py --write-bandit-baseline"
 LOCK = "uv.lock"
 NPM_LOCK = "web/package-lock.json"
+RUNTIME = "apps/issuer-library/packaging/runtime.py"
+BANDIT_TESTS = re.compile(r"^\t(B\d{3})\t", re.MULTILINE)
 # A requirement line of the uv export is ``name==version ; marker \`` (marker and trailing
 # backslash optional); its hash lines are indented and its comments start with ``#``.
 MARKER = re.compile(r"^(?P<req>[^\s#;][^;]*?)\s+;[^\\]*?(?P<cont>\s\\)?$")
@@ -606,25 +608,53 @@ def normalise_bandit(report: dict[str, Any]) -> dict[str, Any]:
 
 
 def bandit_report(root: Path, python: str, targets: list[str]) -> dict[str, Any]:
-    """bandit's JSON report over ``targets``, paths normalised. Exit 0 or 1 is a report."""
+    """bandit's JSON report over ``targets``, paths normalised, with the loaded test IDs under
+    ``tests``. Exit 0 or 1 is a report."""
     with tempfile.TemporaryDirectory() as tmp:
         out = str(Path(tmp) / "bandit.json")
-        done = _run([python, "-m", "bandit", "-q", "-f", "json", "-o", out, *targets], root)
+        done = _run([python, "-P", "-m", "bandit", "-q", "-f", "json", "-o", out, *targets], root)
         if done.returncode not in (0, 1):
             raise GateError(f"bandit failed (exit {done.returncode}): {done.stderr.strip()}")
+        if done.stderr.strip():  # bandit logs a plugin crash here and still exits 0
+            raise GateError(f"bandit wrote to stderr under -q: {done.stderr.strip()}")
         report = _read_report(Path(out), "bandit", done)
     _require_keys(report, "bandit", "metrics", "results", "errors")
-    return normalise_bandit(report)
+    return normalise_bandit({**report, "tests": bandit_test_ids(root, python)})
 
 
-def bandit_baseline(report: dict[str, Any]) -> dict[str, Any]:
-    """The committed form of a report: suppression totals and result counts per file and test."""
+def bandit_test_ids(root: Path, python: str) -> list[str]:
+    """The test IDs bandit loaded in ``python``, from its ``--help`` list."""
+    done = _run([python, "-P", "-m", "bandit", "--help"], root)
+    ids = sorted(set(BANDIT_TESTS.findall(done.stdout)))
+    if done.returncode != 0 or not ids:
+        raise GateError(f"bandit lists no loaded test (exit {done.returncode}): {done.stderr}")
+    return ids
+
+
+def bandit_tests_findings(ids: list[str], baseline: dict[str, Any]) -> list[Finding]:
+    """``FLOOR`` when the loaded tests differ from the baseline's list: a dropped plugin."""
+    known = set(baseline.get("tests", []))
+    missing, extra = sorted(known - set(ids)), sorted(set(ids) - known)
+    if not missing and not extra:
+        return []
+    message = f"loaded tests differ: missing {', '.join(missing)}; extra {', '.join(extra)}"
+    return [Finding("bandit", BANDIT_BASELINE, 0, "FLOOR", message)]
+
+
+def bandit_baseline(report: dict[str, Any], tests: list[str]) -> dict[str, Any]:
+    """The committed form of a report: suppression totals, the loaded test IDs and result counts
+    per file and test."""
     found = Counter((row["filename"], row["test_id"]) for row in report["results"])
     counts: dict[str, dict[str, int]] = {}
     for (name, test), number in sorted(found.items()):
         counts.setdefault(name, {})[test] = number
     totals = report["metrics"]["_totals"]
-    return {"nosec": totals["nosec"], "skipped_tests": totals["skipped_tests"], "counts": counts}
+    return {
+        "nosec": totals["nosec"],
+        "skipped_tests": totals["skipped_tests"],
+        "tests": tests,
+        "counts": counts,
+    }
 
 
 def render_baseline(baseline: dict[str, Any]) -> str:
@@ -635,6 +665,7 @@ def render_baseline(baseline: dict[str, Any]) -> str:
     )
     return (
         f'{{\n  "nosec": {baseline["nosec"]},\n  "skipped_tests": {baseline["skipped_tests"]},\n'
+        f'  "tests": {json.dumps(baseline["tests"])},\n'
         f'  "counts": {{\n{rows}\n  }}\n}}\n'
     )
 
@@ -687,8 +718,10 @@ def bandit_findings(
 ) -> list[Finding]:
     """The floor, ``errors``, the count ratchet and the suppression totals, sorted."""
     _require_keys(report["metrics"], "bandit metrics", "_totals")
+    _require_keys(report, "bandit", "tests")
     findings = [
         *_bandit_floor(report, targets),
+        *bandit_tests_findings(report["tests"], baseline),
         *_bandit_ratchet(report, baseline),
         *_bandit_suppressions(report, baseline),
     ]
@@ -746,6 +779,42 @@ def audit_findings(report: dict[str, Any], pins: set[tuple[str, str]]) -> list[F
     return sorted(findings, key=lambda f: (f.path, f.code, f.message))
 
 
+def _pins_node(tree: ast.Module) -> ast.expr:
+    for node in reversed(tree.body):
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "PINS" for t in node.targets
+        ):
+            return node.value
+        if (
+            isinstance(node, ast.AnnAssign)
+            and getattr(node.target, "id", "") == "PINS"
+            and node.value
+        ):
+            return node.value
+    raise ValueError("no top-level PINS")
+
+
+def runtime_pins(root: Path) -> set[tuple[str, str]]:
+    """``(canonical name, version)`` of the packaged runtime's ``PINS``, read without running it."""
+    try:
+        tree = ast.parse((root / RUNTIME).read_text(encoding="utf-8"))
+        pins = ast.literal_eval(_pins_node(tree))
+        pairs = {(_canonical(name), version) for name, version in pins.items()}
+        if not all(isinstance(x, str) for pair in pairs for x in pair):
+            raise TypeError("PINS holds a non-string")
+    except (OSError, SyntaxError, ValueError, TypeError, AttributeError) as error:
+        raise GateError(f"{RUNTIME}: PINS unreadable: {error!r}") from error
+    return pairs
+
+
+def runtime_findings(runtime: set[tuple[str, str]], pins: set[tuple[str, str]]) -> list[Finding]:
+    """``FLOOR`` for each packaged-runtime pin the export (so the audit) does not hold."""
+    return [
+        Finding("pip-audit", RUNTIME, 0, "FLOOR", f"{n}=={v} not in the export (uv.lock)")
+        for n, v in sorted(runtime - pins)
+    ]
+
+
 def pip_audit_report(root: Path, python: str) -> tuple[dict[str, Any], set[tuple[str, str]]]:
     """pip-audit's report on the locked export (markers stripped), and the export's pins."""
     uv = shutil.which("uv")
@@ -759,7 +828,7 @@ def pip_audit_report(root: Path, python: str) -> tuple[dict[str, Any], set[tuple
             raise GateError(f"uv export failed: {done.stderr.strip()}")
         text = Path(raw).read_text(encoding="utf-8")
         Path(req).write_text(strip_markers(text), encoding="utf-8")
-        audit = [python, "-m", "pip_audit", "--strict", "--disable-pip", "--require-hashes"]
+        audit = [python, "-P", "-m", "pip_audit", "--strict", "--disable-pip", "--require-hashes"]
         done = _run([*audit, "--progress-spinner", "off", "-f", "json", "-o", out, "-r", req], root)
         if done.returncode not in (0, 1):
             raise GateError(f"pip-audit failed (exit {done.returncode}): {done.stderr.strip()}")
@@ -772,16 +841,28 @@ def pip_audit_report(root: Path, python: str) -> tuple[dict[str, Any], set[tuple
     return report, export_pins(text)
 
 
+def npm_lock_count(root: Path) -> int:
+    """Lockfile packages, not the root, not dev-only: what ``--omit=dev`` audits."""
+    packages = load_report(root / NPM_LOCK, "npm lockfile").get("packages")
+    if not isinstance(packages, dict):
+        raise GateError(f"{NPM_LOCK} holds no packages object")
+    return sum(1 for key, entry in packages.items() if key and entry.get("dev") is not True)
+
+
 def npm_findings(report: dict[str, Any]) -> list[Finding]:
-    """One finding per vulnerable production package, or ``FLOOR`` when none was audited."""
+    """One finding per vulnerable production package, or ``FLOOR`` when none was audited or the
+    audit's count (which includes the root project) is not the lockfile's plus one."""
     if "error" in report:
         raise GateError(f"npm audit error: {report['error']}")
     metadata = report.get("metadata", {})
     if not isinstance(metadata, dict):
         raise GateError("npm audit metadata is not an object")
     prod = metadata.get("dependencies", {}).get("prod", 0)
-    if not isinstance(prod, int) or prod <= 0:
-        return [Finding("npm-audit", NPM_LOCK, 0, "FLOOR", "no production dependency audited")]
+    _require_keys(report, "npm audit", "lockfilePackages")
+    locked = report["lockfilePackages"]
+    if locked == 0 or not isinstance(prod, int) or prod - 1 != locked:
+        message = f"audit counted {prod} production packages (root included), lockfile has {locked}"
+        return [Finding("npm-audit", NPM_LOCK, 0, "FLOOR", message)]
     _require_keys(report, "npm audit", "vulnerabilities")
     return [
         Finding(
@@ -807,7 +888,7 @@ def npm_report(root: Path) -> dict[str, Any]:
         raise GateError("npm audit output is not a JSON object")
     if done.returncode == 1 and not report.get("vulnerabilities") and "error" not in report:
         raise GateError(f"npm audit exited 1 with nothing to report: {done.stderr.strip()}")
-    return report
+    return {**report, "lockfilePackages": npm_lock_count(root)}
 
 
 def security_preflight(root: Path, python: str) -> None:
@@ -817,13 +898,28 @@ def security_preflight(root: Path, python: str) -> None:
         if shutil.which(tool) is None:
             raise GateError(f"{tool} is not on PATH")
     for module in ("bandit", "pip_audit"):
-        if _run([python, "-m", module, "--version"], root).returncode != 0:
+        if _run([python, "-P", "-m", module, "--version"], root).returncode != 0:
             raise GateError(f"{module} is not installed for {python}: {hint}")
 
 
+def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    if len({key for key, _ in pairs}) != len(pairs):
+        raise ValueError("duplicate key")
+    return dict(pairs)
+
+
 def load_baseline(root: Path) -> dict[str, Any]:
-    baseline = load_report(root / BANDIT_BASELINE, "bandit baseline")
-    _require_keys(baseline, "bandit baseline", "nosec", "skipped_tests", "counts")
+    """The committed baseline: no duplicate key, and exactly ``render_baseline``'s text."""
+    try:
+        text = (root / BANDIT_BASELINE).read_text(encoding="utf-8")
+        baseline = json.loads(text, object_pairs_hook=_no_duplicates)
+    except (OSError, ValueError) as error:
+        raise GateError(f"bandit baseline unreadable: {error}") from error
+    if not isinstance(baseline, dict):
+        raise GateError("bandit baseline is not a JSON object")
+    _require_keys(baseline, "bandit baseline", "nosec", "skipped_tests", "tests", "counts")
+    if text != render_baseline(baseline):
+        raise GateError(f"bandit baseline is not in the committed form; run {REGENERATE}")
     return baseline
 
 
@@ -835,6 +931,7 @@ def security_findings(root: Path, python: str) -> list[Finding]:
     findings = bandit_findings(bandit_report(root, python, targets), baseline, targets)
     report, pins = pip_audit_report(root, python)
     findings += audit_findings(report, pins)
+    findings += runtime_findings(runtime_pins(root), pins)
     return findings + npm_findings(npm_report(root))
 
 
@@ -842,15 +939,10 @@ def write_bandit_baseline(root: Path, python: str) -> list[Finding]:
     """Write the baseline from a scan; a scan that fails its floor writes nothing."""
     targets = bandit_targets(root)
     report = bandit_report(root, python, targets)
-    broken = [
-        f
-        for f in bandit_findings(report, bandit_baseline(report), targets)
-        if f.code in ("FLOOR", "ERROR")
-    ]
+    baseline = bandit_baseline(report, report["tests"])
+    broken = [f for f in bandit_findings(report, baseline, targets) if f.code in ("FLOOR", "ERROR")]
     if not broken:
-        (root / BANDIT_BASELINE).write_text(
-            render_baseline(bandit_baseline(report)), encoding="utf-8"
-        )
+        (root / BANDIT_BASELINE).write_text(render_baseline(baseline), encoding="utf-8")
     return broken
 
 

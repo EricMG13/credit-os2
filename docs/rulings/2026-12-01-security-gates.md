@@ -40,7 +40,17 @@ This is a decision record for new CI tools and a dependency bump. It carries no 
 (`code` + `imports`, unchanged), because it reads the whole tree and needs network access and
 npm. The completion command in AGENTS.md therefore works offline as before. Its three parts
 (bandit with a floor and a count ratchet, pip-audit over the locked export, npm audit) are
-specified in the Security section of `docs/QUALITY-GATE.md`.
+specified in the Security section of `docs/QUALITY-GATE.md`. Besides the scanned-set and
+audited-set floors it holds three more: bandit's loaded test IDs equal the baseline's `tests`
+list; the packaged runtime's `PINS` are a subset of the export; the npm lockfile's non-dev
+count equals npm's `prod` minus the root. Any bandit stderr is exit 2, `-P` keeps the working
+directory off the tools' import path, and the baseline file must equal its regenerated text.
+
+Known limits: the audits trust the endpoints local configuration names, pip-audit caches
+answers up to 900 s, the pip-audit floor compares with `uv export`, `main` has no branch
+protection (the job is advisory until the owner requires it), and Python outside the four
+scanned roots (`proof`, hook scripts, the web fixture builder) is not scanned. The Security
+section lists them.
 
 A missing tool, an unreadable report or an exit code outside a tool's documented set exits 2,
 never 0.
