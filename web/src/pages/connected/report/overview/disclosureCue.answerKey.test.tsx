@@ -107,11 +107,6 @@ function fixture() {
   return { run, view };
 }
 
-function renderCall() {
-  const { run, view } = fixture();
-  return render(<CallRow snapshot={snapshot} run={run} view={view} />).container;
-}
-
 function judgement() {
   const entry: OutputEntry = {
     output: {

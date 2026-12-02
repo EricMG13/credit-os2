@@ -1,3 +1,4 @@
+import { ChevronDown } from "@untitledui/icons";
 import { Badge } from "@/components/base/badges/badges";
 import { StatusChip, recommendationRole, relativeValueRole } from "@/components/kit/StatusChip";
 import { periodLabel } from "@/utils/periodLabel";
@@ -302,9 +303,13 @@ export function InstrumentMatrix({ data, href }: { data: Matrix; href: (line: nu
             )}
             <ViewChips views={views} />
             {rationale && (
-              <details className="min-w-0">
-                <summary className="inline-flex min-h-8 w-fit cursor-pointer items-center rounded-ds-xs text-small font-medium text-text-link focus-visible:outline-2 focus-visible:outline-focus">
+              <details className="group min-w-0">
+                <summary className="inline-flex min-h-8 w-fit gap-1 list-none [&::-webkit-details-marker]:hidden cursor-pointer items-center rounded-ds-xs text-small font-medium text-text-link focus-visible:outline-2 focus-visible:outline-focus">
                   Why<span className="sr-only"> {name}</span>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="size-4 shrink-0 text-current motion-safe:transition-transform group-open:rotate-180"
+                  />
                 </summary>
                 <div className="pt-1">
                   <DecisionRationale text={rationale} />
