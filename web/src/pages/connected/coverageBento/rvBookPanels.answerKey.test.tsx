@@ -423,9 +423,18 @@ describe("Sector averages: tokens in, DataTable out, one block shown", () => {
 
     it("a mapped block shown, the menu closed: the unmapped tab title and every token are absent", () => {
       draw({ chosen: MAPPED.id });
-      expect(document.body.textContent).not.toContain("telecoms-ratings-average");
-      expect(document.body.textContent).not.toContain("software");
-      expect(document.body.textContent).not.toContain("#N/A");
+      // The kit's HiddenSelect is an aria-hidden native select naming every block; L2 is about drawn text (S6-C7-K, 2026-12-02).
+      const visibleText = (root: HTMLElement): string => {
+        const clone = root.cloneNode(true) as HTMLElement;
+        clone.querySelectorAll('[aria-hidden="true"]').forEach((n) => {
+          n.remove();
+        });
+        return clone.textContent;
+      };
+      const text = visibleText(document.body);
+      expect(text).not.toContain("telecoms-ratings-average");
+      expect(text).not.toContain("software");
+      expect(text).not.toContain("#N/A");
     });
   });
 
