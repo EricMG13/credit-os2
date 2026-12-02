@@ -74,6 +74,7 @@ function drawingProse(lead: LeadProps, headings: string[]) {
 const businessSlots: readonly ModuleSlot[] = [
   {
     id: "revenue-mix",
+    size: "chart",
     title: "Revenue mix",
     label: "Revenue mix",
     read: (lead) => {
@@ -89,6 +90,7 @@ const businessSlots: readonly ModuleSlot[] = [
   },
   {
     id: "corporate-structure",
+    size: "chart",
     title: "Corporate and debt structure",
     label: "Structure",
     read: (lead) => {
@@ -109,6 +111,7 @@ const businessSlots: readonly ModuleSlot[] = [
   },
   {
     id: "capital-allocation",
+    size: "chart",
     title: "Capital allocation",
     label: "Capital allocation",
     read: (lead) => {
@@ -132,6 +135,7 @@ const businessSlots: readonly ModuleSlot[] = [
   },
   {
     id: "operating-model",
+    size: "chart",
     title: "Operating model to credit",
     label: "Operating model",
     read: (lead) => {
@@ -145,7 +149,7 @@ const businessSlots: readonly ModuleSlot[] = [
       };
     },
   },
-  { id: "findings", title: "Findings", label: "Findings", read: findings },
+  { id: "findings", size: "prose", title: "Findings", label: "Findings", read: findings },
 ];
 
 const slots = businessSlots.map((slot): ModuleSlot => ({
@@ -159,7 +163,7 @@ export const BusinessLead = withDraws(
     return (
       <Bento>
         {slots.map((slot) => (
-          <FixedSlot key={slot.id} slot={slot} filled={slot.read(lead)} href={leadHref(lead)()} />
+          <FixedSlot key={slot.id} slot={slot} filled={slot.read(lead)} />
         ))}
       </Bento>
     );

@@ -3,6 +3,7 @@ import { afterEach, expect, it } from "vitest";
 import type { OutputEntry, PublishedRun, Snapshot } from "../publishedReport";
 import type { buildReportView } from "../reportView";
 import { Modules } from "./Modules";
+import { headerRegion, regionNamed } from "./regionQueries";
 
 type View = ReturnType<typeof buildReportView>;
 function output(id: string, selected = false): OutputEntry {
@@ -30,12 +31,13 @@ function fixture(outputs: OutputEntry[]) {
   };
 }
 
-function marginsGap() {
-  return within(screen.getByRole("region", { name: "Margins and KPIs" }));
-}
-
+// G-6: an unfilled slot draws no card; the module header's source icon counts it and opens Evidence.
 function openMarginsEvidence() {
-  fireEvent.click(marginsGap().getByRole("button", { name: /1 gap/ }));
+  fireEvent.click(
+    within(headerRegion("Financial foundation")).getByRole("button", {
+      name: "Sources · 6 gaps", // G-6
+    }),
+  );
   return within(screen.getByRole("dialog")).getByRole("link", { name: "Open in Evidence" });
 }
 
@@ -45,10 +47,9 @@ it("defaults to financial foundation and the designated output, retaining altern
   expect(
     screen.getByRole("heading", { level: 2, name: "Financial foundation" }),
   ).toBeInTheDocument();
-  expect(openMarginsEvidence()).toHaveAttribute(
-    "href",
-    `/report/retained%20case#evidence/b~${"b".repeat(64)}`,
-  );
+  // G-6: the header's gap pane opens the module's rows in What's missing (it is no longer the
+  // unfilled slot's own tile, which linked the saved output's hash).
+  expect(openMarginsEvidence()).toHaveAttribute("href", "#evidence/missing/CP-1"); // G-6
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   const saved = within(screen.getByRole("navigation", { name: "Saved outputs" }));
   expect(saved.getByRole("link", { name: "Output used in report" })).toHaveAttribute(
@@ -56,10 +57,7 @@ it("defaults to financial foundation and the designated output, retaining altern
     "page",
   );
   rerender(<Modules {...props} output="0" />);
-  expect(openMarginsEvidence()).toHaveAttribute(
-    "href",
-    `/report/retained%20case#evidence/a~${"a".repeat(64)}`,
-  );
+  expect(openMarginsEvidence()).toHaveAttribute("href", "#evidence/missing/CP-1"); // G-6
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(saved.getByRole("link", { name: "Saved output 1" })).toHaveAttribute(
     "aria-current",
@@ -72,7 +70,7 @@ it("defaults to financial foundation and the designated output, retaining altern
 
 it("allows the sole retained output without a designation but withholds ambiguous multiples", () => {
   const { rerender } = render(<Modules {...fixture([output("a")])} />);
-  expect(marginsGap().getByText("–")).toBeVisible();
+  expect(screen.queryByRole("region", { name: "Margins and KPIs" })).toBeNull(); // G-6
   rerender(<Modules {...fixture([output("a"), output("b")])} />);
   expect(screen.getByRole("heading", { name: "Module output unavailable" })).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Open Evidence" })).toBeNull();
@@ -197,7 +195,7 @@ function renderModule(extra: Partial<OutputEntry["output"]>, withBottomLine = fa
 
 it("places a published zero and its confidence band in the module header with a separate trace", async () => {
   renderModule({ confidence: { value: 0, band: "Insufficient Information" } }, true);
-  const header = within(screen.getByRole("region", { name: "Credit analysis" }));
+  const header = within(headerRegion("Credit analysis")); // G-6
   const score = within(header.getByRole("group", { name: "Confidence score" }));
   expect(header.getByRole("group", { name: "Confidence score" })).toHaveTextContent("0"); // G-9: the ring gauge draws no "/ 100"
   expect(score.getByText("Insufficient Information")).toBeVisible();
@@ -459,10 +457,10 @@ it("draws the reader passages in order and a gap for the missing one", () => {
     text("Key findings", 6),
   ]);
   // The header carries the bottom line under the module's name; the passages follow in the owed order.
-  const header = screen.getByRole("region", { name: "Credit analysis" });
+  const header = headerRegion("Credit analysis"); // G-6
   expect(within(header).getByText("Bottom line says so.")).toBeVisible();
   // G-8: the limitation rows are not drawn on the page; they are listed in What's missing.
-  const regions = ["Key findings", CONTRARY].map((name) => screen.getByRole("region", { name }));
+  const regions = ["Key findings", CONTRARY].map((name) => regionNamed(name)); // G-6
   [header, ...regions].slice(1).forEach((region, at) => {
     const before = [header, ...regions][at] as HTMLElement;
     expect(before.compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -484,11 +482,11 @@ it("draws no bottom-line gap beside the module's own summary", () => {
     ],
     { summary: { bottomLine: "Leverage is stable.", confidence: "", limitation: "", line: 3 } },
   );
-  const header = within(screen.getByRole("region", { name: "Credit analysis" }));
+  const header = within(headerRegion("Credit analysis")); // G-6
   expect(header.getByText("Leverage is stable.")).toBeInTheDocument();
   expect(header.queryByText(/Not established for this run/)).not.toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Bottom line" })).not.toBeInTheDocument();
-  const limitations = screen.getByRole("region", { name: "Limitations of this module" });
+  const limitations = regionNamed("Limitations of this module"); // G-6
   expect(limitations).toHaveTextContent("Not established for this run");
 });
 
@@ -558,7 +556,8 @@ it("shows the bottom-line gap when the summary band is dropped for a reference",
     },
   });
   expect(screen.getByText("Key findings says so.")).toBeInTheDocument();
-  expect(screen.getByRole("region", { name: "Credit analysis" })).toHaveTextContent(
+  expect(headerRegion("Credit analysis")).toHaveTextContent(
+    // G-6
     "Not established for this run",
   );
 });
@@ -611,7 +610,7 @@ it("picks the passage slot by role and line when a nested section of the same na
   // G-8: the real passage's rows are not drawn; the nested section stays a section of its own.
   expect(screen.queryByRole("region", { name: "Limitations of this module" })).toBeNull();
   expect(screen.queryByText("Limitations says so.")).toBeNull();
-  const nested = within(screen.getByRole("region", { name: "Limitations" }));
+  const nested = within(regionNamed("Limitations")); // G-6
   fireEvent.click(nested.getByText("Limitations", { selector: "summary" }));
   expect(nested.getByText("Nested caveat on cash.")).toBeVisible();
   const before = (first: string, second: string) =>
@@ -712,7 +711,7 @@ it.each([
       metrics: { cash: { value: "1250", unit, period: "2026-06-30" } },
     };
     render(<Modules {...props} module="CP-3" />);
-    const decisions = screen.getByRole("region", { name: "Instrument decisions" });
+    const decisions = regionNamed("Instrument decisions"); // G-6
     if (text) expect(within(decisions).getByText(text)).toHaveAttribute("role", "note");
     else expect(within(decisions).queryByText(/US market quotes/)).toBeNull();
   },

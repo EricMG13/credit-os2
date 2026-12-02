@@ -229,17 +229,19 @@ function evidenceSlot(lead: LeadProps): ModuleSlotContent | null {
 }
 
 const SLOTS: readonly ModuleSlot[] = [
-  { id: "overall", label: "Overall", title: OVERALL, read: overallSlot },
-  { id: "readiness", label: "By area", title: AREAS, read: areaSlot },
-  { id: "source-evidence", label: "Evidence", title: EVIDENCE, read: evidenceSlot },
+  { id: "overall", size: "metric", label: "Overall", title: OVERALL, read: overallSlot },
+  { id: "readiness", size: "table", label: "By area", title: AREAS, read: areaSlot },
+  { id: "source-evidence", size: "list", label: "Evidence", title: EVIDENCE, read: evidenceSlot },
   {
     id: "source-dates",
+    size: "list",
     label: "Dates",
     title: "Source dates",
     read: (lead) => datedSlot(lead, "Sources", "Source dates"),
   },
   {
     id: "findings",
+    size: "prose",
     label: "Findings",
     title: "Findings",
     read: (lead) =>

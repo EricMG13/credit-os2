@@ -173,10 +173,10 @@ function findingsSlot(props: LeadProps) {
 }
 
 const slots: readonly ModuleSlot[] = [
-  { id: "scenarios", title: SCENARIOS, label: "Scenarios", read: scenarioSlot },
-  { id: "breakpoints", title: LADDER, label: "Break points", read: breaksSlot },
-  { id: "stress-flow", title: FLOW, label: FLOW, read: flowSlot },
-  { id: "findings", title: "Findings", label: "Findings", read: findingsSlot },
+  { id: "scenarios", size: "table", title: SCENARIOS, label: "Scenarios", read: scenarioSlot },
+  { id: "breakpoints", size: "chart", title: LADDER, label: "Break points", read: breaksSlot },
+  { id: "stress-flow", size: "chart", title: FLOW, label: FLOW, read: flowSlot },
+  { id: "findings", size: "prose", title: "Findings", label: "Findings", read: findingsSlot },
 ];
 
 /** CP-2A keeps the same scenario, break-point and stress-flow surfaces for each run. */

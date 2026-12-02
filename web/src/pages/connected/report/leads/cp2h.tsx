@@ -160,6 +160,7 @@ function triggerSlot(lead: LeadProps): ModuleSlotContent | null {
 const slots: readonly ModuleSlot[] = [
   {
     id: "rating-register",
+    size: "table",
     title: REGISTER,
     label: "Agency ratings",
     read: (lead) => {
@@ -173,15 +174,17 @@ const slots: readonly ModuleSlot[] = [
         : null;
     },
   },
-  { id: "rating-triggers", title: TRIGGERS, label: "Triggers", read: triggerSlot },
+  { id: "rating-triggers", size: "list", title: TRIGGERS, label: "Triggers", read: triggerSlot },
   {
     id: "rating-dates",
+    size: "list",
     title: "Rating dates",
     label: "Rating dates",
     read: (lead) => datedSlot(lead, "Ratings", "Rating dates"),
   },
   {
     id: "rating-findings",
+    size: "prose",
     title: "Findings",
     label: "Findings",
     read: (lead) =>
