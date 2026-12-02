@@ -23,6 +23,20 @@ const rowsOfData = (data: Reply) => {
   return rowsOf(data, group);
 };
 
+describe("ScatterView layout in a narrow side card", () => {
+  it("one column by default; the hint column only when its container is 640 px or wider", () => {
+    const data = dataOf();
+    const { container } = render(<ScatterView data={data} rows={rowsOfData(data)} />);
+    const plot = container.querySelector("svg[role=img]");
+    const grid = plot?.closest(".grid");
+    expect(grid?.className).toContain("grid-cols-1");
+    expect(grid?.className).toContain("@[640px]:grid-cols-[minmax(0,1fr)_240px]");
+    // The fixed 240 px column is never unconditional (it left the plot ~40 px in a 4-of-12 card).
+    expect(grid?.className.split(/\s+/u)).not.toContain("grid-cols-[minmax(0,1fr)_240px]");
+    expect(grid?.closest(".\\@container")).not.toBeNull();
+  });
+});
+
 describe("ScatterView depth and figures", () => {
   it("compact holds one trace button and no parallel figure", () => {
     const data = dataOf();

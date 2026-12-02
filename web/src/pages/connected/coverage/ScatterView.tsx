@@ -266,7 +266,7 @@ export function ScatterView({
   );
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="@container flex flex-col gap-4">
       <div className="flex flex-wrap items-end gap-4">
         <label className="cs-cov-field">
           <span>Across</span>
@@ -327,7 +327,7 @@ export function ScatterView({
       ) : few ? (
         table
       ) : (
-        <div className="grid grid-cols-[minmax(0,1fr)_240px] items-start gap-4">
+        <div className="grid grid-cols-1 items-start gap-4 @[640px]:grid-cols-[minmax(0,1fr)_240px]">
           <div ref={plotRef} className="min-w-0">
             <svg
               width={W}

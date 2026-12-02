@@ -13,6 +13,8 @@ function rules(selector: string): string {
   const found: string[] = [];
   const bare = css.replace(/\/\*[\s\S]*?\*\//gu, "");
   for (const match of bare.matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
+    // S6-Q38 / B5 S-H1: split on top-level commas only (not those inside parentheses), so a selector
+    // such as `:is(tr, td, th)` stays one item and parses.
     const list = (match[1] ?? "")
       .split(/,(?![^(]*\))/u)
       .map((item) => item.trim().replace(/\s+/gu, " "));
@@ -93,5 +95,13 @@ describe("U3b: Trend, grid and rail CSS", () => {
 
   it("D10.c: the search input's placeholder uses the tertiary text colour", () => {
     expect(css).toMatch(/\.cs-cov-search input,[^{]*\{[^}]*placeholder:text-text-tertiary/u);
+  });
+});
+
+describe("S6-B7 H2: the Trend multiples fit a narrow card", () => {
+  it("each column is at most the card's width, so a 1024 px card does not clip", () => {
+    expect(rules(".cs-cov-multiples")).toContain(
+      "grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr))",
+    );
   });
 });
