@@ -153,17 +153,15 @@ function block(tab, csv, canonical, kinds) {
     missing: [],
     rows: lines.map((line) =>
       Object.fromEntries(
-        line
-          .split(",")
-          .map((cell, at) => [
-            canonical[at],
-            cell === "-"
-              ? gone("-")
-              : {
-                  text: kinds[at] === "date" ? isoDay(cell) : cell,
-                  kind: kinds[at],
-                },
-          ]),
+        line.split(",").map((cell, at) => [
+          canonical[at],
+          cell === "-"
+            ? gone("-")
+            : {
+                text: kinds[at] === "date" ? isoDay(cell) : cell,
+                kind: kinds[at],
+              },
+        ]),
       ),
     ),
   };
