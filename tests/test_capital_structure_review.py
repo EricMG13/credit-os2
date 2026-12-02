@@ -7,6 +7,8 @@ stated facility amount. A basis row (`enterprise value basis`, `equity value bas
 value row is `Not supplied: <reason>` is not a contradiction. Every expected value is hand-written.
 """
 
+from typing import TypedDict, Unpack
+
 from cash_bridge_helper import E, F, handoff
 
 from deploy_workflow.owners.cpos_launch_tables import coverage_issues
@@ -26,18 +28,34 @@ STACK = (
 )
 
 
-def build(
-    *,
-    ev: str = "2750",
-    ev_basis: str = "market value",
-    ev_date: str = "2025-03-31",
-    equity: str = "1625",
-    equity_basis: str = "market value",
-    term: tuple[str, str] = ("43.6", WORKED),
-    sub: tuple[str, str] = ("Not supplied: balance not stated", "Table"),
-    notes: tuple[str, str] = ("Not supplied: balance not stated", "Table"),
-) -> str:
+class Case(TypedDict, total=False):
+    ev: str
+    ev_basis: str
+    ev_date: str
+    equity: str
+    equity_basis: str
+    term: tuple[str, str]
+    sub: tuple[str, str]
+    notes: tuple[str, str]
+
+
+def build(**overrides: Unpack[Case]) -> str:
     """CP-1 handoff with the capital-structure rows under FY2024 and the debt stack."""
+    unstated = ("Not supplied: balance not stated", "Table")
+    case: Case = {
+        "ev": "2750",
+        "ev_basis": "market value",
+        "ev_date": "2025-03-31",
+        "equity": "1625",
+        "equity_basis": "market value",
+        "term": ("43.6", WORKED),
+        "sub": unstated,
+        "notes": unstated,
+    }
+    case.update(overrides)
+    ev, ev_basis, ev_date = case["ev"], case["ev_basis"], case["ev_date"]
+    equity, equity_basis = case["equity"], case["equity_basis"]
+    term, sub, notes = case["term"], case["sub"], case["notes"]
     src = "Capital structure table"
     rows_ = [
         ("enterprise value", ev, "US$m", src),
@@ -82,7 +100,10 @@ def test_exact_ev_and_amount_are_accepted():
 
 
 def test_worked_out_share_of_an_unstated_amount_is_an_issue():
-    basis = "Worked out from enterprise value 2750 and the facility amount Not supplied: balance not stated"
+    basis = (
+        "Worked out from enterprise value 2750 and the facility amount "
+        "Not supplied: balance not stated"
+    )
     found = issues(build(sub=("10.0", basis)))
     assert names_worked(found, SUB)
 
