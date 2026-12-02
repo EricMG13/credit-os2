@@ -600,11 +600,7 @@ This additional passage belongs in Records.
     // O-20: Key findings (lead-less) is drawn in full, so it has no summary to open.
     expect(findings.queryByText("Key findings", { selector: "summary" })).toBeNull();
     expect(findings.getByText("The synthetic figures test leverage and liquidity.")).toBeVisible();
-    fireEvent.click(
-      findings.getByText("Contrary evidence and what would change the view", {
-        selector: "summary",
-      }),
-    );
+    // C-S2-I2: a lead-less paragraph is drawn in full
     expect(
       findings.getByText("A real handoff with sourced values would be required."),
     ).toBeVisible();

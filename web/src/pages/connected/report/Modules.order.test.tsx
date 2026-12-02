@@ -158,7 +158,7 @@ it("keeps the Fundamental credit slots in reading order and the limitation in it
     expect(regions[index]?.compareDocumentPosition(region)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
   const findings = within(regionNamed("Findings")); // G-6
-  fireEvent.click(findings.getByText("Key findings", { selector: "summary" }));
+  // C-S2-I2: a lead-less paragraph is drawn in full, no summary to open
   expect(findings.getByText("Key findings says so.")).toBeVisible();
   fireEvent.click(
     within(screen.getByRole("region", { name: "Credit analysis" })).getByRole("button", {
@@ -374,7 +374,7 @@ it("keeps the Liquidity limitations in the header drawer and the written view in
     "CP-2D",
   );
   const liquidity = within(regionNamed("Liquidity view")); // G-6
-  fireEvent.click(liquidity.getByText("Liquidity view", { selector: "summary" }));
+  // C-S2-I2: a lead-less paragraph is drawn in full, no summary to open
   expect(liquidity.getByText("Liquidity view says so.")).toBeVisible();
   expect(screen.queryByRole("region", { name: "Limitations of this module" })).toBeNull();
   fireEvent.click(

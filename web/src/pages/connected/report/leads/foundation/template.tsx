@@ -1,4 +1,4 @@
-import { FindingParagraph, findingBlocks, readFinding } from "../../../ReportContent";
+import { FindingParagraph, findingBlocks } from "../../../ReportContent";
 import { classifySections, evidencePath } from "../../../publishedReport";
 import { traceKey } from "../../../reportView";
 import { readableTitle } from "../../moduleRecordsModel";
@@ -67,28 +67,18 @@ function prose(lead: LeadProps) {
                 heading={heading}
               />
             );
-          const useSectionLead =
-            paragraphs.length > 1 && paragraphs.every(({ text }) => !("lead" in readFinding(text)));
-          const content = paragraphs.map((block) => (
-            <FindingParagraph
-              key={block.line}
-              block={block}
-              trace={traceKey(lead.entry, block.line)}
-              href={evidencePath(lead.run.folder, lead.entry, block.line)}
-              pathway={lead.run.pathway}
-              disclosure={useSectionLead ? undefined : heading}
-            />
-          ));
-          return useSectionLead ? (
-            <details key={line}>
-              <summary className="min-h-8 cursor-pointer rounded-ds-xs py-1 text-body font-medium text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
-                {heading}
-              </summary>
-              <div className="grid gap-2">{content}</div>
-            </details>
-          ) : (
+          return (
             <div key={line} className="grid gap-2">
-              {content}
+              {paragraphs.map((block) => (
+                <FindingParagraph
+                  key={block.line}
+                  block={block}
+                  trace={traceKey(lead.entry, block.line)}
+                  href={evidencePath(lead.run.folder, lead.entry, block.line)}
+                  pathway={lead.run.pathway}
+                  disclosure={heading}
+                />
+              ))}
             </div>
           );
         })}

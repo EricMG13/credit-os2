@@ -1,7 +1,7 @@
 import { breakPointView, BreakPointsTile } from "../BreakPoints";
 import { downsideView, DownsideTile } from "../Downside";
 import { downsideReferences } from "../downsideReferences";
-import { FindingParagraph, findingBlocks, readFinding } from "../../ReportContent";
+import { FindingParagraph, findingBlocks } from "../../ReportContent";
 import { evidencePath, type OutputEntry } from "../../publishedReport";
 import { traceKey } from "../../reportView";
 import { edgeMap } from "../../visuals/EdgeMap";
@@ -162,7 +162,7 @@ function findingsSlot(props: LeadProps) {
                 trace={traceKey(entry, block.line)}
                 href={evidencePath(run.folder, entry, block.line)}
                 pathway={run.pathway}
-                disclosure={"lead" in readFinding(block.text) ? readerCell(heading) : undefined}
+                disclosure={readerCell(heading)}
               />
             ))}
           </section>

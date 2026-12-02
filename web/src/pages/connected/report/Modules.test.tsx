@@ -612,7 +612,7 @@ it("picks the passage slot by role and line when a nested section of the same na
   expect(screen.queryByRole("region", { name: "Limitations of this module" })).toBeNull();
   expect(screen.queryByText("Limitations says so.")).toBeNull();
   const nested = within(screen.getByRole("region", { name: "Limitations" })); // G-6
-  fireEvent.click(nested.getByText("Limitations", { selector: "summary" }));
+  // C-S2-I2: a lead-less paragraph is drawn in full, no summary to open
   expect(nested.getByText("Nested caveat on cash.")).toBeVisible();
   const before = (first: string, second: string) =>
     Boolean(
