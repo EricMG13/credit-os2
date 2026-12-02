@@ -33,13 +33,12 @@ def _require_xlsx(path: Path) -> None:
         raise MarketFileError("Use an XLSX workbook as the RV book.")
 
 
-def _require_absolute(path: Path) -> None:
+def validate_path(value: str | Path) -> Path:
+    """Require an absolute, direct path to a regular XLSX file (G-21: no flat CSV is read)."""
+    path = Path(value)
     if not path.is_absolute() or ".." in path.parts:
         raise MarketFileError("Use an absolute market file path without parent traversal.")
-
-
-def _require_regular(path: Path) -> None:
-    """No link in the path, and a regular file at its end."""
+    _require_xlsx(path)
     try:
         for item in (*reversed(path.parents), path):
             status = item.lstat()
@@ -53,14 +52,6 @@ def _require_regular(path: Path) -> None:
         raise MarketFileError("Market file path could not be read.") from error
     if not stat.S_ISREG(status.st_mode):
         raise MarketFileError("Market file must be a regular file.")
-
-
-def validate_path(value: str | Path) -> Path:
-    """Require an absolute, direct path to a regular XLSX file (G-21: no flat CSV is read)."""
-    path = Path(value)
-    _require_absolute(path)
-    _require_xlsx(path)
-    _require_regular(path)
     return path
 
 
@@ -70,10 +61,8 @@ def validate_rv_book_path(value: str | Path) -> Path:
         str(value).encode("utf-8")  # the path is stored and logged as text
     except UnicodeEncodeError:
         raise MarketFileError("Market file path could not be read.") from None
-    path = Path(value)
-    _require_xlsx(path)  # first, before any file is looked at (P-1)
-    _require_absolute(path)
-    _require_regular(path)
+    _require_xlsx(Path(value))  # first, before any file is looked at (P-1)
+    path = validate_path(value)
     try:
         links = path.lstat().st_nlink
     except OSError:
