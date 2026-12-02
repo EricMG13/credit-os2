@@ -419,14 +419,7 @@ export const columnLabel = (column: Column) => {
   if (column.id === `delta:${F_GROSS}`) return "Δ Total lev YoY";
   if (column.id === `fact:${F_SECURED}`) return "Secured lev";
   if (column.id === `delta:${F_SECURED}`) return "Δ Secured lev YoY";
-  // Where another module's field shares the name, the label carries the module's name (L8): keep it.
-  if (
-    column.id === `delta:${F_COVER}` &&
-    column.fieldLabel !== undefined &&
-    column.label === `Δ ${column.fieldLabel} YoY`
-  ) {
-    return "Δ Int cover YoY";
-  }
+  if (column.id === `delta:${F_COVER}`) return "Δ Int cover YoY";
   return column.label;
 };
 
