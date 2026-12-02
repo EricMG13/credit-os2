@@ -113,10 +113,17 @@ function Prose({
 
 const hasLead = (block: TextBlock) => "lead" in readFinding(block.text);
 
+/** G-4's lead list applies only to a section in which every paragraph carries a Lead line. */
+export const allLed = (blocks: readonly TextBlock[]) => blocks.length > 0 && blocks.every(hasLead);
+
+/** The most leads drawn open; the rest sit behind "Read more" (coordinator ruling, 2026-12-02). */
+const OPEN_LEADS = 3;
+
 /**
  * The paragraphs that carry a `Lead:` line (G-4): their leads as an always-open numbered list,
  * each with its source icon, and "Read more" opening the full paragraphs in place. A paragraph
- * with no lead is never drawn here (ruling 2026-12-01-lead-less-prose).
+ * with no lead is never drawn here (ruling 2026-12-01-lead-less-prose); callers pass a section
+ * only when `allLed`. At most three leads are open; the full text holds every paragraph.
  */
 export function LeadFindings({
   blocks,
@@ -133,6 +140,11 @@ export function LeadFindings({
 }) {
   const [open, setOpen] = useState(false);
   const listId = useId();
+  const run = useContext(RunContext);
+  const held = (line: number) => {
+    const trace = traceKey(entry, line);
+    return run !== null && Object.hasOwn(run.traces, trace) ? trace : null;
+  };
   const rows = blocks.flatMap((block) => {
     const finding = readFinding(block.text);
     return "lead" in finding ? [{ block, lead: finding.lead }] : [];
@@ -141,7 +153,7 @@ export function LeadFindings({
   return (
     <div className="grid min-w-0 gap-3">
       <ol className="m-0 flex list-none flex-col gap-2 p-0" aria-label={`${heading}, leads`}>
-        {rows.map(({ block, lead }, at) => (
+        {rows.slice(0, OPEN_LEADS).map(({ block, lead }, at) => (
           <li
             key={block.line}
             className={`${TRACE_HOST} flex items-start gap-3 rounded-ds-sm border border-border-hairline bg-surface-card px-3 py-2`}
@@ -190,7 +202,7 @@ export function LeadFindings({
               content: (
                 <FindingParagraph
                   block={block}
-                  trace={traceKey(entry, block.line)}
+                  trace={held(block.line)}
                   href={evidencePath(folder, entry, block.line)}
                   pathway={pathway}
                 />
@@ -201,6 +213,12 @@ export function LeadFindings({
       </div>
     </div>
   );
+}
+
+/** The Bottom line's paragraphs when every one carries a lead, else null (drawn as written). */
+function ledBottomLine(source: NonNullable<BottomLineSource>, original: TextBlock) {
+  const all = [original, ...(source.kind === "passage" ? source.rest : [])];
+  return allLed(all) ? all : null;
 }
 
 function BottomLineText({
@@ -221,9 +239,7 @@ function BottomLineText({
       : { type: "text" as const, line, end: line, text: source.text };
   const run = useContext(RunContext);
   const trace = traceKey(entry, line);
-  const led = hasLead(original)
-    ? [original, ...(source.kind === "passage" ? source.rest.filter(hasLead) : [])]
-    : null;
+  const led = ledBottomLine(source, original);
   if (led)
     return (
       <div
@@ -296,12 +312,11 @@ function Continuation({
   pathway?: string | null;
 }) {
   const wide = useWideScreen(768);
-  // A lead-led Bottom line draws its later lead paragraphs in its own list (G-4).
-  const joined = source.kind === "passage" && hasLead(source.block);
-  const rest = source.kind === "passage" && joined ? source.rest.filter((b) => !hasLead(b)) : [];
+  // A Bottom line whose paragraphs all carry a lead draws them in its own list (G-4).
+  const joined = source.kind === "passage" && allLed([source.block, ...source.rest]);
   const paragraphs =
     source.kind === "passage"
-      ? (joined ? rest : source.rest).map((block) => (
+      ? source.rest.map((block) => (
           <FindingParagraph
             key={block.line}
             block={block}
@@ -312,7 +327,7 @@ function Continuation({
           />
         ))
       : null;
-  if (source.kind !== "passage" || !(joined ? rest : source.rest).length) return null;
+  if (source.kind !== "passage" || joined || !source.rest.length) return null;
   const place = "order-4 flex min-w-0 flex-col gap-3 lg:col-span-2 lg:row-start-3";
   if (wide) return <div className={place}>{paragraphs}</div>;
   return (
@@ -724,20 +739,21 @@ function KeyFindings({
     (block): block is TextBlock => block.type === "text" && readable(block),
   );
   const tables = section.blocks.filter((block): block is Table => block.type === "table");
-  const led = paragraphs.filter(hasLead);
-  const plain = paragraphs.filter((block) => !hasLead(block));
+  const led = allLed(paragraphs);
   return (
     <>
-      <LeadFindings
-        blocks={led}
-        entry={entry}
-        folder={folder}
-        pathway={pathway}
-        heading={KEY_FINDINGS}
-      />
-      {(plain.length > 0 || led.length === 0) && (
+      {led && (
+        <LeadFindings
+          blocks={paragraphs}
+          entry={entry}
+          folder={folder}
+          pathway={pathway}
+          heading={KEY_FINDINGS}
+        />
+      )}
+      {!led && (
         <ol className="flex flex-col">
-          {plain.map((block, at) => (
+          {paragraphs.map((block, at) => (
             <li
               key={block.line}
               className="grid grid-cols-[2rem_minmax(0,1fr)] gap-3 border-t border-border-hairline py-3 first:border-t-0 first:pt-0"

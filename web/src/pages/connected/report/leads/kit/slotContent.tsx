@@ -2,7 +2,7 @@ import { FindingParagraph, findingBlocks, readFinding } from "../../../ReportCon
 import { evidencePath, type OutputEntry, type Section } from "../../../publishedReport";
 import { traceKey } from "../../../reportView";
 import { KEY_FINDINGS } from "../../moduleFrameModel";
-import { LeadFindings } from "../../ModuleFrame";
+import { allLed, LeadFindings } from "../../ModuleFrame";
 import { slotSections } from "../foundation/financialSlots";
 import { LaneTile, statedGap } from "../parts";
 import { eventsOf, leadHref } from "../read";
@@ -14,12 +14,10 @@ function SlotPassage({ lead, section }: { lead: LeadProps; section: Section }) {
   // A legacy section gives all its paragraphs the same disclosure name. Open that section once.
   const grouped =
     paragraphs.length > 1 && paragraphs.every(({ text }) => !("lead" in readFinding(text)));
-  // Key findings that carry a lead are drawn as the always-open lead list (G-4); a lead-less
-  // paragraph is drawn as before.
-  const led = section.heading.toLowerCase() === KEY_FINDINGS.toLowerCase();
-  const leads = led ? paragraphs.filter(({ text }) => "lead" in readFinding(text)) : [];
-  const plain = leads.length ? paragraphs.filter((block) => !leads.includes(block)) : paragraphs;
-  const content = plain.map((block) => (
+  // Key findings in which every paragraph carries a lead are drawn as the lead list (G-4); any
+  // other section is drawn as before, in written order.
+  const led = section.heading.toLowerCase() === KEY_FINDINGS.toLowerCase() && allLed(paragraphs);
+  const content = paragraphs.map((block) => (
     <FindingParagraph
       key={block.line}
       block={block}
@@ -38,16 +36,17 @@ function SlotPassage({ lead, section }: { lead: LeadProps; section: Section }) {
     </details>
   ) : (
     <>
-      {leads.length > 0 && (
+      {led ? (
         <LeadFindings
-          blocks={leads}
+          blocks={paragraphs}
           entry={entry}
           folder={run.folder}
           pathway={run.pathway}
           heading={section.heading}
         />
+      ) : (
+        content
       )}
-      {content}
     </>
   );
 }
