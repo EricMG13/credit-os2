@@ -261,7 +261,7 @@ def _instrument(
         "instrument": _text_of(row, "Loan Type"),
         "seniority": ranking,
         "seniorityGroup": seniority_group(ranking),
-        "currency": "",
+        "currency": None,
         "maturity": maturity,
         "tenor": bucket_,
         "ratings": agencies,
