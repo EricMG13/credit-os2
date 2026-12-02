@@ -1,0 +1,29 @@
+"""History output must not depend on the left-to-right order of period columns in a CP-1 table.
+Oracle: AGENTS.md (values and periods preserved exactly: a period's figure belongs to its header, not its position).
+Permutes the period columns (Locator stays last) of each table of the retained fixture; compares history() JSON."""
+import itertools, json, sys
+sys.path.insert(0, "tests"); sys.path.insert(0, "src")
+from test_cpos_periods import CP1_DATED, OPERANDS, NAMED
+from deploy_workflow.owners import cpos_periods
+
+def cells(l): return [c.strip() for c in l.strip().strip("|").split("|")]
+def row(c): return "| " + " | ".join(c) + " |"
+def out(text):
+    t = cpos_periods.cp1_tables(text)
+    return json.dumps(cpos_periods.history(t, OPERANDS, named=NAMED), sort_keys=True, default=str)
+ref = out(CP1_DATED)
+blocks = [b.split("\n") for b in CP1_DATED.strip().split("\n\n")]
+bad = []
+for k, b in enumerate(blocks):
+    if b[0].startswith("| Period"): continue
+    h = cells(b[0]); n = len(h)
+    last = n - 1 if h[-1] == "Locator" else n
+    for perm in itertools.permutations(range(1, last)):
+        order = [0, *perm, *range(last, n)]
+        nb = list(blocks)
+        nb[k] = [row([cells(l)[i] for i in order]) if "---" not in l else l for l in b]
+        if out("\n\n".join("\n".join(x) for x in nb) + "\n") != ref:
+            bad.append((k, perm))
+print("expected: identical history for every period-column order")
+print("differing column orders:", len(bad), bad[:3])
+sys.exit(1 if bad else 0)

@@ -1,0 +1,18 @@
+"""Forecast outputs must not depend on the order facilities are stated in (data lens).
+Oracle: hand arithmetic - interest and repayment are sums over facilities; addition commutes.
+Inputs: three facilities with 4-decimal rates and fractional balances; every permutation compared."""
+import itertools, json, sys
+sys.path.insert(0, "tests"); sys.path.insert(0, "src")
+from test_cpos_facilities import _exact as _ex, _CP1, A, B
+C = dict(A, name="Bond", balance="123.4567", fixed_rate_pct="5.1234", annual_amortisation="7.3333")
+Bf = dict(B, balance="99.9999", reference_rate=["0.0412", "0.0333", "0.0051"], spread_pct="3.1415", floor_pct="1.0001")
+Af = dict(A, balance="200.1234", fixed_rate_pct="6.0001", annual_amortisation="20.5")
+fs = [Af, Bf, C]
+CP1 = _CP1 + ' 200.1234 99.9999 123.4567 6.0001% 3.1415% 1.0001% 5.1234%'
+_exact = lambda **k: _ex(CP1, **k)
+def view(e):
+    return json.dumps({"o": e["outputs"], "u": e["unallocated_debt"]}, sort_keys=True)
+ref = view(_exact(facilities=fs))
+bad = [p for p in itertools.permutations(range(3)) if view(_exact(facilities=[fs[i] for i in p])) != ref]
+print("expected: identical outputs for every facility order; differing orders:", bad)
+sys.exit(1 if bad else 0)
