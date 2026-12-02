@@ -36,6 +36,7 @@ from pydantic import BaseModel, ValidationError
 from deploy_vii import prose
 from deploy_vii.business_context import (
     _PROHIBITED,
+    DEFAULT_KINDS,
     NO_EVIDENCE,
     NONE_STATED,
     Cell,
@@ -451,7 +452,9 @@ _SIZE = (
 # phrases that are contract mechanics in a legal reading (confidence review): "the notes must be
 # repaid in full upon a change of control" is a repayment term, not a recovery outcome.
 _LEGAL_MECHANICS = frozenset({"repaid in full"})
-_PROHIBITED_HERE = tuple(item for item in _PROHIBITED if item[1] not in _LEGAL_MECHANICS)
+_PROHIBITED_HERE = tuple(
+    item for item in _PROHIBITED if item[0] in DEFAULT_KINDS and item[1] not in _LEGAL_MECHANICS
+)
 _PYTHON_OWNED = tuple(
     re.compile(pattern, re.IGNORECASE)
     for pattern in (
