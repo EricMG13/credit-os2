@@ -1,0 +1,4 @@
+from deploy_workflow.signal.fold import link_key
+a, b = link_key("https://a.org/story/1"), link_key("https://a.org:443/story/1")
+print("link_key", a, "|", b, "expected equal (default port is the same page, F67 normalised link)")
+raise SystemExit(0 if a == b else 1)

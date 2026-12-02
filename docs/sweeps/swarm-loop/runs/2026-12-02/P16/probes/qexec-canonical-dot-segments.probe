@@ -1,0 +1,24 @@
+import sys, tempfile, datetime as dt
+from pathlib import Path
+from deploy_workflow.signal import service, store
+from deploy_workflow.accounts.store import Account
+from deploy_workflow.http_base import Reply
+root = Path(tempfile.mkdtemp())
+def acct(name, prof, i):
+    return Account(i, "t", f"o{i}", name, f"{name}@x", "", "", prof, dt.datetime(2026, 1, 1, tzinfo=dt.UTC), False)
+A = {"writer": acct("Walt", "analyst", 2), "admin": acct("Ada", "admin", 3)}
+def call(who, method, path, body=None):
+    def b():
+        if body is None:
+            raise Reply(400, {"error": "body needed"})
+        return body
+    try:
+        r = service.answer(root, None, service._Incoming(method, path, "", A[who], b, lambda: body or {}))
+        return r.status, r.body
+    except Reply as r:
+        return r.status, r.body
+
+a = call("writer", "POST", "/api/sources", {"name": "S", "kind": "news", "url": "https://a.org/f"})
+b = call("writer", "POST", "/api/sources", {"name": "S2", "kind": "news", "url": "https://a.org/./f"})
+print("first", a, "same address spelled with a dot segment", b, "expected: refused 409 (one source per address, F82)")
+sys.exit(0 if b[0] == 409 else 1)

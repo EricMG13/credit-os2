@@ -1,0 +1,13 @@
+import tempfile
+from pathlib import Path
+from deploy_workflow.signal import store
+db = store.open_db(Path(tempfile.mkdtemp()))
+kept = []
+for by in ("", "   "):
+    try:
+        store.propose_source(db, "N", "news", f"https://x{len(by)}.org/f", by)
+        kept.append(by)
+    except store.StoreError:
+        pass
+print("blank proposer stored for", kept, "expected: refused like an empty name (a proposal names who proposed it)")
+raise SystemExit(1 if kept else 0)
