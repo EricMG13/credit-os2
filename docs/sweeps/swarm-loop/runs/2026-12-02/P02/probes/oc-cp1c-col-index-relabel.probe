@@ -1,0 +1,25 @@
+"""oc: method_scripts_cp1c._col_index relabels the whole header on every call (once per row).
+Exits non-zero while one cp1c run on a 2-table, 6-row page calls core._label more than 3x the
+number of distinct headers it reads (deterministic call count, not time)."""
+import sys
+sys.path[:0] = ["tests", "src"]
+import test_method_scripts_cp1c as c
+from deploy_workflow import method_scripts as ms
+from deploy_workflow import method_scripts_cp1c as m
+
+doc = c._doc(c._t48_basic() + c._t49_basic())
+real, n = m._label, [0]
+def counted(x):
+    n[0] += 1
+    return real(x)
+m._label = counted
+try:
+    ms.run("CP-1C", doc, None); n[0] = 0
+    ms.run("CP-1C", doc, None)
+    a = n[0]; n[0] = 0
+    ms.run("CP-1C", doc, None)
+finally:
+    m._label = real
+print("label calls per run:", a, n[0])
+assert a == n[0]
+sys.exit(1 if a > 700 else 0)
