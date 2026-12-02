@@ -484,14 +484,14 @@ def _market_members(
     """(members, first known, known) for a screen that reads the market (P-7, amended).
 
     An issuer is known once a read has matched it (`market.matched`); a reply with no such list
-    is a synthetic one and every issuer in it counts as known. Membership is reset per issuer: an
+    (no read, an outage, an older reply) matches nobody, so nobody is known this pass and every
+    issuer keeps its last known membership (C-S4-P7b). Membership is reset per issuer: an
     issuer's first known read is its baseline and tells nothing (`first known`, its members taken
     as computed); an issuer not matched now keeps the baseline's membership of it, so unknown is
     never out; a known one is computed. A baseline without the `feed` mark (written
     before the cut-over) reads as nobody known yet, whatever else it holds. `known` is what the
     next baseline records."""
-    listed = (reply.get("market") or {}).get("matched")
-    matched = set(names) if listed is None else set(listed) & set(names)
+    matched = set((reply.get("market") or {}).get("matched") or ()) & set(names)
     before = set(baseline["members"]) if baseline is not None else set()
     earlier: set[str] = set()
     if baseline is not None and baseline.get("feed") == FEED:

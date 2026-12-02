@@ -32,6 +32,7 @@ def _market(*in_screen: str) -> dict[str, Any]:
         "readAt": "2026-12-01T08:00:00+00:00",
         "stale": False,
         "instruments": [],
+        "matched": ["a", "b", "c"],
         "issuers": {
             key: {
                 "composite": "BB" if key in in_screen else "B",
@@ -239,6 +240,7 @@ def test_a_reply_with_no_matched_list_knows_nobody_so_membership_is_kept(
     assert screens.evaluate_all(store, _market_reply_matched(["a", "b"], "a", "b"), {}, NOW) == 0
     facts = [_fact(LEV, key, "3.0") for key in ("a", "b", "c")]
     unread = _market("c")  # would drop a and b, and bring c in, were it believed
+    del unread["matched"]
     reply = _reply(facts, market=unread if market == "no matched key" else None)
     assert "matched" not in (reply["market"] or {})
     assert screens.evaluate_all(store, reply, {}, NOW) == 0
