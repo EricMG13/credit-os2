@@ -2,11 +2,13 @@ import { ArrowRight } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { BentoCard } from "@/components/kit/Bento";
 import { cx } from "@/utils/cx";
+import { FindingParagraph } from "../ReportContent";
 import { evidencePath, readParagraph, readerText, type OutputEntry } from "../publishedReport";
 import { traceKey } from "../reportView";
 import { richParts } from "../richText";
 import { typedModuleTable } from "./ModuleTable";
-import { Anchor, ANCHOR, HeldTrace, ModuleParagraph } from "./ModuleFrame";
+import { Anchor, ANCHOR, HeldTrace } from "./ModuleFrame";
+import { NamedCard } from "./leads/parts";
 import type { ModuleSlot, ModuleSlotContent } from "./leads/types";
 import type { DrawingGap, ProseSection } from "./moduleFrameModel";
 import { proseWithoutMachinery, statedGapLabel } from "./moduleRecordsModel";
@@ -112,12 +114,12 @@ function ProseTile({
             key={block.line}
             className={cx("break-inside-avoid", !measured && "[&_.reading-copy]:max-w-none")}
           >
-            <ModuleParagraph
+            <FindingParagraph
               block={block}
-              entry={entry}
-              folder={folder}
+              trace={traceKey(entry, block.line)}
+              href={evidencePath(folder, entry, block.line)}
               pathway={pathway}
-              heading={prose.title}
+              disclosure={prose.title}
             />
           </div>
         ))}
@@ -221,14 +223,11 @@ export function FixedSlot({
   if (!filled) return null;
   const expandable = slot.size === "chart" || slot.size === "table";
   const own = filled.presentation === "tile";
+  const named = !own || expandable;
   return (
     // A tile the slot draws names its own region; a card that cannot expand then takes no second
     // name (a named card inside a named tile would be two regions of one name).
-    <BentoCard
-      size={slot.size}
-      title={own && !expandable ? "" : slot.title}
-      expandable={expandable}
-    >
+    <BentoCard size={slot.size} title={named ? slot.title : ""} expandable={expandable}>
       <div
         id={ANCHOR.slot(slot.id)}
         tabIndex={-1}
@@ -237,7 +236,7 @@ export function FixedSlot({
         {!own && (
           <h3 className="text-h4 font-medium text-balance text-text-primary">{slot.title}</h3>
         )}
-        {filled.content}
+        <NamedCard.Provider value={named ? slot.title : null}>{filled.content}</NamedCard.Provider>
       </div>
     </BentoCard>
   );

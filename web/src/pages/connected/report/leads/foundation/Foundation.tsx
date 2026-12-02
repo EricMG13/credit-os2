@@ -1,5 +1,6 @@
 import { figureSource } from "../../overview/figureData";
-import { GapTile, LeadFrame } from "../kit/LeadFrame";
+import { GapTile } from "../parts";
+import { LeadFrame } from "../kit/LeadFrame";
 import { UnreadFigures, chartTitles } from "../kit/UnreadFigures";
 import type { Lead, LeadProps } from "../types";
 import { CashLadderTile } from "./CashLadder";

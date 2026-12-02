@@ -1,7 +1,8 @@
 import { isReported, unplacedNotes } from "../kit/tables";
 import { Sparkline } from "../../../visuals/signal/Sparkline";
 import { AMOUNT_BAR, AMOUNT_LEGEND, amountTone } from "./amountTone";
-import { FigureTile, GapTile } from "../kit/LeadFrame";
+import { FigureTile, GapTile } from "../parts";
+
 import { GapSlot, Measured, SIZE, textWidth } from "../kit/marks";
 import { group } from "../kit/numbers";
 import { safeText } from "../kit/reader";

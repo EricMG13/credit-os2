@@ -15,7 +15,8 @@ import {
   type Bridge,
   type Side,
 } from "./earningsQualityData";
-import { FigureTile, GapTile, LeadFrame } from "./kit/LeadFrame";
+import { FigureTile, GapTile } from "./parts";
+import { LeadFrame } from "./kit/LeadFrame";
 import {
   Dumbbell,
   Measured,

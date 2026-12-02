@@ -5,7 +5,6 @@ import { ticks, word, type SourceTable } from "../../visuals/visualData";
 import { basisNotes, readFigureCell, type Cell } from "../overview/figureData";
 import { Key } from "../overview/figureParts";
 import { PublishedSource } from "../PublishedTrace";
-import { Tile } from "../overview/Tile";
 import { Bridge, BridgeLegend, bridgeOf, rises } from "./bridge";
 import { spoken } from "./cp3c";
 import { withDraws } from "./draws";
@@ -18,9 +17,10 @@ import {
   GapCell,
   KeyValues,
   LeadFigure,
-  statedGap,
+  LeadTile,
   TableRegion,
   Trace,
+  statedGap,
 } from "./parts";
 import {
   chartOf,
@@ -374,7 +374,7 @@ function PlanTreatment({
     ({ at }) => at >= 0,
   );
   return (
-    <Tile span={12} label={label} title={label} className="w-full self-start">
+    <LeadTile span={12} label={label} title={label} className="w-full self-start">
       <ul aria-label={label} className="flex flex-col">
         {table.rows.map(({ line, cells }, index) => {
           const name = rowName(readerCell(cells[path] ?? ""), index);
@@ -399,7 +399,7 @@ function PlanTreatment({
           );
         })}
       </ul>
-    </Tile>
+    </LeadTile>
   );
 }
 

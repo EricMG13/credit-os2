@@ -6,7 +6,8 @@ import { displayNumber } from "@/utils/displayNumber";
 import { evidencePath, unitLabel } from "../../../publishedReport";
 import { PublishedSource } from "../../PublishedTrace";
 import { capitalLadder, type LadderFigure, type LadderRow } from "../structureCardData";
-import { FigureTile, GapTile } from "../kit/LeadFrame";
+import { FigureTile, GapTile } from "../parts";
+
 import { GapSlot, LINE, Measured, SIZE } from "../kit/marks";
 import { Legend, type LegendEntry } from "../kit/marks/Legend";
 import type { LeadProps } from "../types";

@@ -4,7 +4,7 @@ import type { OutputEntry } from "../../publishedReport";
 import { recoveryPage } from "./recovery.fixture";
 import { markdownHandoff, tableLineOf } from "./lead.fixture";
 import { sectionsOf } from "./markdown.fixture";
-import { regionNamed } from "../regionQueries";
+import { regionNamed, tileNamed } from "../regionQueries";
 
 afterEach(cleanup);
 
@@ -250,7 +250,7 @@ it("puts the scenario switch in the control row beside Figure / Table", () => {
 // Review 4, Q3(a) and Q5.
 it("names the waterfall tones and keeps fixed sections in order", () => {
   render(recoveryPage(restructuring()));
-  const tile = regionNamed("Value allocation"); // G-6
+  const tile = tileNamed("Value allocation"); // G-6 one region per card
   // Review 6, V5: allocations to claimants, no rise in either scenario.
   for (const word of ["Opening and closing", "Allocated"])
     expect(within(tile).getByText(word)).toBeVisible();
@@ -259,8 +259,8 @@ it("names the waterfall tones and keeps fixed sections in order", () => {
   expect(within(tile).getByRole("img").querySelectorAll("[data-connector]").length).toBeGreaterThan(
     0,
   );
-  const recovery = regionNamed("Recovery by class"); // G-6
-  const plan = regionNamed("Plan treatment"); // G-6
+  const recovery = tileNamed("Recovery by class"); // G-6 one region per card
+  const plan = tileNamed("Plan treatment"); // G-6 one region per card
   for (const slot of [tile, recovery, plan]) expect(slot).toHaveClass("lg:col-span-12");
   expect(tile.compareDocumentPosition(recovery) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(recovery.compareDocumentPosition(plan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
