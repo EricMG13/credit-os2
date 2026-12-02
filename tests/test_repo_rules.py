@@ -405,3 +405,19 @@ def test_workflow_actions_are_pinned_to_a_commit():
         offenders += [f"{path}: {line}" for line in unpinned_uses(text)]
     assert seen
     assert offenders == []
+
+
+_PR_MANAGER_RULING = "docs/rulings/2026-12-02-pr-manager.md"
+_PR_MANAGER_SKILL = ".agents/skills/pr-manager/SKILL.md"
+_PR_MANAGER_COMMAND = ".claude/commands/pr-manager.md"
+
+
+def test_pr_manager_role_is_wired():  # AGENTS.md: PR manager
+    files = (_PR_MANAGER_RULING, _PR_MANAGER_SKILL, _PR_MANAGER_COMMAND)
+    assert sorted(tracked(*files)) == sorted(files)
+    skill = (REPO / _PR_MANAGER_SKILL).read_text()
+    assert _PR_MANAGER_RULING in skill
+    assert within_cap(skill, 121)
+    assert _PR_MANAGER_SKILL in (REPO / _PR_MANAGER_COMMAND).read_text()
+    rules = (REPO / "AGENTS.md").read_text()
+    assert _PR_MANAGER_RULING in rules and _PR_MANAGER_SKILL in rules
