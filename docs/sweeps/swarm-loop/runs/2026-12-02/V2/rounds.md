@@ -2,6 +2,7 @@
 
 | kind | round | lenses | returned | valid | new | invalid | duplicate | cross-section | needs-decision | start UTC | end UTC | agents |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| quality | 1 | Execute, Inventory, Journeys, Hostile input and permissions | 8 | 1 | 1 | 1 (V2-Q03) | 3 | 1 (V2-Q02b, split) | 3 (V2-Q02, V2-Q04, V2-Q05) | 20:47 | 20:58 | 4 mx-feature finders + 1 mx-precise validator (+1 mx-precise answer-key review) |
 
 ## Answer-key review (mx-precise, read-only, 2026-12-02 ~20:55Z)
 

@@ -1,0 +1,47 @@
+"""A cost cap of `inf`, `nan` or a negative number loads without error.
+
+Defect while it exists: live.settings._money accepts any int/float, so `e1_per_case = inf`
+(an unbounded cap), `nan` (every comparison false, so no cap ever trips) or `-5` become a
+RecurringCaps value. Sibling `_bytes_per_token` refuses non-finite and non-positive numbers.
+Oracle: AGENTS.md "Paid execution ... the pathway's cap per run": a cap is a finite positive bound.
+Expected: SettingsError for each.
+"""
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "src"))
+from deploy_vii.live.settings import SettingsError, load_settings  # noqa: E402
+
+TOML = """
+[model_tests]
+credential_file = "~/key"
+prompt_bytes_per_token_lower_bound = 3
+artifact_root = "art"
+default_effort = "low"
+complex_effort = "high"
+cumulative_ceiling_usd = {ceiling}
+[[model_tests.candidates]]
+key = "a"
+model_id = "m"
+resolution = "r"
+[model_tests.recurring_caps_usd]
+e1_per_case = {case}
+e2_per_milestone = 10
+e3_per_week = 20
+[ci]
+model_calls = false
+"""
+accepted = []
+for case, ceiling in (("inf", "50"), ("nan", "50"), ("-5", "50"), ("5", "-1"), ("5", "inf")):
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "project.toml"
+        path.write_text(TOML.format(case=case, ceiling=ceiling))
+        try:
+            caps = load_settings(path, root=Path(tmp)).caps
+        except SettingsError:
+            continue
+        accepted.append(f"e1_per_case={case}/ceiling={ceiling} -> {caps.e1_per_case}/{caps.cumulative_ceiling}")
+assert not accepted, "DEFECT: unusable cost caps loaded without SettingsError: " + "; ".join(accepted)
+print("ok")

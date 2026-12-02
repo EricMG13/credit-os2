@@ -1,0 +1,48 @@
+"""`[ci] model_calls` is coerced with bool(), so the string "false" turns paid CI calls ON.
+
+Defect while it exists: live.settings.load_settings reads `bool(_table(document, "ci").get(
+"model_calls", False))` (settings.py:251) while every sibling flag (`tool_loop`) goes through
+`_flag`, which refuses a non-boolean. A quoted "false" (or "no", "0") therefore loads as True and
+`model_calls_in_ci` enables paid model calls in CI; AGENTS.md: paid execution is a separate,
+explicit action. Expected: SettingsError for a non-boolean value (as for `tool_loop`).
+"""
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "src"))
+from deploy_vii.live.settings import SettingsError, load_settings  # noqa: E402
+
+TOML = """
+[model_tests]
+credential_file = "~/key"
+prompt_bytes_per_token_lower_bound = 3
+artifact_root = "art"
+default_effort = "low"
+complex_effort = "high"
+cumulative_ceiling_usd = 50
+[[model_tests.candidates]]
+key = "a"
+model_id = "m"
+resolution = "r"
+[model_tests.recurring_caps_usd]
+e1_per_case = 5
+e2_per_milestone = 10
+e3_per_week = 20
+[ci]
+model_calls = "false"
+"""
+with tempfile.TemporaryDirectory() as tmp:
+    path = Path(tmp) / "project.toml"
+    path.write_text(TOML)
+    try:
+        settings = load_settings(path, root=Path(tmp))
+    except SettingsError:
+        print("ok")
+        sys.exit(0)
+assert not settings.model_calls_in_ci, (
+    'DEFECT: [ci] model_calls = "false" (a string) loaded as model_calls_in_ci=True; '
+    "expected a SettingsError like tool_loop"
+)
+print("ok")
