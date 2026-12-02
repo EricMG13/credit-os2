@@ -1,0 +1,24 @@
+"""r3-defects: source.equity_block names a malformed equity transcription row with its line
+("Malformed equity transcription at N") when the column count is wrong, but a row with no colon
+(including a blank line inside the fence) escapes as the bare unpack error "not enough values to
+unpack (expected 2, got 1)", which names no line and no file. structured() shows that text as the
+handoff's parse problem. Offline."""
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "src"))
+from deploy_workflow.credit_os import source
+
+head = "## Findings\n### T4.4 — Equity\n```text\n"
+good = "Balance: " + " | ".join(["1"] * 9) + "\n"
+bad = []
+for label, body in (("blank line in fence", good + "\n"), ("row without a colon", good + "no colon here\n")):
+    raw = (head + body + "```\n").encode()
+    _, problem = source.structured(raw, strict=False)
+    print(f"{label}: problem = {problem!r}")
+    if problem is None or "line" not in problem and "at " not in problem:
+        bad.append(label)
+print("expected: a message naming the row, as 'Malformed equity transcription at N'")
+print("FAIL" if bad else "PASS", bad)
+sys.exit(1 if bad else 0)
