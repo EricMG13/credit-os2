@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""r3-ledger-period-cells: jscpd (min-lines 4, min-tokens 40) clones inside credit_os/handoff_fields.py
+(_chart_gap/_chart_table preamble; _period_cells_ok values comprehension x3). Exits 1 while any clone."""
+import re
+import subprocess
+import sys
+
+r = subprocess.run(["node", "web/node_modules/jscpd/run-jscpd.js", "--format", "python", "--min-lines", "4",
+                    "--min-tokens", "40", "--reporters", "console",
+                    "src/deploy_workflow/credit_os/handoff_fields.py"], capture_output=True, text=True, check=False)
+text = re.sub(r"\x1b\[[0-9;]*m", "", r.stdout)
+found = re.search(r"Found (\d+) clones", text)
+n = int(found[1]) if found else 0
+print(f"jscpd clones in handoff_fields.py = {n}")
+sys.exit(1 if n else 0)

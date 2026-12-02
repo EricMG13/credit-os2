@@ -1,0 +1,16 @@
+#!/usr/bin/env python3
+"""r3-ledger-table-row: `table_row` (and its TABLE_ROW regex) is defined in credit_os/source.py and
+again in credit_os/cashflow.py. Exits 1 while more than one definition exists in OWNED, 0 once one."""
+import re
+import subprocess
+import sys
+
+OWNED = ["src/deploy_workflow/credit_os", "src/deploy_workflow/earnings.py",
+         "src/deploy_workflow/earnings_workflow.py", "src/deploy_workflow/financial_workflow.py"]
+out = subprocess.run(["git", "grep", "-nE", r"^def table_row\(|^TABLE_ROW = re\.compile", "--", *OWNED],
+                     capture_output=True, text=True, check=False).stdout.splitlines()
+print("\n".join(out))
+n = sum(1 for line in out if re.search(r"def table_row\(", line))
+m = sum(1 for line in out if "TABLE_ROW = " in line)
+print(f"table_row definitions={n} TABLE_ROW regexes={m}")
+sys.exit(1 if n > 1 or m > 1 else 0)
