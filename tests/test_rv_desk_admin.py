@@ -1715,3 +1715,52 @@ def test_a_lone_surrogate_in_an_issuer_name_or_alias_is_left_out_and_the_reply_e
     ]
     json.dumps(status, ensure_ascii=False).encode("utf-8")
     assert "name that is not valid text" in caplog.text
+
+
+# --- clear_binding: what the answer key K-CB leaves open (L-S4b2) --------------------------------
+
+
+def test_a_clear_and_an_alias_edit_racing_both_commit_and_each_raises_the_version(
+    tmp_path: Path,
+) -> None:
+    """Key gap: the key checks one clear against one matching pass, not a clear against another
+    admin write. Two threads release together; both transactions must commit (no lost update)."""
+    desk, _ = _ready(tmp_path)
+    before = int(_query(tmp_path, "SELECT catalog_version FROM state")[0][0])
+    go, errors = threading.Event(), []
+
+    def run(action: Any) -> None:
+        try:
+            assert go.wait(5)
+            action()
+        except BaseException as error:  # noqa: BLE001 (handed to the test thread, not hidden)
+            errors.append(error)
+
+    threads = [
+        threading.Thread(target=run, args=(action,), daemon=True)
+        for action in (lambda: desk.set_aliases(_alias()), lambda: desk.clear_binding(KEY))
+    ]
+    for thread in threads:
+        thread.start()
+    go.set()
+    for thread in threads:
+        thread.join(5)
+    assert not any(thread.is_alive() for thread in threads)
+    assert errors == []
+    assert _query(tmp_path, "SELECT catalog_version FROM state") == [(before + 2,)]
+    assert _query(tmp_path, "SELECT name, borrower_name FROM aliases") == [(NORTHBRIDGE, KESTREL)]
+
+
+def test_a_clear_key_is_trimmed_and_one_over_the_length_limit_is_refused(tmp_path: Path) -> None:
+    """Key gap: the key only tries empty, blank, non-text and unencodable keys."""
+    from deploy_workflow.market_file import MarketFileError
+
+    desk, _ = _ready(tmp_path)
+    desk.set_aliases(_alias())
+    desk.admin_status(_issuers())
+    assert len(_identifiers(tmp_path)) > 0
+    with pytest.raises(MarketFileError):
+        desk.clear_binding("k" * 201)
+    assert len(_identifiers(tmp_path)) > 0
+    desk.clear_binding(f"  {KEY}  ")
+    assert _identifiers(tmp_path) == []

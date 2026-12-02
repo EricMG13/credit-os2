@@ -1092,6 +1092,9 @@ class CheckRunning(MarketFileError):
     """A check is already running (the HTTP layer answers 409)."""
 
 
+_RAISE_CATALOG_VERSION = "UPDATE state SET catalog_version = catalog_version + 1 WHERE id = 1"
+
+
 def _entry_text(value: object, what: str) -> str:
     if type(value) is not str:
         raise MarketFileError(f"Each {what} must be text.")
@@ -1519,7 +1522,18 @@ class RvDesk:
         with self._lock, closing(self._connect()) as db, _transaction(db, "BEGIN IMMEDIATE"):
             db.execute(delete)
             db.executemany(insert, rows)
-            db.execute("UPDATE state SET catalog_version = catalog_version + 1 WHERE id = 1")
+            db.execute(_RAISE_CATALOG_VERSION)
+
+    def clear_binding(self, issuer: object) -> None:
+        """Forget one issuer's stored binding (its `identifiers` rows and name inputs) and raise
+        `catalog_version`, in one transaction, so a match computed before the clear is overtaken
+        (P-4) and the next page matches the issuer again from its current names. An issuer with
+        nothing stored only raises the version. A refused key changes nothing."""
+        key = _entry_text(issuer, "issuer key")
+        with self._lock, closing(self._connect()) as db, _transaction(db, "BEGIN IMMEDIATE"):
+            db.execute("DELETE FROM identifiers WHERE issuer = ?", (key,))
+            db.execute("DELETE FROM name_inputs WHERE issuer = ?", (key,))
+            db.execute(_RAISE_CATALOG_VERSION)
 
     def set_mapping(self, rows: object) -> None:
         """Replace the tab -> BICS table. A refused table leaves the stored one as it was."""
