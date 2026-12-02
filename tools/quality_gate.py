@@ -70,6 +70,7 @@ class Finding:
     line: int
     code: str
     message: str
+    end_line: int = 0  # last line of a ruff finding's range; 0 or below ``line`` means one line
 
     def __str__(self) -> str:
         return f"{self.path}:{self.line}: {self.tool} {self.code} {self.message}"
@@ -321,7 +322,9 @@ def in_scope(finding: Finding, owned: dict[str, set[int]], context: dict[str, se
     file_level = finding.line <= 0 or (finding.tool == "ruff" and finding.code in FILE_LEVEL_CODES)
     if file_level and owned.get(finding.path):
         return True
-    if finding.line in owned.get(finding.path, set()):
+    mine = owned.get(finding.path, set())
+    last = finding.end_line if finding.tool == "ruff" else 0
+    if any(line in mine for line in range(finding.line, max(last, finding.line) + 1)):
         return True
     unresolved = finding.tool == "ruff" and finding.code.startswith("F")
     return unresolved and finding.line in context.get(finding.path, set())
@@ -379,9 +382,19 @@ def ruff_findings(root: Path, python: str, files: list[str]) -> list[Finding]:
             row["location"]["row"],
             row.get("code") or "syntax",
             row["message"],
+            _range_end(row),
         )
         for row in json.loads(done.stdout)
     ]
+
+
+def _range_end(row: dict[str, Any]) -> int:
+    """Last line a ruff finding covers; a range ending at column 1 stops on the line before."""
+    end = row.get("end_location") or {}
+    last = int(end.get("row") or 0)
+    if last > row["location"]["row"] and end.get("column") == 1:
+        last -= 1
+    return last
 
 
 def format_lines(root: Path, python: str, path: str) -> set[int]:
