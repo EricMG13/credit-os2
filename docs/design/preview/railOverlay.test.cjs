@@ -90,6 +90,12 @@ async function setState(page, expanded, pinned) {
   }
 }
 
+const topBandInside = (page, selector) =>
+  page.evaluate((sel) => {
+    const el = document.elementFromPoint(150, 20);
+    return Boolean(el && el.closest(sel));
+  }, selector);
+
 const hitInside = (page, selector) =>
   page.evaluate((sel) => {
     const el = document.elementFromPoint(150, 300);
@@ -126,6 +132,10 @@ for (const width of [1440, 1280, 1024]) {
             await hitInside(page, "nav.cs-rail"),
             "point (150,300) is not inside the rail",
           );
+          assert.ok(
+            await topBandInside(page, "nav.cs-rail"),
+            "point (150,20) in the top bar band is not inside the rail",
+          );
         },
       );
 
@@ -147,6 +157,10 @@ for (const width of [1440, 1280, 1024]) {
         assert.ok(
           await hitInside(page, "nav.cs-rail"),
           "point (150,300) is not inside the rail",
+        );
+        assert.ok(
+          await topBandInside(page, "nav.cs-rail"),
+          "point (150,20) in the top bar band is not inside the rail",
         );
       });
     } finally {
