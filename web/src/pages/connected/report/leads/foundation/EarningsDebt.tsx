@@ -20,6 +20,7 @@ import {
   barLayout,
   contiguous,
   dumbbellRows,
+  writtenChange,
   changeBadge,
   earningsReading,
   earningsTable,
@@ -569,12 +570,16 @@ function tableOf(data: EarningsAgainstDebt) {
     ),
     ...(data.leverage ? [changeBadge(data.leverage.values, data.comparison, "x", "leverage")] : []),
   ];
+  const written = [
+    ...data.measures.map((measure) => writtenChange(measure.values, data.comparison, data.unit)),
+    ...(data.leverage ? [writtenChange(data.leverage.values, data.comparison, "x")] : []),
+  ];
   return {
     ...table,
     rows: table.rows.map((row, at) => [
       ...row.slice(0, -1),
-      // No badge (an unlisted unit, or no printable change): the table's own written change.
-      badges[at]?.text.replace(PERIOD_TAG, "") ?? row.at(-1) ?? "Not stated",
+      // No badge (an unlisted unit, or no printable %): the change as written, no word, or "Not stated".
+      badges[at]?.text.replace(PERIOD_TAG, "") ?? written[at] ?? "Not stated",
     ]),
   };
 }

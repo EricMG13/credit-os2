@@ -87,6 +87,16 @@ export const pairNamed = (data: EarningsAgainstDebt) =>
 /** The stated change with its sign: "+1,355", "−6,585", "0". */
 const signedChangeText = (change: string) => signedText(group(change), Number(change));
 
+/** A series' printed change exactly as written, signed, with no direction or tone word; null if none. */
+export function writtenChange(
+  values: readonly PeriodCell[],
+  comparison: EarningsAgainstDebt["comparison"],
+  unit: string,
+) {
+  const change = printedChange(values, comparison, unit);
+  return change === null ? null : signedChangeText(change);
+}
+
 /** "up, better", "up, worse", "down", "unchanged": direction, and better or worse only from `tone()`. */
 function changeNote(key: string, change: string) {
   const judged = tone(key, change);
