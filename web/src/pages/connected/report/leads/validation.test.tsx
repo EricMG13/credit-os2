@@ -408,12 +408,8 @@ describe("ClearanceLead", () => {
   it("prints no count of issues: not as a figure, not in a label, not in the table view", () => {
     const { container } = render5(full());
     const tile = screen.getByRole("region", { name: "Clearance" });
-    // The only image is the status mark, named for its shape: no issue image, so no count label.
-    expect(
-      within(tile)
-        .queryAllByRole("img")
-        .map((img) => img.getAttribute("aria-label")),
-    ).toEqual(["half-filled circle"]);
+    // G-17: the status is a chip, not a named image: the tile has no image, so no count label.
+    expect(within(tile).queryAllByRole("img")).toEqual([]);
     expect(container.innerHTML).not.toMatch(
       /listed|Counted from|\d+ (?:issues|gaps|contradictions)/i,
     );
@@ -633,8 +629,9 @@ describe("only exact words get a mark", () => {
     expect(container.querySelector("[data-clearance]")?.textContent).toBe(
       "Accepted with restrictions",
     );
-    expect(container.querySelector('[data-shape="filled"]')).toBeNull();
-    expect(container.querySelector('[data-shape="ring"]')).not.toBeNull();
+    // G-17: the status is a chip; an unranked word is an outline chip, never the green one.
+    expect(container.querySelector('[data-clearance] [data-role="green"]')).toBeNull();
+    expect(container.querySelector('[data-clearance] [data-role="outline"]')).not.toBeNull();
   });
   it("sends an action or opening sentence that names a register id to Evidence", () => {
     const { container } = render5(
@@ -742,11 +739,12 @@ describe("round 4 status text", () => {
     expect(figureText()).toContain("This page could not read a clearance status.");
     expect(figureText()).not.toContain("Evidence is thin.");
   });
-  it("keeps the shape's name in the accessible name, not in the visible text", () => {
+  it("draws the status as a chip, with no shape name in the visible text", () => {
     const { container } = render5(full());
     const tile = screen.getByRole("region", { name: "Clearance" });
-    const mark = within(tile).getByRole("img", { name: "half-filled circle" });
-    expect(mark).toBeVisible();
+    // G-17: the status chip (amber for the half shape) replaces the named image.
+    const mark = tile.querySelector('[data-clearance] [data-role="amber"]');
+    expect(mark).toHaveTextContent(/^Restricted$/);
     // Visible text: everything but screen-reader-only spans, and SVG labels are not text.
     expect(container.textContent).not.toMatch(/half-filled circle|filled circle|struck circle/);
     for (const hidden of container.querySelectorAll(".sr-only"))
@@ -848,10 +846,13 @@ it("draws no module-written severity count in the clearance card, in either view
   const tile = () => screen.getByRole("region", { name: "Clearance" });
   const chips = () =>
     Object.fromEntries(
-      [...tile().querySelectorAll("dt")].map((dt) => [
-        dt.textContent.trim(),
-        dt.nextElementSibling?.textContent.trim(),
-      ]),
+      // G-17: the counts are chips ("Critical 1"), not dt/dd rows.
+      within(tile())
+        .getAllByRole("button", { name: /^(?:Critical|Material|Minor|Scope limit)\s*\d+$/ })
+        .map((chip): [string, string] => {
+          const [, word = "", count = ""] = /^(.*?)\s*(\d+)$/.exec(chip.textContent.trim()) ?? []; // G-17
+          return [word, count];
+        }),
     );
   const clean = () => {
     expect(tile().textContent).not.toMatch(/(critical|material|minor) issues:\s*\d/i);

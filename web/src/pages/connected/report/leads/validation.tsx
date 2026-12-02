@@ -1,9 +1,19 @@
-import { useId } from "react";
+import { useId, useState } from "react";
+import { StatusChip, type PastelRole } from "@/components/kit/StatusChip";
+import { TraceDrawer } from "@/pages/library/parts/TraceDrawer";
+import { localTrace } from "@/pages/library/parts/TraceParts";
 import { moduleName } from "../../api";
 import { GapPattern } from "../overview/figureParts";
 import { PublishedSource } from "../PublishedTrace";
 import { Tile } from "../overview/Tile";
-import { gapCounts, readGaps, wroteGapSource } from "../gapReader";
+import {
+  gapCounts,
+  readGaps,
+  registerGapRows,
+  wroteGapSource,
+  type GapReaderSeverity,
+  type RegisterGapRow,
+} from "../gapReader";
 import { slotSections } from "./foundation/financialSlots";
 import { FigureTile, GapTile } from "./kit/LeadFrame";
 import { GapChip } from "./kit/marks/GapSlot";
@@ -28,30 +38,14 @@ import {
   type Shape,
 } from "./validationData";
 
-const WORD: Record<Shape, string> = {
-  filled: "filled circle",
-  half: "half-filled circle",
-  slash: "struck circle",
-  ring: "empty circle",
-};
-
 /** A status as a shape: the word always sits beside it. */
-function StatusMark({
-  shape,
-  size = 16,
-  named = false,
-}: {
-  shape: Shape;
-  size?: number;
-  /** The mark is the status's only shape: it is an image with the shape's name (not visible text). */
-  named?: boolean;
-}) {
+function StatusMark({ shape, size = 16 }: { shape: Shape; size?: number }) {
   return (
     <svg
       viewBox="0 0 16 16"
       width={size}
       height={size}
-      {...(named ? { role: "img", "aria-label": WORD[shape] } : { "aria-hidden": true })}
+      aria-hidden="true"
       data-shape={shape}
       className="flex-none"
     >
@@ -293,7 +287,20 @@ type ClearanceRow = {
 };
 
 const CLEARANCE_TABLE = "Clearance status, issues and module integrity";
-const COUNTED = ["Critical", "Material", "Minor"] as const;
+/** O-7: all four severities, always drawn once a gap source was read; a zero is drawn as 0. */
+const COUNTED: readonly GapReaderSeverity[] = ["Critical", "Material", "Minor", "Scope limit"];
+const SEVERITY_ROLE: Record<GapReaderSeverity, PastelRole> = {
+  Critical: "red",
+  Material: "amber",
+  Minor: "grey",
+  "Scope limit": "grey",
+};
+const STATUS_ROLE: Record<Shape, PastelRole | null> = {
+  filled: "green",
+  half: "amber",
+  slash: "red",
+  ring: null,
+};
 
 /** The severity, kind and written subject, with the register row's source. */
 const issueRows = (found: Issues): ClearanceRow[] =>
@@ -355,7 +362,8 @@ function clearanceSlot(props: LeadProps): ModuleSlotContent {
   const integrity = moduleIntegrity(entry);
   // The counts are the gap reader's rows by severity. A module that wrote no gap source has no
   // count (missing is not zero); a count the module wrote is never drawn.
-  const read = wroteGapSource(entry) ? gapCounts(readGaps([entry])) : null;
+  const gapRows = wroteGapSource(entry) ? readGaps([entry]) : null;
+  const read = gapRows ? gapCounts(gapRows) : null;
   const counts = read
     ? COUNTED.map((severity) => ({ severity, value: String(read[severity]) }))
     : [];
@@ -424,21 +432,16 @@ function clearanceSlot(props: LeadProps): ModuleSlotContent {
         source="the clearance status"
         {...table}
       >
-        {verdict ? (
-          <ClearanceStatus verdict={verdict} href={href} />
-        ) : (
-          <GapChip reason={statusReason} />
-        )}
-        {counts.length > 0 && (
-          <dl className="flex flex-wrap gap-x-6 gap-y-2">
-            {counts.map(({ severity, value }) => (
-              <div key={severity} className="flex items-center gap-2">
-                <dt className="text-small text-text-small-strong">{severity}</dt>
-                <dd className="text-small font-medium text-text-primary tabular-nums">{value}</dd>
-              </div>
-            ))}
-          </dl>
-        )}
+        <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-6 gap-y-3">
+          <div className="min-w-0 flex-1">
+            {verdict ? (
+              <ClearanceStatus verdict={verdict} href={href} />
+            ) : (
+              <GapChip reason={statusReason} />
+            )}
+          </div>
+          {gapRows && <SeverityChips rows={registerGapRows(gapRows)} />}
+        </div>
         <IssueList found={found} notes={notes} href={href} />
         {integrity && (
           <div className="flex flex-col gap-2 border-t border-border-hairline pt-4">
@@ -467,6 +470,42 @@ function clearanceSlot(props: LeadProps): ModuleSlotContent {
   };
 }
 
+/** O-7 chips: the gap reader's count by severity; pressing one opens the pane on that severity's gaps. */
+function SeverityChips({ rows }: { rows: readonly RegisterGapRow[] }) {
+  const [open, setOpen] = useState<GapReaderSeverity | null>(null);
+  const shown = open === null ? [] : rows.filter(({ severity }) => severity === open);
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2" aria-label="Gaps by severity" role="group">
+        {COUNTED.map((severity) => (
+          <StatusChip
+            key={severity}
+            role={SEVERITY_ROLE[severity]}
+            count={rows.filter((row) => row.severity === severity).length}
+            onPress={() => {
+              setOpen(severity);
+            }}
+          >
+            {severity}
+          </StatusChip>
+        ))}
+      </div>
+      {open !== null && (
+        <TraceDrawer
+          trace={{
+            ...localTrace(`${open} gaps`, { gaps: shown.map(({ reason }) => reason) }),
+            statement: shown.length ? "" : `No ${open} gaps are listed.`,
+          }}
+          isOpen
+          onClose={() => {
+            setOpen(null);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
 function ClearanceStatus({
   verdict,
   href,
@@ -477,13 +516,14 @@ function ClearanceStatus({
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <div className="flex min-w-0 items-center gap-3">
-        {verdict.shape && <StatusMark shape={verdict.shape} size={32} named />}
-        <div className="flex min-w-0 flex-col">
-          <p className="text-h2 text-text-primary wrap-anywhere" data-clearance={verdict.status}>
-            {verdict.status}
-          </p>
-          {verdict.scope && <p className="text-caption text-text-tertiary">{verdict.scope}</p>}
-        </div>
+        {verdict.status && (
+          <span data-clearance={verdict.status}>
+            <StatusChip role={verdict.shape ? STATUS_ROLE[verdict.shape] : null}>
+              {verdict.status}
+            </StatusChip>
+          </span>
+        )}
+        {verdict.scope && <p className="text-caption text-text-tertiary">{verdict.scope}</p>}
       </div>
       {verdict.evaluated && (
         <p className="text-caption text-text-small-strong wrap-anywhere">
