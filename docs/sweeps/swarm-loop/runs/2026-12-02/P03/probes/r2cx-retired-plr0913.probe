@@ -1,0 +1,9 @@
+"""Ruff-gate probe: exits 1 while PLR0913 findings remain in cp2a cp2d cp2e (baseline in refactoring-baseline.md)."""
+import subprocess, sys
+FILES = "cp2a cp2d cp2e".split()
+CODES = tuple("PLR0913".split())
+r = subprocess.run(["uv", "run", "ruff", "check", "--config", "tools/ruff-gate.toml", "--output-format", "concise",
+                    *[f"src/deploy_workflow/owners/{f}.py" for f in FILES]], capture_output=True, text=True)
+hits = [l for l in r.stdout.splitlines() if any(f" {c} " in l for c in CODES)]
+print(len(hits), "findings"); print("\n".join(hits))
+sys.exit(1 if hits else 0)

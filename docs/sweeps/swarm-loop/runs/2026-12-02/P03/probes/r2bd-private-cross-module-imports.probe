@@ -1,0 +1,17 @@
+"""Count private (_name) imports made by owned P03 modules from other modules; exit 1 while > 0."""
+import ast
+import pathlib
+import sys
+
+OWNED = "blank cp0_attachments cp2 cp2a cp2d cp2e cpdr cpl10 page_unit period_basis valuation_basis".split()
+base = pathlib.Path("src/deploy_workflow/owners")
+found = []
+for name in OWNED:
+    for node in ast.walk(ast.parse((base / f"{name}.py").read_text())):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            found += [(name, node.lineno, node.module, a.name) for a in node.names
+                      if a.name.startswith("_") and not a.name.startswith("__")]
+for f in found:
+    print("private import:", *f)
+print(f"count={len(found)} target=0")
+sys.exit(1 if found else 0)
