@@ -22,10 +22,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: uv run python tools/quality_gate.py --checks imports
 
-  fast-tests:
-    name: fast tests and page logic
+  fast-tests-shard:
+    name: fast tests shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,9 +47,26 @@ jobs:
       # under CI=true they fail, not skip, when it is missing.
       - run: npm --prefix web ci
       - name: pytest (known failures deselected)
+        env:
+          PYTEST_SHARD_INDEX: ${{ matrix.shard }}
+          PYTEST_SHARD_TOTAL: 6
         run: |
           deselect=$(sed -e 's/#.*//' -e '/^\s*$/d' tests/known-failures.txt | awk '{print "--deselect=" $1}')
-          uv run pytest -q -p no:cacheprovider -m "not live and not browser and not slow" $deselect tests proof/test_launcher.py
+          uv run pytest -q -p no:cacheprovider --durations=15 -m "not live and not browser and not slow" $deselect tests proof/test_launcher.py
+
+  fast-tests:
+    name: fast tests and page logic
+    needs: fast-tests-shard
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: every shard passed
+        env:
+          SHARDS: ${{ needs.fast-tests-shard.result }}
+        run: |
+          echo "fast-tests-shard result: $SHARDS"
+          [[ "$SHARDS" == "success" ]]
 
   web:
     name: connected application (lint, types, tests, build)

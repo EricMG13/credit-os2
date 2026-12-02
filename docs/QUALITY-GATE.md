@@ -105,8 +105,10 @@ npm --prefix web test
 ```
 
 - `checks.yml`, on every pull request and by hand: the changed-code gate and the import
-  direction above; and the fast tests (`-m "not live and not browser"`, the files listed in the
-  workflow) with the known failures in `tests/known-failures.txt` deselected. The fast tests include the connected server's (`tests/test_react_*.py`) and the
+  direction above; and the fast tests (`-m "not live and not browser and not slow"` over `tests proof/test_launcher.py`)
+  with the known failures in `tests/known-failures.txt` deselected. They run as six parallel shards
+  (`PYTEST_SHARD_INDEX`/`PYTEST_SHARD_TOTAL`, hook in `tests/conftest.py`), and the job "fast tests
+  and page logic" passes only when every shard passed; locally, with no such variable, nothing is sharded. The fast tests include the connected server's (`tests/test_react_*.py`) and the
   synthetic end-to-end run (`proof/test_launcher.py`). The Signal backend's tests
   (`tests/test_signal_*.py`) run there with the web dependencies installed (`npm --prefix web ci`),
   because each snapshot they build is read by the real React reader; under `CI=true` a missing
