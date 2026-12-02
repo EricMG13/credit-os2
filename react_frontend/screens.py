@@ -509,6 +509,7 @@ def _evaluate_pass(  # noqa: PLR0913 - one shared pass, its streaks and its two 
     now: datetime,
     only_new: bool,
     streaks: dict[str, FailureStreak],
+    skipped: dict[str, str] | None = None,
 ) -> tuple[int, bool]:
     """The notifications stored, and whether any screen failed.
 
@@ -518,12 +519,18 @@ def _evaluate_pass(  # noqa: PLR0913 - one shared pass, its streaks and its two 
     screen. That screen keeps its stored state. This is a documented, logged fail-open. A
     screen's recovery is logged only when that screen itself was evaluated; a screen left alone
     (`only_new` with a baseline) is neither failed nor recovered. `streaks` is pruned to the
-    screens listed now."""
+    screens listed now. A screen skipped for want of an input is logged once per reason in `skipped`
+    (logged again only when the reason changes or after the screen has evaluated), in full and
+    `only_new` passes alike."""
     if reply is None:
         return 0, False
     listed = store.to_evaluate()
-    for gone in set(streaks) - {item["screen"]["id"] for item in listed}:
+    told = {} if skipped is None else skipped  # each screen's last logged skip reason
+    listed_ids = {item["screen"]["id"] for item in listed}
+    for gone in set(streaks) - listed_ids:
         del streaks[gone]
+    for gone in set(told) - listed_ids:
+        del told[gone]
     stored = 0
     failed = False
     for item in listed:
@@ -534,9 +541,9 @@ def _evaluate_pass(  # noqa: PLR0913 - one shared pass, its streaks and its two 
         try:
             found = evaluate(item["screen"], reply, news, item["baseline"], now)
             if found is None:
-                if not only_new:
-                    _log_skip(screen_id, item["screen"], reply, news)
+                _log_skip(screen_id, item["screen"], reply, news, told)
             else:
+                told.pop(screen_id, None)
                 state, notes = found
                 if store.record_evaluation(screen_id, item["revision"], state, notes, now):
                     stored += len(notes)
@@ -554,21 +561,30 @@ def _log_skip(
     screen: Mapping[str, Any],
     reply: Mapping[str, Any],
     news: Mapping[str, Any] | None,
+    told: dict[str, str] | None = None,
 ) -> None:
-    """Log, once per full pass, why `evaluate` left a screen alone: its market or Signal input
-    is not available. A skip is not a failure (no streak entry, the pass stays clean)."""
+    """Log why `evaluate` left a screen alone: its market or Signal input is not available. A
+    skip is not a failure (no streak entry, the pass stays clean). WARNING when the market store
+    could not be read; INFO when an input is simply not there yet (no market read, no Signal
+    news). With `told` (screen id -> the last reason logged), a reason already logged for the
+    screen is not logged again."""
     filters, notify = screen["filters"], screen["notify"]
     reasons = []
+    level = logging.INFO
     if _needs_market(filters) and _no_market(reply):
-        why = (
-            "the market store could not be read"
-            if reply.get("marketError")
-            else "no market read is available"
-        )
-        reasons.append(f"it needs market data; {why}")
+        if reply.get("marketError"):
+            level = logging.WARNING
+            reasons.append("it needs market data; the market store could not be read")
+        else:
+            reasons.append("it needs market data; no market read is available")
     if (filters["news7d"] or notify["news"]) and news is None:
         reasons.append("it needs Signal news; none is available")
-    _LOGGER.warning("Screen %s was not evaluated: %s.", screen_id, "; ".join(reasons))
+    reason = "; ".join(reasons)
+    if told is not None:
+        if told.get(screen_id) == reason:
+            return
+        told[screen_id] = reason
+    _LOGGER.log(level, "Screen %s was not evaluated: %s.", screen_id, reason)
 
 
 class Evaluator:
@@ -590,6 +606,7 @@ class Evaluator:
         self._worker: threading.Thread | None = None
         self._failures = FailureStreak(_LOGGER)  # the loop's passes
         self._screen_failures: dict[str, FailureStreak] = {}  # one per screen id
+        self._skips: dict[str, str] = {}  # each screen's last logged skip reason
 
     def tick(self) -> int:
         """Evaluate when the fingerprint changed since the last clean pass; the notifications
@@ -607,11 +624,17 @@ class Evaluator:
                     return 0
                 reply, news = self._build()
                 return _evaluate_pass(
-                    self._store, reply, news, self._clock(), True, self._screen_failures
+                    self._store,
+                    reply,
+                    news,
+                    self._clock(),
+                    True,
+                    self._screen_failures,
+                    self._skips,
                 )[0]
             reply, news = self._build()
             stored, failed = _evaluate_pass(
-                self._store, reply, news, self._clock(), False, self._screen_failures
+                self._store, reply, news, self._clock(), False, self._screen_failures, self._skips
             )
             self._seen = None if failed else fingerprint
             return stored

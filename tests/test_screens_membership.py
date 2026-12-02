@@ -827,6 +827,14 @@ def test_a_pass_that_evaluates_nothing_is_not_a_recovery(
 # ---- OI-14: screens keep running through a market-store outage
 
 
+class _Hour(datetime):
+    """`datetime` with the clock pinned, as `probe` reads the hour from it."""
+
+    @classmethod
+    def now(cls, tz: Any = None) -> Any:
+        return NOW
+
+
 class _Outage:
     """The real `screens.Sources`/`Evaluator` wiring; the market read time raises while `down`
     (the call is patched to raise), coverage then sends `market: None` with `marketError` as
@@ -838,6 +846,7 @@ class _Outage:
         self.members = ["a", "b"]
         self.news: dict[str, Any] = {}
         monkeypatch.setattr(screens, "signal_news", lambda *_: self.news)
+        monkeypatch.setattr(screens, "datetime", _Hour)  # an hour boundary cannot change the print
 
         def read_at() -> str | None:
             if self.down:
@@ -969,3 +978,72 @@ def test_an_outage_that_starts_notifies_nothing_for_a_market_screen(
     world.down = True
     assert world.evaluator.tick() == 0
     assert world.messages() == []
+
+
+def _levels_of(caplog: pytest.LogCaptureFixture, screen_id: str) -> list[int]:
+    return [r.levelno for r in caplog.records if screen_id in r.getMessage()]
+
+
+def test_a_skip_is_a_warning_only_when_the_market_store_could_not_be_read(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    market, news = _market_screen(), _news_screen()
+    both = {**_news_screen(), "filters": _market_screen()["filters"]}
+    cases: list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any] | None]] = [
+        ("m1", market, {"market": None, "marketError": "market data unavailable"}, {}),
+        ("m2", market, {"market": None}, {}),
+        ("m3", market, {"market": {"readAt": None}}, {}),
+        ("n1", news, {"market": None}, None),
+        ("b1", both, {"market": None, "marketError": "market data unavailable"}, None),
+    ]
+    for screen_id, screen, reply, found in cases:
+        screens._log_skip(screen_id, screen, reply, found)
+    want = {
+        "m1": logging.WARNING, "m2": logging.INFO, "m3": logging.INFO,
+        "n1": logging.INFO, "b1": logging.WARNING,
+    }  # fmt: skip
+    assert {k: _levels_of(caplog, k) for k in want} == {k: [v] for k, v in want.items()}
+
+
+def test_a_skip_reason_is_logged_once_while_another_screen_keeps_failing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    world = _Outage(tmp_path, monkeypatch)
+    market_id = world.add("M", _market_screen())
+    failing = world.add("F", _screen())
+    world.evaluator.tick()
+    real = world.store.record_evaluation
+
+    def record(screen_id: str, *args: Any, **kwargs: Any) -> Any:
+        if screen_id == failing:
+            raise sqlite3.OperationalError("disk I/O error")  # the call is patched to raise
+        return real(screen_id, *args, **kwargs)
+
+    monkeypatch.setattr(world.store, "record_evaluation", record)
+    world.down = True
+    caplog.set_level(logging.DEBUG)
+    caplog.clear()
+    for _ in range(5):  # F fails, so every tick is a full pass
+        world.evaluator.tick()
+    assert len(_levels_of(caplog, market_id)) == 1
+
+
+def test_a_market_screen_created_during_an_outage_has_its_skip_logged_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    world = _Outage(tmp_path, monkeypatch)
+    world.add("N", _news_screen())
+    world.news = _story(1)
+    world.evaluator.tick()
+    world.down = True
+    world.evaluator.tick()
+    new_id = world.add("M2", _market_screen())
+    caplog.set_level(logging.DEBUG)
+    caplog.clear()
+    for _ in range(5):  # only_new passes: the new screen has no baseline
+        world.evaluator.tick()
+    assert _levels_of(caplog, new_id) == [logging.WARNING]
+    world.down = False
+    world.evaluator.tick()
+    assert world.messages() == []  # baselined on recovery, nothing invented
