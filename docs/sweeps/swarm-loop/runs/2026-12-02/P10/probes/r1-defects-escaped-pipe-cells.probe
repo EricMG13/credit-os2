@@ -1,0 +1,23 @@
+"""r1-defects (code-only inconsistency): source.source_table_cells splits on unescaped pipes but
+keeps the escape backslash in the cell ("a\\|b"), while the launcher's reader
+(handoff_delivery.table_cells) and cashflow.table_cells both read it as the text "a|b". The same
+handoff table is drawn two ways. Offline, synthetic row."""
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "src"))
+from deploy_workflow.credit_os import cashflow, source
+from deploy_workflow import handoff_delivery as hd
+
+row = r"| Senior a\|b notes | 10 |"
+got = {
+    "source.source_table_cells": source.source_table_cells(row),
+    "cashflow.table_cells": cashflow.table_cells(row),
+    "handoff_delivery.table_cells": hd.table_cells(1, row),
+}
+for name, cells in got.items():
+    print(name, "->", cells)
+distinct = {tuple(v) for v in got.values()}
+print("FAIL" if len(distinct) > 1 else "PASS", "readers agree:", len(distinct) == 1)
+sys.exit(1 if len(distinct) > 1 else 0)
