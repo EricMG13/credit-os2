@@ -4,4 +4,4 @@
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | quality | 1 | execute, inventory, journeys, hostile input | 4 finders, 8 findings (5 groups) | 4 (1 cross-section) | 5 rows | 0 | 0 | 1 (V5-Q03) | 2 (V5-Q04, V5-Q05) | 20:44 | 20:57 | builder 1, finders 4, validator 1 |
 | quality | 2 | data and ordering, operations, test strength (only 3 eligible: no lens repeats consecutively) | 3 finders, 9 findings (8 groups) | 9 (2 cross-section) | 9 rows | 0 | 0 | 2 (V5-Q06, V5-Q07) | 0 | 21:00 | 22:37 | finders 3, validator 1 |
-| quality | 3 | execute, inventory, journeys, hostile input (focus on least-examined modules) | 4 finders, 2 findings | 1 | 1 row (V5-Q15) | 0 | 1 (V1 -> V5-Q05) | 0 | 0 | 22:38 | 23:10 | finders 4, validator 1 |
+| quality | 3 | execute, inventory, journeys, hostile input (focus on least-examined modules) | 4 finders, 2 findings | 1 | 1 row (V5-Q15) | 0 | 1 (V1 -> V5-Q05) | 0 | 0 | 22:38 | 22:47 | finders 4, validator 1 |
