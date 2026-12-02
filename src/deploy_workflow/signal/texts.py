@@ -1,4 +1,4 @@
-"""Display-text helpers every Signal view module shares: dates, ages, counts, initials, error text.
+"""Display-text helpers Signal views share: dates, ages, counts, initials, monograms, error text.
 
 A leaf module (it imports nothing from the Signal package), so ``snapshot`` and the view modules
 it calls can all import it. Dates and the day boundaries behind "yesterday" are UTC.
