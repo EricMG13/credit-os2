@@ -1,0 +1,29 @@
+"""q2-data: run_script_checks keeps accepted[-1] of records sorted by (attempt, request-folder
+name). Two request folders holding the same attempt number with different records for the delivered
+handoff are both "mine"; the folder NAME then decides which record the Evidence page shows, although
+check_files' own docstring says no file time or name decides anything and the sibling rule (two
+differing records in one folder) shows nothing and names the issue. Offline, tmp dirs."""
+import hashlib, json, sys, tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "src"))
+from deploy_workflow.credit_os.evidence import run_script_checks
+
+digest = hashlib.sha256(b"delivered handoff").hexdigest()
+run_dir = Path(tempfile.mkdtemp()) / "run"
+for folder, status in (("req-a", "agreed"), ("req-b", "disagreed")):
+    d = run_dir / "requests" / "CP-2" / folder
+    d.mkdir(parents=True)
+    (d / "1.method-checks.json").write_text(json.dumps(
+        {"response_sha256": digest, "scripts": {},
+         "checks": [{"status": status, "figure": "Revenue", "register": "R1"}]}))
+run = {"folder": "run", "modules": {"CP-2": {"outputs": ["o"]}}}
+issues: list[str] = []
+found = run_script_checks(run_dir, run, {"o": {"sha256": digest}}, issues)
+shown = [(f["module"], f["outcomes"][0]["status"]) for f in found]
+print("shown:", shown, "| issues:", issues)
+bad = bool(found) and not issues
+print("expected: two differing records of the delivered write for one attempt are ambiguous: none shown, an issue names it")
+print("FAIL" if bad else "PASS")
+sys.exit(1 if bad else 0)

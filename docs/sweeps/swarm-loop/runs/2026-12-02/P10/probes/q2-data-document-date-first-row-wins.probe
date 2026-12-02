@@ -1,0 +1,27 @@
+"""q2-data: evidence.document_dates (and run_evidence's cross-module dates.setdefault) keep the FIRST
+date recorded for a file. When one handoff (or two modules) record different Document dates for the same
+file, the result depends only on row/module order and the other date vanishes with no issue; swapping the
+two rows swaps the date the Evidence page shows. Expected: the outcome does not depend on row order (a
+conflict is not silently resolved). Oracle: AGENTS.md (preserve dates and source identities; a gap stays
+an explicit gap). Offline."""
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "src"))
+from deploy_workflow.credit_os.store import structured
+from deploy_workflow.credit_os.evidence import document_dates
+
+def dates(first, second):
+    md = (f"# T\n\n## Sources\n\n| Source | Document date |\n|---|---|\n| b.pdf | {first} |\n| b.pdf | {second} |\n").encode()
+    sections, problem = structured(md, False)
+    assert problem is None, problem
+    return document_dates(sections)
+
+one, two = dates("2025-01-01", "2024-01-01"), dates("2024-01-01", "2025-01-01")
+print("rows (2025, 2024) ->", one)
+print("rows (2024, 2025) ->", two)
+bad = one != two
+print("expected: identical results whichever row comes first")
+print("FAIL" if bad else "PASS")
+sys.exit(1 if bad else 0)
