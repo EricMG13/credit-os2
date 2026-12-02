@@ -174,12 +174,13 @@ test("every class in src has a rule in the built stylesheets", () => {
       `${folder} is missing: run \`npm run build\` before test:scripts`,
     );
   }
-  const files = folders.flatMap((folder) =>
-    readdirSync(folder)
+  const files = folders.flatMap((folder) => {
+    const found = readdirSync(folder)
       .filter((name) => name.endsWith(".css"))
-      .map((name) => path.join(folder, name)),
-  );
-  assert.ok(files.length > 0, "no .css file under dist/assets or dist/connected-assets");
+      .map((name) => path.join(folder, name));
+    assert.ok(found.length > 0, `no .css file in ${folder}: run \`npm run build\``);
+    return found;
+  });
   const css = files.map((file) => readFileSync(file, "utf8")).join("\n");
   assert.deepEqual(classProblems(path.join(web, "src"), css, NOT_CLASSES), []);
 });
