@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""Private (_x) names imported across modules from OWNED earnings/earnings_workflow/financial_workflow/credit_os.
+Exit 1 while any module under src/ other than the owner imports one."""
+import ast, pathlib, sys
+root = pathlib.Path(__file__).resolve().parents[7]
+owned = ("deploy_workflow.earnings", "deploy_workflow.earnings_workflow", "deploy_workflow.financial_workflow", "deploy_workflow.credit_os")
+hits = []
+for p in (root / "src").rglob("*.py"):
+    for n in ast.walk(ast.parse(p.read_text())):
+        if isinstance(n, ast.ImportFrom) and n.module and any(n.module == o or n.module.startswith(o + ".") for o in owned):
+            for a in n.names:
+                if a.name.startswith("_") and not a.name.startswith("__"):
+                    hits.append(f"{p.relative_to(root)}:{n.lineno} {n.module}.{a.name}")
+print(*hits, sep="\n"); print(len(hits), "private cross-module imports")
+sys.exit(1 if hits else 0)

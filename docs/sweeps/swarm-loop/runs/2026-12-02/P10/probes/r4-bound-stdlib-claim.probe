@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+"""store.py says it and its siblings import only the standard library; measure the truth.
+Exit 1 while the docstring claims stdlib-only and the import pulls non-stdlib packages."""
+import subprocess, sys, pathlib, ast
+root = pathlib.Path(__file__).resolve().parents[7]
+doc = ast.get_docstring(ast.parse((root / "src/deploy_workflow/credit_os/store.py").read_text())) or ""
+claims = "only the standard library" in " ".join(doc.split())
+code = ("import sys;b=set(sys.modules);import deploy_workflow.credit_os.store;"
+        "n={m.split('.')[0] for m in set(sys.modules)-b};"
+        "print(sorted(m for m in n if m not in sys.stdlib_module_names and not m.startswith('_')))")
+out = subprocess.run(["uv", "run", "python", "-c", code], cwd=root, capture_output=True, text=True, timeout=250).stdout.strip().splitlines()[-1]
+print("claims stdlib-only:", claims, "| non-stdlib loaded:", out)
+sys.exit(1 if claims and out != "[]" else 0)
