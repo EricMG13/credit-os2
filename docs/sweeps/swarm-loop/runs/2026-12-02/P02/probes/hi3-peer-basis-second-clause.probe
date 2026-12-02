@@ -1,0 +1,30 @@
+"""cp1c._basis (cp1c.py:366-375) accepts a Basis line carrying a second currency or a second
+scale clause after the supported pair; cp1d._states_basis (cp1d.py:495-514) refuses the same line.
+Oracle: AGENTS.md 'Preserve ... quantity family, currency'; a peer table whose Basis line states
+both 'amounts in millions' and 'amounts in thousands' (or two currencies) has an ambiguous unit,
+and the sibling module's docstring says that line 'is not the run's basis (fail closed)'."""
+import sys
+from deploy_vii.contracts import Source, Span
+from deploy_workflow.owners import cp1c, cp1d
+
+bad = []
+for basis in (
+    "peers; USD; amounts in millions; amounts in thousands",
+    "peers; USD; amounts in millions; EUR",
+    "peers; EUR; USD; amounts in millions",
+):
+    line = f"Basis: {basis}"
+    rows = ["Issuer Co  2025-12-31  100  20  50  5  10", "PeerA  2025-12-31  100  20  50  5  10"]
+    text = "\n".join([line, cp1c.P1_HEADER, *rows])
+    src = Source(source_id="peers", name="p", status="ready", sha256="a" * 64,
+                 spans=(Span(locator="page:1", text=text),), media_type="text/plain")
+    try:
+        sheet = cp1c.parse_peer_source(src, issuer_name="Issuer Co")
+        c1c = f"accepted as {sheet.currency} {sheet.unit}"
+    except cp1c.PeerTableError as e:
+        c1c = f"refused ({e})"
+    print(f"{basis!r}: cp1c {c1c}")
+    if c1c.startswith("accepted"):
+        bad.append(basis)
+print("expected: all three refused (Peer table not found)")
+sys.exit(1 if bad else 0)

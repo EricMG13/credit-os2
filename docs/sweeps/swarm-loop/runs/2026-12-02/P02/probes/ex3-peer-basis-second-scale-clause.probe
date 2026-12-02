@@ -1,0 +1,30 @@
+import sys
+from deploy_vii.contracts import Source, Span
+from deploy_workflow.owners import cp1c, cp1d
+
+H = cp1c.P1_HEADER
+rows = ["Issuer Co  2025-09-30  200.0  50.0  150.0  10.0  30.0",
+        "P1  2025-09-30  100.0  20.0  60.0  5.0  8.0"]
+bad = 0
+for basis in ["Basis: USD; amounts in millions; amounts in thousands",
+              "Basis: USD; amounts in millions; EUR"]:
+    text = "\n".join([basis, H, *rows])
+    src = Source(source_id="peers", name="p", status="ready", sha256="a" * 64,
+                 spans=(Span(locator="page:1", text=text),))
+    try:
+        sheet = cp1c.parse_peer_source(src, issuer_name="Issuer Co")
+        got = f"accepted as {sheet.currency} {sheet.unit}"
+        bad += 1
+    except cp1c.PeerTableError as e:
+        got = f"refused: {e}"
+    # sibling cp1d.parse_bridge refuses the same shape (fail closed on a second scale/currency clause)
+    bl = cp1d.DEFAULT_BASIS.bridge_basis_line + ";" + basis[len("Basis:"):]
+    bt = "\n".join([bl, cp1d._HEADER, "Run-rate savings  Saving  Claimed  30.0",
+                    "Total proposed adjustments  30.0", "Management financing-case EBITDA  540.0"])
+    sib = cp1d.parse_bridge([bt])
+    ok = cp1d.parse_bridge([bt.replace("; amounts in thousands", "").replace("; EUR", "")])
+    assert ok is not None, "control: clean basis line must parse"
+    print(f"line {basis!r}: cp1c {got}; cp1d.parse_bridge sibling -> {'refused' if sib is None else 'accepted'}"
+          "; expected: refused (a line stating a second unit/currency is not the run's basis; "
+          "cp1d._states_basis docstring, AGENTS.md exact units)")
+sys.exit(1 if bad else 0)

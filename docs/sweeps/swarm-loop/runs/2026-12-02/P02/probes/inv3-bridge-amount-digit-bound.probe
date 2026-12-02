@@ -1,0 +1,19 @@
+"""parse_bridge docstring (cp1d.py:519-532) and the file's own text say an amount is 'a decimal of at
+most 38 digits'; _bridge_amount actually applies financial_contracts.Number (|x|<1e18, 28 digits).
+code-only: internal inconsistency between the docstring and the behaviour."""
+import sys
+from deploy_workflow.owners import cp1d
+
+D = cp1d.DEFAULT_BASIS
+basis = f"{D.bridge_basis_line}; {D.currency}; amounts in millions"
+def page(amount):
+    return "\n".join([basis, cp1d._HEADER, f"Run-rate saving  Saving  Proposed  {amount}"])
+bad = []
+for digits in (18, 28, 29, 38):
+    amount = "1" * digits
+    got = cp1d.parse_bridge([page(amount)], D.bridge_basis_line, D.currency)
+    print(f"{digits}-digit integer amount ->", "parsed" if got else "None (table not found)")
+    if got is None:
+        bad.append(digits)
+print("expected (docstring: at most 38 digits): all parsed; refused:", bad)
+sys.exit(1 if bad else 0)

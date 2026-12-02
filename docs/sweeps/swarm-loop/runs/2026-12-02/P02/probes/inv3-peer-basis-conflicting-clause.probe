@@ -1,0 +1,30 @@
+"""cp1c._basis (cp1c.py:366-375) accepts a single Basis line that also states a conflicting scale or a
+second currency, and reads the amounts as USD millions. cp1d._states_basis (cp1d.py:~470) for the
+same page:1 Basis-line grammar refuses exactly these (second scale clause; second ISO currency).
+Oracle: AGENTS.md 'Preserve ... units, currency'; cp1c._basis docstring (a conflicting currency or
+scale line is refused, S05-A06); cp1d parse_bridge key rows F22/T246 (second currency clause -> not found)."""
+import sys
+from deploy_vii.contracts import Source, Span
+from deploy_workflow.owners import cp1c
+
+H = cp1c.P1_HEADER
+ROWS = ["Issuer  2025-12-31  100.0  20.0  50.0  5.0  10.0", "PeerA  2025-12-31  100.0  20.0  50.0  5.0  10.0"]
+
+def read(basis):
+    src = Source(source_id="peers", name="peers", status="ready", sha256="a" * 64, extraction_status="complete",
+                 spans=(Span(locator="page:1", text="\n".join([basis, H, *ROWS])),))
+    try:
+        s = cp1c.parse_peer_source(src, issuer_name="Issuer", currency="USD")
+        return f"accepted as {s.currency} {s.unit}"
+    except cp1c.PeerTableError as e:
+        return f"refused ({e})"
+
+bad = 0
+for basis in ("Basis: USD; amounts in millions; amounts in thousands",
+              "Basis: amounts in thousands; USD; amounts in millions",
+              "Basis: USD; amounts in millions; EUR",
+              "Basis: EUR; USD; amounts in millions"):
+    got = read(basis)
+    print(f"{basis!r}: {got}   (expected: refused)")
+    bad += got.startswith("accepted")
+sys.exit(1 if bad else 0)

@@ -1,0 +1,15 @@
+import sys
+from decimal import Decimal
+from deploy_workflow.owners import cp1d
+b = cp1d.DEFAULT_BASIS
+def pg(amt):
+    return "\n".join([b.bridge_basis_line + "; USD; amounts in millions", cp1d._HEADER,
+        f"Run-rate savings  Saving  Claimed  {amt}", "Total proposed adjustments  1.0",
+        "Management financing-case EBITDA  540.0"])
+bad = 0
+for amt in ["1" * 38, "0." + "1" * 37]:   # 38 digits: answer key T245 says parsed exactly
+    r = cp1d.parse_bridge([pg(amt)])
+    got = r.items[0].amount if r else None
+    print("amount", amt, "expected", Decimal(amt), "actual", got)
+    bad += got != Decimal(amt)
+sys.exit(1 if bad else 0)
