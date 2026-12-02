@@ -353,6 +353,17 @@ it("shows reconciled segment and end-market rings, calculations and source addre
   expect(within(endMarkets).queryByText("Proprietary")).toBeNull();
   const growth = within(tile.getByRole("region", { name: "Segment revenue growth" }));
   expect(growth.getByText("+18.8% YoY")).toBeVisible();
+  // G-7: each growth is a badge named in words with the owner's revenue tone; no inline bar.
+  expect(growth.getByRole("img", { name: "rose 18.8% year on year, better" })).toHaveAttribute(
+    "data-tone",
+    "better",
+  );
+  expect(tile.getByRole("img", { name: "rose 20.6% year on year, better" })).toBeVisible();
+  expect(
+    tile
+      .getByRole("region", { name: "Segment revenue growth" })
+      .querySelector("span.bg-better-mark, span.bg-worse-mark"),
+  ).toBeNull();
   expect(
     growth.getByRole("link", { name: "Source for Power & Control revenue growth" }),
   ).toHaveAttribute("href", expect.stringMatching(/-72$/));
