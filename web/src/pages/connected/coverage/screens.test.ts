@@ -1,5 +1,5 @@
 import { NO_FILTERS, type Filters } from "./model";
-import { filtersOf, listScreens, recordOf, saveScreen, type ScreenRecord } from "./screens";
+import { filtersOf, listScreens, recordOf, saveScreen } from "./screens";
 
 afterEach(() => {
   vi.unstubAllGlobals();
