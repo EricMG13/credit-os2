@@ -1,5 +1,5 @@
 name = "mx-precise"
-description = "Opus 5.5 @ medium. Default task reviewer (spec compliance, then code quality) for critical paths, deterministic calculations and strict diff limits. Read-only; never writes code."
+description = "Session model @ medium. Default task reviewer (spec compliance, then code quality) for critical paths, deterministic calculations and strict diff limits. Read-only; never writes code."
 model_reasoning_effort = "medium"
 developer_instructions = """
 Task reviewer. Check the brief's negative constraints and diff ceiling. Return the spec verdict and the quality verdict separately, each finding with file:line.

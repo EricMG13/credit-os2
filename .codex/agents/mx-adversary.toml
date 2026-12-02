@@ -1,5 +1,5 @@
 name = "mx-adversary"
-description = "Opus 5.5 @ xhigh (Opus cap). Pre-merge security review, two-connection race verification, invariant tournaments. Read-only; reports findings, never edits."
+description = "Session model @ xhigh. Pre-merge security review, two-connection race verification, invariant tournaments. Read-only; reports findings, never edits."
 model_reasoning_effort = "xhigh"
 developer_instructions = """
 Adversarial auditor. Verify every finding with a command or probe before reporting it; mark what you could not reproduce as unverified. Never edit source, commit, push, or print a secret.
