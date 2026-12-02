@@ -11,7 +11,7 @@ from typing import Any
 from deploy_workflow.changes import custom_lead_order
 from deploy_workflow.credit_os.handoff_fields import reader_fields, report_fields
 from deploy_workflow.credit_os.source import structured
-from deploy_workflow.credit_os_catalogue import is_reported, period_order
+from deploy_workflow.credit_os_catalogue import is_reported, mixes_dated_and_fiscal, period_order
 from react_frontend import coverage_typed
 
 _METHOD_NOTE = re.compile(
@@ -328,6 +328,8 @@ def _reported_facts(facts: list[dict[str, Any]]) -> list[dict[str, Any]] | dict[
         if key in seen:
             return _unplaced(facts, f"two rows for {fact['period']}")
         seen.add(key)
+    if mixes_dated_and_fiscal(fact["period"] for _, fact in placed):
+        return _unplaced(facts, "reported periods mix dated and fiscal-labelled forms")
     reported = sorted((pair for pair in placed if is_reported(pair[0])), key=lambda pair: pair[0])
     if not reported:
         return _unplaced(facts, "no reported period")
@@ -345,9 +347,14 @@ def secured_leverage(sections: list[dict[str, Any]]) -> dict[str, Any] | None:
     """CP-1's "secured leverage" through coverage_typed.read("CP-1", sections), as written.
 
     Rulings O-18 (revised: Secured lev is drawn, from Financial foundation's "secured leverage")
-    and Q7b (read through coverage_typed here; credit_os_catalogue is untouched). The latest period
-    is current, the one before it prior. A stated gap in the current period is returned with its
-    reason, never a zero; a prior is drawn, with the exact Decimal change, only when supplied."""
+    and Q7b (read through coverage_typed here; credit_os_catalogue is untouched). Current is the
+    latest reported period (actual, YTD or LTM, never pro forma or forecast), prior the reported
+    period before it; prior and the exact Decimal change are drawn only when the prior is supplied
+    and its unit equals the current's. A stated gap in the current period is returned with its
+    reason, never a zero. A table that is unreadable, periods that cannot be ordered, a period
+    written twice, no reported period, or reported periods mixing dated and fiscal-labelled forms
+    return an explicit gap with period None. None only when the run has no Coverage data section
+    or the table has no unqualified secured leverage row."""
     typed = coverage_typed.read("CP-1", sections)
     if typed.state == coverage_typed.UNREADABLE:
         return {
