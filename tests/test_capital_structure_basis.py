@@ -84,7 +84,10 @@ def test_second_facility_is_checked_against_its_own_amount():
 
 
 def test_default_does_not_check_the_basis():
-    """Controller correction: the old contract still refuses unknown fields; the basis rule is not applied."""
+    """Controller correction: the old contract still refuses unknown fields.
+
+    The basis rule is not applied.
+    """
     worked = build(term_basis="Worked out from enterprise value 2750")
     stated = build(term_basis="Lender presentation, page 12")
     assert coverage_issues("CP-1", worked, money="US$m", capital_structure=False) == (
