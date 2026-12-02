@@ -142,7 +142,9 @@ def test_two_desks_opening_one_old_store_migrate_it_once(tmp_path: Path) -> None
         "bands": {key: list(band) for key, band in DEFAULT_BANDS.items()},
     }
     with sqlite3.connect(_store(root)) as db:
-        db.execute("CREATE TABLE options (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT)")
+        db.execute(
+            "CREATE TABLE options (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL)"
+        )
         db.execute(
             "CREATE TABLE reads (id INTEGER PRIMARY KEY, read_at TEXT NOT NULL, path TEXT NOT NULL,"
             " row_count INTEGER, error TEXT)"

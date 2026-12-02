@@ -565,15 +565,13 @@ def _expected_info() -> dict[str, tuple[tuple[Any, ...], ...]]:
         }
 
 
-def _expected_columns() -> dict[str, tuple[tuple[str, str], ...]]:
-    """Each version 2 table's (column, type) list."""
-    return {
-        name: tuple((row[1], row[2]) for row in rows) for name, rows in _expected_info().items()
-    }
+def _expected_columns() -> dict[str, tuple[tuple[Any, ...], ...]]:
+    """Each version 2 table's (column, type, not null, default, key) list."""
+    return {name: tuple(row[1:6] for row in rows) for name, rows in _expected_info().items()}
 
 
-def _found_columns(db: sqlite3.Connection, name: str) -> tuple[tuple[str, str], ...]:
-    return tuple((row[1], row[2]) for row in db.execute(f'PRAGMA table_info("{name}")'))
+def _found_columns(db: sqlite3.Connection, name: str) -> tuple[tuple[Any, ...], ...]:
+    return tuple(tuple(row[1:6]) for row in db.execute(f'PRAGMA table_info("{name}")'))
 
 
 def _shape_current(db: sqlite3.Connection) -> bool:
@@ -958,19 +956,27 @@ def _snapshot(stored: _Stored, now: datetime) -> Snapshot:
         )
 
 
+def _encodes(text: str) -> bool:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def rv_issuers(identities: Sequence[MarketIssuer]) -> tuple[RvIssuer, ...]:
     """The issuers for matching: each key's non-empty names and aliases, first seen, one per
     folded form. A CIK and a ticker are not names (G-22)."""
     names: dict[str, dict[str, str]] = {}
     for one in identities:
-        try:
-            one.key.encode("utf-8")
-        except UnicodeEncodeError:
+        if not _encodes(one.key):
             _LOGGER.warning("An issuer whose key is not valid text was left out of matching.")
             continue
         held = names.setdefault(one.key, {})
         for text in (one.name, *one.aliases):
-            if _folded(text):
+            if not _encodes(text):
+                _LOGGER.warning("An issuer name that is not valid text was left out of matching.")
+            elif _folded(text):
                 held.setdefault(_folded(text), text)
     return tuple(RvIssuer(key, tuple(held.values())) for key, held in names.items())
 
@@ -1234,7 +1240,10 @@ def _match_of(
 
 
 def _check_active(state: Mapping[str, Any], now: datetime) -> bool:
-    """A check is marked running in the store, and the mark has not expired."""
+    """A check is marked running in the store, and the mark has not expired. The distance is
+    absolute on purpose: a dead mark stamped ahead of a clock that was set back would otherwise
+    block checks for as long as the step. A run whose mark was taken over stops by its own fence
+    (`_switch_on`, `_store_check`), not by this test."""
     started = state["check_started"]
     if started is None:
         return False
@@ -1532,7 +1541,12 @@ class RvDesk:
 
         FIGI-first (O-14) uses the stored identifiers, except those of an issuer whose names or
         alias targets changed since they were written: an edit that changes how an issuer is
-        named undoes the binding the old names made (fix round 1, item 2)."""
+        named undoes the binding the old names made (fix round 1, item 2).
+
+        The kept rows are also what keeps an issuer's claim alive: a FIGI stored for an issuer and
+        written in the book stays its claim in `match_issuers` whether or not the issuer matched
+        this pass, so an issuer left unmatched still holds its FIGIs against another issuer's
+        name match."""
         matched = _Matched(None, Snapshot(None, False), None)
         for _ in range(_MATCH_TRIES):
             stored = self._stored(history=history, matching=True)
@@ -1622,20 +1636,21 @@ class RvDesk:
                     type(error).__name__,
                 )
 
-    def _switch_on(self) -> bool:
-        """The stored switch, read fresh (another desk may have turned it off). The same
-        transaction stamps this check's mark as seen: its heartbeat."""
+    def _switch_on(self, marker: str) -> bool:
+        """The stored switch, read fresh (another desk may have turned it off), and false once
+        this check's mark is gone (taken over after `_CHECK_EXPIRY`, or cleared). The same
+        transaction stamps the mark as seen: its heartbeat."""
         with (
             self._lock,
             closing(self._connect()) as db,
             _transaction(db, "BEGIN IMMEDIATE"),
             _decoding("The store"),
         ):
-            db.execute(
+            seen = db.execute(
                 "UPDATE state SET check_seen = ? WHERE check_started = ?",
-                (self._clock().isoformat(), self._check_marker),
+                (self._clock().isoformat(), marker),
             )
-            return bool(_state(db)["openfigi"])
+            return seen.rowcount == 1 and bool(_state(db)["openfigi"])
 
     def _figi_entries(self, matched: _Matched) -> list[FigiEntry]:
         book = matched.snapshot.book
@@ -1663,10 +1678,11 @@ class RvDesk:
         entries = self._figi_entries(matched)  # built before the check is marked running
         previous = dict(matched.snapshot.checks)
         stop = self._begin_check(matched)
+        marker = self._check_marker or ""  # set by `_begin_check`; "" matches no mark
         try:
             thread = threading.Thread(
                 target=self._run_check,
-                args=(entries, previous, matched.snapshot.read_at, stop),
+                args=(entries, previous, matched.snapshot.read_at, stop, marker),
                 daemon=True,
                 name="openfigi-check",
             )
@@ -1682,6 +1698,7 @@ class RvDesk:
         previous: Mapping[str, FigiResult],
         book_read_at: str | None,
         stop: threading.Event,
+        marker: str,
     ) -> None:
         """The check thread: no lock while it runs; one transaction to store the result."""
 
@@ -1689,11 +1706,13 @@ class RvDesk:
             stop.wait(seconds)
 
         try:
-            options = CheckOptions(sleep=pause, stop=lambda: stop.is_set() or not self._switch_on())
+            options = CheckOptions(
+                sleep=pause, stop=lambda: stop.is_set() or not self._switch_on(marker)
+            )
             result = openfigi_check.run_check(
                 entries, enabled=True, previous=previous, options=options
             )
-            self._store_check(result, book_read_at)
+            self._store_check(result, book_read_at, marker)
         except BaseException:
             # Not swallowed: logged with its traceback, shown as "check did not finish", re-raised.
             _LOGGER.exception("The OpenFIGI check did not finish.")
@@ -1703,10 +1722,17 @@ class RvDesk:
         finally:
             self._end_check()
 
-    def _store_check(self, result: CheckResult, book_read_at: str | None) -> None:
-        """Replace `figi_checks` and `check_runs` in one transaction (I8: nothing else)."""
+    def _store_check(self, result: CheckResult, book_read_at: str | None, marker: str) -> None:
+        """Replace `figi_checks` and `check_runs` in one transaction (I8: nothing else), only
+        while this check still holds its mark: a check whose mark was taken over or cleared
+        stores nothing and says so."""
         rows = [(figi, figi_result_json(found)) for figi, found in result.results.items()]
         with self._lock, closing(self._connect()) as db, _transaction(db, "BEGIN IMMEDIATE"):
+            with _decoding("The market store"):
+                held = _state(db)["check_started"] == marker
+            if not held:
+                _LOGGER.warning("The check lost its running mark; its result is not stored.")
+                return
             db.execute("DELETE FROM figi_checks")
             db.executemany("INSERT INTO figi_checks VALUES (?, ?)", rows)
             db.execute(
