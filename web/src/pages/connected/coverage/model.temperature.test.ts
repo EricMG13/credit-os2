@@ -108,7 +108,7 @@ describe("deltaTone: tone() through the field's key (C-D5-1)", () => {
     [COVER, "interest cover", "3.20", "4.00", "better"],
     [COVER, "interest cover", "4.00", "3.20", "worse"],
     [GROSS, "gross leverage", "4.00", "3.00", "better"],
-    [REVENUE, "revenue", "100", "120", "none"],
+    [REVENUE, "revenue", "100", "120", "better"],
     [FCF, "FCF / debt", "3", "4", "none"],
   ])("%s %s %s to %s is %s", (field, label, prior, now, expected) => {
     expect(deltaTone(field, delta(field, label, prior, now, field === REVENUE ? "US$m" : "x"))).toBe(expected);

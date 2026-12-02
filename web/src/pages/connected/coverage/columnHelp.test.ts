@@ -30,6 +30,12 @@ describe("columnHelp", () => {
     expect(columnHelp(column(`delta:${REVENUE}`), data.market)).toContain("Money shows growth");
   });
 
+  it("says the change badge is grey where no direction is ruled or an endpoint is zero or negative (L2)", () => {
+    expect(columnHelp(column(`delta:${NET}`), data.market)).toContain(
+      "Green better, red worse; grey where no direction is ruled or an endpoint is zero or negative.",
+    );
+  });
+
   it("is null for a column with nothing to explain, and for a non-numeric field", () => {
     for (const id of ["issuer", "sector", "agency:sp", "news", "mkt:size"]) expect(columnHelp(column(id), data.market)).toBeNull();
     expect(columnHelp({ id: "fact:x", label: "x", numeric: false, field: "x", fieldLabel: "x" }, data.market)).toBeNull();
