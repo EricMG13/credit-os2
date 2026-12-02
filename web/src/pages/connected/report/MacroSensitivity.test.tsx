@@ -56,7 +56,7 @@ it("draws one step as stated figures, its verified zero after hedging kept", () 
   render(<MacroSensitivity data={data} href={(line) => `#evidence/1-${String(line)}`} />);
   const tile = screen.getByRole("region", { name: "Added annual interest" });
   expect(within(tile).queryByRole("img")).toBeNull();
-  const steps = within(tile).getByRole("list", { name: "Added annual interest by rate shock" });
+  const steps = within(tile).getByRole("list", { name: /^Added annual interest by rate shock/ }); // G-14
   const [step] = within(steps).getAllByRole("listitem");
   if (!step) throw new Error("step missing");
   expect(within(step).getByText("+100 bp")).toBeVisible();
@@ -96,9 +96,10 @@ it("draws three or more steps as the ladder, a stated zero after hedges marked",
   );
   if (!data) throw new Error("scenario was rejected");
   const { container } = render(<MacroSensitivity data={data} href={() => "#evidence/1"} />);
-  expect(container.querySelector('[data-zero][data-case="After hedges"]')).toBeInTheDocument();
+  // G-14: each shock draws its after-hedges bar, a stated zero included, beside its stated figure.
+  expect(container.querySelectorAll('[data-case="After hedges"]')).toHaveLength(3);
   const tile = screen.getByRole("region", { name: "Added annual interest" });
-  expect(within(tile).getByRole("img")).toHaveAccessibleName(
+  expect(within(tile).getByRole("list")).toHaveAccessibleName(
     /\+100 bp: before hedges 8\.00, after hedges 0\.00; \+200 bp: before hedges 16\.00/,
   );
   // The table states the currency and no magnitude: the unit is printed as stated.
@@ -224,13 +225,10 @@ it("keeps the after-hedges word on the same line as its gap chip", () => {
   if (!data) throw new Error("scenario was rejected");
   render(<MacroSensitivity data={data} href={() => "#evidence/1"} />);
   const tile = screen.getByRole("region", { name: "Added annual interest" });
+  // G-14: the shock without an after-hedges figure draws the gap chip and its reason, no bar.
   const chip = within(tile).getByText("Not supplied");
-  // The word and the chip share one unbreakable group; the reason may wrap after them.
-  const group = chip.closest("[data-after]") as HTMLElement;
-  expect(group).toHaveClass("whitespace-nowrap");
-  expect(within(group).getByText("after")).toBeInTheDocument();
   expect(within(tile).getByText("No hedge sensitivity retained")).toBeInTheDocument();
-  expect(group).not.toHaveTextContent("No hedge sensitivity retained");
+  expect(chip.closest("li")?.querySelector('[data-case="After hedges"]')).toBeNull();
 });
 
 it("draws a third move as a third column, never behind a selector", () => {
@@ -275,4 +273,21 @@ it("draws the currency grid's money and leverage cells in the spec's notation", 
   fireEvent.click(within(tile).getByRole("button", { name: "Table" }));
   for (const written of ["USD 0.00m", "-USD 421.4m", "USD 1,857.572m", "3x", "3.525x"])
     expect(within(tile).getByRole("cell", { name: written })).toBeInTheDocument();
+});
+
+it("G-14: the change after hedges is a badge on the two written amounts, lower interest better", () => {
+  const data = macroView(
+    steps([
+      ["Reference rate up, first shock", "100", "USD 8.00m", "USD 5.00m"],
+      ["Reference rate up, second shock", "200", "USD 0.00m", "USD 0.00m"],
+    ]),
+  );
+  if (!data) throw new Error("scenario was rejected");
+  render(<MacroSensitivity data={data} href={() => "#evidence/1"} />);
+  const tile = screen.getByRole("region", { name: "Added annual interest" });
+  const badges = within(tile).getAllByRole("img");
+  // A zero base has no percentage change: no badge for the second shock.
+  expect(badges).toHaveLength(1);
+  expect(badges[0]).toHaveAttribute("data-tone", "better");
+  expect(badges[0]).toHaveTextContent(/[–−-]37\.5% vs before hedges/);
 });
