@@ -124,7 +124,7 @@ it("names the highest and lowest published years as a selection, with ties and m
   const highest = extremeOf(cells, "highest");
   expect(highest?.cells.map(({ period }) => period)).toEqual(["FY2025E", "FY2027E"]);
   expect(highest?.notCalculated).toEqual(["FY2026E"]);
-  expect(highest?.notPublished).toEqual(["FY2028E"]);
+  expect(highest?.notPublished).toEqual(["FY28E"]); // C-P3
   expect(extremeOf(cells, "lowest")?.cells.map(({ period }) => period)).toEqual(["FY2029E"]);
   // One figure is not a highest year.
   expect(extremeOf([cell("FY2025E", 5), cell("FY2026E", null)], "highest")).toBeNull();

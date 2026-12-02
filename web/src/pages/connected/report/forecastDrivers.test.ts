@@ -10,7 +10,7 @@ const cells = (table: ReturnType<typeof driverTable>, id: string) =>
       differs,
       only,
     }));
-const NOT = { text: "Not stated", stated: false, differs: false, only: false };
+const NOT = { text: "–", stated: false, differs: false, only: false }; // C-P3
 
 it("shows recorded values as recorded, never scaled or rounded", () => {
   const table = driverTable({
@@ -116,12 +116,12 @@ it("keeps downside drivers and the shock as separate columns when both are state
     "0.12 each year",
     "0.162 each year",
     "0 each year",
-    "Not stated",
+    "–", // C-P3
   ]);
   expect(cells(table, "downside_shock.ebitda_decline")?.map(({ text }) => text)).toEqual([
-    "Not stated",
-    "Not stated",
-    "Not stated",
+    "–", // C-P3
+    "–", // C-P3
+    "–", // C-P3
     "0.2",
   ]);
 });
@@ -132,8 +132,8 @@ it("lists a shock key a case also states as two rows, each with its own value", 
     downside_shock: { ebitda_decline: "0.2" },
   });
   expect(table.rows.map(({ id, cells: row }) => [id, row.map(({ text }) => text)])).toEqual([
-    ["base_drivers.ebitda_decline", ["0.1", "Not stated"]],
-    ["downside_shock.ebitda_decline", ["Not stated", "0.2"]],
+    ["base_drivers.ebitda_decline", ["0.1", "–"]], // C-P3
+    ["downside_shock.ebitda_decline", ["–", "0.2"]], // C-P3
   ]);
 });
 
@@ -181,27 +181,28 @@ it("tabulates the retained TransDigm inputs as recorded: upside dividends and fl
     ["0.12 each year", false],
     ["0.162 each year", true],
     ["0 each year", true],
-    ["Not stated", false],
+    ["–", false], // C-P3
   ]);
   expect(row("base_drivers.dividends")).toEqual([
     ["4348 · 2038 · 2038", false],
     ["4348 · 38 · 38", true],
-    ["Not stated", false],
-    ["Not stated", false],
+    ["–", false], // C-P3
+    ["–", false], // C-P3
   ]);
   expect(row("downside_shock.rate_increase")).toEqual([
-    ["Not stated", false],
-    ["Not stated", false],
-    ["Not stated", false],
+    ["–", false], // C-P3
+    ["–", false], // C-P3
+    ["–", false], // C-P3
     ["0.0184", false],
   ]);
 });
 
-it("draws a null year as Not stated and keeps the other years' values", () => {
+it("draws a null year as the missing mark and keeps the other years' values", () => {
+  // C-P3
   const table = driverTable({ base_drivers: { revenue_growth: { values: ["0.1", null, "0.3"] } } });
   const cell = table.rows[0]?.cells[0];
   expect(cell?.parts).toEqual(["0.1", null, "0.3"]);
-  expect(cell?.text).toBe("0.1 · Not stated · 0.3");
+  expect(cell?.text).toBe("0.1 · – · 0.3"); // C-P3
   expect(cell?.text).not.toContain("null");
 });
 

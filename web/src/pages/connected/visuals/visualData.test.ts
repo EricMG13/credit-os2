@@ -92,3 +92,7 @@ it("labels range ticks without binary float noise and keeps the value", () => {
   expect(result.map((tick) => tick.label)).toEqual(["3.07", "3.905", "4.74"]);
   expect(result[1]?.value).toBe(3.07 + (4.74 - 3.07) / 2);
 });
+
+it("draws a negative range tick with the display minus (C-P3)", () => {
+  expect(rangeTicks([-4, 2]).map((tick) => tick.label)).toEqual(["–4", "–1", "2"]);
+});

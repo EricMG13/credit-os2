@@ -105,7 +105,7 @@ it("draws every case on the cash proxy chart and table, emphasising the selected
   fireEvent.click(chart.getByRole("button", { name: "Table" }));
   expect(chart.getByRole("row", { name: /Downside shock/ })).toBeInTheDocument();
   expect(chart.getByRole("row", { name: /Base case/ })).toBeInTheDocument();
-  expect(chart.getByRole("cell", { name: "6.00" })).toBeInTheDocument();
+  expect(chart.getByRole("cell", { name: "6" })).toBeInTheDocument(); // C-P3
 });
 
 it("includes the published currency and scale when one period can only be shown as a table", () => {
@@ -262,7 +262,7 @@ it("compares every case while the chart follows the selection, including zero an
   );
   const table = within(screen.getByRole("table", { name: "Scenario comparison" }));
   expect(table.getByRole("row", { name: /Base case/ })).not.toHaveAttribute("aria-current");
-  expect(table.getByRole("cell", { name: "0.00" })).toBeInTheDocument();
+  expect(table.getByRole("cell", { name: "0" })).toBeInTheDocument(); // C-P3
   expect(table.getByRole("row", { name: /Downside shock/ })).toHaveAttribute(
     "aria-current",
     "true",
@@ -272,7 +272,7 @@ it("compares every case while the chart follows the selection, including zero an
   rerender(<CashProxy model={all} selectedCase="Base case" />);
   expect(table.getByRole("row", { name: /Base case/ })).toHaveAttribute("aria-current", "true");
   expect(table.getByRole("row", { name: /Downside shock/ })).not.toHaveAttribute("aria-current");
-  expect(table.getByRole("cell", { name: "6.00" })).toBeInTheDocument();
+  expect(table.getByRole("cell", { name: "6" })).toBeInTheDocument(); // C-P3
 });
 
 it("promotes exact scope qualifications and leaves source-bearing sentences out", () => {
@@ -391,7 +391,7 @@ it("retains other cases when the selected cash proxy is entirely missing", () =>
   }
   render(<CashProxy model={missing} selectedCase="Downside shock" />);
   const comparison = within(screen.getByRole("table", { name: "Scenario comparison" }));
-  expect(comparison.getByRole("cell", { name: "12.00" })).toBeInTheDocument();
+  expect(comparison.getByRole("cell", { name: "12" })).toBeInTheDocument(); // C-P3
   expect(comparison.getByRole("row", { name: /Downside shock/ })).toHaveAttribute(
     "aria-current",
     "true",
@@ -458,7 +458,7 @@ it("labels only the emphasised scenario's end value and keeps every scenario's n
   const labels = [...container.querySelectorAll(".recharts-wrapper [data-label]")].map(box);
   const names = [...container.querySelectorAll(".recharts-wrapper [data-series-name]")].map(box);
   expect(labels.map(({ text, series }) => [text, series])).toEqual([
-    ["11,900.00", "Downside case"],
+    ["11,900", "Downside case"], // C-P3
   ]);
   expect(names.map(({ text }) => text).sort()).toEqual([
     "Base case",
@@ -523,7 +523,7 @@ it("keeps the periods only the longer case publishes, the shorter case not publi
     ["Base case", [10, 11, 12, 13, 14]],
     ["Downside case", [5, 6, 7, null, null]],
   ]);
-  expect(cases.rows[1]?.cells).toEqual(["5.00", "6.00", "7.00", "Not published", "Not published"]);
+  expect(cases.rows[1]?.cells).toEqual(["5", "6", "7", "Not published", "Not published"]); // C-P3
   // Nothing was excluded and three periods are shared: the comparison is drawn with no notice.
   expect(cases.compared).toBe(true);
   expect(cases.notice).toBeNull();
@@ -550,8 +550,8 @@ it("gives two raw groups with one label different names and keeps each raw group
 });
 
 it.each([
-  ["Upside", "22.00", "32.00"],
-  ["Upside case", "32.00", "22.00"],
+  ["Upside", "22", "32"], // C-P3
+  ["Upside case", "32", "22"], // C-P3
 ])("marks the cash proxy row of the selected raw group %s current", (rawGroup, own, peer) => {
   render(
     <CashProxy model={sameLabelModel()} selectedCase="Upside case" selectedRawGroup={rawGroup} />,

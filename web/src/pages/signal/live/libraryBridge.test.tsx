@@ -4,6 +4,7 @@ import staticFixture from "../../../../test-fixtures/signal-scenes.json";
 import { App } from "../../../App";
 import { CleanShell } from "../../../clean-sheet/CleanShell";
 import type { LoadResult } from "../../../data";
+import { LibraryUnfurlCard, type LibraryIssuerSummary } from "./libraryBridge";
 import { SignalLive } from "./SignalLive";
 import { content, format2With, go, serve, showLive } from "./test-helpers";
 
@@ -536,4 +537,28 @@ describe("Signal <-> Library bridge", () => {
     expect(row("Halvorsen Marine").getByText("Library: not linked")).toBeVisible();
     expect(document.body.textContent).not.toMatch(/id:tessaly|Library key|No library key/);
   });
+});
+
+describe("LibraryUnfurlCard: a figure the report does not state (C-P3)", () => {
+  const issuer: LibraryIssuerSummary = {
+    name: "Tessaly Telecom",
+    href: "/report/tessaly-2026",
+    libraryHref: "/?q=Tessaly",
+    pathway: "Full credit assessment",
+    asOf: "15 Nov 2026",
+    date: "2026-11-15",
+    netLeverage: "3.4x",
+    coverage: null,
+    cash: null,
+    state: "Delivered",
+  };
+
+  it.each([true, false])(
+    "draws the missing mark, never a dash of its own (compact %s)",
+    (compact) => {
+      const { container } = render(<LibraryUnfurlCard issuer={issuer} compact={compact} />);
+      expect(container.textContent).toMatch(/Interest cover\s?–/);
+      expect(container.textContent).not.toContain("—");
+    },
+  );
 });
