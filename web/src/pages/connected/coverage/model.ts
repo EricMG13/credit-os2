@@ -176,15 +176,15 @@ function dmReason(
       ? `No 3–5 year instrument at its most senior seniority (${seniorityOf(top)}).`
       : "No 3–5 year instrument for this issuer.";
   }
-  if (marketText(held.dm, "dm") === null) return "The market file gives no DM for this instrument.";
+  if (marketText(held.dm, "dm") === null) return "The RV book gives no DM for this instrument.";
   if (!statesCurrency(held.currency)) return NO_CURRENCY;
   return place ? null : "No market group of three to compare with.";
 }
 
 function noMarketRead(data: Reply): string | null {
   if (data.marketError) return data.marketError;
-  if (!data.market) return "Market data is not set up.";
-  if (data.market.readAt === null) return "Market file not read yet.";
+  if (!data.market) return "The RV book is not set up.";
+  if (data.market.readAt === null) return "The RV book has not been read.";
   return null;
 }
 
