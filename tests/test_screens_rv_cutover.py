@@ -860,3 +860,137 @@ def test_on_a_mixed_screen_an_unknown_issuer_failing_the_known_filter_leaves(
     assert screens.evaluate_all(store, bad, {}, NOW) == 1
     assert _told(store) == ["B left S"]
     assert _baseline(store)["members"] == ["a"]
+
+
+# ---- C-S4-P7f-M1: a "left" told for an issuer still pending is undone by a normal diff of its
+# first matched read on that screen (it is told "entered" when it passes), once
+
+
+def _pending_store(tmp_path: Path, screen: dict[str, Any]) -> Store:
+    """A store as the flat-file build left it; no pass has run since, so every issuer is pending."""
+    store = _new_store(tmp_path, screen)
+    flat = _lev_read({"a": "3.0", "b": "3.0"}, ["a", "b"], {"a": "BB", "b": "BB"})
+    assert screens.evaluate_all(store, flat, {}, NOW) == 0
+    _as_written_before_the_cut_over(store, tmp_path)
+    return store
+
+
+def _s3_walk(store: Store) -> None:
+    """Probe S3: b is told "left" while pending, goes back, is first matched while passing, then
+    fails again."""
+    rated = {"a": "BB", "b": "BB"}
+    for lev, matched in (
+        ("3.0", ["a"]),  # the cut-over pass: b unmatched and passing, held
+        ("6.0", ["a"]),  # a known filter fails for b: "left"
+        ("6.0", ["a"]),
+        ("3.0", ["a"]),
+        ("3.0", ["a", "b"]),  # b's first matched read, passing: "entered"
+        ("6.0", ["a", "b"]),  # fails again: "left"
+    ):
+        screens.evaluate_all(store, _lev_read({"a": "3.0", "b": lev}, matched, rated), {}, NOW)
+
+
+def test_an_issuer_told_left_while_pending_is_told_entered_on_its_first_matched_read(
+    tmp_path: Path,
+) -> None:
+    store = _pending_store(tmp_path, _screen(rating=BB_SCREEN, ranges=LEV_MAX_5))
+    _s3_walk(store)
+    assert [n["message"] for n in reversed(store.notifications(1))] == [
+        "B left S",
+        "B entered S",
+        "B left S",
+    ]
+    assert _baseline(store)["members"] == ["a"]
+
+
+def test_the_left_list_is_dropped_once_diffed_and_other_screens_stay_silent(
+    tmp_path: Path,
+) -> None:
+    store = _pending_store(tmp_path, _screen(rating=BB_SCREEN, ranges=LEV_MAX_5))
+    other = _add(store, _screen(rating=BB_SCREEN), "T")  # b is never told "left" on T
+
+    def walk(lev: str, matched: list[str], b_rating: str) -> None:
+        read = _lev_read({"a": "3.0", "b": lev}, matched, {"a": "BB", "b": b_rating})
+        screens.evaluate_all(store, read, {}, NOW)
+
+    def lists() -> dict[str, list[str]]:
+        return {
+            i["screen"]["id"]: list((i["baseline"] or {}).get("p7f_left", []))
+            for i in store.to_evaluate()
+        }
+
+    walk("3.0", ["a"], "B")  # T's first baseline: b is not a member there
+    walk("6.0", ["a"], "B")
+    assert _told(store) == ["B left S"]
+    assert sorted(lists().values()) == [[], ["b"]]  # only S holds b
+    walk("3.0", ["a", "b"], "BB")  # b's first matched read: S diffs it, T takes it silently
+    assert _told(store) == ["B entered S", "B left S"]
+    assert sorted(lists().values()) == [[], []]
+    assert {i["screen"]["id"]: i["baseline"]["members"] for i in store.to_evaluate()}[other] == [
+        "a",
+        "b",
+    ]
+
+
+def _inst(key: str, **more: Any) -> dict[str, Any]:
+    return {"issuer": key, "tenor": "3 to 5 years", "seniorityGroup": "1L", **more}
+
+
+def test_the_dm_range_of_a_held_issuer_is_not_rechecked_without_a_market_read(
+    tmp_path: Path,
+) -> None:
+    # L1: the re-check of a held (unmatched) issuer drops the market ranges: its dm is unknown.
+    def inst(key: str) -> dict[str, Any]:
+        return _inst(key, dm={"text": "300"}, size={"text": "100"})
+
+    store = _new_store(tmp_path, _screen(ranges={"dm": {"min": "0", "max": "500"}}))
+    lev = {"a": "3.0", "b": "3.0"}
+    both = _lev_read(lev, ["a", "b"], {}, instruments=[inst("a"), inst("b")])
+    assert screens.evaluate_all(store, both, {}, NOW) == 0
+    _as_written_before_the_cut_over(store, tmp_path)
+    assert screens.evaluate_all(store, both, {}, NOW) == 0
+    only_a = _lev_read(lev, ["a"], {}, instruments=[inst("a")])
+    assert screens.evaluate_all(store, only_a, {}, NOW) == 0
+    assert _baseline(store)["members"] == ["a", "b"]
+    assert _told(store) == []
+
+
+def test_the_news_filter_of_a_held_issuer_is_rechecked_with_the_news(tmp_path: Path) -> None:
+    # L1: news is a known input, so the re-check keeps it: b still has news and stays a member.
+    store = _new_store(tmp_path, _screen(tenor=["3 to 5 years"], news7d=True))
+    news = {k: {"count7d": 1, "recent": []} for k in ("a", "b")}
+    lev = {"a": "3.0", "b": "3.0"}
+    both = _lev_read(lev, ["a", "b"], {}, instruments=[_inst("a"), _inst("b")])
+    assert screens.evaluate_all(store, both, news, NOW) == 0
+    _as_written_before_the_cut_over(store, tmp_path)
+    assert screens.evaluate_all(store, both, news, NOW) == 0
+    only_a = _lev_read(lev, ["a"], {}, instruments=[_inst("a")])
+    assert screens.evaluate_all(store, only_a, news, NOW) == 0
+    assert _baseline(store)["members"] == ["a", "b"]
+    assert _told(store) == []
+
+
+@pytest.mark.parametrize("raises", [False, True])
+def test_a_rejected_or_failed_write_stores_no_left_list_and_the_next_pass_decides_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raises: bool
+) -> None:
+    store = _pending_store(tmp_path, _screen(rating=BB_SCREEN, ranges=LEV_MAX_5))
+    rated = {"a": "BB", "b": "BB"}
+    held = _lev_read({"a": "3.0", "b": "3.0"}, ["a"], rated)
+    assert screens.evaluate_all(store, held, {}, NOW) == 0
+    before = _baseline(store)
+    crossed = _lev_read({"a": "3.0", "b": "6.0"}, ["a"], rated)
+
+    def refuse(*_args: Any, **_kwargs: Any) -> bool:
+        if raises:
+            raise sqlite3.OperationalError("database is locked")
+        return False
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "record_evaluation", refuse)
+        assert screens.evaluate_all(store, crossed, {}, NOW) == 0
+    assert _baseline(store) == before
+    assert _told(store) == []
+    assert screens.evaluate_all(store, crossed, {}, NOW) == 1  # decided again, the same way
+    assert _told(store) == ["B left S"]
+    assert _baseline(store)["p7f_left"] == ["b"]
