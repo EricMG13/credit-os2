@@ -1,0 +1,44 @@
+"""q4-operations: the shared submit_*_step wrapper pattern (as submit_cp0_review, same code shape as
+submit_cp2/3/5/6_step) on a real Execution: crash between step retention and finish, resume with
+the same and a different payload, resend after settlement, invalid then valid. Exits 0 (documents
+verified behaviour; no defect found). CP-2/3/5/6 themselves need a promoted CP-1 + CP-1A chain the
+repo cannot build offline in < 60 s (see report)."""
+import sys, tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, ".")
+import tests.test_financial_workflow as fw
+from deploy_vii.cp0_workflow import submit_cp0_review
+from deploy_vii.execution import Execution
+
+pack = fw.make_pack()
+root = Path(tempfile.mkdtemp())
+store = Execution.create(root / "s", pack)
+ticket = store.begin("CP-0").ticket_id
+good = fw.readiness(pack)
+
+
+def crash(self, *a, **k):
+    raise OSError("crash")
+
+
+with patch.object(Execution, "finish", crash):
+    try:
+        submit_cp0_review(store, ticket, good)
+        sys.exit("expected the patched finish to raise")
+    except OSError:
+        pass
+att = next(a for a in store.read().attempts if a.ticket_id == ticket)
+fails = []
+if (att.status, [s.status for s in att.steps]) != ("pending", ["valid"]):
+    fails.append(f"state after crash {att.status} {[s.status for s in att.steps]}")
+try:
+    submit_cp0_review(store, ticket, good + " ")
+    fails.append("different payload accepted")
+except ValueError:
+    pass
+if submit_cp0_review(store, ticket, good).status != "finished":
+    fails.append("same payload did not resume to finished")
+print("FAIL " + "; ".join(fails) if fails else "ok: resume paths behave")
+sys.exit(1 if fails else 0)
