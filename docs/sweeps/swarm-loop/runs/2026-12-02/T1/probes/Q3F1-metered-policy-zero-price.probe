@@ -1,0 +1,31 @@
+"""A metered policy with both prices 0 reserves a 0 maximum, so the cap never refuses; it must be refused."""
+import hashlib, json, subprocess, sys, tempfile
+from pathlib import Path
+
+root = Path.cwd()
+sys.path.insert(0, str(root))
+ledger = str(root / "tools" / "dev_ledger.py")
+with tempfile.TemporaryDirectory() as tmp:
+    db = Path(tmp) / "l.sqlite"
+
+    def run(*a):
+        return subprocess.run([sys.executable, ledger, "--db", str(db), *a], capture_output=True, text=True, timeout=60)
+
+    s = hashlib.sha256(b"s").hexdigest(); p = hashlib.sha256(b"p").hexdigest()
+    assert run("start", "R", s, p, "1", "1").returncode == 0
+    pol = Path(tmp) / "pol.json"
+    pol.write_text(json.dumps({"client": "openchamber", "provider": "openai", "model": "m", "effort": "high",
+        "input_usd_per_million": 0, "output_usd_per_million": 0, "max_output_tokens": 100000,
+        "max_input_tokens": 100000, "approved_data": "synthetic-only", "admission": "responses-v1"}, sort_keys=True))
+    shown = hashlib.sha256(pol.read_bytes()).hexdigest()
+    r = run("metered-policy", "R", str(pol), "--shown-policy", shown)
+    print("metered-policy rc", r.returncode, r.stdout.strip()[:100], r.stderr.strip()[:100])
+    if r.returncode == 0:
+        assert run("launch", "R", "a", "1", "1", s, p).returncode == 0
+        from tools.dev_meter_gateway import GatewayConfig, handle_responses
+        cfg = GatewayConfig(db=db, run="R", attempt="a", upstream="https://upstream.invalid", api_key="k")
+        status, _ = handle_responses(cfg, {"model": "m", "input": "hi", "reasoning": {"effort": "high"}},
+                                     forward=lambda u, h, b: (200, {"id": "x", "usage": {"input_tokens": 99999, "output_tokens": 99999}}))
+        print("request admitted with cap 1 and 100000-token bounds: status", status)
+        sys.exit(1)
+sys.exit(0)

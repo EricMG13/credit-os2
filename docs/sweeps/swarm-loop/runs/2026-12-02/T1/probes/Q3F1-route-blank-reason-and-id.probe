@@ -1,0 +1,34 @@
+"""override refuses a blank reason (T246); rollback and blank decision IDs must be refused the same way."""
+import json, subprocess, sys, tempfile
+from pathlib import Path
+
+root = Path.cwd()
+route_cli = str(root / "tools" / "dev_route.py")
+cohort = {"client": "codex", "environment": "local", "role": "builder", "task_family": "f", "risk": "low",
+          "policy_epoch": "1", "scoring_protocol": "p"}
+bad = 0
+with tempfile.TemporaryDirectory() as tmp:
+    t = Path(tmp)
+    (t / "c.json").write_text(json.dumps(cohort))
+    (t / "r1.json").write_text(json.dumps({"model": "gpt-6-luna", "effort": "medium"}))
+    (t / "r2.json").write_text(json.dumps({"model": "gpt-6-luna", "effort": "high"}))
+    reg = str(t / "reg.sqlite")
+
+    def run(*a):
+        r = subprocess.run([sys.executable, route_cli, *a], capture_output=True, text=True, timeout=60)
+        return r.returncode
+
+    assert run("override", "--registry", reg, "--cohort", str(t / "c.json"), "--route", str(t / "r1.json"), "--decision-id", "D1", "--reason", "x") == 0
+    assert run("override", "--registry", reg, "--cohort", str(t / "c.json"), "--route", str(t / "r2.json"), "--decision-id", "D2", "--reason", "y") == 0
+    checks = {
+        "override blank reason": run("override", "--registry", reg, "--cohort", str(t / "c.json"), "--route", str(t / "r1.json"), "--decision-id", "D3", "--reason", " "),
+        "rollback blank reason": run("rollback", "--registry", reg, "--cohort", str(t / "c.json"), "--decision-id", "D4", "--reason", ""),
+        "override blank decision id": run("override", "--registry", reg, "--cohort", str(t / "c.json"), "--route", str(t / "r1.json"), "--decision-id", "", "--reason", "z"),
+    }
+    for name, rc in checks.items():
+        print(name, "rc", rc, "accepted" if rc == 0 else "refused")
+        if rc == 0 and name != "override blank reason":
+            bad += 1
+        if name == "override blank reason" and rc == 0:
+            print("  (control failed: override should refuse)")
+sys.exit(1 if bad else 0)

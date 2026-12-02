@@ -1,0 +1,35 @@
+"""Integers above SQLite's 64-bit range must be refused as JSON exit 2, not a traceback."""
+import hashlib, json, subprocess, sys, tempfile
+from pathlib import Path
+
+root = Path.cwd()
+ledger = str(root / "tools" / "dev_ledger.py")
+BIG = "99999999999999999999"
+bad = 0
+with tempfile.TemporaryDirectory() as tmp:
+    db = str(Path(tmp) / "l.sqlite")
+
+    def run(*a):
+        return subprocess.run([sys.executable, ledger, "--db", db, *a], capture_output=True, text=True, timeout=60)
+
+    s = hashlib.sha256(b"s").hexdigest(); p = hashlib.sha256(b"p").hexdigest()
+    assert run("start", "R", s, p, "1000", "2").returncode == 0
+    assert run("launch", "R", "a", "1", "10", s, p).returncode == 0
+    pol = Path(tmp) / "pol.json"
+    pol.write_text(json.dumps({"client": "openchamber", "provider": "openai", "model": "m", "effort": "high",
+        "input_usd_per_million": int(BIG), "output_usd_per_million": 5, "max_output_tokens": 10,
+        "max_input_tokens": 10, "approved_data": "synthetic-only", "admission": "responses-v1"}, sort_keys=True))
+    shown = hashlib.sha256(pol.read_bytes()).hexdigest()
+    cases = {
+        "set-deadline": ("set-deadline", "R", BIG),
+        "set-budget": ("set-budget", "R", BIG, BIG),
+        "settle": ("settle", "R", "a", BIG),
+        "metered-policy": ("metered-policy", "R", str(pol), "--shown-policy", shown),
+    }
+    for name, argv in cases.items():
+        r = run(*argv)
+        tb = "Traceback" in r.stderr
+        print(name, "rc", r.returncode, "traceback" if tb else "clean")
+        if tb or r.returncode != 2:
+            bad += 1
+sys.exit(1 if bad else 0)

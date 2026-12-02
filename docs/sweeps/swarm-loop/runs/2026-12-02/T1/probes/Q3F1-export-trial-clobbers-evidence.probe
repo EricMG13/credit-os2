@@ -1,0 +1,32 @@
+"""export-trial must not write its output or manifest over a retained evidence file or over each other."""
+import contextlib, io, subprocess, sys, tempfile
+from pathlib import Path
+
+root = Path.cwd()
+sys.path.insert(0, str(root))
+from tests.test_dev_observe import add_trial, approved_policy, open_db  # noqa: E402
+
+bad = 0
+with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+    t = Path(tmp); ev = t / "ev"; dbp = t / "d.sqlite"
+    pol = approved_policy(dbp)
+    add_trial(open_db(dbp), ev, dbp, stages=("baseline", "incumbent_replay", "challenger_replay"))
+    (t / "policy.json").write_text(pol.model_dump_json())
+    victim = ev / "baseline-0.txt"; before = victim.read_bytes()
+
+    def export(out: Path, manifest: Path):
+        return subprocess.run([sys.executable, str(root / "tools" / "dev_observe.py"), "--db", str(dbp), "export-trial",
+                               "run-1", "trial-1", "--evidence-root", str(ev), "--output", str(out), "--manifest", str(manifest),
+                               "--registry", str(dbp), "--route-policy", str(t / "policy.json")], capture_output=True, text=True, timeout=60)
+
+    r = export(victim, t / "m1.json")
+    changed = victim.read_bytes() != before
+    victim.write_bytes(before)
+    same = t / "same.json"
+    r2 = export(same, same)
+    shared = r2.returncode == 0
+    msg = f"output over evidence: rc={r.returncode} evidence_changed={changed}; output==manifest: rc={r2.returncode}"
+    bad = int(changed) + int(shared)
+sys.stdout = sys.__stdout__
+print(msg)
+sys.exit(1 if bad else 0)
