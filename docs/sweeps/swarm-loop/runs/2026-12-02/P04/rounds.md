@@ -11,3 +11,4 @@ Invalid rulings from round 2 on are logged here, not in the register (keeps the 
 - R04 cp2g overpayment sum in thread context — invalid: unreachable (AMOUNT_PATTERN bounds digits; nothing sets a thread context). probe q2-data-cp2g-overpay-check-thread-context.probe sha256 c2b7e2155e9ecea1b58efd2589160f016d70772812a7732b952615f1522bc7fe
 - R06 cp2h known text-only T2H.6 fact crash — invalid: CP-2G never writes such a fact. probe q2-data-cp2h-known-text-fact-crash.probe sha256 979d756a0aa1ce2e1636d0e3fb418c28b151120f4bbed64e6f9d3ce5ce8b5a70
 - R15 cp8 _authority invariant / dedup / NC reason swap — invalid as submitted (no reproducer); Info.
+| Q-R3 | quality | Execute, Inventory, Journeys, Hostile input and permissions | 4 (mx-feature) | 1 (mx-precise) | 6 raw (5 after dedupe) | 3 (Q25, Q26, Q28) | 3 | 1 (T04 multiple-rounding part) | 1 | 0 | 2 (Q27, Q29) | 2026-12-02T20:35Z | 2026-12-02T21:05Z |
