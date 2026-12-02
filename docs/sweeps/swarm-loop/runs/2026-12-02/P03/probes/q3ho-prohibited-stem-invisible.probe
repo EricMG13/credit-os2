@@ -1,0 +1,22 @@
+"""q3ho: cpl10 prohibited-word guard is a plain `w in text.lower()` substring test; a zero-width or
+soft-hyphen character inside the word, or a compatibility/long-s variant, defeats it, although
+is_blank/fence checks elsewhere treat those characters as invisible (deploy_vii.prose.is_blank)."""
+import sys
+from deploy_workflow.owners import cpl10
+
+variants = {
+    "plain (control)": "We recommend a hold.",
+    "zero-width space": "We recom​mend a hold.",
+    "soft hyphen": "We recom­mend a hold.",
+    "fullwidth": "We ｒｅｃｏｍｍｅｎｄ a hold.",
+    "word joiner in recovery": "The reco⁠very is high.",
+    "dotless/ligature (covenant)": "The covеnant is loose.",  # Cyrillic e
+}
+bad = 0
+for label, text in variants.items():
+    issues = cpl10._prose_issues("x", text, {}, "Issuer")
+    hit = any("prohibited" in i for i in issues)
+    print(f"{label}: refused={hit}")
+    if label != "plain (control)" and not hit:
+        bad += 1
+sys.exit(1 if bad else 0)
