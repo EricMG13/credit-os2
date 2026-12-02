@@ -15,7 +15,7 @@ from deploy_workflow.market_file import MarketIssuer
 from deploy_workflow.rv_book import RvValue
 from deploy_workflow.rv_matching import Alias
 from react_frontend import coverage_market as cm
-from react_frontend.market import Options, RvDesk, Snapshot
+from react_frontend.market import BoundFigis, Options, RvDesk, Snapshot, bound_figis
 
 READ_AT = "2026-12-01T12:00:00+00:00"
 IDENTITIES = (MarketIssuer("id:northbridge", "Northbridge Synthetic Group"),)
@@ -77,3 +77,48 @@ def test_a_lone_alias_issuer_takes_the_sector_of_its_borrower(tmp_path: Path) ->
     text = json.dumps(cm.market_reply(snapshot, {}, IDENTITIES, {}))
     assert str(book) not in text
     assert "unmatched" not in text.lower()
+
+
+UNRELATED = (MarketIssuer("id:unrelated", "Zzz Unrelated Ltd"),)
+KESTREL_FIGIS = frozenset({"SYN01884PBNZ", "SYN01XC2X70H"})  # lines 17 and 18 of the telecoms tab
+
+
+def _bound_snapshot(tmp_path: Path, figis: frozenset[str], inputs: tuple[str, ...]) -> Snapshot:
+    folder = tmp_path / "books"
+    folder.mkdir()
+    book = build_rv_book(folder / "book.xlsx")
+    desk = RvDesk(tmp_path / "root", lambda: datetime(2026, 12, 1, 12, tzinfo=UTC))
+    desk.configure(Options(str(book), 60, True))
+    desk.refresh_due()
+    return replace(
+        desk.snapshot(),
+        mapping={"telecoms": ("Communications", "Telecommunications")},
+        bound={"id:unrelated": BoundFigis(figis, inputs)},
+    )
+
+
+def test_stored_figis_with_unchanged_inputs_match_by_figi(tmp_path: Path) -> None:
+    snapshot = _bound_snapshot(tmp_path, KESTREL_FIGIS, ("zzz unrelated ltd",))
+    found = cm.issuer_sectors(snapshot, UNRELATED)["id:unrelated"]
+    assert (found["l1"], found["l2"], found["reason"]) == (
+        "Communications",
+        "Telecommunications",
+        None,
+    )
+
+
+def test_stored_figis_of_an_issuer_whose_inputs_changed_do_not_match(tmp_path: Path) -> None:
+    snapshot = _bound_snapshot(tmp_path, KESTREL_FIGIS, ("zzz formerly named ltd",))
+    assert cm.issuer_sectors(snapshot, UNRELATED)["id:unrelated"]["l1"] == "Unclassified"
+
+
+def test_a_stored_figi_the_book_does_not_hold_does_not_match(tmp_path: Path) -> None:
+    snapshot = _bound_snapshot(tmp_path, frozenset({"SYN0NOTINTHEBOOK"}), ("zzz unrelated ltd",))
+    assert cm.issuer_sectors(snapshot, UNRELATED)["id:unrelated"]["l1"] == "Unclassified"
+
+
+def test_the_old_desk_snapshot_holds_no_stored_figis() -> None:
+    snapshot = Snapshot(READ_AT, False, ())
+    assert dict(snapshot.bound) == {}
+    assert bound_figis(snapshot, IDENTITIES) == {}
+    assert cm.issuer_sectors(snapshot, IDENTITIES)["id:northbridge"]["reason"] == "no RV book read"
