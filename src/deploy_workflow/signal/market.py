@@ -838,6 +838,10 @@ def _news(rows: Sequence[Row], posted: dict[str, str]) -> bool:
     )
 
 
+def _written_already(story: int) -> str:
+    return f"today's market post is written already: story {story}"
+
+
 def _write(
     db: sqlite3.Connection, held: sqlite3.Row, rows: Sequence[Row], now: datetime
 ) -> Outcome:
@@ -848,7 +852,7 @@ def _write(
     with _write_transaction(db):
         written = _today(db, held, now)
         if written is not None:
-            return Outcome(None, f"today's market post is written already: story {written}")
+            return Outcome(None, _written_already(written))
         story = fresh_id(db, "stories")
         db.execute(
             "INSERT INTO stories(id, source_id, title, link, link_key, title_key, published_at,"
@@ -889,7 +893,7 @@ def _unread(rows: Sequence[Row]) -> str:
 def _decide(db: sqlite3.Connection, held: sqlite3.Row, now: datetime, fetch_fn: Fetch) -> Outcome:
     written = _today(db, held, now)
     if written is not None:
-        return Outcome(None, f"today's market post is written already: story {written}")
+        return Outcome(None, _written_already(written))
     rows = _fetch_rows(db, fetch_fn, now)
     if not rows:
         return Outcome(None, NO_SERIES, ok=False)
@@ -933,5 +937,5 @@ def post_now(db: sqlite3.Connection, now: datetime, fetch_fn: Fetch) -> Outcome:
         raise StoreError("no approved market source: propose it and have the owner approve it")
     written = _today(db, held, now)
     if written is not None:
-        raise Conflict(f"today's market post is written already: story {written}")
+        raise Conflict(_written_already(written))
     return attempt(db, now, fetch_fn)
