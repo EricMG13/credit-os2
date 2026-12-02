@@ -1,0 +1,42 @@
+"""GET /api/topics: the follow journey's two views of 'following' disagree in type, and the
+reply omits the topic's rule (keywords, kinds) that the answer key's F08 expects."""
+import sys
+import tempfile
+from datetime import UTC, datetime
+from pathlib import Path
+
+from deploy_workflow.accounts.store import Account
+from deploy_workflow.http_base import Reply
+from deploy_workflow.signal import service, store
+
+root = Path(tempfile.mkdtemp())
+store.open_db(root).close()
+
+
+def acct(name: str, ptype: str, n: int) -> Account:
+    return Account(n, "t", f"o{n}", name, f"{name}@x", "", "", ptype, datetime.now(UTC), False)
+
+
+def call(who: Account, method: str, path: str, body: dict | None = None):
+    b = lambda: body or {}  # noqa: E731
+    try:
+        r = service.answer(root, None, service._Incoming(method, path, "", who, b, b))
+    except Reply as e:
+        r = e
+    return r.status, r.body
+
+
+ana, bob = acct("Ana Analyst", "analyst", 1), acct("Bob Reader", "reader", 2)
+call(ana, "POST", "/api/topics", {"name": "Plants", "keywords": ["plants"], "kinds": ["news"]})
+_, followed = call(bob, "POST", "/api/topics/1/follow")
+_, listed = call(bob, "GET", "/api/topics")
+row = listed[0]
+print("follow route following:", repr(followed["following"]), "| list following:", repr(row["following"]))
+print("list keys:", sorted(row))
+bad = []
+if type(row["following"]) is not type(followed["following"]):
+    bad.append("following type differs between routes")
+if "keywords" not in row or "kinds" not in row:
+    bad.append("rule (keywords, kinds) missing")
+print("expected bool following and the rule; actual:", bad or "ok")
+sys.exit(1 if bad else 0)
