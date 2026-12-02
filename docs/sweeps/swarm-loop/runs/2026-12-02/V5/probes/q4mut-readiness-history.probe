@@ -83,7 +83,7 @@ def main() -> int:
             path.write_text(original.replace(old, new))
             run = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=280)
             if run.returncode == 0:  # fast pass survived: rerun with the one slow test
-                run = subprocess.run([a for a in cmd if a not in ('--deselect', SLOW)], cwd=work, env=env, capture_output=True, text=True, timeout=280)
+                run = subprocess.run([sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', SLOW], cwd=work, env=env, capture_output=True, text=True, timeout=280)
             path.write_text(original)
             status = "KILLED" if run.returncode else "SURVIVED"
             print(f"mutant {i}: {what}\n  {rel}: {old!r} -> {new!r}\n  tests: {status} (pytest exit {run.returncode}) {run.stdout.strip().splitlines()[-1] if run.stdout.strip() else ''}")
