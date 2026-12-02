@@ -31,7 +31,7 @@ it("draws the default head's kicker as a quiet caption under the title, never ab
   const title = screen.getByRole("heading", { level: 3, name: "Sources" });
   const caption = screen.getByText("The supplied files.");
   expect(title.nextElementSibling).toBe(caption);
-  expect(caption).toHaveClass("text-caption", "text-text-tertiary");
+  expect(caption).toHaveClass("text-caption", "text-text-small-strong"); // G-18
 });
 
 it("takes focus from script, with the token ring, only when it is given an address", () => {

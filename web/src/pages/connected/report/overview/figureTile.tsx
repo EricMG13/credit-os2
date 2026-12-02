@@ -30,7 +30,7 @@ export function FigureTile({
       trace={trace}
       className={fit ? "self-start" : undefined}
     >
-      <p className="pointer-events-none -mt-3 text-caption font-normal text-text-tertiary">
+      <p className="pointer-events-none -mt-3 text-caption font-normal text-text-small-strong">
         {basis}
       </p>
       {children}

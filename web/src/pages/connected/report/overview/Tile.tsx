@@ -44,7 +44,7 @@ function SmallHead({
         </Heading>
       )}
       <div className="ml-auto flex flex-none items-center gap-3">
-        {kicker != null && <p className="text-caption text-text-tertiary">{kicker}</p>}
+        {kicker != null && <p className="text-caption text-text-small-strong">{kicker}</p>}
         {trace}
       </div>
     </div>
@@ -115,7 +115,7 @@ export function Tile({
             {kicker != null && (
               <p
                 data-part="kicker"
-                className="max-w-prose text-caption text-pretty text-text-tertiary"
+                className="max-w-prose text-caption text-pretty text-text-small-strong"
               >
                 {kicker}
               </p>
