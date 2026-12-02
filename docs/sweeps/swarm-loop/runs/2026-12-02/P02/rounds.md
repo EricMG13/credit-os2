@@ -22,3 +22,9 @@ and launch tests green; gates code/imports 0. No CONFIRM round (kind stopped at 
 Refactoring find loop stopped after round 3: new = 0 and every lens (Ledger reconciliation, Defects, Duplicated truth, Dead and
 unreachable, Complexity, Boundaries) has run. FIX: R-03 (Medium) first; Low batch R-01, R-05, R-10. Decision rows R-04, R-06, R-07, R-09;
 deferred cross-section R-02, R-08, R-11, R-12, R-13.
+
+Refactoring FIX: R-03 (1 round, b84c32e6f, mx-feature), R-01/R-05/R-10 (1 round, e79796b91, mx-scaffold). Reviews: 2 mx-precise PASS (no
+High/Medium; one Low on R-03's test). No mx-adversary (pure structural moves, no money arithmetic, ordering or trust-boundary change).
+Size from KIND_START c4af255b2: 155 lines (cap 800). REGRESS at 12b86eaa2: fixed-row probes exit 0 (13), all others exit 1 (28); section +
+sweep tests 973 passed; importers and extended net 941 + 77 passed; test_cpos_launch 1140 passed, 1 skipped; gate code 0, lint-imports 5
+kept 0 broken. CONFIRM = round 4 (Complexity, Boundaries, Ledger reconciliation; not consecutive with round 3's lenses), started 22:51Z.
