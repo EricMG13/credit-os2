@@ -7,7 +7,6 @@ import {
   figure,
   groupKey,
   matchIssuers,
-  NO_FILTERS,
   readBound,
   periodsOf,
   rank,
@@ -17,6 +16,19 @@ import {
   type Fact,
   type Issuer,
 } from "./coverageData";
+
+// The open filters of `matchIssuers` (R16-30: coverageData no longer exports a second `NO_FILTERS`).
+const NO_FILTERS: Parameters<typeof matchIssuers>[1] = {
+  query: "",
+  sector: "all",
+  pathway: "all",
+  module: "all",
+  state: "all",
+  choice: "all",
+  word: "all",
+  min: "",
+  max: "",
+};
 
 const LEVERAGE = "cp-1/leverage/net";
 const CONFIDENCE = "cp-2/reader-summary/confidence";
@@ -194,7 +206,9 @@ test("groups are the delivered word, the sector or the pathway", () => {
 });
 
 test("a trend follows the module's periods, one line per issuer's newest run, in one unit", () => {
-  expect(fieldUnits(data, data.issuers, LEVERAGE)).toEqual(["US$m", "x"]);
+  // B7: the most common unit first (the trend opens on it); "x" is stated by more issuers than "US$m",
+  // which the alphabetical order this line held before put first.
+  expect(fieldUnits(data, data.issuers, LEVERAGE)).toEqual(["x", "US$m"]);
   const { periods, series } = trend(data, data.issuers, LEVERAGE, "x");
   expect(periods).toEqual(["FY2024", "FY2025"]);
   expect(series.map((s) => [s.name, s.run.key, s.points.map((p) => p?.text ?? null)])).toEqual([
@@ -508,4 +522,10 @@ test("commonPeriod ignores unrankable repeated rows when picking the most stated
     ],
   };
   expect(commonPeriod(unorderedRepeated, unorderedRepeated.issuers, LEVERAGE)).toBe("Second half");
+});
+
+it("exports no second NO_FILTERS or Filters: the page's filters are coverage/model's (R16-30)", async () => {
+  const exported = Object.keys(await import("./coverageData"));
+  expect(exported).not.toContain("NO_FILTERS");
+  expect(exported).not.toContain("Filters");
 });
