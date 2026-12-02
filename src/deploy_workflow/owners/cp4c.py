@@ -738,17 +738,23 @@ def _header(page: str) -> tuple[str, ...]:
 _FIGURE = re.compile(r"-?[0-9]+(\.[0-9]+)?")  # the ASCII cell grammar (round 10; fix 1 Q4)
 
 
+def _quoted_line(page: str, quote: str) -> str | None:
+    """The one page line that starts with the quote; None when no line or several different lines
+    do (the one resolution `_row_amount` and the repeated-row check share, P05-Q28)."""
+    lines = {x.removesuffix("\r") for x in page.split("\n") if x.startswith(quote)}
+    return next(iter(lines)) if len(lines) == 1 else None
+
+
 def _row_amount(page: str, quote: str, column: str) -> Decimal | None:
     """The amount under `column` on the cited row: the one page line that starts with the quote
     (fix 1 Q1). None, the round 8 A-2 #11 outcome, when no line or several different lines start
     with the quote, when the row's cells do not line up with the header's (Q2), or when the cell
     is not an ASCII decimal figure (Q4); also when the quote cuts a cell (Q6: its cells are a
     prefix of the line's, each one equal) or the line is not one physical line (Q7)."""
-    lines = {x.removesuffix("\r") for x in page.split("\n") if x.startswith(quote)}
+    line = _quoted_line(page, quote)
     header = _header(page)
-    if len(lines) != 1 or column not in header[1:]:
+    if line is None or column not in header[1:]:
         return None
-    line = lines.pop()
     cells, quoted = _CELLS.split(line), _CELLS.split(quote)
     if len(line.splitlines()) != 1 or cells[: len(quoted)] != quoted:
         return None
@@ -1177,20 +1183,29 @@ def _text_issues(sub: RestructuringSubmission, ctx: Cp4cContext) -> list[str]:
     return issues
 
 
-def _repeated_row_issues(i: int, earlier: Sequence[ClaimClass], c: ClaimClass) -> list[str]:
-    """P05-Q28: a source_row class citing the row (source, locator, quote, column) an earlier class
-    already cites would enter the one liability into the waterfall twice (double recovery)."""
+def _resolved_row(
+    c: ClaimClass, pages: Mapping[tuple[str, str], str]
+) -> tuple[str, str, str, str | None] | None:
+    """The row a source_row class reads: (source, locator, the page line, column); None when it
+    resolves to no single line (the claim's own issues refuse that)."""
     q = c.amount_quote
-    if c.amount_source != "source_row" or q is None:
+    if c.amount_source != "source_row" or q is None or (q.source_id, q.locator) not in pages:
+        return None
+    line = _quoted_line(pages[(q.source_id, q.locator)], q.quote)
+    return None if line is None else (q.source_id, q.locator, line, c.period_column)
+
+
+def _repeated_row_issues(
+    i: int, earlier: Sequence[ClaimClass], c: ClaimClass, pages: Mapping[tuple[str, str], str]
+) -> list[str]:
+    """P05-Q28: a source_row class resolving to the page line an earlier class already reads (by
+    whatever quote prefix) would enter the one liability into the waterfall twice (double
+    recovery)."""
+    row, q = _resolved_row(c, pages), c.amount_quote
+    if row is None or q is None:
         return []
     for e in earlier:
-        p = e.amount_quote
-        if (
-            e.amount_source == "source_row"
-            and p is not None
-            and (p.source_id, p.locator, p.quote, e.period_column)
-            == (q.source_id, q.locator, q.quote, c.period_column)
-        ):
+        if _resolved_row(e, pages) == row:
             what = f"claims[{i}]: {c.class_id} cites the same row as {e.class_id} ("
             return [clipped((what, q.source_id, " ", q.locator, " ", q.quote, ")"))]
     return []
@@ -1220,7 +1235,7 @@ def content_issues(inputs: Cp4cInputs) -> tuple[str, ...]:
         if c.class_id in ids:
             issues.append(f"claims[{i}].class_id: duplicate class {c.class_id}")
         ids.append(c.class_id)
-        issues += _repeated_row_issues(i, sub.claims[:i], c)
+        issues += _repeated_row_issues(i, sub.claims[:i], c, pages)
         issues += _claim_issues(i, c, pages, ctx)
         structural = structural and len(issues) == before
     secured = _secured_issues(sub)

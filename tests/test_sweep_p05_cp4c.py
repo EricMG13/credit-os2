@@ -311,3 +311,26 @@ def test_q12_cp2g_ebitda_not_usd_millions_is_refused() -> None:
     )
     got = c._selection_error(_upstream(_cp1(), dataclasses.replace(head, ebitda=ebitda)), B)
     assert got == want
+
+
+def _same_line_issues(second_quote: str) -> list[str]:
+    c1 = _claim("c01", "Term loan", "secured_debt", "cp1_total_debt")
+    c2 = _claim("c02", "Trade creditors", "unsecured_trade", "source_row", "Trade payables")
+    c3 = _claim("c03", "Trade again", "other_liability", "source_row", second_quote)
+    plan = [
+        ("c01", "Paid in full"),
+        ("c02", "Receives reorganised equity"),
+        ("c03", "No recovery"),
+        ("equity", "No recovery"),
+    ]
+    out = c.content_issues(_inputs(_ctx(), (c1, c2, c3), plan))
+    return [x for x in out if "same row" in x]
+
+
+def test_q28_round2_different_quotes_reaching_one_line_are_refused() -> None:
+    assert _same_line_issues("Trade payables  17") == [
+        "claims[2]: c03 cites the same row as c02 (financial page:4 Trade payables  17)"
+    ]
+    assert _same_line_issues("Trade payables  17  60") == [
+        "claims[2]: c03 cites the same row as c02 (financial page:4 Trade payables  17  60)"
+    ]
