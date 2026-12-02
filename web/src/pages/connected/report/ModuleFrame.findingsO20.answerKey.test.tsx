@@ -1,6 +1,6 @@
 // S2 answer key T8b (O-20, rulings 18 and 22): lead-less paragraphs are drawn in full; "Read more"
 // exists only for a paragraph with a Lead line; written order is kept; one trace control per
-// paragraph; more than three key findings fold behind "Show N more findings".
+// paragraph; every key finding is drawn in full, none behind "Show N more" (ruling 18, revised).
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { OutputEntry, PublishedRun, Section, Snapshot } from "../publishedReport";
