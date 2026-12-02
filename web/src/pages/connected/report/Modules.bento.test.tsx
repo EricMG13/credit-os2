@@ -18,25 +18,20 @@ it("draws the slots as cards of their declared size in a bento grid", () => {
 /** The Northbridge CP-2E handoff with every cell of its hedge schedule "Not supplied: x". */
 function withoutHedgeSchedule(): OutputEntry {
   const source = northbridge("CP-2E");
+  const blank = (row: { line: number; cells: string[] }) => ({
+    line: row.line,
+    cells: row.cells.map(() => "Not supplied: x"),
+  });
+  const blankTables = (blocks: OutputEntry["sections"][number]["blocks"]) =>
+    blocks.map((block) =>
+      block.type === "table" ? { ...block, rows: block.rows.map(blank) } : block,
+    );
+  const sections = source.sections;
+  const hedge = (heading: string) => heading === "T2F.3 - Hedge schedule";
   return {
     ...source,
-    sections: source.sections.map((section) =>
-      section.heading === "T2F.3 - Hedge schedule"
-        ? {
-            ...section,
-            blocks: section.blocks.map((block) =>
-              block.type === "table"
-                ? {
-                    ...block,
-                    rows: block.rows.map((row) => ({
-                      ...row,
-                      cells: row.cells.map(() => "Not supplied: x"),
-                    })),
-                  }
-                : block,
-            ),
-          }
-        : section,
+    sections: sections.map((it) =>
+      hedge(it.heading) ? { ...it, blocks: blankTables(it.blocks) } : it,
     ),
   };
 }

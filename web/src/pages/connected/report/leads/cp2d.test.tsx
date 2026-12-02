@@ -2,10 +2,9 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { OutputEntry, PublishedRun, Snapshot } from "../../publishedReport";
+import type { OutputEntry } from "../../publishedReport";
 import { entry, table } from "../overview/rows.fixture";
-import type { buildReportView } from "../../reportView";
-import { Modules } from "../Modules";
+import { expectCardOrder, modulePage } from "./lead.page";
 import { bottomLine, EVENT_HEADERS, tableSection } from "./lead.fixture";
 import { sectionsOf } from "./markdown.fixture";
 import { regionNamed } from "../regionQueries";
@@ -21,35 +20,13 @@ const SLOT_NAMES = [
   "Statements and records",
 ];
 
-function liquidityPage(entry: OutputEntry, asOf = "2025-03-31") {
-  const view: ReturnType<typeof buildReportView> = {
-    entries: [entry],
-    modules: [{ id: "CP-2D", name: "Liquidity", state: "Delivered", outputs: [entry] }],
-    catalogue: undefined,
-    lead: undefined,
-    models: [],
-  };
-  return (
-    <Modules
-      view={view}
-      run={{ folder: "run", issuer: "Issuer", asOf } as PublishedRun}
-      snapshot={{ chips: {} } as Snapshot}
-    />
-  );
-}
+const liquidityPage = (entry: OutputEntry, asOf = "2025-03-31") =>
+  modulePage(entry, "CP-2D", "Liquidity", asOf);
 
 // G-6: a slot that read nothing draws no card, so each test names the slots it expects absent.
-function expectOrder(absent: readonly string[] = []) {
-  const labels = [
-    ...new Set(
-      screen
-        .getAllByRole("region")
-        .map((node) => node.getAttribute("aria-label"))
-        .filter((label) => label !== null && SLOT_NAMES.includes(label)),
-    ),
-  ];
-  expect(labels).toEqual(SLOT_NAMES.filter((name) => !absent.includes(name))); // G-6
-}
+const expectOrder = (absent: readonly string[] = []) => {
+  expectCardOrder(SLOT_NAMES, absent);
+};
 
 const STEPS = ["Step", "Amount", "Reporting unit", "Basis and limitation"];
 

@@ -1,16 +1,35 @@
 import path from "node:path";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import type { OutputEntry, PublishedRun, Snapshot } from "../../publishedReport";
-import type { buildReportView } from "../../reportView";
-import { Modules } from "../Modules";
+import type { OutputEntry, Snapshot } from "../../publishedReport";
 import { PublishedTraceProvider } from "../PublishedTrace";
 import { entry, table } from "../overview/rows.fixture";
 import { bottomLine, EVENT_HEADERS, leadProps, tableSection } from "./lead.fixture";
+import { expectCardOrder, modulePage } from "./lead.page";
 import { fixtureEntry, retained } from "./markdown.fixture";
 import { regionNamed, tileNamed } from "../regionQueries";
 
 afterEach(cleanup);
+
+/** The T2F.3 hedging register with one effective swap, its table starting at `line`. */
+const hedgingRegister = (line: number) =>
+  tableSection(
+    "T2F.3 — Hedging register",
+    table(
+      line,
+      [
+        "Hedge Type",
+        "Notional",
+        "Instrument Covered",
+        "Rate / Strike",
+        "Maturity",
+        "Coverage Status",
+        "Limitation",
+        "Source",
+      ],
+      [["Swap", "USD 100 million", "Loan", "3%", "2026", "Effective", "None", "Memo"]],
+    ),
+  );
 
 const TITLES = [
   "Rate sensitivity",
@@ -25,35 +44,13 @@ const TITLES = [
   "Statements and records",
 ];
 
-function macroPage(entry: OutputEntry) {
-  const view: ReturnType<typeof buildReportView> = {
-    entries: [entry],
-    modules: [{ id: "CP-2E", name: "Rates, FX & hedging", state: "Delivered", outputs: [entry] }],
-    catalogue: undefined,
-    lead: undefined,
-    models: [],
-  };
-  return (
-    <Modules
-      view={view}
-      run={{ folder: "run", issuer: "Issuer", asOf: "2024-09-30" } as PublishedRun}
-      snapshot={{ chips: {} } as Snapshot}
-    />
-  );
-}
+const macroPage = (entry: OutputEntry) =>
+  modulePage(entry, "CP-2E", "Rates, FX & hedging", "2024-09-30");
 
 // G-6: a slot that read nothing draws no card, so each test names the slots it expects absent.
-function expectOrder(absent: readonly string[] = []) {
-  const labels = [
-    ...new Set(
-      screen
-        .getAllByRole("region")
-        .map((node) => node.getAttribute("aria-label"))
-        .filter((label) => label !== null && TITLES.includes(label)),
-    ),
-  ];
-  expect(labels).toEqual(TITLES.filter((name) => !absent.includes(name))); // G-6
-}
+const expectOrder = (absent: readonly string[] = []) => {
+  expectCardOrder(TITLES, absent);
+};
 
 /** A retained handoff with its `Events: Hedges` table published as the store publishes it. */
 function withHedgeEvents(made: OutputEntry) {
@@ -266,23 +263,7 @@ it("draws no foreign-currency share card for the module's own FX limitation", ()
           ],
         ),
       ),
-      tableSection(
-        "T2F.3 — Hedging register",
-        table(
-          20,
-          [
-            "Hedge Type",
-            "Notional",
-            "Instrument Covered",
-            "Rate / Strike",
-            "Maturity",
-            "Coverage Status",
-            "Limitation",
-            "Source",
-          ],
-          [["Swap", "USD 100 million", "Loan", "3%", "2026", "Effective", "None", "Memo"]],
-        ),
-      ),
+      hedgingRegister(20),
     ],
   );
   render(macroPage(made));
@@ -509,23 +490,7 @@ it("draws no foreign-currency share card for the module's own currency gap, foun
           ],
         ),
       ),
-      tableSection(
-        "T2F.3 — Hedging register",
-        table(
-          40,
-          [
-            "Hedge Type",
-            "Notional",
-            "Instrument Covered",
-            "Rate / Strike",
-            "Maturity",
-            "Coverage Status",
-            "Limitation",
-            "Source",
-          ],
-          [["Swap", "USD 100 million", "Loan", "3%", "2026", "Effective", "None", "Memo"]],
-        ),
-      ),
+      hedgingRegister(40),
     ],
   );
   render(macroPage(made));

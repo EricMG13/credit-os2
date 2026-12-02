@@ -1,10 +1,9 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import type { OutputEntry, PublishedRun, Snapshot } from "../../publishedReport";
-import type { buildReportView } from "../../reportView";
-import { Modules } from "../Modules";
+import type { OutputEntry } from "../../publishedReport";
 import { table } from "../overview/rows.fixture";
 import { EVENT_HEADERS, markdownHandoff, tableSection } from "./lead.fixture";
+import { modulePage } from "./lead.page";
 import { proofHandoff } from "./proof.fixture";
 
 afterEach(cleanup);
@@ -17,22 +16,7 @@ const NAMES = [
   "Statements and records",
 ];
 
-function page(entry: OutputEntry) {
-  const view: ReturnType<typeof buildReportView> = {
-    entries: [entry],
-    modules: [{ id: "CP-DR", name: "Research questions", state: "Delivered", outputs: [entry] }],
-    catalogue: undefined,
-    lead: undefined,
-    models: [],
-  };
-  return (
-    <Modules
-      view={view}
-      run={{ folder: "run", issuer: "Issuer", asOf: "2025-03-31" } as PublishedRun}
-      snapshot={{ chips: {} } as Snapshot}
-    />
-  );
-}
+const page = (entry: OutputEntry) => modulePage(entry, "CP-DR", "Research questions");
 
 // G-6: a slot that read nothing draws no card, so each test names the cards its handoff fills.
 function assertOrder(drawn: readonly string[]) {
