@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { temperatureMark } from "@/utils/creditColour";
-import { allColumns, bandPhrases, deltaOf, deltaTone, groupOf, rowsOf, temperatureOf, type Figure } from "./model";
+import {
+  allColumns,
+  bandPhrases,
+  deltaOf,
+  deltaTone,
+  groupOf,
+  rowsOf,
+  temperatureOf,
+  type Figure,
+} from "./model";
 import { build, fact, NET, REVENUE } from "./replyFixture";
 
 const COVER = "cp-1/coverage-data/interest-cover";
@@ -38,8 +47,12 @@ describe("temperatureOf: G-3's bands, one decimal", () => {
 
   it("draws the bounds the reply sends, with one decimal (M2)", () => {
     const sent = market({ leverage: [4, 6] });
-    expect(temperatureOf(figure("4.5", "x"), "net leverage", sent)?.band).toBe("4.0x–6.0x warm band");
-    expect(temperatureOf(figure("6", "x"), "net leverage", sent)?.band).toBe("6.0x and above: hot band");
+    expect(temperatureOf(figure("4.5", "x"), "net leverage", sent)?.band).toBe(
+      "4.0x–6.0x warm band",
+    );
+    expect(temperatureOf(figure("6", "x"), "net leverage", sent)?.band).toBe(
+      "6.0x and above: hot band",
+    );
   });
 
   it("keeps a bound that has more than one decimal as sent", () => {
@@ -47,7 +60,10 @@ describe("temperatureOf: G-3's bands, one decimal", () => {
   });
 
   it("reads the defaults for a pair with a value missing, and with no market", () => {
-    expect(bandPhrases("net leverage", market({ leverage: [6] }))).toEqual({ warm: "5.5x–7.0x", hot: "7.0x and above" });
+    expect(bandPhrases("net leverage", market({ leverage: [6] }))).toEqual({
+      warm: "5.5x–7.0x",
+      hot: "7.0x and above",
+    });
     expect(bandPhrases("net leverage", null)).toEqual({ warm: "5.5x–7.0x", hot: "7.0x and above" });
     expect(temperatureOf(figure("6", "x"), "net leverage", undefined)?.level).toBe("warm");
   });
@@ -63,7 +79,9 @@ describe("temperatureOf: G-3's bands, one decimal", () => {
   });
 
   it("is null where the bounds are in the wrong order", () => {
-    expect(temperatureOf(figure("6", "x"), "net leverage", market({ leverage: [7, 5.5] }))).toBeNull();
+    expect(
+      temperatureOf(figure("6", "x"), "net leverage", market({ leverage: [7, 5.5] })),
+    ).toBeNull();
   });
 
   it("agrees with the kit's own band text for the defaults and for admin bounds", () => {
@@ -87,7 +105,10 @@ describe("temperatureOf: G-3's bands, one decimal", () => {
 
 describe("deltaTone: tone() through the field's key (C-D5-1)", () => {
   const delta = (field: string, label: string, prior: string, now: string, unit: string) => {
-    const data = build(["a"], [fact("a", field, prior, unit, "FY2023", null), fact("a", field, now, unit)]);
+    const data = build(
+      ["a"],
+      [fact("a", field, prior, unit, "FY2023", null), fact("a", field, now, unit)],
+    );
     const row = must(rowsOf(data, must(groupOf(data.periodGroups, null)))[0]);
     return must(deltaOf(row, data, field, label, "YoY"));
   };
@@ -106,7 +127,9 @@ describe("deltaTone: tone() through the field's key (C-D5-1)", () => {
     [REVENUE, "revenue", "100", "120", "better"],
     [FCF, "FCF / debt", "3", "4", "none"],
   ])("%s %s %s to %s is %s", (field, label, prior, now, expected) => {
-    expect(deltaTone(field, delta(field, label, prior, now, field === REVENUE ? "US$m" : "x"))).toBe(expected);
+    expect(
+      deltaTone(field, delta(field, label, prior, now, field === REVENUE ? "US$m" : "x")),
+    ).toBe(expected);
   });
 
   it("is none for a negative net leverage at either end (signal.ts:157-162)", () => {
@@ -115,6 +138,8 @@ describe("deltaTone: tone() through the field's key (C-D5-1)", () => {
 
   it("has the columns' delta field ids", () => {
     const data = build(["a"], []);
-    expect(allColumns(data).filter((column) => column.delta !== undefined).length).toBeGreaterThan(0);
+    expect(allColumns(data).filter((column) => column.delta !== undefined).length).toBeGreaterThan(
+      0,
+    );
   });
 });
