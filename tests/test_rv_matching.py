@@ -153,3 +153,44 @@ def test_a_row_without_a_borrower_name_is_not_a_second_rv_issuer():
     match = match_issuers(rows, [RvIssuer("a", ("A",))], [], {}).issuers["a"]
     assert match.matched_by == "company" and [r.line for r in match.rows] == [2, 3]
     assert match.reason is None
+
+
+# --- Rows claimed by two given issuers, at any step (T5a2 fix round 1, item 3) -------------
+
+
+def _unmatched_two(result, *keys):
+    for key in keys:
+        assert (result.issuers[key].matched_by, result.issuers[key].reason) == (
+            None,
+            "matches two issuers",
+        )
+    assert result.unmatched == keys
+
+
+def test_one_issuer_by_borrower_name_and_one_by_alias_claiming_the_same_rows_are_both_unmatched():
+    rows = [_row(2, "Kestrel", None), _row(3, "Kestrel", None)]
+    issuers = [RvIssuer("k1", ("Kestrel",)), RvIssuer("k2", ("Northbridge",))]
+    result = match_issuers(rows, issuers, [Alias("Northbridge", "Kestrel")], {})
+    _unmatched_two(result, "k1", "k2")
+    assert result.unmatched_borrowers == ("Kestrel",)
+
+
+def test_two_issuers_claiming_one_row_by_company_and_by_borrower_name_are_both_unmatched():
+    rows = [_row(2, "Alpha Finco", "Alpha")]
+    issuers = [RvIssuer("a", ("Alpha",)), RvIssuer("b", ("Alpha Finco",))]
+    _unmatched_two(match_issuers(rows, issuers, [], {}), "a", "b")
+
+
+def test_a_stored_figi_and_a_name_claiming_the_same_row_leave_both_issuers_unmatched():
+    rows = [_row(2, "Alpha", None), _row(3, "Beta", None)]
+    issuers = [RvIssuer("a", ("Nobody",)), RvIssuer("b", ("Alpha",))]
+    result = match_issuers(rows, issuers, [], {}, stored={"a": frozenset({"F2"})})
+    _unmatched_two(result, "a", "b")
+
+
+def test_issuers_with_their_own_rows_are_unaffected_and_a_third_keeps_its_match():
+    rows = [_row(2, "Alpha", None), _row(3, "Beta", None), _row(4, "Gamma", None)]
+    issuers = [RvIssuer("a", ("Alpha",)), RvIssuer("b", ("Beta",)), RvIssuer("c", ("Alpha",))]
+    result = match_issuers(rows, issuers, [], {})
+    assert result.issuers["b"].matched_by == "borrower name"
+    assert result.unmatched == ("a", "c")  # a and c share a name (an existing rule)
