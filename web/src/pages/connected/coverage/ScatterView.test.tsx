@@ -55,6 +55,38 @@ describe("ScatterView x tick labels", () => {
   });
 });
 
+describe("ScatterView at a measured narrow plot (B7 L-1)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+  });
+  it("206 px wide: three x labels (first, middle, last) and all five gridlines", () => {
+    class Watch {
+      constructor(private readonly callback: () => void) {}
+      observe() {
+        this.callback();
+      }
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", Watch);
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+      configurable: true,
+      get: () => 206,
+    });
+    const data = dataOf();
+    const { container } = render(<ScatterView data={data} rows={rowsOfData(data)} />);
+    const plot = container.querySelector("svg[role=img]");
+    const labels = [...(plot?.querySelectorAll("text.cs-cov-tick") ?? [])].filter(
+      (node) => node.getAttribute("text-anchor") === "middle",
+    );
+    expect(labels).toHaveLength(3);
+    const vertical = [...(plot?.querySelectorAll("line.cs-cov-grid") ?? [])].filter(
+      (node) => node.getAttribute("x1") === node.getAttribute("x2"),
+    );
+    expect(vertical).toHaveLength(5);
+  });
+});
+
 describe("ScatterView depth and figures", () => {
   it("compact holds one trace button and no parallel figure", () => {
     const data = dataOf();
