@@ -601,29 +601,34 @@ def library_rv(
     `signal_root`. Documented fail-open: a failure of the market store or of the Signal store
     (`sqlite3.Error`, `OSError`, `StoreError`, `MarketStoreCorrupt`) gives `unreadable` with no
     issuers and the rest of the reply intact. It is logged, not silent: once per failure streak
-    (held on the desk as `library_rv_failures`), with one INFO when reading recovers."""
+    per store, the market store and the Signal store each with their own streak (held on the desk as
+    `library_rv_market_failures` and `library_rv_signal_failures`), with one INFO per store when
+    its reading recovers."""
     if desk is None:
         return library_sectors("not configured", {}, {})
-    streak: FailureStreak = vars(desk).setdefault("library_rv_failures", FailureStreak(_LOG))
+    held = vars(desk)
+    market: FailureStreak = held.setdefault("library_rv_market_failures", FailureStreak(_LOG))
+    signal: FailureStreak = held.setdefault("library_rv_signal_failures", FailureStreak(_LOG))
     try:
         snapshot = desk.snapshot()
     except _STORE_ERRORS as error:
-        streak.failed(error, "Library: the market store could not be read")
+        market.failed(error, "Library: the market store could not be read")
         return library_sectors("unreadable", {}, {})
     status = library_desk(snapshot)
     if status == "unreadable":
-        streak.succeeded("Library: the market store is readable again")
+        market.succeeded("Library: the market store is readable again")
         return library_sectors(status, {}, {})
     try:
         identities = market_desk.issuer_identities(publication, signal_root)
     except _STORE_ERRORS as error:
-        streak.failed(error, "Library: the Signal store could not be read for issuer identities")
+        signal.failed(error, "Library: the Signal store could not be read for issuer identities")
         return library_sectors("unreadable", {}, {})
+    signal.succeeded("Library: the Signal store is readable again")
     try:
         sectors = coverage_market.issuer_sectors(snapshot, identities)
         ratings = coverage_market.issuer_index_ratings(snapshot, identities)
     except _STORE_ERRORS as error:
-        streak.failed(error, "Library: the market store could not be read")
+        market.failed(error, "Library: the market store could not be read")
         return library_sectors("unreadable", {}, {})
-    streak.succeeded("Library: the market store and the Signal store are readable again")
+    market.succeeded("Library: the market store is readable again")
     return library_sectors(status, sectors, ratings)
