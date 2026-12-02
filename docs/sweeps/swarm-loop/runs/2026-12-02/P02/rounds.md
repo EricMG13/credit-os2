@@ -28,3 +28,11 @@ High/Medium; one Low on R-03's test). No mx-adversary (pure structural moves, no
 Size from KIND_START c4af255b2: 155 lines (cap 800). REGRESS at 12b86eaa2: fixed-row probes exit 0 (13), all others exit 1 (28); section +
 sweep tests 973 passed; importers and extended net 941 + 77 passed; test_cpos_launch 1140 passed, 1 skipped; gate code 0, lint-imports 5
 kept 0 broken. CONFIRM = round 4 (Complexity, Boundaries, Ledger reconciliation; not consecutive with round 3's lenses), started 22:40Z.
+
+| kind | round | lenses | returned | valid | new | invalid | duplicate | cross-section | needs-decision | start UTC | end UTC | agents |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| refactoring | 4 (CONFIRM) | Complexity, Boundaries, Ledger reconciliation | 3 finders returned; 2 raw (cx4 1, bd4 1, rl4 0); 2 after dedupe | 0 new | 0 | 0 | 1 (R-17 → R-01, fix incomplete) | 1 (R-18, root cause of R-11..R-13) | 0 | 22:40Z | 22:50Z | 3 mx-feature finders, 1 mx-precise validator |
+
+Confirm round: new = 0. R-17 reopens R-01 (its fix left the sibling unit-clause copy); completed as R-01's second fix round (Low, does not
+count toward the fix-round limit). Round cap reached, so no fifth FIND round re-confirms that 2-line completion; it is regressed and reviewed.
+
