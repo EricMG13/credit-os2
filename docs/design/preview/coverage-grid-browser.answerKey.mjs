@@ -455,6 +455,78 @@ async function checkWidth(browser, width) {
           `the page scrolls sideways (scrollWidth ${String(wide.s)} > innerWidth ${String(wide.w)})`,
         );
     });
+
+    // Item 9. S6-Q38: R16-44 kept — focused row clears the top bar and the sticky header.
+    // Targets B5's CSS (scroll-margin-top on grid rows): EXPECTED TO FAIL until B5 lands.
+    await item(width, "9", async () => {
+      await page.setViewportSize({ width, height: 600 });
+      await page.evaluate(() => {
+        const g = document.querySelector(
+          '[role="region"][aria-label="Coverage grid"]',
+        );
+        window.scrollTo(0, g.getBoundingClientRect().top + window.scrollY + 40);
+      });
+      await page.waitForTimeout(200);
+      const bar = await page.evaluate(
+        () => document.querySelector(".cs-topbar").getBoundingClientRect().top,
+      );
+      const gridTop = await box.evaluate((e) => e.getBoundingClientRect().top);
+      if (!(gridTop < bar + 1))
+        return fail(
+          width,
+          "9",
+          `grid top ${gridTop.toFixed(1)} is not above the top bar after scrolling`,
+        );
+      // Tab into the grid, then arrow down onto a body row.
+      await box.focus();
+      let inBody = false;
+      for (let i = 0; i < 12 && !inBody; i += 1) {
+        await press(page, "Tab", 1);
+        inBody = await box.evaluate((e) => {
+          const a = document.activeElement;
+          return (
+            a !== e &&
+            e.contains(a) &&
+            !!a.closest("tbody, [role='rowgroup']:not(thead)") &&
+            !a.closest("thead")
+          );
+        });
+      }
+      if (!inBody)
+        return fail(
+          width,
+          "9",
+          "Tab never reached a body row or cell of the grid",
+        );
+      await press(page, "ArrowDown", 3);
+      await page.waitForTimeout(300);
+      const m = await page.evaluate(() => {
+        const a = document.activeElement;
+        const row = a.closest('tr, [role="row"]');
+        const th = document.querySelector(".cs-cov-table thead th, thead th");
+        return {
+          rowTop: row ? row.getBoundingClientRect().top : null,
+          barBottom: document
+            .querySelector(".cs-topbar")
+            .getBoundingClientRect().bottom,
+          headHeight: th ? th.getBoundingClientRect().height : null,
+        };
+      });
+      if (m.rowTop === null || m.headHeight === null)
+        return fail(
+          width,
+          "9",
+          "focus is not in a row, or the grid has no thead th",
+        );
+      const need = m.barBottom + m.headHeight - 0.5;
+      if (!(m.rowTop >= need))
+        fail(
+          width,
+          "9",
+          `focused row top ${m.rowTop.toFixed(1)} < top bar bottom ${m.barBottom.toFixed(1)} + sticky header ${m.headHeight.toFixed(1)}`,
+        );
+    });
+    await page.setViewportSize({ width, height: 900 });
   } finally {
     await context.close();
   }
