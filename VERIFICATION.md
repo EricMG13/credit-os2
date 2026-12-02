@@ -4,6 +4,20 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill: S5 T8/T9 (rating rank, Secured lev) and S6 T1b (expanded panel order)
+
+`design/base` `eb83832cc` → `fb3d25f17`. S5 `0078568f6`, `0b7ed0838`, `5382f0d75`, `3f40f1e7e` (tip `c170c15ab`;
+`libraryTable/` tree-equal to `3f40f1e7e`); the key commit `5382f0d75` adds the Secured lev column to the
+L-S5a keys (O-18 revised; additions only, each marked). S6 `d02bc046c` (key item 8 corrected under
+S6-Q2, by S6's controller) and `57743a991` (tip `fb3d25f17`; `coverageBento/` tree-equal). Gates:
+`npm --prefix web run gates` 0 (751 files, 11,531 tests); quality gate `--base eb83832cc` 0; Fallow 0;
+gitleaks 0.
+
+- S5-T8 rating rank: agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/Sonnet 5.5 effort=medium/unverified wall=3m cost=subscription.
+- S5-T9 Secured lev: agent=mx-feature fix-rounds=0 gates-first-pass=n model=sonnet/Sonnet 5.5 effort=medium/unverified wall=1m cost=subscription.
+- S6-T1b expanded panel order: agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=4m cost=subscription.
+- Not verified: nothing is wired into a page yet (S5, S6 Phase B); browser behaviour.
+
 ## 2026-12-02 — Design grill L-S1a (tokens, three themes, theme switch) and L-S3a (G-16 gap reader)
 
 `design/base` `76d993951` → `5dad316f3`. L-S1a: `design/s1-foundation` `e982bacd4`..`1082f73ec` (8) and
