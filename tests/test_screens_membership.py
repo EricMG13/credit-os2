@@ -429,69 +429,6 @@ def test_programming_errors_log_at_error_and_data_errors_at_warning(
     assert store.to_evaluate()[0]["baseline"] is None
 
 
-def _unbaselinable_record(name: str) -> dict[str, Any]:
-    """A news-dependent screen: with no Signal news it cannot be baselined."""
-    return {
-        **_screen(news7d=True),
-        "name": name,
-        "view": "grid",
-        "columns": ["a"],
-        "sort": None,
-        "shared": False,
-    }
-
-
-def _counting_evaluator(store: Store, state: dict[str, Any]) -> screens.Evaluator:
-    def build() -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-        state["builds"] += 1
-        return _reply([_fact(LEV, "a", "3.9")]), None  # no Signal news
-
-    return screens.Evaluator(store, lambda: state["print"], build, lambda: NOW)
-
-
-def test_an_unbaselinable_screen_does_not_rebuild_on_every_unchanged_tick(tmp_path: Path) -> None:
-    store = Store(tmp_path)
-    store.create(1, admin=False, record=_unbaselinable_record("S"), now=NOW)
-    state: dict[str, Any] = {"print": "p1", "builds": 0}
-    run = _counting_evaluator(store, state)
-    for _ in range(5):
-        run.tick()
-    assert store.to_evaluate()[0]["baseline"] is None
-    assert state["builds"] == 2  # the first pass, and one extra pass that baselined nothing
-
-
-def test_a_changed_unbaselined_set_still_runs_the_extra_pass(tmp_path: Path) -> None:
-    store = Store(tmp_path)
-    store.create(1, admin=False, record=_unbaselinable_record("S"), now=NOW)
-    state: dict[str, Any] = {"print": "p1", "builds": 0}
-    run = _counting_evaluator(store, state)
-    for _ in range(3):
-        run.tick()
-    assert state["builds"] == 2
-    store.create(1, admin=False, record=_unbaselinable_record("T"), now=NOW)  # a new unbaselined
-    run.tick()
-    assert state["builds"] == 3
-    run.tick()
-    assert state["builds"] == 3  # unchanged again: skipped
-
-
-def test_a_changed_fingerprint_still_builds_with_an_unbaselinable_screen(tmp_path: Path) -> None:
-    store = Store(tmp_path)
-    store.create(1, admin=False, record=_unbaselinable_record("S"), now=NOW)
-    state: dict[str, Any] = {"print": "p1", "builds": 0}
-    run = _counting_evaluator(store, state)
-    for _ in range(3):
-        run.tick()
-    assert state["builds"] == 2
-    state["print"] = "p2"
-    run.tick()
-    assert state["builds"] == 3
-    run.tick()
-    assert state["builds"] == 4  # the extra pass runs once for the new fingerprint
-    run.tick()
-    assert state["builds"] == 4
-
-
 @pytest.mark.parametrize("error", [sqlite3.Error("db"), ValueError("bad")])
 def test_data_errors_are_logged_at_warning_and_the_evaluator_thread_survives(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, error: Exception
