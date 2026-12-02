@@ -3,8 +3,9 @@ import { TraceButton } from "@/pages/library/parts/TraceControl";
 
 /**
  * A trace control that carries words, not a source: a gap the reply states, a note on a figure, or
- * a Calendar that could not be read. Its words open in a small dialog under the control, which
- * closes on Escape and on a press outside; `dash` draws the `–` of a missing value beside it.
+ * a Calendar that could not be read. The control is an inline toggle that reports its expanded
+ * state (no popup is announced); its words show in a small panel under it, which closes on Escape
+ * and on a press outside; `dash` draws the `–` of a missing value beside it.
  */
 export function NoteMark({
   label,
@@ -20,10 +21,6 @@ export function NoteMark({
   const [shown, setShown] = useState(false);
   const host = useRef<HTMLSpanElement>(null);
   const dialog = useRef<HTMLSpanElement>(null);
-  // TraceButton owns the button and sets no aria-expanded; the state is written onto it here.
-  useEffect(() => {
-    host.current?.querySelector("button")?.setAttribute("aria-expanded", String(shown));
-  }, [shown]);
   useEffect(() => {
     if (!shown) return;
     // Focus moves into the dialog so its words are announced; Escape returns it to the control.
@@ -48,6 +45,8 @@ export function NoteMark({
         label={label}
         status={{ state, count: 1 }}
         labelWithState={false}
+        opens="inline"
+        expanded={shown}
         open={() => {
           setShown((was) => !was);
         }}
