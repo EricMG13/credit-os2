@@ -48,6 +48,7 @@ from urllib.parse import urljoin, urlsplit
 
 from deploy_workflow.research import webfetch
 from deploy_workflow.research.webfetch import ConnectionLike, ConnectionTarget, ResponseLike
+from deploy_workflow.signal.texts import short_error
 
 TIMEOUT_SECONDS = 10
 TOTAL_SECONDS = 10
@@ -59,7 +60,6 @@ ACCEPT = (
 )
 _DEFAULT_PORT = 443
 _CHUNK_BYTES = 64 * 1024
-_ERROR_TEXT_LIMIT = 200
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 
 Resolver = Callable[[str], Iterable[str]]
@@ -79,7 +79,7 @@ class FetchRefused(ValueError):
     """A fetch rule was broken; the message names it, in at most 200 characters."""
 
     def __init__(self, reason: object) -> None:
-        super().__init__(_short(reason))
+        super().__init__(short_error(reason))
 
 
 @dataclass(frozen=True)
@@ -165,10 +165,6 @@ class _Budget:
         return FetchRefused(rules.over or f"{rules.what} is larger than {_size(rules.max_bytes)}")
 
 
-def _short(error: object) -> str:
-    return " ".join(str(error).split())[:_ERROR_TEXT_LIMIT]
-
-
 def _size(count: int) -> str:
     whole, rest = divmod(count, 1024 * 1024)
     return f"{whole} MB" if whole and not rest else f"{count} bytes"
@@ -203,7 +199,7 @@ def _locate(url: str, *, redirect: bool, what: str = "feed") -> _Place:
         parts = urlsplit(url)
         port = parts.port
     except ValueError as error:
-        raise FetchRefused(f"{what} address is not valid: {_short(error)}") from error
+        raise FetchRefused(f"{what} address is not valid: {short_error(error)}") from error
     if parts.scheme != "https":
         raise FetchRefused("only https addresses are fetched")
     if not parts.netloc:
@@ -234,7 +230,7 @@ def _checked(host: str, resolve: Resolver) -> list[str]:
     try:
         addresses = list(resolve(host))
     except OSError as error:
-        raise FetchRefused(f"could not resolve {host}: {_short(error)}") from error
+        raise FetchRefused(f"could not resolve {host}: {short_error(error)}") from error
     if not addresses:
         raise FetchRefused(f"{host} resolved to no address")
     for address in addresses:
@@ -404,7 +400,7 @@ def _run[T](
         raise FetchRefused(f"fetch failed: {type(error).__name__}") from error
     # ValueError: http.client refusing a header value or a request line it cannot encode.
     except (OSError, ValueError) as error:
-        raise FetchRefused(f"fetch failed: {_short(error) or type(error).__name__}") from error
+        raise FetchRefused(f"fetch failed: {short_error(error) or type(error).__name__}") from error
 
 
 def fetch(  # noqa: PLR0913 -- the address, its two validators, and keyword-only wirings

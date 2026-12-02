@@ -16,6 +16,8 @@ from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
+from deploy_workflow.signal.texts import short_error
+
 SUMMARY_LIMIT = 300
 _ATOM = "{http://www.w3.org/2005/Atom}"
 # A DTD or entity declaration in the prolog: after the whitespace, processing instructions (the XML
@@ -26,8 +28,6 @@ _DTD = re.compile(rb"(?:\s|<\?.*?\?>|<!--.*?-->)*+<!(?:DOCTYPE|ENTITY)", re.IGNO
 
 _LEADING = re.compile(rb"(?:\xef\xbb\xbf|[ \t\r\n])*+")
 _DTD_MESSAGE = "feed declares a DTD or entities"
-# The parser repeats the feed's declared encoding name, which the feed controls.
-_ERROR_TEXT_LIMIT = 200
 
 
 class FeedError(ValueError):
@@ -277,10 +277,6 @@ def _image(root: ET.Element) -> str | None:
     return None
 
 
-def _short(error: object) -> str:
-    return " ".join(str(error).split())[:_ERROR_TEXT_LIMIT]
-
-
 def parse(body: bytes) -> Parsed:
     """The readable entries of an RSS 2.0 or Atom feed, in feed order, and its declared image."""
     # A server template's line break before `<?xml` is not part of the document (expat refuses a
@@ -299,7 +295,7 @@ def parse(body: bytes) -> Parsed:
     except FeedError:
         raise
     except (ValueError, LookupError) as exc:
-        raise FeedError(f"feed uses an unsupported text encoding ({_short(exc)})") from exc
+        raise FeedError(f"feed uses an unsupported text encoding ({short_error(exc)})") from exc
     if root.tag == "rss":
         found = (_rss_entry(item) for item in root.findall("channel/item"))
     elif root.tag == f"{_ATOM}feed":
