@@ -311,9 +311,12 @@ def _validator(response: ResponseLike, name: str) -> str | None:
     value = response.getheader(name)
     if value is None or not _VALIDATOR.fullmatch(value):
         return None
-    if name == "ETag" and value.strip().removeprefix("W/") == "*":
-        return None  # `*` is only the If-None-Match wildcard (RFC 9110 8.8.3), never an entity tag
-    return value
+    return None if name == "ETag" and _is_star(value) else value
+
+
+def _is_star(value: str) -> bool:
+    """`*` is only the If-None-Match wildcard (RFC 9110 8.8.3), never an entity tag."""
+    return value.strip().removeprefix("W/") == "*"
 
 
 def _ok_body(response: ResponseLike, budget: _Budget) -> bytes:
@@ -349,8 +352,10 @@ def _answer(
     return Fetched(body, _validator(response, "ETag"), _validator(response, "Last-Modified"))
 
 
-def _stored(value: str | None) -> str | None:
-    return value if value is not None and _VALIDATOR.fullmatch(value) else None
+def _stored(value: str | None, *, etag: bool = False) -> str | None:
+    if value is None or not _VALIDATOR.fullmatch(value) or (etag and _is_star(value)):
+        return None
+    return value
 
 
 def _certifi_bundle() -> str | None:
@@ -430,7 +435,7 @@ def fetch(  # noqa: PLR0913 -- the address, its two validators, and keyword-only
         raise FetchRefused("the user agent is not plain text")
     over = None if limit == MAX_BYTES else f"the file is larger than {limit // 1024} KiB"
     rules = Rules(accept=accept, user_agent=user_agent, max_bytes=limit, over=over)
-    etag = _stored(etag)  # a stored value is held to what a server may send
+    etag = _stored(etag, etag=True)  # a stored value is held to what a server may send
     modified = _stored(modified)
     validators = {"If-None-Match": etag, "If-Modified-Since": modified}
 
