@@ -51,9 +51,7 @@ it("compares equivalent basis wording and retains zero", () => {
   ]);
   render(<FoundationLead {...leadProps(input)} />);
   const tile = screen.getByRole("region", { name: "Interest cover" });
-  expect(tile.querySelector('[data-part="change"]')).toHaveTextContent(
-    "FY2024 to FY2025: +5x",
-  );
+  expect(tile.querySelector('[data-part="change"]')).toHaveTextContent("FY2024 to FY2025: +5x");
   expect(tile.querySelector('[data-part="link"]')).toBeVisible();
 });
 
@@ -126,9 +124,7 @@ it.each([
   ]);
   render(<FoundationLead {...leadProps(input)} />);
   const tile = screen.getByRole("region", { name: "Interest cover" });
-  expect(tile.querySelector('[data-part="change"]')).toHaveTextContent(
-    "FY2024 to FY2025: +2x",
-  );
+  expect(tile.querySelector('[data-part="change"]')).toHaveTextContent("FY2024 to FY2025: +2x");
   expect(tile.querySelector('[data-part="link"]')).toBeVisible();
   for (const period of ["FY2024 / 2024-09-30", "FY2025 / 2025-09-30"])
     expect(within(tile).getByText(`${period} (${visible}) · ${basis}`)).toBeVisible();
@@ -145,9 +141,7 @@ it.each(["filing_2024.jsonl, page 71", "C3", "C07"])(
     ]);
     render(<FoundationLead {...leadProps(input)} />);
     const tile = screen.getByRole("region", { name: "Interest cover" });
-    expect(tile.querySelector('[data-part="change"]')).toHaveTextContent(
-      "FY2024 to FY2025: +2x",
-    );
+    expect(tile.querySelector('[data-part="change"]')).toHaveTextContent("FY2024 to FY2025: +2x");
     expect(tile.querySelector('[data-part="link"]')).toBeVisible();
     expect(tile).not.toHaveTextContent(locator);
     fireEvent.click(within(tile).getByRole("button", { name: /Table view/ }));
@@ -281,9 +275,7 @@ it.each(["10K", "10K filing", "Source S7", "filing_2024.jsonl, pages 71 and 123"
     ]);
     render(<FoundationLead {...leadProps(input)} />);
     const tile = screen.getByRole("region", { name: "Interest cover" });
-    expect(tile.querySelector('[data-part="change"]')).toHaveTextContent(
-      "FY2024 to FY2025: +2x",
-    );
+    expect(tile.querySelector('[data-part="change"]')).toHaveTextContent("FY2024 to FY2025: +2x");
     expect(tile.querySelector('[data-part="link"]')).toBeVisible();
     expect(tile).not.toHaveTextContent(locator);
     fireEvent.click(within(tile).getByRole("button", { name: /Table view/ }));
@@ -338,9 +330,7 @@ it.each(["10K", "Source S7", "filing_2024.jsonl, pp. 70–72, 91, and 123"])(
     ]);
     render(<FoundationLead {...leadProps(input)} />);
     const tile = screen.getByRole("region", { name: "Interest cover" });
-    expect(tile.querySelector('[data-part="change"]')).toHaveTextContent(
-      "FY2024 to FY2025: +2x",
-    );
+    expect(tile.querySelector('[data-part="change"]')).toHaveTextContent("FY2024 to FY2025: +2x");
     expect(within(tile).getByText(`FY2024 / 2024-09-30 (restated) · ${basis}`)).toBeVisible();
     expect(tile).not.toHaveTextContent(locator);
   },

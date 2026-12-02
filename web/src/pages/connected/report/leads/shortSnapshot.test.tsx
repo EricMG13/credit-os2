@@ -421,7 +421,10 @@ describe("ShortSnapshotLead", () => {
     );
     const cash = cell("Cash, FY24");
     expect(cash?.querySelector('[data-part="change"]')).toHaveTextContent("−4");
-    expect(cash?.querySelector("[data-part=change] [role=img]")).toHaveAttribute("data-tone", "none"); // G-7
+    expect(cash?.querySelector("[data-part=change] [role=img]")).toHaveAttribute(
+      "data-tone",
+      "none",
+    ); // G-7
     expect(cash).not.toHaveTextContent(/better|worse/);
     expect(cell("Net leverage, LTM Mar-25")).not.toHaveTextContent(/better|worse/);
     expect(cell("Net leverage, FY24")).not.toHaveTextContent(/better|worse/);
