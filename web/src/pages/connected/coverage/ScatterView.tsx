@@ -489,7 +489,9 @@ export function ScatterView({
           selectedId={selected}
           actions={
             <>
-              {lastGood && <span className="text-small text-text-small-strong">{LAST_GOOD}</span>}
+              {lastGood && parallel.instruments.length > 0 && (
+                <span className="text-small text-text-small-strong">{LAST_GOOD}</span>
+              )}
               <FigureSources
                 trace={figureTrace("Measures side by side", parallel.facts, parallel.instruments, {
                   readAt,
