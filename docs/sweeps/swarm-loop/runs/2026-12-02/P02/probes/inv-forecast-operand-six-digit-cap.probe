@@ -1,0 +1,36 @@
+"""Forecast inputs cap a stated amount at 6 integer digits, so a scale-1 (millions) issuer whose
+currency has large unit counts (JPY, KRW, IDR) cannot be forecast, although the CP-1 check
+accepts the same figure (cells up to MAX_CELL = 25 characters).
+
+Oracle: docs/rulings/2026-11-16-reporting-currency-from-sources.md "What is decided" and owner words
+"it has to run on any reported currency provided by the source files ... or it is useless";
+src/deploy_vii/methods/cp1a/cp2g amounts are the CP-1 cells at scale 1 (millions).
+Hand case: JPY millions, total debt 1,234,567 (JPY 1.23 trillion; a mid-size Japanese issuer).
+Expected: Operand and Facility accept '1234567' (scale 1). Actual: pattern refusal.
+Run from the repo root: uv run python <this file>
+"""
+import sys
+
+from pydantic import ValidationError
+
+from deploy_workflow.owners import cpos_cp1_check as C
+from deploy_workflow.owners import cpos_facilities as F
+from deploy_workflow.owners import cpos_forecast as FC
+
+print("CP-1 check reads '1,234,567' as a figure:", C._stated("1,234,567") is not None)
+failed = []
+try:
+    FC.Operand.model_validate({"amount": "1234567", "reason": None})
+except ValidationError as error:
+    failed.append("Operand")
+    print("Operand refused:", error.errors()[0]["msg"])
+try:
+    F.Facility.model_validate(
+        dict(name="A", balance="1234567", fixed_rate_pct="1", spread_pct=None, floor_pct=None,
+             reference_rate=None, annual_amortisation=None, maturity=None)
+    )
+except ValidationError as error:
+    failed.append("Facility.balance")
+    print("Facility refused:", error.errors()[0]["msg"])
+print("expected: both accepted; refused:", failed)
+sys.exit(1 if failed else 0)
