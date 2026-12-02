@@ -181,4 +181,22 @@ describe("libraryColumns cells", () => {
     expect(text(columns.find((c) => c.key === "intCover")?.cell(issuerRow(full)))).toBe("6.00xT");
     expect(trace).toHaveBeenCalledWith(full.intCover, full);
   });
+
+  it("draws the stale mark after a desk-read value only when the row is stale", () => {
+    const { columns } = setup();
+    const cell = columns.find((c) => c.key === "sectorL1")?.cell;
+    const stale = render(<>{cell?.(issuerRow({ ...full, stale: true })) as never}</>).container;
+    expect(stale.textContent).toContain("Technology");
+    const marks = stale.querySelectorAll('[title="Last good read of the RV book"]');
+    expect(marks).toHaveLength(1);
+    expect(marks[0]?.textContent).toContain("stale");
+    const fresh = render(<>{cell?.(issuerRow({ ...full, stale: false })) as never}</>).container;
+    expect(fresh.querySelectorAll('[title="Last good read of the RV book"]')).toHaveLength(0);
+  });
+
+  it("draws no stale mark where the value is missing", () => {
+    const { columns } = setup();
+    const cell = columns.find((c) => c.key === "sectorL2")?.cell;
+    expect(cell?.(issuerRow({ ...full, sectorL2: null, stale: true }))).toBeNull();
+  });
 });

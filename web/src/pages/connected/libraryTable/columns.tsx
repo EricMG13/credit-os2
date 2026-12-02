@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { DataTableColumn } from "@/components/application/table/data-table";
+import { StaleMark } from "@/components/gap/StaleMark";
 import { asOfDate } from "@/pages/connected/runFigures";
 import { readDecimal } from "@/utils/decimalText";
 import { displayNumber } from "@/utils/displayNumber";
@@ -45,7 +46,7 @@ function missing(render: LibraryCellRender, row: LibraryTableRow, field: string)
   return reason === undefined ? null : (render.gap?.(row, field, reason) ?? null);
 }
 
-/** A desk-read text value; drawn alone. */
+/** A desk-read text value (Sector L1, Sector L2, Rating), with §6.2's stale mark when the book is a last good read. */
 function textCell(
   render: LibraryCellRender,
   field: string,
@@ -54,8 +55,12 @@ function textCell(
   return issuerCell(({ row }) => {
     const value = read(row);
     if (value === null) return missing(render, row, field);
-    // §6.2's stale mark: imported from S6's components/gap/StaleMark.tsx with S5-T5d
-    return <span className="whitespace-nowrap">{value}</span>;
+    return (
+      <span className="inline-flex items-center gap-2 whitespace-nowrap">
+        <span>{value}</span>
+        {row.stale ? <StaleMark /> : null}
+      </span>
+    );
   });
 }
 
