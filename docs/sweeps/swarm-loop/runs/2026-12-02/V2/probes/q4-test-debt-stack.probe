@@ -1,0 +1,131 @@
+"""Unpinned debt-stack rules (model/debt.py), offline, pure; exits 0 when every rule below holds.
+
+Oracle: AGENTS.md ("Preserve exact amounts, missing versus zero, quantity family, currency, dates");
+METHODOLOGY-REVIEW.md / REF_CP-1_STEPS (debt register: a DEBT ADJUSTMENT is debt however classified,
+only super senior and senior secured rows are secured debt, NOT_STATED security is no evidence of
+security, a facility in another currency enters no total, a missing opening is NOT_SOURCED and a
+part-written opening is COMPONENT_MISSING). The rules are the module's documented ones.
+Run: uv run python RUN/probes/q4-test-debt-stack.probe  (SWEEP_SRC=<scratch src> to mutate).
+"""
+import os
+import sys
+from decimal import Decimal as D
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, os.environ.get("SWEEP_SRC", str(ROOT / "src")))
+from deploy_vii.model import debt, history  # noqa: E402
+from deploy_vii.model.frame import Column, SourceRef  # noqa: E402
+from deploy_vii.model.registers import AccountRow, Cp1Registers, FacilityRow, PeriodRow  # noqa: E402
+
+S = SourceRef("s", "p1", "x")
+fails: list[str] = []
+
+
+def eq(got, want, what):
+    if got != want:
+        fails.append(f"{what}: got {got!r}, want {want!r}")
+
+
+def per(pid, fy, ty, st, en, dc, comps=()):
+    return PeriodRow(pid, fy, None, ty, st, en, dc, "USD", "millions", tuple(comps))
+
+
+def fac(fid, pid, cv, typ="TL", cur="USD", sec="SECURED", sen="SENIOR", lease="NOT_LEASE"):
+    return FacilityRow(fid, fid, pid, typ, cur, cv, None, None, sec, sen, lease, None, "", "FIXED",
+                       "NONE", None, None, None, None, S)
+
+
+def acct(metric, pid, value):
+    return AccountRow(metric, pid, value, "REPORTED", S)
+
+
+PERIODS = (
+    per("FY23", "FY2023", "FY", "2023-01-01", "2023-12-31", 365),
+    per("FY24", "FY2024", "FY", "2024-01-01", "2024-12-31", 366),
+    per("FY25", "FY2025", "FY", "2025-01-01", "2025-12-31", 365),
+    per("PE25", "FY2025", "PERIOD_END", None, "2025-12-31", None),
+)
+COL = Column("FY:FY25", "FY", "FY25", "FY25", "FY2025", "2025-12-31", 365, None)
+
+
+def run(facs, accts=()):
+    regs = Cp1Registers(PERIODS, tuple(accts), (), (), (), tuple(facs), (), "USD", "millions")
+    return debt.debt_frame(regs, (COL,), history.account_frame(regs, (COL,)))["FY:FY25"]
+
+
+# 1. rank and totals
+rows = [
+    fac("A", "FY25", D(100)),                                     # senior secured
+    fac("B", "FY25", D(50), sec="UNSECURED"),                     # senior unsecured
+    fac("C", "FY25", D(30), sen="SUBORDINATED", sec="UNSECURED"),
+    fac("D", "FY25", D(20), lease="OPERATING_LEASE"),
+    fac("E", "FY25", D(10), lease="FINANCE_LEASE"),
+    fac("F", "FY25", D(7), cur="EUR"),
+    fac("G", "FY25", D(9), typ="DEBT ADJUSTMENT", lease="OPERATING_LEASE", sec="UNSECURED"),
+    fac("H", "FY25", D(4), sen="SUPER_SENIOR", sec="UNSECURED"),  # super senior, not secured
+    fac("I", "FY25", D(3), sen="SENIOR_SUBORDINATED", sec="UNSECURED"),
+    fac("J", "FY25", D(2), sen="MEZZ", sec="UNSECURED"),
+]
+f = run(rows)
+eq(f["total_debt"].value, D(100 + 50 + 30 + 10 + 9 + 4 + 3 + 2), "total_debt (no lease, no foreign, DA in)")
+eq(f["lease_liabilities"].value, D(20), "lease_liabilities is the operating lease only")
+eq(f["secured_debt"].value, D(100), "secured_debt: senior secured only (unsecured super senior, DA, EUR out)")
+eq(f["fac:F"].value, D(7), "foreign row keeps its figure")
+eq(f["total_debt"].note, debt.EXCLUDES_FOREIGN, "total_debt notes the foreign exclusion")
+eq(f["secured_debt"].note, debt.EXCLUDES_FOREIGN, "secured_debt notes the foreign exclusion (F is senior secured in EUR)")
+eq(f["lease_liabilities"].note, None, "lease_liabilities: the foreign row is no lease, no note")
+rk = lambda **k: debt.payment_rank(fac("X", "FY25", D(1), **k))  # noqa: E731
+eq(rk(sen="SENIOR_SUBORDINATED", sec="UNSECURED"), "Subordinated", "rank SENIOR_SUBORDINATED")
+eq(rk(sen="SENIOR", sec="NOT_STATED"), "Senior, security not stated", "rank senior NOT_STATED security")
+eq(rk(sen="MEZZ", sec="UNSECURED"), "Not stated", "rank unknown seniority")
+eq(rk(sen="JUNIOR", sec="UNSECURED"), "Junior", "rank junior")
+eq(rk(sen="SUPER_SENIOR", sec="UNSECURED"), "Senior unsecured", "rank super senior but unsecured")
+eq(rk(sen="SENIOR", sec="SECURED", lease="FINANCE_LEASE"), "Finance leases", "rank finance lease first")
+eq(rk(typ="DEBT ADJUSTMENT", lease="FINANCE_LEASE"), "Debt adjustments", "rank DA before finance lease")
+
+# 2. a facility row without a figure makes the totals it would enter COMPONENT_MISSING (never zero)
+f = run([fac("A", "FY25", D(100)), fac("B", "FY25", None)])
+eq((f["total_debt"].value, f["total_debt"].reason), (None, "COMPONENT_MISSING"), "unstated row: total missing")
+eq((f["secured_debt"].value, f["secured_debt"].reason), (None, "COMPONENT_MISSING"), "unstated row: secured missing")
+
+# 3. the balance rule: the column's own period first; a row without a figure falls to a period ending that day
+f = run([fac("A", "FY25", None), fac("A", "PE25", D(77))])
+eq(f["fac:A"].value, D(77), "no figure in the own period: the period ending that day supplies it")
+f = run([fac("A", "FY25", D(5)), fac("A", "PE25", D(77))])
+eq(f["fac:A"].value, D(5), "own period's figure first")
+
+# 4. stated total_debt differs only beyond rounding; finance leases are not in CP-1's total_debt
+base = [fac("A", "FY25", D(100)), fac("E", "FY25", D(10), lease="FINANCE_LEASE"),
+        fac("DA", "FY25", D(6), typ="DEBT ADJUSTMENT", lease="FINANCE_LEASE", sec="UNSECURED"),
+        fac("EU", "FY25", D(8), cur="EUR", lease="FINANCE_LEASE")]
+f = run(base, [acct("total_debt", "FY25", D(106))])   # 100 + DA 6 (finance leases E excluded; EUR out)
+eq(f["total_debt"].value, D(116), "total with a finance lease and DA")
+eq((f["total_debt"].stated, f["total_debt"].note), (D(106), debt.EXCLUDES_FOREIGN), "stated = total less finance leases (DA stays; foreign lease is in no total): no 'differs' note")
+f = run(base, [acct("total_debt", "FY25", D(116))])
+eq(f["total_debt"].note is not None and "differs" in f["total_debt"].note, True, "stated including the finance lease differs")
+
+# 5. roll-forward
+close = [fac("A", "FY25", D(100)), fac("B", "FY25", D(40))]
+f = run(close + [fac("A", "FY24", D(90)), fac("B", "FY23", D(1))], [acct("net_debt_issue_repay", "FY25", D(30))])
+eq((f["debt_opening"].reason, f["debt_opening"].note), ("COMPONENT_MISSING", debt.OPENING_INCOMPLETE), "opening has A only but B had a row before it: incomplete")
+f = run(close + [fac("A", "FY24", D(90)), fac("B", "FY24", D(25))], [acct("net_debt_issue_repay", "FY25", D(30))])
+eq(f["debt_opening"].value, D(115), "opening total")
+eq(f["debt_closing"].value, D(140), "closing total")
+eq(f["debt_non_cash"].value, D(140 - 115 - 30), "non cash = closing - opening - raised")
+f = run(close + [fac("A", "FY24", D(90))], [acct("net_debt_issue_repay", "FY25", D(30))])
+eq((f["debt_opening"].value, f["debt_opening"].reason), (D(90), None), "B first issued after the opening is nil at it, no gap (B has no earlier row)")
+f = run(close)
+eq((f["debt_opening"].value, f["debt_opening"].reason, f["debt_opening"].note), (None, "NOT_SOURCED", None), "no opening rows at all: NOT_SOURCED, not incomplete")
+f = run(close + [fac("B", "FY23", D(1))])
+eq((f["debt_opening"].reason), "NOT_SOURCED", "rows only before the opening date: no opening stack")
+
+# 6. undrawn revolver
+f = run(close, [acct("rcf_commitment", "FY25", D(200)), acct("rcf_drawn", "FY25", D(60))])
+eq(f["undrawn_rcf"].value, D(140), "undrawn = commitment - drawn")
+
+if fails:
+    print("FAIL q4-test-debt-stack:")
+    print("\n".join(f" - {m}" for m in fails))
+    sys.exit(1)
+print("ok")
