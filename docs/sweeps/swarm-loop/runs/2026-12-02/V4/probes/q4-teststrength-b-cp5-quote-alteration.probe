@@ -1,0 +1,35 @@
+"""Documents missing tests (V4 q4-teststrength-b): cp5_integrity.python_checks must raise a claim_citation
+and a fact_citation finding when a cited quote is not in the pack span (altered quote), and none for
+an exact quote. Oracle: F-V4-37 in features.csv ("citation existence and quote match"; scenario "quote
+not in pack"). Mutants M9 (claim citation_issues loop emptied) and M10 (fact loop emptied) both survive
+237 tests. Exits 0 now; the missing piece is a test."""
+import sys, hashlib
+from datetime import date
+from deploy_vii.contracts import Citation, Claim, Fact, Input, Module, Run, Source, Span
+from deploy_vii.cp5_integrity import ReviewScope, python_checks
+from deploy_vii.preparation import PreparedPack
+
+AS_OF = date(2026, 6, 30)
+SPAN = "Revenue was 100 million in FY2025."
+sha = hashlib.sha256(SPAN.encode()).hexdigest()
+src = Source(source_id="s1", name="s1.txt", status="ready", sha256=sha, media_type="text/plain",
+             spans=(Span(locator="line:1", text=SPAN),), extraction_status="complete")
+pack = PreparedPack(run=Run(run_id="r1", issuer_id="acme", issuer_name="Acme", as_of=AS_OF, case_kind="synthetic"), sources=(src,))
+
+def kinds(quote):
+    cit = Citation(source_id="s1", source_sha256=sha, locator="line:1", quote=quote)
+    fact = Fact(fact_id="f1", label="Revenue", text="x", citations=(cit,))
+    head = Module(run_id="r1", issuer_id="acme", as_of=AS_OF, module_id="CP-1", status="accepted", facts=(fact,),
+                  claims=(Claim(claim_id="c1", text="A statement.", citations=(cit,)),))
+    inp = Input(input_id="CP-1", sha256=head.content_hash())
+    return {f.kind for f in python_checks(ReviewScope(pack=pack, inputs=(inp,), heads=((inp, head),))).findings}
+
+bad = []
+exact, altered = kinds("Revenue was 100 million"), kinds("Revenue was 110 million")
+print("exact:", sorted(exact), "altered:", sorted(altered))
+if "claim_citation" in exact: bad.append("exact quote flagged")
+if "claim_citation" not in altered: bad.append("altered claim quote not flagged")
+if "fact_citation" in exact: bad.append("exact fact quote flagged")
+if "fact_citation" not in altered: bad.append("altered fact quote not flagged")
+print(bad)
+sys.exit(1 if bad else 0)

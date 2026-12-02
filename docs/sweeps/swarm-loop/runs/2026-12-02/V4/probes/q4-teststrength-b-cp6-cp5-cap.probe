@@ -1,0 +1,31 @@
+"""Documents missing tests (V4 q4-teststrength-b): cp6_committee.validate_committee caps a High
+recommendation and a High recovery view when CP-5's handoff is not accepted. Oracle: cp6_committee.py
+module header and F-V4-44/F-V4-41 context: decision 0007 "a restricted CP-5 caps the confidence below
+High (so no High Overweight or Underweight)" (METHODOLOGY-REVIEW.md L259 keeps bias and confidence
+separate). Mutants M11 and M12 (the two "High" comparisons) survive 237 tests. Exits 0 now."""
+import sys
+from datetime import date
+from deploy_vii.contracts import Input, Module, Run
+from deploy_vii import cp6_committee as c6
+from deploy_vii.preparation import PreparedPack
+
+AS_OF = date(2026, 6, 30)
+pack = PreparedPack(run=Run(run_id="r1", issuer_id="acme", issuer_name="Acme", as_of=AS_OF, case_kind="synthetic"), sources=())
+mods = {k: Module(run_id="r1", issuer_id="acme", as_of=AS_OF, module_id=k) for k in ("CP-0", "CP-1", "CP-2", "CP-3", "CP-5")}
+ins = tuple(Input(input_id=k, sha256=m.content_hash(), status="restricted" if k == "CP-5" else "accepted") for k, m in mods.items())
+up = c6.Upstream(bound=ins, current=ins, cp0=mods["CP-0"], cp1=mods["CP-1"], cp2=mods["CP-2"], cp3=mods["CP-3"],
+                 cp5=mods["CP-5"], optional={}, blocked=frozenset(), inherited=())
+basis = c6.Basis(cp2_refs=(), cp3_refs=(), cp5_refs=())
+sub = c6.CommitteeSubmission(
+    recommendation=c6.Recommendation(action_bias="Neutral", rationale="r", conditions="c", confidence="High", limitation=None, basis=basis),
+    thesis_challenges=(), recovery_view=(c6.RecoveryView(subject="s", view="v", confidence="High", limitation=None, basis=basis),),
+    risks=(), gaps=())
+issues = c6.validate_committee(pack, sub, up)
+bad = []
+for needle in ("recommendation.confidence: capped below High because CP-5 is restricted",
+               "recovery_view[0].confidence: capped below High because CP-5 is restricted"):
+    ok = needle in issues
+    print("OK" if ok else "FAIL", needle)
+    if not ok: bad.append(needle)
+if bad: print(issues)
+sys.exit(1 if bad else 0)

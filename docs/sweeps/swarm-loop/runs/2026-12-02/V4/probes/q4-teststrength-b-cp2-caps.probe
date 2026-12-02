@@ -1,0 +1,37 @@
+"""Documents missing tests (V4 q4-teststrength-b): cp2_synthesis.validate_credit_synthesis High cap under a
+blocked CP-1A, and the Insufficient Information limitation rules. Oracle: F-V4-20 in features.csv
+(assessment above the signal cap refused; Five Categories: Insufficient Information states why).
+Exits 0 now (real code is correct); the missing piece is a test, mutants M1-M3 survive 237 tests."""
+import sys
+from datetime import date
+from deploy_vii.contracts import Input, Module, Run
+from deploy_vii.cp2_synthesis import (Assessment, CreditSynthesisSubmission, Finding, Thesis, Upstream,
+                                      validate_credit_synthesis)
+from deploy_vii.preparation import PreparedPack
+
+run = Run(run_id="r1", issuer_id="acme", issuer_name="Acme", as_of=date(2026, 6, 30), case_kind="synthetic")
+pack = PreparedPack(run=run, sources=())
+mk = lambda mid: Module(run_id="r1", issuer_id="acme", as_of=date(2026, 6, 30), module_id=mid)
+cp1, cp1a = mk("CP-1"), mk("CP-1A")
+inputs = (Input(input_id="CP-1", sha256=cp1.content_hash()), Input(input_id="CP-1A", sha256=cp1a.content_hash(), status="blocked"))
+up = Upstream(bound=inputs, current=inputs, cp1=cp1, cp1a=cp1a, inherited=())
+
+def sub(conf, a_lim=None, t_cat="Insufficient Information", t_lim="no evidence"):
+    return CreditSynthesisSubmission(
+        assessment=Assessment(rationale="x", category="Insufficient Information", confidence=conf, cp1a_refs=(), limitation=a_lim),
+        thesis=Thesis(text="x", category=t_cat, cp1a_refs=(), limitation=t_lim),
+        strengths=(), weaknesses=(), key_findings=(Finding(text="x", cp1a_refs=()),), risks=(), gaps=())
+
+bad = []
+def want(name, issues, needle, present):
+    ok = any(needle in i for i in issues) == present
+    print(name, "OK" if ok else f"FAIL {issues}")
+    if not ok: bad.append(name)
+
+want("high-capped-under-blocked-cp1a", validate_credit_synthesis(pack, sub("High", "why"), up), "capped below High because CP-1A is blocked", True)
+want("medium-not-capped", validate_credit_synthesis(pack, sub("Medium", "why"), up), "capped below High", False)
+want("insufficient-confidence-needs-limitation", validate_credit_synthesis(pack, sub("Insufficient Information", None), up),
+     "assessment: an Insufficient Information confidence states its limitation", True)
+want("insufficient-row-needs-limitation", validate_credit_synthesis(pack, sub("Low", "why", t_lim=None), up),
+     "thesis: an Insufficient Information row states its limitation", True)
+sys.exit(1 if bad else 0)

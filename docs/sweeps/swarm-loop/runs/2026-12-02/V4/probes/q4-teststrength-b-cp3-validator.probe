@@ -1,0 +1,61 @@
+"""Documents missing tests (V4 q4-teststrength-b): cp3_relative_value.validate_relative_value refusals
+whose guarding lines survive deletion (mutants M5-M8: 237 tests pass). Oracle: F-V4-26 in features.csv
+(refuses: talk worded as a market level; an Insufficient Information preference with an ordering;
+no market evidence with confidence above Insufficient Information) and CP-3 module header ruling
+(confidence capped below High when CP-2 is not accepted). Exits 0 now; the missing piece is a test."""
+import sys
+from datetime import date
+from deploy_vii.contracts import Fact, Input, Module, Run, Source, Span
+from deploy_vii import cp3_relative_value as rv
+from deploy_vii.business_context import Quote
+from deploy_vii.preparation import PreparedPack
+import hashlib
+
+AS_OF = date(2026, 6, 30)
+OBS = "TLB bid 98.50 ask 99.00 dated 2026-06-25"
+TALK = "TLB IPT 425 area dated 2026-06-25"
+def src(text):
+    return Source(source_id="mkt", name="mkt.txt", status="ready", sha256=hashlib.sha256(text.encode()).hexdigest(),
+                  media_type="text/plain", spans=(Span(locator="line:1", text=OBS), Span(locator="line:2", text=TALK)),
+                  extraction_status="complete")
+text = OBS + "\n" + TALK
+run = Run(run_id="r1", issuer_id="acme", issuer_name="Acme", as_of=AS_OF, case_kind="synthetic")
+pack = PreparedPack(run=run, sources=(src(text),))
+mod = lambda mid, facts=(): Module(run_id="r1", issuer_id="acme", as_of=AS_OF, module_id=mid, facts=facts)
+f = lambda field, t: Fact(fact_id=f"T4.18.r1.{field}", label=field, table_id="T4.18", row_id="r1", field=field, text=t, period="FY2025")
+cp0 = mod("CP-0", (Fact(fact_id="T3.mkt.authority", label="a", table_id="T3", row_id="mkt", field="authority", text="third_party"),))
+cp1 = mod("CP-1", (f("facility_id", "TLB"), f("facility_name", "Term Loan B")))
+cp2 = mod("CP-2")
+def upstream(cp2_status):
+    mods = {"CP-0": cp0, "CP-1": cp1, "CP-2": cp2}
+    ins = tuple(Input(input_id=k, sha256=m.content_hash(), status=(cp2_status if k == "CP-2" else "accepted")) for k, m in mods.items())
+    return rv.Upstream(bound=ins, current=ins, cp0=cp0, cp1=cp1, cp2=cp2, optional={}, inherited=())
+
+q = lambda loc, t: Quote(source_id="mkt", locator=loc, quote=t)
+ev = lambda kind, loc, t: rv.MarketEvidence(source_id="mkt", kind=kind, quote=q(loc, t), as_of="2026-06-25", limitation=None)
+def sub(evidence, basis, conf, ordering=("TLB",), rationale="rank", limitation=None):
+    inst = rv.Instrument(facility_id="TLB", fundamental_view="v", market_observation="none", basis=rv.Basis(cp2_refs=(), quotes=()), limitation="none stated")
+    return rv.RelativeValueSubmission(instruments=(inst,), market_evidence=evidence,
+        preference=rv.Preference(ordering=ordering, rationale=rationale, basis=basis, confidence=conf, limitation=limitation), risks=(), gaps=())
+
+bad = []
+def want(name, issues, needle):
+    ok = any(needle in i for i in issues)
+    print(name, "OK" if ok else f"FAIL {issues}")
+    if not ok: bad.append(name)
+
+obs_b = rv.Basis(cp2_refs=(), quotes=(q("line:1", OBS),))
+talk_b = rv.Basis(cp2_refs=(), quotes=(q("line:2", TALK),))
+want("high-capped-when-cp2-restricted",
+     rv.validate_relative_value(pack, sub((ev("observed", "line:1", OBS),), obs_b, "High"), upstream("restricted")),
+     "preference.confidence: capped below High because CP-2 is restricted")
+want("insufficient-with-ordering",
+     rv.validate_relative_value(pack, sub((), rv.Basis(cp2_refs=(), quotes=()), "Insufficient Information", ("TLB",), limitation="no evidence"), upstream("accepted")),
+     "preference.ordering: an Insufficient Information preference has an empty ordering")
+want("talk-worded-as-level",
+     rv.validate_relative_value(pack, sub((ev("indicative_talk", "line:2", TALK),), talk_b, "Low", rationale="The loan trades at par."), upstream("accepted")),
+     'preference.rationale: indicative talk worded as a market level: "trades at"')
+want("no-evidence-confidence",
+     rv.validate_relative_value(pack, sub((), rv.Basis(cp2_refs=(), quotes=()), "Low"), upstream("accepted")),
+     "preference.confidence: Insufficient Information without observed or indicative market evidence")
+sys.exit(1 if bad else 0)
