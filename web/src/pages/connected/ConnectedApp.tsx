@@ -336,9 +336,12 @@ export function ConnectedApp({
       window.removeEventListener("pageshow", onPageShow);
     };
   }, [signedIn]);
+  // A report route's title belongs to the report page (page and issuer); writing it here too races it.
+  const reportRoute = route.kind === "report";
   useEffect(() => {
+    if (reportRoute) return;
     document.title = `${title} — Credit OS`;
-  }, [title]);
+  }, [title, reportRoute]);
   // The Signal screens fill the page region edge to edge, as they do in the design reference.
   const bleed = route.kind === "signal";
   const quickItems: PaletteDestination[] = [
