@@ -19,9 +19,9 @@ from urllib.parse import SplitResult
 from deploy_workflow import http_base
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.market_file import (
+    REQUIRED_COLUMNS,
     MarketFileError,
     MarketIssuer,
-    REQUIRED_COLUMNS,
     MarketRow,
     match_market_rows,
     read_market_file,

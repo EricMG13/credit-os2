@@ -450,3 +450,22 @@ it("holds ambiguous and wrong-unit runway rows without borrowing an older amount
   expect(runway().getByText("Value not available")).toBeVisible();
   expect(runway().queryByText(/8 months|10 months/)).toBeNull();
 });
+
+// A published gap for the bridge itself: the module's reason in the tile, traced to its table line
+// when the gap names one and untraced when it does not.
+it.each([
+  ["with a gap table line", 22, true],
+  ["without a gap table line", undefined, false],
+])("draws the liquidity bridge as a stated gap %s", (_name, line, traced) => {
+  const made = liquidity(BRIDGE, [EVENTS]);
+  made.output.charts = [];
+  made.output.chartGaps = [
+    { title: "Liquidity bridge", table: line as number, gap: "no opening liquidity supplied" },
+  ];
+  render(liquidityPage(made));
+  const tile = screen.getByRole("region", { name: "Liquidity bridge" });
+  expect(within(tile).getByText("No opening liquidity supplied")).toBeVisible();
+  const trace = within(tile).queryByRole("link", { name: "Source for Liquidity bridge" });
+  if (traced) expect(trace).toHaveAttribute("href", expect.stringContaining("#evidence/"));
+  else expect(trace).toBeNull();
+});

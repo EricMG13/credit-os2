@@ -3,9 +3,10 @@ import { Bridge, BridgeLegend, bridgeOf, stepTable, type Step } from "./bridge";
 import { withDraws } from "./draws";
 import { rowBasis } from "./written";
 import { slotSections } from "./foundation/financialSlots";
+import { chartGapTile } from "./kit/chartGap";
 import { datedSlot, slotPassages } from "./kit/slotContent";
 import { RUNWAY, runwaySlot } from "./liquidityRunway";
-import { CompactGap, LeadFigure, LeadGap, Trace, type LeadTable } from "./parts";
+import { CompactGap, LeadFigure, Trace, type LeadTable } from "./parts";
 import { chartOf, leadHref, drawsNothing } from "./read";
 import type { LeadProps, ModuleSlot, ModuleSlotContent } from "./types";
 
@@ -69,21 +70,7 @@ function bridgeSlot(lead: LeadProps): ModuleSlotContent | null {
   if (chart.state === "absent") return slotPassages(lead, ["chart data: liquidity bridge"]);
   const href = leadHref(lead);
   if (chart.state === "gap") {
-    const line = lead.entry.output.chartGaps?.find((gap) => gap.title === TITLE)?.table;
-    return {
-      presentation: "tile",
-      indicator: "gap",
-      sectionLines: slotSections(lead.entry, [line]),
-      content: (
-        <LeadGap
-          span={12}
-          label={TITLE}
-          title={TITLE}
-          reason={chart.reason}
-          trace={line === undefined ? undefined : <Trace href={href(line)} name={TITLE} />}
-        />
-      ),
-    };
+    return chartGapTile(lead.entry, TITLE, chart.reason, href);
   }
   const read = bridgeOf(chart);
   return read

@@ -12,8 +12,9 @@ import { PublishedSource } from "../PublishedTrace";
 import { withDraws } from "./draws";
 import { slotSections } from "./foundation/financialSlots";
 import { readCell } from "./kit/numbers";
+import { chartGapTile } from "./kit/chartGap";
 import { datedSlot, slotPassages } from "./kit/slotContent";
-import { CompactGap, KeyValues, LeadFigure, LeadGap, statedGap, Trace } from "./parts";
+import { CompactGap, KeyValues, LeadFigure, statedGap, Trace } from "./parts";
 import {
   chartOf,
   drawsNothing,
@@ -282,21 +283,7 @@ function needSlot(lead: LeadProps): ModuleSlotContent | null {
   const href = leadHref(lead);
   if (chart.state === "absent") return slotPassages(lead, ["chart data: refinancing need"]);
   if (chart.state === "gap") {
-    const line = entry.output.chartGaps?.find(({ title }) => title === TITLE)?.table;
-    return {
-      presentation: "tile",
-      indicator: "gap",
-      sectionLines: slotSections(entry, [line]),
-      content: (
-        <LeadGap
-          span={12}
-          label={TITLE}
-          title={TITLE}
-          reason={chart.reason}
-          trace={line === undefined ? undefined : <Trace href={href(line)} name={TITLE} />}
-        />
-      ),
-    };
+    return chartGapTile(entry, TITLE, chart.reason, href);
   }
   const rows = chart.state === "ready" ? needRows(chart.table) : null;
   const sectionLines = slotSections(entry, [chart.table.line]);
