@@ -1,0 +1,148 @@
+"""P13 q4tstr (quality, lens Test strength): dossier.render_dossier guards are not exercised by any test
+
+render_dossier / dossier_markdown (src/deploy_workflow/research/dossier.py:84-217) bind the dossier to the brief the head recorded (DossierMismatch), refuse a table cell that holds a block delimiter or breaks a table, run the fence CP-2 reads the dossier through, show the pinned label for a terminator refusal and list TDR.3 limitations. The line-trace of the whole non-slow suite executes none of those statements, so each mutation D1-D12 below survives. Oracle: PRODUCT.md#CP-DR Deep research (analyst-visible dossier); METHODOLOGY-REVIEW.md#New research and valuation content.
+
+Method: copy the repository to a temp directory (never the real tree), apply EVERY mutation below
+to the copy's src/deploy_workflow/research/, run the section's own and importer tests plus every
+tests/*.py whose text matches cpdr|cp1c|peer|brief|cutoff|research|webfetch|weblookup|web_lookup
+(minus test_react_frontend.py and test_http_base.py, the latter failing on this container's
+IPv6 before any mutation) against the copy, and report SURVIVED when the whole set still passes.
+The mutations are applied together, so one surviving run means each of them survives alone.
+Exit 1 while the mutants survive (no test guards the behaviour); exit 0 once a test kills the
+combined mutant. Offline: no network, no credentials; the tests use their own fakes.
+Takes about 12 minutes (the full set must pass for a mutant to survive).
+"""
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path.cwd()
+MOD = "src/deploy_workflow/research"
+FEATURES = "F10"
+MUTANTS = [
+    [
+        "dossier.py",
+        "D1 brief binding unchecked",
+        "if given.brief.brief_sha256 != given.head_brief_sha256:",
+        "if False:"
+    ],
+    [
+        "dossier.py",
+        "D2 block delimiter allowed",
+        "if \"<<<\" in text:",
+        "if False:"
+    ],
+    [
+        "dossier.py",
+        "D3 cell break allowed",
+        "if breaks_a_table_cell(text):",
+        "if False:"
+    ],
+    [
+        "dossier.py",
+        "D4 terminator reason shown",
+        "TERMINATOR_SHOWN if TERMINATOR_REASON in reason else reason",
+        "reason"
+    ],
+    [
+        "dossier.py",
+        "D6 missing cell allowed",
+        "if missing:\n            raise DossierInvalid",
+        "if False:\n            raise DossierInvalid"
+    ],
+    [
+        "dossier.py",
+        "D7 limitations from any table",
+        "fact.get(\"table_id\") != LIMITATIONS_TABLE or",
+        "False or"
+    ],
+    [
+        "dossier.py",
+        "D8 limitations not deduped",
+        "if entry not in seen:",
+        "if True:"
+    ],
+    [
+        "dossier.py",
+        "D9 fence check dropped",
+        "        data_block(\"CONTEXT\", DOSSIER_BLOCK_ID, markdown)",
+        "        pass"
+    ],
+    [
+        "dossier.py",
+        "D10 brief json unsorted",
+        "sort_keys=True",
+        "sort_keys=False"
+    ],
+    [
+        "dossier.py",
+        "D11 limitation of known fact",
+        "if fact[\"status\"] != \"known\" or fact[\"field\"] == \"answer\":",
+        "if True:"
+    ],
+    [
+        "dossier.py",
+        "D12 absent table allowed",
+        "    if absent:\n        raise",
+        "    if False:\n        raise"
+    ],
+    [
+        "dossier.py",
+        "D13 undated shown blank",
+        "UNDATED if value is None",
+        "\"\" if value is None"
+    ],
+    [
+        "dossier.py",
+        "D14 no trailing LF",
+        "return \"\\n\".join(lines) + \"\\n\"",
+        "return \"\\n\".join(lines)"
+    ]
+]  # (file, label, old text, new text)
+KEYWORDS = re.compile(r"cpdr|cp1c|peer|brief|cutoff|research|webfetch|weblookup|web_lookup", re.I)
+SKIP = {"test_react_frontend.py", "test_http_base.py"}
+# Two tests of the update-library staging that fail on the unmodified tree in this container (root).
+DESELECT = [
+    "tests/test_update_library.py::test_remove_folder_handles_symlinks_files_and_propagates_errors",
+    "tests/test_update_library.py::test_update_library_preserves_prior_refusal_when_staging_cleanup_fails",
+]
+
+tests = sorted(
+    p.as_posix() for p in ROOT.glob("tests/test_*.py")
+    if p.name not in SKIP and KEYWORDS.search(p.read_text(encoding="utf-8", errors="ignore"))
+)
+work = Path(tempfile.mkdtemp(prefix="q4tstr-"))
+try:
+    ignore = shutil.ignore_patterns("__pycache__", ".venv", "node_modules", ".hypothesis")
+    shutil.copytree(ROOT, work / "repo", ignore=ignore, symlinks=True)
+    copy = work / "repo"
+    if (ROOT / "web" / "node_modules").exists():
+        (copy / "web" / "node_modules").symlink_to(ROOT / "web" / "node_modules")
+    for name, label, old, new in MUTANTS:
+        path = copy / MOD / name
+        text = path.read_text(encoding="utf-8")
+        if text.count(old) != 1:
+            print(f"{label}: mutation target found {text.count(old)} times in {name}; probe is stale")
+            sys.exit(2)
+        path.write_text(text.replace(old, new), encoding="utf-8")
+    import os
+    env = dict(os.environ, PYTHONPATH=str(copy / "src"))
+    cmd = [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "-m",
+           "not live and not browser and not slow"]
+    for d in DESELECT:
+        cmd += ["--deselect", d]
+    run = subprocess.run(cmd + tests, cwd=copy, env=env, capture_output=True, text=True)
+    tail = [ln for ln in run.stdout.splitlines() if ln.strip()][-3:]
+finally:
+    shutil.rmtree(work, ignore_errors=True)
+survived = run.returncode == 0
+for name, label, old, new in MUTANTS:
+    print(f"  {label}: {old.strip()[:70]!r} -> {new.strip()[:70]!r}")
+print("\n".join(tail))
+print(f"features {FEATURES}; {len(tests)} test files, {len(MUTANTS)} mutations applied together")
+print(f"expected: a test fails (mutants killed); actual: pytest exit {run.returncode} -> "
+      + ("SURVIVED (all tests pass)" if survived else "killed"))
+sys.exit(1 if survived else 0)

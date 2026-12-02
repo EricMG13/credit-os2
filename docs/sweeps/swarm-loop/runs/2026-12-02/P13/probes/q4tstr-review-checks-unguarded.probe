@@ -1,0 +1,238 @@
+"""P13 q4tstr (quality, lens Test strength): review.research_issues checks are not exercised by any test
+
+research_issues (src/deploy_workflow/research/review.py:310-345) is the Python gate on a model's research submission: unknown or repeated question, claim without citation or contrary evidence, not_found rules, independence by family or identical content, banned word and 'no figure' rule, held-source checks, claim id limits and the peer pack review. The line-trace of the whole non-slow suite never executes these statements; each mutation R2-R28 below passes every test. Oracle: docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md (research submission checks); AGENTS.md#Final Workflow (limitations and contrary evidence owed).
+
+Method: copy the repository to a temp directory (never the real tree), apply EVERY mutation below
+to the copy's src/deploy_workflow/research/, run the section's own and importer tests plus every
+tests/*.py whose text matches cpdr|cp1c|peer|brief|cutoff|research|webfetch|weblookup|web_lookup
+(minus test_react_frontend.py and test_http_base.py, the latter failing on this container's
+IPv6 before any mutation) against the copy, and report SURVIVED when the whole set still passes.
+The mutations are applied together, so one surviving run means each of them survives alone.
+Exit 1 while the mutants survive (no test guards the behaviour); exit 0 once a test kills the
+combined mutant. Offline: no network, no credentials; the tests use their own fakes.
+Takes about 12 minutes (the full set must pass for a mutant to survive).
+"""
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path.cwd()
+MOD = "src/deploy_workflow/research"
+FEATURES = "F07, F08"
+MUTANTS = [
+    [
+        "review.py",
+        "R2 figure rule off",
+        "if any(char.isdigit() for text in texts for char in text):",
+        "if False:"
+    ],
+    [
+        "review.py",
+        "R3 unknown question allowed",
+        "if qid not in wanted:",
+        "if False:"
+    ],
+    [
+        "review.py",
+        "R4 duplicate question allowed",
+        "elif qid in seen:",
+        "elif False:"
+    ],
+    [
+        "review.py",
+        "R5 family share allowed",
+        "if a[0] == b[0]:",
+        "if False:"
+    ],
+    [
+        "review.py",
+        "R5b identical content allowed",
+        "elif a[1] == b[1]:",
+        "elif False:"
+    ],
+    [
+        "review.py",
+        "R6 independent not cited allowed",
+        "            if item not in cited\n",
+        "            if False\n"
+    ],
+    [
+        "review.py",
+        "R7 non ev item allowed",
+        "if not item.startswith(RESERVED_PREFIX)",
+        "if False"
+    ],
+    [
+        "review.py",
+        "R8 claim id cap loosened",
+        "len(claim.claim_id) <= CLAIM_ID_MAX",
+        "len(claim.claim_id) <= CLAIM_ID_MAX + 20"
+    ],
+    [
+        "review.py",
+        "R9 not_found claim allowed",
+        "    if answer.claims:\n        issues.append(ReviewIssue(qid, \"a not_found",
+        "    if False:\n        issues.append(ReviewIssue(qid, \"a not_found"
+    ],
+    [
+        "review.py",
+        "R10 not_found searched not required",
+        "    if not answer.searched:\n        issues.append(ReviewIssue(qid, \"a not_found",
+        "    if False:\n        issues.append(ReviewIssue(qid, \"a not_found"
+    ],
+    [
+        "review.py",
+        "R11 contrary item mismatch allowed",
+        "entry.item != entry.citation.source_id",
+        "False"
+    ],
+    [
+        "review.py",
+        "R12 partly limitation not required",
+        "answer.answer_state == \"partly\" and not",
+        "False and not"
+    ],
+    [
+        "review.py",
+        "R13 claim needs citation off",
+        "        if not claim.citations\n",
+        "        if False\n"
+    ],
+    [
+        "review.py",
+        "R14 none_found searched held off",
+        "        for item in entry.searched\n        if item not in held",
+        "        for item in entry.searched\n        if False"
+    ],
+    [
+        "review.py",
+        "R15 Cf not stripped",
+        "unicodedata.category(ch) != \"Cf\"",
+        "unicodedata.category(ch) != \"ZZ\""
+    ],
+    [
+        "review.py",
+        "R16 family case-sensitive",
+        "\" \".join(text.split()).casefold()",
+        "\" \".join(text.split())"
+    ],
+    [
+        "review.py",
+        "R17 NFKC->NFC",
+        "unicodedata.normalize(\"NFKC\", label)",
+        "unicodedata.normalize(\"NFC\", label)"
+    ],
+    [
+        "review.py",
+        "R18 contrary never flagged",
+        "if any(isinstance(entry, CitedContrary) for entry in answer.contrary):\n        return \"contrary\"",
+        "if False:\n        return \"contrary\""
+    ],
+    [
+        "review.py",
+        "R19 unanswered not blocked",
+        "else \"blocked\"",
+        "else \"missing\""
+    ],
+    [
+        "review.py",
+        "R20 peers unreviewed",
+        "issues += peer_issues(submission.peers, brief, evidence, held)",
+        "pass"
+    ],
+    [
+        "review.py",
+        "R21 dup claim id threshold",
+        "if claim_ids.count(claim_id) > 1",
+        "if claim_ids.count(claim_id) > 2"
+    ],
+    [
+        "review.py",
+        "R22 uncertainty not required",
+        "if not (answer.uncertainty and answer.uncertainty.strip()):",
+        "if False:"
+    ],
+    [
+        "review.py",
+        "R23 none_found searched required off",
+        "    if not entry.searched:\n",
+        "    if False:\n"
+    ],
+    [
+        "review.py",
+        "R24 answer_state not answered=missing",
+        "if answer.answer_state != \"answered\":\n        return \"missing\"",
+        "if False:\n        return \"missing\""
+    ],
+    [
+        "review.py",
+        "R25 independent list repeats allowed",
+        "if len(set(claim.independent_items)) != len(claim.independent_items):",
+        "if False:"
+    ],
+    [
+        "review.py",
+        "R26 banned word case",
+        "word in text.lower()",
+        "word in text"
+    ],
+    [
+        "review.py",
+        "R27 contrary limitation not scanned",
+        "found.append(entry.limitation or \"\")",
+        "pass"
+    ],
+    [
+        "review.py",
+        "R28 uncertainty not scanned",
+        "found += [answer.uncertainty or \"\", answer.limitation or \"\"]",
+        "found += [answer.limitation or \"\"]"
+    ]
+]  # (file, label, old text, new text)
+KEYWORDS = re.compile(r"cpdr|cp1c|peer|brief|cutoff|research|webfetch|weblookup|web_lookup", re.I)
+SKIP = {"test_react_frontend.py", "test_http_base.py"}
+# Two tests of the update-library staging that fail on the unmodified tree in this container (root).
+DESELECT = [
+    "tests/test_update_library.py::test_remove_folder_handles_symlinks_files_and_propagates_errors",
+    "tests/test_update_library.py::test_update_library_preserves_prior_refusal_when_staging_cleanup_fails",
+]
+
+tests = sorted(
+    p.as_posix() for p in ROOT.glob("tests/test_*.py")
+    if p.name not in SKIP and KEYWORDS.search(p.read_text(encoding="utf-8", errors="ignore"))
+)
+work = Path(tempfile.mkdtemp(prefix="q4tstr-"))
+try:
+    ignore = shutil.ignore_patterns("__pycache__", ".venv", "node_modules", ".hypothesis")
+    shutil.copytree(ROOT, work / "repo", ignore=ignore, symlinks=True)
+    copy = work / "repo"
+    if (ROOT / "web" / "node_modules").exists():
+        (copy / "web" / "node_modules").symlink_to(ROOT / "web" / "node_modules")
+    for name, label, old, new in MUTANTS:
+        path = copy / MOD / name
+        text = path.read_text(encoding="utf-8")
+        if text.count(old) != 1:
+            print(f"{label}: mutation target found {text.count(old)} times in {name}; probe is stale")
+            sys.exit(2)
+        path.write_text(text.replace(old, new), encoding="utf-8")
+    import os
+    env = dict(os.environ, PYTHONPATH=str(copy / "src"))
+    cmd = [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "-m",
+           "not live and not browser and not slow"]
+    for d in DESELECT:
+        cmd += ["--deselect", d]
+    run = subprocess.run(cmd + tests, cwd=copy, env=env, capture_output=True, text=True)
+    tail = [ln for ln in run.stdout.splitlines() if ln.strip()][-3:]
+finally:
+    shutil.rmtree(work, ignore_errors=True)
+survived = run.returncode == 0
+for name, label, old, new in MUTANTS:
+    print(f"  {label}: {old.strip()[:70]!r} -> {new.strip()[:70]!r}")
+print("\n".join(tail))
+print(f"features {FEATURES}; {len(tests)} test files, {len(MUTANTS)} mutations applied together")
+print(f"expected: a test fails (mutants killed); actual: pytest exit {run.returncode} -> "
+      + ("SURVIVED (all tests pass)" if survived else "killed"))
+sys.exit(1 if survived else 0)
