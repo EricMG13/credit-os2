@@ -1,0 +1,46 @@
+"""model.metrics.metric_frame raises ValueError on a register date that is not a calendar date.
+
+Oracle: model/history.py module docstring ("Registers built otherwise never raise here: a date that
+is not one is no date") and model/dates.py `iso_date` (None for `2025-02-30`). The same registers
+pass historical_columns, account_frame, statement_frame and ltm_frames without raising; only
+metrics._year_before calls date.fromisoformat on the raw string.
+Run: uv run python RUN/probes/q3-exec-metrics-bad-date-crash.probe
+"""
+import sys
+from decimal import Decimal
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "src"))
+from deploy_vii.model import history, metrics, statements  # noqa: E402
+from deploy_vii.model.frame import SourceRef  # noqa: E402
+from deploy_vii.model.registers import AccountRow, Cp1Registers, PeriodRow  # noqa: E402
+
+src = SourceRef("s", "page:1", "1 [C1]")
+
+
+def period(pid, fy, quarter, start, end, days):
+    return PeriodRow(pid, fy, quarter, "QUARTER", start, end, days, "USD", "MILLIONS", ())
+
+
+periods = (
+    period("Q1_24", "FY2024", "Q1", "2024-01-01", "2025-02-30", 91),  # no such day
+    period("Q1_25", "FY2025", "Q1", "2025-01-01", "2025-03-31", 90),
+)
+accounts = tuple(
+    AccountRow("revenue", pid, Decimal(value), "VERIFIED", src)
+    for pid, value in (("Q1_24", 240), ("Q1_25", 260))
+)
+regs = Cp1Registers(periods, accounts, (), (), (), (), (), "USD", "MILLIONS")
+columns = history.historical_columns(regs)
+frame = statements.statement_frame(history.account_frame(regs, columns), columns, regs)
+ltm = statements.statement_frame(
+    history.ltm_frames(regs, columns), history.ltm_columns(regs, columns), regs
+)
+try:
+    metrics.metric_frame(columns, frame, ltm)
+except ValueError as error:
+    print(f"DEFECT: metric_frame raised ValueError({error}) on an impossible register date, "
+          "while every earlier stage reads it as 'no date'")
+    sys.exit(1)
+print("ok: an impossible date is no date in metric_frame too")

@@ -1,0 +1,50 @@
+"""statements.pro_forma_column marks a blank cell PRO_FORMA.
+
+Oracle: model/frame.py docstring ("A cell holds a Decimal or the reason it has none") and the
+statements `_balances` handling in the same function, which sets PRO_FORMA only
+`if cell.value is not None`. Every non-pro-forma frame keeps basis None on a blank cell; the
+PF-LTM's adjusted_ebitdar does not when the lease cost has no figure.
+Run: uv run python RUN/probes/q3-exec-pf-blank-keeps-basis.probe
+"""
+import sys
+from decimal import Decimal
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "src"))
+from deploy_vii.model import history, statements  # noqa: E402
+from deploy_vii.model.frame import SourceRef  # noqa: E402
+from deploy_vii.model.registers import AccountRow, Cp1Registers, PeriodRow, PfAdjustmentRow  # noqa: E402
+
+src = SourceRef("s", "page:1", "1 [C1]")
+
+
+def period(pid, fy, quarter, kind, start, end, days):
+    return PeriodRow(pid, fy, quarter, kind, start, end, days, "USD", "MILLIONS", ())
+
+
+periods = (
+    period("FY24", "FY2024", None, "FY", "2024-01-01", "2024-12-31", 366),
+    period("Q1_24", "FY2024", "Q1", "QUARTER", "2024-01-01", "2024-03-31", 91),
+    period("H1_24", "FY2024", "Q2", "YTD", "2024-01-01", "2024-06-30", 182),
+    period("Q1_25", "FY2025", "Q1", "QUARTER", "2025-01-01", "2025-03-31", 90),
+    period("H1_25", "FY2025", "Q2", "YTD", "2025-01-01", "2025-06-30", 181),
+    period("LTM25", "FY2025", "Q2", "LTM", "2024-07-01", "2025-06-30", 365),
+)
+rows = []
+for pid, rev in (("FY24", 1000), ("Q1_24", 240), ("H1_24", 490), ("Q1_25", 260), ("H1_25", 530)):
+    for metric, value in (("revenue", rev), ("cogs", -rev // 2), ("opex_including_da", -rev // 5),
+                          ("depreciation_amortization", -rev // 10)):
+        rows.append(AccountRow(metric, pid, Decimal(value), "VERIFIED", src))
+adjustment = PfAdjustmentRow("a1", "acquisition", "LTM25", "ACQUISITION", "ebitda", Decimal(50), src)
+regs = Cp1Registers(periods, tuple(rows), (), (), (), (), (adjustment,), "USD", "MILLIONS")
+columns = history.historical_columns(regs)
+frame = statements.statement_frame(history.account_frame(regs, columns), columns, regs)
+ltm = next(c for c in columns if c.kind == "LTM")
+column, pf = statements.pro_forma_column(regs, ltm, frame)
+blank = {k: (c.reason, c.basis) for k, c in pf[column.column_id].items()
+         if c.value is None and c.basis is not None}
+if blank:
+    print(f"DEFECT: PF-LTM cells with no figure still carry a basis: {blank}")
+    sys.exit(1)
+print("ok: no blank PF-LTM cell claims a basis")
