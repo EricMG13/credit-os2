@@ -249,7 +249,8 @@ def issuer_sectors(
     No desk (`snapshot` None) is `Unclassified`, "market data off"; a desk that has read no book
     is "no RV book read"; otherwise the RV matching decides, with its own reason for an issuer
     left unmatched. The match uses the snapshot's aliases and tab mapping and, FIGI-first (O-14),
-    the stored FIGIs it carries for issuers whose names are unchanged; nothing is written. A key whose text cannot be encoded is left out of matching and so
+    the stored FIGIs it carries for issuers whose names are unchanged; nothing is written.
+    A key whose text cannot be encoded is left out of matching and so
     out of the result (logged by `rv_issuers`)."""
     issuers = rv_issuers(identities)
     if snapshot is None:
