@@ -34,7 +34,8 @@ const ENTRY =
   "flex w-full cursor-pointer items-center gap-2 border-l-[3px] border-transparent px-4 text-left text-small font-medium text-text-tertiary outline-hidden hover:bg-surface-subtle hover:text-text-secondary focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-inset";
 const NAV_HEADING =
   "shrink-0 px-4 pt-3 pb-1 pl-4.75 text-caption font-medium text-text-tertiary min-[1001px]:pt-1 min-[1001px]:leading-4";
-const CURRENT = "border-action bg-surface-selected text-pastel-blue-ink hover:bg-surface-selected";
+const CURRENT =
+  "border-pastel-blue-ink bg-surface-selected text-pastel-blue-ink hover:bg-surface-selected";
 
 /** The icon of each section a delivered module can have, in the mock's 20px slot. */
 const ICON = {
@@ -337,7 +338,7 @@ export function ModuleNav({
 const STAGE_LINK =
   "flex min-h-8 w-full items-center gap-2 rounded-ds-md border border-transparent px-2 py-1 text-caption text-text-secondary outline-hidden hover:bg-surface-subtle focus-visible:ring-2 focus-visible:ring-brand max-[480px]:min-h-11";
 const STAGE_LINK_CURRENT =
-  "border-action bg-surface-selected text-text-link hover:bg-surface-selected";
+  "border-pastel-blue-ink bg-surface-selected text-text-link hover:bg-surface-selected";
 const DESKTOP = "(min-width: 1024px)";
 
 function SlashCircle({ className }: { className?: string }) {

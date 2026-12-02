@@ -231,7 +231,7 @@ it("marks the current link with the accent edge and keeps it out of the legend",
   renderNav();
   expect(within(screen.getByRole("list", { name: "Legend" })).queryByText("This page")).toBeNull();
   expect(screen.getByRole("link", { name: /Financial statements/ })).toHaveClass(
-    "border-action",
+    "border-pastel-blue-ink", // O-25
     "bg-surface-selected",
   );
 });
