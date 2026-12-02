@@ -14,7 +14,15 @@ import {
 } from "../coverageData";
 import { DIRECTION_RULES } from "../directionRule";
 import { changeText, tone } from "../signal";
-import { dec, sum, marketGroup, marketTooltip, type Dec, type MarketPoint } from "./coverageMath";
+import {
+  dec,
+  sum,
+  marketGroup,
+  marketTooltip,
+  statesCurrency,
+  type Dec,
+  type MarketPoint,
+} from "./coverageMath";
 import { commonest, groupStats, type GroupEntry, type GroupStats } from "./cohort";
 import { changeTrend as trendOf, type Trend } from "./direction";
 
@@ -142,6 +150,10 @@ export function threeYear(instruments: readonly MarketInstrument[]): MarketInstr
   return same.sort(bySenior)[0] ?? null;
 }
 
+/** 3.10 point 3 (proposed, O-19): the reason a 3Y DM with no stated currency carries no mark. */
+export const NO_CURRENCY =
+  "The RV book states no currency for this instrument, so it joins no market group.";
+
 /**
  * R16-35, R16-40: why a 3Y DM carries no mark against a market group, in the words the grid's cell and the panel
  * share. `own` is every instrument the issuer holds, `held` its 3Y instrument, `place` its position over the group
@@ -159,6 +171,7 @@ function dmReason(
       : "No 3–5 year instrument for this issuer.";
   }
   if (marketText(held.dm, "dm") === null) return "The market file gives no DM for this instrument.";
+  if (!statesCurrency(held.currency)) return NO_CURRENCY;
   return place ? null : "No market group of three to compare with.";
 }
 
@@ -600,9 +613,10 @@ export function shownIn(data: Reply, row: Row, column: Column): Shown {
     const value = marketText(size);
     const drawn = marketDrawn(size);
     return {
-      text: value !== null && !size.unit && currency ? `${drawn} ${currency}` : drawn,
+      text:
+        value !== null && !size.unit && statesCurrency(currency) ? `${drawn} ${currency}` : drawn,
       value,
-      unit: currency,
+      unit: currency ?? "",
     };
   }
   if (column.field) {
