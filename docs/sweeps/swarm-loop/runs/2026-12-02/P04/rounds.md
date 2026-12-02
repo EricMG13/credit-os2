@@ -41,3 +41,10 @@ Round R-RC notes:
 - rc-defects: 0 new; the three refactor commits introduce no defect. Side notes duplicate Q31 (impossible date reported as absent) and Q26 (vacuous only-date check).
 - rc-dup: F37 (valid Low). jscpd 10 clones / 106 lines (1.21%) after F34; the refactor added no clone.
 - The confirm round found a new valid row, so F37 is fixed and a final confirm round (round 4 of 4) follows.
+| R-R4 | refactoring (final confirm) | Dead and unreachable code, Boundaries | 2 (mx-feature) | 1 (mx-precise) | 2 raw (2 after dedupe) | 1 (F38) | 1 | 1 (R4b) | 0 | 0 | 0 | 2026-12-02T23:21Z | 2026-12-02T23:36Z |
+
+Round R-R4 notes:
+- r4-bound: 0. Imports gate 0 at ff84b3a06; the refactor adds no cross-module reach (`THESIS_OPTIONAL` reads pydantic's public `model_fields` on cp8's own model). Below the value filter: `Thesis.fields()` still hand-lists the seven names.
+- R4b `cp2g.validate_forward` / `cp2h.validate_triggers` have no caller — invalid: public functions are entry points by the section brief, sit in the "lease Public API" block, and answer-key rows F14, F25 (tests.csv lines 119, 221) name them.
+- Round 4 of 4 returned a new valid row (F38, Low), so the refactoring kind stops at the round cap: Blocked (round cap). F38 is Low and stays open (the round cap fixes High and Medium only; refactoring raised no High or Medium).
+- F37 review (mx-precise) PASS; Lows: the `is ThesisField` filter would drop a future field typed `ThesisField | None` (fail-open, same gap the literal had for new fields); the rc-dup probe now passes trivially (it matches `Assign`, the code is an `AnnAssign`), the new behavioural test is the real check.
