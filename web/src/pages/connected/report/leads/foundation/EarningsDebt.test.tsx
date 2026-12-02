@@ -126,7 +126,7 @@ describe("Earnings and debt: the accepted handoff, FY2023 and FY2024", () => {
       t.textContent,
       t.getAttribute("data-tone"),
     ]);
-    // Reported EBITDA is not in the owner's table: grey.
+    // Reported EBITDA is higher-is-better, as Adjusted EBITDA (C-D6-4).
     expect(badges).toEqual([
       ["+20.6% YoY", "better"],
       ["+21.1% YoY", "better"], // C-D6-4

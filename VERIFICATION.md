@@ -4,6 +4,21 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill L-S3c: S3's end-batch Lows (count clauses, confidence fallback, report chip) (`6a93df18f`)
+
+`design/base` `6cc52eae4` → `6a93df18f`. S3's seven L-S3c commits (`204985c60`, `f1bb507ef`..`8ba6c9c04`) and two coordinator fix
+commits, no conflict; the files equal `design/ls3c-fix`. S3 stopped without a ready line (owner, 2026-12-02), so the coordinator
+reviewed and gated them. `withoutCounts` cuts comma-joined and bracketed count clauses whole; the confidence-band fallback has a
+test; `.cs-report-chip` (12 px) uses small-strong ink; two stale Reported EBITDA comments corrected (C-D6-4). Test first each.
+Review: mx-precise found M1 (a bracketed count running on into a sentence was cut mid-sentence), fixed test first by mx-feature
+(`b851af26f` red, `6a93df18f`); re-review pass, the reviewer's probe exits 0. Gates: web gates 0 (911 files, 12,779 tests); audit,
+unused, duplication, build, test:scripts, test:file:gates 0; Fallow 0; `proof:connected` 0 (Chrome and Edge); quality gate
+`--base 6cc52eae4` 0, `--checks security` 0; gitleaks 0; repo rules 0; compare_1_9 0. Render: Overview, CP-1, CP-5, Evidence,
+`--stress`, light/dark/dim at 1440/1280/1024, 0.
+
+- S3-L3c: agent=unrecorded fix-rounds=1 gates-first-pass=unrecorded (S3's session ended without ledger lines; the fix round: mx-feature, gates-first-pass=y).
+- Low to the end batch: the regex modifier `(?-i:…)` needs Chrome/Edge 125+. Not verified: Impeccable (end of run); CI (runs on the `main` merge tip that follows, which holds it).
+
 ## 2026-12-02 — Design grill L-S4b2: RV book admin page, clear-binding route, one match rule, screen leavers; T23 (`981c1e639`)
 
 `design/base` `f88ddcea2` → `b95d8d07e` (S4) → `981c1e639` (T23). S4 (46 picks, `05808badd..afa85b075` first-parent without merges and the four report
@@ -924,17 +939,3 @@ Synthetic and offline on R17 `5379378fc` (main merged); no issuer provider ran; 
 - R17 merges (cases j and k, main): agent=mx-scaffold and coordinator fix-rounds=0 gates-first-pass=y.
 - Reviews: mx-precise per task, mx-adversary on computed figures, branch-level confidence review, rewrite tournament and sweep discovery, pre-merge mx-architect on Opus (NOT PASS, fixed), Impeccable critique 25 → 28 → 29 → 33/40, final scoped re-review PASS with Lows parked (header can pass under the top bar when the page scrolls, R16-44).
 - Browser (Chromium, disposable fixture copy with the M3 synthetic market file): 48 graded probes exit 0; unmodified check-render at 1440, 1280 and 1024, panel open and closed. Gates at the merged head: lint, types, unused, format, duplication, build, script tests, 6,522 connected Vitest, quality gate and offline `proof:connected` all exit 0. Full pytest and CI were not run at this head.
-
-## 2026-12-01 — Redo R17 saved screens, notifications, Signal linking and News ledger (`claude/redo-r17-screens`)
-
-Synthetic and offline on R15 `b26142f69` (main `c21970951`); no issuer provider ran; USD 0. One PR for the slice although it is over the 800-line cap (owner, 2026-12-01: "One"). Reviews ran on Opus in place of Fable (owner, 2026-11-26). Merge after R15; `/coverage?issuer=` links land on the default issuer until R16 merges.
-
-- R17a saved screens store, membership, evaluator and notifications: agent=mx-feature fix-rounds=1 gates-first-pass=y.
-- R17b News join, Signal issuer links, notification drawer, Library bridge: agent=mx-feature fix-rounds=1 gates-first-pass=not recorded.
-- R15 integration and its Lows (News identity read inside the fail-open): agent=mx-feature fix-rounds=0 gates-first-pass=y.
-- Parity round (one shared membership case file run by pytest and the page, direction table by module): agent=mx-feature fix-rounds=1 gates-first-pass=y.
-- Pre-merge fixes (only an Admin sets a Library link, a CIK conflict blocks name and ticker links, range units): agent=mx-feature fix-rounds=1 gates-first-pass=y.
-- Design round (bell count, one issuers list, link choices with pathway and date, notification links, following a notification marks it read): agent=mx-feature fix-rounds=2 gates-first-pass=y.
-- Main merge and one leading plus read as the same figure in screens (case k): agent=mx-feature fix-rounds=0 gates-first-pass=n (the quality gate first failed on the new test's format).
-- Reviews: mx-precise per task, mx-adversary on per-account data and on the Admin-only link, branch-level confidence review, rewrite tournament and sweep discovery, pre-merge `opus55-reviewer` (NOT PASS, fixed, security re-review PASS), Impeccable critique and re-critique, scoped reviews PASS after the design round and after the main merge.
-- Browser (Chromium, disposable fixture copy): following a notification posts one read mark and the bell drops by one; Settings Library select text, Unlink focus and Open in Library checked. Gates at the head: quality gate, 145 targeted pytest, 1,400 Signal and shell Vitest, pinned Fallow pass. Full pytest, full Vitest and CI were not run at this head.

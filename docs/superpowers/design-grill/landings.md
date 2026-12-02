@@ -67,3 +67,4 @@ A landing a session waits for has landed when its row is here. The SHA is the ti
 | T15 | `da96c74bb` | 2026-12-02 | Coordinator: one direction rule (§1.9.2) for tone, movedColour, verdict and trend_word; Reported EBITDA higher-is-better (C-D6-4). |
 | L-S2h | `084a62408` | 2026-12-02 | S2 (3): GapTile region label; TraceButton inline toggle option (end-batch kit Lows, done early). |
 | L-S4b2 + T23 | `981c1e639` | 2026-12-02 | S4 (46): RV book admin page (T7), clear-binding route and `bindings`, one whole-Borrower-Name match rule (C-S4-H1/H1a), screen leavers (C-S4-P7f), `issuer_index_ratings` (S5-Q16), typed `validate-input` clauses. T23: 32 px targets on the admin page (coordinator landing fix). |
+| L-S3c | `6a93df18f` | 2026-12-02 | S3 (7) and a coordinator fix (2): count clauses cut whole only where they end, confidence-band fallback test, report chip small-strong ink. |

@@ -2,7 +2,7 @@
 // form (§1.7.2: "fell 0.95x year on year, better"), never as a signed figure then a bare tone word.
 // Expected strings are written by hand from the retained TransDigm CP-1 fixture (outdated evidence,
 // FY2023 → FY2024): leverage 6.27x → 6.53x (+0.26x, worse); revenue +20.6% (better); reported
-// EBITDA +21.1% (not in the owner's table: no word); adjusted EBITDA +22.9% (better); gross debt
+// EBITDA +21.1% (better; higher-is-better under C-D6-4); adjusted EBITDA +22.9% (better); gross debt
 // +26.0% (worse).
 import { cp1Entry } from "../fixtures/load";
 import { earningsAgainstDebt } from "./foundationData";

@@ -158,3 +158,25 @@ it.each([
   expect(box).toHaveClass(`bg-pastel-${role}-fill`, `text-pastel-${role}-ink`);
   expect(box?.className).not.toMatch(/(^|\s)bg-brand-/);
 });
+
+it.each(["Insufficient", "Unscored", "high", ""])(
+  "draws the unnamed confidence band %j in the grey pastel fallback with its band as written",
+  (band) => {
+    const { entry, run, snapshot } = fixture();
+    entry.output.confidence = { value: 50, band };
+    render(
+      <ReportFindings
+        snapshot={snapshot}
+        run={run}
+        entry={entry}
+        entryIndex={0}
+        moduleConfidence={<p>Module confidence</p>}
+      />,
+    );
+    const group = screen.getByRole("group", { name: "Confidence score" });
+    const box = within(group).getByText("Confidence").closest("div");
+    expect(box).toHaveClass("bg-pastel-grey-fill", "text-pastel-grey-ink");
+    expect(box?.className).not.toMatch(/pastel-(green|amber|red)/);
+    expect(box).toHaveTextContent(`50 / 100${band}`);
+  },
+);
