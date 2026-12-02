@@ -10,3 +10,4 @@ Start (recorded): 2026-12-02T20:36:44Z. Wall-clock limit: 2026-12-03T04:36:44Z.
 | quality | 4 | Data and ordering, Operations, Test strength | 8 (data4 4, ops4 0, tstr4 4) | 7 candidates in 5 rows (Q15 = F1+F2+G4, Q16, Q17, Q18, Q19) | 5 rows (Q15-Q19) | 1 (G2: mutant killed by tests/test_cpos_launch.py:9451, missing from the probe's file list) | 0 | 0 | 1 (Q17) | 21:28 | 22:55 | 3 mx-feature finders, 1 mx-precise validator |
 
 Quality round cap reached at round 4 with 5 new rows: FIX the validated High and Medium (Q03, Q13, Q14, Q15, Q18), then QUALITY is Blocked (round cap). Lows (Q01, Q05, Q06, Q08, Q09, Q11, Q16, Q19) stay open.
+| refactoring | 1 | Ledger reconciliation, Defects, Duplicated truth, Dead and unreachable | 11 (ledger 4 + 3 fixed-at-base, defects 2, dup 4, dead 1) | 8 rows (R01, R03-R09) | 10 rows (R01-R10) | 0 | 2 (L2 = H3, L3 = H2) | 0 | 1 (R02) | 23:20 | 23:40 | 4 mx-feature finders, 1 mx-precise validator |
