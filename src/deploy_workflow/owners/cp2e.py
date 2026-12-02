@@ -52,6 +52,7 @@ from deploy_vii.readiness import shape_issues
 from deploy_vii.report_view import fact_spelling, figure_unit
 from deploy_workflow.context import ContextRefused, context_facts
 from deploy_workflow.owners.blank import is_blank
+from deploy_workflow.owners.cp0_attachments import CONTEXT_REFUSED
 from deploy_workflow.owners.cp1a import probe_one_step
 from deploy_workflow.owners.cp2a import settled_module
 from deploy_workflow.owners.page_unit import page_unit_issue
@@ -2014,7 +2015,7 @@ def _pin_lines(pack: PreparedPack, submission: MacroFxSubmission) -> tuple[str, 
         }
         return pin_issues(MODULE_ID, pack, submitted)
     except ContextRefused as error:
-        return (clipped(("Context refused: ", str(error))),)
+        return (clipped((CONTEXT_REFUSED, str(error))),)
 
 
 # --- the report: Stage 1 cells with their quotes ----------------------------------------------------

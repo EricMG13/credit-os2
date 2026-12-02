@@ -65,6 +65,7 @@ from deploy_vii.readiness import shape_issues
 from deploy_vii.report_view import figure_unit
 from deploy_workflow.context import ContextRefused, context_facts
 from deploy_workflow.owners.blank import is_blank, one_per_page
+from deploy_workflow.owners.cp0_attachments import CONTEXT_REFUSED
 from deploy_workflow.owners.cp1a import OneStep, probe_one_step
 from deploy_workflow.owners.cp2a import settle_one_step, settled_module
 from deploy_workflow.owners.period_basis import (
@@ -2385,7 +2386,7 @@ def _period_issue(error: PeriodRefused) -> str:
 
 
 def _context_issue(error: ContextRefused) -> str:
-    return clipped(("Context refused: ", str(error)))
+    return clipped((CONTEXT_REFUSED, str(error)))
 
 
 def _pin_lines(pack: PreparedPack, submission: LiquidityBridgeSubmission) -> tuple[str, ...]:

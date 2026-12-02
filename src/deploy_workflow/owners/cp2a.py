@@ -69,6 +69,7 @@ from deploy_vii.readiness import shape_issues
 from deploy_vii.report_view import figure_unit
 from deploy_workflow.context import ContextRefused, context_facts
 from deploy_workflow.owners.blank import is_blank, one_per_page
+from deploy_workflow.owners.cp0_attachments import CONTEXT_REFUSED
 from deploy_workflow.owners.cp1a import OneStep, probe_one_step
 from deploy_workflow.owners.period_basis import (
     DEFAULT_CURRENCY,
@@ -1647,7 +1648,7 @@ def _pin_lines(pack: PreparedPack, submission: DownsideSubmission) -> tuple[str,
     try:
         return pin_issues(MODULE_ID, pack, submitted)
     except ContextRefused as error:
-        return (clipped(("Context refused: ", str(error))),)
+        return (clipped((CONTEXT_REFUSED, str(error))),)
 
 
 def _stale_issues(upstream: Upstream) -> list[str]:
@@ -1895,7 +1896,7 @@ def _offered(pack: PreparedPack, upstream: Upstream) -> tuple[tuple[OfferedBase,
     except PeriodRefused as error:
         return (), clipped(("Currency refused: ", str(error)))
     except ContextRefused as error:
-        return (), clipped(("Context refused: ", str(error)))
+        return (), clipped((CONTEXT_REFUSED, str(error)))
     return offered_bases(upstream.cp1, currency), None
 
 
