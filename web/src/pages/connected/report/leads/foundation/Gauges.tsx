@@ -51,7 +51,19 @@ const FIELDS = [
   },
 ] as const;
 
-function points(entry: OutputEntry, field: (typeof FIELDS)[number], typed: boolean) {
+/** The credit gauge the module page does not draw: Overview's Undrawn facilities. Read like the four. */
+const UNDRAWN = {
+  field: "undrawn committed facilities",
+  label: "Undrawn facilities",
+  chart: "Chart data: liquidity",
+  column: "Undrawn committed facilities",
+  temperature: null,
+  change: "undrawn",
+} as const;
+
+type Field = (typeof FIELDS)[number] | typeof UNDRAWN;
+
+function points(entry: OutputEntry, field: Field, typed: boolean) {
   const table = tableUnder(entry, typed ? "Coverage data" : field.chart);
   if (!table) return [];
   const period = columnOf(table, "Period");
@@ -72,20 +84,26 @@ function points(entry: OutputEntry, field: (typeof FIELDS)[number], typed: boole
     }));
 }
 
-function gaugePair(entry: OutputEntry, field: (typeof FIELDS)[number]) {
+function gaugePair(entry: OutputEntry, field: Field) {
   const typed = points(entry, field, true);
-  const found = latestReported(typed.length ? typed : points(entry, field, false), (point) =>
-    periodPlace(point.period),
-  );
-  if (!found) return undefined;
+  const written = typed.length ? typed : points(entry, field, false);
+  const found = latestReported(written, (point) => periodPlace(point.period));
+  if (!found) return { written };
   const at = found.ordered.indexOf(found.latest);
-  return { latest: found.latest, prior: found.ordered[at - 1] };
+  return { written, latest: found.latest, prior: found.ordered[at - 1] };
 }
 
-const gaugePoint = (entry: OutputEntry, field: (typeof FIELDS)[number]) =>
-  gaugePair(entry, field)?.latest;
+const gaugePoint = (entry: OutputEntry, field: Field) => gaugePair(entry, field).latest;
 
 type Point = NonNullable<ReturnType<typeof gaugePoint>>;
+
+/** The figure the tile draws, or null when it has none (a cell that is not a number, or not in the unit the figure is in). */
+function gaugePlace(field: Field, latest: Point | undefined) {
+  const ratio = (latest?.unit.trim() ?? "").toLowerCase() === "x";
+  const reading = readFigure(latest?.written ?? "", ratio);
+  const unitMatches = field.temperature ? ratio : Boolean(moneyCode(latest?.unit.trim() ?? ""));
+  return { ratio, reading, place: reading.kind === "number" && unitMatches ? reading.text : null };
+}
 
 /** A written figure as read: a ratio may carry its "x". */
 const readFigure = (written: string, ratio: boolean) =>
@@ -121,10 +139,43 @@ function gaugeChange(latest: Point, prior: Point | undefined, key: string, ratio
 /** The same written net-leverage field used in Financial foundation's gauge. */
 export const foundationNetPoint = (entry: OutputEntry) => gaugePoint(entry, NET);
 
+/** Why a figure has no place: the reason as the module page's reader finds it. */
+function noPlaceReason(
+  entry: OutputEntry,
+  field: Field,
+  { written, latest }: ReturnType<typeof gaugePair>,
+) {
+  if (entry.output.parseError)
+    return "The financial foundation's output could not be read; it is in Evidence.";
+  if (!written.length) return "not in this run";
+  if (!latest) return "The reported periods could not be ordered.";
+  if (readFigure(latest.written, latest.unit.trim().toLowerCase() === "x").kind !== "number")
+    return latest.written.trim() || "No value stated.";
+  return `Written in ${latest.unit.trim() || "no unit"}, not ${field.temperature ? "x" : "a currency"}.`;
+}
+
+/**
+ * The credit gauge figures (the module page's four and Overview's Undrawn facilities) that the
+ * module's handoff gives no figure for, each with the reason and the handoff line it is written at.
+ */
+export function foundationGaugeGaps(entry: OutputEntry) {
+  return [...FIELDS, UNDRAWN].flatMap((field) => {
+    const pair = gaugePair(entry, field);
+    if (gaugePlace(field, pair.latest).place !== null) return [];
+    return [
+      {
+        label: field.label,
+        reason: noPlaceReason(entry, field, pair),
+        line: pair.latest?.line ?? pair.written[0]?.tableLine,
+      },
+    ];
+  });
+}
+
 export function foundationGauges(lead: LeadProps) {
   const selected = FIELDS.map((field) => {
-    const pair = gaugePair(lead.entry, field);
-    return { field, latest: pair?.latest, prior: pair?.prior };
+    const { latest, prior } = gaugePair(lead.entry, field);
+    return { field, latest, prior };
   });
   const sectionLines = lead.entry.sections.flatMap((section) =>
     section.blocks.some((block) => selected.some(({ latest }) => latest?.tableLine === block.line))
@@ -138,11 +189,7 @@ export function foundationGauges(lead: LeadProps) {
         {selected.map(({ field, latest, prior }) => {
           const { label, temperature } = field;
           const href = evidencePath(lead.run.folder, lead.entry, latest?.line);
-          const ratio = (latest?.unit.trim() ?? "").toLowerCase() === "x";
-          const written = latest?.written ?? "";
-          const reading = readFigure(written, ratio);
-          const unitMatches = temperature ? ratio : Boolean(moneyCode(latest?.unit.trim() ?? ""));
-          const place = reading.kind === "number" && unitMatches ? reading.text : null;
+          const { ratio, place } = gaugePlace(field, latest);
           return (
             <MetricTile
               key={label}

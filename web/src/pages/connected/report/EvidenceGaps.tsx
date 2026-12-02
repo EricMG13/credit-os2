@@ -4,7 +4,7 @@ import { moduleName } from "../api";
 import { evidencePath, readerText, type OutputEntry, type PublishedRun } from "../publishedReport";
 import type { ReportView } from "../reportView";
 import { richParts } from "../richText";
-import { gaugeGapRows } from "./overview/creditGaugeData";
+import { undrawnGaugeFigures } from "./overview/creditGaugeData";
 import { Tile } from "./overview/Tile";
 import { handoffName } from "./evidenceLabels";
 import {
@@ -284,7 +284,9 @@ function UndrawnFigures({ run, entries, module }: GapProps) {
   const selected = entries.filter(
     (entry) => entry.selected && (!module || entry.output.module === module),
   );
-  const rows = readGaps(selected, { module, unfilled: selected.flatMap(gaugeGapRows) }).filter(
+  const figures = selected.flatMap(undrawnGaugeFigures);
+  const held = new Map(figures.map((figure) => [figure.row.dedupKey, figure]));
+  const rows = readGaps(selected, { module, unfilled: figures.map(({ row }) => row) }).filter(
     (row) => row.kind === "unfilled-slot",
   );
   const modules = [...new Set(rows.map((row) => row.module))];
@@ -301,11 +303,25 @@ function UndrawnFigures({ run, entries, module }: GapProps) {
             <ul className="grid gap-2">
               {rows
                 .filter((row) => row.module === id)
-                .map((row) => (
-                  <li key={row.dedupKey} className="text-small text-text-secondary wrap-anywhere">
-                    {row.reason}
-                  </li>
-                ))}
+                .map((row) => {
+                  const figure = held.get(row.dedupKey);
+                  const line = figure?.line;
+                  return (
+                    <li key={row.dedupKey} className="flex items-start gap-3 text-small">
+                      <span className="min-w-0 flex-1 wrap-anywhere text-text-secondary">
+                        {row.reason}
+                      </span>
+                      {entry && figure && line !== undefined && (
+                        <PublishedSource
+                          href={evidencePath(run.folder, entry, line)}
+                          name={figure.label}
+                        >
+                          Open handoff line
+                        </PublishedSource>
+                      )}
+                    </li>
+                  );
+                })}
             </ul>
           </section>
         );

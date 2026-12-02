@@ -5,6 +5,7 @@ import { blocked, type OutputEntry } from "../../publishedReport";
 import type { GapReaderRow } from "../gapReader";
 import type { ReportView } from "../../reportView";
 import { changeSign, changeText, exactDifference, tone } from "../../signal";
+import { foundationGaugeGaps } from "../leads/foundation/Gauges";
 import { figureSource } from "./figureData";
 import { basisNoteList } from "./notes";
 import { entryOf, readSeries, timeline, type Point } from "./read";
@@ -220,43 +221,38 @@ export function overviewGauges(view: ReportView) {
   };
 }
 
-const GAUGES = [
-  ["gross", "Gross leverage"],
-  ["net", "Net leverage"],
-  ["cover", "Interest cover"],
-  ["cash", "Liquidity"],
-  ["undrawn", "Undrawn facilities"],
-] as const;
+export type UndrawnFigure = { row: GapReaderRow; label: string; line?: number };
 
 /**
- * The gauge figures a module's handoff could not draw (G-5, §1.9.6 rule 3: counted on the module's
- * source icon and listed in Evidence > What's missing). One row per figure, `<gauge label>: <the
- * reason the gauge strip holds>`, with one `dedupKey` however many pages ask. Financial foundation
- * owns the five credit gauges; Legal & covenants owns the covenant test. A blocked handoff draws
- * none of them and its state says so; a figure with no written reason adds no row.
+ * The credit gauge figures a module's handoff gave no figure for (G-5, §1.9.6 rule 3: counted on
+ * the module's source icon and listed in Evidence > What's missing). One per figure, labelled as
+ * the module page's tile is (Financial foundation: its reader, typed Coverage data first; Legal &
+ * covenants: "Covenant test"), `<label>: <the reason>`, with one `dedupKey` however many pages ask.
+ * Each figure's handoff line is kept beside its row, for Evidence only. A blocked handoff draws
+ * none of them and its state says so.
  */
-export function gaugeGapRows(entry: OutputEntry): GapReaderRow[] {
+export function undrawnGaugeFigures(entry: OutputEntry): UndrawnFigure[] {
   const { module } = entry.output;
   if ((module !== "CP-1" && module !== "CP-4") || blocked(entry)) return [];
+  const figure = (label: string, reason: string, line?: number): UndrawnFigure => ({
+    label,
+    line,
+    row: {
+      kind: "unfilled-slot",
+      module,
+      severity: null,
+      reason: `${label}: ${reason}`,
+      dedupKey: `${module}|unfilled-slot|gauge:${label}`,
+    },
+  });
+  if (module === "CP-1")
+    return foundationGaugeGaps(entry).map(({ label, reason, line }) => figure(label, reason, line));
   const view = { entries: [{ ...entry, selected: true }] } as unknown as ReportView;
-  const row = (label: string, reason: string | undefined): GapReaderRow[] =>
-    reason
-      ? [
-          {
-            kind: "unfilled-slot",
-            module,
-            severity: null,
-            reason: `${label}: ${reason}`,
-            dedupKey: `${module}|unfilled-slot|gauge:${label}`,
-          },
-        ]
-      : [];
-  if (module === "CP-4") {
-    const covenant = overviewCovenant(view);
-    return covenant.drawable ? [] : row("Covenant test", covenant.gap);
-  }
-  const { readings, values } = overviewGauges(view);
-  return GAUGES.flatMap(([key, label]) =>
-    values[key] === null ? row(label, readings[key].gap) : [],
-  );
+  const covenant = overviewCovenant(view);
+  return covenant.drawable || !covenant.gap
+    ? []
+    : [figure("Covenant test", covenant.gap, covenant.line)];
 }
+
+export const gaugeGapRows = (entry: OutputEntry): GapReaderRow[] =>
+  undrawnGaugeFigures(entry).map(({ row }) => row);
