@@ -451,6 +451,8 @@ type LadderKey =
   | "ebitda"
   | "interest"
   | "taxes"
+  | "wc"
+  | "other"
   | "cfo"
   | "capex"
   | "fcf"
@@ -475,8 +477,16 @@ export type LadderStep = {
   sign: "paid" | "signed" | null;
   /** One cell per ladder period, as written; a stated gap keeps its reason. */
   values: PeriodCell[];
+  /**
+   * Set on the first level only, aligned with `values`: which EBITDA the period's cell is, as the
+   * handoff states it; null where the period has no value.
+   */
+  bases?: (LevelBasis | null)[];
   line: number | null;
 };
+
+/** The first level's basis: the module's adjusted EBITDA, or its reported EBITDA when none is stated. */
+export type LevelBasis = "Adjusted" | "Reported";
 
 export type CashLadder = {
   unit: string;
@@ -522,6 +532,20 @@ const LADDER: readonly LadderSpec[] = [
     name: "Cash taxes paid",
     prefixes: ["Cash taxes paid", "Income taxes paid", "Taxes paid"],
     sign: "paid",
+  },
+  {
+    key: "wc",
+    kind: "deduction",
+    name: "Change in working capital",
+    prefixes: ["Change in working capital"],
+    sign: "signed",
+  },
+  {
+    key: "other",
+    kind: "deduction",
+    name: "Other operating items",
+    prefixes: ["Other operating items"],
+    sign: "signed",
   },
   {
     key: "cfo",
@@ -671,11 +695,73 @@ function ladderRow(entry: OutputEntry, spec: LadderSpec, source: Statement | str
   return supplementalLevel(entry, spec);
 }
 
+const isNumber = (cell: Reading | null | undefined): boolean => cell?.kind === "number";
+
+/** A period's `EBITDA adjusted` row of Coverage data, as written, when its unit is the ladder's. */
+function coverageAdjusted(entry: OutputEntry, period: Period, unit: string): PeriodCell | null {
+  const table = tableUnder(entry, "Coverage data");
+  if (!table) return null;
+  const field = columnOf(table, "Field");
+  const when = columnOf(table, "Period");
+  const value = columnOf(table, "Value");
+  const unitAt = columnOf(table, "Unit");
+  if ([field, when, value, unitAt].some((at) => at < 0)) return null;
+  const rows = table.rows.filter(
+    (row) =>
+      (row.cells[field] ?? "").trim().toLowerCase() === "ebitda adjusted" &&
+      (row.cells[when] ?? "").trim() === period.label,
+  );
+  const [row] = rows;
+  if (rows.length !== 1 || !row) return null;
+  if (unitLabel((row.cells[unitAt] ?? "").trim()) !== unit) return null;
+  return { label: period.label, cell: readCell(row.cells[value] ?? ""), line: row.line };
+}
+
+/**
+ * The first level, per period: the income statement's adjusted EBITDA when it is a stated number,
+ * else Coverage data's `EBITDA adjusted`, else the income statement's reported EBITDA (basis
+ * "Reported"), else the adjusted cell as the handoff has it (a stated gap, or nothing). Never both
+ * for one period, nothing computed.
+ */
+function firstLevel(
+  entry: OutputEntry,
+  income: Statement | string,
+  adjusted: StatementRow | string,
+  periods: readonly Period[],
+  unit: string,
+): Pick<LadderStep, "values" | "bases"> {
+  const own = typeof adjusted === "string" ? [] : adjusted.values;
+  const reportedRow =
+    typeof income === "string" ? "none" : rowStarting(income.table, ["EBITDA Reported"]);
+  const reported =
+    typeof income === "string" || reportedRow === "none" || reportedRow === "several"
+      ? null
+      : statementRow(income, reportedRow);
+  const reportedOwn = reported && reported.unit === unit ? reported.values : [];
+  const picks = periods.map((period): { cell: PeriodCell; basis: LevelBasis | null } => {
+    const at = (values: readonly PeriodCell[]) => values.find((v) => v.label === period.label);
+    const stated = at(own);
+    if (stated && isNumber(stated.cell)) return { cell: stated, basis: "Adjusted" };
+    const coverage = coverageAdjusted(entry, period, unit);
+    if (coverage && isNumber(coverage.cell)) return { cell: coverage, basis: "Adjusted" };
+    const fallback = at(reportedOwn);
+    if (fallback && isNumber(fallback.cell)) return { cell: fallback, basis: "Reported" };
+    return { cell: stated ?? { label: period.label, cell: null, line: null }, basis: null };
+  });
+  return { values: picks.map(({ cell }) => cell), bases: picks.map(({ basis }) => basis) };
+}
+
 function readLadder(entry: OutputEntry): CashLadder | string {
   const cash = statement(entry, "T4.5 Cash flow statement");
   if (typeof cash === "string") return cash;
   const income = statement(entry, "T4.4 Income statement");
-  const rows = LADDER.map((spec) => ({
+  // C-S7-9: the working-capital and other-operating steps exist only where the cash flow statement
+  // writes a row for them (a `Not supplied` cell is a written row); an absent row gives no step.
+  const WRITTEN_ONLY: readonly LadderKey[] = ["wc", "other"];
+  const present = LADDER.filter(
+    (spec) => !WRITTEN_ONLY.includes(spec.key) || rowStarting(cash.table, spec.prefixes) !== "none",
+  );
+  const rows = present.map((spec) => ({
     spec,
     read: ladderRow(entry, spec, spec.key === "ebitda" ? income : cash),
   }));
@@ -697,6 +783,20 @@ function readLadder(entry: OutputEntry): CashLadder | string {
   );
   const steps = usable.map(({ spec, read }): LadderStep => {
     const found = typeof read !== "string";
+    if (spec.key === "ebitda") {
+      const level = firstLevel(entry, income, read, periods, unit);
+      const drawn = level.bases?.some((basis) => basis !== null) ?? false;
+      return {
+        key: spec.key,
+        kind: spec.kind,
+        label: found ? read.label : spec.name,
+        stated: found || drawn,
+        absent: found || drawn ? null : read,
+        sign: spec.sign,
+        ...level,
+        line: found ? read.line : null,
+      };
+    }
     return {
       key: spec.key,
       kind: spec.kind,
@@ -1541,6 +1641,84 @@ function readCover(entry: OutputEntry): InterestCover | string {
   };
 }
 
+/** One capital-structure field as CP-1 wrote it: its period, cell, unit, basis text and handoff line. */
+export type CapitalField = {
+  period: string;
+  cell: Reading;
+  unit: string;
+  basis: string;
+  line: number;
+};
+
+/** One facility's share of enterprise value as written (a stated gap keeps its reason). */
+export type CapitalShare = { facility: string; cell: Reading; basis: string; line: number };
+
+export type CapitalStructure = {
+  enterpriseValue: CapitalField | null;
+  enterpriseValueBasis: CapitalField | null;
+  enterpriseValueDate: CapitalField | null;
+  equityValue: CapitalField | null;
+  equityValueBasis: CapitalField | null;
+  /** In the debt stack's facility order; a facility the handoff gives no share row is left out. */
+  shares: CapitalShare[];
+};
+
+const SHARE_OF_EV = /^share of EV \((.+)\)$/i;
+
+/**
+ * The capital-structure rows of Coverage data, exactly as written; null when none is written (a
+ * run before the rows existed). Nothing is computed. A row with a stated gap is returned as one.
+ */
+function readCapital(entry: OutputEntry): CapitalStructure | string {
+  const table = tableUnder(entry, "Coverage data");
+  if (!table) return NOT_IN("the coverage data");
+  const [field, when, value, unit, basis] = ["Field", "Period", "Value", "Unit", "Basis"].map(
+    (name) => columnOf(table, name),
+  );
+  if ([field, when, value, unit, basis].some((at) => at === undefined || at < 0))
+    return BECAUSE("the coverage data", NOT_A_SHAPE);
+  const text = (row: Row, at: number | undefined) => (row.cells[at ?? -1] ?? "").trim();
+  const written = (row: Row): CapitalField => ({
+    period: text(row, when),
+    cell: readCell(text(row, value)),
+    unit: text(row, unit),
+    basis: text(row, basis),
+    line: row.line,
+  });
+  const named = (name: string) => {
+    const rows = table.rows.filter((row) => text(row, field).toLowerCase() === name);
+    const [only] = rows;
+    return rows.length === 1 && only ? written(only) : null;
+  };
+  const shareRows = table.rows.flatMap((row) => {
+    const facility = SHARE_OF_EV.exec(text(row, field))?.[1]?.trim();
+    return facility ? [{ facility, ...written(row) }] : [];
+  });
+  const read = {
+    enterpriseValue: named("enterprise value"),
+    enterpriseValueBasis: named("enterprise value basis"),
+    enterpriseValueDate: named("enterprise value date"),
+    equityValue: named("equity value"),
+    equityValueBasis: named("equity value basis"),
+  };
+  if (shareRows.length === 0 && Object.values(read).every((item) => item === null))
+    return NOT_IN("a capital structure in the coverage data");
+  const order = ready(readStack(entry))?.facilities.map((item) => item.facility) ?? [];
+  const rank = (facility: string) => {
+    const at = order.indexOf(facility);
+    return at < 0 ? order.length : at;
+  };
+  const shares = shareRows
+    .map(({ facility, cell, basis: how, line }): CapitalShare => ({
+      facility,
+      cell,
+      basis: how,
+      line,
+    }))
+    .sort((a, b) => rank(a.facility) - rank(b.facility));
+  return { ...read, shares };
+}
+
 /** One facility of the debt stack, every cell as written. */
 export type StackFacility = {
   facility: string;
@@ -1640,6 +1818,8 @@ export const segmentView = (entry: OutputEntry) => ready(readSegments(entry));
 /** EBITDA / cash interest for every stated period, in the one period order, each cell as written. */
 export const interestCover = (entry: OutputEntry) => ready(readCover(entry));
 /** The debt stack in the module's ranking order: amounts and cumulative leverage as written. */
+/** Enterprise value, equity value and each facility's share as CP-1 wrote them; null when not written. */
+export const capitalStructure = (entry: OutputEntry) => ready(readCapital(entry));
 export const debtStack = (entry: OutputEntry) => ready(readStack(entry));
 
 export type FoundationFigure =
