@@ -13,7 +13,7 @@ const debt: ModuleSlot = {
   id: "debt",
   title: "Debt",
   label: "Debt stack",
-  size: "list",
+  size: "list", // G-6
   read: () => null,
 };
 
