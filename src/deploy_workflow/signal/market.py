@@ -96,6 +96,7 @@ NOTHING_READ = "no series could be read"
 NO_SERIES = "the market post reads no series; add one with: signal market series add"
 FRED_ID = re.compile(r"[A-Z0-9_]{1,40}")
 _ECB_ID = re.compile(r"ECB:([A-Z0-9_]{1,20})/([A-Z0-9_.]{1,80})")
+_BOE_DATE = re.compile(r"[0-9]{2} [A-Za-z]{3} [0-9]{4}", re.ASCII)
 _BOE_ID = re.compile(r"BOE:([A-Z0-9]{1,12})")
 ECB_URL = (
     "https://data-api.ecb.europa.eu/service/data/{flow}/{key}?format=csvdata&startPeriod={start}"
@@ -274,9 +275,9 @@ def _ecb_lines(lines: list[list[str]]) -> Lines:
 
 
 def _boe_day(stamp: str, line: int) -> date:
-    parts = stamp.split()
+    parts = stamp.split(" ")
     months = [name[:3].lower() for name in _MONTHS]
-    if len(parts) != 3 or parts[1].lower() not in months or not parts[0].isdecimal():
+    if not _BOE_DATE.fullmatch(stamp) or parts[1].lower() not in months:
         raise MarketError(f"line {line}: {stamp!r} is not a date")
     try:
         return date(int(parts[2]), months.index(parts[1].lower()) + 1, int(parts[0]))

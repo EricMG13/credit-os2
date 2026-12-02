@@ -396,3 +396,19 @@ def test_a_prefixed_id_without_short_is_refused_saying_short_is_needed(tmp_path)
     )
     assert code == 2 and "--short is needed for " + AAA in err
     assert run(tmp_path, "market", "series", "list")[1] == ""
+
+
+@pytest.mark.parametrize(
+    "stamp", ["01 Dec 26", "０１ Dec 2026", "01 Dec ２０２６", "1 Dec 2026", "01  Dec 2026"]
+)
+def test_a_boe_date_must_be_two_digits_a_month_and_four_digits(stamp):
+    row = market.row_of(_series(SONIA), f"DATE,IUDSOIA\n{stamp},1.0\n".encode(), TODAY)
+    assert row.latest is None and row.problem is not None and "not a date" in row.problem
+
+
+def test_an_explicit_empty_source_is_refused(tmp_path):
+    code, _, err = run(
+        tmp_path, "market", "series", "add", SONIA, "--title", "t", "--unit", "Percent",
+        "--short", "SONIA", "--source", "",
+    )  # fmt: skip
+    assert code == 2 and "a source must not be empty" in err

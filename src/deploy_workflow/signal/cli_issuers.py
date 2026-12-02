@@ -195,7 +195,7 @@ def _series(db: sqlite3.Connection, args: argparse.Namespace) -> None:
         if not args.short and ":" in args.id:
             raise StoreError(f"--short is needed for {args.id} (at most 20 characters)")
         short = args.short or args.id.upper()
-        source = args.source or market.publisher(args.id)
+        source = args.source if args.source is not None else market.publisher(args.id)
         market.add_series(db, market.Series(args.id, args.title, short, args.unit, source), now)
         said = f"series {args.id.strip().upper()} added"
     else:
