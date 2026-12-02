@@ -155,7 +155,7 @@ describe("M2 the alias fields carry visible labels", () => {
     expect(screen.getByText("Issuer name")).toBeTruthy();
     expect(screen.getByText("Borrower name in the RV book")).toBeTruthy();
     expect(screen.getByRole("textbox", { name: "Issuer name, alias 1" })).toBeTruthy();
-    expect(screen.getByRole("textbox", { name: "Borrower name, alias 1" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Borrower name in the RV book, alias 1" })).toBeTruthy();
   });
 });
 
@@ -206,5 +206,55 @@ describe("L3 an edit typed during a save survives the reply", () => {
     await screen.findByText("Name aliases saved.");
     const box = screen.getByRole("textbox", { name: "Issuer name, alias 2" });
     expect((box as HTMLInputElement).value).toBe("Lumen Cable Ltd");
+  });
+});
+
+describe("L-a the fold collapses inner whitespace", () => {
+  it("matches a two-space read tab to its stored single-space mapping", async () => {
+    stubFetch(() => ({
+      body: {
+        ...BASE,
+        tabs: [{ ...TAB, tab: "Telecom  Media" }],
+        mapping: [{ tab: "Telecom Media", l1: "Communications", l2: "Media" }],
+      },
+    }));
+    render(<MarketFileSettings />);
+    await loaded();
+    expect(screen.getAllByRole("button", { name: /L1/ })).toHaveLength(1);
+    expect(selectOf("Telecom Media", "L1").textContent).toContain("Communications");
+  });
+});
+
+describe("L-b the borrower field name contains its visible label", () => {
+  it("names the field with the visible label first (WCAG 2.5.3)", async () => {
+    stubFetch(() => ({
+      body: { ...BASE, aliases: [{ name: "Kestrel Telecom", borrower_name: "Kestrel Group" }] },
+    }));
+    render(<MarketFileSettings />);
+    await loaded();
+    const field = screen.getByRole("textbox", { name: /borrower name/i });
+    expect(field.getAttribute("aria-label")).toContain("Borrower name in the RV book");
+  });
+});
+
+describe("L-d the kept-tabs hint agrees with its subject", () => {
+  it("uses the plural form for two tabs and the singular for one", async () => {
+    stubFetch(() => ({
+      body: {
+        ...BASE,
+        tabs: [TAB, SOFTWARE],
+        mapping: [STORED, { tab: "Software", l1: "Technology", l2: "Hardware" }],
+      },
+    }));
+    render(<MarketFileSettings />);
+    await loaded();
+    await choose(selectOf("Telecoms", "L1"), "Technology");
+    expect(screen.getByText(/Keeps its saved sector until/)).toBeTruthy();
+    await choose(selectOf("Software", "L1"), "Communications");
+    expect(
+      screen.getByText(
+        /Keep their saved sectors until both an L1 sector and an L2 group are chosen: Telecoms, Software\./,
+      ),
+    ).toBeTruthy();
   });
 });
