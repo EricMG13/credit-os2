@@ -1003,7 +1003,7 @@ def tab_stale(snapshot: Snapshot, tab: str) -> bool:
     return snapshot.stale or kept
 
 
-def _tab_sector(snapshot: Snapshot, title: str) -> dict[str, str] | None:
+def tab_sector(snapshot: Snapshot, title: str) -> dict[str, str] | None:
     wanted = folded_title(title)
     for name, (l1, l2) in snapshot.mapping.items():
         if folded_title(name) == wanted:
@@ -1038,7 +1038,7 @@ def _rv_admin_status(
                 "kept": tab.kept,
                 "rows_read_at": tab.rows_read_at.isoformat() if tab.rows_read_at else None,
                 "notes": list(tab.notes),
-                "sector": _tab_sector(snapshot, tab.tab),
+                "sector": tab_sector(snapshot, tab.tab),
             }
             for tab in held
         ],
@@ -1232,9 +1232,10 @@ def _held_identifiers(rows: Sequence[Mapping[str, Any]]) -> set[tuple[Any, ...]]
 def _stored_figis(rows: Sequence[Mapping[str, Any]]) -> dict[str, frozenset[str]]:
     """Issuer key -> the FIGIs stored for it (the `identifiers` table, O-14)."""
     found: dict[str, set[str]] = {}
-    for row in rows:
-        if row["figi"] is not None:
-            found.setdefault(row["issuer"], set()).add(row["figi"])
+    with _decoding("The stored identifiers"):
+        for row in rows:
+            if row["figi"] is not None:
+                found.setdefault(_stored_text(row["issuer"]), set()).add(_stored_text(row["figi"]))
     return {key: frozenset(figis) for key, figis in found.items()}
 
 
