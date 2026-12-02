@@ -1,0 +1,5 @@
+"""cp8.parse_date: docstring says None for any other text; the `$` anchor accepts a trailing newline."""
+import sys
+from deploy_workflow.owners import cp8
+r = cp8.parse_date("February 29, 2024\n"); print(repr(r))
+sys.exit(1 if r is not None else 0)

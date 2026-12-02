@@ -1,0 +1,13 @@
+"""cp2h.parse_ratings: its docstring says every breach raises SourceIssue; a 5000-digit scale position
+escapes as a bare ValueError (int() digit limit), which the callers' `except SourceIssue` do not catch."""
+import sys
+from deploy_workflow.owners import cp2h as h
+reg = "Agency  Instrument  Rating  Outlook  Date\nAlder Ratings  Senior  BBB-  Stable  2025-03-01"
+sc = "Position  Alder Ratings  Brook Credit\n" + "9" * 5000 + "  AAA  Aaa\n2  BBB-  Baa3"
+tm = "Agency  Direction  Metric  Comparison  Threshold\nAlder Ratings  Downgrade  Total debt to EBITDA  Above  6.00x"
+try:
+    h.parse_ratings([reg, sc, tm]); print("parsed"); sys.exit(1)
+except h.SourceIssue as e:
+    print("SourceIssue", e); sys.exit(0)
+except Exception as e:
+    print("escaped as", type(e).__name__, str(e)[:80]); sys.exit(1)

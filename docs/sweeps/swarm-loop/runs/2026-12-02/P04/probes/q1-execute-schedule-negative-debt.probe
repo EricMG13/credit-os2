@@ -1,0 +1,11 @@
+"""cp2g.forecast: an analyst repayment above opening debt is refused (AnalystDebtOverpayment), but a facility
+schedule repayment above opening debt is not: closing debt goes negative and is published as a figure."""
+import sys
+from decimal import Decimal as D
+from deploy_workflow.owners import cp2g as g
+V = lambda x: g.Val(D(x))
+ops = g.Operands(revenue=V(1000), ebitda=V(100), interest=V(20), taxes=V(10), wc=V(5), capex=V(30), fcf=V(30), debt=V(600), cash=V(50), undrawn=V(100))
+dr = g.Drivers(*[(D(x),) * 3 for x in ("0.10", "0.30", "0.05", "0.02", "0.05", "0", "0")])
+f = g.forecast(operands=ops, drivers=dr, shock=None, schedule=((D(1), D(1000)),) * 3)
+print("closing debt y1:", f.years[0].closing_debt, "total_leverage:", f.years[0].total_leverage)
+sys.exit(1 if f.years[0].closing_debt.amount is not None and f.years[0].closing_debt.amount < 0 else 0)

@@ -1,0 +1,9 @@
+"""cp2g.DRIVER_LABEL/DRIVER_UNIT and cp2h.COMBINED_SCALE are exported to other sections typed Mapping but are plain dicts any caller can mutate."""
+import sys
+from deploy_workflow.owners import cp2g, cp2h
+bad = 0
+for name, m in (("cp2g.DRIVER_LABEL", cp2g.DRIVER_LABEL), ("cp2g.DRIVER_UNIT", cp2g.DRIVER_UNIT), ("cp2h.COMBINED_SCALE['S&P']", cp2h.COMBINED_SCALE["S&P"]), ("cp2h.COMBINED_SCALE", cp2h.COMBINED_SCALE)):
+    try:
+        m["__probe__"] = 1; del m["__probe__"]; print(name, "mutable"); bad += 1
+    except TypeError: print(name, "read-only")
+sys.exit(1 if bad else 0)

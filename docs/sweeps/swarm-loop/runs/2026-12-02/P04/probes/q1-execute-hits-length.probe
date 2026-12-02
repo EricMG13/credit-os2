@@ -1,0 +1,16 @@
+"""first_result (cp2g) and first_year (cp2h) disagree on a hits sequence that is not three years:
+cp2g.first_result([]) says `Not reached by FY2028` (a no-break claim over nothing tested);
+cp2h.first_year raises on [] and on [False, False] but returns FY2027 for [False, True]."""
+import sys
+from deploy_workflow.owners import cp2g, cp2h
+bad = 0
+out = cp2g.first_result([]); print("cp2g.first_result([]) ->", out)
+if out.startswith("Not reached"): bad += 1
+out = cp2g.first_result([False]); print("cp2g.first_result([False]) ->", out)
+if out.startswith("Not reached"): bad += 1
+def tryit(h):
+    try: return cp2h.first_year(hits=h)
+    except ValueError as e: return f"ValueError({e})"
+a, b = tryit([False, True]), tryit([False, False]); print("cp2h [F,T] ->", a, "| [F,F] ->", b)
+if not a.startswith("ValueError") and b.startswith("ValueError"): bad += 1
+sys.exit(1 if bad else 0)

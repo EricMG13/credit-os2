@@ -1,0 +1,12 @@
+"""cp2h.is_reached/headroom: a comparison that is neither Above nor Below is silently treated as Below."""
+import sys
+from decimal import Decimal as D
+from deploy_workflow.owners import cp2h as h
+bad = 0
+try:
+    r = h.is_reached(comparison="Equal", metric=D(1), threshold=D(5)); print("is_reached Equal ->", r); bad += 1
+except ValueError as e: print("refused", e)
+try:
+    r = h.headroom(comparison="Equal", metric=D(1), threshold=D(5), unit_class="multiple"); print("headroom Equal ->", r); bad += 1
+except ValueError as e: print("refused", e)
+sys.exit(1 if bad else 0)
