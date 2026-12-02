@@ -23,7 +23,8 @@ Reviews (S6): C9s mx-precise, mx-invariants and mx-adversary PASS; C6 to C11 and
 
 - S6-C6: agent=mx-feature fix-rounds=3 gates-first-pass=n (round 3: mx-autonomous plan, then a fresh mx-feature). S6-C7: agent=mx-feature fix-rounds=1 gates-first-pass=n/a. S6-C8: agent=mx-feature fix-rounds=1 gates-first-pass=n/a. S6-C9a: agent=mx-scaffold fix-rounds=1 gates-first-pass=n. S6-C9s: agent=mx-feature fix-rounds=1 gates-first-pass=n/a. S6-C9: agent=mx-feature fix-rounds=0 gates-first-pass=n. S6-C10: agent=mx-feature fix-rounds=1 gates-first-pass=n. S6-C11: agent=mx-feature fix-rounds=0 gates-first-pass=y. S6-C4 (reader): no ledger line or review verdict recorded by the stopped session (its review L1 is fixed in `1d18cc2d0`).
 - Known limits (final PR): `casefold()` against `toLowerCase()`; rule 9's silence on mixed sector and rating screens (S6r2-Q3); a pre-C9s screen's first re-save raises its revision and drops its baseline once; no currency inferred.
-- Not verified: `/security-review` and the whole-branch review (once, at the end of the run); Impeccable, confidence-review, rewrite-tournament and sweep (end of run); a real RV book; CI until written.
+- Not verified: `/security-review` and the whole-branch review (once, at the end of the run); Impeccable, confidence-review, rewrite-tournament and sweep (end of run); a real RV book.
+- CI: run 46987345894 on `b83c2f0d8`, all 16 jobs success.
 
 ## 2026-12-02 — Design grill L-S5c: the Library's RV desk fields, NoteMark toggle, run sector (`009fb5d96`)
 
