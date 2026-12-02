@@ -1,4 +1,4 @@
-import { displayNumber } from "@/utils/displayNumber";
+import { displayMinus, displayNumber } from "@/utils/displayNumber";
 import { moneyCode } from "@/utils/moneyNotation";
 import { isFractionMeasure } from "../downsideReferences";
 import { ticks } from "../../visuals/visualData";
@@ -60,7 +60,10 @@ function percentTicks(values: (number | null)[]) {
     minimumFractionDigits: 0,
     maximumFractionDigits: places,
   });
-  return scale.map((tick) => ({ ...tick, label: `${format.format(tick.value * 100 + 0)}%` }));
+  return scale.map((tick) => {
+    const magnitude = `${format.format(Math.abs(tick.value) * 100)}%`;
+    return { ...tick, label: tick.value < 0 ? displayMinus(magnitude, "inline") : magnitude };
+  });
 }
 
 /**

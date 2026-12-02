@@ -867,3 +867,13 @@ it.each([
 it("adds no note for a money cell that holds only its rounded companion", () => {
   expect(fcfNotes("-5.1250 (−USD 5.13 million)")).not.toMatch(/Cost and rate shock, Stressed FCF/);
 });
+
+it("draws a negative fraction axis tick with the en-dash minus, as the bar labels do", () => {
+  const labels = axisLabels(["0.0400", "0.0100", "-0.0200"]);
+  const negative = labels.filter(
+    (label) => /\d/.test(label) && !/^0%$/.test(label.trim()) && /^[-–]/.test(label),
+  );
+  expect(negative.length).toBeGreaterThan(0);
+  expect(negative.every((label) => label.startsWith("–"))).toBe(true);
+  expect(labels.some((label) => label.includes("-"))).toBe(false);
+});
