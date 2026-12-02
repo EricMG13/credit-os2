@@ -409,7 +409,7 @@ describe("ClearanceLead", () => {
     const { container } = render5(full());
     const tile = screen.getByRole("region", { name: "Clearance" });
     // G-17: the status is a chip, not a named image: the tile has no image, so no count label.
-    expect(within(tile).queryAllByRole("img")).toEqual([]);
+    expect(within(tile).queryAllByRole("img")).toEqual([]); // G-17
     expect(container.innerHTML).not.toMatch(
       /listed|Counted from|\d+ (?:issues|gaps|contradictions)/i,
     );
@@ -610,6 +610,7 @@ describe("only exact words get a mark", () => {
   it("gives a mark only to an exact status word; any other wording is drawn as written, neutral", () => {
     expect(status("Accepted")).toBe("filled");
     expect(status("Cleared")).toBe("filled");
+    expect(status("Passed")).toBe("filled"); // G-17: the ruled role table has Passed green
     expect(status("Restricted")).toBe("half");
     expect(status("Accepted with restrictions")).toBe("ring");
     expect(status("Not restricted")).toBe("ring");
@@ -630,8 +631,8 @@ describe("only exact words get a mark", () => {
       "Accepted with restrictions",
     );
     // G-17: the status is a chip; an unranked word is an outline chip, never the green one.
-    expect(container.querySelector('[data-clearance] [data-role="green"]')).toBeNull();
-    expect(container.querySelector('[data-clearance] [data-role="outline"]')).not.toBeNull();
+    expect(container.querySelector('[data-clearance] [data-role="green"]')).toBeNull(); // G-17
+    expect(container.querySelector('[data-clearance] [data-role="outline"]')).not.toBeNull(); // G-17
   });
   it("sends an action or opening sentence that names a register id to Evidence", () => {
     const { container } = render5(
@@ -740,6 +741,7 @@ describe("round 4 status text", () => {
     expect(figureText()).not.toContain("Evidence is thin.");
   });
   it("draws the status as a chip, with no shape name in the visible text", () => {
+    // G-17
     const { container } = render5(full());
     const tile = screen.getByRole("region", { name: "Clearance" });
     // G-17: the status chip (amber for the half shape) replaces the named image.

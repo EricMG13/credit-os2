@@ -172,7 +172,7 @@ it("links the replay's Clearance Scope row to the complete decision on line 155"
   renderValidationPage(replay());
   const clearance = within(region("Clearance"));
   fireEvent.click(clearance.getByRole("button", { name: /Table view: Clearance status/ }));
-  const scope = within(clearance.getByRole("row", { name: /^Scope\b(?! limit)/ }));
+  const scope = within(clearance.getByRole("row", { name: /^Scope\b(?! limit)/ })); // O-7
   expect(
     scope.getByRole("cell", {
       name: /^Committee Use: Blocked\.$/, // G-16: O-6, the written counts are not drawn
