@@ -1,0 +1,27 @@
+"""qf-exec3: reader_summary keeps the backslash of an escaped pipe that delivery drops.
+
+Internal inconsistency (code-only, same fact, two owned readers): handoff_delivery.table_cells reads
+the cell `a\\|b` of a handoff table as `a|b` (the literal-module reader publishes the cell without
+the escape), while reader_summary._cells splits on an unescaped pipe only and returns the cell as
+`a\\|b`, so the library's Reader summary shows a stray backslash in a bottom line the delivery path
+shows cleanly. Related to the registered P09-Q01 (catalogue/changes readers) but a different
+reader and call path (library_index.reader_summary).
+Exits non-zero while the two readers disagree.
+"""
+import sys
+
+from deploy_workflow.markdown_delivery import literal_module
+from deploy_workflow.reader_summary import reader_tables
+
+TABLE = "| Bottom line | Confidence | Main limitation |\n|---|---|---|\n| Cash a\\|b held | High | Gaps |\n"
+summary = "### Reader summary\n" + TABLE + "\n| Finding | Creditor impact | Confidence |\n|---|---|---|\n| a | b | c |\n"
+summary_cell = reader_tables(summary)[0][1][0]
+
+handoff = (
+    "# CP-1\n\n## Request\nAsk.\n\n## Sources\nSrc.\n\n## Findings\n" + TABLE
+    + "\n## Calculations\nCalc.\n\n## Gaps\nNone.\n\n## Next module\nCP-2\n"
+)
+view = literal_module("CP-1", handoff.encode())[0]
+delivered = next(t.rows[0].label for t in view.tables if t.table_id.startswith("raw-"))
+print(f"delivery cell: {delivered!r}; reader summary cell: {summary_cell!r}")
+sys.exit(0 if summary_cell == delivered else 1)

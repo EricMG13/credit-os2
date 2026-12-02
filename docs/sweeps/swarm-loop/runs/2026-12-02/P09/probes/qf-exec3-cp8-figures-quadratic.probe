@@ -1,0 +1,52 @@
+"""qf-exec3: the CP-8 figure check is quadratic in the length of one line.
+
+Oracle (row P09-F22, NEW:figure-checker-long-text-time, code-only): "check completes within seconds
+and returns the same verdict" for a CP-8 handoff of about 200 KB of prose and figures (bounded, no
+catastrophic backtracking). The same text split into lines is linear (1,600 lines of 70 bytes:
+0.6 s), but one long paragraph/table-row line is not: _passage_issues -> _counted runs
+`_REFERENCE_BEFORE.search(text[: figure.start])` for every figure, a slice plus a scan of the whole
+prefix, so n figures on a line cost O(n^2). 10,000 figures on one 20 KB line take about 8 s, 20,000
+about 32 s, so one 200 KB paragraph would take minutes inside the module's repair loop.
+Exits non-zero while the check takes longer than the bound.
+"""
+import sys
+import time
+
+from deploy_workflow.changes_check import cp8_issues
+
+pack = {
+    "schema": "cpos-changes/3",
+    "measures": [],
+    "measure_series": [],
+    "modules": [],
+    "limitations": {"earlier": [], "current": []},
+}
+LIMIT_SECONDS = 2.0
+line = "1 " * 10000  # one 20 KB paragraph of 10,000 figures
+text = "\n".join(
+    [
+        "### What changed: the issuer",
+        "",
+        "| Measure or fact | Earlier | Current | Cause | Effect on the credit view |",
+        "|---|---|---|---|---|",
+        "",
+        "### What changed: the analysis",
+        "",
+        "| Module | Status | Cause | Why |",
+        "|---|---|---|---|",
+        "",
+        "### Limitations ledger",
+        "",
+        "| Earlier ref | Current ref | Limitation | Status | What closed it |",
+        "|---|---|---|---|---|",
+        "",
+        line,
+        "",
+        "## Calculations",
+    ]
+)
+start = time.perf_counter()
+cp8_issues(text, pack)
+took = time.perf_counter() - start
+print(f"actual: {took:.1f} s for one {len(line)}-byte line; expected: under {LIMIT_SECONDS} s")
+sys.exit(1 if took > LIMIT_SECONDS else 0)
