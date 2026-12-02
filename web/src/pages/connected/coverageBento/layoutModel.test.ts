@@ -34,12 +34,16 @@ describe("layoutModel", () => {
     expect(back).toEqual(start);
   });
 
-  it("expands only one panel at a time and orders cards identically", () => {
+  it("expands only one panel at a time and draws it under the strip (S6-Q2)", () => {
+    const fixed = ["strip", "grid", ...COVERAGE_PANELS.map(({ id }) => id)];
+    expect(layoutOrder(initialLayout())).toEqual(fixed);
     for (const { id } of COVERAGE_PANELS) {
       const state = layoutReducer(initialLayout(), { type: "expand", panel: id });
       const twelve = Object.entries(layoutSpans(state).panels).filter(([, s]) => s === 12);
       expect(twelve).toEqual([[id, 12]]);
-      expect(layoutOrder(state)).toEqual(layoutOrder(initialLayout()));
+      const others = COVERAGE_PANELS.map((p) => p.id).filter((p) => p !== id);
+      expect(layoutOrder(state)).toEqual(["strip", id, "grid", ...others]);
+      expect(layoutOrder(layoutReducer(state, { type: "collapse" }))).toEqual(fixed);
     }
   });
 });
