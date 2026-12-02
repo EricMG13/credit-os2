@@ -52,6 +52,8 @@ export const SECTOR_AVERAGES_SCHEMA: CardSchema = {
 
 export type BlockTable = {
   id: string;
+  /** The block's own title, the only label a block is drawn under (never its id). */
+  title: string;
   /** The book's own headings, the label column's first. */
   head: string[];
   rows: { id: string; label: string; cells: string[] }[];
@@ -80,7 +82,10 @@ function tableOf(block: RvBlock, schema: CardSchema, depth: RvDepth): BlockTable
     const label = labelValue === undefined ? "–" : rvCellText(labelValue);
     const cells = columns.map((column) => {
       const value = row[column];
-      if (value === undefined) return "–";
+      if (value === undefined) {
+        gaps.push({ rowLabel: label, heading: heading(block, column), token: null });
+        return "–";
+      }
       if (isNotSupplied(value)) {
         gaps.push({ rowLabel: label, heading: heading(block, column), token: value.token ?? null });
       }
@@ -90,6 +95,7 @@ function tableOf(block: RvBlock, schema: CardSchema, depth: RvDepth): BlockTable
   });
   return {
     id: block.id,
+    title: block.title,
     head: [heading(block, schema.label), ...columns.map((column) => heading(block, column))],
     rows,
     gaps,

@@ -52,6 +52,30 @@ describe("blockTables", () => {
   });
 });
 
+describe("a block table's title and missing cells", () => {
+  it("carries the block's own title, so no block id is ever drawn as a label", () => {
+    const [table] = blockTables([INDEX], INDEX_STATISTICS_SCHEMA, "compact");
+    expect(table?.title).toBe("index-statistics");
+  });
+
+  it("lists a cell the row lacks in the drawer's gaps with no token", () => {
+    const [row] = INDEX.rows;
+    if (!row) throw new Error("no row");
+    const rest = Object.fromEntries(Object.entries(row).filter(([column]) => column !== "YTM"));
+    const tables = blockTables([{ ...INDEX, rows: [rest] }], INDEX_STATISTICS_SCHEMA, "compact");
+    expect(tables[0]?.gaps).toContainEqual({
+      rowLabel: "Synthetic Leveraged Loan Index: Ba",
+      heading: "YTM",
+      token: null,
+    });
+    expect(rvBookNotes(tables, null).gaps).toContainEqual({
+      label: "YTM",
+      rowLabel: "Synthetic Leveraged Loan Index: Ba",
+      value: "blank cell",
+    });
+  });
+});
+
 describe("the drawer's notes", () => {
   it("lists RV book, the tab with the header row's line, the read time, and each gap with its token", () => {
     const patched: RvBlock = {
@@ -82,13 +106,21 @@ describe("the drawer's notes", () => {
 
 describe("the cards' bar", () => {
   it("each card holds one trace button named by H2's pattern, described by the card's title", () => {
-    const { unmount } = render(<IndexStatisticsPanel blocks={[INDEX]} depth="compact" />);
+    const { unmount } = render(
+      <IndexStatisticsPanel blocks={[INDEX]} depth="compact" readAt={null} />,
+    );
     const [index] = screen.getAllByRole("button", { name: SOURCES });
     expect(index?.getAttribute("aria-description")).toBe("Index statistics");
     expect(screen.getAllByRole("button", { name: SOURCES })).toHaveLength(1);
     unmount();
     render(
-      <SectorAveragesPanel blocks={[AVERAGES]} chosen={null} onChoose={vi.fn()} depth="compact" />,
+      <SectorAveragesPanel
+        blocks={[AVERAGES]}
+        chosen={null}
+        onChoose={vi.fn()}
+        depth="compact"
+        readAt={null}
+      />,
     );
     const [sector] = screen.getAllByRole("button", { name: SOURCES });
     expect(sector?.getAttribute("aria-description")).toBe("Sector averages");
@@ -107,11 +139,11 @@ describe("the cards' bar", () => {
 
   it("a stale file draws one mark on the card, none when fresh", () => {
     const { container, unmount } = render(
-      <IndexStatisticsPanel blocks={[{ ...INDEX, stale: true }]} depth="compact" />,
+      <IndexStatisticsPanel blocks={[{ ...INDEX, stale: true }]} depth="compact" readAt={null} />,
     );
     expect(container.querySelectorAll(`[title="${STALE_TITLE}"]`)).toHaveLength(1);
     unmount();
-    const fresh = render(<IndexStatisticsPanel blocks={[INDEX]} depth="compact" />);
+    const fresh = render(<IndexStatisticsPanel blocks={[INDEX]} depth="compact" readAt={null} />);
     expect(fresh.container.querySelectorAll(`[title="${STALE_TITLE}"]`)).toHaveLength(0);
   });
 
@@ -120,7 +152,7 @@ describe("the cards' bar", () => {
       ...INDEX,
       rows: INDEX.rows.map((row, at) => (at === 0 ? { ...row, YTM: gone("#N/A N/A") } : row)),
     };
-    render(<IndexStatisticsPanel blocks={[patched]} depth="compact" />);
+    render(<IndexStatisticsPanel blocks={[patched]} depth="compact" readAt={null} />);
     fireEvent.click(screen.getByRole("button", { name: "Sources · 1 gap" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(/#N\/A N\/A/)).toBeInTheDocument();
