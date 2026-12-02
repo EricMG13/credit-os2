@@ -310,63 +310,49 @@ def _decimal(text: str) -> Decimal:
     return Decimal(text.replace(",", ""))
 
 
-# A threshold number is split, or its point is a lookalike, when a digit, a point or a non-ASCII
-# digit stands against it ("4. 50", "5 .0x", "4\u00b750", "\u0664.50"): neither reading is the
-# clause's, so none is given. A reference ("Schedule 1 100%") before the digits is no split.
-_POINTS = "\u00b7\u2024\uff0e\u066b\u066c"
-_BLANK = "\u3164\u2800"
-_REFERENCE = re.compile(
-    r"(?:section|clause|article|schedule|paragraph|part|annex|appendix"
-    r"|exhibit|item|note|no)\.?\s*[0-9][0-9.,\s]*$",
-    re.IGNORECASE,
-)
-_TRAILING_SPLIT = re.compile(rf"[.{_POINTS}]\s*[0-9]")
+# A threshold number is read only when its nearest neighbours are printable ASCII or `_SAFE` and
+# cannot join it into one number ("4. 50", "1 2.5%", "4 .50x", "1 .50"); digits after a letter or
+# a capitalised word are a label ("FY25 60%", "Year 1 4.50x"), a run of points a leader.
+_SAFE = "\u00d7\u2264\u2265\u20ac\u00a3\u00a5\u00a7\u2026"
+_JOINED = re.compile(r"[0-9]+(?:[.,][0-9]+)?|[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?")
+_LEFT = re.compile(r"[0-9.,\u2026][0-9.,\u2026 ]*$")
+_RIGHT = re.compile(r" ?[.,\u2026][.,\u2026 ]*[0-9][0-9.,]*")
+_LABEL = re.compile(r"(?:[A-Za-z]|\b[A-Z][A-Za-z]* )[0-9][0-9 ]*$")
 _SPLIT_REASON = "a number in it is split by a space and cannot be read; quote it unbroken"
 _LOOKALIKE_REASON = "a number in it has a digit or point other than 0-9 and . and cannot be read"
 
 
-def _is_blank(char: str) -> bool:
-    return char in _BLANK or char.isspace() or unicodedata.category(char) in ("Zs", "Cc", "Cf")
+def _joins(text: str) -> bool:
+    return bool(_JOINED.fullmatch(re.sub(r"[.,\u2026]{2,}|\u2026", ".", text.replace(" ", ""))))
 
 
 def _unreadable_number(plain: str, start: int, stop: int) -> str | None:
     """The reason the number `plain[start:stop]` is split or has a lookalike neighbour, if so."""
-    kept = plain[:start]
-    while kept and _is_blank(kept[-1]):
-        kept = kept[:-1]
-    gap, prior, after = len(kept) < start, kept[-1:], plain[stop : stop + 1]
-    # A run of marks ("Ratio\u00b7\u00b7\u00b74 to 1") is a leader; one after a digit is a point.
-    leader = prior in _POINTS and not kept[-2:-1].isdigit()
-    for char, ok in ((after, False), ("" if gap else prior, leader)):
-        if char and not ok and (char in _POINTS or (char.isdigit() and not char.isascii())):
+    number, before, after = plain[start:stop], plain[:start].rstrip(" "), plain[stop:]
+    for char in (before[-1:], after.lstrip(" ")[:1]):
+        if char and not (char.isascii() and char.isprintable()) and char not in _SAFE:
             return _LOOKALIKE_REASON
-    if gap and re.search(r"(?<!\d)\d{1,3}$", kept) and not _REFERENCE.search(kept):
+    if before[-1:].isdigit() and re.match(r"\.|0[0-9]", number):
         return _SPLIT_REASON
-    point = prior != "" and (prior == "." or prior in _POINTS)
-    if gap and point and "." not in plain[start:stop] and kept[-2:-1].isdigit():
+    left, right = _LEFT.search(before), _RIGHT.match(after)
+    if left and _joins(left[0] + number) and not _LABEL.search(before):
         return _SPLIT_REASON
-    return None
+    return _SPLIT_REASON if right and _joins(number + right[0]) else None
 
 
 def _split_reason(plain: str, unit: str) -> str | None:
+    plain = re.sub("\u00b7{2,}", lambda run: "." * len(run[0]), plain)  # a middle-dot leader
     patterns = {"multiple": ((_RATIO, (1, 2, 3)), (_TIMES, (1,))), "percent": ((_PERCENT, (1,)),)}
-    for pattern, groups in patterns.get(unit, ()):
-        for match in pattern.finditer(plain):
-            for group in groups:
-                if match[group] and (why := _unreadable_number(plain, *match.span(group))):
-                    return why
-            denominator = (match[2] or match[3] or ".") if pattern is _RATIO else "."
-            if "." not in denominator and _TRAILING_SPLIT.match(plain, match.end()):
-                return _SPLIT_REASON  # "1. 50": the denominator's decimal part is cut off
-    return None
+    spans = (
+        m.span(g) for p, gs in patterns.get(unit, ()) for m in p.finditer(plain) for g in gs if m[g]
+    )
+    return next(filter(None, (_unreadable_number(plain, *span) for span in spans)), None)
 
 
 def _threshold_values(plain: str, unit: str) -> tuple[list[Decimal], str | None]:
     """Every multiple or percent threshold a normalised text writes, in order, and the reason
-    one of them cannot be read (a ratio to other than one, a fractional percentage, a number
-    split by a space or beside a lookalike digit or point). Format characters and combining
-    marks (categories Cf, Mn, Me: zero-width space, BOM, word joiner) are invisible in the
-    clause and removed first, so they never split a number."""
+    one of them cannot be read (a ratio to other than one, a fractional percentage, a split or
+    lookalike number). Invisible marks (categories Cf, Mn, Me) are removed first."""
     plain = " ".join(
         "".join(c for c in plain if unicodedata.category(c) not in ("Cf", "Mn", "Me")).split()
     )
@@ -715,7 +701,8 @@ def _schedule_issues(
     ]
     if not stating:
         found = f"{path}: threshold_text {row.threshold_text!r} is not a {unit} threshold"
-        return [f"{found} its governing quote states"]
+        why = [_threshold_values(normalise(q.quote), unit)[1] for q in _threshold_quotes(row)]
+        return [f"{found} its governing quote states" + "".join(f" ({w})" for w in why if w)]
     issues: list[str] = []
     for quote in stating:
         stated, reason = _threshold_values(_sentence_context(quote, sources), unit)
