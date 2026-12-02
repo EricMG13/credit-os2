@@ -145,3 +145,13 @@ it("draws no EV or equity row when CP-1 writes them Not supplied", () => {
   expect(rowOf(card, /^Enterprise value/)).toBeUndefined();
   expect(rowOf(card, /^Equity value/)).toBeUndefined();
 });
+
+// G-13 round 3: the Amount header draws the unit as a label ($m), never the raw US$m.
+it("headers the Amount column with the unit label, never the raw unit", () => {
+  const card = draw(handoff());
+  const headers = within(card)
+    .getAllByRole("columnheader")
+    .map((header) => header.textContent);
+  expect(headers).toContain("Amount, $m");
+  expect(headers.some((header) => /US\$m/.test(header))).toBe(false);
+});
