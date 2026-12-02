@@ -1,0 +1,116 @@
+"""P13 q2tstr (quality, lens Test strength): mutation survival in peer_basis readers (currencies, scales, period_lengths, period_ends, stated).
+
+Applies each single mutation below to a temp copy of the named research module (the real tree is
+never edited), runs the own and importer tests of the section against the copy
+(PYTHONPATH=<copy>/src), and counts a mutant that passes every test as SURVIVED. Exits non-zero
+while any mutant survives; exits 0 once a test kills all of them. Offline: no network, no
+credentials; the tests use their own fakes.
+
+Why each mutation is a real defect, not an equivalent change: These readers decide what a span states about a figure's basis; a wrong scale mapping (billions read as millions) or a currency symbol mapped to the wrong code turns a refusal into acceptance of a mis-scaled or mis-denominated peer figure (F13 expected: unit, currency and period end held to the span).
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path.cwd()
+MODULE_DIR = "src/deploy_workflow/research"
+TESTS = ["tests/test_cpdr_open_fetch_pdf.py", "tests/test_cpdr_peer_pack_valuation.py", "tests/test_cpdr_websearch.py", "tests/test_research_intake_empty_items.py", "tests/test_research_weblookup_review.py", "tests/test_signal_fetch.py", "tests/test_weblookup.py", "tests/test_cpdr_two_pass.py", "tests/test_handoff_list_sources_latest.py", "tests/test_reference_fetch.py", "tests/test_run_start_standing_portfolios.py", "tests/test_web_lookup_tools.py"]
+MUTANTS = [
+    [
+        "peer_basis.py",
+        "M1 pound sign read as USD",
+        "_SYMBOL_CODE: Final = {\"€\": \"EUR\", \"£\": \"GBP\"}",
+        "_SYMBOL_CODE: Final = {\"€\": \"EUR\", \"£\": \"USD\"}",
+        "F13"
+    ],
+    [
+        "peer_basis.py",
+        "M2 bn read as millions",
+        "    \"bn\": \"billions\",",
+        "    \"bn\": \"millions\",",
+        "F13"
+    ],
+    [
+        "peer_basis.py",
+        "M3 million read as thousands",
+        "    \"million\": \"millions\",",
+        "    \"million\": \"thousands\",",
+        "F13"
+    ],
+    [
+        "peer_basis.py",
+        "M4 mn read as thousands",
+        "    \"mn\": \"millions\",",
+        "    \"mn\": \"thousands\",",
+        "F13"
+    ],
+    [
+        "peer_basis.py",
+        "M5 only the word twelve is twelve months",
+        "TWELVE_MONTHS if match.group(1).lower() in (\"twelve\", \"12\")",
+        "TWELVE_MONTHS if match.group(1).lower() in (\"twelve\",)",
+        "F13"
+    ],
+    [
+        "peer_basis.py",
+        "M6 quarter and half-year wording ignored",
+        "    if _OTHER_PERIOD.search(text):\n        found.add(_OTHER_LENGTH)",
+        "    pass",
+        "F13"
+    ],
+    [
+        "peer_basis.py",
+        "M7 span statement no longer takes precedence over Basis lines",
+        "    if own:\n        return own",
+        "    if False:\n        return own",
+        "F13"
+    ],
+    [
+        "peer_basis.py",
+        "M8 US$ no longer read as USD",
+        "    text = text.replace(\"US$\", \" USD \")",
+        "    pass",
+        "F13"
+    ],
+    [
+        "peer_basis.py",
+        "M9 word-like tickers read as currencies anywhere",
+        "    return code.group() not in _WORD_CODES or bool(in_place)",
+        "    return True",
+        "F13"
+    ]
+]  # (module, label, old text, new text, feature or test id)
+
+work = Path(tempfile.mkdtemp(prefix="q2tstr-"))
+try:
+    shutil.copytree(ROOT / "src", work / "src", ignore=shutil.ignore_patterns("__pycache__"))
+    for name in ("docs", "prompts", "cases", "apps", "proof", "reviews", "web", "tools"):
+        if (ROOT / name).exists():
+            (work / name).symlink_to(ROOT / name)
+    survivors = 0
+    for module, label, old, new, ids in MUTANTS:
+        path = work / MODULE_DIR / module
+        original = path.read_text(encoding="utf-8")
+        if original.count(old) != 1:
+            print(f"{label}: mutation target not found exactly once in {module}; probe is stale")
+            survivors += 1
+            continue
+        path.write_text(original.replace(old, new), encoding="utf-8")
+        env = dict(os.environ, PYTHONPATH=str(work / "src"))
+        run = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "-m",
+             "not live and not browser and not slow", *TESTS],
+            cwd=ROOT, env=env, capture_output=True, text=True,
+        )
+        path.write_text(original, encoding="utf-8")
+        verdict = "SURVIVED (all tests pass)" if run.returncode == 0 else "killed"
+        print(f"{label} [{ids}] in {module}: {verdict}")
+        print(f"    - {old.strip()[:90]!r}\n    + {new.strip()[:90]!r}")
+        survivors += run.returncode == 0
+finally:
+    shutil.rmtree(work, ignore_errors=True)
+print(f"expected: every mutant killed by a test; actual: {survivors} of {len(MUTANTS)} survived")
+sys.exit(1 if survivors else 0)

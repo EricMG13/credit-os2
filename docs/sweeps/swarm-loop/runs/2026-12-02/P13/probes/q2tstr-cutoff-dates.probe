@@ -1,0 +1,81 @@
+"""P13 q2tstr (quality, lens Test strength): mutation survival in intake.effective_cutoff and the intake cutoff refusal.
+
+Applies each single mutation below to a temp copy of the named research module (the real tree is
+never edited), runs the own and importer tests of the section against the copy
+(PYTHONPATH=<copy>/src), and counts a mutant that passes every test as SURVIVED. Exits non-zero
+while any mutant survives; exits 0 once a test kills all of them. Offline: no network, no
+credentials; the tests use their own fakes.
+
+Why each mutation is a real defect, not an equivalent change: effective_cutoff is documented as min(as_of, run.cutoff) (O7b-2 D9) and an evidence item published after the cutoff is refused (CutoffViolation). Every research date rule uses them (F01, F02). A date that falls on the cutoff is allowed; the day after is refused.
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path.cwd()
+MODULE_DIR = "src/deploy_workflow/research"
+TESTS = ["tests/test_cpdr_open_fetch_pdf.py", "tests/test_cpdr_peer_pack_valuation.py", "tests/test_cpdr_websearch.py", "tests/test_research_intake_empty_items.py", "tests/test_research_weblookup_review.py", "tests/test_signal_fetch.py", "tests/test_weblookup.py", "tests/test_cpdr_two_pass.py", "tests/test_handoff_list_sources_latest.py", "tests/test_reference_fetch.py", "tests/test_run_start_standing_portfolios.py", "tests/test_web_lookup_tools.py"]
+MUTANTS = [
+    [
+        "intake.py",
+        "M1 context cutoff used even when later than as-of",
+        "return min(as_of, date.fromisoformat(context_cutoff))",
+        "return date.fromisoformat(context_cutoff)",
+        "F01"
+    ],
+    [
+        "intake.py",
+        "M2 later of the two dates used",
+        "return min(as_of, date.fromisoformat(context_cutoff))",
+        "return max(as_of, date.fromisoformat(context_cutoff))",
+        "F01"
+    ],
+    [
+        "intake.py",
+        "M3 an item published on the cutoff refused",
+        "if row.published > cutoff:",
+        "if row.published >= cutoff:",
+        "F02"
+    ],
+    [
+        "intake.py",
+        "M4 post-cutoff item accepted",
+        "if row.published > cutoff:",
+        "if False:",
+        "F02"
+    ]
+]  # (module, label, old text, new text, feature or test id)
+
+work = Path(tempfile.mkdtemp(prefix="q2tstr-"))
+try:
+    shutil.copytree(ROOT / "src", work / "src", ignore=shutil.ignore_patterns("__pycache__"))
+    for name in ("docs", "prompts", "cases", "apps", "proof", "reviews", "web", "tools"):
+        if (ROOT / name).exists():
+            (work / name).symlink_to(ROOT / name)
+    survivors = 0
+    for module, label, old, new, ids in MUTANTS:
+        path = work / MODULE_DIR / module
+        original = path.read_text(encoding="utf-8")
+        if original.count(old) != 1:
+            print(f"{label}: mutation target not found exactly once in {module}; probe is stale")
+            survivors += 1
+            continue
+        path.write_text(original.replace(old, new), encoding="utf-8")
+        env = dict(os.environ, PYTHONPATH=str(work / "src"))
+        run = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "-m",
+             "not live and not browser and not slow", *TESTS],
+            cwd=ROOT, env=env, capture_output=True, text=True,
+        )
+        path.write_text(original, encoding="utf-8")
+        verdict = "SURVIVED (all tests pass)" if run.returncode == 0 else "killed"
+        print(f"{label} [{ids}] in {module}: {verdict}")
+        print(f"    - {old.strip()[:90]!r}\n    + {new.strip()[:90]!r}")
+        survivors += run.returncode == 0
+finally:
+    shutil.rmtree(work, ignore_errors=True)
+print(f"expected: every mutant killed by a test; actual: {survivors} of {len(MUTANTS)} survived")
+sys.exit(1 if survivors else 0)

@@ -1,0 +1,81 @@
+"""P13 q2tstr (quality, lens Test strength): mutation survival in brief.merge_questions bounds and id checks.
+
+Applies each single mutation below to a temp copy of the named research module (the real tree is
+never edited), runs the own and importer tests of the section against the copy
+(PYTHONPATH=<copy>/src), and counts a mutant that passes every test as SURVIVED. Exits non-zero
+while any mutant survives; exits 0 once a test kills all of them. Offline: no network, no
+credentials; the tests use their own fakes.
+
+Why each mutation is a real defect, not an equivalent change: The brief is bounded to 32 questions cut from the tail, tailored ids must be unique and never use the ctx- prefix (F05/T040, T041); no test in tests/ calls merge_questions or lock_brief.
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path.cwd()
+MODULE_DIR = "src/deploy_workflow/research"
+TESTS = ["tests/test_cpdr_open_fetch_pdf.py", "tests/test_cpdr_peer_pack_valuation.py", "tests/test_cpdr_websearch.py", "tests/test_research_intake_empty_items.py", "tests/test_research_weblookup_review.py", "tests/test_signal_fetch.py", "tests/test_weblookup.py", "tests/test_cpdr_two_pass.py", "tests/test_handoff_list_sources_latest.py", "tests/test_reference_fetch.py", "tests/test_run_start_standing_portfolios.py", "tests/test_web_lookup_tools.py"]
+MUTANTS = [
+    [
+        "brief.py",
+        "M1 tail cut ignores the context questions",
+        "tailored[: MAX_QUESTIONS - len(leading)]",
+        "tailored[: MAX_QUESTIONS]",
+        "F05/T040"
+    ],
+    [
+        "brief.py",
+        "M2 context overflow accepted",
+        "if len(context_questions) > MAX_QUESTIONS:",
+        "if len(context_questions) > MAX_QUESTIONS + 1:",
+        "F05/T040"
+    ],
+    [
+        "brief.py",
+        "M3 duplicate question id accepted",
+        "if item.question_id in seen:",
+        "if False:",
+        "F05/T041"
+    ],
+    [
+        "brief.py",
+        "M4 ctx- prefix on a tailored id accepted",
+        "if item.question_id.startswith(CONTEXT_PREFIX):",
+        "if False:",
+        "F05/T041"
+    ]
+]  # (module, label, old text, new text, feature or test id)
+
+work = Path(tempfile.mkdtemp(prefix="q2tstr-"))
+try:
+    shutil.copytree(ROOT / "src", work / "src", ignore=shutil.ignore_patterns("__pycache__"))
+    for name in ("docs", "prompts", "cases", "apps", "proof", "reviews", "web", "tools"):
+        if (ROOT / name).exists():
+            (work / name).symlink_to(ROOT / name)
+    survivors = 0
+    for module, label, old, new, ids in MUTANTS:
+        path = work / MODULE_DIR / module
+        original = path.read_text(encoding="utf-8")
+        if original.count(old) != 1:
+            print(f"{label}: mutation target not found exactly once in {module}; probe is stale")
+            survivors += 1
+            continue
+        path.write_text(original.replace(old, new), encoding="utf-8")
+        env = dict(os.environ, PYTHONPATH=str(work / "src"))
+        run = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "-m",
+             "not live and not browser and not slow", *TESTS],
+            cwd=ROOT, env=env, capture_output=True, text=True,
+        )
+        path.write_text(original, encoding="utf-8")
+        verdict = "SURVIVED (all tests pass)" if run.returncode == 0 else "killed"
+        print(f"{label} [{ids}] in {module}: {verdict}")
+        print(f"    - {old.strip()[:90]!r}\n    + {new.strip()[:90]!r}")
+        survivors += run.returncode == 0
+finally:
+    shutil.rmtree(work, ignore_errors=True)
+print(f"expected: every mutant killed by a test; actual: {survivors} of {len(MUTANTS)} survived")
+sys.exit(1 if survivors else 0)
