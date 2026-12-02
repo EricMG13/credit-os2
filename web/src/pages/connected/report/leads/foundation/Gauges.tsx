@@ -154,21 +154,41 @@ function noPlaceReason(
   return `Written in ${latest.unit.trim() || "no unit"}, not ${field.temperature ? "x" : "a currency"}.`;
 }
 
+const BY_KEY = {
+  gross: FIELDS[0],
+  net: NET,
+  cover: FIELDS[2],
+  cash: FIELDS[3],
+  undrawn: UNDRAWN,
+} as const;
+
+/**
+ * One credit gauge figure as the module page reads it (typed Coverage data first, the chart table
+ * second): the points of the source actually read, the figure it draws (null when none) and, when
+ * none, the reason. Overview's strip reads through this, so the two pages cannot disagree.
+ */
+export function foundationGaugeReading(entry: OutputEntry, key: keyof typeof BY_KEY) {
+  const field = BY_KEY[key];
+  const pair = gaugePair(entry, field);
+  const { place, ratio } = gaugePlace(field, pair.latest);
+  return {
+    ...pair,
+    label: field.label,
+    place,
+    ratio,
+    reason: place === null ? noPlaceReason(entry, field, pair) : undefined,
+    line: pair.latest?.line ?? pair.written[0]?.tableLine,
+  };
+}
+
 /**
  * The credit gauge figures (the module page's four and Overview's Undrawn facilities) that the
  * module's handoff gives no figure for, each with the reason and the handoff line it is written at.
  */
 export function foundationGaugeGaps(entry: OutputEntry) {
-  return [...FIELDS, UNDRAWN].flatMap((field) => {
-    const pair = gaugePair(entry, field);
-    if (gaugePlace(field, pair.latest).place !== null) return [];
-    return [
-      {
-        label: field.label,
-        reason: noPlaceReason(entry, field, pair),
-        line: pair.latest?.line ?? pair.written[0]?.tableLine,
-      },
-    ];
+  return (Object.keys(BY_KEY) as (keyof typeof BY_KEY)[]).flatMap((key) => {
+    const { label, reason, line } = foundationGaugeReading(entry, key);
+    return reason === undefined ? [] : [{ label, reason, line }];
   });
 }
 
