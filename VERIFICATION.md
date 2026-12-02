@@ -10,7 +10,7 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 CI #333: web tests in four shards, superseded runs cancelled) merged into `49310f3cb` with a merge commit. Conflicts:
 `VERIFICATION.md` (both sides' entries kept, oldest trimmed); `react_frontend/market.py` imports (base's); `EvidenceSources.test.tsx`
 (both tests); `cp1a`/`cp2g` (base's `WrittenSections`; main's `LeadParagraphs` then had no user and is removed); `cp4` (base's imports
-with main's `chartGapTile`). `AGENTS.md`: three wrapped lines of base's own paragraphs joined, words unchanged, for the 201-line cap.
+with main's `chartGapTile`). `AGENTS.md`: two wrapped lines of base's own paragraphs joined, words unchanged, for the 201-line cap.
 Gates on `c43771500`: 173 affected Python test files 7,338 passed, 2 skipped, and 5 that failed only on this Mac's temp path length
 (over 80 characters); those three files pass (52) with a short `--basetemp`. Quality gate `--base origin/main` 0 and `--base 49310f3cb` 0,
 `--checks security` 0; `lint-imports` 0; gitleaks 0; compare_1_9 0; repo rules 0; web lint, format, typecheck 0; web tests 12,788 passed,
@@ -18,7 +18,8 @@ Gates on `c43771500`: 173 affected Python test files 7,338 passed, 2 skipped, an
 test:scripts, test:file:gates 0; Fallow 0; `proof:connected` 0 (Chrome and Edge).
 
 - M2: agent=mx-feature fix-rounds=0 gates-first-pass=n (only the `VERIFICATION.md` markers and the `AGENTS.md` cap, both the coordinator's).
-- Not verified: a render of Evidence's written-file origin in the three themes (browser run at L-S5c or the end of run); CI until written.
+- Not verified: a render of Evidence's written-file origin in the three themes (browser run at L-S5c or the end of run).
+- CI: run 46968925834 on `c3f2e3782`, all 16 jobs success (the four web test shards included).
 
 ## 2026-12-02 — Design grill L-S3c: S3's end-batch Lows (count clauses, confidence fallback, report chip) (`6a93df18f`)
 
@@ -33,7 +34,7 @@ unused, duplication, build, test:scripts, test:file:gates 0; Fallow 0; `proof:co
 `--stress`, light/dark/dim at 1440/1280/1024, 0.
 
 - S3-L3c: agent=unrecorded fix-rounds=1 gates-first-pass=unrecorded (S3's session ended without ledger lines; the fix round: mx-feature, gates-first-pass=y).
-- Low to the end batch: the regex modifier `(?-i:…)` needs Chrome/Edge 125+. Not verified: Impeccable (end of run); CI (runs on the `main` merge tip that follows, which holds it).
+- Low to the end batch: the regex modifier `(?-i:…)` needs Chrome/Edge 125+. Not verified: Impeccable (end of run). CI 46968925834 success on the `main` merge tip `c3f2e3782`, which holds it.
 
 ## 2026-12-02 — Design grill L-S4b2: RV book admin page, clear-binding route, one match rule, screen leavers; T23 (`981c1e639`)
 
