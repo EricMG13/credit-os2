@@ -186,14 +186,18 @@ function reply(real) {
       // change 3
       instruments: Object.entries(DM).map(([key, dm]) => instrument(key, dm)),
       issuers: Object.fromEntries(
-        KEYS.map((key) => [
+        KEYS.map((key, index) => [
           key,
           {
             composite: "NR",
             bucket: "NR",
             source: null,
             instrument: null,
-            agencies: [],
+            // an agency rating with a date, so K1-B sees an agency cell (B1b review S-M1)
+            agencies:
+              index === 0
+                ? [{ agency: "Moody's", rating: "B1", date: "2026-06-27" }]
+                : [],
             unmapped: [],
           },
         ]),
