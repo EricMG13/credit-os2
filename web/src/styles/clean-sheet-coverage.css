@@ -120,6 +120,13 @@
     max-height: calc(100vh - 2 * var(--cs-topbar-h) - 16px);
   }
 
+  /* A control never runs past the rail's content width: the rail's overflow would clip its chevron and focus ring. */
+  .cs-cov-rail select {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
   .cs-cov-rail-group {
     @apply flex flex-col gap-2;
   }
@@ -275,6 +282,14 @@
   .cs-cov-tick {
     font-size: 11.5px;
     fill: var(--cs-ink-secondary);
+  }
+
+  /* An end label may sit over the baseline grid line: a card-coloured halo lets the line pass under it. */
+  .cs-cov-tick-end {
+    stroke: var(--cs-surface);
+    stroke-width: 3px;
+    stroke-linejoin: round;
+    paint-order: stroke;
   }
 
   .cs-cov-axis {

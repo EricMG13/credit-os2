@@ -138,7 +138,7 @@ export function TrendView({ data, rows }: { data: Reply; rows: readonly Row[] })
                           x={x(end.index)}
                           y={y(end.fact.at ?? 0) + (below ? BELOW : ABOVE)}
                           textAnchor={at === 0 ? "start" : "end"}
-                          className="cs-cov-tick"
+                          className="cs-cov-tick cs-cov-tick-end"
                         >
                           {draw(end.fact, unit)}
                         </text>

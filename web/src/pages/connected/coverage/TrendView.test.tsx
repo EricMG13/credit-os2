@@ -59,6 +59,13 @@ describe("A4.1: the end label sits on the side away from its line", () => {
     expect(num(label, "y")).toBeLessThan(num(svg.querySelector("circle"), "cy"));
   });
 
+  it("L2: the end label carries the halo class", async () => {
+    serve(series("1.00", "2.00", "3.00"));
+    const svg = await chart();
+    const label = svg.querySelector("text") as SVGTextElement;
+    expect(label.getAttribute("class")).toContain("cs-cov-tick-end");
+  });
+
   it("a label below the dot stays above the period labels", async () => {
     serve(series("1.00", "2.00", "3.00"));
     const svg = await chart();

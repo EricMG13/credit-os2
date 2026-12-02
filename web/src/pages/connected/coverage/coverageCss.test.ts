@@ -115,6 +115,23 @@ describe("U3b: Trend, grid and rail CSS", () => {
     expect(body).toMatch(/padding-inline:\s*4px/u);
   });
 
+  it("M1: a rail select fits the rail's content width instead of overflowing it", () => {
+    const body = rules(".cs-cov-rail select");
+    expect(body).toMatch(/width:\s*100%/u);
+    expect(body).toMatch(/max-width:\s*100%/u);
+    expect(body).toMatch(/min-width:\s*0/u);
+    expect(rules(".cs-cov-rail")).not.toMatch(/overflow-x:\s*hidden/u);
+  });
+
+  it("L2: an end label carries a card-coloured halo so a line under it stays legible", () => {
+    const body = rules(".cs-cov-tick-end");
+    expect(body).toMatch(/paint-order:\s*stroke/u);
+    expect(body).toMatch(/stroke:\s*var\(--cs-surface\)/u);
+    expect(body).toMatch(/stroke-width:\s*3px/u);
+    expect(body).toMatch(/stroke-linejoin:\s*round/u);
+    expect(body).not.toMatch(/#[0-9a-f]{3,8}\b/iu);
+  });
+
   it("D10.c: the search input's placeholder uses the tertiary text colour", () => {
     expect(css).toMatch(/\.cs-cov-search input,[^{]*\{[^}]*placeholder:text-text-tertiary/u);
   });
