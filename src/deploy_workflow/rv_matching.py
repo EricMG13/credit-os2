@@ -1,9 +1,13 @@
 """Matching RV book rows to the app's issuers (ruling G-22).
 
 An RV book issuer is a distinct Borrower Name. Per app issuer the first step that finds rows wins:
-(0) rows whose FIGI, compared as written, is one of the FIGIs stored for the issuer (ruling O-14;
-no fall-through to names once a stored FIGI is in the book), (1) rows whose Borrower Name equals
-one of the issuer's names, (2) rows whose Company equals one, (3) the issuer's aliases, read as
+(0) a stored FIGI identifies the issuer's Borrower Name (ruling O-14, C-S4-H1): the rows whose FIGI,
+compared as written, is one of the issuer's stored FIGIs give one Borrower Name and the issuer
+matches every row of it, blank, `#N/A` and new-tranche FIGIs included, except a row whose FIGI is
+stored for another issuer; two Borrower Names, or one FIGI stored under two issuers, is "matches
+two issuers"; with no stored-FIGI row in the book the issuer goes through the name steps, as an
+unbound issuer does (no fall-through to names once a stored-FIGI row is read), (1) rows whose
+Borrower Name equals one of the issuer's names, (2) rows whose Company equals one, (3) the issuer's aliases, read as
 the Borrower Name they stand for. Names are compared with `market_file._name` (strip and
 casefold); there is no fuzzy match. A row whose Borrower Name (steps 1 and 3) or Company (step 2)
 is not supplied never matches at that step.
@@ -145,15 +149,25 @@ class _Book:
             self.aliases[_name(alias.name)].add(_name(alias.borrower_name))
 
     def find_figi(self, key: str) -> tuple[list[RvRow], str | None] | None:
-        """Rows holding a FIGI stored for the issuer; the reason when it spans two issuers."""
+        """The issuer's Borrower Name as its stored FIGIs identify it (C-S4-H1): every row of
+        that name, blank, `#N/A` and new-tranche FIGIs included, less a row whose FIGI is stored
+        for another issuer. The reason when the FIGIs span two issuers or two Borrower Names."""
         figis = [f for f in self.stored.get(key, ()) if f in self.by_figi]
         if not figis:
             return None
-        picked = {id(row): row for f in figis for row in self.by_figi[f]}
-        rows = sorted(picked.values(), key=lambda row: self.order[id(row)])
+        carrying = {id(row): row for f in figis for row in self.by_figi[f]}
         if any(len(self.figi_holders[f]) > 1 for f in figis):
-            return rows, TWO_RV_ISSUERS
-        return rows, _spans(rows)
+            return sorted(carrying.values(), key=lambda r: self.order[id(r)]), TWO_RV_ISSUERS
+        names = {k for row in carrying.values() if (k := _borrower_key(row)) is not None}
+        if len(names) > 1:
+            return sorted(carrying.values(), key=lambda r: self.order[id(r)]), TWO_RV_ISSUERS
+        picked = dict(carrying)
+        for row in self.by_borrower.get(next(iter(names), ""), ()):
+            written = _text(row, "FIGI")
+            if written is None or self.figi_holders.get(written, {key}) <= {key}:
+                picked[id(row)] = row
+        rows = sorted(picked.values(), key=lambda row: self.order[id(row)])
+        return rows, self.figi_spans(rows)
 
     def figi_spans(self, rows: Sequence[RvRow]) -> str | None:
         """The reason when the rows holding any FIGI written on these rows span two Borrower
