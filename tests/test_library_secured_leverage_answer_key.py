@@ -25,6 +25,7 @@ def _sections(*rows: dict[str, Any]) -> list[dict[str, Any]]:
     return [{"heading": COVERAGE_HEADING, "level": 3, "blocks": [table]}]
 
 
+# K5c amendment 2 2026-12-02 (source line)
 def test_northbridge_both_periods_stated_gap_returns_gap_with_reason() -> None:
     sections = _sections(
         _row("secured leverage", "FY2023", NORTHBRIDGE_GAP, 186),
@@ -33,11 +34,13 @@ def test_northbridge_both_periods_stated_gap_returns_gap_with_reason() -> None:
     assert secured_leverage(sections) == {
         "key": "secured_leverage",
         "period": "FY2024",
+        "line": 203,
         "unit": "x",
         "gap": NORTHBRIDGE_REASON,
     }
 
 
+# K5c amendment 2 2026-12-02 (source line)
 def test_two_supplied_periods_give_value_prior_and_exact_decimal_change() -> None:
     sections = _sections(
         _row("secured leverage", "FY2023", "4.10", 10),
@@ -48,11 +51,13 @@ def test_two_supplied_periods_give_value_prior_and_exact_decimal_change() -> Non
         "value": "3.50",
         "unit": "x",
         "period": "FY2024",
+        "line": 20,
         "prior": {"value": "4.10", "period": "FY2023"},
         "change": "-0.60",
     }
 
 
+# K5c amendment 2 2026-12-02 (source line)
 def test_period_order_not_row_order_picks_current_and_prior() -> None:
     sections = _sections(
         _row("secured leverage", "FY2024", "3.50", 20),
@@ -63,8 +68,10 @@ def test_period_order_not_row_order_picks_current_and_prior() -> None:
     assert result["period"] == "FY2024"
     assert result["prior"] == {"value": "4.10", "period": "FY2023"}
     assert result["change"] == "-0.60"
+    assert result["line"] == 20
 
 
+# K5c amendment 2 2026-12-02 (source line)
 def test_only_current_period_has_no_prior_and_no_change() -> None:
     sections = _sections(_row("secured leverage", "FY2024", "3.50", 20))
     assert secured_leverage(sections) == {
@@ -72,9 +79,11 @@ def test_only_current_period_has_no_prior_and_no_change() -> None:
         "value": "3.50",
         "unit": "x",
         "period": "FY2024",
+        "line": 20,
     }
 
 
+# K5c amendment 2 2026-12-02 (source line)
 def test_current_gap_with_supplied_prior_returns_the_gap_not_a_zero() -> None:
     sections = _sections(
         _row("secured leverage", "FY2023", "4.10", 10),
@@ -83,6 +92,7 @@ def test_current_gap_with_supplied_prior_returns_the_gap_not_a_zero() -> None:
     assert secured_leverage(sections) == {
         "key": "secured_leverage",
         "period": "FY2024",
+        "line": 20,
         "unit": "x",
         "gap": NORTHBRIDGE_REASON,
     }
@@ -129,6 +139,7 @@ def test_no_secured_leverage_row_is_none() -> None:
     assert secured_leverage(sections) is None
 
 
+# K5c amendment 2 2026-12-02 (source line)
 def test_qualified_row_is_ignored() -> None:
     # coverage_typed.split_name admits any "<field> (<qualifier>)" whose base is a CP-1 field, so
     # "secured leverage (Term Loan B)" reads as base "secured leverage" with a qualifier.
@@ -142,6 +153,7 @@ def test_qualified_row_is_ignored() -> None:
         "value": "3.50",
         "unit": "x",
         "period": "FY2024",
+        "line": 20,
         "prior": {"value": "4.10", "period": "FY2023"},
         "change": "-0.60",
     }
@@ -149,6 +161,7 @@ def test_qualified_row_is_ignored() -> None:
     assert secured_leverage(only_qualified) is None
 
 
+# K5c amendment 2 2026-12-02 (source line)
 def test_prior_gap_with_supplied_current_has_no_prior_and_no_change() -> None:
     # Missing is never zero: a stated-gap prior is not a prior value, so no change is drawn.
     sections = _sections(
@@ -160,10 +173,12 @@ def test_prior_gap_with_supplied_current_has_no_prior_and_no_change() -> None:
         "value": "3.50",
         "unit": "x",
         "period": "FY2024",
+        "line": 20,
     }
 
 
 # K5c amendment 2026-12-02 (T5a-1 review): current is the latest reported period, never a forecast.
+# K5c amendment 2 2026-12-02 (source line)
 def test_forecast_period_is_not_current() -> None:
     sections = _sections(
         _row("secured leverage", "FY2023", "4.10", 10),
@@ -175,12 +190,14 @@ def test_forecast_period_is_not_current() -> None:
         "value": "3.50",
         "unit": "x",
         "period": "FY2024",
+        "line": 20,
         "prior": {"value": "4.10", "period": "FY2023"},
         "change": "-0.60",
     }
 
 
 # K5c amendment 2026-12-02 (T5a-1 review): no arithmetic across units; no prior drawn.
+# K5c amendment 2 2026-12-02 (source line)
 def test_prior_in_a_different_unit_is_not_drawn() -> None:
     sections = _sections(
         _row("secured leverage", "FY2023", "4.10", 10, unit="%"),
@@ -191,6 +208,7 @@ def test_prior_in_a_different_unit_is_not_drawn() -> None:
         "value": "3.50",
         "unit": "x",
         "period": "FY2024",
+        "line": 20,
     }
 
 
