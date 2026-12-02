@@ -103,7 +103,7 @@ _ENDPOINT_BARE_SLUGS = frozenset(
 TENOR_3Y = "3 to 5 years"
 # S4 cut-over (P-7, amended C-S4-P7a/b/e): a baseline written while the market was the flat file
 # has no `feed` mark. A screen that reads the market keeps that baseline's levels and stories. An
-# issuer's first matched read is silent (`_first_matched`) only while it is in the store's
+# issuer's first matched read is silent (`_first_reads`) only while it is in the store's
 # `pending` (the publication at the cut-over) and not yet in its `matched` record (C-S4-P7e); a
 # feed-less baseline is silent for every matched issuer in `pending` (A1). Unknown is per input
 # (C-S4-P7d).
@@ -463,9 +463,9 @@ def evaluate(  # noqa: PLR0913 - the store-wide market marks a market screen is 
     before = set(baseline["members"]) if baseline is not None else set()
     first_known: set[str] = set()
     if _needs_market(filters):
-        now_members = _market_members(now_members, names, baseline, reply, screen, news)
+        now_members, held_out = _market_members(now_members, names, baseline, reply, screen, news)
         if baseline is not None:
-            first_known = _first_matched(names, baseline, reply, marks)
+            first_known, state["p7f_left"] = _first_reads(names, baseline, reply, marks, held_out)
         state["members"] = sorted(now_members)
         state["names"] = {k: names[k] for k in sorted(now_members)}
     if baseline is None:
@@ -537,11 +537,12 @@ def _market_members(  # noqa: PLR0913 - the pass's reply, news and baseline deci
     reply: Mapping[str, Any],
     screen: Mapping[str, Any],
     news: Mapping[str, Any] | None,
-) -> set[str]:
-    """The members of a screen that reads the market. An issuer whose inputs for this screen are
-    not known now (`_known_now`) keeps the baseline's membership of it only while it passes every
-    filter whose input is known for it (C-S4-P7f): a known filter that fails, such as a leverage
-    range, takes it out with a normal "left". An unknown issuer that was not a member stays out."""
+) -> tuple[set[str], set[str]]:
+    """The members of a screen that reads the market, and the held issuers taken out. An issuer
+    whose inputs for this screen are not known now (`_known_now`) keeps the baseline's membership
+    of it only while it passes every filter whose input is known for it (C-S4-P7f): a known filter
+    that fails, such as a leverage range, takes it out with a normal "left". An unknown issuer
+    that was not a member stays out."""
     filters = screen["filters"]
     known_now = _known_now(names, filters, reply)
     before = set(baseline["members"]) if baseline is not None else set()
@@ -562,22 +563,28 @@ def _market_members(  # noqa: PLR0913 - the pass's reply, news and baseline deci
         }
         if _issuer_ok(view, issuer, known, news or {}):
             kept.add(key)
-    return (computed & known_now) | kept
+    return (computed & known_now) | kept, held - kept
 
 
-def _first_matched(
+def _first_reads(
     names: Mapping[str, str],
     baseline: Mapping[str, Any],
     reply: Mapping[str, Any],
     marks: store_mod.MarketMarks | None,
-) -> set[str]:
-    """The issuers whose read is silent (C-S4-P7e)."""
+    held_out: set[str],
+) -> tuple[set[str], list[str]]:
+    """(the issuers whose first matched read is silent (C-S4-P7e), the screen's new `p7f_left`).
+    An issuer told "left" under P7f while still pending is on the baseline's `p7f_left`
+    (C-S4-P7f-M1): its first matched read is diffed normally, and it leaves the list then. A
+    baseline without the list reads as empty."""
     if marks is None:
         raise TypeError("a market screen with a baseline is measured against the market marks")
     pending = marks.pending if marks.pending is not None else frozenset(names)
     if baseline.get("feed") == FEED:
         pending = pending - marks.matched
-    return _matched(reply, names) & pending
+    first = _matched(reply, names) & pending
+    told = set(baseline.get("p7f_left", ()))
+    return first - told, sorted((told - first) | (held_out & pending))
 
 
 def _unit_suffix(unit: str) -> str:
