@@ -59,15 +59,32 @@ async function openPage(browser, width) {
   const box = page.getByRole("region", { name: "Coverage grid" });
   await box.waitFor({ timeout: 10000 });
   // Every column on, through the "Columns" chooser.
+  // Flake cause (S6-B7-K, traced in scratch): the chooser is an uncontrolled <details>; the Issuers
+  // card is re-created once after first paint, which drops its open state. A summary click that
+  // landed before that left the options present but not visible, so `check()` waited out its
+  // timeout (~1 run in 4, a random width). The setup therefore waits for the real condition,
+  // "the chooser is open", before each toggle, and reopens it when it was closed under us.
   const chooser = page.locator("details", {
     has: page.locator("summary", { hasText: /^Columns$/ }),
   });
-  await chooser.locator("summary").click();
-  const boxes = chooser.locator("input[type=checkbox]");
-  const count = await boxes.count();
-  for (let i = 0; i < count; i += 1)
-    if (!(await boxes.nth(i).isChecked()))
-      await boxes.nth(i).check({ timeout: 10000 });
+  const ensureOpen = async () => {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      if (await chooser.evaluate((d) => d.open)) return;
+      await chooser.locator("summary").click();
+      await page.waitForTimeout(100); // let a late re-creation of the card land before judging
+    }
+    await page.waitForFunction((el) => el.open, await chooser.elementHandle(), {
+      timeout: 2000,
+    });
+  };
+  await ensureOpen();
+  const count = await chooser.locator("input[type=checkbox]").count();
+  for (let i = 0; i < count; i += 1) {
+    await ensureOpen();
+    const one = chooser.locator("input[type=checkbox]").nth(i);
+    if (!(await one.isChecked())) await one.check({ timeout: 4000 });
+  }
+  await ensureOpen();
   await chooser.locator("summary").click();
   return { context, page, box };
 }
