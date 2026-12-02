@@ -79,10 +79,14 @@ def _admitted(size: int) -> bool:
 def test_framing_overhead_counts_against_the_input_bound() -> None:
     """Framing comment: 512 tokens are added to the visible bytes; the bound is inclusive.
 
-    The billed JSON is {"input": "<n x's>"}, 13 + n bytes, so 13 + n + 512 <= 1000 admits n <= 475.
+    The count is the whole forwarded request (spec #metered-api-routes, per-attempt bound):
+    {"model": "m", "input": "<n x's>", "service_tier": "default", "max_output_tokens": 10}
+    with ", " and ": " separators. Bytes: `{"model": "m", ` 15 + `"input": "` 10 + n + `", ` 3
+    + `"service_tier": "default", ` 27 + `"max_output_tokens": 10}` 24 = 79 + n.
+    79 + n + 512 <= 1000 admits n <= 409; n = 410 is refused.
     """
-    assert _admitted(475)
-    assert not _admitted(476)
+    assert _admitted(409)
+    assert not _admitted(410)
     assert not _admitted(560)
 
 
