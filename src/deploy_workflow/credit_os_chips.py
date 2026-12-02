@@ -528,7 +528,10 @@ def number_pattern(quote: str) -> str:
 def quote_span(quote: str, text: str) -> tuple[int, int] | None:
     """Where ``quote`` occurs in ``text``; a number matches as ``number_pattern`` says."""
     if NUMBER.fullmatch(quote.strip()):
-        found = re.search(rf"(?<!\d)(?<!\d,){number_pattern(quote)}(?!\d)(?!\.\d)", text)
+        found = re.search(
+            rf"(?<!\d)(?<!\d,)(?<!\d\.){number_pattern(quote)}(?!\d)(?!\.\d)(?!,\d{{3}}(?!\d))",
+            text,
+        )
     else:
         # A run of whitespace in the quote is any run of whitespace on the page (line breaks).
         found = re.search(r"\s+".join(map(re.escape, re.split(r"\s+", quote))), text)
