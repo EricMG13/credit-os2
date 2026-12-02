@@ -41,3 +41,7 @@ No baseline reds; nothing registered from the baseline. Note: the section tests 
 - Answer key built by one mx-feature, checked by a fresh mx-precise (verdict FIX-FIRST: overstated citations, N/A rows without
   reasons, register sets contradicting the selected method), corrected, frozen in this commit: 57 features, 5 exclusions,
   515 test rows (313 unrun, 185 N/A with reasons, 17 platform-only); unmapped entry points 0.
+- D-P05-02 (reversible, applied): quality stops FIND after round 3. Rounds 1-3 each produced new valid rows; the register
+  holds 19 rows before round 3's validation, and a fourth round would put the shared 40-row cap (a stop for all kinds) at
+  risk. Quality is therefore reported Blocked (row budget: its share of the 40-row cap) and, as at the round cap, only the
+  validated High and Medium rows are fixed; Low and Info rows are `deferred`.
