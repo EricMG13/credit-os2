@@ -23,7 +23,8 @@ describe("the symbol-to-code map is the ruled table, no wider", () => {
     },
   );
 
-  it.each(["CHFm", "SEKm", "USD millions"])(
+  // Controller amendment: US$m is the stored USD unit (2026-11-16 reporting-currency ruling) and is passed as written.
+  it.each(["CHFm", "SEKm", "USD millions", "US$m"])(
     "code-only %s is passed as written and draws the badge",
     (unit) => {
       expect(badge(unit)?.text).toBe("+7.1% YoY");
