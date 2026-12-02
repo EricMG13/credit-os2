@@ -7,8 +7,8 @@ one of the issuer's names, (2) rows whose Company equals one, (3) the issuer's a
 the Borrower Name they stand for. Names are compared with `market_file._name` (strip and
 casefold); there is no fuzzy match. A row whose Borrower Name (steps 1 and 3) or Company (step 2)
 is not supplied never matches at that step.
-A match spanning two RV book issuers, or two issuers holding one name, is left unmatched and
-says why.
+A match spanning two RV book issuers, two issuers holding one name, or rows that two given
+issuers both reach (at any step), is left unmatched and says why.
 """
 
 from __future__ import annotations
@@ -210,6 +210,16 @@ def _unmatched_borrowers(rows: Sequence[RvRow], matches: Sequence[IssuerMatch]) 
     return tuple(seen.values())
 
 
+def _unshared(matches: list[IssuerMatch]) -> list[IssuerMatch]:
+    """Rows claimed by two given issuers, at whatever step, belong to neither: both say so."""
+    claimants: dict[int, set[str]] = defaultdict(set)
+    for match in matches:
+        for row in match.rows:
+            claimants[id(row)].add(match.issuer)
+    shared = {key for keys in claimants.values() if len(keys) > 1 for key in keys}
+    return [_unmatched(m.issuer, TWO_RV_ISSUERS) if m.issuer in shared else m for m in matches]
+
+
 def match_issuers(
     rows: Sequence[RvRow],
     issuers: Sequence[RvIssuer],
@@ -222,7 +232,7 @@ def match_issuers(
     held = {key: figis for key, figis in (stored or {}).items() if key in given}
     book = _Book(rows, aliases, held)
     shared = _shared_names(issuers)
-    matches = [_match_one(issuer, shared, book, mapping) for issuer in issuers]
+    matches = _unshared([_match_one(issuer, shared, book, mapping) for issuer in issuers])
     return MatchResult(
         issuers={match.issuer: match for match in matches},
         unmatched=tuple(match.issuer for match in matches if match.matched_by is None),

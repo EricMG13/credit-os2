@@ -488,7 +488,8 @@ _STORE_TABLES = (
         id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL,
         read_requested INTEGER NOT NULL, openfigi INTEGER NOT NULL DEFAULT 0,
         book_path TEXT, book_read_at TEXT, catalog_version INTEGER NOT NULL DEFAULT 0,
-        book_version INTEGER NOT NULL DEFAULT 0, attempt_seq INTEGER NOT NULL DEFAULT 0)""",
+        book_version INTEGER NOT NULL DEFAULT 0, attempt_seq INTEGER NOT NULL DEFAULT 0,
+        book_seq INTEGER NOT NULL DEFAULT 0, check_started TEXT)""",
     """CREATE TABLE IF NOT EXISTS tabs (
         position INTEGER PRIMARY KEY, tab TEXT NOT NULL UNIQUE, result TEXT NOT NULL,
         kept INTEGER NOT NULL, rows_read_at TEXT, headers_json TEXT NOT NULL,
@@ -504,6 +505,9 @@ _STORE_TABLES = (
     """CREATE TABLE IF NOT EXISTS identifiers (
         issuer TEXT NOT NULL, tab TEXT NOT NULL, line INTEGER NOT NULL, bloomberg TEXT,
         figi TEXT, stored_at TEXT NOT NULL, PRIMARY KEY (issuer, tab, line))""",
+    # the names an issuer was matched from, as of the last identifiers write (fix round 1, item 2)
+    """CREATE TABLE IF NOT EXISTS name_inputs (
+        issuer TEXT PRIMARY KEY, inputs_json TEXT NOT NULL)""",
     "CREATE TABLE IF NOT EXISTS figi_checks (figi TEXT PRIMARY KEY, result_json TEXT NOT NULL)",
     """CREATE TABLE IF NOT EXISTS check_runs (
         id INTEGER PRIMARY KEY CHECK (id = 1), ran_at TEXT NOT NULL, book_read_at TEXT,
@@ -826,6 +830,7 @@ class _Stored:
     checks: tuple[str, ...]
     book: RvBookRead | None = None
     identifiers: tuple[dict[str, Any], ...] = ()  # only when asked (matching)
+    inputs: tuple[dict[str, Any], ...] = ()  # only when asked (matching)
     last_check: dict[str, Any] | None = None  # the last finished check (only when asked)
 
 
@@ -869,6 +874,7 @@ def _load(
             if matching
             else (),
             last_check=None if ran is None else dict(ran),
+            inputs=_all(db, "SELECT * FROM name_inputs ORDER BY issuer") if matching else (),
         )
 
 
@@ -1006,6 +1012,10 @@ _MAX_ALIASES = 500
 _MAX_TEXT = 200
 _MATCH_TRIES = 3  # versioned matching (P-4, I13)
 NO_BORROWER = "no Borrower Name"
+# A check marker older than this is a dead check's (its thread died with the process, or its
+# marker could not be cleared): it no longer blocks a new check. A live check longer than this
+# can be joined by a second one; no real run lasts six hours.
+_CHECK_EXPIRY = timedelta(hours=6)
 
 
 class CheckRunning(MarketFileError):
@@ -1018,6 +1028,10 @@ def _entry_text(value: object, what: str) -> str:
     text = value.strip()
     if not 1 <= len(text) <= _MAX_TEXT:
         raise MarketFileError(f"Each {what} must be 1 to {_MAX_TEXT} characters.")
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise MarketFileError(f"Each {what} must be valid text.") from None
     return text
 
 
@@ -1165,10 +1179,36 @@ def _match_of(
     )
 
 
+def _check_active(state: Mapping[str, Any], now: datetime) -> bool:
+    """A check is marked running in the store, and the mark has not expired."""
+    started = state["check_started"]
+    if started is None:
+        return False
+    with _decoding("The check marker"):
+        return abs(now - datetime.fromisoformat(_stored_text(started))) < _CHECK_EXPIRY
+
+
+def _inputs_of(
+    issuers: Sequence[MarketIssuer], aliases: Sequence[Alias]
+) -> dict[str, tuple[str, ...]]:
+    """Per issuer key, the folded names and alias targets its name and alias steps work from."""
+    found: dict[str, tuple[str, ...]] = {}
+    for issuer in rv_issuers(issuers):
+        names = {_folded(name) for name in issuer.names}
+        targets = {_folded(a.borrower_name) for a in aliases if _folded(a.name) in names}
+        found[issuer.key] = tuple(sorted(names | targets))
+    return found
+
+
+def _held_inputs(rows: Sequence[Mapping[str, Any]]) -> dict[str, tuple[str, ...]]:
+    with _decoding("The name inputs"):
+        return {_stored_text(row["issuer"]): _texts(json.loads(row["inputs_json"])) for row in rows}
+
+
 def _unmatched_issuers(match: MatchResult | None, issuers: Sequence[MarketIssuer]) -> list[Any]:
     if match is None:
         return []
-    names = {one.key: one.names[0] if one.names else one.key for one in rv_issuers(issuers)}
+    names = {one.key: one.names[0] if one.names else None for one in rv_issuers(issuers)}
     return [
         {"issuer": key, "name": names[key], "reason": match.issuers[key].reason}
         for key in match.unmatched
@@ -1222,6 +1262,7 @@ class _Matched:
     stored: _Stored | None
     snapshot: Snapshot
     match: MatchResult | None
+    inputs: Mapping[str, tuple[str, ...]] = MappingProxyType({})
 
 
 def _openfigi_status(matched: _Matched, running: bool, did_not_finish: bool) -> dict[str, object]:
@@ -1283,6 +1324,7 @@ class RvDesk:
         self._check_running = False  # guarded by `_lock` (I5: at most one check)
         self._check_died = False  # the last check ended without a result
         self._check_stop: threading.Event | None = None  # the running check's own stop event
+        self._check_marker: str | None = None  # the stamp this desk put in `state.check_started`
         self._check_thread: threading.Thread | None = None
 
     def _connect(self) -> sqlite3.Connection:
@@ -1396,39 +1438,58 @@ class RvDesk:
                 self._check_stop.set()
 
     def _write_identifiers(self, matched: _Matched) -> bool:
-        """Rewrite `identifiers` from the match, if what it was made from is unchanged (P-4).
-        True when written or already equal; False when the store changed meanwhile."""
+        """Rewrite `identifiers` (and the name inputs they were made from) from the match, if
+        what it was made from is unchanged (P-4). True when written or already equal; False when
+        the store changed meanwhile."""
         stored, match = matched.stored, matched.match
         if stored is None or match is None:
             return True
         rows = _identifier_rows(match)
-        if rows == _held_identifiers(stored.identifiers):
+        held_rows = _held_identifiers(stored.identifiers)
+        held_inputs = _held_inputs(stored.inputs)
+        if rows == held_rows and dict(matched.inputs) == held_inputs:
             return True
         now = self._clock().isoformat()
         with self._lock, closing(self._connect()) as db, _transaction(db, "BEGIN IMMEDIATE"):
             with _decoding("The market store"):
-                unchanged = _versions(_state(db)) == _versions(stored.state)
-                held = _held_identifiers(_all(db, "SELECT * FROM identifiers"))
-            if not unchanged or held != _held_identifiers(stored.identifiers):
+                unchanged = (
+                    _versions(_state(db)) == _versions(stored.state)
+                    and _held_identifiers(_all(db, "SELECT * FROM identifiers")) == held_rows
+                    and _held_inputs(_all(db, "SELECT * FROM name_inputs")) == held_inputs
+                )
+            if not unchanged:
                 return False
             db.execute("DELETE FROM identifiers")
+            db.execute("DELETE FROM name_inputs")
             db.executemany(
                 "INSERT INTO identifiers VALUES (?, ?, ?, ?, ?, ?)",
                 [(*row, now) for row in sorted(rows, key=lambda row: (row[0], row[1], row[2]))],
+            )
+            db.executemany(
+                "INSERT INTO name_inputs VALUES (?, ?)",
+                [(key, json.dumps(list(found))) for key, found in matched.inputs.items()],
             )
         return True
 
     def _matched(self, issuers: Sequence[MarketIssuer], *, history: bool) -> _Matched:
         """Match with no lock held and, when issuers are given, rewrite `identifiers` from the
-        match if nothing changed meanwhile: a few tries, then log and leave them as they were."""
+        match if nothing changed meanwhile: a few tries, then log and leave them as they were.
+
+        FIGI-first (O-14) uses the stored identifiers, except those of an issuer whose names or
+        alias targets changed since they were written: an edit that changes how an issuer is
+        named undoes the binding the old names made (fix round 1, item 2)."""
         matched = _Matched(None, Snapshot(None, False), None)
         for _ in range(_MATCH_TRIES):
             stored = self._stored(history=history, matching=True)
             if stored is None:
-                return matched
+                empty = Snapshot(None, False)
+                return _Matched(None, empty, _match_of(empty, issuers, ()))
             snapshot = self._snapshot_of(stored)
-            match = _match_of(snapshot, issuers, stored.identifiers)
-            matched = _Matched(stored, snapshot, match)
+            inputs = _inputs_of(issuers, snapshot.aliases)
+            held = _held_inputs(stored.inputs)
+            changed = {key for key, found in inputs.items() if key in held and held[key] != found}
+            kept = [row for row in stored.identifiers if row["issuer"] not in changed]
+            matched = _Matched(stored, snapshot, _match_of(snapshot, issuers, kept), inputs)
             if not issuers or self._write_identifiers(matched):
                 return matched
         _LOGGER.warning("The RV identifiers were not rewritten: the store kept changing.")
@@ -1442,59 +1503,97 @@ class RvDesk:
         status = _rv_admin_status(matched.stored, matched.snapshot, reader, self._reading_since)
         with self._lock:
             running, died = self._check_running, self._check_died
+        if matched.stored is not None:  # a check another desk on this store has marked running
+            running = running or _check_active(matched.stored.state, self._clock())
         status.update(_computed_sections(matched, issuers, running, died))
         return status
 
     def _begin_check(self, matched: _Matched) -> threading.Event:
-        """Mark a check running if the switch is on, a book is stored and none is running."""
+        """Mark a check running (in the store, so for every desk on it) if the desk is open, the
+        switch is on, a book is stored and no check is running."""
         stored = matched.stored
         if stored is None or not stored.state["openfigi"]:
             raise MarketFileError("Turn the OpenFIGI check on first.")
         if stored.state["book_read_at"] is None:
             raise MarketFileError("Read an RV book before running the check.")
         with self._lock:
+            if self._stopped.is_set():
+                raise MarketFileError("The market desk is closed.")
             if self._check_running:
                 raise CheckRunning("A check is already running.")
-            with closing(self._connect()) as db, _transaction(db):
-                on = _state(db)["openfigi"]
-            if not on:
-                raise MarketFileError("Turn the OpenFIGI check on first.")
+            now = self._clock()
+            with closing(self._connect()) as db, _transaction(db, "BEGIN IMMEDIATE"):
+                with _decoding("The market store"):
+                    state = _state(db)
+                    active = _check_active(state, now)
+                if not state["openfigi"]:
+                    raise MarketFileError("Turn the OpenFIGI check on first.")
+                if active:
+                    raise CheckRunning("A check is already running.")
+                db.execute("UPDATE state SET check_started = ? WHERE id = 1", (now.isoformat(),))
             self._check_running, self._check_died = True, False
+            self._check_marker = now.isoformat()
             self._check_stop = threading.Event()
             return self._check_stop
 
-    def start_check(self, issuers: Sequence[MarketIssuer]) -> None:
-        """Start the OpenFIGI check on its own thread; it returns at once. Refused (a
-        MarketFileError) when the switch is off or no book is stored, and `CheckRunning` when a
-        check is running. The key is read by `run_check` from the environment, never held here."""
-        stored = self._stored(history=False)
-        if stored is None or not stored.state["openfigi"]:
-            raise MarketFileError("Turn the OpenFIGI check on first.")
-        if self._check_running:
-            raise CheckRunning("A check is already running.")
-        matched = self._matched(issuers, history=False)
-        stop = self._begin_check(matched)
+    def _end_check(self) -> None:
+        """Clear this desk's running mark. A mark that cannot be cleared is logged and left: it
+        expires after `_CHECK_EXPIRY` (a documented, logged fail-open)."""
+        with self._lock:
+            self._check_running = False
+            try:
+                with closing(self._connect()) as db, _transaction(db, "BEGIN IMMEDIATE"):
+                    db.execute(
+                        "UPDATE state SET check_started = NULL WHERE check_started = ?",
+                        (self._check_marker,),
+                    )
+            except (OSError, sqlite3.Error) as error:
+                _LOGGER.warning(
+                    "The check's running mark was not cleared (%s); it expires.",
+                    type(error).__name__,
+                )
+
+    def _switch_on(self) -> bool:
+        """The stored switch, read fresh (another desk may have turned it off)."""
+        with self._lock, closing(self._connect()) as db, _transaction(db), _decoding("The store"):
+            return bool(_state(db)["openfigi"])
+
+    def _figi_entries(self, matched: _Matched) -> list[FigiEntry]:
         book = matched.snapshot.book
         held = _figi_rows(() if book is None else book.rows())
         owners = _owners(matched.match)
-        entries = [
+        return [
             FigiEntry(
                 item.figi, item.borrower, owners.get((item.row.tab, item.row.line), item.borrower)
             )
             for item in held
             if item.borrower is not None
         ]
-        thread = threading.Thread(
-            target=self._run_check,
-            args=(entries, dict(matched.snapshot.checks), matched.snapshot.read_at, stop),
-            daemon=True,
-            name="openfigi-check",
-        )
+
+    def start_check(self, issuers: Sequence[MarketIssuer]) -> None:
+        """Start the OpenFIGI check on its own thread; it returns at once. Refused (a
+        MarketFileError) when the switch is off, no book is stored or the desk is closed, and
+        `CheckRunning` when a check is running (on any desk on this store). The key is read by
+        `run_check` from the environment, never held here."""
+        stored = self._stored(history=False)
+        if stored is None or not stored.state["openfigi"]:
+            raise MarketFileError("Turn the OpenFIGI check on first.")
+        if self._check_running:
+            raise CheckRunning("A check is already running.")
+        matched = self._matched(issuers, history=False)
+        entries = self._figi_entries(matched)  # built before the check is marked running
+        previous = dict(matched.snapshot.checks)
+        stop = self._begin_check(matched)
         try:
+            thread = threading.Thread(
+                target=self._run_check,
+                args=(entries, previous, matched.snapshot.read_at, stop),
+                daemon=True,
+                name="openfigi-check",
+            )
             thread.start()
         except BaseException:
-            with self._lock:
-                self._check_running = False
+            self._end_check()
             raise
         self._check_thread = thread
 
@@ -1511,7 +1610,7 @@ class RvDesk:
             stop.wait(seconds)
 
         try:
-            options = CheckOptions(sleep=pause, stop=stop.is_set)
+            options = CheckOptions(sleep=pause, stop=lambda: stop.is_set() or not self._switch_on())
             result = openfigi_check.run_check(
                 entries, enabled=True, previous=previous, options=options
             )
@@ -1523,8 +1622,7 @@ class RvDesk:
                 self._check_died = True
             raise
         finally:
-            with self._lock:
-                self._check_running = False
+            self._end_check()
 
     def _store_check(self, result: CheckResult, book_read_at: str | None) -> None:
         """Replace `figi_checks` and `check_runs` in one transaction (I8: nothing else)."""
@@ -1634,7 +1732,7 @@ class RvDesk:
     ) -> bool:
         """Step 3: one transaction, only for the settings the read started with (I2). False when
         the stored book changed since `prepared` was made (the caller prepares again)."""
-        path, revision, at = started.path, started.revision, started.at
+        path, revision = started.path, started.revision
         with self._lock, closing(self._connect()) as db, _transaction(db, "BEGIN IMMEDIATE"):
             with _decoding("The market store"):
                 state = _state(db)
@@ -1646,7 +1744,7 @@ class RvDesk:
                 newer = (
                     prepared is not None
                     and state["book_path"] == path
-                    and datetime.fromisoformat(state["book_read_at"]) > at
+                    and _whole(state["book_seq"]) > started.seq
                 )
             if prepared is None:
                 self._insert_read(db, started, None, str(outcome))
@@ -1655,20 +1753,20 @@ class RvDesk:
                 if newer:
                     _LOGGER.info("An RV book read was older than the stored book; not stored.")
                 else:
-                    self._replace_book(db, path, at, prepared[1])
+                    self._replace_book(db, started, prepared[1])
             db.execute("UPDATE state SET read_requested = 0 WHERE id = 1")
         return True
 
     @staticmethod
     def _replace_book(
-        db: sqlite3.Connection, path: str, at: datetime, values: list[tuple[object, ...]]
+        db: sqlite3.Connection, started: _Started, values: list[tuple[object, ...]]
     ) -> None:
         db.execute("DELETE FROM tabs")
         db.executemany("INSERT INTO tabs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", values)
         db.execute(
-            "UPDATE state SET book_path = ?, book_read_at = ?, book_version = book_version + 1"
-            " WHERE id = 1",
-            (path, at.isoformat()),
+            "UPDATE state SET book_path = ?, book_read_at = ?, book_version = book_version + 1,"
+            " book_seq = ? WHERE id = 1",
+            (started.path, started.at.isoformat(), started.seq),
         )
 
     @staticmethod

@@ -1004,7 +1004,9 @@ def test_after_the_clock_is_set_back_a_book_is_stale_and_read_once_per_interval(
     assert desk.snapshot().stale is True
     desk.refresh_due()
     desk.refresh_due()
-    assert desk.snapshot().stale is True  # the stored book is stamped later than the clock
+    # Fix round 1, item 4: the read that started last stores its book, whatever its stamp, so
+    # the book stamped before the old one replaces it and is not stale.
+    assert desk.snapshot().stale is False
     clock.now += timedelta(minutes=30)
     desk.refresh_due()
     assert len(desk.admin_status()["history"]) == 2
@@ -1166,7 +1168,9 @@ def test_a_stale_merge_never_overwrites_rows_another_desk_stored_meanwhile(
     desk_x._commit_read = after_y
     desk_x.refresh_due()
     software = desk_x.snapshot().book.tab("software")
-    assert software.kept is True
+    # Fix round 1, item 4: y started after x, so x's book (renamed header, rows kept) is not
+    # stored at all; y's rows stand, as y read them.
+    assert software.kept is False
     assert software.rows[0].values["Bid"].value == Decimal(77)
 
 
@@ -1361,7 +1365,7 @@ def test_a_stored_value_must_be_a_list(item: Any) -> None:
 def test_the_commit_reads_the_stored_state_through_the_decode_guard(tmp_path: Path) -> None:
     root = tmp_path / "root"
     desk = _read_once(root, build_rv_book(tmp_path / "book.xlsx"))
-    _sql(root, "UPDATE state SET book_read_at = 'yesterday', read_requested = 1")
+    _sql(root, "UPDATE state SET book_seq = 'x', read_requested = 1")
     with pytest.raises(sqlite3.DatabaseError):  # not a bare ValueError from fromisoformat
         desk.refresh_due()
 
