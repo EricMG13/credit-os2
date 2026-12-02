@@ -83,29 +83,31 @@ describe("Library batch findings", () => {
       });
     pick("Sector", "Industrials");
     pick("Pathway", "Full credit assessment");
-    pick("State", "Delivered");
     const query = new URLSearchParams(window.location.search);
-    expect([query.get("q"), query.get("sector"), query.get("pathway"), query.get("state")]).toEqual(
-      ["North", "Industrials", "Full credit assessment", "Delivered"],
-    );
+    expect([query.get("q"), query.get("sector"), query.get("pathway")]).toEqual([
+      "North",
+      "Industrials",
+      "Full credit assessment",
+    ]); // G-18
     cleanup();
     render(<ReportLibrary />);
     expect(await screen.findByRole("searchbox")).toHaveValue("North");
     for (const [group, name] of [
       ["Sector", "Industrials"],
       ["Pathway", "Full credit assessment"],
-      ["State", "Delivered"],
     ] as const)
       expect(within(screen.getByRole("group", { name: group })).getByRole("combobox")).toHaveValue(
         name,
       );
   });
 
-  it("C1-022 draws the three filters as labelled select groups under one filter bar", async () => {
+  it("C1-022 draws the two filters as labelled select groups under one filter bar", async () => {
+    // G-18
     reply(library);
     render(<ReportLibrary />);
     await screen.findByRole("searchbox", { name: "Search issuers" });
-    for (const name of ["Sector", "Pathway", "State"]) {
+    for (const name of ["Sector", "Pathway"]) {
+      // G-18
       const group = screen.getByRole("group", { name });
       expect(within(group).getByRole("combobox", { name })).toBeVisible();
       expect(within(group).getAllByRole("option").length).toBeGreaterThan(1);
