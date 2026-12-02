@@ -1,6 +1,7 @@
 import type { ReactElement } from "react";
 import { Select } from "./select";
 
+/** Frozen §1.9.7 contract type; consumers land with S3/S5. @public */
 export interface SelectMenuOption<T extends string> {
   value: T;
   label: string;

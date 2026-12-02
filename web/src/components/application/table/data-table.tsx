@@ -1,5 +1,11 @@
-import type { ComponentProps, ComponentPropsWithRef, ReactElement, ReactNode } from "react";
-import { isValidElement, useLayoutEffect, useRef, useState } from "react";
+import type {
+  ComponentProps,
+  ComponentPropsWithRef,
+  FocusEvent,
+  ReactElement,
+  ReactNode,
+} from "react";
+import { isValidElement, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SortDescriptor } from "react-aria-components";
 import { cx } from "@/utils/cx";
 import { Table } from "./table";
@@ -21,6 +27,7 @@ export interface DataTableColumn<Row> {
   cell: (row: Row) => ReactNode;
 }
 
+/** Frozen §1.9.8 contract type; consumers land with S3/S5. @public */
 export interface DataTableSort {
   column: string;
   direction: "ascending" | "descending";
@@ -41,9 +48,9 @@ export interface DataTableProps<Row> {
   /** A data row's height in px (§1.4): 40 report (default), 36 Library, 32 compact or Coverage. */
   rowHeight?: 40 | 36 | 32;
   /**
-   * The header row stays at the top of the scroll box, which the caller then owns. DataTable
-   * cannot see that box, so the caller must give it `scroll-padding-left` equal to the pinned
-   * column's width, or a focused cell can sit under the pinned column (§1.9.8).
+   * The header row stays at the top of the scroll box, which the caller then owns. When focus
+   * enters a cell, DataTable scrolls the nearest sideways-scrolling ancestor so the cell is not
+   * under the pinned column (§1.9.8); the caller adds no padding.
    */
   stickyHeader?: boolean;
   /**
@@ -69,6 +76,9 @@ const ROW_HEIGHT = { 40: "h-10", 36: "h-9", 32: "h-8" } as const;
 
 /** The `Table` wraps itself in an `overflow-x-auto` box; this table owns scrolling instead. */
 const WRAPPER = "[&>div]:overflow-visible";
+
+/** How long after focus react-aria's own scroll into view is still corrected, in ms. */
+const FOCUS_SCROLL_WINDOW_MS = 300;
 
 const PINNED = "sticky left-0 z-1 bg-surface-card group-hover:bg-surface-subtle";
 
@@ -115,6 +125,35 @@ function pinnedWidth<Row>(box: HTMLElement, columns: readonly DataTableColumn<Ro
   return widest;
 }
 
+/** A box that really scrolls sideways: computed overflow-x auto or scroll, and content wider than it. */
+function scrollsSideways(element: HTMLElement): boolean {
+  const overflow = getComputedStyle(element).overflowX;
+  return (
+    (overflow === "auto" || overflow === "scroll") && element.scrollWidth > element.clientWidth
+  );
+}
+
+/** The nearest box at or above `from` that scrolls horizontally, or null. */
+function sidewaysScroller(from: HTMLElement | null): HTMLElement | null {
+  for (let node = from; node; node = node.parentElement) {
+    if (scrollsSideways(node)) return node;
+  }
+  return null;
+}
+
+/**
+ * When focus enters a body cell (or something inside it) that lies under the pinned column,
+ * scrolls `scroller` back by the overlap so the cell is clear of it (§1.9.8). A pinned cell, or
+ * one already clear, leaves `scrollLeft` alone.
+ */
+function clearPinnedColumn(table: HTMLElement, target: HTMLElement, scroller: HTMLElement | null) {
+  const cell = target.closest<HTMLElement>("td, th");
+  const pinned = table.querySelector<HTMLElement>("thead th[class*='sticky'][class*='left-0']");
+  if (!pinned || !scroller || !cell?.closest("tbody") || cell.matches("[class*='left-0']")) return;
+  const overlap = pinned.getBoundingClientRect().right - cell.getBoundingClientRect().left;
+  if (overlap > 0) scroller.scrollLeft -= overlap;
+}
+
 function isEnd<Row>(column: DataTableColumn<Row>): boolean {
   return column.numeric === true || column.align === "end";
 }
@@ -145,6 +184,15 @@ export function DataTable<Row>({
 }: DataTableProps<Row>): ReactElement | null {
   const box = useRef<HTMLDivElement>(null);
   const [padding, setPadding] = useState(0);
+  const watch = useRef<(() => void) | null>(null);
+
+  // A focus watch still running is dropped when the table goes away.
+  useEffect(
+    () => () => {
+      watch.current?.();
+    },
+    [],
+  );
 
   // Keeps a focused cell from sitting under the pinned column (§1.9.8). react-aria draws the
   // headings after this component's first layout, so the width is read again whenever the box's
@@ -237,13 +285,47 @@ export function DataTable<Row>({
     </Table>
   );
 
-  // The caller owns the scroll box with `stickyHeader`, so no ref or padding is set here.
-  if (stickyHeader) return <div className={WRAPPER}>{table}</div>;
+  // Own box: the known scroller. With `stickyHeader`: the caller's box, searched from past
+  // DataTable's own wrapper divs, which are overflow-visible whatever their scrollWidth.
+  const onFocus = (event: FocusEvent<HTMLElement>) => {
+    const root = event.currentTarget;
+    const scroller = stickyHeader ? sidewaysScroller(root.parentElement) : root;
+    const target = event.target;
+    clearPinnedColumn(root, target, scroller);
+    // react-aria scrolls the cell into view after the focus event (smooth, so after the next
+    // frame), which can slide it under the pinned column again. For a short window, correct each
+    // scroll of the box while the target still holds focus; a later user scroll is left alone.
+    watch.current?.();
+    watch.current = null;
+    if (!scroller) return;
+    const onScroll = () => {
+      if (document.activeElement === target) clearPinnedColumn(root, target, scroller);
+    };
+    const stop = () => {
+      window.clearTimeout(timer);
+      scroller.removeEventListener("scroll", onScroll);
+      if (watch.current === stop) watch.current = null;
+    };
+    const timer = window.setTimeout(stop, FOCUS_SCROLL_WINDOW_MS);
+    scroller.addEventListener("scroll", onScroll);
+    watch.current = stop;
+  };
+
+  // The caller owns the scroll box with `stickyHeader`: focus moves it, no padding is set here.
+  if (stickyHeader) {
+    // The wrapper only listens to focus that bubbles from cells; it is not itself interactive.
+    return (
+      <div className={WRAPPER} onFocus={onFocus}>
+        {table}
+      </div>
+    );
+  }
 
   return (
     <div
       ref={box}
       style={padding > 0 ? { scrollPaddingLeft: padding } : undefined}
+      onFocus={onFocus}
       role="region"
       aria-label={label}
       // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex

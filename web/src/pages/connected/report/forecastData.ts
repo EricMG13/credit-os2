@@ -309,7 +309,7 @@ function unpublishedYears(cells: MeasureCell[]) {
   const last = Math.max(...years);
   return Array.from({ length: last - first + 1 }, (_, at) => first + at)
     .filter((year) => !years.includes(year))
-    .map((year) => `FY${String(year)}E`);
+    .map((year) => periodLabel(String(year), { kind: "forecast-year" }));
 }
 
 /**

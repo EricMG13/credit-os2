@@ -26,7 +26,10 @@ yet. In short:
 - **Notation:** periods read `FY24`, `Q3-24`, `LTM Q3-24`, `Sep-24`; figures are rounded for
   display; changes read `YoY`, `QoQ`, `bps`. The written value is in the trace drawer.
 - **Gaps and basis:** a missing value is `–`; explanation, limitation and basis are in the source
-  pane, signalled by the icon's four states, not inline.
+  pane, signalled by the icon's four states, not inline, with two exceptions (C-D3-5b): a tile's
+  caption draws `period · basis tag` (§1.7); and a figure whose basis is a different measure is
+  labelled inline, as such — Financial foundation's ladder first level "EBITDA (Reported)", or a
+  figure tagged "Reported" or "Adjusted" (owner, 2026-12-01: "labelled as such"; C-D3-3).
 - **Colour:** blue and red for qualitative opposites; in models and Forecast a positive figure is
   `pastel-blue-ink` and a negative figure red (O-25 revised, owner via lead coordinator, 2026-12-02); green and red for a number that moved elsewhere; a warm and a hot dot beside the
   figure (G-3), never a tint; red on the source icon for a gap.

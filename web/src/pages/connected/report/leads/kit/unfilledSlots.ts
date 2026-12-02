@@ -1,11 +1,16 @@
 import type { ModuleSlot, ModuleSlotContent } from "../types";
-import type { GapReaderRow } from "../../gapReader";
 
-/** One row per template slot that read nothing, in slot order. */
+/** One row per template slot that read nothing, in slot order (S3's reader replaces the row type). */
 export function unfilledSlotRows(
   module: string,
   slots: readonly { slot: ModuleSlot; filled: ModuleSlotContent | null }[],
-): GapReaderRow[] {
+): {
+  kind: "unfilled-slot";
+  module: string;
+  severity: null;
+  reason: string;
+  dedupKey: string;
+}[] {
   return slots
     .filter(({ filled }) => filled === null)
     .map(({ slot }) => ({
