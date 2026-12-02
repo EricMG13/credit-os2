@@ -54,42 +54,37 @@ const PARALLEL_COLUMNS = [
  */
 function parallelOf(data: Reply, rows: readonly Row[]) {
   const columns = allColumns(data);
-  const axes: ParallelAxis[] = [];
-  const lines: ParallelLine[] = rows.map((row) => ({
-    id: row.issuer.key,
-    label: row.issuer.name,
-    values: {},
-  }));
-  const values = lines.map((): Record<string, string | null> => ({}));
-  const facts: Fact[] = [];
-  const instruments: Instrument[] = [];
-  for (const item of PARALLEL_COLUMNS) {
+  const columnsDrawn = PARALLEL_COLUMNS.flatMap((item) => {
     const column = columns.find((candidate) => candidate.id === item.id);
     const stats = column ? columnStats(rows, column) : null;
-    if (!column || !stats) continue;
-    axes.push({ key: item.id, label: item.label, unit: stats.unit });
-    const members = new Set(stats.members.map((member) => member.issuer));
-    rows.forEach((row, at) => {
+    return column && stats
+      ? [{ item, column, stats, members: new Set(stats.members.map((member) => member.issuer)) }]
+      : [];
+  });
+  const facts: Fact[] = [];
+  const instruments: Instrument[] = [];
+  const axes: ParallelAxis[] = columnsDrawn.map(({ item, stats }) => ({
+    key: item.id,
+    label: item.label,
+    unit: stats.unit,
+  }));
+  axes.push({ key: "mkt:dm", label: "3Y DM", unit: marketUnit("dm") });
+  const lines: ParallelLine[] = rows.map((row) => {
+    const values: Record<string, string | null> = {};
+    for (const { item, column, members } of columnsDrawn) {
       const cell = members.has(row.issuer.key)
         ? cellOf(row, column.field ?? "", column.fieldLabel ?? "")
         : null;
-      (values[at] ?? {})[item.id] = cell?.value ?? null;
+      values[item.id] = cell?.value ?? null;
       if (cell?.value != null) facts.push(cell.fact);
-    });
-  }
-  axes.push({ key: "mkt:dm", label: "3Y DM", unit: marketUnit("dm") });
-  rows.forEach((row, at) => {
+    }
     const held = threeYear(instrumentsOf(data.market, row.issuer.key));
     const value = held ? marketText(held.dm, "dm") : null;
-    (values[at] ?? {})["mkt:dm"] = value;
+    values["mkt:dm"] = value;
     if (held && value !== null) instruments.push(held);
+    return { id: row.issuer.key, label: row.issuer.name, values };
   });
-  return {
-    axes,
-    lines: lines.map((line, at) => ({ ...line, values: values[at] ?? {} })),
-    facts,
-    instruments,
-  };
+  return { axes, lines, facts, instruments };
 }
 
 /** A reduced fraction ("9/10", "-3/4", "5") as a position; the exact text is what the fit returned. */
