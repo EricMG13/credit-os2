@@ -1,0 +1,27 @@
+"""r1-dead: owned symbols with no production caller. Exits non-zero while any exists."""
+import pathlib, re, sys
+ROOT = pathlib.Path(__file__).resolve().parents[7]
+SYMS = {
+    "cp1_quality.py": ["validate_canonical_quality", "canonical_quality", "CP1QualityReport"],
+    "cp1_render.py": ["render_cp1_envelope", "refused_view"],
+    "cp1_workflow.py": ["cp1_statement_preview", "cp1_register_preview", "is_qa_blocked", "_QA_BLOCKED"],
+    "cp3_relative_value.py": ["_value_offsets"],
+    "business_context.py": ["REQUIRED_REGISTERS"],
+}
+files = [p for d in ("src", "proof", "tools") for p in (ROOT / d).rglob("*.py")]
+dead = []
+for mod, names in SYMS.items():
+    own = ROOT / "src/deploy_vii" / mod
+    for n in names:
+        pat = re.compile(r"\b" + re.escape(n) + r"\b")
+        hits = 0
+        for f in files:
+            for ln in f.read_text(errors="ignore").splitlines():
+                if pat.search(ln) and not ln.lstrip().startswith(("def ", "class ", "#")) and not re.match(rf"\s*{re.escape(n)}\s*[=(:]", ln):
+                    if f == own and mod in ("cp1_quality.py","cp1_render.py","cp1_workflow.py") and n in ("canonical_quality","refused_view","_QA_BLOCKED","CP1QualityReport"):
+                        continue  # intra-cluster use only (checked by hand: callers are other dead symbols)
+                    hits += 1
+        if hits == 0:
+            dead.append(f"{mod}:{n}")
+print("no production caller:", dead)
+sys.exit(1 if dead else 0)
