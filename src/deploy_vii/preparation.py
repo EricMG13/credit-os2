@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 import zlib
+from bisect import bisect_right
 from collections.abc import Mapping
 from contextlib import closing
 from importlib.metadata import version
@@ -39,6 +40,14 @@ MAX_EXPANDED_BYTES = 200 * 1024 * 1024
 MAX_CELLS = 650_000
 MAX_CELL_CHARS = 32_767  # Excel's own limit on one cell's text
 MAX_TEXT_CHARS = 50_000_000  # all cells' text together: a shared string reused by many cells
+# `<` characters over every part, counted before a part is parsed. A stored cell has 4 to 8, so
+# this holds the cap's worth of cells with room for rows, strings and styles.
+MAX_ELEMENTS = 8 * MAX_CELLS
+MAX_SHEET_NAME = 31  # Excel's own limit; the name is copied into every cell's locator
+MAX_LABEL_CHARS = 255  # a number format code or a comment author, copied into every use
+MAX_COLUMNS = 16_384  # Excel's column count: `<col>` elements per sheet
+_CELL_REF = re.compile(r"[A-Za-z]{1,3}[0-9]{1,7}")
+_ROW_REF = re.compile(r"[0-9]{1,7}")
 NS = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 REL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 LOGGER = logging.getLogger(__name__)
@@ -362,12 +371,38 @@ def _pdf_pages(pages: list[PageObject], ocr: _Ocr) -> Extraction:
     )
 
 
-def xml_part(archive: ZipFile, path: str) -> ET.Element:
+class _Budget:
+    """What one workbook has used of the cell, text and element caps."""
+
+    def __init__(self) -> None:
+        self.cells = 0
+        self.characters = 0
+        self.elements = 0
+
+    def part(self, text: str) -> None:
+        """Count a part's elements from its text, before it is parsed."""
+        self.elements += text.count("<")
+        if self.elements > MAX_ELEMENTS:
+            raise ValueError("Workbook structure exceeds extraction limit")
+
+    def cell(self, characters: int) -> None:
+        """Count one cell, merged range or comment, and its text; refuse at the cap."""
+        self.cells += 1
+        self.characters += characters
+        if self.cells > MAX_CELLS:
+            raise ValueError("Workbook cell count exceeds extraction limit")
+        if self.characters > MAX_TEXT_CHARS:
+            raise ValueError("Workbook text exceeds extraction limit")
+
+
+def xml_part(archive: ZipFile, path: str, budget: _Budget | None = None) -> ET.Element:
     # Reject alternate encodings before the declaration check: UTF-16 NUL bytes
     # must not hide an entity declaration from this boundary.
     raw = archive.read(path).decode("utf-8-sig", errors="strict")
     if "\x00" in raw or "<!DOCTYPE" in raw.upper() or "<!ENTITY" in raw.upper():
         raise ValueError("DTD/entity declarations are not supported")
+    if budget is not None:
+        budget.part(raw)
     return ET.fromstring(raw)
 
 
@@ -375,6 +410,8 @@ def _cell_address(stated: str | None, row_number: int, previous: int) -> tuple[s
     """A cell's address and 1-based column index: the stated `r`, or, when the cell has none (or
     an empty one), the column after the row's previous cell (`previous`) in row `row_number`
     (ECMA-376 18.3.1.4)."""
+    if stated and not _CELL_REF.fullmatch(stated):
+        raise ValueError("Invalid cell reference")
     if not stated:
         column, letters = previous + 1, ""
         while column:
@@ -404,12 +441,56 @@ def _bounded(text: str) -> str:
     return text
 
 
-def _check_budget(cells: int, characters: int) -> None:
-    """Refuse a workbook past the cell or total-text cap, as soon as the cap is crossed."""
-    if cells > MAX_CELLS:
-        raise ValueError("Workbook cell count exceeds extraction limit")
-    if characters > MAX_TEXT_CHARS:
-        raise ValueError("Workbook text exceeds extraction limit")
+def _label(text: str) -> str:
+    """`text`, or a refusal when a number format code or author is longer than the label cap."""
+    if len(text) > MAX_LABEL_CHARS:
+        raise ValueError("Workbook label exceeds the 255 character limit")
+    return text
+
+
+def _row_number(stated: str | None, previous: int) -> int:
+    if stated is None:
+        return previous + 1
+    if not _ROW_REF.fullmatch(stated):
+        raise ValueError("Invalid row number")
+    return int(stated)
+
+
+def _hidden_columns(columns: list[ET.Element]) -> tuple[list[int], list[int]]:
+    """The hidden `<col>` ranges, merged and sorted: their starts and ends, for one lookup each."""
+    if len(columns) > MAX_COLUMNS:
+        raise ValueError("Worksheet column definitions exceed extraction limit")
+    hidden = sorted(
+        (int(item.attrib["min"]), int(item.attrib["max"]))
+        for item in columns
+        if item.get("hidden") in {"1", "true"}
+    )
+    merged: list[list[int]] = []
+    for low, high in hidden:
+        if merged and low <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], high)
+        else:
+            merged.append([low, high])
+    return [low for low, _ in merged], [high for _, high in merged]
+
+
+def _column_hidden(ranges: tuple[list[int], list[int]], index: int) -> bool:
+    starts, ends = ranges
+    position = bisect_right(starts, index) - 1
+    return position >= 0 and index <= ends[position]
+
+
+def _shared_strings(root: ET.Element) -> list[str]:
+    if len(root) > MAX_CELLS:
+        raise ValueError("Workbook shared strings exceed extraction limit")
+    return [
+        _bounded(
+            "".join(
+                node.text or "" for node in (*item.findall("s:t", NS), *item.findall("s:r/s:t", NS))
+            )
+        )
+        for item in root
+    ]
 
 
 def xlsx_content(raw: bytes) -> Extraction:  # noqa: C901, PLR0912, PLR0915 - pre-existing (C901 21, 21 branches, 72 statements at base)
@@ -420,26 +501,19 @@ def xlsx_content(raw: bytes) -> Extraction:  # noqa: C901, PLR0912, PLR0915 - pr
             raise ValueError("Duplicate ZIP members")
         if sum(info.file_size for info in infos) > MAX_EXPANDED_BYTES:
             raise ValueError("Expanded workbook exceeds extraction limit")
-        workbook = xml_part(archive, "xl/workbook.xml")
-        rels = xml_part(archive, "xl/_rels/workbook.xml.rels")
+        budget = _Budget()
+        workbook = xml_part(archive, "xl/workbook.xml", budget)
+        rels = xml_part(archive, "xl/_rels/workbook.xml.rels", budget)
         relationships = {item.attrib["Id"]: item for item in rels}
         strings: list[str] = []
         if "xl/sharedStrings.xml" in archive.namelist():
-            strings = [
-                _bounded(
-                    "".join(
-                        node.text or ""
-                        for node in (*item.findall("s:t", NS), *item.findall("s:r/s:t", NS))
-                    )
-                )
-                for item in xml_part(archive, "xl/sharedStrings.xml")
-            ]
+            strings = _shared_strings(xml_part(archive, "xl/sharedStrings.xml", budget))
         formats: dict[str, str] = {}
         styles: list[str] = []
         if "xl/styles.xml" in archive.namelist():
-            style = xml_part(archive, "xl/styles.xml")
+            style = xml_part(archive, "xl/styles.xml", budget)
             formats = {
-                item.attrib["numFmtId"]: item.attrib["formatCode"]
+                item.attrib["numFmtId"]: _label(item.attrib["formatCode"])
                 for item in style.findall("s:numFmts/s:numFmt", NS)
             }
             styles = [
@@ -448,7 +522,7 @@ def xlsx_content(raw: bytes) -> Extraction:  # noqa: C901, PLR0912, PLR0915 - pr
             ]
         spans: list[Span] = []
         coverage: list[Coverage] = []
-        cells = characters = 0
+        paths: set[str] = set()
         limitations = [
             (
                 "Workbook values are raw stored lexemes, not Excel display values. Formula caches "
@@ -467,6 +541,8 @@ def xlsx_content(raw: bytes) -> Extraction:  # noqa: C901, PLR0912, PLR0915 - pr
         )
         for sheet in workbook.findall("s:sheets/s:sheet", NS):
             name = sheet.attrib["name"]
+            if len(name) > MAX_SHEET_NAME:
+                raise ValueError("Worksheet name exceeds the 31 character limit")
             prefix = "sheet:" + quote(name, safe="")
             relationship = relationships[sheet.attrib[REL]]
             if relationship.get("TargetMode") == "External":
@@ -477,21 +553,23 @@ def xlsx_content(raw: bytes) -> Extraction:  # noqa: C901, PLR0912, PLR0915 - pr
             )
             if not path.startswith("xl/"):
                 raise ValueError("Worksheet relationship escapes workbook")
-            tree = xml_part(archive, path)
+            if path in paths:
+                raise ValueError("Worksheet part is referenced more than once")
+            paths.add(path)
+            tree = xml_part(archive, path, budget)
             hidden_sheet = sheet.get("state", "visible") != "visible"
-            columns = tree.findall("s:cols/s:col", NS)
+            hidden_columns = _hidden_columns(tree.findall("s:cols/s:col", NS))
             before = len(spans)
             row_number = 0
             for row in tree.findall("s:sheetData/s:row", NS):
                 # `r` is optional on a row and on a cell: one without it follows the previous
-                row_number = int(row.get("r", row_number + 1))
+                row_number = _row_number(row.get("r"), row_number)
                 column_index = 0
                 for cell in row.findall("s:c", NS):
-                    cells += 1
                     address, column_index = _cell_address(cell.get("r"), row_number, column_index)
                     kind = cell.get("t", "n")
                     value = cell.find("s:v", NS)
-                    stored = _bounded(value.text or "") if value is not None else None
+                    stored = None if value is None or value.text is None else _bounded(value.text)
                     formula_node = cell.find("s:f", NS)
                     formula = (
                         None
@@ -521,13 +599,7 @@ def xlsx_content(raw: bytes) -> Extraction:  # noqa: C901, PLR0912, PLR0915 - pr
                         )
                         cache_label = stored if stored is not None else "[absent]"
                         text = f"Formula: {formula_label}\nStored cache: {cache_label}"
-                    characters += len(text)
-                    _check_budget(cells, characters)
-                    hidden_column = any(
-                        item.get("hidden") in {"1", "true"}
-                        and int(item.attrib["min"]) <= column_index <= int(item.attrib["max"])
-                        for item in columns
-                    )
+                    budget.cell(len(text))
                     style_index = int(cell.get("s", "0"))
                     if style_index < 0 or (styles and style_index >= len(styles)):
                         raise ValueError("Invalid cell style index")
@@ -541,10 +613,11 @@ def xlsx_content(raw: bytes) -> Extraction:  # noqa: C901, PLR0912, PLR0915 - pr
                             number_format=styles[style_index] if styles else None,
                             hidden=hidden_sheet
                             or row.get("hidden") in {"1", "true"}
-                            or hidden_column,
+                            or _column_hidden(hidden_columns, column_index),
                         )
                     )
             for merged in tree.findall("s:mergeCells/s:mergeCell", NS):
+                budget.cell(0)
                 spans.append(
                     Span(
                         locator=prefix + "!merged:" + merged.attrib["ref"],
@@ -560,12 +633,15 @@ def xlsx_content(raw: bytes) -> Extraction:  # noqa: C901, PLR0912, PLR0915 - pr
             if ("/comments/" in name and name.endswith(".xml")) or (
                 name.startswith("xl/comments") and name.endswith(".xml")
             ):
-                comments = xml_part(archive, name)
-                authors = [item.text or "" for item in comments.findall("s:authors/s:author", NS)]
+                comments = xml_part(archive, name, budget)
+                authors = [
+                    _label(item.text or "") for item in comments.findall("s:authors/s:author", NS)
+                ]
                 for item in comments.findall("s:commentList/s:comment", NS):
                     text = _bounded(
                         "".join(node.text or "" for node in item.findall("s:text//s:t", NS))
                     )
+                    budget.cell(len(text))
                     spans.append(
                         Span(
                             locator="part:" + quote(name, safe="") + "!" + item.attrib["ref"],
