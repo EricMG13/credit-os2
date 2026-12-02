@@ -4,6 +4,9 @@
 // Re-keyed at T4b / L-S4b1: item 3's "Market data as of" line (until the RV book line) and item 9's
 // nine default column ids (until the catalogue is re-keyed). Re-keyed at T4b / L-S4b1 (items 1, 6, 10, 13:
 // Sector averages and Index statistics not drawn yet; K4-3 'Market data as of').
+// S6-C5b (phase-c-plan.md 6.2): K4-1, K4-3, K4-6, K4-9, K4-10 and K4-13 re-keyed for the two RV cards, the
+// RV book's read line and the fifteen defaults ("re-keyed at C11 / C6"); new K4-14 (desk states 3.4, with
+// C3-Q4 and C3-Q6), K4-15 (the RV cards' trace buttons and default block).
 import {
   act,
   cleanup,
@@ -16,7 +19,20 @@ import {
 } from "@testing-library/react";
 import { Coverage } from "./Coverage";
 import type { Coverage as Data } from "./coverageData";
-import { build, fact, instrument, NET } from "./coverage/replyFixture";
+import {
+  build,
+  fact,
+  instrument,
+  NET,
+  sectorEntry,
+  TELECOMS_AVERAGE_BLOCK,
+  type Options,
+  type RvAverageBlock,
+  type RvSector,
+  type RvTab,
+  RV_HEADERS,
+  READ_AT,
+} from "./coverage/replyFixture";
 
 configure({ asyncUtilTimeout: 4000 });
 
@@ -32,7 +48,10 @@ const ISSUERS = "Issuers";
 const SCATTER = "Scatter against DM";
 const TREND = "Trend";
 const QUARTILES = "Quartiles and peers";
-const REST = [STRIP, ISSUERS, SCATTER, TREND];
+const SECTOR_AVERAGES = "Sector averages";
+const INDEX_STATISTICS = "Index statistics";
+// Re-keyed at C11 (phase-c-plan.md 6.2, layoutModel.ts:4-10 order): the strip, the grid, then the side cards.
+const REST = [STRIP, ISSUERS, SCATTER, SECTOR_AVERAGES, INDEX_STATISTICS, TREND];
 // 6.9 / K2-7
 const PARALLEL = "5 issuers across 2 measures: Net lev, 3Y DM. The table view lists every figure.";
 
@@ -63,6 +82,7 @@ function serve(body: Data, screens: unknown = null): Posted[] {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   window.history.replaceState(null, "", "/coverage");
 });
@@ -118,12 +138,18 @@ const tick = () =>
   });
 
 describe("K4-1: the cards", () => {
-  it("are the strip, the issuers, the scatter and the trend, with no other panel", async () => {
+  // Re-keyed at C11 (phase-c-plan.md 6.2): Sector averages and Index statistics are drawn.
+  it("are the strip, the issuers, the scatter, sector averages, index statistics and the trend", async () => {
     await page();
-    expect(cards()).toEqual(REST);
-    for (const name of ["Sector averages", "Index statistics", QUARTILES]) {
-      expect(screen.queryByRole("region", { name })).toBeNull();
-    }
+    expect(cards()).toEqual([
+      "Screens and filters",
+      "Issuers",
+      "Scatter against DM",
+      "Sector averages",
+      "Index statistics",
+      "Trend",
+    ]);
+    expect(screen.queryByRole("region", { name: QUARTILES })).toBeNull();
   });
 });
 
@@ -145,15 +171,22 @@ describe("K4-2: G-24, no views and no rail", () => {
 });
 
 describe("K4-3: the strip", () => {
-  it("holds the saved screens, the save form, the as-of line, the period group, the search, the filters and the O-32 button", async () => {
+  beforeEach(() => {
+    // Only Date is faked, so timers and fetch run: 3 hours after the read, the same UTC day.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-01T15:00:00Z"));
+  });
+  it("holds the saved screens, the save form, the RV book's read line, the period group, the search, the filters and the O-32 button", async () => {
     await page();
     const strip = card(STRIP);
     const screens = strip.getByRole("group", { name: "Saved screens" });
     expect(screens).toHaveTextContent("No saved screens");
     expect(strip.getByRole("textbox", { name: "Name for this screen" })).toBeTruthy();
     expect(strip.getByRole("button", { name: "Save screen" })).toBeTruthy();
-    // replyFixture.ts:78 readAt 2026-12-01T12:00:00+00:00 (Coverage.tsx:70-87)
-    expect(strip.getByText(/Market data as of/).textContent).toContain("1 Dec 2026");
+    // Re-keyed at C11 (phase-c-plan.md 3.4, 6.2): "RV book · read <readTimeText>"; replyFixture's readAt
+    // 2026-12-01T12:00:00+00:00 is 12:00 UTC on the read's own UTC day, and the clock is fixed on that day.
+    expect(strip.getByText("RV book · read 12:00 UTC")).toBeTruthy();
+    expect(strip.queryByText(/Market data/)).toBeNull();
     expect(strip.getByRole("button", { name: /Period group/ })).toHaveTextContent(
       "FY · Q3-24 (5 issuers)",
     );
@@ -214,10 +247,11 @@ describe("K4-6: expanding a card (S6-Q2)", () => {
   it("moves it under the strip, takes focus to its heading, and gives it back on Collapse", async () => {
     await page();
     press(`Expand ${TREND}`);
-    expect(cards()).toEqual([STRIP, TREND, ISSUERS, SCATTER]);
+    // Re-keyed at C11: the two RV cards keep their usual place beneath (layoutModel.ts:76-80).
+    expect(cards()).toEqual([STRIP, TREND, ISSUERS, SCATTER, SECTOR_AVERAGES, INDEX_STATISTICS]);
     expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: TREND }));
     press(`Expand ${SCATTER}`);
-    expect(cards()).toEqual([STRIP, SCATTER, ISSUERS, TREND]);
+    expect(cards()).toEqual([STRIP, SCATTER, ISSUERS, SECTOR_AVERAGES, INDEX_STATISTICS, TREND]);
     expect(screen.queryByRole("button", { name: `Collapse ${TREND}` })).toBeNull();
     press(`Collapse ${SCATTER}`);
     expect(cards()).toEqual(REST);
@@ -303,7 +337,7 @@ describe("K4-8: a saved screen changes neither the layout nor the depth (brief)"
 });
 
 describe("K4-9: saving writes the view the service still requires (S6-Q19)", () => {
-  it("posts view grid, the group and the thirteen default columns (plan §3.1)", async () => {
+  it("posts view grid, the group and the fifteen default columns (plan §3.5, re-keyed at C6)", async () => {
     const { posts } = await page();
     fireEvent.change(screen.getByRole("textbox", { name: "Name for this screen" }), {
       target: { value: "Mine" },
@@ -315,12 +349,15 @@ describe("K4-9: saving writes the view the service still requires (S6-Q19)", () 
     const saved = posts[0]?.body as { view: string; periodGroup: string | null; columns: string[] };
     expect(saved.view).toBe("grid");
     expect(saved.periodGroup).toBe("FY/2024-Q3");
-    // plan §3.1 DEFAULT_COLUMNS, in order (re-keyed at C1a)
+    // plan §3.5 "Defaults, in order": issuer, rv:bics, rating, mkt:dm, rv:delta-1m, mkt:yield, then the
+    // eight credit ids of §3.1, then news (re-keyed at C6; was thirteen with `sector`).
     expect(saved.columns).toEqual([
       "issuer",
-      "sector",
+      "rv:bics",
       "rating",
       "mkt:dm",
+      "rv:delta-1m",
+      "mkt:yield",
       `fact:${NET}`,
       `delta:${NET}`,
       `fact:${GROSS}`,
@@ -338,7 +375,16 @@ describe("K4-10: ?issuer=", () => {
   it("opens that issuer's card in the side stack, under the scatter, with a level-3 heading", async () => {
     window.history.replaceState(null, "", "/coverage?issuer=p3");
     await page();
-    expect(cards()).toEqual([STRIP, ISSUERS, SCATTER, QUARTILES, TREND]);
+    // Re-keyed at C11: the side stack is scatter, sector averages, index statistics, the issuer's card, trend.
+    expect(cards()).toEqual([
+      STRIP,
+      ISSUERS,
+      SCATTER,
+      SECTOR_AVERAGES,
+      INDEX_STATISTICS,
+      QUARTILES,
+      TREND,
+    ]);
     expect(
       within(screen.getByRole("region", { name: QUARTILES })).getByRole("heading", {
         level: 3,
@@ -398,9 +444,350 @@ describe("K4-13: every card is given its rows", () => {
     const found = [...screen.getByRole("region", { name: "Coverage" }).children].filter(
       (node) => node.tagName === "SECTION",
     );
-    expect(found).toHaveLength(5);
+    // Re-keyed at C11: strip, issuers, scatter, sector averages, index statistics, quartiles, trend.
+    expect(found).toHaveLength(7);
     for (const node of found) {
       expect(node.getAttribute("style")).toMatch(/grid-row:\s*span \d+;/);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// K4-14 (S6-C5b; phase-c-plan.md 3.4, 3.6, 3.7, 6.2, C3-Q4, C3-Q6): one case per desk state.
+// Hand-written reply fragments in 3.2's shapes; the marks are `StaleMark`s (title below, 3.8 rule 2).
+// ---------------------------------------------------------------------------------------------
+const STALE_TITLE = "Last good read of the RV book";
+const marksIn = (root: Element) => root.querySelectorAll(`[title="${STALE_TITLE}"]`).length;
+/** The card section by name (a DataTable inside it may carry the same region name). */
+const cardOf = (name: string): HTMLElement => {
+  const found = screen.getAllByRole("region", { name }).find((node) => node.tagName === "SECTION");
+  if (!found) throw new Error(`no card ${name}`);
+  return found;
+};
+const gridRegion = () => screen.getByRole("region", { name: "Coverage grid" });
+const rowIn = (name: string) =>
+  within(gridRegion()).getByRole("link", { name }).closest("tr") as HTMLElement;
+const notKnownNotices = () =>
+  screen.queryAllByRole("status").filter((node) => /are not known/.test(node.textContent));
+
+/** Reply FB with the RV book's part given; instruments keep tab "book" unless `tabs` says otherwise. */
+function withRv(rv: Options["rv"], tabFor: (key: string) => string = () => "book"): Data {
+  return build(
+    KEYS,
+    KEYS.map((key, at) => fact(key, NET, String(at + 1), "x")),
+    {
+      instruments: KEYS.map((key, at) =>
+        instrument(key, at + 1, { dm: { text: DM[at] ?? "", unit: "bps" }, tab: tabFor(key) }),
+      ),
+      rv,
+    },
+  );
+}
+
+describe("K4-14: the desk states of 3.4", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-01T15:00:00Z"));
+  });
+
+  it("read, fresh: the read line, no mark, no notice, both RV cards, the sector in the grid", async () => {
+    await page(withRv({}));
+    expect(card(STRIP).getByText("RV book · read 12:00 UTC")).toBeTruthy();
+    expect(marksIn(document.body)).toBe(0);
+    expect(notKnownNotices()).toHaveLength(0);
+    expect(cards()).toContain(SECTOR_AVERAGES);
+    expect(cards()).toContain(INDEX_STATISTICS);
+    // sectorEntry()'s default (replyFixture.ts): Communications / Telecommunications, for every issuer
+    expect(
+      within(rowIn("Issuer P1")).getByText("Communications · Telecommunications"),
+    ).toBeTruthy();
+  });
+
+  describe("last good read: market.stale true, lastError set (PC-Q22: it keeps every value)", () => {
+    const stale = () => withRv({ stale: true, lastError: "the workbook could not be read" });
+
+    it("one mark on the strip and one on each card that draws an RV value; no mark beside a grid value", async () => {
+      await page(stale());
+      expect(card(STRIP).getByText("RV book · read 12:00 UTC")).toBeTruthy();
+      expect(marksIn(cardOf(STRIP))).toBe(1);
+      expect(marksIn(cardOf(ISSUERS))).toBe(1);
+      expect(marksIn(cardOf(SECTOR_AVERAGES))).toBe(1);
+      expect(marksIn(cardOf(INDEX_STATISTICS))).toBe(1);
+      // none beside a value: the grid's rows hold none, the cards' tables hold none
+      expect(marksIn(gridRegion())).toBe(0);
+      for (const name of [SECTOR_AVERAGES, INDEX_STATISTICS]) {
+        for (const table of within(cardOf(name)).queryAllByRole("grid")) {
+          expect(marksIn(table)).toBe(0);
+        }
+      }
+      // the trend plots no RV value: no mark
+      expect(marksIn(cardOf(TREND))).toBe(0);
+      expect(marksIn(document.body)).toBe(4);
+    });
+
+    it("one caption per figure on the scatter card, none on the trend; the values are never withdrawn", async () => {
+      await page(stale());
+      const scatter = within(cardOf(SCATTER));
+      expect(scatter.getAllByText("RV book · last good read")).toHaveLength(1);
+      expect(marksIn(cardOf(SCATTER))).toBe(0);
+      expect(within(cardOf(TREND)).queryByText("RV book · last good read")).toBeNull();
+      // every RV value is still drawn, and nothing is "not known"
+      expect(notKnownNotices()).toHaveLength(0);
+      expect(
+        within(rowIn("Issuer P1")).getByText("Communications · Telecommunications"),
+      ).toBeTruthy();
+      expect(within(rowIn("Issuer P5")).getByText(/500bps/)).toBeTruthy();
+      // the reason of the failure is the admin's: never drawn (3.2 `lastError` row, 3.8 rule 2)
+      expect(document.body.textContent).not.toContain("could not be read");
+    });
+
+    it("the side panel's card carries its own one mark, and the detailed scatter one caption per figure", async () => {
+      window.history.replaceState(null, "", "/coverage?issuer=p3");
+      await page(stale());
+      expect(marksIn(cardOf(QUARTILES))).toBe(1);
+      expect(marksIn(document.body)).toBe(5);
+      fireEvent.click(radio(`${SCATTER} depth`, "Detailed"));
+      // the scatter and the parallel-coordinates figure: one caption each
+      expect(within(cardOf(SCATTER)).getAllByText("RV book · last good read")).toHaveLength(2);
+    });
+  });
+
+  describe("a kept tab: market.stale false, one tab stale (C3-Q6)", () => {
+    const TABS: readonly RvTab[] = [
+      {
+        tab: "book",
+        readAt: READ_AT,
+        stale: false,
+        headers: RV_HEADERS,
+        sector: { l1: "Communications", l2: "Telecommunications" },
+      },
+      {
+        tab: "kept",
+        readAt: "2026-11-30T09:00:00+00:00",
+        stale: true,
+        headers: RV_HEADERS,
+        sector: { l1: "Communications", l2: "Telecommunications" },
+      },
+    ];
+    const onKept = (key: string) => (key === "p1" || key === "p2" ? "kept" : "book");
+    const kept = () =>
+      withRv(
+        {
+          tabs: TABS,
+          sectors: Object.fromEntries(
+            KEYS.map((key): [string, RvSector] => [key, sectorEntry({ tab: onKept(key) })]),
+          ),
+        },
+        onKept,
+      );
+
+    it("the strip reads as fresh with no mark; each affected row carries one mark; the RV cards none", async () => {
+      await page(kept());
+      expect(card(STRIP).getByText("RV book · read 12:00 UTC")).toBeTruthy();
+      expect(marksIn(cardOf(STRIP))).toBe(0);
+      expect(marksIn(rowIn("Issuer P1"))).toBe(1);
+      expect(marksIn(rowIn("Issuer P2"))).toBe(1);
+      for (const name of ["Issuer P3", "Issuer P4", "Issuer P5"]) {
+        expect(marksIn(rowIn(name))).toBe(0);
+      }
+      expect(marksIn(cardOf(SECTOR_AVERAGES))).toBe(0);
+      expect(marksIn(cardOf(INDEX_STATISTICS))).toBe(0);
+      expect(marksIn(document.body)).toBe(2);
+      expect(notKnownNotices()).toHaveLength(0);
+    });
+
+    it("the side panel's card is marked when its issuer is on the kept tab, and not otherwise", async () => {
+      window.history.replaceState(null, "", "/coverage?issuer=p1");
+      await page(kept());
+      expect(marksIn(cardOf(QUARTILES))).toBe(1);
+      expect(marksIn(document.body)).toBe(3);
+      cleanup();
+      window.history.replaceState(null, "", "/coverage?issuer=p3");
+      await page(kept());
+      expect(marksIn(cardOf(QUARTILES))).toBe(0);
+      expect(marksIn(document.body)).toBe(2);
+    });
+  });
+
+  describe.each([
+    [
+      "the RV book is not set up (market null, no error)",
+      (): Data => ({ ...withRv({}), market: null }),
+      "Sector, DM and YTM are not known: the RV book is not set up.",
+    ],
+    [
+      "the RV book has not been read (readAt null)",
+      (): Data => withRv({ readAt: null }),
+      "Sector, DM and YTM are not known: the RV book has not been read.",
+    ],
+    [
+      // C3-Q4 (controller ruling): an unreadable store is "not known"; market is null, no last good value.
+      "the store could not be read (market null, marketError set)",
+      (): Data => ({ ...withRv({}), market: null, marketError: "market data unavailable" }),
+      "Sector, DM and YTM are not known: market data unavailable.",
+    ],
+  ])("not known: %s", (_cause, body, notice) => {
+    it("every sector reads 'Sector not known', and there is exactly one status notice with that cause's words", async () => {
+      await page(body());
+      const grid = within(gridRegion());
+      expect(grid.getAllByText("Sector not known")).toHaveLength(5);
+      const notices = notKnownNotices();
+      expect(notices).toHaveLength(1);
+      expect(notices[0]?.textContent).toBe(notice);
+      expect(notices[0] && cardOf(STRIP).contains(notices[0])).toBe(true);
+    });
+
+    it("the strip draws no read line and no mark, and no RV card is drawn (G-5)", async () => {
+      await page(body());
+      expect(screen.queryByText(/RV book · read/)).toBeNull();
+      expect(marksIn(document.body)).toBe(0);
+      expect(cards()).toEqual([STRIP, ISSUERS, SCATTER, TREND]);
+      expect(screen.queryByRole("region", { name: SECTOR_AVERAGES })).toBeNull();
+      expect(screen.queryByRole("region", { name: INDEX_STATISTICS })).toBeNull();
+    });
+  });
+
+  describe("the side panel's sector lines on the page (3.4: held, not held)", () => {
+    const UNCLASSIFIED = { l1: "Unclassified", l2: null, source: "none" as const };
+    const lines = () =>
+      [...(cardOf(QUARTILES).querySelector("header")?.querySelectorAll("p") ?? [])].map(
+        (node) => node.textContent,
+      );
+
+    it("held, no mapped sector: 'Unclassified' and the book's sub-sector as L3", async () => {
+      window.history.replaceState(null, "", "/coverage?issuer=p1");
+      await page(
+        withRv({ sectors: { p1: sectorEntry({ ...UNCLASSIFIED, l3: "Cable" }) }, matched: ["p1"] }),
+      );
+      expect(lines()).toEqual(["Unclassified · FY · Q3-24", "L3: Cable"]);
+    });
+
+    it("not held (O-22): 'Unclassified' and 'Run sector: <sector>'", async () => {
+      window.history.replaceState(null, "", "/coverage?issuer=p1");
+      await page(
+        withRv({
+          sectors: { p1: sectorEntry({ ...UNCLASSIFIED, reason: "no RV book row", tab: null }) },
+          matched: [],
+        }),
+      );
+      expect(lines()).toEqual(["Unclassified · FY · Q3-24", "Run sector: Aerospace"]);
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// K4-15 (S6-C5b; phase-c-plan.md 3.3 sectorAverageBlockOf, 3.6): the RV cards on the page.
+// ---------------------------------------------------------------------------------------------
+describe("K4-15: the RV cards' trace buttons and the default sector-averages block", () => {
+  /** H2's name for a trace button, as sideCards.answerKey holds it. */
+  const SOURCES = /^Sources · \d+ (reference|gap|limitation|note)s?$/;
+  const block = (
+    tab: string,
+    line: number,
+    sector: { l1: string; l2: string } | null,
+    issuers: string,
+  ): RvAverageBlock => ({
+    ...TELECOMS_AVERAGE_BLOCK,
+    tab,
+    line,
+    sector,
+    // Ba2's "# Issuers" tells the blocks apart: TELECOMS_AVERAGE_BLOCK's own is "1".
+    rows: TELECOMS_AVERAGE_BLOCK.rows.map((row, at) =>
+      at === 0 ? { ...row, "# Issuers": { text: issuers, kind: "number" as const } } : row,
+    ),
+  });
+  const shown = () => {
+    const [table] = within(cardOf(SECTOR_AVERAGES)).getAllByRole("grid");
+    if (!table) throw new Error("no table");
+    const head = within(table)
+      .getAllByRole("columnheader")
+      .map((node) => node.textContent);
+    const ba2 = within(table)
+      .getAllByRole("row")
+      .find((row) => row.children[0]?.textContent === "Ba2");
+    return ba2?.children[head.indexOf("# Issuers")]?.textContent;
+  };
+
+  it("each RV card holds one trace button, named by H2's pattern and described by the card's title", async () => {
+    await page(withRv({}));
+    for (const title of [SECTOR_AVERAGES, INDEX_STATISTICS]) {
+      const buttons = within(cardOf(title)).getAllByRole("button", { name: SOURCES });
+      expect(buttons).toHaveLength(1);
+      expect(buttons[0]?.getAttribute("aria-description")).toBe(title);
+    }
+  });
+
+  it("pressing the index card's opens the drawer on 'RV book' and the block's tab", async () => {
+    await page(withRv({}));
+    fireEvent.click(within(cardOf(INDEX_STATISTICS)).getByRole("button", { name: SOURCES }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("RV book");
+    expect(dialog).toHaveTextContent("index-statistics");
+  });
+
+  it("the default block is the first when no issuer is open", async () => {
+    await page(
+      withRv({
+        sectorAverages: [block("alpha", 3, null, "1"), block("beta", 9, null, "9")],
+      }),
+    );
+    expect(shown()).toBe("1");
+  });
+
+  it("the default block is the block on the open issuer's own tab", async () => {
+    window.history.replaceState(null, "", "/coverage?issuer=p1");
+    await page(
+      withRv({
+        sectorAverages: [block("alpha", 3, null, "1"), block("beta", 9, null, "9")],
+        sectors: { p1: sectorEntry({ tab: "beta" }) },
+      }),
+    );
+    expect(shown()).toBe("9");
+  });
+
+  it("else the one block mapped to the issuer's L1 and L2", async () => {
+    window.history.replaceState(null, "", "/coverage?issuer=p1");
+    await page(
+      withRv({
+        sectorAverages: [
+          block("alpha", 3, { l1: "Energy", l2: "Oil" }, "1"),
+          block("beta", 9, { l1: "Communications", l2: "Telecommunications" }, "9"),
+        ],
+        sectors: { p1: sectorEntry({ tab: "elsewhere" }) },
+      }),
+    );
+    expect(shown()).toBe("9");
+  });
+
+  it("two candidates for the issuer: the first block (the reader does not choose)", async () => {
+    window.history.replaceState(null, "", "/coverage?issuer=p1");
+    await page(
+      withRv({
+        sectorAverages: [
+          block("alpha", 3, { l1: "Communications", l2: "Telecommunications" }, "1"),
+          block("beta", 9, { l1: "Communications", l2: "Telecommunications" }, "9"),
+        ],
+        sectors: { p1: sectorEntry({ tab: "elsewhere" }) },
+      }),
+    );
+    expect(shown()).toBe("1");
+  });
+
+  it("the reader's pick wins over the default, and is page state: choosing the other block shows it", async () => {
+    window.history.replaceState(null, "", "/coverage?issuer=p1");
+    await page(
+      withRv({
+        sectorAverages: [block("alpha", 3, null, "1"), block("beta", 9, null, "9")],
+        sectors: { p1: sectorEntry({ tab: "beta" }) },
+      }),
+    );
+    expect(shown()).toBe("9");
+    fireEvent.click(
+      within(cardOf(SECTOR_AVERAGES)).getByRole("button", { name: /Sector averages for/ }),
+    );
+    fireEvent.click(await screen.findByRole("option", { name: "alpha" }));
+    await waitFor(() => {
+      expect(shown()).toBe("1");
+    });
   });
 });
