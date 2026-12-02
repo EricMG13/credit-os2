@@ -1,0 +1,55 @@
+# --- P15 offline preamble (paste verbatim at the top of every .probe) ---
+import os, socket, sys, tempfile
+from pathlib import Path
+REPO = Path(__file__).resolve().parents[7]  # RUN/probes -> repo root
+sys.path[:0] = [str(REPO / "tests"), str(REPO / "src")]
+for _k in [k for k in os.environ if "TOKEN" in k or "KEY" in k or k.startswith("COPILOT") or k == "CREDIT_OS_SIGNAL_AI"]:
+    del os.environ[_k]
+_TMP = Path(tempfile.mkdtemp(prefix="p15probe-"))
+os.environ["HOME"] = str(_TMP / "home")
+_LOOP = {"127.0.0.1", "::1", "localhost", "0.0.0.0", "::", "", None}
+_real_gai, _real_conn = socket.getaddrinfo, socket.socket.connect
+def _guard_violation(what):
+    sys.stderr.write(f"PROBE-GUARD: {what}\n"); os._exit(99)  # 99 = probe defect, never a finding
+def _gai(host, *a, **k):
+    if host not in _LOOP:
+        try: _real_gai(host, None, flags=socket.AI_NUMERICHOST)
+        except Exception: _guard_violation(f"lookup {host!r}")
+    return _real_gai(host, *a, **k)
+def _conn(self, addr, *a, **k):
+    if isinstance(addr, tuple) and addr[0] not in _LOOP: _guard_violation(f"connect {addr[0]!r}")
+    return _real_conn(self, addr, *a, **k)
+socket.getaddrinfo, socket.socket.connect = _gai, _conn
+from deploy_workflow.model import copilot_adapter as _ca
+_built = _ca.CopilotAdapter.__init__
+def _adapter_guard(self, *a, **k):
+    f = k.get("client_factory")
+    if f is None or f is _ca.real_client: _guard_violation("live Copilot adapter built")
+    _built(self, *a, **k)
+_ca.CopilotAdapter.__init__ = _adapter_guard
+# use tests/signal_ai_fakes.py (FakeModel, ENV, write_ruling) for any AI call; all stores under _TMP
+# --- end preamble ---
+# q2ops-restart-expires-young-hold: docs/rulings/2026-11-25-signal-ai-pass.md says the pass switches
+# off for "a reservation left open for more than an hour". `signal ai pass` (cli_ai._pass ->
+# ai_run.recover) expires every open hold older than CALL_BOUND (31 minutes) instead, so a hold open
+# 45 minutes (not over an hour) switches the pass off when the owner runs the command.
+import contextlib, io
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from deploy_workflow.signal import ai_ledger, cli, store
+import signal_ai_fakes as fk
+
+root = Path(tempfile.mkdtemp(dir=_TMP)); db = store.open_db(root)
+now = datetime.now(UTC)
+ai_ledger.set_cap(db, Decimal("5"), now)
+ai_ledger.reserve(db, "stories", fk.CONFIG, fk.LUNA_HOLD, now - timedelta(minutes=45), ruled_cap=Decimal("15"))
+db.close()
+model = fk.FakeModel(replies=[])
+out = io.StringIO()
+with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+    cli.main(["--root", str(root), "ai", "pass"], ai=fk.setup(_TMP, model))
+db = store.open_db(root)
+off = ai_ledger.switched_off(db)
+print("expected: a hold open 45 minutes (< 1 hour) is not yet taken as unknown; pass not switched off")
+print("actual  :", "switched off: " + off[0] if off else "not switched off")
+sys.exit(1 if off else 0)

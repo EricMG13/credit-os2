@@ -1,0 +1,59 @@
+# --- P15 offline preamble (paste verbatim at the top of every .probe) ---
+import os, socket, sys, tempfile
+from pathlib import Path
+REPO = Path(__file__).resolve().parents[7]  # RUN/probes -> repo root
+sys.path[:0] = [str(REPO / "tests"), str(REPO / "src")]
+for _k in [k for k in os.environ if "TOKEN" in k or "KEY" in k or k.startswith("COPILOT") or k == "CREDIT_OS_SIGNAL_AI"]:
+    del os.environ[_k]
+_TMP = Path(tempfile.mkdtemp(prefix="p15probe-"))
+os.environ["HOME"] = str(_TMP / "home")
+_LOOP = {"127.0.0.1", "::1", "localhost", "0.0.0.0", "::", "", None}
+_real_gai, _real_conn = socket.getaddrinfo, socket.socket.connect
+def _guard_violation(what):
+    sys.stderr.write(f"PROBE-GUARD: {what}\n"); os._exit(99)  # 99 = probe defect, never a finding
+def _gai(host, *a, **k):
+    if host not in _LOOP:
+        try: _real_gai(host, None, flags=socket.AI_NUMERICHOST)
+        except Exception: _guard_violation(f"lookup {host!r}")
+    return _real_gai(host, *a, **k)
+def _conn(self, addr, *a, **k):
+    if isinstance(addr, tuple) and addr[0] not in _LOOP: _guard_violation(f"connect {addr[0]!r}")
+    return _real_conn(self, addr, *a, **k)
+socket.getaddrinfo, socket.socket.connect = _gai, _conn
+from deploy_workflow.model import copilot_adapter as _ca
+_built = _ca.CopilotAdapter.__init__
+def _adapter_guard(self, *a, **k):
+    f = k.get("client_factory")
+    if f is None or f is _ca.real_client: _guard_violation("live Copilot adapter built")
+    _built(self, *a, **k)
+_ca.CopilotAdapter.__init__ = _adapter_guard
+# use tests/signal_ai_fakes.py (FakeModel, ENV, write_ruling) for any AI call; all stores under _TMP
+# --- end preamble ---
+# q2ops-ingest-source-added-during-pass: cli._ingest_pass reads the source names BEFORE run_due and then
+# indexes names[source_id] for every result. A source the owner approves from a second process
+# (or the app) between those two steps comes back from run_due but is missing from `names`, so
+# `signal ingest` (and the --loop, which never ends on its own) dies with KeyError, exit 1, traceback.
+# Expected (spec 2026-11-13-signal-design.md 5.3: "One ingest pass over approved sources"): the pass prints
+# every result and exits 0. The concurrent writer is simulated by wrapping cli.run_due.
+import contextlib, io
+from deploy_workflow.signal import cli, store
+from deploy_workflow.signal.fetch import Fetched
+root = Path(tempfile.mkdtemp(dir=_TMP)); db = store.open_db(root)
+a = store.propose_source(db, "First", "news", "https://example.org/a.xml", "o"); store.set_source_state(db, a, "approved")
+db.close()
+real = cli.run_due
+def racing(db_, now, *args, **kw):
+    other = store.open_db(root)  # the other process
+    b = store.propose_source(other, "Second", "news", "https://example.org/b.xml", "o"); store.set_source_state(other, b, "approved"); other.close()
+    feed = b"<?xml version='1.0'?><rss version='2.0'><channel><title>t</title></channel></rss>"
+    return real(db_, now, lambda url, etag, mod: Fetched(feed, None, None))
+cli.run_due = racing
+out = io.StringIO()
+try:
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        rc = cli.main(["--root", str(root), "ingest"])
+    got = f"exit {rc}"
+except BaseException as exc:
+    rc, got = None, f"uncaught {type(exc).__name__}: {exc}"
+print("expected: exit 0, one line per source checked | actual:", got, "|", out.getvalue().strip()[:120])
+sys.exit(0 if rc == 0 else 1)
