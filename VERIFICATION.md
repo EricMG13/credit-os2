@@ -4,6 +4,22 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill L-S1d: C-P3 notation remainder and C-D3-5b (`d0c3af383`)
+
+`design/base` `164ebe334` → `d0c3af383`. S1 (6): `9d1b0dc7` (C-D3-5b, `DESIGN.md` inline-basis exceptions), `c9f14f96`
+(answer key: notation scan of the 55 in-scope unowned files), `e520e0b8`, `f6111b7a` (key exemptions), `08e38abe`,
+`49add32a` (key exemptions); tree-equal to `design/s1-foundation` `49add32a1` for their 30 files. No conflicts. The
+key's `NOT_DISPLAY` (12 entries, each with exact code and reason; a stale entry fails) holds only CSS geometry,
+written period keys compared by equality, an accessible name's words and generated axis-tick formatting: none
+is a module-written figure (coordinator's check). Four test files also change on S2's branch; hunks do not
+overlap. Gates: `npm --prefix web run gates` 0 (761 files, 11,682 tests); `proof:connected` 0 (Chrome and Edge,
+this Mac); quality gate `--base 164ebe334` 0 (no Python changed); `--checks security` 0; gitleaks 0; Fallow 0;
+`test_repo_rules.py` 32 passed.
+
+- S1-T10 C-P3 notation pass: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
+- S1-T11 C-D3-5b `DESIGN.md`: agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet effort=low/unverified cost=subscription.
+- Not verified: S1's render check shows only S2's two Overview `<summary>` targets (fixed on S2's branch); CI on this landing until written.
+
 ## 2026-12-02 — Design grill L-S5b part 1: S5-T5a (Secured lev reader, calendar payload) with landing fix (`3a30ac39b`)
 
 `design/base` `ad7525953` → `3a30ac39b`. S5 (10, keys before code): `6833635c8`, `91d7a8352`, `c84fdeaf3`,
@@ -21,7 +37,7 @@ Mac); Python 125 passed (performance, library cards, both keys, repo rules); qua
 - S5-T5a-1 Secured lev reader: agent=mx-feature fix-rounds=2 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
 - S5-T5a-2 calendar payload: agent=mx-feature fix-rounds=0 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
 - T9 landing fix (index field sets): agent=mx-scaffold fix-rounds=0 gates-first-pass=n (ruff E501 on its comment, rewrapped) model=sonnet effort=low cost=subscription.
-- Not verified: 4 local pytest failures (`test_react_frontend_failure_logging.py` x2, `test_react_frontend_run_activity_modules.py` x2) are this Mac's 119-character pytest temp root against `inbox/layout.py`'s 80-character limit, unrelated (CI runs them); the desk fields (K5) wait for L-S4b1; CI on this landing until written.
+- Not verified: 4 local pytest failures (`test_react_frontend_failure_logging.py` x2, `test_react_frontend_run_activity_modules.py` x2) are this Mac's 119-character pytest temp root against `inbox/layout.py`'s 80-character limit, unrelated (CI runs them); the desk fields (K5) wait for L-S4b1; (CI run 46833615979 on `164ebe334`: success).
 
 ## 2026-12-02 — Design grill D-5: S6's later questions into the spec (`dd14f03d8`)
 
@@ -847,27 +863,6 @@ Owner: "Yes, land as one batch". Reviews ran on Opus (`opus55-reviewer`) in plac
 - Synchronized `CopilotAdapter` `complete()`, `drain_compactions()`, and `release()` under `self._lock` and serialized `close()` under outer `self._close_lock` with `_stopping` / `_close_notes`; tracked in-flight `_exchanges` and mutable `call.sent` across `_exchange` -> `_run_exchange` so pre-send close/timeout settles `not_sent` (`PRE_SEND_FAILURE`, `spent == 0`) while post-send cancellation preserves `sent_unknown` (`ADAPTER_CLOSED`); added `_run_on_loop` timeout handshake, upfront `_exchanges` cancellation in `_shutdown`, bounded `_cancel_pending` fallback on `_shutdown` timeout, and `_drain_stopped_loop` before `loop.close()` (eliminating hung `complete()` calls, `Event loop is closed` callback errors, unawaited coroutine warnings, and `Task was destroyed` warnings).
 - Gates & reviews: `probe_1c_round{1,2,3}.py` all exit `0` (zero warnings), `tools/quality_gate.py --base origin/main` (`0` findings), `lint-imports` (`4 kept, 0 broken`), `test_copilot_adapter.py` + `test_repo_rules.py` passed, `confidence-review` & post-edit `rewrite-tournament` (Incumbent held), `mx-precise` + `mx-invariants` + `mx-adversary` PASS (`H=0, M=0`), and fresh whole-branch `mx-architect` Round-3 adversarial review PASS (`H=0, M=0, L=1, I=1` on `1C-2`).
 - Not verified: full weekly `pytest` suite, live GitHub Copilot SDK/CLI subprocess teardown (`USD 0.00` spend), and real OS thread exhaustion.
-
-## 2026-11-28 — Section-review remediation Slice 1B-2 (`H-04`, `M-08`, `M-09`, `M-10`, `M-32`)
-
-- Base `origin/main` (`92f408a2e`), branch `fix/phase-1b2-delivery-cp8-rec`; synthetic/unit offline proof (`USD 0.00` paid calls; `506 <= 800` changed lines, `0` added suppressions).
-- Unified `changes_check` prefix/suffix currency, sign, bracket and uppercase-scale parsing (`_prefix_pattern`, `_figure_context`, ISO `_CODES` whitelist, bounded in-place lookback) so signed/bracketed currency differences catch K8 without non-currency acronym regressions; updated `markdown_delivery` (`currency` fallback to `money`, trailing `Basis:` extraction to `Fact.basis` with verbatim `raw_lines` citations), `handoff_delivery` (`hide_comments(..., strip_inline=True)` outside inline code/fences while `credit_snapshot.py` opts out via `strip_inline=False`, verbatim `Citation.quote` across `mapped_module` and `model_handoff_delivery._literal_tables`), `prose_checks.figure_issues` (`_visible` HTML-comment stripping outside findings), `changes._BRACKETED` (`(12.3%)`, `(4.5x)`), and `recommendation.valuation` (6-decimal `ROUND_HALF_UP` before `band()`, keeping `band()` and `Valuation.difference_bp` exact).
-- Gates & reviews: `tools/quality_gate.py --base origin/main` (`0` findings), `lint-imports` (`4 kept, 0 broken`), `probe_1b2_round{1,2,3}.py` all exit `0`, `2,591` passed across 19 targeted delivery/changes/prose/recommendation/snapshot/repo-rules suites, `confidence-review` & post-edit `rewrite-tournament` (Incumbent held), `mx-precise` PASS (`H=0, M=0`), `mx-adversary` PASS after Round-3 `mx-autonomous` → fresh `mx-feature` (`H=0, M=0, L=0, I=2`), and fresh whole-branch `mx-architect` adversarial review PASS (`H=0, M=0, L=0, I=3`).
-- Not verified: full weekly `pytest` suite, `mutmut` mutation testing, GitNexus index refresh, and live/browser runs (backend-only slice).
-
-## 2026-11-28 — Section-review remediation Slice 1B-1 (`H-03`, `H-05`, `M-11`, `M-12`, `M-13`)
-
-- Base `origin/main` (`959b3232c`), branch `fix/phase-1b1-doc-extraction`; synthetic/unit offline proof (`USD 0.00` paid calls; `799 <= 800` changed lines, `0` added suppressions, `-1` removed `# noqa: BLE001`).
-- Fixed `pdf_headers` per-column durations (`3M`/`12M`/`Year`) and BS flow-duration residue; `statement_compose` contract validation before `_checks`/OCR gate, `_validate_options` runtime `TypeError` checks, and zero-declared-column `_checks`; `docx_text` `ZIP_STORED`/`ZIP_DEFLATED`-only pre-open check and bounded 64 KiB chunk reads; `inline_xbrl` valueless HTML5 attribute `ValueError` handling; `portfolio_workbook` explicit corrupt `.xlsx` reporting across `_XLSX_ERRORS` (incl. `ZIP_BZIP2`/`ZIP_LZMA`) without touching `deploy_vii`.
-- Gates & reviews: `tools/quality_gate.py --base origin/main` (`0` findings), `lint-imports` (`4 kept, 0 broken`), `probe_1b1_round1.py` exit `0`, `1,313+` targeted extraction/compose/workbook/launch + `274` workflow/cp1_check + `19` repo-rules tests passed, `confidence-review` & post-edit `rewrite-tournament` (Incumbent held), `mx-precise` + `mx-adversary` PASS (`H=0, M=0` after 1 fix round), and fresh whole-branch `mx-architect` adversarial review PASS (`H=0, M=0, L=0, I=3`).
-- Not verified: full weekly `pytest` suite, `CPOS_RETAINED_DIRECT_RUN` skipped test (`test_cpos_launch.py:4229`), `LargeZipFile` >4 GiB live archive, GitNexus index refresh, and live/browser runs.
-
-## 2026-11-28 — Section-review remediation Slice 1A (`H-01`, `M-01`, `M-02`, `M-03`)
-
-- Base `origin/main` (`959b3232c`), branch `fix/phase-1a-engine-fidelity`; synthetic/unit offline proof (`USD 0.00` paid calls; `792 <= 800` changed lines, `0` added suppressions).
-- Fixed sparse financing/add-back `not_applicable` vs `absent` (`NOT_SOURCED`) vs `missing`/`conflicting` (`NOT_STATED`) across `deploy_vii` adapter, kernel `registers`/`history`/`statements`, `canonical_kpis`, reconciliations, and `model_readiness`, preserving Deploy VI's `PARTLY_STATED` LTM rule for absent interims; fixed corrupt `.xlsx` fail-closed parity in `portfolio_export._WORKBOOK_ERRORS`, `_same_cell` operator/strictness, `_price_consistent` exact `half_unit` corner bounds, and explicit-zero NAV/price validation in `summary_findings`.
-- Gates & reviews: `tools/quality_gate.py --base origin/main` (`0` findings), `lint-imports` (`4 kept, 0 broken`), causal probes (`probe_m01_bad_comment.py`, `probe_h01_ltm_not_applicable.py` exit `0`), `1,147+` targeted engine/export/model tests + `test_repo_rules.py` passed, `confidence-review` & post-edit `rewrite-tournament` (Incumbent held on `_resolved`, `_price_consistent`), `mx-precise` + `mx-invariants` PASS (`H=0, M=0` after 1 fix round), and fresh whole-branch `mx-architect` adversarial review PASS (`H=0, M=0, L=1, I=3`).
-- Not verified: full weekly `pytest` suite, slow `genuine_*` cases in `tests/test_financial_workflow.py` (no `work/qualified-cp1-v4` archive in worktree), GitNexus incremental re-index (`Invalid UTF-8` Kuzu FTS error), mutation testing, and live/browser runs.
 
 ## 2026-11-30 — Coverage, Signal and Library desktop critique fixes
 

@@ -1,5 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { axis } from "./markLayout";
 import { DeltaBar, Ruler, Slope, SplitBar, type Mark, type Slot } from "./marks";
 import { measuredAt } from "./resize.fixture";
 import { outside, overprinted, struck, tooSmall } from "./svgText.fixture";
@@ -125,4 +126,9 @@ describe("the delta bar's changed part takes a direction's ink only when one is 
   it("draws a rise the caller states as better in the better mark", () => {
     expect(draw(275, 300, "better")).toHaveClass("fill-better-mark", "stroke-better-mark");
   });
+});
+
+it("labels a negative scale tick with the display minus and keeps the step precision (C-P3)", () => {
+  const { ticks, label } = axis([-1, 1], 4, "x");
+  expect(ticks.map(label)).toEqual(["–1.0x", "–0.5x", "0.0x", "0.5x", "1.0x"]);
 });
