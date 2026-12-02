@@ -116,9 +116,6 @@ function groupFor(context: RenderContext, row: LibraryTableRow): IssuerGroup {
   return group;
 }
 
-/** The key `/coverage?issuer=` reads: the run's issuer key, else its folder (Q11); the group key without its prefix. */
-const bareKey = (groupKey: string) => groupKey.replace(/^(?:issuer|folder):/u, "");
-
 function OpenLinks({ row, group }: { row: LibraryTableRow; group: IssuerGroup }) {
   const linked = group.linked;
   return (
@@ -132,9 +129,11 @@ function OpenLinks({ row, group }: { row: LibraryTableRow; group: IssuerGroup })
           <span data-text>Open</span>
         </a>
       )}
-      <TextLink href={`/coverage?issuer=${encodeURIComponent(bareKey(row.id))}`}>
-        View in Coverage
-      </TextLink>
+      {row.coverageKey && (
+        <TextLink href={`/coverage?issuer=${encodeURIComponent(row.coverageKey)}`}>
+          View in Coverage
+        </TextLink>
+      )}
     </span>
   );
 }

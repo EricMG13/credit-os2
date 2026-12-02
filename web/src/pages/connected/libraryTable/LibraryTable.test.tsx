@@ -526,6 +526,31 @@ describe("Run label", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Show runs of Acme Corp" }));
     expect(screen.getByText("Full credit assessment \u00b7 31 March 2026")).toBeVisible();
   });
+
+  it("links Coverage with the last run record's issuer key", async () => {
+    const reply = base();
+    (reply.workspace as { runs: Record<string, unknown> }).runs = {
+      a: { folder: "acme-2026", issuerKey: "id:other", pathway: "credit_snapshot" },
+      b: { folder: "acme-2026", issuerKey: "id:acme", pathway: "credit_snapshot" },
+    };
+    serve(reply);
+    render(<ReportLibrary />);
+    const row = within(await screen.findByRole("row", { name: /Acme/ }));
+    expect(row.getByRole("link", { name: "View in Coverage" })).toHaveAttribute(
+      "href",
+      "/coverage?issuer=id%3Aacme",
+    );
+  });
+
+  it("links Coverage with a single record's issuer key", async () => {
+    serve(base());
+    render(<ReportLibrary />);
+    const row = within(await screen.findByRole("row", { name: /Acme/ }));
+    expect(row.getByRole("link", { name: "View in Coverage" })).toHaveAttribute(
+      "href",
+      "/coverage?issuer=id%3Aacme",
+    );
+  });
 });
 
 describe("Next event qualifiers and source", () => {

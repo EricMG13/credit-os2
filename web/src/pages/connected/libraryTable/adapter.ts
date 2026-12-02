@@ -146,7 +146,11 @@ function runEntries(group: IssuerGroup): LibraryRunEntry[] {
 
 function rowOf(index: LibraryReply, group: IssuerGroup): LibraryTableRow {
   const drawn = group.newest;
-  const found = Object.entries(index.workspace.runs).find(([, run]) => run.folder === drawn.id);
+  const records = Object.entries(index.workspace.runs).filter(([, run]) => run.folder === drawn.id);
+  const found = records[0];
+  // Coverage reads the LAST record of the folder: its issuer key, else the folder.
+  const last = records.at(-1)?.[1];
+  const coverageKey = last ? (last.issuerKey ?? last.folder) : undefined;
   const [runKey, run] = found ?? [drawn.id, undefined];
   const secured = securedFigure(run?.securedLeverage);
   const desk = sectorsOf(index, run?.issuerKey ?? undefined);
@@ -157,6 +161,7 @@ function rowOf(index: LibraryReply, group: IssuerGroup): LibraryTableRow {
     ...desk.sectors,
     pathway: group.pathway,
     period: drawn.period,
+    ...(coverageKey ? { coverageKey } : {}),
     state: group.state,
     asOf: drawn.date,
     totalLev: figure("leverage", drawn.metrics.leverage),
