@@ -358,7 +358,7 @@ it("keeps the Liquidity limitations in the header drawer and the written view in
     "CP-2D",
   );
   const liquidity = within(screen.getByRole("region", { name: "Liquidity view" }));
-  fireEvent.click(liquidity.getByText("Liquidity view", { selector: "summary" }));
+  // C-S2-I (O-20 extended): a lead-less paragraph is drawn in full, not behind a summary.
   expect(liquidity.getByText("Liquidity view says so.")).toBeVisible();
   expect(screen.queryByRole("region", { name: "Limitations of this module" })).toBeNull();
   fireEvent.click(

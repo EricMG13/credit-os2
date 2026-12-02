@@ -16,9 +16,14 @@
 //             and puts the theme in the PNG file names. Any other value prints usage, exits 2.
 // Writes one full-page PNG per page and width, prints the failures, exits 1 if there are any.
 // It finds what a look would find; it does not replace looking at the PNGs.
-const { chromium } = require("playwright");
-const fs = require("node:fs");
 const path = require("node:path");
+// playwright is a web/ dependency; resolve it from there (CI installs web/ only).
+const { chromium } = require(
+  require.resolve("playwright", {
+    paths: [path.join(__dirname, "..", "..", "..", "web")],
+  }),
+);
+const fs = require("node:fs");
 
 const ORIGIN = process.env.PREVIEW_ORIGIN || "http://127.0.0.1:8765";
 
