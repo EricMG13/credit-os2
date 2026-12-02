@@ -127,6 +127,8 @@ test(
       SVGElement: window.SVGElement,
       Element: window.Element,
       Node: window.Node,
+      NodeFilter: window.NodeFilter,
+      MutationObserver: window.MutationObserver,
       CSS: { escape: (name) => name },
       IS_REACT_ACT_ENVIRONMENT: true,
     };
