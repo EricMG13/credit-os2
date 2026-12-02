@@ -19,7 +19,7 @@ import { GapChip } from "./kit/marks/GapSlot";
 import { svgId } from "./kit/marks/text";
 import { IN_EVIDENCE } from "./kit/reader";
 import { slotPassages } from "./kit/slotContent";
-import { FigureTile, GapTile, LeadTile, MapTile, TableRegion, Trace } from "./parts";
+import { CardFigureTile, CardGapTile, LeadTile, MapTile, TableRegion, Trace } from "./parts";
 import { drawsNothing, leadHref, mapOf } from "./read";
 import type { Lead, LeadProps, ModuleSlot, ModuleSlotContent } from "./types";
 import {
@@ -421,7 +421,7 @@ function clearanceSlot(props: LeadProps): ModuleSlotContent {
       ...(integrity?.map(({ line }) => line) ?? []),
     ]),
     content: (
-      <FigureTile
+      <CardFigureTile
         props={props}
         span={12}
         label="Clearance"
@@ -464,7 +464,7 @@ function clearanceSlot(props: LeadProps): ModuleSlotContent {
             </ul>
           </div>
         )}
-      </FigureTile>
+      </CardFigureTile>
     ),
   };
 }
@@ -595,11 +595,11 @@ function remediationSlot(props: LeadProps): ModuleSlotContent {
     sectionLines: slotSections(entry, [gaps.state === "unreadable" ? gaps.line : undefined]),
     content:
       line === undefined ? (
-        <GapTile span={12} label={title} kicker={title}>
+        <CardGapTile span={12} label={title} kicker={title}>
           {reason}
-        </GapTile>
+        </CardGapTile>
       ) : (
-        <FigureTile
+        <CardFigureTile
           props={props}
           span={12}
           label={title}
@@ -609,7 +609,7 @@ function remediationSlot(props: LeadProps): ModuleSlotContent {
           source="the gap action register"
         >
           <GapChip reason={reason} />
-        </FigureTile>
+        </CardFigureTile>
       ),
   };
 }
@@ -617,7 +617,7 @@ function remediationSlot(props: LeadProps): ModuleSlotContent {
 function RemediationTile({ lead, line, list }: { lead: LeadProps; line: number; list: Issue[] }) {
   const href = leadHref(lead);
   return (
-    <FigureTile
+    <CardFigureTile
       props={lead}
       span={12}
       label={REMEDIATION}
@@ -676,7 +676,7 @@ function RemediationTile({ lead, line, list }: { lead: LeadProps; line: number; 
           </li>
         ))}
       </ol>
-    </FigureTile>
+    </CardFigureTile>
   );
 }
 

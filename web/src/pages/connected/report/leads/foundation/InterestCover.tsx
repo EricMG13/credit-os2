@@ -1,6 +1,6 @@
 import { DeltaBadge } from "@/components/kit/DeltaBadge";
 import { cx } from "@/utils/cx";
-import { FigureTile, GapTile } from "../parts";
+import { CardFigureTile, CardGapTile } from "../parts";
 
 import { GapSlot, LINE, Measured, SIZE } from "../kit/marks";
 import { Legend } from "../kit/marks/Legend";
@@ -181,9 +181,9 @@ export function InterestCoverTile({ lead }: { lead: LeadProps }) {
   const cover = interestCover(lead.entry);
   if (!cover)
     return (
-      <GapTile span={6} label={LABEL} kicker={LABEL}>
+      <CardGapTile span={6} label={LABEL} kicker={LABEL}>
         {figureGap(lead.entry, "cover") ?? "This page could not read interest cover."}
-      </GapTile>
+      </CardGapTile>
     );
   const change = coverChange(cover);
   const separated = new Set(cover.separations.flatMap(({ from, to }) => [from, to]));
@@ -197,7 +197,7 @@ export function InterestCoverTile({ lead }: { lead: LeadProps }) {
     return [period, value, basis];
   });
   return (
-    <FigureTile
+    <CardFigureTile
       props={lead}
       span={6}
       label={LABEL}
@@ -228,6 +228,6 @@ export function InterestCoverTile({ lead }: { lead: LeadProps }) {
           ))}
         </ul>
       )}
-    </FigureTile>
+    </CardFigureTile>
   );
 }

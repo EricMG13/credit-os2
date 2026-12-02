@@ -6,7 +6,7 @@ import { displayNumber } from "@/utils/displayNumber";
 import { evidencePath, unitLabel } from "../../../publishedReport";
 import { PublishedSource } from "../../PublishedTrace";
 import { capitalLadder, type LadderFigure, type LadderRow } from "../structureCardData";
-import { FigureTile, GapTile } from "../parts";
+import { CardFigureTile, CardGapTile } from "../parts";
 
 import { GapSlot, LINE, Measured, SIZE } from "../kit/marks";
 import { Legend, type LegendEntry } from "../kit/marks/Legend";
@@ -214,12 +214,12 @@ export function DebtStackTile({ lead }: { lead: LeadProps }) {
   const stack = debtStack(lead.entry);
   if (!stack)
     return (
-      <GapTile span={6} label={LABEL} kicker={LABEL}>
+      <CardGapTile span={6} label={LABEL} kicker={LABEL}>
         {figureGap(lead.entry, "stack") ?? "This page could not read the debt stack."}
-      </GapTile>
+      </CardGapTile>
     );
   return (
-    <FigureTile
+    <CardFigureTile
       props={lead}
       span={6}
       label={LABEL}
@@ -234,7 +234,7 @@ export function DebtStackTile({ lead }: { lead: LeadProps }) {
       <Measured fallback={FALLBACK}>
         {(width) => <StackFigure stack={stack} width={width} />}
       </Measured>
-    </FigureTile>
+    </CardFigureTile>
   );
 }
 

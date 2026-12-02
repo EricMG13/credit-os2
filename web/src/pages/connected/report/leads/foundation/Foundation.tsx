@@ -1,5 +1,5 @@
 import { figureSource } from "../../overview/figureData";
-import { GapTile } from "../parts";
+import { CardGapTile } from "../parts";
 import { LeadFrame } from "../kit/LeadFrame";
 import { UnreadFigures, chartTitles } from "../kit/UnreadFigures";
 import type { Lead, LeadProps } from "../types";
@@ -70,9 +70,9 @@ function Foundation(props: LeadProps) {
   return (
     <LeadFrame props={props}>
       {noFigures && !margins ? (
-        <GapTile span={12} label="Financial foundation" kicker="Financial foundation">
+        <CardGapTile span={12} label="Financial foundation" kicker="Financial foundation">
           This page could not read a figure of the financial foundation.
-        </GapTile>
+        </CardGapTile>
       ) : (
         <div className="contents lg:[&>section]:self-start">
           <MarginTile lead={props} data={margins} />
