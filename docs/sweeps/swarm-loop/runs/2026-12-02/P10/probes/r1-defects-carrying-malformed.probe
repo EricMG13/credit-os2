@@ -1,0 +1,31 @@
+"""r1-defects: the debt register's `carrying <n>` value (cashflow.CARRYING) accepts malformed
+thousands separators ("1,0", "1,2345") and sums them as 10 / 12345, while the sibling readers
+(TABLE_NUMBER, PLAIN_AMOUNT, hardened for Q-05) refuse them. Offline, synthetic table."""
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "src"))
+from deploy_workflow.credit_os import cashflow as c
+
+def total(term):
+    text = "\n".join([
+        "| Instrument | Dec 31, 2023 |",
+        "| --- | --- |",
+        f"| Term loans aggregate | carrying {term} |",
+        "| Trade receivable securitization | carrying 100 |",
+    ])
+    tables = c.markdown_tables(text, "x.md")
+    return c.secured_debt(tables)
+
+ok = total("1,000")
+print("well-formed 1,000 ->", ok)
+bad = []
+for term in ("1,0", "1,2345", "1,,000"):
+    got = total(term)
+    print(term, "->", got)
+    if got is not None and got[1] is not None:
+        bad.append(term)
+print("expected: a malformed amount is not summed into the secured total")
+print("FAIL" if bad else "PASS", bad)
+sys.exit(1 if bad else 0)

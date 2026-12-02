@@ -1,0 +1,5 @@
+import re, subprocess, sys
+o = subprocess.run(["node","web/node_modules/jscpd/run-jscpd.js","--threshold","3","--format","python","--min-lines","10","--min-tokens","40","src/deploy_workflow/financial_workflow.py"],capture_output=True,text=True).stdout
+big = re.findall(r"\((1\d) lines", o)
+print("clones >=10 lines in financial_workflow.py:", big)
+sys.exit(1 if big else 0)

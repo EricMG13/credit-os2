@@ -1,0 +1,5 @@
+import pathlib, re, sys
+t = pathlib.Path("src/deploy_workflow/financial_workflow.py").read_text()
+n = len(re.findall(r"^def (_finite_json_float|_nonfinite_json)\(", t, re.M))
+print("restated finite-JSON parse hooks in financial_workflow.py:", n)
+sys.exit(1 if n else 0)

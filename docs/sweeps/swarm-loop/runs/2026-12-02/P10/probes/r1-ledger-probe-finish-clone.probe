@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+"""Exit 1 while jscpd finds a clone inside the OWNED paths; 0 once none remains."""
+import subprocess
+import sys
+
+PATHS = [
+    "src/deploy_workflow/credit_os",
+    "src/deploy_workflow/earnings.py",
+    "src/deploy_workflow/earnings_workflow.py",
+    "src/deploy_workflow/financial_workflow.py",
+]
+out = subprocess.run(
+    ["node", "web/node_modules/jscpd/run-jscpd.js", "--threshold", "3", "--format", "python", *PATHS],
+    capture_output=True, text=True, timeout=250, check=False,
+).stdout
+hit = "Clone found" in out
+print("clone found" if hit else "no clone")
+sys.exit(1 if hit else 0)

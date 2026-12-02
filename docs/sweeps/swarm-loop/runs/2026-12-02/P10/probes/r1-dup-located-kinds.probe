@@ -1,0 +1,6 @@
+import pathlib, re, sys
+t = pathlib.Path("src/deploy_workflow/financial_workflow.py").read_text()
+n = len(re.findall(r"for locator, kind in _statement_kinds\(", t))
+m = len(re.findall(r"for locator, text in _statement_units\(", t))
+print("inline _statement_kinds comprehensions:", n, "inline _statement_units comprehensions:", m)
+sys.exit(1 if n > 1 or m > 1 else 0)

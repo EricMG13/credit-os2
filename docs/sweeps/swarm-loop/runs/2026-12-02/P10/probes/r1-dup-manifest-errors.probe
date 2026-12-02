@@ -1,0 +1,5 @@
+import pathlib, re, sys
+t = pathlib.Path("src/deploy_workflow/credit_os/store.py").read_text()
+n = len(re.findall(r"RecursionError", t))
+print("RecursionError spellings in store.py (1 = MANIFEST_ERRORS only; 2 more tuples restate it):", n)
+sys.exit(1 if n > 2 else 0)
