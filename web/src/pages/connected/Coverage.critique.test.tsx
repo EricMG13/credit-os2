@@ -738,7 +738,8 @@ describe("R16-35: the 3Y DM line gives the real reason", () => {
     const row = await rowOf("Issuer A");
     fireEvent.click(within(row).getByRole("button", { name: "Open Issuer A panel" }));
     const { note } = await reason();
-    expect(note).toBe("The market file gives no DM for this instrument.");
+    // G-21 / phase-c-plan 3.4 rule 3 (O-19): the DM reason words say "RV book".
+    expect(note).toBe("The RV book gives no DM for this instrument.");
   });
 });
 
@@ -824,14 +825,16 @@ describe("R16-40: an issuer holding a 3–5 year instrument only below its top s
 
 describe("R16-41: no 3Y reason is claimed about an issuer when no market was read", () => {
   const states: [string, (data: Data) => Data, string][] = [
-    ["market null", (data) => ({ ...data, market: null }), "Market data is not set up."],
+    // G-21 / 3.4 rule 3 (O-19): re-pointed to the RV book words, not deleted.
+    ["market null", (data) => ({ ...data, market: null }), "The RV book is not set up."],
     [
       "readAt null",
       (data) => ({
         ...data,
         market: { ...(data.market as NonNullable<Data["market"]>), readAt: null, instruments: [] },
       }),
-      "Market file not read yet.",
+      // G-21 / 3.4 rule 3 (O-19): re-pointed to the RV book words, not deleted.
+      "The RV book has not been read.",
     ],
     [
       "marketError",
@@ -998,7 +1001,8 @@ describe("R16-45: the PR 308 review fixes", () => {
     render(<Coverage />);
     await rowOf("Issuer AMC");
     expect(document.querySelector(".cs-cov-asof")?.textContent).toContain(
-      "Market data as of 2026-12-01 22:00 BST",
+      // G-21 / 6.3 read line, 3.3 rule 8 (O-19): an unreadable readAt is drawn as written.
+      "RV book · read 2026-12-01 22:00 BST",
     );
   });
 

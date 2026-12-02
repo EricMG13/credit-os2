@@ -537,9 +537,11 @@ it("sums cash and undrawn facilities as computed liquidity; a missing figure or 
 
 it("writes the market read month from a fixed three-letter list, so September is Sep", async () => {
   const body = build([{ key: "a" }]);
-  serve({ ...body, market: { ...body.market, readAt: "2026-09-15T10:00:00Z" } } as Data);
+  serve({ ...body, market: { ...body.market, readAt: "2020-09-15T10:00:00Z" } } as Data);
   render(<Coverage />);
-  const asOf = (await screen.findByText(/Market data as of/)).textContent;
-  expect(asOf).toContain("15 Sep 2026");
+  // G-21 / 3.3 rule 8 (O-19): the read line "RV book · read 15 Sep 2020, 10:00 UTC". 2020 differs
+  // from any current year and the day from today's, so the date part and the year are both drawn.
+  const asOf = (await screen.findByText(/RV book · read/)).textContent;
+  expect(asOf).toContain("RV book · read 15 Sep 2020, 10:00 UTC");
   expect(asOf).not.toContain("Sept");
 });
