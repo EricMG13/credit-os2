@@ -175,3 +175,11 @@ def test_why_an_admin_unlinked_it() -> None:
 
     held = [LibraryIssuer("a", "Alpha Holdings")]
     assert _why(library=held, key=signal_issuers.UNLINKED) == "An Admin unlinked it."
+
+
+def test_why_a_library_issuer_has_this_name_with_another_sec_number() -> None:
+    held = [LibraryIssuer("a", "Alpha Holdings", cik="999999")]
+    assert (
+        _why(library=held, cik="0000123456")
+        == "A Library issuer has this name with another SEC number."
+    )
