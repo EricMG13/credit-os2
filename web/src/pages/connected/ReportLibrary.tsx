@@ -241,7 +241,7 @@ function ReportNav({ tab }: { tab: Tab }) {
             className={cx(
               TAB,
               key === tab
-                ? "border-action text-text-primary"
+                ? "border-pastel-blue-ink text-text-primary"
                 : "border-transparent text-text-secondary hover:text-text-primary",
             )}
           >
