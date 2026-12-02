@@ -1,0 +1,41 @@
+"""The same review event recorded by eight processes at once must be one 'recorded' + 'duplicate's.
+
+Expected: results are only 'recorded' (once) and 'duplicate'.  Actual: the check for a previous
+row happens before BEGIN IMMEDIATE, so losers hit the primary key and get the misleading
+'task already has a first-reviewed observation' error.
+"""
+
+import sys
+import tempfile
+import threading
+from collections import Counter
+from pathlib import Path
+
+sys.path.insert(0, ".")
+from tests.test_dev_observe import make_event
+from tools.dev_observe import ingest, open_db
+
+tmp = Path(tempfile.mkdtemp())
+counts: Counter[str] = Counter()
+for rnd in range(40):
+    event = make_event(tmp, task=f"t{rnd}", event_id=f"e{rnd}")
+    path = tmp / f"o{rnd}.db"
+    open_db(path).close()
+    barrier = threading.Barrier(8)
+
+    def work(path: Path = path, event=event, rnd: int = rnd, barrier=barrier) -> None:
+        db = open_db(path)
+        barrier.wait()
+        try:
+            counts[ingest(db, event, tmp / f"e{rnd}.txt")] += 1
+        except Exception as exc:
+            counts[repr(exc)[:80]] += 1
+
+    threads = [threading.Thread(target=work) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+print(dict(counts))
+bad = {k: v for k, v in counts.items() if k not in ("recorded", "duplicate")}
+sys.exit(1 if bad else 0)

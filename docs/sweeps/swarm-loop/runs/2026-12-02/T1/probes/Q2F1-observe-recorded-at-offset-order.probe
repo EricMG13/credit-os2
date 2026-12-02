@@ -1,0 +1,44 @@
+"""Observations order by the text of an ISO timestamp with a UTC offset.
+
+Event A is recorded at 05:30Z (01:30-04:00), event B 40 minutes later at 06:10Z (01:10-05:00),
+the clock-change hour.  Expected: the assessed window lists A then B.  Actual: B then A.
+"""
+
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, ".")
+import tools.dev_observe as obs
+from tests.test_dev_observe import COHORT, make_event
+
+stamps = iter(["2026-11-01T01:30:00-04:00", "2026-11-01T01:10:00-05:00"])
+
+
+class _Moment:
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    def astimezone(self) -> "_Moment":
+        return self
+
+    def isoformat(self) -> str:
+        return self.text
+
+
+class _FakeDatetime:
+    @staticmethod
+    def now() -> _Moment:
+        return _Moment(next(stamps))
+
+
+tmp = Path(tempfile.mkdtemp())
+db = obs.open_db(tmp / "o.db")
+obs.datetime = _FakeDatetime  # type: ignore[assignment]
+a = make_event(tmp, task="task-a", event_id="a-first")
+b = make_event(tmp, task="task-b", event_id="b-second")
+obs.ingest(db, a, tmp / "a-first.txt")
+obs.ingest(db, b, tmp / "b-second.txt")
+ids = obs.assess(db, COHORT, tmp)["event_ids"]
+print(ids)
+sys.exit(0 if ids == ["a-first", "b-second"] else 1)

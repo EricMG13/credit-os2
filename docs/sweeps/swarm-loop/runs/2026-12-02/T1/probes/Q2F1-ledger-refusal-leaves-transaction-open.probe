@@ -1,0 +1,57 @@
+"""A refused ledger operation must leave the ledger unchanged and the write lock free.
+
+dev_meter.reserve/settle roll back on refusal ('Raises on any failure, leaving the ledger
+unchanged').  The ledger operations below raise after BEGIN IMMEDIATE and never roll back, so
+the caller's connection keeps holding the database write lock.
+"""
+
+import argparse
+import contextlib
+import io
+import sqlite3
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, ".")
+from tools.dev_ledger import connect, decision_run, launch_run, settle_run, start_run
+
+path = Path(tempfile.mkdtemp()) / "l.db"
+db = connect(path)
+quiet = contextlib.redirect_stdout(io.StringIO())
+with quiet:
+    start_run(db, argparse.Namespace(run="r", spec="s", plan="p", cap=100, workers=1))
+stale = argparse.Namespace(
+    run="r", id="a", expected_revision=9, reserve=1, spec="s", plan="p", actual=0
+)
+failures = []
+for name, call in (
+    ("launch", lambda: launch_run(db, stale)),
+    ("settle", lambda: settle_run(db, stale)),
+    (
+        "decision",
+        lambda: decision_run(
+            db,
+            argparse.Namespace(
+                run="r", id="d", expected_revision=9, payload='{"summary":"x"}', command="decision"
+            ),
+        ),
+    ),
+):
+    try:
+        with quiet:
+            call()
+    except ValueError:
+        pass
+    if db.in_transaction:
+        other = sqlite3.connect(path, timeout=0.2)
+        try:
+            other.execute("BEGIN IMMEDIATE")
+            other.rollback()
+        except sqlite3.OperationalError as exc:
+            failures.append(f"{name}: refused but write lock still held ({exc})")
+        other.close()
+        db.rollback()
+for line in failures:
+    print(line)
+sys.exit(1 if failures else 0)

@@ -1,0 +1,33 @@
+"""Eight threads opening a brand-new ledger at once: every one must get a usable connection.
+
+Expected: no error (the connection has a 10 s busy timeout).  Actual: some fail with
+'database is locked' because the journal-mode switch / schema creation does not wait.
+"""
+
+import sys
+import tempfile
+import threading
+from pathlib import Path
+
+sys.path.insert(0, ".")
+from tools.dev_ledger import connect
+
+errors: list[str] = []
+for _ in range(60):
+    path = Path(tempfile.mkdtemp()) / "ledger.db"
+    barrier = threading.Barrier(8)
+
+    def work(path: Path = path, barrier: threading.Barrier = barrier) -> None:
+        barrier.wait()
+        try:
+            connect(path).close()
+        except Exception as exc:
+            errors.append(repr(exc))
+
+    threads = [threading.Thread(target=work) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+print(f"failed connects: {len(errors)} {sorted(set(errors))}")
+sys.exit(1 if errors else 0)
