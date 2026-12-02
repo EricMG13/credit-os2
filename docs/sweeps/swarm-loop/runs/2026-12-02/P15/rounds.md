@@ -6,3 +6,4 @@
 | quality | answer key | builder + check | - | - | - | - | - | - | - | 2026-12-02T20:45Z | 2026-12-02T20:49Z | 1 mx-feature, 1 mx-precise |
 | quality | 1 | Execute, Inventory, Journeys, Hostile input and permissions | 9 | 6 | 6 | 0 | 1 | 2 | 0 | 2026-12-02T20:49Z | 2026-12-02T21:00Z | 4 mx-feature finders, 1 mx-precise validator |
 | quality | 2 | Data and ordering, Operations, Test strength | 13 | 12 | 11 | 0 | 1 | 0 | 1 | 2026-12-02T21:00Z | 2026-12-02T21:24Z | 3 mx-feature finders (3 unused lenses; no repeat of round 1), 1 mx-precise validator |
+| quality | 3 | Execute, Inventory, Journeys, Hostile input and permissions | 13 | 12 | 6 | 0 | 1 | 0 | 6 | 2026-12-02T21:17Z | 2026-12-02T21:41Z | 4 mx-feature finders, 1 mx-precise validator |
