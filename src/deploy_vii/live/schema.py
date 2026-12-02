@@ -825,10 +825,12 @@ def _storable(node: object) -> bool:
 def payload_document(payload: str, *, exact: bool) -> dict[str, Any] | None:
     """The one parse of model text in `live/`: `payload` as a JSON object, or None (fail closed)
     for invalid or truncated JSON, a non-object, nesting deeper than `MAX_NESTING`, or any string
-    (key or value) that cannot be stored as UTF-8. `json.loads` joins valid surrogate pairs, so
-    a code point in U+D800-DFFF is a lone half; Pydantic refuses such an escape as invalid JSON,
-    so no valid payload is lost, and no rule can quote a string that no record can hold. With
-    `exact`, floats are Decimal (`exact_json` keeps their digits) and NaN/Infinity are refused."""
+    (key or value) that cannot be stored as UTF-8, or a number whose exponent is out of Decimal's
+    range (`decimal.InvalidOperation`, an ArithmeticError).
+    `json.loads` joins valid surrogate pairs, so a code point in U+D800-DFFF is a lone half;
+    Pydantic refuses such an escape as invalid JSON, so no valid payload is lost,
+    and no rule can quote a string that no record can hold. With `exact`, floats are
+    Decimal (`exact_json` keeps their digits) and NaN/Infinity are refused."""
     if too_deep(payload):
         return None
     try:
@@ -836,7 +838,7 @@ def payload_document(payload: str, *, exact: bool) -> dict[str, Any] | None:
             document = json.loads(payload, parse_float=Decimal, parse_constant=_refuse_constant)
         else:
             document = json.loads(payload)
-    except ValueError:
+    except (ValueError, ArithmeticError):
         return None
     if not isinstance(document, dict) or not _storable(document):
         return None
@@ -846,8 +848,9 @@ def payload_document(payload: str, *, exact: bool) -> dict[str, Any] | None:
 def json_object(payload: str) -> dict[str, Any] | None:
     """`payload` parsed as a JSON object, floats as Decimal (`exact_json` keeps their digits);
     None for anything else: invalid or truncated JSON, NaN or Infinity, a non-object, nesting
-    deeper than `MAX_NESTING`, or a string that cannot be stored as UTF-8 (a lone surrogate
-    escape). Fail closed: `normalise` leaves it unchanged and Pydantic refuses it as ill-shaped."""
+    deeper than `MAX_NESTING`, a string that cannot be stored as UTF-8 (a lone surrogate
+    escape), or an exponent out of Decimal's range. Fail closed: `normalise` leaves it unchanged and
+    Pydantic refuses it as ill-shaped."""
     return payload_document(payload, exact=True)
 
 
