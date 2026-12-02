@@ -155,7 +155,7 @@ def _cell(
         return {"state": "no-handoff" if code in asked else "not-in-pathway"}, None
     sections = workspace.get("handoffs", {}).get(output["sha256"], [])
     if output.get("parseError"):
-        return {"state": "unreadable"}, None
+        return {"state": coverage_typed.UNREADABLE}, None
     if _blocked(output, sections):
         return {"state": "not-assessable"}, output
     cell = {"state": "assessed", "gaps": _stated_gaps(output, sections)}
@@ -386,7 +386,9 @@ def _run_cells(
         cell, output = _cell(workspace, record, key, code)
         if code in fixed_set:
             cells[code] = cell
-        elif code not in NO_COLUMN and (output is not None or cell["state"] == "unreadable"):
+        elif code not in NO_COLUMN and (
+            output is not None or cell["state"] == coverage_typed.UNREADABLE
+        ):
             other.append({"code": code, "title": module_titles.get(code, code), **cell})
         if output is not None and cell["state"] == "assessed":
             assessed_outputs.append((code, output))
@@ -685,7 +687,9 @@ def coverage(
             workspace, records[newest], issuer["runs"][0], assessed[newest]
         )
         found, left = _issuer_periods(
-            workspace, assessed[newest], issuer["typed"]["CP-1"]["state"] == "unreadable"
+            workspace,
+            assessed[newest],
+            issuer["typed"]["CP-1"]["state"] == coverage_typed.UNREADABLE,
         )
         periods[issuer["key"]] = (str(issuer["name"]), found, left)
         for field, fact in _run_facts(workspace, assessed[newest]):
