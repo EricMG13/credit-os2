@@ -804,7 +804,9 @@ describe("cash ladder: the first level names its basis (C-S3-1)", () => {
     expect(num(first("FY2024"), "data-to")).toBe(500);
     expect(first("FY2023")?.getAttribute("data-label")).toBe("EBITDA (Adjusted)");
     expect(num(first("FY2023"), "data-to")).toBe(410);
-    expect(tile.querySelector('[data-ladder="FY2024"] [data-label="EBITDA (Adjusted)"]')).toBeNull();
+    expect(
+      tile.querySelector('[data-ladder="FY2024"] [data-label="EBITDA (Adjusted)"]'),
+    ).toBeNull();
     expect(
       tile.querySelector('[data-ladder="FY2024"] svg[role=img]')?.getAttribute("aria-label"),
     ).toContain("EBITDA (Reported) 500");

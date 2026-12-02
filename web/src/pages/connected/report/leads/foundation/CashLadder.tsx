@@ -53,7 +53,8 @@ function Ladder({
 }
 
 /**
- * Tile 2: the handoff's own cash ladder, from EBITDA (Adjusted) through cash interest and taxes,
+ * Tile 2: the handoff's own cash ladder, from its first level (Adjusted EBITDA, or Reported EBITDA
+ * in a period that writes no Adjusted EBITDA, named so per period) through cash interest and taxes,
  * cash from operations, capex, free cash flow after capex, distributions and the module's own
  * after-distributions level to acquisitions: each as written, the later of two compared periods
  * as bars, the earlier beneath, stated gaps hatched with their reasons. Any other set of periods
