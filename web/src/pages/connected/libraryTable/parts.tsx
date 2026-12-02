@@ -39,6 +39,8 @@ const LINK = textLinkClass();
 type RunsPartProps = {
   /** A run without a published report has no hrefs, and draws its label alone. */
   runs: readonly { id: string; label: string; changesHref?: string; deliverablesHref?: string }[];
+  /** Drawn above the runs when Signal is hosted: the issuer's name and its Signal address. */
+  signal?: { issuer: string; href: string };
 };
 
 /** Fixed height in px of one run's line; the page measures a runs row as this times the run count plus padding. */
@@ -57,30 +59,40 @@ export function StaleMark(): ReactElement {
 }
 
 /** The full-row list of an expanded issuer's runs, each with its Changes and Deliverables links. */
-export function RunsPart({ runs }: RunsPartProps): ReactElement {
+export function RunsPart({ runs, signal }: RunsPartProps): ReactElement {
   const base = useId();
   return (
-    <ul className="flex flex-col">
-      {runs.map((run, index) => {
-        const labelId = `${base}-${String(index)}`;
-        return (
-          <li key={run.id} className="flex h-8 items-center gap-4">
-            <span id={labelId} className="text-text-small-strong">
-              {run.label}
-            </span>
-            {run.changesHref !== undefined && (
-              <a href={run.changesHref} aria-describedby={labelId} className={LINK}>
-                Changes
-              </a>
-            )}
-            {run.deliverablesHref !== undefined && (
-              <a href={run.deliverablesHref} aria-describedby={labelId} className={LINK}>
-                Deliverables
-              </a>
-            )}
-          </li>
-        );
-      })}
-    </ul>
+    <>
+      {signal && (
+        <div className="flex h-8 items-center">
+          <a href={signal.href} className={LINK}>
+            <span data-text>Discuss in Signal</span>{" "}
+            <span className="sr-only">{`for ${signal.issuer}`}</span>
+          </a>
+        </div>
+      )}
+      <ul className="flex flex-col">
+        {runs.map((run, index) => {
+          const labelId = `${base}-${String(index)}`;
+          return (
+            <li key={run.id} className="flex h-8 items-center gap-4">
+              <span id={labelId} className="text-text-small-strong">
+                {run.label}
+              </span>
+              {run.changesHref !== undefined && (
+                <a href={run.changesHref} aria-describedby={labelId} className={LINK}>
+                  Changes
+                </a>
+              )}
+              {run.deliverablesHref !== undefined && (
+                <a href={run.deliverablesHref} aria-describedby={labelId} className={LINK}>
+                  Deliverables
+                </a>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </>
   );
 }

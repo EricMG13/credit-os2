@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CleanShell } from "../../../clean-sheet/CleanShell";
 import { ReportLibrary } from "../LibraryIndex";
 import type { IssuerGroup } from "../libraryRows/group";
 import { openName } from "./openName";
@@ -446,5 +447,55 @@ describe("fix round 1", () => {
     });
     expect(top).toHaveBeenCalled();
     expect(box.style.height).not.toBe(before);
+  });
+});
+
+describe("Discuss in Signal", () => {
+  const acme = () => ({
+    catalogue: {
+      real: [
+        {
+          id: "acme-2026",
+          name: "Acme Corp",
+          issuer: "ACME",
+          title: "Full credit assessment",
+          date: "2026-03-31",
+          sector: "",
+          period: "FY25",
+          metrics: {},
+        },
+      ],
+    },
+    workspace: {
+      runs: { a: { folder: "acme-2026", issuerKey: "acme", pathway: "credit_snapshot" } },
+    },
+  });
+
+  it("is absent from an opened row when Signal is not hosted", async () => {
+    serve(acme());
+    render(<ReportLibrary />);
+    fireEvent.click(await screen.findByRole("button", { name: "Show runs of Acme Corp" }));
+    expect(screen.getByRole("link", { name: "Changes" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: /^Discuss in Signal/ })).toBeNull();
+  });
+
+  it("links the opened row to Signal for the issuer when Signal is hosted", async () => {
+    serve(acme());
+    render(
+      <CleanShell
+        current="library"
+        sections={[
+          { area: "library", href: "/" },
+          { area: "signal", href: "/signal" },
+        ]}
+      >
+        <ReportLibrary />
+      </CleanShell>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Show runs of Acme Corp" }));
+    expect(screen.getByRole("link", { name: "Discuss in Signal for Acme Corp" })).toHaveAttribute(
+      "href",
+      "/signal?issuer=Acme%20Corp",
+    );
   });
 });

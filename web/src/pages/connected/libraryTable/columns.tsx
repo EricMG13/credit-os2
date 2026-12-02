@@ -79,6 +79,19 @@ function figureCell(
   });
 }
 
+const WITHIN_PERIOD = "Timing falls within the recorded period; the exact date is unresolved.";
+const UNPLACED =
+  "Some dated rows in this report could not be placed on the Calendar, so an earlier date may exist.";
+
+/** One line, so the row keeps its 36 px; the full sentence is the title. */
+function Qualifier({ text }: { text: string }) {
+  return (
+    <span title={text} className="max-w-[16rem] truncate text-caption text-text-small-strong">
+      {text}
+    </span>
+  );
+}
+
 /** A row with no next event: "None stated" when the Calendar read none, else the note saying it could not read. */
 function nextEventWords(render: LibraryCellRender, row: LibraryTableRow): ReactNode {
   if (row.nextEventState === "none") return "None stated";
@@ -180,6 +193,8 @@ export function libraryColumns(render: LibraryCellRender): DataTableColumn<Libra
             <span title={row.nextEvent.label} className="max-w-[12rem] truncate">
               {row.nextEvent.label}
             </span>
+            {row.nextEvent.withinRecordedPeriod && <Qualifier text={WITHIN_PERIOD} />}
+            {row.nextEvent.unplaced && <Qualifier text={UNPLACED} />}
           </span>
         ),
       ),

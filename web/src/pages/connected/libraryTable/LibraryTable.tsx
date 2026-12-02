@@ -7,6 +7,7 @@ import { asOfDate } from "../runFigures";
 import { evidenceHref, evidenceToken, reportPath } from "../publishedReport";
 import type { IssuerGroup } from "../libraryRows/group";
 import type { DirectSource } from "../libraryRows/figureTrace";
+import { useHasSignal } from "../../../clean-sheet/CleanShell";
 import { useScopedSnapshots } from "../libraryRows/rowSnapshot";
 import { changeSign, changeText, tone } from "../signal";
 import { libraryColumns, type LibraryCellRender } from "./columns";
@@ -96,6 +97,8 @@ function Delta({ figure }: { figure: FigureCell }): ReactElement | null {
 
 type RenderContext = {
   groupOf: ReadonlyMap<string, IssuerGroup>;
+  /** Signal is hosted: an opened row offers "Discuss in Signal". */
+  hasSignal: boolean;
   toggleRow: (id: string) => void;
 };
 
@@ -241,7 +244,17 @@ function fullRowOf(
   if (display.kind === "runs") {
     return (
       <div data-full-row="runs" className="py-2">
-        <RunsPart runs={runsOf(display.row, groupFor(context, display.row))} />
+        <RunsPart
+          runs={runsOf(display.row, groupFor(context, display.row))}
+          {...(context.hasSignal
+            ? {
+                signal: {
+                  issuer: display.row.issuer,
+                  href: `/signal?issuer=${encodeURIComponent(display.row.issuer)}`,
+                },
+              }
+            : {})}
+        />
       </div>
     );
   }
@@ -271,6 +284,7 @@ export function LibraryTable({
   const [measured, setMeasured] = useState<Measured>(FIRST_MEASURE);
   const [boxHeight, setBoxHeight] = useState(MIN_BOX_HEIGHT);
   const load = useScopedSnapshots();
+  const hasSignal = useHasSignal();
 
   const display = useMemo(
     () =>
@@ -334,11 +348,12 @@ export function LibraryTable({
   const context = useMemo<RenderContext>(
     () => ({
       groupOf,
+      hasSignal,
       toggleRow: (id) => {
         setExpanded((held) => toggled(held, id));
       },
     }),
-    [groupOf],
+    [groupOf, hasSignal],
   );
   const toggleGroup = (l1: string) => {
     setCollapsed((held) => toggled(held, l1));
