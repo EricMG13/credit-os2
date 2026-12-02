@@ -1,3 +1,4 @@
+import { periodLabel } from "@/utils/periodLabel";
 import { Button } from "@/components/base/buttons/button";
 import {
   blocked,
@@ -102,7 +103,9 @@ export function RatingChip({ rating, className }: { rating: CatalogueRating; cla
   return (
     <li
       title={
-        rating.date.trim() ? `Entered at run start, as of ${rating.date}` : "Entered at run start"
+        rating.date.trim()
+          ? `Entered at run start, as of ${periodLabel(rating.date.trim(), { kind: "as-of" })}`
+          : "Entered at run start"
       }
       className={className}
     >
