@@ -1,0 +1,9 @@
+"""A strong ETag whose quoted opaque tag holds ',*' (legal: etagc admits ',' and '*') is not the
+If-None-Match wildcard, yet fetch's _is_star splits the raw header on commas and drops it, so the
+source is never conditionally re-fetched (RFC 9110 8.8.3: only a bare '*' list member is the wildcard)."""
+from deploy_workflow.signal import fetch
+
+tag = '"a,*b"'
+kept = fetch.sendable(tag, None)[0]
+print("actual: sendable ->", repr(kept), "| expected:", repr(tag))
+raise SystemExit(0 if kept == tag else 1)

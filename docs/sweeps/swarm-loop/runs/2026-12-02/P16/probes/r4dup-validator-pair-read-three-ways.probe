@@ -1,0 +1,43 @@
+"""ingest reads a source's previous validator pair three ways: _check_source filters it through
+fetch.sendable (Q31/Q35 fixes), import_feed_bytes and run_due's unexpected-error handler copy the raw
+stored columns. A legacy stored etag the fetch layer will never send ("*") is dropped by one path and
+carried forward by the other two. Exit 1 while the paths disagree."""
+import sys
+import tempfile
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from deploy_workflow.signal import fetch
+from deploy_workflow.signal.ingest import import_feed_bytes, run_due
+from deploy_workflow.signal.store import Check, last_check, open_db, propose_source, record_check, set_source_state
+
+NOW = datetime(2026, 11, 13, 9, tzinfo=UTC)
+RSS = b'<rss version="2.0"><channel><title>t</title></channel></rss>'
+
+
+def fresh():
+    db = open_db(Path(tempfile.mkdtemp()))
+    sid = propose_source(db, "A", "news", "https://a.org/f", "x")
+    set_source_state(db, sid, "approved")
+    record_check(db, sid, Check(NOW, True, "1 new", "*", None, 1))
+    return db, sid
+
+
+want = fetch.sendable("*", None)[0]
+got = {}
+db, sid = fresh()
+import_feed_bytes(db, sid, RSS, NOW + timedelta(hours=1))
+got["import"] = last_check(db, sid)["etag"]
+db, sid = fresh()
+def boom(u, e, m):
+    raise RuntimeError("x")
+run_due(db, NOW + timedelta(hours=1), boom)
+got["unexpected"] = last_check(db, sid)["etag"]
+db, sid = fresh()
+def refuse(u, e, m):
+    assert e is None
+    raise fetch.FetchRefused("no")
+run_due(db, NOW + timedelta(hours=1), refuse)
+got["refused"] = last_check(db, sid)["etag"]
+print("sendable says", repr(want), "; kept etag by path:", got)
+sys.exit(0 if all(v == want for v in got.values()) else 1)
