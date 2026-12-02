@@ -3,11 +3,18 @@
 // OR that kind filters). The implementer does not edit, rename, skip or weaken it. The popover is
 // driven the way a keyboard user reaches it: the chip is focused, then pressed. Re-keyed at T4b / L-S4b1
 // (K3-1, K3-2 and the M5 Sector case use R16's run-sector 'Sector' chip, S6-Q18).
+// S6-C5b (phase-c-plan.md 3.7, 6.2): K3-1, K3-2 and M5 re-keyed for the Sector chip's three groups (L1, L2,
+// Run sector; the chip is offered when the group has an L1 value, not when `options.sectors` has one);
+// new K3-L (the L1/L2 groups and the two saved lists) and K3-S (the "3Y spread" range, C-S4-T5b-L3).
+// ASSUMED, not in the plan: the groups are `role="group"` named "L1", "L2" and "Run sector", and FilterChips
+// derives the L1/L2 values from `data` and `rows` with `sectorOf` (3.7: "over the group's rows"), so
+// `options` gains nothing this key passes.
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { FilterChips } from "./FilterChips";
 import { BUCKETS, groupOf, NO_FILTERS, rowsOf, type Filters, type Reply } from "./model";
-import { build, CASH, fact, NET, UNDRAWN } from "./replyFixture";
+import { filtersOf, recordOf, type ScreenRecord } from "./screens";
+import { build, CASH, fact, NET, sectorEntry, UNDRAWN } from "./replyFixture";
 
 afterEach(cleanup);
 
@@ -46,6 +53,8 @@ const OPTIONS: Options = {
 };
 const NO_OPTIONS: Options = { ratings: BUCKETS, sectors: [], pathways: [] };
 const one = () => build(["a"], [fact("a", NET, "6.53", "x")]);
+// The desk never read: sectorOf is "not known" for every issuer, so the group offers no L1 or L2 (3.3).
+const unknown = () => build(["a"], [fact("a", NET, "6.53", "x")], { rv: { readAt: null } });
 
 const tick = () =>
   act(async () => {
@@ -106,6 +115,25 @@ describe("K3-1: one chip per kind, in order", () => {
     expect(removals()).toHaveLength(0);
   });
 
+  it("re-keyed (C9): the Sector chip is offered by the group's L1 values, with no run-sector option", () => {
+    draw(one(), NO_OPTIONS);
+    // `one()` holds replyFixture's default sector entry (Communications / Telecommunications) for issuer a.
+    expect(chips().map((chip) => chip.textContent)).toEqual([
+      "Rating",
+      "Sector",
+      "Tenor bucket",
+      "3Y DM",
+      "3Y spread",
+      "3Y yield",
+      "Net leverage",
+      "Interest cover",
+      "Liquidity",
+      "Trend",
+      "Report state",
+      "News",
+    ]);
+  });
+
   it("every chip is closed and announces a dialog popup", () => {
     draw(one(), OPTIONS);
     for (const chip of chips()) {
@@ -116,8 +144,8 @@ describe("K3-1: one chip per kind, in order", () => {
 });
 
 describe("K3-2 and M5: Sector and Pathway are drawn when they have options or filter", () => {
-  it("no sector and no pathway option: the other eleven, in order", () => {
-    draw(one(), NO_OPTIONS);
+  it("no sector to offer (desk not known) and no pathway option: the other eleven, in order", () => {
+    draw(unknown(), NO_OPTIONS);
     expect(chips().map((chip) => chip.textContent)).toEqual([
       "Rating",
       "Tenor bucket",
@@ -133,8 +161,8 @@ describe("K3-2 and M5: Sector and Pathway are drawn when they have options or fi
     ]);
   });
 
-  it("M5: no sector option but a sector filter in force draws Sector: Aerospace with its removal", () => {
-    const { seen } = draw(one(), NO_OPTIONS, { ...NO_FILTERS, sectors: ["Aerospace"] });
+  it("M5: no sector to offer but a run-sector filter in force draws Sector: Aerospace with its removal", () => {
+    const { seen } = draw(unknown(), NO_OPTIONS, { ...NO_FILTERS, sectors: ["Aerospace"] });
     const sector = screen.getByRole("button", { name: "Sector: Aerospace" });
     expect(sector).toHaveAttribute("aria-haspopup", "dialog");
     expect(chips()).toHaveLength(12);
@@ -282,6 +310,209 @@ describe("K3-8: no never-drawn word, with every editor opened in turn", () => {
       expect(dialog.textContent).not.toMatch(NEVER);
       expect(dialog.textContent).not.toMatch(TEMPERATURE_WORD);
       await close(dialog, chip);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// K3-L (S6-C5b; phase-c-plan.md 3.7, C9): the Sector chip's L1/L2 groups and the two saved lists.
+// ---------------------------------------------------------------------------------------------
+describe("K3-L: the Sector chip's groups", () => {
+  // a: Communications / Telecommunications; b: Communications / Media; c: Energy / Oil;
+  // d: Unclassified (no L2: "Unclassified is offered under L1 and not under L2").
+  const grouped = () =>
+    build(["a", "b", "c", "d"], [fact("a", NET, "6.53", "x")], {
+      rv: {
+        sectors: {
+          a: sectorEntry(),
+          b: sectorEntry({ l2: "Media" }),
+          c: sectorEntry({ l1: "Energy", l2: "Oil" }),
+          d: sectorEntry({ l1: "Unclassified", l2: null, source: "none" }),
+        },
+      },
+    });
+  const togglesOf = (group: string) =>
+    within(within(screen.getByRole("dialog")).getByRole("group", { name: group }))
+      .getAllByRole("button")
+      .map((button) => button.textContent)
+      .sort();
+
+  it("with no run-sector filter the editor holds two groups, L1 and L2, and no Run sector group", async () => {
+    draw(grouped(), OPTIONS);
+    const { dialog } = await open("Sector");
+    expect(within(dialog).getByRole("group", { name: "L1" })).toBeTruthy();
+    expect(within(dialog).getByRole("group", { name: "L2" })).toBeTruthy();
+    expect(within(dialog).queryByRole("group", { name: "Run sector" })).toBeNull();
+    // OPTIONS.sectors holds "Aerospace": the run sector is offered only while it filters.
+    expect(dialog.textContent).not.toContain("Aerospace");
+  });
+
+  it("L1 offers each distinct L1, Unclassified among them; L2 offers each distinct non-null L2, never Unclassified", async () => {
+    draw(grouped(), OPTIONS);
+    await open("Sector");
+    expect(togglesOf("L1")).toEqual(["Communications", "Energy", "Unclassified"]);
+    expect(togglesOf("L2")).toEqual(["Media", "Oil", "Telecommunications"]);
+  });
+
+  it("pressing an L1 and an L2 sets sectorL1 and sectorL2, names the chip, and pressing again removes it", async () => {
+    const { seen } = draw(grouped(), OPTIONS);
+    await open("Sector");
+    const l1 = within(within(screen.getByRole("dialog")).getByRole("group", { name: "L1" }));
+    const l2 = within(within(screen.getByRole("dialog")).getByRole("group", { name: "L2" }));
+    fireEvent.click(l1.getByRole("button", { name: "Communications" }));
+    expect(seen.filters.sectorL1).toEqual(["Communications"]);
+    expect(seen.filters.sectorL2).toEqual([]);
+    expect(seen.filters.sectors).toEqual([]);
+    fireEvent.click(l2.getByRole("button", { name: "Media" }));
+    expect(seen.filters.sectorL2).toEqual(["Media"]);
+    fireEvent.click(l1.getByRole("button", { name: "Unclassified" }));
+    expect(seen.filters.sectorL1).toEqual(["Communications", "Unclassified"]);
+    fireEvent.click(l1.getByRole("button", { name: "Communications" }));
+    expect(seen.filters.sectorL1).toEqual(["Unclassified"]);
+  });
+
+  it("a saved run-sector filter is shown in a Run sector group, pressed, and removable there", async () => {
+    const { seen } = draw(grouped(), OPTIONS, { ...NO_FILTERS, sectors: ["Aerospace"] });
+    expect(screen.getByRole("button", { name: "Sector: Aerospace" })).toBeTruthy();
+    await open("Sector: Aerospace");
+    const run = within(
+      within(screen.getByRole("dialog")).getByRole("group", { name: "Run sector" }),
+    );
+    expect(run.getByRole("button", { name: "Aerospace" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(run.getByRole("button", { name: "Aerospace" }));
+    expect(seen.filters.sectors).toEqual([]);
+  });
+
+  it("the chip's removal resets all three lists, and only them", () => {
+    const start: Filters = {
+      ...NO_FILTERS,
+      sectors: ["Aerospace"],
+      sectorL1: ["Communications"],
+      sectorL2: ["Media"],
+      tenors: ["3 to 5 years"],
+    };
+    const { seen } = draw(grouped(), OPTIONS, start);
+    const chip = screen.getByRole("button", { name: /^Sector: / });
+    for (const value of ["Aerospace", "Communications", "Media"]) {
+      expect(chip.getAttribute("aria-label")).toContain(value);
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Remove filter Sector" }));
+    expect(seen.filters).toEqual({ ...NO_FILTERS, tenors: ["3 to 5 years"] });
+  });
+
+  it("no hidden filter: a saved L1 the group no longer holds still has its chip and removal", () => {
+    const { seen } = draw(unknown(), NO_OPTIONS, { ...NO_FILTERS, sectorL1: ["Energy"] });
+    expect(screen.getByRole("button", { name: /^Sector: .*Energy/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Remove filter Sector" }));
+    expect(seen.filters).toEqual(NO_FILTERS);
+  });
+});
+
+describe("K3-L: the saved record (H2 trap 2, the page's side)", () => {
+  const view = (filters: Filters) => ({
+    view: "grid" as const,
+    periodGroup: null,
+    columns: ["issuer"],
+    sort: null,
+    filters,
+  });
+
+  it("NO_FILTERS holds both lists, empty (fails first only without model.ts's keys)", () => {
+    expect(NO_FILTERS.sectorL1).toEqual([]);
+    expect(NO_FILTERS.sectorL2).toEqual([]);
+  });
+
+  it("recordOf always writes filters.sectorL1 and filters.sectorL2, empty when unset", () => {
+    expect(recordOf("x", view(NO_FILTERS)).filters).toMatchObject({ sectorL1: [], sectorL2: [] });
+    const set = recordOf(
+      "x",
+      view({ ...NO_FILTERS, sectorL1: ["Energy"], sectorL2: ["Media", "Oil"] }),
+    );
+    expect(set.filters.sectorL1).toEqual(["Energy"]);
+    expect(set.filters.sectorL2).toEqual(["Media", "Oil"]);
+    expect(set.filters.sector).toEqual([]);
+  });
+
+  it("filtersOf reads a record that has neither key as two empty lists, and does not throw", () => {
+    const written = { id: "1", owner: "u", ...recordOf("old", view(NO_FILTERS)) };
+    const { sectorL1, sectorL2, ...rest } = written.filters as Record<string, unknown>;
+    expect([sectorL1, sectorL2]).toEqual([[], []]);
+    const old = { ...written, filters: rest } as unknown as ScreenRecord;
+    expect("sectorL1" in old.filters).toBe(false);
+    const read = filtersOf(old, "");
+    expect(read.sectorL1).toEqual([]);
+    expect(read.sectorL2).toEqual([]);
+  });
+
+  it("filtersOf reads the two lists back when the record has them", () => {
+    const record = {
+      id: "1",
+      owner: "u",
+      ...recordOf("new", view({ ...NO_FILTERS, sectorL1: ["Energy"], sectorL2: ["Oil"] })),
+    };
+    const read = filtersOf(record, "q");
+    expect(read.sectorL1).toEqual(["Energy"]);
+    expect(read.sectorL2).toEqual(["Oil"]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// K3-S (S6-C5b; C-S4-T5b-L3, phase-c-plan.md 3.7, C9a): the RV book writes no spread, so the range
+// is disabled with a fixed text. Fails first on every item.
+// ---------------------------------------------------------------------------------------------
+describe("K3-S: the '3Y spread' range", () => {
+  const TEXT = "The RV book has no spread; use 3Y DM.";
+  /** Where the fixed text is: in the element's words or in a title, aria-label or aria-description. */
+  const carries = (root: Element) =>
+    (root.textContent || "").includes(TEXT) ||
+    [root, ...root.querySelectorAll("*")].some((node) =>
+      ["title", "aria-label", "aria-description"].some((name) =>
+        (node.getAttribute(name) ?? "").includes(TEXT),
+      ),
+    );
+
+  it("(1) the chip is in the row and its editor's two bound inputs are disabled", async () => {
+    draw(one(), OPTIONS);
+    const { dialog } = await open("3Y spread");
+    const box = within(dialog);
+    expect(box.getByLabelText(/^3Y spread.* minimum$/)).toBeDisabled();
+    expect(box.getByLabelText(/^3Y spread.* maximum$/)).toBeDisabled();
+  });
+
+  it("(2) the editor holds exactly the fixed text, once", async () => {
+    draw(one(), OPTIONS);
+    const { dialog } = await open("3Y spread");
+    expect(within(dialog).getAllByText(TEXT)).toHaveLength(1);
+  });
+
+  describe("(3) a saved spread range", () => {
+    const saved: Filters = { ...NO_FILTERS, ranges: { spread: { min: "100", max: "200" } } };
+
+    it("is drawn as set, with its summary, and carries the fixed text", () => {
+      draw(one(), OPTIONS, saved);
+      const chip = screen.getByRole("button", { name: /^3Y spread:/ });
+      expect(chip.getAttribute("aria-label") ?? chip.textContent).toContain("100 to 200");
+      expect(carries(screen.getByRole("group", { name: "Filters" }))).toBe(true);
+    });
+
+    it("(pin: passes today) its reset removes the range and calls onChange without it", () => {
+      const { seen } = draw(one(), OPTIONS, saved);
+      fireEvent.click(screen.getByRole("button", { name: "Remove filter 3Y spread" }));
+      expect(seen.filters.ranges).toEqual({});
+      expect(seen.filters).toEqual(NO_FILTERS);
+    });
+  });
+
+  it("(4) (pin: passes today) the 3Y DM and 3Y yield editors are not disabled and do not hold the text", async () => {
+    for (const name of ["3Y DM", "3Y yield"]) {
+      draw(one(), OPTIONS);
+      const { chip, dialog } = await open(name);
+      const box = within(dialog);
+      expect(box.getByLabelText(new RegExp(`^${name}.* minimum$`))).not.toBeDisabled();
+      expect(box.getByLabelText(new RegExp(`^${name}.* maximum$`))).not.toBeDisabled();
+      expect(dialog.textContent).not.toContain(TEXT);
+      await close(dialog, chip);
+      cleanup();
     }
   });
 });
