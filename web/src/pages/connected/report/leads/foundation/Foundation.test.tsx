@@ -13,6 +13,7 @@ import {
   leadProps,
   relativeValueCp1Entry,
 } from "../fixtures/load";
+import { sourceControls, sourcesText } from "../fixtures/sourceNote";
 import { addRow, dropTable, edited, mixedPeriodsCp1, threePeriodCp1 } from "../fixtures/mutations";
 import { section, table } from "../../overview/rows.fixture";
 import { FoundationLead } from "./Foundation";
@@ -59,7 +60,8 @@ describe("the composition", () => {
     render(<FoundationLead {...leadProps(cp1Entry())} />);
     for (const name of ["Interest cover", "Debt stack", "EBITDA bridge"]) {
       const tile = screen.getByRole("region", { name });
-      expect(within(tile).getAllByRole("link", { name: /Source for/ }), name).toHaveLength(1);
+      // G-8: a tile with notes has a source button in place of the evidence link.
+      expect(sourceControls(tile), name).toHaveLength(1);
     }
   });
 
@@ -312,14 +314,15 @@ describe("a pro forma period beside the reported ones, and a period that cannot 
         line.getAttribute("data-segment"),
       ),
     ).toEqual(["Revenue", "EBITDA (Reported)", "Adjusted EBITDA", "Gross debt"]);
-    expect(count(tile.textContent, UNPLACED)).toBe(1);
+    // G-8: the note is read from the tile's source control, once.
+    expect(count(sourcesText(tile), UNPLACED)).toBe(1);
     const net = screen.getByRole("region", { name: "Net debt" });
     expect(net.querySelector("svg[data-strip]")?.getAttribute("aria-label")).toContain(
       "FY2023 5.17x, FY2024 4.88x, Current 6.02x",
     );
     // FY2023 and FY2024 are joined; "Current" is not joined to them.
     expect(net.querySelectorAll("[data-join]")).toHaveLength(1);
-    expect(count(net.textContent, UNPLACED)).toBe(1);
+    expect(count(sourcesText(net), UNPLACED)).toBe(1);
   });
 
   it("no text or aria-label of the lead has a doubled full stop, on any fixture or mutation", () => {

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { App } from "@/App";
 import type { LoadResult } from "@/data";
-import { edited, fixtureSlice, must } from "./slice/test-fixture";
+import { chartNote, edited, fixtureSlice, must } from "./slice/test-fixture";
 
 const ADDRESS = "#/library/transdigm/2025-06-30/evidence";
 const BASE = "#/model/transdigm/2025-06-30";
@@ -162,11 +162,11 @@ describe("Forecast page: what drives each case", () => {
         "Each FY26 assumption against the range seen over the past five years",
       ),
     ).toBeInTheDocument();
-    expect(
-      within(chart).getByText(
-        "Working capital days could not be set for FY26. No five-year range exists for aftermarket share, so no strip is drawn.",
-      ),
-    ).toBeInTheDocument();
+    // G-8: the chart note is read from its source control.
+    chartNote(
+      chart,
+      "Working capital days could not be set for FY26. No five-year range exists for aftermarket share, so no strip is drawn.",
+    );
     const rows = [...chart.querySelectorAll<HTMLElement>("[data-row]")];
     expect(
       rows.map((r) => [
@@ -353,14 +353,13 @@ describe("Forecast page: interest cover and EBITDA by case", () => {
 
   it("draws the basis lines under the charts", () => {
     renderAt(fixtureSlice());
-    expect(
-      within(figure(COVER)).getByText(
-        "Cash interest for FY23 was not split out, so the line breaks there. It is not joined across the gap.",
-      ),
-    ).toBeInTheDocument();
-    expect(
-      within(figure(PATHS)).getByText("Both cases start from the twelve months to June 2025."),
-    ).toBeInTheDocument();
+    // G-8: the chart note is read from its source control.
+    chartNote(
+      figure(COVER),
+      "Cash interest for FY23 was not split out, so the line breaks there. It is not joined across the gap.",
+    );
+    // G-8: the chart note is read from its source control.
+    chartNote(figure(PATHS), "Both cases start from the twelve months to June 2025.");
   });
 
   it("sets both on a whole row, because each table side has eight columns", () => {
@@ -410,11 +409,11 @@ describe("Forecast page: cash flow in FY26", () => {
         .map((li) => li.textContent),
     ).toEqual(["Total", "Cash out (minus)"]);
     expect(within(figure(WALK)).getByText("FY26, US$m")).toBeInTheDocument();
-    expect(
-      within(figure(WALK)).getByText(
-        "Other cash items were not forecast: the slot stays empty and is not counted as zero.",
-      ),
-    ).toBeInTheDocument();
+    // G-8: the chart note is read from its source control.
+    chartNote(
+      figure(WALK),
+      "Other cash items were not forecast: the slot stays empty and is not counted as zero.",
+    );
   });
 
   it("holds both cases in the table, n.a. for Other in both", () => {
