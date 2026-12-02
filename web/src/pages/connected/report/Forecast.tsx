@@ -4,7 +4,7 @@ import { orderPeriods } from "@/utils/periodOrder";
 import { Button } from "@/components/base/buttons/button";
 import { InlineLimitation } from "@/clean-sheet/Limitations";
 import { ArrowRight } from "@untitledui/icons";
-import { useState, type ReactNode } from "react";
+import { cloneElement, isValidElement, useState, type ComponentProps, type ReactNode } from "react";
 import { moduleName } from "../api";
 import { asOfDate } from "../runFigures";
 import { field, label } from "../layout";
@@ -26,8 +26,9 @@ import {
   forecastCaseLabel,
   gridOf,
 } from "../visuals/LegacyForecast";
-import { canCompareLeverage, LeveragePath } from "../visuals/ForecastPath";
+import { canCompareLeverage, LeveragePath, type PathNote } from "../visuals/ForecastPath";
 import { ForecastStatement } from "../visuals/ForecastStatement";
+import { withChartNotes } from "./leverageNotes";
 import { PublishedSource } from "./PublishedTrace";
 import {
   caseDriverGroup,
@@ -266,6 +267,31 @@ function forecastSources(
       </PublishedSource>
     );
   };
+}
+
+/**
+ * The net leverage chart's trace control carrying its notes (G-8): true caveats as limitations,
+ * missing-value sentences as gaps, and none twice (see `withChartNotes`).
+ */
+function leverageNoteTrace(base: ReactNode, notes: PathNote[], evidenceHref: string | undefined) {
+  const own = isValidElement<ComponentProps<typeof PublishedSource>>(base) ? base : undefined;
+  const context = own?.props.context ?? {
+    heading: "Net leverage path",
+    statement: "",
+    details: [],
+  };
+  const merged = withChartNotes(context, notes);
+  return own ? (
+    cloneElement(own, { context: merged })
+  ) : (
+    <PublishedSource
+      name="Net leverage path"
+      href={evidenceHref ?? "#evidence/summary"}
+      context={merged}
+    >
+      Forecast inputs
+    </PublishedSource>
+  );
 }
 
 type View = ReturnType<typeof buildReportView>;
@@ -640,6 +666,13 @@ function ModelTiles({
               leverage.measure
                 ? source("Net leverage path", { row: leverage.measure.label, case: "" })
                 : undefined
+            }
+            noteTrace={(notes) =>
+              leverageNoteTrace(
+                source("Net leverage path", { row: leverage.measure?.label ?? "", case: "" }),
+                notes,
+                evidenceHref,
+              )
             }
           />
         ) : (
