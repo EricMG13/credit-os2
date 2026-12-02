@@ -661,6 +661,7 @@ it("says a row with reported figures and no forecast period has no forecast peri
 });
 
 it("moves an axis period label that would print over a neighbour to another row, dropping none", () => {
+  // S3-T12: no column label is dropped
   // The real replay run's axis: reported years, two last-twelve-months periods, then the forecast.
   const labels = [
     "FY2023",
@@ -700,6 +701,7 @@ it("moves an axis period label that would print over a neighbour to another row,
   const names = shown.map((node) => node.getAttribute("data-axis-period"));
   expect([...names].sort()).toEqual([...labels].sort()); // S3-T12: no column label is dropped
   // Labels on one row stay clear of each other: 12 px mono text advances 7 px a character.
+  // S3-T12: no column label is dropped (the per-row clearance replaces the old thinning check)
   for (const row of byRow(shown)) {
     row.slice(1).forEach((b, at) => {
       const a = row[at];

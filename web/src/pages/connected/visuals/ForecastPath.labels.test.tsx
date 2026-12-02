@@ -28,7 +28,11 @@ function byRow(nodes: Element[]) {
   return [...rows.values()];
 }
 
-function drawAt(width: number) {
+function drawAt(
+  width: number,
+  periods: { label: string; group: string }[] = PERIODS,
+  schedule: PathSchedule = noSchedule,
+) {
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -42,14 +46,14 @@ function drawAt(width: number) {
   const measure = forecastMeasure(
     {
       cashflow: {
-        columns: PERIODS,
+        columns: periods,
         rows: [
           {
             label: NET,
             band: "Leverage",
             kind: "multiple",
             total: false,
-            cells: PERIODS.map((_, at) => ({
+            cells: periods.map((_, at) => ({
               status: "value",
               exact: String(6 - at / 4),
               display: `${String(6 - at / 4)}x`,
@@ -62,13 +66,14 @@ function drawAt(width: number) {
     /net debt \/ Adj EBITDA/,
   );
   return render(
-    <LeveragePath measure={measure} group="Base case" caseName="Base case" schedule={noSchedule} />,
+    <LeveragePath measure={measure} group="Base case" caseName="Base case" schedule={schedule} />,
   );
 }
 
-// Chart widths the page gives at 1024, 1280 and 1440 px (the tile is eight of twelve columns).
+// Chart widths at 1024, 1280 and 1440 px. 480 is the replay run's width at 1024 px (as in
+// ForecastPath.test.tsx); 680 and 780 are estimates, not measured from the page.
 for (const [page, width] of [
-  [1024, 520],
+  [1024, 480],
   [1280, 680],
   [1440, 780],
 ] as const) {
@@ -92,5 +97,60 @@ for (const [page, width] of [
     // The figure still fits: every label row sits inside the drawing's height.
     const height = Number(svg?.getAttribute("height"));
     for (const node of nodes) expect(Number(node.getAttribute("y"))).toBeLessThan(height);
+  });
+}
+
+const LINE = 12;
+const cell = (text: string, value: number | null, reason: string | null = null) => ({
+  text,
+  value,
+  reason,
+});
+
+// With the maturity lane under the axis, extra label rows must stay above the lane's highest text
+// and bar, and everything stays inside the drawing.
+for (const width of [480, 520, 680]) {
+  it(`S3-T12 keeps 16 axis periods clear of the maturity lane at ${String(width)} px`, () => {
+    const periods = [
+      ...cols("Fiscal year", ["FY2021", "FY2022", "FY2023", "FY2024"]),
+      ...cols("Last twelve months", ["LTM FY2024", "Prior LTM"]),
+      ...cols(
+        "Base case",
+        Array.from({ length: 10 }, (_, at) => `FY${String(2025 + at)}E`),
+      ),
+    ];
+    const { container } = drawAt(width, periods, {
+      years: [
+        { year: 2026, label: "FY2026", key: "FY2026", cell: cell("500", 500) },
+        {
+          year: 2027,
+          label: "FY2027",
+          key: "FY2027",
+          cell: cell("Not supplied: the schedule stops here", null, "the schedule stops here"),
+        },
+        { year: 2028, label: "FY2028", key: "FY2028", cell: cell("1,250", 1250) },
+      ],
+      offAxis: [],
+      unit: "US$m",
+    });
+    const svg = container.querySelector("svg[role='img']");
+    const height = Number(svg?.getAttribute("height"));
+    const axis = [...container.querySelectorAll("text[data-axis-period]")];
+    expect(axis).toHaveLength(periods.length);
+    const axisBottom = Math.max(...axis.map((node) => Number(node.getAttribute("y"))));
+    // Lane marks: text and bars drawn under the plot (the plot and its labels end at y 252).
+    const tops: number[] = [];
+    for (const node of svg?.querySelectorAll("text:not([data-axis-period]), rect") ?? []) {
+      const y = Number(node.getAttribute("y"));
+      if (!(y > 260)) continue;
+      tops.push(node.tagName === "text" ? y - LINE : y);
+    }
+    expect(tops.length).toBeGreaterThan(0);
+    expect(axisBottom + 4).toBeLessThanOrEqual(Math.min(...tops));
+    // Everything is inside the SVG height.
+    const bottoms = [...(svg?.querySelectorAll("text, rect, line") ?? [])].map((node) =>
+      Number(node.getAttribute("y") ?? node.getAttribute("y2") ?? 0),
+    );
+    expect(Math.max(...bottoms)).toBeLessThanOrEqual(height);
   });
 }
