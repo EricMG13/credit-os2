@@ -920,7 +920,6 @@ export function Forecast({
           cases={cases}
           current={current?.key}
           onSelect={setChosenCase}
-          periods={model ? modelPeriods(model) : []}
           basis={model ? basisItems(model, group, units, caseMode) : []}
           hasModel={Boolean(model)}
           caseFigure={
