@@ -90,6 +90,8 @@ No baseline reds; nothing registered from the baseline. Note: the section tests 
 
 ## Refactoring
 
-- KIND_START 121eebe8378fe41afa49de4a90b63e5912c33a82. Before-measurements on the owned files: ruff gate 46 findings
-  (`uv run ruff check --config tools/ruff-gate.toml <owned>`); jscpd 6 exact clones, 62 lines, 0.63% (threshold 3%);
+- KIND_START 121eebe8378fe41afa49de4a90b63e5912c33a82. Before-measurements on the owned files: ruff gate 45 findings
+  (`uv run ruff check --config tools/ruff-gate.toml <owned>`; 29 E501, 11 PLR0913, 2 PLR0912, 2 PLR0915, 1 PLR0911; corrected from
+  46 at 22:15Z: owned files, pyproject.toml and the gate config are identical between KIND_START and HEAD, and two validators
+  and the controller each measured 45, so 46 was a recording error); jscpd 6 exact clones, 62 lines, 0.63% (threshold 3%);
   `quality_gate.py --checks imports` 0 findings.
