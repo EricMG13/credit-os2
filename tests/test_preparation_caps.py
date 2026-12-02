@@ -191,9 +191,7 @@ def test_rv_quotes_reports_an_issue_not_an_exception(monkeypatch: pytest.MonkeyP
     report = rv_quotes.validate_rv_bytes("quotes.xlsx", over_cap(monkeypatch))
     assert report.issues
     # C-S4-T9 (coordinator): the RV problem names the typed reason
-    assert report.issues[0].problem.endswith(
-        "it is over the cell limit (3 cells counted, limit 2)"
-    )
+    assert report.issues[0].problem.endswith("it is over the cell limit (3 cells counted, limit 2)")
 
 
 def test_portfolio_export_book_raises_the_value_error_its_callers_handle(
