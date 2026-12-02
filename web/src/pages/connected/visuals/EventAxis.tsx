@@ -61,6 +61,8 @@ type Placed = {
   labelPx: number;
   /** An inside label starts this far right of its default so it clears the as-of rule. */
   shift: number;
+  /** A below label that must cross the as-of rule: it drops its background so the rule shows. */
+  crossed: boolean;
 };
 
 /** Text widths: measured on a canvas in the page's own fonts, estimated where there is no canvas. */
@@ -155,7 +157,7 @@ const overlaps = (a: Extent, b: Extent) =>
   a.left < b.right + LABEL_GAP_PX && b.left < a.right + LABEL_GAP_PX;
 
 /** A side, the width its label takes in the packing, and the most it may use before it truncates. */
-type Choice = { side: Side; label: number; max: number; shift: number };
+type Choice = { side: Side; label: number; max: number; shift: number; crossed?: boolean };
 
 /** Whether the as-of rule (a plot x, or null) would strike text drawn between `left` and `right`. */
 const struck = (rule: number | null, left: number, right: number) =>
@@ -191,8 +193,10 @@ function belowChoice(frame: Frame, wanted: number, plotPx: number, rule: number 
   const after = rule === null ? home : Math.ceil(rule + RULE_CLEAR_PX);
   const before = rule === null ? home : Math.floor(rule - RULE_CLEAR_PX) - label;
   const sides = end >= (rule ?? end) ? [after, before] : [before, after];
-  const left = clear ? home : (sides.find((at) => at >= 0 && at + label <= plotPx) ?? home);
-  return { side: "below", label, max: label, shift: Math.round(left - frame.startPx) };
+  const moved = sides.find((at) => at >= 0 && at + label <= plotPx);
+  const left = clear ? home : (moved ?? home);
+  const crossed = !clear && moved === undefined;
+  return { side: "below", label, max: label, shift: Math.round(left - frame.startPx), crossed };
 }
 
 /** The sides a label can take, best first, each with the room it has inside the plot. */
@@ -320,6 +324,7 @@ function stack(
         side: option.side,
         labelPx: option.max,
         shift: option.shift,
+        crossed: option.crossed === true,
       };
       (rows[row] ??= []).push({ extent: option.extent, frame, item });
       if (option.extra) (rows[row + 1] ??= []).push({ extent: option.extra, frame, item });
@@ -449,11 +454,13 @@ function EventLabel({
   side,
   px,
   shift,
+  crossed,
 }: {
   event: EventRecord;
   side: Side;
   px: number;
   shift: number;
+  crossed: boolean;
 }) {
   return (
     <span
@@ -464,7 +471,7 @@ function EventLabel({
         "pointer-events-none absolute flex items-baseline gap-1.5 overflow-hidden whitespace-nowrap",
         // A label beside its mark sits on the tile's own surface, so the as-of rule and the tick
         // lines pass behind its text, not through it.
-        side !== "inside" && "bg-surface-card",
+        side !== "inside" && !crossed && "bg-surface-card",
         side === "inside" && "top-1/2 left-1.5 -translate-y-1/2 text-caption",
         side === "below" && "top-[calc(50%+48px)] left-0 -translate-y-1/2 text-left",
         side === "left" && "top-1/2 right-full mr-1.5 -translate-y-1/2 flex-row-reverse text-right",
@@ -511,7 +518,7 @@ function EventButton({
   onFocus: () => void;
   onSelect: () => void;
 }) {
-  const { event, start, width, row, side, labelPx, shift } = item;
+  const { event, start, width, row, side, labelPx, shift, crossed } = item;
   const { date, precision, status, category } = event;
   const period = isPeriod(event);
   return (
@@ -553,7 +560,7 @@ function EventButton({
           <Mark category={category} />
         </span>
       )}
-      <EventLabel event={event} side={side} px={labelPx} shift={shift} />
+      <EventLabel event={event} side={side} px={labelPx} shift={shift} crossed={crossed} />
     </button>
   );
 }

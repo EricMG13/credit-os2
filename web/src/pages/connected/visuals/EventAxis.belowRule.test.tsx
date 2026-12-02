@@ -77,3 +77,25 @@ it("C-S2-EA: a below label already clear of the rule is unchanged", () => {
   expect(ruleX).not.toBeNull();
   expect(left).toBeCloseTo(without.left, 0);
 });
+
+it("C-S2-EA: a below label that fits on neither side of the rule stays whole at the bar end and drops its background", () => {
+  const without = draw(null);
+  cleanup();
+  const { label, left, ruleX } = draw("2026-11-15");
+  const width = Number.parseFloat(label?.style.maxWidth ?? "0");
+  // Wider than both the room left of the rule and the room right of it.
+  expect(width).toBeGreaterThan((ruleX ?? 0) - 4);
+  expect(width).toBeGreaterThan(PLOT - (ruleX ?? 0) - 4);
+  expect(label).toHaveAttribute("data-label-side", "below");
+  expect(label).toHaveTextContent("Synthetic maturity");
+  expect(label?.textContent).not.toContain("…");
+  expect(label).not.toHaveClass("bg-surface-card");
+  expect(left).toBeGreaterThanOrEqual(0);
+  expect(left + width).toBeLessThanOrEqual(PLOT + 1);
+  expect(without.label).toHaveClass("bg-surface-card");
+});
+
+it("C-S2-EA: a label moved clear of the rule keeps its background", () => {
+  const { label } = draw("2026-12-20");
+  expect(label).toHaveClass("bg-surface-card");
+});
