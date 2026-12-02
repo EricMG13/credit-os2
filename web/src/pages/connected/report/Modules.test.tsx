@@ -199,7 +199,7 @@ it("places a published zero and its confidence band in the module header with a 
   renderModule({ confidence: { value: 0, band: "Insufficient Information" } }, true);
   const header = within(screen.getByRole("region", { name: "Credit analysis" }));
   const score = within(header.getByRole("group", { name: "Confidence score" }));
-  expect(header.getByRole("group", { name: "Confidence score" })).toHaveTextContent("0 / 100");
+  expect(header.getByRole("group", { name: "Confidence score" })).toHaveTextContent("0"); // G-9: the ring gauge draws no "/ 100"
   expect(score.getByText("Insufficient Information")).toBeVisible();
   expect(screen.queryByText("Confidence score")).toBeNull();
   expect(header.getByText("Reported liquidity covers the next payment.")).toBeVisible();
@@ -212,7 +212,7 @@ it("shows the published confidence score with its band", () => {
   renderModule({ confidence: { value: 72, band: "Medium" } });
   const score = screen.getByRole("group", { name: "Confidence score" });
   expect(score).toHaveTextContent("72");
-  expect(score).toHaveTextContent("/ 100");
+  expect(score).not.toHaveTextContent("/ 100"); // G-9: the ring gauge draws no "/ 100"
   expect(score).toHaveTextContent("Medium");
   expect(
     within(score).getByRole("button", { name: "Show sources for the confidence score" }),
