@@ -3,6 +3,7 @@ import { creditTemperature, type CreditBands } from "@/utils/creditColour";
 import { displayNumber, fractionUnit } from "@/utils/displayNumber";
 import { moneyCode } from "@/utils/moneyNotation";
 import { periodLabel } from "@/utils/periodLabel";
+import { COVERAGE_COLUMNS, DEFAULT_COLUMN_KEYS } from "../coverageBento/columnChooser";
 import { moduleName } from "../api";
 import {
   factsOf,
@@ -25,6 +26,7 @@ import {
 } from "./coverageMath";
 import { commonest, groupStats, type GroupEntry, type GroupStats } from "./cohort";
 import { changeTrend as trendOf, type Trend } from "./direction";
+import { deskState, rvCellOf, RV_UNITS, sectorOf } from "./rvReply";
 
 /** The reply's own parts, read off `Coverage` (coverageData.ts holds them unexported). */
 export type Market = NonNullable<Coverage["market"]>;
@@ -355,23 +357,12 @@ export type Column = {
   measure?: Measure;
   delta?: string;
   agency?: keyof typeof AGENCY;
+  /** The RV book's canonical heading, for an `rv:` column that reads one cell of the 3Y instrument's row. */
+  rv?: string;
 };
 
-export const DEFAULT_COLUMNS = [
-  "issuer",
-  "sector",
-  "rating",
-  "mkt:dm",
-  `fact:${F_NET}`,
-  `delta:${F_NET}`,
-  `fact:${F_GROSS}`,
-  `delta:${F_GROSS}`,
-  `fact:${F_SECURED}`,
-  `delta:${F_SECURED}`,
-  `fact:${F_COVER}`,
-  `delta:${F_COVER}`,
-  "news",
-] as const;
+/** The fifteen default columns (3.5); the catalogue in `columnChooser.ts` owns the list. */
+export const DEFAULT_COLUMNS: readonly string[] = DEFAULT_COLUMN_KEYS;
 
 /**
  * What a reader is shown for each Coverage data field: its label, with the module's name added where
@@ -390,27 +381,58 @@ export function fieldNames(data: Coverage): ReadonlyMap<string, string> {
   );
 }
 
-/** Every column the chooser offers: fixed ones, each agency, the market fields, every Coverage data field. */
+/** The RV book's canonical heading each `rv:` column reads (3.5; the headings of fact 26). */
+const RV_HEADING: Readonly<Record<string, string>> = {
+  "rv:rating": "Rating",
+  "rv:delta-1m": "Δ1M",
+  "rv:margin": "Margin",
+  "rv:maturity": "Maturity",
+  "rv:bid": "Bid",
+  "rv:ask": "Ask",
+  "rv:delta-1d": "Δ1D",
+  "rv:delta-1w": "Δ1W",
+  "rv:delta-3m": "Δ3M",
+  "rv:delta-6m": "Δ6M",
+  "rv:delta-1yr": "Δ1YR",
+  "rv:delta-ytd": "ΔYTD",
+  "rv:loan-type": "Loan Type",
+  "rv:ranking": "Ranking",
+  "rv:public-private": "Public/Private",
+};
+/** The sector columns: one `sectorOf` fact each, not a cell of the instrument's row. */
+const SECTOR_IDS: readonly string[] = ["rv:bics", "rv:l3", "rv:sub-group"];
+
+const isDataColumn = (id: string) => id.startsWith("fact:") || id.startsWith("delta:");
+
+const AGENCY_IDS: Readonly<Record<string, keyof typeof AGENCY>> = {
+  "agency:moodys": "moodys",
+  "agency:sp": "sp",
+  "agency:fitch": "fitch",
+};
+
+/** A fixed column of the catalogue, with what `shownIn` reads for it. */
+function fixedColumn(item: (typeof COVERAGE_COLUMNS)[number]): Column {
+  const { key: id, header: label, numeric } = item;
+  const measure = MEASURES.find((found) => `mkt:${found.id}` === id)?.id;
+  const agency = id.startsWith("agency:") ? AGENCY_IDS[id] : undefined;
+  return {
+    id,
+    label,
+    numeric,
+    ...(measure ? { measure } : {}),
+    ...(agency ? { agency } : {}),
+    ...(Object.hasOwn(RV_HEADING, id) ? { rv: RV_HEADING[id] } : {}),
+  };
+}
+/** Every column the chooser offers: the fixed ones, then one fact and one change per Coverage data field, then News. */
 export function allColumns(data: Coverage): Column[] {
   const fields = dataFields(data);
   const names = fieldNames(data);
   const nameOf = (id: string, fallback: string) => names.get(id) ?? fallback;
-  const columns: Column[] = [
-    { id: "issuer", label: "Issuer", numeric: false },
-    { id: "rating", label: "Composite rating", numeric: false },
-    { id: "agency:moodys", label: "Moody's", numeric: false, agency: "moodys" },
-    { id: "agency:sp", label: "S&P", numeric: false, agency: "sp" },
-    { id: "agency:fitch", label: "Fitch", numeric: false, agency: "fitch" },
-    { id: "sector", label: "Sector", numeric: false },
-    { id: LIQUIDITY, label: "Liquidity", numeric: true },
-    ...MEASURES.map((item): Column => ({
-      id: `mkt:${item.id}`,
-      label: item.label,
-      numeric: true,
-      measure: item.id,
-    })),
-    { id: "mkt:price", label: "3Y price", numeric: true },
-    { id: "mkt:size", label: "3Y size", numeric: true },
+  const fixed = COVERAGE_COLUMNS.filter((item) => !isDataColumn(item.key) && item.key !== "news");
+  const news = COVERAGE_COLUMNS.filter((item) => item.key === "news");
+  return [
+    ...fixed.map(fixedColumn),
     ...fields.map((item): Column => ({
       id: `fact:${item.id}`,
       label: nameOf(item.id, item.label),
@@ -427,22 +449,13 @@ export function allColumns(data: Coverage): Column[] {
         delta: item.id,
         fieldLabel: item.label,
       })),
-    { id: "news", label: "News", numeric: true },
+    ...news.map(fixedColumn),
   ];
-  return columns;
 }
 
-export const columnLabel = (column: Column) => {
-  if (column.id === `fact:${F_NET}`) return "Net lev";
-  if (column.id === `fact:${F_COVER}`) return "Int cover";
-  if (column.id === `delta:${F_NET}`) return "Δ Net lev YoY";
-  if (column.id === `fact:${F_GROSS}`) return "Total lev";
-  if (column.id === `delta:${F_GROSS}`) return "Δ Total lev YoY";
-  if (column.id === `fact:${F_SECURED}`) return "Secured lev";
-  if (column.id === `delta:${F_SECURED}`) return "Δ Secured lev YoY";
-  if (column.id === `delta:${F_COVER}`) return "Δ Int cover YoY";
-  return column.label;
-};
+/** The heading a column is drawn under: the catalogue's where it lists the column, else the column's own. */
+export const columnLabel = (column: Column) =>
+  COVERAGE_COLUMNS.find((item) => item.key === column.id)?.header ?? column.label;
 
 const METRIC = {
   "net leverage": "netLeverage",
@@ -560,7 +573,14 @@ export type Shown = {
   rank?: Rank;
   /** The change a Δ column draws, read once. */
   delta?: Delta;
+  /** Why the cell is a dash, where it is one and a reason is owed; `trace` where the book's own gap has its source control. */
+  why?: { text: string; trace: boolean };
+  /** A grid row's stale mark: the row's sector is from a tab the desk kept (3.4, C3-Q6). Never set under a stale file. */
+  stale?: boolean;
 };
+
+/** The reason a book cell the desk reads as missing carries (3.5, L3: proposed). */
+export const NOT_SUPPLIED = "Not supplied in the RV book.";
 
 /** An exact fraction `n / d` with `d` positive: a figure to order by. */
 type Rank = { n: bigint; d: bigint };
@@ -572,6 +592,54 @@ const compareRank = (a: Rank, b: Rank): number => {
   const [x, y] = [a.n * b.d, b.n * a.d];
   return x < y ? -1 : x > y ? 1 : 0;
 };
+
+/** A dash with its reason, for a sector part the desk does not give (3.5; C-D3-3: a gap states its reason). */
+const noSector = (text: string): Shown => ({ text: "–", value: null, why: { text, trace: false } });
+
+/** L1/L2, L3 and Sub-Group: each one fact of `sectorOf` (3.5, PC-Q17). */
+function sectorShown(data: Reply, row: Row, id: string): Shown {
+  const view = sectorOf(data, row.issuer);
+  if (view.kind === "not known") {
+    return id === "rv:bics"
+      ? { text: "Sector not known", value: null }
+      : noSector("Sector not known.");
+  }
+  const desk = deskState(data);
+  // A stale file is marked on the strip, never beside a value; a kept tab is marked on its rows (C3-Q6).
+  const stale = view.stale && !(desk.kind === "read" && desk.stale);
+  if (id === "rv:bics") {
+    const text =
+      view.kind === "unclassified" ? "Unclassified" : view.l2 ? `${view.l1} · ${view.l2}` : view.l1;
+    return { text, value: null, stale };
+  }
+  if (id === "rv:l3") {
+    if (view.l3 === null)
+      return noSector(
+        view.kind === "unclassified" && !view.held
+          ? "The run states no sector."
+          : "The RV book gives no L3 for this issuer.",
+      );
+    return {
+      text:
+        view.kind === "unclassified" && view.l3From === "run" ? `Run sector: ${view.l3}` : view.l3,
+      value: null,
+    };
+  }
+  return view.kind === "known" && view.subGroup !== null
+    ? { text: view.subGroup, value: null }
+    : noSector("The RV book gives no Sub-Group for this issuer.");
+}
+
+/** One cell of the 3Y instrument's RV-book row, by the token rules of 3.5. */
+function rvShown(data: Reply, instrument: MarketInstrument, heading: string): Shown {
+  const found = rvCellOf(data, instrument, heading);
+  if (!found || "missing" in found.value)
+    return { text: "–", value: null, why: { text: NOT_SUPPLIED, trace: true } };
+  const { text, kind } = found.value;
+  if (kind === "number")
+    return { text: displayNumber(text, RV_UNITS[heading] ?? null, "grid"), value: dec(text) };
+  return { text: kind === "date" ? dateText(text) : text, value: null };
+}
 
 export function shownIn(data: Reply, row: Row, column: Column): Shown {
   const key = row.issuer.key;
@@ -603,10 +671,15 @@ export function shownIn(data: Reply, row: Row, column: Column): Shown {
     default:
   }
   if (column.agency) return { text: ratingValue(rating, column.agency) ?? "–", value: null };
-  if (column.id.startsWith("mkt:")) {
+  if (SECTOR_IDS.includes(column.id)) return sectorShown(data, row, column.id);
+  if (column.id.startsWith("mkt:") || column.rv !== undefined) {
     const instrument = threeYear(instrumentsOf(data.market, key));
+    if (!instrument) {
+      const text = dmMark(data, key).why;
+      return { text: "–", value: null, ...(text === null ? {} : { why: { text, trace: false } }) };
+    }
+    if (column.rv !== undefined) return rvShown(data, instrument, column.rv);
     const part = column.id.slice(4);
-    if (!instrument) return { text: "–", value: null };
     if (column.measure) {
       return {
         text: marketDrawn(instrument[column.measure], column.measure),
