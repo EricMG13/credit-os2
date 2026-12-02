@@ -226,8 +226,13 @@ it("keeps CP-8's bottom line and limitations off Overview, and points to Changes
   );
   expect(screen.queryByText("Leverage fell, and the credit view improved.")).toBeNull();
   const page = screen.getByRole("region", { name: "Overview" });
-  expect(page).toHaveTextContent("The forecast rests on one year of audited figures.");
+  // G-8: Overview draws no limitation text; CP-8's limitation is not among the run's rows.
+  expect(page).not.toHaveTextContent("The forecast rests on one year of audited figures.");
   expect(page).not.toHaveTextContent("The earlier run did not state gross debt.");
+  expect(within(page).getByRole("link", { name: "1 limitation" })).toHaveAttribute(
+    "href",
+    "#evidence/missing",
+  );
 });
 
 it("draws no module chart repeat on Overview, and the transmission map once on its own module page", async () => {

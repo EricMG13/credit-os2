@@ -26,7 +26,7 @@ export interface MetricTileProps {
 const WARM_BAND = /^(.+?)–(.+?) warm band$/;
 
 /** "warm: 5.5x to 7.0x band" for a warm band written "5.5x–7.0x warm band"; otherwise "<level>: <band>". */
-function temperatureName(level: "warm" | "hot", band: string): string {
+export function temperatureName(level: "warm" | "hot", band: string): string {
   const [, low, high] = (level === "warm" ? WARM_BAND.exec(band) : null) ?? [];
   return low !== undefined && high !== undefined
     ? `warm: ${low} to ${high} band`

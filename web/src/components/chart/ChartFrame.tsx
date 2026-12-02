@@ -1,5 +1,6 @@
 import { useContext, useEffect, useId, useState, type ReactNode } from "react";
 import { Segmented } from "@/components/kit/Segmented";
+import { PublishedSource } from "@/pages/connected/report/PublishedTrace";
 import { ChartPrintContext } from "./ChartPrintContext";
 
 type ChartView = "chart" | "table";
@@ -8,7 +9,7 @@ interface ChartFrameProps {
   title: string;
   /** The heading level: the one that follows the heading of the section the chart sits in. */
   as?: "h3" | "h4";
-  /** The basis of the figures, in small text under the chart. */
+  /** The basis of the figures, read from a source control in the chart's corner, not under it. */
   note?: string;
   /** A line under the title, saying what the chart shows; the figure is described by it. */
   subtitle?: string;
@@ -78,12 +79,28 @@ export function ChartFrame({
                 setView(key === "table" ? "table" : "chart");
               }}
             />
+            {note === undefined ? null : (
+              // G-8: no caveat under a chart; the note is read in the pane (or a local dialog).
+              <PublishedSource
+                href=""
+                name={title}
+                context={{
+                  heading: title,
+                  statement: "",
+                  details: [],
+                  notes: { basis: [note] },
+                }}
+              >
+                Chart basis
+              </PublishedSource>
+            )}
             {actions}
           </div>
         )}
       </div>
       {children(print ? "chart" : view)}
-      {note === undefined ? null : (
+      {print && note !== undefined && (
+        // Print has no pane to read the note in: its unit and qualification stay under the chart.
         <figcaption className="text-small text-text-secondary">{note}</figcaption>
       )}
     </figure>

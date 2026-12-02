@@ -15,6 +15,8 @@ export interface DataTableColumn<Row> {
   key: string;
   /** The heading text. */
   header: string;
+  /** Optional (S6 Q11): help for the heading, drawn as a tooltip and as its accessible description. */
+  help?: string;
   /** "end" right-aligns the heading and its cells. Default "start"; `numeric` implies "end". */
   align?: "start" | "end";
   /** A figure column: tabular numerals, right-aligned (§1.4). */
@@ -234,6 +236,7 @@ export function DataTable<Row>({
             id={column.key}
             isRowHeader={index === 0}
             label={column.header}
+            help={column.help}
             numeric={isEnd(column)}
             allowsSorting={column.sortable === true}
             className={cx(

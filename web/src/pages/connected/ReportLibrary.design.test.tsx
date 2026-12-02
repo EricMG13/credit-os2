@@ -585,44 +585,24 @@ describe("Overview credit view and run limitations", () => {
       /would watch the secured layer|Leverage is high; Liquidity covers/,
     );
 
-    const limits = screen.getByRole("region", { name: "What this run could not do" });
+    // G-8: the limitations are not drawn on the Overview; one link counts the reader's rows.
     const view = buildReportView(snapshot, "north", run);
-    expect(runLimitations(view, run)).toHaveLength(3);
-    // One recorded-limitation line per limitation, once; the blocked module is a well, not a line.
-    const wells = within(limits).getAllByRole("listitem");
-    const lineItems = wells.filter((item) => item.querySelector(":scope > p.reading-copy"));
-    expect(lineItems).toHaveLength(runLimitations(view, run).length);
-    // A module's first limitation is shown; its others are counted behind one named control.
-    const more = [...limits.querySelectorAll("details")];
-    expect(more).toHaveLength(1);
-    expect(more[0]?.querySelector("summary")).toHaveTextContent(/^1 more from /);
-    for (const details of more) details.open = true;
-    expect(within(limits).getByText("Cash is shown under Liquidity only.")).toBeVisible();
-    expect(within(limits).getByText("Lead limitation.")).toBeVisible();
-    expect(
-      within(limits).getByRole("link", { name: "Read this limitation in Evidence" }),
-    ).toBeVisible();
-    for (const line of lineItems)
-      expect(
-        within(line).getByRole("button", { name: /^Show sources for this limitation/ }),
-      ).toBeInTheDocument();
-    expect(within(limits).getByText("Not assessable")).toBeVisible();
-    expect(within(limits).queryByText(/Blocked limitation/)).toBeNull();
-    expect(limits.textContent).not.toMatch(/CP-/);
-    expect(screen.getAllByRole("heading", { name: "What this run could not do" })).toHaveLength(1);
+    const written = runLimitations(view, run);
+    expect(written).toHaveLength(3);
+    expect(screen.queryByRole("region", { name: "What this run could not do" })).toBeNull();
+    expect(screen.queryByText("Lead limitation.")).toBeNull();
+    expect(screen.getByRole("link", { name: /^\d+ limitations?$/ })).toHaveAttribute(
+      "href",
+      "#evidence/missing",
+    );
   });
 
   it("says so when no module recorded a limitation, and omits the list of other modules for a lone lead", async () => {
     const { snapshot } = overviewSnapshot([["CP-2", "Credit is stable.", []]]);
     useSnapshot(snapshot);
     await showOverview();
-    const limits = await screen.findByRole("region", { name: "What this run could not do" });
-    expect(
-      within(limits).getByText(
-        "No limitation is listed on this page for this run. Each module's page shows what it recorded.",
-      ),
-    ).toBeVisible();
-    expect(within(limits).queryByRole("listitem")).toBeNull();
+    // G-8: with no limitation recorded, nothing is drawn (nothing collected is not "0").
+    expect(screen.queryByRole("link", { name: /limitations?$/ })).toBeNull();
     expect(screen.queryByRole("region", { name: "Bottom line by module" })).toBeNull();
     expect(
       within(screen.getByRole("region", { name: "The call" })).getByText("Credit is stable."),
@@ -656,12 +636,11 @@ describe("Overview credit view and run limitations", () => {
     useSnapshot(snapshot);
     await showOverview();
     expect(screen.queryByText("Leverage is high.")).toBeNull();
-    const limits = screen.getByRole("region", { name: "What this run could not do" });
-    expect(within(limits).getByRole("link", { name: "Financial foundation" })).toHaveAttribute(
+    // G-8: an earlier-format summary limitation is one of the reader's rows, counted in the link.
+    expect(screen.getByRole("link", { name: "1 limitation" })).toHaveAttribute(
       "href",
-      "#modules/CP-1",
+      "#evidence/missing",
     );
-    expect(within(limits).getByText("The 2025 accounts are unaudited.")).toBeVisible();
-    expect(limits.textContent).not.toMatch(/No limitation is listed/);
+    expect(screen.queryByText("The 2025 accounts are unaudited.")).toBeNull();
   });
 });

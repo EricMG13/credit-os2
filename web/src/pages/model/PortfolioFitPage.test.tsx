@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { App } from "@/App";
 import type { LoadResult } from "@/data";
-import { edited, fixtureSlice, must } from "./slice/test-fixture";
+import { chartNote, edited, fixtureSlice, must } from "./slice/test-fixture";
 
 const ADDRESS = "#/library/transdigm/2025-06-30/evidence";
 const F = ["runs", 0, "portfolioFit"] as const;
@@ -142,11 +142,11 @@ describe("Portfolio fit page", () => {
         "Share of the portfolio after the proposed position; each limit on its own scale",
       ),
     ).toBeInTheDocument();
-    expect(
-      within(chart).getByText(
-        "No country limit is set (limit n.a.). Exposure to subordinated debt was not measured, so no bar is drawn.",
-      ),
-    ).toBeInTheDocument();
+    // G-8: the chart note is read from its source control.
+    chartNote(
+      chart,
+      "No country limit is set (limit n.a.). Exposure to subordinated debt was not measured, so no bar is drawn.",
+    );
     for (const [label, exposure, limit] of LIMIT_TEXTS) {
       const column = must(chart.querySelector<HTMLElement>(`[data-column="${label}"]`));
       expect(column.querySelector("[data-exposure]")?.textContent).toBe(exposure);
@@ -228,9 +228,8 @@ describe("Portfolio fit page", () => {
     expect(
       within(chart).getByText("Latest twelve months, one mark per issuer held"),
     ).toBeInTheDocument();
-    expect(
-      within(chart).getByText("Holdings are shown without names in this sample."),
-    ).toBeInTheDocument();
+    // G-8: the chart note is read from its source control.
+    chartNote(chart, "Holdings are shown without names in this sample.");
     expect(
       within(chart).getByText(
         "Not plotted: Holding J (EBITDA margin n.a.), Holding K (net leverage n.a.).",
@@ -264,11 +263,11 @@ describe("Portfolio fit page", () => {
     expect(
       within(chart).getByText("The issuer against the range across holdings"),
     ).toBeInTheDocument();
-    expect(
-      within(chart).getByText(
-        "The issuer has the highest margin held and sits near the top of the leverage range. Its spread is missing because the pricing comparison failed.",
-      ),
-    ).toBeInTheDocument();
+    // G-8: the chart note is read from its source control.
+    chartNote(
+      chart,
+      "The issuer has the highest margin held and sits near the top of the leverage range. Its spread is missing because the pricing comparison failed.",
+    );
     for (const text of [
       "Holdings: 2.4x to 6.8x",
       "Holdings: 1.6x to 6.2x",

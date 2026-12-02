@@ -346,7 +346,8 @@ it("places all four recorded cases between the conditional base qualification an
   );
   // Every case is in the header's switch; the selected one's figure, description and reason
   // are drawn under it.
-  const buttons = within(screen.getByRole("group", { name: "Case" })).getAllByRole("button");
+  // G-10: case chips are radios (ToggleChips), not Segmented buttons.
+  const buttons = within(screen.getByRole("radiogroup", { name: "Case" })).getAllByRole("radio");
   expect(buttons).toHaveLength(5);
   expect(screen.queryByText("Two cases")).toBeNull();
   const cards = buttons
@@ -373,9 +374,10 @@ it("places all four recorded cases between the conditional base qualification an
   for (const card of cards) expect(card).not.toContain("Base case is a conditional illustration.");
   // The full scope is a visible list, not behind a closed disclosure.
   expect(limit.closest("details")).toBeNull();
+  // S2 choice: ForecastHeader chip text is the case's full name (S2 report open item)
   expect(buttons.map((node) => node.textContent)).toEqual([
-    "Base",
-    "Upside",
+    "Base case",
+    "Upside case",
     "Downside shock",
     "Downside drivers",
     "All",
@@ -730,7 +732,8 @@ it("tells the reader when the cases share no period, instead of drawing blank co
   // Each case keeps its own figure, selected in the header's switch.
   const caseItem = (name: string) => {
     fireEvent.click(
-      within(screen.getByRole("group", { name: "Case" })).getByRole("button", {
+      // G-10: case chips are radios (ToggleChips), not Segmented buttons.
+      within(screen.getByRole("radiogroup", { name: "Case" })).getByRole("radio", {
         name: name,
       }),
     );
