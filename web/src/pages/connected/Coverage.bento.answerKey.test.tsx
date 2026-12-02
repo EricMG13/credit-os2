@@ -257,10 +257,19 @@ describe("K4-8: a saved screen changes neither the layout nor the depth (brief)"
     },
     notify: { membership: false, levels: [], news: false },
   };
+  // Heading label with every [hidden] descendant (the help span) excluded.
+  const headingName = (head: Element): string => {
+    const copy = head.cloneNode(true) as Element;
+    copy.querySelectorAll("[hidden]").forEach((node) => {
+      node.remove();
+    });
+    return copy.textContent;
+  };
+  // names, not textContent: L-S2b puts help text in the heading (B1h-1)
   const headings = () =>
     within(screen.getByRole("region", { name: "Coverage grid" }))
       .getAllByRole("columnheader")
-      .map((head) => head.textContent);
+      .map((head) => headingName(head));
   const stressedChip = () => screen.findByRole("button", { name: "Stressed" });
 
   it("(a) pressing it leaves every card where it was, Compact, with the columns and the chip pressed", async () => {
