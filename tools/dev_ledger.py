@@ -352,8 +352,10 @@ def set_budget(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     """Record a run's total cap and raise the shared project cap to cover it.
 
     The ledger checks both the run and project caps, so a metered budget must set both.
-    The project cap only ever rises here (a shared ceiling cannot be silently lowered past
-    other runs); the run cap is set exactly. Units are the run's cost unit (USD thousandths
+    Neither cap may drop below what it already covers: the run cap not below that run's
+    committed spend, the project cap not below the project-wide committed spend (a shared
+    ceiling cannot be silently lowered past other runs). A cap at or above committed may
+    still be lowered. Units are the run's cost unit (USD thousandths
     for metered dispatch). The API key stays in the launcher environment, never here.
     """
     if args.cap < 0 or args.project_cap < 0:
@@ -361,19 +363,29 @@ def set_budget(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     if args.project_cap < args.cap:
         raise ValueError("project cap must be at least the run cap")
     db.execute("BEGIN IMMEDIATE")
-    row = db.execute("SELECT revision FROM runs WHERE id=?", (args.run,)).fetchone()
-    if row is None:
-        raise ValueError("unknown run")
-    db.execute("UPDATE runs SET cap=? WHERE id=?", (args.cap, args.run))
-    db.execute("UPDATE project_limits SET cap=?, workers=workers WHERE id=1", (args.project_cap,))
-    event(
-        db,
-        args.run,
-        f"budget:{args.run}",
-        "budget",
-        {"cap": args.cap, "project_cap": args.project_cap},
-    )
-    db.commit()
+    try:
+        row = db.execute("SELECT revision FROM runs WHERE id=?", (args.run,)).fetchone()
+        if row is None:
+            raise ValueError("unknown run")
+        for label, cap, run in (("run", args.cap, args.run), ("project", args.project_cap, None)):
+            committed = committed_spend(db, run)
+            if cap < committed:
+                raise ValueError(f"{label} cap {cap} is below the committed spend {committed}")
+        if db.execute("SELECT 1 FROM project_limits WHERE id=1").fetchone() is None:
+            raise ValueError("no project limits recorded; start a run first")
+        db.execute("UPDATE runs SET cap=? WHERE id=?", (args.cap, args.run))
+        db.execute("UPDATE project_limits SET cap=? WHERE id=1", (args.project_cap,))
+        event(
+            db,
+            args.run,
+            f"budget:{args.run}",
+            "budget",
+            {"cap": args.cap, "project_cap": args.project_cap},
+        )
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
     emit({"ok": True, "run": args.run, "cap": args.cap, "project_cap": args.project_cap})
 
 
@@ -546,16 +558,24 @@ def reconcile_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     emit({"ok": True, "reconciled": args.id, "actual": args.actual})
 
 
+def committed_spend(db: sqlite3.Connection, run: str | None) -> int:
+    """Spend already committed: settled where settled, else reserved (all runs when run is None)."""
+    row = db.execute(
+        "SELECT coalesce(sum(coalesce(settled, reserved)), 0) FROM attempts "
+        "WHERE ? IS NULL OR run=?",
+        (run, run),
+    ).fetchone()
+    return int(row[0])
+
+
 def capacity_available(
     db: sqlite3.Connection, cap: int, workers: int, reserve: int, run: str | None
 ) -> bool:
-    usage = db.execute(
-        """SELECT count(*) FILTER (WHERE state='active') AS active,
-           coalesce(sum(coalesce(settled, reserved)), 0) AS committed
-           FROM attempts WHERE ? IS NULL OR run=?""",
+    active = db.execute(
+        "SELECT count(*) FROM attempts WHERE state='active' AND (? IS NULL OR run=?)",
         (run, run),
-    ).fetchone()
-    return int(usage["active"]) < workers and int(usage["committed"]) + reserve <= cap
+    ).fetchone()[0]
+    return int(active) < workers and committed_spend(db, run) + reserve <= cap
 
 
 APPROVAL_MISMATCH = "attempt must use the approved spec and plan"
