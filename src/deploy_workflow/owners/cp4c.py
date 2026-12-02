@@ -1936,6 +1936,7 @@ def _t4e3(b: _Book, run: _Run) -> None:
     name = run.ctx.cp2a.fact(f"T2B.1.{row}.name")
     decline = run.ctx.cp2a.fact(f"T2B.1.{row}.ebitda_decline")
     cp1_ebitda = _cp1_ebitda(run.cp1["ebitda"], run.basis)
+    stated = run.ctx.cp2a.base_period(row)  # P05-Q24: the period CP-2A states, as T4E.1 prints
     for v in run.sub.valuation:
         r, val = v.case_id, run.values[v.case_id]
         f = val.source.fact
@@ -2018,7 +2019,7 @@ def _t4e3(b: _Book, run: _Run) -> None:
                     decline.amount,
                     "percent",
                     f"Copy of CP-2A {decline.fact_id}",
-                    period=run.basis.ltm_period,
+                    period=stated,
                     value_class=decline.value_class,
                     derives=(f"cp2a:{decline.fact_id}",),
                     keep_lineage=True,
@@ -2029,7 +2030,7 @@ def _t4e3(b: _Book, run: _Run) -> None:
                     "CP-2A EBITDA decline",
                     "percent",
                     _upstream_reason(decline),
-                    period=run.basis.ltm_period,
+                    period=stated,
                     status=_copy_status(decline),
                 )
         else:

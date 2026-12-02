@@ -180,7 +180,9 @@ def _claim(cid: str, name: str, kind: str, src: str, row: str | None = None) -> 
 
 
 def _submission(
-    claims: tuple[c.ClaimClass, ...], plan_rows: list[tuple[str, str]]
+    claims: tuple[c.ClaimClass, ...],
+    plans: list[list[tuple[str, str]]],
+    fulcrum: tuple[str, str, str] = ("c02", "c02", "c02"),
 ) -> c.RestructuringSubmission:
     def val(i: int, case: str, yr: str, m: str) -> c.Valuation:
         return c.Valuation(
@@ -202,7 +204,7 @@ def _submission(
     ful = tuple(
         c.FulcrumJudgment(
             case_id=f"v{i:02d}",
-            class_ids=("c02",),
+            class_ids=(fulcrum[i - 1],),
             rationale="r",
             category="Analyst Interpretation",
             limitation=None,
@@ -212,7 +214,7 @@ def _submission(
     plan = tuple(
         c.PlanJudgment(
             case_id=f"v{i:02d}",
-            treatments=tuple(c.Treatment(class_id=a, treatment=t) for a, t in plan_rows),
+            treatments=tuple(c.Treatment(class_id=a, treatment=t) for a, t in plans[i - 1]),
             rationale="r",
             category="Analyst Interpretation",
             limitation=None,
@@ -234,7 +236,7 @@ def _submission(
 def _inputs(
     ctx: c.Cp4cContext, claims: tuple[c.ClaimClass, ...], plan_rows: list[tuple[str, str]]
 ) -> c.Cp4cInputs:
-    return c.Cp4cInputs(context=ctx, submission=_submission(claims, plan_rows))
+    return c.Cp4cInputs(context=ctx, submission=_submission(claims, [plan_rows] * 3))
 
 
 def test_q28_two_classes_on_one_row_are_refused() -> None:
@@ -254,3 +256,24 @@ def test_q28_two_classes_on_one_row_are_refused() -> None:
     assert [x for x in dup if "same row" in x] == [
         "claims[2]: c03 cites the same row as c02 (financial page:4 Trade payables)"
     ]
+
+
+def test_q24_copied_decline_keeps_the_period_cp2a_states() -> None:
+    stated = "LTM Q3 25: 2024-10-01 to 2025-09-30"
+    c1 = _claim("c01", "Term loan", "secured_debt", "cp1_total_debt")
+    c2 = _claim("c02", "Trade creditors", "unsecured_trade", "source_row", "Trade payables")
+    paid = [("c01", "Paid in full"), ("c02", "Paid in full"), ("equity", "Equity retained")]
+    cut = [
+        ("c01", "Receives reorganised equity"),
+        ("c02", "No recovery"),
+        ("equity", "No recovery"),
+    ]
+    sub = _submission((c1, c2), [paid, cut, cut], ("equity", "c01", "c01"))
+    ctx = _ctx(cp2a=_cp2a(stated))
+    assert B.ltm_period != stated
+    result = c.compute(c.Cp4cInputs(context=ctx, submission=sub))
+    cells = {x.fact.fact_id: x.fact for x in result.cells}
+    copied = cells["T4E.3.v02.ebitda_decline"]
+    assert cells["T4E.1.u_cp2a.basis"].text == f"Base period {stated}"
+    assert copied.period == stated
+    assert copied.amount == D("0.25")
