@@ -59,3 +59,10 @@ Plain summary (quality): the owned engine code is mostly sound against its oracl
 - a pro forma period's cash or facility balance stood in for a missing or later reported one.
 
 Everything else is Low or Info. Six owner decisions are listed above.
+
+## Kind 2: refactoring (start)
+
+KIND_START = 4ba33b962 (code identical to 24a7fbf45). Before-measurements on the owned set:
+- `node web/node_modules/jscpd/run-jscpd.js --threshold 3 --format python <owned>`: exit 0; 4 clones, 38 duplicated lines (0.34%), 237 tokens, 42 files, 11,117 lines.
+- `uv run ruff check --config tools/ruff-gate.toml <owned> --statistics`: exit 1; 18 findings (10 PLC0414, 3 PLR0913, 2 ISC004, 1 PLR0912, 1 PLR0911, 1 I001).
+- `uv run python tools/quality_gate.py --checks imports`: exit 0.
