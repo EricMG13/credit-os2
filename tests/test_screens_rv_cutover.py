@@ -637,3 +637,107 @@ def test_two_evaluators_write_the_cut_over_once_and_the_screen_once(
     assert _pass(two, reply) == 0 and _pass(one, reply) == 0  # nothing new: no second note
     assert _pass(one, _read(["a", "b"], ["a", "b"], {"a": "BB", "b": "BB"})) == 1
     assert _told(one) == ["B entered S"]
+
+
+# ---- T5b review: three guards no test pinned
+
+
+def _cut_over_rows(folder: Path) -> list[tuple[int, str]]:
+    with closing(sqlite3.connect(folder / "screens.db")) as db:
+        return [(r[0], r[1]) for r in db.execute("SELECT id, pending FROM market_cut_over")]
+
+
+def test_a_rejected_write_adds_no_marks_so_the_issuers_first_matched_read_stays_silent(
+    tmp_path: Path,
+) -> None:
+    s1 = _new_store(tmp_path, _screen(rating=BB_SCREEN))
+    unmatched = _read(["a", "b"], ["a"], {"a": "BB", "b": "BB"})
+    _pass(s1, unmatched)
+    _pass(s1, unmatched)
+    s2 = Store(tmp_path)
+    (i1,), m1 = s1.evaluation_inputs()
+    (i2,), m2 = s2.evaluation_inputs()
+    matched = _read(["a", "b"], ["a", "b"], {"a": "BB", "b": "BB"})
+
+    def adds(reply: dict[str, Any], marks: MarketMarks) -> MarketMarks:
+        names = {i["key"] for i in reply["issuers"]}
+        return MarketMarks(
+            frozenset(names) if marks.pending is None else None,
+            frozenset(screens._matched(reply, names)),
+        )
+
+    later = NOW.replace(minute=1)
+    state2, notes2 = screens.evaluate(i2["screen"], unmatched, {}, i2["baseline"], later, m2)
+    args2 = (i2["screen"]["id"], i2["revision"], state2, notes2, NOW, adds(unmatched, m2))
+    assert s2.record_evaluation(*args2)  # E2 wins: b stays unmatched
+    state1, notes1 = screens.evaluate(i1["screen"], matched, {}, i1["baseline"], NOW, m1)
+    args1 = (i1["screen"]["id"], i1["revision"], state1, notes1, NOW, adds(matched, m1))
+    assert not s1.record_evaluation(*args1)  # E1 is stale: rejected
+    assert _marks(s1).matched == {"a"}  # the rejected write added no mark for b
+    assert _pass(s1, matched) == 0  # b's first matched pass: silent
+    assert _told(s1) == []
+
+
+@pytest.mark.parametrize("market", [None, {"readAt": None, "matched": [], "issuers": {}}])
+def test_a_pass_with_no_market_read_makes_no_cut_over_and_a_later_read_makes_it(
+    tmp_path: Path, market: dict[str, Any] | None
+) -> None:
+    store = _new_store(tmp_path, _screen(ranges={LEV: {"min": None, "max": "4.0"}}))
+    _add(store, _screen(rating=BB_SCREEN), "M")
+    facts = [_fact(LEV, "a", "3.0"), _fact(LEV, "b", "3.0")]
+    assert _pass(store, _reply(facts, market=market)) == 0
+    # the non-market screen was written, the market one skipped for want of a read
+    written = sorted(i["baseline"] is not None for i in store.to_evaluate())
+    assert written == [False, True]
+    assert _cut_over_rows(tmp_path) == []
+    assert _marks(store).pending is None
+    read = _read(["a", "b", "c"], ["a"], {"a": "BB", "b": "BB", "c": "BB"})
+    _pass(store, read)  # the range screen tells c (a non-market change); the cut-over is the point
+    assert _marks(store).pending == {"a", "b", "c"}
+
+
+@pytest.mark.parametrize("round_", range(5))
+def test_the_cut_over_row_is_write_once_when_two_evaluators_publish_different_issuers(
+    tmp_path: Path, round_: int
+) -> None:
+    one = _new_store(tmp_path, _screen(rating=BB_SCREEN))
+    two_id = _add(one, _screen(rating=BB_SCREEN), "T")
+    (first,) = (i for i in one.to_evaluate() if i["screen"]["id"] != two_id)
+    one_id = first["screen"]["id"]
+    _pass(one, _read(["a", "b"], ["a"], {"a": "BB", "b": "BB"}))
+    _strip(tmp_path)
+    _forget_marks(tmp_path)
+    two = Store(tmp_path)
+    replies = {
+        "one": _read(["a", "b"], ["a"], {"a": "BB", "b": "BB"}),
+        "two": _read(["a", "c"], ["a"], {"a": "BB", "c": "BB"}),
+    }
+    # Each evaluator reads the store, then commits a different screen after the barrier, so
+    # both pass their baseline check and both carry the cut-over; the first to commit wins.
+    work = {"one": (one, one_id), "two": (two, two_id)}
+    gate = threading.Barrier(2, timeout=5)
+    order: list[str] = []
+    lock = threading.Lock()
+
+    def run(name: str) -> None:
+        store, screen_id = work[name]
+        listed, marks = store.evaluation_inputs()
+        item = next(i for i in listed if i["screen"]["id"] == screen_id)
+        reply = replies[name]
+        state, notes = screens.evaluate(item["screen"], reply, {}, item["baseline"], NOW, marks)
+        names = {i["key"] for i in reply["issuers"]}
+        adds = MarketMarks(frozenset(names), frozenset(screens._matched(reply, names)))
+        gate.wait()
+        with lock:
+            assert store.record_evaluation(screen_id, item["revision"], state, notes, NOW, adds)
+            order.append(name)
+
+    threads = [threading.Thread(target=run, args=(n,)) for n in work]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join(10)
+    assert len(order) == 2
+    (row,) = _cut_over_rows(tmp_path)
+    winner = {"one": {"a", "b"}, "two": {"a", "c"}}[order[0]]
+    assert set(json.loads(row[1])) == winner  # the second committer did not replace it
