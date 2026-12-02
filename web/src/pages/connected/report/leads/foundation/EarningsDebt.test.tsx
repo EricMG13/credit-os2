@@ -40,8 +40,20 @@ function everything(tile: HTMLElement) {
   return [tile.textContent, ...labels].join(" ");
 }
 
+// G-7: the change badges (their text and their sentence) are the one place a change is written.
+function withoutBadges(tile: HTMLElement) {
+  const copy = tile.cloneNode(true) as HTMLElement;
+  // The table view's change column holds the same badge text, without its period tag.
+  for (const badge of copy.querySelectorAll("[data-tone], table")) badge.remove();
+  return copy;
+}
+
 function noAnalysis(tile: HTMLElement) {
-  const text = everything(tile);
+  // The figure's reading repeats each badge's sentence ("rose 20.6% year on year, better").
+  const text = everything(withoutBadges(tile)).replace(
+    /\b(?:rose|fell|was unchanged,) [^,;]*? year on year(?:, (?:better|worse))?/gu,
+    "",
+  );
   expect(text).not.toMatch(/÷|deriv|growth|%/i);
   expect(text).not.toMatch(/\b(rose|fell)\b/);
   expect(text).not.toMatch(/ while /);
@@ -106,30 +118,34 @@ describe("Earnings and debt: the accepted handoff, FY2023 and FY2024", () => {
     expect(tile.textContent).toContain("FY2024 gross debt");
   });
 
-  it("writes only the exact change of each stated measure, with better or worse from the owner's table", () => {
+  // G-7: a change is the kit badge (percent for money, from changeText), the tone on the badge not in words.
+  it("writes only the exact change of each stated measure as a badge, the tone from the owner's table", () => {
     const tile = draw();
-    const changes = [...tile.querySelectorAll("[data-part=change]")].map((t) => t.textContent);
-    expect(changes).toEqual(["+1,355", "+665", "+778", "+5,130"]);
-    const notes = [...tile.querySelectorAll("[data-part=note]")].map((t) => t.textContent);
-    // Reported EBITDA is not in the owner's table: direction only.
-    expect(notes).toEqual(["up, better", "up", "up, better", "up, worse"]);
+    const badges = [...tile.querySelectorAll("[data-part=badge] [data-tone]")].map((t) => [
+      t.textContent,
+      t.getAttribute("data-tone"),
+    ]);
+    // Reported EBITDA is not in the owner's table: grey.
+    expect(badges).toEqual([
+      ["+20.6% YoY", "better"],
+      ["+21.1% YoY", "none"],
+      ["+22.9% YoY", "better"],
+      ["+26.0% YoY", "worse"],
+    ]);
+    expect(tile.querySelectorAll("[data-part=change], [data-part=note]")).toHaveLength(0);
   });
 
-  it("draws total debt / EBITDA with the overview Slope, the stated change and the owner's worse", () => {
+  // G-7: the tone is the badge's, the Slope's marks are neutral, the legend names no better or worse.
+  it("draws total debt / EBITDA with the overview Slope and the stated change as a badge", () => {
     const tile = draw();
     const lev = tile.querySelector("[data-leverage]") as HTMLElement;
-    const slope = within(lev).getByRole("img");
-    expect(slope.getAttribute("aria-label")).toBe(
-      "Total debt / EBITDA on its own scale: FY2023 6.27x, FY2024 6.53x, +0.26x, worse.",
-    );
+    const slope = lev.querySelector("svg[role=img]") as SVGElement;
     expect(slope.textContent).toContain("6.27x");
     expect(slope.textContent).toContain("6.53x");
-    // The Slope's last segment and dot take the signal colour for a worse move.
-    expect(slope.querySelector(".stroke-worse-mark")).not.toBeNull();
-    expect(lev.querySelector("[data-change]")?.textContent).toBe("+0.26x · worse");
+    expect(slope.querySelector(".stroke-worse-mark")).toBeNull();
+    expect(lev.querySelector("[data-change]")?.textContent).toBe("+0.26x YoY");
     expect(lev.querySelector("[data-tone]")?.getAttribute("data-tone")).toBe("worse");
-    expect(lev.querySelector("[data-change] [data-tone]")).toHaveClass("text-worse-mark");
-    expect(tile.textContent).toContain("Leverage, worse");
+    expect(tile.textContent).not.toMatch(/Leverage, (?:worse|better)/);
   });
 
   it("prints the basis line from the leverage table's own cell, without the page citation", () => {
@@ -153,11 +169,12 @@ describe("Earnings and debt: the accepted handoff, FY2023 and FY2024", () => {
       .map((row) => [...row.querySelectorAll("th, td")].map((cell) => cell.textContent));
     expect(rows).toEqual([
       ["Measure", "FY2023", "FY2024", "Change, FY2023 → FY2024"],
-      ["Revenue", "6,585", "7,940", "+1,355, up, better"],
-      ["EBITDA (Reported)", "3,148", "3,813", "+665, up"],
-      ["Adjusted EBITDA", "3,395", "4,173", "+778, up, better"],
-      ["Gross debt", "19,750", "24,880", "+5,130, up, worse"],
-      ["Total debt / EBITDA", "6.27x", "6.53x", "+0.26x, worse"],
+      // G-7: the change column is the badge's text; the tone words are the badge's.
+      ["Revenue", "6,585", "7,940", "+20.6%"],
+      ["EBITDA (Reported)", "3,148", "3,813", "+21.1%"],
+      ["Adjusted EBITDA", "3,395", "4,173", "+22.9%"],
+      ["Gross debt", "19,750", "24,880", "+26.0%"],
+      ["Total debt / EBITDA", "6.27x", "6.53x", "+0.26x"],
     ]);
   });
 });
@@ -201,7 +218,8 @@ describe("Earnings and debt: other real handoffs", () => {
     expect(tile.querySelector("[data-basis]")?.textContent).toBe(
       "Carrying-value debt divided by issuer unadjusted EBITDA 3813 US$m; October distribution excluded.",
     );
-    expect(tile.querySelector("[data-change]")?.textContent).toBe("+0.26x · worse");
+    // G-7: the change is the badge, its tone not a word beside it.
+    expect(tile.querySelector("[data-change]")?.textContent).toBe("+0.26x YoY");
     noAnalysis(tile);
   });
 });
@@ -245,9 +263,8 @@ describe("Earnings and debt: three or more periods, gaps and absences", () => {
     expect(lev.querySelector("[data-gap-reason]")?.textContent).toBe(
       "FY2022: Not supplied: outside the comparison scope",
     );
-    expect(lev.querySelector("[data-change]")?.textContent).toBe(
-      "+0.26x · worse · FY2023 → FY2024",
-    );
+    // G-7: the badge, then the pair it compares.
+    expect(lev.querySelector("[data-change]")?.textContent).toBe("+0.26x YoYFY2023 → FY2024");
     noAnalysis(tile);
   });
 
@@ -278,8 +295,9 @@ describe("Earnings and debt: three or more periods, gaps and absences", () => {
     );
     // The dumbbell writes a wrapped reason one line per text.
     expect(reasonsOf(tile).join(" ")).toBe("FY2024: Not supplied: not extracted");
-    const changes = [...tile.querySelectorAll("[data-part=change]")].map((t) => t.textContent);
-    expect(changes).toEqual(["+1,355", "+665", "+778"]);
+    // G-7: a change is a badge; the gross debt row has none.
+    const changes = [...tile.querySelectorAll("[data-part=badge]")].map((t) => t.textContent);
+    expect(changes).toEqual(["+20.6% YoY", "+21.1% YoY", "+22.9% YoY"]);
   });
 
   it("omits the basis line when the leverage table states none, and screens a cited one", () => {
@@ -420,13 +438,14 @@ describe("a change prints only a year apart (L2)", () => {
   };
   it("prints FY2023 → FY2024 as a change, with the owner's word", () => {
     const tile = draw();
-    expect([...tile.querySelectorAll("[data-part=change]")].map((t) => t.textContent)).toEqual([
-      "+1,355",
-      "+665",
-      "+778",
-      "+5,130",
+    // G-7: the change is the kit badge; the tone is its data-tone, not a word.
+    expect([...tile.querySelectorAll("[data-part=badge]")].map((t) => t.textContent)).toEqual([
+      "+20.6% YoY",
+      "+21.1% YoY",
+      "+22.9% YoY",
+      "+26.0% YoY",
     ]);
-    expect(tile.querySelector("[data-change]")?.textContent).toBe("+0.26x · worse");
+    expect(tile.querySelector("[data-change]")?.textContent).toBe("+0.26x YoY");
   });
   it("prints each stated figure with its period and no change for FY2022 → FY2024", () => {
     const tile = draw(twoYearsApart());
@@ -509,18 +528,17 @@ describe("the head: caption and legend (N4, N8)", () => {
       ["ring", "FY2023"],
       ["dot", "FY2024 earnings"],
       ["dot", "FY2024 gross debt"],
-      ["line", "Leverage, worse"],
+      // G-7: no "Leverage, worse" entry; the tone is on the badge.
     ]);
   });
-  it("adds a Leverage, better entry in the better mark when the slope is better", () => {
+  // G-7: a better slope adds no legend word and colours no mark; the badge carries the tone.
+  it("names no better or worse in the legend and keeps the slope neutral when it is better", () => {
     const tile = draw(setCell(cp1Entry(), LEVERAGE, 1, "Total debt / EBITDA", "5.50"));
-    expect(kinds(tile)).toContainEqual(["line", "Leverage, better"]);
-    expect(kinds(tile)).not.toContainEqual(["line", "Leverage, worse"]);
-    const swatch = tile.querySelector("[data-legend=line] [data-swatch=line]");
-    expect(swatch).toHaveClass("stroke-better-mark");
-    expect(tile.querySelector("[data-leverage] svg .stroke-better-mark")).not.toBeNull();
-    expect(tile.querySelector("[data-leverage] [data-change] [data-tone]")).toHaveClass(
-      "text-better-mark",
+    expect(kinds(tile).map(([kind]) => kind)).not.toContain("line");
+    expect(tile.querySelector("[data-leverage] svg .stroke-better-mark")).toBeNull();
+    expect(tile.querySelector("[data-leverage] [data-change] [data-tone]")).toHaveAttribute(
+      "data-tone",
+      "better",
     );
   });
   it("draws bars for one period and lines for three", () => {
@@ -568,21 +586,25 @@ describe("a third period: the compared pair is named and carries the tone (round
           ["FY2024", 6.53],
           ["LTM Dec-2024", 6.9],
         ]);
-        expect(tile.querySelector("[data-change]")?.textContent).toBe(
-          "+0.26x · worse · FY2023 → FY2024",
-        );
+        // G-7: the badge, then the pair it compares.
+        expect(tile.querySelector("[data-change]")?.textContent).toBe("+0.26x YoYFY2023 → FY2024");
       });
-      it("colours the FY2023 → FY2024 segment worse and leaves FY2024 → LTM neutral", () => {
+      // G-7: the segments carry no tone; the badge does.
+      it("leaves every segment neutral, the tone on the badge", () => {
         const tile = draw(withLtm(where));
         const segments = [...tile.querySelectorAll("[data-leverage] [data-segment]")];
         expect(segments.map((line) => line.getAttribute("data-segment"))).toEqual([
           "FY2023 → FY2024",
           "FY2024 → LTM Dec-2024",
         ]);
-        expect(segments[0]?.getAttribute("data-tone")).toBe("worse");
-        expect(segments[0]?.getAttribute("class")).toContain("stroke-worse-mark");
-        expect(segments[1]?.hasAttribute("data-tone")).toBe(false);
-        expect(segments[1]?.getAttribute("class")).not.toMatch(/warning-mark|worse-mark/);
+        for (const segment of segments) {
+          expect(segment.hasAttribute("data-tone")).toBe(false);
+          expect(segment.getAttribute("class")).not.toMatch(/warning-mark|worse-mark/);
+        }
+        expect(tile.querySelector("[data-leverage] [data-change] [data-tone]")).toHaveAttribute(
+          "data-tone",
+          "worse",
+        );
       });
       it("names the pair beside every measure's change in the figure's reading", () => {
         const tile = draw(withLtm(where));
@@ -597,7 +619,7 @@ describe("a third period: the compared pair is named and carries the tone (round
   }
   it("keeps two periods unchanged: the chip names no pair", () => {
     const tile = draw();
-    expect(tile.querySelector("[data-change]")?.textContent).toBe("+0.26x · worse");
+    expect(tile.querySelector("[data-change]")?.textContent).toBe("+0.26x YoY"); // G-7
     expect(everything(tile)).not.toContain("(FY2023 → FY2024)");
   });
 });

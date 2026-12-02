@@ -255,9 +255,8 @@ describe("a pro forma period beside the reported ones, and a period that cannot 
       "Total debt / EBITDA on its own scale: FY2023 6.27x, FY2024 6.53x, " +
         "FY2024 pro forma 7.10x, +0.26x, worse (FY2023 → FY2024).",
     );
-    expect(tile.querySelector("[data-change]")?.textContent).toBe(
-      "+0.26x · worse · FY2023 → FY2024",
-    );
+    // G-7: the badge, then the pair it compares.
+    expect(tile.querySelector("[data-change]")?.textContent).toBe("+0.26x YoYFY2023 → FY2024");
     expect(said(tile)).not.toMatch(/time order|This page could not read total debt/);
   });
 
@@ -305,9 +304,8 @@ describe("a pro forma period beside the reported ones, and a period that cannot 
         .map((item) => item.textContent),
     ).toEqual(["FY20236.27x", "FY20246.53x", "Current7.10x"]);
     // The change is the reported pair's (6.53 − 6.27), printed beside the written figures.
-    expect(tile.querySelector("[data-change]")?.textContent).toBe(
-      "+0.26x · worse · FY2023 → FY2024",
-    );
+    // G-7: the badge, then the pair it compares.
+    expect(tile.querySelector("[data-change]")?.textContent).toBe("+0.26x YoYFY2023 → FY2024");
     // Each measure's line joins FY2023 and FY2024 only: nothing runs to "Current".
     expect(
       [...tile.querySelectorAll("[data-panel] [data-segment]")].map((line) =>

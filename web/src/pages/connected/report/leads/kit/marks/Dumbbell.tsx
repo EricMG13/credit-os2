@@ -1,3 +1,4 @@
+import { DeltaBadge, type DeltaBadgeProps } from "@/components/kit/DeltaBadge";
 import { cx } from "@/utils/cx";
 import type { MarkTone } from "../../../overview/marks";
 import { fittingTicks, niceAxis, type NiceAxis } from "./axis";
@@ -16,6 +17,8 @@ export type DumbbellRow = {
   change?: string;
   /** A second line under the change: direction and, from `tone()`, better or worse. */
   note?: string;
+  /** The change as the kit badge, in the change column in place of `change` and `note` (G-7). */
+  badge?: DeltaBadgeProps;
   /** `worse` draws the current dot in the signal colour; the word must be in `note`. */
   tone?: MarkTone;
   /**
@@ -95,7 +98,7 @@ function dumbbellReading(
   axis: NiceAxis,
 ) {
   const parts = rows.map((row) => {
-    const change = [row.change, row.note].filter(Boolean).join(", ");
+    const change = row.badge ? row.badge.label : [row.change, row.note].filter(Boolean).join(", ");
     return `${row.label} ${sideReading(row.prior, periods.prior)} and ${sideReading(row.current, periods.current)}${change ? `, ${change}` : ""}`;
   });
   const start = axis.cut ? ` Axis starts at ${axis.ticks[0]?.label ?? ""}.` : "";
@@ -133,6 +136,9 @@ type Frame = {
   x: (value: number) => number;
 };
 
+/** The kit badge's width: its text, the arrow and the padding. */
+const badgeWidth = (badge: DeltaBadgeProps) => Math.ceil(textWidth(badge.text, SIZE.value)) + 28;
+
 const spotWidth = (spot: Spot) => (spot ? textWidth(spot.text, SIZE.value) : 0);
 
 function frame(rows: readonly DumbbellRow[], axis: NiceAxis, width: number): Frame {
@@ -142,7 +148,9 @@ function frame(rows: readonly DumbbellRow[], axis: NiceAxis, width: number): Fra
   const padRight = Math.max(0, ...placed.map((one) => spotWidth(one.right))) + 16;
   const longest = Math.max(0, ...rows.map((row) => textWidth(row.label)));
   const changes = rows.map((row) =>
-    Math.max(textWidth(row.change ?? ""), textWidth(row.note ?? "")),
+    row.badge
+      ? badgeWidth(row.badge)
+      : Math.max(textWidth(row.change ?? ""), textWidth(row.note ?? "")),
   );
   const gaps = rows.some((row) => !known(row.prior) || !known(row.current));
   const wanted = Math.max(0, ...changes) + 16;
@@ -166,7 +174,12 @@ function frame(rows: readonly DumbbellRow[], axis: NiceAxis, width: number): Fra
   };
 }
 
-type SideLine = { kind: "change" | "note" | "reason"; text: string; note?: string };
+type SideLine = {
+  kind: "change" | "note" | "reason" | "badge";
+  text: string;
+  note?: string;
+  badge?: DeltaBadgeProps;
+};
 
 type Laid = {
   row: DumbbellRow;
@@ -189,6 +202,7 @@ function reasons(row: DumbbellRow, periods: DumbbellProps["periods"]) {
 
 /** The change slot: wide, the change and its note on two lines; narrow, one line. */
 function changeLines(row: DumbbellRow, narrow: boolean, room: number): SideLine[] {
+  if (row.badge) return [{ kind: "badge", text: row.badge.text, badge: row.badge }];
   if (!row.change && !row.note) return [];
   const one: SideLine = { kind: "change", text: row.change ?? "", note: row.note };
   if (narrow && lineWidth(one) <= room) return [one];
@@ -202,7 +216,8 @@ function changeLines(row: DumbbellRow, narrow: boolean, room: number): SideLine[
 }
 
 const lineWidth = (line: SideLine) =>
-  textWidth(line.text) + (line.note ? textWidth(` ${line.note}`) : 0);
+  (line.badge ? badgeWidth(line.badge) : textWidth(line.text)) +
+  (line.note ? textWidth(` ${line.note}`) : 0);
 
 function lay(
   rows: readonly DumbbellRow[],
@@ -348,6 +363,20 @@ function SideText({
   y: number;
   anchor?: "end";
 }) {
+  if (line.badge) {
+    const size = badgeWidth(line.badge);
+    return (
+      <foreignObject
+        data-part="badge"
+        x={anchor === "end" ? x - size : x}
+        y={y - 14}
+        width={size}
+        height={20}
+      >
+        <DeltaBadge {...line.badge} />
+      </foreignObject>
+    );
+  }
   return (
     <text
       data-part={line.kind}
