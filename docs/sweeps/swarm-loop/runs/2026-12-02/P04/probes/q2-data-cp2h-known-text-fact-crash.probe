@@ -1,0 +1,29 @@
+"""A CP-2G T2H.6 fact that is status 'known' but carries `text` instead of `amount` (a legal Fact)
+passes Cp2gMetrics, is read as UNSETTLED by _current's cell logic (amount is None) but as SETTLED by
+_Test.reason (status == 'known'), so the headroom step raises a bare ValueError that is not an
+issue. Missing is neither shown as missing nor refused with a message. Exit 1 while it raises."""
+import sys
+from decimal import Decimal as D
+from types import SimpleNamespace
+from deploy_vii.contracts import Fact
+from deploy_workflow.owners import cp2h as h
+from deploy_workflow.owners.period_basis import DEFAULT_BASIS as basis
+
+rp = h._row_period(basis)
+def mk(row, field):
+    return Fact(fact_id=f"T2H.6.{row}.{field}", label="x", table_id="T2H.6", row_id=row, field=field,
+                amount=D("0.1"), unit=h._FIELD_UNIT[field], period=rp[row], value_class="calculated")
+facts = [mk(r, f) for r in h.CP2G_ROWS for f in h.CP2G_FIELDS]
+i = [f.fact_id for f in facts].index("T2H.6.a25.fcf_to_debt")
+facts[i] = facts[i].model_copy(update={"amount": None, "text": "n/a"})  # known + text: valid Fact
+Fact.model_validate(facts[i].model_dump())
+metrics = h.Cp2gMetrics(tuple(facts), basis)
+term = h.TriggerTerm("Alder", "Downgrade", "FCF to debt", "Below", "5.0%", D("0.05"), "line")
+test = h._Test("t01", term, h.Metric("fcf_to_debt", "percent", "fcf_to_debt"))
+a25 = metrics.fact("a25", "fcf_to_debt")
+print("reason() says settled:", test.reason(a25) is None)
+try:
+    test.headroom(a25)
+    print("no error"); sys.exit(0)
+except ValueError as e:
+    print("ValueError:", e); sys.exit(1)

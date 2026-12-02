@@ -1,0 +1,34 @@
+"""cp2g._checked (the validate_forward / step-validator path) turns PeriodRefused and ContextRefused
+into issue lines but lets select_cp1's ValueError (zero or duplicate T4.10 LTM facts in the bound
+CP-1 head) escape. In Execution.submit_step a validator exception leaves the step pending forever
+(no rejection, no issue shown). cp2h sibling: _adapted calls select_cp1 unguarded.
+Exit 1 while a ValueError escapes instead of an issue tuple.
+Real classes: cp2g.Upstream/_checked, tests' make_pack pack; the submission is unused before
+select_cp1 so None stands in for it (the defect is the control flow before it is read)."""
+import sys
+sys.path.insert(0, "tests"); sys.path.insert(0, ".")
+import importlib
+from decimal import Decimal as D
+from deploy_vii.contracts import Fact
+from deploy_workflow.owners import cp2g
+from deploy_workflow.owners.period_basis import DEFAULT_BASIS as basis
+
+fw = importlib.import_module("tests.test_financial_workflow")
+pack = fw.make_pack(False)
+
+def fact(metric, n=0):
+    return Fact(fact_id=f"T4.10.x{n}.{metric}", label=f"{basis.ltm_column} · {metric}", table_id="T4.10",
+                row_id=f"x{n}", field=metric, unit="MILLIONS", currency=basis.currency,
+                scale=D(1000000), period=basis.ltm_period, value_class="source", amount=D(10))
+
+full = [fact(m) for m in cp2g.CP1_METRICS]
+cases = {"duplicate revenue fact": full + [fact("revenue", 1)], "missing revenue fact": full[1:]}
+bad = []
+for name, facts in cases.items():
+    up = cp2g.Upstream(bound=(), current=(), cp1=tuple(facts), cp2a=None, cp1d=None)
+    try:
+        res = cp2g._checked(pack, None, up)
+        print(name, "-> issues", res[1])
+    except Exception as e:
+        print(name, "-> raised", type(e).__name__, e); bad.append(name)
+sys.exit(1 if bad else 0)
