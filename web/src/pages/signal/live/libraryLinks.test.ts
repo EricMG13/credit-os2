@@ -32,3 +32,19 @@ it("still links a single name, and a name repeated with the same Library issuer"
   ]);
   expect([...map.values()].map((v) => v.name).sort()).toEqual(["One", "Three"]);
 });
+
+it("alike names whose second Library issuer has no summary: neither links", () => {
+  const map = withLinks(byKey, [
+    { name: "Acme Inc", libraryKey: "k1" },
+    { name: "ACME INC", libraryKey: "k9" },
+  ]);
+  expect(map.size).toBe(0);
+});
+
+it("alike names whose first Library issuer has no summary: neither links", () => {
+  const map = withLinks(byKey, [
+    { name: "ACME INC", libraryKey: "k9" },
+    { name: "Acme Inc", libraryKey: "k1" },
+  ]);
+  expect(map.size).toBe(0);
+});
