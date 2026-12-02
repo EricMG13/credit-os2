@@ -179,13 +179,17 @@ export function traceDetails(
   return { chips, statement, basis, chipGroups };
 }
 
+/** O-6: a module-written severity count is drawn in no pane; Evidence > Audit keeps it. */
+const SEVERITY_COUNT_LABEL = /^(?:critical|material|minor|scope limit)(?: (?:issues|gaps))?$/i;
+
 function confidenceNodes(entry: OutputEntry, block?: Block): TreeNode[] {
   const recorded = entry.output.confidenceTrace;
-  const inputs =
+  const written =
     recorded?.inputs ??
     (block?.type === "table"
       ? block.rows.map(({ cells }) => ({ label: cells[0] ?? "", value: cells[1] ?? "" }))
       : []);
+  const inputs = written.filter(({ label }) => !SEVERITY_COUNT_LABEL.test(label.trim()));
   const group = (label: string, rows: { label: string; value: string }[]): TreeNode => ({
     label,
     value: "",
