@@ -3,7 +3,7 @@ import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import { basisTag } from "@/utils/basisTag";
 import { temperatureMark } from "@/utils/creditColour";
 import { displayNumber } from "@/utils/displayNumber";
-import { periodLabel, writtenPeriodName } from "@/utils/periodLabel";
+import { periodLabel } from "@/utils/periodLabel";
 import { moneyCode } from "@/utils/moneyNotation";
 import { evidencePath, type OutputEntry } from "../../../publishedReport";
 import { periodPlace, latestReported } from "../../../reportView";
@@ -106,39 +106,21 @@ function gaugePlace(field: Field, latest: Point | undefined) {
 }
 
 /** A written figure as read: a ratio may carry its "x". */
-export const readFigure = (written: string, ratio: boolean) =>
+const readFigure = (written: string, ratio: boolean) =>
   readCell(
     ratio && /^[-−]?[\d,.]+\s*x$/iu.test(written.trim())
       ? written.trim().replace(/\s*x$/iu, "")
       : written,
   );
 
-const WRITTEN_END = /\s\/\s(\d{4})(-\d{2}-\d{2})\s*$/;
-
-/**
- * The period as the change rule reads it. A written " / <end date>" is the only evidence two
- * periods are not a year apart (a changed year end), so the name alone stands for it only where
- * both ends are written exactly a year apart; otherwise the label stays whole and no change is drawn.
- */
-function namedFor(point: { period: string }, other: { period: string }) {
-  const [mine, theirs] = [WRITTEN_END.exec(point.period), WRITTEN_END.exec(other.period)];
-  if (!mine && !theirs) return point.period;
-  const apart =
-    mine && theirs && mine[2] === theirs[2] && Math.abs(Number(mine[1]) - Number(theirs[1])) === 1;
-  return apart ? writtenPeriodName(point.period) : point.period;
-}
-
-/**
- * The change: one year earlier on the same written basis and unit, else none (missing is never
- * zero). The module page and Overview's strip both draw it; `key` is the surface's tone key.
- */
-export function gaugeChange(latest: Point, prior: Point | undefined, key: string, ratio: boolean) {
+/** The change badge: one year earlier on the same written basis and unit, else none (missing is never zero). */
+function gaugeChange(latest: Point, prior: Point | undefined, key: string, ratio: boolean) {
   if (!prior || latest.basis.trim() !== prior.basis.trim()) return null;
   const [now, then] = [readFigure(latest.written, ratio), readFigure(prior.written, ratio)];
   if (now.kind !== "number" || then.kind !== "number") return null;
   const change = changeBetween(
-    { period: namedFor(prior, latest), cell: then, unit: prior.unit },
-    { period: namedFor(latest, prior), cell: now, unit: latest.unit },
+    { period: prior.period, cell: then, unit: prior.unit },
+    { period: latest.period, cell: now, unit: latest.unit },
   );
   if (change?.reading.kind !== "number" || change.sign === null) return null;
   const text = changeText(change.text, latest.unit, {
@@ -147,7 +129,11 @@ export function gaugeChange(latest: Point, prior: Point | undefined, key: string
     priorValue: then.text,
   });
   if (text === null) return null;
-  return { text, sign: change.sign, tone: tone(key, change.text, now.text, then.text) };
+  return deltaBadgeProps({
+    text,
+    sign: change.sign,
+    tone: tone(key, change.text, now.text, then.text),
+  });
 }
 
 /** The same written net-leverage field used in Financial foundation's gauge. */
@@ -168,45 +154,31 @@ function noPlaceReason(
   return `Written in ${latest.unit.trim() || "no unit"}, not ${field.temperature ? "x" : "a currency"}.`;
 }
 
-const BY_KEY = {
-  gross: FIELDS[0],
-  net: NET,
-  cover: FIELDS[2],
-  cash: FIELDS[3],
-  undrawn: UNDRAWN,
-} as const;
-
-/**
- * One credit gauge figure as the module page reads it (typed Coverage data first, the chart table
- * second): the points of the source actually read, the figure it draws (null when none) and, when
- * none, the reason. Overview's strip reads through this, so the two pages cannot disagree.
- */
-export function foundationGaugeReading(entry: OutputEntry, key: keyof typeof BY_KEY) {
-  const field = BY_KEY[key];
-  const pair = gaugePair(entry, field);
-  const { place, ratio } = gaugePlace(field, pair.latest);
-  return {
-    ...pair,
-    label: field.label,
-    place,
-    ratio,
-    reason: place === null ? noPlaceReason(entry, field, pair) : undefined,
-    line: pair.latest?.line ?? pair.written[0]?.tableLine,
-  };
-}
+/** Whether the reader draws a figure for this gauge: its latest reported point has a place. */
+const isDrawn = (pair: ReturnType<typeof gaugePair>, field: Field) =>
+  gaugePlace(field, pair.latest).place !== null;
 
 /**
  * The credit gauge figures (the module page's four and Overview's Undrawn facilities) that the
  * module's handoff gives no figure for, each with the reason and the handoff line it is written at.
  */
 export function foundationGaugeGaps(entry: OutputEntry) {
-  return (Object.keys(BY_KEY) as (keyof typeof BY_KEY)[]).flatMap((key) => {
-    const { label, reason, line } = foundationGaugeReading(entry, key);
-    return reason === undefined ? [] : [{ label, reason, line }];
+  return [...FIELDS, UNDRAWN].flatMap((field) => {
+    const pair = gaugePair(entry, field);
+    if (isDrawn(pair, field)) return [];
+    return [
+      {
+        label: field.label,
+        reason: noPlaceReason(entry, field, pair),
+        line: pair.latest?.line ?? pair.written[0]?.tableLine,
+      },
+    ];
   });
 }
 
-const badgeOf = (change: ReturnType<typeof gaugeChange>) => change && deltaBadgeProps(change);
+/** True when at least one credit gauge figure has a place: the test foundationGaugeGaps uses, asked of any figure. */
+export const foundationGaugeCollected = (entry: OutputEntry) =>
+  [...FIELDS, UNDRAWN].some((field) => isDrawn(gaugePair(entry, field), field));
 
 export function foundationGauges(lead: LeadProps) {
   const selected = FIELDS.map((field) => {
@@ -234,9 +206,7 @@ export function foundationGauges(lead: LeadProps) {
               period={latest ? periodLabel(latest.period) : ""}
               basis={(latest && basisTag(latest.basis)) || null}
               delta={
-                latest && place !== null
-                  ? badgeOf(gaugeChange(latest, prior, field.change, ratio))
-                  : null
+                latest && place !== null ? gaugeChange(latest, prior, field.change, ratio) : null
               }
               temperature={temperature && ratio ? temperatureMark(temperature, place) : null}
               source={

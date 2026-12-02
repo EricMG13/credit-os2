@@ -1,4 +1,5 @@
 import { leadFor } from "./leads";
+import { gaugeGapRows } from "./overview/creditGaugeData";
 import { unfilledSlotRows } from "./leads/kit/unfilledSlots";
 import type { LeadProps } from "./leads/types";
 import type { OutputEntry } from "../publishedReport";
@@ -11,6 +12,21 @@ export function readModuleSlots(props: LeadProps, lead: ReturnType<typeof leadFo
     slot,
     filled: props.entry.output.parseError ? null : slot.read(props),
   }));
+}
+
+/**
+ * A module's unfilled-slot rows, each fact once beside its credit gauge figures' gap rows (G-5):
+ * a gauges slot that read nothing is those figure rows, so its own "not in this run" row is dropped
+ * whenever the figure rows exist (a blocked handoff has none and keeps the slot row).
+ */
+export function slotRowsBesideGauges(
+  entry: OutputEntry,
+  fixed: NonNullable<ReturnType<typeof readModuleSlots>>,
+): GapReaderRow[] {
+  const hasGaugeRows = gaugeGapRows(entry).length > 0;
+  return unfilledSlotRows(entry.output.module, fixed).filter(
+    ({ dedupKey }) => !(hasGaugeRows && dedupKey.endsWith("|unfilled-slot|gauges")),
+  );
 }
 
 /**
@@ -31,6 +47,6 @@ export function unfilledRowsOf(
       { snapshot, run, view, entry, entryIndex: entries.indexOf(entry) },
       leadFor(module, run.pathway),
     );
-    return fixed ? unfilledSlotRows(module, fixed) : [];
+    return fixed ? slotRowsBesideGauges(entry, fixed) : [];
   });
 }
