@@ -1,0 +1,51 @@
+# --- P15 offline preamble (paste verbatim at the top of every .probe) ---
+import os, socket, sys, tempfile
+from pathlib import Path
+REPO = Path(__file__).resolve().parents[7]  # RUN/probes -> repo root
+sys.path[:0] = [str(REPO / "tests"), str(REPO / "src")]
+for _k in [k for k in os.environ if "TOKEN" in k or "KEY" in k or k.startswith("COPILOT") or k == "CREDIT_OS_SIGNAL_AI"]:
+    del os.environ[_k]
+_TMP = Path(tempfile.mkdtemp(prefix="p15probe-"))
+os.environ["HOME"] = str(_TMP / "home")
+_LOOP = {"127.0.0.1", "::1", "localhost", "0.0.0.0", "::", "", None}
+_real_gai, _real_conn = socket.getaddrinfo, socket.socket.connect
+def _guard_violation(what):
+    sys.stderr.write(f"PROBE-GUARD: {what}\n"); os._exit(99)  # 99 = probe defect, never a finding
+def _gai(host, *a, **k):
+    if host not in _LOOP:
+        try: _real_gai(host, None, flags=socket.AI_NUMERICHOST)
+        except Exception: _guard_violation(f"lookup {host!r}")
+    return _real_gai(host, *a, **k)
+def _conn(self, addr, *a, **k):
+    if isinstance(addr, tuple) and addr[0] not in _LOOP: _guard_violation(f"connect {addr[0]!r}")
+    return _real_conn(self, addr, *a, **k)
+socket.getaddrinfo, socket.socket.connect = _gai, _conn
+from deploy_workflow.model import copilot_adapter as _ca
+_built = _ca.CopilotAdapter.__init__
+def _adapter_guard(self, *a, **k):
+    f = k.get("client_factory")
+    if f is None or f is _ca.real_client: _guard_violation("live Copilot adapter built")
+    _built(self, *a, **k)
+_ca.CopilotAdapter.__init__ = _adapter_guard
+# use tests/signal_ai_fakes.py (FakeModel, ENV, write_ruling) for any AI call; all stores under _TMP
+# --- end preamble ---
+# q1host-market-change-rounds: the market table's change is computed in the default 28-digit Decimal
+# context, so a value with more than 28 significant digits gives a change that is not the exact
+# difference of the two written values (oracle F-035: "Decimal from CSV text", exact figures).
+from decimal import Decimal, localcontext
+from deploy_workflow.signal import market
+
+s = market.Series("DGS10", "t", "DGS10", "Index", "FRED")
+a, b = "100000000000000000000000000000.5", "100000000000000000000000000002.5"  # difference is exactly 2
+c, d = "123456789012345678901234567890123", "1"
+body = f"observation_date,DGS10\n2026-12-01,{d}\n2026-12-02,{c}\n".encode()
+row = market.row_of(s, body, None)
+shown = market.change_text(row.changes[0].change, "Index")
+with localcontext() as ctx:
+    ctx.prec = 200
+    exact = Decimal(c) - Decimal(d)
+expected = f"+{exact} Index"
+print("expected:", expected)
+print("actual:  ", shown)
+sys.stdout.flush()
+os._exit(0 if shown == expected else 1)

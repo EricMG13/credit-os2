@@ -1,0 +1,62 @@
+# --- P15 offline preamble (paste verbatim at the top of every .probe) ---
+import os, socket, sys, tempfile
+from pathlib import Path
+REPO = Path(__file__).resolve().parents[7]  # RUN/probes -> repo root
+sys.path[:0] = [str(REPO / "tests"), str(REPO / "src")]
+for _k in [k for k in os.environ if "TOKEN" in k or "KEY" in k or k.startswith("COPILOT") or k == "CREDIT_OS_SIGNAL_AI"]:
+    del os.environ[_k]
+_TMP = Path(tempfile.mkdtemp(prefix="p15probe-"))
+os.environ["HOME"] = str(_TMP / "home")
+_LOOP = {"127.0.0.1", "::1", "localhost", "0.0.0.0", "::", "", None}
+_real_gai, _real_conn = socket.getaddrinfo, socket.socket.connect
+def _guard_violation(what):
+    sys.stderr.write(f"PROBE-GUARD: {what}\n"); os._exit(99)  # 99 = probe defect, never a finding
+def _gai(host, *a, **k):
+    if host not in _LOOP:
+        try: _real_gai(host, None, flags=socket.AI_NUMERICHOST)
+        except Exception: _guard_violation(f"lookup {host!r}")
+    return _real_gai(host, *a, **k)
+def _conn(self, addr, *a, **k):
+    if isinstance(addr, tuple) and addr[0] not in _LOOP: _guard_violation(f"connect {addr[0]!r}")
+    return _real_conn(self, addr, *a, **k)
+socket.getaddrinfo, socket.socket.connect = _gai, _conn
+from deploy_workflow.model import copilot_adapter as _ca
+_built = _ca.CopilotAdapter.__init__
+def _adapter_guard(self, *a, **k):
+    f = k.get("client_factory")
+    if f is None or f is _ca.real_client: _guard_violation("live Copilot adapter built")
+    _built(self, *a, **k)
+_ca.CopilotAdapter.__init__ = _adapter_guard
+# use tests/signal_ai_fakes.py (FakeModel, ENV, write_ruling) for any AI call; all stores under _TMP
+# --- end preamble ---
+# q1host-ai-status-corrupt-setting: `signal ai status` / `signal ai pass` raise (InvalidOperation /
+# ValueError, a traceback) when a stored AI setting (cap, digests per day/name) is not a number, though
+# ai_gate.UNREADABLE tells the owner to repair it from this very command line. Expected: exit 2 with
+# one sentence (spec 2026-11-25-signal-issuers-filings-market.md ## 9) or at least no traceback.
+import contextlib, io, sqlite3
+from deploy_workflow.signal import ai_ledger, cli, store
+from signal_ai_fakes import off_setup
+
+def stored(key, value):
+    root = Path(tempfile.mkdtemp(dir=_TMP)); store.open_db(root).close()
+    c = sqlite3.connect(root / "signal" / "signal.db")
+    c.execute("INSERT OR REPLACE INTO settings(key,value,set_at) VALUES(?,?,?)", (key, value, "2026-12-01T00:00:00+00:00"))
+    c.commit(); c.close()
+    return root
+
+failed = 0
+for key in (ai_ledger._CAP, ai_ledger._PER_DAY, ai_ledger._PER_NAME):
+    for args in (["ai", "status"], ["ai", "pass"]):
+        root = stored(key, "abc")
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                rc = cli.main(["--root", str(root), *args], ai=off_setup(_TMP))
+            ok, out = rc == 2, f"exit {rc}"
+        except BaseException as exc:
+            ok, out = False, f"uncaught {type(exc).__name__}: {str(exc)[:60]}"
+        print(("ok   " if ok else "FAIL "), key, "=abc", " ".join(args), "->", out)
+        failed += not ok
+print("expected: every case exits 2 with one 'error: ...' sentence; failing cases:", failed)
+sys.stdout.flush()
+os._exit(1 if failed else 0)
