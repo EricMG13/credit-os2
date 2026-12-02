@@ -1,9 +1,16 @@
-"""The market backdrop: one deterministic post a day, written by code from FRED's public CSV
-(docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md, section 5). No AI.
+"""The market backdrop: one deterministic post a day, written by code from the public CSV of FRED,
+the European Central Bank (ECB Data Portal) and the Bank of England
+(docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md, section 5;
+docs/superpowers/specs/2026-12-02-free-market-sources.md, C2). No AI.
 
 The source. One source of kind ``market`` (``propose``, on the command line), which the owner
 approves like any other. Each series is fetched through the fetch function the ingest pass uses
-(``fetch.fetch`` and its rules), one request per series at ``SERIES_URL``, with no validators.
+(``fetch.fetch`` and its rules), one request per series, with no validators, at the address
+``series_url`` builds from its stored id: a bare id is a FRED series (``SERIES_URL``),
+``ECB:<FLOW>/<KEY>`` an ECB series, ``BOE:<CODE>`` a Bank of England one. An id is checked against
+its provider's pattern before any address is built (``_check_series``, ``series_url``); ECB and
+BoE ask for the 45 days before today (UTC). A 0-byte or header-only answer of the ECB or the Bank
+of England is a series with no observation (its row says so), never zero.
 
 When. Once a UTC day, at or after the stored hour (``hour``, default ``DEFAULT_HOUR``; a stored
 value outside 0 to 23 is taken as the default, with a logged warning), the background loop's
@@ -13,8 +20,8 @@ later, the same UTC day; so a fault never makes the loop fetch every tick. ``pos
 market post``) makes today's attempt now. At most one post a UTC day: two processes writing it at
 once find each other's in one write transaction, and the later one writes nothing.
 
-The arithmetic. Every value is a ``Decimal`` read from the CSV's text, never a float; "." or an
-empty cell is a missing observation, never zero, and is passed over; an observation dated after
+The arithmetic. Every value is a ``Decimal`` read from the CSV's text, never a float; "." (FRED) or
+an empty cell is a missing observation, never zero, and is passed over; an observation dated after
 today (UTC) is left out, with a note in its row. Per series: the latest observation and its own
 date; the previous one (the latest before it); the latest on or before seven days earlier
 ("Week"); the latest on or before the same day of the month before, clamped to that month's last
@@ -45,7 +52,7 @@ import logging
 import re
 import sqlite3
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -87,7 +94,34 @@ PERCENT = "Percent"
 LABELS = ("Previous", "Week", "Month")
 NOTHING_READ = "no series could be read"
 NO_SERIES = "the market post reads no series; add one with: signal market series add"
-_ID = re.compile(r"[A-Z0-9_]{1,40}")
+FRED_ID = re.compile(r"[A-Z0-9_]{1,40}")
+_ECB_ID = re.compile(r"ECB:([A-Z0-9_]{1,20})/([A-Z0-9_.]{1,80})")
+_BOE_DATE = re.compile(r"[0-9]{2} [A-Za-z]{3} [0-9]{4}", re.ASCII)
+_BOE_ID = re.compile(r"BOE:([A-Z0-9]{1,12})")
+ECB_URL = (
+    "https://data-api.ecb.europa.eu/service/data/{flow}/{key}?format=csvdata&startPeriod={start}"
+)
+BOE_URL = (
+    "https://www.bankofengland.co.uk/boeapps/database/_iadb-fromshowcolumns.asp"
+    "?csv.x=yes&Datefrom={start}&Dateto=now&SeriesCodes={code}&CSVF=TN&UsingCodes=Y"
+)
+LOOKBACK = timedelta(days=45)
+NOT_AN_ID = "Not a series id: {id}. Use a FRED id (DGS10), ECB:<FLOW>/<KEY> or BOE:<CODE>."
+BOE_SONIA_ID = "BOE:IUDSOIA"
+# The attribution texts, byte for byte from docs/rulings/2026-12-02-free-market-sources.md.
+BOE_SONIA_NOTICE = (
+    "SONIA and/or SONIA Compounded Index data licensed under the Open Government Licence v3.0 and"
+    " copyright the Governor and Company of the Bank of England. The trade marks \u201cBank of"
+    " England\u201d and \u201cSONIA\u201d are registered trade marks of the Bank of England."
+)
+ECB_BACKDROP_NOTICE = (
+    "Source: European Central Bank (ECB Data Portal, data-api.ecb.europa.eu). The changes shown"
+    " are computed by Signal from the ECB's published values and are not ECB figures."
+)
+ICE_NOTICE = (
+    "Copyright, 2023, ICE Data Indices. Reproduction of this data in any form is prohibited"
+    " except with the prior written permission of ICE Data Indices."
+)
 _NUMBER = re.compile(r"-?[0-9]+(?:\.[0-9]+)?")
 _DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _DATE_COLUMNS = ("observation_date", "date")
@@ -96,6 +130,9 @@ _MONTHS = (
     "July", "August", "September", "October", "November", "December",
 )  # fmt: skip
 _ICE = "ICE Data Indices, LLC, via FRED"
+FRED_SOURCE = "FRED"
+ECB_SOURCE = "European Central Bank (ECB Data Portal)"
+BOE_SOURCE = "Bank of England"
 _FRB = "Board of Governors of the Federal Reserve System (US), via FRED"
 _TREASURY = "Market Yield on U.S. Treasury Securities at {}-Year Constant Maturity, Quoted on an"
 
@@ -128,6 +165,13 @@ DEFAULTS = (
     Series("DGS10", _TREASURY.format(10) + " Investment Basis", "UST 10y", PERCENT, _FRB),
     Series("SOFR", "Secured Overnight Financing Rate", "SOFR", PERCENT,
            "Federal Reserve Bank of New York, via FRED"),
+    Series("ECB:EST/B.EU000A2X2A25.WT", "Euro short-term rate (€STR)", "€STR", PERCENT,
+           ECB_SOURCE),
+    Series("ECB:YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_10Y",
+           "Euro area AAA government bond yield, 10-year spot rate", "EUR AAA 10y", PERCENT,
+           ECB_SOURCE),
+    Series("BOE:IUDSOIA", "Sterling Overnight Index Average (SONIA)", "SONIA", PERCENT,
+           BOE_SOURCE),
 )  # fmt: skip
 
 
@@ -202,18 +246,80 @@ def _observation(cells: list[str], line: int) -> tuple[date, Observation | None]
     return day, Observation(day, Decimal(value), value)
 
 
-def parse_csv(body: bytes, series_id: str) -> list[Observation]:
-    """The observations of FRED's CSV for `series_id`, oldest first; MarketError otherwise."""
-    lines = list(csv.reader(io.StringIO(_text(body))))
+Lines = Iterator[tuple[int, date, Observation | None]]
+
+
+def _fred_lines(lines: list[list[str]], series_id: str) -> Lines:
     header = [cell.strip() for cell in lines[0]] if lines else []
     if len(header) != 2 or header[0].lower() not in _DATE_COLUMNS or header[1].upper() != series_id:
         raise MarketError(f"the CSV's header is not observation_date,{series_id}")
-    found: list[Observation] = []
-    previous: date | None = None
+    for line, cells in enumerate(lines[1:], start=2):
+        if cells:
+            yield (line, *_observation(cells, line))
+
+
+def _ecb_lines(lines: list[list[str]]) -> Lines:
+    """The ECB's CSV: columns by header name; no body at all is a series with no observation."""
+    if not lines:
+        return
+    header = [cell.strip() for cell in lines[0]]
+    if "TIME_PERIOD" not in header or "OBS_VALUE" not in header:
+        raise MarketError("the CSV's header has no TIME_PERIOD and OBS_VALUE columns")
+    at, valued = header.index("TIME_PERIOD"), header.index("OBS_VALUE")
     for line, cells in enumerate(lines[1:], start=2):
         if not cells:
             continue
-        day, held = _observation(cells, line)
+        if len(cells) != len(header):
+            raise MarketError(f"line {line} does not hold {len(header)} cells")
+        yield (line, *_observation([cells[at], cells[valued]], line))
+
+
+def _boe_day(stamp: str, line: int) -> date:
+    parts = stamp.split(" ")
+    months = [name[:3].lower() for name in _MONTHS]
+    if not _BOE_DATE.fullmatch(stamp) or parts[1].lower() not in months:
+        raise MarketError(f"line {line}: {stamp!r} is not a date")
+    try:
+        return date(int(parts[2]), months.index(parts[1].lower()) + 1, int(parts[0]))
+    except ValueError:
+        raise MarketError(f"line {line}: {stamp!r} is not a date") from None
+
+
+def _boe_lines(lines: list[list[str]], code: str) -> Lines:
+    """The Bank of England's CSV: header ``DATE,<code>``, dates "19 Oct 2026"."""
+    if not lines:
+        return
+    header = [cell.strip() for cell in lines[0]]
+    if len(header) != 2 or header[0].upper() != "DATE" or header[1].upper() != code:
+        raise MarketError(f"the CSV's header is not DATE,{code}")
+    for line, cells in enumerate(lines[1:], start=2):
+        if not cells:
+            continue
+        if len(cells) != 2:
+            raise MarketError(f"line {line} does not hold two cells")
+        day, value = _boe_day(cells[0].strip(), line), cells[1].strip()
+        if value == "":
+            yield line, day, None
+        elif _NUMBER.fullmatch(value):
+            yield line, day, Observation(day, Decimal(value), value)
+        else:
+            raise MarketError(f"line {line}: {value!r} is not a number")
+
+
+def parse_csv(body: bytes, series_id: str) -> list[Observation]:
+    """The observations of the provider's CSV for `series_id` (FRED, ``ECB:`` or ``BOE:``), oldest
+    first; MarketError otherwise. A 0-byte ECB or BoE body, or a header-only one, holds none."""
+    lines = list(csv.reader(io.StringIO(_text(body))))
+    series_id = series_id.strip().upper()  # the form checked_id stores
+    if series_id.startswith("ECB:"):
+        read = _ecb_lines(lines)
+    elif series_id.startswith("BOE:"):
+        read = _boe_lines(lines, series_id[4:])
+    else:
+        read = _fred_lines(lines, series_id)
+    found: list[Observation] = []
+    previous: date | None = None
+    for line, day, held in read:
         if previous is not None and day <= previous:
             raise MarketError(f"line {line}: {day} is not after the line before")
         previous = day
@@ -431,12 +537,31 @@ def _day(day: date, now: datetime) -> str:
     return texts.day(datetime(day.year, day.month, day.day, tzinfo=UTC), now)
 
 
+def notices(rows: Sequence[Row]) -> list[str]:
+    """The attribution texts the rows owe, each once: the Bank of England's for a ``BOE:IUDSOIA``
+    row, the ECB's for any ``ECB:`` row, ICE's for any row sourced from ICE."""
+    ids = [row.series.id.strip().upper() for row in rows]
+    held = [
+        (BOE_SONIA_ID in ids, BOE_SONIA_NOTICE),
+        (any(ident.startswith("ECB:") for ident in ids), ECB_BACKDROP_NOTICE),
+        (
+            any(i.startswith("BAML") for i in ids) or any(r.series.source == _ICE for r in rows),
+            ICE_NOTICE,
+        ),
+    ]
+    return [text for owed, text in held if owed]
+
+
 def delivered(as_of: date, rows: Sequence[Row], now: datetime) -> dict[str, object]:
-    """A market post's table as the page draws it: ``{asOf, rows}``; each row ``{id, name, short,
-    unit, value, date, changes: [{label, since, value}], source, note}``, every text written here
-    (a value as FRED wrote it, a date as "21 Nov", a change as "+4 bp"; null where there is none).
-    """
-    return {"asOf": long_date(as_of), "rows": [_delivered_row(row, now) for row in rows]}
+    """A market post's table as the page draws it: ``{asOf, rows, notices}``; each row ``{id, name,
+    short, unit, value, date, changes: [{label, since, value}], source, note}``, every text written
+    here (a value as the provider wrote it, a date as "21 Nov", a change as "+4 bp"; null where
+    there is none). ``notices``: the attribution texts the rows owe (``notices()``), each once."""
+    return {
+        "asOf": long_date(as_of),
+        "rows": [_delivered_row(row, now) for row in rows],
+        "notices": notices(rows),
+    }
 
 
 def _delivered_row(row: Row, now: datetime) -> dict[str, object]:
@@ -470,10 +595,50 @@ def source(db: sqlite3.Connection) -> sqlite3.Row | None:
     return held[0] if held else None
 
 
-def _check_series(one: Series) -> Series:
-    ident = one.id.strip().upper()
-    if not _ID.fullmatch(ident):
+def checked_id(given: str) -> str:
+    """The series id as stored (stripped, upper-cased); StoreError when it is no FRED id, no
+    ``ECB:<FLOW>/<KEY>`` and no ``BOE:<CODE>``. Every address is built from a checked id only."""
+    ident = given.strip().upper()
+    if ":" in ident:
+        ecb, boe = _ECB_ID.fullmatch(ident), _BOE_ID.fullmatch(ident)
+        if boe or (
+            ecb and ".." not in ident and not ecb[2].startswith(".") and not ecb[2].endswith(".")
+        ):
+            return ident
+        raise StoreError(NOT_AN_ID.format(id=given))
+    if not FRED_ID.fullmatch(ident):
         raise StoreError("a FRED series id is 1 to 40 letters, digits or underscores")
+    return ident
+
+
+def publisher(given: str) -> str:
+    """The publisher a series' source names, from its id: ECB or BoE by prefix, ICE for a bare
+    ``BAML`` id (ICE BofA), FRED for any other bare id."""
+    ident = given.strip().upper()
+    if ident.startswith("ECB:"):
+        return ECB_SOURCE
+    if ident.startswith("BOE:"):
+        return BOE_SOURCE
+    return _ICE if ident.startswith("BAML") else FRED_SOURCE
+
+
+def series_url(series_id: str, today: date) -> str:
+    """The address of a series' CSV (the id is checked here again): FRED's ``SERIES_URL``; for ECB
+    and BoE the 45 days up to `today`."""
+    ident = checked_id(series_id)
+    if ident.startswith("ECB:"):
+        flow, key = ident[4:].split("/", 1)
+        start = (today - LOOKBACK).isoformat()
+        return ECB_URL.format(flow=flow, key=key, start=start)
+    if ident.startswith("BOE:"):
+        then = today - LOOKBACK
+        start = f"{then.day:02d}/{_MONTHS[then.month - 1][:3]}/{then.year}"
+        return BOE_URL.format(start=start, code=ident[4:])
+    return SERIES_URL.format(id=ident)
+
+
+def _check_series(one: Series) -> Series:
+    ident = checked_id(one.id)
     return Series(
         ident,
         plain_text(one.title, 200, "a series title"),
@@ -484,7 +649,7 @@ def _check_series(one: Series) -> Series:
 
 
 def _insert_series(db: sqlite3.Connection, one: Series, now: datetime) -> None:
-    if db.execute("SELECT 1 FROM market_series WHERE id=?", (one.id,)).fetchone():
+    if db.execute("SELECT 1 FROM market_series WHERE upper(trim(id))=?", (one.id,)).fetchone():
         raise Conflict(f"{one.id} is already a series of the market post")
     if db.execute("SELECT COUNT(*) FROM market_series").fetchone()[0] >= MAX_SERIES:
         raise Conflict(f"the market post reads at most {MAX_SERIES} series; remove one first")
@@ -523,7 +688,7 @@ def add_series(db: sqlite3.Connection, one: Series, now: datetime) -> None:
 def remove_series(db: sqlite3.Connection, series_id: str) -> None:
     ident = series_id.strip().upper()
     with _write_transaction(db):
-        if db.execute("DELETE FROM market_series WHERE id=?", (ident,)).rowcount == 0:
+        if db.execute("DELETE FROM market_series WHERE upper(trim(id))=?", (ident,)).rowcount == 0:
             raise Missing(f"no series {ident} in the market post")
 
 
@@ -598,8 +763,8 @@ def _key(now: datetime) -> str:
 def _fetch_one(one: Series, fetch_fn: Fetch, today: date) -> Row:
     """One series' row: whatever its fetch or its CSV raises is that row's "Could not be read"."""
     try:
-        body = fetch_fn(SERIES_URL.format(id=one.id), None, None).body or b""
-    except FetchRefused as error:
+        body = fetch_fn(series_url(one.id, today), None, None).body or b""
+    except (FetchRefused, StoreError) as error:
         return Row(one, None, (), f"Could not be read: {error}")
     except Exception as error:  # a bug or a fault in one fetch must not cancel the others
         log.exception("fetching the market series %s failed", one.id)
