@@ -1,0 +1,52 @@
+"""A flow figure on a period-end-only (PERIOD_END) period is refused as a statement line but
+accepted, and silently unused, as the same metric's account row.
+
+Oracle: code-only (internal inconsistency). statement_validation.statement_issues refuses
+"Flow statement cannot use a period-end-only date" and ACCOUNT_LINKS makes the IS revenue line
+and the `revenue` account one metric, so the same datum must get one verdict on both channels.
+"""
+import copy
+import json
+import sys
+
+sys.path.insert(0, "tests")
+from test_financial_workflow import financials, make_pack
+
+from deploy_vii.financial_contracts import FinancialReview
+from deploy_vii.financial_validation import validate_financial_review
+
+pack = make_pack()
+fin = json.loads(json.dumps(financials(pack)["financial"]))
+fin["pack_sha256"] = pack.content_hash()
+scope = {"currency": "USD", "unit": "MILLIONS", "accounting_basis": "IFRS",
+         "entity_perimeter": "consolidated group"}
+book = fin["books"][0]
+book.update(scope)
+for p in book["periods"]:
+    p.update(scope)
+assert any(p["period_id"] == "opening-2024" and p["period_type"] == "PERIOD_END" for p in book["periods"])
+cite = book["statement_lines"][0]["value"]["citations"][0]
+
+
+def verdict(mutate):
+    f = copy.deepcopy(fin)
+    mutate(f["books"][0])
+    return validate_financial_review(pack, FinancialReview.model_validate_json(json.dumps(f)))
+
+
+def as_line(b):
+    b["statement_lines"].append({**copy.deepcopy(b["statement_lines"][0]), "line_id": "is-rev-open",
+        "period_id": "opening-2024", "display_priority": 999,
+        "value": {"observation_id": "o-rev-open", "status": "known", "amount": "5", "citations": [cite]}})
+
+
+def as_account(b):
+    b["accounts"].append({"metric_id": "revenue", "period_id": "opening-2024",
+        "value": {"observation_id": "acct-rev-open", "status": "known", "amount": "5", "citations": [cite]}})
+
+
+line, account = verdict(as_line), verdict(as_account)
+print("statement-line issues:", line)
+print("account-row issues   :", account)
+print("expected: both refused (or both accepted); the same revenue 5 on opening-2024")
+sys.exit(0 if bool(line) == bool(account) else 1)
