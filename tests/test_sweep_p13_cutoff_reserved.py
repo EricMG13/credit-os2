@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from deploy_workflow.research.contracts import ReservedSourceId, refuse_reserved
 from deploy_workflow.research.intake import effective_cutoff, intake, parse_rows
 
 
@@ -51,3 +52,17 @@ def test_item_dated_on_or_before_cutoff_only(
     )
     assert [i.locator for i in result.accepted] == (["item"] if admitted else [])
     assert [r.locator for r in result.refused] == ([] if admitted else ["item"])
+
+
+@pytest.mark.parametrize(
+    "source_id",
+    ["ev-7", "EV-7", "Ev-12", "ev-", "cp-dr-dossier", "CP-DR-Dossier", "peers", "PEERS"],
+)
+def test_reserved_source_ids_are_refused(source_id: str) -> None:
+    with pytest.raises(ReservedSourceId):
+        refuse_reserved(source_id)
+
+
+@pytest.mark.parametrize("source_id", ["evidence-1", "my-ev-1", "peer", "cp-dr"])
+def test_other_source_ids_are_allowed(source_id: str) -> None:
+    refuse_reserved(source_id)
