@@ -166,7 +166,7 @@ function caseColumns(lead: StatementColumn[], kept: Kept) {
         )
           .filter((year) => !years.includes(year))
           .map((year) => ({
-            period: periodLabel(String(year), { kind: "forecast-year" }),
+            period: `FY${String(year)}E`,
             groups: [] as string[],
           }))
       : [];
@@ -174,8 +174,8 @@ function caseColumns(lead: StatementColumn[], kept: Kept) {
       .filter(
         ({ period, groups }, at, all) =>
           !groups.includes(member.rawGroup) &&
-          !own.some(({ label }) => periodLabel(label) === periodLabel(period)) &&
-          all.findIndex((other) => periodLabel(other.period) === periodLabel(period)) === at,
+          !own.some(({ label }) => label === period) &&
+          all.findIndex((other) => other.period === period) === at,
       )
       .map(({ period }): ShownColumn => ({
         label: period,

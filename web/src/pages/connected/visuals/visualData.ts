@@ -231,6 +231,17 @@ export function ticks(
   });
 }
 
+/**
+ * `ticks` with a negative label drawn with the display minus (the en dash). For the value axes of
+ * the charts that draw them; the default `ticks` labels are shared with chart kits other pages own.
+ */
+export function signedTicks(values: (number | null)[], zero = false) {
+  return ticks(values, zero).map(({ value, label }) => ({
+    value,
+    label: value < 0 ? displayMinus(label.replace(/^-/, ""), "inline") : label,
+  }));
+}
+
 const BASIS_COLUMN = /^Basis and limitation$/i;
 // The columns the library keeps out of every page but Evidence and the trace drawer: source
 // references, and CP-1's EBITDA bridge Add-Back ID (an id column).

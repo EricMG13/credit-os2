@@ -336,9 +336,7 @@ export function BreakPointsTile({
       />
     ) : null;
   const reading = rows
-    .map(
-      ({ label, text, value }) => `${label} ${value === null ? text || displayNumber(null) : text}`,
-    )
+    .map(({ label, text, value }) => `${label} ${value === null ? text || "not stated" : text}`)
     .join(", ");
   const table: LeadTable | undefined = chart
     ? {

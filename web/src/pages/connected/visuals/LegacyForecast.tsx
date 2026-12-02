@@ -9,7 +9,16 @@ import { ChartTable } from "@/components/chart/ChartTable";
 import { TrendChart } from "@/components/chart/TrendChart";
 import { TRACE_HOST } from "@/pages/library/parts/TraceControl";
 import { containsReference, readerText, unitLabel } from "../publishedReport";
-import { amount, items, record, stringsIn, tickLabel, ticks, word } from "./visualData";
+import {
+  amount,
+  items,
+  record,
+  stringsIn,
+  tickLabel,
+  signedTicks,
+  ticks,
+  word,
+} from "./visualData";
 import type { ForecastSource } from "../report/ForecastRecord";
 import {
   analyzeScenarioPeriods,
@@ -188,7 +197,7 @@ function forecastTicks(values: (number | null)[], zero = false) {
   // Close but distinct values must not acquire identical labels through rounding.
   return new Set(formatted.map(({ label }) => label)).size === formatted.length
     ? formatted
-    : ticks(values, zero);
+    : signedTicks(values, zero);
 }
 
 const caseLabels: Record<string, string> = {
@@ -532,19 +541,21 @@ function cashProxySeries(
     cell?.status === "value" ? amount(word(cell.exact)) : null,
   );
   // The figure as the model wrote it, drawn through the one number notation.
-  const drawn = (cell: Record<string, unknown> | undefined) =>
-    displayNumber(word(cell?.exact), null, "table");
+  const drawn = (cell: Record<string, unknown> | undefined, context: "table" | "inline") =>
+    displayNumber(word(cell?.exact), null, context);
   return {
     group,
     name,
     values,
     labels: values.map((value, index) =>
-      index === values.length - 1 && value !== null ? drawn(matching[index]) : null,
+      index === values.length - 1 && value !== null ? drawn(matching[index], "inline") : null,
     ),
     cells: matching.map((cell, index) => {
       const value = values[index];
       if (!cell) return NOT_PUBLISHED;
-      return typeof value === "number" ? drawn(cell) : drawnReason(word(cell.reason)) || null;
+      return typeof value === "number"
+        ? drawn(cell, "table")
+        : drawnReason(word(cell.reason)) || null;
     }),
     reasons: matching.map((cell) => drawnReason(word(cell?.reason))),
   };

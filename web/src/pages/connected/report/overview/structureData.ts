@@ -1,5 +1,4 @@
-import { periodLabel } from "@/utils/periodLabel";
-import { fiscalYear } from "../../visuals/scenarioPeriods";
+import { fiscalYear, yearPrefix } from "../../visuals/scenarioPeriods";
 import { items, ticks, type SourceTable } from "../../visuals/visualData";
 import { columnAt, readFigureCell, type Cell } from "./figureData";
 import { labelText } from "./notes";
@@ -21,15 +20,13 @@ function datedSlots(dated: DatedRow[]): WallSlot[] {
   const first = sorted[0];
   const last = sorted.at(-1);
   if (!first || !last || last.year - first.year > LONGEST_AXIS) return sorted;
-  // A year with no row is written as the first row's label is, with its own year, then drawn.
-  const written = first.label.includes(String(first.year)) ? first.label : String(first.year);
-  const named = (year: number) => written.replace(String(first.year), String(year));
+  const prefix = yearPrefix(first.label, first.year);
   // A true time axis: every year between the first and the last has a slot, with or without a row.
   // A year with two rows keeps both, side by side as written: one is never hidden behind the other.
   return Array.from({ length: last.year - first.year + 1 }, (_, at) => {
     const year = first.year + at;
     const rows = sorted.filter((slot) => slot.year === year);
-    return rows.length ? rows : [{ label: periodLabel(named(year)), cell: null }];
+    return rows.length ? rows : [{ label: `${prefix}${String(year)}`, cell: null }];
   }).flat();
 }
 

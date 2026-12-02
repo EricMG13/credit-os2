@@ -212,9 +212,9 @@ describe("MaturityTile states (synthetic, from the module contract)", () => {
         ["FY2027", "300"],
       ]),
     );
-    expect(gap(tile, "FY26: No row read")).toBeDefined(); // C-P3
+    expect(gap(tile, "FY2026: No row read")).toBeDefined();
     expect(
-      within(tile).getByText("FY26: this page could not read a row for this year."), // C-P3
+      within(tile).getByText("FY2026: this page could not read a row for this year."),
     ).toBeVisible();
     const slot = num(bar(tile, "FY2027"), "x") - num(bar(tile, "FY2025"), "x");
     expect(slot).toBeGreaterThan(0);

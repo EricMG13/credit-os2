@@ -684,7 +684,7 @@ it("draws a year missing inside the selected case's span as Not published, in pl
     />,
   );
   const table = within(screen.getByRole("table", { name: "Forecast grid" }));
-  expect(table.getByRole("columnheader", { name: /FY26E/ })).toBeInTheDocument(); // C-P3
+  expect(table.getByRole("columnheader", { name: /FY2026E/ })).toBeInTheDocument();
   const cells = within(
     table.getByRole("rowheader", { name: "Revenue" }).closest("tr") as HTMLElement,
   )
@@ -872,7 +872,7 @@ it("finds a year missing inside a case's span from the years the rule reads", ()
     { label: "2026F", group: "Base case" },
     { label: "FY28E", group: "Base case" },
   ]);
-  expect(headersOf().slice(3)).toEqual(["2026F", "FY27E", "FY28E"]); // C-P3
+  expect(headersOf().slice(3)).toEqual(["2026F", "FY2027E", "FY28E"]);
   expect(
     within(rowOf("Revenue"))
       .getAllByRole("cell")
