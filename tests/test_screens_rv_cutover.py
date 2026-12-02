@@ -408,14 +408,18 @@ def test_a_screen_with_a_rating_and_a_tenor_filter_needs_every_input_to_be_known
     matched = _read(["c"], ["c"], {"c": "BB"}, instruments=held)
     assert screens.evaluate_all(store, matched, {}, NOW) == 0
     assert _baseline(store)["members"] == ["c"]
-    start = _read(["c"], [], {"c": "B"}, source={"c": RUN_START})  # unmatched, no instruments
+    start = _read(["c"], [], {"c": "BB"}, source={"c": RUN_START})  # unmatched, no instruments
     assert screens.evaluate_all(store, start, {}, NOW) == 0
     assert _told(store) == []
-    assert _baseline(store)["members"] == ["c"]  # held, not out
+    assert _baseline(store)["members"] == ["c"]  # held, not out: the known rating still passes
     other = _screen(rating=B_SCREEN, tenor=["under 3 years"])
     fresh = _new_store(tmp_path / "f", other)
-    assert screens.evaluate_all(fresh, start, {}, NOW) == 0
+    start_b = _read(["c"], [], {"c": "B"}, source={"c": RUN_START})
+    assert screens.evaluate_all(fresh, start_b, {}, NOW) == 0
     assert _baseline(fresh)["members"] == []  # a run-start rating alone does not make it known
+    # C-S4-P7f: the same issuer rated B at run start now fails the known BB rating and leaves.
+    assert screens.evaluate_all(store, start_b, {}, NOW) == 1
+    assert _told(store) == ["C left S"]
 
 
 # ---- fix round 3: C-S4-P7e (two store-wide records; A1 for a feed-less baseline)
