@@ -54,7 +54,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Self
 from urllib.parse import urlsplit
 
 from deploy_workflow import public_origin
@@ -142,6 +142,7 @@ _TEXT_LIMIT = 200
 _MANIFEST_LOCK = threading.Lock()
 # The drafts a carry is running onto (``carrying``). Read and written under ``_MANIFEST_LOCK``.
 _CARRYING: set[str] = set()
+_CARRY_READ: dict[str, list[public_origin.Record]] = {}  # a running carry's one strict read
 
 
 def _system_clock() -> datetime:
@@ -793,6 +794,10 @@ def record(
     given = _stored_sha(files, record.name)  # the file this call was given, as it is now
     with _MANIFEST_LOCK:
         try:
+            if sid in _CARRYING:  # a carry's records and copies are not to be crossed by this one
+                raise ValueError("a carry onto the draft is running")
+            if _stored_sha(files, record.name) != record.sha256:  # not the bytes it describes
+                raise ValueError("the stored file is no longer the fetched one")
             _checked(record, answers or {})
             for sha256, body in (answers or {}).items():
                 wrote.append(sha256)
@@ -804,8 +809,14 @@ def record(
             public_origin.write_atomic(folder / MANIFEST, public_origin.dumps([*kept, record]))
         except (ValueError, TypeError, OSError) as error:  # TypeError: a field of a wrong type
             log.warning("public sources: the record of %s could not be kept (%s)", sid, error)
-            with contextlib.suppress(Refused):  # a seal since may have moved the files
+            try:  # a seal since may have moved the files
                 files = submissions.files_folder(layout, sid)
+            except Refused:
+                log.warning(
+                    "public sources: the files of %s could not be found again after a failed "
+                    "record; cleaning the folder read at entry",
+                    sid,
+                )
             _drop_failed(files, record, wrote, given)
             raise Refused(
                 "The file was fetched but its origin could not be kept; try again."
@@ -820,7 +831,19 @@ def listed(layout: Layout, sid: str) -> list[dict[str, str]]:
     return [{"name": origin.name, **origin.shown()} for origin in held]
 
 
-def uncarried(layout: Layout, run_id: str, drop: Path) -> frozenset[str]:
+class Uncarried(frozenset[str]):
+    """The names ``uncarried`` found stuck, with the earlier run's records as it read them (the
+    one strict read a carry's later steps use)."""
+
+    records: list[public_origin.Record]
+
+    def __new__(cls, names: Iterable[str], records: list[public_origin.Record]) -> Self:
+        self = super().__new__(cls, names)
+        self.records = records
+        return self
+
+
+def uncarried(layout: Layout, run_id: str, drop: Path) -> Uncarried:
     """The earlier run's written files whose records cannot come with them into a draft: their
     bytes under ``drop`` or their kept answers are not held. ``Refused`` when its record file is a
     link or cannot be read, or loses a row (a malformed row, a name twice): which files are written
@@ -838,7 +861,7 @@ def uncarried(layout: Layout, run_id: str, drop: Path) -> frozenset[str]:
     written = [r for r in records if isinstance(r, public_origin.Written)]
     kept = public_origin.answers_folder(layout.engine, run_id)
     held = {r.name for r in public_origin.still_held(written, drop, kept)}
-    return frozenset(r.name for r in written if r.name not in held)
+    return Uncarried((r.name for r in written if r.name not in held), records)
 
 
 def carried(layout: Layout, sid: str, run_id: str) -> None:
@@ -848,9 +871,7 @@ def carried(layout: Layout, sid: str, run_id: str) -> None:
     without its record. A name whose draft record still matches the draft's file keeps that record.
     The records file is written only when its records change."""
     files = submissions.files_folder(layout, sid)
-    held = public_origin.file_held(
-        public_origin.read_run(layout.engine, run_id, answers=False), files
-    )
+    held = public_origin.file_held(_run_held(layout, sid, run_id), files)
     if not held:
         return
     with _MANIFEST_LOCK:
@@ -860,25 +881,39 @@ def carried(layout: Layout, sid: str, run_id: str) -> None:
         _write_merged(files, coming)
 
 
+def _run_held(layout: Layout, sid: str, run_id: str) -> list[public_origin.Record]:
+    """The earlier run's records whose file in its drop still has the recorded bytes: from the
+    strict read ``uncarried`` made for the carry running onto ``sid``, else read from the run."""
+    read = _CARRY_READ.get(sid)
+    if read is None:
+        return public_origin.read_run(layout.engine, run_id, answers=False)
+    return public_origin.file_held(read, layout.engine / "drops" / run_id)
+
+
 @contextlib.contextmanager
-def carrying(sid: str) -> Iterator[None]:
+def carrying(sid: str, stuck: Uncarried | None = None) -> Iterator[None]:
     """Around one carry onto draft ``sid`` (its records, copies and ``carried``): one at a time per
     draft. A second carry while one runs is ``Refused`` (logged) before it writes a record or copies
     a file, so the carry that writes a name's record is the carry that copies its file: no carried
-    file is held under a record for other bytes, whichever copy lands first."""
+    file is held under a record for other bytes, whichever copy lands first. ``stuck`` (from
+    ``uncarried``): the carry's later steps use its one read of the earlier run's records."""
     with _MANIFEST_LOCK:
         if sid in _CARRYING:
             log.warning("public sources: a carry onto %s was refused: another is running", sid)
-            raise Refused(COPY_FAILED)
+            raise Refused(CARRY_RUNNING)
         _CARRYING.add(sid)
+        if stuck is not None:
+            _CARRY_READ[sid] = stuck.records
     try:
         yield
     finally:
         with _MANIFEST_LOCK:
             _CARRYING.discard(sid)
+            _CARRY_READ.pop(sid, None)
 
 
 COPY_FAILED = "The earlier run's origin records could not be copied; try again."
+CARRY_RUNNING = "Another carry onto this draft is still running; try again when it has finished."
 
 
 def _not_standing(files: Path, incoming: list[public_origin.Record]) -> list[public_origin.Record]:
@@ -912,12 +947,12 @@ def carry_records(
         one = len(blocked) == 1
         raise Refused(
             f"Cannot be carried with {'its origin' if one else 'their origins'}: "
-            f"{'; '.join(blocked)}. Remove {'it' if one else 'them'} and add "
-            f"{'it' if one else 'them'} again."
+            f"{'; '.join(blocked)}. Leave {'it' if one else 'them'} out of the carry, or add "
+            f"{'it' if one else 'them'} again from {'its source' if one else 'their sources'}."
         )
     files = submissions.files_folder(layout, sid)
     wanted = set(names)
-    held = public_origin.read_run(layout.engine, run_id, answers=False)
+    held = _run_held(layout, sid, run_id)
     incoming = [r for r in held if r.name in wanted]
     if not incoming:
         return

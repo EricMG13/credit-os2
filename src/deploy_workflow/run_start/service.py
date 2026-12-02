@@ -555,7 +555,7 @@ class Handler(http_base.Handler):
             if folder is None:
                 raise submissions.Refused(_NO_FILES)
             stuck = public_sources.uncarried(self._layout, run, folder)
-            with public_sources.carrying(sid):
+            with public_sources.carrying(sid, stuck):
                 copied = submissions.carry(
                     self._layout,
                     sid,

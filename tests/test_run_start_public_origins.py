@@ -13,6 +13,7 @@ import io
 import json
 import shutil
 import threading
+import urllib.parse
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -890,7 +891,10 @@ def test_keeping_for_a_run_that_already_has_records_refuses_and_removes_nothing(
 
 
 # --- S3 round 3: a carry refuses a written file whose record cannot come, before any copy --------
-STUCK = f"Cannot be carried with its origin: {RATES}. Remove it and add it again."
+STUCK = (
+    f"Cannot be carried with its origin: {RATES}. "
+    "Leave it out of the carry, or add it again from its source."
+)
 UNREADABLE = "The earlier run's origin records cannot be read, so its files cannot be carried."
 
 
@@ -1066,6 +1070,7 @@ def test_a_carry_from_a_run_id_the_records_cannot_name_is_refused_not_a_server_e
 # --- S3-1 root-cause fix: a carry writes the run's origin records before it copies any file ---
 
 COPY_FAILED = "The earlier run's origin records could not be copied; try again."
+CARRY_RUNNING = "Another carry onto this draft is still running; try again when it has finished."
 
 
 def _recorded_names(layout, sid):
@@ -1273,7 +1278,7 @@ def test_c1_a_carry_that_copies_a_file_whose_record_another_carry_keeps_removes_
     with public_sources.carrying(draft):
         public_sources.carry_records(layout, draft, run_a, [RATES], [])
         reply = served.call("POST", f"/api/submissions/{draft}/carry", {"run": run_b})
-    assert (reply.status, reply.json()["error"]) == (400, COPY_FAILED)
+    assert (reply.status, reply.json()["error"]) == (400, CARRY_RUNNING)
     assert RATES not in _held(layout, draft)
     assert _recorded_names(layout, draft) == {RATES}  # A's record, for A's copy to come
 
@@ -1454,3 +1459,58 @@ def test_c1_a_failed_carry_does_not_block_the_next(served, monkeypatch, where):
     got = served.call("POST", f"/api/submissions/{draft}/carry", {"run": run_b})
     assert got.status == 200, got.body
     assert _observe(layout, draft) == (True, True)
+
+
+# --- #329 code review: a fetch's record never replaces a carried file's; one strict read ---
+
+
+def test_a_fetch_record_landing_after_a_whole_carry_leaves_the_carried_files_record(served):
+    layout = served.watcher.layout
+    run_a = _run_a(served)
+    run_sha = next(
+        r.sha256
+        for r in public_origin.read_file(public_origin.run_file(layout.engine, run_a))
+        if r.name == RATES
+    )
+    draft = _bare_draft(served)
+    other = b"fetched other bytes\n"
+    submissions.add_file(layout, draft, RATES, io.BytesIO(other), len(other))  # fetch step 1
+    query = urllib.parse.urlencode({"name": RATES})
+    assert served.call("DELETE", f"/api/submissions/{draft}/files?{query}").status == 200
+    assert served.call("POST", f"/api/submissions/{draft}/carry", {"run": run_a}).status == 200
+    with pytest.raises(public_sources.Refused):  # fetch step 2: the file is no longer its bytes
+        public_sources.record(layout, draft, txt_origin(RATES, other))
+    path = submissions.files_folder(layout, draft) / RATES
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == run_sha  # the carry's file stays
+    assert _approved(served, draft, "2026-11-20")["error"] == OTHER_AS_OF
+
+
+def test_a_fetch_record_is_refused_while_a_carry_onto_the_draft_runs(served):
+    layout = served.watcher.layout
+    draft = _bare_draft(served)
+    body = b"fetched other bytes\n"
+    submissions.add_file(layout, draft, RATES, io.BytesIO(body), len(body))
+    with public_sources.carrying(draft), pytest.raises(public_sources.Refused):
+        public_sources.record(layout, draft, txt_origin(RATES, body))
+    assert _held(layout, draft) == []  # its own file is taken; nothing else was there
+
+
+def test_c2_a_record_file_that_loses_a_row_after_the_strict_read_is_not_read_again(
+    served, monkeypatch
+):
+    run_a = _run_a(served)
+    draft = _bare_draft(served)
+    real = public_sources.uncarried
+
+    def then_damaged(layout_, run_id, drop):
+        stuck = real(layout_, run_id, drop)
+        path = public_origin.run_file(layout_.engine, run_id)
+        doc = json.loads(path.read_bytes())
+        doc["files"].append(dict(doc["files"][0]))  # the same name twice: loads drops both
+        path.write_text(json.dumps(doc))
+        return stuck
+
+    monkeypatch.setattr(public_sources, "uncarried", then_damaged)
+    reply = served.call("POST", f"/api/submissions/{draft}/carry", {"run": run_a})
+    summary = _approved(served, draft, "2026-11-20")
+    assert reply.status == 400 or summary["error"] == OTHER_AS_OF, (reply.body, summary)
