@@ -1,5 +1,5 @@
 import { Tooltip, TooltipTrigger } from "@/components/base/tooltip/tooltip";
-import { MetricTile } from "@/components/kit/MetricTile";
+import { MetricTile, temperatureName } from "@/components/kit/MetricTile";
 import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import { LocalTrace } from "@/pages/library/parts/TraceDrawer";
 import { localTrace, type TraceNotes } from "@/pages/library/parts/TraceParts";
@@ -66,25 +66,15 @@ type Change = NonNullable<Gauges["changes"]["gross"]>;
 
 const badge = (change: Change | undefined) => (change ? deltaBadgeProps(change) : null);
 
-const WARM_BAND = /^(.+?)–(.+?) warm band$/u;
-
-/** The dot's accessible name in the kit tile's form: "warm: 5% to 15% band", else "<level>: <band>". */
-function markName({ level, band }: { level: "warm" | "hot"; band: string }) {
-  const [, low, high] = (level === "warm" ? WARM_BAND.exec(band) : null) ?? [];
-  return low !== undefined && high !== undefined
-    ? `warm: ${low} to ${high} band`
-    : `${level}: ${band}`;
-}
-
 /** The tightest covenant is its own element: its limit and the ratio on a scale, the current ratio `–` when none is supplied. */
 function CovenantTest({
   run,
   view,
   values,
 }: Pick<RowProps, "run" | "view"> & { values: Gauges["values"] }) {
-  const { entry, line, test, gap, headroom, qualifiers } = overviewCovenant(view);
-  // §1.9.6: with no covenant table written there is nothing to draw; its gap is on the module's source icon.
-  if (line === undefined) return null;
+  const { entry, line, test, drawable, gap, headroom, qualifiers } = overviewCovenant(view);
+  // §1.9.6: with no covenant table, or no drawable test in it, there is nothing to draw; its gap is on the module's source icon.
+  if (line === undefined || !drawable) return null;
   const label = "Covenant test";
   const current = test?.current.value ?? null;
   const limit = test?.threshold.value ?? null;
@@ -129,7 +119,7 @@ function CovenantTest({
             <TooltipTrigger
               data-temperature={mark.level}
               data-band={mark.band}
-              aria-label={markName(mark)}
+              aria-label={temperatureName(mark.level, mark.band)}
               className={`size-2 flex-none rounded-ds-full outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 ${mark.level === "warm" ? "bg-pastel-amber-ink" : "bg-pastel-red-ink"}`}
             />
           </Tooltip>

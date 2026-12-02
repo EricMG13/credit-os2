@@ -156,6 +156,8 @@ export function overviewCovenant(view: ReportView) {
     entry: source.entry,
     line: test?.line ?? source.table.line,
     test,
+    /** Whether the table writes any test the gauge could draw: an `x` unit with a threshold. */
+    drawable: tests.length > 0,
     qualifiers,
     headroom: closest && headroomPercent(closest.room),
     gap: !test
