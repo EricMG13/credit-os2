@@ -62,7 +62,7 @@ export function libraryChoices(index: LibraryIndex): { sectors: string[]; pathwa
   const items = [...issuerGroups(index).values()].flat();
   const distinct = (values: string[]) => [...new Set(values)].filter(Boolean).sort();
   return {
-    sectors: distinct(items.map(({ catalogue }) => catalogue.sector)),
+    sectors: distinct(items.map(({ catalogue }) => catalogue.sector ?? "")),
     pathways: distinct(
       items.map(({ run, catalogue }) => runPathway(run ?? { pathway: null }, catalogue)),
     ),
@@ -83,8 +83,7 @@ export function sectorSlots(index: LibraryIndex): Map<string, SectorSlot> {
     [...issuerGroups(index).values()].flat().map(({ catalogue }) => catalogue.id),
   );
   const sectors = index.catalogue.real
-    .filter(({ id, sector }) => admitted.has(id) && sector)
-    .map(({ sector }) => sector);
+    .flatMap(({ id, sector }) => (admitted.has(id) && sector ? [sector] : []));
   return new Map(
     [...new Set(sectors)].map((sector, at) => [sector, SECTOR_SLOTS[at] ?? 8] as const),
   );

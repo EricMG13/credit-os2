@@ -1,11 +1,12 @@
 // The count-clause pattern must load in browsers older than Chrome/Edge 125 and Node 24:
 // no inline regex modifier `(?-i:`; the capital-letter check is made in code.
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import { withoutCounts } from "./validationData";
 
 describe("COUNT_CLAUSE pattern", () => {
   it("does not use the inline modifier syntax", () => {
-    const source = readFileSync(new URL("./validationData.ts", import.meta.url), "utf8");
+    const source = readFileSync(path.join(import.meta.dirname, "validationData.ts"), "utf8");
     expect(source).not.toContain("(?-i");
   });
 

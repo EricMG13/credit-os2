@@ -362,13 +362,16 @@ const COUNTS = `${COUNT}(?:\\s*,\\s*${COUNT})*`;
  * "i" flag), so "(Material: 2) remain open" and "(Material: 2), of which" run on into a sentence and are kept whole.
  */
 const COUNT_CLAUSE = new RegExp(
-  `(?<=^|\\.\\s+|;\\s*)(?:\\(\\s*${COUNTS}\\s*\\)(?:\\s*[.;](?!\\d)|\\s*$|(?=\\s+(?-i:[A-Z])))|${COUNTS}\\s*(?:[.;](?!\\d)|$))\\s*`,
+  `(?<=^|\\.\\s+|;\\s*)(?:\\(\\s*${COUNTS}\\s*\\)(?:\\s*[.;](?!\\d)|\\s*$|(?=\\s+([A-Z])))|${COUNTS}\\s*(?:[.;](?!\\d)|$))\\s*`,
   "gi",
 );
 
 /** The module's words after its status with each count clause cut out by span; every other character as written. */
 export function withoutCounts(clauses: string) {
-  const kept = clauses.replace(COUNT_CLAUSE, "");
+  // The bracketed clause's lookahead captures the next letter: only a capital ends it ("i" ignores case).
+  const kept = clauses.replace(COUNT_CLAUSE, (clause, next?: string) =>
+    typeof next === "string" && !/[A-Z]/.test(next) ? clause : "",
+  );
   return kept === clauses ? clauses : kept.trimEnd();
 }
 
