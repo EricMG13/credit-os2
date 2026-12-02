@@ -3,10 +3,14 @@ import { leadTests } from "./bullet";
 import { covenantBaskets } from "./covenantBaskets";
 import { CovenantLadder, reportedMark } from "./covenantLadder";
 import { withDraws } from "./draws";
-import { slotSections } from "./foundation/financialSlots";
+import { financialTable, slotSections } from "./foundation/financialSlots";
 import { datedSlot, slotPassages } from "./kit/slotContent";
-import { LeadFigure, LeadGap, MapTile, Trace } from "./parts";
-import { chartOf, drawsNothing, leadHref, mapOf, sectionParagraphs } from "./read";
+import { tableUnder } from "./kit/tables";
+import { LeadFigure, LeadGap, Trace } from "./parts";
+import { chartOf, drawsNothing, leadHref, sectionParagraphs } from "./read";
+import { entityChain, type EntityLink } from "./structureCardData";
+import { Button } from "@/components/base/buttons/button";
+import { StatusChip } from "@/components/kit/StatusChip";
 import type { LeadProps, ModuleSlot, ModuleSlotContent } from "./types";
 import { ChartGap, writtenTable } from "./written";
 
@@ -95,23 +99,69 @@ function headroom(lead: LeadProps): ModuleSlotContent | null {
   };
 }
 
-function legalMap(lead: LeadProps, name: string, title: string): ModuleSlotContent | null {
-  const map = mapOf(lead.entry, name);
-  if (map.state === "absent") return slotPassages(lead, [`map: ${name}`]);
+const CONNECTOR_ROLES = ["blue", "violet", "teal", "amber"] as const;
+const STRUCTURE_HEADINGS = ["Map: legal entities", "Map: intercreditor", "Capital structure"];
+
+/** Each distinct connector word (case-insensitive, sorted) keeps one pastel role. */
+function connectorRoles(links: readonly EntityLink[]) {
+  const words = [...new Set(links.map(({ word }) => word.toLowerCase()))].sort((a, b) =>
+    a.localeCompare(b, "en"),
+  );
+  return new Map(
+    words.map((word, at) => [word, CONNECTOR_ROLES[at % CONNECTOR_ROLES.length] ?? "blue"]),
+  );
+}
+
+function EntityChain({ links }: { links: readonly EntityLink[] }) {
+  const roles = connectorRoles(links);
+  return (
+    <ol aria-label="Entity chain" className="grid min-w-0 gap-2">
+      {links.map(({ from, to, word, line }) => (
+        <li
+          key={`${String(line)}-${from}-${word}-${to}`}
+          className="flex flex-wrap items-center gap-2"
+        >
+          <span className="text-body font-medium text-text-primary">{from}</span>
+          <span aria-hidden="true" className="h-px w-4 bg-border-hairline" />
+          <StatusChip role={roles.get(word.toLowerCase()) ?? "blue"}>{word}</StatusChip>
+          <span aria-hidden="true" className="h-px w-4 bg-border-hairline" />
+          <span className="text-body font-medium text-text-primary">{to}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+const LINK = "min-h-8 max-[480px]:min-h-11 self-start";
+
+/**
+ * The one Structure card (G-13): the entity chain from both maps, this module's own Capital
+ * structure section as written, and the ways on to the capital-structure ladder and the support
+ * map. It draws none of Financial foundation's amounts.
+ */
+function structure(lead: LeadProps): ModuleSlotContent | null {
+  const { entry } = lead;
+  const chain = entityChain(entry);
+  const capital = tableUnder(entry, "Capital structure");
+  const own = capital ? financialTable(lead, capital, "Capital structure", new Set()) : null;
+  if (!chain && !own) return null;
   return {
-    presentation: "tile",
-    sectionLines: slotSections(lead.entry, [map.line]),
-    indicator: map.state === "gap" ? "gap" : undefined,
+    sectionLines: entry.sections.flatMap(({ line, heading }) =>
+      STRUCTURE_HEADINGS.includes(heading) ? [line] : [],
+    ),
     content: (
-      <MapTile
-        map={map}
-        span={12}
-        label={title}
-        title={title}
-        href={leadHref(lead)}
-        absent="No relationships were supplied."
-        typeColours
-      />
+      <div className="grid min-w-0 gap-4">
+        {chain && <EntityChain links={chain.links} />}
+        {own?.content}
+        <div className="flex flex-wrap gap-x-4 gap-y-1">
+          <Button href="#modules/CP-1" color="link-gray" size="sm" className={LINK}>
+            Capital structure ladder on Financial foundation
+          </Button>
+          <Button href="#modules/CP-5" color="link-gray" size="sm" className={LINK}>
+            Map: support and contradiction
+          </Button>
+        </div>
+      </div>
     ),
   };
 }
@@ -125,20 +175,7 @@ const SLOTS: readonly ModuleSlot[] = [
     title: "Baskets and capacity",
     read: covenantBaskets,
   },
-  {
-    id: "entities",
-    size: "chart",
-    label: "Entities",
-    title: "Legal entities",
-    read: (lead) => legalMap(lead, "legal entities", "Legal entities"),
-  },
-  {
-    id: "intercreditor",
-    size: "chart",
-    label: "Intercreditor",
-    title: "Intercreditor",
-    read: (lead) => legalMap(lead, "intercreditor", "Intercreditor"),
-  },
+  { id: "structure", size: "chart", label: "Structure", title: "Structure", read: structure },
   {
     id: "legal-dates",
     size: "list",

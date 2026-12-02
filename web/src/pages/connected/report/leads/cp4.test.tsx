@@ -140,7 +140,8 @@ it("holds the fixed slots and withholds the blocked module's threshold and maps"
     ).length,
   ).toBeGreaterThan(0);
   // G-6: slots that read nothing draw no card.
-  for (const name of ["Covenant headroom", "Legal entities", "Intercreditor"])
+  for (const name of ["Covenant headroom", "Structure"])
+    // G-13
     expect(screen.queryByRole("region", { name })).toBeNull(); // G-6
   expect(document.querySelector("[data-threshold]")).toBeNull();
 });
@@ -280,8 +281,7 @@ it("keeps the slot order with and without published baskets, thresholds and maps
     const names = [
       "Covenant headroom",
       "Baskets and capacity",
-      "Legal entities",
-      "Intercreditor",
+      "Structure", // G-13
       "Legal dates",
       "Findings",
       "Statements and records",
@@ -309,19 +309,10 @@ it("keeps the withheld headroom table accessible as written", () => {
   expect(tile.getByRole("cell", { name: "0.8x" })).toBeInTheDocument();
 });
 
-// Colour-signal-build ruling R2/C6: CP-4's maps colour each edge type; a lone type is keyed by its
-// chip, several by a legend in words.
-it("colours each map's edge type with a line swatch in its category colour", () => {
-  render(legalPage(synthetic()));
-  for (const name of ["Legal entities", "Intercreditor"]) {
-    const tile = regionNamed(name); // G-6
-    expect(tile.querySelector("[data-map] svg [data-swatch=line]")).toHaveClass(
-      "stroke-category-3",
-    );
-  }
-});
-
-it("keys a map of several edge types with a legend of their words, in name order", () => {
+// G-13 (replaces colour-signal-build R2/C6's swatches and legend): the Structure card draws each
+// link as a pastel connector holding its edge-type word, one role per distinct word.
+it("draws each edge type as its own pastel connector in the Structure card", () => {
+  // G-13
   const deep = SYNTHETIC.replace(
     "| Synthetic A | Synthetic link | Payment rank | Synthetic B | Synthetic p.1 |\n\n### T4C.5",
     "| Synthetic A | Synthetic link | Payment rank | Synthetic B | Synthetic p.1 |\n| Synthetic B | Second link | Security rank | Synthetic C | Synthetic p.2 |\n\n### T4C.5",
@@ -329,7 +320,17 @@ it("keys a map of several edge types with a legend of their words, in name order
   const made = synthetic();
   made.sections = sectionsOf(deep);
   render(legalPage(made));
-  const legend = regionNamed("Intercreditor") // G-6
-    .querySelectorAll('[data-part="legend"] li');
-  expect([...legend].map((item) => item.textContent)).toEqual(["Payment rank", "Security rank"]);
+  const chain = within(regionNamed("Structure")).getByRole("list", { name: "Entity chain" }); // G-13
+  const links = within(chain)
+    .getAllByRole("listitem")
+    .map((item) => item.textContent);
+  expect(links).toEqual([
+    "Synthetic AOwnershipSynthetic B",
+    "Synthetic APayment rankSynthetic B",
+    "Synthetic BSecurity rankSynthetic C",
+  ]);
+  const roles = ["Ownership", "Payment rank", "Security rank"].map(
+    (word) => within(chain).getByText(word).parentElement?.className,
+  );
+  expect(new Set(roles).size).toBe(3);
 });

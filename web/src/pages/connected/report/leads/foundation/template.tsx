@@ -7,7 +7,8 @@ import type { BentoSize } from "@/components/kit/Bento";
 import type { LeadProps, ModuleSlot } from "../types";
 import { tableUnder } from "../kit/tables";
 import { CashLadderTile } from "./CashLadder";
-import { DebtStackTile } from "./DebtStack";
+import { CapitalLadder } from "./DebtStack";
+import { capitalLadder } from "../structureCardData";
 import { EarningsDebtTile } from "./EarningsDebt";
 import { foundationGauges } from "./Gauges";
 import { MarginTile, readMargins } from "./Margins";
@@ -125,14 +126,13 @@ export const foundationSlots: readonly ModuleSlot[] = [
     },
   },
   {
-    ...slotCaption("debt-stack", "Debt stack", "chart"),
+    ...slotCaption("debt-stack", "Capital structure", "chart"),
     read: (lead) => {
       const data = debtStack(lead.entry);
-      return data
+      return data && capitalLadder(lead.view)
         ? {
-            presentation: "tile",
             sectionLines: slotSections(lead.entry, [data.tableLine]),
-            content: <DebtStackTile lead={lead} />,
+            content: <CapitalLadder lead={lead} />,
           }
         : null;
     },

@@ -49,6 +49,8 @@ export type LadderFigure = {
   gap?: string;
   /** Cash is drawn as a deduction; the reader only marks the row, it never negates the amount. */
   sign?: "negative";
+  /** The row's own Reporting unit cell as written; null when the table has no such column or cell. */
+  unit: string | null;
   line: number;
 };
 
@@ -74,8 +76,10 @@ function figureAt(
 ): LadderFigure | null {
   const text = (row.cells[table.headers.indexOf(header)] ?? "").trim();
   const value = said(text);
-  if (value.kind === "gap") return { label, amount: null, gap: value.reason, line: row.line };
-  return value.kind === "text" ? { label, amount: text, line: row.line } : null;
+  const unitAt = table.headers.indexOf("Reporting unit");
+  const unit = (unitAt < 0 ? "" : (row.cells[unitAt] ?? "")).trim() || null;
+  if (value.kind === "gap") return { label, amount: null, gap: value.reason, unit, line: row.line };
+  return value.kind === "text" ? { label, amount: text, unit, line: row.line } : null;
 }
 
 /** Cash and Net debt of the latest period of CP-1's "Net debt data", as written. */
