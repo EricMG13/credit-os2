@@ -264,6 +264,8 @@ def test_compact_library_index_omits_report_content_and_activity(
         {"id": FOLDER, "name": "Issuer", "date": "2026-11-16"}
     ]
     assert len(encoded) < 2000
+    # L-S5c / C-S4-4: the index's top level is these four; `rv` is the desk's sectors and ratings.
+    assert set(reply.body) == {"catalogue", "workspace", "preview", "rv"}
     assert set(reply.body["workspace"]) == {"runs"}
     # The index carries each run's identity, its verified-publication facts, its calendar
     # payload (C-D3-2) and its Secured lev reading (O-18), and nothing else.
