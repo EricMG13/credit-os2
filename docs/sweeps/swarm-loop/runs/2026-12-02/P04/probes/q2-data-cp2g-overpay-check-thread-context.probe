@@ -1,0 +1,84 @@
+"""cp2g.content_issues sums debt_repayment with `cumulative += Decimal(value)` in the THREAD decimal
+context (every other cp2g sum runs in _EXACT/_RATIO). Under a thread context with fewer digits the
+cumulative rounds, the overpayment issue is lost and the later forecast() raises
+AnalystDebtOverpayment (uncaught) instead of an issue line. Same inputs, default context: an issue.
+Exit 1 while the verdict depends on the thread context. (Hypothetical trigger: nothing in the repo
+sets a thread context; Low.)"""
+import decimal, sys
+from decimal import Decimal as D
+from deploy_vii.contracts import Fact
+from deploy_workflow.owners import cp2g
+from deploy_workflow.owners.period_basis import DEFAULT_BASIS as basis
+
+def f1(metric, amount, status="known"):
+    kw = dict(amount=D(amount)) if status == "known" else dict(limitation="not disclosed")
+    return Fact(fact_id=f"T4.10.x.{metric}", label=f"{basis.ltm_column} · {metric}", table_id="T4.10",
+        row_id="x", field=metric, unit="MILLIONS", currency=basis.currency, scale=D(1000000),
+        period=basis.ltm_period, value_class="source", status=status, **kw)
+BASE = dict(revenue="1000", ebitda="200", cash_interest="-50", cash_taxes="-20", working_capital_change="-10",
+  capex="-40", fcf="80", total_debt="600", cash_closing="100", undrawn_rcf="150", ebitda_margin="0.2",
+  capex_to_revenue="0.04", total_leverage_reported="3", net_leverage_reported="2.5",
+  interest_coverage_reported="4", fcf_to_debt="0.13")
+def cp1(**over):
+    out = []
+    for m, a in BASE.items():
+        o = over.get(m, a)
+        out.append(f1(m, o) if o is not None else f1(m, 0, "missing"))
+    return out
+def t(fid, label, text):
+    return Fact(fact_id=fid, label=label, text=text, unit=None, period=None)
+def num(fid, label, amount, unit, period=None, status="known"):
+    if status == "known":
+        return Fact(fact_id=fid, label=label, amount=D(amount), unit=unit, period=period or basis.ltm_period, value_class="source")
+    return Fact(fact_id=fid, label=label, status=status, limitation="unknown", unit=unit, period=period)
+def cp2a(breaks=None):
+    sc = (cp2g.Cp2aScenario("s01", "Severe", num("T2B.1.s01.ebitda_decline", "d", "0.2", "PERCENT"),
+                            num("T2B.1.s01.interest_increase", "i", "0.1", "PERCENT")),)
+    brs = breaks if breaks is not None else (
+        cp2g.Cp2aBreak("b01", "Definition", cp2g.DEF_FCF, num("T2B.6.b01.level", "l", "0", "MILLIONS"),
+                       num("T2B.6.b01.required_decline", "r", "0.5", "PERCENT"), "Reached"),
+        cp2g.Cp2aBreak("b02", "Analyst", "Leverage above 6x", num("T2B.6.b02.level", "l", "6", "MULTIPLE"),
+                       num("T2B.6.b02.required_decline", "r", None, "PERCENT", status="missing"), "Unknown"),
+    )
+    return cp2g.Cp2aHead(base_period=basis.ltm_period, scenarios=sc, breaks=brs)
+def drv(cls, vals):
+    return cls(values=vals, category="Analyst Interpretation", rationale="Hold the base.", limitation=None)
+def sub(break_metrics=None):
+    bd = cp2g.BaseDrivers(
+        revenue_growth=drv(cp2g.GrowthDriver, ("0.02", "0.02", "0.02")),
+        ebitda_margin=drv(cp2g.FractionDriver, ("0.2", "0.2", "0.2")),
+        capex_pct_revenue=drv(cp2g.FractionDriver, ("0.04", "0.04", "0.04")),
+        tax_wc_pct_revenue=drv(cp2g.FractionDriver, ("0.03", "0.03", "0.03")),
+        interest_rate=drv(cp2g.FractionDriver, ("0.08", "0.08", "0.08")),
+        dividends=drv(cp2g.AmountDriver, ("0", "0", "0")),
+        debt_repayment=drv(cp2g.AmountDriver, ("0", "0", "0")))
+    return cp2g.ForwardSubmission(base_drivers=bd,
+        downside=cp2g.Downside(scenario="s01", rationale="Use the severe case.", limitation=None),
+        break_metrics=tuple(break_metrics if break_metrics is not None else [cp2g.BreakMetric(break_id="b02", metric="total_leverage")]),
+        minimum_liquidity=cp2g.MinimumLiquidity(amount="50", rationale="Floor."),
+        assessment=cp2g.Assessment(rationale="Steady.", category="Analyst Interpretation", confidence="Medium", limitation=None),
+        gaps=())
+def inputs(facts=None, head=None, s=None):
+    ctx = cp2g.ForwardContext(cp1_facts=tuple(facts or cp1()), cp2a=head or cp2a(),
+        cp1d=cp2g.Cp1dHead(status=None), cp1_status="accepted", cp2a_status="accepted", names=("Alder",))
+    return cp2g.ForwardInputs(context=ctx, submission=s or sub())
+
+facts = h_cp1 = cp1(total_debt="100000.0000")
+def run():
+    s = sub()
+    bd = s.base_drivers.model_copy(update={"debt_repayment": drv(cp2g.AmountDriver, ("100000.0001", "0", "0"))})
+    s = s.model_copy(update={"base_drivers": bd})
+    return inputs(facts=facts, s=s)
+default = cp2g.content_issues(run())
+print("default context issues:", [i for i in default if "repayment" in i])
+decimal.setcontext(decimal.Context(prec=8))
+try:
+    low = cp2g.content_issues(run())
+    print("prec=8 context issues:", [i for i in low if "repayment" in i])
+    try:
+        cp2g._composed(run())
+    except Exception as e:
+        print("compose then raised", type(e).__name__)
+finally:
+    decimal.setcontext(decimal.DefaultContext)
+sys.exit(1 if default != low else 0)
