@@ -1,47 +1,53 @@
-"""Answer key for `calendar_payload` (S5 T5a, ruling C-D3-2). The implementer does not edit this file.
+"""Answer key for `calendar_payload` (S5 T5a, ruling C-D3-2).
+
+The implementer does not edit this file.
 
 Frozen signature (react_frontend/library_cards.py):
 
     calendar_payload(workspace: Mapping[str, Any], run_key: str) -> dict[str, Any]
 
-`workspace` is the snapshot's `workspace` object (keys runs / outputs / handoffs); `run_key` a key of
-`workspace["runs"]` (an unknown key raises KeyError). The input is never mutated. The result is
+`workspace` is the snapshot's `workspace` object (keys runs / outputs / handoffs); `run_key` a key
+of `workspace["runs"]` (an unknown key raises KeyError). The input is never mutated. The result is
 JSON-serialisable and has exactly these keys:
 
     {
-      "folder":   run["folder"],  # the report folder: `nextDatedEvent` finds its run by it and it is
-                                  # in every evidence href (`calendarSnapshot(runKey, payload)` has no other source)
+      "folder":   run["folder"],  # the report folder: `nextDatedEvent` finds its run by it and it
+                                  # is in every evidence href (`calendarSnapshot(runKey, payload)`
+                                  # has no other source)
       "asOf":     run["asOf"] or None,
       "pathway":  run["pathway"] or None,
       "modules":  {module_id: {"outputs": [default_id], "default": default_id}},
-      "outputs":  {output_id: {"id", "module", "sha256", "events": [...], ["state": {"established"}]}},
+      "outputs":  {output_id: {"id", "module", "sha256", "events": [...],
+                               ["state": {"established"}]}},
       "handoffs": {sha256: [section, ...]},
     }
 
 Why this is the whole of what the TS reader (`nextDatedEvent` -> `buildCalendar(outputEntries(...))`
 -> `upcomingCalendarRows`) touches:
 
-* run: `folder` (carried: the reader finds its run by it and every evidence href holds it), `asOf`, `pathway`, `modules`.
+* run: `folder` (carried: the reader finds its run by it and every evidence href holds it), `asOf`,
+  `pathway`, `modules`.
 * an output counts only if it is the module's `default` (`selected`), is listed in that module's
   `outputs`, names that module, has `run` unset or equal to the run key, has no `parseError` and a
   non-empty `events` (`entryCalendar` returns nothing otherwise). Everything else is dropped, and a
   module with no such output is absent from `modules`.
 * an output's fields read: `id` and `sha256` (the evidence href), `module`, `state.established`,
-  `events[i].{table,lane,gap}`. `run` and `parseError` are consumed by the selection, so they are not
-  carried. `state.declared`, `label`, `href`, `summary`, `charts`, ... are not read.
+  `events[i].{table,lane,gap}`. `run` and `parseError` are consumed by the selection, so they are
+  not carried. `state.declared`, `label`, `href`, `summary`, `charts`, ... are not read.
 * descriptors locate a table by its `line` (`block.line === descriptor.table`), never by index, so
-  pruning sections cannot shift a locator. What does depend on other sections: (1) `tableProblem` and
-  `publishedTables` count tables sharing a line across ALL sections (a duplicate line is a gap), so
-  every table whose line is a descriptor table is kept wherever it sits; (2) `blocked()` looks at
-  `classifySections(sections).find(level 3 and blocks non-empty)`, which depends on the headings and
-  levels of the sections before it and on that section's own blocks.
-* Selection rule per handoff (tables T = positive-integer `events[*].table` of the kept outputs that
-  share this sha256): let D be the first section with level 3 and at least one block (the "decider";
-  none is possible). Keep section i if i == D, or D exists and i < D (heading chain context), or
-  the section holds a table block whose line is in T. A kept section is {heading, level, line, blocks}
-  and its blocks are: all blocks, verbatim, for D; otherwise only the table blocks whose line is in
-  T (so context sections before D have blocks []). When D does not exist, only sections holding a
-  T table are kept. A sha256 whose reduced list is empty, or whose handoff is missing, has no key.
+  pruning sections cannot shift a locator. What does depend on other sections: (1) `tableProblem`
+  and `publishedTables` count tables sharing a line across ALL sections (a duplicate line is a
+  gap), so every table whose line is a descriptor table is kept wherever it sits; (2) `blocked()`
+  looks at `classifySections(sections).find(level 3 and blocks non-empty)`, which depends on the
+  headings and levels of the sections before it and on that section's own blocks.
+* Selection rule per handoff (tables T = positive-integer `events[*].table` of the kept outputs
+  that share this sha256): let D be the first section with level 3 and at least one block (the
+  "decider"; none is possible). Keep section i if i == D, or D exists and i < D (heading chain
+  context), or the section holds a table block whose line is in T. A kept section is
+  {heading, level, line, blocks} and its blocks are: all blocks, verbatim, for D; otherwise only
+  the table blocks whose line is in T (so context sections before D have blocks []). When D does
+  not exist, only sections holding a T table are kept. A sha256 whose reduced list is empty, or
+  whose handoff is missing, has no key.
 * K5b amendment (key-phase-b.md, 2026-12-02): D is kept verbatim and the sections before D are kept
   as heading/level skeletons because `blocked()` (publishedReport.ts 671-680) reads them; without
   them `nextDatedEvent` changes (the "Not assessable" case). `_library_index` merges the payload per
