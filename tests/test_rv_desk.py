@@ -109,6 +109,23 @@ def test_a_desk_creates_no_store_before_configure(tmp_path: Path) -> None:
     assert desk.admin_status()["reader"] == "not started"
 
 
+def test_an_explicit_admin_write_before_configure_creates_the_store_but_a_read_does_not(
+    tmp_path: Path,
+) -> None:
+    # P-12 covers reads, polls and status only; an admin write (here the mapping) may create it.
+    root = tmp_path / "root"
+    desk = _desk(root)
+    desk.snapshot()
+    desk.admin_status()
+    desk.refresh_due()
+    assert not _store(root).exists()  # a read, a status and a poll create nothing
+
+    desk.set_mapping([])  # the explicit write succeeds
+    assert _store(root).exists()
+    with sqlite3.connect(_store(root)) as db:
+        assert db.execute("SELECT catalog_version FROM state").fetchone() == (1,)
+
+
 def test_a_new_store_is_version_2_with_the_catalog_counter_at_zero(tmp_path: Path) -> None:
     root = tmp_path / "root"
     book = build_rv_book(tmp_path / "book.xlsx")
