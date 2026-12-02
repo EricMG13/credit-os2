@@ -1,12 +1,12 @@
 """Answer key for the Library's sectors (S5 key-phase-b K5 v2). The implementer does not edit this
 file.
 
-`library_desk(snapshot)` names the desk's state; `library_sectors(desk, sectors, ratings)` turns the shared
-reader's entries (`coverage_market.issuer_sectors`) and the index ratings into the Library's. The matched cases' input is
-produced by calling the real `issuer_sectors` on Snapshots built from hand-built RvRows. Every
-expected dict is written literally.
+`library_desk(snapshot)` names the desk's state; `library_sectors(desk, sectors, ratings)` turns
+the shared reader's entries (`coverage_market.issuer_sectors`) and the index ratings into the
+Library's. The matched cases' input is produced by calling the real `issuer_sectors` on Snapshots
+built from hand-built RvRows. Every expected dict is written literally.
 
-rating cases:"""
+Rating cases (S5-Q16 option a) use literal ratings dicts in the ruled shape."""
 
 from __future__ import annotations
 
@@ -210,7 +210,7 @@ def test_a_classified_l1_with_no_l2_omits_sector_l2() -> None:
     }
 
 
-# --- rating cases (S5-Q16 option a): literal ratings dicts in the ruled shape ----------------------
+# --- rating cases (S5-Q16 option a): literal ratings dicts in the ruled shape ---
 
 DIFFERENT = "instruments rated differently"
 
