@@ -41,7 +41,7 @@ def test_workbook_sheets_logs_one_warning_naming_the_error_class(
     assert record.levelno == logging.WARNING
     assert (
         record.getMessage()
-        == "portfolio export: the workbook is read as having no sheets: ValueError"
+        == "portfolio export: the workbook is read as having no sheets: WorkbookRefused"
     )
     assert record.exc_info is not None  # the traceback goes to the log only
 

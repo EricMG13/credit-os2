@@ -26,6 +26,7 @@ from __future__ import annotations
 import csv
 import io
 import logging
+import lzma
 import re
 import xml.etree.ElementTree as ET
 import zlib
@@ -41,7 +42,7 @@ from zipfile import BadZipFile, LargeZipFile
 from deploy_vii.contracts import Span
 from deploy_vii.inputs.csv_text import CsvDecodeError, decode_csv_text
 from deploy_vii.inputs.rv_quotes import Issue, ValidationReport, sheet_cells
-from deploy_vii.preparation import xlsx_content
+from deploy_vii.preparation import Refusal, WorkbookRefused, xlsx_content
 
 _LOG = logging.getLogger(__name__)
 
@@ -539,24 +540,29 @@ def _cell(span: Span, date1904: bool, cached: bool) -> Cell:
     )
 
 
-_CELL_REFUSAL = re.compile(
-    r"^Workbook cell count exceeds extraction limit: ([\d,]+ cells counted, limit [\d,]+)$"
-)
+_REFUSAL_CLAUSES = {
+    Refusal.MEMORY: "is over the size budget",
+    Refusal.EXPANDED: "is too large once expanded",
+    Refusal.TEXT: "holds more text than the reader accepts",
+    Refusal.SHARED_STRINGS: "holds more text than the reader accepts",
+    Refusal.STRUCTURE: "is too complex to read",
+    Refusal.MEMBERS: "is too complex to read",
+    Refusal.COLUMNS: "is too complex to read",
+    Refusal.ENCODING: "declares a text encoding other than UTF-8",
+    Refusal.UNPARSABLE: "has a part that cannot be parsed",
+}
 
 
 def refusal_reason(error: BaseException) -> str | None:
     """What a workbook upload was refused for, as a clause to follow its subject ("it ..." or "the
-    workbook ..."): the cell limit (with its count), the size budget or invalid UTF-8, from the
-    `ValueError`s `deploy_vii.preparation` raises; None for any other error. A fixed sentence per
-    reason: no path, file content or exception text reaches it."""
-    text = str(error) if isinstance(error, ValueError) else ""
-    if counted := _CELL_REFUSAL.match(text):
-        return f"is over the cell limit ({counted.group(1)})"
-    if text == "Workbook exceeds the extraction memory limit":
-        return "is over the size budget"
-    if text == "Workbook part is not UTF-8":
-        return "holds invalid UTF-8"
-    return None
+    workbook ..."), from the typed `WorkbookRefused` `deploy_vii.preparation` raises: one fixed
+    clause per `Refusal` (the cell limit with its count); None for any other error. No path, file
+    content or exception text reaches it."""
+    if not isinstance(error, WorkbookRefused):
+        return None
+    if error.reason is Refusal.CELLS and error.counted is not None and error.limit is not None:
+        return f"is over the cell limit ({error.counted:,} cells counted, limit {error.limit:,})"
+    return _REFUSAL_CLAUSES.get(error.reason)
 
 
 def workbook_refusal(raw: bytes) -> str | None:
@@ -886,6 +892,7 @@ _WORKBOOK_ERRORS = (
     RuntimeError,
     NotImplementedError,
     zlib.error,
+    lzma.LZMAError,
 )
 
 
