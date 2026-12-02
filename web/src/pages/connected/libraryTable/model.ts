@@ -11,6 +11,13 @@ export type FigureCell = {
   prior?: { value: string; period: string };
   /** `current - prior` as the reply wrote it; absent when there is no prior. */
   change?: string;
+  /** The basis the catalogue states for the figure, as written. */
+  basis?: string;
+  /** The heading the catalogue states the figure under, when not the plain name. */
+  label?: string;
+  /** Where the reply says the figure is read from, when it says (Secured lev only). */
+  line?: number;
+  source?: { output: string; sha256: string };
 };
 
 export type LibraryRunEntry = {
@@ -30,6 +37,8 @@ export type LibraryTableRow = {
   sectorL2: string | null;
   pathway: string;
   period: string;
+  /** The key `/coverage?issuer=` accepts, from the reply's last run record of the drawn run's folder; absent draws no link. */
+  coverageKey?: string;
   state: string;
   /** ISO date of the drawn report's as-of; the Report column sorts by it. */
   asOf: string;
@@ -39,8 +48,28 @@ export type LibraryTableRow = {
   netLev: FigureCell | null;
   intCover: FigureCell | null;
   rating: string | null;
-  nextEvent: { date: string; label: string } | null;
+  nextEvent: {
+    date: string;
+    label: string;
+    status?: string;
+    withinRecordedPeriod?: boolean;
+    unplaced?: boolean;
+    href?: string;
+  } | null;
+  /** Why `nextEvent` is null: no upcoming dated event, or the Calendar could not say. */
+  nextEventState?: "none" | "unknown";
   runs: readonly LibraryRunEntry[];
+  /** The desk's last good book is drawn (C-D3-4). */
+  stale?: boolean;
+  /** Fields the reply holds no figure for, with the reason it wrote. */
+  gaps?: {
+    field: string;
+    reason: string;
+    line?: number;
+    source?: { output: string; sha256: string };
+  }[];
+  /** More text the search reads: the drawn run's as-of date as written and in the long form, every run's ticker. */
+  searchText?: readonly string[];
 };
 
 export type LibrarySortColumn =
@@ -220,7 +249,15 @@ export function sortLibraryRows(
 
 function matchesQuery(row: LibraryTableRow, query: string): boolean {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const haystack = [row.issuer, row.sectorL1, row.sectorL2, row.pathway, row.period, row.rating]
+  const haystack = [
+    row.issuer,
+    row.sectorL1,
+    row.sectorL2,
+    row.pathway,
+    row.period,
+    row.rating,
+    ...(row.searchText ?? []),
+  ]
     .filter((field): field is string => field !== null)
     .map((field) => field.toLowerCase());
   return words.every((word) => haystack.some((field) => field.includes(word)));
