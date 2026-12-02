@@ -355,7 +355,7 @@ def change_event_id(db: sqlite3.Connection, run: str, kind: str) -> str:
 
 
 def set_budget(db: sqlite3.Connection, args: argparse.Namespace) -> None:
-    """Record a run's total cap and raise the shared project cap to cover it.
+    """Set a run's total cap and the shared project cap (neither below committed spend).
 
     The ledger checks both the run and project caps, so a metered budget must set both.
     Neither cap may drop below what it already covers: the run cap not below that run's
