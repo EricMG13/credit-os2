@@ -4,6 +4,30 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill L-S2a: the display kit (`ae55cf8ce`)
+
+`design/base` `097a982c3` → `ae55cf8ce`. S2 (30, keys before code): `0ee48d82`..`10a13667` as listed in S2's report;
+the result tree `7e508252a` equals the tree S2 built (`s2/lsa`). No conflicts. Keys: no code commit edits a key
+file except `ed7b016a` (the owner's `Bento` → `BentoGrid` rename, §1.9.7, no `expect` changed); key fixes
+`e3e605ee`, `5bbc73ab` change fixture shape and typing only. Outside S2's files: `gapReader.ts` (the `GapRow`
+unexport, assigned) and `Kit7d.test.tsx` (the existing table's rows follow G-11's 40/32 px). Delivers the kit
+(DeltaBadge, MetricTile, chips, status chip, BentoGrid, TraceButton look, DataTable and SelectMenu with
+`rowCount`/`rowIndex`, unfilled-slot rows) and S6-Q26 (a focused cell is never under the pinned column);
+heading contrast measured by S2 at 13.55/12.77/7.74:1 (S6 L2). Gates: `npm --prefix web run gates` 1 on one
+load-sensitive test (`ConnectedApp.test.tsx`, 232/232 alone), the remaining steps 0 (audit, unused,
+duplication, build, `test:scripts`, `test:file:gates`); 779 files, 11,755 tests passed in the full run;
+`proof:connected` 0 (Chrome and Edge, this Mac); quality gate 0 (no Python); `--checks security` 0; gitleaks 0;
+Fallow 0; `test_repo_rules.py` 32 passed.
+
+- S2-T1: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
+- S2-T2: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
+- S2-T3: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
+- S2-T4: agent=mx-feature fix-rounds=0 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
+- S2-T5: agent=mx-feature fix-rounds=0 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
+- S2-T12: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
+- S2-T12b: agent=mx-scaffold fix-rounds=1 gates-first-pass=n model=sonnet effort=low/unverified cost=subscription.
+- Not verified: S2's own full gates on the candidate (running when landed; the coordinator's gates above are on the identical tree); the S6-Q26 handler's 300 ms window undoes a wheel gesture inside it (S2's Low, end batch); S2's ledger line for the S6-Q26 and knip commits not yet written in its report; CI on this landing until written.
+
 ## 2026-12-02 — Design grill L-S1d: C-P3 notation remainder and C-D3-5b (`d0c3af383`)
 
 `design/base` `164ebe334` → `d0c3af383`. S1 (6): `9d1b0dc7` (C-D3-5b, `DESIGN.md` inline-basis exceptions), `c9f14f96`
@@ -18,7 +42,8 @@ this Mac); quality gate `--base 164ebe334` 0 (no Python changed); `--checks secu
 
 - S1-T10 C-P3 notation pass: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
 - S1-T11 C-D3-5b `DESIGN.md`: agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet effort=low/unverified cost=subscription.
-- Not verified: S1's render check shows only S2's two Overview `<summary>` targets (fixed on S2's branch); CI on this landing until written.
+- CI: run 46840258458 on `097a982c3`, success.
+- Not verified: S1's render check shows only S2's two Overview `<summary>` targets (fixed on S2's branch).
 
 ## 2026-12-02 — Design grill L-S5b part 1: S5-T5a (Secured lev reader, calendar payload) with landing fix (`3a30ac39b`)
 
@@ -902,20 +927,6 @@ Browser evidence covers the working tree of `feat/clean-sheet-all-screens`, base
   - Mutation testing (`mutmut 3.8.1` offline in `/tmp`): `handoff.py` leak blocker `129/135` (95.6%, 100% non-equivalent killed); `pdf_extract.py` validators `78/85` (91.8%); `research/plan.py` `376/527` (71.3%, `0` survivors on `_question_covered`).
   - Reviews & tournaments: `mx-advisor` plan critique (8H/5M/1L all accepted in Rev 2); PR 1a `mx-precise` + `mx-adversary` + `confidence-review` + `rewrite-tournament` + `mx-architect` **PASS (`0H/0M/0L/0I`)**; Task 1b.1 `mx-precise` **PASS**, `mx-invariants` **PASS**, `mx-adversary` M2-R2/M5-R2 resolved & exotic inline-backtick comment span `M2-R4` parked by owner ruling (2026-11-29); Task 1b.2 `mx-precise` **PASS (`0H/0M/0L/0I`)**; PR 1b `confidence-review` **PASS (`0` defects)**; PR 1b `rewrite-tournament` applied Challenger A on `research/plan.py` (kept incumbent on `cpos.py`); whole-branch combined PR 1 `mx-architect` `adversarial-reviewer` caught M-1 (`context`/`.html.jsonl` filename false-positive) + Low prompt wording, fixed with TDD (`/tmp/probe_pr1_arch_filename_blocker.py` exit 0), and scoped re-review **PASS (`0H/0M/0L/1I`)**.
 - Not verified: live HTTPS/API calls to Brave, Tavily, SEC EDGAR, external PDF hosts, or live Copilot CLI model turns (`--live`, deferred to post-PR-4b Ruling R3); Linux kernel `RLIMIT_AS` enforcement (macOS XNU skips `RLIMIT_AS` below dyld cache; `RLIMIT_CPU`/`RLIMIT_FSIZE`/per-page `ru_maxrss` verified); Windows subprocess limits; full weekly pytest/Vitest suites; rebase/merge onto newer `origin/main` PRs #191–#193 (`239de051f`, touching `inbox/runs.py`, `run_start/submissions.py`, `VERIFICATION.md`, and `tests/test_update_library.py`).
-
-## 2026-11-29 — Work-PC PDF/OCR stack (`pypdfium2`), Priority 1 PDF speedups, stdlib `.pptx`, and OCR benchmark
-
-- Base `origin/main` (`239de051f`), branch `local_ocr_performance` (temporary `direct-http-testing` opt-in fully reverted before PR — zero diff on `adapter.py`, `copilot_adapter.py`, `cpos.py`, `test_adapter.py`; `docs/work-pc/WORK-PC-INIT-PROMPT.md` and `docs/audit/**` untouched).
-- **Decision record & work-PC setup:** Recorded `docs/rulings/2026-11-29-work-pc-pdf-stack.md` and `docs/work-pc/WORK-PC-PDF-OCR.md` (linked from `docs/work-pc/README.md`). Pinned `pypdfium2==5.15.2` (BSD-3-Clause / Apache-2.0, zero transitive Python deps) under `[project.optional-dependencies] work-pc` in `pyproject.toml` and `uv.lock` (`uv sync --locked --extra work-pc`); core `[project] dependencies` and `apps/issuer-library/packaging/runtime.py` `PINS` remain unchanged.
-- **Production PDF/OCR stack (`src/deploy_vii/pdf_text.py`, `preparation.py`, `handoff.py`):** Added single-pass `pdf_page_text` + `_has_form_xobject` and `pdf_cover_pages` (`cover_only` in `read_documents`), thread-safe `_PDFIUM_LOCK`-serialized `pypdfium2` extraction with automatic `pypdf` fallback, fail-closed encryption checks (`FPDF_GetSecurityHandlerRevision != -1`, `err_code in (4, 5)`, `is_encrypted`, `raise_pypdf_error`), strict byte/page/char/stream caps (`MAX_PDF_BYTES=50 MiB`, `MAX_PDF_PAGES=2,000`, `MAX_PDF_TEXT_CHARS=25,000,000`, `MAX_TABLE_COLS=64`, `MAX_TABLE_CELLS=20,000`), incremental-budget `lines_to_markdown`, shared `has_usable_page_text` parity across `pypdfium2`, `pypdf`, `preparation.pdf_page_text`, and `_read_pypdf_cover`, page-preserving `filter_relevant_pages`, and non-mutating `ocr_numeric_warnings` appended in `_Ocr.page()` (`section-sign-currency`, `colon-in-number`, `dot-thousands-currency`).
-- **Stdlib `.pptx` & web UI (`src/deploy_workflow/pptx_text.py`, `cpos_launch.py`, `run_expectations.py`, `web/`):** Added streaming stdlib ZIP/XML `.pptx` extractor (OPC whitelist, bounded charts, 1-page-per-slide `MAX_SLIDE_CHARS=32,000`, `.importlinter` wired) and connected web support in `intake.ts`, `plain.ts`, `Calendar.tsx`, and `forecastData.ts` (`pptx?`/`jsonl?` in `FILE_NAME`).
-- **Offline & authorized live benchmark evidence (`tools/ocr_benchmark*.py`, retained in scratch):** Offline root-cause fixes (`pdfplumber` `x_tolerance=1.5`, Docling `do_ocr=False` + compact Markdown tables, dot-leader table retention, Unicode dash/quote scoring). Real-PDF production `handoff._pages` with `pypdfium2==5.15.2`: TDG 10-K (160p) `0.311s`, Caesars 10-K (195p) `0.664s` (`23.6×` faster than `pypdf`, `100/100` golden recall, `83/83` negative-sign preservation, `read_documents == prepare` parity `True`). Authorized live OpenAI `sol-medium` 3-arm TDG benchmark (`CP-0..CP-1D`, `--web-lookup off`; scope caveat: `context.json` `"cutoff": "2024-09-30"` segregated the 2024-11-07 10-K as post-cutoff across all 3 arms): `pypdf-baseline` `$3.52` / `48.1m` (`14/30` golden), `pypdfium2-md` `$2.92` (`-17.1%`) / `31.9m` (`-33.6%`, `13/30`), `ocr-relevant-text` `$2.64` (`-24.9%`) / `33.2m` (`-30.9%`, `19/30`), zero CP-1 check issues across all 3 arms. No further paid calls after user confirmation.
-- **Gates, browser proof & reviews (candidate `8ea2e194c`):**
-  - `uv lock --check` → exit 0; `uv run python tools/quality_gate.py --base origin/main` → exit 0 (`0 finding(s) in 15 changed file(s), 9776 line(s) in scope`, `0` suppressions); `quality_gate.py --checks imports` → exit 0; `gitleaks_tracked.sh` & `BASE=main gitleaks_pr_history.sh` → exit 0 (`no leaks found`).
-  - Targeted Python tests: `1,273 passed, 1 skipped` (`test_pdf_text.py`, `test_pdf_reading_order_fallback.py`, `test_pdf_form_text.py`, `test_pdf_fast_detect.py`, `test_react_sources.py`, `test_ocr_benchmark.py`, `test_cpos_launch.py`, `test_repo_rules.py`); simulated non-`work-pc` fallback (`sys.modules['pypdfium2'] = None`): `146 passed, 1 skipped` (only `test_extract_pdf_pages_with_real_pypdfium2_table_cover_and_form` skipped via `pytest.importorskip`); `checks.yml` & `weekly-tests.yml` updated to `uv sync --locked --group dev --extra work-pc`.
-  - Web & live browser proof: `eslint`, `prettier`, `tsc --noEmit`, `knip`, `fallow@3.8.1` (`0 issues`), `duplication` (`<= 3.0%` after deduplicating `console.warn` spy in `plain.test.ts`), `npm audit --omit=dev` (`0`), `vitest` (`691` files / `10,541` tests, `97.01%` stmts), `test:scripts` (`84/84`), `build`, `test:file:gates`, and live `npm --prefix web run proof:connected` in Google Chrome `158.0.8127.88` and Microsoft Edge `158.0.4370.45` (`2/2 pass`) all exited 0.
-  - Reviews: `mx-advisor` plan critique (4 findings applied), `mx-precise` PASS on Tasks A & B, `mx-adversary` security audit PASS (`H=0/M=0`), branch `confidence-review` & post-edit `rewrite-tournament` (incumbent held), whole-branch `mx-architect` `adversarial-reviewer` (M1/M2/L1/L2 fixed across 2 rounds with TDD & probes exiting 0; final scoped re-review **PASS `H=0/M=0/L=0/I=1`**).
-- Not verified: Windows work-PC native runtime (`pypdfium2==5.15.2` Windows wheel, Tesseract 5.5.0, Poppler); full weekly Python suite and `@pytest.mark.live`/`@pytest.mark.browser` tests; `tests/test_cpos_launch.py:4257` (`CPOS_RETAINED_DIRECT_RUN` unset); live Chrome rendering of a `.pptx` upload beyond Vitest/jsdom and `proof:connected` synthetic workflow; standalone `bandit`/`pip-audit` CLIs locally; GitHub Actions runner execution prior to PR push.
 
 ## 2026-12-01 — Redo report header and pinned Changes
 
