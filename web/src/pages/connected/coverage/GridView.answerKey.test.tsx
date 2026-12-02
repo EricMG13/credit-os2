@@ -878,7 +878,7 @@ describe("K1-6: L1/L2 and the RV-book cells (3.5)", () => {
       ["figi null (not checked)", null],
       ["no flag, no failure", { flags: [], failure: null }],
       ["no flag, a failure (the admin's to see)", { flags: [], failure: "timed out" }],
-    ])("%s: no control", (_label, figi) => {
+    ])("(pin: passes today) %s: no control", (_label, figi) => {
       draw(withFigi(figi), ["issuer", "mkt:dm"]);
       expect(dmButtons()).toHaveLength(0);
     });

@@ -435,7 +435,7 @@ describe("K-CUR item 10: the panel's market-group sentence (phase-c-plan.md 3.10
     expect(item.textContent).not.toContain("vs median");
   });
 
-  it("c, three USD instruments: the 'vs median of 3' sentence (N counts d out)", () => {
+  it("(pin: passes today) c, three USD instruments: the 'vs median of 3' sentence (N counts d out)", () => {
     const item = dmItem("c");
     expect(item.querySelectorAll("span")[1]?.textContent).toBe("430bps");
     expect(item.querySelector("p")?.textContent).toBe(
