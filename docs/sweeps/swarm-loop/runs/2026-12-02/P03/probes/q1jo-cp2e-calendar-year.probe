@@ -1,0 +1,28 @@
+"""q1jo: CP-2E dates every flow/balance period as a calendar year (Jan 1 - Dec 31) while the shared
+period_basis (CP-1 T4.14 register, used by CP-2D/2G/2H/1D) accepts 52/53-week years. For the same
+context (fy-2025, FY 2024-12-29..2025-12-27) the two owners label the same period differently."""
+import sys
+from types import SimpleNamespace
+
+from deploy_vii.contracts import Fact
+from deploy_workflow.owners.cp2e import Periods
+from deploy_workflow.owners.period_basis import period_basis
+
+rows = {
+    "fy": dict(period_id="fy-2025", period_type="FY", fiscal_year="FY2025", currency="USD",
+               unit="MILLIONS", start_date="2024-12-29", end_date="2025-12-27"),
+    "q4": dict(period_id="q4-2025", period_type="QUARTER", fiscal_year="FY2025", fiscal_quarter="Q4",
+               currency="USD", unit="MILLIONS", start_date="2025-09-28", end_date="2025-12-27"),
+}
+facts = []
+for row_id, fields in rows.items():
+    for field, text in fields.items():
+        facts.append(Fact(fact_id=f"{row_id}-{field}", label=f"{row_id} {field}", table_id="T4.14",
+                          row_id=row_id, field=field, text=text))
+ctx = SimpleNamespace(run=SimpleNamespace(current_period="fy-2025", reporting_currency="USD"))
+b = period_basis(ctx, facts)  # type: ignore[arg-type]
+p = Periods(2025)
+print("period_basis balance date:", b.ltm_end, "| CP-2E bal:", p.bal, "| CP-2E flow:", p.flow)
+if str(b.ltm_end) not in p.bal or str(b.ltm_end) not in p.flow:
+    print("MISMATCH: CP-2E labels the 52-week year end as 2025-12-31, CP-1 register says", b.ltm_end)
+    sys.exit(1)

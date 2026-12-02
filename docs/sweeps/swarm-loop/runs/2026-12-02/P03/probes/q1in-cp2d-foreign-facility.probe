@@ -1,0 +1,19 @@
+"""Oracle: docs/rulings/2026-11-16-reporting-currency-from-sources.md ("What is decided", facility bullet):
+a facility in another currency counts in every total at the amount the filings state in the reporting
+currency; it is not left out with 'no FX conversion is applied'. cp2d's Facility has no field to carry
+that amount, and every total refuses a foreign facility."""
+import dataclasses
+import sys
+from datetime import date
+from decimal import Decimal
+
+from deploy_workflow.owners import cp2d
+
+names = {f.name for f in dataclasses.fields(cp2d.Facility)}
+fac = cp2d.Facility("f1", "Notes", "EUR", Decimal("100"), date(2027, 1, 1), None, None, None, "q4-2025")
+res = cp2d._usd_principal(fac, "USD")
+print("Facility fields:", sorted(names))
+print("principal of a EUR facility on a USD book:", res)
+print("FX_REASON:", cp2d.FX_REASON)
+bad = isinstance(res, cp2d.Gap) or "no FX conversion" in cp2d.FX_REASON
+sys.exit(1 if bad else 0)

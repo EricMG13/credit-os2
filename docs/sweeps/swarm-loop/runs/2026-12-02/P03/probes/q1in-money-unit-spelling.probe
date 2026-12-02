@@ -1,0 +1,10 @@
+"""Oracle: docs/rulings/2026-11-16-reporting-currency-from-sources.md ("What is decided", first bullet):
+the run's currency is CP-1's money unit, `US$m` for USD, otherwise the currency code and `m`."""
+import sys
+
+from deploy_workflow.owners.period_basis import DEFAULT_BASIS, currency_of
+
+got = {c: currency_of(c).money_unit for c in ("USD", "EUR", "GBP")}
+want = {"USD": "US$m", "EUR": "EURm", "GBP": "GBPm"}
+print("currency_of money units:", got, "default basis:", DEFAULT_BASIS.money_unit)
+sys.exit(0 if got == want else 1)

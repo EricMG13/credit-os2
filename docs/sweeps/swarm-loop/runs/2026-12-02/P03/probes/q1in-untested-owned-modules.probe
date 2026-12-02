@@ -1,0 +1,21 @@
+"""Inventory: owned public entry points with no test reference. Oracle: AGENTS.md (quality gate / proof of
+module function); docs/rulings/2026-11-15-journal-chain-retired.md (these modules are reached only by the
+retired OwnerWorkflow chain, and tests/model was its only coverage). code-only: shows missing coverage."""
+import pathlib
+import re
+import sys
+
+tests = pathlib.Path("tests")
+text = {p: p.read_text(errors="ignore") for p in tests.rglob("*.py")}
+targets = {
+    "cp0_attachments": r"cp0_attachments",
+    "owners.cp2 (view/probe)": r"owners(\.| import )cp2\b",
+    "valuation_basis": r"valuation_basis",
+    "cpdr.research_dir": r"research_dir",
+    "cpdr.dossier_item": r"dossier_item",
+    "cpdr.untrusted_items": r"untrusted_items",
+    "blank.one_per_page": r"one_per_page",
+}
+missing = [k for k, pat in targets.items() if not any(re.search(pat, t) for t in text.values())]
+print("no test references:", missing)
+sys.exit(1 if missing else 0)
