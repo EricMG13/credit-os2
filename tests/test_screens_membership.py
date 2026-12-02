@@ -822,3 +822,150 @@ def test_a_pass_that_evaluates_nothing_is_not_a_recovery(
     screens._evaluate_pass(store, reply, {}, NOW, False, streaks)  # fails again
     assert not [r for r in caplog.records if "evaluated again" in r.getMessage()]
     assert len([r for r in caplog.records if r.levelno == logging.ERROR]) == 1
+
+
+# ---- OI-14: screens keep running through a market-store outage
+
+
+class _Outage:
+    """The real `screens.Sources`/`Evaluator` wiring; the market read time raises while `down`
+    (the call is patched to raise), coverage then sends `market: None` with `marketError` as
+    `coverage._market` does, and the News is whatever the test sets."""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.store = Store(tmp_path)
+        self.down = False
+        self.members = ["a", "b"]
+        self.news: dict[str, Any] = {}
+        monkeypatch.setattr(screens, "signal_news", lambda *_: self.news)
+
+        def read_at() -> str | None:
+            if self.down:
+                raise sqlite3.OperationalError("unable to open database file")
+            return "2026-12-01T08:00:00+00:00"
+
+        def coverage(*_: Any, **__: Any) -> dict[str, Any]:
+            facts = [_fact(LEV, k, "3.0") for k in ("a", "b")]
+            market = {
+                "readAt": "2026-12-01T08:00:00+00:00",
+                "issuers": {
+                    k: {"composite": "BB", "bucket": "BB", "agencies": []} for k in self.members
+                },
+                "instruments": [],
+            }
+            if self.down:
+                return _reply(facts, market=None, marketError="market data unavailable")
+            return _reply(facts, market=market)
+
+        self.sources = screens.Sources(
+            scope=lambda: None,
+            library=list,
+            coverage=coverage,
+            desk=None,
+            read_at=read_at,
+            signal_root=None,
+            publication=tmp_path / "data.js",
+        )
+        self.evaluator = screens.Evaluator(
+            self.store,
+            lambda: screens.probe(self.sources),
+            lambda: screens.inputs(self.sources),
+            lambda: NOW,
+        )
+
+    def add(self, name: str, screen: dict[str, Any]) -> str:
+        record = {**screen, "name": name, "view": "grid", "columns": ["a"], "sort": None}
+        return str(
+            self.store.create(1, admin=False, record={**record, "shared": False}, now=NOW)["id"]
+        )
+
+    def baseline_rows(self) -> dict[str, Any]:
+        with sqlite3.connect(self.store._path) as db:
+            return {r[0]: r for r in db.execute("SELECT * FROM baselines")}
+
+    def messages(self) -> list[str]:
+        return [n["message"] for n in self.store.notifications(1)]
+
+
+def _news_screen() -> dict[str, Any]:
+    screen = _screen()
+    screen["notify"] = {"membership": False, "levels": [], "news": True}
+    return screen
+
+
+def _market_screen() -> dict[str, Any]:
+    return _screen(rating={"basis": "composite", "values": ["BB"]})
+
+
+def _story(n: int) -> dict[str, Any]:
+    story = {"headline": "New thing", "date": "2026-12-01T08:00:00+00:00", "kind": "news"}
+    return {k: {"count7d": 1, "stories": [{**story, "id": n}]} for k in ("a", "b")}
+
+
+def test_a_market_outage_still_evaluates_news_only_screens_and_leaves_market_baselines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = _Outage(tmp_path, monkeypatch)
+    world.add("N", _news_screen())
+    world.add("M", _market_screen())
+    world.news = _story(1)
+    world.evaluator.tick()  # baselines for both
+    before = world.baseline_rows()
+    assert len(before) == 2
+    world.down, world.news = True, _story(2)
+    assert world.evaluator.tick() == 2  # both members have a new story; the outage raises nothing
+    assert sorted(world.messages()) == ["A has a new Signal story: New thing"] + [
+        "B has a new Signal story: New thing"
+    ]
+    market_id = next(
+        i["screen"]["id"] for i in world.store.to_evaluate() if i["screen"]["name"] == "M"
+    )
+    assert world.baseline_rows()[market_id] == before[market_id]  # byte-identical row
+
+
+def test_the_market_skip_is_logged_once_per_pass_with_its_reason_and_no_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    world = _Outage(tmp_path, monkeypatch)
+    world.add("N", _news_screen())
+    market_id = world.add("M", _market_screen())
+    world.news = _story(1)
+    world.evaluator.tick()
+    caplog.set_level(logging.DEBUG)
+    caplog.clear()
+    world.down = True
+    world.evaluator.tick()
+    skips = [r for r in caplog.records if market_id in r.getMessage()]
+    assert len(skips) == 1
+    assert "the market store could not be read" in skips[0].getMessage()
+    assert skips[0].levelno == logging.WARNING
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR or r.exc_info]
+    world.evaluator.tick()  # same fingerprint: no new pass, no new line
+    assert len([r for r in caplog.records if market_id in r.getMessage()]) == 1
+
+
+def test_a_market_screen_changed_across_an_outage_is_notified_once_after_recovery_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = _Outage(tmp_path, monkeypatch)
+    world.add("M", _market_screen())
+    world.evaluator.tick()  # baseline: a and b are in
+    world.down = True
+    world.members = ["a"]  # b leaves while the store cannot be read
+    assert world.evaluator.tick() == 0 and world.messages() == []  # no "everyone left"
+    assert world.evaluator.tick() == 0 and world.messages() == []
+    world.down = False
+    assert world.evaluator.tick() == 1
+    assert world.messages() == ["B left M"]
+    assert world.evaluator.tick() == 0 and world.messages() == ["B left M"]
+
+
+def test_an_outage_that_starts_notifies_nothing_for_a_market_screen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = _Outage(tmp_path, monkeypatch)
+    world.add("M", _market_screen())
+    world.evaluator.tick()
+    world.down = True
+    assert world.evaluator.tick() == 0
+    assert world.messages() == []

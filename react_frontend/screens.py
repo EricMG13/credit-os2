@@ -33,6 +33,7 @@ from deploy_workflow.accounts import store as account_store
 from deploy_workflow.credit_os.handoff_fields import PLAIN_AMOUNT
 from deploy_workflow.signal import issuer_view, issuers
 from deploy_workflow.signal import store as signal_store
+from deploy_workflow.signal.store import StoreError
 
 from . import coverage_typed
 from .failure_streak import FailureStreak
@@ -532,7 +533,10 @@ def _evaluate_pass(  # noqa: PLR0913 - one shared pass, its streaks and its two 
         streak = streaks.setdefault(screen_id, FailureStreak(_LOGGER))
         try:
             found = evaluate(item["screen"], reply, news, item["baseline"], now)
-            if found is not None:
+            if found is None:
+                if not only_new:
+                    _log_skip(screen_id, item["screen"], reply, news)
+            else:
                 state, notes = found
                 if store.record_evaluation(screen_id, item["revision"], state, notes, now):
                     stored += len(notes)
@@ -543,6 +547,28 @@ def _evaluate_pass(  # noqa: PLR0913 - one shared pass, its streaks and its two 
             level = logging.WARNING if data else logging.ERROR
             streak.failed(error, f"Screen {screen_id} could not be evaluated", level=level)
     return stored, failed
+
+
+def _log_skip(
+    screen_id: str,
+    screen: Mapping[str, Any],
+    reply: Mapping[str, Any],
+    news: Mapping[str, Any] | None,
+) -> None:
+    """Log, once per full pass, why `evaluate` left a screen alone: its market or Signal input
+    is not available. A skip is not a failure (no streak entry, the pass stays clean)."""
+    filters, notify = screen["filters"], screen["notify"]
+    reasons = []
+    if _needs_market(filters) and _no_market(reply):
+        why = (
+            "the market store could not be read"
+            if reply.get("marketError")
+            else "no market read is available"
+        )
+        reasons.append(f"it needs market data; {why}")
+    if (filters["news7d"] or notify["news"]) and news is None:
+        reasons.append("it needs Signal news; none is available")
+    _LOGGER.warning("Screen %s was not evaluated: %s.", screen_id, "; ".join(reasons))
 
 
 class Evaluator:
@@ -661,6 +687,22 @@ def inputs(sources: Sources) -> tuple[dict[str, Any] | None, dict[str, Any] | No
     return reply, news
 
 
+MARKET_UNREADABLE = "market store unreadable"  # a stated fingerprint value: not None, not a time
+
+
+def _market_read_at(sources: Sources) -> str | None:
+    """The market's last read time, or `MARKET_UNREADABLE` when the store cannot be read (the
+    errors `coverage._market` fail-opens on). The outage is then a fingerprint value, so the
+    pass still runs: screens needing no market data are evaluated, market ones are skipped, and
+    the fingerprint changes again on recovery. The failure itself is logged by the coverage
+    read the pass makes, once per failure streak."""
+    try:
+        return sources.read_at()
+    except (sqlite3.Error, OSError, StoreError) as error:
+        _LOGGER.debug("The market read time could not be read: %r", error)
+        return MARKET_UNREADABLE
+
+
 def probe(sources: Sources) -> str:
     """Changes when a publication is admitted, the market is read, Signal stores a story or its
     links change (an issuer or Library identity edited), and each hour (stories age out of the
@@ -679,7 +721,7 @@ def probe(sources: Sources) -> str:
     return fingerprint(
         digest,
         published,
-        sources.read_at(),
+        _market_read_at(sources),
         stories,
         links=[links, library],
         hour=datetime.now(UTC).strftime("%Y%m%d%H"),
