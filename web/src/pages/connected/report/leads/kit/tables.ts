@@ -1,5 +1,5 @@
 import type { OutputEntry, Row, Table } from "../../../publishedReport";
-import { orderPeriods } from "@/utils/periodOrder";
+import { orderPeriods, parsePeriod } from "@/utils/periodOrder";
 import { periodGapNote } from "@/components/chart/seriesData";
 import { latestReported as latestPlaced, periodPlace } from "../../../reportView";
 import { changePeriod, consecutiveQuarters, yearApart, type ChangePeriod } from "./changes";
@@ -187,7 +187,7 @@ export function unionPeriods(lists: readonly (readonly Period[])[]) {
  * The two periods a comparison is drawn between, earlier first: the latest two reported periods
  * of one form (never a pro forma or a forecast: `isReported`), annual periods first (`FY2023 →
  * FY2024` beside an `LTM Dec-2024`), and only when they are exactly one year apart (`yearApart`).
- * With no such pair and a quarterly pool, the latest two reported quarters when consecutive
+ * With no such pair, the latest two reported actual quarters (whatever else the pool holds) when consecutive
  * (`consecutiveQuarters`, QoQ, Q4 → Q1 across a year end included). Null otherwise: one period, or
  * two periods that are neither a year nor a quarter apart, is drawn as stated, never compared.
  */
@@ -199,7 +199,12 @@ export function comparisonOf(periods: readonly Period[]): { from: string; to: st
   const same = pool.filter((period) => period.form === form);
   const [from, to] = same.slice(-2);
   if (from && to && yearApart(from, to)) return { from: from.label, to: to.label };
-  const [before, after] = pool.slice(-2);
+  const [before, after] = reported
+    .filter((period) => {
+      const parsed = parsePeriod(period.label);
+      return parsed?.periodClass === "actual" && parsed.span === "quarter";
+    })
+    .slice(-2);
   return before && after && consecutiveQuarters(before.label, after.label)
     ? { from: before.label, to: after.label }
     : null;
