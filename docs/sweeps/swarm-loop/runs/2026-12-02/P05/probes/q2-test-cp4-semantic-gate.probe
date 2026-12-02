@@ -1,0 +1,73 @@
+"""q2-test: cp4.semantic_issues / markers_in_scope / _missing_documents have no test at all.
+
+Oracle: code-only for the marker list and document-noun grammar (the lease is not in the repo); the
+stated rule is AGENTS.md / the module docstring: a covenant must not be called 'Same definition' when
+its cited text only points to another document ('has the meaning assigned in', 'defined in the Senior
+Facility Agreement' where no such source is in the pack). Inputs are duck-typed pack and submission
+objects carrying only the attributes the gate reads (sources/spans, covenants/citations/metric_basis).
+Exit 0 when the current code agrees (it does); each mutant in the report makes it exit 1.
+"""
+
+import sys
+from types import SimpleNamespace as NS
+
+from deploy_workflow.owners import cp4
+
+bad = []
+
+
+def chk(name, got, want):
+    if got != want:
+        bad.append(f"{name}: got {got!r} want {want!r}")
+
+
+def pack(*sources):
+    return NS(sources=[NS(source_id=i, name=n, status=st, spans=[NS(locator=l, text=t) for l, t in sp])
+                       for i, n, st, sp in sources])
+
+
+def cov(basis, *quotes):
+    return NS(metric_basis=basis, citations=[NS(source_id=s, locator=l, quote=q) for s, l, q in quotes])
+
+
+def issues(p, *covs):
+    return cp4.semantic_issues(pack=p, submission=NS(covenants=list(covs)))
+
+
+p = pack(("sa", "Senior Facility Agreement", "ready", [("p1", "Plain definitions text.")]),
+         ("pg", "Notes Indenture.pdf", "ready", [("p2", "Leverage ratio HAS   THE\nMEANING ASSIGNED IN the Credit Agreement.")]),
+         ("nr", "Draft Credit Agreement", "pending", [("p3", "x")]))
+chk("same def, plain quote", issues(p, cov("Same definition", ("sa", "p1", "Leverage means total debt."))), ())
+# marker in the quote itself, case and whitespace folded
+chk("marker in quote, folded", len(issues(p, cov("Same definition", ("sa", "p1", "Has  the meaning\nassigned in the other deal")))), 1)
+# marker only on the cited page (not the quote)
+chk("marker on cited page", len(issues(p, cov("Same definition", ("pg", "p2", "Leverage ratio.")))), 1)
+# a different basis is not gated, index kept
+chk("other basis ungated", issues(p, cov("Not determinable", ("pg", "p2", "x"))), ())
+two = issues(p, cov("Not determinable", ("sa", "p1", "x")), cov("Same definition", ("pg", "p2", "x")))
+chk("index of second covenant", two[0].startswith("covenants[1]:"), True)
+# second marker listed: both appear in list order
+both = issues(p, cov("Same definition", ("sa", "p1", "This copy is not supplied with this copy; has the meaning assigned in X")))
+chk("two markers in list order", "'has the meaning assigned in'; 'is not supplied with this copy'" in both[0], True)
+# a document the term is defined in that is a ready source: accepted; absent or only a pending source: refused
+chk("named doc present", issues(p, cov("Same definition", ("sa", "p1", "Leverage is defined in the Senior Facility Agreement."))), ())
+miss = issues(p, cov("Same definition", ("sa", "p1", "Leverage is defined in the Master Trust Indenture.")))
+chk("named doc absent", len(miss), 1)
+chk("named doc absent names it", "'master trust indenture'" in miss[0], True)
+pend = issues(p, cov("Same definition", ("sa", "p1", "EBITDA is defined in the Draft Credit Agreement.")))
+chk("named doc only pending source", len(pend), 1)
+# the document itself ("this Agreement") is not a missing document
+chk("this agreement", issues(p, cov("Same definition", ("sa", "p1", "Leverage is defined in this Agreement."))), ())
+# source file name without folder/extension counts as that document
+chk("file name match", issues(p, cov("Same definition", ("sa", "p1", "Leverage is defined in the Notes Indenture."))), ())
+# an uncited page contributes nothing
+chk("cited page absent from pack", issues(p, cov("Same definition", ("zz", "p9", "plain"))), ())
+# a source named only "Indenture" is the Senior Notes Indenture: the quoted name ends in the held name
+# in whole words (the documented "or ends it in whole words" rule of _missing_documents)
+q = pack(("i1", "Indenture", "ready", [("p1", "t")]))
+chk("ends in held name", issues(q, cov("Same definition", ("i1", "p1", "Leverage is defined in the Senior Notes Indenture."))), ())
+chk("does not end in whole word", len(issues(pack(("i1", "denture", "ready", [("p1", "t")])), cov("Same definition", ("i1", "p1", "Leverage is defined in the Senior Notes Indenture.")))), 1)
+for b in bad:
+    print("FAIL", b)
+print("cp4 semantic gate:", "defects" if bad else "agrees with expectations (no test pins it)")
+sys.exit(1 if bad else 0)

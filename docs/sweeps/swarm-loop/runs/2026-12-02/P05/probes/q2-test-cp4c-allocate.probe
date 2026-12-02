@@ -1,0 +1,52 @@
+"""q2-test: cp4c._allocate (pari passu share rounding) has no direct test; mutants survive.
+
+Oracle: code-only for the rounding rule (docstring of cp4c._allocate: floor to the 38th significant
+digit of paid, leftover units to the largest remainders, ties to the later class; shares sum to paid
+exactly, none above its claim) -- the round-8 lease is not in the repo. AGENTS.md supplies the
+principle: exact amounts, no value created or lost. Expected values hand-derived:
+  claims 1,1,1 paid 1 (q = 1E-37): floor shares 0.3333... (37 threes) each, leftover 1 unit, equal
+  remainders, tie to the later class -> third share ends in 4.
+  claims 1,2 paid 1 (group 3): floors 0.3333.. (37 threes) and 0.6666.. (37 sixes), leftover 1 to the
+  larger remainder (2/3) -> second share ends in 7.
+  a claim that is not a multiple of q refuses (ValueError), never rounds silently.
+Exit 0 when current code agrees (it does).
+"""
+
+import sys
+from decimal import Decimal as D
+from fractions import Fraction as Fr
+
+from deploy_workflow.owners import cp4c as c
+
+bad = []
+
+
+def chk(name, got, want):
+    if got != want:
+        bad.append(f"{name}: got {got!r} want {want!r}")
+
+
+def shares(claims, ev):
+    cl = [c.ClassClaim(f"k{i}", f"K{i}", 1, c.Val(D(x))) for i, x in enumerate(claims)]
+    w = c.waterfall(classes=cl, enterprise_value=c.Val(D(ev)))
+    return [w.classes[f"k{i}"].distribution.amount for i in range(len(claims))]
+
+
+t = D("0." + "3" * 37)
+s = shares([1, 1, 1], 1)
+chk("equal remainders: tie to later", s, [t, t, D("0." + "3" * 36 + "4")])
+chk("sums to paid", sum(Fr(x) for x in s), Fr(1))
+s2 = shares([1, 2], 1)
+chk("largest remainder wins", s2, [D("0." + "3" * 37), D("0." + "6" * 36 + "7")])
+chk("sums to paid (2)", sum(Fr(x) for x in s2), Fr(1))
+chk("full payment is the claims", shares([1, 2], 3), [D(1), D(2)])
+chk("nothing paid is zero", shares([1, 2], 0), [D(0), D(0)])
+try:
+    shares([1, D("1E-40")], D("0.5"))
+    bad.append("non-multiple of quantum: no refusal")
+except ValueError:
+    pass
+for b in bad:
+    print("FAIL", b)
+print("allocate:", "defects" if bad else "agrees with expectations (no test pins it)")
+sys.exit(1 if bad else 0)
