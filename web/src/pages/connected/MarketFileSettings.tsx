@@ -1,7 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
-import { request } from "./api";
-import { useResource } from "./useResource";
+import { DataTable, type DataTableColumn } from "@/components/application/table/data-table";
+import { SelectMenu } from "@/components/base/select/select-menu";
+import { TraceButton } from "@/pages/library/parts/TraceControl";
+import { postJson, request } from "./api";
+import { errorText, useResource } from "./useResource";
 
 const API = "/connected/admin/market";
 const BAND_LABELS = {
@@ -19,6 +22,43 @@ type Options = {
   bands: Record<Band, [number, number]>;
 };
 type Read = { read_at: string; row_count: number | null; error: string | null };
+type TabRead = {
+  tab: string;
+  result: string;
+  rows: number;
+  kept: boolean;
+  rows_read_at: string | null;
+  notes: string[];
+};
+type Mapping = { tab: string; l1: string; l2: string };
+type Flag = {
+  figi: string;
+  tab: string;
+  line: number;
+  borrower_name: string;
+  issuer: string | null;
+  flags: string[];
+  failure: string | null;
+  returned_name: string | null;
+  market_sector: string | null;
+  security_type: string | null;
+};
+type OpenFigi = {
+  enabled: boolean;
+  state: "idle" | "running";
+  last_run: string | null;
+  checked_read_at: string | null;
+  failures: string[];
+  skipped: { tab: string; line: number; reason: string }[];
+  flags: Flag[];
+};
+type Binding = {
+  issuer: string;
+  name: string;
+  figis: string[];
+  rows: { tab: string; line: number }[];
+};
+type Alias = { name: string; borrower_name: string };
 type Status = {
   options: Options;
   last_read: string | null;
@@ -26,13 +66,28 @@ type Status = {
   row_count: number | null;
   stale: boolean;
   history: Read[];
-  unmatched: { line: number; issuer: string; ticker: string; cik: string; instrument: string }[];
+  reader: string;
+  tabs: TabRead[];
+  header_changes: string[];
+  mapping: Mapping[];
+  bics: Record<string, string[]>;
+  aliases: Alias[];
+  unmatched: { issuer: string; name: string; reason: string }[];
+  unmatched_borrowers: string[];
+  sector_notes: { tab: string; line: number; l1: string; l2: string; reason: string }[];
+  openfigi: OpenFigi;
+  bindings: Binding[];
 };
+
+/** The status is re-read this often while the OpenFIGI check runs, and at most this many times. */
+const POLL_MS = 5000;
+const POLL_LIMIT = 1000;
 
 const FIELD =
   "min-h-10 w-full rounded-ds-sm border border-border-control bg-surface-card px-3 py-2 text-body text-text-primary outline-focus-ring focus-visible:outline-2";
 const LABEL = "grid min-w-0 gap-1 text-small font-medium text-text-primary";
 const GROUP = "grid gap-3 rounded-ds-md border border-border-subtle p-4";
+const HEADING = "text-small font-semibold text-text-primary";
 const SUMMARY =
   "cursor-pointer rounded-ds-xs text-small font-medium text-text-primary outline-focus-ring focus-visible:outline-2";
 const read = (signal: AbortSignal) => request<Status>(API, { signal });
@@ -90,6 +145,45 @@ function TemperatureBands({
   );
 }
 
+/** One admin action: the pending key, the words after it and the server's text when refused. */
+function useAdminAction(apply: (status: Status) => void) {
+  const [pending, setPending] = useState<string | null>(null);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const run = async (key: string, init: RequestInit | undefined, done: string) => {
+    setPending(key);
+    setError("");
+    setMessage("");
+    try {
+      const updated = await request<Status>(API, init);
+      apply(updated);
+      setMessage(done);
+      return updated;
+    } catch (failure) {
+      setError(errorText(failure));
+      return null;
+    } finally {
+      setPending(null);
+    }
+  };
+  return { pending, message, error, run };
+}
+
+function Feedback({ message, error }: { message: string; error: string }) {
+  return (
+    <>
+      <span role="status" className="text-small text-text-secondary">
+        {message}
+      </span>
+      {error && (
+        <p role="alert" className="text-small text-error-text">
+          {error}
+        </p>
+      )}
+    </>
+  );
+}
+
 function MarketReadStatus({ status }: { status: Status }) {
   return (
     <div className="grid min-w-0 gap-3">
@@ -125,142 +219,551 @@ function MarketReadStatus({ status }: { status: Status }) {
           </ul>
         </details>
       )}
+    </div>
+  );
+}
+
+const TAB_COLUMNS: DataTableColumn<TabRead>[] = [
+  { key: "tab", header: "Tab", cell: (row) => row.tab },
+  { key: "result", header: "Result", cell: (row) => row.result },
+  { key: "rows", header: "Rows", numeric: true, cell: (row) => row.rows },
+  { key: "kept", header: "Rows from", cell: (row) => (row.kept ? "An earlier read" : "This read") },
+  {
+    key: "read",
+    header: "Read at (UTC)",
+    cell: (row) => (row.rows_read_at ? when(row.rows_read_at) : null),
+  },
+  { key: "notes", header: "Notes", cell: (row) => row.notes.join(" ") },
+];
+
+function Tabs({ status }: { status: Status }) {
+  return (
+    <>
+      {status.tabs.length > 0 && (
+        <div className="grid gap-2">
+          <h3 className={HEADING}>Tabs read</h3>
+          <DataTable
+            label="Tabs read"
+            columns={TAB_COLUMNS}
+            rows={status.tabs}
+            rowId={(row) => row.tab}
+            rowHeight={32}
+          />
+        </div>
+      )}
+      {status.header_changes.length > 0 && (
+        <div className="grid gap-2">
+          <h3 className={HEADING}>Header changes</h3>
+          <ul className="grid divide-y divide-border-hairline">
+            {status.header_changes.map((text) => (
+              <li key={text} className="py-2 text-small wrap-anywhere">
+                {text}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
+  );
+}
+
+function MappingTable({
+  status,
+  mapping,
+  setMapping,
+  onSaved,
+}: {
+  status: Status;
+  mapping: Mapping[];
+  setMapping: (mapping: Mapping[]) => void;
+  onSaved: (updated: Status) => void;
+}) {
+  const { pending, message, error, run } = useAdminAction(onSaved);
+  if (mapping.length === 0) return null;
+  const l1Options = Object.keys(status.bics).map((name) => ({ value: name, label: name }));
+  const change = (tab: string, patch: Partial<Mapping>) => {
+    setMapping(mapping.map((row) => (row.tab === tab ? { ...row, ...patch } : row)));
+  };
+  const columns: DataTableColumn<Mapping>[] = [
+    { key: "tab", header: "Tab", cell: (row) => row.tab },
+    {
+      key: "l1",
+      header: "L1 sector",
+      cell: (row) => (
+        <SelectMenu
+          label={`${row.tab} L1`}
+          labelHidden
+          options={l1Options}
+          value={row.l1 || null}
+          onChange={(value) => {
+            change(row.tab, { l1: value, l2: "" });
+          }}
+        />
+      ),
+    },
+    {
+      key: "l2",
+      header: "L2 group",
+      cell: (row) => (
+        <SelectMenu
+          label={`${row.tab} L2`}
+          labelHidden
+          options={(status.bics[row.l1] ?? []).map((name) => ({ value: name, label: name }))}
+          value={row.l2 || null}
+          onChange={(value) => {
+            change(row.tab, { l2: value });
+          }}
+        />
+      ),
+    },
+  ];
+  const complete = mapping.every((row) => row.l1 !== "" && row.l2 !== "");
+  return (
+    <div className="grid gap-2">
+      <h3 className={HEADING}>Tab sector mapping</h3>
+      <DataTable
+        label="Tab sector mapping"
+        columns={columns}
+        rows={mapping}
+        rowId={(row) => row.tab}
+        rowHeight={32}
+      />
+      <div className="flex flex-wrap items-center gap-3">
+        <Button
+          type="button"
+          size="sm"
+          isDisabled={pending !== null || !complete}
+          onPress={() => {
+            void run(
+              "mapping",
+              postJson({ action: "mapping", mapping }),
+              "Tab sector mapping saved.",
+            ).then((updated) => {
+              if (updated) setMapping(updated.mapping);
+            });
+          }}
+        >
+          {pending === "mapping" ? "Saving…" : "Save mapping"}
+        </Button>
+        {!complete && (
+          <span className="text-small text-text-secondary">
+            {/* PROPOSED copy: not yet ruled by the owner. */}
+            Choose an L2 group for every tab to save.
+          </span>
+        )}
+        <Feedback message={message} error={error} />
+      </div>
+    </div>
+  );
+}
+
+const ALIAS_COLUMNS: DataTableColumn<Alias>[] = [
+  { key: "name", header: "Issuer name", cell: (row) => row.name },
+  { key: "borrower", header: "Borrower name in the RV book", cell: (row) => row.borrower_name },
+];
+
+function Matching({ status }: { status: Status }) {
+  return (
+    <>
+      {status.aliases.length > 0 && (
+        <div className="grid gap-2">
+          <h3 className={HEADING}>Name aliases</h3>
+          <DataTable
+            label="Name aliases"
+            columns={ALIAS_COLUMNS}
+            rows={status.aliases}
+            rowId={(row) => `${row.name}|${row.borrower_name}`}
+            rowHeight={32}
+          />
+        </div>
+      )}
       {status.unmatched.length > 0 && (
         <details className={GROUP}>
-          <summary className={SUMMARY}>Unmatched instruments · {status.unmatched.length}</summary>
+          <summary className={SUMMARY}>
+            Issuers with no RV book row · {status.unmatched.length}
+          </summary>
           <ul className="mt-2 divide-y divide-border-hairline">
-            {status.unmatched.map(({ line, issuer, ticker, cik, instrument }) => (
-              <li key={line} className="py-2 text-small wrap-anywhere">
-                {[issuer, ticker, cik, instrument, `Row ${String(line)}`]
-                  .filter(Boolean)
-                  .join(" · ")}
+            {status.unmatched.map((item) => (
+              <li key={item.issuer} className="py-2 text-small wrap-anywhere">
+                {item.name} · {item.reason}
               </li>
             ))}
           </ul>
         </details>
       )}
+      {status.unmatched_borrowers.length > 0 && (
+        <details className={GROUP}>
+          <summary className={SUMMARY}>
+            Borrower names matching no issuer · {status.unmatched_borrowers.length}
+          </summary>
+          <ul className="mt-2 divide-y divide-border-hairline">
+            {status.unmatched_borrowers.map((name) => (
+              <li key={name} className="py-2 text-small wrap-anywhere">
+                {name}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {status.sector_notes.length > 0 && (
+        <details className={GROUP}>
+          <summary className={SUMMARY}>Sector notes · {status.sector_notes.length}</summary>
+          <ul className="mt-2 divide-y divide-border-hairline">
+            {status.sector_notes.map((note) => (
+              <li
+                key={`${note.tab}|${String(note.line)}`}
+                className="py-2 text-small wrap-anywhere"
+              >
+                {note.tab}, line {note.line} · {note.l1} / {note.l2} · {note.reason}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
+  );
+}
+
+/** A flagged row, or the open detail under it (one `fullRow`). */
+type FlagRow = { kind: "flag" | "detail"; flag: Flag };
+
+function flagColumns(
+  opened: ReadonlySet<string>,
+  toggle: (figi: string) => void,
+): DataTableColumn<FlagRow>[] {
+  return [
+    { key: "figi", header: "FIGI", cell: (row) => row.flag.figi },
+    { key: "row", header: "Row", cell: (row) => `${row.flag.tab}, line ${String(row.flag.line)}` },
+    { key: "borrower", header: "Borrower name", cell: (row) => row.flag.borrower_name },
+    { key: "returned", header: "OpenFIGI name", cell: (row) => row.flag.returned_name },
+    { key: "flags", header: "Flags", cell: (row) => row.flag.flags.join(", ") },
+    { key: "failure", header: "Failure", cell: (row) => row.flag.failure },
+    {
+      key: "trace",
+      header: "Detail",
+      cell: (row) => (
+        <TraceButton
+          label={`${opened.has(row.flag.figi) ? "Hide" : "Show"} detail for ${row.flag.figi}`}
+          status={{ state: "limitation", count: row.flag.flags.length }}
+          labelWithState={false}
+          open={() => {
+            toggle(row.flag.figi);
+          }}
+        />
+      ),
+    },
+  ];
+}
+
+function FlagDetail({ flag }: { flag: Flag }) {
+  return (
+    <dl className="grid grid-cols-3 gap-3 py-2 text-small">
+      <div>
+        <dt className="text-text-tertiary">Issuer</dt>
+        <dd className="wrap-anywhere">{flag.issuer ?? "No issuer match"}</dd>
+      </div>
+      <div>
+        <dt className="text-text-tertiary">Market sector</dt>
+        <dd>{flag.market_sector ?? "–"}</dd>
+      </div>
+      <div>
+        <dt className="text-text-tertiary">Security type</dt>
+        <dd>{flag.security_type ?? "–"}</dd>
+      </div>
+    </dl>
+  );
+}
+
+function OpenFigiSection({
+  status,
+  apply,
+  pollError,
+}: {
+  status: Status;
+  apply: (updated: Status) => void;
+  pollError: string;
+}) {
+  const { pending, message, error, run } = useAdminAction(apply);
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  const check = status.openfigi;
+  const toggle = (figi: string) => {
+    const next = new Set(opened);
+    if (!next.delete(figi)) next.add(figi);
+    setOpened(next);
+  };
+  const rows = check.flags.flatMap((flag): FlagRow[] =>
+    opened.has(flag.figi)
+      ? [
+          { kind: "flag", flag },
+          { kind: "detail", flag },
+        ]
+      : [{ kind: "flag", flag }],
+  );
+  return (
+    <div className="grid gap-2">
+      <h3 className={HEADING}>OpenFIGI check</h3>
+      <div className="flex flex-wrap items-center gap-4">
+        <label className="flex min-h-10 items-center gap-2 text-small font-medium">
+          <input
+            type="checkbox"
+            checked={check.enabled}
+            disabled={pending !== null}
+            className="size-4 accent-action"
+            onChange={(event) => {
+              void run(
+                "openfigi",
+                postJson({ action: "openfigi", enabled: event.currentTarget.checked }),
+                "OpenFIGI setting saved.",
+              );
+            }}
+          />
+          Use OpenFIGI to check names
+        </label>
+        <Button
+          type="button"
+          size="sm"
+          color="secondary"
+          isDisabled={pending !== null || !check.enabled || check.state === "running"}
+          onPress={() => {
+            void run("check", postJson({ action: "check" }), "Check started.");
+          }}
+        >
+          Run check
+        </Button>
+        {check.state === "running" && (
+          <span className="text-small text-text-secondary">Check running…</span>
+        )}
+        <Feedback message={message} error={error || pollError} />
+      </div>
+      <p className="text-small text-text-secondary">
+        Last run {check.last_run ? `${when(check.last_run)} UTC` : "never"}
+        {check.checked_read_at ? `, on the read of ${when(check.checked_read_at)} UTC.` : "."}
+      </p>
+      {check.failures.length > 0 && (
+        <ul className="grid divide-y divide-border-hairline">
+          {check.failures.map((text) => (
+            <li key={text} className="py-2 text-small text-error-text wrap-anywhere">
+              {text}
+            </li>
+          ))}
+        </ul>
+      )}
+      {check.skipped.length > 0 && (
+        <details className={GROUP}>
+          <summary className={SUMMARY}>Rows skipped · {check.skipped.length}</summary>
+          <ul className="mt-2 divide-y divide-border-hairline">
+            {check.skipped.map((item) => (
+              <li key={`${item.tab}|${String(item.line)}`} className="py-2 text-small">
+                {item.tab}, line {item.line} · {item.reason}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {rows.length > 0 && (
+        <DataTable
+          label="Flagged FIGIs"
+          columns={flagColumns(opened, toggle)}
+          rows={rows}
+          rowId={(row) => `${row.flag.figi}|${row.kind}`}
+          rowHeight={32}
+          fullRow={(row) => (row.kind === "detail" ? <FlagDetail flag={row.flag} /> : null)}
+        />
+      )}
     </div>
   );
 }
 
-function MarketForm({ initial }: { initial: Status }) {
-  const [draft, setDraft] = useState(initial.options);
-  const [status, setStatus] = useState(initial);
-  const [pending, setPending] = useState<"save" | "refresh" | null>(null);
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
-  const update = async (action: "save" | "refresh") => {
-    setPending(action);
-    setError("");
-    setMessage("");
-    try {
-      const updated = await request<Status>(
-        API,
-        action === "save"
-          ? {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(draft),
-            }
-          : undefined,
-      );
-      setStatus(updated);
-      if (action === "save") setMessage("Market file settings saved.");
-      else setMessage("Market file status refreshed.");
-    } catch (failure) {
-      setError(
-        failure instanceof Error ? failure.message : "Could not update market file settings.",
-      );
-    } finally {
-      setPending(null);
-    }
-  };
+function Bindings({ status, apply }: { status: Status; apply: (updated: Status) => void }) {
+  const { pending, message, error, run } = useAdminAction(apply);
+  if (status.bindings.length === 0) return null;
+  const columns: DataTableColumn<Binding>[] = [
+    { key: "name", header: "Issuer", cell: (row) => row.name },
+    { key: "figis", header: "FIGIs", cell: (row) => row.figis.join(", ") },
+    {
+      key: "rows",
+      header: "RV book rows",
+      // Ends in a full stop so the last line number stays a separate word from the next cell.
+      cell: (row) =>
+        `${row.rows.map((item) => `${item.tab}, line ${String(item.line)}`).join("; ")}.`,
+    },
+    {
+      key: "clear",
+      header: "Clear",
+      cell: (row) => (
+        <Button
+          type="button"
+          size="sm"
+          color="secondary"
+          aria-label={`Clear binding for ${row.name}`}
+          isDisabled={pending !== null}
+          onPress={() => {
+            // PROPOSED copy: not yet ruled by the owner.
+            const ask = `Clear the binding for ${row.name}? Its FIGIs stop matching until a read binds them again.`;
+            if (!window.confirm(ask)) return;
+            void run(
+              "clear",
+              postJson({ action: "clear_binding", issuer: row.issuer }),
+              "Binding cleared.",
+            );
+          }}
+        >
+          Clear binding
+        </Button>
+      ),
+    },
+  ];
   return (
-    <>
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          void update("save");
-        }}
-        className="grid gap-4"
-      >
-        <label className={LABEL}>
-          Market file path
-          <input
-            className={FIELD}
-            type="text"
-            autoComplete="off"
-            spellCheck={false}
-            maxLength={4096}
-            required={draft.enabled}
-            value={draft.path}
-            onChange={(event) => {
-              setDraft({ ...draft, path: event.currentTarget.value });
-            }}
-          />
-          <span className="text-caption font-normal text-text-tertiary">
-            Absolute path to a CSV or XLSX file.
-          </span>
-        </label>
-        <div className="flex flex-wrap items-end gap-4">
-          <label className={LABEL}>
-            Read interval (minutes)
-            <input
-              className={FIELD}
-              type="number"
-              required
-              min={15}
-              max={1440}
-              value={Number.isFinite(draft.interval_minutes) ? draft.interval_minutes : ""}
-              onChange={(event) => {
-                setDraft({ ...draft, interval_minutes: event.currentTarget.valueAsNumber });
-              }}
-            />
-          </label>
-          <label className="flex min-h-10 items-center gap-2 text-small font-medium">
-            <input
-              type="checkbox"
-              checked={draft.enabled}
-              className="size-4 accent-action"
-              onChange={(event) => {
-                setDraft({ ...draft, enabled: event.currentTarget.checked });
-              }}
-            />
-            Enable scheduled reads
-          </label>
-        </div>
-        <TemperatureBands
-          bands={draft.bands}
-          update={(key, position, value) => {
-            const pair = [...draft.bands[key]] as [number, number];
-            pair[position] = value;
-            setDraft({ ...draft, bands: { ...draft.bands, [key]: pair } });
+    <div className="grid gap-2">
+      <h3 className={HEADING}>Bindings</h3>
+      <DataTable
+        label="Issuer bindings"
+        columns={columns}
+        rows={status.bindings}
+        rowId={(row) => row.issuer}
+        rowHeight={32}
+      />
+      <Feedback message={message} error={error} />
+    </div>
+  );
+}
+
+/** While the check runs, re-reads the status every POLL_MS, at most POLL_LIMIT times. */
+function usePollWhileRunning(status: Status, apply: (updated: Status) => void) {
+  const polls = useRef(0);
+  const [tick, setTick] = useState(0);
+  const [pollError, setPollError] = useState("");
+  const running = status.openfigi.state === "running";
+  useEffect(() => {
+    if (!running) {
+      polls.current = 0;
+      return;
+    }
+    if (polls.current >= POLL_LIMIT) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      polls.current += 1;
+      request<Status>(API, { signal: controller.signal }).then(
+        (updated) => {
+          if (controller.signal.aborted) return;
+          setPollError("");
+          apply(updated);
+          setTick((count) => count + 1);
+        },
+        (failure: unknown) => {
+          if (controller.signal.aborted) return;
+          setPollError(errorText(failure));
+          setTick((count) => count + 1);
+        },
+      );
+    }, POLL_MS);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [running, tick, apply]);
+  return pollError;
+}
+
+function SettingsForm({ status, apply }: { status: Status; apply: (updated: Status) => void }) {
+  const [draft, setDraft] = useState(status.options);
+  const { pending, message, error, run } = useAdminAction(apply);
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        void run("save", postJson(draft), "Market file settings saved.");
+      }}
+      className="grid gap-4"
+    >
+      <label className={LABEL}>
+        Market file path
+        <input
+          className={FIELD}
+          type="text"
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={4096}
+          required={draft.enabled}
+          value={draft.path}
+          onChange={(event) => {
+            setDraft({ ...draft, path: event.currentTarget.value });
           }}
         />
-        <div className="flex flex-wrap items-center gap-3">
-          <Button type="submit" size="sm" isDisabled={pending !== null}>
-            {pending === "save" ? "Saving…" : "Save settings"}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            color="secondary"
-            isDisabled={pending !== null}
-            onPress={() => void update("refresh")}
-          >
-            {pending === "refresh" ? "Refreshing…" : "Refresh status"}
-          </Button>
-          <span role="status" className="text-small text-text-secondary">
-            {message}
-          </span>
-        </div>
-        {error && (
-          <p role="alert" className="text-small text-error-text">
-            {error}
-          </p>
-        )}
-      </form>
+        <span className="text-caption font-normal text-text-tertiary">
+          {/* PROPOSED copy (coordinator, L-S4b2): XLSX only, because the server refuses .csv. */}
+          Absolute path to the RV book (.xlsx).
+        </span>
+      </label>
+      <div className="flex flex-wrap items-end gap-4">
+        <label className={LABEL}>
+          Read interval (minutes)
+          <input
+            className={FIELD}
+            type="number"
+            required
+            min={15}
+            max={1440}
+            value={Number.isFinite(draft.interval_minutes) ? draft.interval_minutes : ""}
+            onChange={(event) => {
+              setDraft({ ...draft, interval_minutes: event.currentTarget.valueAsNumber });
+            }}
+          />
+        </label>
+        <label className="flex min-h-10 items-center gap-2 text-small font-medium">
+          <input
+            type="checkbox"
+            checked={draft.enabled}
+            className="size-4 accent-action"
+            onChange={(event) => {
+              setDraft({ ...draft, enabled: event.currentTarget.checked });
+            }}
+          />
+          Enable scheduled reads
+        </label>
+      </div>
+      <TemperatureBands
+        bands={draft.bands}
+        update={(key, position, value) => {
+          const pair = [...draft.bands[key]] as [number, number];
+          pair[position] = value;
+          setDraft({ ...draft, bands: { ...draft.bands, [key]: pair } });
+        }}
+      />
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="submit" size="sm" isDisabled={pending !== null}>
+          {pending === "save" ? "Saving…" : "Save settings"}
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          color="secondary"
+          isDisabled={pending !== null}
+          onPress={() => {
+            void run("refresh", undefined, "Market file status refreshed.");
+          }}
+        >
+          {pending === "refresh" ? "Refreshing…" : "Refresh status"}
+        </Button>
+        <Feedback message={message} error={error} />
+      </div>
+    </form>
+  );
+}
+
+function MarketForm({ initial }: { initial: Status }) {
+  const [status, setStatus] = useState(initial);
+  const [mapping, setMapping] = useState(initial.mapping);
+  const pollError = usePollWhileRunning(status, setStatus);
+  return (
+    <>
+      <SettingsForm status={status} apply={setStatus} />
       <MarketReadStatus status={status} />
+      <Tabs status={status} />
+      <MappingTable status={status} mapping={mapping} setMapping={setMapping} onSaved={setStatus} />
+      <Matching status={status} />
+      <OpenFigiSection status={status} apply={setStatus} pollError={pollError} />
+      <Bindings status={status} apply={setStatus} />
     </>
   );
 }
