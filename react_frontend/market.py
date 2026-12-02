@@ -1095,6 +1095,28 @@ class CheckRunning(MarketFileError):
 _RAISE_CATALOG_VERSION = "UPDATE state SET catalog_version = catalog_version + 1 WHERE id = 1"
 
 
+def _raise_catalog_version(db: sqlite3.Connection) -> None:
+    """Raise `catalog_version`; a store without its one state row cannot, so the write that was
+    to be overtaken-proof is refused (the caller's transaction rolls back)."""
+    if db.execute(_RAISE_CATALOG_VERSION).rowcount != 1:
+        raise sqlite3.DatabaseError("The market store has no state row to raise the version on.")
+
+
+def _stored_key(value: object) -> str:
+    """The key `clear_binding` names, exactly as stored (keys are never trimmed on write): text
+    that encodes as UTF-8, is not empty and is its own `.strip()`. No length cap. The refusal
+    names neither the key nor a path."""
+    if type(value) is not str:
+        raise MarketFileError("The issuer key must be text.")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise MarketFileError("The issuer key must be valid text.") from None
+    if not value or value != value.strip():
+        raise MarketFileError("The issuer key must be the stored key, not empty or padded.")
+    return value
+
+
 def _entry_text(value: object, what: str) -> str:
     if type(value) is not str:
         raise MarketFileError(f"Each {what} must be text.")
@@ -1523,18 +1545,19 @@ class RvDesk:
         with self._lock, closing(self._connect()) as db, _transaction(db, "BEGIN IMMEDIATE"):
             db.execute(delete)
             db.executemany(insert, rows)
-            db.execute(_RAISE_CATALOG_VERSION)
+            _raise_catalog_version(db)
 
     def clear_binding(self, issuer: object) -> None:
         """Forget one issuer's stored binding (its `identifiers` rows and name inputs) and raise
         `catalog_version`, in one transaction, so a match computed before the clear is overtaken
         (P-4) and the next page matches the issuer again from its current names. An issuer with
-        nothing stored only raises the version. A refused key changes nothing."""
-        key = _entry_text(issuer, "issuer key")
+        nothing stored only raises the version. The key is matched exactly (`_stored_key`); a
+        refused key, or a store with no state row, changes nothing."""
+        key = _stored_key(issuer)
         with self._lock, closing(self._connect()) as db, _transaction(db, "BEGIN IMMEDIATE"):
             db.execute("DELETE FROM identifiers WHERE issuer = ?", (key,))
             db.execute("DELETE FROM name_inputs WHERE issuer = ?", (key,))
-            db.execute(_RAISE_CATALOG_VERSION)
+            _raise_catalog_version(db)
 
     def set_mapping(self, rows: object) -> None:
         """Replace the tab -> BICS table. A refused table leaves the stored one as it was."""

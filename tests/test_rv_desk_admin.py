@@ -1750,6 +1750,7 @@ def test_a_clear_and_an_alias_edit_racing_both_commit_and_each_raises_the_versio
     """Key gap: the key checks one clear against one matching pass, not a clear against another
     admin write. Two threads release together; both transactions must commit (no lost update)."""
     desk, _ = _ready(tmp_path)
+    other = _second_desk(tmp_path)  # no shared in-process lock: the database lock orders them
     before = int(_query(tmp_path, "SELECT catalog_version FROM state")[0][0])
     go, errors = threading.Event(), []
 
@@ -1762,7 +1763,7 @@ def test_a_clear_and_an_alias_edit_racing_both_commit_and_each_raises_the_versio
 
     threads = [
         threading.Thread(target=run, args=(action,), daemon=True)
-        for action in (lambda: desk.set_aliases(_alias()), lambda: desk.clear_binding(KEY))
+        for action in (lambda: desk.set_aliases(_alias()), lambda: other.clear_binding(KEY))
     ]
     for thread in threads:
         thread.start()
@@ -1775,16 +1776,155 @@ def test_a_clear_and_an_alias_edit_racing_both_commit_and_each_raises_the_versio
     assert _query(tmp_path, "SELECT name, borrower_name FROM aliases") == [(NORTHBRIDGE, KESTREL)]
 
 
-def test_a_clear_key_is_trimmed_and_one_over_the_length_limit_is_refused(tmp_path: Path) -> None:
-    """Key gap: the key only tries empty, blank, non-text and unencodable keys."""
-    from deploy_workflow.market_file import MarketFileError
-
-    desk, _ = _ready(tmp_path)
+def _bind_northbridge(tmp_path: Path) -> tuple[Any, Path]:
+    desk, book = _ready(tmp_path)
     desk.set_aliases(_alias())
     desk.admin_status(_issuers())
     assert len(_identifiers(tmp_path)) > 0
-    with pytest.raises(MarketFileError):
-        desk.clear_binding("k" * 201)
-    assert len(_identifiers(tmp_path)) > 0
-    desk.clear_binding(f"  {KEY}  ")
+    assert _query(tmp_path, "SELECT issuer FROM name_inputs") == [(KEY,)]
+    return desk, book
+
+
+@pytest.mark.parametrize(
+    "padded",
+    [
+        f" {KEY}",
+        f"{KEY} ",
+        f"  {KEY}  ",
+        f"\u00a0{KEY}\u00a0",
+        f"{KEY}\n",
+        f"\t{KEY}",
+        f"{KEY}\u3000",
+    ],
+    ids=repr,
+)
+def test_a_clear_key_that_differs_from_its_trimmed_form_is_refused_with_no_change(
+    tmp_path: Path, padded: str
+) -> None:
+    """The clear matches the stored key exactly; a padded key could name another issuer."""
+    from deploy_workflow.market_file import MarketFileError
+
+    desk, _ = _bind_northbridge(tmp_path)
+    held = _query(tmp_path, "SELECT * FROM identifiers")
+    inputs = _query(tmp_path, "SELECT * FROM name_inputs")
+    version = _query(tmp_path, "SELECT catalog_version FROM state")
+    with pytest.raises(MarketFileError) as refused:
+        desk.clear_binding(padded)
+    assert KEY not in str(refused.value)
+    assert str(tmp_path) not in str(refused.value)
+    assert _query(tmp_path, "SELECT * FROM identifiers") == held
+    assert _query(tmp_path, "SELECT * FROM name_inputs") == inputs
+    assert _query(tmp_path, "SELECT catalog_version FROM state") == version
+
+
+def test_a_stored_key_longer_than_the_admin_text_limit_can_be_cleared(tmp_path: Path) -> None:
+    desk, _ = _bind_northbridge(tmp_path)
+    long_key = "k" * 205
+    _exec(
+        tmp_path,
+        "INSERT INTO identifiers VALUES (?, 'telecoms', 1, NULL, 'SYN000000001', 'x')",
+        long_key,
+    )
+    _exec(tmp_path, "INSERT INTO name_inputs VALUES (?, '[]')", long_key)
+    kept = _query(tmp_path, f"SELECT * FROM identifiers WHERE issuer = '{KEY}'")
+    desk.clear_binding(long_key)
+    assert _query(tmp_path, f"SELECT * FROM identifiers WHERE issuer = '{long_key}'") == []
+    assert _query(tmp_path, f"SELECT * FROM name_inputs WHERE issuer = '{long_key}'") == []
+    assert _query(tmp_path, f"SELECT * FROM identifiers WHERE issuer = '{KEY}'") == kept
+    assert _query(tmp_path, "SELECT issuer FROM name_inputs") == [(KEY,)]
+    desk.clear_binding(KEY)  # an exact key clears, in both tables
     assert _identifiers(tmp_path) == []
+    assert _query(tmp_path, "SELECT * FROM name_inputs") == []
+
+
+# --- clear_binding and the catalogue writers: the version row is checked (mx-adversary F2) -------
+
+
+@pytest.mark.parametrize("writer", ["clear", "aliases", "mapping"])
+def test_a_store_with_no_state_row_refuses_a_write_that_cannot_raise_the_version(
+    tmp_path: Path, writer: str
+) -> None:
+    desk, _ = _bind_northbridge(tmp_path)
+    held = _query(tmp_path, "SELECT * FROM identifiers")
+    inputs = _query(tmp_path, "SELECT * FROM name_inputs")
+    aliases = _query(tmp_path, "SELECT * FROM aliases")
+    mapping = _query(tmp_path, "SELECT * FROM mapping")
+    _exec(tmp_path, "DELETE FROM state")
+    action = {
+        "clear": lambda: desk.clear_binding(KEY),
+        "aliases": lambda: desk.set_aliases([]),
+        "mapping": lambda: desk.set_mapping([]),
+    }[writer]
+    with pytest.raises(sqlite3.DatabaseError):
+        action()
+    assert _query(tmp_path, "SELECT * FROM identifiers") == held
+    assert _query(tmp_path, "SELECT * FROM name_inputs") == inputs
+    assert _query(tmp_path, "SELECT * FROM aliases") == aliases
+    assert _query(tmp_path, "SELECT * FROM mapping") == mapping
+
+
+# --- clear_binding: atomic across two desks, and the version alone overtakes a pass --------------
+
+
+def test_a_reader_on_a_second_desk_paused_inside_the_clear_sees_a_consistent_pair(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The clear's second delete starts (its first has run, uncommitted if it is one transaction);
+    a reader on another desk then reads the store. It must see the pair as it was, never the
+    identifiers gone with the name inputs still held."""
+    desk, _ = _bind_northbridge(tmp_path)
+    other = _second_desk(tmp_path)
+    seen: list[tuple[bool, bool]] = []
+    real = desk._connect
+
+    def trace(statement: str) -> None:
+        if statement.startswith("DELETE FROM name_inputs") and not seen:
+            stored = other._stored(history=False)
+            assert stored is not None
+            seen.append(
+                (
+                    any(row["issuer"] == KEY for row in stored.identifiers),
+                    any(row["issuer"] == KEY for row in stored.inputs),
+                )
+            )
+
+    def connect() -> sqlite3.Connection:
+        db = real()
+        db.set_trace_callback(trace)
+        return db
+
+    monkeypatch.setattr(desk, "_connect", connect)
+    desk.clear_binding(KEY)
+    monkeypatch.undo()
+    assert seen == [(True, True)]
+    after = other._stored(history=False)
+    assert after is not None
+    assert [row for row in after.identifiers if row["issuer"] == KEY] == []
+    assert [row for row in after.inputs if row["issuer"] == KEY] == []
+
+
+def test_a_clear_that_changes_no_content_still_overtakes_a_pass_by_the_version_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An A -> B -> A the public API can build: the store holds no identifiers (A); a pass reads it
+    and matches; a clear of an unbound key (B) raises only `catalog_version`; the store's rows are
+    then the ones the pass read. The content comparison alone would let the pass write; the
+    version check refuses it, and the pass runs again."""
+    desk, _ = _ready(tmp_path)
+    desk.set_aliases(_alias())
+    assert _identifiers(tmp_path) == []
+    real = desk._snapshot_of
+    passes: list[int] = []
+
+    def snapshot_of(stored: Any) -> Any:
+        found = real(stored)
+        passes.append(1)
+        if len(passes) == 1:
+            desk.clear_binding("id:nobody")
+            assert _identifiers(tmp_path) == []  # the content is as the pass read it
+        return found
+
+    monkeypatch.setattr(desk, "_snapshot_of", snapshot_of)
+    desk.admin_status(_issuers())
+    assert len(passes) == 2  # the first pass was refused by the version, the second wrote
+    assert len(_identifiers(tmp_path)) == 2
