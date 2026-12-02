@@ -76,9 +76,6 @@ from deploy_workflow.owners.period_basis import (
     run_basis,
 )
 from deploy_workflow.research.contracts import RESERVED_PREFIX
-from deploy_workflow.research.peer_basis import ISO_4217
-from deploy_workflow.research.peer_basis import currencies as stated_currencies
-from deploy_workflow.research.peer_basis import scales as stated_scales
 from deploy_workflow.research.peers import NotAdmitted, PackUnusable, carries_tdr6, peer_sheet
 from deploy_workflow.research.steps import unread_issues
 
@@ -158,6 +155,9 @@ BASIS_PREFIX = "Basis:"
 # The one supported clause pair is the run's currency and this unit (Phase 8: the currency is the
 # run's, so a peers page stating another currency is outside the table rule).
 BASIS_UNIT_CLAUSE = "amounts in millions"
+# The only clauses besides that pair (letter case folded; cp1d `_BASIS_QUALIFIERS` holds the same
+# words): any other could state another currency or scale, so the line fails closed (Q-12).
+BASIS_QUALIFIERS = frozenset({"", "ifrs", "net", "peers", "unaudited"})
 # The unit a settled source amount carries under the supported clause; the no-source gap twins
 # carry it too (a missing fact carries its settled twin's unit).
 NO_SOURCE_AMOUNT_UNIT = "MILLIONS"
@@ -366,18 +366,11 @@ def _span(source: Source, locator: str) -> str | None:
     return next((span.text for span in source.spans if span.locator == locator), None)
 
 
-def _states_other_basis(clause: str) -> bool:
-    """True for a Basis clause that is an ISO 4217 currency code or an "amounts in" scale."""
-    is_currency = re.fullmatch(r"[A-Z]{3}", clause, re.IGNORECASE) and clause.upper() in ISO_4217
-    return bool(is_currency) or clause.casefold().startswith("amounts in")
-
-
 def _basis(lines: Sequence[str], currency: str) -> tuple[str, str, Decimal]:
     """Currency, unit and scale from the supported clause of the one page:1 Basis line (C3): the
     run's `currency` and the millions clause. A second Basis line could state another currency or
-    scale, so more than one is refused (S05-A06); so is a line whose other clauses state an ISO 4217
-    currency or an "amounts in" scale, or any currency or scale `peer_basis` reads (as cp1d
-    `_states_basis`)."""
+    scale, so more than one is refused (S05-A06); so is a line holding any clause other than an
+    empty one or a `BASIS_QUALIFIERS` word (fail closed)."""
     found = [line for line in lines if line.startswith(BASIS_PREFIX)]
     if len(found) == 1:
         parts = [part.strip().rstrip(".") for part in found[0][len(BASIS_PREFIX) :].split(";")]
@@ -385,13 +378,8 @@ def _basis(lines: Sequence[str], currency: str) -> tuple[str, str, Decimal]:
             (i for i, pair in enumerate(pairwise(parts)) if pair == (currency, BASIS_UNIT_CLAUSE)),
             None,
         )
-        others = parts[:at] + parts[at + 2 :] if at is not None else []
-        joined = "; ".join(others)
-        if (
-            at is not None
-            and not any(_states_other_basis(c) for c in others)
-            and not stated_currencies(joined)
-            and not stated_scales(joined)
+        if at is not None and all(
+            p.casefold() in BASIS_QUALIFIERS for p in parts[:at] + parts[at + 2 :]
         ):
             return currency, "MILLIONS", Decimal(1_000_000)
     raise PeerTableError(TABLE_NOT_FOUND)
