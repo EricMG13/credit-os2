@@ -573,7 +573,8 @@ function tableOf(data: EarningsAgainstDebt) {
     ...table,
     rows: table.rows.map((row, at) => [
       ...row.slice(0, -1),
-      badges[at]?.text.replace(PERIOD_TAG, "") ?? "Not stated",
+      // No badge (an unlisted unit, or no printable change): the table's own written change.
+      badges[at]?.text.replace(PERIOD_TAG, "") ?? row.at(-1) ?? "Not stated",
     ]),
   };
 }
