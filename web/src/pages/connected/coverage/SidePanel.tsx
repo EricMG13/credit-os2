@@ -194,8 +194,8 @@ export function SidePanel({ data, group, rows, row, onClose, depth = "compact" }
     held && dmValue !== null ? displayNumber(dmValue, held.dm.unit ?? "", "inline") : "–";
   const sector = sectorOf(data, issuer);
   const sectorWords = sectorLines(sector, group.label.split(" (")[0] ?? group.label);
-  // C3-Q6: one stale mark for the card. It sits on the 3Y DM line when that instrument is stale, else
-  // on the sector line when the issuer's sector is a kept read.
+  // C3-Q6: one stale mark for the card, on the sector line, when the 3Y instrument or the sector is a kept
+  // read; never beside a value.
   const dmStale = held !== null && instrumentStale(data, held);
   const sectorStale = sector.kind !== "not known" && sector.stale;
   const news =
@@ -224,7 +224,7 @@ export function SidePanel({ data, group, rows, row, onClose, depth = "compact" }
           </h3>
           <p className="text-small text-text-small-strong">
             {sectorWords.line}
-            {sectorStale && !dmStale && (
+            {(sectorStale || dmStale) && (
               <>
                 {" "}
                 <StaleMark />
@@ -249,15 +249,7 @@ export function SidePanel({ data, group, rows, row, onClose, depth = "compact" }
           <li className="flex flex-col gap-1">
             <div className="flex items-baseline justify-between gap-2">
               <span className="text-small text-text-small-strong">3Y DM</span>
-              <span className="font-medium tabular-nums">
-                {dmText}
-                {dmStale && (
-                  <>
-                    {" "}
-                    <StaleMark />
-                  </>
-                )}
-              </span>
+              <span className="font-medium tabular-nums">{dmText}</span>
             </div>
             <p className="text-caption text-text-small-strong">{place ? place.text : why}</p>
           </li>

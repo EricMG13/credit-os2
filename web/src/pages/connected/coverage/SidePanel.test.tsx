@@ -133,10 +133,39 @@ describe("SidePanel", () => {
       expect(container.querySelectorAll(MARK)).toHaveLength(0);
     });
 
-    it("one, on the 3Y DM line, when the file is stale", () => {
+    const keptTab = (): Options => ({
+      rv: {
+        tabs: [
+          {
+            tab: "book",
+            readAt: "2026-11-30T09:00:00Z",
+            stale: true,
+            headers: {},
+            sector: { l1: "Communications", l2: "Telecommunications" },
+          },
+        ],
+      },
+    });
+    const valueMarks = (container: HTMLElement) =>
+      Array.from(container.querySelectorAll("span.tabular-nums")).filter((el) =>
+        el.querySelector(MARK),
+      );
+
+    it("one at card level, in no value element, when the file is stale", () => {
       const { container } = panel(withDm({ rv: { stale: true } }), "compact");
       expect(container.querySelectorAll(MARK)).toHaveLength(1);
-      expect(container.querySelector("header")?.querySelector(MARK)).toBeNull();
+      expect(valueMarks(container)).toHaveLength(0);
+      expect(
+        within(screen.getByRole("region", { name: "Figures against the group" })).queryByTitle(
+          "Last good read of the RV book",
+        ),
+      ).toBeNull();
+    });
+
+    it("one at card level, in no value element, when only the issuer's tab is kept", () => {
+      const { container } = panel(withDm(keptTab()), "compact");
+      expect(container.querySelectorAll(MARK)).toHaveLength(1);
+      expect(valueMarks(container)).toHaveLength(0);
     });
 
     it("one, on the sector line, when the issuer holds no 3Y DM and its sector is a stale read", () => {

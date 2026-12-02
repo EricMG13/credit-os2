@@ -168,6 +168,38 @@ describe("the figure caption under a stale file (C3-Q6)", () => {
     expect(screen.queryByText(CAPTION)).toBeNull();
   });
 
+  it("the parallel figure draws no caption when it draws no RV value", () => {
+    // Yields but no DM: the scatter (measure: yield) has points; the parallel figure (two fact axes) draws no RV value.
+    const GROSS = "cp-1/coverage-data/gross-leverage";
+    const data = build(
+      keys,
+      keys.flatMap((key, at) => [
+        fact(key, NET, String(at + 2), "x"),
+        fact(key, GROSS, String(at + 3), "x"),
+      ]),
+      {
+        rv: { stale: true },
+        instruments: keys.map((key, at) =>
+          instrument(key, 1, { yield: { text: `${String(5 + at)}%`, unit: "%" } }),
+        ),
+        extraFields: [
+          {
+            id: GROSS,
+            module: "CP-1",
+            group: "Coverage data",
+            label: "gross leverage",
+            kind: "number" as const,
+            series: "period" as const,
+          },
+        ],
+      },
+    );
+    render(<ScatterView data={data} rows={rowsOfData(data)} depth="detailed" />);
+    expect(screen.getByRole("figure", { name: "Measures side by side" })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Up"), { target: { value: "yield" } });
+    expect(screen.getAllByText(CAPTION)).toHaveLength(1);
+  });
+
   it("the detailed figure adds a second caption for the parallel-coordinates figure", () => {
     const data = staleData(true);
     render(<ScatterView data={data} rows={rowsOfData(data)} depth="detailed" />);
