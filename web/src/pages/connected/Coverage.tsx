@@ -76,6 +76,16 @@ const WHEN = new Intl.DateTimeFormat("en-GB", {
   timeZone: "UTC",
 });
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** The read time with its month from a fixed three-letter list ("Sep", not en-GB's "Sept"). */
+function whenText(iso: string): string {
+  const at = new Date(iso);
+  return WHEN.formatToParts(at)
+    .map((part) => (part.type === "month" ? (MONTHS[at.getUTCMonth()] ?? part.value) : part.value))
+    .join("");
+}
+
 /** "As of": the market read time, with a mark when a read was missed. */
 function AsOf({
   market,
@@ -92,8 +102,7 @@ function AsOf({
   return (
     <p className="cs-cov-asof">
       <span>
-        Market data as of{" "}
-        <time dateTime={market.readAt}>{`${WHEN.format(new Date(market.readAt))} UTC`}</time>
+        Market data as of <time dateTime={market.readAt}>{`${whenText(market.readAt)} UTC`}</time>
       </span>
       {market.stale && (
         <span

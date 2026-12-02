@@ -184,16 +184,22 @@ async function readLinks(signal: AbortSignal): Promise<readonly SignalLink[]> {
 
 /** Each linked Signal issuer's name pointing at its linked Library issuer's summary; nothing else
  * links a Signal issuer to the Library (the service decides: explicit link, SEC number, ticker, name). */
-function withLinks(
+export function withLinks(
   byKey: ReadonlyMap<string, LibraryIssuerSummary>,
   links: readonly SignalLink[],
 ): ReadonlyMap<string, LibraryIssuerSummary> {
   const map = new Map<string, LibraryIssuerSummary>();
+  const ambiguous = new Set<string>();
   for (const { name, libraryKey } of links) {
     const hit = byKey.get(libraryKey);
     const key = normalizeKey(name);
-    if (hit && key) map.set(key, hit);
+    if (!hit || !key) continue;
+    const seen = map.get(key);
+    // Two Signal names that read alike but link to different Library issuers: link neither.
+    if (seen && seen !== hit) ambiguous.add(key);
+    else map.set(key, hit);
   }
+  for (const key of ambiguous) map.delete(key);
   return map;
 }
 

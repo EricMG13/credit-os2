@@ -1,0 +1,26 @@
+import { expect, it } from "vitest";
+import { type LibraryIssuerSummary, withLinks } from "./libraryBridge";
+
+const summary = (name: string) => ({ name }) as LibraryIssuerSummary;
+const byKey = new Map([
+  ["k1", summary("One")],
+  ["k2", summary("Two")],
+  ["k3", summary("Three")],
+]);
+
+it("leaves a Signal name unlinked when two like names point at different Library issuers", () => {
+  const map = withLinks(byKey, [
+    { name: "Acme Inc.", libraryKey: "k1" },
+    { name: "Acme Inc", libraryKey: "k2" },
+  ]);
+  expect(map.size).toBe(0);
+});
+
+it("still links a single name, and a name repeated with the same Library issuer", () => {
+  const map = withLinks(byKey, [
+    { name: "Thor", libraryKey: "k3" },
+    { name: "Acme Inc.", libraryKey: "k1" },
+    { name: "Acme Inc", libraryKey: "k1" },
+  ]);
+  expect([...map.values()].map((v) => v.name).sort()).toEqual(["One", "Three"]);
+});
