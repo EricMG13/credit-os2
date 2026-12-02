@@ -40,8 +40,8 @@ import hashlib
 import io
 import json
 import logging
-import re
 import os
+import re
 import shutil
 import socket
 import sqlite3
