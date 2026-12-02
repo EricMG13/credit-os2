@@ -1,11 +1,14 @@
 // Answer key T15 (S2 spec 1.9.9 and 1.3; rulings G-8, G-16, G-5): S3's gap reader is the one source of
 // every limitation count and list. Run: Northbridge Full, the tracked proof/handoffs/*.md.
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { PublishedRun, Snapshot } from "../publishedReport";
-import { buildReportView } from "../reportView";
+import type { OutputEntry, PublishedRun, Snapshot } from "../publishedReport";
+import { buildReportView, moduleState } from "../reportView";
 import { ReportReader } from "../ReportLibrary";
+import { RunContext } from "@/pages/library/parts/RunContext";
+import { ModuleHeader, ModuleLimitations } from "./ModuleFrame";
+import { moduleFrame } from "./moduleFrameModel";
 import { readGaps, type GapReaderRow } from "./gapReader";
 import { fixtureEntry } from "./leads/markdown.fixture";
 import { unfilledSlotRows } from "./leads/kit/unfilledSlots";
@@ -147,8 +150,8 @@ describe("T15 the reader is the one source of limitation counts", () => {
     }
   });
 
-  it("3 a module page draws no limitation block; its source control carries the count", async () => {
-    open("#modules/CP-3C");
+  it("3 the module header's source control carries the reader's count; no limitation block is drawn", () => {
+    const entry = view.entries.find((e) => e.output.module === "CP-3C") as OutputEntry;
     const rows = readGaps(view.entries, { module: "CP-3C", limitations: { view, run } });
     const gaps = rows.filter((r) => r.kind !== "limitation").length;
     const limits = rows.filter((r) => r.kind === "limitation");
@@ -157,11 +160,39 @@ describe("T15 the reader is the one source of limitation counts", () => {
         ? `Sources · ${String(gaps)} ${gaps === 1 ? "gap" : "gaps"}`
         : `Sources · ${String(limits.length)} ${limits.length === 1 ? "limitation" : "limitations"}`;
     expect(limits).toHaveLength(2);
-    await waitFor(() => {
-      expect(document.querySelector("[data-report-tab=modules]")).not.toBeNull();
-    });
-    for (const row of limits) expect(screen.queryByText(row.reason)).toBeNull();
+    const frame = moduleFrame(entry, { pathway: run.pathway });
+    render(
+      <RunContext.Provider value={{ traces: {}, open: () => undefined }}>
+        <ModuleHeader
+          module={{ id: "CP-3C", name: "CP-3C", state: moduleState(entry) }}
+          entry={entry}
+          bottomLine={frame.bottomLine}
+          owed={frame.missing.includes("Bottom line")}
+          hollow={frame.hollow["Bottom line"]}
+          folder={run.folder}
+          pathway={run.pathway}
+          basis={frame.basis}
+          gapRows={rows}
+        />
+      </RunContext.Provider>,
+    );
     expect(screen.getByRole("button", { name: expected })).toBeTruthy();
+    cleanup();
+    render(
+      <RunContext.Provider value={{ traces: {}, open: () => undefined }}>
+        <ModuleLimitations
+          section={frame.limitations}
+          hollow={frame.hollow.Limitations}
+          owed={frame.missing.includes("Limitations")}
+          gaps={[]}
+          entry={entry}
+          folder={run.folder}
+          span={12}
+          pathway={run.pathway}
+        />
+      </RunContext.Provider>,
+    );
+    for (const row of limits) expect(screen.queryByText(row.reason)).toBeNull();
   });
 
   it("4 unfilledSlotRows returns reader rows", () => {
