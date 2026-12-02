@@ -44,7 +44,7 @@ export function Timeline({
             )}
           >
             <span
-              className={`flex size-3 shrink-0 items-center justify-center rounded-ds-full ${SURFACE[surface]} ${tone === "action" ? "text-action" : "text-text-tertiary"}`}
+              className={`flex size-3 shrink-0 items-center justify-center rounded-ds-full ${SURFACE[surface]} ${tone === "action" ? "text-pastel-blue-ink" : "text-text-tertiary"}`}
             >
               <StatusShape shape={shape} />
             </span>
