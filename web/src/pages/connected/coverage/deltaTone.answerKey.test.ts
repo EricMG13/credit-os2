@@ -94,7 +94,7 @@ describe("C-D5-2 kind 3 (pinned): a negative interest cover is none", () => {
 });
 
 describe("C-D5-2: a field tone() does not know is none", () => {
-  // No key for these in lowerIsBetter / higherIsBetter (signal.ts:76-86), so signal.ts:151-152 gives "none".
+  // No key for these in lowerIsBetter / higherIsBetter (signal.ts:76-86), so model.ts:744 (no TONE_KEY entry gives key "none") and signal.ts:162 (`if (!known || sign === null) return "none"`) give "none".
   it("CP-3C committed resources 10 to 20", () => {
     expect(deltaTone(COMMITTED, delta(COMMITTED, "committed resources", "US$m", "10", "20"))).toBe(
       "none",
@@ -123,7 +123,7 @@ describe("C-D5-2 L1 (B1a review): a written + on the prior does not turn the bad
 
 describe("S6-C1a PIN (C-D5-1): a secured-leverage delta is none", () => {
   // PIN, not a red key: it passes today. TONE_KEY has no secured-leverage entry and §1.9.2's table has no secured row,
-  // so signal.ts:151-152 gives "none". No zero or negative endpoint.
+  // so model.ts:744 (no TONE_KEY entry gives key "none") and signal.ts:162 (`if (!known || sign === null) return "none"`) give "none". No zero or negative endpoint.
   it("secured leverage 2.00 to 1.50 gives none", () => {
     expect(deltaTone(SECURED, delta(SECURED, "secured leverage", "x", "2.00", "1.50"))).toBe(
       "none",
