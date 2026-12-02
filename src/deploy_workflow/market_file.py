@@ -55,6 +55,7 @@ _COLUMNS = {label.casefold(): key for label, key in _HEADER_LABELS.items()}
 _TITLES = {key: label for label, key in _HEADER_LABELS.items()}
 _IDENTITY = {"ticker", "cik"}
 _REQUIRED = set(_COLUMNS.values()) - _IDENTITY
+REQUIRED_COLUMNS: frozenset[str] = frozenset(_REQUIRED)  # a stored row carries every one
 _READ_FLAGS = os.O_RDONLY | flags("O_NOFOLLOW", "O_NONBLOCK", "O_CLOEXEC", "O_BINARY")
 
 

@@ -82,6 +82,7 @@ from deploy_workflow.markdown_delivery import (
     markdown_files,
     require_issuer,
 )
+from deploy_workflow.method_scripts_cp1b import period_columns_pinned
 from deploy_workflow.method_specs import (
     METHOD_MARK,
     _method_file,
@@ -214,6 +215,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
 )
 from deploy_workflow.owners.cpos_launch_review import _charge_notes, _print_review, _review_lines
 from deploy_workflow.owners.cpos_launch_tables import (
+    CAPITAL_STRUCTURE_PIN,
     CASH_BRIDGE_PIN,
     CHART_BLOCKS,
     CHART_TABLES,
@@ -2231,6 +2233,7 @@ def checker(layout: MarkdownLayout) -> Check:
 
 
 def _method_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
+    instructions = task.instructions.partition(METHOD_MARK.encode())[0]
     phases = task.run.phase_selection.get(task.module_id, ())
     issues = list(register_issues(task.module_id, text, task.run.pathway, phases))
     if phases:
@@ -2239,8 +2242,9 @@ def _method_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
             issues.append(f"Include this line in ## Request: {label}")
     if cpos_launch_methods.method_check_enabled(task.module_id, task.run.phase_selection):
         upstream = method_scripts.upstream_texts(task.handoffs)
-        issues += method_scripts.issues(task.module_id, text, upstream)
-    instructions = task.instructions.partition(METHOD_MARK.encode())[0]
+        issues += method_scripts.issues(
+            task.module_id, text, upstream, fy_pairs=period_columns_pinned(task.instructions)
+        )
     if f"\n\n{READER_METADATA_PIN}.".encode() in instructions:
         issues += lead_issues(task.module_id, text)
         issues += gap_severity_issues(task.module_id, text)
@@ -2251,6 +2255,7 @@ def _method_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
             text,
             money=money_unit(source),
             cash_bridge=f"\n\n{CASH_BRIDGE_PIN}.".encode() in instructions,
+            capital_structure=f"\n\n{CAPITAL_STRUCTURE_PIN}.".encode() in instructions,
         )
     if f"\n\n{SPLIT_CELLS_PIN}.".encode() in instructions:
         issues += split_cell_issues(task.module_id, text, as_of=task.run.as_of.isoformat())

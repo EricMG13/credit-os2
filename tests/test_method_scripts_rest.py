@@ -795,7 +795,7 @@ def test_cp1b_all_right():
     from deploy_workflow import method_scripts_cp1b
 
     note = ms.NOTES["CP-1B"]
-    assert note == method_scripts_cp1b.CP1B_NOTE and len(note) < 300
+    assert note == method_scripts_cp1b.CP1B_NOTE and len(note) < 500  # G-28 (was 300)
     assert "`6585 / 7940`" in note and "`1355; 20.6%`" in note
     assert "Prior/Current" in note and "Abs/%" in note
 

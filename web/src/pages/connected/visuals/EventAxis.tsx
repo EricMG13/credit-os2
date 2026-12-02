@@ -663,7 +663,7 @@ function HorizontalAxis({
             </div>
           </div>
           {asOf ? (
-            <div className="relative flex h-5 items-center text-caption font-medium text-action">
+            <div className="relative flex h-5 items-center text-caption font-medium text-pastel-blue-ink">
               <span className="w-28 flex-none" />
               <div className="relative mx-4 h-full flex-1">
                 <span
