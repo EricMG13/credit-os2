@@ -514,33 +514,60 @@ async function checkWidth(browser, width) {
           "9",
           "Tab never reached a body row or cell of the grid",
         );
-      await press(page, "ArrowDown", 3);
-      await page.waitForTimeout(300);
-      const m = await page.evaluate(() => {
-        const a = document.activeElement;
-        const row = a.closest('tr, [role="row"]');
-        const th = document.querySelector(".cs-cov-table thead th, thead th");
-        return {
-          rowTop: row ? row.getBoundingClientRect().top : null,
-          barBottom: document
+      // S6-Q38 / B5 review: ArrowDown alone only reaches rows already in view, so no scroll
+      // happens and the guard cannot fail. Here the window is scrolled so the focused row's top
+      // sits 4 px below the top bar (the row above it is in the viewport but under the bar),
+      // then ArrowUp moves focus to that hidden row: the browser must scroll it clear using
+      // scroll-margin-top. Run once on a row, once after ArrowRight (a focused td). The assertion
+      // reads the focused element's ROW top (a td shares its row's top).
+      const sequence = async (label) => {
+        await box.evaluate((e) => {
+          e.scrollTop = 0;
+        });
+        await press(page, "ArrowDown", 4);
+        const idx = await page.evaluate(() => {
+          const row = document.activeElement.closest('tr, [role="row"]');
+          return row ? [...row.parentElement.children].indexOf(row) : -1;
+        });
+        if (idx < 4)
+          return `${label}: focused row index ${String(idx)} < 4 after ArrowDown x4`;
+        await page.evaluate(() => {
+          const r = document.activeElement
+            .closest('tr, [role="row"]')
+            .getBoundingClientRect();
+          const barBottom = document
             .querySelector(".cs-topbar")
-            .getBoundingClientRect().bottom,
-          headHeight: th ? th.getBoundingClientRect().height : null,
-        };
-      });
-      if (m.rowTop === null || m.headHeight === null)
-        return fail(
-          width,
-          "9",
-          "focus is not in a row, or the grid has no thead th",
-        );
-      const need = m.barBottom + m.headHeight - 0.5;
-      if (!(m.rowTop >= need))
-        fail(
-          width,
-          "9",
-          `focused row top ${m.rowTop.toFixed(1)} < top bar bottom ${m.barBottom.toFixed(1)} + sticky header ${m.headHeight.toFixed(1)}`,
-        );
+            .getBoundingClientRect().bottom;
+          window.scrollBy(0, r.top - (barBottom + 4));
+        });
+        await page.waitForTimeout(200);
+        await press(page, "ArrowUp", 1);
+        await page.waitForTimeout(300);
+        const m = await page.evaluate(() => {
+          const a = document.activeElement;
+          const row = a.closest('tr, [role="row"]');
+          const th = document.querySelector(".cs-cov-table thead th, thead th");
+          return {
+            tag: a.tagName,
+            rowTop: row ? row.getBoundingClientRect().top : null,
+            barBottom: document
+              .querySelector(".cs-topbar")
+              .getBoundingClientRect().bottom,
+            headHeight: th ? th.getBoundingClientRect().height : null,
+          };
+        });
+        if (m.rowTop === null || m.headHeight === null)
+          return `${label}: focus is not in a row, or the grid has no thead th`;
+        const need = m.barBottom + m.headHeight - 0.5;
+        if (!(m.rowTop >= need))
+          return `${label} (${m.tag}): focused row top ${m.rowTop.toFixed(1)} < top bar bottom ${m.barBottom.toFixed(1)} + sticky header ${m.headHeight.toFixed(1)}`;
+        return null;
+      };
+      const rowProblem = await sequence("row");
+      if (rowProblem) fail(width, "9", rowProblem);
+      await press(page, "ArrowRight", 1);
+      const cellProblem = await sequence("cell");
+      if (cellProblem) fail(width, "9", cellProblem);
     });
     await page.setViewportSize({ width, height: 900 });
   } finally {
