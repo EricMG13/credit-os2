@@ -49,7 +49,7 @@ const detailed = (card: ReturnType<typeof within>) => {
 };
 // G-24, chips: a filter control is reached by pressing its chip (focused first, as a keyboard user does).
 const openChip = async (name: string | RegExp) => {
-  const chip = screen.getByRole("button", { name });
+  const chip = within(screen.getByRole("group", { name: "Filters" })).getByRole("button", { name });
   act(() => {
     chip.focus();
   });
