@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { GridView, type Sort } from "./GridView";
 import { allColumns, deltaTone, deltaOf, groupOf, rowsOf, type Column, type Reply } from "./model";
 import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
@@ -216,5 +216,20 @@ describe("GridView", () => {
     draw(data, ["issuer", `fact:${note}`]);
     const row = screen.getByRole("link", { name: "Issuer A" }).closest("tr") as HTMLElement;
     expect(row.children[1]?.textContent.trim()).toMatch(/^–/);
+  });
+});
+
+// S6-B7 B7-H1: a gap cell draws a dash and a 32 px trace control. A 32 px row leaves a 24 px content box
+// (4 px cell padding), so the gap's own box takes `-my-1` as the issuer cell does; without it the row grew to 40 px.
+// jsdom has no layout, so the classes are asserted; K1-B item 2 measures the row at three widths.
+describe("a missing liquidity cell fits a 32 px row", () => {
+  it("the gap box cancels the cell padding and keeps both the dash and the trace control", () => {
+    draw(build(["a"], [fact("a", NET, "2.00", "x")]), ["issuer", "liquidity"]);
+    const gap = screen.getByText("Value not available").parentElement;
+    expect(gap?.className.split(/\s+/u)).toContain("-my-1");
+    expect(gap?.textContent).toContain("–");
+    expect(
+      within(gap as HTMLElement).getByRole("button", { name: /Sources · 1 gap/u }),
+    ).toBeTruthy();
   });
 });
