@@ -186,7 +186,12 @@ async function checkRunBundle(page) {
       .map((url) => url.pathname),
   );
   assert.ok(scripts.some((name) => name.includes("/StartRun-")));
-  assert.ok(scripts.every((name) => name.startsWith("/connected-assets/")));
+  assert.ok(
+    scripts.every(
+      (name) => name.startsWith("/connected-assets/") || name === "/assets/theme-init.js",
+    ),
+  );
+  assert.ok(scripts.includes("/assets/theme-init.js"), "the before-paint theme script loads");
   assert.ok(!scripts.some((name) => /\/(ReportLibrary|LibraryIndex|RunProgress)-/u.test(name)));
 }
 
