@@ -277,7 +277,8 @@ tests parse them.
 | Covenant and trigger headroom | higher |
 | EBITDA margin (O-10, owner via lead coordinator, 2026-12-02) | higher |
 | Added interest from a rate shock (O-10, owner via lead coordinator, 2026-12-02) | lower |
-| Cash (owner, 2026-11-27, answering the colour session's question card: "Keep cash neutral", holding the 2026-11-16 rule that cash carries no judgement); debt maturing; yield; any measure not listed; a negative leverage multiple (C-D5-2 (c), owner, 2026-12-02: a negative EBITDA / cash interest is judged by its change, as Coverage's Trend already does) | no direction: never coloured better or worse |
+| Gross debt (S2 item A and C-D6, coordinator, 2026-12-02) | lower |
+| Cash (owner, 2026-11-27, answering the colour session's question card: "Keep cash neutral", holding the 2026-11-16 rule that cash carries no judgement); debt maturing; yield; any measure not listed; a negative multiple | no direction: never coloured better or worse |
 
 The delta badge (`tone()`) and Coverage's Trend filter (`changeTrend`) both follow this table.
 The keys and fields each row covers, and the endpoint rule, are in the spec's §1.9.2

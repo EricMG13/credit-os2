@@ -16,7 +16,8 @@ C-D3b-4 on what that pass found.
 Revised again on 2026-12-02 by mx-architect (Opus 5.5, xhigh), docs pass D-5: S6-Q11, S6-Q12,
 S6-Q21 as clarified, and C-D5-1, which revises S6-Q14 to comply with §1.9.2.
 Revised again on 2026-12-02 by mx-architect (Fable 5.2, high), docs pass D-6: C-D5-2 and the
-owner's approval of its option (c), which amends §1.9.2.
+owner's approval of its option (c), which amends §1.9.2; then C-D6, the coordinator's
+rulings on that pass's five decisions.
 
 # Design grill: tiles, changes, caveats, bento layouts, RV book market data, Library, Coverage and the Thesis composer
 
@@ -1242,7 +1243,7 @@ recorded by D-5):
   "existing" means the kit's `TraceButton` and `TraceDrawer` (§1.9.4; S2's `TraceControl` and
   `TraceDrawer`), opened on the figure's facts.
 
-C-D5-2 and the owner's approval of option (c) (2026-12-02; recorded by D-6):
+C-D5-2, the owner's approval of option (c), and C-D6 (2026-12-02; recorded by D-6):
 
 - **C-D5-2 (S6-Q34; coordinator, under the owner's `/goal`).** Coverage's badge, which takes
   `tone()` (C-D5-1), and its Trend filter, which takes `changeTrend` (D-12), disagreed in three
@@ -1254,53 +1255,64 @@ C-D5-2 and the owner's approval of option (c) (2026-12-02; recorded by D-6):
   `tone()` with Coverage's table, changes frozen §1.9.2 and was left to the owner.
 - **C-D5-2 (c): approved (owner, 2026-12-02).** The owner's words, on six items put by the
   coordinator, were "1. no find cause 2. your choice 3. yes 4. yes 5. your choice 6. your
-  choice"; item 4 was option (c). `tone()` takes Coverage's keys and endpoint rules, so the
-  badge and the Trend filter agree on every input. This replaces option (a). The rule is in
-  §1.9.2 of `02` and the spec ("The direction rule"), identically. It lands as T15, after
-  L-S3b and L-S6b, key first (`signal.ts` is shared).
+  choice"; item 4 was option (c): `tone()`'s keys and endpoint rules are aligned with
+  Coverage's table, so the badge and the Trend filter agree on every input. This replaces
+  option (a). The rule is in §1.9.2 of `02` and the spec ("The direction rule"), identically.
+  It lands as T15, after L-S3b and L-S6b, key first (`signal.ts` is shared).
+- **C-D6 (coordinator, 2026-12-02, on the owner's delegation; reported to the owner as a
+  matter of financial meaning).** D-6 put five decisions; the rulings:
+  1. **A negative cover endpoint has no direction, in the badge and in Trend.** Worked
+     example: EBITDA of –70 on cash interest of 100 is `–0.70x`; the same EBITDA on cash
+     interest of 350 is `–0.20x`. Cover rose and the credit is worse. Judging by the sign of
+     the change would draw "better" there, a wrong reading on ordinary distressed input, so it
+     is fixed and not aligned to. This is what `DESIGN.md`'s "a negative multiple" row already
+     said: the owner's table stands and Coverage's code moves to it (`verdict`, `changeTrend`,
+     and `trend_word` in `react_frontend/screens.py`). The Trend filter of D-12 changes for
+     that input only: such an issuer reads "up", "down" or "no change" and is in neither the
+     better nor the worse set. On this one case the alignment runs from Coverage to `tone()`,
+     the reverse of option (c)'s wording; the two still agree, which is what (c) is for.
+  2. **EBITDA margin:** Coverage's fields are unchanged; the badge passes no key for it and
+     Trend gives it no direction, so they agree.
+  3. **`tone()`'s other keys** (net debt, gross debt, liquidity, free cash flow) are listed in
+     the §1.9.2 table with their present directions and no Coverage field, so one table holds
+     every key. `DESIGN.md`'s table gains the gross debt row, lower is better (S2 item A,
+     moved here from the end docs pass).
+  4. **`movedColour`** (the Library and Changes mark, in `signal.ts`) takes the same rule in
+     T15.
+  5. **`changeNote`** (`foundation/earningsDebtGeometry.ts`) is checked in T15: if its key can
+     be one of the three multiples, it passes both endpoints, test first.
 - **The rule in short.** One table gives each measure its better direction, its endpoint rule,
-  its `tone()` keys and its Coverage fields. Leverage (total and net debt / EBITDA) has a
-  direction only when both endpoints are read and neither is below zero. No other measure reads
-  its endpoints. No change is `flat` in the badge and "no change" in Trend; no direction is
-  `none` in the badge and "up", "down" or "no change" in Trend.
+  its `tone()` keys and its Coverage fields. The three multiples (total debt / EBITDA, net debt
+  / EBITDA, EBITDA / cash interest) have a direction only when both endpoints are read and
+  neither is below zero. No other measure reads its endpoints. No change is `flat` in the badge
+  and "no change" in Trend; no direction is `none` in the badge and "up", "down" or "no change"
+  in Trend.
 - **Each difference, and which way it goes.**
   1. A zero leverage endpoint: `tone()` gave `none`, Coverage judges it, and `DESIGN.md` said
-     "positive multiples only". Coverage's way, on the owner's word, which names this case; a
-     multiple of zero is a real state (no debt, or no net debt) and its move reads one way.
+     "positive multiples only". Coverage's way (owner's (c); C-D6): a multiple of zero is a
+     real state (no debt, or no net debt) and debt appearing from `0.0x` reads one way.
      `DESIGN.md` now says "zero or positive multiples only".
   2. A negative leverage endpoint: all three already give no direction. No change.
-  3. A negative cover endpoint: `tone()` gave `none`, Coverage judges it, and `DESIGN.md`
-     listed "a negative multiple" under no direction. Coverage's way, on the owner's word,
-     which names this case. `DESIGN.md` now says "a negative leverage multiple". The risk this
-     carries is listed below for the owner.
-  4. A cover endpoint that cannot be read: `tone()` gave `none`. It follows 3: the row reads no
-     endpoint. Coverage always holds both figures.
+  3. A negative cover endpoint: `tone()` gives `none`, `DESIGN.md` lists "a negative multiple"
+     under no direction, and Coverage judged it. The table's way (C-D6 item 1): Coverage's code
+     changes; `tone()` and `DESIGN.md` do not.
+  4. A cover endpoint that cannot be read: `tone()` gives `none`, and keeps it. Coverage always
+     holds both figures.
   5. Committed resources, covenant headroom and trigger headroom: in `DESIGN.md` and in
      Coverage, missing from `tone()`. `tone()` gains `committed_resources`,
      `covenant_headroom` and `trigger_headroom`, the names `signal.ts` already uses for its
      Library mark.
-  6. EBITDA margin (O-10): in `DESIGN.md` and in `tone()`, missing from Coverage, which writes
-     the field. The table is right, but (c) moves `tone()` to Coverage and not the other way,
-     and Coverage's field list is copied in `react_frontend/screens.py`. Not changed here: the
-     badge passes no key for the field, so the badge and Trend both give no direction. Open,
-     below.
+  6. EBITDA margin (O-10): in `DESIGN.md` and in `tone()`; Coverage writes a CP-1 "EBITDA
+     margin" field and gives it no direction. Unchanged (C-D6 item 2).
   7. Added interest (O-10): no Coverage field. No change.
-  8. Net debt, gross debt, liquidity and free cash flow: `tone()` judges them (six keys);
-     `DESIGN.md` lists none of them, so by the table they have no direction; Coverage gives
-     them none. By the table's own last row the keys would go, but the coordinator ruled gross
-     debt the other way (S2 item A: `tone()` kept, the end docs pass adds the row) and the keys
-     are pinned in the coordinating session's key (`signal.cases.json`). Not changed here.
-     Open, below.
-  9. `movedColour` (the Library and Changes mark, in `signal.ts`): it needs both leverage
-     endpoints above zero. It takes the same leverage rule in T15, so one file holds one rule;
-     with an endpoint it cannot read it still gives no direction.
-- **Open for the owner or the coordinator (none of them blocks T15).** (i) Difference 3: with
-  both endpoints negative, cover can rise because cash interest rose (EBITDA of –70 on interest
-  of 100, then of 350, reads `–0.70x` to `–0.20x`), and the badge will say better, as Trend
-  does today. The same holds for the Library mark. The other way to agree is for Coverage to
-  give a negative cover no direction, in `verdict` and `trend_word`. (ii) Difference 6: whether
-  Coverage judges EBITDA margin. (iii) Difference 8: whether those four measures join the
-  table, and, if gross debt does (S2 item A), whether Coverage's "total debt" is then judged.
+  8. Net debt, gross debt, liquidity and free cash flow: `tone()` judges them, and Coverage
+     gives its "net debt", "total debt" and "FCF" no direction. Kept as they are and listed in
+     §1.9.2 (C-D6 item 3). `DESIGN.md` gains gross debt; it does not list net debt, liquidity
+     or free cash flow, so for those three `tone()` judges a measure the reader's table calls
+     "not listed". That gap is left as found.
+  9. `movedColour`: it needed both leverage endpoints above zero and read no cover endpoint. In
+     T15 it takes the rule for the three multiples (C-D6 item 4): a zero leverage endpoint is
+     judged, and a cover endpoint that is negative or not read gives no direction.
 
 ## The `AGENTS.md` change this needs (for the owner to approve)
 
