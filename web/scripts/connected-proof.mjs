@@ -186,7 +186,12 @@ async function checkRunBundle(page) {
       .map((url) => url.pathname),
   );
   assert.ok(scripts.some((name) => name.includes("/StartRun-")));
-  assert.ok(scripts.every((name) => name.startsWith("/connected-assets/")));
+  assert.ok(
+    scripts.every(
+      (name) => name.startsWith("/connected-assets/") || name === "/assets/theme-init.js",
+    ),
+  );
+  assert.ok(scripts.includes("/assets/theme-init.js"), "the before-paint theme script loads");
   assert.ok(!scripts.some((name) => /\/(ReportLibrary|LibraryIndex|RunProgress)-/u.test(name)));
 }
 
@@ -305,7 +310,7 @@ async function checkCompanyBand(report, channel) {
   const facts = report.getByRole("list", { name: "Run facts", exact: true });
   const chip = facts.getByRole("listitem").filter({ hasText: /^Moody's B1 · Negative$/u });
   await chip.waitFor();
-  assert.equal(await chip.getAttribute("title"), "Entered at run start, as of 2025-02-28");
+  assert.equal(await chip.getAttribute("title"), "Entered at run start, as of 28 Feb 2025");
   await facts.getByText("Ratings entered at run start", { exact: true }).waitFor();
   await facts.screenshot({ path: path.join(artifacts, `${channel}-company-band.png`) });
 }
@@ -1518,13 +1523,21 @@ async function checkForecastEvidence(report, artifacts, channel, page) {
   assert.equal(await firstYear(), "$315m");
   const cases = report.getByRole("group", { name: "Case", exact: true });
   await cases.getByRole("button", { name: "Downside shock", exact: true }).click();
+  // A new case drops the analyst's model-basis pick; choose the calculated model again.
+  const calculated = () =>
+    basis.getByRole("button", { name: "Calculated model", exact: true }).click();
+  await calculated();
   await cases.getByRole("button", { name: "Downside shock", exact: true, pressed: true }).waitFor();
   await ebitdaRow.getByRole("cell", { name: "$252m", exact: true }).waitFor();
   assert.equal(await firstYear(), "$252m");
   assert.equal(await ebitdaRow.getByRole("cell", { name: "$315m", exact: true }).count(), 0);
   await cases.getByRole("button", { name: "Base case", exact: true }).click();
+  // A new case drops the analyst's model-basis pick; choose the calculated model again.
+  await calculated();
   await ebitdaRow.getByRole("cell", { name: "$315m", exact: true }).waitFor();
   await cases.getByRole("button", { name: "All", exact: true }).click();
+  // A new case drops the analyst's model-basis pick; choose the calculated model again.
+  await calculated();
   await report
     .getByRole("group", { name: "Grid columns", exact: true })
     .getByRole("button", { name: "Compare one year", exact: true })
@@ -1537,6 +1550,8 @@ async function checkForecastEvidence(report, artifacts, channel, page) {
   await ebitdaRow.getByRole("cell", { name: "$315m", exact: true }).waitFor();
   await ebitdaRow.getByRole("cell", { name: "$252m", exact: true }).waitFor();
   await cases.getByRole("button", { name: "Base case", exact: true }).click();
+  // A new case drops the analyst's model-basis pick; choose the calculated model again.
+  await calculated();
 }
 
 const periodHeads = (heads) =>

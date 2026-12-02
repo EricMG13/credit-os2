@@ -8,7 +8,7 @@ from collections import Counter
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
-from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal, localcontext
+from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Context, Decimal, localcontext
 from typing import Any, cast
 
 from deploy_workflow import confidence, method_scripts, method_scripts_cp2e
@@ -96,6 +96,8 @@ RECOVERY_NO_SCOPE = "Not assessed"
 DISTRESS_NOT_MET = re.compile(
     r"^(?:not met|not applicable|not triggered|does not qualify)\b", re.IGNORECASE
 )
+CASH_BRIDGE_PIN = "Cash conversion contract G29 v1"
+BRIDGE_TOLERANCE = Decimal("0.5")  # proposed; owner to confirm (S7 brief T1)
 COVERAGE_PERIOD_KINDS = ("FY", "LTM", "Q", "H", "9M", "YTD", "PYTD", "PF")
 COVERAGE_FIELDS: dict[str, dict[str, str]] = {
     "CP-1": {
@@ -105,6 +107,7 @@ COVERAGE_FIELDS: dict[str, dict[str, str]] = {
         "EBITDA margin": "%",
         "capex": MONEY,
         "FCF": MONEY,
+        "working capital": MONEY,
         "total debt": MONEY,
         "net debt": MONEY,
         "gross leverage": "x",
@@ -173,8 +176,13 @@ def coverage_pin(module: str) -> str:
     return COVERAGE_R07_PIN if module in R07_COVERAGE_FIELDS else COVERAGE_PIN
 
 
-def _coverage_fields(module: str) -> dict[str, str] | None:
-    return COVERAGE_FIELDS.get(module) or R07_COVERAGE_FIELDS.get(module)
+def _coverage_fields(module: str, *, cash_bridge: bool = True) -> dict[str, str] | None:
+    """The fields a module owes. CP-1's `working capital` belongs to the G-29 contract only: a
+    task whose instructions carry the older R06 v1 pin alone is held to the older field set."""
+    fields = COVERAGE_FIELDS.get(module) or R07_COVERAGE_FIELDS.get(module)
+    if module == "CP-1" and fields is not None and not cash_bridge:
+        return {k: v for k, v in fields.items() if k != "working capital"}
+    return fields
 
 
 LEGAL_COVERAGE_PERIOD_RULE = (
@@ -209,6 +217,12 @@ def _coverage_period_rule(module: str) -> str:
         return (
             "Use the exact Period labels and End dates of your Period table. "
             f"Use period kind from {', '.join(COVERAGE_PERIOD_KINDS)}. "
+            "Head statement columns only in the `FY2024`, `Q1 2025`, `H1 2025` or `9M 2025` "
+            "forms, with a quarter column where the sources hold quarterly figures; do not head "
+            "a statement column with an LTM period. Write each period you state, an LTM period "
+            "included, in the Period table and in Coverage data (every field, gaps allowed) with "
+            "its period kind (`FY`, `Q` or `LTM`) and its period end date. A period kind the "
+            "sources do not hold is not written and no column is padded. "
         )
     if module == "CP-2":
         return (
@@ -244,6 +258,18 @@ def _coverage_period_rule(module: str) -> str:
             "LME likelihood in its written words. State a gap if no complete window is assessed. "
         )
     return "Use the stated period of your finding or the current period with an explicit gap. "
+
+
+CASH_BRIDGE_RULE = (
+    f"{CASH_BRIDGE_PIN}. In `### T4.5 Cash flow statement` write each of these on its own row, "
+    "with exactly these Line item names, for every period column: `Cash Interest Paid` and "
+    "`Cash Taxes Paid` as positive amounts paid; `Change in Working Capital`, "
+    "`Other Operating Items` and `Capital Expenditures` signed as cash flows (an outflow "
+    "negative); `Net Cash from Operating Activities`; and `Free Cash Flow` (after capital "
+    "expenditures). Write `Not supplied: <reason>` for a step the sources do not state. Never "
+    "compute a step or a residual to make the bridge add up. Write the Coverage data "
+    "`working capital` field as the period's change in working capital as written.\n\n"
+)
 
 
 def coverage_instructions(module: str, phases: Sequence[str] = ()) -> str:
@@ -301,7 +327,7 @@ def coverage_instructions(module: str, phases: Sequence[str] = ()) -> str:
             "Copy the row's Basis. Keep written gaps and precise digits. Required fields"
         )
     units = "; ".join(f"{field} ({unit})" for field, unit in fields.items())
-    return (
+    paragraph = (
         f"{coverage_pin(module)}. In Findings write one `### {COVERAGE_HEADING}` table headed "
         f"`| {' | '.join(COVERAGE_COLUMNS)} |`. {count}: {units}. "
         f"{period_rule}"
@@ -311,6 +337,7 @@ def coverage_instructions(module: str, phases: Sequence[str] = ()) -> str:
         "Write Not supplied: <reason> for an unstated value. Basis is the source column: "
         "keep exact quantities, qualifications and their source.\n\n"
     )
+    return paragraph + (CASH_BRIDGE_RULE if module == "CP-1" else "")
 
 
 def split_cell_instructions(module: str, phases: Sequence[str] = ()) -> str:
@@ -1338,6 +1365,155 @@ def _bridge_issues(heading: str, rows: list[list[str]]) -> list[str]:
             )
         ]
     return []
+
+
+BRIDGE_TABLE = "T4.5 Cash flow statement"
+_BRIDGE_ROWS = {
+    "interest": "Cash Interest Paid",
+    "taxes": "Cash Taxes Paid",
+    "wc": "Change in Working Capital",
+    "other": "Other Operating Items",
+    "ocf": "Net Cash from Operating Activities",
+    "capex": "Capital Expenditures",
+    "fcf": "Free Cash Flow",
+}
+_BRIDGE_NOT_PERIODS = frozenset({"line item", "unit", "basis", "source"})
+_BRIDGE_ACCOUNTING = re.compile(r"\(((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\)")
+
+
+@dataclass(frozen=True)
+class BridgeFlag:
+    """A written cash-flow total that is not the sum of the steps written above it."""
+
+    period: str
+    total: str
+    computed: Decimal
+    written: Decimal  # in the Coverage money unit
+    written_cell: str  # the cell as written, in the row's own unit
+    unit: str  # the row's Unit cell
+    money_unit: str  # the Coverage money unit `computed` and `written` are in
+
+    @property
+    def text(self) -> str:
+        basis = (
+            "Net Cash from Operating Activities and Capital Expenditures as written"
+            if self.total == _BRIDGE_ROWS["fcf"]
+            else "Adjusted EBITDA and the written steps"
+        )
+        converted = f" ({self.written:f} {self.money_unit})" if "thousands" in self.unit else ""
+        return (
+            f"{self.period}: {self.total} is written as {self.written_cell} {self.unit}"
+            f"{converted} but {basis} give {self.computed:f} {self.money_unit}."
+        )
+
+
+def _bridge_number(cell: str) -> Decimal | None:
+    """A written figure: plain signed, grouped, or accounting `(40)`; anything else is not one."""
+    if len(cell) > cp1_check.MAX_CELL:
+        return None
+    if found := _BRIDGE_ACCOUNTING.fullmatch(cell):
+        number = _decimal(found[1])
+        return None if number is None else -number
+    return _decimal(cell)
+
+
+def _bridge_cells(text: str) -> tuple[list[str], dict[str, list[list[str]]]] | None:
+    table = heading_table(text, BRIDGE_TABLE)
+    if isinstance(table, str):
+        return None
+    header, rows = table
+    names = set(_BRIDGE_ROWS.values())
+    return header, {n: [r for r in rows if r[0] == n] for n in names}
+
+
+def _bridge_adjusted(text: str) -> dict[str, list[tuple[str, str]]]:
+    """Each Period's `EBITDA adjusted` (Value, Unit) in the Coverage data (a repeat is two)."""
+    table = heading_table(text, COVERAGE_HEADING)
+    if isinstance(table, str) or [c.casefold() for c in table[0][:4]] != [
+        "field",
+        "period",
+        "value",
+        "unit",
+    ]:
+        return {}
+    found: dict[str, list[tuple[str, str]]] = {}
+    for row in table[1]:
+        if row[0] == "EBITDA adjusted" and len(row) > 3:
+            found.setdefault(row[1], []).append((row[2], row[3]))
+    return found
+
+
+_BRIDGE_ROW_UNIT = re.compile(r"([A-Z]{3}) (millions|thousands)", re.ASCII)
+_BRIDGE_MONEY_UNIT = re.compile(r"US\$m|[A-Z]{3}m", re.ASCII)
+
+
+def _bridge_scale(row_units: list[str], money_unit: str) -> int | None:
+    """How many of the statement rows' units make one of the Coverage money unit: 1 where every
+    row is in millions, 1,000 where every row is in thousands, of the money unit's currency.
+    None (the period is not checked) for a mixed, other or unreadable unit or another currency."""
+    if _BRIDGE_MONEY_UNIT.fullmatch(money_unit) is None:
+        return None
+    currency = "USD" if money_unit == "US$m" else money_unit[:3]
+    found = [_BRIDGE_ROW_UNIT.fullmatch(unit) for unit in row_units]
+    if any(f is None or f[1] != currency for f in found):
+        return None
+    scales = {1000 if cast(re.Match[str], f)[2] == "thousands" else 1 for f in found}
+    return scales.pop() if len(scales) == 1 else None
+
+
+def _bridge_period(
+    header: list[str],
+    rows: dict[str, list[list[str]]],
+    adjusted: dict[str, list[tuple[str, str]]],
+    label: str,
+) -> tuple[BridgeFlag, ...]:
+    """The flags of one period column, none unless all eight figures are numbers in a readable
+    unit of the Coverage money unit's currency."""
+    column = header.index(label)
+    cells = [rows[name] for name in _BRIDGE_ROWS.values()]
+    stated = adjusted.get(label, [])
+    if any(len(found) != 1 for found in cells) or len(stated) != 1:
+        return ()
+    if any(len(found[0]) != len(header) for found in cells):
+        return ()
+    per = _bridge_scale([found[0][-3] for found in cells], stated[0][1])
+    figures = [_bridge_number(found[0][column]) for found in cells]
+    start = _bridge_number(stated[0][0])
+    if per is None or start is None or any(figure is None for figure in figures):
+        return ()
+
+    def shown(at: int) -> tuple[str, str, str]:
+        return cells[at][0][column], cells[at][0][-3], stated[0][1]
+
+    # Wide enough that no cell the check reads (MAX_CELL characters) is rounded by the sums.
+    with localcontext(Context(prec=100)):
+        scaled = [cast(Decimal, f).scaleb(-3).normalize() if per == 1000 else f for f in figures]
+        interest, taxes, wc, other, ocf, capex, fcf = (cast(Decimal, f) for f in scaled)
+        ocf_sum = start - interest - taxes + wc + other
+        flags = []
+        if abs(ocf_sum - ocf) > BRIDGE_TOLERANCE:
+            flags.append(BridgeFlag(label, _BRIDGE_ROWS["ocf"], ocf_sum, ocf, *shown(4)))
+        if abs(ocf + capex - fcf) > BRIDGE_TOLERANCE:
+            flags.append(BridgeFlag(label, _BRIDGE_ROWS["fcf"], ocf + capex, fcf, *shown(6)))
+    return tuple(flags)
+
+
+def cash_bridge_flags(text: str) -> tuple[BridgeFlag, ...]:
+    """Where a CP-1 period states every step of the cash conversion bridge as a number, the
+    totals that do not follow from the steps. A check on what the module wrote, never a
+    derivation: a period with a gap, a missing or repeated row, an unreadable cell or no Adjusted
+    EBITDA is not checked, and nothing is filled in. Total: it returns, never raises."""
+    read = _bridge_cells(text)
+    if read is None:
+        return ()
+    header, rows = read
+    adjusted = _bridge_adjusted(text)
+    flags: list[BridgeFlag] = []
+    for label in dict.fromkeys(header[1:]):
+        if label.casefold() in _BRIDGE_NOT_PERIODS or header.count(label) != 1:
+            continue
+        flags.extend(_bridge_period(header, rows, adjusted, label))
+    return tuple(flags)
 
 
 ADD_BACK_ID = re.compile(r"AB-([1-9][0-9]*)")
@@ -2709,7 +2885,9 @@ def _security_coverage_issues(findings: str, rows: list[list[str]]) -> list[str]
     return issues
 
 
-def coverage_issues(module: str, text: str, *, money: str | None) -> tuple[str, ...]:
+def coverage_issues(
+    module: str, text: str, *, money: str | None, cash_bridge: bool = False
+) -> tuple[str, ...]:
     if _coverage_fields(module) is None:
         return ()
     heading = f"### {COVERAGE_HEADING}"
@@ -2717,19 +2895,19 @@ def coverage_issues(module: str, text: str, *, money: str | None) -> tuple[str, 
     checked = _typed_findings_table(text, COVERAGE_HEADING, COVERAGE_COLUMNS, where)
     if isinstance(checked, str):
         return (checked,)
-    findings, rows = checked
-    issues = _coverage_details(module, text, findings, rows, money)
+    issues = _coverage_details(module, text, checked, money, cash_bridge)
     return tuple(f"{where}: {issue}." for issue in issues)
 
 
 def _coverage_details(
     module: str,
     text: str,
-    findings: str,
-    rows: list[list[str]],
+    checked: tuple[str, list[list[str]]],
     money: str | None,
+    cash_bridge: bool = False,
 ) -> list[str]:
-    fields = _coverage_fields(module) or {}
+    findings, rows = checked
+    fields = _coverage_fields(module, cash_bridge=cash_bridge) or {}
     if module == "CP-2H":
         return _ratings_coverage_issues(findings, rows, fields, money)
     if module == "CP-3":

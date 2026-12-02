@@ -37,20 +37,10 @@
     grid-area: utilities;
   }
 
-  .cs-root .cs-report-nav {
-    border-radius: var(--cs-radius-control);
-    border-color: var(--cs-border);
-    background-color: var(--cs-surface-muted);
-  }
-
-  .cs-root .cs-report-nav a {
-    border-radius: var(--cs-radius-chip);
-  }
-
+  /* The report-section control is the Segmented kit piece: its own utilities set the frame, the item
+     radius and the current item's border, ground and text. Only the current item's card shadow is
+     drawn from here (the inset underline below replaces it from 1024px). */
   .cs-root .cs-report-nav a[aria-current="page"] {
-    border-color: var(--cs-accent-edge);
-    background-color: var(--cs-surface);
-    color: var(--cs-accent);
     box-shadow: var(--cs-shadow-card);
   }
 

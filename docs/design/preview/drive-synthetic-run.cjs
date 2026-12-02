@@ -5,7 +5,7 @@ const ORIGIN = process.env.PREVIEW_ORIGIN || 'http://127.0.0.1:8765';
  const b = await chromium.launch(); const page = await (await b.newContext({viewport:{width:1440,height:1000}})).newPage();
  const x={exact:true};
  await page.goto(ORIGIN + '/');
- await page.locator('main footer').getByRole('link',{name:'Start a run',...x}).click();
+ await page.locator('main').getByRole('link',{name:'Start run',...x}).click();
  await page.getByLabel('Issuer name',x).fill('Northbridge Synthetic Group');
  await page.getByLabel('As-of date',x).fill('2025-03-31');
  await page.getByLabel('Your name',x).fill('Ana L');

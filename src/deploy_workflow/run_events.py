@@ -80,7 +80,7 @@ def progress(events: Iterable[Mapping[str, Any]]) -> Progress:
     return Progress(modules, report, delivered, stop)
 
 
-def append_event(directory: Path, event: str, **fields: str | int) -> None:
+def append_event(directory: Path, event: str, **fields: str | int | list[str]) -> None:
     """Append one ASCII JSON line, then flush and fsync it. Amounts are ``str(Decimal)``.
 
     Documented fail-open: the log is advisory, so an OSError (disk full, permissions) is
