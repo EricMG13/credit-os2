@@ -26,10 +26,13 @@ const UNDRAWN_ONLY = [
 const CP4 = "### Bottom line\n\nThe covenant package is read.\n";
 
 /** The module header's own Sources button: the first on the page. */
-const headerButton = (name: string) =>
-  within(screen.getByRole("region", { name })).getAllByRole("button", {
+const headerButton = (name: string) => {
+  const [first] = within(screen.getByRole("region", { name })).getAllByRole("button", {
     name: /^Sources · \d+ gaps?/,
-  })[0]!;
+  });
+  if (!first) throw new Error(`no Sources button in ${name}`);
+  return first;
+};
 
 /** The module page for a one-output run, and what Evidence > What's missing lists for it. */
 function bothCounts(module: string, name: string, markdown: string) {
