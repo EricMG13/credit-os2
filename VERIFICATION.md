@@ -4,6 +4,17 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-01 — Redo R16 Coverage page ledger (`claude/redo-r16-coverage-page`)
+
+Synthetic and offline on R17 `5379378fc` (main merged); no issuer provider ran; USD 0. One PR for the slice although it is over the 800-line cap (owner, 2026-12-01: "One"). Reviews ran on Opus in place of Fable (owner, 2026-11-26). Merge after R17. Fix rounds are counted per review stage; R16 had two stages of three rounds each, both third rounds run from an mx-autonomous root-cause plan (raised to the owner).
+
+- R16a build and task-review stage (grid, panel, Scatter, Trend, computed marks, modal drawer below 1440): agent=mx-feature fix-rounds=3 gates-first-pass=n (unused exports failed first).
+- R16b design critique and pre-merge stage (clipping, focus under the pinned column and header, 3Y DM market group over every matched instrument, viewport-bounded scroll box, scroll arithmetic in place of scroll padding): agent=mx-feature fix-rounds=3 gates-first-pass=n (lint failed first on new tests).
+- R16c code-review fixes (owner, R16-45: panel stays open under filters, unreadable market time drawn as written, legend bands as the tint, Issuer column kept): agent=mx-feature fix-rounds=1 gates-first-pass=n (lint failed first on a new test). The sticky grid box was tried and reverted (the header probe still failed); it stays parked with R16-44. Scoped review PASS; real-browser filter-focus probe exits 0.
+- R17 merges (cases j and k, main): agent=mx-scaffold and coordinator fix-rounds=0 gates-first-pass=y.
+- Reviews: mx-precise per task, mx-adversary on computed figures, branch-level confidence review, rewrite tournament and sweep discovery, pre-merge mx-architect on Opus (NOT PASS, fixed), Impeccable critique 25 → 28 → 29 → 33/40, final scoped re-review PASS with Lows parked (header can pass under the top bar when the page scrolls, R16-44).
+- Browser (Chromium, disposable fixture copy with the M3 synthetic market file): 48 graded probes exit 0; unmodified check-render at 1440, 1280 and 1024, panel open and closed. Gates at the merged head: lint, types, unused, format, duplication, build, script tests, 6,522 connected Vitest, quality gate and offline `proof:connected` all exit 0. Full pytest and CI were not run at this head.
+
 ## 2026-12-01 — Redo R17 saved screens, notifications, Signal linking and News ledger (`claude/redo-r17-screens`)
 
 Synthetic and offline on R15 `b26142f69` (main `c21970951`); no issuer provider ran; USD 0. One PR for the slice although it is over the 800-line cap (owner, 2026-12-01: "One"). Reviews ran on Opus in place of Fable (owner, 2026-11-26). Merge after R15; `/coverage?issuer=` links land on the default issuer until R16 merges.
