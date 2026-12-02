@@ -90,7 +90,9 @@ describe("K1-1: structure on DataTable", () => {
     expect(region).toHaveAccessibleName("Coverage grid");
     expect(region?.getAttribute("tabindex")).toBe("0");
     expect(region?.getAttribute("data-pin")).toBe("first-column");
-    const table = screen.queryByRole("grid", { name: "Issuer table" }) ?? screen.getByRole("table", { name: "Issuer table" });
+    const table =
+      screen.queryByRole("grid", { name: "Issuer table" }) ??
+      screen.getByRole("table", { name: "Issuer table" });
     expect(region?.contains(table)).toBe(true);
   });
 
@@ -108,7 +110,10 @@ describe("K1-1: structure on DataTable", () => {
       "Δ Net lev YoY",
       "News",
     ]);
-    expect(screen.getByRole("columnheader", { name: "Issuer" })).toHaveAttribute("aria-sort", "ascending");
+    expect(screen.getByRole("columnheader", { name: "Issuer" })).toHaveAttribute(
+      "aria-sort",
+      "ascending",
+    );
   });
 
   it("draws the four rows in the order given, each issuer a link to its report", () => {
@@ -119,7 +124,10 @@ describe("K1-1: structure on DataTable", () => {
       .filter((text) => text.startsWith("Issuer"));
     expect(names).toEqual(["Issuer A", "Issuer B", "Issuer C", "Issuer D"]);
     // replyFixture.ts:53 folder `<key>-folder`
-    expect(screen.getByRole("link", { name: "Issuer A" })).toHaveAttribute("href", "/report/a-folder");
+    expect(screen.getByRole("link", { name: "Issuer A" })).toHaveAttribute(
+      "href",
+      "/report/a-folder",
+    );
   });
 
   it("pressing a heading asks the page to sort that column, once", () => {
@@ -157,9 +165,15 @@ describe("K1-1: structure on DataTable", () => {
 
   it("S6-Q12: the selected issuer's button is pressed, every other is not", () => {
     draw(data(), DEFAULT_COLUMNS, { selected: "a" });
-    expect(screen.getByRole("button", { name: "Open Issuer A panel" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Open Issuer A panel" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     for (const name of ["Issuer B", "Issuer C", "Issuer D"]) {
-      expect(screen.getByRole("button", { name: `Open ${name} panel` })).toHaveAttribute("aria-pressed", "false");
+      expect(screen.getByRole("button", { name: `Open ${name} panel` })).toHaveAttribute(
+        "aria-pressed",
+        "false",
+      );
     }
   });
 
@@ -194,10 +208,30 @@ describe("K1-2: G-3, a dot and its band where a band is crossed, no tint and no 
   // Band strings in G-3's form (01-ruling-design-grill.md:109), the kit's words
   // (creditColour.ts:70, :73-74; creditColour.temperatureMark.test.ts:5-8) and the dot's accessible
   // name (MetricTile.tsx:28-34 `temperatureName`).
-  const NET_A: Expected = { text: "6.53x", level: "warm", band: "5.5x–7.0x warm band", name: "warm: 5.5x to 7.0x band" };
-  const NET_B: Expected = { text: "7.00x", level: "hot", band: "7.0x and above: hot band", name: "hot: 7.0x and above: hot band" };
-  const COVER_A: Expected = { text: "2.00x", level: "warm", band: "2.0x–2.5x warm band", name: "warm: 2.0x to 2.5x band" };
-  const COVER_B: Expected = { text: "1.99x", level: "hot", band: "below 2.0x: hot band", name: "hot: below 2.0x: hot band" };
+  const NET_A: Expected = {
+    text: "6.53x",
+    level: "warm",
+    band: "5.5x–7.0x warm band",
+    name: "warm: 5.5x to 7.0x band",
+  };
+  const NET_B: Expected = {
+    text: "7.00x",
+    level: "hot",
+    band: "7.0x and above: hot band",
+    name: "hot: 7.0x and above: hot band",
+  };
+  const COVER_A: Expected = {
+    text: "2.00x",
+    level: "warm",
+    band: "2.0x–2.5x warm band",
+    name: "warm: 2.0x to 2.5x band",
+  };
+  const COVER_B: Expected = {
+    text: "1.99x",
+    level: "hot",
+    band: "below 2.0x: hot band",
+    name: "hot: below 2.0x: hot band",
+  };
 
   const cases: [string, string, string, Expected][] = [
     ["A net", "Issuer A", "Net lev", NET_A],
@@ -210,7 +244,10 @@ describe("K1-2: G-3, a dot and its band where a band is crossed, no tint and no 
 
   describe.each([
     ["the kit's defaults (market.bands = {})", (data: Reply) => withBands(data, {})],
-    ["M2: bands the reply sends ({ leverage: [5.5, 7], cover: [2.5, 2] })", (data: Reply) => withBands(data, { leverage: [5.5, 7], cover: [2.5, 2] })],
+    [
+      "M2: bands the reply sends ({ leverage: [5.5, 7], cover: [2.5, 2] })",
+      (data: Reply) => withBands(data, { leverage: [5.5, 7], cover: [2.5, 2] }),
+    ],
   ])("with %s", (_name, bands) => {
     it.each(cases)("%s", (_label, issuer, heading, expected) => {
       draw(bands(build(keys, facts())), IDS);
@@ -254,6 +291,10 @@ describe("K1-2: G-3, a dot and its band where a band is crossed, no tint and no 
     if (!dot) throw new Error("no dot");
     // tooltip.focusScroll.test.tsx:22-27
     fireEvent.keyDown(document.body, { key: "Tab" });
+    // focus the row first: react-aria moves focus to the first row when nothing is focused (B1b finding; controller key correction)
+    act(() => {
+      rowOf("Issuer A").focus();
+    });
     act(() => {
       dot.focus();
     });
@@ -329,7 +370,9 @@ describe("K1-3: G-7, C-D5-1, S6-Q28 and S6-Q29: a change is its own column, draw
     draw(northbridge(), IDS);
     const cell = cellOf("Issuer A", "Δ Net lev YoY");
     expect(cell.textContent).toContain("computed from FY24 2.25x and FY23 3.00x");
-    expect(cell.querySelector("[title]")?.getAttribute("title")).toContain("computed from FY24 2.25x and FY23 3.00x");
+    expect(cell.querySelector("[title]")?.getAttribute("title")).toContain(
+      "computed from FY24 2.25x and FY23 3.00x",
+    );
   });
 
   it("S6-Q29: the figure's own cell holds the figure and nothing of the change", () => {
@@ -342,20 +385,20 @@ describe("K1-3: G-7, C-D5-1, S6-Q28 and S6-Q29: a change is its own column, draw
   });
 
   it("a change of nothing is flat and draws no arrow", () => {
-    draw(
-      build(["a"], [fact("a", NET, "3.00", "x", "FY2023", null), fact("a", NET, "3.00", "x")]),
-      ["issuer", `delta:${NET}`],
-    );
+    draw(build(["a"], [fact("a", NET, "3.00", "x", "FY2023", null), fact("a", NET, "3.00", "x")]), [
+      "issuer",
+      `delta:${NET}`,
+    ]);
     const [badge] = within(cellOf("Issuer A", "Δ Net lev YoY")).getAllByRole("img");
     expect(badge).toHaveAttribute("data-tone", "flat");
     expect(badge?.querySelector("[data-arrow]")).toBeNull();
   });
 
   it("a rise in net leverage is worse (tone() through the net_leverage key)", () => {
-    draw(
-      build(["a"], [fact("a", NET, "2.00", "x", "FY2023", null), fact("a", NET, "3.00", "x")]),
-      ["issuer", `delta:${NET}`],
-    );
+    draw(build(["a"], [fact("a", NET, "2.00", "x", "FY2023", null), fact("a", NET, "3.00", "x")]), [
+      "issuer",
+      `delta:${NET}`,
+    ]);
     const [badge] = within(cellOf("Issuer A", "Δ Net lev YoY")).getAllByRole("img");
     expect(badge).toHaveAttribute("data-tone", "worse");
     expect(badge).toHaveAccessibleName("rose 1.00x year on year, worse");
@@ -411,11 +454,16 @@ describe("K1-3: G-7, C-D5-1, S6-Q28 and S6-Q29: a change is its own column, draw
 describe("K1-4: kept from R16, a hollow mark against the group median", () => {
   it("net 4.00, 5.00, 6.00 draw ▽, ○, △ (Coverage.critique.test.tsx:55-66)", () => {
     draw(
-      build(["a", "b", "c"], [fact("a", NET, "4.00", "x"), fact("b", NET, "5.00", "x"), fact("c", NET, "6.00", "x")]),
+      build(
+        ["a", "b", "c"],
+        [fact("a", NET, "4.00", "x"), fact("b", NET, "5.00", "x"), fact("c", NET, "6.00", "x")],
+      ),
       ["issuer", `fact:${NET}`],
     );
     const marks = (name: string) =>
-      [...cellOf(name, "Net lev").querySelectorAll(".cs-cov-position [aria-hidden]")].map((node) => node.textContent);
+      [...cellOf(name, "Net lev").querySelectorAll(".cs-cov-position [aria-hidden]")].map(
+        (node) => node.textContent,
+      );
     expect(marks("Issuer A")).toEqual(["▽"]);
     expect(marks("Issuer B")).toEqual(["○"]);
     expect(marks("Issuer C")).toEqual(["△"]);
@@ -459,7 +507,9 @@ describe("K1-5: T5-L2, a liquidity gap is a dash and a source control with its r
 
   it("pressing B's opens the dialog of its reason, in the panel's own sentence (SidePanel.tsx:56, :59, :94)", async () => {
     draw(data(), IDS);
-    fireEvent.click(within(cellOf("Issuer B", "Liquidity")).getByRole("button", { name: "Sources · 1 gap" }));
+    fireEvent.click(
+      within(cellOf("Issuer B", "Liquidity")).getByRole("button", { name: "Sources · 1 gap" }),
+    );
     const dialog = await screen.findByRole("dialog", { name: "Sources for Issuer B · Liquidity" });
     expect(dialog).toHaveTextContent("No figure in this period group.");
   });

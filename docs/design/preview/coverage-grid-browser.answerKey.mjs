@@ -300,11 +300,27 @@ async function checkWidth(browser, width) {
           "3d",
           `box did not scroll down at height 420 (scrollTop ${String(m.scrollTop)})`,
         );
-      if (!near(m.headRowTop, m.innerTop))
+      const th = await box.evaluate((e) => {
+        const el = e.querySelector("thead th");
+        return el
+          ? {
+              top: el.getBoundingClientRect().top,
+              position: getComputedStyle(el).position,
+            }
+          : null;
+      });
+      if (!th) return fail(width, "3d", "no thead th found");
+      if (th.position !== "sticky")
         fail(
           width,
           "3d",
-          `header row top ${String(m.headRowTop)} != box inner top ${String(m.innerTop)} after scrollTop ${String(m.scrollTop)}`,
+          `thead th position is ${String(th.position)}, not sticky`,
+        );
+      if (!near(th.top, m.innerTop))
+        fail(
+          width,
+          "3d",
+          `thead th top ${String(th.top)} != box inner top ${String(m.innerTop)} after scrollTop ${String(m.scrollTop)}`,
         );
     });
     await page.setViewportSize({ width, height: 900 });
