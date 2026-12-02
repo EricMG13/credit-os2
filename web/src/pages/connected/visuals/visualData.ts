@@ -1,3 +1,4 @@
+import { displayMinus } from "@/utils/displayNumber";
 import { containsReference, readerText } from "../publishedReport";
 import { unitCells } from "../moneyUnits";
 
@@ -161,12 +162,18 @@ export function bounds(values: (number | null)[], zero = false) {
 // Six decimals drop the float noise of min + (max - min) / 2 and keep every figure a table states.
 const TICK_LABEL = new Intl.NumberFormat("en-US", { maximumFractionDigits: 6, useGrouping: false });
 
+/** A tick's label: its magnitude formatted by `format`, a negative one with the display minus. */
+export function tickLabel(value: number, format: (magnitude: number) => string) {
+  const text = format(Math.abs(value));
+  return value < 0 ? displayMinus(text, "inline") : text;
+}
+
 /** The spread of the data in three ticks. For axes that are not value axes (dates, scatter). */
 export function rangeTicks(values: (number | null)[], zero = false) {
   const { min, max } = bounds(values, zero);
   return [...new Set([min, min + (max - min) / 2, max])].map((value) => ({
     value,
-    label: TICK_LABEL.format(value),
+    label: tickLabel(value, (magnitude) => TICK_LABEL.format(magnitude)),
   }));
 }
 

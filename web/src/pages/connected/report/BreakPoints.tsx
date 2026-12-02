@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { displayNumber } from "@/utils/displayNumber";
 import { Segmented } from "@/components/kit/Segmented";
 import type { OutputEntry, Table } from "../publishedReport";
 import { namedTable } from "../reportView";
@@ -335,7 +336,9 @@ export function BreakPointsTile({
       />
     ) : null;
   const reading = rows
-    .map(({ label, text, value }) => `${label} ${value === null ? text || "not stated" : text}`)
+    .map(
+      ({ label, text, value }) => `${label} ${value === null ? text || displayNumber(null) : text}`,
+    )
     .join(", ");
   const table: LeadTable | undefined = chart
     ? {
@@ -367,7 +370,7 @@ export function BreakPointsTile({
         label: row.label,
         detail: row.status,
         at: row.value === null ? null : row.value / scale.top,
-        words: row.text || "Not stated",
+        words: row.text || displayNumber(null),
         figure: row.value === null ? "" : row.text,
         bar: row.value === null ? undefined : { "data-decline": String(row.value) },
       }))}

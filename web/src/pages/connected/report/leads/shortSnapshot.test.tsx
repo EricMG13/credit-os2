@@ -300,7 +300,7 @@ describe("shortSnapshotData: accounting negatives", () => {
     );
     expect(ticks.length).toBeGreaterThan(0);
     for (const tick of ticks) expect(tick).not.toMatch(/[()]/);
-    expect(ticks.every((tick) => /^[-−]/.test(tick))).toBe(true);
+    expect(ticks.every((tick) => /^[-−–]/.test(tick))).toBe(true); // C-P3
     const fcf = document.querySelector('li[data-figure="Free cash flow, FY24"]');
     expect(fcf?.querySelector('[data-part="change"]')).toHaveTextContent(/^−2 worse$/);
     expect(fcf).toHaveTextContent("(1,160)");

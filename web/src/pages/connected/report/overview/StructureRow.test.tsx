@@ -112,7 +112,7 @@ it("keeps a year the schedule has no row for on the axis, and sets an undated bu
     />,
   );
   const wall = screen.getByRole("region", { name: "Maturity wall" });
-  expect(wall.querySelector('[data-gap="FY2027"]')).not.toBeNull();
+  expect(wall.querySelector('[data-gap="FY27"]')).not.toBeNull(); // C-P3
   expect(within(wall).getByText("No row")).toBeInTheDocument();
   const [first, second, third] = ["FY2026", "FY2028", "Thereafter"].map((label) =>
     wall.querySelector(`[data-bar="${label}"]`),
@@ -310,7 +310,7 @@ it("reads a year with no row as the label draws it, and a gap in the module's ow
   expect(within(wall).getByText("Not calculated")).toBeInTheDocument();
   expect(within(wall).queryByText("Not supplied")).toBeNull();
   expect(within(wall).getByRole("img").getAttribute("aria-label")).toBe(
-    "Debt maturing by period, $m: FY2026 500, FY2027 no row in the schedule, FY2028 not calculated.",
+    "Debt maturing by period, $m: FY2026 500, FY27 no row in the schedule, FY2028 not calculated.", // C-P3
   );
 });
 

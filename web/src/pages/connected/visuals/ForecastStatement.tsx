@@ -165,20 +165,23 @@ function caseColumns(lead: StatementColumn[], kept: Kept) {
           (_, at) => Math.min(...years) + at,
         )
           .filter((year) => !years.includes(year))
-          .map((year) => ({ period: `FY${String(year)}E`, groups: [] as string[] }))
+          .map((year) => ({
+            period: periodLabel(String(year), { kind: "forecast-year" }),
+            groups: [] as string[],
+          }))
       : [];
     const absent = [...kept, ...inSpan]
       .filter(
         ({ period, groups }, at, all) =>
           !groups.includes(member.rawGroup) &&
-          !own.some(({ label }) => label === period) &&
-          all.findIndex((other) => other.period === period) === at,
+          !own.some(({ label }) => periodLabel(label) === periodLabel(period)) &&
+          all.findIndex((other) => periodLabel(other.period) === periodLabel(period)) === at,
       )
       .map(({ period }): ShownColumn => ({
         label: period,
         band,
         source: null,
-        missing: `This case publishes no ${period} column.`,
+        missing: `This case publishes no ${periodLabel(period)} column.`,
         forecast: true,
       }));
     return orderPeriods(
