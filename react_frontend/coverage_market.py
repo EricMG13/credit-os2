@@ -136,7 +136,8 @@ def _is_error_half(text: str) -> bool:
 
 def _row_ratings(cell: RvValue) -> list[tuple[str, str, str | None]]:
     """The Rating cell split on its one " / ": Moody's, then S&P, `date` None. A cell that is not
-    text, or has no or more than one separator, gives no ratings; an error-token half is left out."""
+    text, or has no or more than one separator, gives no ratings; an error-token half is left
+    out."""
     if not isinstance(cell.value, str):
         return []
     halves = [half.strip() for half in cell.value.split(_RATING_SEPARATOR)]
@@ -214,8 +215,8 @@ def _header_unit(headers: Mapping[str, str], name: str) -> str | None:
 def _maturity(row: RvRow, read_at: str | None) -> tuple[dict[str, Any], str | None]:
     """The reply's maturity and its tenor bucket (R15-9 unchanged)."""
     cell = row.values.get("Maturity")
-    token = {"missing": True} if cell is None else value_token(cell)
-    text = token.get("text") or token.get("token") or ""
+    token: dict[str, Any] = {"missing": True} if cell is None else value_token(cell)
+    text = str(token.get("text") or token.get("token") or "")
     bucket_, why = tenor(text, read_at)
     maturity: dict[str, Any] = {"text": text or None}
     if why:
