@@ -367,15 +367,17 @@ it("spreads no call-row tile apart: only the call's foot goes to the foot", () =
   expect(document.body.innerHTML).not.toMatch(/text-\[\d+px\]/);
 });
 
-it("keeps the meter's scale labels at least 12 px on screen when the meter is drawn small", () => {
+// G-9: the bar and its 0/100 scale labels became a ring gauge; the ring has no scale text to size.
+it("draws the confidence as a ring gauge with no scale labels, its figure at the readable size", () => {
   const restore = measuredAt(204);
   const lead = entry("CP-2", [text("Bottom line", "The view.")], {
     confidence: { value: 53, band: "Low" },
   });
   render(<CallRow snapshot={snapshot} run={on(lead)} view={view([lead], lead)} />);
-  const meter = within(screen.getByRole("region", { name: "Confidence" })).getByRole("img");
-  for (const label of meter.querySelectorAll("text"))
-    expect(Number(label.getAttribute("font-size")) * (204 / 408)).toBeGreaterThanOrEqual(12);
+  const gauge = within(screen.getByRole("region", { name: "Confidence" })).getByRole("meter");
+  expect(gauge.querySelectorAll("svg text")).toHaveLength(0);
+  expect(gauge).toHaveTextContent("53");
+  expect(gauge).not.toHaveTextContent("100");
   restore();
 });
 
@@ -444,7 +446,8 @@ it("says why beside the link when a bottom line is sent to Evidence for a source
   expect(call).not.toHaveTextContent(/T4\.18/);
 });
 
-it("marks the second module's score as an open ring on the meter, never as a limit's tick", () => {
+// G-9: the second module's score is a caption line under the ring, never a mark drawn on it.
+it("names the second module's score as a caption line, never as a mark on the ring or a limit's tick", () => {
   const lead = entry("CP-2", [text("Bottom line", "The view.")], {
     confidence: { value: 53, band: "Low" },
   });
@@ -452,10 +455,11 @@ it("marks the second module's score as an open ring on the meter, never as a lim
     confidence: { value: 56, band: "Low" },
   });
   render(<CallRow snapshot={snapshot} run={on(lead)} view={view([lead, selection], lead)} />);
-  const meter = within(screen.getByRole("region", { name: "Confidence" })).getByRole("img");
+  const region = screen.getByRole("region", { name: "Confidence" });
   // A tick across a bar is the covenant tile's threshold; another module's score is not a limit.
-  expect(meter.querySelector("line")).toBeNull();
-  expect(meter.querySelector("circle[data-second]")).toHaveClass("fill-surface-card");
+  expect(region.querySelector("line")).toBeNull();
+  expect(region.querySelector("circle[data-second]")).toBeNull();
+  expect(within(region).getByText("Security selection 56 · Low")).toBeVisible();
 });
 
 it("gives each decision that is not shown one gap line and the way to its module", () => {
