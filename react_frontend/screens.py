@@ -35,6 +35,7 @@ from deploy_workflow.signal import issuer_view, issuers
 from deploy_workflow.signal import store as signal_store
 
 from . import coverage_typed
+from .failure_streak import FailureStreak
 from .screen_periods import change_label
 
 if TYPE_CHECKING:
@@ -485,29 +486,44 @@ def _crossings(
                 yield key, f"{label} {new}{unit}, crossed {op} {level['level']}{unit}"
 
 
-def evaluate_all(
+def evaluate_all(  # noqa: PLR0913 - keyword-only options on one shared pass
     store: store_mod.Store,
     reply: Mapping[str, Any] | None,
     news: Mapping[str, Any] | None,
     now: datetime,
     *,
     only_new: bool = False,
+    failures: FailureStreak | None = None,
 ) -> int:
     """Evaluate every screen with a notification switched on; the notifications stored. Nothing
     when nothing is published (`reply` is None). `only_new` leaves a screen that has a baseline
-    as it is, state and `at` included."""
+    as it is, state and `at` included.
+
+    One screen's failure must not stop the others: an exception evaluating or storing a screen
+    is logged with the screen's id through `failures` (the caller's streak) and the loop goes on
+    to the next screen. That screen keeps its stored state and is tried again at the next pass.
+    This is a documented, logged fail-open."""
     if reply is None:
         return 0
+    streak = failures if failures is not None else FailureStreak(_LOGGER)
     stored = 0
+    clean = True
     for item in store.to_evaluate():
         if only_new and item["baseline"] is not None:
             continue
-        found = evaluate(item["screen"], reply, news, item["baseline"], now)
-        if found is None:
-            continue
-        state, notes = found
-        if store.record_evaluation(item["screen"]["id"], item["revision"], state, notes, now):
-            stored += len(notes)
+        screen_id = item["screen"]["id"]
+        try:
+            found = evaluate(item["screen"], reply, news, item["baseline"], now)
+            if found is None:
+                continue
+            state, notes = found
+            if store.record_evaluation(screen_id, item["revision"], state, notes, now):
+                stored += len(notes)
+        except Exception as error:  # noqa: BLE001 - one screen's failure is logged, the rest go on
+            clean = False
+            streak.failed(error, f"Screen {screen_id} could not be evaluated")
+    if clean:
+        streak.succeeded("Screens evaluated again")
     return stored
 
 
@@ -528,6 +544,8 @@ class Evaluator:
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._worker: threading.Thread | None = None
+        self._failures = FailureStreak(_LOGGER)  # the loop's passes
+        self._screen_failures = FailureStreak(_LOGGER)  # single screens within a pass
 
     def tick(self) -> int:
         """Evaluate when the fingerprint changed since the last pass; the notifications stored.
@@ -539,9 +557,18 @@ class Evaluator:
                 if all(item["baseline"] is not None for item in self._store.to_evaluate()):
                     return 0
                 reply, news = self._build()
-                return evaluate_all(self._store, reply, news, self._clock(), only_new=True)
+                return evaluate_all(
+                    self._store,
+                    reply,
+                    news,
+                    self._clock(),
+                    only_new=True,
+                    failures=self._screen_failures,
+                )
             reply, news = self._build()
-            stored = evaluate_all(self._store, reply, news, self._clock())
+            stored = evaluate_all(
+                self._store, reply, news, self._clock(), failures=self._screen_failures
+            )
             self._seen = fingerprint
             return stored
 
@@ -549,12 +576,22 @@ class Evaluator:
         while not self._stop.wait(period):
             try:
                 self.tick()
-            except (KeyError, TypeError):  # a programming error, not a data error
-                _LOGGER.exception("Screen notifications could not be evaluated.")
-            except (OSError, sqlite3.Error, ValueError):
+            except (KeyError, TypeError) as error:  # a programming error, not a data error
+                self._failures.failed(error, "Screen notifications could not be evaluated")
+            except (OSError, sqlite3.Error, ValueError) as error:
                 # Fails closed, logged: a pass that cannot read its inputs notifies nothing and
                 # is retried at the next tick; the baselines are untouched.
-                _LOGGER.warning("Screen notifications could not be evaluated.", exc_info=True)
+                self._failures.failed(
+                    error, "Screen notifications could not be evaluated", level=logging.WARNING
+                )
+            except Exception as error:  # noqa: BLE001 - the loop's documented, logged fail-open
+                # The loop's fail-open, logged: any other error (AttributeError, IndexError,
+                # decimal.InvalidOperation, ...) must not end the thread, or notifications stop
+                # for good. The pass is retried at the next tick; KeyboardInterrupt and
+                # SystemExit are not Exception and still end it.
+                self._failures.failed(error, "Screen notifications could not be evaluated")
+            else:
+                self._failures.succeeded("Screen notifications evaluated again")
 
     def start(self, period: float = 30.0) -> None:
         self._worker = threading.Thread(

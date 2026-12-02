@@ -3,6 +3,7 @@ are the R17 brief's answer keys, written by hand; nothing is derived from the co
 
 from __future__ import annotations
 
+import decimal
 import logging
 import sqlite3
 import time
@@ -456,3 +457,158 @@ def test_data_errors_are_logged_at_warning_and_the_evaluator_thread_survives(
     failed = [r for r in caplog.records if "could not be evaluated" in r.getMessage()]
     assert [r.levelno for r in failed] == [logging.WARNING]
     assert failed[0].exc_info is not None and failed[0].exc_info[1] is error
+
+
+def _failed(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if "could not be evaluated" in r.getMessage()]
+
+
+def _wait(until: Any, seconds: float = 5) -> None:
+    deadline = time.monotonic() + seconds
+    while not until() and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+
+@pytest.mark.parametrize(
+    "error", [AttributeError("a"), IndexError("i"), decimal.InvalidOperation("d")]
+)
+def test_any_other_error_is_logged_once_and_the_evaluator_thread_survives(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, error: Exception
+) -> None:
+    store = Store(tmp_path)
+    store.create(1, admin=False, record=_grid_record(), now=NOW)
+    calls = {"n": 0}
+
+    def build() -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise error  # the call is patched to raise, once
+        return _reply([_fact(LEV, "a", "3.9")]), {}
+
+    run = screens.Evaluator(store, lambda: "p1", build, lambda: NOW)
+    run.start(period=0.01)
+    try:
+        _wait(lambda: calls["n"] >= 2)
+        assert run._worker is not None and run._worker.is_alive()
+    finally:
+        run.close()
+    assert calls["n"] >= 2  # a later tick ran
+    failed = [r for r in _failed(caplog) if r.levelno == logging.ERROR]
+    assert len(failed) == 1
+    assert failed[0].exc_info is not None and failed[0].exc_info[1] is error
+    assert type(error).__name__ in failed[0].getMessage()
+
+
+@pytest.mark.parametrize("error", [KeyboardInterrupt(), SystemExit(3)])
+def test_keyboard_interrupt_and_system_exit_are_not_swallowed(
+    tmp_path: Path, error: BaseException
+) -> None:
+    def build() -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        raise error
+
+    store = Store(tmp_path)
+    store.create(1, admin=False, record=_grid_record(), now=NOW)
+    run = screens.Evaluator(store, lambda: "p1", build, lambda: NOW)
+    with pytest.raises(type(error)):
+        run._run(0)  # on this thread: no worker is left running
+
+
+def _sequence(errors: list[Exception]) -> Any:
+    calls = {"n": 0}
+
+    def build() -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        calls["n"] += 1
+        if calls["n"] <= len(errors):
+            raise errors[calls["n"] - 1]
+        return _reply([_fact(LEV, "a", "3.9")]), {}
+
+    return build, calls
+
+
+def test_a_repeating_failure_logs_one_error_then_debug_and_recovery_one_info(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    store = Store(tmp_path)
+    store.create(1, admin=False, record=_grid_record(), now=NOW)
+    build, _calls = _sequence([AttributeError("x")] * 3)
+    run = screens.Evaluator(store, lambda: "p1", build, lambda: NOW)
+    run.start(period=0.01)
+    try:
+        _wait(lambda: any(r.levelno == logging.INFO for r in caplog.records))
+    finally:
+        run.close()
+    failed = _failed(caplog)
+    assert [r.levelno for r in failed] == [logging.ERROR, logging.DEBUG, logging.DEBUG]
+    info = [r for r in caplog.records if r.levelno == logging.INFO and "again" in r.getMessage()]
+    assert len(info) == 1 and "after 3 failed" in info[0].getMessage()
+
+
+def test_a_different_error_type_in_a_streak_logs_error_again(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    store = Store(tmp_path)
+    store.create(1, admin=False, record=_grid_record(), now=NOW)
+    build, calls = _sequence([AttributeError("x"), AttributeError("x"), IndexError("y")])
+    run = screens.Evaluator(store, lambda: "p1", build, lambda: NOW)
+    run.start(period=0.01)
+    try:
+        _wait(lambda: calls["n"] >= 4)
+    finally:
+        run.close()
+    assert [r.levelno for r in _failed(caplog)] == [logging.ERROR, logging.DEBUG, logging.ERROR]
+
+
+def test_two_evaluators_have_independent_streaks(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    runs: list[screens.Evaluator] = []
+
+    def build() -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        for run in runs:
+            run._stop.set()  # one failing pass, then the loop ends
+        raise AttributeError("x")
+
+    for name in ("a", "b"):
+        (tmp_path / name).mkdir()
+        store = Store(tmp_path / name)
+        store.create(1, admin=False, record=_grid_record(), now=NOW)
+        runs.append(screens.Evaluator(store, lambda: "p1", build, lambda: NOW))
+    for run in runs:
+        runs[0]._stop.clear()
+        runs[1]._stop.clear()
+        run._run(0)  # on this thread, as the worker would
+    assert [r.levelno for r in _failed(caplog)] == [logging.ERROR, logging.ERROR]
+
+
+def test_a_screen_that_always_fails_does_not_stop_the_next_one(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    store = Store(tmp_path)
+    store.create(1, admin=False, record={**_grid_record(), "name": "bad"}, now=NOW)
+    store.create(1, admin=False, record={**_grid_record(), "name": "good"}, now=NOW)
+    ids = {i["screen"]["name"]: i["screen"]["id"] for i in store.to_evaluate()}
+    real = screens.evaluate
+
+    def evaluate(screen: Any, *args: Any) -> Any:
+        if screen["name"] == "bad":
+            raise decimal.InvalidOperation("bad figure")  # the call is patched to raise
+        return real(screen, *args)
+
+    monkeypatch.setattr(screens, "evaluate", evaluate)
+    state = {"print": "p1", "reply": _reply([_fact(LEV, "a", "3.9")])}
+    run = screens.Evaluator(
+        store, lambda: state["print"], lambda: (state["reply"], {}), lambda: NOW
+    )
+    run.tick()
+    by_name = {i["screen"]["name"]: i for i in store.to_evaluate()}
+    assert by_name["good"]["baseline"] is not None  # screen 2 still got its baseline
+    assert by_name["bad"]["baseline"] is None
+    state["print"], state["reply"] = "p2", _reply([_fact(LEV, "a", "4.1")])
+    run.tick()
+    assert [n["message"] for n in store.notifications(1)] == ["A left good"]
+    errors = [r for r in _failed(caplog) if r.levelno == logging.ERROR]
+    assert len(errors) == 1 and str(ids["bad"]) in errors[0].getMessage()
