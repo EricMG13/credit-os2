@@ -1,0 +1,19 @@
+"""A statement identity whose parts are each rounded must be allowed the sum of the parts' half-units.
+Oracle: docs/rulings/2026-11-15-method-script-checks.md "Rounding of the displayed inputs, for every check":
+"for a sum or difference, the sum of the inputs' half-units". Hand arithmetic (unrounded, in USD millions):
+Total Liabilities 31,868.4 -> prints 31,868; Total Equity -6,282.4 -> prints -6,282 (wait: use same-sign errors):
+Liabilities 100.4 -> 100, Equity 100.4 -> 100, Assets 200.8 -> 201. Printed parts add to 200, Assets prints 201,
+difference 1 <= 0.5 + 0.5 (the two parts' half-units) so the identity must hold. Applied to the Balance table
+by replacing the three rows of the retained fixture (FY2024 column), the other FY2023 column untouched."""
+import sys
+sys.path.insert(0, "tests"); sys.path.insert(0, "src")
+from test_cpos_cp1_check import build, BALANCE, _cp1_issues
+
+bal = dict(BALANCE)
+bal["Total Assets"] = ("201", BALANCE["Total Assets"][1])
+bal["Total Liabilities"] = ("100", BALANCE["Total Liabilities"][1])
+bal["Total Equity"] = ("100", BALANCE["Total Equity"][1])
+issues = [i for i in _cp1_issues(build(balance=bal)) if "add to" in i]
+print("expected: no 'add to' issue (printed 100 + 100 vs 201 is within the two parts' half-units, 1.0)")
+print("actual:", issues)
+sys.exit(1 if issues else 0)
