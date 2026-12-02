@@ -248,9 +248,8 @@ def test_a_key_that_is_not_plain_text_sends_nothing_and_is_never_shown(
 def test_with_the_switch_off_neither_the_default_post_nor_a_transport_is_called(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    from deploy_workflow.openfigi_check import CheckOptions, FigiResult, run_check
-
     from deploy_workflow import openfigi_check
+    from deploy_workflow.openfigi_check import CheckOptions, FigiResult, run_check
 
     def refuse(*args: object, **kwargs: object) -> Any:
         raise AssertionError("the network function was called")

@@ -4,6 +4,49 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill L-S4a, L-S6a and S5's follow-ups (back end and models, not wired)
+
+`design/base` `2ca7eaa0b` → `8b239714e`. Cherry-picked: S5 `3c38ffd0c`, `8c8782921` (as `4f82f0f78`,
+`b3eea8939`); S4 `d458dfb1`..`f37488dc` (26, tip `1b59758b9`; `.importlinter` conflicts resolved
+keeping both sides' modules); S6 `ee9b4ec48`..`d32244e8b` (12, tip `487f7ae55`). Each session's
+files are tree-equal to its ready SHA. Landing fix `07f5ecafc`: ruff I001 import order in
+`tests/test_openfigi_answer_key.py`, no assertion changed. Docs `33b7df748`, `8b239714e`: the
+2026-12-02 rulings in `01`, `02`, `03` and the spec (§1.9.7 `BentoGrid`, §1.9.5 as S2 built it).
+Gates: `npm --prefix web run gates` 0 (745 files, 11,372 tests); Fallow 3.51.0 dead-code 0; quality
+gate `--base 2ca7eaa0b` 0 after `07f5ecafc` (first run: that one finding), `--checks code` and
+`--checks imports` 0; `lint-imports` 5 kept, 0 broken; S4 tests and `test_repo_rules.py` 260 passed;
+gitleaks over `2ca7eaa0b..HEAD` 0; answer keys edited after their commits only for format, import
+order or S6's authorised import-path rename. CI dispatched on `design/base` (run 46783891170).
+
+- S4-T0 answer keys: agent=mx-feature fix-rounds=0 gates-first-pass=n/a model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=6m cost=subscription.
+- S4-T1 RV book reader: agent=mx-feature fix-rounds=2 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=17m cost=subscription.
+- S4-T2 BICS sectors: agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=2m cost=subscription.
+- S4-T3 matching: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=3m cost=subscription.
+- S4-T4 OpenFIGI check: agent=mx-feature fix-rounds=2 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=14m cost=subscription.
+- S6-T0 answer keys: agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=low/unverified wall=13m cost=subscription.
+- S6-T1 layout model: agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=10m cost=subscription.
+- S6-T2 RV-book panels: agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=24m cost=subscription.
+- S6-T3 parallel coordinates: agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=13m cost=subscription.
+- S6-T4: agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=12m cost=subscription.
+- Landing fix (S4 answer-key import order): agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/unverified effort=low/unverified cost=subscription.
+- D-1 and D-1b rulings sync (docs): agent=mx-architect fix-rounds=0 gates-first-pass=y model=fable/unverified effort=high/unverified cost=subscription.
+- Not verified: browser behaviour (nothing wired; S4 and S6 Phase B); any live OpenFIGI call; the real RV book; confidence-review, rewrite-tournament, sweep and Impeccable (run on `design/base` at the end); the CI result when this was written.
+
+## 2026-12-02 — Design grill L-S5a: Library table model and row windowing (not wired)
+
+`design/base` `9e1f0d004` → `2e178576a`, cherry-picked from `design/s5-library` `60342c58e`..`84e667450`
+(new folder `web/src/pages/connected/libraryTable/` only; tree equal to the session branch).
+Gates on `2e178576a`: `npm --prefix web run gates` 0; Fallow 3.51.0 dead-code 0; quality gate
+`--base 9e1f0d004` 0; `tests/test_repo_rules.py` 0; gitleaks over the landing 0; answer keys
+(`fixture300.ts`, `model.key.test.ts`, `useRowWindow.key.test.tsx`, `parts.key.test.tsx`)
+unedited since their commits. CI dispatched on `design/base`. Landed ahead of L-S1a (owner).
+
+- S5-T0 answer keys and fixture: agent=mx-feature fix-rounds=1 gates-first-pass=n/a model=sonnet/Sonnet 5.5 effort=medium/unverified wall=2m cost=subscription.
+- S5-T1 table model: agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/Sonnet 5.5 effort=medium/unverified wall=3m cost=subscription.
+- S5-T2 `useRowWindow`: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet/unverified effort=medium/unverified wall=8m cost=subscription.
+- S5-T3 columns and parts: agent=mx-feature fix-rounds=0 gates-first-pass=n model=sonnet/Sonnet 5.5 effort=medium/unverified wall=11m cost=subscription.
+- Not verified: browser behaviour (36 px rows, real scrolling; S5 Phase B); confidence-review, rewrite-tournament, sweep and Impeccable (run on `design/base` at the end); one Low open (run ids with spaces), fixed in `3c38ffd0c`, not yet landed.
+
 ## 2026-12-01 — Design grill S0 ledger (docs on `design/base`, before S1–S7)
 
 Docs only on `design/base` (`fa18b0081`, `e025093e0`, this commit); landing log
@@ -894,24 +937,3 @@ focus and blur. The marker and row still receive their own activation callbacks.
 - Confidence and rewrite review kept the checks at the scoped publication, reused the existing date
   formatter and retained the prior design. Quality, lint, typecheck and build passed. Impeccable
   source checks returned no findings, and assembled captures were reviewed. Metered spend was USD 0.
-
-## 2026-12-01 — Redo R09 · Financial foundation
-
-- N-61 and N-62 hold the fixed Financial foundation, Earnings changes, Earnings quality and Peer benchmark checks. Reference `7b28a3b86` on `c79c8e4ca` passed 752 tests, 48 Chrome and Edge views and eight Kit matches. The panes retained source units, periods, zero and gaps. USD 0.
-
-- Integrated with R05 `759bf763d` at `1c3200608`. 711 focused tests and 48 Chrome and Edge views passed. The test-only follow-up checked fixed Findings, evidence links, structured units and gauge bands. All 136 module tests passed.
-- Integrated candidate `2f92c170a0fbe34bb22e7c24a50ff14e02bffd9e` on main `76e7c0878192cf1686eba7da42242bb01651df71`; merged as `1a34b7f2abfb837b347fae587336f79b855a5ec6`. Hosted quality, 14,903 fast tests, connected application checks and gitleaks passed.
-- The final candidate passed 38 focused tests, a production build, the scoped quality gate, and 48 Chrome and Edge module views. The renders covered exact units, reported versus adjusted leverage, source focus, missing margins and peer-range gaps.
-- Two rotated seven-sample comparisons used the same pinned TransDigm publication. Route medians were 293.9→278.8 ms and 302.1→291.4 ms; source-pane medians 39.6→40.5 ms and 48.4→36.2 ms. The retained sweep baseline was 234.5/244.2 ms for the route and 33.4/34.9 ms for the pane; the gap was already present on the immediate base. Evidence addresses matched.
-
-## 2026-12-01 — Redo R14 market settings
-
-- R14 verifies CSV and XLSX reads, hourly replacement, retained history and the admin boundary. The original candidate `a71ab10e7` on `f5c99d442` passed 36 Python tests, 12 web tests and six offline Chrome and Edge views. N-51 records the scoped proof. Native Windows paths were outside the run. USD 0.
-
-## 2026-12-01 — Redo batch 1 layout and call fixes
-
-- Fidelity, scoped to the Forecast "Debt maturing" figure, the Fundamental credit transmission map, the Downside stress flow and each module's opening Bottom line paragraph, on the TransDigm and Northbridge retained runs (served copies only). A Playwright probe (Chrome and Edge, 1024, 1280 and 1440 px) asserts every SVG text, node box and tile text lies inside its visible container with no hidden scroll, and that the cut-off figures and node names recorded by the m2 check are drawn. On `e7161a96f` it failed 20 of 36 views; on the fix it passed 36 of 36. Screenshots were read. The Impeccable detector reported no findings on the three changed files. Lead-less opening calls are drawn open (ruling item 5, a controller application of the owner's ruling). Not exercised: Safari, runs other than these two, widths other than the three. USD 0.
-
-## 2026-12-01 — Agent routing sync
-
-- Syncs the owner's 2026-12-01 routing rules into the repo copies (`mx-architect` Fable high is the only Fable agent, for the pre-merge review and development documents; `mx-advisor` Opus 5.5 high; ledger lines at merge) and makes `tools/dev_ledger.py` accept Fable only at high (Astra stays medium). Gates: 56 tests in `test_dev_ledger`, `test_dev_dispatch` and `test_repo_rules` passed; ruff, format, `quality_gate.py --checks code` and the agent drift check exit 0. Reviews & Ledger: `mx-feature` docs review (1M: `valid_route` rejected Fable at high) → `mx-scaffold` test-first fix plus the owner's high-only correction → `mx-precise` PASS (`H=0/M=0`); CI's mypy `no-any-return` was fixed with a one-line `str` annotation. Ledger: `agent=mx-scaffold fix-rounds=0 gates-first-pass=n`. USD 0. Not verified: `test_gemini_hooks.py::test_hook_ignores_eslint_ignored_web_file` needs `web/node_modules`, absent in the fresh worktree; no live Fable dispatch exercised the route check.

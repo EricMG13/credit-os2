@@ -453,7 +453,10 @@ export interface StatusChipProps {
   onPress?: () => void;
 }
 export function StatusChip(props: StatusChipProps): ReactElement;
-/** G-12. Matching ignores case. A word not on the scale returns `null` (O-8). */
+/**
+ * G-12; O-8 ruled (owner, 2026-12-02). Matching ignores case. A word not on the scale,
+ * "Neutral" included, returns `null`: an outline chip that keeps its word.
+ */
 export function recommendationRole(word: string): PastelRole | null;
 export function relativeValueRole(word: string): PastelRole | null;
 ```
@@ -461,9 +464,11 @@ export function relativeValueRole(word: string): PastelRole | null;
 - `ToggleChips` and `PeriodChips` return `null` when given no option. With one option the group
   is drawn with that chip selected (**proposed**; owner to decide).
 - There is no separate YoY/QoQ control: the caller passes `comparatorFor(kind)` on.
-- Recommendation: OW `green`, modest OW `green-soft`, MW `grey`, modest UW `red-soft`, UW `red`,
-  "Requires more work" `amber`. Relative value: Attractive `green`, Fair `grey`, Unclear `amber`,
-  Expensive `red`.
+- Recommendation (O-8 ruled, owner, 2026-12-02: "as S2 built it"): OW and Strong OW `green`,
+  modest OW `green-soft`, MW `grey`, modest UW `red-soft`, UW and Strong UW `red`, "Requires
+  more work" `amber`. "Neutral" is not on the scale: `recommendationRole` returns `null` for it,
+  as for any other word, and the chip is drawn in outline with its word. Relative value:
+  Attractive `green`, Fair `grey`, Unclear `amber`, Expensive `red`.
 - The card's Figure | Table switch stays `Segmented` in `web/src/components/kit/Segmented.tsx`
   with its present props; S2 restyles it.
 
@@ -486,7 +491,11 @@ export function relativeValueRole(word: string): PastelRole | null;
 
 ### 1.9.7 Bento grid (owner: S2; G-6, G-24)
 
-File `web/src/components/kit/Bento.tsx`. CSS grid, no library.
+File `web/src/components/kit/Bento.tsx`. CSS grid, no library. The grid's export is `BentoGrid`
+(owner, 2026-12-02): `web/src/pages/connected/report/overview/Tile.tsx` already exports a
+`Bento`, imported by 19 files, and that one stays until its last importer moves to the kit. The
+file name and the names `BentoSize`, `BentoProps`, `BentoCard` and `BentoCardProps` are as
+before.
 
 ```ts
 export type BentoSize = "metric" | "list" | "chart" | "table" | "prose";
@@ -498,7 +507,7 @@ export interface BentoProps {
   label?: string;
   children: ReactNode;
 }
-export function Bento(props: BentoProps): ReactElement;
+export function BentoGrid(props: BentoProps): ReactElement;
 
 export interface BentoCardProps {
   size: BentoSize;
@@ -818,8 +827,9 @@ Forecast; it is under Evidence › Audit."
 > no "rounded" text. Header caption "Prices as of <date>" (`31 Mar 2025`). A missing price is
 > `–` and the row's icon is in the gap state. Rank short forms: First lien `1L`, Senior unsecured
 > `SU`; **proposed** Second lien `2L`, Subordinated `Sub`; any other rank as written. RV and
-> Recommendation are chips (§1.7.5, §1.5); the mapping of module words not on the scale (for
-> example "Neutral") is owner to decide (O-8).
+> Recommendation are chips (§1.7.5, §1.5). "Strong OW" is green as OW is and "Strong UW" red as
+> UW is; a module word not on the scale, "Neutral" for one, is an outline chip that keeps its
+> word (O-8, ruled, owner, 2026-12-02; §1.9.5).
 
 **Evidence validation.** Add:
 
@@ -905,8 +915,9 @@ Replace item 2 with: "2. The RV book (§6.2), labelled "RV book" with its read t
 
 ## §6.3 Page (replaces the layout, G-24)
 
-> A 12-column bento with 32 px rows. It is built from the Coverage page as the Wave 4 session
-> finishes R16 (O-4); what R16 settled and G-24 does not change stays.
+> A 12-column bento with 32 px rows. It is built from the R16 Coverage page, which landed
+> through PR 308 (`c3c1c967d` on `main`; L-R16, `e4e01d467` on `design/base`; O-4 ruled, owner,
+> 2026-12-01); what R16 settled and G-24 does not change stays.
 >
 > - **Top strip** (12 columns): saved screens; "RV book · read hh:mm" (with the stale mark);
 >   period group; search; filter chips (`https://21st.dev/@andrewlu0/components/filters`) for
@@ -1011,7 +1022,8 @@ Credit Snapshot PDF.
 
 Changes made to the spec after revision 2 was applied, under the coordinator's rulings on the S0
 known issues and the owner's rulings of 2026-12-01. The blocks above are as first written,
-except §1.9. Each line gives the text now in the spec, or names what was dropped and the ruling
+except §1.9 and the two blocks named under "Owner rulings of 2026-12-02 applied" below. Each
+line gives the text now in the spec, or names what was dropped and the ruling
 that replaces it. "Rev 1" is the spec before revision 2.
 
 Placed:
@@ -1116,6 +1128,10 @@ Frozen contracts (§1.9 above is edited in place):
 - **§1.9.9 Gap reader rows** (owner S3, landing L-S3a): new.
 - **§1.9 opening** lists the nine contracts and their owners; **§1.9.4**'s last bullet points to
   §1.9.9.
+- **§1.9.7, the grid's export name** (owner, 2026-12-02, card answer "Rename the new one
+  BentoGrid"; after S0): `BentoGrid`, not `Bento`. `report/overview/Tile.tsx` already exports a
+  `Bento` to 19 files, and Fallow fails CI on a duplicate export name. Tile's `Bento` stays until
+  its last importer moves to the kit. Nothing else in §1.9.7 changes.
 
 Owner rulings of 2026-12-01 applied:
 
@@ -1137,6 +1153,22 @@ Owner rulings of 2026-12-01 applied:
   Adjusted EBITDA, or from Reported EBITDA, labelled as such, in a year with no Adjusted
   EBITDA)".
 
+Owner rulings of 2026-12-02 applied (after S0; the two blocks and §1.9.5 are edited in place,
+and the spec holds the same text):
+
+- **§1.9.5, recommendation words (O-8).** The comment on `recommendationRole` and the
+  Recommendation bullet name what S2 built and the owner approved: OW and Strong OW `green`,
+  modest OW `green-soft`, MW `grey`, modest UW `red-soft`, UW and Strong UW `red`, "Requires
+  more work" `amber`; any other word, "Neutral" included, returns `null` and is an outline chip
+  that keeps its word. Read from `web/src/components/kit/StatusChip.tsx` at
+  `origin/design/s2-display-kit` `706ab04bf`.
+- **§4 Security selection (O-8).** "the mapping of module words not on the scale (for example
+  "Neutral") is owner to decide (O-8)" is replaced by the ruling.
+- **§6.3 opening (O-4).** "as the Wave 4 session finishes R16 (O-4)" is replaced by where R16
+  landed: PR 308, `c3c1c967d` on `main`; L-R16, `e4e01d467` on `design/base`.
+- **§8's closing paragraph is unchanged**: the Thesis-composer questions filed under O-8 are
+  not answered by the ruling and stay with the owner (O-21).
+
 Not verified: 21st.dev component source code and props (the S1 to S7 pages were fetched on
 2026-12-01, `declared-inputs-21st.md`; none showed source code or props; the gauge page
 returned 404 and the work-PC pages were not fetched) and the licences shown there as
@@ -1149,4 +1181,10 @@ without restructuring; R16's final layout (not finished when this was written). 
 corrections: no code was run against §1.9.8 or §1.9.9 (that `DataTable` can be built on `Table`
 with a sticky header, a pinned column and full rows is not proved); the contrast figures in
 §1.8 were computed by the WCAG formula, not by `theme.test.ts`; that no tracked run holds a
-limitation two modules share (§1.9.9's key was not exercised on one).
+limitation two modules share (§1.9.9's key was not exercised on one). For the §1.9.7 change of
+2026-12-02: the owner's card answer was copied from the lead coordinator's record and not seen;
+when it was written, S2's branch still exported the kit grid as `Bento` (the rename is S2's,
+told by message), so no code was run against the new name. For the O-8 and O-4 edits of
+2026-12-02: the mapping was read from S2's branch, which is not on `design/base`, and S2's
+chip tests were not run; §1.5's Recommendation row, which names OW and UW only, was not
+changed.
