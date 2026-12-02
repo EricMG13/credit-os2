@@ -567,8 +567,9 @@ class RecordedSize:
 
 def _without_cf(text: str, join: str) -> str:
     """``text`` normalised; each invisible character (a non-space ``is_blank`` treats as
-    blank) is replaced by ``join``."""
-    return normalise("".join(join if not c.isspace() and is_blank(c) else c for c in text))
+    blank) is replaced by ``join`` (the predicate runs once per distinct character)."""
+    table = {ord(c): join for c in set(text) if not c.isspace() and is_blank(c)}
+    return normalise(text.translate(table))
 
 
 def breached(size: RecordedSize | None, value: Decimal | None) -> bool | None:
