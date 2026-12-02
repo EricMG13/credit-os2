@@ -5,7 +5,7 @@ description = "Tool-assisted analytical modules and rendered deliverables"
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "pydantic==2.14.1",
-    "pypdf==6.21.2",
+    "pypdf==6.21.4",
     "openpyxl==3.1.5",
     "github-copilot-sdk==1.0.28",
     "msal==1.39.0",
@@ -31,7 +31,7 @@ module-root = "src"
 module-name = ["deploy_workflow", "deploy_vii"]
 
 [dependency-groups]
-dev = ["pytest==9.1.1", "ruff==0.17.1", "mypy==2.4.0", "hypothesis==6.170.5", "import-linter==2.16"]
+dev = ["pytest==9.1.1", "ruff==0.17.1", "mypy==2.4.0", "hypothesis==6.170.5", "import-linter==2.16", "bandit==1.9.4", "pip-audit==2.10.1"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
