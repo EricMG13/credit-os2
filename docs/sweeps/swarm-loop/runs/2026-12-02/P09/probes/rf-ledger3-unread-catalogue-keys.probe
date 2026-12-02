@@ -1,0 +1,28 @@
+"""Catalogue keys written by credit_os_catalogue that nothing in the repo reads (C1-025 family).
+Exits non-zero while any constant placeholder key of run_record / catalogue has no reader."""
+import ast, pathlib, re, subprocess, sys
+repo = pathlib.Path(__file__).resolve().parents[7]
+src = repo / "src/deploy_workflow/credit_os_catalogue.py"
+tree = ast.parse(src.read_text())
+keys = []
+for fn in ast.walk(tree):
+    if isinstance(fn, ast.FunctionDef) and fn.name in ("run_record", "catalogue"):
+        for d in ast.walk(fn):
+            if isinstance(d, ast.Dict):
+                for k, v in zip(d.keys, d.values):
+                    if isinstance(k, ast.Constant) and isinstance(v, (ast.Constant, ast.List)) and (
+                        not isinstance(v, ast.List) or not v.elts) and isinstance(v, ast.List) or (
+                        isinstance(k, ast.Constant) and isinstance(v, ast.Constant) and v.value in ("", None, False)):
+                        keys.append(k.value)
+dead = []
+for k in sorted(set(keys)):
+    pat = rf"""(["']{k}["']|\.{k}\b|\b{k}\??:)"""
+    out = subprocess.run(["grep", "-rnEI", "--include=*.py", "--include=*.ts", "--include=*.tsx", "--exclude-dir=node_modules", pat,
+                          *(str(repo / d) for d in ("src", "web/src", "tools", "proof", "scripts", "tests"))],
+                         capture_output=True, text=True).stdout.splitlines()
+    out = [l for l in out if "credit_os_catalogue.py" not in l]
+    if not out:
+        dead.append(k)
+print("constant keys with no reader:", dead)
+print("expected: [] ; actual count:", len(dead))
+sys.exit(1 if dead else 0)
