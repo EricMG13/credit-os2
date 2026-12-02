@@ -1,0 +1,71 @@
+"""P13 q3host (quality, lens Hostile input and permissions): a PDF whose ToUnicode map yields a lone
+surrogate crashes the PDF worker outside its fail-closed handler.
+
+pypdf decodes ToUnicode entries with errors="surrogatepass", so extract_text() can return "\\ud800".
+pdf_extract._extract_with_pypdf writes the success JSON AFTER its try/except (which lists
+UnicodeError as a fail-closed case), so the UnicodeEncodeError at out_path.write_text escapes: the
+worker dies with a traceback and an empty out.json, and the parent can only say "PDF extractor
+produced no valid output". The documented outcome for an unparseable stream is the coded refusal
+"pdf_unreadable: could not parse PDF" (or the text with the bad character removed).
+Offline: the PDF is built in memory, the worker runs in a local subprocess, no network, no
+credentials. Exits non-zero while the worker crashes.
+"""
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, "src")
+
+from deploy_workflow.research.pdf_extract import extract_pdf_text
+
+
+def build_pdf() -> bytes:
+    cmap = (
+        b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n"
+        b"1 begincodespacerange <00> <FF> endcodespacerange\n"
+        b"2 beginbfchar <41> <D800> <42> <0043> endbfchar\nendcmap end end"
+    )
+    content = b"BT /F1 12 Tf 10 100 Td <4142> Tj ET"
+    objs = {
+        1: b"<< /Type /Catalog /Pages 2 0 R >>",
+        2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        3: b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R "
+        b"/Resources << /Font << /F1 5 0 R >> >> >>",
+        4: b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
+        5: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 6 0 R >>",
+        6: b"<< /Length %d >>\nstream\n" % len(cmap) + cmap + b"\nendstream",
+    }
+    out, offs = b"%PDF-1.4\n", {}
+    for i in sorted(objs):
+        offs[i] = len(out)
+        out += b"%d 0 obj\n" % i + objs[i] + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 7\n0000000000 65535 f \n"
+    for i in sorted(objs):
+        out += b"%010d 00000 n \n" % offs[i]
+    return out + b"trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % xref
+
+
+body = build_pdf()
+result = extract_pdf_text(body)
+with tempfile.TemporaryDirectory() as tmp:
+    pdf, out = Path(tmp, "in.pdf"), Path(tmp, "out.json")
+    pdf.write_bytes(body)
+    done = subprocess.run(
+        [sys.executable, "-m", "deploy_workflow.research.pdf_extract", "--input", str(pdf),
+         "--output", str(out), "--max-pages", "150", "--max-chars", "2000000",
+         "--memory-bytes", str(512 * 1024 * 1024)],
+        capture_output=True, env={"PYTHONPATH": "src", "PATH": "/usr/bin:/bin", "PYTHONUTF8": "1",
+                                  **{k: v for k, v in __import__("os").environ.items() if k in ("VIRTUAL_ENV",)}},
+        text=True, check=False,
+    )
+    size = out.stat().st_size if out.exists() else -1
+print("parent outcome            :", result)
+print("worker return code        :", done.returncode)
+print("worker out.json bytes     :", size)
+print("worker stderr last line   :", (done.stderr.strip().splitlines() or [""])[-1])
+crashed = size <= 0
+print("expected: worker writes a coded refusal ('could not parse PDF') or the cleaned text; actual: "
+      + ("worker crashed, no output" if crashed else "handled"))
+sys.exit(1 if crashed else 0)
