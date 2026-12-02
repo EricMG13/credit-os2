@@ -53,7 +53,7 @@ function PassageGrid({
                 <th
                   key={at}
                   scope="col"
-                  className="py-1 pr-4 text-caption font-medium text-text-secondary"
+                  className="py-1 pr-4 text-caption font-medium text-text-small-strong"
                 >
                   {header}
                 </th>
@@ -90,7 +90,7 @@ function HeldColumns({
 }: Pick<RowProps, "run"> & { entry: OutputEntry; passage: PassageTable }) {
   if (!passage.held.length) return null;
   return (
-    <div className="flex flex-wrap items-center gap-x-2 text-caption text-text-tertiary">
+    <div className="flex flex-wrap items-center gap-x-2 text-caption text-text-small-strong">
       <p>{`Held in Evidence: ${passage.held.join(", ")}.`}</p>
       <EvidenceLink href={evidencePath(run.folder, entry, passage.line)}>
         Read this table in Evidence

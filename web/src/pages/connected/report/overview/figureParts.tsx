@@ -53,7 +53,7 @@ export function Key({
   children: ReactNode;
 }) {
   return (
-    <span className="flex items-center gap-1.5 text-caption font-normal text-text-secondary">
+    <span className="flex items-center gap-1.5 text-caption font-normal text-text-small-strong">
       <span
         aria-hidden="true"
         data-bullet={tone === "gap" ? "" : undefined}
@@ -81,7 +81,7 @@ const AMOUNT_SWATCH = [
 /** The legend of an amount drawn in the amber scale: the steps and the words that read them. */
 export function AmountKey() {
   return (
-    <span className="flex items-center gap-1.5 text-caption font-normal text-text-secondary">
+    <span className="flex items-center gap-1.5 text-caption font-normal text-text-small-strong">
       <span aria-hidden="true" className="flex flex-none">
         {AMOUNT_SWATCH.map((fill) => (
           <span
@@ -110,7 +110,7 @@ export function FigureNotes({
 }) {
   if (!notes.length) return null;
   return (
-    <ul className="flex flex-col gap-1.5 border-t border-border-hairline pt-3 text-caption font-normal text-text-secondary">
+    <ul className="flex flex-col gap-1.5 border-t border-border-hairline pt-3 text-caption font-normal text-text-small-strong">
       {notes.map((note) => (
         <li key={note} className="wrap-anywhere">
           <Reason text={note} href={href?.()} />

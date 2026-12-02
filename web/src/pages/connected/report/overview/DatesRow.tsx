@@ -104,7 +104,7 @@ function yearTicks(list: readonly Event[]) {
 function AxisEnds({ list }: { list: readonly Event[] }) {
   const first = list.reduce((a, b) => (b.from < a.from ? b : a));
   const last = list.reduce((a, b) => (b.from > a.from ? b : a));
-  const label = "absolute bottom-0 font-mono text-caption text-text-tertiary tabular-nums";
+  const label = "absolute bottom-0 font-mono text-caption text-text-small-strong tabular-nums";
   if (first.from === last.from)
     return (
       <span data-axis-label className={`${label} left-1/2 -translate-x-1/2`}>
@@ -145,7 +145,7 @@ function Axis({ list }: { list: readonly Event[] }) {
           style={{ left: `${String(left)}%`, top: `${String(line - 6)}px` }}
         >
           <span className="h-3 border-l border-connector" />
-          <span className="font-mono text-caption text-text-tertiary tabular-nums">{year}</span>
+          <span className="font-mono text-caption text-text-small-strong tabular-nums">{year}</span>
         </span>
       ))}
       {marks.map(({ key, left, lane, numbers }) => (
@@ -173,7 +173,7 @@ function Recorded({ modules }: { modules: readonly string[] }) {
   const [only] = modules;
   if (modules.length <= 1)
     return only ? (
-      <p className="text-caption text-text-secondary">{`Recorded by ${only}`}</p>
+      <p className="text-caption text-text-small-strong">{`Recorded by ${only}`}</p>
     ) : null;
   const count = `Recorded by ${String(modules.length)} modules`;
   return (
@@ -210,10 +210,10 @@ function EventItem({ event, index }: { event: Event; index: number }) {
           </span>
         </p>
         <p className="text-body font-medium text-text-primary">{event.name}</p>
-        {kind && <p className="text-caption text-text-secondary">{kind}</p>}
-        {status && <p className="text-caption text-text-secondary">{status}</p>}
+        {kind && <p className="text-caption text-text-small-strong">{kind}</p>}
+        {status && <p className="text-caption text-text-small-strong">{status}</p>}
         {row?.timingWithinRecordedPeriod && (
-          <p className="text-caption text-text-secondary">
+          <p className="text-caption text-text-small-strong">
             Timing falls within the recorded period; the exact date is unresolved.
           </p>
         )}
