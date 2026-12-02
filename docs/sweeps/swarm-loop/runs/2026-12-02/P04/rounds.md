@@ -48,3 +48,18 @@ Round R-R4 notes:
 - R4b `cp2g.validate_forward` / `cp2h.validate_triggers` have no caller — invalid: public functions are entry points by the section brief, sit in the "lease Public API" block, and answer-key rows F14, F25 (tests.csv lines 119, 221) name them.
 - Round 4 of 4 returned a new valid row (F38, Low), so the refactoring kind stops at the round cap: Blocked (round cap). F38 is Low and stays open (the round cap fixes High and Medium only; refactoring raised no High or Medium).
 - F37 review (mx-precise) PASS; Lows: the `is ThesisField` filter would drop a future field typed `ThesisField | None` (fail-open, same gap the literal had for new fields); the rc-dup probe now passes trivially (it matches `Assign`, the code is an `AnnAssign`), the new behavioural test is the real check.
+
+## Optimization
+
+Baseline on the final refactored tree (code ff84b3a06; worktrees at d4080184b, 8916c664c, 209aedcf8: records only after ff84b3a06). One finder measured at a time; validators ran their reruns alone.
+
+| round | kind | lenses | finders | validators | returned | accepted | new | rejected | duplicate | cross-section | needs-decision | start UTC | end UTC |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| O-R1 | optimization | Test critical path, Offline latency, Memory, Deterministic work counts (sequential, one measuring at a time) | 4 (mx-feature) | 2 (mx-precise) | 3 candidates (O1 latency, Val-slots memory, O2 work count) | 1 (G39) | 1 | 2 (O1, Val slots) | 0 | 1 (test-path hotspots outside OWNED) | 0 | 2026-12-02T23:33Z | 2026-12-03T00:08Z |
+
+Optimization notes:
+- Test critical path (o1): section batch (682 tests) K=5 wall 17.84, 17.61, 17.08, 17.22, 17.87 s; median 17.61 s, IQR 0.62 s. The slowest tests (tests/test_cp8_history_launch_publish.py x4: 3.13, 2.86, 2.44, 0.93 s; test_negative_cash_not_calculable 1.50 s) spend their time in the launcher/handoff plumbing (cpos_launch.main, handoff_contract._checked_handoff, model/handoff._run_module, model/redact._spans) and in cpos_forecast._tables / cpos_periods; OWNED code is under 1% of the batch (cp2g tottime ~0.5 ms). Lane stopped: no OWNED hotspot. Cross-section follow-up: cpos_forecast._tables, cpos_periods.py `_number`, launcher/handoff.
+- Offline latency (o2): CP-2G fixture tests/fixtures/tdg_sol_high_2026_11_13, 4 forecast cases + test_breaks, direct calls. Validator rerun: 178.5 us IQR 6.1 per case. Candidate O1 (`_exact` with a prebuilt Context instead of a localcontext per call): -14.5% (152.7 us IQR 6.6), Impact 3, Confidence 3, Risk 5 (canonicalises every published CP-2G figure; reached by cpos_forecast and cpos_periods) -> score 1.8, REJECTED. The simple patch is also not exact under `_EXACT` for >80-digit or below-Etiny(80) inputs (unreachable today); an exact variant exists and scores the same. CP-2H and CP-8 latency not measured: no retained full submission fixture (building one would invent data).
+- Memory (o3): CP-2G fixture peak 61,156 B, retained 54,204 B (reproduced across fresh processes). Trial `Val` slots=True: retained -15.05%, peak -13.3%, no time gain; Impact 1, Confidence 3, Risk 5 (validator; finder said 3) -> score 0.6, REJECTED.
+- Work counts (o4): G39 ACCEPTED (validator rerun above). cp2h parsing: single pass, precompiled regexes, tiny inputs: no candidate.
+- Observation (pre-existing, not registered, reachability unverified): cp2g `_exact` silently rounds a default-context input above 80 significant digits (raw CP-1/CP-1D amounts reach it via `b.num`); identical before and after any patch considered.
