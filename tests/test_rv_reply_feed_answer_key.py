@@ -13,7 +13,7 @@ Readings of the plan that this key fixes (each is listed for the lead coordinato
   (P-6). A size that is not supplied is `{"missing": true}` and carries no text.
 - `maturity` is `{"text": <ISO date>}` and, when blank, `{"text": null, "reason": "maturity not
   stated"}` (the reply's existing form); `tenor` is null then.
-- An unknown Ranking word has the group "other" and its `seniority` as written (B-O2).
+- An unknown Ranking word keeps its own group and `seniority`, as written (B-O2, C-B-O2a).
 - A rating cell that is an error token is not supplied, so it has no " / " and gives `[]`.
 """
 
@@ -253,10 +253,10 @@ def test_a_ranking_word_maps_to_its_r15_26_seniority_group(
     assert item["seniorityGroup"] == group
 
 
-def test_an_unknown_ranking_word_is_other_and_stays_as_written(tmp_path: Path) -> None:
+def test_an_unknown_ranking_word_keeps_its_own_group_as_written(tmp_path: Path) -> None:
     item = _kestrel(tmp_path, telecoms={(LINE_17, "Ranking"): "Zzz Unknown"})[17]
     assert item["seniority"] == "Zzz Unknown"
-    assert item["seniorityGroup"] == "other"
+    assert item["seniorityGroup"] == "Zzz Unknown"
 
 
 def test_the_word_table_keeps_r15_26s_existing_words(tmp_path: Path) -> None:
