@@ -7,6 +7,7 @@ import { Modules } from "../Modules";
 import { entry, section, table } from "../overview/rows.fixture";
 import { leadProps } from "./fixtures/load";
 import { sectionsOf } from "./markdown.fixture";
+import { regionNamed } from "../regionQueries";
 
 afterEach(cleanup);
 
@@ -112,18 +113,19 @@ it("keeps unranked prose and leaves missing outlook horizons in place", () => {
       "Over the next 12 months to 24 months, funding matters.",
     ),
   ]);
-  const ranks = within(screen.getByRole("region", { name: "Ranked strengths and weaknesses" }));
+  const ranks = within(regionNamed("Ranked strengths and weaknesses")); // G-6
   fireEvent.click(ranks.getByText("Unranked findings"));
   expect(ranks.getByText("A located finding.")).toBeVisible();
-  const outlook = within(screen.getByRole("region", { name: "Outlook" }));
+  const outlook = within(regionNamed("Outlook")); // G-6
   const near = within(outlook.getByRole("region", { name: "12–24m" }));
   fireEvent.click(near.getByText("Read the outlook"));
   expect(near.getByText("Over the next 12 months to 24 months, funding matters.")).toBeVisible();
   expect(within(outlook.getByRole("region", { name: "3–5y" })).getByText("–")).toBeVisible();
-  expect(document.querySelectorAll("[id^=module-slot-]")).toHaveLength(4);
+  // G-6: the transmission slot read nothing, so it draws no card.
+  expect(document.querySelectorAll("[id^=module-slot-]")).toHaveLength(3); // G-6
 });
 
-it("keeps the template with gaps when the module states it could not assess the issuer", () => {
+it("draws no cards when the module states it could not assess the issuer", () => {
   credit([
     found,
     passage("Bottom line", 3, "Not assessable: the issuer files were not supplied."),
@@ -133,10 +135,10 @@ it("keeps the template with gaps when the module states it could not assess the 
       "Over the next 12 months to 24 months, an older draft expected stable funding.",
     ),
   ]);
-  expect(document.querySelectorAll("[id^=module-slot-]")).toHaveLength(4);
-  const outlook = within(screen.getByRole("region", { name: "Outlook" }));
-  expect(outlook.getByText("–")).toBeVisible();
-  expect(outlook.queryByText(/older draft/)).toBeNull();
+  // G-6: every slot read nothing, so no card is drawn and the older draft is not shown.
+  expect(document.querySelectorAll("[id^=module-slot-]")).toHaveLength(0); // G-6
+  expect(screen.queryByRole("region", { name: "Outlook" })).toBeNull(); // G-6
+  expect(screen.queryByText(/older draft/)).toBeNull();
 });
 
 const replay = readFileSync(
@@ -154,7 +156,7 @@ const cards = (name: string) =>
 
 /** Opens Records on the registers table whose title ends with the words for rows not ranked. */
 function unrankedRecord(title: string) {
-  const records = within(screen.getByRole("region", { name: "Statements and records" }));
+  const records = within(regionNamed("Statements and records")); // G-6
   fireEvent.click(records.getByRole("button", { name: "Show records" }));
   const kind = records.queryByRole("button", { name: /^Registers/ });
   if (kind) fireEvent.click(kind);
@@ -302,7 +304,7 @@ it("fills a typed card's credit effect only from the one filter row naming the s
 
 // H2: REF_CP-2 step 08 names "Short-term outlook: 12-24 months" and "Medium-term outlook: 3-5 years".
 const horizon = (name: string) =>
-  within(within(screen.getByRole("region", { name: "Outlook" })).getByRole("region", { name }));
+  within(within(regionNamed("Outlook")).getByRole("region", { name })); // G-6
 
 it.each([
   ["Over the next 12–24 months, near text.", "Over the next three to five years, later text."],
@@ -333,7 +335,7 @@ it("draws an outlook paragraph it cannot place beneath the horizons", () => {
     passage("Outlook and qualitative downside", 12, "Sector tailwinds are modest."),
     passage("Outlook and qualitative downside", 16, "Over the next 12 months, one year only."),
   ]);
-  const outlook = within(screen.getByRole("region", { name: "Outlook" }));
+  const outlook = within(regionNamed("Outlook")); // G-6
   for (const toggle of outlook.getAllByText("Other outlook passages")) fireEvent.click(toggle);
   expect(outlook.getByText("Sector tailwinds are modest.")).toBeVisible();
   expect(outlook.getByText("Over the next 12 months, one year only.")).toBeVisible();

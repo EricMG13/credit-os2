@@ -522,8 +522,8 @@ function peersSlot(lead: LeadProps) {
 }
 
 const peerSlots: readonly ModuleSlot[] = [
-  { id: "peer-range", title: "Peer range", label: "Peer range", read: rangeSlot },
-  { id: "peers", title: "Peers", label: "Peers", read: peersSlot },
+  { id: "peer-range", size: "chart", title: "Peer range", label: "Peer range", read: rangeSlot },
+  { id: "peers", size: "table", title: "Peers", label: "Peers", read: peersSlot },
 ];
 
 PeerBenchmarkLead.slots = peerSlots;

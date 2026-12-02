@@ -3,6 +3,7 @@ import { classifySections, evidencePath } from "../../../publishedReport";
 import { traceKey } from "../../../reportView";
 import { readableTitle } from "../../moduleRecordsModel";
 import { figureSource } from "../../overview/figureData";
+import type { BentoSize } from "@/components/kit/Bento";
 import type { LeadProps, ModuleSlot } from "../types";
 import { tableUnder } from "../kit/tables";
 import { CashLadderTile } from "./CashLadder";
@@ -14,7 +15,12 @@ import { MaturityTile } from "./Maturity";
 import { cashLadder, debtStack, earningsAgainstDebt } from "./foundationData";
 import { slotSections } from "./financialSlots";
 
-const slotCaption = (id: string, title: string) => ({ id, title, label: title });
+const slotCaption = (id: string, title: string, size: BentoSize) => ({
+  id,
+  title,
+  label: title,
+  size,
+});
 
 function prose(lead: LeadProps) {
   const written = new Set(
@@ -70,11 +76,11 @@ function prose(lead: LeadProps) {
 
 export const foundationSlots: readonly ModuleSlot[] = [
   {
-    ...slotCaption("gauges", "Credit gauges"),
+    ...slotCaption("gauges", "Credit gauges", "metric"),
     read: foundationGauges,
   },
   {
-    ...slotCaption("margins", "Margins and KPIs"),
+    ...slotCaption("margins", "Margins and KPIs", "table"),
     read: (lead) => {
       const data = readMargins(lead);
       return data
@@ -87,7 +93,7 @@ export const foundationSlots: readonly ModuleSlot[] = [
     },
   },
   {
-    ...slotCaption("earnings-debt", "Earnings and debt"),
+    ...slotCaption("earnings-debt", "Earnings and debt", "chart"),
     read: (lead) => {
       const data = earningsAgainstDebt(lead.entry);
       return data?.measures.length
@@ -103,7 +109,7 @@ export const foundationSlots: readonly ModuleSlot[] = [
     },
   },
   {
-    ...slotCaption("cash-conversion", "Cash conversion"),
+    ...slotCaption("cash-conversion", "Cash conversion", "list"),
     read: (lead) => {
       const data = cashLadder(lead.entry);
       return data
@@ -119,7 +125,7 @@ export const foundationSlots: readonly ModuleSlot[] = [
     },
   },
   {
-    ...slotCaption("debt-stack", "Debt stack"),
+    ...slotCaption("debt-stack", "Debt stack", "chart"),
     read: (lead) => {
       const data = debtStack(lead.entry);
       return data
@@ -132,7 +138,7 @@ export const foundationSlots: readonly ModuleSlot[] = [
     },
   },
   {
-    ...slotCaption("maturities", "Debt maturities"),
+    ...slotCaption("maturities", "Debt maturities", "chart"),
     read: (lead) => {
       const data = figureSource(lead.view, "CP-1", "Debt maturities", "Financial foundation");
       return data.state === "gap"
@@ -147,7 +153,7 @@ export const foundationSlots: readonly ModuleSlot[] = [
     },
   },
   {
-    ...slotCaption("findings", "Findings"),
+    ...slotCaption("findings", "Findings", "prose"),
     read: prose,
   },
 ];

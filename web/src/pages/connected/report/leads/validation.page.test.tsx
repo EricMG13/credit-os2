@@ -3,6 +3,7 @@ import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { fixtureEntry, sectionsOf } from "./markdown.fixture";
 import { renderValidationPage } from "./validation.fixture";
+import { regionNamed } from "../regionQueries";
 
 afterEach(cleanup);
 
@@ -28,7 +29,7 @@ const oldTracked = () =>
     identity,
   );
 
-const region = (name: string) => screen.getByRole("region", { name });
+const region = (name: string) => regionNamed(name); // G-6
 const records = () => within(region("Statements and records"));
 const navLabels = () =>
   within(screen.getByRole("list", { name: "On this page" }))

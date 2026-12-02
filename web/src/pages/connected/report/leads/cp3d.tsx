@@ -638,8 +638,14 @@ function impliedSlot(lead: LeadProps): ModuleSlotContent | null {
 const firstSentence = (text: string) => text.split(/(?<=[.!?])\s+(?=[A-Z])/u)[0] ?? text;
 
 const SLOTS: readonly ModuleSlot[] = [
-  { id: "yield-against-maturity", label: TITLE, title: TITLE, read: yieldSlot },
-  { id: "market-implied-default", label: DEFAULT, title: DEFAULT, read: impliedSlot },
+  { id: "yield-against-maturity", size: "chart", label: TITLE, title: TITLE, read: yieldSlot },
+  {
+    id: "market-implied-default",
+    size: "metric",
+    label: DEFAULT,
+    title: DEFAULT,
+    read: impliedSlot,
+  },
 ];
 
 /** CP-3D: where the market prices the issuer's debt, and what that implies. */

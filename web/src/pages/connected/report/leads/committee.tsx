@@ -571,18 +571,21 @@ function watchSlot(props: LeadProps): ModuleSlotContent | null {
 const SLOTS: readonly ModuleSlot[] = [
   {
     id: "committee-stance",
+    size: "prose",
     label: "Committee stance",
     title: "Committee stance",
     read: stanceSlot,
   },
   {
     id: "challenged-points",
+    size: "list",
     label: "Challenged points",
     title: "Challenged points",
     read: challengeSlot,
   },
   {
     id: "findings",
+    size: "prose",
     label: "Findings",
     title: "Findings",
     read: (props) =>
@@ -595,8 +598,8 @@ const SLOTS: readonly ModuleSlot[] = [
         "portfolio posture",
       ]),
   },
-  { id: "portfolio-limits", label: LIMITS, title: LIMITS, read: portfolioSlot },
-  { id: "decision-watch", label: WATCH, title: WATCH, read: watchSlot },
+  { id: "portfolio-limits", size: "table", label: LIMITS, title: LIMITS, read: portfolioSlot },
+  { id: "decision-watch", size: "list", label: WATCH, title: WATCH, read: watchSlot },
 ];
 
 /** The standalone lead shares its two decisions with the fixed Modules page. */

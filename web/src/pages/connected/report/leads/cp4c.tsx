@@ -463,11 +463,12 @@ function planSlot(lead: LeadProps): ModuleSlotContent | null {
 }
 
 const SLOTS: readonly ModuleSlot[] = [
-  { id: "allocation", label: "Allocation", title: TITLE, read: allocationSlot },
-  { id: "class-recovery", label: "Recovery", title: RECOVERY, read: recoverySlot },
-  { id: "plan-treatment", label: "Plan", title: "Plan treatment", read: planSlot },
+  { id: "allocation", size: "chart", label: "Allocation", title: TITLE, read: allocationSlot },
+  { id: "class-recovery", size: "table", label: "Recovery", title: RECOVERY, read: recoverySlot },
+  { id: "plan-treatment", size: "list", label: "Plan", title: "Plan treatment", read: planSlot },
   {
     id: "findings",
+    size: "prose",
     label: "Findings",
     title: "Findings",
     read: (lead) =>

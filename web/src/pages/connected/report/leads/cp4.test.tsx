@@ -3,6 +3,7 @@ import { afterEach, expect, it } from "vitest";
 import { markdownHandoff, tableLineOf } from "./lead.fixture";
 import { legalPage } from "./legal.fixture";
 import { sectionsOf } from "./markdown.fixture";
+import { headerRegion, regionNamed } from "../regionQueries";
 
 afterEach(cleanup);
 
@@ -129,16 +130,18 @@ function synthetic() {
   });
 }
 
-const region = (name: string) => within(screen.getByRole("region", { name }));
+const region = (name: string) => within(regionNamed(name)); // G-6
 
 it("holds the fixed slots and withholds the blocked module's threshold and maps", () => {
   render(legalPage(blockedEntry()));
   expect(
-    region("Legal & covenants").getAllByText(/no executed governing document available/).length,
+    within(headerRegion("Legal & covenants")).getAllByText(
+      /no executed governing document available/, // G-6
+    ).length,
   ).toBeGreaterThan(0);
-  expect(region("Covenant headroom").getByText("Value not available")).toBeInTheDocument();
-  expect(region("Legal entities").getByText("Value not available")).toBeInTheDocument();
-  expect(region("Intercreditor").getByText("Value not available")).toBeInTheDocument();
+  // G-6: slots that read nothing draw no card.
+  for (const name of ["Covenant headroom", "Legal entities", "Intercreditor"])
+    expect(screen.queryByRole("region", { name })).toBeNull(); // G-6
   expect(document.querySelector("[data-threshold]")).toBeNull();
 });
 
@@ -273,6 +276,7 @@ it("draws typed basket facts and keeps stated zero distinct from an unknown usag
 it("keeps the slot order with and without published baskets, thresholds and maps", () => {
   for (const entry of [synthetic(), handoff("## Findings\n\n### Bottom line\n\nThin.\n")]) {
     render(legalPage(entry));
+    // G-6: only the cards a handoff fills are drawn, each in its declared place.
     const names = [
       "Covenant headroom",
       "Baskets and capacity",
@@ -281,8 +285,8 @@ it("keeps the slot order with and without published baskets, thresholds and maps
       "Legal dates",
       "Findings",
       "Statements and records",
-    ];
-    const slots = names.map((name) => screen.getByRole("region", { name }));
+    ].filter((name) => screen.queryAllByRole("region", { name }).length > 0); // G-6
+    const slots = names.map((name) => regionNamed(name)); // G-6
     for (const [at, slot] of slots.entries()) {
       const next = slots[at + 1];
       if (next)
@@ -310,7 +314,7 @@ it("keeps the withheld headroom table accessible as written", () => {
 it("colours each map's edge type with a line swatch in its category colour", () => {
   render(legalPage(synthetic()));
   for (const name of ["Legal entities", "Intercreditor"]) {
-    const tile = screen.getByRole("region", { name });
+    const tile = regionNamed(name); // G-6
     expect(tile.querySelector("[data-map] svg [data-swatch=line]")).toHaveClass(
       "stroke-category-3",
     );
@@ -325,8 +329,7 @@ it("keys a map of several edge types with a legend of their words, in name order
   const made = synthetic();
   made.sections = sectionsOf(deep);
   render(legalPage(made));
-  const legend = screen
-    .getByRole("region", { name: "Intercreditor" })
+  const legend = regionNamed("Intercreditor") // G-6
     .querySelectorAll('[data-part="legend"] li');
   expect([...legend].map((item) => item.textContent)).toEqual(["Payment rank", "Security rank"]);
 });

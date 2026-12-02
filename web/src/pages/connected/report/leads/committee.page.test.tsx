@@ -9,6 +9,7 @@ import { Modules } from "../Modules";
 import { PortfolioBasisProvider } from "../PortfolioBasis";
 import { PublishedTraceProvider } from "../PublishedTrace";
 import { fixtureEntry, sectionsOf } from "./markdown.fixture";
+import { headerRegion, regionNamed } from "../regionQueries";
 
 const FIXTURE = (name: string) => path.resolve(import.meta.dirname, "fixtures", name);
 const REPLAY = "cp6_tdg_replay.md";
@@ -104,7 +105,7 @@ function renderPage(entry: OutputEntry, asOf = "2024-09-30", enablePortfolioBasi
   );
 }
 
-const region = (name: string) => within(screen.getByRole("region", { name }));
+const region = (name: string) => within(regionNamed(name)); // G-6
 const navLabels = () =>
   within(screen.getByRole("list", { name: "On this page" }))
     .getAllByRole("button")
@@ -188,7 +189,8 @@ it("keeps action, sizing and the evidence-validation objection distinct in the T
   expect(stanceButton).toHaveFocus();
   // G-8: the limitations are read in the header's source icon, not in a button on the page.
   const limitations = inspect(
-    region("Committee decision").getByRole("button", { name: /^Sources · \d+ gaps?$/ }),
+    within(headerRegion("Committee decision")) // G-6
+      .getByRole("button", { name: /^Sources · \d+ gaps?$/ }),
   );
   // G-8: the four limitations are listed in the pane, each word for word.
   for (const text of [
@@ -304,7 +306,8 @@ it("keeps the Northbridge synthetic handoff thin despite its sizing posture and 
   renderPage(synthetic(), "2025-03-31");
   expect(navLabels()).toEqual(ORDER);
   expect(screen.getByText("The synthetic issuer shows one observed item.")).toBeVisible();
-  expect(region("Committee stance").queryByText("Requires More Work")).toBeNull();
+  // G-6: the thin handoff fills no stance, so no stance card is drawn.
+  expect(screen.queryByRole("region", { name: "Committee stance" })).toBeNull(); // G-6
   const challenge = inspect(
     region("Challenged points").getByRole("button", { name: /sources.*gap/i }),
   );

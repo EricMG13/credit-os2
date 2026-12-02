@@ -8,6 +8,7 @@ import { sectionsOf } from "./markdown.fixture";
 import { renderSnapshotPage, SNAPSHOT_SHA } from "./shortSnapshot.fixture";
 import { readChangeScreen, readKeyFigures } from "./shortSnapshotData";
 import { ShortSnapshotLead } from "./shortSnapshot";
+import { regionNamed } from "../regionQueries";
 
 afterEach(cleanup);
 
@@ -242,7 +243,8 @@ describe("shortSnapshotData: accounting negatives", () => {
       "Operating margin: 18.4% in FY23, 17.2% in FY24",
     );
     fireEvent.click(
-      within(screen.getByRole("region", { name: "Key figures" })).getByRole("button", {
+      within(regionNamed("Key figures")).getByRole("button", {
+        // G-6
         name: "Table",
       }),
     );
@@ -322,12 +324,14 @@ describe("no source reference in what is drawn", () => {
       ),
     );
     fireEvent.click(
-      within(screen.getByRole("region", { name: "Key figures" })).getByRole("button", {
+      within(regionNamed("Key figures")).getByRole("button", {
+        // G-6
         name: "Table",
       }),
     );
     expect(document.body.textContent).not.toMatch(/TDG|10-K|page 45|C07|T4\.4/);
-    expect(screen.getByRole("region", { name: "Change screen" })).toHaveTextContent(
+    expect(regionNamed("Change screen")).toHaveTextContent(
+      // G-6
       "Detail is in Evidence.",
     );
   });
@@ -336,7 +340,7 @@ describe("no source reference in what is drawn", () => {
 describe("ShortSnapshotLead", () => {
   it("draws every figure, nothing hidden behind a count, prior to current where a year apart", () => {
     renderSnapshotPage(snapshot());
-    const tile = screen.getByRole("region", { name: "Key figures" });
+    const tile = regionNamed("Key figures"); // G-6
     // Nine rows, two of them pairs: seven figures, all drawn.
     expect(tile.querySelectorAll("li[data-figure]")).toHaveLength(7);
     expect(within(tile).queryByText(/more figures? (is|are)/)).toBeNull();
@@ -432,7 +436,8 @@ describe("ShortSnapshotLead", () => {
       screen.getAllByRole("button", { name: "Show sources for Total leverage, FY24" }),
     ).toHaveLength(1);
     fireEvent.click(
-      within(screen.getByRole("region", { name: "Key figures" })).getByRole("button", {
+      within(regionNamed("Key figures")).getByRole("button", {
+        // G-6
         name: "Table",
       }),
     );
@@ -440,17 +445,16 @@ describe("ShortSnapshotLead", () => {
     expect(document.body.textContent).not.toMatch(/Canonical data foundation|CP-1|CP-L10/);
   });
 
-  it("draws one plain gap tile when there is no key figures table", () => {
+  it("draws no key figures card when there is no key figures table", () => {
     renderSnapshotPage(snapshot(null));
-    const figures = within(screen.getByRole("region", { name: "Key figures" }));
-    fireEvent.click(figures.getByRole("button", { name: /sources.*gap/i }));
-    expect(screen.getByRole("dialog")).toHaveTextContent("not in this run");
-    expect(figures.queryByRole("img")).toBeNull();
+    // G-6: the slot read nothing; the header's source icon counts it.
+    expect(screen.queryByRole("region", { name: "Key figures" })).toBeNull(); // G-6
+    expect(screen.queryByRole("img")).toBeNull();
   });
 
   it("draws one figure from a one-row table", () => {
     renderSnapshotPage(snapshot([["Cash", "5", "FY2024", SOURCE]]));
-    const tile = screen.getByRole("region", { name: "Key figures" });
+    const tile = regionNamed("Key figures"); // G-6
     expect(tile.querySelectorAll("li[data-figure]")).toHaveLength(1);
   });
 
@@ -466,7 +470,7 @@ describe("ShortSnapshotLead", () => {
         ),
       ]),
     );
-    const tile = screen.getByRole("region", { name: "Change screen" });
+    const tile = regionNamed("Change screen"); // G-6
     const items = within(tile).getAllByRole("listitem");
     expect(items).toHaveLength(2);
     expect(items[0]).toHaveTextContent("1,050");
@@ -481,17 +485,16 @@ describe("ShortSnapshotLead", () => {
     const { unmount } = renderSnapshotPage(
       snapshot(FIGURES, [section("Screen", 40, table(41, ["Topic", "Notes"], [["A", "b"]]))]),
     );
-    const change = within(screen.getByRole("region", { name: "Change screen" }));
+    const change = within(regionNamed("Change screen")); // G-6
     fireEvent.click(change.getByRole("button", { name: /sources.*gap/i }));
     expect(screen.getByRole("dialog")).toHaveTextContent("could not read the change screen");
     unmount();
     renderSnapshotPage(snapshot());
-    expect(screen.getByRole("region", { name: "Change screen" })).toHaveTextContent(
-      "Value not available",
-    );
+    // G-6: an absent change screen draws no card.
+    expect(screen.queryByRole("region", { name: "Change screen" })).toBeNull(); // G-6
   });
 
-  it("holds the fixed slots without drawing blocked figures", () => {
+  it("draws no slot card for a blocked module and no blocked figures", () => {
     const blocked = entry(
       "CP-L10",
       [],
@@ -513,15 +516,9 @@ describe("ShortSnapshotLead", () => {
       ],
     );
     renderSnapshotPage(blocked);
-    expect(screen.getByRole("region", { name: "Key figures" })).toHaveTextContent(
-      "Value not available",
-    );
-    expect(screen.getByRole("region", { name: "Change screen" })).toHaveTextContent(
-      "Value not available",
-    );
-    expect(screen.getByRole("region", { name: "Findings" })).toHaveTextContent(
-      "Value not available",
-    );
+    // G-6: a blocked module's slots read nothing, so no card is drawn.
+    for (const name of ["Key figures", "Change screen", "Findings"])
+      expect(screen.queryByRole("region", { name })).toBeNull(); // G-6
   });
 
   it("says nothing derived, never names the module in a kicker, and draws none of the typed figures", () => {
@@ -584,7 +581,7 @@ This additional passage belongs in Records.
         .map((button) => button.textContent.trim()),
     ).toEqual(["Bottom line", "Key figures", "Change screen", "Findings", "Records"]);
     expect(screen.getByText("Synthetic fixture only. No issuer conclusion is made.")).toBeVisible();
-    const findings = within(screen.getByRole("region", { name: "Findings" }));
+    const findings = within(regionNamed("Findings")); // G-6
     // O-20: Key findings (lead-less) is drawn in full, so it has no summary to open.
     expect(findings.queryByText("Key findings", { selector: "summary" })).toBeNull();
     expect(findings.getByText("The synthetic figures test leverage and liquidity.")).toBeVisible();
@@ -598,7 +595,7 @@ This additional passage belongs in Records.
       findings.getByText("A real handoff with sourced values would be required."),
     ).toBeVisible();
     expect(screen.queryByText("This additional passage belongs in Records.")).toBeNull();
-    const records = within(screen.getByRole("region", { name: "Statements and records" }));
+    const records = within(regionNamed("Statements and records")); // G-6
     fireEvent.click(records.getByRole("button", { name: "Show records" }));
     expect(records.getByRole("link", { name: "Supplemental note" })).toBeVisible();
   });
@@ -618,15 +615,13 @@ This additional passage belongs in Records.
       ]),
     );
     expect(cell("Total leverage, FY24")).toHaveTextContent("6.10x");
-    expect(screen.getByRole("region", { name: "Change screen" })).toHaveTextContent(
-      "Value not available",
-    );
+    expect(screen.queryByRole("region", { name: "Change screen" })).toBeNull(); // G-6
     expect(document.body).not.toHaveTextContent(/Unpublished leverage|Unpublished change/);
   });
 
   it("opens each raw prior and current value against its exact row from Figure and Table", () => {
     renderSnapshotPage(snapshot());
-    const figures = within(screen.getByRole("region", { name: "Key figures" }));
+    const figures = within(regionNamed("Key figures")); // G-6
     expect(cell("Total leverage, FY24")).toHaveTextContent("6.10x");
     expect(cell("Total leverage, FY24")).toHaveTextContent("from 5.60x in FY23");
     expect(cell("Interest coverage, FY24")).toHaveTextContent("2.30x");

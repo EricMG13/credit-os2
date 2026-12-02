@@ -4,6 +4,7 @@ import type { OutputEntry } from "../../../publishedReport";
 import { Modules } from "../../Modules";
 import { entry, section, table } from "../../overview/rows.fixture";
 import { cp1Entry, leadProps } from "../fixtures/load";
+import { headerRegion, regionNamed } from "../../regionQueries";
 
 afterEach(cleanup);
 
@@ -41,10 +42,11 @@ const slots = [
   "module-slot-findings",
 ];
 
-it("keeps the CP-1 template identical across populated and sparse publications", () => {
+it("draws only the CP-1 cards a publication fills, in the template's order", () => {
   const first = render(foundation(cp1Entry()));
-  expect(visibleSlots()).toEqual(slots);
-  const earnings = screen.getByRole("region", { name: "Earnings and debt" });
+  // G-6: a slot that read nothing (here the margins) draws no card.
+  expect(visibleSlots()).toEqual(slots.filter((id) => id !== "module-slot-margins")); // G-6
+  const earnings = regionNamed("Earnings and debt"); // G-6
   expect(within(earnings).queryByText("Total debt / EBITDA", { exact: true })).toBeNull();
   expect(earnings.parentElement).toHaveAttribute("id", "module-slot-earnings-debt");
   expect(earnings.parentElement?.tagName).toBe("DIV");
@@ -59,11 +61,17 @@ it("keeps the CP-1 template identical across populated and sparse publications",
     ],
   );
   render(foundation(sparse));
-  expect(visibleSlots()).toEqual(slots);
-  const missing = within(screen.getByRole("region", { name: "Margins and KPIs" }));
-  expect(missing.getByText("–")).toBeVisible();
-  fireEvent.click(missing.getByRole("button", { name: /1 gap/ }));
-  expect(within(screen.getByRole("dialog")).getByText("not in this run")).toBeVisible();
+  expect(visibleSlots()).toEqual(["module-slot-gauges"]); // G-6
+  expect(screen.queryByRole("region", { name: "Margins and KPIs" })).toBeNull(); // G-6
+  // The header's source icon counts the unfilled slots; it does not draw them.
+  fireEvent.click(
+    within(headerRegion("Financial foundation")).getAllByRole("button", {
+      name: /^Sources · \d+ gaps$/,
+    })[0] as HTMLElement,
+  ); // G-6
+  expect(
+    within(screen.getByRole("dialog")).getByText(/Margins and KPIs: not in this run/),
+  ).toBeVisible(); // G-6
 });
 
 it("uses the typed observation and carries its missing reason without substituting older chart data", () => {
@@ -115,7 +123,7 @@ it("uses the typed observation and carries its missing reason without substituti
     ],
   );
   render(foundation(supplied));
-  const gauges = within(screen.getByRole("region", { name: "Credit gauges" }));
+  const gauges = within(regionNamed("Credit gauges")); // G-6
   expect(gauges.getByText("6.53x")).toBeVisible();
   // G-3: temperature is a dot with the band as its name, never the word Warm.
   expect(gauges.getByLabelText(/^warm: /)).toHaveAttribute("data-temperature", "warm");

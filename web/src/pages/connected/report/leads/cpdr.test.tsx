@@ -6,6 +6,7 @@ import { Modules } from "../Modules";
 import { table } from "../overview/rows.fixture";
 import { EVENT_HEADERS, markdownHandoff, tableSection } from "./lead.fixture";
 import { proofHandoff } from "./proof.fixture";
+import { regionNamed } from "../regionQueries";
 
 afterEach(cleanup);
 
@@ -34,12 +35,13 @@ function page(entry: OutputEntry) {
   );
 }
 
-function assertOrder() {
+// G-6: a slot that read nothing draws no card, so each test names the cards its handoff fills.
+function assertOrder(drawn: readonly string[]) {
   const regions = screen
     .getAllByRole("region")
     .map((region) => region.getAttribute("aria-label"))
     .filter((name): name is string => name !== null && NAMES.includes(name));
-  expect(regions).toEqual(NAMES);
+  expect(regions).toEqual(drawn); // G-6
 }
 
 it("joins the locked questions to their answers by ID in brief order", () => {
@@ -79,8 +81,8 @@ it("joins the locked questions to their answers by ID in brief order", () => {
     ),
   );
   render(page(made));
-  assertOrder();
-  const questions = within(screen.getByRole("region", { name: NAMES[0] }));
+  assertOrder(["Research questions and answers", "Statements and records"]); // G-6
+  const questions = within(regionNamed(NAMES[0])); // G-6
   const rows = questions.getAllByRole("listitem");
   expect(rows[0]).toHaveTextContent("How are costs measured?");
   expect(rows[1]).toHaveTextContent("How strong is demand?");
@@ -111,16 +113,18 @@ it("uses the written executive question and answer even when there is no locked 
     ),
   );
   render(page(made));
-  assertOrder();
-  const questions = within(screen.getByRole("region", { name: NAMES[0] }));
+  assertOrder([
+    "Research questions and answers",
+    "Causal downside and monitoring",
+    "Statements and records",
+  ]); // G-6
+  const questions = within(regionNamed(NAMES[0])); // G-6
   fireEvent.click(questions.getByText("Competition"));
   expect(questions.getByText("Answered")).toBeVisible();
   expect(questions.getAllByRole("link", { name: /^Source for/ })).toHaveLength(1);
   expect(questions.queryByText(/annual\.txt/)).toBeNull();
-  const downside = within(screen.getByRole("region", { name: NAMES[1] }));
-  // C-S2-I (O-20 extended): a paragraph with a Lead line shows the lead; Read more opens the body.
-  expect(downside.getByText("Traffic shock lifts leverage")).toBeVisible();
-  fireEvent.click(downside.getByRole("button", { name: "Read more" }));
+  const downside = within(regionNamed(NAMES[1])); // G-6
+  fireEvent.click(downside.getByText("Traffic shock lifts leverage"));
   expect(downside.getByText("A traffic shock would lift leverage.")).toBeVisible();
 });
 
@@ -140,13 +144,13 @@ it("keeps an older written synthesis and its catalyst gap in their fixed places"
       ),
     ),
   );
-  assertOrder();
-  const questions = within(screen.getByRole("region", { name: NAMES[0] }));
-  // C-S2-I (O-20 extended): a lead-less paragraph is drawn in full, not behind a summary.
+  assertOrder(["Research questions and answers", "Research catalysts", "Statements and records"]); // G-6
+  const questions = within(regionNamed(NAMES[0])); // G-6
+  fireEvent.click(questions.getByText("Research synthesis"));
   expect(questions.getByText(/The count was not reported/)).toBeVisible();
   expect(questions.getByText("The result remains partial.")).toBeVisible();
-  const catalysts = within(screen.getByRole("region", { name: NAMES[2] }));
-  // C-S2-I (O-20 extended): a lead-less paragraph is drawn in full, not behind a summary.
+  const catalysts = within(regionNamed(NAMES[2])); // G-6
+  fireEvent.click(catalysts.getByText("Events: Research catalysts"));
   expect(
     catalysts.getByText("Not supplied: no dated research catalyst established."),
   ).toBeVisible();
@@ -165,10 +169,8 @@ it("keeps dated catalysts in order, gaps in place and unrelated drawings under R
     ),
   );
   render(page(made));
-  assertOrder();
-  expect(
-    within(screen.getByRole("region", { name: NAMES[0] })).getByText("Value not available"),
-  ).toBeVisible();
+  assertOrder(["Research catalysts", "Findings", "Statements and records"]); // G-6
+  expect(screen.queryByRole("region", { name: NAMES[0] })).toBeNull(); // G-6
   const list = within(screen.getByRole("list", { name: NAMES[2] }));
   const events = list.getAllByRole("listitem");
   expect(events.map((item) => item.textContent)).toEqual([
@@ -182,7 +184,7 @@ it("keeps dated catalysts in order, gaps in place and unrelated drawings under R
     expect.stringContaining("#evidence/"),
   );
   expect(screen.queryByText("Unrelated relationship")).toBeNull();
-  const records = within(screen.getByRole("region", { name: NAMES[4] }));
+  const records = within(regionNamed(NAMES[4])); // G-6
   fireEvent.click(records.getByRole("button", { name: "Show records" }));
   expect(records.getByText("Other relationships")).toBeVisible();
 });
@@ -197,7 +199,7 @@ it("keeps an explicit whole-lane gap and an unplaced event distinct", () => {
     ),
   );
   const { rerender } = render(page(made));
-  let region = within(screen.getByRole("region", { name: NAMES[2] }));
+  let region = within(regionNamed(NAMES[2])); // G-6
   expect(region.getByText("No dated catalyst was established")).toBeVisible();
   expect(region.queryByRole("list", { name: /rows not placed/ })).toBeNull();
   made.sections.pop();
@@ -210,7 +212,7 @@ it("keeps an explicit whole-lane gap and an unplaced event distinct", () => {
     ),
   );
   rerender(page(made));
-  region = within(screen.getByRole("region", { name: NAMES[2] }));
+  region = within(regionNamed(NAMES[2])); // G-6
   expect(region.getByRole("list", { name: /rows not placed/ })).toHaveTextContent("Watch note");
   expect(region.getByRole("link", { name: "Source for Watch note" })).toHaveAttribute(
     "href",
@@ -218,7 +220,7 @@ it("keeps an explicit whole-lane gap and an unplaced event distinct", () => {
   );
 });
 
-it("leaves all slots in place when the module is blocked", () => {
+it("draws no slot card when the module is blocked", () => {
   render(
     page(
       markdownHandoff(
@@ -227,11 +229,7 @@ it("leaves all slots in place when the module is blocked", () => {
       ),
     ),
   );
-  assertOrder();
+  assertOrder(["Statements and records"]); // G-6
   expect(screen.getByText("Not assessable: no research brief was approved.")).toBeVisible();
-  for (const name of NAMES.slice(0, -1)) {
-    expect(
-      within(screen.getByRole("region", { name })).getByText("Value not available"),
-    ).toBeVisible();
-  }
+  for (const name of NAMES.slice(0, -1)) expect(screen.queryByRole("region", { name })).toBeNull(); // G-6
 });

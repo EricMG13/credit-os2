@@ -19,6 +19,9 @@ import { moduleState, traceKey, type ReportView } from "../reportView";
 import { CompanyProfile, companyProfileContent } from "./CompanyProfile";
 import { ModuleConfidence } from "./Confidence";
 import { leadFor } from "./leads";
+import { unfilledSlotRows } from "./leads/kit/unfilledSlots";
+import { readGaps } from "./gapReader";
+import { BentoGrid } from "@/components/kit/Bento";
 import type { LeadProps, ModuleSlot } from "./leads/types";
 import { LeadEvidence } from "./leads/kit/LeadFrame";
 import { framed, ModuleFigures, moduleFigures } from "./ModuleFigures";
@@ -33,6 +36,7 @@ import {
   type FrameModule,
 } from "./ModuleFrame";
 import { FixedSlot, ProseTiles } from "./ModuleProse";
+import { readModuleSlots } from "./moduleSlotRows";
 import { ModuleRecords } from "./ModuleRecords";
 import { ModuleStats } from "./ModuleStats";
 import { moduleRecords } from "./moduleRecordsModel";
@@ -79,6 +83,21 @@ function nextModule(view: ReportView, id: string): FrameModule | undefined {
   return order[order.findIndex((item) => item.id === id) + 1];
 }
 
+/**
+ * The gap reader's rows for the module header's source icon: the module's own, with its unfilled
+ * slots counted (never drawn). A one-module run record and view stand in, as the header's own read does.
+ */
+function headerGaps(
+  entry: OutputEntry,
+  pathway: string | null | undefined,
+  unfilled: ReturnType<typeof unfilledSlotRows>,
+) {
+  const module = entry.output.module;
+  const run = { pathway, modules: { [module]: {} } } as unknown as PublishedRun;
+  const view = { entries: [entry] } as unknown as ReportView;
+  return readGaps([entry], { module, unfilled, limitations: { view, run } });
+}
+
 /** Everything the page draws for one module output, read once per render. */
 function pageOf(props: LeadProps) {
   const { run, entry, snapshot } = props;
@@ -107,6 +126,9 @@ function pageOf(props: LeadProps) {
   const usedSections = fixed
     ? consumedSections(entry, fixed, frame, profileLines(entry, pathway), confidenceTrace)
     : undefined;
+  const gapRows = fixed
+    ? headerGaps(entry, run.pathway, unfilledSlotRows(entry.output.module, fixed))
+    : undefined;
   const unshownRows = fixed?.flatMap(({ filled }) => filled?.unshownRows ?? []);
   const records = fixed ? undefined : moduleRecords(entry, pathway);
   const hasRecords = Boolean(records?.tables.length || records?.evidence.length);
@@ -122,16 +144,10 @@ function pageOf(props: LeadProps) {
     fixed,
     usedSections,
     unshownRows,
+    gapRows,
     limitationNotes,
     confidenceTrace,
   };
-}
-
-function readModuleSlots(props: LeadProps, lead: ReturnType<typeof leadFor>) {
-  return lead?.slots?.map((slot) => ({
-    slot,
-    filled: props.entry.output.parseError ? null : slot.read(props),
-  }));
 }
 
 /** The exact fixed sections used when this module output is drawn. */
@@ -300,6 +316,7 @@ function ModulePage({
           pathway={run.pathway}
           basis={frame.basis}
           limitations={page.limitationNotes}
+          gapRows={page.gapRows}
           about={
             current.id === "CP-1A" ? (
               <CompanyProfile entry={entry} folder={run.folder} pathway={run.pathway} />
@@ -318,14 +335,13 @@ function ModulePage({
         />
         {fixed ? (
           <LeadEvidence.Provider value={evidencePath(run.folder, entry)}>
-            {fixed.map(({ slot, filled }) => (
-              <FixedSlot
-                key={slot.id}
-                slot={slot}
-                filled={filled}
-                href={evidencePath(run.folder, entry)}
-              />
-            ))}
+            <div className="min-w-0 empty:hidden lg:col-span-12">
+              <BentoGrid density="module" label={current.name}>
+                {fixed.map(({ slot, filled }) => (
+                  <FixedSlot key={slot.id} slot={slot} filled={filled} />
+                ))}
+              </BentoGrid>
+            </div>
           </LeadEvidence.Provider>
         ) : (
           <>
@@ -441,6 +457,14 @@ function UnavailableHandoff({
         owed={false}
         folder=""
         limitations={slots ? { items: [], basis: [] } : undefined}
+        gapRows={
+          slots
+            ? unfilledSlotRows(
+                current.id,
+                slots.map((slot) => ({ slot, filled: null })),
+              )
+            : undefined
+        }
       />
       <Tile
         span={next ? 8 : 12}
@@ -456,9 +480,6 @@ function UnavailableHandoff({
               : "No output was saved for this module."}
         </GapNote>
       </Tile>
-      {slots?.map((slot) => (
-        <FixedSlot key={slot.id} slot={slot} filled={null} />
-      ))}
       {slots && (
         <Tile
           id={ANCHOR.records}

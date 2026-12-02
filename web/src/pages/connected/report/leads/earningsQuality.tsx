@@ -516,6 +516,7 @@ function addBackSlot(lead: LeadProps) {
 const qualitySlots: readonly ModuleSlot[] = [
   {
     id: "leverage-ladder",
+    size: "chart",
     title: "Leverage ladder",
     label: "Leverage ladder",
     read: (lead) => {
@@ -528,7 +529,13 @@ const qualitySlots: readonly ModuleSlot[] = [
         : null;
     },
   },
-  { id: "add-backs", title: "Add-backs by support", label: "Add-backs", read: addBackSlot },
+  {
+    id: "add-backs",
+    size: "table",
+    title: "Add-backs by support",
+    label: "Add-backs",
+    read: addBackSlot,
+  },
 ];
 
 EarningsQualityLead.slots = qualitySlots;

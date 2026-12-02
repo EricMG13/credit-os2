@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, it } from "vitest";
 import { markdownHandoff } from "./lead.fixture";
 import { securityPage } from "./security.fixture";
+import { regionNamed } from "../regionQueries";
 
 afterEach(cleanup);
 
@@ -42,7 +43,8 @@ function plotTable() {
 it("pins the explicit issuer and separates peer and benchmark rows with exact signed deltas", () => {
   publish(COMPARISONS);
   const table = comparisons();
-  expect(screen.getByRole("region", { name: "Comparables table" })).toHaveAttribute(
+  expect(regionNamed("Comparables table")).toHaveAttribute(
+    // G-6
     "tabindex",
     "0",
   );
@@ -269,8 +271,8 @@ it("uses ruled placeholders as gaps with row traces", () => {
     undefined,
     `${instruments}\n| No instrument assessed | 2025-03-31 | ${Array(23).fill(unknown).join(" | ")} | Review basis | ${unknown} |\n`,
   );
-  const compare = screen.getByRole("region", { name: "Comparables" });
-  const matrix = screen.getByRole("region", { name: "Instrument matrix" });
+  const compare = regionNamed("Comparables"); // G-6
+  const matrix = regionNamed("Instrument matrix"); // G-6
   expect(within(compare).getByText("No market observations")).toBeVisible();
   expect(
     within(compare).getByRole("link", { name: "Source for No comparable assessed" }),
@@ -293,7 +295,7 @@ it("withholds marks when two issuer rows claim the same reference", () => {
 
 it("uses the instrument terms and shows the written decision and rationale once", () => {
   publish(COMPARISONS);
-  const matrix = screen.getByRole("region", { name: "Instrument matrix" });
+  const matrix = regionNamed("Instrument matrix"); // G-6
   for (const text of [
     "First lien",
     "EURIBOR 250 bp",
@@ -320,7 +322,7 @@ it("uses the instrument terms and shows the written decision and rationale once"
 
 it("keeps a price quote qualifier readable and its citation in the row trace", () => {
   publish(COMPARISONS, undefined, INSTRUMENTS.replace("| Bid |", "| Bid (quotes.pdf p.4) |"), true);
-  const matrix = screen.getByRole("region", { name: "Instrument matrix" });
+  const matrix = regionNamed("Instrument matrix"); // G-6
   expect(within(matrix).getByText("Bid price")).toBeInTheDocument();
   expect(matrix.textContent).not.toContain("quotes.pdf");
   fireEvent.click(within(matrix).getByRole("button", { name: /Show sources for Reference loan/ }));
@@ -335,7 +337,7 @@ it("draws coupons and yields at one place, from the written decimal text", () =>
     undefined,
     INSTRUMENTS.replace("Not supplied: floating rate | 250", "7.0500 | 250"),
   );
-  const matrix = screen.getByRole("region", { name: "Instrument matrix" });
+  const matrix = regionNamed("Instrument matrix"); // G-6
   expect(within(matrix).getByText("7.1%", { exact: true })).toBeInTheDocument();
   expect(within(comparisons()).getByText("(0.3%)", { exact: true })).toBeInTheDocument();
 });

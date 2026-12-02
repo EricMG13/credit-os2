@@ -104,6 +104,7 @@ export const ForwardLead = withDraws(function ForwardLead(lead: LeadProps) {
 const slots: readonly ModuleSlot[] = [
   {
     id: "forward-model",
+    size: "table",
     label: "Model",
     title: "Forward model",
     read: (lead) => ({
@@ -112,7 +113,7 @@ const slots: readonly ModuleSlot[] = [
       content: forwardWorkspace(lead),
     }),
   },
-  { id: "findings", label: "Findings", title: "Findings", read: findings },
+  { id: "findings", size: "prose", label: "Findings", title: "Findings", read: findings },
 ];
 
 ForwardLead.slots = slots.map((slot) => ({
