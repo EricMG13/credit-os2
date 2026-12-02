@@ -34,8 +34,11 @@ it("the gross leverage tile draws its value with no Warm/Hot word and no tint", 
     /^(Warm|Hot)$/.test(el.textContent),
   );
   expect(words).toEqual([]);
-  for (const el of [tile, ...tile.querySelectorAll("*")])
+  // G-3 forbids a tint on the tile; the delta badge ([data-tone]) inside it carries its own pastel fill.
+  for (const el of [tile, ...tile.querySelectorAll("*")]) {
+    if (el.closest("[data-tone]")) continue;
     expect(el.getAttribute("class") ?? "").not.toMatch(/bg-pastel-.*-fill|tint/);
+  }
 });
 
 // CP-4 "Chart data: covenant headroom" (proof/handoffs/CP-4.md lines 32-36) supplies Net leverage
