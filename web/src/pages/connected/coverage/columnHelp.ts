@@ -14,7 +14,8 @@ export function columnHelp(column: Column, market: Market | null | undefined): s
   if (column.id === "mkt:dm") {
     return "Marks count instruments of the same seniority, tenor, rating bucket and currency.";
   }
-  if (column.id === LIQUIDITY) return `${MEDIAN} c = computed: cash + undrawn committed facilities.`;
+  if (column.id === LIQUIDITY)
+    return `${MEDIAN} c = computed: cash + undrawn committed facilities.`;
   if (column.field === undefined || !column.numeric) return null;
   const bands = bandPhrases(column.fieldLabel ?? "", market);
   return bands === null

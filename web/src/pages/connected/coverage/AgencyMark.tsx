@@ -9,7 +9,10 @@ import { dateText, type AgencyRating } from "./model";
 export function AgencyMark({ item, stacked = false }: { item: AgencyRating; stacked?: boolean }) {
   return (
     <span
-      className={cx("inline-flex items-baseline gap-x-1.5", stacked ? "flex-col leading-tight" : "flex-wrap")}
+      className={cx(
+        "inline-flex items-baseline gap-x-1.5",
+        stacked ? "flex-col leading-tight" : "flex-wrap",
+      )}
       title={item.date === null ? "date not stated" : undefined}
     >
       <span className="inline-flex items-baseline gap-1">

@@ -15,13 +15,17 @@ describe("scatterHasFigures", () => {
   });
 
   it("is false with an instrument and no Coverage data figure", () => {
-    const data = build(["a"], [], { instruments: [instrument("a", 1, { dm: { text: "100", unit: "bps" } })] });
+    const data = build(["a"], [], {
+      instruments: [instrument("a", 1, { dm: { text: "100", unit: "bps" } })],
+    });
     expect(scatterHasFigures(data, rowsFor(data))).toBe(false);
   });
 
   it("is false where the only figure is a gap", () => {
     const gap = { ...fact("a", NET, "–", "x"), gap: true, at: null, reason: "not disclosed" };
-    const data = build(["a"], [gap], { instruments: [instrument("a", 1, { dm: { text: "100", unit: "bps" } })] });
+    const data = build(["a"], [gap], {
+      instruments: [instrument("a", 1, { dm: { text: "100", unit: "bps" } })],
+    });
     expect(scatterHasFigures(data, rowsFor(data))).toBe(false);
   });
 

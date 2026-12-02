@@ -71,7 +71,9 @@ export function recordOf(name: string, now: ScreenView): Omit<ScreenRecord, "id"
     columns: [...now.columns],
     sort: now.sort,
     filters: {
-      rating: filters.ratings.length ? { basis: filters.ratingBasis, values: [...filters.ratings] } : null,
+      rating: filters.ratings.length
+        ? { basis: filters.ratingBasis, values: [...filters.ratings] }
+        : null,
       sector: [...filters.sectors],
       tenor: [...filters.tenors],
       ranges: Object.fromEntries(
@@ -105,7 +107,11 @@ export function filtersOf(record: ScreenRecord, query: string): Filters {
     ranges: Object.fromEntries(
       Object.entries(filters.ranges).map(([key, range]) => [
         key,
-        { min: range.min ?? "", max: range.max ?? "", ...(range.unit === undefined ? {} : { unit: range.unit }) },
+        {
+          min: range.min ?? "",
+          max: range.max ?? "",
+          ...(range.unit === undefined ? {} : { unit: range.unit }),
+        },
       ]),
     ),
     trend: filters.trend,
@@ -115,7 +121,9 @@ export function filtersOf(record: ScreenRecord, query: string): Filters {
   };
 }
 
-export async function saveScreen(record: Omit<ScreenRecord, "id" | "owner">): Promise<ScreenRecord> {
+export async function saveScreen(
+  record: Omit<ScreenRecord, "id" | "owner">,
+): Promise<ScreenRecord> {
   const response = await fetch(SCREENS_ADDRESS, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

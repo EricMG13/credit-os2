@@ -71,7 +71,9 @@ describe("answer key", () => {
     },
   );
   it.each(cases.tooltip as TooltipCase[])("marketTooltip $distance of $count", (c) => {
-    expect(marketTooltip(c.distance, c.count, c.seniority, c.tenor, c.bucket, "bps", c.seniorityGroup)).toBe(c.expect);
+    expect(
+      marketTooltip(c.distance, c.count, c.seniority, c.tenor, c.bucket, "bps", c.seniorityGroup),
+    ).toBe(c.expect);
   });
 });
 
@@ -96,9 +98,14 @@ describe("properties", () => {
   it("sum is independent of order", () => {
     fc.assert(
       fc.property(
-        fc.array(decimal, { minLength: 1, maxLength: 8 }).chain((xs) =>
-          fc.tuple(fc.constant(xs), fc.shuffledSubarray(xs, { minLength: xs.length, maxLength: xs.length })),
-        ),
+        fc
+          .array(decimal, { minLength: 1, maxLength: 8 })
+          .chain((xs) =>
+            fc.tuple(
+              fc.constant(xs),
+              fc.shuffledSubarray(xs, { minLength: xs.length, maxLength: xs.length }),
+            ),
+          ),
         ([xs, shuffled]) => {
           expect(sum(shuffled)).toBe(sum(xs));
         },
@@ -290,12 +297,22 @@ describe("median properties", () => {
   });
 });
 
-const T = { seniority: "1L", tenor: "3 to 5 years", bucket: "B", currency: "USD", measure: "yield" };
+const T = {
+  seniority: "1L",
+  tenor: "3 to 5 years",
+  bucket: "B",
+  currency: "USD",
+  measure: "yield",
+};
 const mk = (key: string, value: string): MarketPoint => ({ ...T, key, value });
 
 describe("a yield is read as written (R15-17)", () => {
   it("5.40% / 6.02% / 6.64% give median 6.02 and a distance of +62bps", () => {
-    const g = marketGroup([mk("a", "5.40%"), mk("b", "6.02%"), mk("c", "6.64%")], T, "%") as MarketGroup;
+    const g = marketGroup(
+      [mk("a", "5.40%"), mk("b", "6.02%"), mk("c", "6.64%")],
+      T,
+      "%",
+    ) as MarketGroup;
     expect(g.median).toBe("6.02");
     expect(g.members.map((m) => m.distance)).toEqual(["-0.62", "0", "0.62"]);
     expect(marketTooltip("0.62", 3, "1L", "3 to 5 years", "B", "%")).toBe(
@@ -323,7 +340,10 @@ describe("a yield is read as written (R15-17)", () => {
 
 describe("a distance that rounds to nothing is not drawn as zero (R15-19)", () => {
   it("DM 140 / 140.25 / 180: 140 is below the median by less than 1bps", () => {
-    const pts = [mk("a", "140"), mk("b", "140.25"), mk("c", "180")].map((p) => ({ ...p, measure: "DM" }));
+    const pts = [mk("a", "140"), mk("b", "140.25"), mk("c", "180")].map((p) => ({
+      ...p,
+      measure: "DM",
+    }));
     const g = marketGroup(pts, { ...T, measure: "DM" }) as MarketGroup;
     expect(g.median).toBe("140.25");
     const a = g.members[0] as MarketGroup["members"][number];
@@ -334,11 +354,16 @@ describe("a distance that rounds to nothing is not drawn as zero (R15-19)", () =
     expect(marketTooltip("0.25", 3, "1L", "3 to 5 years", "B")).toBe(
       "+<1bps vs median of 3 (1L · 3–5y · B), computed",
     );
-    expect(marketTooltip("0", 3, "1L", "3 to 5 years", "B")).toBe("0bps vs median of 3 (1L · 3–5y · B), computed");
+    expect(marketTooltip("0", 3, "1L", "3 to 5 years", "B")).toBe(
+      "0bps vs median of 3 (1L · 3–5y · B), computed",
+    );
   });
   it("a fitted point 0.4bps off the line is worded as less than 1bps, a true zero stays on the line", () => {
     const ys = ["100", "200", "300", "400.4", "500", "600"];
-    const fit = fitLine(ys.map((y, i) => ({ key: `k${String(i)}`, x: String(i + 1), y })), "bps") as Fit;
+    const fit = fitLine(
+      ys.map((y, i) => ({ key: `k${String(i)}`, x: String(i + 1), y })),
+      "bps",
+    ) as Fit;
     const words = fit.distances.map((d) => d.words);
     expect(words.includes("on the line")).toBe(false);
     expect(words.every((w) => /^less than 1bps (above|below) line$/.test(w))).toBe(true);
@@ -347,7 +372,10 @@ describe("a distance that rounds to nothing is not drawn as zero (R15-19)", () =
       expect(d.exact).toMatch(/^-?\d+\/\d+$/);
     }
     expect(fit.distances[3]?.words).toBe("less than 1bps above line");
-    const exact = fitLine([1, 2, 3, 4, 5].map((x) => ({ key: `e${String(x)}`, x: String(x), y: String(x * 100) })), "bps") as Fit;
+    const exact = fitLine(
+      [1, 2, 3, 4, 5].map((x) => ({ key: `e${String(x)}`, x: String(x), y: String(x * 100) })),
+      "bps",
+    ) as Fit;
     expect(exact.distances.map((d) => d.words)).toEqual(Array<string>(5).fill("on the line"));
     expect(lineWords("0", "-1/4")).toBe("less than 1bps below line");
     expect(lineWords("0", "1/4")).toBe("less than 1bps above line");
@@ -357,14 +385,20 @@ describe("a distance that rounds to nothing is not drawn as zero (R15-19)", () =
 
 describe("plain-object lookups ignore Object.prototype (R15-19)", () => {
   it("a tenor named toString is printed as written", () => {
-    expect(marketTooltip("5", 3, "1L", "toString", "B")).toBe("+5bps vs median of 3 (1L · toString · B), computed");
+    expect(marketTooltip("5", 3, "1L", "toString", "B")).toBe(
+      "+5bps vs median of 3 (1L · toString · B), computed",
+    );
   });
 });
 
 describe("the line is drawn from its exact coefficients (R15-30)", () => {
   // Hand key: x 1000..5000, y 10,10,10,10,11 (bps): slope 2000/1e7 = 1/5000, intercept 10.2 - 3000/5000 = 48/5,
   // R2 = (2000^2/1e7)/0.8 = 0.5; distances 1/5, 0, -1/5, -2/5, 2/5 bps from y - (9.6 + x/5000).
-  const pts = [10, 10, 10, 10, 11].map((y, i) => ({ key: `k${String(i)}`, x: String((i + 1) * 1000), y: String(y) }));
+  const pts = [10, 10, 10, 10, 11].map((y, i) => ({
+    key: `k${String(i)}`,
+    x: String((i + 1) * 1000),
+    y: String(y),
+  }));
   it("returns exact slope and intercept beside the two-place text", () => {
     const fit = fitLine(pts, "bps") as Fit;
     expect(fit.slope).toBe("0");
@@ -381,7 +415,11 @@ describe("the line is drawn from its exact coefficients (R15-30)", () => {
     expect(drawnCoefficient("9.6", "48/5")).toBe("9.6");
   });
   it("drawn residuals from the exact coefficients equal the returned distances", () => {
-    const wide = [1200, 2500, 4000, 8000, 15000].map((x, i) => ({ key: `w${String(i)}`, x: String(x), y: ["450", "380", "300", "260", "180"][i] as string }));
+    const wide = [1200, 2500, 4000, 8000, 15000].map((x, i) => ({
+      key: `w${String(i)}`,
+      x: String(x),
+      y: ["450", "380", "300", "260", "180"][i] as string,
+    }));
     const fit = fitLine(wide, "bps") as Fit;
     const value = (f: string) => {
       const [n, d] = f.split("/");
@@ -389,7 +427,9 @@ describe("the line is drawn from its exact coefficients (R15-30)", () => {
     };
     wide.forEach((p, i) => {
       const drawn = Number(p.y) - (value(fit.interceptExact) + value(fit.slopeExact) * Number(p.x));
-      expect(Math.abs(Math.round(drawn) - Number((fit.distances[i] as { distance: string }).distance))).toBeLessThanOrEqual(1);
+      expect(
+        Math.abs(Math.round(drawn) - Number((fit.distances[i] as { distance: string }).distance)),
+      ).toBeLessThanOrEqual(1);
     });
   });
 });

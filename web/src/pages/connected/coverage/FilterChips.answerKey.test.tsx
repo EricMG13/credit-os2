@@ -6,14 +6,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { FilterChips } from "./FilterChips";
-import {
-  BUCKETS,
-  groupOf,
-  NO_FILTERS,
-  rowsOf,
-  type Filters,
-  type Reply,
-} from "./model";
+import { BUCKETS, groupOf, NO_FILTERS, rowsOf, type Filters, type Reply } from "./model";
 import { build, CASH, fact, NET, UNDRAWN } from "./replyFixture";
 
 afterEach(cleanup);
@@ -32,7 +25,15 @@ function draw(data: Reply, options: Options, start: Filters = NO_FILTERS) {
   function Harness() {
     const [filters, setFilters] = useState<Filters>(start);
     seen.filters = filters;
-    return <FilterChips data={data} rows={rows} filters={filters} onChange={setFilters} options={options} />;
+    return (
+      <FilterChips
+        data={data}
+        rows={rows}
+        filters={filters}
+        onChange={setFilters}
+        options={options}
+      />
+    );
   }
   const view = render(<Harness />);
   return { ...view, seen };
@@ -138,7 +139,9 @@ describe("K3-2 and M5: Sector and Pathway are drawn when they have options or fi
     expect(sector).toHaveAttribute("aria-haspopup", "dialog");
     expect(chips()).toHaveLength(12);
     expect(chips()[1]).toBe(sector);
-    expect(removals().map((button) => button.getAttribute("aria-label"))).toEqual(["Remove filter Sector"]);
+    expect(removals().map((button) => button.getAttribute("aria-label"))).toEqual([
+      "Remove filter Sector",
+    ]);
     fireEvent.click(screen.getByRole("button", { name: "Remove filter Sector" }));
     expect(seen.filters).toEqual(NO_FILTERS);
     expect(screen.queryByRole("button", { name: /^Sector/ })).toBeNull();
@@ -184,7 +187,9 @@ describe("K3-4: Liquidity keeps its unit (R16-10)", () => {
     const { chip, dialog } = await open("Liquidity");
     expect(dialog).toHaveAccessibleName("Liquidity");
     // Coverage.panel.test.tsx:510
-    const input = within(dialog).getByLabelText("Liquidity: cash + undrawn, computed (US$m) minimum");
+    const input = within(dialog).getByLabelText(
+      "Liquidity: cash + undrawn, computed (US$m) minimum",
+    );
     fireEvent.change(input, { target: { value: "500" } });
     expect(seen.filters.ranges.liquidity).toEqual({ min: "500", max: "", unit: "US$m" });
     await close(dialog, chip);
@@ -219,7 +224,9 @@ describe("K3-6: a news failure is drawn (R16-29)", () => {
   it("the News editor holds a disabled checkbox and the reply's own words", async () => {
     draw({ ...one(), newsError: "news unavailable" }, OPTIONS);
     const { dialog } = await open("News");
-    expect(within(dialog).getByRole("checkbox", { name: "Stories in the last 7 days" })).toBeDisabled();
+    expect(
+      within(dialog).getByRole("checkbox", { name: "Stories in the last 7 days" }),
+    ).toBeDisabled();
     expect(dialog.textContent).toContain("news unavailable");
   });
 

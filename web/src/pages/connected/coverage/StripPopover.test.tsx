@@ -9,7 +9,9 @@ it("tints a button that stands for something in force", () => {
       <p>body</p>
     </StripPopover>,
   );
-  expect(screen.getByRole("button", { name: "Rating: BB" }).className).toContain("bg-surface-selected");
+  expect(screen.getByRole("button", { name: "Rating: BB" }).className).toContain(
+    "bg-surface-selected",
+  );
 });
 
 it("leaves an idle button untinted", () => {
@@ -18,7 +20,9 @@ it("leaves an idle button untinted", () => {
       <p>body</p>
     </StripPopover>,
   );
-  expect(screen.getByRole("button", { name: "Rating" }).className).not.toContain("bg-surface-selected");
+  expect(screen.getByRole("button", { name: "Rating" }).className).not.toContain(
+    "bg-surface-selected",
+  );
 });
 
 it("Q-M1: an idle button draws small text in the strong small-text colour, never secondary or tertiary", () => {

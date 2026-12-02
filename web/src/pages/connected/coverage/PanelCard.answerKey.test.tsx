@@ -4,7 +4,12 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useReducer } from "react";
 import { BentoGrid } from "@/components/kit/Bento";
-import { initialLayout, layoutOrder, layoutReducer, type PanelId } from "../coverageBento/layoutModel";
+import {
+  initialLayout,
+  layoutOrder,
+  layoutReducer,
+  type PanelId,
+} from "../coverageBento/layoutModel";
 import { PanelCard } from "./PanelCard";
 
 afterEach(cleanup);
@@ -42,7 +47,9 @@ const press = (name: string | RegExp) => {
 const collapseButtons = () => screen.queryAllByRole("button", { name: /^Collapse/ });
 /** The aria-label of each card: the direct children of the grid's region, in DOM order. */
 const cards = () =>
-  [...screen.getByRole("region", { name: "Coverage" }).children].map((node) => node.getAttribute("aria-label"));
+  [...screen.getByRole("region", { name: "Coverage" }).children].map((node) =>
+    node.getAttribute("aria-label"),
+  );
 
 it("1. a card is a region with a level-2 heading, an Expand button and a Compact / Detailed group", () => {
   render(<Harness />);
@@ -83,7 +90,10 @@ it("3. expanding another card collapses the first, with one Collapse at a time, 
   render(<Harness />);
   press(`Expand ${SCATTER}`);
   press(`Expand ${TREND}`);
-  expect(screen.getByRole("button", { name: `Expand ${SCATTER}` })).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByRole("button", { name: `Expand ${SCATTER}` })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
   expect(collapseButtons()).toHaveLength(1);
   expect(collapseButtons()[0]).toHaveAccessibleName(`Collapse ${TREND}`);
   expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: TREND }));
@@ -101,12 +111,16 @@ it("4. collapsing returns focus to the card's own button, now Expand", () => {
 it("5. a depth chip changes that card only and expands nothing", () => {
   render(<Harness />);
   const scatter = screen.getByRole("radiogroup", { name: `${SCATTER} depth` });
-  const detailed = [...scatter.querySelectorAll<HTMLElement>('[role="radio"]')].find((node) => node.textContent === "Detailed");
+  const detailed = [...scatter.querySelectorAll<HTMLElement>('[role="radio"]')].find(
+    (node) => node.textContent === "Detailed",
+  );
   if (!detailed) throw new Error("no Detailed chip");
   fireEvent.click(detailed);
   expect(detailed).toBeChecked();
   const trend = screen.getByRole("radiogroup", { name: `${TREND} depth` });
-  const compact = [...trend.querySelectorAll<HTMLElement>('[role="radio"]')].find((node) => node.textContent === "Compact");
+  const compact = [...trend.querySelectorAll<HTMLElement>('[role="radio"]')].find(
+    (node) => node.textContent === "Compact",
+  );
   expect(compact).toBeChecked();
   expect(collapseButtons()).toHaveLength(0);
   expect(cards()).toEqual([SCATTER, TREND]);

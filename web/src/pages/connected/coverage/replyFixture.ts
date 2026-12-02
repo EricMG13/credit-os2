@@ -18,23 +18,58 @@ export function fact(
   group: string | null = GROUP,
 ): Fact {
   return {
-    field, issuer, run: `${issuer}-run`, period, row: null, text, at: Number(text), unit,
-    line: 1, output: "o", sha256: SHA, ...(group ? { group } : {}),
+    field,
+    issuer,
+    run: `${issuer}-run`,
+    period,
+    row: null,
+    text,
+    at: Number(text),
+    unit,
+    line: 1,
+    output: "o",
+    sha256: SHA,
+    ...(group ? { group } : {}),
   };
 }
 
 type Instrument = NonNullable<Coverage["market"]>["instruments"][number];
-export function instrument(issuer: string, line: number, over: Partial<Instrument> = {}): Instrument {
+export function instrument(
+  issuer: string,
+  line: number,
+  over: Partial<Instrument> = {},
+): Instrument {
   return {
-    issuer, line, instrument: `${issuer} ${String(line)}`, seniority: "1L", seniorityGroup: "1L", currency: "USD",
-    maturity: { text: "2030-06-30" }, tenor: "3 to 5 years", ratings: [], composite: "B", compositeBucket: "B",
-    computed: true, price: { missing: true }, size: { text: "500" }, yield: { missing: true, unit: "%" },
-    dm: { missing: true, unit: "bps" }, spread: { missing: true, unit: "bps" }, ...over,
+    issuer,
+    line,
+    instrument: `${issuer} ${String(line)}`,
+    seniority: "1L",
+    seniorityGroup: "1L",
+    currency: "USD",
+    maturity: { text: "2030-06-30" },
+    tenor: "3 to 5 years",
+    ratings: [],
+    composite: "B",
+    compositeBucket: "B",
+    computed: true,
+    price: { missing: true },
+    size: { text: "500" },
+    yield: { missing: true, unit: "%" },
+    dm: { missing: true, unit: "bps" },
+    spread: { missing: true, unit: "bps" },
+    ...over,
   };
 }
 
 export type Rating = NonNullable<Coverage["market"]>["issuers"][string];
-const NR: Rating = { composite: "NR", bucket: "NR", source: null, instrument: null, agencies: [], unmapped: [] };
+const NR: Rating = {
+  composite: "NR",
+  bucket: "NR",
+  source: null,
+  instrument: null,
+  agencies: [],
+  unmapped: [],
+};
 
 export type Options = {
   instruments?: Instrument[];
@@ -49,10 +84,28 @@ export function build(keys: string[], facts: Fact[], options: Options = {}): Cov
   const issuers: Issuer[] = keys.map((key) => ({
     key,
     name: `Issuer ${key.toUpperCase()}`,
-    sector: options.sectors && key in options.sectors ? (options.sectors[key] ?? null) : "Aerospace",
-    runs: [{ key: `${key}-run`, folder: `${key}-folder`, asOf: "2024-09-30", pathway: "p", pathwayTitle: "Full credit assessment", cells: {}, other: [] }],
+    sector:
+      options.sectors && key in options.sectors ? (options.sectors[key] ?? null) : "Aerospace",
+    runs: [
+      {
+        key: `${key}-run`,
+        folder: `${key}-folder`,
+        asOf: "2024-09-30",
+        pathway: "p",
+        pathwayTitle: "Full credit assessment",
+        cells: {},
+        other: [],
+      },
+    ],
   }));
-  const field = (id: string, module: string, label: string) => ({ id, module, group: "Coverage data", label, kind: "number" as const, series: "period" as const });
+  const field = (id: string, module: string, label: string) => ({
+    id,
+    module,
+    group: "Coverage data",
+    label,
+    kind: "number" as const,
+    series: "period" as const,
+  });
   return {
     columns: [],
     issuers,
@@ -67,15 +120,28 @@ export function build(keys: string[], facts: Fact[], options: Options = {}): Cov
     ],
     facts,
     periodGroups: {
-      groups: [{
-        id: GROUP, kind: "FY", year: 2024, quarter: 3, label: `FY · Q3-24 (${String(keys.length)} issuers)`, issuerCount: keys.length,
-        members: keys.map((key) => ({ issuer: key, name: `Issuer ${key.toUpperCase()}`, period: "FY2024", end: "2024-09-30" })),
-      }],
+      groups: [
+        {
+          id: GROUP,
+          kind: "FY",
+          year: 2024,
+          quarter: 3,
+          label: `FY · Q3-24 (${String(keys.length)} issuers)`,
+          issuerCount: keys.length,
+          members: keys.map((key) => ({
+            issuer: key,
+            name: `Issuer ${key.toUpperCase()}`,
+            period: "FY2024",
+            end: "2024-09-30",
+          })),
+        },
+      ],
       leftOut: [],
       opens: GROUP,
     },
     market: {
-      readAt: "2026-12-01T12:00:00+00:00", stale: false,
+      readAt: "2026-12-01T12:00:00+00:00",
+      stale: false,
       bands: { leverage: [5.5, 7], cover: [2.5, 2], fcf_debt: [5, 0] },
       instruments: options.instruments ?? [],
       issuers: Object.fromEntries(keys.map((key) => [key, options.ratings?.[key] ?? NR])),

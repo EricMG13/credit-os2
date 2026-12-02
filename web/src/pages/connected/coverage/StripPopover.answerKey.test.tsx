@@ -28,26 +28,33 @@ it("is a button reading its label, with a dialog popup, closed", () => {
 it.each([
   ["named by its label", undefined, "Net leverage"],
   ["named by `name`", "Issuers with no end date", "2 with no end date"],
-])("pressed, a dialog %s holds the children; Escape removes it and returns focus", async (_case, name, label) => {
-  render(
-    <StripPopover label={label} name={name}>
-      <ul>
-        <li>Issuer Y</li>
-        <li>Issuer Z</li>
-      </ul>
-    </StripPopover>,
-  );
-  const button = screen.getByRole("button", { name: label });
-  act(() => {
-    button.focus();
-  });
-  fireEvent.click(button);
-  const dialog = await screen.findByRole("dialog", { name: name ?? label });
-  expect(within(dialog).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Issuer Y", "Issuer Z"]);
-  expect(button).toHaveAttribute("aria-expanded", "true");
-  fireEvent.keyDown(dialog, { key: "Escape" });
-  await tick();
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(button).toHaveAttribute("aria-expanded", "false");
-  expect(document.activeElement).toBe(button);
-});
+])(
+  "pressed, a dialog %s holds the children; Escape removes it and returns focus",
+  async (_case, name, label) => {
+    render(
+      <StripPopover label={label} name={name}>
+        <ul>
+          <li>Issuer Y</li>
+          <li>Issuer Z</li>
+        </ul>
+      </StripPopover>,
+    );
+    const button = screen.getByRole("button", { name: label });
+    act(() => {
+      button.focus();
+    });
+    fireEvent.click(button);
+    const dialog = await screen.findByRole("dialog", { name: name ?? label });
+    expect(
+      within(dialog)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Issuer Y", "Issuer Z"]);
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await tick();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(document.activeElement).toBe(button);
+  },
+);

@@ -44,7 +44,11 @@ type Props = {
   filters: Filters;
   onChange: (next: Filters) => void;
   /** The values each filter offers, from the issuers of the chosen group. */
-  options: { ratings: readonly string[]; sectors: readonly string[]; pathways: readonly { id: string; title: string }[] };
+  options: {
+    ratings: readonly string[];
+    sectors: readonly string[];
+    pathways: readonly { id: string; title: string }[];
+  };
 };
 
 type Kind = {
@@ -168,35 +172,63 @@ function rangeKinds({ data, rows, filters, onChange }: Props): Kind[] {
     const onBound = (side: "min" | "max", value: string) => {
       const now = filters.ranges[key] ?? { min: "", max: "" };
       // A money or percent range records the unit its bounds were typed in (R16-10).
-      const saved = key === "dm" || key === "spread" || key === "yield" ? undefined : savedRangeUnit(rangeUnit(data, rows, key));
+      const saved =
+        key === "dm" || key === "spread" || key === "yield"
+          ? undefined
+          : savedRangeUnit(rangeUnit(data, rows, key));
       onChange({
         ...filters,
-        ranges: { ...filters.ranges, [key]: { ...now, [side]: value, ...(saved === undefined ? {} : { unit: saved }) } },
+        ranges: {
+          ...filters.ranges,
+          [key]: { ...now, [side]: value, ...(saved === undefined ? {} : { unit: saved }) },
+        },
       });
     };
     return {
       kind,
       summary: rangeSummary(filters.ranges[key], unit),
-      reset: (current) => ({ ranges: Object.fromEntries(Object.entries(current.ranges).filter(([id]) => id !== key)) }),
+      reset: (current) => ({
+        ranges: Object.fromEntries(Object.entries(current.ranges).filter(([id]) => id !== key)),
+      }),
       offered: true,
       editor: <RangeEditor name={name} range={filters.ranges[key]} onBound={onBound} />,
     };
   });
 }
 
-function TrendEditor({ data, filters, set }: { data: Reply; filters: Filters; set: (change: Partial<Filters>) => void }) {
+function TrendEditor({
+  data,
+  filters,
+  set,
+}: {
+  data: Reply;
+  filters: Filters;
+  set: (change: Partial<Filters>) => void;
+}) {
   const trend = filters.trend;
   const names = fieldNames(data);
   const numeric = dataFields(data).filter((item) => item.kind === "number");
-  const chosenOutside = trend && !numeric.some((item) => item.id === trend.field) ? [{ value: trend.field, label: names.get(trend.field) ?? `Field ${NOT_IN_DATA}` }] : [];
+  const chosenOutside =
+    trend && !numeric.some((item) => item.id === trend.field)
+      ? [{ value: trend.field, label: names.get(trend.field) ?? `Field ${NOT_IN_DATA}` }]
+      : [];
   return (
     <>
       <SelectMenu
         label="Trend measure"
         value={trend?.field ?? ANY}
-        options={[{ value: ANY, label: "Any" }, ...numeric.map((item) => ({ value: item.id, label: names.get(item.id) ?? item.label })), ...chosenOutside]}
+        options={[
+          { value: ANY, label: "Any" },
+          ...numeric.map((item) => ({ value: item.id, label: names.get(item.id) ?? item.label })),
+          ...chosenOutside,
+        ]}
         onChange={(field) => {
-          set({ trend: field === ANY ? null : { field, span: trend?.span ?? "YoY", word: trend?.word ?? "worse" } });
+          set({
+            trend:
+              field === ANY
+                ? null
+                : { field, span: trend?.span ?? "YoY", word: trend?.word ?? "worse" },
+          });
         }}
       />
       {trend && (
@@ -229,7 +261,10 @@ function kindsOf(props: Props): Kind[] {
   const ranges = rangeKinds(props);
   const trend = filters.trend;
   const titles = new Map(options.pathways.map(({ id, title }) => [id, title]));
-  const pathways = withChosen(options.pathways.map(({ id }) => id), filters.pathways);
+  const pathways = withChosen(
+    options.pathways.map(({ id }) => id),
+    filters.pathways,
+  );
   return [
     {
       kind: "Rating",
@@ -246,7 +281,13 @@ function kindsOf(props: Props): Kind[] {
               set({ ratingBasis, ratings: [] });
             }}
           />
-          <Toggles values={plain(options.ratings)} chosen={filters.ratings} onToggle={(value) => { set({ ratings: toggle(filters.ratings, value) }); }} />
+          <Toggles
+            values={plain(options.ratings)}
+            chosen={filters.ratings}
+            onToggle={(value) => {
+              set({ ratings: toggle(filters.ratings, value) });
+            }}
+          />
         </>
       ),
     },
@@ -270,12 +311,22 @@ function kindsOf(props: Props): Kind[] {
       summary: filters.tenors.join(", "),
       reset: { tenors: [] },
       offered: true,
-      editor: <Toggles values={plain(TENORS)} chosen={filters.tenors} onToggle={(value) => { set({ tenors: toggle(filters.tenors, value) }); }} />,
+      editor: (
+        <Toggles
+          values={plain(TENORS)}
+          chosen={filters.tenors}
+          onToggle={(value) => {
+            set({ tenors: toggle(filters.tenors, value) });
+          }}
+        />
+      ),
     },
     ...ranges,
     {
       kind: "Trend",
-      summary: trend ? `${fieldNames(data).get(trend.field) ?? `field ${NOT_IN_DATA}`} ${trend.span} ${trend.word}` : "",
+      summary: trend
+        ? `${fieldNames(data).get(trend.field) ?? `field ${NOT_IN_DATA}`} ${trend.span} ${trend.word}`
+        : "",
       reset: { trend: null },
       offered: true,
       editor: <TrendEditor data={data} filters={filters} set={set} />,
@@ -300,7 +351,15 @@ function kindsOf(props: Props): Kind[] {
       summary: filters.states.join(", "),
       reset: { states: [] },
       offered: true,
-      editor: <Toggles values={plain(REPORT_STATES)} chosen={filters.states} onToggle={(value) => { set({ states: toggle(filters.states, value) }); }} />,
+      editor: (
+        <Toggles
+          values={plain(REPORT_STATES)}
+          chosen={filters.states}
+          onToggle={(value) => {
+            set({ states: toggle(filters.states, value) });
+          }}
+        />
+      ),
     },
     {
       kind: "News",
@@ -349,7 +408,10 @@ export function FilterChips(props: Props) {
             {item.summary !== "" && (
               <RemovableChip
                 onRemove={() => {
-                  onChange({ ...filters, ...(typeof item.reset === "function" ? item.reset(filters) : item.reset) });
+                  onChange({
+                    ...filters,
+                    ...(typeof item.reset === "function" ? item.reset(filters) : item.reset),
+                  });
                 }}
               >
                 {item.kind}
