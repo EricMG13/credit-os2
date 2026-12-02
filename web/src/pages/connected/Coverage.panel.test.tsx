@@ -382,11 +382,20 @@ describe("R16-8: a figure in another unit is not compared with the group", () =>
         ...liquid("d", "250", "EURm"),
       ],
     );
-  const LIQ = 6;
+  // G-24: Liquidity is no longer a default column; the test adds it and reads its index by heading.
+  const liqAt = async () => {
+    await rowOf("Issuer A");
+    fireEvent.click(screen.getByText("Columns"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Liquidity" }));
+    return screen
+      .getAllByRole("columnheader")
+      .indexOf(screen.getByRole("columnheader", { name: "Liquidity" }));
+  };
 
   it("marks a member against the median and none for the other unit", async () => {
     serve(data());
     render(<Coverage />);
+    const LIQ = await liqAt();
     expect(cellsOf(await rowOf("Issuer A"))[LIQ]?.textContent).toContain(
       "below group median $200m, computed",
     );

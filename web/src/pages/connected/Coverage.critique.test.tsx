@@ -67,8 +67,11 @@ const openChip = async (name: string | RegExp) => {
 const scatterCard = async () =>
   within(await screen.findByRole("region", { name: "Scatter against DM" }));
 const trendCard = async () => within(await screen.findByRole("region", { name: "Trend" }));
-/** Default columns: Issuer, Index rtg, Sector, 3Y DM, Net lev, Int cover, Liquidity, Δ, News. */
-const COL = { dm: 3, net: 4, delta: 7, news: 8 } as const;
+/**
+ * Default columns of `build`'s six fields (G-24, PC-Q18, S6-Q29; no gross or secured field, so no such column):
+ * Issuer, Sector, Composite rating, 3Y DM, Net lev, Δ Net lev YoY, Int cover, Δ Int cover YoY, News.
+ */
+const COL = { dm: 3, net: 4, delta: 5, news: 8 } as const;
 const dm = (text: string) => ({ dm: { text, unit: "bps" } });
 const visible = (node: Element) => {
   const copy = node.cloneNode(true) as Element;
@@ -625,7 +628,7 @@ describe("R16-34: the open-panel control lives in the pinned Issuer cell", () =>
       name: "Open Issuer A panel",
     });
     expect(opener.getAttribute("data-open-panel")).toBe("a");
-    // Issuer, Index rtg, Sector, 3Y DM, Net lev, Int cover, Liquidity, Δ, News: nine cells, no tenth.
+    // G-24, PC-Q18, S6-Q29: Issuer, Sector, Composite rating, 3Y DM, Net lev, Δ Net lev YoY, Int cover, Δ Int cover YoY, News: nine cells, no tenth.
     expect(cellsOf(row)).toHaveLength(9);
     // G-24: the page holds other tables; the grid's headings are asked of the grid.
     expect(

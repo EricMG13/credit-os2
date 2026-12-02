@@ -172,7 +172,8 @@ describe("L2: a percent sign is accepted for yield only", () => {
   });
 });
 
-describe("L5: Index rtg sorts on the rating scale", () => {
+// PC-Q18: the rating column is headed "Composite rating" (id `rating` unchanged).
+describe("L5: Composite rating sorts on the rating scale", () => {
   const rating = (composite: string, bucket: string) => ({
     composite,
     bucket,
