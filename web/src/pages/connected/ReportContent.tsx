@@ -2,7 +2,7 @@ import { Button } from "@/components/base/buttons/button";
 import { ArrowRight } from "@untitledui/icons";
 import { GapPanel } from "@/components/gap/GapPanel";
 import { sourceCitationNote, sourceFileLinks } from "./sourceFiles";
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, useId, useState, type ReactNode } from "react";
 import { BottomLine } from "../library/parts/BottomLine";
 import { RunContext } from "../library/parts/RunContext";
 import { TraceControl, TRACE_HOST } from "../library/parts/TraceControl";
@@ -779,6 +779,35 @@ export function readFinding(text: string) {
     : readParagraph(text);
 }
 
+/** A lead that is always drawn, and a "Read more" that opens the paragraph in place. */
+function LedBody({ lead, children }: { lead: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  return (
+    <div className="grid min-w-0 flex-1 gap-2">
+      <p className="reading-copy min-w-0 text-body font-medium text-text-primary">{lead}</p>
+      {children && (
+        <>
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={panelId}
+            onClick={() => {
+              setOpen((was) => !was);
+            }}
+            className="min-h-8 w-fit cursor-pointer rounded-ds-xs text-small font-medium text-text-link focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+          >
+            Read more
+          </button>
+          <div id={panelId} hidden={!open}>
+            {children}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function FindingParagraph({
   block,
   trace,
@@ -791,7 +820,11 @@ export function FindingParagraph({
   trace: string | null;
   href: string;
   pathway?: string | null;
-  /** Module section heading for older paragraphs without an authored lead. */
+  /**
+   * Set for a paragraph in a module section (C-O20, C-S2-18 revised): a paragraph with a `Lead:`
+   * line draws its lead and its own "Read more"; one without is drawn in full. Unset, the
+   * paragraph is drawn as written. The heading is never drawn as a control.
+   */
   disclosure?: string;
   traceLabel?: string;
 }) {
@@ -814,13 +847,8 @@ export function FindingParagraph({
   );
   return (
     <div className={`${TRACE_HOST} flex items-start justify-start gap-3`}>
-      {disclosure ? (
-        <details className="min-w-0 flex-1">
-          <summary className="min-h-8 cursor-pointer rounded-ds-xs py-1 text-body font-medium text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
-            {visibleLead || disclosure}
-          </summary>
-          {body}
-        </details>
+      {disclosure && visibleLead ? (
+        <LedBody lead={visibleLead}>{body}</LedBody>
       ) : visibleLead ? (
         <div className="min-w-0">
           <p className="reading-copy text-body font-medium text-text-primary">{visibleLead}</p>

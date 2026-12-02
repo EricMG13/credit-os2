@@ -294,9 +294,7 @@ it("retains authored findings and puts unused passages in Records", () => {
   const selected = output("a", undefined, true);
   open([selected], []);
   const findings = within(screen.getByRole("region", { name: "Findings" }));
-  fireEvent.click(
-    findings.getByText("The cash figure follows the stated case", { selector: "summary" }),
-  );
+  fireEvent.click(findings.getByRole("button", { name: "Read more" })); // C-S2-I2
   expect(findings.getByText("Cash improves with higher operating receipts.")).toBeVisible();
   expect(screen.queryByText("Original monitoring words.")).toBeNull();
   const records = within(screen.getByRole("region", { name: "Statements and records" }));

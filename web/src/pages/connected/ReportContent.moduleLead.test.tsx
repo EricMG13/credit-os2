@@ -20,20 +20,20 @@ it("discloses the exact written paragraph behind its authored lead", () => {
     "- Lead: Cash remains at USD 165 million\n  Cash remains at USD 165 million at year end.\n  Basis: statement.txt, page 2",
     "Liquidity",
   );
-  const disclosure = screen.getByText("Cash remains at USD 165 million");
+  expect(screen.getByText("Cash remains at USD 165 million")).toBeVisible(); // C-S2-I2
   const statement = screen.getByText("Cash remains at USD 165 million at year end.");
   expect(statement).not.toBeVisible();
-  fireEvent.click(disclosure);
+  fireEvent.click(screen.getByRole("button", { name: "Read more" })); // C-S2-I2
   expect(statement).toBeVisible();
   expect(screen.queryByText(/statement.txt/)).toBeNull();
 });
 
-it("uses the module's section title for an older paragraph", () => {
+it("draws an older paragraph in full, not behind its section title", () => {
   renderFinding("The standby facility does not replenish itself.", "Liquidity");
   const text = screen.getByText("The standby facility does not replenish itself.");
-  expect(text).not.toBeVisible();
-  fireEvent.click(screen.getByText("Liquidity", { selector: "summary" }));
-  expect(text).toBeVisible();
+  expect(text).toBeVisible(); // C-S2-I2
+  expect(text.closest("details")).toBeNull(); // C-S2-I2
+  expect(screen.queryByText("Liquidity")).toBeNull(); // C-S2-I2
 });
 
 it("continues to show plain prose to callers outside the fixed layout", () => {
