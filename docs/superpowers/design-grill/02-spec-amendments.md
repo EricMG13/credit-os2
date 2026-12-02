@@ -208,7 +208,8 @@ fact per cell, the source icon last. No bars inside cells.
 ### 1.7.7 Period chips (G-28)
 
 A chip group `FY · LTM · Quarter` (§1.7.4 chips) on Financial foundation, Earnings changes and
-Forward model. It offers only the period kinds the run holds; a group with one option is drawn
+Forward model. On Forward model it offers FY only: its periods are fiscal years (C-S7-3). It
+offers only the period kinds the run holds; a group with one option is drawn
 (**proposed**, §1.9.5; owner to decide). Changes follow the chip: `YoY` for FY and LTM, `QoQ` for Quarter. No
 separate YoY/QoQ toggle and no module count beside it.
 
@@ -769,7 +770,7 @@ In item 2 (**Gap severity**), append:
 > only (O-6, owner, 2026-12-01). The reader reads every table that any of these lists reads on
 > `design/base` when the fix starts (the union), so no gap listed today drops out.
 
-In item 3's table, Financial foundation row, add: "working capital; enterprise value; enterprise value date; equity value; each class's share of EV (% of EV) (EV, equity and % of EV each with the basis the module states, book or market value; O-9, ruled: Financial foundation writes all three and S7 adds them to the CP-1 contract in L-S7b)".
+In item 3's table, Financial foundation row, add: "working capital; enterprise value; enterprise value date; equity value; each class's share of EV (% of EV) (EV, equity and % of EV each with the basis the module states, book or market value; EV and equity only as a source states them; one set at the latest End date, C-S7-1; O-9, ruled: Financial foundation writes all three and S7 adds them to the CP-1 contract in L-S7b)".
 
 Add item 6:
 
@@ -800,12 +801,14 @@ with:
 > cash conversion waterfall (§3.2 item 4); maturities. No Periods card. The capital structure ladder
 > (G-13) is the page's one debt-stack drawing, in place of the earlier debt stack item (C-R14): a stacked bar and a table `Class | Amount | Cum. lev | % EV`, rows Cash
 > (drawn negative), Secured, Unsecured, Subordinated, Net debt, Equity, EV. It reads the module's
-> debt stack and the EV, equity and % of EV the module writes, each with the basis the module
-> states (book or market value). Amounts and cumulative leverage are drawn as written; the page
+> debt stack and the EV, equity and % of EV the module writes. EV and equity are written only as
+> a source states them, each with its basis (book or market value) and the enterprise value
+> date. Each class's share of EV may be worked out by the module (module analysis, not delivery)
+> from a stated EV and the facility's stated amount, both named in Basis. One set is written, at
+> the latest End date (C-S7-1). Amounts and cumulative leverage are drawn as written; the page
 > does not reconcile them and computes nothing. A capital-structure row the module writes as Not
 > supplied is not drawn (G-13); its gap stays in the trace and in Evidence (C-S7-5, in place of
-> the empty rule until written, for these rows). The module also writes the enterprise value
-> date (O-9, ruled).
+> the empty rule until written, for these rows) (O-9, ruled).
 
 **Earnings changes.** Prepend "Period chips (§1.7.7);" and replace "Results table with YoY" with
 "Results table with a delta badge column".
@@ -823,7 +826,8 @@ Forecast; it is under Evidence › Audit."
 > connector (Ownership, Guarantee, Payment rank; three distinct pastel roles, each with its
 > word; **proposed** `pastel-blue`, `pastel-violet` and `pastel-teal`, none of which means better
 > or worse). The card draws Legal & covenants' own items, as written: the legal entities, the
-> intercreditor terms and the module's capital-structure section. It draws no class ladder:
+> intercreditor terms and the module's capital-structure section, drawn as its written table in
+> a fixed layout with nothing added (C-R15). It draws no class ladder:
 > Legal & covenants writes none, and the debt stack and its cumulative leverage are Financial
 > foundation's ("Chart data: debt stack"). The ladder is drawn on Financial foundation's page.
 > The card carries two links: one to the ladder there, and one to Evidence validation's "Map:
@@ -1245,6 +1249,12 @@ text; §1.9 is not changed):
   row written Not supplied is not drawn, and its gap stays in the trace and Evidence; this
   replaces "empty rule until written" for those rows. The Financial foundation row of §3.2
   item 3 gains "enterprise value date".
+- **§4 Financial foundation, §3.2 item 3, the Structure card and §1.7.7 (C-S7-1, C-R15,
+  C-S7-3).** EV and equity are written only as a source states them, with basis and
+  enterprise value date; the share of EV may be worked out by the module from a stated EV and
+  the facility's stated amount, both named in Basis; one set at the latest End date. The
+  Structure card draws CP-4's capital-structure section as its written table, nothing added.
+  On Forward model the period chips offer FY only.
 - **§4 Rates, FX & hedging (O-11).** The hedge terms table adds the module-written Notional
   column. Its place is S3's fixed-layout choice and follows the module's column order (C-R12).
 - **§6.2 headers (O-13).** A tab in the peers layout is not read and reads "peer layout: not

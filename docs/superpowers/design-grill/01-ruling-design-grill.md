@@ -5,7 +5,7 @@ Revised again on 2026-12-02 by mx-architect (Fable 5.2): the coordinator rulings
 2026-12-02 (C-O*, C-P*, C-S4-*, C-S2-*), made under the owner's `/goal`, and the same day
 their revision after a contradiction check (C-O9, C-O18, C-O25, C-S2-13, C-S2-18, C-P2 and
 C-S4-6 revised; C-O21 and C-P4 withdrawn), the owner's ruling of that day on O-21 and the
-final PR's 800-line cap, and the coordinator's rulings C-R1 to C-R15 on what the check left
+final PR's 800-line cap, and the coordinator's rulings C-R1 to C-R16 on what the check left
 and C-S7-1 to C-S7-5 on S7's Phase B.
 
 # Design grill: tiles, changes, caveats, bento layouts, RV book market data, Library, Coverage and the Thesis composer
@@ -833,6 +833,9 @@ owner's `/goal` as restated that day):
   ladder replaces the earlier debt stack item (both read CP-1's "Chart data: debt stack").
 - **C-R15 (CP-4's capital-structure section).** It is drawn on the Structure card as its
   written table: fixed layout, nothing added. The end-batch docs pass records it.
+- **C-R16 (C-S7-5 and §1.9.6 item 4).** §1.9.6 item 4 governs a missing cell in a row that is
+  drawn ("–" with the gap icon). C-S7-5 governs a whole capital-structure row whose figures
+  are all Not supplied: the row is omitted. No §1.9 edit.
 
 S7 Phase B refinements (coordinator, 2026-12-02):
 

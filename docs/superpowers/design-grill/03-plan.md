@@ -9,7 +9,7 @@ Revised again on 2026-12-02 by mx-architect (Fable 5.2): the coordinator rulings
 and L-S4b2 (§4, §5a, §6), new file owners (§5), the notation remainder (§2a), the final PR's
 800-line cap (§6, §12) and §11; and the same day their revision after a contradiction check:
 C-O21 and C-P4 are withdrawn, L-S4b2 also waits for L-S4b1 (§4, §6), and two files pass to S7
-(§5; C-P2); then the owner's ruling of that day: the `AGENTS.md` wording of O-21 is approved
+(§5; C-P2, narrowed for CP-2G by C-S7-3); then the owner's ruling of that day: the `AGENTS.md` wording of O-21 is approved
 and the final PR is exempt from the 800-line cap (§6, §11, §12).
 
 # Coordinator plan: design grill (G-1 to G-31)
@@ -288,7 +288,7 @@ and the second touches it only in Phase B after the first has landed. Paths were
 | new folder `web/src/pages/connected/libraryTable/` (name proposed) | S5 | — |
 | `web/src/pages/connected/libraryRows/*`, `issuerEntry.ts`, `react_frontend/library_cards.py` (the files R18 changed; R18 is dropped and PR 309 closed: O-4, owner, 2026-12-01) | nobody | S5, in Phase B; it may re-make what it needs from R18, under its own review |
 | new folder `web/src/pages/connected/coverageBento/` (name proposed) | S6 | — |
-| `src/deploy_workflow/method_scripts_cp1b.py` (CP-1B's T4.4 check) and `src/deploy_workflow/owners/cpos_forecast.py` (CP-2G's `_check_flow_period`); neither had an owner (C-P2 as revised, coordinator, 2026-12-02) | nobody | S7, in Phase B (L-S7b): each check is extended to accept quarterly and LTM columns, test-first (G-28, G-29) |
+| `src/deploy_workflow/method_scripts_cp1b.py` (CP-1B's T4.4 check) and `src/deploy_workflow/owners/cpos_forecast.py` (CP-2G's `_check_flow_period`); neither had an owner (C-P2 as revised, coordinator, 2026-12-02) | nobody | S7, in Phase B (L-S7b): CP-1B's T4.4 check is extended to accept quarterly and LTM columns, test-first (G-28, G-29). CP-2G's `_check_flow_period` is not changed (C-S7-3): it already takes an LTM base and quarter-end balances, and CP-2G gets one instruction sentence instead |
 | `web/src/pages/connected/Coverage.tsx`, `coverage/**`, `coverageData.ts`, `web/src/styles/clean-sheet-coverage.css`, the Coverage check in `web/scripts/connected-proof.mjs`, the Fallow guard in `.github/workflows/checks.yml` | Wave 4 until L-R16 (landed 2026-12-02) | S6, in Phase B |
 | `src/deploy_workflow/owners/cpos_launch_tables.py`, `src/deploy_workflow/credit_os/handoff_fields.py`, `proof/handoffs/*.md` except `CP-5.md`, the output regenerated from S7's handoff edits (`report/leads/fixtures/**` except CP-5's files, and the entries of `report/leads/proof.fixture.ts` other than CP-5's), the module method texts (paths not confirmed; S7's controller locates them), new `web/src/utils/periodKinds.ts` | S7 | — |
 
@@ -641,8 +641,10 @@ after S0", under "Coordinator rulings of 2026-12-02".
   at the end-of-run Impeccable critique (C-O19).
 - S7's reconciliation check: the 0.5-of-the-unit tolerance is approved and the check stays
   flag-only for this redo (C-P1; §0 point 13).
-- G-28's quarterly and LTM columns for CP-1B and CP-2G: built by S7 in L-S7b, by extending the
-  two period checks that blocked them (C-P2 as revised; the files are in §5).
+- G-28's quarterly and LTM columns for CP-1B and CP-2G (C-P2 as revised, completed by C-S7-3;
+  the files are in §5): S7, in L-S7b, extends CP-1B's T4.4 check. CP-2G's
+  `_check_flow_period` is unchanged; CP-2G gets one instruction sentence and its chips offer
+  FY.
 - The notation remainder among PR 298's deferred findings (C-P3; §2a). Every row of §2a now
   names a ruling.
 - Figma is not used (C-P5).
