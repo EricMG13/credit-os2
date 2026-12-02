@@ -550,8 +550,9 @@ Light tables above (checked by `web/src/styles/theme.test.ts`); the Dark and Dim
 declarations of `:root[data-theme="dark"]` and `:root[data-theme="dim"]` in `theme.css`, selected by the
 `data-theme` attribute on `<html>` only. Every Dark and Dim value, the new Light values and the two Light
 text changes (`text-tertiary` near-black, `text-disabled` darkened to reach 4.5:1) are **proposed** for
-the owner (O-19). `action` stays signature blue in every theme; `text-link` and `focus` keep their roles
-and take a lighter blue in Dark and Dim, where the contrast rule needs it. `text-small-strong` has the
+the owner (O-19). `action` stays signature blue in every theme and draws primary-action backgrounds only
+(O-25, revised); `text-link`, `focus`, the current-tab underline and positive figures are the `pastel-blue-ink`
+value (`#1D4ED8` Light, lighter blue in Dark and Dim, where the contrast rule needs it). `text-small-strong` has the
 value of `text-tertiary` in each theme. The aliases `trace-gap`, `trace-limitation`, `trace-note`,
 `better-mark` and `worse-mark` point at the pastel inks and are not repeated per theme. Chart series,
 category and cap-band colours and the brand scale keep their Light values in Dark and Dim.
@@ -579,6 +580,13 @@ category and cap-band colours and the brand scale keep their Light values in Dar
 | `action-disabled`         | `#E4E4E7` | `#2A2A31` | `#57534E` | Disabled button fill                                                                                |
 | `focus`                   | `#1D4ED8` | `#8DB4FF` | `#B3CAFF` | Focus ring colour (3:1 on the card; lighter blue in Dark and Dim)                                   |
 | `focus-inverse`           | `#93C5FD` | `#93C5FD` | `#93C5FD` | Focus ring on the inverse surface                                                                   |
+| `chart-1`                 | `#1D4ED8` | `#9CBBFF` | `#D1DFFF` | Chart series 1, blue                                                                                |
+| `chart-2`                 | `#341B55` | `#8341CF` | `#A372DC` | Chart series 2, plum                                                                                |
+| `chart-3`                 | `#8E8E96` | `#8E8E94` | `#AEAEB3` | Chart series 3, grey                                                                                |
+| `chart-4`                 | `#EA580C` | `#F36D1F` | `#F79E6A` | Chart series 4, orange                                                                              |
+| `chart-5`                 | `#6D4BB5` | `#9677DD` | `#B49FE7` | Chart series 5, violet                                                                              |
+| `chart-6`                 | `#4F93F7` | `#68A9F7` | `#8FBFF9` | Chart series 6, light blue                                                                          |
+| `chart-other`             | `#71717A` | `#808088` | `#9D9DA3` | Chart series Other                                                                                  |
 | `border-subtle`           | `#E4E4E7` | `#2A2A31` | `#57534E` | Card and tile edge (decorative)                                                                     |
 | `border-hairline`         | `#E4E4E7` | `#2A2A31` | `#57534E` | Row dividers (decorative)                                                                           |
 | `border-control`          | `#71717A` | `#8C8C97` | `#A8A399` | Edge of inputs and the secondary button                                                             |
@@ -648,7 +656,10 @@ category and cap-band colours and the brand scale keep their Light values in Dar
 Accent as text (proposed): `action` stays `#1D4ED8` as the background under white text in every theme, but
 that blue cannot be read as text on the Dark and Dim grounds (1.65:1 to 2.19:1 on the accent tint). In Dark and
 Dim the clean sheet's `--cs-accent` (text, current item, tab underline) therefore resolves to `text-link`;
-backgrounds that carry white text use `--color-action` directly. Light is unchanged.
+backgrounds that carry white text use `--color-action` directly. Light is unchanged. O-25 (revised): in every
+theme `text-link`, `focus`, `--cs-accent` and the tab underline `fg-brand-primary_alt` alias `pastel-blue-ink`,
+so one value moves them together; `action` stays the primary-action background (`bg-brand-solid`, the primary
+button, the report link) only. `focus-inverse` keeps `#93C5FD`, the ring on the inverse surface.
 
 Brand text roles (proposed): the Untitled-UI aliases that draw text or thin marks (`utility-brand-500` and
 `-700` on the badge tint, `fg-brand-primary`, `brand-tertiary`, `fg-brand-secondary_alt` and its underline,
@@ -680,6 +691,8 @@ focus row 3):
 | Each status text on its fill (lowest)                        |  6.88 | 8.66 | 5.88 |
 | `text-primary` on every text-carrying scale step (lowest)    |  6.21 | 4.56 | 4.55 |
 | `focus` on card (needs 3:1) (lowest)                         |  6.70 | 8.85 | 6.59 |
+| `focus` on every ground (canvas, card, raised, subtle, selected, action-subtle) (lowest) |  6.10 | 7.07 | 5.64 |
+| Chart series 1 to 6 and Other on card (needs 3:1) (lowest)   |  3.07 | 3.17 | 3.08 |
 
 ## Motion
 
