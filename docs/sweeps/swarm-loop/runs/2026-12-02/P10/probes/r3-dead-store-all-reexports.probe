@@ -1,0 +1,50 @@
+"""Probe r3-dead-store-all-reexports: store.__all__ names no module or test imports from store.
+
+A name counts as used when some other .py file (src, tests, tools, cases, proof) imports it from
+deploy_workflow.credit_os.store, reads it as an attribute of the store module (any import alias),
+or names it as a string constant (monkeypatch.setattr(store, "NAME", ...), getattr). Exit 1 while
+any __all__ name has no such user; 0 once the dead re-exports are gone. Offline, read-only."""
+import ast, pathlib, sys
+
+SELF = "src/deploy_workflow/credit_os/store.py"
+tree = ast.parse(pathlib.Path(SELF).read_text())
+names = []
+for n in tree.body:
+    if isinstance(n, ast.Assign) and any(getattr(t, "id", "") == "__all__" for t in n.targets):
+        names = [e.value for e in n.value.elts]
+used, strings = set(), set()
+for d in ("src", "tests", "tools", "cases", "proof"):
+    for p in pathlib.Path(d).rglob("*.py"):
+        if str(p) == SELF:
+            continue
+        try:
+            tr = ast.parse(p.read_text())
+        except (SyntaxError, UnicodeDecodeError, ValueError):
+            continue
+        aliases = set()
+        for n in ast.walk(tr):
+            if isinstance(n, ast.ImportFrom):
+                m = n.module or ""
+                if m.endswith("credit_os.store") or m == "store":
+                    used.update(a.name for a in n.names)
+                if m.endswith("credit_os"):
+                    aliases.update(a.asname or a.name for a in n.names if a.name == "store")
+            elif isinstance(n, ast.Import):
+                aliases.update(a.asname or a.name for a in n.names if a.name.endswith("credit_os.store"))
+            elif isinstance(n, ast.Constant) and isinstance(n.value, str):
+                strings.add(n.value)
+        for n in ast.walk(tr):
+            if isinstance(n, ast.Attribute):
+                s = ast.unparse(n.value)
+                if s in aliases or s.endswith("credit_os.store"):
+                    used.add(n.attr)
+# test_credit_os_store.py loads the module through importlib under the name `consolidated`.
+for p in pathlib.Path("tests").rglob("*.py"):
+    tr = ast.parse(p.read_text())
+    for n in ast.walk(tr):
+        if isinstance(n, ast.Attribute) and ast.unparse(n.value) in ("consolidated", "packaged_store"):
+            used.add(n.attr)
+dead = [n for n in names if n not in used and n not in strings]
+print(f"store.__all__ names={len(names)} with no importer/attribute/string user={len(dead)}")
+print(", ".join(dead[:12]), "...")
+sys.exit(1 if dead else 0)
