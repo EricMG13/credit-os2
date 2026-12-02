@@ -17,7 +17,7 @@
 import { describe, expect, it } from "vitest";
 import type { Reading } from "../kit/numbers";
 import { cp1Entry } from "../fixtures/load";
-import { setLabelled } from "../fixtures/mutations";
+import { edited, setLabelled } from "../fixtures/mutations"; // G-29, C-S7-9
 import { proofHandoff } from "../proof.fixture";
 import { cashLadder, type PeriodCell } from "./foundationData";
 
@@ -27,6 +27,20 @@ const shown = (cell: Reading | null | undefined) => {
   return cell.text;
 };
 const cells = (values: readonly PeriodCell[] | undefined) => values?.map((v) => shown(v.cell));
+
+const PRE_T5B_KEYS = [
+  // G-29, C-S7-9
+  "ebitda",
+  "interest",
+  "taxes",
+  "cfo",
+  "capex",
+  "fcf",
+  "dividends",
+  "repurchases",
+  "afterDistributions",
+  "acquisitions",
+];
 
 const KEYS = [
   "ebitda",
@@ -144,6 +158,32 @@ describe("cashLadder: a step the handoff does not supply or write", () => {
   });
 });
 
+describe("cashLadder: a step needs a written row (C-S7-9)", () => {
+  // G-29, C-S7-9
+  const withoutOther = edited(proofHandoff("CP-1"), (table, heading) =>
+    heading === "T4.5 Cash flow statement"
+      ? { ...table, rows: table.rows.filter((r) => r.cells[0] !== "Other Operating Items") }
+      : table,
+  );
+  it("gives no step for an absent row", () => {
+    const keys = cashLadder(withoutOther)?.steps.map((s) => s.key);
+    expect(keys).toContain("wc");
+    expect(keys).not.toContain("other");
+  });
+  it("gives a gap step with its reason for a row written as Not supplied", () => {
+    const entry = setLabelled(
+      proofHandoff("CP-1"),
+      "T4.5 Cash flow statement",
+      "Other Operating Items",
+      "FY2024",
+      "Not supplied: not stated",
+    );
+    const other = cashLadder(entry)?.steps.find((s) => s.key === "other");
+    expect(other).toBeDefined();
+    expect(cells(other?.values)?.[1]).toBe("gap: not stated");
+  });
+});
+
 describe("cashLadder: a period with neither Adjusted nor Reported EBITDA", () => {
   it("keeps today's gap in the level's cell and a null basis", () => {
     // Mutation of the retained TDG handoff: FY2024 stated as a gap in both T4.4 EBITDA rows.
@@ -197,8 +237,9 @@ describe("cashLadder on the retained TDG handoff: every existing step unchanged"
       ]);
     }
   });
-  it("adds only the two new steps, between taxes and cfo, and the first level's bases", () => {
-    expect(ladder?.steps.map((s) => s.key)).toEqual(KEYS);
+  it("adds no new step when the statement writes no such row, and the first level's bases", () => {
+    // G-29, C-S7-9
+    expect(ladder?.steps.map((s) => s.key)).toEqual(PRE_T5B_KEYS); // G-29, C-S7-9
     const first = ladder?.steps[0];
     expect(first && "bases" in first ? first.bases : undefined).toEqual(["Adjusted", "Adjusted"]);
   });
