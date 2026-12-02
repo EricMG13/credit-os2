@@ -1,0 +1,35 @@
+"""F-01/F-12 (T-001 family): the receipt destination over the real JSON-lines transport (gap path,
+so no CP-1 fixture). A destination whose parent is a regular file makes write_receipt raise OSError.
+Expected (AGENTS.md / bounded transport: a refusal is named; F-01 'writes the sealed receipt only on
+a write_receipt request'): a named refusal code, not the catch-all internal_error; and a second
+write_receipt to a good destination in the same session seals. Offline, tmp dirs."""
+import io, json, sys, tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "tests")); sys.path.insert(0, str(ROOT / "src"))
+import test_financial_workflow as t
+from deploy_workflow.financial_workflow import serve_json_lines
+
+tmp = Path(tempfile.mkdtemp())
+workflow, pack = t.start(tmp, gap=True)
+blocker = tmp / "file"; blocker.write_text("x")
+bad = blocker / "receipt.json"
+req = lambda o: json.dumps(o) + "\n"
+lines = [
+    req({"operation": "invoke", "tool": "read_pages", "arguments": {"source_id": "identity", "first_page": 1, "last_page": 1}}),
+    req({"operation": "submit_review", "payload": t.readiness(pack, gap=True)}),
+    req({"operation": "publish_model"}),
+    req({"operation": "write_receipt"}),
+    req({"operation": "write_receipt"}),
+]
+out = io.StringIO()
+serve_json_lines(workflow, io.StringIO("".join(lines)), out, destination=bad, participant="probe")
+replies = [json.loads(l) for l in out.getvalue().splitlines()]
+for i, r in enumerate(replies): print(i, {k: v for k, v in r.items() if k in ("status", "error_code", "refusal")})
+wr = replies[3]
+bad_rows = []
+if wr.get("error_code") == "internal_error":
+    bad_rows.append("OSError on the receipt destination reported as unnamed internal_error")
+print("FAIL" if bad_rows else "PASS", bad_rows)
+sys.exit(1 if bad_rows else 0)

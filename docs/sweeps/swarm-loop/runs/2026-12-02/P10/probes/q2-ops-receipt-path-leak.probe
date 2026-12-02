@@ -1,0 +1,31 @@
+"""F-12/F-06 (T-001 family): a publication failure's reason is str(error) and is sealed into the
+portable receipt. An OSError's text carries the absolute path it failed on. Expected: the sealed
+receipt holds no absolute local path (sweep brief lens; credit_os.source.describe states the same
+rule for the browser: 'named by its kind alone'; code-only convention). The publisher call is replaced
+by one that raises the OSError a read-only model directory raises (external filesystem boundary
+simulated; no product code patched otherwise). The record is read before sealing (the gap path cannot reach phase complete without a real publish). Gap path, offline, tmp dirs."""
+import sys, tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "tests")); sys.path.insert(0, str(ROOT / "src"))
+import test_financial_workflow as t
+import deploy_workflow.financial_workflow as fw
+
+tmp = Path(tempfile.mkdtemp())
+workflow, pack = t.start(tmp, gap=True)
+t.read_sources(workflow, gap=True)
+assert workflow.submit_review(t.readiness(pack, gap=True))["status"] == "valid"
+
+def deny(store, *, output):
+    raise PermissionError(13, "Permission denied", str(Path(output) / "model.html"))
+fw.publish_cp_model = deny
+reply = workflow.publish_model()
+print("publish reply:", reply)
+reasons = [p.reason for p in workflow._publications]
+audit = list((tmp / "store" / "financial-slice-audit" / "publications").glob("*"))
+print("retained publication reasons:", [r.replace(str(tmp), "<TMP>") if r else r for r in reasons], "audit files:", len(audit))
+# the retained PublicationCall is what write_receipt copies into the portable receipt (receipt.publications)
+leak = any(r and str(tmp) in r for r in reasons) or any(str(tmp) in f.read_text() for f in audit)
+print("FAIL absolute path in the retained publication record that is sealed into the receipt" if leak else "PASS")
+sys.exit(1 if leak else 0)

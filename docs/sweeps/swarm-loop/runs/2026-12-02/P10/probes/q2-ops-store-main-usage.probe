@@ -1,0 +1,28 @@
+"""F-28 (empty catalogue edge) and store.py __main__: the CLI harness and workspace_store given an
+empty/absent catalogue. Expected: workspace_store reads `issues` tolerantly (catalogue.get) so an
+empty catalogue is an empty library, not a KeyError (F-28 edge 'empty catalogue', AGENTS.md: no
+catch-all hides failure; a refused input is named); and the __main__ harness with no argument prints
+a usage line and exits 2 rather than an IndexError traceback. code-only for the exact message; the
+inconsistency (get for issues, [] for real) is the internal evidence. Offline, tmp dirs."""
+import subprocess, sys, tempfile
+from pathlib import Path
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "src"))
+from deploy_workflow.credit_os.store import workspace_store
+
+tmp = Path(tempfile.mkdtemp())
+bad = []
+try:
+    result = workspace_store(tmp, {})
+    print("empty catalogue ->", {k: len(v) for k, v in result.items()})
+except Exception as e:
+    print("empty catalogue ->", type(e).__name__, e)
+    bad.append("workspace_store({}) raises " + type(e).__name__)
+code = "import sys; sys.path.insert(0, %r); sys.argv=['store']; import runpy; runpy.run_module('deploy_workflow.credit_os.store', run_name='__main__')" % str(ROOT / "src")
+p = subprocess.run([sys.executable, "-I", "-c", code], input="{}", capture_output=True, text=True, timeout=60, cwd=tmp)
+tail = p.stderr.strip().splitlines()[-1:]
+print("no-arg harness rc", p.returncode, tail)
+if "usage" not in p.stderr.lower():
+    bad.append("no usage message; " + (tail[0] if tail else ""))
+print("FAIL" if bad else "PASS", bad)
+sys.exit(1 if bad else 0)
