@@ -1,0 +1,36 @@
+"""Probe q1-jour-revision-links: workspace_store links a recorded earlier run by bare run id.
+(a) a run that records itself as its own earlier run links to itself;
+(b) a run of issuer B that records a run of issuer A links across issuers.
+Oracle: AGENTS.md (keep each issuer/date separate); F-31 (a recorded earlier run links only if the
+library holds it for that issuer). Offline, synthetic fixture folders in a tmp dir."""
+import hashlib, json, sys, tempfile
+from pathlib import Path
+
+sys.path.insert(0, "tests")
+from library_fixtures import make_run
+from deploy_workflow.credit_os import store
+
+def row(tmp, name, **spec):
+    run_dir = make_run(tmp, name, **spec)
+    (delivery,) = (run_dir / "deliveries").iterdir()
+    folder = f"runs/{name}/deliveries/{delivery.name}"
+    digest = hashlib.sha256((delivery / "report.html").read_bytes()).hexdigest()
+    artifact = {"folder": folder, "label": name, "state": "final", "available": True,
+                "href": f"/files/{folder}/report.html?sha256={digest}"}
+    return {"id": name, "name": name, "sector": "", "period": "", "artifacts": [artifact]}
+
+with tempfile.TemporaryDirectory() as t:
+    tmp = Path(t)
+    rows = [
+        row(tmp, "run-a", issuer_id="aaa", issuer_name="Alpha Synthetic Group", as_of="2025-12-31"),
+        row(tmp, "run-b", issuer_id="bbb", issuer_name="Beta Synthetic Group", as_of="2025-12-31"),
+    ]
+    rid = lambda n: json.loads((tmp / f"runs/{n}/workflow.json").read_text())["run"]["run_id"]
+    (tmp / "runs/run-a/cap.json").write_text(json.dumps({"replayed_from_run": rid("run-a")}))  # self
+    (tmp / "runs/run-b/cap.json").write_text(json.dumps({"replayed_from_run": rid("run-a")}))  # cross issuer
+    built = store.workspace_store(tmp, {"real": rows, "issues": []})
+    self_link = built["runs"]["run-a"]["revisions"][0]["run"]
+    cross_link = built["runs"]["run-b"]["revisions"][0]["run"]
+    print("OBSERVED self-link run-a ->", self_link, "| cross-issuer link run-b ->", cross_link)
+    print("EXPECTED both None (a run is not its own earlier run; another issuer's run is not held for this issuer)")
+    sys.exit(1 if (self_link is not None or cross_link is not None) else 0)

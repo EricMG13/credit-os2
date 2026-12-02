@@ -1,0 +1,29 @@
+"""Probe q1-jour-modeldir-parent: FinancialWorkflow.create guards one direction of nesting only.
+A model directory that CONTAINS the run store is accepted, though publication's failure path
+renames the model directory (quarantine), which would move the live run store. Offline."""
+import sys, tempfile
+from pathlib import Path
+
+sys.path.insert(0, "tests")
+from test_financial_workflow import make_pack  # fixture pack only
+
+from deploy_workflow.financial_workflow import FinancialWorkflow
+
+with tempfile.TemporaryDirectory() as tmp:
+    model = Path(tmp) / "model"
+    store = model / "store"  # run store inside the (not yet existing) model directory
+    try:
+        FinancialWorkflow.create(store, make_pack(), model_directory=model)
+        print("OBSERVED: create accepted a model directory that contains the run store")
+        accepted = True
+    except ValueError as error:
+        print("OBSERVED: refused:", error)
+        accepted = False
+    # mirror case, which the code does refuse:
+    try:
+        FinancialWorkflow.create(Path(tmp) / "s2", make_pack(), model_directory=Path(tmp) / "s2" / "m")
+        print("mirror (model inside store): accepted")
+    except ValueError:
+        print("mirror (model inside store): refused")
+    print("EXPECTED: refused (not_permitted), as for the mirror nesting")
+    sys.exit(1 if accepted else 0)

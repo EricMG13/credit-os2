@@ -1,0 +1,34 @@
+"""Probe q1-jour-duplicate-runid: two library folders recording the same run_id (a copied or
+re-saved run folder). A rerun that names that id is linked to whichever folder is last in
+dict order, with no issue naming the ambiguity. Expected: ambiguous id is not linked silently
+(unlinked, or an issue names it). Oracle: F-28/F-31 (links only to runs the library holds;
+failures are logged, not hidden). Offline; synthetic fixtures."""
+import hashlib, json, sys, tempfile
+from pathlib import Path
+
+sys.path.insert(0, "tests")
+from library_fixtures import make_run
+from deploy_workflow.credit_os import store
+
+def row(tmp, name, **spec):
+    run_dir = make_run(tmp, name, **spec)
+    (delivery,) = (run_dir / "deliveries").iterdir()
+    folder = f"runs/{name}/deliveries/{delivery.name}"
+    digest = hashlib.sha256((delivery / "report.html").read_bytes()).hexdigest()
+    artifact = {"folder": folder, "label": name, "state": "final", "available": True,
+                "href": f"/files/{folder}/report.html?sha256={digest}"}
+    return {"id": name, "name": name, "sector": "", "period": "", "artifacts": [artifact]}
+
+with tempfile.TemporaryDirectory() as t:
+    tmp = Path(t)
+    rows = [row(tmp, n, as_of="2025-12-31") for n in ("run-a1", "run-a2")]  # same issuer, same run_id
+    rows.append(row(tmp, "run-c", as_of="2026-03-31"))
+    rid = json.loads((tmp / "runs/run-a1/workflow.json").read_text())["run"]["run_id"]
+    assert rid == json.loads((tmp / "runs/run-a2/workflow.json").read_text())["run"]["run_id"]
+    (tmp / "runs/run-c/cap.json").write_text(json.dumps({"replayed_from_run": rid}))
+    built = store.workspace_store(tmp, {"real": rows, "issues": []})
+    link = built["runs"]["run-c"]["revisions"][0]["run"]
+    named = [i for i in built["issues"] if rid in i or "same run" in i.lower() or "duplicate" in i.lower()]
+    print("OBSERVED link ->", link, "| issues naming the duplicate id:", named)
+    print("EXPECTED link None or an issue naming the ambiguity")
+    sys.exit(1 if (link is not None and not named) else 0)
