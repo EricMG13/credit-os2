@@ -61,12 +61,12 @@ def test_worked_out_share_with_ev_and_amount_is_accepted():
 
 def test_worked_out_share_missing_the_amount_is_an_issue_naming_the_row():
     found = issues(build(term_basis="Worked out from enterprise value 2750"))
-    assert found and TERM in " ".join(found)
+    assert any(TERM in i and "Worked out from" in i for i in found)
 
 
 def test_worked_out_share_with_neither_input_is_an_issue_naming_the_row():
     found = issues(build(term_basis="Worked out from the debt stack"))
-    assert found and TERM in " ".join(found)
+    assert any(TERM in i and "Worked out from" in i for i in found)
 
 
 def test_source_stated_share_is_not_checked_this_way():
@@ -75,7 +75,7 @@ def test_source_stated_share_is_not_checked_this_way():
 
 def test_worked_out_share_while_enterprise_value_is_not_supplied_is_an_issue():
     found = issues(build(ev="Not supplied: not stated", ev_basis=GAP))
-    assert found and TERM in " ".join(found)
+    assert any(TERM in i and "Worked out from" in i for i in found)
 
 
 def test_second_facility_is_checked_against_its_own_amount():
@@ -84,5 +84,9 @@ def test_second_facility_is_checked_against_its_own_amount():
 
 
 def test_default_does_not_check_the_basis():
-    text = build(term_basis="Worked out from enterprise value 2750")
-    assert coverage_issues("CP-1", text, money="US$m") == ()
+    """Controller correction: the old contract still refuses unknown fields; the basis rule is not applied."""
+    worked = build(term_basis="Worked out from enterprise value 2750")
+    stated = build(term_basis="Lender presentation, page 12")
+    assert coverage_issues("CP-1", worked, money="US$m", capital_structure=False) == (
+        coverage_issues("CP-1", stated, money="US$m", capital_structure=False)
+    )
