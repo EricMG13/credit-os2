@@ -166,7 +166,7 @@ HISTORY_GROUPS = {
 HISTORY_KEYS = frozenset(("id", "kind", "label", "prior", "reason", "start", "end", "values"))
 QUARTER_HEADER = re.compile(r"(\d{4}-\d{2}-\d{2})[–-](\d{4}-\d{2}-\d{2})", re.ASCII)
 FISCAL_HEADER = re.compile(r"FY\d{4}", re.ASCII)
-TABLE_NUMBER = re.compile(r"(\()?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(\))?", re.ASCII)
+TABLE_NUMBER = re.compile(r"(\()?([-\u2212])?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(\))?", re.ASCII)
 SEPARATOR_CELL = re.compile(r":?-+:?")
 CARRYING = re.compile(r"carrying\s+(\d[\d,]*(?:\.\d+)?)", re.ASCII)
 REGISTER_DATE = re.compile(r"\b([A-Z][a-z]{2}) (\d{1,2}), (\d{4})\b", re.ASCII)
@@ -354,10 +354,14 @@ def source_cell(text: str, kind: str) -> Cell:
     if text == "\u2014":
         return unavailable_cell(PRINTED_DASH)
     found = TABLE_NUMBER.fullmatch(text) if len(text) <= 40 else None
-    if found is None or bool(found.group(1)) != bool(found.group(3)):
+    if (
+        found is None
+        or bool(found.group(1)) != bool(found.group(4))
+        or (found.group(1) and found.group(2))
+    ):
         return unavailable_cell("source cell is not a number")
-    digits = found.group(2).replace(",", "")
-    negative = found.group(1) and decimal.Decimal(digits) != 0
+    digits = found.group(3).replace(",", "")
+    negative = (found.group(1) or found.group(2)) and decimal.Decimal(digits) != 0
     return amount_cell(f"-{digits}" if negative else digits, kind)
 
 
