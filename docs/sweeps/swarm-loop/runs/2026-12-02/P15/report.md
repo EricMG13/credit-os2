@@ -76,3 +76,34 @@ Row-cap reading: the brief lists "40 register rows" under "ROUND, per kind"; thi
   - `R-010 agent=mx-feature fix-rounds=1 gates-first-pass=y`
   - `R-011 agent=mx-feature fix-rounds=1 gates-first-pass=y`
 - Evidence gaps: no display change (R-009 keeps the refusal text exactly), so no browser check is owed; no live or paid call.
+
+### Optimization — Clean (no accepted change)
+
+- Stop state: **Clean**. Round 1 ran all four lenses on the final refactored tree and found no valid candidate. Nothing was fixed, so the tree did not change, and round 1 is itself the confirm round on the final tree. A second round would have repeated the same four lenses on the same tree, which the brief does not allow in consecutive rounds. No High or Medium row is open, and there is no accepted row to check against the §5 rules. A coordinator who requires a separate confirm round after round 1 would record this as Blocked (no unused lens).
+- KIND_START `f7aebdf48` (code identical to `cde5391bd`). Kind diff: 0 product lines.
+- Rounds: 1. The finders ran one at a time, and no other test suite ran during the timed lenses: Deterministic work counts (o1work), Test critical path (o1crit), Offline latency (o1lat), Memory (o1mem). Agents: 4 mx-feature finders, 1 mx-precise validator.
+- Counts: candidates 2 (O-001, O-002); valid 0; new valid 0; below floor or threshold 2; duplicate 0; cross-section 0 rows (two notes below); needs-decision 0. O-002 would become a decision only if the owner counts peak heap as a §5 dimension.
+- O-001: `issuers._text_matches` sends one SQL statement per issuer.
+  - Merging them into one statement cut the count from 2,101 to 120 (-94%) on a fixture of 100 issuers and 20 matching stories.
+  - But SQLite's own work rose 21.8% (validator) or fell 1.9% (finder), depending on the counter.
+  - Wall-clock time did not move beyond noise (5 runs each after a warm-up, 300 stories, 100 issuers): with every story matching, median 0.5601 s (spread 0.0642) before against 0.5247 s (0.0493) after, -6.3%. The contract needs ≥10% and more than twice the larger spread, i.e. 0.128 s. With 30% of stories matching it was -2%.
+  - o1lat measured the same trial as 3-10% slower.
+  - Score: Impact 1 × Confidence 3 / Risk 2 = 1.5, below the 2.0 floor. Not accepted.
+- O-002: `market.parse_csv` builds a list of every CSV row, and `Observation` has no slots.
+  - A trial cut peak heap by 24% on 1,000 rows and 27% on 16,000 rows.
+  - The retained heap, which is the dimension §5 names, fell only 14.4% and 13.3%, under the 15% threshold.
+  - The parse runs once per series per daily post.
+  - tracemalloc byte counts differ between Python patch versions (460,873 against 460,859), so they make a weak CI guard.
+  - Not accepted.
+- Measured and found fine:
+  - Test critical path (own tests 245 in 10.3 s; importer and own tests 62.0 s): the slowest section tests spend their time in the tests' own sleeps and in P16 store work, not in owned code.
+  - CLI entry points on a 100-issuer store, 5 runs each after a warm-up: `issuers list` 3.6 ms, `ai status` 4.0 ms, `logos status` 3.4 ms, `digests list` 3.3 ms.
+  - `ai_ledger.reserve` takes 0.38 ms a call; a digest pass takes about 4 ms.
+- Below floor (recorded, not rows):
+  - `digestview` calls `recent_issues` twice per digest (about 12% of the digest part, under 1% of the snapshot).
+  - The AI pass's ledger overhead (Risk 5, Confidence 1).
+  - A Python-token prune before the FTS check: about 22% when every story matches, but sessions drifted from 0.73 to 0.96 s, so the gain failed the noise rule and it couples to the tokenizer.
+- Cross-section notes (P16, unmeasured): `feedview._card` (feedview.py:237-248) runs one `topic_stories` query per listed story (N+1; the validator confirmed it by reading); fresh-store migrations in P16 `store.py` dominate several slow importer tests (a hypothesis only).
+- Unmeasured lead: o1lat's profile attributes about 17% of ingest (all stories matching) to `issuers.every()` reloading and decoding every issuer once per story (issuers.py:441). Nobody measured it as a candidate, so it stays unmeasured.
+- Evidence gaps: the HTTP handlers in `api_issuers` and `api_logos`, `digests run-due`, `market post` and `logos refresh` were not measured for latency; no browser measurement; one host only, with visible run-to-run drift.
+- Ledger lines: none (no optimization change).
