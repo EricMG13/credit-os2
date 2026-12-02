@@ -129,7 +129,7 @@ function namedFor(point: { period: string }, other: { period: string }) {
 }
 
 /**
- * The change: one year earlier on the same written basis and unit, else none (missing is never
+ * The change: one year earlier (or the previous actual quarter) on the same written basis and unit, else none (missing is never
  * zero). The module page and Overview's strip both draw it; `key` is the surface's tone key.
  */
 export function gaugeChange(latest: Point, prior: Point | undefined, key: string, ratio: boolean) {
