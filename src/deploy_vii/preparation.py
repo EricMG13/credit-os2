@@ -34,6 +34,11 @@ from deploy_vii.pdf_text import (
 
 MAX_BYTES = 50 * 1024 * 1024
 MAX_EXPANDED_BYTES = 200 * 1024 * 1024
+# Worksheet limits for `xlsx_content`. Cells: the largest workbook the repo parses holds 63,000
+# (tests/test_rv_book.py); 650,000 is just over 10 times that and keeps the parse under 2 GB.
+MAX_CELLS = 650_000
+MAX_CELL_CHARS = 32_767  # Excel's own limit on one cell's text
+MAX_TEXT_CHARS = 50_000_000  # all cells' text together: a shared string reused by many cells
 NS = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 REL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 LOGGER = logging.getLogger(__name__)
@@ -392,6 +397,21 @@ def _sheet_status(spans: list[Span]) -> Literal["retained", "empty"]:
     return "retained" if content else "empty"
 
 
+def _bounded(text: str) -> str:
+    """`text`, or a refusal when it is longer than Excel allows in one cell."""
+    if len(text) > MAX_CELL_CHARS:
+        raise ValueError("Workbook text exceeds the 32,767 character cell limit")
+    return text
+
+
+def _check_budget(cells: int, characters: int) -> None:
+    """Refuse a workbook past the cell or total-text cap, as soon as the cap is crossed."""
+    if cells > MAX_CELLS:
+        raise ValueError("Workbook cell count exceeds extraction limit")
+    if characters > MAX_TEXT_CHARS:
+        raise ValueError("Workbook text exceeds extraction limit")
+
+
 def xlsx_content(raw: bytes) -> Extraction:  # noqa: C901, PLR0912, PLR0915 - pre-existing (C901 21, 21 branches, 72 statements at base)
     """Read OOXML lexemes, never calculate formulas, execute macros or follow links."""
     with ZipFile(io.BytesIO(raw)) as archive:
@@ -406,9 +426,11 @@ def xlsx_content(raw: bytes) -> Extraction:  # noqa: C901, PLR0912, PLR0915 - pr
         strings: list[str] = []
         if "xl/sharedStrings.xml" in archive.namelist():
             strings = [
-                "".join(
-                    node.text or ""
-                    for node in (*item.findall("s:t", NS), *item.findall("s:r/s:t", NS))
+                _bounded(
+                    "".join(
+                        node.text or ""
+                        for node in (*item.findall("s:t", NS), *item.findall("s:r/s:t", NS))
+                    )
                 )
                 for item in xml_part(archive, "xl/sharedStrings.xml")
             ]
@@ -426,6 +448,7 @@ def xlsx_content(raw: bytes) -> Extraction:  # noqa: C901, PLR0912, PLR0915 - pr
             ]
         spans: list[Span] = []
         coverage: list[Coverage] = []
+        cells = characters = 0
         limitations = [
             (
                 "Workbook values are raw stored lexemes, not Excel display values. Formula caches "
@@ -464,15 +487,16 @@ def xlsx_content(raw: bytes) -> Extraction:  # noqa: C901, PLR0912, PLR0915 - pr
                 row_number = int(row.get("r", row_number + 1))
                 column_index = 0
                 for cell in row.findall("s:c", NS):
+                    cells += 1
                     address, column_index = _cell_address(cell.get("r"), row_number, column_index)
                     kind = cell.get("t", "n")
                     value = cell.find("s:v", NS)
-                    stored = value.text if value is not None else None
+                    stored = _bounded(value.text or "") if value is not None else None
                     formula_node = cell.find("s:f", NS)
                     formula = (
                         None
                         if formula_node is None
-                        else ET.tostring(formula_node, encoding="unicode")
+                        else _bounded(ET.tostring(formula_node, encoding="unicode"))
                     )
                     if kind == "s":
                         string_index = int(stored or "-1")
@@ -480,11 +504,13 @@ def xlsx_content(raw: bytes) -> Extraction:  # noqa: C901, PLR0912, PLR0915 - pr
                             raise ValueError("Invalid shared-string index")
                         text = strings[string_index]
                     elif kind == "inlineStr":
-                        text = "".join(
-                            node.text or ""
-                            for node in (
-                                *cell.findall("s:is/s:t", NS),
-                                *cell.findall("s:is/s:r/s:t", NS),
+                        text = _bounded(
+                            "".join(
+                                node.text or ""
+                                for node in (
+                                    *cell.findall("s:is/s:t", NS),
+                                    *cell.findall("s:is/s:r/s:t", NS),
+                                )
                             )
                         )
                     else:
@@ -495,6 +521,8 @@ def xlsx_content(raw: bytes) -> Extraction:  # noqa: C901, PLR0912, PLR0915 - pr
                         )
                         cache_label = stored if stored is not None else "[absent]"
                         text = f"Formula: {formula_label}\nStored cache: {cache_label}"
+                    characters += len(text)
+                    _check_budget(cells, characters)
                     hidden_column = any(
                         item.get("hidden") in {"1", "true"}
                         and int(item.attrib["min"]) <= column_index <= int(item.attrib["max"])
@@ -535,7 +563,9 @@ def xlsx_content(raw: bytes) -> Extraction:  # noqa: C901, PLR0912, PLR0915 - pr
                 comments = xml_part(archive, name)
                 authors = [item.text or "" for item in comments.findall("s:authors/s:author", NS)]
                 for item in comments.findall("s:commentList/s:comment", NS):
-                    text = "".join(node.text or "" for node in item.findall("s:text//s:t", NS))
+                    text = _bounded(
+                        "".join(node.text or "" for node in item.findall("s:text//s:t", NS))
+                    )
                     spans.append(
                         Span(
                             locator="part:" + quote(name, safe="") + "!" + item.attrib["ref"],
