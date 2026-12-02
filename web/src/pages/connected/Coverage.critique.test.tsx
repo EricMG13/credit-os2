@@ -30,8 +30,17 @@ function serve(body: Data, screens: unknown = null) {
   );
 }
 
-const rowOf = async (name: string) =>
-  (await screen.findByRole("link", { name })).closest("tr") as HTMLElement;
+// G-24: every card is on one page and the Trend card links each issuer too, so a row is asked of the grid.
+const gridRegion = () => within(screen.getByRole("region", { name: "Coverage grid" }));
+// G-24: a grid with nobody in it draws no region, so "no link in the grid" is asked of the region if it is there.
+const gridLinks = (name: string) => {
+  const grid = screen.queryByRole("region", { name: "Coverage grid" });
+  return grid ? within(grid).queryAllByRole("link", { name }) : [];
+};
+const rowOf = async (name: string) => {
+  await screen.findByRole("region", { name: "Coverage grid" });
+  return (await gridRegion().findByRole("link", { name })).closest("tr") as HTMLElement;
+};
 // §1.9.8: the row's children in column order (the DataTable's `tr` children).
 const cellsOf = (row: HTMLElement) => [...row.children] as HTMLElement[];
 // G-24, K2-10: the issuer's panel is the card region "Quartiles and peers", its heading level 3.
@@ -581,9 +590,12 @@ describe("R16-29 / R16-33: a news failure is drawn", () => {
         name: /Stories in the last 7 days/,
       }).disabled,
     ).toBe(true);
+    // G-24, the chips' modal popover: it is still open here and hides the page, so Escape closes it first.
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.getByText("2 of 2 issuers")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Issuer A" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Issuer B" })).toBeTruthy();
+    expect(gridRegion().getByRole("link", { name: "Issuer A" })).toBeTruthy();
+    expect(gridRegion().getByRole("link", { name: "Issuer B" })).toBeTruthy();
   });
 });
 
@@ -726,7 +738,7 @@ describe("R16-38: the 3Y DM mark is placed over every matched instrument", () =>
       target: { value: "Issuer AMC" },
     });
     await waitFor(() => {
-      expect(screen.queryByRole("link", { name: "Issuer AAP" })).toBeNull();
+      expect(gridLinks("Issuer AAP")).toHaveLength(0);
     });
     const amc = await rowOf("Issuer AMC");
     expect(markOf(amc)).toBe(MARK_TITLE("0bps"));

@@ -207,8 +207,17 @@ afterEach(() => {
   window.history.replaceState(null, "", "/coverage");
 });
 
-const rowOf = async (name: string) =>
-  (await screen.findByRole("link", { name })).closest("tr") as HTMLElement;
+// G-24: every card is on one page and the Trend card links each issuer too, so a row is asked of the grid.
+const gridRegion = () => within(screen.getByRole("region", { name: "Coverage grid" }));
+// G-24: a grid with nobody in it draws no region, so "no link in the grid" is asked of the region if it is there.
+const gridLinks = (name: string) => {
+  const grid = screen.queryByRole("region", { name: "Coverage grid" });
+  return grid ? within(grid).queryAllByRole("link", { name }) : [];
+};
+const rowOf = async (name: string) => {
+  await screen.findByRole("region", { name: "Coverage grid" });
+  return (await gridRegion().findByRole("link", { name })).closest("tr") as HTMLElement;
+};
 // §1.9.8: the row's children in column order (the DataTable's `tr` children).
 const cellsOf = (row: HTMLElement) => [...row.children] as HTMLElement[];
 
@@ -355,7 +364,7 @@ it("opens on the reply's group, shows its label and note, and names nobody left 
   };
   serve(data);
   render(<Coverage />);
-  await screen.findByRole("link", { name: "Issuer A" });
+  await rowOf("Issuer A");
   // G-24: the period group is a SelectMenu button, not a combobox.
   expect(screen.getByRole("button", { name: /Period group/ })).toHaveTextContent(
     "LTM · Q3-24 (7 issuers)",
@@ -363,7 +372,7 @@ it("opens on the reply's group, shows its label and note, and names nobody left 
   expect(screen.getByText("ends Jul-24 to Sep-24")).toBeTruthy();
   expect(screen.queryByText(/Issuer Z/)).toBeNull();
   expect(document.body.textContent).not.toMatch(/left out|end date not stated/i);
-  expect(screen.queryByRole("link", { name: "Issuer B" })).toBeNull();
+  expect(gridLinks("Issuer B")).toHaveLength(0);
   // O-32: the one issuer with no end date is named only on request.
   const noEnd = screen.getByRole("button", { name: "1 with no end date" });
   act(() => {
@@ -383,7 +392,7 @@ it("opens on the reply's group, shows its label and note, and names nobody left 
 it("never draws the forbidden words on any card, at rest, expanded or Detailed", async () => {
   serve(build([{ key: "a", net: "6.53", cover: "2.00", dm: { text: "100" } }]));
   render(<Coverage />);
-  await screen.findByRole("link", { name: "Issuer A" });
+  await rowOf("Issuer A");
   fireEvent.click(screen.getByRole("button", { name: "Open Issuer A panel" }));
   await screen.findByRole("region", { name: "Quartiles and peers" });
   const words = /\b(score|weight|cheap|rich|attractive|improving|deteriorating|recommendation)\b/i;
