@@ -1915,6 +1915,903 @@
       "members": [
         "a"
       ]
+    },
+    {
+      "name": "l-L1-keeps-A-drops-B",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "b",
+            "name": "B",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "rb",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [],
+        "facts": [],
+        "periodGroups": {
+          "groups": [],
+          "opens": null
+        },
+        "market": {
+          "readAt": "2026-12-01T09:00:00+00:00",
+          "issuers": {},
+          "instruments": [],
+          "sectors": {
+            "a": {
+              "l1": "Communications",
+              "l2": "Telecommunications",
+              "l3": null,
+              "subGroup": null,
+              "source": "tab mapping",
+              "reason": null,
+              "tab": "telecoms"
+            },
+            "b": {
+              "l1": "Energy",
+              "l2": "Utilities",
+              "l3": null,
+              "subGroup": null,
+              "source": "tab mapping",
+              "reason": null,
+              "tab": "power"
+            }
+          },
+          "matched": [
+            "a",
+            "b"
+          ]
+        }
+      },
+      "filters": {
+        "sectorL1": [
+          "Communications"
+        ]
+      },
+      "members": [
+        "a"
+      ]
+    },
+    {
+      "name": "m-L1-folds-case",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "b",
+            "name": "B",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "rb",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [],
+        "facts": [],
+        "periodGroups": {
+          "groups": [],
+          "opens": null
+        },
+        "market": {
+          "readAt": "2026-12-01T09:00:00+00:00",
+          "issuers": {},
+          "instruments": [],
+          "sectors": {
+            "a": {
+              "l1": "Communications",
+              "l2": "Telecommunications",
+              "l3": null,
+              "subGroup": null,
+              "source": "tab mapping",
+              "reason": null,
+              "tab": "telecoms"
+            },
+            "b": {
+              "l1": "Energy",
+              "l2": "Utilities",
+              "l3": null,
+              "subGroup": null,
+              "source": "tab mapping",
+              "reason": null,
+              "tab": "power"
+            }
+          },
+          "matched": [
+            "a",
+            "b"
+          ]
+        }
+      },
+      "filters": {
+        "sectorL1": [
+          "communications"
+        ]
+      },
+      "members": [
+        "a"
+      ]
+    },
+    {
+      "name": "n-L2-keeps-A-drops-B",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "b",
+            "name": "B",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "rb",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [],
+        "facts": [],
+        "periodGroups": {
+          "groups": [],
+          "opens": null
+        },
+        "market": {
+          "readAt": "2026-12-01T09:00:00+00:00",
+          "issuers": {},
+          "instruments": [],
+          "sectors": {
+            "a": {
+              "l1": "Communications",
+              "l2": "Telecommunications",
+              "l3": null,
+              "subGroup": null,
+              "source": "tab mapping",
+              "reason": null,
+              "tab": "telecoms"
+            },
+            "b": {
+              "l1": "Communications",
+              "l2": "Media",
+              "l3": null,
+              "subGroup": null,
+              "source": "tab mapping",
+              "reason": null,
+              "tab": "telecoms"
+            }
+          },
+          "matched": [
+            "a",
+            "b"
+          ]
+        }
+      },
+      "filters": {
+        "sectorL2": [
+          "Telecommunications"
+        ]
+      },
+      "members": [
+        "a"
+      ]
+    },
+    {
+      "name": "o-L1-and-L2-both-hold",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "b",
+            "name": "B",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "rb",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "c",
+            "name": "C",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "rc",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [],
+        "facts": [],
+        "periodGroups": {
+          "groups": [],
+          "opens": null
+        },
+        "market": {
+          "readAt": "2026-12-01T09:00:00+00:00",
+          "issuers": {},
+          "instruments": [],
+          "sectors": {
+            "a": {
+              "l1": "Communications",
+              "l2": "Telecommunications",
+              "l3": null,
+              "subGroup": null,
+              "source": "tab mapping",
+              "reason": null,
+              "tab": "telecoms"
+            },
+            "b": {
+              "l1": "Communications",
+              "l2": "Media",
+              "l3": null,
+              "subGroup": null,
+              "source": "tab mapping",
+              "reason": null,
+              "tab": "telecoms"
+            },
+            "c": {
+              "l1": "Energy",
+              "l2": "Media",
+              "l3": null,
+              "subGroup": null,
+              "source": "tab mapping",
+              "reason": null,
+              "tab": "power"
+            }
+          },
+          "matched": [
+            "a",
+            "b",
+            "c"
+          ]
+        }
+      },
+      "filters": {
+        "sectorL1": [
+          "Communications"
+        ],
+        "sectorL2": [
+          "Media"
+        ]
+      },
+      "members": [
+        "b"
+      ]
+    },
+    {
+      "name": "p-unclassified-is-an-L1-value",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "c",
+            "name": "C",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "rc",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "e",
+            "name": "E",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "re",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [],
+        "facts": [],
+        "periodGroups": {
+          "groups": [],
+          "opens": null
+        },
+        "market": {
+          "readAt": "2026-12-01T09:00:00+00:00",
+          "issuers": {},
+          "instruments": [],
+          "sectors": {
+            "a": {
+              "l1": "Communications",
+              "l2": "Telecommunications",
+              "l3": null,
+              "subGroup": null,
+              "source": "tab mapping",
+              "reason": null,
+              "tab": "telecoms"
+            },
+            "c": {
+              "l1": "Unclassified",
+              "l2": null,
+              "l3": null,
+              "subGroup": null,
+              "source": "none",
+              "reason": "no RV book row",
+              "tab": null
+            },
+            "e": {
+              "l1": "Unclassified",
+              "l2": null,
+              "l3": "Cable",
+              "subGroup": null,
+              "source": "none",
+              "reason": null,
+              "tab": "telecoms"
+            }
+          },
+          "matched": [
+            "a",
+            "e"
+          ]
+        }
+      },
+      "filters": {
+        "sectorL1": [
+          "Unclassified"
+        ]
+      },
+      "members": [
+        "c",
+        "e"
+      ]
+    },
+    {
+      "name": "p-unclassified-has-no-L2",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "c",
+            "name": "C",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "rc",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "e",
+            "name": "E",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "re",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [],
+        "facts": [],
+        "periodGroups": {
+          "groups": [],
+          "opens": null
+        },
+        "market": {
+          "readAt": "2026-12-01T09:00:00+00:00",
+          "issuers": {},
+          "instruments": [],
+          "sectors": {
+            "a": {
+              "l1": "Communications",
+              "l2": "Telecommunications",
+              "l3": null,
+              "subGroup": null,
+              "source": "tab mapping",
+              "reason": null,
+              "tab": "telecoms"
+            },
+            "c": {
+              "l1": "Unclassified",
+              "l2": null,
+              "l3": null,
+              "subGroup": null,
+              "source": "none",
+              "reason": "no RV book row",
+              "tab": null
+            },
+            "e": {
+              "l1": "Unclassified",
+              "l2": null,
+              "l3": "Cable",
+              "subGroup": null,
+              "source": "none",
+              "reason": null,
+              "tab": "telecoms"
+            }
+          },
+          "matched": [
+            "a",
+            "e"
+          ]
+        }
+      },
+      "filters": {
+        "sectorL2": [
+          "Unclassified"
+        ]
+      },
+      "members": []
+    },
+    {
+      "name": "q-no-read-keeps-none",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [],
+        "facts": [],
+        "periodGroups": {
+          "groups": [],
+          "opens": null
+        },
+        "market": {
+          "readAt": null,
+          "issuers": {},
+          "instruments": [],
+          "sectors": {
+            "a": {
+              "l1": "Unclassified",
+              "l2": null,
+              "l3": null,
+              "subGroup": null,
+              "source": "none",
+              "reason": "no RV book read",
+              "tab": null
+            }
+          },
+          "matched": []
+        }
+      },
+      "filters": {
+        "sectorL1": [
+          "Unclassified"
+        ]
+      },
+      "members": []
+    },
+    {
+      "name": "r-no-market-keeps-none",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [],
+        "facts": [],
+        "periodGroups": {
+          "groups": [],
+          "opens": null
+        },
+        "market": null
+      },
+      "filters": {
+        "sectorL1": [
+          "Communications"
+        ]
+      },
+      "members": []
+    },
+    {
+      "name": "s-no-sectors-entry-is-out",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "d",
+            "name": "D",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "rd",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [],
+        "facts": [],
+        "periodGroups": {
+          "groups": [],
+          "opens": null
+        },
+        "market": {
+          "readAt": "2026-12-01T09:00:00+00:00",
+          "issuers": {},
+          "instruments": [],
+          "sectors": {
+            "a": {
+              "l1": "Communications",
+              "l2": "Telecommunications",
+              "l3": null,
+              "subGroup": null,
+              "source": "tab mapping",
+              "reason": null,
+              "tab": "telecoms"
+            }
+          },
+          "matched": [
+            "a"
+          ]
+        }
+      },
+      "filters": {
+        "sectorL1": [
+          "Communications"
+        ]
+      },
+      "members": [
+        "a"
+      ]
+    },
+    {
+      "name": "t-run-sector-and-L1-are-separate",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Aerospace",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "b",
+            "name": "B",
+            "sector": "Aerospace",
+            "runs": [
+              {
+                "key": "rb",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [],
+        "facts": [],
+        "periodGroups": {
+          "groups": [],
+          "opens": null
+        },
+        "market": {
+          "readAt": "2026-12-01T09:00:00+00:00",
+          "issuers": {},
+          "instruments": [],
+          "sectors": {
+            "a": {
+              "l1": "Communications",
+              "l2": "Telecommunications",
+              "l3": null,
+              "subGroup": null,
+              "source": "tab mapping",
+              "reason": null,
+              "tab": "telecoms"
+            },
+            "b": {
+              "l1": "Energy",
+              "l2": "Utilities",
+              "l3": null,
+              "subGroup": null,
+              "source": "tab mapping",
+              "reason": null,
+              "tab": "power"
+            }
+          },
+          "matched": [
+            "a",
+            "b"
+          ]
+        }
+      },
+      "filters": {
+        "sector": [
+          "Aerospace"
+        ],
+        "sectorL1": [
+          "Communications"
+        ]
+      },
+      "members": [
+        "a"
+      ]
+    },
+    {
+      "name": "u-3y-pick-is-book-order",
+      "reply": {
+        "issuers": [
+          {
+            "key": "x",
+            "name": "X",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "rx",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "y",
+            "name": "Y",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ry",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [],
+        "facts": [],
+        "periodGroups": {
+          "groups": [],
+          "opens": null
+        },
+        "market": {
+          "readAt": "2026-12-01T09:00:00+00:00",
+          "issuers": {},
+          "instruments": [
+            {
+              "issuer": "x",
+              "tab": "software",
+              "line": 40,
+              "instrument": "X software 40",
+              "seniority": "1L",
+              "seniorityGroup": "1L",
+              "tenor": "3 to 5 years",
+              "currency": "USD",
+              "price": {
+                "missing": true
+              },
+              "size": {
+                "text": "500"
+              },
+              "dm": {
+                "text": "300",
+                "unit": "bps"
+              },
+              "spread": {
+                "missing": true,
+                "unit": "bps"
+              },
+              "yield": {
+                "missing": true,
+                "unit": "%"
+              }
+            },
+            {
+              "issuer": "x",
+              "tab": "telecoms",
+              "line": 3,
+              "instrument": "X telecoms 3",
+              "seniority": "1L",
+              "seniorityGroup": "1L",
+              "tenor": "3 to 5 years",
+              "currency": "USD",
+              "price": {
+                "missing": true
+              },
+              "size": {
+                "text": "500"
+              },
+              "dm": {
+                "text": "500",
+                "unit": "bps"
+              },
+              "spread": {
+                "missing": true,
+                "unit": "bps"
+              },
+              "yield": {
+                "missing": true,
+                "unit": "%"
+              }
+            }
+          ],
+          "sectors": {},
+          "matched": [
+            "x"
+          ]
+        }
+      },
+      "filters": {
+        "ranges": {
+          "dm": {
+            "min": "250",
+            "max": "350"
+          }
+        }
+      },
+      "members": [
+        "x"
+      ]
+    },
+    {
+      "name": "v-run-sector-folds-case",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Aerospace",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "b",
+            "name": "B",
+            "sector": "Energy",
+            "runs": [
+              {
+                "key": "rb",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [],
+        "facts": [],
+        "periodGroups": {
+          "groups": [],
+          "opens": null
+        },
+        "market": {
+          "readAt": "2026-12-01T09:00:00+00:00",
+          "issuers": {},
+          "instruments": [],
+          "sectors": {},
+          "matched": []
+        }
+      },
+      "filters": {
+        "sector": [
+          "aerospace"
+        ]
+      },
+      "members": [
+        "a"
+      ]
     }
   ]
 }
