@@ -16,7 +16,7 @@ import pytest
 from deploy_vii import preparation
 from deploy_vii.inputs import portfolio_export, rv_quotes
 from deploy_vii.preparation import SourceRequest, prepare_source, xlsx_content
-from deploy_workflow import market_file, rv_book
+from deploy_workflow import rv_book
 from deploy_workflow.market_file import MarketFileError
 
 MAIN = "xmlns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'"
@@ -216,13 +216,8 @@ def test_read_rv_book_refuses_with_market_file_error(
         rv_book.read_rv_book(path, read_at=ONE)
 
 
-def test_market_file_refuses_with_market_file_error(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-):
-    path = tmp_path / "market.xlsx"
-    path.write_bytes(over_cap(monkeypatch))
-    with pytest.raises(MarketFileError, match="could not be parsed"):
-        market_file.read_market_file(path)
+# G-21: `test_market_file_refuses_with_market_file_error` is removed with the flat reader
+# (`market_file.read_market_file`); the RV book's read is `test_read_rv_book_refuses_...` above.
 
 
 # --- review round 1 ----------------------------------------------------------------------------
