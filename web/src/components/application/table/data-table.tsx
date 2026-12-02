@@ -1,4 +1,4 @@
-import type { ReactElement, ReactNode } from "react";
+import type { ComponentProps, ComponentPropsWithRef, ReactElement, ReactNode } from "react";
 import { isValidElement, useLayoutEffect, useRef, useState } from "react";
 import type { SortDescriptor } from "react-aria-components";
 import { cx } from "@/utils/cx";
@@ -73,32 +73,33 @@ const WRAPPER = "[&>div]:overflow-visible";
 const PINNED = "sticky left-0 z-1 bg-surface-card group-hover:bg-surface-subtle";
 
 /**
- * Writes `aria-rowcount` and `aria-rowindex` onto the drawn table. react-aria-components filters
- * both out of the props passed to its Table and Row (its filterDOMProps lets through only
- * id, aria-label family, a few global attributes and data-*), and sets them itself only for a
- * virtualized table, so they cannot be passed through; the attributes are set on the elements.
- * Data rows are matched to `rows` by position.
+ * react-aria-components filters `aria-rowcount` and `aria-rowindex` out of the props passed to
+ * its Table and Row and sets them itself only for a virtualized table, so they go on through the
+ * `render` prop. Undefined renders the default element.
  */
-function applyRowAria<Row>(
-  box: HTMLElement,
-  rows: readonly Row[],
-  rowCount: number | undefined,
-  rowIndex: ((row: Row) => number) | undefined,
-): void {
-  const table = box.querySelector("table");
-  if (!table) return;
-  if (rowCount !== undefined) table.setAttribute("aria-rowcount", String(rowCount));
-  if (!rowIndex) return;
-  table.querySelector("thead tr")?.setAttribute("aria-rowindex", "1");
-  table.querySelectorAll("tbody tr").forEach((tr, index) => {
-    const row = rows[index];
-    if (row !== undefined) tr.setAttribute("aria-rowindex", String(rowIndex(row)));
-  });
+type TableRender = NonNullable<ComponentProps<typeof Table>["render"]>;
+type RowRender = NonNullable<ComponentProps<typeof Table.Row>["render"]>;
+
+function tableRender(count: number | undefined): TableRender | undefined {
+  if (count === undefined) return undefined;
+  // react-aria renders a table element here (its type also allows a div); the cast follows that.
+  return (props) => <table {...(props as ComponentPropsWithRef<"table">)} aria-rowcount={count} />;
 }
 
-/** Sets `aria-rowindex` on a drawn row; nothing when `index` is undefined or the row is gone. */
-function setRowIndex(tr: HTMLTableRowElement | null, index: number | undefined): void {
-  if (tr && index !== undefined) tr.setAttribute("aria-rowindex", String(index));
+function rowRender(index: number | undefined): RowRender | undefined {
+  if (index === undefined) return undefined;
+  // react-aria renders a tr element here (its type also allows a div); the cast follows that.
+  return (props) => <tr {...(props as ComponentPropsWithRef<"tr">)} aria-rowindex={index} />;
+}
+
+/** The header row has no render hook: its `aria-rowindex` is 1 when `rowIndex` is given, else removed. */
+function headerRef(indexed: boolean): (thead: HTMLTableSectionElement | null) => void {
+  return (thead) => {
+    const tr = thead?.querySelector("tr");
+    if (!tr) return;
+    if (indexed) tr.setAttribute("aria-rowindex", "1");
+    else tr.removeAttribute("aria-rowindex");
+  };
 }
 
 /** The widest pinned heading in `box`, in px; 0 when no column is pinned. */
@@ -143,7 +144,6 @@ export function DataTable<Row>({
   rowIndex,
 }: DataTableProps<Row>): ReactElement | null {
   const box = useRef<HTMLDivElement>(null);
-  const ariaBox = useRef<HTMLDivElement>(null);
   const [padding, setPadding] = useState(0);
 
   // Keeps a focused cell from sitting under the pinned column (§1.9.8). react-aria draws the
@@ -166,22 +166,6 @@ export function DataTable<Row>({
     };
   }, [rows.length, columns]);
 
-  // react-aria draws rows after this component's layout, so the attributes are written again
-  // whenever the box's contents change.
-  useLayoutEffect(() => {
-    const element = ariaBox.current ?? box.current;
-    if (!element || (rowCount === undefined && !rowIndex)) return;
-    const apply = () => {
-      applyRowAria(element, rows, rowCount, rowIndex);
-    };
-    apply();
-    const mutations = new MutationObserver(apply);
-    mutations.observe(element, { childList: true, subtree: true });
-    return () => {
-      mutations.disconnect();
-    };
-  }, [rows, rowCount, rowIndex]);
-
   if (rows.length === 0) return null;
 
   const sortDescriptor: SortDescriptor | undefined = sort
@@ -191,14 +175,11 @@ export function DataTable<Row>({
   const table = (
     <Table
       aria-label={label}
+      render={tableRender(rowCount)}
       sortDescriptor={sortDescriptor}
       onSortChange={(descriptor) => onSortChange?.(nextSort(sort, String(descriptor.column)))}
     >
-      <Table.Header
-        ref={(thead) => {
-          if (rowIndex) setRowIndex(thead?.querySelector("tr") ?? null, 1);
-        }}
-      >
+      <Table.Header ref={headerRef(rowIndex !== undefined)}>
         {columns.map((column, index) => (
           <Table.Head
             key={column.key}
@@ -221,14 +202,7 @@ export function DataTable<Row>({
           const id = rowId(row);
           if (isValidElement(open)) {
             return (
-              <Table.Row
-                key={id}
-                id={id}
-                className="h-auto"
-                ref={(tr) => {
-                  setRowIndex(tr, rowIndex?.(row));
-                }}
-              >
+              <Table.Row key={id} id={id} className="h-auto" render={rowRender(rowIndex?.(row))}>
                 <Table.Cell colSpan={columns.length}>{open}</Table.Cell>
               </Table.Row>
             );
@@ -238,9 +212,7 @@ export function DataTable<Row>({
               key={id}
               id={id}
               className={cx("group", ROW_HEIGHT[rowHeight])}
-              ref={(tr) => {
-                setRowIndex(tr, rowIndex?.(row));
-              }}
+              render={rowRender(rowIndex?.(row))}
             >
               {columns.map((column) => {
                 const value = column.cell(row);
@@ -265,14 +237,8 @@ export function DataTable<Row>({
     </Table>
   );
 
-  // The caller owns the scroll box with `stickyHeader`, so no padding is set here; `ariaBox` only marks the element for the row attributes.
-  if (stickyHeader) {
-    return (
-      <div ref={ariaBox} className={WRAPPER}>
-        {table}
-      </div>
-    );
-  }
+  // The caller owns the scroll box with `stickyHeader`, so no ref or padding is set here.
+  if (stickyHeader) return <div className={WRAPPER}>{table}</div>;
 
   return (
     <div
