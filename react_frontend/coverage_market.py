@@ -285,18 +285,18 @@ def _senior(
 ) -> dict[str, Any] | None:
     """The most senior instrument with a mapped rating; a tie goes to the larger size, then the
     first file row (R15-6)."""
-    rated = [(i, k) for i, k in found if i["composite"] != NR]
+    rated = [(place, i, k) for place, (i, k) in enumerate(found) if i["composite"] != NR]
     if not rated:
         return None
     best = min(
         rated,
-        key=lambda pair: (
-            pair[1][0],
-            -(pair[1][1] if pair[1][1] is not None else Decimal("-Infinity")),
-            pair[0]["line"],
+        key=lambda held: (
+            held[2][0],
+            -(held[2][1] if held[2][1] is not None else Decimal("-Infinity")),
+            held[0],  # the earlier book row: instruments are held in book order (tab, line)
         ),
     )
-    return best[0]
+    return best[1]
 
 
 NOT_READ = "context not read"

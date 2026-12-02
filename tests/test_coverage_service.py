@@ -26,7 +26,7 @@ def _desk(root: Path, *, read: bool) -> Desk:
     desk = Desk(root, lambda: datetime(2026, 12, 1, 12, tzinfo=UTC))
     if read:
         folder = root / "books"
-        folder.mkdir(exist_ok=True)
+        folder.mkdir(parents=True, exist_ok=True)
         rated = {(row, "Ratings"): "B1 / B" for row in (15, 16)}  # lines 17 and 18
         book = build_rv_book(folder / BOOK_NAME, edits={"telecoms": rated})
         desk.configure(Options(path=str(book), interval_minutes=60, enabled=True))
