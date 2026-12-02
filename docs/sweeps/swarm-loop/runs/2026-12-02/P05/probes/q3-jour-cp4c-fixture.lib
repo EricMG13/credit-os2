@@ -1,0 +1,59 @@
+"""Shared inline fixture of the q3-jour cp4c probes (module, not a probe): the heads CP-4C reads."""
+import sys
+import dataclasses
+from datetime import date
+from decimal import Decimal as D
+
+from deploy_vii.contracts import Fact, Run, Source, Span
+from deploy_vii.business_context import Quote
+from deploy_vii.preparation import PreparedPack
+from deploy_workflow.owners import cp4c as c
+from deploy_workflow.owners.period_basis import DEFAULT_BASIS as B
+
+def fact(fid, label="l", **kw):
+    kw.setdefault("status", "known")
+    return Fact(fact_id=fid, label=label, **kw)
+
+def t410(metric, amount):
+    return fact(f"T4.10.{metric}", f"{B.ltm_column} · {metric}", table_id="T4.10", row_id=metric, field="v",
+                amount=amount, unit="USD_millions" , currency="USD", period=B.ltm_period)
+cp1 = c.Cp1Head("accepted", (t410("total_debt", D("500")), t410("ebitda", D("100"))), "TLB",
+     fact("T4.18.TLB.secured_status", table_id="T4.18", row_id="TLB", field="secured_status", text="SECURED"),
+     fact("T4.18.TLB.seniority", table_id="T4.18", row_id="TLB", field="seniority", text="SENIOR"))
+def e(case, year, n, amt):
+    row = c.CASE_ROW[case]
+    return c.Cp2gEbitda(case, year, fact(f"T2H.4.{row}{n}.ebitda", "EBITDA", amount=amt, unit="USD_millions", currency="USD",
+                period=f"{year}: 2026-01-01 to 2026-12-31"))
+ebitda = tuple(e(cs, f"FY{2026+i}", 26+i, D(a)) for cs, amts in (("base",(120,130,140)),("down",(90,95,100))) for i,a in enumerate(amts))
+g = c.Cp2gHead("accepted", ebitda, fact("T2H.7.b01.base_first", text="FY2026"), fact("T2H.7.b01.down_first", text="FY2027"),
+   fact("T2H.3.d01.source", text="CP-2A T2B.1.s01.ebitda_decline"), fact("T2H.3.d02.source", text="CP-2A T2B.1.s01.interest_increase"))
+def a(name, **kw): return fact(f"T2B.1.s01.{name}", table_id="T2B.1", row_id="s01", field=name, period="Scenario", **kw)
+cp2a = c.Cp2aHead("accepted", (a("name", text="Downside"), a("ebitda_decline", amount=D("0.25"), unit="decimal_fraction"), a("interest_increase", amount=D("0.1"), unit="decimal_fraction")))
+cp4 = c.Cp4Head("accepted", (
+  fact("T4C.11.r1.facility_id", table_id="T4C.11", row_id="r1", field="facility_id", text="TLB"),
+  fact("T4C.11.r1.facility", table_id="T4C.11", row_id="r1", field="facility", text="Term Loan B"),
+  fact("T4.10.r1.permits", table_id="T4.10", row_id="r1", field="permits", text="No"),
+  fact("T4.10.r1.conditions", table_id="T4.10", row_id="r1", field="conditions", text=c._PINNED_CONDITIONS),
+  fact(c.CP4_RATING, text=c._PINNED_RATING)))
+PAGE = ("NORTHBRIDGE SYNTHETIC GROUP\nUSD; amounts in millions; unaudited.\nCONSOLIDATED BALANCE SHEET\n"
+        f"Period end  Opening 2024-12-31  {B.bs_column}\nTrade payables  17  60\nTerm loan  400  500")
+src = Source(source_id="financial", name="Financials", status="ready", sha256="a"*64, spans=(Span(locator="page:4", text=PAGE),), extraction_status="complete")
+run = Run(run_id="r1", issuer_id="n", issuer_name="N", as_of=date(2026,3,1), case_kind="synthetic")
+pack = PreparedPack(run=run, sources=(src,))
+ctx = c.Cp4cContext(pack=pack, cp1=cp1, cp2a=cp2a, cp2g=g, cp4=cp4)
+def cl(cid, name, kind, rank, src_, **kw):
+    return c.ClaimClass(class_id=cid, name=name, kind=kind, rank=rank, amount_source=src_, amount_quote=kw.get("q"),
+        period_column=kw.get("col"), support=(), rationale="r", category="Documentary Fact", limitation=None)
+claims = (cl("c01","Term loan","secured_debt","1","cp1_total_debt"),
+          cl("c02","Trade creditors","unsecured_trade","2","source_row", q=Quote(source_id="financial", locator="page:4", quote="Trade payables"), col=B.bs_column))
+def val(i, case, yr, m): return c.Valuation(case_id=f"v{i:02d}", label=["base case","downside case","stress case"][i-1], ebitda_case=case, ebitda_year=yr, multiple=m, rationale="r", category="Analyst Interpretation", limitation=None)
+vals = (val(1,"base","FY2026","6"), val(2,"down","FY2026","5"), val(3,"down","FY2027","2"))
+def fj(i, ids): return c.FulcrumJudgment(case_id=f"v{i:02d}", class_ids=ids, rationale="r", category="Analyst Interpretation", limitation=None)
+ful = (fj(1,("equity",)), fj(2,("c01",)), fj(3,("c01",)))
+def pj(i, tr): return c.PlanJudgment(case_id=f"v{i:02d}", treatments=tuple(c.Treatment(class_id=a, treatment=b) for a,b in tr), rationale="r", category="Analyst Interpretation", limitation=None)
+plan = (pj(1,[("c01","Paid in full"),("c02","Paid in full"),("equity","Equity retained")]),
+        pj(2,[("c01","Receives reorganised equity"),("c02","No recovery"),("equity","No recovery")]),
+        pj(3,[("c01","Receives reorganised equity"),("c02","No recovery"),("equity","No recovery")]))
+sub = c.RestructuringSubmission(claims=claims, valuation=vals, fulcrum=ful, plan=plan,
+   assessment=c.Assessment(rationale="r", category="Analyst Interpretation", confidence="Medium", limitation=None), gaps=())
+inputs = c.Cp4cInputs(context=ctx, submission=sub)

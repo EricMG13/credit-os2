@@ -1,0 +1,25 @@
+"""q3-exec: cp3d._third_party recovers the source id by splitting the fact id on "." and requiring
+exactly three parts, so a pack source whose id contains a dot (valid: contracts.Identifier allows
+"." and run_inputs checks source ids with that same Identifier) is never read as third_party.
+
+Its siblings read the CP-0 fact's row_id (cp3_relative_value.third_party_sources, cp4_legal,
+cp8.source_authority). Oracle: code-only (internal inconsistency between four readers of the same
+CP-0 T3 authority fact); the fact id format `T3.<source_id>.authority` is readiness.py:608-ish.
+Exit 1 while cp3d drops the dotted source; 0 once it agrees with cp3_relative_value.
+"""
+import sys
+from datetime import date
+
+from deploy_vii.contracts import Fact, Module
+from deploy_vii.cp3_relative_value import third_party_sources
+from deploy_workflow.owners import cp3d
+
+SID = "dealer.sheet"
+fact = Fact(
+    fact_id=f"T3.{SID}.authority", label="authority", table_id="T3", row_id=SID,
+    field="authority", text="third_party",
+)
+cp0 = Module(run_id="r", issuer_id="i", as_of=date(2026, 1, 10), module_id="CP-0", facts=(fact,))
+rv, d3 = third_party_sources(cp0), cp3d._third_party(cp0)
+print(f"expected cp3d third_party == {sorted(rv)}; actual {sorted(d3)}")
+sys.exit(0 if d3 == rv else 1)

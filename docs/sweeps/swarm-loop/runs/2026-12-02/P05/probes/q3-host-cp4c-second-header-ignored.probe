@@ -1,0 +1,23 @@
+"""q3-host: cp4c._row_amount reads every row under the FIRST `Period end` header of the page.
+
+A cited balance-sheet row that belongs to a second statement table on the same page, with its own
+`Period end` header whose columns are in another order, is read under the first table's header:
+the claim of the run's balance column silently takes another column's figure.
+
+Oracle: AGENTS.md ("Preserve exact amounts ... dates and source identities", "values, periods,
+units"): a claim stamped with the Q4 balance date must be the Q4 cell of the cited row's own table.
+Page below states Other payables as 98 (Opening) and 99 (Q4); the Q4 claim must be 99 or refused.
+"""
+import sys
+
+from deploy_workflow.owners import cp4c
+from deploy_workflow.owners.period_basis import DEFAULT_BASIS
+
+col = DEFAULT_BASIS.bs_column
+page = (
+    "X\nBALANCE SHEET A\nPeriod end  Opening 2024-12-31  " + col + "\nTrade payables  17  20\n"
+    "BALANCE SHEET B\nPeriod end  " + col + "  Opening 2024-12-31\nOther payables  99  98"
+)
+got = cp4c._row_amount(page, "Other payables", col)
+print(f"actual: Q4 claim of Other payables = {got!r}; expected: Decimal('99') or None (refused)")
+sys.exit(0 if got in (None, 99) else 1)

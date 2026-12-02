@@ -1,0 +1,18 @@
+"""q3-jour: cp3d.publication_dates stops at the first `Published ...` text even when it is not a date.
+
+Docstring: "the first `Published <Month D, YYYY>.` date the page itself states; a page that states none is
+absent". `_PUBLISHED` accepts any `[0-9]{1,2}` day, `parse_date` then refuses `March 05, 2026` (leading zero) or
+`February 30, 2026`, and `_PUBLISHED.search` is never retried, so a later valid `Published March 6, 2026.` on
+the same page is lost and the T3E.3 period line reads "publication date not stated" for a page that states one.
+Oracle: the function's own docstring (code-only; docs/rulings/2026-10-28-stage1.md D1 is not in the repo).
+Exit non-zero while the valid later date is ignored.
+"""
+import sys
+from datetime import date
+
+from deploy_workflow.owners import cp3d
+
+pages = {"s": {"page:1": "Margin 350 bps. Published February 30, 2026. Reissued. Published March 6, 2026."}}
+got = cp3d.publication_dates(pages)
+print(f"actual={got!r} expected={{('s', 'page:1'): {date(2026, 3, 6)!r}}}")
+sys.exit(0 if got.get(("s", "page:1")) == date(2026, 3, 6) else 1)

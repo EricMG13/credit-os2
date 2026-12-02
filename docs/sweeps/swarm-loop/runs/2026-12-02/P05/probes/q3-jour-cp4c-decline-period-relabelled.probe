@@ -1,0 +1,35 @@
+"""q3-jour: CP-4C copies CP-2A's EBITDA decline under the run's LTM period, not the period CP-2A states.
+
+T4E.1 prints "Base period <cp2a.base_period(row)>" (the one period CP-2A's T2B.1 shocks state), but
+`_t4e3` writes the copied `ebitda_decline` with `period=run.basis.ltm_period` whatever CP-2A stated, and
+nothing checks the two agree (`base_period` is read once, for T4E.1). A CP-2A shock stated on another
+base therefore shows in one handoff table as base X and in the next as base LTM Q4 25 for the same figure.
+Oracle: AGENTS.md "Preserve values, periods, units, source references ... across that boundary" and
+"Preserve exact ... dates"; the figure's own period is X.
+Exit non-zero while the copy carries another period than the source fact.
+The fixture is built inline (no store): CP-1/CP-2A/CP-2G/CP-4 heads as the core reads them.
+"""
+import sys
+from decimal import Decimal as D
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[7]
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+
+_loader = SourceFileLoader("q3_fx", str(Path(__file__).with_name("q3-jour-cp4c-fixture.lib")))
+fx = module_from_spec(spec_from_loader("q3_fx", _loader))
+_loader.exec_module(fx)  # shared inline fixture of the q3-jour cp4c probes (not a probe)
+
+c = fx.c
+STATED = "LTM Q3 25: 2024-10-01 to 2025-09-30"
+cp2a = c.Cp2aHead("accepted", tuple(
+    fx.fact(f.fact_id, table_id=f.table_id, row_id=f.row_id, field=f.field, text=f.text, amount=f.amount,
+            unit=f.unit, period=STATED) for f in fx.cp2a.facts))
+ctx = fx.dataclasses.replace(fx.ctx, cp2a=cp2a)
+r = c.compute(fx.c.Cp4cInputs(context=ctx, submission=fx.sub))
+cells = {x.fact.fact_id: x.fact for x in r.cells}
+copied = cells["T4E.3.v02.ebitda_decline"].period
+base = cells["T4E.1.u_cp2a.basis"].text
+print(f"T4E.1 says: {base!r}; T4E.3.v02.ebitda_decline period: {copied!r}; CP-2A source fact period: {STATED!r}")
+sys.exit(0 if copied == STATED else 1)

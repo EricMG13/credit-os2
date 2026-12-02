@@ -1,0 +1,44 @@
+"""q3-jour: a context quote CP-3D cannot cite is dropped without any line to the analyst.
+
+cp3d._quote_offers returns [] when a figure "cannot be cited as one unique span" (here: the same
+quote row written twice on one line). `_Offers.errors` stays () and the module has no limitation
+naming the unused quote, so the analyst reads "No third-party market quotation source is in the
+pack" about a pack that carries a user-supplied quote. The sibling CP-3 reader
+(deploy_vii.cp3_relative_value.context_evidence) turns the same pack into
+"Gap (Medium): context quote row 1 for facility TLB cannot be cited as one unique span; not used".
+Oracle: AGENTS.md "Missing handoff content remains an explicit gap" (delivery rule); the CP-3 gap is
+the in-repo precedent (code-only for the exact wording).
+Exit non-zero while CP-3 reports a gap and CP-3D shows nothing for the same unused rows.
+"""
+
+import json
+import sys
+from datetime import date
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(root / "tests"))
+import test_context_cites as t
+from deploy_vii import cp3_relative_value as rv
+from deploy_vii.contracts import Module, Run
+from deploy_vii.preparation import PreparedPack
+from deploy_workflow.owners import cp3d
+
+d = json.loads((root / "cases/context/research-minimal.json").read_text())
+q = {"facility_id": "TLB", "kind": "observed", "bid": "98.50", "ask": "99.00", "price": "",
+     "yield_pct": "", "spread_bps": "", "as_of": "2026-10-25", "provider": "Dealer A"}
+head = json.dumps({**d, "quotes": []}, indent=2)
+ql = json.dumps(q)
+text = head.replace('"quotes": []', f'"quotes": [{ql}, {ql}]')
+run = Run(run_id="r1", issuer_id="northbridge-group", issuer_name="Northbridge Group",
+          as_of=date(2026, 10, 31), case_kind="public")
+pack = PreparedPack(run=run, sources=(t._src(text),))
+cp0 = Module(run_id="r1", issuer_id="northbridge-group", as_of=date(2026, 10, 31), module_id="CP-0")
+ev = rv.context_evidence(pack, frozenset({"TLB"}))
+up = cp3d.upstream_of(pack=pack, cp0=cp0)
+print("CP-3 gaps:", ev.gaps)
+print("CP-3D offers:", dict(up.context.context_observations), "errors:", up.context.context_errors)
+if ev.gaps and not up.context.context_observations and not up.context.context_errors:
+    print("expected: CP-3D names the unused quote rows; actual: nothing (silent drop)")
+    sys.exit(1)
+sys.exit(0)

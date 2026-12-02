@@ -1,0 +1,48 @@
+"""q3-jour: CP-3C's validator and view RAISE when the bound CP-1 lacks a T4.10 fact; CP-4C refuses with a line.
+
+cp3c._lines -> validate_refinancing -> select() -> select_cp1() raises ValueError ("CP-3C: CP-1 offers 0
+facts for cash_closing, not exactly one"); validate_refinancing and _view_selection catch only PeriodRefused
+on the normal path (the ContextRefused branch of `_lines` does catch ValueError). So an analyst whose CP-1
+head cannot supply the facts gets a traceback out of the entry validator and the read view, not an issue.
+The sibling cp4c._view_basis/_selection_error turns the same CP-1 selection failure into the one issue line
+(its docstring: "the view never raises on a context, period, currency or CP-1 selection refusal").
+Oracle: AGENTS.md "Missing handoff content remains an explicit gap or a targeted repair request" and the
+CP-4C precedent (code-only for the exact wording). Store-free: Upstream is built directly with matching hashes.
+Exit non-zero while either call raises.
+"""
+import sys
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(root / "tests"))
+import test_financial_workflow as t
+from deploy_vii.contracts import Input, Module
+from deploy_workflow.owners import cp3c
+from deploy_workflow.owners.cp2d import Cp2dHead
+
+pack = t.make_pack()
+r = pack.run
+
+
+def mod(mid):
+    return Module(run_id=r.run_id, issuer_id=r.issuer_id, as_of=r.as_of, module_id=mid)
+
+
+cp1, cp2d_m = mod("CP-1"), mod("CP-2D")  # a CP-1 head with no T4.10 facts
+bound = (Input(input_id="CP-1", sha256=cp1.content_hash()), Input(input_id="CP-2D", sha256=cp2d_m.content_hash()))
+read = Cp2dHead("accepted", cp2d_m.content_hash(), None, None, None, (), None, None)
+up = cp3c.Upstream(bound=bound, current=bound, as_of=r.as_of, cp1=cp1, cp2d=cp2d_m, cp2d_read=read, inherited=())
+sub = cp3c.RefinancingRiskSubmission(
+    repricing=None, repricing_absence=cp3c.RepricingAbsence(reason="none", follow_up="ask"),
+    paths=tuple(cp3c.PathAssessment(kind=k, feasibility="Medium", category="Analyst Interpretation", text="t",
+                                    credit_implication="c", basis_refs=(), limitation=None) for k in cp3c.KINDS))
+bad = 0
+for name, fn in (("_lines", lambda: cp3c._lines(pack, sub, up)),
+                 ("context_block", lambda: cp3c.context_block(pack=pack, upstream=up))):
+    try:
+        out = fn()
+        print(f"{name}: returned (expected a refusal line, no raise): {str(out)[:120]}")
+    except Exception as e:
+        bad += 1
+        print(f"{name}: RAISES {type(e).__name__}: {e}  (expected: an issue line / context_issue)")
+sys.exit(1 if bad else 0)

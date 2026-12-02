@@ -1,0 +1,49 @@
+"""q3-host: cp4.markers_in_scope folds only `\\s+` and case, so an incorporation-by-reference marker
+in the cited source text is missed when it carries a format character (soft hyphen U+00AD, zero
+width space U+200B, word joiner) or a compatibility form (full-width letters), all of which a
+reader sees as the same words. `Same definition` is then accepted for a term the source says is
+defined elsewhere (the gate's one job, LEAD ruling Q1).
+
+Oracle: code-only (internal inconsistency): the shared normaliser `pins._normalised` (NFKC, drops
+category Cf) is what cp3d/cp4c use for the same trust boundary; cp4._normalise does not.
+Expected: the marker is found in every variant (a plain copy is found: control).
+The pack is a minimal duck-typed stand-in carrying the real `sources[].spans[].text` fields
+`_scope` reads; no product value is faked.
+"""
+import sys
+from types import SimpleNamespace as NS
+
+from deploy_vii import cp4_legal
+from deploy_vii.business_context import Quote
+from deploy_workflow.owners import cp4
+
+PLAIN = "Total Net Leverage Ratio has the meaning assigned in the Credit Agreement."
+VARIANTS = {
+    "plain (control)": PLAIN,
+    "soft hyphen": PLAIN.replace("meaning", "mean­ing"),
+    "zero width space": PLAIN.replace("meaning assigned", "meaning​assigned"),
+    "word joiner": PLAIN.replace("has the", "has⁠the"),
+    "full-width": PLAIN.replace("assigned", "ａssigned"),
+}
+
+
+def covenant(text: str) -> cp4_legal.Covenant:
+    return cp4_legal.Covenant(
+        name="c", kind="maintenance", document_id="legal", clause="7.1", definition_text="d",
+        test_formula="f", threshold_text="not stated", threshold_unit="not stated",
+        threshold_value=None, comparison=">=", metric_ref=None, metric_basis="Same definition",
+        facility_ids=(), period_scope="p", limitation=None,
+        citations=(Quote(source_id="legal", locator="page:1", quote=text),),
+    )
+
+
+bad = []
+for name, text in VARIANTS.items():
+    pack = NS(sources=[NS(source_id="legal", name="legal.pdf", status="ready",
+                          spans=[NS(locator="page:1", text=text)])])
+    hits = cp4.markers_in_scope(pack, covenant(text))
+    print(f"{name}: markers found = {hits}")
+    if not hits:
+        bad.append(name)
+print("missed:", bad, "(expected none)")
+sys.exit(1 if bad else 0)
