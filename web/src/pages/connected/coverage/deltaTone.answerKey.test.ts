@@ -1,9 +1,9 @@
-// C-D5-2 answer key: deltaTone(field, delta) over every Coverage field whose direction signal.ts tone() knows.
-// Expected tones are read from signal.ts, not from model.ts: tone() (signal.ts:146-166) knows a key only if it is in
-// lowerIsBetter (signal.ts:76) or higherIsBetter (signal.ts:77-86); an unknown key or an unreadable change gives
-// "none" (signal.ts:152); leverage keys (signal.ts:87) need both endpoints >= 1 and cover keys (signal.ts:88) >= 0
-// (signal.ts:156-161, endpointSign signal.ts:90-93); a zero change is "flat" (signal.ts:162); otherwise a rise is
-// better only for a higherIsBetter key (signal.ts:163).
+// C-D5-2 answer key: deltaTone(field, delta) over every Coverage field in the direction rule
+// (docs/superpowers/specs/2026-11-30-redo-redesign.md section 1.9.2, C-D5-2 (c) and C-D6). A key outside the table or an
+// unreadable change gives "none"; the three multiples (leverage, net leverage, cover) have a direction only when both
+// endpoints are read and neither is below zero, and a zero endpoint is judged (C-D5-2 (c)); a zero change is "flat";
+// otherwise a rise is better only for a row whose better direction is higher. Committed resources, covenant headroom
+// and trigger headroom are rows (C-D6).
 import { describe, expect, it } from "vitest";
 import { deltaOf, deltaTone, groupOf, rowsOf, type Delta } from "./model";
 import { build, fact } from "./replyFixture";
@@ -76,11 +76,12 @@ describe("C-D5-2: a mapped field takes tone()'s tone for its key", () => {
   );
 });
 
-describe("C-D5-2 kind 2 (pinned): net leverage with a non-positive endpoint is none", () => {
-  // signal.ts:156-161: a leverage key needs both endpoints >= 1 in sign terms (positive).
-  it("0 to 1 and 1 to 0 give none", () => {
-    expect(deltaTone(NET_TYPED, delta(NET_TYPED, "net leverage", "x", "0", "1"))).toBe("none");
-    expect(deltaTone(NET_TYPED, delta(NET_TYPED, "net leverage", "x", "1", "0"))).toBe("none");
+describe("C-D5-2 (c) kind 2 (pinned): net leverage with a zero endpoint is judged", () => {
+  // C-D5-2 (c)
+  // §1.9.2: a zero endpoint is judged; lower is better.
+  it("0 to 1 gives worse and 1 to 0 gives better", () => {
+    expect(deltaTone(NET_TYPED, delta(NET_TYPED, "net leverage", "x", "0", "1"))).toBe("worse"); // C-D5-2 (c)
+    expect(deltaTone(NET_TYPED, delta(NET_TYPED, "net leverage", "x", "1", "0"))).toBe("better"); // C-D5-2 (c)
   });
 });
 
@@ -93,21 +94,22 @@ describe("C-D5-2 kind 3 (pinned): a negative interest cover is none", () => {
   });
 });
 
-describe("C-D5-2: a field tone() does not know is none", () => {
-  // No key for these in lowerIsBetter / higherIsBetter (signal.ts:76-86), so model.ts:744 (no TONE_KEY entry gives key "none") and signal.ts:162 (`if (!known || sign === null) return "none"`) give "none".
+describe("C-D6: committed resources, covenant headroom and trigger headroom are rows, higher is better", () => {
+  // C-D6
+  // §1.9.2 names committed_resources, covenant_headroom and trigger_headroom (higher, no endpoint rule).
   it("CP-3C committed resources 10 to 20", () => {
     expect(deltaTone(COMMITTED, delta(COMMITTED, "committed resources", "US$m", "10", "20"))).toBe(
-      "none",
+      "better", // C-D6
     );
   });
   it("CP-4 tightest test headroom 5 to 10", () => {
     expect(deltaTone(HEADROOM, delta(HEADROOM, "tightest test headroom", "x", "5", "10"))).toBe(
-      "none",
+      "better", // C-D6
     );
   });
   it("CP-2H notches to next trigger 1 to 2", () => {
     expect(deltaTone(NOTCHES, delta(NOTCHES, "notches to next trigger", "notches", "1", "2"))).toBe(
-      "none",
+      "better", // C-D6
     );
   });
 });

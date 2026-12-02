@@ -129,7 +129,7 @@ describe("Earnings and debt: the accepted handoff, FY2023 and FY2024", () => {
     // Reported EBITDA is not in the owner's table: grey.
     expect(badges).toEqual([
       ["+20.6% YoY", "better"],
-      ["+21.1% YoY", "none"],
+      ["+21.1% YoY", "better"], // C-D6-4
       ["+22.9% YoY", "better"],
       ["+26.0% YoY", "worse"],
     ]);
