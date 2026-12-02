@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { PublishedRun, Section, Snapshot, Table } from "../publishedReport";
 import { IssuerFrontPage } from "../report/IssuerFrontPage";
@@ -296,9 +296,12 @@ it.each(["matched", "wrong table", "private basis", "proposal note"])(
         }),
       ).toBeInTheDocument();
       expect(container.querySelector('[data-limit="2.50%"]')).not.toBeNull();
-      expect(
-        screen.getByText(`Current exposure and limits in % NAV · ${date}`),
-      ).toBeInTheDocument();
+      // G-8: the note is read from the chart's source control, not drawn under the chart.
+      const figure = screen.getByRole("figure", { name: "Portfolio exposure and limits" });
+      fireEvent.click(within(figure).getByRole("button", { name: /Sources/ }));
+      expect(screen.getByRole("dialog")).toHaveTextContent(
+        `Current exposure and limits in % NAV · ${date}`,
+      );
     } else {
       expect(
         await screen.findByText(
