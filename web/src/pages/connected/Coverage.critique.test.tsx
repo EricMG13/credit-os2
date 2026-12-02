@@ -1029,3 +1029,19 @@ describe("R16-45: the PR 308 review fixes", () => {
     expect(first?.textContent).toMatch(/Issuer/);
   });
 });
+
+// C-S6-B7: the grid's scroll box fills the Issuers card (the card stretches to the side stack's height),
+// capped by its own max-height. jsdom draws no layout; the browser proof is the K4-B item.
+describe("C-S6-B7: the grid box fills the Issuers card", () => {
+  it("the card content is a full-height flex column and the box takes the rest", async () => {
+    serve(build(["amc", "aap"], [fact("amc", NET, "4.00", "x"), fact("aap", NET, "5.00", "x")]));
+    render(<Coverage />);
+    const box = await screen.findByRole("region", { name: "Coverage grid" });
+    expect(box.className).toContain("flex-1");
+    expect(box.className).toContain("min-h-0");
+    const column = box.parentElement;
+    expect(column?.className).toContain("flex-col");
+    expect(column?.className).toContain("h-full");
+    expect(column?.className).toContain("min-h-0");
+  });
+});
