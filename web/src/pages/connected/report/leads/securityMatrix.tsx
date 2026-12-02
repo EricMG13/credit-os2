@@ -303,7 +303,7 @@ export function InstrumentMatrix({ data, href }: { data: Matrix; href: (line: nu
             <ViewChips views={views} />
             {rationale && (
               <details className="min-w-0">
-                <summary className="w-fit cursor-pointer rounded-ds-xs py-1 text-small font-medium text-text-link focus-visible:outline-2 focus-visible:outline-focus">
+                <summary className="inline-flex min-h-8 w-fit cursor-pointer items-center rounded-ds-xs text-small font-medium text-text-link focus-visible:outline-2 focus-visible:outline-focus">
                   Why<span className="sr-only"> {name}</span>
                 </summary>
                 <div className="pt-1">
