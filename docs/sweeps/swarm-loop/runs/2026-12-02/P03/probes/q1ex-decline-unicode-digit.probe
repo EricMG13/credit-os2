@@ -1,0 +1,38 @@
+"""q1ex: CP-2A DECLINE_PATTERN uses \\d, so a non-ASCII digit passes the shock-size pattern.
+
+Oracle: project convention R-P1a (src/deploy_vii/context.py `_match`: patterns are ASCII-only,
+"the form's JS does neither \\d widening ..."); sibling LEVEL_PATTERN and every CP-2E number
+pattern use [0-9]. Code-only inconsistency: two patterns for the same kind of analyst number
+disagree on what a digit is.
+"""
+
+import json
+import sys
+
+from deploy_workflow.owners.cp2a import _parsed
+
+payload = json.dumps(
+    {
+        "base_period": "LTM Q4 25: 2025-01-01 to 2025-12-31",
+        "scenarios": [
+            {
+                "name": "Stress",
+                "ebitda_decline": "0.٥",  # ARABIC-INDIC DIGIT FIVE
+                "interest_increase": "0",
+                "category": "Documentary Fact",
+                "rationale": "r",
+                "limitation": None,
+            }
+        ],
+        "thresholds": [],
+        "assessment": {"rationale": "r", "category": "Documentary Fact", "confidence": "Low", "limitation": None},
+        "gaps": [],
+    },
+    ensure_ascii=False,
+)
+submission, issues = _parsed(payload)
+print("accepted:", submission is not None, "issues:", issues)
+if submission is not None:
+    print("kept text:", ascii(submission.scenarios[0].ebitda_decline))
+    sys.exit(1)
+sys.exit(0)
