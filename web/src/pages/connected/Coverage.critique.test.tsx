@@ -258,9 +258,21 @@ describe("R16-20 / R16-27 / L-a: the heading help", () => {
     serve(build(["a"], [fact("a", NET, "4.00", "x")]));
     render(<Coverage />);
     const { described, items } = await keyItems();
-    // Each help heading's description is plain text (no paragraph element), and at least six distinct strings.
+    // Each help heading's description is plain text (no paragraph element).
     for (const node of described) expect(node.querySelector("p")).toBeNull();
-    expect(items.length).toBeGreaterThanOrEqual(6);
+    // G-24, §3.1: Liquidity is no longer a default, so the count is not "six". The exact distinct strings of the
+    // default headings for one issuer with NET 4.00x, hand-written from columnHelp's sentences and the bands
+    // of build's reply (net 5.5x-7.0x, cover 2.0x-2.5x): Composite rating, 3Y DM, Net lev, Int cover, and one
+    // Δ sentence shared by the two Δ headings. Issuer, Sector and News have no help.
+    expect([...items].sort()).toEqual(
+      [
+        "c = computed: the composite of the agency ratings.",
+        "Marks count instruments of the same seniority, tenor, rating bucket and currency.",
+        `A dot marks 5.5x–7.0x (amber) or 7.0x and above (red). ${MEDIAN}`,
+        `A dot marks 2.0x–2.5x (amber) or below 2.0x (red). ${MEDIAN}`,
+        "The change from a year earlier, computed. Green better, red worse; grey for a measure the badge colours do not cover, a leverage at or below zero, or a negative cover. Money shows growth, others the difference.",
+      ].sort(),
+    );
   });
 
   it("names the amber and red bands (leverage, cover, FCF / debt), the median marks, c and Δ", async () => {
