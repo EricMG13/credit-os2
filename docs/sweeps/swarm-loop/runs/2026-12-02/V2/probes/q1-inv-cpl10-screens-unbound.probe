@@ -1,0 +1,28 @@
+"""CP-L10 accepted with a TL10.2 fact: the credit_screening Front Page blocks it owns stay absent."""
+import importlib
+import sys
+import tempfile
+from pathlib import Path
+
+root = next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").exists())
+sys.path.insert(0, str(root))
+fw = importlib.import_module("tests.test_financial_workflow")
+from deploy_vii.bindings.shipped import SHIPPED_MAPS
+from deploy_vii.contracts import Fact
+from deploy_vii.execution import Execution
+from deploy_vii.report_view import build, pathways
+
+with tempfile.TemporaryDirectory() as tmp:
+    view = Execution.create(Path(tmp) / "s", fw.make_pack(False)).view()
+fact = Fact(fact_id="f1", label="Topic", table_id="TL10.2", row_id="r1", field="finding", text="Revenue fell")
+pathway = next(p for p in pathways() if p.id == "credit_screening")
+modules = tuple(
+    m.model_copy(update={"status": "accepted", "facts": (fact,)}) if m.module_id == "CP-L10" else m
+    for m in view.modules
+)
+view = view.model_copy(
+    update={"run": view.run.model_copy(update={"pathway": "credit_screening"}), "modules": modules}
+)
+states = {b.block_id: b.state for b in build(view, pathway, SHIPPED_MAPS).blocks}
+unfed = sorted(k for k, s in states.items() if s == "absent")
+assert not unfed, f"CP-L10 is accepted with a TL10.2 fact but its five owned screen blocks stay absent (no binding in bindings/cpl10.py targets them): {unfed}"

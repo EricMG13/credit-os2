@@ -1,0 +1,14 @@
+"""An ISO date is one period: its year is its own year (ruling 2026-11-13, F32)."""
+import sys
+
+sys.path.insert(0, "src")
+from deploy_vii.model.dates import fiscal_year_number  # noqa: E402
+
+wrong = {}
+for label, expected in [("2024-09-30", 2024), ("2005-06-30", 2005), ("2010-11-30", 2010),
+                        ("2011-12-31", 2011), ("2000-01-31", 2000), ("FY2005 / 2005-06-30", 2005)]:
+    got = fiscal_year_number(label)
+    if got != expected:
+        wrong[label] = (expected, got)
+assert not wrong, f"ISO dates read as a two-year spelling (label: (expected, got)): {wrong}"
+print("ok")

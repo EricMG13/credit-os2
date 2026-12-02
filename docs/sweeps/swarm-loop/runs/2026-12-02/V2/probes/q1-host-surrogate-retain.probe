@@ -1,0 +1,25 @@
+"""A model response holding a lone surrogate must be retained and settled, not crash the journal."""
+import pathlib
+import sys
+import tempfile
+
+sys.path.insert(0, ".")
+from deploy_vii.execution import Execution  # noqa: E402
+from deploy_vii.live.submission import submit_model_payload  # noqa: E402
+from tests import test_financial_workflow as fw  # noqa: E402
+
+with tempfile.TemporaryDirectory() as tmp:
+    store = Execution.create(pathlib.Path(tmp) / "store", fw.make_pack(False))
+    ticket = store.begin("CP-0").ticket_id
+    payload = '{"objective": "x\ud800"}'  # what json.loads gives for a model's "\\ud800" escape
+    try:
+        submit_model_payload(store, ticket, "source_readiness", payload)
+    except UnicodeEncodeError as error:
+        last = store.read().attempts[-1]
+        raise AssertionError(
+            "a response with a lone surrogate crashes the journal with UnicodeEncodeError "
+            f"({error.reason}) and the ticket stays {last.status} with payload_sha256="
+            f"{last.payload_sha256}; settle() promises to retain every response"
+        ) from None
+    assert store.read().attempts[-1].payload_sha256 is not None, "response not retained"
+print("ok")

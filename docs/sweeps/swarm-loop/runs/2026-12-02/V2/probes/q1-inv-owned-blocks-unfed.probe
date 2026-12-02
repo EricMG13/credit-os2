@@ -1,0 +1,17 @@
+"""A pathway block that names a module as its owner must have a binding from that module."""
+from deploy_vii import report_view as rv
+from deploy_vii.bindings.shipped import SHIPPED_MAPS
+
+fed = {(m.module_id, e.block_id) for m in SHIPPED_MAPS for e in m.entries}
+modules = {m.module_id for m in SHIPPED_MAPS}
+gaps = sorted(
+    {
+        (p.id, b, rv._spec_of(b).owner)
+        for p in rv.pathways()
+        for b in p.blocks
+        if getattr(rv._spec_of(b), "owner", None) in modules
+        and rv._spec_of(b).owner in p.requested_modules
+        and (rv._spec_of(b).owner, b) not in fed
+    }
+)
+assert not gaps, f"blocks whose declared owner has no binding into them (pathway, block, owner): {gaps}"
