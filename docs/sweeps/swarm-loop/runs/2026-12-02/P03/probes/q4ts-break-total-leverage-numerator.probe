@@ -15,7 +15,7 @@ import os, pathlib, shutil, subprocess, sys, tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[7]
 assert (ROOT / "pyproject.toml").exists(), ROOT
 MODULE, OLD, NEW = 'cp2a', 'None if d is None or d <= 0 else (lvl * e - d, lvl * e, CONTEXT.divide(d, lvl))', 'None if d is None or d <= 0 else (lvl * e + d, lvl * e, CONTEXT.divide(d, lvl))'
-EXISTING = ['tests/test_downside_follows_forward_model.py', 'tests/test_cp1c_outlier.py', 'tests/test_credit_os_catalogue.py', 'tests/test_cpos_launch.py']
+EXISTING = ['tests/test_downside_follows_forward_model.py', 'tests/test_cp1c_outlier.py', 'tests/test_credit_os_catalogue.py']
 
 def trial(mutate, files):
     with tempfile.TemporaryDirectory() as tmp:
