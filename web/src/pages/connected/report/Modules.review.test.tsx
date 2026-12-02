@@ -360,8 +360,8 @@ it("14: states the basis from the entity period key and names the module without
 });
 
 it.each([
-  [{ value: 72, band: "Medium" }, ["72", "/ 100", "Medium"]],
-  [{ value: 0, band: "Insufficient Information" }, ["0", "/ 100", "Insufficient Information"]],
+  [{ value: 72, band: "Medium" }, ["72", "Medium"]], // G-9: the ring gauge draws no "/ 100",
+  [{ value: 0, band: "Insufficient Information" }, ["0", "Insufficient Information"]], // G-9: no "/ 100",
   [{ missing: "the scorer refused the inputs" }, ["Not scored: the scorer refused the inputs"]],
 ])(
   "20: draws the page's confidence %j with its trace to the scored inputs",
