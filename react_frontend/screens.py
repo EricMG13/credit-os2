@@ -441,7 +441,7 @@ def evaluate(  # noqa: PLR0913 - the store-wide market marks a market screen is 
     before = set(baseline["members"]) if baseline is not None else set()
     first_known: set[str] = set()
     if _needs_market(filters):
-        now_members = _market_members(now_members, names, baseline, reply, filters)
+        now_members = _market_members(now_members, names, baseline, reply, screen, news)
         if baseline is not None:
             first_known = _first_matched(names, baseline, reply, marks)
         state["members"] = sorted(now_members)
@@ -508,19 +508,39 @@ def _matched(reply: Mapping[str, Any], names: Mapping[str, str] | set[str]) -> s
     return set(reply["market"].get("matched") or ()) & set(names)
 
 
-def _market_members(
+def _market_members(  # noqa: PLR0913 - the pass's reply, news and baseline decide who is held
     computed: set[str],
     names: Mapping[str, str],
     baseline: Mapping[str, Any] | None,
     reply: Mapping[str, Any],
-    filters: Mapping[str, Any],
+    screen: Mapping[str, Any],
+    news: Mapping[str, Any] | None,
 ) -> set[str]:
     """The members of a screen that reads the market. An issuer whose inputs for this screen are
-    not known now (`_known_now`) keeps the baseline's membership of it: unknown is never out."""
+    not known now (`_known_now`) keeps the baseline's membership of it only while it passes every
+    filter whose input is known for it (C-S4-P7f): a known filter that fails, such as a leverage
+    range, takes it out with a normal "left". An unknown issuer that was not a member stays out."""
+    filters = screen["filters"]
     known_now = _known_now(names, filters, reply)
     before = set(baseline["members"]) if baseline is not None else set()
-    held = {key for key in names if key not in known_now}
-    return {key for key in computed if key not in held} | (held & before)
+    held = {key for key in names if key not in known_now} & before
+    view = _Reply(reply, screen.get("periodGroup"))
+    market_issuers = (reply.get("market") or {}).get("issuers") or {}
+    kept = set()
+    for issuer in reply.get("issuers", []):
+        key = str(issuer["key"])
+        if key not in held:
+            continue
+        rating_known = (market_issuers.get(key) or {}).get("source") not in (None, "market")
+        known = {
+            **filters,
+            "tenor": [],
+            "ranges": {f: b for f, b in filters["ranges"].items() if f not in MARKET_MEASURES},
+            "rating": filters["rating"] if rating_known else None,
+        }
+        if _issuer_ok(view, issuer, known, news or {}):
+            kept.add(key)
+    return (computed & known_now) | kept
 
 
 def _first_matched(
