@@ -14,6 +14,13 @@
 //   3. instruments for a..e, DM 100, 300, 200, 400, 500 bps;
 //   4. leftOut: y and z "end date not stated" (period null), k "period kind not recognised"
 //      (period FY2024); y, z and k are issuers in no group.
+//   5. (S6-C1b, M3) gross and secured leverage, written out by hand, never by the index rule:
+//      two fields after the six (CP-1, unit x); gross FY2024 a..j 0.75, 1.25 ... 5.25 (all under
+//      the leverage band's warm bound 5.5, so "no other figure is in a band" holds); gross FY2023
+//      for a, in no group, 1.70 (badge "-0.95x YoY", better); secured FY2024 a..g 0.25 ... 1.75 and
+//      FY2023 for a, in no group, 0.50 (badge "-0.25x YoY", tone none); secured FY2024 for h and i
+//      a stated gap ("Not supplied: debt stack gives cumulative leverage by instrument", at null,
+//      gap true, a reason); secured for j no fact at all.
 // With the default bands (leverage 5.5/7, cover 2.5/2) a's interest cover (1) is in the hot band
 // and b's (2) in the warm band; no other figure is in a band.
 "use strict";
@@ -28,6 +35,8 @@ const FIELDS = [
   "cp-1/coverage-data/cash",
   "cp-1/coverage-data/undrawn-committed-facilities",
   "cp-2a/coverage-data/fcf-debt",
+  "cp-1/coverage-data/gross-leverage", // change 5
+  "cp-1/coverage-data/secured-leverage", // change 5
 ];
 const LABELS = [
   "net leverage",
@@ -36,8 +45,27 @@ const LABELS = [
   "cash",
   "undrawn committed facilities",
   "FCF / debt",
+  "gross leverage",
+  "secured leverage",
 ];
 const CASH = FIELDS[3];
+const GROSS = FIELDS[6];
+const SECURED = FIELDS[7];
+// change 5: written out, not derived from the index rule
+const GROSS_2024 = [
+  "0.75",
+  "1.25",
+  "1.75",
+  "2.25",
+  "2.75",
+  "3.25",
+  "3.75",
+  "4.25",
+  "4.75",
+  "5.25",
+];
+const SECURED_2024 = ["0.25", "0.50", "0.75", "1.00", "1.25", "1.50", "1.75"];
+const GAP_REASON = "debt stack gives cumulative leverage by instrument";
 const DM = { a: "100", b: "300", c: "200", d: "400", e: "500" };
 
 const longName = (key) =>
@@ -95,7 +123,7 @@ function instrument(issuer, dm) {
 function reply(real) {
   const facts = [];
   KEYS.forEach((key, i) =>
-    FIELDS.forEach((field, j) => {
+    FIELDS.slice(0, 6).forEach((field, j) => {
       if (key === "j" && field === CASH) return; // change 1: no cash figure for j
       const unit = j < 2 || j === 5 ? "x" : "USD millions";
       facts.push(
@@ -113,6 +141,29 @@ function reply(real) {
   // change 2: a's earlier figures, in no period group
   facts.push(fact("a", FIELDS[0], "1.25", "x", "FY2023", null));
   facts.push(fact("a", FIELDS[1], "0.20", "x", "FY2023", null));
+  // change 5
+  KEYS.forEach((key, i) => {
+    facts.push(fact(key, GROSS, GROSS_2024[i], "x", "FY2024", GROUP));
+    if (i < SECURED_2024.length) {
+      facts.push(fact(key, SECURED, SECURED_2024[i], "x", "FY2024", GROUP));
+    } else if (key === "h" || key === "i") {
+      facts.push({
+        ...fact(
+          key,
+          SECURED,
+          `Not supplied: ${GAP_REASON}`,
+          "x",
+          "FY2024",
+          GROUP,
+        ),
+        at: null,
+        gap: true,
+        reason: GAP_REASON,
+      });
+    }
+  });
+  facts.push(fact("a", GROSS, "1.70", "x", "FY2023", null));
+  facts.push(fact("a", SECURED, "0.50", "x", "FY2023", null));
   const left = ["y", "z", "k"];
   return {
     ...real,
