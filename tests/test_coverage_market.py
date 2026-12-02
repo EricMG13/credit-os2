@@ -117,9 +117,10 @@ def test_a_zero_is_text_and_spread_and_price_are_always_missing(tmp_path: Path) 
 
 
 def test_the_book_has_no_currency(tmp_path: Path) -> None:
-    # G-21: was a EUR row keeping its currency; the RV book carries none, so it is "" always.
+    # G-21: was a EUR row keeping its currency; the RV book carries none, so it is null always.
+    # C-S4-T5b-3: null, never "".
     reply = _kestrel(tmp_path)
-    assert [item["currency"] for item in reply["instruments"]] == ["", ""]
+    assert [item["currency"] for item in reply["instruments"]] == [None, None]
 
 
 def test_yield_and_dm_are_sent_exact_with_their_units(tmp_path: Path) -> None:
