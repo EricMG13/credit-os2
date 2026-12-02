@@ -37,7 +37,9 @@ describe("G-14 rate shock", () => {
     expect(text.slice(text.indexOf("+200 bp"))).not.toMatch(/vs before hedges/);
   });
 
-  it.todo("G-14 badge: arrow and grey colour (browser/kit markup)");
+  it.todo(
+    "G-14 badge colour (O-10): '–37.5% vs before hedges' is green (better) with a down arrow (browser)",
+  );
 });
 
 describe("G-14 split bar", () => {
