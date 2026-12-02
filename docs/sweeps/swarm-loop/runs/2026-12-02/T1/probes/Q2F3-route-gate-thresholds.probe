@@ -1,0 +1,77 @@
+"""Probe route-gate-thresholds: trial-gate thresholds (deadline, replay count, serious-gain, baseline trigger, new High, owner reason) can each be loosened with every own test passing
+
+Applies each listed one-line mutation to a temporary copy of the repo (tools/, tests/ and
+conftest.py are copied; everything else is linked), runs the named own tests against the
+copy, and runs a scenario against the original and the mutated copy.
+Exit 1: some mutation leaves every own test passing while the scenario shows behaviour
+changed (the test gap exists).  Exit 3: the mutation does not change scenario behaviour
+(equivalent mutant or setup error).  Exit 0: every mutation is caught by an own test.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path.cwd()
+MUTATIONS = [('tools/dev_route.py', 'and item.accepted_seconds <= deadline', 'and item.accepted_seconds <= deadline + 1'), ('tools/dev_route.py', 'if len(old) != 6 or len(new) != 6:', 'if False:'), ('tools/dev_route.py', '>= 2\n', '>= 1\n'), ('tools/dev_route.py', 'if sum(item.serious for item in baseline) < 3:', 'if sum(item.serious for item in baseline) < 2:'), ('tools/dev_route.py', 'not new_highs - old_highs', 'True'), ('tools/dev_route.py', 'if not reason.strip():\n        raise ValueError("owner override', 'if False:\n        raise ValueError("owner override')]
+TESTS = ['tests/test_dev_route.py', 'tests/test_dev_dispatch.py']
+SCENARIO = 'import json, tempfile, pathlib\nfrom tests.test_dev_route import pilot, decision, batch, INCUMBENT, CHALLENGER, COHORT\nfrom tools.dev_route import owner_route\ndef d(f):\n    r = pilot(); f(r)\n    try: return decision(r)\n    except Exception as e: return type(e).__name__\ndef owner():\n    p = pathlib.Path(tempfile.mkdtemp()); c = p / "c.json"; r = p / "r.json"\n    c.write_text(json.dumps(COHORT)); r.write_text(json.dumps(CHALLENGER))\n    try: owner_route(p / "reg.sqlite", c, r, "dec-1", "   "); return "accepted"\n    except ValueError as e: return str(e)\ndef slow(r): r["baseline"][0]["accepted_seconds"] = 101\ndef five(r): r["incumbent_replay"].pop(); r["challenger_replay"].pop()\ndef one_fewer(r): r["challenger_replay"] = batch("replay", 6, CHALLENGER, 3)\ndef two_serious(r): r["baseline"] = batch("baseline", 10, INCUMBENT, 2)\ndef new_high(r): r["challenger_replay"][5].update(severity="H", cause="implementation")\nprint(json.dumps({"task_one_second_over_deadline": d(slow), "five_replays_each": d(five), "serious_gain_only_1": d(one_fewer), "baseline_only_2_serious": d(two_serious), "new_high_only_in_challenger": d(new_high), "owner_blank_reason": owner()}))\n'
+
+
+def run_scenario(root: Path) -> str:
+    env = dict(os.environ, PYTHONPATH=str(root), PYTHONDONTWRITEBYTECODE="1")
+    done = subprocess.run(
+        [sys.executable, "-c", SCENARIO], cwd=root, env=env, capture_output=True, text=True
+    )
+    return (done.stdout.strip().splitlines() or ["<none>"])[-1] + (
+        "" if done.returncode == 0 else " | rc=%d %s" % (done.returncode, done.stderr[-200:])
+    )
+
+
+def make_copy(base: Path) -> Path:
+    for entry in ROOT.iterdir():
+        if entry.name in {"tools", "tests", ".git", "__pycache__", ".venv", ".worktrees"}:
+            continue
+        if entry.name == "conftest.py":
+            shutil.copy(entry, base / entry.name)
+        else:
+            (base / entry.name).symlink_to(entry)
+    shutil.copytree(ROOT / "tools", base / "tools", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(ROOT / "tests", base / "tests", ignore=shutil.ignore_patterns("__pycache__"))
+    return base
+
+
+status = 0
+original = run_scenario(ROOT)
+print("original scenario:", original)
+for index, (rel, old, new) in enumerate(MUTATIONS):
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = make_copy(Path(tmp))
+        target = copy / rel
+        text = target.read_text()
+        if text.count(old) != 1:
+            print(f"mutation {index}: anchor found {text.count(old)} times (setup error)")
+            status = max(status, 3)
+            continue
+        target.write_text(text.replace(old, new))
+        mutated = run_scenario(copy)
+        env = dict(os.environ, PYTHONPATH=str(copy), PYTHONDONTWRITEBYTECODE="1")
+        done = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-x",
+             "-m", "not live and not browser and not slow", *TESTS],
+            cwd=copy, env=env, capture_output=True, text=True,
+        )
+        tail = (done.stdout.strip().splitlines() or ["<none>"])[-1]
+        print(f"mutation {index}: {rel}: {old[:60]!r} -> {new[:40]!r}")
+        print("  mutated scenario:", mutated)
+        print("  own tests under mutation:", "FAIL (caught)" if done.returncode else "PASS (survived)", "|", tail)
+        if mutated == original:
+            print("  scenario unchanged: equivalent mutant or setup error")
+            status = max(status, 3)
+        elif done.returncode == 0:
+            status = max(status, 1)
+sys.exit(status)

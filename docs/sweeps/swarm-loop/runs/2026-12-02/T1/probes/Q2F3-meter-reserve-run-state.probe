@@ -1,0 +1,77 @@
+"""Probe meter-reserve-run-state: reserve: paused-run, elapsed-deadline and outstanding-hold checks can be removed with every own test passing
+
+Applies each listed one-line mutation to a temporary copy of the repo (tools/, tests/ and
+conftest.py are copied; everything else is linked), runs the named own tests against the
+copy, and runs a scenario against the original and the mutated copy.
+Exit 1: some mutation leaves every own test passing while the scenario shows behaviour
+changed (the test gap exists).  Exit 3: the mutation does not change scenario behaviour
+(equivalent mutant or setup error).  Exit 0: every mutation is caught by an own test.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path.cwd()
+MUTATIONS = [('tools/dev_meter.py', '        assert_run_eligible(db, run)\n        attempt_row', '        attempt_row'), ('tools/dev_meter.py', 'if row["state"] != "approved":', 'if False:'), ('tools/dev_meter.py', 'if deadline is not None and deadline["expires"] <= int(time.time()):', 'if False:'), ('tools/dev_meter.py', 'if int(spent) + int(held) + max_cost > int(attempt_row["reserved"])', 'if int(held) + max_cost > int(attempt_row["reserved"])')]
+TESTS = ['tests/test_dev_meter.py', 'tests/test_dev_meter_gateway.py', 'tests/test_dev_ledger.py', 'tests/test_dev_dispatch.py']
+SCENARIO = 'import argparse, json, tempfile, pathlib\nfrom tools.dev_ledger import connect, start_run\nfrom tools.dev_meter import reserve, settle_request\ndef spent_case():\n    d = pathlib.Path(tempfile.mkdtemp())\n    with connect(d / "l.sqlite") as db:\n        start_run(db, argparse.Namespace(run="r", spec="s", plan="p", cap=100000, workers=2))\n        db.execute("INSERT INTO attempts VALUES(\'r\',\'a\',1,\'active\',100,NULL)")\n    with connect(d / "l.sqlite") as db:\n        reserve(db, "r", "a", "q0", max_cost=40)\n    with connect(d / "l.sqlite") as db:\n        settle_request(db, "r", "a", "q0", 40)\n    with connect(d / "l.sqlite") as db:\n        try:\n            reserve(db, "r", "a", "q1", max_cost=70); return "reserved"\n        except ValueError as e: return str(e)\ndef case(setup, requests=1):\n    d = pathlib.Path(tempfile.mkdtemp())\n    with connect(d / "l.sqlite") as db:\n        start_run(db, argparse.Namespace(run="r", spec="s", plan="p", cap=100000, workers=2))\n        db.execute("INSERT INTO attempts VALUES(\'r\',\'a\',1,\'active\',100,NULL)")\n        setup(db)\n    out = []\n    for n in range(requests):\n        with connect(d / "l.sqlite") as db:\n            try:\n                reserve(db, "r", "a", f"q{n}", max_cost=60); out.append("reserved")\n            except ValueError as e:\n                out.append(str(e))\n    return out\nprint(json.dumps({\n "paused": case(lambda db: db.execute("UPDATE runs SET state=\'paused\' WHERE id=\'r\'")),\n "expired": case(lambda db: db.execute("INSERT INTO deadlines VALUES(\'r\',1)")),\n "two_holds_of_60_on_100": case(lambda db: None, 2), "40_spent_then_70_on_100": spent_case()}))\n'
+
+
+def run_scenario(root: Path) -> str:
+    env = dict(os.environ, PYTHONPATH=str(root), PYTHONDONTWRITEBYTECODE="1")
+    done = subprocess.run(
+        [sys.executable, "-c", SCENARIO], cwd=root, env=env, capture_output=True, text=True
+    )
+    return (done.stdout.strip().splitlines() or ["<none>"])[-1] + (
+        "" if done.returncode == 0 else " | rc=%d %s" % (done.returncode, done.stderr[-200:])
+    )
+
+
+def make_copy(base: Path) -> Path:
+    for entry in ROOT.iterdir():
+        if entry.name in {"tools", "tests", ".git", "__pycache__", ".venv", ".worktrees"}:
+            continue
+        if entry.name == "conftest.py":
+            shutil.copy(entry, base / entry.name)
+        else:
+            (base / entry.name).symlink_to(entry)
+    shutil.copytree(ROOT / "tools", base / "tools", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(ROOT / "tests", base / "tests", ignore=shutil.ignore_patterns("__pycache__"))
+    return base
+
+
+status = 0
+original = run_scenario(ROOT)
+print("original scenario:", original)
+for index, (rel, old, new) in enumerate(MUTATIONS):
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = make_copy(Path(tmp))
+        target = copy / rel
+        text = target.read_text()
+        if text.count(old) != 1:
+            print(f"mutation {index}: anchor found {text.count(old)} times (setup error)")
+            status = max(status, 3)
+            continue
+        target.write_text(text.replace(old, new))
+        mutated = run_scenario(copy)
+        env = dict(os.environ, PYTHONPATH=str(copy), PYTHONDONTWRITEBYTECODE="1")
+        done = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-x",
+             "-m", "not live and not browser and not slow", *TESTS],
+            cwd=copy, env=env, capture_output=True, text=True,
+        )
+        tail = (done.stdout.strip().splitlines() or ["<none>"])[-1]
+        print(f"mutation {index}: {rel}: {old[:60]!r} -> {new[:40]!r}")
+        print("  mutated scenario:", mutated)
+        print("  own tests under mutation:", "FAIL (caught)" if done.returncode else "PASS (survived)", "|", tail)
+        if mutated == original:
+            print("  scenario unchanged: equivalent mutant or setup error")
+            status = max(status, 3)
+        elif done.returncode == 0:
+            status = max(status, 1)
+sys.exit(status)

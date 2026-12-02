@@ -1,0 +1,77 @@
+"""Probe gateway-negative-usage-and-admission: gateway refusals for negative usage, store, and the context-framing bound can be removed with every own test passing
+
+Applies each listed one-line mutation to a temporary copy of the repo (tools/, tests/ and
+conftest.py are copied; everything else is linked), runs the named own tests against the
+copy, and runs a scenario against the original and the mutated copy.
+Exit 1: some mutation leaves every own test passing while the scenario shows behaviour
+changed (the test gap exists).  Exit 3: the mutation does not change scenario behaviour
+(equivalent mutant or setup error).  Exit 0: every mutation is caught by an own test.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path.cwd()
+MUTATIONS = [('tools/dev_meter_gateway.py', 'if input_tokens < 0 or output_tokens < 0:', 'if False:'), ('tools/dev_meter_gateway.py', 'if body.get("store"):', 'if False:'), ('tools/dev_meter_gateway.py', 'FRAMING_OVERHEAD_TOKENS = 512', 'FRAMING_OVERHEAD_TOKENS = 0'), ('tools/dev_meter_gateway.py', '+ FRAMING_OVERHEAD_TOKENS > max_input', '+ FRAMING_OVERHEAD_TOKENS >= max_input')]
+TESTS = ['tests/test_dev_meter_gateway.py', 'tests/test_dev_meter.py']
+SCENARIO = 'import json\nfrom tools.dev_meter_gateway import _attributable_usage, _refusal, _prepare_request, RequestRefused\npolicy = {"input_usd_per_million": 1, "output_usd_per_million": 1, "max_input_tokens": 1000, "max_output_tokens": 10}\ndef prep(n):\n    try:\n        _prepare_request({"model": "m", "input": "x" * n}, policy); return "admitted"\n    except RequestRefused as e: return str(e)\nprint(json.dumps({"negative_usage": _attributable_usage({"input_tokens": -5, "output_tokens": 1}), "store_true": _refusal({"store": True, "input": "x"}), "over_bound_by_framing": prep(560), "exactly_at_bound": prep(475)}))\n'
+
+
+def run_scenario(root: Path) -> str:
+    env = dict(os.environ, PYTHONPATH=str(root), PYTHONDONTWRITEBYTECODE="1")
+    done = subprocess.run(
+        [sys.executable, "-c", SCENARIO], cwd=root, env=env, capture_output=True, text=True
+    )
+    return (done.stdout.strip().splitlines() or ["<none>"])[-1] + (
+        "" if done.returncode == 0 else " | rc=%d %s" % (done.returncode, done.stderr[-200:])
+    )
+
+
+def make_copy(base: Path) -> Path:
+    for entry in ROOT.iterdir():
+        if entry.name in {"tools", "tests", ".git", "__pycache__", ".venv", ".worktrees"}:
+            continue
+        if entry.name == "conftest.py":
+            shutil.copy(entry, base / entry.name)
+        else:
+            (base / entry.name).symlink_to(entry)
+    shutil.copytree(ROOT / "tools", base / "tools", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(ROOT / "tests", base / "tests", ignore=shutil.ignore_patterns("__pycache__"))
+    return base
+
+
+status = 0
+original = run_scenario(ROOT)
+print("original scenario:", original)
+for index, (rel, old, new) in enumerate(MUTATIONS):
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = make_copy(Path(tmp))
+        target = copy / rel
+        text = target.read_text()
+        if text.count(old) != 1:
+            print(f"mutation {index}: anchor found {text.count(old)} times (setup error)")
+            status = max(status, 3)
+            continue
+        target.write_text(text.replace(old, new))
+        mutated = run_scenario(copy)
+        env = dict(os.environ, PYTHONPATH=str(copy), PYTHONDONTWRITEBYTECODE="1")
+        done = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-x",
+             "-m", "not live and not browser and not slow", *TESTS],
+            cwd=copy, env=env, capture_output=True, text=True,
+        )
+        tail = (done.stdout.strip().splitlines() or ["<none>"])[-1]
+        print(f"mutation {index}: {rel}: {old[:60]!r} -> {new[:40]!r}")
+        print("  mutated scenario:", mutated)
+        print("  own tests under mutation:", "FAIL (caught)" if done.returncode else "PASS (survived)", "|", tail)
+        if mutated == original:
+            print("  scenario unchanged: equivalent mutant or setup error")
+            status = max(status, 3)
+        elif done.returncode == 0:
+            status = max(status, 1)
+sys.exit(status)

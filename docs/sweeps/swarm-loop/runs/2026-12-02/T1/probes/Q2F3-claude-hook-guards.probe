@@ -1,0 +1,77 @@
+"""Probe claude-hook-guards: Claude hook capture: paused-run start guard, event-name filter and token length limit can be removed with every own test passing
+
+Applies each listed one-line mutation to a temporary copy of the repo (tools/, tests/ and
+conftest.py are copied; everything else is linked), runs the named own tests against the
+copy, and runs a scenario against the original and the mutated copy.
+Exit 1: some mutation leaves every own test passing while the scenario shows behaviour
+changed (the test gap exists).  Exit 3: the mutation does not change scenario behaviour
+(equivalent mutant or setup error).  Exit 0: every mutation is caught by an own test.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path.cwd()
+MUTATIONS = [('tools/dev_claude_activity.py', 'if binding["can_start"]:', 'if True:'), ('tools/dev_claude_activity.py', 'cause not in ("SubagentStart", "SubagentStop")', 'False'), ('tools/dev_claude_activity.py', 'r"[\\w.:-]{1,160}"', 'r"[\\w.:-]{1,1600}"')]
+TESTS = ['tests/test_dev_claude_activity.py', 'tests/test_dev_ledger.py']
+SCENARIO = 'import json, tempfile, pathlib\nfrom tools.dev_ledger import connect\nfrom tools.dev_claude_activity import bind, capture\nfrom tests.test_dev_claude_activity import reserve, hook\ndef kinds(db): return [r["kind"] for r in db.execute("SELECT kind FROM events WHERE kind LIKE \'claude-%\' ORDER BY rowid")]\nd = pathlib.Path(tempfile.mkdtemp())\nwith connect(d / "a.sqlite") as db:\n    bind(db, reserve(db, "c", "claude"))\n    db.execute("UPDATE runs SET state=\'paused\' WHERE id=\'c\'")\n    hook(db, "Start"); paused = kinds(db)\nwith connect(d / "b.sqlite") as db:\n    bind(db, reserve(db, "c", "claude")); hook(db, "Start")\n    capture(db, {"hook_event_name": "PostToolUse", "session_id": "session-1", "agent_type": "reviewer", "agent_id": "agent-1"})\n    other = kinds(db)\nwith connect(d / "c.sqlite") as db:\n    args = reserve(db, "c", "claude"); args.session = "s" * 200; bind(db, args)\n    capture(db, {"hook_event_name": "SubagentStart", "session_id": "s" * 200, "agent_type": "reviewer", "agent_id": "agent-1"})\n    long = kinds(db)\nprint(json.dumps({"start_on_paused_run": paused, "non_subagent_event": other, "200_char_session": long}))\n'
+
+
+def run_scenario(root: Path) -> str:
+    env = dict(os.environ, PYTHONPATH=str(root), PYTHONDONTWRITEBYTECODE="1")
+    done = subprocess.run(
+        [sys.executable, "-c", SCENARIO], cwd=root, env=env, capture_output=True, text=True
+    )
+    return (done.stdout.strip().splitlines() or ["<none>"])[-1] + (
+        "" if done.returncode == 0 else " | rc=%d %s" % (done.returncode, done.stderr[-200:])
+    )
+
+
+def make_copy(base: Path) -> Path:
+    for entry in ROOT.iterdir():
+        if entry.name in {"tools", "tests", ".git", "__pycache__", ".venv", ".worktrees"}:
+            continue
+        if entry.name == "conftest.py":
+            shutil.copy(entry, base / entry.name)
+        else:
+            (base / entry.name).symlink_to(entry)
+    shutil.copytree(ROOT / "tools", base / "tools", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(ROOT / "tests", base / "tests", ignore=shutil.ignore_patterns("__pycache__"))
+    return base
+
+
+status = 0
+original = run_scenario(ROOT)
+print("original scenario:", original)
+for index, (rel, old, new) in enumerate(MUTATIONS):
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = make_copy(Path(tmp))
+        target = copy / rel
+        text = target.read_text()
+        if text.count(old) != 1:
+            print(f"mutation {index}: anchor found {text.count(old)} times (setup error)")
+            status = max(status, 3)
+            continue
+        target.write_text(text.replace(old, new))
+        mutated = run_scenario(copy)
+        env = dict(os.environ, PYTHONPATH=str(copy), PYTHONDONTWRITEBYTECODE="1")
+        done = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-x",
+             "-m", "not live and not browser and not slow", *TESTS],
+            cwd=copy, env=env, capture_output=True, text=True,
+        )
+        tail = (done.stdout.strip().splitlines() or ["<none>"])[-1]
+        print(f"mutation {index}: {rel}: {old[:60]!r} -> {new[:40]!r}")
+        print("  mutated scenario:", mutated)
+        print("  own tests under mutation:", "FAIL (caught)" if done.returncode else "PASS (survived)", "|", tail)
+        if mutated == original:
+            print("  scenario unchanged: equivalent mutant or setup error")
+            status = max(status, 3)
+        elif done.returncode == 0:
+            status = max(status, 1)
+sys.exit(status)
