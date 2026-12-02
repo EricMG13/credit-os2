@@ -679,6 +679,52 @@ def _visible(text: str) -> str:
     return "".join(c for c in text if c.isspace() or not prose.is_blank(c))
 
 
+def _span_text(quote: Quote, sources: Sequence[Source]) -> str:
+    """The text of the span the quote cites, or "" when there is none."""
+    return next(
+        (
+            span.text
+            for source in sources
+            if source.source_id == quote.source_id
+            for span in source.spans
+            if span.locator == quote.locator
+        ),
+        "",
+    )
+
+
+def _number_edge(text: str, at: int, step: int) -> bool:
+    """Whether the character at `at` (just beyond a quote edge, `step` -1 before or +1 after)
+    is a digit, or a `.` or `,` joined to a digit on its far side: the quote cuts a number."""
+    if not 0 <= at < len(text):
+        return False
+    far = at + step
+    return text[at].isdigit() or (text[at] in ".," and 0 <= far < len(text) and text[far].isdigit())
+
+
+def _cut_in_number(quote: Quote, sources: Sequence[Source]) -> bool:
+    """V4-Q-22: the quote is found in its span, but every occurrence starts or ends inside a
+    number of it (`50x` from `4.50x`). A quote not found there is refused elsewhere."""
+    found = False
+    for text in map(_visible, readings(_span_text(quote, sources))):
+        for needle in filter(None, map(_visible, needles(quote.quote))):
+            at = text.find(needle)
+            while at >= 0:
+                found = True
+                if not (_number_edge(text, at - 1, -1) or _number_edge(text, at + len(needle), 1)):
+                    return False
+                at = text.find(needle, at + 1)
+    return found
+
+
+def _cut_issues(path: str, row: Covenant, sources: Sequence[Source]) -> list[str]:
+    held = _threshold_quotes(row)
+    if held and all(_cut_in_number(q, sources) for q in held):
+        said = "the quote of threshold_text starts or ends inside a number of its governing text"
+        return [f"{path}: {said}"]
+    return []
+
+
 def sentence_context(
     quote: Quote, sources: Sequence[Source], *, rule: re.Pattern[str] = _SENTENCE_END
 ) -> str:
@@ -687,15 +733,8 @@ def sentence_context(
     and with its hyphenated line wraps joined, and every occurrence of the quote counts
     (S11-4-4), so a quote across a wrap or repeated in the span reads each sentence it lies in.
     Invisible characters are dropped first. CP-3 reads the same context (V4-R-07, V4-R-21)."""
-    spans = (
-        span.text
-        for source in sources
-        if source.source_id == quote.source_id
-        for span in source.spans
-        if span.locator == quote.locator
-    )
     found: list[str] = []
-    for text in map(_visible, readings(next(spans, ""))):
+    for text in map(_visible, readings(_span_text(quote, sources))):
         for needle in filter(None, map(_visible, needles(quote.quote))):
             at = text.find(needle)
             while at >= 0:
@@ -787,6 +826,7 @@ def _threshold_issues(path: str, row: Covenant, sources: Sequence[Source]) -> li
             f"{path}: threshold_text is not part of a quote of its governing document "
             f"{row.document_id}"
         )
+    issues.extend(_cut_issues(path, row, sources))
     if unit == "other":
         if row.threshold_value is not None:
             issues.append(f"{path}: an other threshold is not parsed, so threshold_value is null")
