@@ -1,0 +1,33 @@
+"""P13 r1dead: retained_pages has only test callers
+
+Counts non-definition references (git grep -w over the tracked tree, excluding docs/work-pc patch archives, sweep run
+directories and the definitions' own line ranges). Exits 1 while there are none."""
+import ast, subprocess, sys, pathlib
+FILE = "src/deploy_workflow/research/weblookup.py"
+TARGETS = "retained_pages".split()
+TESTS_COUNT = 1  # 1: references under tests/ do not count as callers
+tree = ast.parse(pathlib.Path(FILE).read_text())
+ranges = []
+for n in ast.walk(tree):
+    if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in TARGETS:
+        ranges.append((n.lineno, n.end_lineno))
+    if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in TARGETS for t in n.targets):
+        ranges.append((n.lineno, n.end_lineno))
+def inside(path, line):
+    return path == FILE and any(a <= line <= b for a, b in ranges)
+total = 0
+for name in TARGETS:
+    out = subprocess.run(["git", "grep", "-nw", name, "--", ":!docs/sweeps", ":!docs/work-pc", ":!*.pyc"],
+                         capture_output=True, text=True).stdout.splitlines()
+    refs = []
+    for row in out:
+        path, line, _ = row.split(":", 2)
+        if inside(path, int(line)):
+            continue
+        if TESTS_COUNT and path.startswith("tests/"):
+            continue
+        refs.append(row[:140])
+    print(f"{name}: {len(refs)} caller reference(s)", *refs, sep="\n  ")
+    total += len(refs)
+print("actual callers:", total, "expected: >= 1 per name (else dead code)")
+sys.exit(1 if total == 0 else 0)
