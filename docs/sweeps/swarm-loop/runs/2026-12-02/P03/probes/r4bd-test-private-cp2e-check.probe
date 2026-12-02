@@ -1,0 +1,9 @@
+"""P03-R4BD-3: test reaches cp2e._Check. Exits 1 while it does."""
+import ast, pathlib, sys
+p = "tests/test_cp4c_page_unit.py"
+try: t = ast.parse(pathlib.Path(p).read_text())
+except Exception as e: print("FAIL", e); sys.exit(2)
+hits = [n.lineno for n in ast.walk(t) if isinstance(n, ast.Attribute) and n.attr == "_Check"
+        and isinstance(n.value, ast.Name) and n.value.id == "cp2e"]
+print("cp2e._Check uses at lines", hits)
+sys.exit(1 if hits else 0)

@@ -1,0 +1,14 @@
+"""P03-R4BD-2: cpdr <-> research.evidence cycle (function-level import) plus host lazy import. Exits 1 while it exists."""
+import ast, pathlib, sys
+def parse(p):
+    try: return ast.parse(pathlib.Path(p).read_text())
+    except Exception as e: print("FAIL cannot parse", p, e); sys.exit(2)
+def lazy(t, mod):
+    return [n.lineno for n in ast.walk(t) if isinstance(n, ast.ImportFrom) and n.col_offset > 0
+            and ((n.module == "deploy_workflow.owners" and any(a.name == mod for a in n.names)) or n.module == f"deploy_workflow.owners.{mod}")]
+cp = parse("src/deploy_workflow/owners/cpdr.py")
+top = [n.lineno for n in cp.body if isinstance(n, ast.ImportFrom) and n.module == "deploy_workflow.research" and any(a.name == "evidence" for a in n.names)]
+ev = lazy(parse("src/deploy_workflow/research/evidence.py"), "cpdr")
+host = lazy(parse("src/deploy_workflow/host.py"), "cpdr")
+print(f"cpdr top-level import of research.evidence lines={top}; evidence lazy cpdr={ev}; host lazy cpdr={host}")
+sys.exit(1 if top and ev else 0)

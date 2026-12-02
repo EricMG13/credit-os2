@@ -1,0 +1,13 @@
+"""P03-R4BD-1: cp1c <-> valuation_basis cycle hidden by importlib.import_module. Exits 1 while it exists."""
+import ast, pathlib, sys
+root = pathlib.Path("src/deploy_workflow/owners")
+def tree(n):
+    try: return ast.parse((root / n).read_text())
+    except Exception as e: print("FAIL cannot parse", n, e); sys.exit(2)
+vb, c1 = tree("valuation_basis.py"), tree("cp1c.py")
+top_vb = sum(1 for n in vb.body if isinstance(n, ast.ImportFrom) and n.module == "deploy_workflow.owners"
+             and any(a.name == "cp1c" for a in n.names))
+dyn = sum(1 for n in ast.walk(c1) if isinstance(n, ast.Constant) and n.value == "deploy_workflow.owners.valuation_basis")
+calls = sum(1 for n in ast.walk(c1) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "_vbasis")
+print(f"valuation_basis top-level import of cp1c={top_vb}; cp1c importlib string refs={dyn}; _vbasis() calls={calls}")
+sys.exit(1 if top_vb and dyn else 0)
