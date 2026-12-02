@@ -1,11 +1,13 @@
 // R16 fix round (Impeccable critique R16-17..24 and pre-merge R16-26..29). Every expected value is
 // written by hand from the rulings in the slice brief; none is read from the production code.
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Coverage } from "./Coverage";
 import type { Coverage as Data, Fact } from "./coverageData";
 import { build, fact, instrument, NET, type Options } from "./coverage/replyFixture";
 
 type Issuer = Data["issuers"][number];
+
+const FCF = "cp-2a/coverage-data/fcf-debt";
 
 afterEach(() => {
   cleanup();
@@ -30,7 +32,33 @@ function serve(body: Data, screens: unknown = null) {
 
 const rowOf = async (name: string) =>
   (await screen.findByRole("link", { name })).closest("tr") as HTMLElement;
-const cellsOf = (row: HTMLElement) => within(row).getAllByRole("cell");
+// §1.9.8: a row's cells in column order (the DataTable's `tr` children).
+const cellsOf = (row: HTMLElement) => [...row.children] as HTMLElement[];
+// G-24, K2-10: the issuer's panel is the card region "Quartiles and peers", its heading level 3.
+const quartiles = async () =>
+  within(await screen.findByRole("region", { name: "Quartiles and peers" }));
+/** The panel of a named issuer: the card, once its level-3 heading names that issuer. */
+const panelOf = async (issuer: string) => {
+  const card = await quartiles();
+  await card.findByRole("heading", { level: 3, name: issuer });
+  return card;
+};
+// S6-Q15: Ratings, Latest stories and the Signal link sit behind the card's Detailed depth.
+const detailed = (card: ReturnType<typeof within>) => {
+  fireEvent.click(card.getByRole("radio", { name: "Detailed" }));
+};
+// G-24, chips: a filter control is reached by pressing its chip (focused first, as a keyboard user does).
+const openChip = async (name: string | RegExp) => {
+  const chip = screen.getByRole("button", { name });
+  act(() => {
+    chip.focus();
+  });
+  fireEvent.click(chip);
+  return within(await screen.findByRole("dialog"));
+};
+const scatterCard = async () =>
+  within(await screen.findByRole("region", { name: "Scatter against DM" }));
+const trendCard = async () => within(await screen.findByRole("region", { name: "Trend" }));
 /** Default columns: Issuer, Index rtg, Sector, 3Y DM, Net lev, Int cover, Liquidity, Δ, News. */
 const COL = { dm: 3, net: 4, delta: 7, news: 8 } as const;
 const dm = (text: string) => ({ dm: { text, unit: "bps" } });
@@ -80,23 +108,29 @@ describe("R16-18: hollow marks for the median, filled marks for change only", ()
     expect(marks(await rowOf("Issuer C"), COL.dm)).toEqual(["△"]);
   });
 
-  it("the Δ column keeps the filled arrows", async () => {
+  // G-7: the Δ column's filled ▲ ▼ glyphs are the kit's badge; 5.00x to 4.50x is a fall, better.
+  it("the Δ column draws the badge: a down arrow, the dash form and the words", async () => {
     serve(build(["a"], [fact("a", NET, "5.00", "x", "FY2023", null), fact("a", NET, "4.50", "x")]));
     render(<Coverage />);
-    expect(
-      cellsOf(await rowOf("Issuer A"))[COL.delta]?.querySelector("[aria-hidden]")?.textContent,
-    ).toBe("▼");
+    const badge = within(cellsOf(await rowOf("Issuer A"))[COL.delta] as HTMLElement).getByRole(
+      "img",
+    );
+    expect(badge.querySelector('[data-arrow="down"]')).not.toBeNull();
+    expect(badge.textContent).toBe("–0.50x YoY");
+    expect(badge).toHaveAccessibleName("fell 0.50x year on year, better");
   });
 });
 
 describe("R16-24: numeric, Δ, date and agency cells do not wrap; Δ cells drop YoY", () => {
-  it("the Δ cell shows no YoY, the column header carries it, the screen-reader text is unchanged", async () => {
+  // G-7: the badge's own text is the dash form with YoY ("–0.50x YoY"); the "(0.50x)" form is the grid
+  // figure cell's (S6-Q28), not the Δ cell's. The header still carries YoY.
+  it("the Δ cell draws the badge's dash form, the column header carries YoY", async () => {
     serve(build(["a"], [fact("a", NET, "5.00", "x", "FY2023", null), fact("a", NET, "4.50", "x")]));
     render(<Coverage />);
     const cell = cellsOf(await rowOf("Issuer A"))[COL.delta] as HTMLElement;
-    expect(visible(cell)).not.toContain("YoY");
-    expect(visible(cell)).toContain("(0.50x)");
-    expect(cell.textContent).toContain("(0.50x) YoY");
+    expect(visible(cell)).toContain("–0.50x YoY");
+    expect(visible(cell)).not.toContain("(0.50x)");
+    expect(within(cell).getByRole("img")).toHaveAccessibleName("fell 0.50x year on year, better");
     expect(screen.getByRole("columnheader", { name: /Δ Net lev YoY/ })).toBeTruthy();
   });
 });
@@ -165,9 +199,7 @@ describe("R16-19 / L-c: one reason for a missing figure on the grid and the pane
     const netLine = async (key: string) => {
       window.history.replaceState(null, "", `/coverage?issuer=${key}`);
       render(<Coverage />);
-      const panel = within(
-        await screen.findByRole("complementary", { name: `Issuer ${key.toUpperCase()} panel` }),
-      );
+      const panel = await panelOf(`Issuer ${key.toUpperCase()}`);
       const line = panel
         .getByRole("region", { name: "Figures against the group" })
         .querySelector("li");
@@ -181,46 +213,48 @@ describe("R16-19 / L-c: one reason for a missing figure on the grid and the pane
   });
 });
 
-describe("R16-20 / R16-27 / L-a: the legend is a key strip", () => {
-  it("is one item per key, each line at most 72 characters, no prose paragraph", async () => {
+// G-24, G-3, K1-H: the legend strip is retired; the grid card draws a list named "Key" of columnHelp's own
+// sentences, one item per distinct sentence of the shown columns (until the heading help, S6-Q11).
+describe("R16-20 / R16-27 / L-a: the key list", () => {
+  const MEDIAN = "△ above · ▽ below · ○ at the group median (computed; three or more).";
+  const keyItems = async () => {
+    await rowOf("Issuer A");
+    const key = screen.getByRole("list", { name: "Key" });
+    return { key, items: [...key.querySelectorAll("li")].map((item) => item.textContent) };
+  };
+
+  // The 72-character limit belonged to the retired strip (G-24); the items are columnHelp's sentences.
+  it("is one item per key, no prose paragraph", async () => {
     serve(build(["a"], [fact("a", NET, "4.00", "x")]));
     render(<Coverage />);
-    await rowOf("Issuer A");
-    const legend = document.querySelector(".cs-cov-legend") as HTMLElement;
-    expect(legend.tagName).toBe("UL");
-    expect(legend.querySelector("p")).toBeNull();
-    const items = [...legend.querySelectorAll("li")].map((item) => item.textContent);
+    const { key, items } = await keyItems();
+    expect(key.tagName).toBe("UL");
+    expect(key.querySelector("p")).toBeNull();
     expect(items.length).toBeGreaterThanOrEqual(6);
-    for (const item of items) expect(item.length).toBeLessThanOrEqual(72);
   });
 
-  it("names the warm and hot bands (leverage, cover, FCF / debt), the median marks, c and Δ", async () => {
-    serve(build(["a"], [fact("a", NET, "4.00", "x")]));
+  it("names the amber and red bands (leverage, cover, FCF / debt), the median marks, c and Δ", async () => {
+    serve(build(["a"], [fact("a", NET, "4.00", "x"), fact("a", FCF, "8", "%")]));
     render(<Coverage />);
-    await rowOf("Issuer A");
-    const items = [...document.querySelectorAll(".cs-cov-legend li")].map(
-      (item) => item.textContent,
-    );
-    const warm = items.find((item) => item.startsWith("warm")) ?? "";
-    const hot = items.find((item) => item.startsWith("hot")) ?? "";
-    expect(warm).toMatch(/leverage from 5\.50x/);
-    expect(warm).toMatch(/cover under 2\.50x/);
-    expect(warm).toMatch(/FCF \/ debt under 5/);
-    expect(hot).toMatch(/leverage from 7\.00x/);
-    expect(hot).toMatch(/cover under 2\.00x/);
-    expect(hot).toMatch(/FCF \/ debt under 0/);
+    fireEvent.click(await screen.findByText("Columns"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "FCF / debt" }));
+    const { items } = await keyItems();
+    // K1-H (G-3 form, one decimal): the bounds as the key draws them, R16's own numbers (5.5, 7; 2.5, 2; 5, 0).
+    expect(items).toContain(`A dot marks 5.5x–7.0x (amber) or 7.0x and above (red). ${MEDIAN}`);
+    expect(items).toContain(`A dot marks 2.0x–2.5x (amber) or below 2.0x (red). ${MEDIAN}`);
+    expect(items).toContain(`A dot marks 0.0%–5.0% (amber) or below 0.0% (red). ${MEDIAN}`);
     expect(
       items.some((item) => item.includes("△") && item.includes("▽") && item.includes("○")),
     ).toBe(true);
-    const filled = items.filter((item) => /[▲▼]/u.test(item));
-    expect(filled).toHaveLength(1);
-    expect(filled[0]).toMatch(/^▲ ▼ ● mark a Δ only/);
-    expect(filled[0]).toMatch(/● no change/);
-    const change = items.find((item) => item.startsWith("Δ = ")) ?? "";
-    expect(change).toMatch(/green better/);
-    // R16 re-critique L2: the worse colour is named as drawn (DESIGN.md: red-orange, drawn orange).
-    expect(change).toMatch(/orange worse/);
-    expect(change).not.toMatch(/red worse/);
+    // G-3: no temperature word in the key.
+    for (const item of items) expect(item).not.toMatch(/\b(warm|hot)\b/i);
+    // G-7: the filled-glyph item is the badge now; the Δ sentence names green better, red worse.
+    expect(items.filter((item) => /[▲▼]/u.test(item))).toHaveLength(0);
+    const change = items.find((item) => item.startsWith("The change from a year earlier")) ?? "";
+    expect(change).toContain(
+      "Green better, red worse; grey for a measure the badge colours do not cover, a leverage at or below zero, or a negative cover.",
+    );
+    expect(change).not.toMatch(/orange/);
     expect(items.some((item) => item.startsWith("c ") && item.includes("computed"))).toBe(true);
   });
 });
@@ -234,8 +268,9 @@ describe("R16-22: a scatter of fewer than three points is a figure, not a chart"
   it("draws the table, no plot and no fitted line, and says why", async () => {
     serve(two());
     render(<Coverage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Scatter" }));
-    expect(screen.queryByRole("img")).toBeNull();
+    // G-24: no view buttons; the card is on the page, and "no plot" is asked of the scatter card only.
+    const card = await scatterCard();
+    expect(card.queryByRole("img")).toBeNull();
     expect(screen.queryByRole("checkbox", { name: "Fitted line" })).toBeNull();
     expect(screen.getByText("2 issuers have both figures; a scatter needs three")).toBeTruthy();
     const table = within(screen.getByRole("region", { name: "Scatter table" }));
@@ -259,8 +294,8 @@ describe("R16-22: a scatter of fewer than three points is a figure, not a chart"
       ),
     );
     render(<Coverage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Scatter" }));
-    expect(screen.getByRole("img")).toBeTruthy();
+    // G-24: the scatter card is on the page.
+    expect((await scatterCard()).getByRole("img")).toBeTruthy();
     expect(screen.getByRole("checkbox", { name: "Fitted line" })).toBeTruthy();
   });
 });
@@ -280,7 +315,8 @@ describe("L4: R² always shows two places", () => {
       ),
     );
     render(<Coverage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Scatter" }));
+    // G-24: the scatter card is on the page.
+    await scatterCard();
     fireEvent.click(screen.getByRole("checkbox", { name: "Fitted line" }));
     expect(screen.getByText(/fitted line, computed/).parentElement?.textContent).toContain(
       "R² 0.00",
@@ -321,8 +357,10 @@ describe("L1: an applied saved screen's chip is pressed", () => {
     expect(screen.getByRole("button", { name: "Stressed" }).getAttribute("aria-pressed")).toBe(
       "true",
     );
-    // The page no longer shows exactly that screen once the reader changes the view.
-    fireEvent.click(screen.getByRole("button", { name: "Grid" }));
+    // G-24: there is no view to change; sorting a column is what makes the page differ from the screen.
+    fireEvent.click(
+      within(screen.getByRole("region", { name: "Coverage grid" })).getByText("Net lev"),
+    );
     expect(screen.getByRole("button", { name: "Stressed" }).getAttribute("aria-pressed")).toBe(
       "false",
     );
@@ -343,8 +381,8 @@ describe("R16-21: trend lines are solid", () => {
       ),
     );
     render(<Coverage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Trend" }));
-    const line = document.querySelector("polyline");
+    // G-24: the Trend card is on the page.
+    const line = (await screen.findByRole("region", { name: "Trend" })).querySelector("polyline");
     expect(line?.getAttribute("class")).toBe("cs-cov-trend");
   });
 });
@@ -356,8 +394,9 @@ describe("R16-23: at 1440 and wider, opening the panel moves focus to its headin
     const opener = await screen.findByRole("button", { name: "Open Issuer A panel" });
     opener.focus();
     fireEvent.click(opener);
-    const panel = await screen.findByRole("complementary", { name: "Issuer A panel" });
-    const heading = within(panel).getByRole("heading", { level: 2 });
+    // G-24, K2-10: the card region "Quartiles and peers", its heading level 3.
+    const panel = await screen.findByRole("region", { name: "Quartiles and peers" });
+    const heading = within(panel).getByRole("heading", { level: 3 });
     await waitFor(() => {
       expect(document.activeElement).toBe(heading);
     });
@@ -365,7 +404,7 @@ describe("R16-23: at 1440 and wider, opening the panel moves focus to its headin
     expect(document.querySelector("[inert]")).toBeNull();
     expect(document.querySelector(".cs-cov-backdrop")).toBeNull();
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("complementary", { name: "Issuer A panel" })).not.toBeNull();
+    expect(screen.queryByRole("region", { name: "Quartiles and peers" })).not.toBeNull();
     fireEvent.click(within(panel).getByRole("button", { name: "Close panel" }));
     await waitFor(() => {
       expect(document.activeElement).toBe(
@@ -393,7 +432,9 @@ describe("R16-26: the Signal channel link leaves Coverage for Signal", () => {
     } as Data);
     window.history.replaceState(null, "", "/coverage?issuer=a");
     render(<Coverage />);
-    const panel = within(await screen.findByRole("complementary", { name: "Issuer A panel" }));
+    const panel = await panelOf("Issuer A");
+    // S6-Q15: the Signal link is behind Detailed.
+    detailed(panel);
     expect(panel.getByRole("link", { name: "Open the Signal channel" }).getAttribute("href")).toBe(
       "/signal#/signal/main/issuer/7",
     );
@@ -431,7 +472,7 @@ describe("R16-28: a peer's basis tag is true", () => {
     );
     window.history.replaceState(null, "", "/coverage?issuer=a");
     render(<Coverage />);
-    const panel = within(await screen.findByRole("complementary", { name: "Issuer A panel" }));
+    const panel = await panelOf("Issuer A");
     const list = panel.getByRole("region", { name: "Nearest peers" });
     return [...list.querySelectorAll("li span.rounded-ds-sm")].map((node) => node.textContent);
   };
@@ -474,7 +515,9 @@ describe("R16-29 / R16-33: a news failure is drawn", () => {
     expect(mark?.getAttribute("title")).toBe("news unavailable");
     expect(mark?.getAttribute("aria-label")).toBe("news unavailable");
     fireEvent.click(screen.getByRole("button", { name: "Open Issuer A panel" }));
-    const panel = within(await screen.findByRole("complementary", { name: "Issuer A panel" }));
+    const panel = await panelOf("Issuer A");
+    // S6-Q15: Latest stories is behind Detailed.
+    detailed(panel);
     expect(
       within(panel.getByRole("region", { name: "Latest stories" })).getByText("news unavailable"),
     ).toBeTruthy();
@@ -484,7 +527,10 @@ describe("R16-29 / R16-33: a news failure is drawn", () => {
     serve(failed());
     render(<Coverage />);
     await rowOf("Issuer A");
-    const box = screen.getByRole("checkbox", { name: /Stories in the last 7 days/ });
+    // G-24, chips: the filter is in the News chip's editor.
+    const box = (await openChip("News")).getByRole("checkbox", {
+      name: /Stories in the last 7 days/,
+    });
     expect((box as HTMLInputElement).disabled).toBe(true);
     expect(box.closest("fieldset, nav, div")?.textContent).toContain("news unavailable");
   });
@@ -522,9 +568,11 @@ describe("R16-29 / R16-33: a news failure is drawn", () => {
     );
     render(<Coverage />);
     fireEvent.click(await screen.findByRole("button", { name: "With news" }));
+    // G-24, chips: the filter is in the News chip's editor (named "News" or "News: …" while a filter holds).
     expect(
-      screen.getByRole<HTMLInputElement>("checkbox", { name: /Stories in the last 7 days/ })
-        .disabled,
+      (await openChip(/^News/)).getByRole<HTMLInputElement>("checkbox", {
+        name: /Stories in the last 7 days/,
+      }).disabled,
     ).toBe(true);
     expect(screen.getByText("2 of 2 issuers")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Issuer A" })).toBeTruthy();
@@ -543,7 +591,10 @@ describe("R16-34: the open-panel control lives in the pinned Issuer cell", () =>
     expect(opener.getAttribute("data-open-panel")).toBe("a");
     // Issuer, Index rtg, Sector, 3Y DM, Net lev, Int cover, Liquidity, Δ, News: nine cells, no tenth.
     expect(cellsOf(row)).toHaveLength(9);
-    expect(screen.getAllByRole("columnheader")).toHaveLength(9);
+    // G-24: the page holds other tables; the grid's headings are asked of the grid.
+    expect(
+      within(screen.getByRole("region", { name: "Coverage grid" })).getAllByRole("columnheader"),
+    ).toHaveLength(9);
     expect(screen.queryByRole("columnheader", { name: "Details" })).toBeNull();
   });
 
@@ -552,8 +603,9 @@ describe("R16-34: the open-panel control lives in the pinned Issuer cell", () =>
     render(<Coverage />);
     const row = await rowOf("Issuer B");
     fireEvent.click(within(row).getByRole("button", { name: "Open Issuer B panel" }));
-    expect(await screen.findByRole("complementary", { name: "Issuer B panel" })).toBeTruthy();
-    expect(screen.queryByRole("complementary", { name: "Issuer A panel" })).toBeNull();
+    // G-24, K2-10: the card region, named by issuer through its level-3 heading.
+    const panel = await panelOf("Issuer B");
+    expect(panel.queryByRole("heading", { level: 3, name: "Issuer A" })).toBeNull();
   });
 });
 
@@ -561,7 +613,7 @@ describe("R16-35: the 3Y DM line gives the real reason", () => {
   const MISSING_TENOR = "No 3–5 year instrument for this issuer.";
   const SMALL_GROUP = "No market group of three to compare with.";
   const reason = async () => {
-    const panel = within(await screen.findByRole("complementary", { name: "Issuer A panel" }));
+    const panel = await panelOf("Issuer A");
     const line = panel.getByText("3Y DM").closest("li") as HTMLElement;
     return {
       value: line.querySelector(".font-medium")?.textContent,
@@ -633,7 +685,7 @@ describe("R16-38: the 3Y DM mark is placed over every matched instrument", () =>
   const markOf = (row: HTMLElement) =>
     cellsOf(row)[COL.dm]?.querySelector(".cs-cov-position")?.getAttribute("title");
   const panelNote = async (name: string) => {
-    const panel = within(await screen.findByRole("complementary", { name: `${name} panel` }));
+    const panel = await panelOf(name);
     return (panel.getByText("3Y DM").closest("li") as HTMLElement).querySelector("p")?.textContent;
   };
 
@@ -695,7 +747,7 @@ describe("R16-40: an issuer holding a 3–5 year instrument only below its top s
       (cellsOf(row)[COL.dm] as HTMLElement).querySelector("[title]")?.getAttribute("title"),
     ).toBe(BELOW);
     fireEvent.click(within(row).getByRole("button", { name: "Open Issuer A panel" }));
-    const panel = within(await screen.findByRole("complementary", { name: "Issuer A panel" }));
+    const panel = await panelOf("Issuer A");
     expect(
       (panel.getByText("3Y DM").closest("li") as HTMLElement).querySelector("p")?.textContent,
     ).toBe(BELOW);
@@ -727,7 +779,7 @@ describe("R16-41: no 3Y reason is claimed about an issuer when no market was rea
       (cellsOf(row)[COL.dm] as HTMLElement).querySelector("[title]")?.getAttribute("title"),
     ).toBe(words);
     fireEvent.click(within(row).getByRole("button", { name: "Open Issuer A panel" }));
-    const panel = within(await screen.findByRole("complementary", { name: "Issuer A panel" }));
+    const panel = await panelOf("Issuer A");
     expect(
       (panel.getByText("3Y DM").closest("li") as HTMLElement).querySelector("p")?.textContent,
     ).toBe(words);
@@ -735,10 +787,9 @@ describe("R16-41: no 3Y reason is claimed about an issuer when no market was rea
 });
 
 describe("R16-36: a Trend card with fewer than three points draws figures as text", () => {
-  const cardOf = async () => {
-    fireEvent.click(await screen.findByRole("button", { name: "Trend" }));
-    return (await screen.findByRole("link", { name: "Issuer A" })).closest("li") as HTMLElement;
-  };
+  // G-24: the Trend card is on the page; the issuer's link is asked of that card (the grid holds one too).
+  const cardOf = async () =>
+    (await trendCard()).getByRole("link", { name: "Issuer A" }).closest("li") as HTMLElement;
 
   it("one point: the compact period and the figure as text, no chart", async () => {
     serve(build(["a"], [fact("a", NET, "4.50", "x")]));
@@ -807,7 +858,8 @@ describe("R16-37: the grid's scroll box takes focus without scrolling itself", (
     box.getBoundingClientRect = () => rect(100, 200, 800, 400);
     Object.defineProperties(box, { clientWidth: { value: 800 }, clientHeight: { value: 400 } });
     const head = box.querySelector("thead");
-    const pin = box.querySelector("thead th.cs-cov-name");
+    // §1.9.8: the kit pins the first column; the class is not the grid's.
+    const pin = box.querySelector("thead th");
     if (!head || !pin) throw new Error("grid header missing");
     head.getBoundingClientRect = () => rect(100, 200, 800, 33);
     pin.getBoundingClientRect = () => rect(100, 200, 208, 33);
@@ -826,7 +878,8 @@ describe("The scatter caption agrees in number", () => {
       }),
     );
     render(<Coverage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Scatter" }));
+    // G-24: the scatter card is on the page.
+    await scatterCard();
     expect(
       await screen.findByText(
         "1 of 4 issuers has both figures; 3 missing a figure; a scatter needs three",
@@ -849,8 +902,9 @@ describe("R16-45: the PR 308 review fixes", () => {
     render(<Coverage />);
     await rowOf("Issuer AMC");
     fireEvent.click(screen.getByRole("button", { name: "Open Issuer AMC panel" }));
-    const panel = await screen.findByRole("complementary", { name: "Issuer AMC panel" });
-    const heading = within(panel).getByRole("heading", { level: 2 });
+    // G-24, K2-10: the card region, its heading level 3.
+    const panel = await screen.findByRole("region", { name: "Quartiles and peers" });
+    const heading = within(panel).getByRole("heading", { level: 3 });
     await waitFor(() => {
       expect(document.activeElement).toBe(heading);
     });
@@ -860,13 +914,13 @@ describe("R16-45: the PR 308 review fixes", () => {
     await waitFor(() => {
       expect(screen.queryByRole("button", { name: "Open Issuer AMC panel" })).toBeNull();
     });
-    expect(screen.queryByRole("complementary", { name: "Issuer AMC panel" })).not.toBeNull();
+    expect(screen.queryByRole("region", { name: "Quartiles and peers" })).not.toBeNull();
     fireEvent.change(search, { target: { value: "" } });
     await screen.findByRole("button", { name: "Open Issuer AMC panel" });
     expect(document.activeElement).toBe(search);
     expect(document.activeElement).not.toBe(
-      within(screen.getByRole("complementary", { name: "Issuer AMC panel" })).getByRole("heading", {
-        level: 2,
+      within(screen.getByRole("region", { name: "Quartiles and peers" })).getByRole("heading", {
+        level: 3,
       }),
     );
   });
@@ -881,7 +935,7 @@ describe("R16-45: the PR 308 review fixes", () => {
     );
   });
 
-  it("3: a band with one value missing uses both defaults in the legend", async () => {
+  it("3: a band with one value missing uses both defaults in the key", async () => {
     const data = two();
     serve({
       ...data,
@@ -889,9 +943,13 @@ describe("R16-45: the PR 308 review fixes", () => {
     });
     render(<Coverage />);
     await rowOf("Issuer AMC");
-    const items = [...document.querySelectorAll(".cs-cov-legend li")].map((i) => i.textContent);
-    expect(items.find((i) => i.startsWith("warm"))).toMatch(/leverage from 5\.50x/);
-    expect(items.find((i) => i.startsWith("hot"))).toMatch(/leverage from 7\.00x/);
+    // G-24, G-3, K1-H: the key's own sentence, bounds one decimal.
+    const items = [...screen.getByRole("list", { name: "Key" }).querySelectorAll("li")].map(
+      (i) => i.textContent,
+    );
+    expect(
+      items.some((i) => i.startsWith("A dot marks 5.5x–7.0x (amber) or 7.0x and above (red).")),
+    ).toBe(true);
   });
 
   it("4: a saved screen without the issuer column still shows it first", async () => {
@@ -921,7 +979,10 @@ describe("R16-45: the PR 308 review fixes", () => {
     render(<Coverage />);
     fireEvent.click(await screen.findByRole("button", { name: "NoIssuer" }));
     await screen.findByRole("button", { name: "Open Issuer AMC panel" });
-    const first = document.querySelector(".cs-cov-table thead th");
+    // §1.9.8: the first heading of the grid's table.
+    const first = within(screen.getByRole("region", { name: "Coverage grid" })).getAllByRole(
+      "columnheader",
+    )[0];
     expect(first?.textContent).toMatch(/Issuer/);
   });
 });
