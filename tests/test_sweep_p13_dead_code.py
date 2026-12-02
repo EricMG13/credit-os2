@@ -35,9 +35,10 @@ def _has_name(module: str, cls: str | None, name: str) -> bool:
     for node in ast.walk(tree):
         if cls and isinstance(node, ast.ClassDef) and node.name == cls:
             return any(isinstance(n, ast.FunctionDef) and n.name == name for n in node.body)
-        if not cls and isinstance(node, ast.Assign):
-            if any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
-                return True
+        if (not cls and isinstance(node, ast.Assign)) and any(
+            isinstance(t, ast.Name) and t.id == name for t in node.targets
+        ):
+            return True
     return False
 
 
