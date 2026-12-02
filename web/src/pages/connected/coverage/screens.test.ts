@@ -32,9 +32,9 @@ describe("saved screens release the unread body (the page must reach network idl
 
   it("cancels the body when a save fails", async () => {
     const cancel = answer(500);
-    await expect(
-      saveScreen({ name: "n" } as Parameters<typeof saveScreen>[0]),
-    ).rejects.toThrow("could not be saved");
+    await expect(saveScreen({ name: "n" } as Parameters<typeof saveScreen>[0])).rejects.toThrow(
+      "could not be saved",
+    );
     expect(cancel).toHaveBeenCalledOnce();
   });
 
