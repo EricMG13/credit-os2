@@ -1,0 +1,21 @@
+"""o3-mem: source.source_table_cells makes a fresh str per cell, so a handoff holds one string
+object per cell although most cells repeat (units, dashes, labels). Deterministic proxy: distinct
+str objects (by id) among a fixture handoff's table cells vs distinct values. Offline, tracked
+fixtures only. Exit 1 while objects exceed 1.25 x distinct values."""
+import glob, sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "src"))
+from deploy_workflow.credit_os import source
+
+cells = []
+for name in sorted(glob.glob(str(ROOT / "tests/fixtures/live_2026_11_15/*.md"))):
+    sections, _ = source.structured(Path(name).read_bytes(), False)
+    cells += [c for s in sections for b in s["blocks"] if b["type"] == "table"
+              for r in b["rows"] for c in r["cells"]]
+objects, values = len({id(c) for c in cells}), len(set(cells))
+print(f"cells {len(cells)} str objects {objects} distinct values {values}")
+bad = objects > 1.25 * values
+print("FAIL" if bad else "PASS")
+sys.exit(1 if bad else 0)
