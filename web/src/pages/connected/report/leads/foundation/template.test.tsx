@@ -61,7 +61,7 @@ it("draws only the CP-1 cards a publication fills, in the template's order", () 
     ],
   );
   render(foundation(sparse));
-  expect(visibleSlots()).toEqual(["module-slot-gauges"]); // G-6
+  expect(visibleSlots()).toEqual([]); // item U: no gauge figure collected, no Credit gauges card
   expect(screen.queryByRole("region", { name: "Margins and KPIs" })).toBeNull(); // G-6
   // The header's source icon counts the unfilled slots; it does not draw them.
   fireEvent.click(
