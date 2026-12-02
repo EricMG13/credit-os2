@@ -516,7 +516,7 @@ def _typed_states(
 
 
 def _issuer_periods(
-    workspace: dict[str, Any], outputs: list[tuple[str, dict[str, Any]]]
+    workspace: dict[str, Any], outputs: list[tuple[str, dict[str, Any]]], unreadable: bool
 ) -> tuple[list[coverage_periods.Period], list[dict[str, Any]]]:
     """The periods of the issuer's CP-1 (typed rows, else an older run's Period table) and those
     left out; an issuer whose CP-1 cannot be read has no period and says so."""
@@ -536,8 +536,9 @@ def _issuer_periods(
             found, left = coverage_periods.from_typed(typed.rows)
         else:  # An older run, or a typed table that cannot be read: its period table.
             found, left = coverage_periods.from_period_table(sections)
-    if not found and not left:
-        left = [{"period": None, "reason": coverage_periods.NO_END}]
+    if not found and left in ([], [{"period": None, "reason": coverage_periods.NO_END}]):
+        reason = coverage_periods.UNREADABLE if unreadable else coverage_periods.NO_END
+        left = [{"period": None, "reason": reason}]
     return found, left
 
 
@@ -683,7 +684,9 @@ def coverage(
         issuer["typed"] = _typed_states(
             workspace, records[newest], issuer["runs"][0], assessed[newest]
         )
-        found, left = _issuer_periods(workspace, assessed[newest])
+        found, left = _issuer_periods(
+            workspace, assessed[newest], issuer["typed"]["CP-1"]["state"] == "unreadable"
+        )
         periods[issuer["key"]] = (str(issuer["name"]), found, left)
         for field, fact in _run_facts(workspace, assessed[newest]):
             fields.setdefault(field["id"], field)
