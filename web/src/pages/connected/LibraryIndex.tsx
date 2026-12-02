@@ -77,7 +77,7 @@ const CATEGORY = {
 /** What a tinted cell, a grey arrow, and the source trace icon mean, in words beside each mark. */
 function TintLegend() {
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-text-secondary">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-text-small-strong">
       <div role="group" aria-label="Tint colours">
         <ul className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <li className="inline-flex items-center gap-1.5">
@@ -249,7 +249,7 @@ function MatchRuns({
         )}
         {(sectorLegend.length > 0 || tinted) && (
           <details className="cs-library-key">
-            <summary className="cursor-pointer text-xs text-[var(--cs-ink-secondary)]">
+            <summary className="min-h-8 cursor-pointer py-[7px] text-xs text-text-small-strong">
               Colour key
             </summary>
             <div className="cs-library-key-body">

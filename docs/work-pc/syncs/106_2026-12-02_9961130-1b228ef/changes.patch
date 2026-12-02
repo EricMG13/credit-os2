@@ -1,0 +1,2033 @@
+diff --git a/.github/workflows/checks.yml b/.github/workflows/checks.yml
+index ef2fad2f..aa0c8e0e 100644
+--- a/.github/workflows/checks.yml
++++ b/.github/workflows/checks.yml
+@@ -163,3 +163,20 @@ jobs:
+         env:
+           BASE: ${{ github.base_ref }}
+         run: bash tools/gitleaks_pr_history.sh
++
++  security:
++    name: bandit (floor, ratchet), pip-audit and npm audit
++    runs-on: ubuntu-latest
++    timeout-minutes: 15
++    steps:
++      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
++      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
++        with:
++          version: "0.12.5"
++      - run: uv sync --locked --group dev
++      # npm audit reads web/package-lock.json only; no npm ci (measured 2026-12-01).
++      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
++        with:
++          node-version: 24
++      - name: security (bandit floor and ratchet, pip-audit --strict, npm audit --omit=dev)
++        run: uv run python tools/quality_gate.py --checks security
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 85607b76..fd50373f 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -11,6 +11,14 @@ Config and test only; no provider ran; USD 0. Every `uses:` in `.github/workflow
+ - T1 SHA pins and repo-rules guard: agent=mx-scaffold fix-rounds=0 gates-first-pass=n (first `--checks code` run flagged `ruff format` on the new test).
+ - Not verified: Actions running the pinned SHAs (this PR's checks are the evidence); actions pinned transitively inside these actions; flow-style or quoted `uses:` values; that each version comment names the release of its SHA (checked by hand for these five, not by the rule).
+ 
++## 2026-12-01 — Security gates: bandit, pip-audit, npm audit (`claude/security-gates-t2`, stacked on the SHA-pin PR)
++
++Offline gate logic plus live advisory reads; no issuer provider ran; USD 0. `uv run python tools/quality_gate.py --checks security` (new; `all` still means `code` and `imports`) runs bandit 1.9.4 over the tracked Python of `src`, `react_frontend`, `apps` and `tools` with a scan floor and a committed count baseline (`tools/bandit-baseline.json`, findings and `nosec` may only fall), `pip-audit --strict` over the hashed `uv export` (markers stripped, floor against the export, packaged-runtime `PINS` checked against it) and `npm audit --omit=dev` against `web/package-lock.json`. At the gate's first commit it exits 1 with exactly the 7 `pypdf 6.21.2` CVEs (CVE-2026-119203 to -119209); the second commit bumps pypdf to 6.21.4 (both pins) and it exits 0. Decision record: `docs/rulings/2026-12-01-security-gates.md`. Over the 800-line cap (about 1,391 changed lines excluding `uv.lock`); the owner waived the cap for this PR (2026-12-02). `confidence-review` done (one Low parked: a malformed npm `dependencies` shape raises `AttributeError`, exit 1, fail closed); sweep discover done (6 rows, no new defect; register in the scratch folder); rewrite-tournament: skipped by the owner (2026-12-02, in chat).
++
++- T2 gate, baseline, docs, pypdf bump: agent=mx-feature fix-rounds=4 gates-first-pass=n (round 1: whole-list argv answer key plus Lows; round 2: three Mediums from `mx-adversary` — npm floor counted the root project, a bandit plugin could drop a test silently, packaged-runtime pins unaudited; round 3, from an `mx-autonomous` plan: the round-2 npm floor equation wrongly failed optional and peer dependencies, and npm offline mode skipped the audit; round 4, owner-authorised in chat 2026-12-02 after the cap of three: a committed `.npmrc` with `package-lock=false` made npm audit skip the lockfile, fixed with `--package-lock=true`). Fix-rounds above 3 go to the owner; the owner authorised the fourth.
++- Reviews: `mx-precise` spec FAIL (1M) then scoped re-review PASS; `mx-adversary` FAIL (3M) then scoped re-review FAIL (1 new M, the npm floor equation, plus npm offline mode) then fixed in round 3, whose scoped re-check passed N1 and P1 and found one more Medium (`package-lock=false`), fixed in round 4 (`c59bfd74d`, scoped re-review PASS); `/code-review` on the PR: 4 nits and 2 pre-existing items, none High or Medium; `mx-architect` pre-merge review (Opus xhigh, Fable limited) PASS, H=0/M=0, 4 Lows parked (bandit stderr on a SyntaxWarning, "may only fall" wording, `permissions:` block, ledger text).
++- Not verified: the `security` job on GitHub Actions; live advisory results change over time; mutation testing of the gate code; Windows and Linux paths for `-P` and the bandit `--help` parse; the pip-audit floor compares with `uv export`, not `uv.lock`, and a stub registry that answers `{}` passes (both listed in docs/QUALITY-GATE.md).
++
+ ## 2026-12-02 — CI fast tests as six shards (PR #314)
+ 
+ Fast tests run as six crc32(nodeid) shards plus the aggregate "fast tests and page logic" check: 5m20s, against 16–23 min before. 15605 tests = 15601 + 4 new shard tests, with none skipped, moved or deleted. Exposed and fixed a test-isolation leak in tests/test_react_coverage.py. The newest-run key now follows R15-10 (PR manager's ruling after an independent review found an earlier attempt key-fitted).
+diff --git a/apps/issuer-library/packaging/runtime.py b/apps/issuer-library/packaging/runtime.py
+index 28383512..d9ab0d4e 100644
+--- a/apps/issuer-library/packaging/runtime.py
++++ b/apps/issuer-library/packaging/runtime.py
+@@ -17,7 +17,7 @@ PINS = {
+     "annotated-types": "0.8.0",
+     "typing-extensions": "4.16.0",
+     "typing-inspection": "0.4.4",
+-    "pypdf": "6.21.2",
++    "pypdf": "6.21.4",
+     "openpyxl": "3.1.5",
+     "et-xmlfile": "2.0.0",
+ }
+diff --git a/docs/QUALITY-GATE.md b/docs/QUALITY-GATE.md
+index 823b0f13..625e6f40 100644
+--- a/docs/QUALITY-GATE.md
++++ b/docs/QUALITY-GATE.md
+@@ -9,6 +9,7 @@ existing code. It runs on pull requests (`.github/workflows/checks.yml`), by han
+ uv run python tools/quality_gate.py            # compares with origin/main
+ uv run python tools/quality_gate.py --base main --json
+ uv run python tools/quality_gate.py --checks code      # or imports; all is the default
++uv run python tools/quality_gate.py --checks security  # whole tree; network; not in all
+ ```
+ 
+ ## Scope: changed code, not changed files
+@@ -70,6 +71,79 @@ offending import chains. Every import counts: module level, inside a function an
+   may only shrink.
+ - Not covered: the declared run-time cycle between `deploy_workflow` and the issuer library.
+ 
++## Security (whole tree, on request and in CI)
++
++`uv run python tools/quality_gate.py --checks security` runs three tools over the whole tree.
++It reads live advisory data, so it needs network and npm, and `all` (`code` plus `imports`)
++does not include it. In CI it is the `security` job ("bandit (floor, ratchet), pip-audit and
++npm audit") of `checks.yml`. Exit 1 when a finding remains, 2 when a tool is missing, a report
++cannot be read or a tool exits with a code it does not document. Rationale:
++`docs/rulings/2026-12-01-security-gates.md`.
++
++- **bandit** scans the tracked Python files under `src`, `react_frontend`, `apps` and `tools`,
++  passed as an explicit list from `git ls-files` so a stray file is not scanned (bandit prefixes
++  `./` to such paths; the gate normalises them once). `python -P -m bandit -q -f json -o <file>`
++  exits 0 or 1 with a report; any other code, or any stderr, is exit 2 (a crashing plugin only
++  logs there). `-P` (also on pip-audit and the preflight) keeps a repo-root `bandit/` package from
++  shadowing the tool.
++- **pip-audit** runs `--strict --disable-pip --require-hashes` over
++  `uv export --locked --all-extras --all-groups --no-emit-project`. pip-audit skips a requirement
++  whose environment marker is false on the runner (the Windows-only `colorama` was never audited),
++  so the gate strips each requirement's `; <marker>` first and keeps the hashes.
++- **npm audit** is `npm --prefix web audit --omit=dev --offline=false --package-lock=true --json`
++  over `web/package-lock.json`; no `npm ci` is needed. `--offline=false` overrides `offline` set in
++  the environment or an `.npmrc`, under which npm sends no request and reports nothing;
++  `--package-lock=true` reads the lockfile even when an `.npmrc` or the environment sets
++  `package-lock=false`.
++
++Floors, so that an empty scan cannot pass (caos-databricks once had a bandit/interpreter
++mismatch that skipped every file and exited 0):
++
++- bandit's scanned set equals the tracked targets, and its `errors` list is empty;
++- pip-audit's audited (name, version) set equals the export's;
++- the test IDs bandit loads (`python -P -m bandit --help`) equal `tests` in the baseline, so a
++  plugin that fails to load is a `FLOOR` finding naming it;
++- every `PINS` entry of `apps/issuer-library/packaging/runtime.py` (read with `ast.literal_eval`,
++  never imported; missing or unreadable is exit 2) is in the export, so the packaged runtime's
++  wheels are audited; a stale pin is a `FLOOR` finding;
++- npm audits at least one production dependency: the lockfile's non-root, non-`dev` entries
++  (`web/package-lock.json`) number at least 1 and equal npm's `total` minus its `dev` count (neither counts the root; npm's
++  `prod` leaves out optional and peer packages, which `--omit=dev` still audits), else `FLOOR`.
++
++Count baseline and ratchet: `tools/bandit-baseline.json` holds, per file and test id, the number
++of findings accepted today, the loaded `tests`, and the `nosec` and `skipped_tests` totals (a blanket `# nosec` and a
++test-scoped `# nosec B101` respectively). A count above the baseline is a new finding. A count
++below it is stale and also fails, so the baseline only tightens. Regenerate with
++`uv run python tools/quality_gate.py --write-bandit-baseline`, which refuses to write while a
++target is unscanned, bandit scans a file that is not a tracked target (a `FLOOR`), or bandit
++reports an error. It records the test IDs bandit loads as it finds
++them, so the loaded-tests floor cannot stop it: check the `tests` line of the diff, where a
++missing ID is a plugin that failed to load. The file must be exactly the regenerated text (no duplicate key, no hand layout), or
++the gate exits 2. A raised count is justified in the PR description, as a `noqa` is. Suppression
++totals may only fall.
++
++The ratchet's blind spot: it counts, so it cannot see one finding swapped for another of the
++same test in the same file. Review the diff, not the count.
++
++A new advisory against a locked package fails every open PR until its pin is bumped to the fixed
++version (one small PR; there is no ignore list). A registry outage shows as exit 2: re-run.
++
++Known limits:
++
++- `optional=false` in an `.npmrc` drops optional packages from what npm audits, as it drops them
++  from `npm ci` (documented, not closed).
++- pip-audit and npm audit trust the endpoints the local configuration names (`PIP_AUDIT_*`,
++  the npm registry); a mirror that answers with nothing passes. pip-audit also reuses PyPI
++  answers cached up to 900 s (`cache-control: max-age=900`).
++- The pip-audit floor compares the audit with `uv export`, not with `uv.lock` itself. The bandit
++  target list uses git's glob pathspec, which `GIT_LITERAL_PATHSPECS` in the environment would
++  change (environment only; parked).
++- `main` has no branch protection, so the `security` job is advisory until the owner makes it a
++  required check.
++- Not scanned: Python outside `src`, `react_frontend`, `apps` and `tools` (`proof/*.py`, the
++  hook scripts in `.agents/hooks` and `.claude/hooks`, `conftest.py`, `tests`, `docs`, and the
++  web fixture builder `web/src/pages/connected/report/leads/fixtures/build_fixtures.py`).
++
+ ## Baseline this gate does not try to clear
+ 
+ Measured in EricMG13/final-workflow, from which this repository's engine was copied.
+@@ -117,8 +191,8 @@ npm --prefix web test
+   the component tests, the build and the script tests. The pinned Fallow check verifies that
+   the Coverage source is in its file list before running `dead-code --root web`.
+   Its configuration keeps type exports used in their declaring file and accounts for `jscpd`'s
+-  direct invocation via `web/scripts/duplication.mjs`. `npm audit` and the browser file check
+-  stay local (`npm --prefix web run gates`).
++  direct invocation via `web/scripts/duplication.mjs`. `npm audit --omit=dev` runs in the
++  `security` job (see Security); the browser file check stays local (`npm --prefix web run gates`).
+ - Recommended local skips: once the `web` job has passed on your latest commit, do not repeat its
+   steps locally. Run only `npm --prefix web run gates:local` (audit, then the browser file
+   check, which builds first). While working, run only the affected test files. A local pass never
+diff --git a/docs/rulings/2026-12-01-security-gates.md b/docs/rulings/2026-12-01-security-gates.md
+new file mode 100644
+index 00000000..7df26bf7
+--- /dev/null
++++ b/docs/rulings/2026-12-01-security-gates.md
+@@ -0,0 +1,125 @@
++# Security gates in CI: bandit, pip-audit, npm audit and SHA-pinned actions
++
++by: coordinator
++date: 2026-12-01
++
++This is a decision record for new CI tools and a dependency bump. It carries no `lifts:` or
++`configs:` line, and no provider was called in writing it.
++
++## Basis
++
++- The owner's global standard (`~/.claude/CLAUDE.md` §3, Security row) requires `bandit -r` with
++  a scan floor, `pip-audit --strict` and `gitleaks` in CI.
++- Gitleaks already runs (the `secrets` job). Bandit and pip-audit did not, and
++  `npm audit --omit=dev` ran only locally.
++- The scope was set by the requesting session's task, a user-requested, scoped change, and
++  that task is its approval. The coordinator rules the open decisions here. Paid runs,
++  credentials and merge stay with the owner.
++- Pinning actions by commit is a supply-chain measure. In March 2026 the tags of
++  `aquasecurity/trivy-action` were force-pushed to malicious commits, so every workflow that
++  referenced the action by tag ran the attacker's code (CVE-2026-33634, GHSA-69fq-xp46-6x23,
++  "Trivy ecosystem supply chain was briefly compromised", published 2026-03-24). A tag can
++  move; a commit SHA cannot.
++
++## Decision
++
++### Actions are pinned by commit
++
++- Every `uses:` in `.github/workflows/*.yml` is pinned to a full commit SHA, with the exact
++  version as a comment: `uses: owner/repo@<40 hex> # vX.Y.Z`.
++- The SHAs are the commits the major tags pointed to on 2026-12-01: `actions/checkout`
++  v4.4.0, `astral-sh/setup-uv` v5.4.2, `actions/setup-node` v4.4.0, `actions/upload-artifact`
++  v4.6.2, `actions/setup-python` v5.6.0. The pins change no behaviour.
++- `tests/test_repo_rules.py` fails on any unpinned `uses:`. Local `./` actions and
++  `docker://…@sha256:` images are exempt.
++
++### A security check, run on request and in CI
++
++`tools/quality_gate.py --checks security` runs on request and in a new `security` job in
++`.github/workflows/checks.yml` on every pull request. It is not part of the default `all`
++(`code` + `imports`, unchanged), because it reads the whole tree and needs network access and
++npm. The completion command in AGENTS.md therefore works offline as before. Its three parts
++(bandit with a floor and a count ratchet, pip-audit over the locked export, npm audit) are
++specified in the Security section of `docs/QUALITY-GATE.md`. Besides the scanned-set and
++audited-set floors it holds three more: bandit's loaded test IDs equal the baseline's `tests`
++list; the packaged runtime's `PINS` are a subset of the export; the npm lockfile's non-dev
++count equals npm's `total` minus `dev`, and npm audit runs with `--offline=false --package-lock=true`. Any bandit stderr is exit 2, `-P` keeps the working
++directory off the tools' import path, and the baseline file must equal its regenerated text.
++
++Known limits: `optional=false` in an `.npmrc` drops optional packages from what npm audits, as it drops them from `npm ci` (documented, not closed); the audits trust the endpoints local configuration names, pip-audit caches
++answers up to 900 s, the pip-audit floor compares with `uv export`, `main` has no branch
++protection (the job is advisory until the owner requires it), and Python outside the four
++scanned roots (`proof`, hook scripts, the web fixture builder) is not scanned. The Security
++section lists them.
++
++A missing tool, an unreadable report or an exit code outside a tool's documented set exits 2,
++never 0.
++
++### Dependencies
++
++- `bandit==1.9.4` and `pip-audit==2.10.1` join the `dev` dependency group, exactly pinned and
++  hashed in `uv.lock`, and are listed in the dev inventory of
++  `docs/work-pc/WORK-PC-INIT-PROMPT.md`.
++- They bring 18 transitive packages (20 new lock entries with the two tools) into the dev group,
++  never the runtime. The work PC's `uv sync --locked` installs them, so a restricted network
++  there must allow them.
++- `pypdf` moves from 6.21.2 to 6.21.4, in `pyproject.toml` and in the packaged issuer-library
++  engine's `PINS` (`apps/issuer-library/packaging/runtime.py`). This amends only the version in
++  `docs/rulings/2026-11-29-work-pc-pdf-stack.md`. pypdf keeps its role there as the fallback
++  and cover/preparation extractor.
++
++## Options considered
++
++1. **bandit's own `-b` baseline, or a count baseline (chosen).**
++   - bandit 1.9.4 compares results with the baseline by list membership. `Issue.__eq__`
++     ignores line numbers, so a second identical issue in a file that already has one passes
++     unnoticed.
++   - A load error falls back to an empty baseline with a warning.
++   - The baseline must be a full JSON report of thousands of lines.
++   - The count baseline is about one line per file with findings, catches the second
++     identical issue, and makes any fall a required regeneration, so the ratchet only tightens.
++2. **dev group, or `uvx`/`pipx` at run time (dev group chosen).** The dev group puts both
++   tools and their dependencies in `uv.lock` with hashes. CI's `uv sync --locked` then installs
++   verified artifacts, and pip-audit audits its own tree. A `uvx` pin names a version but
++   carries no hash, and resolves dependencies afresh each run. The cost is the larger work-PC
++   dev sync above.
++3. **zizmor or pinact, or a repo-rules test (test chosen).** zizmor's `unpinned-uses` audit
++   and pinact's rewriter cover the pins, but each adds a tool to install and pin for one rule.
++   A ten-line check in `tests/test_repo_rules.py` enforces it with no new dependency. The pins
++   were resolved once with `gh api repos/<repo>/commits/<tag>`. zizmor remains an option if
++   workflow audits beyond pinning are wanted.
++4. **Scan `src` only, or all non-test code (all chosen).** `react_frontend` holds the HTTP
++   server's sign-in and session code, a trust boundary. Adding it, `apps` and `tools` adds 51
++   files and 63 low or medium findings (none high) to the baseline.
++5. **Security in the default `all`, or on request (on request chosen).** Including it would
++   make every local completion run depend on network and npm, and would change the meaning of
++   the default gate that AGENTS.md, GEMINI.md and the sweep contract call. The CI job enforces
++   it on every pull request either way.
++
++## Licence and source
++
++- `bandit` 1.9.4 (PyPI, released 2026-02-25), Apache-2.0, https://github.com/PyCQA/bandit.
++  Licence read with `gh api repos/PyCQA/bandit/license`.
++- `pip-audit` 2.10.1 (PyPI, released 2026-06-10), Apache-2.0, https://github.com/pypa/pip-audit.
++  Licence read with `gh api repos/pypa/pip-audit/license`; the PyPI licence field is empty.
++- `pypdf` 6.21.4 (released 2026-10-28, more than 30 days old), BSD-3-Clause,
++  https://github.com/py-pdf/pypdf. Its single `py3-none-any` wheel serves the packaged Windows
++  engine. 7.x is a major version and was not taken.
++
++## The pypdf vulnerabilities fixed by the bump
++
++pip-audit 2.10.1 found these against pypdf 6.21.2 on 2026-12-01. Each lets a crafted PDF cause
++an infinite loop, or large runtime or memory use (denial of service).
++
++| ID | Alias | Fixed in |
++|---|---|---|
++| CVE-2026-119203 | GHSA-5849-834g-hvw5 | 6.21.4 |
++| CVE-2026-119204 | GHSA-cggf-277g-3q54 | 6.21.4 |
++| CVE-2026-119205 | GHSA-mfr5-77xh-9j7h | 6.21.4 |
++| CVE-2026-119206 | GHSA-42gh-23hr-vphw | 6.21.3 |
++| CVE-2026-119207 | GHSA-4vqv-7265-gm2w | 6.21.3 |
++| CVE-2026-119208 | GHSA-62m5-6wh8-28x7 | 6.21.3 |
++| CVE-2026-119209 | GHSA-x3rh-gjgm-fmqc | 6.21.3 |
++
++The work PC applies the bump with `uv sync --locked` after this merge's change pack. An
++issuer-library bundle built before the bump keeps 6.21.2 until it is rebuilt.
+diff --git a/pyproject.toml b/pyproject.toml
+index 294b19e0..50d140ea 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -5,7 +5,7 @@ description = "Tool-assisted analytical modules and rendered deliverables"
+ requires-python = ">=3.13,<3.14"
+ dependencies = [
+     "pydantic==2.14.1",
+-    "pypdf==6.21.2",
++    "pypdf==6.21.4",
+     "openpyxl==3.1.5",
+     "github-copilot-sdk==1.0.28",
+     "msal==1.39.0",
+@@ -31,7 +31,7 @@ module-root = "src"
+ module-name = ["deploy_workflow", "deploy_vii"]
+ 
+ [dependency-groups]
+-dev = ["pytest==9.1.1", "ruff==0.17.1", "mypy==2.4.0", "hypothesis==6.170.5", "import-linter==2.16"]
++dev = ["pytest==9.1.1", "ruff==0.17.1", "mypy==2.4.0", "hypothesis==6.170.5", "import-linter==2.16", "bandit==1.9.4", "pip-audit==2.10.1"]
+ 
+ [tool.pytest.ini_options]
+ testpaths = ["tests"]
+diff --git a/tests/test_final_audit_tools.py b/tests/test_final_audit_tools.py
+index 9f7a722d..d44d74d0 100644
+--- a/tests/test_final_audit_tools.py
++++ b/tests/test_final_audit_tools.py
+@@ -36,6 +36,26 @@ def _register_tree(tree: Path) -> Path:
+     return tree / HELPERS
+ 
+ 
++def _replace_once(path: Path, old: str, new: str) -> None:
++    text = path.read_text(encoding="utf-8")
++    assert text.count(old) == 1, (path.name, old, text.count(old))
++    path.write_text(text.replace(old, new), encoding="utf-8")
++
++
++def _restore_audit_time_python_manifests(tree: Path) -> None:
++    # The frozen requirements tool records the 2026-11-16 audit-time manifests, not today's:
++    # it has no description for the later dev tools and asserts the audit-time pypdf pin.
++    pyproject = tree / "pyproject.toml"
++    _replace_once(pyproject, ', "bandit==1.9.4"', "")
++    _replace_once(pyproject, ', "pip-audit==2.10.1"', "")
++    _replace_once(pyproject, '"pypdf==6.21.4"', '"pypdf==6.21.2"')
++    _replace_once(
++        tree / "uv.lock",
++        'name = "pypdf"\nversion = "6.21.4"',
++        'name = "pypdf"\nversion = "6.21.2"',
++    )
++
++
+ def _requirements_tree(tree: Path) -> Path:
+     for name in (
+         "pyproject.toml",
+@@ -47,6 +67,7 @@ def _requirements_tree(tree: Path) -> Path:
+         target = tree / name
+         target.parent.mkdir(parents=True, exist_ok=True)
+         shutil.copyfile(ROOT / name, target)
++    _restore_audit_time_python_manifests(tree)
+     imports = {
+         "src/one.py": "from pydantic import BaseModel\n",
+         "tests/one.py": "import pytest\nfrom hypothesis import given\n",
+diff --git a/tests/test_quality_gate.py b/tests/test_quality_gate.py
+index 8b1fffd0..69fe35cb 100644
+--- a/tests/test_quality_gate.py
++++ b/tests/test_quality_gate.py
+@@ -1,11 +1,14 @@
+ """tools/quality_gate.py: which files it takes into scope."""
+ 
++import json
+ import os
+ import shutil
+ import subprocess
+ import sys
+ from pathlib import Path
+ 
++import pytest
++
+ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+ import quality_gate
+ 
+@@ -546,3 +549,669 @@ def test_ruff_pure_inserts_anchor_to_an_input_line(tmp_path, monkeypatch):
+         quality_gate, "_run", lambda *args: subprocess.CompletedProcess([], 1, stdout=diff)
+     )
+     assert quality_gate.format_lines(tmp_path, sys.executable, "input.py") == {1, 7}
++
++
++# --- security check: answer key from the plan, hand-written (not produced by bandit or the gate)
++REPO = Path(__file__).resolve().parents[1]
++TARGETS = ["src/a.py", "src/b.py"]
++BASE_RESULTS = [("src/a.py", "B101", 3), ("src/a.py", "B608", 9)]
++TEST_IDS = ["B101", "B105", "B608"]
++BASELINE = {
++    "nosec": 0,
++    "skipped_tests": 0,
++    "tests": TEST_IDS,
++    "counts": {"src/a.py": {"B101": 1, "B608": 1}},
++}
++HELP = "options:\n  -h\n\nThe following tests were discovered and loaded:\n" + "".join(
++    f"\t{test}\tname_{test}\n" for test in TEST_IDS
++)
++BANDIT_JSON = "tools/bandit-baseline.json"
++GONE = [("src/a.py", "B101", 3)]
++SYNTAX = [{"filename": "src/b.py", "reason": "syntax error while parsing AST from file"}]
++
++
++def bandit_doc(results, errors=(), nosec=0, skipped=0, scanned=("src/a.py", "src/b.py")):
++    rows = [{"filename": f, "test_id": t, "line_number": n} for f, t, n in results]
++    return {
++        "errors": list(errors),
++        "metrics": {
++            "_totals": {"nosec": nosec, "skipped_tests": skipped},
++            **{f: {"nosec": 0} for f in scanned},
++        },
++        "results": rows,
++        "tests": TEST_IDS,
++    }
++
++
++def keyed(findings):
++    return [(f.tool, f.path, f.line, f.code) for f in findings]
++
++
++@pytest.mark.parametrize(
++    ("doc", "baseline", "expected", "words"),
++    [
++        (bandit_doc(BASE_RESULTS), BASELINE, [], ()),
++        (
++            bandit_doc([*BASE_RESULTS, ("src/a.py", "B608", 20)]),
++            BASELINE,
++            [("bandit", "src/a.py", 0, "B608")],
++            ("new", "9", "20"),
++        ),
++        (
++            bandit_doc([*BASE_RESULTS, ("src/b.py", "B105", 4)]),
++            BASELINE,
++            [("bandit", "src/b.py", 0, "B105")],
++            ("new",),
++        ),
++        (
++            bandit_doc(GONE),
++            BASELINE,
++            [("bandit", "src/a.py", 0, "B608")],
++            ("stale", "--write-bandit-baseline"),
++        ),
++        (
++            bandit_doc(BASE_RESULTS, scanned=("src/a.py",)),
++            BASELINE,
++            [("bandit", "src/b.py", 0, "FLOOR")],
++            ("not scanned",),
++        ),
++        (
++            bandit_doc(BASE_RESULTS, scanned=("src/a.py", "src/b.py", "src/c.py")),
++            BASELINE,
++            [("bandit", "src/c.py", 0, "FLOOR")],
++            ("not a tracked target",),
++        ),
++        (
++            bandit_doc(BASE_RESULTS, errors=SYNTAX),
++            BASELINE,
++            [("bandit", "src/b.py", 0, "ERROR")],
++            ("syntax error while parsing",),
++        ),
++        (
++            bandit_doc(BASE_RESULTS, nosec=1),
++            BASELINE,
++            [("bandit", BANDIT_JSON, 0, "NOSEC")],
++            ("new",),
++        ),
++        (
++            bandit_doc(BASE_RESULTS, skipped=1),
++            BASELINE,
++            [("bandit", BANDIT_JSON, 0, "SKIPPED")],
++            ("new",),
++        ),
++        (
++            bandit_doc(BASE_RESULTS),
++            {**BASELINE, "nosec": 1},
++            [("bandit", BANDIT_JSON, 0, "NOSEC")],
++            ("stale",),
++        ),
++    ],
++    ids=[
++        "clean",
++        "more",
++        "new-file",
++        "stale",
++        "unscanned",
++        "stray",
++        "error",
++        "nosec",
++        "skipped",
++        "nosec-stale",
++    ],
++)
++def test_bandit_findings(doc, baseline, expected, words):
++    found = quality_gate.bandit_findings(doc, baseline, TARGETS)
++    assert keyed(found) == expected
++    assert all(word in found[0].message for word in words)
++
++
++def test_baseline_counts_and_text_round_trip():
++    doc = bandit_doc([*BASE_RESULTS, ("src/a.py", "B101", 7)])
++    expected = {**BASELINE, "counts": {"src/a.py": {"B101": 2, "B608": 1}}}
++    baseline = quality_gate.bandit_baseline(doc, TEST_IDS)
++    assert baseline == expected
++    text = quality_gate.render_baseline(baseline)
++    assert json.loads(text) == baseline
++    assert sum('"src/a.py"' in line for line in text.splitlines()) == 1
++
++
++def test_bandit_paths_are_normalised_in_one_place():
++    doc = bandit_doc(BASE_RESULTS, errors=[{"filename": "src/b.py", "reason": "r"}])
++    dotted = {
++        **doc,
++        "metrics": {(k if k == "_totals" else f"./{k}"): v for k, v in doc["metrics"].items()},
++        "results": [{**r, "filename": f"./{r['filename']}"} for r in doc["results"]],
++        "errors": [{"filename": "./src/b.py", "reason": "r"}],
++    }
++    out = quality_gate.normalise_bandit(dotted)
++    assert set(out["metrics"]) == {"_totals", "src/a.py", "src/b.py"}
++    assert keyed(quality_gate.bandit_findings(out, BASELINE, TARGETS)) == [
++        ("bandit", "src/b.py", 0, "ERROR")
++    ]
++
++
++def test_real_bandit_reports_normalised_paths(tmp_path):
++    (tmp_path / "src").mkdir()
++    (tmp_path / "src/a.py").write_text("assert 1\n", encoding="utf-8")
++    (tmp_path / "src/b.py").write_text("x = 1\n", encoding="utf-8")
++    out = quality_gate.bandit_report(tmp_path, sys.executable, TARGETS)
++    assert set(out["metrics"]) - {"_totals"} == {"src/a.py", "src/b.py"}
++    assert [(r["filename"], r["test_id"]) for r in out["results"]] == [("src/a.py", "B101")]
++    assert out["errors"] == []
++    assert "B101" in out["tests"]
++
++
++PINS = {("pypdf", "6.21.2"), ("ok", "1.0")}
++VULN = {"id": "CVE-2026-119203", "fix_versions": ["6.21.4"], "aliases": ["GHSA-5849-834g-hvw5"]}
++AUDIT = {
++    "dependencies": [
++        {"name": "pypdf", "version": "6.21.2", "vulns": [VULN]},
++        {"name": "ok", "version": "1.0", "vulns": []},
++    ],
++    "fixes": [],
++}
++CVE_ROW = ("pip-audit", "uv.lock", 0, "CVE-2026-119203")
++FLOOR_ROW = ("pip-audit", "uv.lock", 0, "FLOOR")
++EXPORT = "colorama==0.4.6 ; sys_platform == 'win32' \\\n    --hash=sha256:ab\n"
++EXPORT += "plain==1.0 \\\n    --hash=sha256:cd\n# via x\n"
++NO_PROD = {"auditReportVersion": 2, "vulnerabilities": {}, "metadata": {}}
++NPM_AUDIT = {**NO_PROD, "metadata": {"dependencies": {"prod": 61, "dev": 539, "total": 599}}}
++LOCKED = 60  # npm counts the root project in `prod`; the lockfile's non-dev entries exclude it
++NPM_OK = {**NPM_AUDIT, "lockfilePackages": LOCKED}
++NPM_HIGH = {**NPM_OK, "vulnerabilities": {"lodash": {"severity": "high", "range": "<4.17.21"}}}
++NPM_ROW = ("npm-audit", "web/package-lock.json", 0)
++
++
++def test_audit_findings_report_vulnerabilities_with_their_fix():
++    found = quality_gate.audit_findings(AUDIT, PINS)
++    assert keyed(found) == [CVE_ROW]
++    assert "pypdf 6.21.2" in found[0].message
++    assert "6.21.4" in found[0].message
++
++
++@pytest.mark.parametrize(
++    ("doc", "pins", "rows", "words"),
++    [
++        (
++            {
++                "dependencies": [
++                    {"name": "pypdf", "version": "6.21.2", "vulns": []},
++                    {"name": "ok", "skip_reason": "could not resolve"},
++                ],
++                "fixes": [],
++            },
++            PINS,
++            [("pip-audit", "uv.lock", 0, "SKIPPED"), FLOOR_ROW],
++            ("could not resolve", "ok==1.0"),
++        ),
++        (
++            {"dependencies": [], "fixes": []},
++            PINS,
++            [FLOOR_ROW, FLOOR_ROW],
++            ("pypdf==6.21.2", "ok==1.0"),
++        ),
++        (
++            {"dependencies": AUDIT["dependencies"][:1]},
++            PINS,
++            [CVE_ROW, FLOOR_ROW],
++            ("ok==1.0 not audited",),
++        ),
++        (AUDIT, {("pypdf", "6.21.2")}, [CVE_ROW, FLOOR_ROW], ("ok==1.0 not in the export",)),
++    ],
++    ids=["skipped", "empty", "missing", "extra"],
++)
++def test_audit_floor_and_skips(doc, pins, rows, words):
++    found = quality_gate.audit_findings(doc, pins)
++    assert sorted(keyed(found)) == sorted(rows)
++    assert all(any(word in f.message for f in found) for word in words)
++
++
++def test_markers_are_stripped_and_pins_read():
++    stripped = EXPORT.replace(" ; sys_platform == 'win32'", "")
++    assert quality_gate.strip_markers(EXPORT) == stripped
++    pins = quality_gate.export_pins(EXPORT + "Typing_Extensions==4.16.0 \\\n")
++    assert pins == {("colorama", "0.4.6"), ("plain", "1.0"), ("typing-extensions", "4.16.0")}
++
++
++def audited(locked, **deps):
++    return {**NPM_OK, "metadata": {"dependencies": deps}, "lockfilePackages": locked}
++
++
++@pytest.mark.parametrize(
++    ("doc", "expected", "words"),
++    [
++        (NPM_OK, [], ()),
++        (audited(LOCKED, prod=1, dev=599, total=599), [(*NPM_ROW, "FLOOR")], ("0 non-dev",)),
++        ({**NO_PROD, "lockfilePackages": LOCKED}, [(*NPM_ROW, "FLOOR")], ()),
++        (NPM_HIGH, [(*NPM_ROW, "high")], ("lodash", "<4.17.21")),
++        (audited(0, prod=1, dev=0, total=0), [(*NPM_ROW, "FLOOR")], ("has 0",)),
++        (audited(0, prod=1, dev=1, total=1), [(*NPM_ROW, "FLOOR")], ("has 0",)),
++        (audited(1, prod=1, dev=1, total=1), [(*NPM_ROW, "FLOOR")], ("0 non-dev",)),
++        (audited(59, prod=61, dev=539, total=599), [(*NPM_ROW, "FLOOR")], ("60", "59")),
++        (audited(3, prod=2, dev=0, optional=2, total=3), [], ()),
++        (audited(5, prod=5, dev=0, peer=1, total=5), [], ()),
++        (audited(15, prod=15, dev=0, optional=1, total=15), [], ()),
++    ],
++    ids=[
++        "clean",
++        "no-prod",
++        "no-metadata",
++        "high",
++        "root-only",
++        "all-dev",
++        "out-of-sync",
++        "mismatch",
++        "optional",
++        "peer",
++        "transitive-optional",
++    ],
++)
++def test_npm_findings(doc, expected, words):
++    found = quality_gate.npm_findings(doc)
++    assert keyed(found) == expected
++    assert all(word in found[0].message for word in words)
++
++
++@pytest.mark.parametrize(
++    "call",
++    [
++        lambda: quality_gate.npm_findings(
++            {"metadata": {"dependencies": {"total": 3, "dev": 2}}, "lockfilePackages": 1}
++        ),
++        lambda: quality_gate.npm_findings({"metadata": [], "vulnerabilities": {}}),
++        lambda: quality_gate.npm_findings({"metadata": NPM_AUDIT["metadata"]}),
++        lambda: quality_gate.audit_findings({"dependencies": [{"name": "x"}]}, set()),
++        lambda: quality_gate.bandit_findings(
++            {"metrics": {}, "results": [], "errors": []}, BASELINE, TARGETS
++        ),
++    ],
++    ids=[
++        "npm-no-vulnerabilities",
++        "npm-metadata-list",
++        "npm-no-lock-count",
++        "audit-no-version",
++        "bandit-no-totals",
++    ],
++)
++def test_a_malformed_report_is_a_gate_error(call):
++    with pytest.raises(quality_gate.GateError):
++        call()
++
++
++def test_audit_findings_are_sorted():
++    rows = quality_gate.audit_findings(
++        {
++            "dependencies": [
++                {"name": "b", "version": "1", "vulns": [{**VULN, "id": "Z"}]},
++                {"name": "a", "version": "1", "vulns": [{**VULN, "id": "Y"}]},
++            ]
++        },
++        {("a", "1"), ("b", "1")},
++    )
++    assert [f.code for f in rows] == ["Y", "Z"]
++
++
++def test_a_security_summary_names_no_changed_files(monkeypatch, capsys):
++    monkeypatch.setattr(quality_gate, "security_findings", lambda *_: [])
++    assert quality_gate.main(["--checks", "security"]) == 0
++    assert capsys.readouterr().out.strip() == "quality gate: 0 finding(s)"
++
++
++def test_an_npm_error_report_is_a_gate_error():
++    with pytest.raises(quality_gate.GateError):
++        quality_gate.npm_findings({"error": {"code": "ENOLOCK", "summary": "x"}})
++
++
++@pytest.mark.parametrize("content", [None, "not json", "[1]"])
++def test_an_unreadable_report_is_a_gate_error(tmp_path, content):
++    path = tmp_path / "r.json"
++    if content is not None:
++        path.write_text(content, encoding="utf-8")
++    with pytest.raises(quality_gate.GateError):
++        quality_gate.load_report(path, "bandit")
++
++
++def test_a_gate_without_uv_exits_2(monkeypatch, capsys):
++    monkeypatch.setattr(shutil, "which", lambda _name: None)
++    assert quality_gate.main(["--root", str(REPO), "--checks", "security"]) == 2
++    assert "uv" in capsys.readouterr().err
++
++
++def test_a_missing_interpreter_is_a_gate_error(tmp_path):
++    with pytest.raises(quality_gate.GateError):
++        quality_gate.run_gate(REPO, "HEAD", python=str(tmp_path / "no-python"), checks="security")
++
++
++def test_an_unknown_check_exits_2():
++    with pytest.raises(SystemExit) as stop:
++        quality_gate.main(["--checks", "nonsense"])
++    assert stop.value.code == 2
++
++
++class Tools:
++    """A stand-in for ``_run``: records each argv and answers by tool, writing the canned report
++    to the path after ``-o`` and capturing the file after ``-r`` while it exists."""
++
++    def __init__(self, monkeypatch, replies):
++        self.argvs, self.req, self.replies = [], None, replies
++        self.real = quality_gate._run
++        monkeypatch.setattr(quality_gate, "_run", self)
++        monkeypatch.setattr(shutil, "which", lambda name: f"/bin/{name}")
++
++    def __call__(self, argv, cwd, env=None):
++        if argv[0] == "git":  # the repository is real; only the tools are canned
++            return self.real(argv, cwd, env)
++        self.argvs.append(argv)
++        key = next((k for k in ("bandit", "pip_audit", "export") if k in argv), argv[0][-3:])
++        quiet = (0, "", "", None)  # a `--version` probe always succeeds
++        if "--help" in argv:  # bandit's list of loaded tests
++            return subprocess.CompletedProcess(argv, 0, self.replies.get("help", HELP), "")
++        rc, stdout, stderr, payload = quiet if "--version" in argv else self.replies.get(key, quiet)
++        if payload is not None and "-o" in argv:
++            body = payload if isinstance(payload, str) else json.dumps(payload)
++            Path(argv[argv.index("-o") + 1]).write_text(body, encoding="utf-8")
++        if "-r" in argv:
++            self.req = Path(argv[argv.index("-r") + 1]).read_text(encoding="utf-8")
++        return subprocess.CompletedProcess(argv, rc, stdout, stderr)
++
++    def scans(self):
++        return [a for a in self.argvs if "--version" not in a and "--help" not in a]
++
++
++EXPORT_RAW = "pypdf==6.21.2 ; python_version >= '3.9' \\\n    --hash=sha256:ab\n"
++AUDIT_OK = {"dependencies": [{"name": "pypdf", "version": "6.21.2", "vulns": []}], "fixes": []}
++
++
++def test_bandit_argv_and_exit_codes(monkeypatch):
++    tools = Tools(monkeypatch, {"bandit": (0, "", "", bandit_doc(BASE_RESULTS))})
++    quality_gate.bandit_report(REPO, "py", TARGETS)
++    argv = tools.argvs[0]
++    assert argv == ["py", "-P", "-m", "bandit", "-q", "-f", "json", "-o", argv[8], *TARGETS]
++    assert argv[8].endswith(".json")
++
++
++@pytest.mark.parametrize(
++    ("reply", "words"),
++    [
++        ((2, "", "x", bandit_doc(BASE_RESULTS)), "exit 2"),
++        ((0, "", "Bandit internal error: plugin B101", bandit_doc(BASE_RESULTS)), "internal error"),
++        ((1, "", "WARNING no tests", bandit_doc(BASE_RESULTS)), "WARNING no tests"),
++    ],
++    ids=["exit-2", "stderr-on-exit-0", "stderr-on-exit-1"],
++)
++def test_a_bandit_failure_or_stderr_is_a_gate_error(monkeypatch, reply, words):
++    Tools(monkeypatch, {"bandit": reply})
++    with pytest.raises(quality_gate.GateError, match=words):
++        quality_gate.bandit_report(REPO, "py", TARGETS)
++
++
++def test_pip_audit_argv_and_stripped_requirements(monkeypatch):
++    tools = Tools(
++        monkeypatch, {"export": (0, "", "", EXPORT_RAW), "pip_audit": (0, "", "", AUDIT_OK)}
++    )
++    report, pins = quality_gate.pip_audit_report(REPO, "py")
++    export, audit = tools.argvs
++    flags = ["--locked", "--all-extras", "--all-groups", "--no-emit-project"]
++    assert export == [
++        "/bin/uv",
++        "export",
++        *flags,
++        "--format",
++        "requirements-txt",
++        "-q",
++        "-o",
++        export[10],
++    ]
++    assert audit == [
++        *["py", "-P", "-m", "pip_audit", "--strict", "--disable-pip", "--require-hashes"],
++        *["--progress-spinner", "off", "-f", "json", "-o", audit[12], "-r", audit[14]],
++    ]
++    assert " ; " not in tools.req
++    assert (report, pins) == (AUDIT_OK, {("pypdf", "6.21.2")})
++
++
++@pytest.mark.parametrize(
++    ("reply", "words"),
++    [
++        ((1, "", "boom", None), "boom"),
++        ((2, "", "bad", AUDIT_OK), "exit 2"),
++        ((1, "", "quiet", AUDIT_OK), "nothing to report"),
++    ],
++    ids=["no-report", "exit-2", "empty-exit-1"],
++)
++def test_pip_audit_failures_carry_the_reason(monkeypatch, reply, words):
++    Tools(monkeypatch, {"export": (0, "", "", EXPORT_RAW), "pip_audit": reply})
++    with pytest.raises(quality_gate.GateError, match=words):
++        quality_gate.pip_audit_report(REPO, "py")
++
++
++@pytest.mark.parametrize(
++    ("rc", "doc", "ok"),
++    [(0, NPM_AUDIT, True), (1, NPM_AUDIT, False), (3, NPM_AUDIT, False), (0, [1], False)],
++    ids=["clean", "exit-1-empty", "exit-3", "not-an-object"],
++)
++def test_npm_argv_and_exit_codes(monkeypatch, rc, doc, ok):
++    tools = Tools(monkeypatch, {"npm": (rc, json.dumps(doc), "", None)})
++    if ok:
++        assert quality_gate.npm_report(REPO) == {
++            **NPM_AUDIT,
++            "lockfilePackages": quality_gate.npm_lock_count(REPO),
++        }
++        assert tools.argvs[0] == [
++            "/bin/npm",
++            "--prefix",
++            "web",
++            "audit",
++            "--omit=dev",
++            "--offline=false",
++            "--package-lock=true",
++            "--json",
++        ]
++    else:
++        with pytest.raises(quality_gate.GateError):
++            quality_gate.npm_report(REPO)
++
++
++def _tracked_repo(tmp_path, names):
++    repo = _repo(tmp_path)
++    for name in names:
++        (repo / name).parent.mkdir(parents=True, exist_ok=True)
++        (repo / name).write_text("x = 1\n", encoding="utf-8")
++    _git(repo, "add", ".")
++    return repo
++
++
++def test_no_tracked_python_file_is_a_gate_error(tmp_path):
++    with pytest.raises(quality_gate.GateError):
++        quality_gate.bandit_targets(_repo(tmp_path))
++    assert quality_gate.bandit_targets(_tracked_repo(tmp_path, ["src/b.py", "src/a.py"])) == TARGETS
++
++
++@pytest.mark.parametrize(
++    ("doc", "expected"),
++    [
++        (bandit_doc(BASE_RESULTS, scanned=("src/a.py",)), [("bandit", "src/b.py", 0, "FLOOR")]),
++        (bandit_doc(BASE_RESULTS, errors=SYNTAX), [("bandit", "src/b.py", 0, "ERROR")]),
++    ],
++    ids=["unscanned", "error"],
++)
++def test_a_broken_scan_writes_no_baseline(monkeypatch, tmp_path, doc, expected):
++    repo = _tracked_repo(tmp_path, TARGETS)
++    Tools(monkeypatch, {"bandit": (1, "", "", doc)})
++    assert keyed(quality_gate.write_bandit_baseline(repo, "py")) == expected
++    assert not (repo / BANDIT_JSON).exists()
++
++
++def test_a_sound_scan_writes_the_baseline(monkeypatch, tmp_path):
++    repo = _tracked_repo(tmp_path, [*TARGETS, "tools/x.py"])
++    Tools(
++        monkeypatch,
++        {"bandit": (1, "", "", bandit_doc(BASE_RESULTS, scanned=(*TARGETS, "tools/x.py")))},
++    )
++    assert quality_gate.write_bandit_baseline(repo, "py") == []
++    assert json.loads((repo / BANDIT_JSON).read_text(encoding="utf-8")) == BASELINE
++
++
++RUNTIME = "apps/issuer-library/packaging/runtime.py"
++LOCK_JSON = {
++    "packages": {
++        "": {"name": "w"},
++        "node_modules/a": {"version": "1"},
++        "node_modules/b": {"version": "1", "dev": True},
++        "node_modules/c": {"version": "1", "dev": False},
++    }
++}
++
++
++def _runtime(repo, source):
++    (repo / RUNTIME).parent.mkdir(parents=True, exist_ok=True)
++    (repo / RUNTIME).write_text(source, encoding="utf-8")
++
++
++def test_security_findings_run_every_tool_and_keep_every_finding(monkeypatch, tmp_path):
++    repo = _tracked_repo(tmp_path, TARGETS)
++    (repo / "tools").mkdir()
++    (repo / "web").mkdir()
++    (repo / BANDIT_JSON).write_text(quality_gate.render_baseline(BASELINE), encoding="utf-8")
++    (repo / "web/package-lock.json").write_text(json.dumps(LOCK_JSON), encoding="utf-8")
++    _runtime(repo, 'PINS = {"pypdf": "6.21.2", "stale": "9"}\n')
++    npm = {**NPM_HIGH, "metadata": {"dependencies": {"total": 3, "dev": 1}}}
++    new = bandit_doc([*BASE_RESULTS, ("src/a.py", "B608", 20)])
++    tools = Tools(
++        monkeypatch,
++        {
++            "bandit": (1, "", "", new),
++            "export": (0, "", "", "pypdf==6.21.2 \\\n    --hash=sha256:ab\nok==1.0 \\\n"),
++            "pip_audit": (1, "", "", AUDIT),
++            "npm": (1, json.dumps(npm), "", None),
++        },
++    )
++    found = quality_gate.security_findings(repo, "py")
++    assert [
++        next(a for a in argv if a in ("bandit", "export", "pip_audit") or "npm" in a)
++        for argv in tools.scans()
++    ] == ["bandit", "export", "pip_audit", "/bin/npm"]
++    assert sorted(keyed(found)) == sorted(
++        [
++            ("bandit", "src/a.py", 0, "B608"),
++            CVE_ROW,
++            (*NPM_ROW, "high"),
++            ("pip-audit", RUNTIME, 0, "FLOOR"),
++        ]
++    )
++    assert "stale==9" in next(f.message for f in found if f.path == RUNTIME)
++
++
++@pytest.mark.parametrize(
++    ("ids", "words"),
++    [
++        (TEST_IDS, ()),
++        ([*TEST_IDS[:2]], ("missing", "B608")),
++        ([*TEST_IDS, "B999"], ("extra", "B999")),
++    ],
++    ids=["same", "missing", "extra"],
++)
++def test_the_loaded_bandit_tests_equal_the_baseline_list(ids, words):
++    found = quality_gate.bandit_findings(
++        {**bandit_doc(BASE_RESULTS), "tests": ids}, BASELINE, TARGETS
++    )
++    assert keyed(found) == ([] if not words else [("bandit", BANDIT_JSON, 0, "FLOOR")])
++    assert all(word in found[0].message for word in words)
++
++
++def test_bandit_test_ids_come_from_the_scanning_interpreter(monkeypatch):
++    tools = Tools(monkeypatch, {})
++    assert quality_gate.bandit_test_ids(REPO, "py") == TEST_IDS
++    assert tools.argvs == [["py", "-P", "-m", "bandit", "--help"]]
++    Tools(monkeypatch, {"help": "no tests listed"})
++    with pytest.raises(quality_gate.GateError):
++        quality_gate.bandit_test_ids(REPO, "py")
++
++
++def test_real_bandit_lists_its_loaded_tests():
++    assert {"B101", "B501"} <= set(quality_gate.bandit_test_ids(REPO, sys.executable))
++
++
++def test_the_preflight_runs_each_tool_without_the_working_directory_on_the_path(monkeypatch):
++    tools = Tools(monkeypatch, {})
++    quality_gate.security_preflight(REPO, "py")
++    assert tools.argvs == [["py", "-P", "-m", m, "--version"] for m in ("bandit", "pip_audit")]
++
++
++@pytest.mark.parametrize(
++    "text",
++    [
++        None,
++        "not json",
++        '{"nosec": 0, "nosec": 1, "skipped_tests": 0, "tests": [], "counts": {}}',
++        json.dumps(BASELINE),  # the same data, not in the committed form
++        quality_gate.render_baseline(BASELINE).replace('"B101": 1', '"B101": 1, "B101": 2'),
++    ],
++    ids=["missing", "not-json", "duplicate-top", "not-rendered", "duplicate-nested"],
++)
++def test_a_baseline_is_read_only_in_its_committed_form(tmp_path, text):
++    (tmp_path / "tools").mkdir()
++    if text is not None:
++        (tmp_path / BANDIT_JSON).write_text(text, encoding="utf-8")
++    with pytest.raises(quality_gate.GateError):
++        quality_gate.load_baseline(tmp_path)
++    (tmp_path / "tools").joinpath("bandit-baseline.json").write_text(
++        quality_gate.render_baseline(BASELINE), encoding="utf-8"
++    )
++    assert quality_gate.load_baseline(tmp_path) == BASELINE
++
++
++@pytest.mark.parametrize(
++    ("source", "pins"),
++    [
++        ('PINS = {"Py_PDF": "1.0", "b": "2"}\n', {("py-pdf", "1.0"), ("b", "2")}),
++        ('X = 1\nPINS: dict = {"a": "1"}\n', {("a", "1")}),
++        ("X = 1\n", None),
++        ("PINS = dict(a='1')\n", None),
++        ('PINS = {"a": 1}\n', None),
++        ("PINS = (\n", None),
++    ],
++    ids=["assign", "annotated", "missing", "not-literal", "not-strings", "syntax"],
++)
++def test_the_packaged_runtime_pins_are_read_without_running_the_file(tmp_path, source, pins):
++    _runtime(tmp_path, source)
++    if pins is None:
++        with pytest.raises(quality_gate.GateError):
++            quality_gate.runtime_pins(tmp_path)
++    else:
++        assert quality_gate.runtime_pins(tmp_path) == pins
++
++
++@pytest.mark.parametrize(
++    ("runtime", "words"),
++    [
++        ({("pypdf", "6.21.2")}, ()),
++        (set(), ()),
++        ({("pypdf", "6.21.1")}, ("pypdf==6.21.1",)),
++    ],
++    ids=["subset", "empty", "stale"],
++)
++def test_a_runtime_pin_outside_the_export_is_a_floor_finding(runtime, words):
++    found = quality_gate.runtime_findings(runtime, {("pypdf", "6.21.2"), ("ok", "1.0")})
++    assert keyed(found) == ([("pip-audit", RUNTIME, 0, "FLOOR")] if words else [])
++    assert all(word in found[0].message for word in words)
++
++
++@pytest.mark.parametrize(
++    ("lock", "count"),
++    [(LOCK_JSON, 2), ({"packages": {"": {}}}, 0), ({"packages": {}}, 0)],
++    ids=["mixed", "root-only", "empty"],
++)
++def test_the_lockfile_counts_its_non_dev_packages_without_the_root(tmp_path, lock, count):
++    (tmp_path / "web").mkdir()
++    (tmp_path / "web/package-lock.json").write_text(json.dumps(lock), encoding="utf-8")
++    assert quality_gate.npm_lock_count(tmp_path) == count
++
++
++@pytest.mark.parametrize("content", [None, "[1]", '{"packages": []}', '{"name": "w"}'])
++def test_an_unusable_lockfile_is_a_gate_error(tmp_path, content):
++    (tmp_path / "web").mkdir()
++    if content is not None:
++        (tmp_path / "web/package-lock.json").write_text(content, encoding="utf-8")
++    with pytest.raises(quality_gate.GateError):
++        quality_gate.npm_lock_count(tmp_path)
+diff --git a/tools/bandit-baseline.json b/tools/bandit-baseline.json
+new file mode 100644
+index 00000000..937fa10f
+--- /dev/null
++++ b/tools/bandit-baseline.json
+@@ -0,0 +1,91 @@
++{
++  "nosec": 0,
++  "skipped_tests": 0,
++  "tests": ["B101", "B102", "B103", "B104", "B105", "B106", "B107", "B108", "B110", "B112", "B113", "B201", "B202", "B301", "B302", "B303", "B304", "B305", "B306", "B307", "B308", "B310", "B311", "B312", "B313", "B314", "B315", "B316", "B317", "B318", "B319", "B321", "B323", "B324", "B401", "B402", "B403", "B404", "B405", "B406", "B407", "B408", "B409", "B411", "B412", "B413", "B415", "B501", "B502", "B503", "B504", "B505", "B506", "B507", "B508", "B509", "B601", "B602", "B603", "B604", "B605", "B606", "B607", "B608", "B609", "B610", "B611", "B612", "B613", "B614", "B615", "B701", "B702", "B703", "B704"],
++  "counts": {
++    "apps/issuer-library/packaging/runtime.py": {"B310": 2},
++    "react_frontend/auth_routes.py": {"B101": 1},
++    "react_frontend/sources.py": {"B405": 1},
++    "src/deploy_vii/business_context.py": {"B101": 1},
++    "src/deploy_vii/cash_bridge.py": {"B101": 1},
++    "src/deploy_vii/charts.py": {"B314": 1, "B405": 1},
++    "src/deploy_vii/cp1_workflow.py": {"B101": 1},
++    "src/deploy_vii/downstream_readiness.py": {"B113": 1},
++    "src/deploy_vii/execution.py": {"B101": 1},
++    "src/deploy_vii/expense_composition.py": {"B101": 1},
++    "src/deploy_vii/inputs/portfolio_export.py": {"B101": 3, "B105": 1, "B405": 1},
++    "src/deploy_vii/live/schema.py": {"B101": 3},
++    "src/deploy_vii/live/tools.py": {"B608": 1},
++    "src/deploy_vii/model/history.py": {"B101": 1},
++    "src/deploy_vii/period_reconciliation.py": {"B101": 1},
++    "src/deploy_vii/preparation.py": {"B314": 1, "B404": 1, "B405": 1, "B603": 3, "B607": 1},
++    "src/deploy_vii/statement_extract.py": {"B101": 1},
++    "src/deploy_workflow/accounts/registration.py": {"B101": 1},
++    "src/deploy_workflow/accounts/screens.py": {"B608": 1},
++    "src/deploy_workflow/confidence.py": {"B105": 1},
++    "src/deploy_workflow/derived.py": {"B301": 1, "B403": 1},
++    "src/deploy_workflow/docx_text.py": {"B314": 1, "B405": 2},
++    "src/deploy_workflow/inbox/runs.py": {"B404": 1, "B603": 2},
++    "src/deploy_workflow/inbox/scheduler.py": {"B404": 1},
++    "src/deploy_workflow/inbox/teams.py": {"B101": 1},
++    "src/deploy_workflow/market_file.py": {"B405": 1},
++    "src/deploy_workflow/method_scripts.py": {"B102": 1},
++    "src/deploy_workflow/method_scripts_cp2h.py": {"B105": 1},
++    "src/deploy_workflow/method_scripts_cp3.py": {"B101": 1},
++    "src/deploy_workflow/method_scripts_cp3d.py": {"B101": 3},
++    "src/deploy_workflow/model/budget.py": {"B101": 1},
++    "src/deploy_workflow/model/copilot_adapter.py": {"B101": 3},
++    "src/deploy_workflow/model/handoff.py": {"B101": 4, "B405": 1},
++    "src/deploy_workflow/model/loop.py": {"B101": 2},
++    "src/deploy_workflow/owners/cp0_attachments.py": {"B105": 1},
++    "src/deploy_workflow/owners/cp2a.py": {"B101": 3},
++    "src/deploy_workflow/owners/cp2d.py": {"B101": 5},
++    "src/deploy_workflow/owners/cp2e.py": {"B101": 2},
++    "src/deploy_workflow/owners/cp2g.py": {"B101": 8},
++    "src/deploy_workflow/owners/cp4c.py": {"B101": 11},
++    "src/deploy_workflow/owners/cpl10.py": {"B101": 2},
++    "src/deploy_workflow/owners/cpos.py": {"B608": 1},
++    "src/deploy_workflow/owners/cpos_facilities.py": {"B101": 1},
++    "src/deploy_workflow/owners/cpos_launch.py": {"B105": 1},
++    "src/deploy_workflow/owners/cpos_launch_prompts.py": {"B105": 1},
++    "src/deploy_workflow/owners/cpos_reader_run.py": {"B101": 1},
++    "src/deploy_workflow/owners/pins.py": {"B101": 1},
++    "src/deploy_workflow/pdf_headers.py": {"B105": 1},
++    "src/deploy_workflow/portfolio_workbook.py": {"B101": 1, "B405": 1},
++    "src/deploy_workflow/pptx_text.py": {"B314": 1, "B405": 1},
++    "src/deploy_workflow/research/pdf_extract.py": {"B404": 1, "B603": 1},
++    "src/deploy_workflow/sector_rv_refresh.py": {"B314": 1, "B404": 1, "B405": 1, "B603": 1},
++    "src/deploy_workflow/signal/ai_digest.py": {"B101": 1},
++    "src/deploy_workflow/signal/ai_labels.py": {"B101": 1},
++    "src/deploy_workflow/signal/ai_ledger.py": {"B101": 1},
++    "src/deploy_workflow/signal/ai_tries.py": {"B608": 5},
++    "src/deploy_workflow/signal/ai_view.py": {"B608": 1},
++    "src/deploy_workflow/signal/digests.py": {"B101": 4, "B608": 12},
++    "src/deploy_workflow/signal/digestview.py": {"B608": 3},
++    "src/deploy_workflow/signal/feeds.py": {"B314": 1, "B405": 1},
++    "src/deploy_workflow/signal/feedview.py": {"B608": 12},
++    "src/deploy_workflow/signal/group_view.py": {"B608": 8},
++    "src/deploy_workflow/signal/groups.py": {"B101": 1},
++    "src/deploy_workflow/signal/ingest.py": {"B608": 1},
++    "src/deploy_workflow/signal/issuer_ai.py": {"B608": 2},
++    "src/deploy_workflow/signal/issuers.py": {"B608": 1},
++    "src/deploy_workflow/signal/market.py": {"B608": 1},
++    "src/deploy_workflow/signal/schedule.py": {"B101": 4},
++    "src/deploy_workflow/signal/store.py": {"B101": 2, "B403": 1, "B608": 10},
++    "src/deploy_workflow/signal/threads.py": {"B101": 4, "B608": 5},
++    "src/deploy_workflow/signal/topics.py": {"B608": 4},
++    "src/deploy_workflow/statement_lines.py": {"B105": 1},
++    "tools/cp1_check_proof.py": {"B101": 1},
++    "tools/dev_claude_activity.py": {"B404": 1},
++    "tools/dev_dashboard.py": {"B608": 1},
++    "tools/dev_dispatch.py": {"B404": 1, "B603": 9, "B607": 8},
++    "tools/dev_ledger.py": {"B404": 1, "B603": 5, "B607": 5},
++    "tools/ocr_benchmark_converters.py": {"B404": 1, "B603": 1},
++    "tools/package_react_windows.py": {"B404": 1, "B603": 3, "B607": 1},
++    "tools/quality_gate.py": {"B404": 1, "B603": 1},
++    "tools/stress_test.py": {"B101": 4, "B106": 1, "B108": 1, "B404": 1, "B603": 3, "B607": 2},
++    "tools/synthetic_market_data.py": {"B311": 1},
++    "tools/synthetic_portfolio_exports.py": {"B101": 1},
++    "tools/work_pc_delta.py": {"B404": 1, "B603": 2, "B607": 1}
++  }
++}
+diff --git a/tools/quality_gate.py b/tools/quality_gate.py
+index 3a0bccc6..4970ba87 100644
+--- a/tools/quality_gate.py
++++ b/tools/quality_gate.py
+@@ -1,6 +1,7 @@
+ """Quality gate for changed Python code: readability, maintainability, complexity, types.
+ 
+-    uv run python tools/quality_gate.py [--base origin/main] [--json] [--checks all|code|imports]
++    uv run python tools/quality_gate.py [--base origin/main] [--json]
++        [--checks all|code|imports|security] [--write-bandit-baseline]
+ 
+ Compares the working tree with ``--base`` and checks only the code that changed:
+ every changed line, plus the whole body of every function a changed line falls in.
+@@ -14,6 +15,8 @@ work to the standard without a rewrite of the existing code. A separate step run
+ ``lint-imports`` on the contracts in ``.importlinter``: the import direction is a property
+ of the whole tree, so that step is not limited to the changed code. Exit status 1 when a
+ finding remains, 2 when the gate itself could not run. Standard library only.
++--checks security (bandit floor and ratchet, pip-audit, npm audit; whole tree, network) is
++not part of all; --write-bandit-baseline regenerates tools/bandit-baseline.json.
+ """
+ 
+ from __future__ import annotations
+@@ -23,11 +26,16 @@ import ast
+ import difflib
+ import json
+ import os
++import posixpath
+ import re
++import shutil
+ import subprocess
+ import sys
++import tempfile
++from collections import Counter
+ from dataclasses import asdict, dataclass
+ from pathlib import Path
++from typing import Any
+ 
+ ROOT = Path(__file__).resolve().parents[1]
+ GATE_CONFIG = ROOT / "tools" / "ruff-gate.toml"
+@@ -42,6 +50,17 @@ MOVED_RUN = 3  # fewest consecutive lines, the same in both files, that count as
+ # The method archive: byte copies of predecessor methods' scripts, each pinned by its sha256 in
+ # the archive's manifest.json and never edited (AGENTS.md), so not code this gate can change.
+ ARCHIVE = "docs/reuse/selected-methods/"
++BANDIT_ROOTS = ("src", "react_frontend", "apps", "tools")
++BANDIT_BASELINE = "tools/bandit-baseline.json"
++REGENERATE = "uv run python tools/quality_gate.py --write-bandit-baseline"
++LOCK = "uv.lock"
++NPM_LOCK = "web/package-lock.json"
++RUNTIME = "apps/issuer-library/packaging/runtime.py"
++BANDIT_TESTS = re.compile(r"^\t(B\d{3})\t", re.MULTILINE)
++# A requirement line of the uv export is ``name==version ; marker \`` (marker and trailing
++# backslash optional); its hash lines are indented and its comments start with ``#``.
++MARKER = re.compile(r"^(?P<req>[^\s#;][^;]*?)\s+;[^\\]*?(?P<cont>\s\\)?$")
++PIN = re.compile(r"^(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?==(?P<version>[^\s;\\]+)")
+ 
+ 
+ @dataclass(frozen=True)
+@@ -491,6 +510,8 @@ def run_gate(
+ ) -> GateResult:
+     """The findings of the selected checks: ``code`` (in the changed code), ``imports``
+     (``.importlinter``, whole tree) or ``all``."""
++    if checks == "security":
++        return GateResult([], 0, security_findings(root, python))
+     result = code_gate(root, base, python) if checks != "imports" else GateResult([], 0, [])
+     if checks == "code":
+         return result
+@@ -537,14 +558,433 @@ def code_gate(root: Path, base: str, python: str = sys.executable) -> GateResult
+     return GateResult(files, sum(len(lines) for lines in owned.values()), kept)
+ 
+ 
++def load_report(path: Path, tool: str) -> dict[str, Any]:
++    """A tool's JSON report as a dict; a missing or unreadable one is a ``GateError``."""
++    try:
++        data = json.loads(path.read_text(encoding="utf-8"))
++    except (OSError, ValueError) as error:
++        raise GateError(f"{tool} report unreadable: {error}") from error
++    if not isinstance(data, dict):
++        raise GateError(f"{tool} report is not a JSON object")
++    return data
++
++
++def _read_report(path: Path, tool: str, done: subprocess.CompletedProcess[str]) -> dict[str, Any]:
++    """``load_report`` for a report written by a tool run, with the run's exit code and stderr."""
++    try:
++        return load_report(path, tool)
++    except GateError as error:
++        raise GateError(f"{error} (exit {done.returncode}: {done.stderr.strip()})") from error
++
++
++def _require_keys(report: dict[str, Any], tool: str, *keys: str) -> None:
++    missing = [key for key in keys if key not in report]
++    if missing:
++        raise GateError(f"{tool} report lacks {', '.join(missing)}")
++
++
++def bandit_targets(root: Path) -> list[str]:
++    """The tracked Python files under ``BANDIT_ROOTS``, from git so a stray file is not scanned."""
++    names = git(root, "ls-files", "-z", "--", *(f"{top}/*.py" for top in BANDIT_ROOTS))
++    targets = sorted(name for name in names.split("\0") if name)
++    if not targets:
++        raise GateError(f"no tracked Python file under {', '.join(BANDIT_ROOTS)}")
++    return targets
++
++
++def normalise_bandit(report: dict[str, Any]) -> dict[str, Any]:
++    """The report with every path in ``posixpath.normpath`` form: bandit prefixes ``./`` to the
++    paths of the files it is given. The one place paths are normalised."""
++    norm = posixpath.normpath
++    return {
++        **report,
++        "metrics": {
++            (key if key == "_totals" else norm(key)): value
++            for key, value in report["metrics"].items()
++        },
++        "results": [{**row, "filename": norm(row["filename"])} for row in report["results"]],
++        "errors": [{**row, "filename": norm(row["filename"])} for row in report["errors"]],
++    }
++
++
++def bandit_report(root: Path, python: str, targets: list[str]) -> dict[str, Any]:
++    """bandit's JSON report over ``targets``, paths normalised, with the loaded test IDs under
++    ``tests``. Exit 0 or 1 is a report."""
++    with tempfile.TemporaryDirectory() as tmp:
++        out = str(Path(tmp) / "bandit.json")
++        done = _run([python, "-P", "-m", "bandit", "-q", "-f", "json", "-o", out, *targets], root)
++        if done.returncode not in (0, 1):
++            raise GateError(f"bandit failed (exit {done.returncode}): {done.stderr.strip()}")
++        if done.stderr.strip():  # bandit logs a plugin crash here and still exits 0
++            raise GateError(f"bandit wrote to stderr under -q: {done.stderr.strip()}")
++        report = _read_report(Path(out), "bandit", done)
++    _require_keys(report, "bandit", "metrics", "results", "errors")
++    return normalise_bandit({**report, "tests": bandit_test_ids(root, python)})
++
++
++def bandit_test_ids(root: Path, python: str) -> list[str]:
++    """The test IDs bandit loaded in ``python``, from its ``--help`` list."""
++    done = _run([python, "-P", "-m", "bandit", "--help"], root)
++    ids = sorted(set(BANDIT_TESTS.findall(done.stdout)))
++    if done.returncode != 0 or not ids:
++        raise GateError(f"bandit lists no loaded test (exit {done.returncode}): {done.stderr}")
++    return ids
++
++
++def bandit_tests_findings(ids: list[str], baseline: dict[str, Any]) -> list[Finding]:
++    """``FLOOR`` when the loaded tests differ from the baseline's list: a dropped plugin."""
++    known = set(baseline.get("tests", []))
++    missing, extra = sorted(known - set(ids)), sorted(set(ids) - known)
++    if not missing and not extra:
++        return []
++    message = f"loaded tests differ: missing {', '.join(missing)}; extra {', '.join(extra)}"
++    return [Finding("bandit", BANDIT_BASELINE, 0, "FLOOR", message)]
++
++
++def bandit_baseline(report: dict[str, Any], tests: list[str]) -> dict[str, Any]:
++    """The committed form of a report: suppression totals, the loaded test IDs and result counts
++    per file and test."""
++    found = Counter((row["filename"], row["test_id"]) for row in report["results"])
++    counts: dict[str, dict[str, int]] = {}
++    for (name, test), number in sorted(found.items()):
++        counts.setdefault(name, {})[test] = number
++    totals = report["metrics"]["_totals"]
++    return {
++        "nosec": totals["nosec"],
++        "skipped_tests": totals["skipped_tests"],
++        "tests": tests,
++        "counts": counts,
++    }
++
++
++def render_baseline(baseline: dict[str, Any]) -> str:
++    """Deterministic text of a baseline: one line per file, so a diff shows what changed."""
++    rows = ",\n".join(
++        f"    {json.dumps(name)}: {json.dumps(tests, sort_keys=True)}"
++        for name, tests in baseline["counts"].items()
++    )
++    return (
++        f'{{\n  "nosec": {baseline["nosec"]},\n  "skipped_tests": {baseline["skipped_tests"]},\n'
++        f'  "tests": {json.dumps(baseline["tests"])},\n'
++        f'  "counts": {{\n{rows}\n  }}\n}}\n'
++    )
++
++
++def _bandit_floor(report: dict[str, Any], targets: list[str]) -> list[Finding]:
++    scanned = set(report["metrics"]) - {"_totals"}
++    floor = [Finding("bandit", n, 0, "FLOOR", "not scanned") for n in set(targets) - scanned]
++    floor += [
++        Finding("bandit", n, 0, "FLOOR", "not a tracked target") for n in scanned - set(targets)
++    ]
++    return floor + [
++        Finding("bandit", row["filename"], 0, "ERROR", str(row.get("reason", "")))
++        for row in report["errors"]
++    ]
++
++
++def _bandit_ratchet(report: dict[str, Any], baseline: dict[str, Any]) -> list[Finding]:
++    lines: dict[tuple[str, str], list[int]] = {}
++    for row in report["results"]:
++        lines.setdefault((row["filename"], row["test_id"]), []).append(row["line_number"])
++    was = {(n, t): c for n, tests in baseline["counts"].items() for t, c in tests.items()}
++    findings = []
++    for key in sorted(lines.keys() | was.keys()):
++        now, before = len(lines.get(key, [])), was.get(key, 0)
++        if now > before:
++            where = ", ".join(str(line) for line in sorted(lines[key]))
++            message = f"new: {now} found, {before} in the baseline (lines {where})"
++        elif now < before:
++            message = f"stale: {now} found, {before} in the baseline; run {REGENERATE}"
++        else:
++            continue
++        findings.append(Finding("bandit", key[0], 0, key[1], message))
++    return findings
++
++
++def _bandit_suppressions(report: dict[str, Any], baseline: dict[str, Any]) -> list[Finding]:
++    totals = report["metrics"]["_totals"]
++    findings = []
++    for field, code in (("nosec", "NOSEC"), ("skipped_tests", "SKIPPED")):
++        now, before = totals[field], baseline[field]
++        if now != before:
++            kind = "new" if now > before else f"stale (run {REGENERATE})"
++            message = f"{kind}: {field} is {now}, the baseline holds {before}"
++            findings.append(Finding("bandit", BANDIT_BASELINE, 0, code, message))
++    return findings
++
++
++def bandit_findings(
++    report: dict[str, Any], baseline: dict[str, Any], targets: list[str]
++) -> list[Finding]:
++    """The floor, ``errors``, the count ratchet and the suppression totals, sorted."""
++    _require_keys(report["metrics"], "bandit metrics", "_totals")
++    _require_keys(report, "bandit", "tests")
++    findings = [
++        *_bandit_floor(report, targets),
++        *bandit_tests_findings(report["tests"], baseline),
++        *_bandit_ratchet(report, baseline),
++        *_bandit_suppressions(report, baseline),
++    ]
++    return sorted(findings, key=lambda f: (f.path, f.code))
++
++
++def _canonical(name: str) -> str:
++    return re.sub(r"[-_.]+", "-", name).lower()
++
++
++def strip_markers(text: str) -> str:
++    """The export with each requirement's ``; <marker>`` removed, so pip-audit, which skips a
++    requirement whose marker is false on this runner, audits every locked package."""
++    lines = []
++    for line in text.splitlines(keepends=True):
++        body = line.rstrip("\r\n")
++        match = MARKER.match(body)
++        lines.append(
++            line if match is None else match["req"] + (match["cont"] or "") + line[len(body) :]
++        )
++    return "".join(lines)
++
++
++def export_pins(text: str) -> set[tuple[str, str]]:
++    """``(canonical name, version)`` of each ``name==version`` requirement of the export."""
++    matches = (PIN.match(line) for line in text.splitlines())
++    return {(_canonical(m["name"]), m["version"]) for m in matches if m is not None}
++
++
++def audit_findings(report: dict[str, Any], pins: set[tuple[str, str]]) -> list[Finding]:
++    """One finding per vulnerability, and a ``FLOOR`` finding for every difference between the
++    audited set and the export's."""
++    findings = []
++    audited: set[tuple[str, str]] = set()
++    for dep in report["dependencies"]:
++        if "skip_reason" in dep:  # defence: with markers stripped pip-audit skips nothing
++            findings.append(
++                Finding("pip-audit", LOCK, 0, "SKIPPED", f"{dep['name']}: {dep['skip_reason']}")
++            )
++            continue
++        _require_keys(dep, "pip-audit dependency", "name", "version")
++        audited.add((_canonical(dep["name"]), dep["version"]))
++        for vuln in dep.get("vulns", []):
++            fix = ", ".join(vuln.get("fix_versions") or []) or "no fixed version"
++            message = f"{dep['name']} {dep['version']}: fixed in {fix}"
++            findings.append(Finding("pip-audit", LOCK, 0, vuln["id"], message))
++    findings += [
++        Finding("pip-audit", LOCK, 0, "FLOOR", f"{n}=={v} not audited")
++        for n, v in sorted(pins - audited)
++    ]
++    findings += [
++        Finding("pip-audit", LOCK, 0, "FLOOR", f"{n}=={v} not in the export")
++        for n, v in sorted(audited - pins)
++    ]
++    return sorted(findings, key=lambda f: (f.path, f.code, f.message))
++
++
++def _pins_node(tree: ast.Module) -> ast.expr:
++    for node in reversed(tree.body):
++        if isinstance(node, ast.Assign) and any(
++            isinstance(t, ast.Name) and t.id == "PINS" for t in node.targets
++        ):
++            return node.value
++        if (
++            isinstance(node, ast.AnnAssign)
++            and getattr(node.target, "id", "") == "PINS"
++            and node.value
++        ):
++            return node.value
++    raise ValueError("no top-level PINS")
++
++
++def runtime_pins(root: Path) -> set[tuple[str, str]]:
++    """``(canonical name, version)`` of the packaged runtime's ``PINS``, read without running it."""
++    try:
++        tree = ast.parse((root / RUNTIME).read_text(encoding="utf-8"))
++        pins = ast.literal_eval(_pins_node(tree))
++        pairs = {(_canonical(name), version) for name, version in pins.items()}
++        if not all(isinstance(x, str) for pair in pairs for x in pair):
++            raise TypeError("PINS holds a non-string")
++    except (OSError, SyntaxError, ValueError, TypeError, AttributeError) as error:
++        raise GateError(f"{RUNTIME}: PINS unreadable: {error!r}") from error
++    return pairs
++
++
++def runtime_findings(runtime: set[tuple[str, str]], pins: set[tuple[str, str]]) -> list[Finding]:
++    """``FLOOR`` for each packaged-runtime pin the export (so the audit) does not hold."""
++    return [
++        Finding("pip-audit", RUNTIME, 0, "FLOOR", f"{n}=={v} not in the export (uv.lock)")
++        for n, v in sorted(runtime - pins)
++    ]
++
++
++def pip_audit_report(root: Path, python: str) -> tuple[dict[str, Any], set[tuple[str, str]]]:
++    """pip-audit's report on the locked export (markers stripped), and the export's pins."""
++    uv = shutil.which("uv")
++    if uv is None:
++        raise GateError("uv is not on PATH")
++    with tempfile.TemporaryDirectory() as tmp:
++        raw, req, out = (str(Path(tmp) / name) for name in ("raw.txt", "req.txt", "audit.json"))
++        export = [uv, "export", "--locked", "--all-extras", "--all-groups", "--no-emit-project"]
++        done = _run([*export, "--format", "requirements-txt", "-q", "-o", raw], root)
++        if done.returncode != 0:
++            raise GateError(f"uv export failed: {done.stderr.strip()}")
++        text = Path(raw).read_text(encoding="utf-8")
++        Path(req).write_text(strip_markers(text), encoding="utf-8")
++        audit = [python, "-P", "-m", "pip_audit", "--strict", "--disable-pip", "--require-hashes"]
++        done = _run([*audit, "--progress-spinner", "off", "-f", "json", "-o", out, "-r", req], root)
++        if done.returncode not in (0, 1):
++            raise GateError(f"pip-audit failed (exit {done.returncode}): {done.stderr.strip()}")
++        report = _read_report(Path(out), "pip-audit", done)
++    _require_keys(report, "pip-audit", "dependencies")
++    if done.returncode == 1 and not any(
++        dep.get("vulns") or "skip_reason" in dep for dep in report["dependencies"]
++    ):
++        raise GateError(f"pip-audit exited 1 with nothing to report: {done.stderr.strip()}")
++    return report, export_pins(text)
++
++
++def npm_lock_count(root: Path) -> int:
++    """Lockfile packages, not the root, not dev-only: what ``--omit=dev`` audits."""
++    packages = load_report(root / NPM_LOCK, "npm lockfile").get("packages")
++    if not isinstance(packages, dict):
++        raise GateError(f"{NPM_LOCK} holds no packages object")
++    return sum(1 for key, entry in packages.items() if key and entry.get("dev") is not True)
++
++
++def npm_findings(report: dict[str, Any]) -> list[Finding]:
++    """One finding per vulnerable production package, or ``FLOOR`` when the lockfile holds no
++    non-dev package or npm's non-dev count (total minus dev; neither counts the root) is not the
++    lockfile's."""
++    if "error" in report:
++        raise GateError(f"npm audit error: {report['error']}")
++    metadata = report.get("metadata", {})
++    if not isinstance(metadata, dict):
++        raise GateError("npm audit metadata is not an object")
++    deps = metadata.get("dependencies", {})
++    total, dev = deps.get("total"), deps.get("dev")
++    covered = total - dev if isinstance(total, int) and isinstance(dev, int) else None
++    _require_keys(report, "npm audit", "lockfilePackages")
++    locked = report["lockfilePackages"]
++    if locked == 0 or covered != locked:
++        message = f"audit covers {covered} non-dev packages ({total} total, {dev} dev)"
++        return [Finding("npm-audit", NPM_LOCK, 0, "FLOOR", f"{message}; lockfile has {locked}")]
++    _require_keys(report, "npm audit", "vulnerabilities")
++    return [
++        Finding(
++            "npm-audit", NPM_LOCK, 0, entry["severity"], f"{name} {entry.get('range', '')}".strip()
++        )
++        for name, entry in sorted(report["vulnerabilities"].items())
++    ]
++
++
++def npm_report(root: Path) -> dict[str, Any]:
++    """``npm audit --omit=dev --offline=false --package-lock=true --json`` over
++    ``web/package-lock.json`` (no install needed). ``--offline=false`` overrides offline from the
++    environment or an ``.npmrc``, under which npm makes no request and reports nothing;
++    ``--package-lock=true`` makes npm read the lockfile even if an ``.npmrc`` or the environment
++    turns it off, else npm resolves a fresh tree from package.json ranges."""
++    npm = shutil.which("npm")
++    if npm is None:
++        raise GateError("npm is not on PATH")
++    done = _run(
++        [
++            npm,
++            "--prefix",
++            "web",
++            "audit",
++            "--omit=dev",
++            "--offline=false",
++            "--package-lock=true",
++            "--json",
++        ],
++        root,
++    )
++    if done.returncode not in (0, 1):
++        raise GateError(f"npm audit failed (exit {done.returncode}): {done.stderr.strip()}")
++    try:
++        report = json.loads(done.stdout)
++    except ValueError as error:
++        raise GateError(f"npm audit output is not JSON: {error}") from error
++    if not isinstance(report, dict):
++        raise GateError("npm audit output is not a JSON object")
++    if done.returncode == 1 and not report.get("vulnerabilities") and "error" not in report:
++        raise GateError(f"npm audit exited 1 with nothing to report: {done.stderr.strip()}")
++    return {**report, "lockfilePackages": npm_lock_count(root)}
++
++
++def security_preflight(root: Path, python: str) -> None:
++    """Every tool the security check needs is present, before any of them is run."""
++    hint = "run `uv sync --locked --group dev`"
++    for tool in ("uv", "npm"):
++        if shutil.which(tool) is None:
++            raise GateError(f"{tool} is not on PATH")
++    for module in ("bandit", "pip_audit"):
++        if _run([python, "-P", "-m", module, "--version"], root).returncode != 0:
++            raise GateError(f"{module} is not installed for {python}: {hint}")
++
++
++def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
++    if len({key for key, _ in pairs}) != len(pairs):
++        raise ValueError("duplicate key")
++    return dict(pairs)
++
++
++def load_baseline(root: Path) -> dict[str, Any]:
++    """The committed baseline: no duplicate key, and exactly ``render_baseline``'s text."""
++    try:
++        text = (root / BANDIT_BASELINE).read_text(encoding="utf-8")
++        baseline = json.loads(text, object_pairs_hook=_no_duplicates)
++    except (OSError, ValueError) as error:
++        raise GateError(f"bandit baseline unreadable: {error}") from error
++    if not isinstance(baseline, dict):
++        raise GateError("bandit baseline is not a JSON object")
++    _require_keys(baseline, "bandit baseline", "nosec", "skipped_tests", "tests", "counts")
++    if text != render_baseline(baseline):
++        raise GateError(f"bandit baseline is not in the committed form; run {REGENERATE}")
++    return baseline
++
++
++def security_findings(root: Path, python: str) -> list[Finding]:
++    """bandit (floor, ratchet), pip-audit and npm audit over the whole tree."""
++    security_preflight(root, python)
++    targets = bandit_targets(root)
++    baseline = load_baseline(root)
++    findings = bandit_findings(bandit_report(root, python, targets), baseline, targets)
++    report, pins = pip_audit_report(root, python)
++    findings += audit_findings(report, pins)
++    findings += runtime_findings(runtime_pins(root), pins)
++    return findings + npm_findings(npm_report(root))
++
++
++def write_bandit_baseline(root: Path, python: str) -> list[Finding]:
++    """Write the baseline from a scan; an unscanned target, a scanned file that is not a tracked
++    target, or a bandit error writes nothing.
++    The loaded test IDs are recorded as found."""
++    targets = bandit_targets(root)
++    report = bandit_report(root, python, targets)
++    baseline = bandit_baseline(report, report["tests"])
++    broken = [f for f in bandit_findings(report, baseline, targets) if f.code in ("FLOOR", "ERROR")]
++    if not broken:
++        (root / BANDIT_BASELINE).write_text(render_baseline(baseline), encoding="utf-8")
++    return broken
++
++
+ def main(argv: list[str] | None = None) -> int:
+     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[1])
+     parser.add_argument("--base", default="origin/main", help="ref to compare with")
+     parser.add_argument("--json", action="store_true", help="machine-readable output")
+     parser.add_argument("--root", type=Path, default=ROOT)
+-    parser.add_argument("--checks", choices=("all", "code", "imports"), default="all")
++    parser.add_argument("--checks", choices=("all", "code", "imports", "security"), default="all")
++    parser.add_argument(
++        "--write-bandit-baseline", action="store_true", help=f"rewrite {BANDIT_BASELINE}"
++    )
+     arguments = parser.parse_args(argv)
+     try:
++        if arguments.write_bandit_baseline:
++            broken = write_bandit_baseline(arguments.root, sys.executable)
++            for finding in broken:
++                print(finding)
++            if not broken:
++                print(f"wrote {BANDIT_BASELINE}")
++            return 1 if broken else 0
+         result = run_gate(arguments.root, arguments.base, checks=arguments.checks)
+     except GateError as error:
+         print(f"quality gate could not run: {error}", file=sys.stderr)
+@@ -555,10 +995,12 @@ def main(argv: list[str] | None = None) -> int:
+         print(result.imports, end="")
+         for finding in result.findings:
+             print(finding)
+-        print(
+-            f"quality gate: {len(result.findings)} finding(s) in {len(result.files)} changed "
+-            f"file(s), {result.owned} line(s) in scope"
++        scope = (
++            ""
++            if arguments.checks == "security"
++            else f" in {len(result.files)} changed file(s), {result.owned} line(s) in scope"
+         )
++        print(f"quality gate: {len(result.findings)} finding(s){scope}")
+     return 1 if result.findings else 0
+ 
+ 
+diff --git a/uv.lock b/uv.lock
+index cf62ed6c..e17583af 100644
+--- a/uv.lock
++++ b/uv.lock
+@@ -68,6 +68,48 @@ wheels = [
+     { url = "https://files.pythonhosted.org/packages/11/25/4235f4b375a67a37ac595bf478a5407a744eaf7b64113c1c3a5432b8d954/ast_serialize-0.13.1-cp39-abi3-win_arm64.whl", hash = "sha256:48f11d96c9ec71119612f8e79a8c55c12f2b136716d68347433c561d27a25f43", size = 1139035, upload-time = "2026-10-17T00:04:15.767Z" },
+ ]
+ 
++[[package]]
++name = "bandit"
++version = "1.9.4"
++source = { registry = "https://pypi.org/simple" }
++dependencies = [
++    { name = "colorama", marker = "sys_platform == 'win32'" },
++    { name = "pyyaml" },
++    { name = "rich" },
++    { name = "stevedore" },
++]
++sdist = { url = "https://files.pythonhosted.org/packages/aa/c3/0cb80dfe0f3076e5da7e4c5ad8e57bac6ac357ff4a6406205501cade4965/bandit-1.9.4.tar.gz", hash = "sha256:b589e5de2afe70bd4d53fa0c1da6199f4085af666fde00e8a034f152a52cd628", size = 4242677, upload-time = "2026-02-25T06:44:15.503Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/05/a4/a26d5b25671d27e03afb5401a0be5899d94ff8fab6a698b1ac5be3ec29ef/bandit-1.9.4-py3-none-any.whl", hash = "sha256:f89ffa663767f5a0585ea075f01020207e966a9c0f2b9ef56a57c7963a3f6f8e", size = 134741, upload-time = "2026-02-25T06:44:13.694Z" },
++]
++
++[[package]]
++name = "boolean-py"
++version = "5.0"
++source = { registry = "https://pypi.org/simple" }
++sdist = { url = "https://files.pythonhosted.org/packages/c4/cf/85379f13b76f3a69bca86b60237978af17d6aa0bc5998978c3b8cf05abb2/boolean_py-5.0.tar.gz", hash = "sha256:60cbc4bad079753721d32649545505362c754e121570ada4658b852a3a318d95", size = 37047, upload-time = "2025-04-03T10:39:49.734Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/e5/ca/78d423b324b8d77900030fa59c4aa9054261ef0925631cd2501dd015b7b7/boolean_py-5.0-py3-none-any.whl", hash = "sha256:ef28a70bd43115208441b53a045d1549e2f0ec6e3d08a9d142cbc41c1938e8d9", size = 26577, upload-time = "2025-04-03T10:39:48.449Z" },
++]
++
++[[package]]
++name = "cachecontrol"
++version = "0.15.0"
++source = { registry = "https://pypi.org/simple" }
++dependencies = [
++    { name = "msgpack" },
++    { name = "requests" },
++]
++sdist = { url = "https://files.pythonhosted.org/packages/f6/03/825d9b1cb14c5ca1ce4dec89fbb87ef87bdd5d45eb5bd96a463aa1ead457/cachecontrol-0.15.0.tar.gz", hash = "sha256:52157b539eb64d85c8c793660e86cf05cf95fad7b98c8ef6846e4a0ddffdb193", size = 31535, upload-time = "2026-11-16T20:48:41.99Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/8d/4b/fb590767eef526df867d79f1ebfaf737ce85365a752fa1f4cc428497da7d/cachecontrol-0.15.0-py3-none-any.whl", hash = "sha256:10b7ab4387355ad9361d5b89bc0f6758e48099017be173241c4e0f20d9e1dad2", size = 22333, upload-time = "2026-11-16T20:48:40.674Z" },
++]
++
++[package.optional-dependencies]
++filecache = [
++    { name = "filelock" },
++]
++
+ [[package]]
+ name = "certifi"
+ version = "2026.10.23"
+@@ -216,6 +258,30 @@ wheels = [
+     { url = "https://files.pythonhosted.org/packages/f6/b6/a1faf3a27ae9405fb34b1713cc73b2d8a26b04d5c561578fa2e6ef3e5bb9/cryptography-50.0.2-cp39-abi3-win_amd64.whl", hash = "sha256:4e81d95e5bafc2d6e34e4bed780e53e4d5b9a2f928573428aa4d35fbec1eb0de", size = 3854095, upload-time = "2026-09-30T15:29:46.782Z" },
+ ]
+ 
++[[package]]
++name = "cyclonedx-python-lib"
++version = "11.14.0"
++source = { registry = "https://pypi.org/simple" }
++dependencies = [
++    { name = "license-expression" },
++    { name = "packageurl-python" },
++    { name = "py-serializable" },
++    { name = "sortedcontainers" },
++]
++sdist = { url = "https://files.pythonhosted.org/packages/db/01/8f498378c712632b3f4d022c464412831ebf3485516f3cbf0e8e1cf08062/cyclonedx_python_lib-11.14.0.tar.gz", hash = "sha256:c8b4bf9c27c560e501b2070bb3f2513b653d65351e8516ae88fe3788efda30b9", size = 1469729, upload-time = "2026-11-30T16:19:33.122Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/08/91/125e78ce5fc4727a42c66d13d5acfb43a0863a88b6db3d9c2759284f6fcd/cyclonedx_python_lib-11.14.0-py3-none-any.whl", hash = "sha256:c0ead422aba6888b749fa167e05fb08914d08eca54e68790099efd68637263f6", size = 539958, upload-time = "2026-11-30T16:19:31.582Z" },
++]
++
++[[package]]
++name = "defusedxml"
++version = "0.7.1"
++source = { registry = "https://pypi.org/simple" }
++sdist = { url = "https://files.pythonhosted.org/packages/0f/d5/c66da9b79e5bdb124974bfe172b4daf3c984ebd9c2a06e2b8a4dc7331c72/defusedxml-0.7.1.tar.gz", hash = "sha256:1bb3032db185915b62d7c6209c5a8792be6a32ab2fedacc84e01b52c51aa3e69", size = 75520, upload-time = "2021-03-08T10:59:26.269Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/07/6c/aa3f2f849e01cb6a001cd8554a88d4c77c5c1a31c95bdf1cf9301e6d9ef4/defusedxml-0.7.1-py2.py3-none-any.whl", hash = "sha256:a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61", size = 25604, upload-time = "2021-03-08T10:59:24.45Z" },
++]
++
+ [[package]]
+ name = "deploy-workflow"
+ version = "0.1.0"
+@@ -235,9 +301,11 @@ work-pc = [
+ 
+ [package.dev-dependencies]
+ dev = [
++    { name = "bandit" },
+     { name = "hypothesis" },
+     { name = "import-linter" },
+     { name = "mypy" },
++    { name = "pip-audit" },
+     { name = "pytest" },
+     { name = "ruff" },
+ ]
+@@ -248,16 +316,18 @@ requires-dist = [
+     { name = "msal", specifier = "==1.39.0" },
+     { name = "openpyxl", specifier = "==3.1.5" },
+     { name = "pydantic", specifier = "==2.14.1" },
+-    { name = "pypdf", specifier = "==6.21.2" },
++    { name = "pypdf", specifier = "==6.21.4" },
+     { name = "pypdfium2", marker = "extra == 'work-pc'", specifier = "==5.15.2" },
+ ]
+ provides-extras = ["work-pc"]
+ 
+ [package.metadata.requires-dev]
+ dev = [
++    { name = "bandit", specifier = "==1.9.4" },
+     { name = "hypothesis", specifier = "==6.170.5" },
+     { name = "import-linter", specifier = "==2.16" },
+     { name = "mypy", specifier = "==2.4.0" },
++    { name = "pip-audit", specifier = "==2.10.1" },
+     { name = "pytest", specifier = "==9.1.1" },
+     { name = "ruff", specifier = "==0.17.1" },
+ ]
+@@ -271,6 +341,15 @@ wheels = [
+     { url = "https://files.pythonhosted.org/packages/c1/8b/5fe2cc11fee489817272089c4203e679c63b570a5aaeb18d852ae3cbba6a/et_xmlfile-2.0.0-py3-none-any.whl", hash = "sha256:7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa", size = 18059, upload-time = "2024-10-25T17:25:39.051Z" },
+ ]
+ 
++[[package]]
++name = "filelock"
++version = "4.3.2"
++source = { registry = "https://pypi.org/simple" }
++sdist = { url = "https://files.pythonhosted.org/packages/b2/de/99f4266dc2b97503fe35af46d4bf54ea4d434bc322992103145c9de7da95/filelock-4.3.2.tar.gz", hash = "sha256:4f0a21c70447782453c06bb20a9863ee385ead1abaef22049af79289496851b3", size = 744182, upload-time = "2026-11-27T22:58:32.45Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/d7/4f/6429bb372197194e65bb33885cd112c7008c2b9cf7496285874aa274e506/filelock-4.3.2-py3-none-any.whl", hash = "sha256:02a8801bc6b2a80921bf3d7895c63084d53bae2a3c86783adce5ae2b89a1825b", size = 244905, upload-time = "2026-11-27T22:58:31.01Z" },
++]
++
+ [[package]]
+ name = "github-copilot-sdk"
+ version = "1.0.28"
+@@ -454,6 +533,18 @@ wheels = [
+     { url = "https://files.pythonhosted.org/packages/43/80/b1a6fbdd7da825cdd55c71aa81eb6cfa82c513c360774152eacb50b4a771/librt-0.16.0-cp313-cp313-win_arm64.whl", hash = "sha256:83d4041a3d9b2fd053a8a4e1f22878b3e5833e2712956382d5c048d791454e91", size = 116557, upload-time = "2026-09-29T00:53:30.012Z" },
+ ]
+ 
++[[package]]
++name = "license-expression"
++version = "30.4.4"
++source = { registry = "https://pypi.org/simple" }
++dependencies = [
++    { name = "boolean-py" },
++]
++sdist = { url = "https://files.pythonhosted.org/packages/40/71/d89bb0e71b1415453980fd32315f2a037aad9f7f70f695c7cec7035feb13/license_expression-30.4.4.tar.gz", hash = "sha256:73448f0aacd8d0808895bdc4b2c8e01a8d67646e4188f887375398c761f340fd", size = 186402, upload-time = "2025-07-22T11:13:32.17Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/af/40/791891d4c0c4dab4c5e187c17261cedc26285fd41541577f900470a45a4d/license_expression-30.4.4-py3-none-any.whl", hash = "sha256:421788fdcadb41f049d2dc934ce666626265aeccefddd25e162a26f23bcbf8a4", size = 120615, upload-time = "2025-07-22T11:13:31.217Z" },
++]
++
+ [[package]]
+ name = "markdown-it-py"
+ version = "4.3.0"
+@@ -489,6 +580,26 @@ wheels = [
+     { url = "https://files.pythonhosted.org/packages/a4/32/178457385925ce301c7b3232bd85665d4df57da39568b62dcfc74031873f/msal-1.39.0-py3-none-any.whl", hash = "sha256:2d2577886906cd7293850dffa2da29119966c213bfc6ec0cecf8bf7621e1ca77", size = 131629, upload-time = "2026-09-17T16:07:46.722Z" },
+ ]
+ 
++[[package]]
++name = "msgpack"
++version = "1.2.4"
++source = { registry = "https://pypi.org/simple" }
++sdist = { url = "https://files.pythonhosted.org/packages/cc/52/1ec7ead2c7528bf3d1db73e886fa4df10f9e6f0eb7854a448b7090cfcef7/msgpack-1.2.4.tar.gz", hash = "sha256:475c44e12f2a5de766a8448783f149c9b33f3f49b88953c6cd739a77d93c732c", size = 197764, upload-time = "2026-10-26T17:55:48.593Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/2d/26/16eaad5fe6e199334fa5bd66070778665717c86e9a273525dc706ddb06a7/msgpack-1.2.4-cp313-cp313-macosx_10_13_x86_64.whl", hash = "sha256:fb811ac3d463a75013b234d2aae56b9f0bdb0105caf4dd2ee65305b6a8a6078d", size = 92057, upload-time = "2026-10-26T17:54:19.616Z" },
++    { url = "https://files.pythonhosted.org/packages/9c/b8/9660be6d120820bc05106f291e824c73d35f4ab77d927788ae67ea80889c/msgpack-1.2.4-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:36258fd0909e1bf26e94604439108846432abe4ffa9a23c9dc2f6f1c60f94b60", size = 90542, upload-time = "2026-10-26T17:54:20.965Z" },
++    { url = "https://files.pythonhosted.org/packages/6c/10/cd55a69fec29df26884b178dc4b1803442ec82abf929604aac619881917a/msgpack-1.2.4-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:e9c5ba0f053a7e98f013f083c9d1b2dffb26cad8c897c533d8286e44ed24c669", size = 455798, upload-time = "2026-10-26T17:54:22.434Z" },
++    { url = "https://files.pythonhosted.org/packages/c9/94/562e0733593a780c70b0b18994f30c205149f7f9f4efbe3e9b00b88612c5/msgpack-1.2.4-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:7fabd415c41e62006c6641fcdf5b3e866f581c4e11c58328c0d0f69584b9577d", size = 469262, upload-time = "2026-10-26T17:54:24.043Z" },
++    { url = "https://files.pythonhosted.org/packages/bb/92/76d1a5c597e04e1d360b05573d150bdb4502f5a014e6e9cf089c9537c156/msgpack-1.2.4-cp313-cp313-manylinux_2_31_riscv64.manylinux_2_39_riscv64.whl", hash = "sha256:7433d340de45003db3ed909a642c9469b598d175530f7a707cbaba64287d27ce", size = 420789, upload-time = "2026-10-26T17:54:25.587Z" },
++    { url = "https://files.pythonhosted.org/packages/8a/c6/b72b8d8022718380db459ced8ffbabc7570ad2d22c7f2fa659c872cb6734/msgpack-1.2.4-cp313-cp313-musllinux_1_2_aarch64.whl", hash = "sha256:ccd6e4af5347eb9828147320449bcd30e3321f6397d4583ff16047485dd8be3d", size = 447068, upload-time = "2026-10-26T17:54:27.721Z" },
++    { url = "https://files.pythonhosted.org/packages/cb/dc/f378ef1def4aa135e70325c09e22457f3203ae2a390a192e892267906f33/msgpack-1.2.4-cp313-cp313-musllinux_1_2_riscv64.whl", hash = "sha256:23d1459a1d0b4c9f6629df072d592eb74424b3ed3656b69af507bc9023cc027f", size = 418896, upload-time = "2026-10-26T17:54:29.325Z" },
++    { url = "https://files.pythonhosted.org/packages/62/93/a7e507378f43e91415cb6fda47e0ded0c9de1618a1f4ac4f2887912a92dd/msgpack-1.2.4-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:9e73761fe9fc55a4e9d2df8e8f59b0979231af4dbf80b8bf90cd64c74173d779", size = 465764, upload-time = "2026-10-26T17:54:30.719Z" },
++    { url = "https://files.pythonhosted.org/packages/60/76/7f39f49cbcdaa4aafe64b4941b2640772dbdc1cac3a9332f4c9ba6994da9/msgpack-1.2.4-cp313-cp313-pyemscripten_2025_0_wasm32.whl", hash = "sha256:d088d1f552e129859db830692268747aba0a1ee3e6e0fe6344dbb3aab1df9f6c", size = 53615, upload-time = "2026-10-26T17:54:32.213Z" },
++    { url = "https://files.pythonhosted.org/packages/67/9b/85b93350dbd7b52b358882f7f17a88a03664a7a59a359406e6315c162634/msgpack-1.2.4-cp313-cp313-win32.whl", hash = "sha256:892d4f17d7962bfd2c2928b0a47542bf2948f074a7c04721b73d4138b70481e4", size = 68724, upload-time = "2026-10-26T17:54:33.484Z" },
++    { url = "https://files.pythonhosted.org/packages/02/4a/a7e2778ce09a943c17b6f91c7acb2f9488357657c01f2cccb278297621c4/msgpack-1.2.4-cp313-cp313-win_amd64.whl", hash = "sha256:318d4e634d2b320be10decd9968ad1ae0be1d80cba23b5528c37b429eeb0e3e0", size = 77039, upload-time = "2026-10-26T17:54:35.016Z" },
++    { url = "https://files.pythonhosted.org/packages/64/16/9ff7495a9853e9d7de74965fdadce15017e7213ce564bb5dafc5403c9108/msgpack-1.2.4-cp313-cp313-win_arm64.whl", hash = "sha256:bec3e34749b90cfcf116149aad11295c720ff4a74a7d0a35abdb968a396c1524", size = 71873, upload-time = "2026-10-26T17:54:36.19Z" },
++]
++
+ [[package]]
+ name = "mypy"
+ version = "2.4.0"
+@@ -532,6 +643,15 @@ wheels = [
+     { url = "https://files.pythonhosted.org/packages/c0/da/977ded879c29cbd04de313843e76868e6e13408a94ed6b987245dc7c8506/openpyxl-3.1.5-py2.py3-none-any.whl", hash = "sha256:5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2", size = 250910, upload-time = "2024-06-28T14:03:41.161Z" },
+ ]
+ 
++[[package]]
++name = "packageurl-python"
++version = "0.17.6"
++source = { registry = "https://pypi.org/simple" }
++sdist = { url = "https://files.pythonhosted.org/packages/f5/d6/3b5a4e3cfaef7a53869a26ceb034d1ff5e5c27c814ce77260a96d50ab7bb/packageurl_python-0.17.6.tar.gz", hash = "sha256:1252ce3a102372ca6f86eb968e16f9014c4ba511c5c37d95a7f023e2ca6e5c25", size = 50618, upload-time = "2025-11-24T15:20:17.998Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/b1/2f/c7277b7615a93f51b5fbc1eacfc1b75e8103370e786fd8ce2abf6e5c04ab/packageurl_python-0.17.6-py3-none-any.whl", hash = "sha256:31a85c2717bc41dd818f3c62908685ff9eebcb68588213745b14a6ee9e7df7c9", size = 36776, upload-time = "2025-11-24T15:20:16.962Z" },
++]
++
+ [[package]]
+ name = "packaging"
+ version = "26.3"
+@@ -550,6 +670,70 @@ wheels = [
+     { url = "https://files.pythonhosted.org/packages/f1/d9/7fb5aa316bc299258e68c73ba3bddbc499654a07f151cba08f6153988714/pathspec-1.1.1-py3-none-any.whl", hash = "sha256:a00ce642f577bf7f473932318056212bc4f8bfdf53128c78bbd5af0b9b20b189", size = 57328, upload-time = "2026-04-27T01:46:07.06Z" },
+ ]
+ 
++[[package]]
++name = "pip"
++version = "26.3"
++source = { registry = "https://pypi.org/simple" }
++sdist = { url = "https://files.pythonhosted.org/packages/53/c7/f8d9e2e0e7c1ed8a22a10eeb3b5bf7860bc07d8446c7a978a882c5c8214b/pip-26.3.tar.gz", hash = "sha256:6c36ae7da8695be67e3cd9f7d87919667ced53f57ce2ede75d89b5912ed2bc4c", size = 1934348, upload-time = "2026-11-02T20:34:27.738Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/07/25/ee8c38ae72d66b844ce8eb9711ba905dba21ca1a8a0c960057c41cd23337/pip-26.3-py3-none-any.whl", hash = "sha256:f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13", size = 1950951, upload-time = "2026-11-02T20:34:25.728Z" },
++]
++
++[[package]]
++name = "pip-api"
++version = "0.0.35"
++source = { registry = "https://pypi.org/simple" }
++dependencies = [
++    { name = "pip" },
++]
++sdist = { url = "https://files.pythonhosted.org/packages/fc/08/47dfc28aa16ef0dbc38dd7c6e4fe24d124c3ed3a722a4a3e5021584a588c/pip_api-0.0.35.tar.gz", hash = "sha256:14dea05d7b3b68f4c7582213e3ae8932bbba8e1f754bf06b95263d5fa6ab4363", size = 123884, upload-time = "2026-09-08T19:35:12.876Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/1d/2e/d424c5b5877be862dd9a2c8b7e9ddb13382bb25e132e6dd50cc09c0a7dde/pip_api-0.0.35-py3-none-any.whl", hash = "sha256:66990d0da25378555cbb538db79384bab92d4617c6350dfd7a2126ba2a3a9894", size = 123943, upload-time = "2026-09-08T19:35:11.537Z" },
++]
++
++[[package]]
++name = "pip-audit"
++version = "2.10.1"
++source = { registry = "https://pypi.org/simple" }
++dependencies = [
++    { name = "cachecontrol", extra = ["filecache"] },
++    { name = "cyclonedx-python-lib" },
++    { name = "packaging" },
++    { name = "pip-api" },
++    { name = "pip-requirements-parser" },
++    { name = "platformdirs" },
++    { name = "requests" },
++    { name = "rich" },
++    { name = "tomli" },
++    { name = "tomli-w" },
++]
++sdist = { url = "https://files.pythonhosted.org/packages/66/a4/f21d5f0a0edabcbce31560b73c7c5a6f72ae87af4236fd1069c8f59a353d/pip_audit-2.10.1.tar.gz", hash = "sha256:1eb4565d19ebe5d48996f4b770b4d2b32887e12cb12cfa637f1a064011b55ffc", size = 54275, upload-time = "2026-06-10T22:17:01.744Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/a3/a7/b0c504148114047bd1bc9d97447453c6850ca176bb2f3c0038835994e8b7/pip_audit-2.10.1-py3-none-any.whl", hash = "sha256:99ef3f600a317c1945f1e89e227ef26e1c2d618429b8bd3fa6f4f7c440c4611a", size = 62023, upload-time = "2026-06-10T22:17:00.309Z" },
++]
++
++[[package]]
++name = "pip-requirements-parser"
++version = "32.0.1"
++source = { registry = "https://pypi.org/simple" }
++dependencies = [
++    { name = "packaging" },
++    { name = "pyparsing" },
++]
++sdist = { url = "https://files.pythonhosted.org/packages/5e/2a/63b574101850e7f7b306ddbdb02cb294380d37948140eecd468fae392b54/pip-requirements-parser-32.0.1.tar.gz", hash = "sha256:b4fa3a7a0be38243123cf9d1f3518da10c51bdb165a2b2985566247f9155a7d3", size = 209359, upload-time = "2022-12-21T15:25:22.732Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/54/d0/d04f1d1e064ac901439699ee097f58688caadea42498ec9c4b4ad2ef84ab/pip_requirements_parser-32.0.1-py3-none-any.whl", hash = "sha256:4659bc2a667783e7a15d190f6fccf8b2486685b6dba4c19c3876314769c57526", size = 35648, upload-time = "2022-12-21T15:25:21.046Z" },
++]
++
++[[package]]
++name = "platformdirs"
++version = "4.14.9"
++source = { registry = "https://pypi.org/simple" }
++sdist = { url = "https://files.pythonhosted.org/packages/d6/96/549558270586699a271a18b1111482dc3fc39baa0ef61d183e230d2c961d/platformdirs-4.14.9.tar.gz", hash = "sha256:c6b188e03ffd4dfe1bf8c4bcb47cd94711af244a9852dbff60297bd753684d5d", size = 87729, upload-time = "2026-11-27T20:53:44.721Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/3b/e7/fc53dfd2f9469cce9be9c58385bdcdb5087e790c135c9dadd4cc8401bb3d/platformdirs-4.14.9-py3-none-any.whl", hash = "sha256:d0d3a23e7ff282cfa94b77f5a22b81030dcb68ba0430f90c74f4bd8d090782ea", size = 94272, upload-time = "2026-11-27T20:53:43.511Z" },
++]
++
+ [[package]]
+ name = "pluggy"
+ version = "1.7.0"
+@@ -559,6 +743,18 @@ wheels = [
+     { url = "https://files.pythonhosted.org/packages/40/9e/2b38731e0fc536806f16490e1a12d7f0dc2a1235aa8cc07bcc75416a7daa/pluggy-1.7.0-py3-none-any.whl", hash = "sha256:7dd7b0d8832ba3cb632c306926ded123429211b83641b35dc5c41ad2d34f9bec", size = 27082, upload-time = "2026-10-15T09:50:56.808Z" },
+ ]
+ 
++[[package]]
++name = "py-serializable"
++version = "2.2.0"
++source = { registry = "https://pypi.org/simple" }
++dependencies = [
++    { name = "defusedxml" },
++]
++sdist = { url = "https://files.pythonhosted.org/packages/48/8c/cad9596066de835b304be48b0eefa30dae1834afae6e670805831cc05ea2/py_serializable-2.2.0.tar.gz", hash = "sha256:8e4fa02e8de819c0488ccdb69c2d3109274adcf224c02357fd8729cb12727aab", size = 52608, upload-time = "2026-11-06T13:43:39.943Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/7e/56/94f6a9ac81193713e6be0d41c62d6b916b53c814c05d8b3a0d90976db0d6/py_serializable-2.2.0-py3-none-any.whl", hash = "sha256:2cce775abc5aac12115f9ff572a145c7276d04a770090334bd4e51ed9c782415", size = 23101, upload-time = "2026-11-06T13:43:38.593Z" },
++]
++
+ [[package]]
+ name = "pycparser"
+ version = "3.12"
+@@ -632,13 +828,22 @@ crypto = [
+     { name = "cryptography" },
+ ]
+ 
++[[package]]
++name = "pyparsing"
++version = "3.3.3"
++source = { registry = "https://pypi.org/simple" }
++sdist = { url = "https://files.pythonhosted.org/packages/e4/11/b213bebff182584360cb8d17c72c1677fec5c5c228de439e63bcf8ab1c8f/pyparsing-3.3.3.tar.gz", hash = "sha256:928ae7e20211f3b6f3915a72f06a0cfd29ab9d24279dd6346b6b1a7146397d36", size = 1050487, upload-time = "2026-09-20T20:59:05.609Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/38/bb/d215ee7c73b61497b28a5503f9f53523f294fcc936762b7caf90e0c1c2b5/pyparsing-3.3.3-py3-none-any.whl", hash = "sha256:ece8c00a69cf01b45d0b1dedabb469c90d8caf996d4fda40f147627a122849a4", size = 126420, upload-time = "2026-09-20T20:59:04.025Z" },
++]
++
+ [[package]]
+ name = "pypdf"
+-version = "6.21.2"
++version = "6.21.4"
+ source = { registry = "https://pypi.org/simple" }
+-sdist = { url = "https://files.pythonhosted.org/packages/06/28/081f1cbcca7042441dafc8de00f48ba60853f89e5bff92c5f26477346d81/pypdf-6.21.2.tar.gz", hash = "sha256:0a3e1c5c886a1be03646c16a04827cc166c2a0575c971b26a4bf89686551c2d4", size = 7144571, upload-time = "2026-10-21T16:44:55.272Z" }
++sdist = { url = "https://files.pythonhosted.org/packages/1e/e1/ec8f4d155c997c45917153a5521e60d6ee6389d68abdcbc8e44e564caffc/pypdf-6.21.4.tar.gz", hash = "sha256:c8817e3f888d47a087872ded69812c1ef30cacb871d6e053e0c00bbaf0bc2163", size = 7109255, upload-time = "2026-10-28T17:00:54.81Z" }
+ wheels = [
+-    { url = "https://files.pythonhosted.org/packages/1b/4d/c9d2d67f204eff463237a1a8f5e25a6923b7b1043982b91fcaf104c8ef60/pypdf-6.21.2-py3-none-any.whl", hash = "sha256:1d44d1a3a200f25062adff0085b02040e4646431ac2ccac22e42679e91466084", size = 407766, upload-time = "2026-10-21T16:44:53.626Z" },
++    { url = "https://files.pythonhosted.org/packages/3f/4b/77e8ad4ac42c9d93600f40541a50e9feb3a61d2bbee2d76f659346072051/pypdf-6.21.4-py3-none-any.whl", hash = "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c", size = 410430, upload-time = "2026-10-28T17:00:53.146Z" },
+ ]
+ 
+ [[package]]
+@@ -699,6 +904,24 @@ wheels = [
+     { url = "https://files.pythonhosted.org/packages/2f/a9/52b89563d154433d79b51ed1eb4842bf7334cb2696891a7fe135618853d7/python_dateutil-4.0.0-py3-none-any.whl", hash = "sha256:a5e246f79eb80475e691bf93862cead98decd8a498cf53ba0516fcdc0f50dc1c", size = 92853, upload-time = "2026-11-01T07:02:40.797Z" },
+ ]
+ 
++[[package]]
++name = "pyyaml"
++version = "6.0.4"
++source = { registry = "https://pypi.org/simple" }
++sdist = { url = "https://files.pythonhosted.org/packages/76/b8/c0b780928e2fb1c87e9e375818c6f121da2398b071012d1747be300b83f4/pyyaml-6.0.4.tar.gz", hash = "sha256:e24bf71af8a432d7808fabff134d38dfe16d3cbb41f2873bb4b1e42422de0a1a", size = 136336, upload-time = "2026-11-20T23:37:05.977Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/95/22/b445c43210fe7f466fcf5a38bcbe850fd3db31b85594db22b5a43e63c482/pyyaml-6.0.4-cp313-cp313-macosx_10_15_x86_64.whl", hash = "sha256:61eef2f08e977b725f37a8d1663f5a222c6f09207ac0794030d5fca062e7c96e", size = 188392, upload-time = "2026-11-20T23:35:11.776Z" },
++    { url = "https://files.pythonhosted.org/packages/1f/c3/1536ad41fd962d3915f3f8252ecc7f91192ab15c3120ba72ff45e76b7077/pyyaml-6.0.4-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:9d4211f080920629a90c9e31c51e326fb70cfae38f18d4128b9913c23642bace", size = 179961, upload-time = "2026-11-20T23:35:12.722Z" },
++    { url = "https://files.pythonhosted.org/packages/40/fd/c5297cc6370e4ab63d0c44d2e63510cc53354f5e8e74bcff047e2a384698/pyyaml-6.0.4-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:41b4669c3a8fd5750e594dff59d3e62d40e321fec467b50449603710ed0a68f3", size = 804464, upload-time = "2026-11-20T23:35:14.066Z" },
++    { url = "https://files.pythonhosted.org/packages/0c/2e/20385f63727a6c08df1adad34a88bde90e2bcc1146d1c8588a83190d53b8/pyyaml-6.0.4-cp313-cp313-manylinux2014_s390x.manylinux_2_17_s390x.manylinux_2_28_s390x.whl", hash = "sha256:efe68ed09903cca9ab4117c2b9ea6ee8d369818808945bb5a7fa8009b5630b45", size = 875357, upload-time = "2026-11-20T23:35:15.537Z" },
++    { url = "https://files.pythonhosted.org/packages/70/f2/f280d52f22f6d9853517d02495c02fbf4c80214fae8ca498efa8605013da/pyyaml-6.0.4-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:50588147ab2c6a59b5f990a4905db80899a6c2bd197e046a6201f1e67587e794", size = 838459, upload-time = "2026-11-20T23:35:16.681Z" },
++    { url = "https://files.pythonhosted.org/packages/2a/ee/5f7142110583686e94ab4492e3724ed0869cd9fe26ba8293ec25a47ee223/pyyaml-6.0.4-cp313-cp313-musllinux_1_2_aarch64.whl", hash = "sha256:4d1e8d6e345b4b4424a05a11e699e999e65a88f422f73636f8a0b354bf219ffa", size = 789384, upload-time = "2026-11-20T23:35:17.734Z" },
++    { url = "https://files.pythonhosted.org/packages/4f/ab/1fd22df5305561cbefb85363182a0af5e81d219e8b8b8dfd73f20eb70859/pyyaml-6.0.4-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:a56491babf0d976625807953bd192dd9de973fccb3270e77b1a795b152a26175", size = 814502, upload-time = "2026-11-20T23:35:19.171Z" },
++    { url = "https://files.pythonhosted.org/packages/c1/5a/6b53e1711a78fcc14619a341618c36b862ad8c634e7bc43ae18e6a7376b2/pyyaml-6.0.4-cp313-cp313-win32.whl", hash = "sha256:1631d566655f3af7d6c4a4485267830f6b680d3dc9704b659b3c3f4541b5a3fe", size = 140447, upload-time = "2026-11-20T23:35:20.134Z" },
++    { url = "https://files.pythonhosted.org/packages/bd/09/e785d2a9d64de2449cc3aecaa03f1c34670d7a688dc00da7246a858b7e8f/pyyaml-6.0.4-cp313-cp313-win_amd64.whl", hash = "sha256:0a3a351f04dc124f9357512bdb80ac37cd1750cf1371da33e7cbb96d80ac865f", size = 154298, upload-time = "2026-11-20T23:36:22.105Z" },
++    { url = "https://files.pythonhosted.org/packages/94/44/0ed649c2c1cc37b342042c3a4609247b74201c23a6f7f01f5dd222eae2bd/pyyaml-6.0.4-cp313-cp313-win_arm64.whl", hash = "sha256:f617e4e5c619fef5284335b24e3af3a77ce08dc5c389ff4b25033bb2749032b7", size = 146938, upload-time = "2026-11-20T23:36:23.305Z" },
++]
++
+ [[package]]
+ name = "requests"
+ version = "2.34.2"
+@@ -761,6 +984,42 @@ wheels = [
+     { url = "https://files.pythonhosted.org/packages/32/46/9cb0e58b2deb7f82b84065f37f3bffeb12413f947f9388e4cac22c4621ce/sortedcontainers-2.4.0-py2.py3-none-any.whl", hash = "sha256:a163dcaede0f1c021485e957a39245190e74249897e2ae4b2aa38595db237ee0", size = 29575, upload-time = "2021-05-16T22:03:41.177Z" },
+ ]
+ 
++[[package]]
++name = "stevedore"
++version = "5.10.0"
++source = { registry = "https://pypi.org/simple" }
++sdist = { url = "https://files.pythonhosted.org/packages/7a/ec/b628c3b1613fe9340de1c5daba957f5b152159ac350b6ce4ad3d2469f822/stevedore-5.10.0.tar.gz", hash = "sha256:6005f32c09dc3159802a61c04862770e439e32db22f6da78ba56e8a735466882", size = 520466, upload-time = "2026-11-12T11:47:05.38Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/10/78/918aaff2864a8829d061db40acb9da04c89e5c3a01d65932b34432ebd78b/stevedore-5.10.0-py3-none-any.whl", hash = "sha256:47c48dc09e75933106c1bba0a7690eef3b5acecdb807df6d47cc40b2532fa927", size = 56789, upload-time = "2026-11-12T11:47:04.273Z" },
++]
++
++[[package]]
++name = "tomli"
++version = "2.5.0"
++source = { registry = "https://pypi.org/simple" }
++sdist = { url = "https://files.pythonhosted.org/packages/b0/78/9ad63712633ed3ab5cc1a648d863d7e7da371e9425e209555a0fe711b695/tomli-2.5.0.tar.gz", hash = "sha256:264507556cd8b8c8e7c6ee037cdf443a463f03f4c958e57195e3d369711b8ff6", size = 17662, upload-time = "2026-10-07T12:23:37.892Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/42/e5/51736d70da209350969e15aca5c5ab6e2ce1ea87a0a892a6c13aec172a86/tomli-2.5.0-cp313-cp313-macosx_10_13_x86_64.whl", hash = "sha256:943276cf269e0071948d9ff697159c1735e623c1151d88abb09b74659ef0cbea", size = 163328, upload-time = "2026-10-07T12:22:38.373Z" },
++    { url = "https://files.pythonhosted.org/packages/ec/55/086f80dab4ab497602644274e6dea7ec5dd0b4e262e443a8ad3bb7edee2d/tomli-2.5.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:463b16086865b97facd8d0b3fb4cb7c544e3f58d2a69dc3113d6db9653fdb043", size = 162246, upload-time = "2026-10-07T12:22:39.673Z" },
++    { url = "https://files.pythonhosted.org/packages/aa/eb/3ecc94459f3635c92321f4e7bde571323fdb2267c50e19e3188a281eae3b/tomli-2.5.0-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:1245a6638fc4bb0a60af38a7d45413db34a13842027c77597c712c998c62fdf0", size = 272655, upload-time = "2026-10-07T12:22:41.08Z" },
++    { url = "https://files.pythonhosted.org/packages/c0/d7/494fd1f0c37a621f1ad9975c2efadb523e8101f144ed6edb2e7fe64738f2/tomli-2.5.0-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:5d8bac3d603c97e6854424e5b2b5b741bdbde387e09f162fb0446812b4a8362b", size = 283595, upload-time = "2026-10-07T12:22:42.222Z" },
++    { url = "https://files.pythonhosted.org/packages/70/51/bb8d62b1317e6640866f6949b2d5855e5300f2c99d46de1cd245570bba65/tomli-2.5.0-cp313-cp313-musllinux_1_2_aarch64.whl", hash = "sha256:21e4cae4114aba25aa0d4f85cdf486d290fb35c0954d7bba536248da64d43066", size = 276253, upload-time = "2026-10-07T12:22:43.625Z" },
++    { url = "https://files.pythonhosted.org/packages/66/f4/f46bd7f0763cd47de2db697dca9257c6a4adfd1a93b018cc75c8190ed5a8/tomli-2.5.0-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:bbaefc84548d754be821bba7c4141c4787dda182f9e77f2f87b71213529efa7b", size = 283582, upload-time = "2026-10-07T12:22:44.983Z" },
++    { url = "https://files.pythonhosted.org/packages/ac/03/70f2bcb2923a6db37818d917e124270a7f4cfd38ea576f5aa753a91c0ef5/tomli-2.5.0-cp313-cp313-win32.whl", hash = "sha256:abdbf6313b8d9efe157edeb7ab6eae4de064b1300ad31abf73755154b30abe68", size = 102628, upload-time = "2026-10-07T12:22:46.508Z" },
++    { url = "https://files.pythonhosted.org/packages/dc/98/d52024bb5b0ff68b4f0d276d867f634c84a67319a7e9f6b7708a37742333/tomli-2.5.0-cp313-cp313-win_amd64.whl", hash = "sha256:fd4dc129784e0c5335bd4e61dfcc4487499a013419e655cf2da1d091b7e0efdc", size = 113301, upload-time = "2026-10-07T12:22:47.647Z" },
++    { url = "https://files.pythonhosted.org/packages/6f/f2/540db3a70572a8c23a28aba3e9c358ce0ffffbafc990905c1343aa265b31/tomli-2.5.0-cp313-cp313-win_arm64.whl", hash = "sha256:69491c143d2fe063046e0301e62a810bed338fa4d1ce0fd870c27dc1e09b0d84", size = 109744, upload-time = "2026-10-07T12:22:48.925Z" },
++    { url = "https://files.pythonhosted.org/packages/60/3f/3e3f8fd0919249b0200c80fbc4f9a1e70be19f9883da71dfb7f8b9ab8aca/tomli-2.5.0-py3-none-any.whl", hash = "sha256:32a7b79ac57a2e83670ce329ccf675798bc5a2094783a63676866b70503f2e2b", size = 14765, upload-time = "2026-10-07T12:23:36.875Z" },
++]
++
++[[package]]
++name = "tomli-w"
++version = "1.2.0"
++source = { registry = "https://pypi.org/simple" }
++sdist = { url = "https://files.pythonhosted.org/packages/19/75/241269d1da26b624c0d5e110e8149093c759b7a286138f4efd61a60e75fe/tomli_w-1.2.0.tar.gz", hash = "sha256:2dd14fac5a47c27be9cd4c976af5a12d87fb1f0b4512f81d69cce3b35ae25021", size = 7184, upload-time = "2025-01-15T12:07:24.262Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/c7/18/c86eb8e0202e32dd3df50d43d7ff9854f8e0603945ff398974c1d91ac1ef/tomli_w-1.2.0-py3-none-any.whl", hash = "sha256:188306098d013b691fcadc011abd66727d3c414c571bb01b1a174ba8c983cf90", size = 6675, upload-time = "2025-01-15T12:07:22.074Z" },
++]
++
+ [[package]]
+ name = "typing-extensions"
+ version = "4.16.0"

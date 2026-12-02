@@ -36,6 +36,26 @@ def _register_tree(tree: Path) -> Path:
     return tree / HELPERS
 
 
+def _replace_once(path: Path, old: str, new: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    assert text.count(old) == 1, (path.name, old, text.count(old))
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def _restore_audit_time_python_manifests(tree: Path) -> None:
+    # The frozen requirements tool records the 2026-11-16 audit-time manifests, not today's:
+    # it has no description for the later dev tools and asserts the audit-time pypdf pin.
+    pyproject = tree / "pyproject.toml"
+    _replace_once(pyproject, ', "bandit==1.9.4"', "")
+    _replace_once(pyproject, ', "pip-audit==2.10.1"', "")
+    _replace_once(pyproject, '"pypdf==6.21.4"', '"pypdf==6.21.2"')
+    _replace_once(
+        tree / "uv.lock",
+        'name = "pypdf"\nversion = "6.21.4"',
+        'name = "pypdf"\nversion = "6.21.2"',
+    )
+
+
 def _requirements_tree(tree: Path) -> Path:
     for name in (
         "pyproject.toml",
@@ -47,6 +67,7 @@ def _requirements_tree(tree: Path) -> Path:
         target = tree / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, target)
+    _restore_audit_time_python_manifests(tree)
     imports = {
         "src/one.py": "from pydantic import BaseModel\n",
         "tests/one.py": "import pytest\nfrom hypothesis import given\n",

@@ -3,6 +3,9 @@ are the R17 brief's answer keys, written by hand; nothing is derived from the co
 
 from __future__ import annotations
 
+import logging
+import sqlite3
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -346,3 +349,110 @@ def test_the_evaluator_evaluates_only_when_the_inputs_change(tmp_path: Path) -> 
     state["print"], state["reply"] = "p2", _reply([_fact(LEV, "a", "4.1")])
     assert run.tick() == 1
     assert [n["message"] for n in store.notifications(1)] == ["A left S"]
+
+
+def _grid_record() -> dict[str, Any]:
+    return {
+        **_screen(ranges={LEV: {"min": None, "max": "4.0"}}),
+        "view": "grid",
+        "columns": ["a"],
+        "sort": None,
+        "shared": False,
+    }
+
+
+def test_a_screen_saved_while_the_inputs_are_unchanged_is_baselined_on_the_next_tick(
+    tmp_path: Path,
+) -> None:
+    store = Store(tmp_path)
+    state = {"print": "p1", "reply": _reply([_fact(LEV, "a", "3.9")])}
+    run = screens.Evaluator(
+        store, lambda: state["print"], lambda: (state["reply"], {}), lambda: NOW
+    )
+    assert run.tick() == 0  # no screen yet
+    store.create(1, admin=False, record=_grid_record(), now=NOW)
+    assert run.tick() == 0  # same inputs: the screen gets its baseline, nothing to tell
+    assert store.to_evaluate()[0]["baseline"] is not None
+    state["print"], state["reply"] = "p2", _reply([_fact(LEV, "a", "4.1")])
+    assert run.tick() == 1
+    assert [n["message"] for n in store.notifications(1)] == ["A left S"]
+
+
+def test_the_extra_pass_leaves_a_baselined_screen_untouched(tmp_path: Path) -> None:
+    store = Store(tmp_path)
+    state = {"reply": _reply([_fact(LEV, "a", "3.9")])}
+    run = screens.Evaluator(store, lambda: "p1", lambda: (state["reply"], {}), lambda: NOW)
+    store.create(1, admin=False, record=_grid_record(), now=NOW)
+    run.tick()
+    before = store.to_evaluate()[0]["baseline"]
+    later = datetime(2030, 1, 1, tzinfo=UTC)
+    other = {**_grid_record(), "name": "T"}
+    store.create(1, admin=False, record=other, now=later)
+    run._clock = lambda: later
+    state["reply"] = _reply([_fact(LEV, "a", "4.1")])  # would notify if re-evaluated
+    run.tick()
+    by_name = {i["screen"]["name"]: i for i in store.to_evaluate()}
+    assert by_name["S"]["baseline"] == before
+    assert by_name["T"]["baseline"] is not None
+    assert store.notifications(1) == []
+
+
+@pytest.mark.parametrize(
+    ("error", "level"),
+    [
+        (KeyError("x"), logging.ERROR),
+        (TypeError("x"), logging.ERROR),
+        (OSError("x"), logging.WARNING),
+    ],
+)
+def test_programming_errors_log_at_error_and_data_errors_at_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, error: Exception, level: int
+) -> None:
+    store = Store(tmp_path)
+    store.create(1, admin=False, record=_grid_record(), now=NOW)
+
+    def build() -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        raise error
+
+    run = screens.Evaluator(store, lambda: "p1", build, lambda: NOW)
+    run.start(period=0.01)
+    try:
+        deadline = time.monotonic() + 5
+        while not caplog.records and time.monotonic() < deadline:
+            time.sleep(0.01)
+    finally:
+        run.close()
+    failed = [r for r in caplog.records if "could not be evaluated" in r.getMessage()]
+    assert failed
+    assert {r.levelno for r in failed} == {level}
+    assert all(r.exc_info for r in failed)
+    assert store.to_evaluate()[0]["baseline"] is None
+
+
+@pytest.mark.parametrize("error", [sqlite3.Error("db"), ValueError("bad")])
+def test_data_errors_are_logged_at_warning_and_the_evaluator_thread_survives(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, error: Exception
+) -> None:
+    store = Store(tmp_path)
+    store.create(1, admin=False, record=_grid_record(), now=NOW)
+    calls = {"n": 0}
+
+    def build() -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise error  # the call is patched to raise, once
+        return _reply([_fact(LEV, "a", "3.9")]), {}
+
+    run = screens.Evaluator(store, lambda: "p1", build, lambda: NOW)
+    run.start(period=0.01)
+    try:
+        deadline = time.monotonic() + 5
+        while calls["n"] < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert run._worker is not None and run._worker.is_alive()
+    finally:
+        run.close()
+    assert calls["n"] >= 2  # the next tick ran after the failure
+    failed = [r for r in caplog.records if "could not be evaluated" in r.getMessage()]
+    assert [r.levelno for r in failed] == [logging.WARNING]
+    assert failed[0].exc_info is not None and failed[0].exc_info[1] is error
