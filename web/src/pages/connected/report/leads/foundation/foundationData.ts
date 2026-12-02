@@ -486,7 +486,7 @@ export type LadderStep = {
 };
 
 /** The first level's basis: the module's adjusted EBITDA, or its reported EBITDA when none is stated. */
-export type LevelBasis = "Adjusted" | "Reported";
+type LevelBasis = "Adjusted" | "Reported";
 
 export type CashLadder = {
   unit: string;
@@ -1653,7 +1653,7 @@ function readCover(entry: OutputEntry): InterestCover | string {
 }
 
 /** One capital-structure field as CP-1 wrote it: its period, cell, unit, basis text and handoff line. */
-export type CapitalField = {
+type CapitalField = {
   period: string;
   cell: Reading;
   unit: string;
@@ -1662,7 +1662,7 @@ export type CapitalField = {
 };
 
 /** One facility's share of enterprise value as written (a stated gap keeps its reason). */
-export type CapitalShare = { facility: string; cell: Reading; basis: string; line: number };
+type CapitalShare = { facility: string; cell: Reading; basis: string; line: number };
 
 export type CapitalStructure = {
   enterpriseValue: CapitalField | null;
