@@ -1,0 +1,14 @@
+"""_write_error(out_path, code, reason): every caller passes code='pdf_unreadable' (refactoring, dead parameter)."""
+import ast, pathlib, sys
+
+src = pathlib.Path("src/deploy_workflow/research/pdf_extract.py")
+tree = ast.parse(src.read_text(encoding="utf-8"))
+vals = []
+for n in ast.walk(tree):
+    if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "_write_error":
+        a = n.args[1]
+        vals.append(a.value if isinstance(a, ast.Constant) else ast.dump(a))
+distinct = sorted(set(vals))
+print(f"callers={len(vals)} distinct code values={distinct}")
+print("expected: >=2 distinct values, or no code parameter")
+sys.exit(1 if len(distinct) < 2 else 0)
