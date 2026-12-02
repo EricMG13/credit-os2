@@ -166,6 +166,21 @@ describe("the clearance decision's count clauses", () => {
       "Committee Use: Blocked.",
     );
   });
+  it("does not end a count clause at a decimal point", () => {
+    for (const s of [
+      "Minor: 2.5x covenant headroom. Committee Use: Blocked.",
+      "Cover is 3.1x. Material: 3.2% of revenue at risk.",
+      "Critical Issues: 1.5x cover.",
+    ]) {
+      expect(withoutCounts(s)).toBe(s);
+    }
+    expect(limit("Minor: 2.5x covenant headroom. Committee Use: Blocked.")).toBe(
+      "Minor: 2.5x covenant headroom. Committee Use: Blocked.",
+    );
+    expect(limit("Critical Issues: 1. Minor: 2.5x covenant headroom.")).toBe(
+      "Minor: 2.5x covenant headroom.",
+    );
+  });
   it("withoutCounts rewrites nothing but the count clauses", () => {
     expect(withoutCounts("Cover is 3.1x.\nCritical Issues: 1.\nCommittee Use: Blocked.")).toBe(
       "Cover is 3.1x.\nCommittee Use: Blocked.",

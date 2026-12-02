@@ -349,7 +349,7 @@ export function clearanceGap(entry: OutputEntry) {
 
 /** A clause stating a severity count ("Critical Issues: 1.", "Material Issues: 1 (covenant);"): module-written, never drawn (O-6). */
 const COUNT_CLAUSE =
-  /(?<=^|\.\s+|;\s*)(?:critical|material|minor|scope[- ]limit)(?:\s+(?:issues?|gaps?))?\s*:\s*(?:\d+|none|zero|one|two|three|four|five|six|seven|eight|nine|ten)\s*(?:\([^()]*\))?\s*(?:[.;]|$)\s*/gi;
+  /(?<=^|\.\s+|;\s*)(?:critical|material|minor|scope[- ]limit)(?:\s+(?:issues?|gaps?))?\s*:\s*(?:\d+|none|zero|one|two|three|four|five|six|seven|eight|nine|ten)\s*(?:\([^()]*\))?\s*(?:[.;](?!\d)|$)\s*/gi;
 
 /** The module's words after its status with each count clause cut out by span; every other character as written. */
 export function withoutCounts(clauses: string) {
