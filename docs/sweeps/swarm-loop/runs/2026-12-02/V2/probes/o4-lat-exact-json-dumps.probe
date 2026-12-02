@@ -1,0 +1,45 @@
+"""o4-lat: exact_json calls json.dumps once per scalar leaf and per key (deterministic work count).
+
+Counts json.dumps calls during one exact_json of the FinancialReview fixture the financial tests
+use. Strings (values and keys) can be encoded by json.encoder's encode_basestring(_ascii)
+directly, byte-identical to json.dumps(s, ensure_ascii=False) and json.dumps(key); a fix leaves
+json.dumps only for non-string scalars (numbers, bool, None).
+Run from the repo root: uv run python <this file>. Offline, writes nothing, deterministic.
+"""
+
+import json
+import sys
+from pathlib import Path
+
+root = next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").exists())
+sys.path[:0] = [str(root), str(root / "tests")]
+
+from test_financial_workflow import financials, make_pack  # noqa: E402
+
+from deploy_vii.live import schema  # noqa: E402
+
+pack = make_pack()
+raw = financials(pack)["financial"]
+raw["pack_sha256"] = pack.content_hash()
+document = schema.json_object(json.dumps(raw))
+assert document is not None
+
+calls = [0]
+original = json.dumps
+
+
+def counted(*args, **kwargs):  # type: ignore[no-untyped-def]
+    calls[0] += 1
+    return original(*args, **kwargs)
+
+
+json.dumps = counted  # type: ignore[assignment]
+try:
+    text = schema.exact_json(document)
+finally:
+    json.dumps = original  # type: ignore[assignment]
+LIMIT = 1000  # the fix reaches 505 (was 18268)
+print(f"json.dumps calls for one exact_json: {calls[0]} (limit {LIMIT}); {len(text)} bytes")
+if calls[0] > LIMIT:
+    print("FAIL: exact_json calls json.dumps for every string and key")
+    sys.exit(1)
