@@ -1,0 +1,14 @@
+"""A set-but-malformed CREDIT_OS_SEARCH_API_KEY is reported as 'not set' (offline, no network)."""
+import sys
+from datetime import date
+
+from deploy_workflow.research import websearch
+from deploy_workflow.research.weblookup import Refused, Runtime
+
+env = {websearch.SEARCH_API_KEY_ENV: "abc def"}  # present, but an internal space
+client = websearch.WebSearchClient(Runtime(env=env), date(2026, 1, 1))
+out = client.search("issuer leverage")
+actual = out.reason if isinstance(out, Refused) else repr(out)
+print("actual  :", actual)
+print("expected: a refusal that does not claim the variable is not set (it is set, but not usable)")
+sys.exit(1 if "is not set" in actual else 0)
