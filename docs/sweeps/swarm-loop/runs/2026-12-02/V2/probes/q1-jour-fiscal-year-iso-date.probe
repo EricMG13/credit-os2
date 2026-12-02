@@ -1,0 +1,26 @@
+"""Finding q1-jour-1: an ISO date read as a two-year fiscal spelling gives the next year.
+
+Oracle: docs/rulings/2026-11-13-cp1-deploy-v-method-and-acceptance-check.md (line 137:
+`FY2024 / 2024-09-30` and `2024-09-30` are one period): a date's fiscal year is its own year.
+Run: uv run python docs/sweeps/swarm-loop/runs/2026-12-02/V2/probes/q1-jour-fiscal-year-iso-date.probe
+"""
+
+import sys
+
+from deploy_vii.model.dates import fiscal_year_number
+
+CASES = {
+    "2024-09-30": 2024,  # control: month 09 is not (2024+1) % 100
+    "2008-09-30": 2008,  # month 09 equals (2008+1) % 100
+    "2011-12-31": 2011,  # month 12 equals (2011+1) % 100
+    "2000-01-31": 2000,
+    "2009/10/01": 2009,
+    "FY2008 / 2008-09-30": 2008,  # control: the labelled form is read correctly
+}
+wrong = {text: (fiscal_year_number(text), want) for text, want in CASES.items() if fiscal_year_number(text) != want}
+if wrong:
+    print("DEFECT: an ISO date whose month equals (year+1) % 100 is read as a two-year spelling")
+    for text, (got, want) in wrong.items():
+        print(f"  fiscal_year_number({text!r}) = {got}, expected {want}")
+    sys.exit(1)
+print("ok")

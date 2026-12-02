@@ -1,0 +1,26 @@
+"""A retained model response holding a lone surrogate must settle as rejected, not crash.
+
+Defect while it exists: Execution.finish / Execution._store / text_sha256 call str.encode() on the
+payload, so a lone-surrogate character raises UnicodeEncodeError and the ticket stays pending.
+"""
+import importlib
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path[:0] = [str(ROOT), str(ROOT / "src")]
+from deploy_vii.execution import Execution  # noqa: E402
+
+pack = importlib.import_module("tests.test_financial_workflow").make_pack()
+with tempfile.TemporaryDirectory() as tmp:
+    store = Execution.create(Path(tmp) / "run", pack)
+    ticket = store.begin("CP-0")
+    payload = '{"note": "\ud800"}'  # as json.loads yields for a "\ud800" escape in a provider reply
+    try:
+        finished = store.finish(ticket.ticket_id, payload, lambda module: ())
+    except UnicodeEncodeError as error:
+        state = store.read().attempts[0].status
+        sys.exit(f"DEFECT: finish raised UnicodeEncodeError ({error.reason}); attempt left {state!r}, not rejected")
+    assert finished.status == "finished" and finished.issues, finished
+print("ok")

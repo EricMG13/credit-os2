@@ -1,0 +1,29 @@
+"""`_cells.calc` must not silently round a sum beyond the 38-digit model context.
+
+Defect while it exists: calc adds with whatever Decimal context is active and traps nothing for
+Inexact, so under CONTEXT (38 digits) 99999999999999999999999999999999999999 + 5 returns
+1.0000000000000000000000000000000000000E+38 as a CALCULATED cell with no reason, while the
+handoff `difference`/`product` operations refuse the same inexact result. Outside a localcontext
+the default 28-digit context rounds even a 34-digit sum.
+"""
+import sys
+from decimal import Decimal, localcontext
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "src"))
+from deploy_vii.model._cells import CONTEXT, calc  # noqa: E402
+from deploy_vii.model.frame import Cell  # noqa: E402
+
+exact = Decimal("99999999999999999999999999999999999999") + Decimal(5)  # 39 digits, exact in default big context
+with localcontext() as wide:
+    wide.prec = 60
+    exact = Decimal("99999999999999999999999999999999999999") + Decimal(5)
+with localcontext(CONTEXT):
+    cell = calc([(Cell(Decimal("99999999999999999999999999999999999999")), 1), (Cell(Decimal(5)), 1)])
+silently_rounded = cell.value is not None and cell.value != exact
+assert not silently_rounded, (
+    f"calc returned {cell.value} (basis {cell.basis}, reason {cell.reason}) for an exact sum of {exact}: "
+    "rounded without a signal; expected the exact value or a refusal"
+)
+print("ok")

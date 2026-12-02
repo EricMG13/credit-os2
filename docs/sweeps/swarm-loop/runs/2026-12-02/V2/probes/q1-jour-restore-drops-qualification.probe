@@ -1,0 +1,83 @@
+"""Finding q1-jour-2: HeadRestored brings back a settled result without the statuses it earned.
+
+Journey: CP-1A settles with qualification (analytical qualified); the prepared pack changes and
+CP-1A is re-run on the new inputs (new head); the pack returns to the first one; `begin` restores
+the first settled result. The restored head carries no qualification, though the same artifact
+(same result hash) earned one.
+Oracle: docs/superpowers/specs/2026-11-27-dev-coordinator.md (graded evidence) and the
+`Qualification` contract (four statuses per settled artifact); restore rule is code-only
+(execution.py:741 keeps statuses only when the stale head is the same result).
+Run: uv run python docs/sweeps/swarm-loop/runs/2026-12-02/V2/probes/q1-jour-restore-drops-qualification.probe
+"""
+
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+from deploy_vii.contracts import Fact, Module, Run, Source, Span
+from deploy_vii.execution import Execution, HeadRestored, Qualification
+from deploy_vii.preparation import PreparedPack
+
+ROOT = Path(__file__).resolve().parents[7]
+MANIFEST = json.loads((ROOT / "cases/financial/manifest.json").read_text())
+
+
+def pack(rename: str | None = None) -> PreparedPack:
+    run = dict(MANIFEST["run"])
+    run["requested_modules"] = ["CP-1A"]
+    sources = [
+        Source(
+            source_id=s["source_id"],
+            name=rename if (rename and s["source_id"] == "identity") else s["name"],
+            status="ready",
+            sha256=s["sha256"],
+            spans=tuple(Span(**p) for p in s["pages"]),
+            extraction_status="complete",
+        )
+        for s in MANIFEST["sources"]
+    ]
+    return PreparedPack(run=Run.model_validate_json(json.dumps(run)), sources=tuple(sources))
+
+
+def settle(store: Execution, module_id: str, qualification: Qualification | None = None) -> None:
+    attempt = store.begin(module_id)
+    run = store.read().run
+    facts = (
+        (Fact(fact_id="f1", label="cmd", table_id="T8", row_id="CP-1A", field="exact_command", text="Run CP-1A"),)
+        if module_id == "CP-0"
+        else ()
+    )
+    module = Module(
+        run_id=run.run_id, issuer_id=run.issuer_id, as_of=run.as_of, module_id=module_id,
+        inputs=attempt.inputs, attempt=attempt.number, facts=facts,
+    )
+    store.finish(attempt.ticket_id, module.model_dump_json(), lambda _: (), qualification=qualification)
+
+
+def head_qualification(store: Execution, module_id: str) -> Qualification | None:
+    return next(h.qualification for h in store.read().heads if h.module_id == module_id)
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    store = Execution.create(Path(tmp) / "x", pack())
+    earned = Qualification(implementation="implemented", analytical_qualification="qualified")
+    settle(store, "CP-0")
+    settle(store, "CP-1A", earned)
+    assert head_qualification(store, "CP-1A") == earned
+    store.replace_pack(pack(rename="renamed"))
+    settle(store, "CP-0")
+    settle(store, "CP-1A", Qualification(implementation="implemented"))
+    store.replace_pack(pack())
+    for module_id in ("CP-0", "CP-1A"):
+        try:
+            store.begin(module_id)
+        except HeadRestored:
+            pass
+    got = head_qualification(store, "CP-1A")
+    if got != earned:
+        print("DEFECT: the restored CP-1A head dropped the statuses its identical result earned")
+        print(f"  expected {earned}")
+        print(f"  actual   {got}")
+        sys.exit(1)
+print("ok")
