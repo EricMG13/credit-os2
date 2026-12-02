@@ -1202,3 +1202,75 @@ def test_i4_a_record_with_a_malformed_hash_takes_its_file_with_it(box, bad):
     with pytest.raises(submissions.Refused, match="origin could not be kept"):
         public_sources.record(box.layout, sid, replace(_written(), sha256=bad), _fixture_answers())
     assert not (submissions.files_folder(box.layout, sid) / RATES).exists()
+
+
+def _run_with_other_rates(served):
+    """A run holding RATES with other bytes and its own complete written record (2026-12-01)."""
+    layout = served.watcher.layout
+    sid = served.call("POST", "/api/submissions").json()["id"]
+    body = (MARKET / RATES).read_bytes() + b"\n<!-- revised -->\n"
+    submissions.add_file(layout, sid, RATES, io.BytesIO(body), len(body))
+    public_sources.record(
+        layout, sid, _written(sha256=hashlib.sha256(body).hexdigest()), _fixture_answers()
+    )
+    sent = _approved(served, sid, "2026-12-01")
+    assert sent.pop("error") == "", sent
+    return served.call("POST", f"/api/submissions/{sid}/submit", sent).json()["run"]
+
+
+def test_c1_two_carries_on_one_draft_never_interleave(served, monkeypatch):
+    """Carry A holds the draft's carry from its records to its ``carried``; carry B (another run,
+    same name, other bytes) waits, so A's pre-written record is never replaced before A copies."""
+    run_a, run_b = _run_a(served), _run_with_other_rates(served)
+    draft = _bare_draft(served)
+    real_records, real_carried = public_sources.carry_records, public_sources.carried
+    b_recorded, release_b, seen = threading.Event(), threading.Event(), {}
+
+    def carry_b():
+        seen["b"] = served.call("POST", f"/api/submissions/{draft}/carry", {"run": run_b})
+
+    thread = threading.Thread(target=carry_b, daemon=True)
+
+    def records(lay, sid, run_id, names, stuck):
+        real_records(lay, sid, run_id, names, stuck)
+        if run_id == run_b:
+            b_recorded.set()
+            release_b.wait(20)
+        else:
+            thread.start()
+            b_recorded.wait(1)  # B gets its chance to write its record; capped, no loop
+
+    def carried(lay, sid, run_id):
+        if run_id == run_a and "outcome" not in seen:
+            seen["state"] = public_origin.file_held(
+                public_origin.read_file(
+                    submissions.files_folder(lay, sid).parent / public_sources.MANIFEST
+                ),
+                submissions.files_folder(lay, sid),
+            )
+            seen["outcome"] = _summary_then_submit(served, sid, "2026-11-20")
+        return real_carried(lay, sid, run_id)
+
+    monkeypatch.setattr(public_sources, "carry_records", records)
+    monkeypatch.setattr(public_sources, "carried", carried)
+    served.call("POST", f"/api/submissions/{draft}/carry", {"run": run_a})
+    release_b.set()
+    thread.join(30)
+    error, run_new = seen["outcome"]
+    assert [r.name for r in seen["state"]] == [RATES]  # the copy is held with its record
+    assert error == OTHER_AS_OF
+    assert run_new is None or _run_without_record(served, run_new) == []
+
+
+def test_c1_a_carry_that_copies_a_file_whose_record_another_carry_keeps_removes_it(served):
+    """Carry A has written its record (and not yet copied); carry B copies its same-named file
+    first: B is refused and the file is removed, so no copy stays without a matching record."""
+    layout = served.watcher.layout
+    run_a, run_b = _run_a(served), _run_with_other_rates(served)
+    draft = _bare_draft(served)
+    with public_sources.carrying(draft):
+        public_sources.carry_records(layout, draft, run_a, [RATES], [])
+        reply = served.call("POST", f"/api/submissions/{draft}/carry", {"run": run_b})
+    assert (reply.status, reply.json()["error"]) == (400, COPY_FAILED)
+    assert RATES not in _held(layout, draft)
+    assert _recorded_names(layout, draft) == {RATES}  # A's record, for A's copy to come

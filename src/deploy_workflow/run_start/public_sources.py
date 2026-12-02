@@ -37,6 +37,7 @@ carry them are marked ``agreements``: annual and quarterly reports, and 8-Ks wit
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import hashlib
 import io
 import json
@@ -140,6 +141,10 @@ _ITEM = re.compile(r"[0-9]{1,2}\.[0-9]{2}")
 INDEX_TABLE = "Document Format Files"  # the summary of the index page's documents table
 _TEXT_LIMIT = 200
 _MANIFEST_LOCK = threading.Lock()
+# Names a carry in flight has written records for, by draft: name -> that carry's token. A
+# second carry onto the draft leaves such a record alone. Read and written under ``_MANIFEST_LOCK``.
+_CLAIMS: dict[str, dict[str, object]] = {}
+_TOKEN: contextvars.ContextVar[object | None] = contextvars.ContextVar("carry_token", default=None)
 
 
 def _system_clock() -> datetime:
@@ -858,6 +863,50 @@ def carried(layout: Layout, sid: str, run_id: str) -> None:
         _write_merged(files, coming)
 
 
+@contextlib.contextmanager
+def carrying(sid: str) -> Iterator[None]:
+    """Around one carry onto draft ``sid`` (its records, copies and ``carried``): the names it
+    writes records for are claimed until it ends, success or not. ``_MANIFEST_LOCK`` is taken
+    only for the release, and no other lock is held or taken by it."""
+    token = object()
+    reset = _TOKEN.set(token)
+    try:
+        yield
+    finally:
+        _TOKEN.reset(reset)
+        with _MANIFEST_LOCK:
+            claims = _CLAIMS.get(sid, {})
+            for name in [n for n, t in claims.items() if t is token]:
+                del claims[name]
+            if not claims:
+                _CLAIMS.pop(sid, None)
+
+
+def refuse_unrecorded(layout: Layout, sid: str, run_id: str, copied: Collection[str]) -> None:
+    """After a carry copied ``copied`` into the draft: a copied file the earlier run has a record
+    for must be held under a matching record in the draft. A file another overlapping carry (other
+    bytes, same name) kept its record from is removed (logged) and the carry is ``Refused``: the
+    draft never holds a copied file without its record, so a seal at any point cannot lose it."""
+    files = submissions.files_folder(layout, sid)
+    wanted = set(copied)
+    incoming = [
+        r for r in public_origin.read_run(layout.engine, run_id, answers=False) if r.name in wanted
+    ]
+    with _MANIFEST_LOCK:
+        held = {r.name for r in public_origin.file_held(_read_manifest(files.parent), files)}
+    missing = [r.name for r in incoming if r.name not in held]
+    for name in missing:
+        try:
+            submissions.remove_file(layout, sid, name)
+        except (submissions.Refused, OSError) as error:
+            log.warning("public sources: %s was not removed from %s (%s)", name, sid, error)
+    if missing:
+        log.warning(
+            "public sources: run %s's copies without records were removed: %s", run_id, missing
+        )
+        raise Refused(COPY_FAILED)
+
+
 COPY_FAILED = "The earlier run's origin records could not be copied; try again."
 
 
@@ -903,8 +952,16 @@ def carry_records(
         return
     with _MANIFEST_LOCK:
         try:
-            coming = _not_standing(files, incoming)
+            claims = _CLAIMS.setdefault(sid, {})
+            token = _TOKEN.get()
+            coming = [
+                r
+                for r in _not_standing(files, incoming)
+                if claims.get(r.name, token) is token  # another carry's names stay as written
+            ]
             for record in coming:
+                if token is not None:
+                    claims[record.name] = token
                 public_origin.copy_answers(
                     record,
                     public_origin.answers_folder(layout.engine, run_id),
