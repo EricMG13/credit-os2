@@ -1,0 +1,11 @@
+# Account display names keep ZWNJ/ZWJ (accounts.store._JOINERS); Signal's identity.clean_name strips every
+# Cf character, although groups._member_name says it is "the same display-name cleaning used for accounts".
+# A member added by an account's exact display name is therefore stored under a different name.
+import sys
+from deploy_workflow.accounts import store as accounts
+from deploy_workflow.signal import identity
+
+name = accounts.validate_local_name("می‌خواهم")  # Persian with ZWNJ
+cleaned = identity.clean_name(name)
+print(f"account name {name!r} -> signal member name {cleaned!r}; expected equal")
+sys.exit(0 if cleaned == name else 1)
