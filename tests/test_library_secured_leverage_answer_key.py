@@ -231,3 +231,31 @@ def test_no_reported_period_is_an_explicit_gap() -> None:
         "unit": "x",
         "gap": "no reported period",
     }
+
+
+# K5c amendment 2026-12-02 (T5a-1 re-review N1): mixed period forms are never ordered by guess.
+def test_fiscal_and_dated_reported_periods_are_an_explicit_gap() -> None:
+    sections = _sections(
+        _row("secured leverage", "FY2024", "3.50", 20),
+        _row("secured leverage", "2025-06-30", "3.20", 30),
+    )
+    assert secured_leverage(sections) == {
+        "key": "secured_leverage",
+        "period": None,
+        "unit": "x",
+        "gap": "reported periods mix dated and fiscal-labelled forms",
+    }
+
+
+# K5c amendment 2026-12-02 (T5a-1 re-review N1): the same gap whichever form comes first.
+def test_dated_and_fiscal_reported_periods_are_an_explicit_gap() -> None:
+    sections = _sections(
+        _row("secured leverage", "2024-12-31", "3.50", 20),
+        _row("secured leverage", "FY2024", "3.20", 30),
+    )
+    assert secured_leverage(sections) == {
+        "key": "secured_leverage",
+        "period": None,
+        "unit": "x",
+        "gap": "reported periods mix dated and fiscal-labelled forms",
+    }
