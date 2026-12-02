@@ -2714,7 +2714,13 @@ def stage_resume_files(
         if ref_stage is not None and ref_final is not None:
             os.replace(ref_stage, ref_final)
         # The fetched files' origins go with the copied drop; each is re-checked when read.
-        public_origin.copy_run(layout.engine, old_id, new_id)
+        try:
+            public_origin.copy_run(layout.engine, old_id, new_id)
+        except OSError as error:
+            log.warning("resume %s: the kept records were not copied: %s", old_id, error)
+            raise Refused(
+                "The earlier run's kept answers are missing or changed, so it cannot be resumed."
+            ) from None
         return drop_final, run_final, ref_final
     except BaseException:
         for temp_path in (drop_stage, run_stage, ref_stage):

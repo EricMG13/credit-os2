@@ -26,7 +26,7 @@ Public names: ``Origin``, ``Written``, ``Answer``, ``Record``, ``KIND_SEC``, ``K
 ``SUBMISSION_FILE``, ``SUBMISSION_ANSWERS``, ``parse``, ``dumps``, ``loads``, ``read_file``,
 ``file_sha256``, ``read_verified``, ``still_held``, ``sec_only``, ``pinned_name``,
 ``submission_records``, ``submission_answers``, ``run_file``, ``answers_folder``, ``write_atomic``,
-``copy_run``, ``read_run``.
+``plain_folder``, ``copy_answers``, ``copy_run``, ``read_run``.
 """
 
 from __future__ import annotations
@@ -254,7 +254,7 @@ def dumps(origins: Sequence[Record]) -> bytes:
 
 def loads(raw: bytes) -> list[Record]:
     """The well-formed records of a document ``dumps`` wrote (or of a ``public-sources/1`` one);
-    [] for anything else."""
+    [] for anything else. Every record of a name that appears more than once is left out."""
     try:
         document: Any = json.loads(raw)
     except (ValueError, RecursionError):
@@ -264,7 +264,9 @@ def loads(raw: bytes) -> list[Record]:
     legacy = document["schema"] == _SCHEMA_V1
     rows = document.get("files")
     found = [parse(row, legacy=legacy) for row in rows] if isinstance(rows, list) else []
-    return [origin for origin in found if origin is not None]
+    records = [origin for origin in found if origin is not None]
+    names = [origin.name for origin in records]
+    return [origin for origin in records if names.count(origin.name) == 1]  # a name twice: neither
 
 
 def sec_only(records: Sequence[Record]) -> list[Origin]:
@@ -350,7 +352,7 @@ def submission_records(files: Path, *, answers: bool = True) -> list[Record]:
 
 def run_file(engine: Path, run_id: str) -> Path:
     """Where a run's records are kept: ``<engine>/public_sources/<run id>.json``."""
-    if not _RUN_ID.fullmatch(run_id) or run_id in (".", ".."):
+    if not _RUN_ID.fullmatch(run_id) or run_id in (".", "..") or run_id.endswith(".json"):
         raise ValueError(f"not a run id: {run_id!r}")
     return engine / FOLDER / f"{run_id}.json"
 
@@ -370,12 +372,35 @@ def write_atomic(path: Path, data: bytes) -> None:
         temp.unlink(missing_ok=True)
 
 
+def plain_folder(path: Path) -> Path:
+    """``path`` made (with its parent) for writing; ``OSError`` when it or its parent is a link."""
+    if path.is_symlink() or path.parent.is_symlink():
+        raise OSError(f"a kept-answers folder is a link: {path}")
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def copy_answers(record: Record, source: Path, target: Path) -> None:
+    """Copy a written record's answer files from ``source`` to ``target``, each verified (a regular
+    file, no link on the way, SHA-256 equal to its name). ``OSError`` when one is missing, linked or
+    changed, or a folder is a link. A ``sec`` record has none."""
+    if not isinstance(record, Written):
+        return
+    if source.is_symlink() or source.parent.is_symlink():
+        raise OSError(f"the kept answers of {record.name} are a link: {source}")
+    for answer in record.answers:
+        data = read_verified(source / answer.sha256, answer.sha256)
+        if data is None:
+            raise OSError(f"an answer of {record.name} is missing or changed: {answer.sha256}")
+        write_atomic(plain_folder(target) / answer.sha256, data)
+
+
 def copy_run(engine: Path, earlier: str, later: str) -> None:
     """Keep an earlier run's records for a run made from it (a resume, whose drop folder is a
     verified copy of the earlier one). Nothing is written when the earlier run has none. Each
-    written record's answers are copied first, verified; one missing, linked or changed raises
-    ``OSError`` (the resume is refused). The record file is copied last, byte for byte; its records
-    are checked against the later run's own drop folder whenever they are read."""
+    written record's answers are copied first (``copy_answers``); one missing, linked or changed
+    raises ``OSError`` (the resume is refused). The record file is copied last, byte for byte; its
+    records are checked against the later run's own drop folder whenever they are read."""
     source = run_file(engine, earlier)
     if source.is_symlink():
         raise OSError(f"the earlier run's records are a link: {source.name}")
@@ -388,13 +413,7 @@ def copy_run(engine: Path, earlier: str, later: str) -> None:
     target = run_file(engine, later)
     target.parent.mkdir(parents=True, exist_ok=True)
     for record in records:
-        for answer in record.answers if isinstance(record, Written) else ():
-            data = read_verified(answers_folder(engine, earlier) / answer.sha256, answer.sha256)
-            if data is None:
-                raise OSError(f"an answer of {record.name} is missing or changed: {answer.sha256}")
-            destination = answers_folder(engine, later)
-            destination.mkdir(parents=True, exist_ok=True)
-            write_atomic(destination / answer.sha256, data)
+        copy_answers(record, answers_folder(engine, earlier), answers_folder(engine, later))
     write_atomic(target, raw)
 
 
