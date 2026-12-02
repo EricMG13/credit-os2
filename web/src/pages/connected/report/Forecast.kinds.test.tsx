@@ -225,3 +225,54 @@ it("LOW 2b: a Q1 column only in the other grid is not offered as a chip, and the
   ).toEqual(["FY"]);
   expect(screen.queryByText(/no readable calculation record/)).toBeNull();
 });
+
+function withUpside(kinds: ("FY" | "Q1")[]) {
+  const spec = {
+    FY: { label: "FY2026E", end: "2026-12-31", value: "440" },
+    Q1: { label: "Q1 2026E", end: "2026-03-31", value: "110" },
+  };
+  return (entry: OutputEntry) => {
+    const base = model(entry);
+    return {
+      ...base,
+      cashflow: {
+        ...base.cashflow,
+        other: {
+          columns: kinds.map((k) => ({
+            label: spec[k].label,
+            group: "Upside case",
+            start: "2026-01-01",
+            end: spec[k].end,
+          })),
+          rows: [
+            {
+              id: "revenue",
+              label: "Revenue",
+              band: "P&L",
+              kind: "money",
+              total: true,
+              cells: kinds.map((k) => cell(spec[k].value)),
+            },
+          ],
+        },
+      },
+    };
+  };
+}
+
+const caseRadios = () => screen.queryAllByRole("radio", { name: /^Upside/ });
+
+it("S3-T9c: a case written only in FY is offered under FY, not offered under Quarter, and not called absent", () => {
+  open({}, withUpside(["FY"]));
+  expect(caseRadios().length).toBeGreaterThan(0);
+  fireEvent.click(chip("Quarter"));
+  expect(caseRadios()).toHaveLength(0);
+  expect(screen.queryByText(/Upside.*not in this run/)).toBeNull();
+});
+
+it("S3-T9c: a case written in both kinds stays offered under both", () => {
+  open({}, withUpside(["FY", "Q1"]));
+  expect(caseRadios().length).toBeGreaterThan(0);
+  fireEvent.click(chip("Quarter"));
+  expect(caseRadios().length).toBeGreaterThan(0);
+});
