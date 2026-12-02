@@ -1059,3 +1059,146 @@ def test_a_carry_from_a_run_id_the_records_cannot_name_is_refused_not_a_server_e
     draft = _bare_draft(served)
     reply = served.call("POST", f"/api/submissions/{draft}/carry", {"run": "run-o.json"})
     assert (reply.status, reply.json()) == (404, {"error": "unknown run"})
+
+
+# --- S3-1 root-cause fix: a carry writes the run's origin records before it copies any file ---
+
+COPY_FAILED = "The earlier run's origin records could not be copied; try again."
+
+
+def _recorded_names(layout, sid):
+    files = submissions.files_folder(layout, sid)
+    return {r.name for r in public_origin.read_file(files.parent / public_sources.MANIFEST)}
+
+
+def _run_without_record(served, run_id):
+    engine = served.root / "_engine"
+    drop = engine / "drops" / run_id
+    held = {r.name for r in public_origin.read_run(engine, run_id, answers=False)}
+    return [n for n in (RATES,) if (drop / n).is_file() and n not in held]
+
+
+def _summary_then_submit(served, sid, as_of):
+    got = _approved(served, sid, as_of)
+    if not got["digest"]:
+        return got["error"], None
+    sent = served.call(
+        "POST",
+        f"/api/submissions/{sid}/submit",
+        {"answers": got["answers"], "digest": got["digest"]},
+    )
+    return got["error"], sent.json().get("run") if sent.status == 200 else None
+
+
+def test_m1_r1_a_carry_whose_records_cannot_be_written_copies_nothing(served, monkeypatch):
+    layout = served.watcher.layout
+    run_a = _run_a(served)
+    draft = _bare_draft(served)
+    real = public_origin.write_atomic
+
+    def failing(path, data):
+        if path.name == public_sources.MANIFEST:
+            raise OSError("disk full")
+        real(path, data)
+
+    monkeypatch.setattr(public_origin, "write_atomic", failing)
+    reply = served.call("POST", f"/api/submissions/{draft}/carry", {"run": run_a})
+    monkeypatch.setattr(public_origin, "write_atomic", real)
+    assert (reply.status, reply.json()["error"]) == (400, COPY_FAILED)
+    assert _held(layout, draft) == []
+
+
+def test_m1_r3b_a_seal_before_carried_finds_the_rate_files_record(served, monkeypatch):
+    run_a = _run_a(served)
+    draft = _bare_draft(served)
+    real_carried, seen = public_sources.carried, {}
+
+    def late_carried(layout, sid, run_id):
+        seen["outcome"] = _summary_then_submit(served, sid, "2026-11-20")
+        return real_carried(layout, sid, run_id)
+
+    monkeypatch.setattr(public_sources, "carried", late_carried)
+    served.call("POST", f"/api/submissions/{draft}/carry", {"run": run_a})
+    error, run_b = seen["outcome"]
+    assert error == OTHER_AS_OF
+    assert run_b is None or _run_without_record(served, run_b) == []
+
+
+def test_m1_r9_a_seal_between_two_copies_leaves_each_copy_with_its_record(served, monkeypatch):
+    layout = served.watcher.layout
+    run_a = _run_a(served, sec=True)
+    draft = _bare_draft(served)
+    real_add, seen = submissions.add_file, {}
+
+    def add_then_submit(lay, sid, name, body, length):
+        stored = real_add(lay, sid, name, body, length)
+        if name == RATES and "outcome" not in seen:
+            seen["outcome"] = _summary_then_submit(served, sid, "2026-11-20")
+        return stored
+
+    monkeypatch.setattr(submissions, "add_file", add_then_submit)
+    served.call("POST", f"/api/submissions/{draft}/carry", {"run": run_a})
+    error, run_b = seen["outcome"]
+    assert error == OTHER_AS_OF
+    assert run_b is None or _run_without_record(served, run_b) == []
+    # Without Submit: a seal after the first copy keeps the copy's record beside the sealed folder.
+    draft2 = _bare_draft(served)
+    seen.clear()
+
+    def add_then_seal(lay, sid, name, body, length):
+        stored = real_add(lay, sid, name, body, length)
+        if name == RATES and "sealed" not in seen:
+            seen["sealed"] = submissions.seal(lay, sid)
+        return stored
+
+    monkeypatch.setattr(submissions, "add_file", add_then_seal)
+    served.call("POST", f"/api/submissions/{draft2}/carry", {"run": run_a})
+    assert RATES in _recorded_names(layout, draft2)
+    with pytest.raises(submissions.Refused) as refused:
+        submissions.refuse_written_for_other_as_of(seen["sealed"], "2026-11-20")
+    assert OTHER_AS_OF in str(refused.value)
+
+
+def test_i2_a_carry_keeps_the_drafts_complete_record_of_a_kept_file(served):
+    layout = served.watcher.layout
+    run_a = _run_a(served)
+    other = {
+        "url": BOE,
+        "sha256": hashlib.sha256(b"other answer").hexdigest(),
+        "fetched_at": "2026-12-02T04:00:00Z",
+    }
+    mine = _written()
+    theirs = _written(answers=[*(a.__dict__ for a in mine.answers[:2]), other])
+    assert theirs != mine and theirs.sha256 == mine.sha256
+    public_origin.run_file(layout.engine, run_a).write_bytes(public_origin.dumps([theirs]))
+    draft = _served_draft(served, record=True)
+    assert _approved(served, draft, "2026-12-01")["error"] == ""
+    reply = served.call("POST", f"/api/submissions/{draft}/carry", {"run": run_a})
+    assert reply.status == 200 and reply.json()["kept"] == [RATES], reply.body
+    files = submissions.files_folder(layout, draft)
+    manifest = public_origin.read_file(files.parent / public_sources.MANIFEST)
+    assert manifest == [mine]
+    assert _approved(served, draft, "2026-12-01")["error"] == ""
+
+
+@pytest.mark.parametrize("damage", ["malformed row", "name twice"])
+def test_i3_a_carry_from_a_run_whose_records_lose_a_row_is_refused(served, damage):
+    layout = served.watcher.layout
+    run_a = _run_a(served)
+    path = public_origin.run_file(layout.engine, run_a)
+    document = json.loads(path.read_bytes())
+    row = document["files"][0]
+    document["files"] = [{**row, "title": ""}] if damage == "malformed row" else [row, row]
+    path.write_text(json.dumps(document))
+    draft = _bare_draft(served)
+    reply = served.call("POST", f"/api/submissions/{draft}/carry", {"run": run_a})
+    assert (reply.status, reply.json().get("error")) == (400, UNREADABLE)
+    assert RATES not in _held(layout, draft)
+
+
+@pytest.mark.parametrize("bad", ["nope", "A" * 64, ""])
+def test_i4_a_record_with_a_malformed_hash_takes_its_file_with_it(box, bad):
+    sid = _rates_draft(box)
+    with pytest.raises(submissions.Refused, match="origin could not be kept"):
+        public_sources.record(box.layout, sid, replace(_written(), sha256=bad), _fixture_answers())
+    assert not (submissions.files_folder(box.layout, sid) / RATES).exists()

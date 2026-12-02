@@ -20,7 +20,7 @@ import threading
 import time
 import unicodedata
 import uuid
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
@@ -801,7 +801,7 @@ def carry(
     sid: str,
     source: Path,
     leave_out: Collection[str] = (),
-    uncarried: Collection[str] = (),
+    before_copy: Callable[[list[str]], None] | None = None,
 ) -> dict[str, Any]:
     """Copy each file under ``source`` (but its context.json) into the submission.
 
@@ -810,7 +810,9 @@ def carry(
     replaced, and is reported as kept. An earlier file with the same bytes as a file already in
     the draft under another name is not copied: ``same_content`` ({earlier name: stored name},
     present only when not empty) reports it. Only uploads made before the carry are compared.
-    Nothing is copied when a link is found or a limit would be passed; a copy that fails
+    ``before_copy(names)``, when given, runs once before the first copy with the names to copy and
+    may refuse (nothing is then copied). Nothing is copied when a link is found or a limit would be
+    passed; a copy that fails
     part-way removes the files this call created. Returns the names carried and the names kept,
     each sorted."""
     folder = _folder(layout, sid)
@@ -825,17 +827,13 @@ def carry(
     with _LOCK:
         root = _usable_root(folder)
         names, kept = _check_carry(root, sid, wanted)
-    if stuck := [name for name in names if name in uncarried]:
-        one = len(stuck) == 1
-        raise Refused(
-            f"Cannot be carried with {'its origin' if one else 'their origins'}: "
-            f"{'; '.join(stuck)}. Remove {'it' if one else 'them'} and add "
-            f"{'it' if one else 'them'} again."
-        )
+    if before_copy is not None and names:
+        before_copy(names)  # may refuse; the files' records go first, so none is copied without
     # ponytail: the pre-check and the copies are not one atomic step. Each copy is created without
     # replacing (``_place`` refuses a name taken since, and the file is then kept), ``add_file``
     # re-checks the limits, and a failure removes only what this call created. A seal landing
-    # between two copies leaves the earlier ones in the sealed folder (a wider lock is needed).
+    # between two copies leaves the earlier ones in the sealed folder with their records
+    # (``before_copy`` wrote them first).
     made: list[tuple[str, int]] = []
     try:
         for name in names:

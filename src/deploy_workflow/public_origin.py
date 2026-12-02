@@ -23,8 +23,8 @@ whose rows have no ``kind``, still reads as ``sec``):
 
 Public names: ``Origin``, ``Written``, ``Answer``, ``Record``, ``KIND_SEC``, ``KIND_WRITTEN``,
 ``PROVIDER_SEC``, ``PROVIDER_RATES``, ``PROVIDER_GLEIF``, ``WRITTEN_HOSTS``, ``SCHEMA``, ``FOLDER``,
-``SUBMISSION_FILE``, ``SUBMISSION_ANSWERS``, ``parse``, ``dumps``, ``loads``, ``read_file``,
-``file_sha256``, ``read_verified``, ``still_held``, ``sec_only``, ``pinned_name``,
+``SUBMISSION_FILE``, ``SUBMISSION_ANSWERS``, ``parse``, ``dumps``, ``loads``, ``loads_all``,
+``read_file``, ``file_sha256``, ``read_verified``, ``still_held``, ``sec_only``, ``pinned_name``,
 ``submission_records``, ``submission_answers``, ``run_file``, ``answers_folder``, ``write_atomic``,
 ``plain_folder``, ``copy_answers``, ``copy_run``, ``run_bytes``, ``read_run``;
 errors ``RecordsUnreadable`` and ``AnswersChanged``.
@@ -270,6 +270,20 @@ def loads(raw: bytes) -> list[Record]:
     records = [origin for origin in found if origin is not None]
     names = [origin.name for origin in records]
     return [origin for origin in records if names.count(origin.name) == 1]  # a name twice: neither
+
+
+def loads_all(raw: bytes) -> list[Record]:
+    """The records of a document, as ``loads`` reads them; ``RecordsUnreadable`` unless every row
+    is read (a row not well formed, or a name that appears twice, is not left out silently)."""
+    try:
+        document: Any = json.loads(raw)
+    except (ValueError, RecursionError):
+        raise RecordsUnreadable("the records are not a records document") from None
+    rows = document.get("files") if isinstance(document, dict) else None
+    records = loads(raw)
+    if not isinstance(rows, list) or len(records) != len(rows):
+        raise RecordsUnreadable("a record cannot be read")
+    return records
 
 
 def sec_only(records: Sequence[Record]) -> list[Origin]:

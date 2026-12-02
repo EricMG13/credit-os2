@@ -48,7 +48,7 @@ import socket
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
@@ -728,7 +728,21 @@ def _checked(record: public_origin.Record, answers: Mapping[str, bytes]) -> None
         raise ValueError(f"an answer of {record.name} is not the SHA-256 it is kept under")
 
 
-def _drop_failed(files: Path, record: public_origin.Record, wrote: Sequence[str]) -> None:
+def _stored_sha(files: Path, name: object) -> str | None:
+    """The SHA-256 of the file stored under ``name`` in ``files``; None for no such regular file or
+    a name that is not a stored one."""
+    parts = name.split("/") if isinstance(name, str) else []
+    if not parts or any(part in ("", ".", "..") for part in parts):
+        return None
+    return public_origin.file_sha256(files.joinpath(*parts))
+
+
+_SHA256_TEXT = re.compile(r"[0-9a-f]{64}")
+
+
+def _drop_failed(
+    files: Path, record: public_origin.Record, wrote: Sequence[str], given: str | None
+) -> None:
     """Take a failed record's stored file (from ``files``, the folder the file was added to, open
     or sealed) and the answers this call wrote that no other held record lists out of the
     submission. Never raises: what cannot be removed is logged."""
@@ -737,7 +751,9 @@ def _drop_failed(files: Path, record: public_origin.Record, wrote: Sequence[str]
     if parts and all(part not in ("", ".", "..") for part in parts):
         target = files.joinpath(*parts)
         try:
-            if public_origin.file_sha256(target) == record.sha256:  # not a file stored since
+            sha = record.sha256
+            ours = sha if isinstance(sha, str) and _SHA256_TEXT.fullmatch(sha) else given
+            if ours is not None and public_origin.file_sha256(target) == ours:  # not stored since
                 target.unlink()
                 for parent in target.parents:  # no empty folder is left where a file was
                     if parent == files or any(parent.iterdir()):
@@ -772,6 +788,7 @@ def record(
     files = submissions.files_folder(layout, sid)
     folder = files.parent
     wrote: list[str] = []
+    given = _stored_sha(files, record.name)  # the file this call was given, as it is now
     with _MANIFEST_LOCK:
         try:
             _checked(record, answers or {})
@@ -787,7 +804,7 @@ def record(
             log.warning("public sources: the record of %s could not be kept (%s)", sid, error)
             with contextlib.suppress(Refused):  # a seal since may have moved the files
                 files = submissions.files_folder(layout, sid)
-            _drop_failed(files, record, wrote)
+            _drop_failed(files, record, wrote, given)
             raise Refused(
                 "The file was fetched but its origin could not be kept; try again."
             ) from None
@@ -804,9 +821,11 @@ def listed(layout: Layout, sid: str) -> list[dict[str, str]]:
 def uncarried(layout: Layout, run_id: str, drop: Path) -> frozenset[str]:
     """The earlier run's written files whose records cannot come with them into a draft: their
     bytes under ``drop`` or their kept answers are not held. ``Refused`` when its record file is a
-    link or cannot be read: which files are written is then unknown, so none is carried."""
+    link or cannot be read, or loses a row (a malformed row, a name twice): which files are written
+    is then unknown, so none is carried."""
     try:
         raw = public_origin.run_bytes(layout.engine, run_id)
+        records = [] if raw is None else public_origin.loads_all(raw)
     except ValueError:  # an id the records cannot name
         raise Refused("unknown run") from None
     except public_origin.RecordsUnreadable as error:
@@ -814,7 +833,7 @@ def uncarried(layout: Layout, run_id: str, drop: Path) -> frozenset[str]:
         raise Refused(
             "The earlier run's origin records cannot be read, so its files cannot be carried."
         ) from None
-    written = [r for r in public_origin.loads(raw or b"") if isinstance(r, public_origin.Written)]
+    written = [r for r in records if isinstance(r, public_origin.Written)]
     kept = public_origin.answers_folder(layout.engine, run_id)
     held = {r.name for r in public_origin.still_held(written, drop, kept)}
     return frozenset(r.name for r in written if r.name not in held)
@@ -824,7 +843,8 @@ def carried(layout: Layout, sid: str, run_id: str) -> None:
     """After a carry, the earlier run's records for the files now held with the same bytes, with
     the answers of its written records. A written record comes even when an answer cannot (logged):
     the summary and Submit then refuse it as missing its answers, so a written file is never held
-    without its record. The records file is written only when its records change."""
+    without its record. A name whose draft record still matches the draft's file keeps that record.
+    The records file is written only when its records change."""
     files = submissions.files_folder(layout, sid)
     held = public_origin.file_held(
         public_origin.read_run(layout.engine, run_id, answers=False), files
@@ -832,13 +852,68 @@ def carried(layout: Layout, sid: str, run_id: str) -> None:
     if not held:
         return
     with _MANIFEST_LOCK:
-        for origin in held:
+        coming = _not_standing(files, held)
+        for origin in coming:
             _carry_answers(layout, files, run_id, origin)
-        names = {origin.name for origin in held}
-        current = _read_manifest(files.parent)
-        merged = public_origin.dumps([*(o for o in current if o.name not in names), *held])
-        if merged != public_origin.dumps(current):
-            public_origin.write_atomic(files.parent / MANIFEST, merged)
+        _write_merged(files, coming)
+
+
+COPY_FAILED = "The earlier run's origin records could not be copied; try again."
+
+
+def _not_standing(files: Path, incoming: list[public_origin.Record]) -> list[public_origin.Record]:
+    """``incoming`` less the names whose record in the draft still has the bytes the draft holds:
+    a carry never replaces such a record (call with ``_MANIFEST_LOCK`` held)."""
+    standing = {r.name for r in public_origin.file_held(_read_manifest(files.parent), files)}
+    return [r for r in incoming if r.name not in standing]
+
+
+def _write_merged(files: Path, coming: list[public_origin.Record]) -> None:
+    """``coming`` written into the draft's records, replacing those of the same names; the file is
+    written only when its records change (call with ``_MANIFEST_LOCK`` held)."""
+    names = {r.name for r in coming}
+    current = _read_manifest(files.parent)
+    merged = public_origin.dumps([*(o for o in current if o.name not in names), *coming])
+    if merged != public_origin.dumps(current):
+        public_origin.write_atomic(files.parent / MANIFEST, merged)
+
+
+def carry_records(
+    layout: Layout, sid: str, run_id: str, names: Collection[str], stuck: Collection[str]
+) -> None:
+    """Before a carry copies ``names`` (the earlier run's files) into the draft: the earlier run's
+    records for them, with their answers, written into the draft's records first, so a copied file
+    is never held without its record, whatever fails or seals after. ``Refused`` (logged) when a
+    record or an answer cannot be written, or when a name is in ``stuck`` (``uncarried``): nothing
+    is then copied. When the records file cannot be written after answers were copied, those
+    answers stay in the draft's answers folder: verified public bytes no record lists, which the
+    draft's sweep removes."""
+    if blocked := [name for name in names if name in stuck]:
+        one = len(blocked) == 1
+        raise Refused(
+            f"Cannot be carried with {'its origin' if one else 'their origins'}: "
+            f"{'; '.join(blocked)}. Remove {'it' if one else 'them'} and add "
+            f"{'it' if one else 'them'} again."
+        )
+    files = submissions.files_folder(layout, sid)
+    wanted = set(names)
+    held = public_origin.read_run(layout.engine, run_id, answers=False)
+    incoming = [r for r in held if r.name in wanted]
+    if not incoming:
+        return
+    with _MANIFEST_LOCK:
+        try:
+            coming = _not_standing(files, incoming)
+            for record in coming:
+                public_origin.copy_answers(
+                    record,
+                    public_origin.answers_folder(layout.engine, run_id),
+                    public_origin.submission_answers(files),
+                )
+            _write_merged(files, coming)
+        except OSError as error:
+            log.warning("public sources: run %s's records were not carried: %s", run_id, error)
+            raise Refused(COPY_FAILED) from None
 
 
 def _carry_answers(layout: Layout, files: Path, run_id: str, held: public_origin.Record) -> None:
