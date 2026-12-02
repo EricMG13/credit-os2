@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, it } from "vitest";
 import { markdownHandoff } from "./lead.fixture";
 import { securityPage } from "./security.fixture";
-import { regionNamed } from "../regionQueries";
+import { regionNamed, tileNamed } from "../regionQueries";
 
 afterEach(cleanup);
 
@@ -295,7 +295,7 @@ it("withholds marks when two issuer rows claim the same reference", () => {
 
 it("uses the instrument terms and shows the written decision and rationale once", () => {
   publish(COMPARISONS);
-  const matrix = regionNamed("Instrument matrix"); // G-6
+  const matrix = tileNamed("Instrument matrix"); // G-6 one region per card
   for (const text of [
     "First lien",
     "EURIBOR 250 bp",
@@ -322,7 +322,7 @@ it("uses the instrument terms and shows the written decision and rationale once"
 
 it("keeps a price quote qualifier readable and its citation in the row trace", () => {
   publish(COMPARISONS, undefined, INSTRUMENTS.replace("| Bid |", "| Bid (quotes.pdf p.4) |"), true);
-  const matrix = regionNamed("Instrument matrix"); // G-6
+  const matrix = tileNamed("Instrument matrix"); // G-6 one region per card
   expect(within(matrix).getByText("Bid price")).toBeInTheDocument();
   expect(matrix.textContent).not.toContain("quotes.pdf");
   fireEvent.click(within(matrix).getByRole("button", { name: /Show sources for Reference loan/ }));

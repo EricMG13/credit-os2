@@ -2,7 +2,8 @@ import { displayNumber } from "@/utils/displayNumber";
 import { PublishedSource } from "../PublishedTrace";
 import { financialTable, slotSections } from "./foundation/financialSlots";
 import { tableUnder } from "./kit/tables";
-import { FigureTile, GapTile, LeadFrame } from "./kit/LeadFrame";
+import { FigureTile, GapTile } from "./parts";
+import { LeadFrame } from "./kit/LeadFrame";
 import {
   BAR,
   GapSlot,

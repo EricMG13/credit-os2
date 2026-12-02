@@ -8,19 +8,20 @@ import { edgeMap } from "../../visuals/EdgeMap";
 import { namedTable, traceKey } from "../../reportView";
 import { figureSource, moduleSource } from "../overview/figureData";
 import { figureShown, lastTwo, periodSeries, type Point, type Series } from "../overview/read";
-import { Bento, Figure, Tile } from "../overview/Tile";
+import { Bento, Figure } from "../overview/Tile";
 import { Bullets, leadTests } from "./bullet";
 import { withDraws } from "./draws";
 import {
+  Beside,
   GapCell,
   LeadFigure,
   LeadGap,
+  LeadTile,
   MapTile,
   Notes,
-  statedGap,
   Trace,
-  Beside,
   edgeTable,
+  statedGap,
 } from "./parts";
 import {
   CELL_IN_EVIDENCE,
@@ -321,7 +322,7 @@ function LedgerTile({
       />
     );
   return (
-    <Tile
+    <LeadTile
       span={8}
       label={alongside ? RANKED : LEDGER}
       title={alongside ? RANKED : LEDGER}
@@ -332,7 +333,7 @@ function LedgerTile({
         <Column title={ledger.words.weaknesses} items={ledger.weaknesses} href={href} />
       </div>
       <Notes notes={ledger.unplaced.map((text) => `Not placed: ${text}`)} />
-    </Tile>
+    </LeadTile>
   );
 }
 
@@ -544,7 +545,7 @@ export const CreditLead = withDraws(
     // A written ledger passage is the frame's; the lead adds no gap of the same title above it.
     const written = !read && sectionParagraphs(entry, LEDGER).length > 0;
     const measures = (strip: boolean) => (
-      <Tile
+      <LeadTile
         span={strip ? 12 : 4}
         label="Leverage, cover and headroom"
         title="Leverage, cover and headroom"
@@ -566,7 +567,7 @@ export const CreditLead = withDraws(
           />
           <HeadroomStat props={props} />
         </dl>
-      </Tile>
+      </LeadTile>
     );
     const transmission = mapOf(entry, "credit-risk transmission");
     const longMap = "edges" in transmission && transmission.edges.length > 3;

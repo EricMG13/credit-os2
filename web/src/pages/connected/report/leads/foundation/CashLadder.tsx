@@ -1,6 +1,7 @@
 import type { WaterfallRow } from "../kit/marks";
 import { unplacedNotes } from "../kit/tables";
-import { FigureTile, GapTile } from "../kit/LeadFrame";
+import { FigureTile, GapTile } from "../parts";
+
 import { GapChip, Measured, Waterfall } from "../kit/marks";
 import type { LeadProps } from "../types";
 import { cashLadder, figureGap, type CashLadder } from "./foundationData";

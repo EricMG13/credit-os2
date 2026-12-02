@@ -1,6 +1,7 @@
 import { DeltaBadge } from "@/components/kit/DeltaBadge";
 import { cx } from "@/utils/cx";
-import { FigureTile, GapTile } from "../kit/LeadFrame";
+import { FigureTile, GapTile } from "../parts";
+
 import { GapSlot, LINE, Measured, SIZE } from "../kit/marks";
 import { Legend } from "../kit/marks/Legend";
 import { HALO, HALO_CLASS, XScrollFrame, YGrid } from "../kit/marks/parts";

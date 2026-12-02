@@ -3,9 +3,9 @@ import { MissingMark } from "@/components/gap/MissingValue";
 import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import { cx } from "@/utils/cx";
 import { slotSections } from "./foundation/financialSlots";
-import { FigureTile, GapTile, LeadFrame } from "./kit/LeadFrame";
+import { LeadFrame } from "./kit/LeadFrame";
 import { slotPassages } from "./kit/slotContent";
-import { LeadFigure, Trace } from "./parts";
+import { FigureTile, GapTile, LeadFigure, Trace } from "./parts";
 import { drawsNothing, leadHref } from "./read";
 import {
   readChangeScreen,

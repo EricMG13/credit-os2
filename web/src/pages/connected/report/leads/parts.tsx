@@ -1,5 +1,13 @@
 import { ChevronRight } from "@untitledui/icons";
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { ChartTable, type TableRowData } from "@/components/chart/ChartTable";
 import { Missing } from "@/components/gap/Missing";
 import { Segmented } from "@/components/kit/Segmented";
@@ -7,7 +15,7 @@ import { cx } from "@/utils/cx";
 import { EventAxis } from "../../visuals/EventAxis";
 import { PublishedSource } from "../PublishedTrace";
 import { GapNote, Tile, Well } from "../overview/Tile";
-import { GapWayOn } from "./kit/LeadFrame";
+import { FigureTile as KitFigureTile, GapTile as KitGapTile, GapWayOn } from "./kit/LeadFrame";
 import { Legend, MarkSwatch, type LegendKind } from "./kit/marks/Legend";
 import {
   axisAsOf,
@@ -21,6 +29,32 @@ import {
 } from "./read";
 
 type Span = Parameters<typeof Tile>[0]["span"];
+
+/** The region name of the fixed-slot card around the content, or null outside one or when unnamed. */
+export const NamedCard = createContext<string | null>(null);
+
+/** A tile's region name: none when the card around it already carries that name (G-6). */
+function useTileLabel(label: string) {
+  return useContext(NamedCard) === label ? "" : label;
+}
+
+/**
+ * A tile of a lead. Inside a named fixed-slot card it takes no region name when the card already has that name, so the card
+ * stays the one region of that name (G-6); drawn elsewhere it is the named region it always was.
+ */
+export function LeadTile(props: Parameters<typeof Tile>[0]) {
+  return <Tile {...props} label={useTileLabel(props.label)} />;
+}
+
+/** The kit's figure tile, named as `LeadTile` is: unnamed inside a fixed-slot card of the same name. */
+export function FigureTile(props: Parameters<typeof KitFigureTile>[0]) {
+  return <KitFigureTile {...props} label={useTileLabel(props.label)} />;
+}
+
+/** The kit's gap tile, named as `LeadTile` is: unnamed inside a fixed-slot card of the same name. */
+export function GapTile(props: Parameters<typeof KitGapTile>[0]) {
+  return <KitGapTile {...props} label={useTileLabel(props.label)} />;
+}
 
 /**
  * The one trace control of a figure, row or paragraph. `written` keeps every row of a whole table
@@ -401,7 +435,7 @@ export function LeadFigure({
       </div>
     ) : null;
   return (
-    <Tile span={span} label={label} className={cx("w-full self-start", className)}>
+    <LeadTile span={span} label={label} className={cx("w-full self-start", className)}>
       {/* The tile's own head, wrapping: the subject keeps its width, the controls go under it. */}
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
         <div className="flex min-w-48 flex-1 flex-col gap-1">
@@ -418,7 +452,7 @@ export function LeadFigure({
       )}
       {showing === "table" && table ? <TableRegion label={label} table={table} /> : figure}
       {notes && <Notes notes={notes} />}
-    </Tile>
+    </LeadTile>
   );
 }
 
@@ -465,7 +499,7 @@ export function LeadGap({
   children?: ReactNode;
 }) {
   return (
-    <Tile
+    <LeadTile
       span={span}
       label={label}
       kicker={kicker}
@@ -476,7 +510,7 @@ export function LeadGap({
       <GapNote>{reason}</GapNote>
       {children}
       {!trace && <GapWayOn />}
-    </Tile>
+    </LeadTile>
   );
 }
 

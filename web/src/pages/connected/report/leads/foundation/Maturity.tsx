@@ -9,7 +9,8 @@ import {
   type FigureSource,
 } from "../../overview/figureData";
 import { wallSlots } from "../../overview/structureData";
-import { FigureTile, GapTile, Link } from "../kit/LeadFrame";
+import { FigureTile, GapTile } from "../parts";
+import { Link } from "../kit/LeadFrame";
 import { GapSlot, LINE, Measured, SIZE } from "../kit/marks";
 import { XScrollFrame, YGrid } from "../kit/marks/parts";
 import { citesSource, clauses, IN_EVIDENCE, safeText } from "../kit/reader";

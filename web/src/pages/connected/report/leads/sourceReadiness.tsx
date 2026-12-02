@@ -3,9 +3,9 @@ import { PublishedTable } from "../../ReportContent";
 import { evidencePath } from "../../publishedReport";
 import { traceKey } from "../../reportView";
 import { slotSections } from "./foundation/financialSlots";
-import { FigureTile } from "./kit/LeadFrame";
+
 import { datedSlot, slotPassages } from "./kit/slotContent";
-import { LeadFigure, Trace } from "./parts";
+import { FigureTile, LeadFigure, Trace } from "./parts";
 import { drawsNothing, leadHref } from "./read";
 import {
   MARKS,

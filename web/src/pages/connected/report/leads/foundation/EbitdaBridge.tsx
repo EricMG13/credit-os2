@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { GapNote } from "../../overview/Tile";
-import { FigureTile, GapTile } from "../kit/LeadFrame";
+import { FigureTile, GapTile } from "../parts";
+
 import { Measured, Waterfall } from "../kit/marks";
 import type { LeadProps } from "../types";
 import {

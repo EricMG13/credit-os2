@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
 import { BarCell } from "@/components/kit/BarCell";
 import { DeltaBadge } from "@/components/kit/DeltaBadge";
 import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
@@ -18,13 +18,15 @@ import { changeSign, changeText, tone } from "../signal";
 import { share } from "./Downside";
 import { hedgeTerms, type HedgeTerm, type LabelledFigure } from "./leads/rateShockData";
 import { sourceOf, writtenTable } from "./leads/written";
-import { Bento, Figure, Tile } from "./overview/Tile";
+import { Bento, Figure } from "./overview/Tile";
 import {
   CompactGap,
   Disclosure,
   GapCell,
   LeadFigure,
   LeadGap,
+  LeadTile,
+  NamedCard,
   statedGap,
   Trace,
 } from "./leads/parts";
@@ -772,7 +774,16 @@ function TermsTable({
     numeric: header === "Notional",
     cell: (row) => row.cells[at],
   }));
-  return <DataTable label={label} columns={defined} rows={rows} rowId={(row) => row.id} />;
+  // Inside a card of the same name the table's own region would be a second one (G-6).
+  const inCard = useContext(NamedCard) === label;
+  return (
+    <DataTable
+      label={inCard ? `${label} table` : label}
+      columns={defined}
+      rows={rows}
+      rowId={(row) => row.id}
+    />
+  );
 }
 
 /** The hedge register (always open, a table in the module's column order) and any currency exposure register. */
@@ -794,7 +805,7 @@ export function HedgeTermsTile({
   if ((!hedges && !exposed) || line === undefined) return null;
   const other = hedges && !terms?.length ? writtenRows(hedges) : null;
   return (
-    <Tile
+    <LeadTile
       span={12}
       label="Hedge terms"
       title="Hedge terms"
@@ -813,7 +824,7 @@ export function HedgeTermsTile({
           table={exposed}
         />
       )}
-    </Tile>
+    </LeadTile>
   );
 }
 
