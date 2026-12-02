@@ -21,8 +21,9 @@ Proposed launch set (≤ 12): R-02, R-03, R-04, R-05, R-06, R-07, R-08. Estimate
 | T1 | R-02 | mx-feature | `ba68a3363` (from `eb2680335`) | mx-precise PASS, no findings | agent=mx-feature fix-rounds=0 gates-first-pass=y |
 | T4 | R-06, R-07 | mx-feature | `685ac4097` (from `f36779b6a`) | mx-precise PASS; Low: answer key renders only cp3c's traced gap path (cp2d, cp4 and no-trace equal by reading) | agent=mx-feature fix-rounds=0 gates-first-pass=y |
 | T3 | R-04 | mx-feature | `97325e47a`, `faab3ab76` (from `a862a39b1`, `2e067a2f2`) | mx-precise PASS; mx-adversary PASS (refusal mutants all killed at both entries). Low: no accept-path case (4 over-strict mutants survive, fail-closed). Low: step-1 test file edited in step 2 (equivalent). Info→owner: run_comparison live accept path untested at base. | agent=mx-feature fix-rounds=0 gates-first-pass=y |
-| T5 | R-09 | mx-scaffold | pending batch review | — | — |
-| T2 | R-03, R-05, R-08 | mx-scaffold | running | — | — |
+| T5 | R-09 | mx-scaffold | `53f708dad` (from `9bdc916ff`) | mx-precise PASS (batched with T2), AST probe: imports identical | agent=mx-scaffold fix-rounds=0 gates-first-pass=y |
+| T2 | R-03, R-05, R-08 | mx-scaffold | `88209356a` (from `40eefd8f9`) | mx-precise PASS (Info: calc_checks docstring, fixed in T6); mx-adversary PASS (1,000-body differential, 0 differences; pre-existing TypeError → R-10). Slow tests by coordinator: test_financial_workflow 31 passed, consumers 713 passed. | agent=mx-scaffold fix-rounds=0 gates-first-pass=y |
+| T6 | Low batch | mx-feature | `1cc8e993e`..`fe6eee17c` | Coordinator verified: T3 mutation probe (t6 copy, baselines 7/7) exit 0, no survivors; T4 gap coverage `unexercised: []`; new gap tests pass on base leads (51) and base-vs-candidate renders identical (85). | agent=mx-feature fix-rounds=0 gates-first-pass=y |
 
 Range gate with the T1 gate (`--base 7ec20130b`): 10 findings, 4 new (R-09).
 
