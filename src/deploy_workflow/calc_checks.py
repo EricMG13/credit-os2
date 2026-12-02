@@ -1,6 +1,6 @@
 """Deterministic arithmetic verifier for ``## Calculations`` pipe tables.
 
-Pure stdlib module: zero I/O, zero ``eval()`` or ``exec()``. Numeric literals are replaced with
+Pure module (stdlib only, transitively): zero I/O, zero ``eval()`` or ``exec()``. Numeric literals are replaced with
 fresh placeholder names (``_n0``, ``_n1``, ...) bound to exact ``Decimal`` values and evaluated over
 a strictly whitelisted ``ast.parse(..., mode="eval")`` tree inside a dynamically sized ``Decimal``
 ``localcontext``.
