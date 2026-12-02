@@ -98,3 +98,13 @@ Plain summary: four find rounds over the nine CP-1 owner files found nine valid 
 and reviewed by mx-precise and mx-adversary: CP-1 statement sums now convert rows printed in thousands, peer and bridge Basis lines that state
 another currency or scale are refused, and a forecast inputs block that repeats a key is refused on every path. Six Low test gaps and three
 owner decisions remain.
+
+## Kind 2: refactoring — baseline (before-measurements at c4af255b2)
+
+KIND_START `c4af255b2`.
+- `node web/node_modules/jscpd/run-jscpd.js --threshold 3 --format python <owned>`: 9 clones, 105 duplicated lines of 10,783 (0.97%):
+  cp1b 475-485 / cp1c 3324-3333; cp1c↔cp1d at 2883/2180 (16), 2923/2315 (12), 3066/2465 (13), 3257/2577 (11), 3293/2614 (11),
+  3304/2625 (11), 3319/2642 (14); cpos_forecast 1327-1332 / cpos_periods 1010-1015 (6).
+- `uv run ruff check --config tools/ruff-gate.toml <owned>`: 42 findings (E501 28, PLR0913 11, PLR0911 3); exit 1 (existing code is outside
+  the changed-lines gate scope).
+- `uv run python tools/quality_gate.py --checks imports`: 0 findings, exit 0.
