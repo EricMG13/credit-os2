@@ -320,12 +320,12 @@ No dated financing event is stated for this run.
   render(liquidityPage(made));
   expectOrder(["Cash runway", "Liquidity view", "Findings"]); // G-6
   const bridge = within(regionNamed("Liquidity bridge")); // G-6
-  fireEvent.click(bridge.getByText("Chart data: Liquidity bridge", { selector: "summary" }));
+  // C-S2-I2: a lead-less paragraph is drawn in full
   expect(
     bridge.getByText("The module could not chart this: no cash flow statement is supplied."),
   ).toBeVisible();
   const funding = within(regionNamed("Funding dates")); // G-6
-  fireEvent.click(funding.getByText("Events: Financing", { selector: "summary" }));
+  // C-S2-I2: drawn in full
   expect(funding.getByText("No dated financing event is stated for this run.")).toBeVisible();
 });
 

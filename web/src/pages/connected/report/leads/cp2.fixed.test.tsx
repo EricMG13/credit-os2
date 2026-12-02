@@ -113,11 +113,11 @@ it("keeps unranked prose and leaves missing outlook horizons in place", () => {
     ),
   ]);
   const ranks = within(screen.getByRole("region", { name: "Ranked strengths and weaknesses" })); // G-6
-  fireEvent.click(ranks.getByText("Unranked findings"));
+  // C-S2-I2: a lead-less paragraph is drawn in full, no control to open
   expect(ranks.getByText("A located finding.")).toBeVisible();
   const outlook = within(screen.getByRole("region", { name: "Outlook" })); // G-6
   const near = within(outlook.getByRole("region", { name: "12–24m" }));
-  fireEvent.click(near.getByText("Read the outlook"));
+  // C-S2-I2: drawn in full
   expect(near.getByText("Over the next 12 months to 24 months, funding matters.")).toBeVisible();
   expect(within(outlook.getByRole("region", { name: "3–5y" })).getByText("–")).toBeVisible();
   // G-6: the transmission slot read nothing, so it draws no card.
@@ -321,7 +321,7 @@ it.each([
     ["12–24m", "near text."],
     ["3–5y", "later text."],
   ] as const) {
-    fireEvent.click(horizon(name).getByText("Read the outlook"));
+    // C-S2-I2: drawn in full
     expect(horizon(name).getByText(text, { exact: false })).toBeVisible();
     expect(horizon(name).queryByText("–")).toBeNull();
   }
@@ -335,7 +335,7 @@ it("draws an outlook paragraph it cannot place beneath the horizons", () => {
     passage("Outlook and qualitative downside", 16, "Over the next 12 months, one year only."),
   ]);
   const outlook = within(screen.getByRole("region", { name: "Outlook" })); // G-6
-  for (const toggle of outlook.getAllByText("Other outlook passages")) fireEvent.click(toggle);
+  // C-S2-I2: drawn in full, no "Other outlook passages" control
   expect(outlook.getByText("Sector tailwinds are modest.")).toBeVisible();
   expect(outlook.getByText("Over the next 12 months, one year only.")).toBeVisible();
   expect(horizon("12–24m").queryByText(/tailwinds|one year only/)).toBeNull();

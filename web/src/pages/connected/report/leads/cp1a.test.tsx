@@ -114,11 +114,8 @@ it("keeps the revenue gap, ownership, history and written transaction in separat
   expect(within(own).getByText("Synthetic C")).toBeVisible();
   const findings = within(regionNamed("Findings")); // G-6
   const detail = findings.getByText(/A USD 3,000 million secured issue/);
-  expect(detail).not.toBeVisible();
-  const disclosure = detail.closest("details");
-  if (!disclosure) throw new Error("missing business finding disclosure");
-  disclosure.open = true;
-  expect(detail).toBeVisible();
+  expect(detail).toBeVisible(); // C-S2-I2
+  expect(detail.closest("details")).toBeNull(); // C-S2-I2
   const history = within(regionNamed("Capital allocation")); // G-6
   fireEvent.click(history.getByRole("button", { name: "Table" }));
   expect(history.getByRole("rowheader", { name: "2025-03-31" })).toBeVisible();

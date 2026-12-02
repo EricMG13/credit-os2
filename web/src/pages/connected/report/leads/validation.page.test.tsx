@@ -104,14 +104,7 @@ it("preserves the Northbridge register gap and written 3.1x without inferring cl
   const findings = within(region("Findings"));
   // G-4: Key findings leads are always open; "Read more" opens the full paragraphs.
   expect(findings.getByText("Interest cover is thin at 3.1x")).toBeVisible();
-  // C-S2-I (O-20 extended): the Contrary evidence paragraph has a Lead line too, so the finding's
-  // own item is the scope of its single Read more.
-  const item = within(
-    findings.getByText("Interest cover is thin at 3.1x").closest("li") as HTMLElement,
-  );
-  const more = item.getAllByRole("button", { name: "Read more" });
-  expect(more).toHaveLength(1);
-  fireEvent.click(more[0] as HTMLElement);
+  for (const more of findings.getAllByRole("button", { name: "Read more" })) fireEvent.click(more); // C-S2-I2
   expect(findings.getByText("The synthetic issuer's cover is thin at 3.1x.")).toBeVisible();
   // G-16: the count is the reader's (an explicit "None." gap section: 0), not the written Minor 1
   // G-17: the count is the Minor chip

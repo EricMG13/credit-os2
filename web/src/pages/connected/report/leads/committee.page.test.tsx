@@ -203,11 +203,11 @@ it("keeps action, sizing and the evidence-validation objection distinct in the T
   await closePane();
 
   const findings = region("Findings");
-  // O-20: Key findings (lead-less) is drawn in full, so it has no summary to open
+  // O-20, C-S2-I2: "Committee challenge" is now drawn in full. The three below are still grouped
+  // behind a section-heading <details> by report/leads/kit/slotContent.tsx (not S3's to edit).
   for (const heading of [
     "Contrary evidence and what would change the view",
     "Portfolio posture",
-    "Committee challenge",
     "Decision and greatest uncertainty",
   ]) {
     // C-S2-I (O-20 extended): lead-less sections are drawn in full, so no summary to open.
