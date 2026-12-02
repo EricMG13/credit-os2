@@ -1,0 +1,21 @@
+"""A cash flow statement whose rows state their own Unit (per-row Unit cell) is correct
+arithmetic in millions; the within-statement identity must convert each row by its Unit.
+Oracle: cpos_cp1_statements.Statement.per docstring + tests/test_cpos_cp1_check.py
+balance-in-thousands rows (a Unit cell per row sets its scale); hand arithmetic below."""
+import sys
+sys.path.insert(0, "tests"); sys.path.insert(0, "src")
+from test_cpos_cp1_check import build, CASH_FLOW, _cp1_issues
+
+# hand arithmetic: Operating 2,045 (USD millions) + Investing -2,441 + Financing 3,171
+# + FX 14 = 2,789 net change; the same walk with Operating printed as 2,045,000 USD thousands
+base = build()
+assert _cp1_issues(base) == ()
+text = base.replace(
+    "| Net Cash from Operating Activities | 2,045 | 1,375 | USD millions |",
+    "| Net Cash from Operating Activities | 2,045,000 | 1,375,000 | USD thousands |",
+)
+assert text != base
+issues = _cp1_issues(text)
+print("expected: no issue (2,045,000 thousands == 2,045 millions, walk closes)")
+print("actual:", issues)
+sys.exit(1 if issues else 0)

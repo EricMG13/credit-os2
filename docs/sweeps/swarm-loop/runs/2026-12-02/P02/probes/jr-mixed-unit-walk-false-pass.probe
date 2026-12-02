@@ -1,0 +1,19 @@
+"""Mirror of jr-mixed-unit-cash-walk: raw-number sums accept a walk that does not close once
+each row's Unit is applied. Oracle: Statement.per (cpos_cp1_statements.py) says a row's Unit
+sets how many of its units make one million; hand arithmetic below."""
+import sys
+sys.path.insert(0, "tests"); sys.path.insert(0, "src")
+from test_cpos_cp1_check import build, _cp1_issues
+
+base = build()
+# Operating relabelled USD thousands but figure kept: 2,045 thousands = 2.045 millions.
+# In millions: 2.045 - 2,441 + 3,171 + 14 = 746.045, not Net Cash Change 2,789 -> walk does not close.
+text = base.replace(
+    "| Net Cash from Operating Activities | 2,045 | 1,375 | USD millions |",
+    "| Net Cash from Operating Activities | 2,045 | 1,375 | USD thousands |",
+)
+assert text != base
+issues = [i for i in _cp1_issues(text) if "add to" in i]
+print("expected: an 'add to' issue (walk does not close in millions)")
+print("actual:", issues)
+sys.exit(0 if issues else 1)
