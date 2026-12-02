@@ -120,12 +120,17 @@
   line-height: var(--cs-body-leading);
   color: var(--cs-ink);
 }
-.cs-root .cs-main table:not(.report-export-paper *) tr {
+/* Unlayered house rhythm beats every Tailwind utility. Only the DataTable kit classes win: a row's
+   h-10, h-9, h-8 or h-auto, and a py-1 cell inside an h-9 or h-8 row. */
+.cs-root .cs-main table:not(.report-export-paper *) tr:not(.h-10, .h-9, .h-8, .h-auto) {
   height: var(--cs-row-h);
 }
 .cs-root .cs-main table:not(.report-export-paper *) :is(th, td) {
-  padding-block: 0;
   padding-inline: calc(var(--cs-column-gap) / 2);
+}
+.cs-root .cs-main table:not(.report-export-paper *) tr:not(.h-9, .h-8) > :is(th, td),
+.cs-root .cs-main table:not(.report-export-paper *) :is(th, td):not(.py-1) {
+  padding-block: 0;
 }
 .cs-root .cs-main table:not(.report-export-paper *) :is(td, th):is(.text-right, .tabular-nums) {
   text-align: end;
