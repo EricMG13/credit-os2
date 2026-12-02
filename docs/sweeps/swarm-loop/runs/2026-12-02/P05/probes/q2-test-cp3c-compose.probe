@@ -92,6 +92,20 @@ chk("no step-up added", isinstance(u.added_interest, c.Gap), True)
 # zero interest paid and a positive-sign paid: not meaningful, not a cover
 z = c.compose_refinancing(operands=ops(cash_interest_paid=D(0)), step_up_bps=50)
 chk("zero interest cover not a number", isinstance(z.interest_cover, c.Gap), True)
+chk("zero paid pro forma is the step-up cost alone", z.pro_forma_interest, D("1.95"))
+# negative resources: nothing is applied (floor 0), the whole balloon is the need
+n1 = c.FacilityOperand("N1", D(100), date(2027, 6, 30), 12, True, D(0), "SECURED", "SENIOR")
+lo = c.compose_refinancing(operands=ops(cash=D(10), undrawn_revolver=D(0), minimum_cash=D(50),
+                                        run_rate_annual=D(0), facilities=(n1,)), step_up_bps=0)
+chk("negative resources", lo.maturities[0].resources, D(-40))
+chk("negative resources applied floor", lo.maturities[0].applied, D(0))
+chk("negative resources need", lo.maturities[0].need, D(100))
+# amortisation is capped at principal: balloon 0, cover not meaningful (not 0, not a number)
+cap = c.FacilityOperand("C1", D(100), date(2027, 6, 30), 12, True, D(200), "SECURED", "SENIOR")
+cp_ = c.compose_refinancing(operands=ops(facilities=(cap,)), step_up_bps=0)
+chk("amort capped", cp_.maturities[0].amortisation_before_maturity, D(100))
+chk("balloon zero", cp_.maturities[0].principal_payable, D(0))
+chk("zero balloon cover gap", isinstance(cp_.maturities[0].cover, c.Gap), True)
 neg = c.compose_refinancing(operands=ops(cash_interest_paid=D(-5)), step_up_bps=50)
 chk("negative paid pro forma gap", isinstance(neg.pro_forma_interest, c.Gap), True)
 # EBITDA exactly 0: ratios over it are not meaningful

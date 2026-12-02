@@ -1,0 +1,26 @@
+"""CP-3C money cells are emitted as unit MILLIONS with the default scale 1 (`Cell.fact()` sets no
+scale), while every other reader/producer of the same quantity in the repo carries MILLIONS with
+scale 1,000,000: CP-3C's own readers (`_cp1_fact`, `_cp2d_fact` raise 'not an amount in millions'
+for MILLIONS at any other scale), CP-4C's cells (`_Book.num`: scale=_MILLIONS), CP-2D's reader
+(`fact.unit != MILLIONS or fact.scale != 1e6` refuses) and report_view's amount chart reader
+(`scale == 1000000`). A CP-3C amount cell is therefore refused by CP-3C's own upstream reader
+contract and by the chart reader, and the same unit label has two scales across modules.
+Oracle: AGENTS.md ('Preserve ... units ... quantity family, currency'); code-only for which scale is right
+(the producers' majority and the readers' contracts say 1e6)."""
+import sys
+from decimal import Decimal
+
+from deploy_workflow.owners import cp3c
+
+cell = cp3c._materialise(cp3c._known(Decimal("5"), cp3c._MILLIONS, "p"), table_id="T3D.2", row_id="r01",
+                         field="value", label="x", currency="USD")
+fact = cell.fact()
+print("CP-3C amount cell:", fact.unit, "scale", fact.scale, "currency", fact.currency)
+try:
+    cp3c._cp2d_fact(fact)
+    refused = None
+except ValueError as e:
+    refused = str(e)
+print("CP-3C's own upstream reader on that cell:", refused)
+# expected: a CP-3C amount cell carries scale 1,000,000 like CP-1/CP-2D/CP-4C and is accepted by the same reader
+sys.exit(1 if (fact.scale != cp3c._SCALE or refused) else 0)
