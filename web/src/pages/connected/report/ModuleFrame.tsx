@@ -901,10 +901,9 @@ function GapWell({
         "grid grid-cols-[1.75rem_minmax(0,1fr)_1.75rem] items-start gap-3 border-t border-border-hairline py-3.5",
       )}
     >
-      <span
-        aria-hidden="true"
-        className="gap-hatch size-7 rounded-ds-sm border border-dashed border-border-gap"
-      />
+      <span aria-hidden="true" className="flex size-7 items-center justify-center">
+        <span data-bullet aria-hidden="true" className="size-2 rounded-full bg-pastel-amber-ink" />
+      </span>
       <div className="flex min-w-0 flex-col gap-1">{children}</div>
       <HeldTrace trace={trace} label={label} />
     </li>

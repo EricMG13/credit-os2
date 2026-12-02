@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { LegacyVisuals } from ".";
 
@@ -34,16 +34,20 @@ it("places the exact owning paragraph beside its chart with a separate paragraph
       evidenceHref={(line) => `#evidence/handoff~digest-${String(line)}`}
     />,
   );
-  expect(screen.getByText(qualification)).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Qualification source" })).toHaveAttribute(
-    "href",
-    "#evidence/handoff~digest-24",
-  );
   expect(screen.getByRole("link", { name: "Source table" })).toHaveAttribute(
     "href",
     "#evidence/handoff~digest-20",
   );
   expect(screen.queryByText("Unrelated qualifier")).toBeNull();
+  // G-8: the qualification is not drawn beside the chart; its control opens it
+  expect(screen.queryByText(qualification)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Sources/ }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText(qualification)).toBeVisible();
+  expect(dialog.getByRole("link", { name: /evidence/i })).toHaveAttribute(
+    "href",
+    "#evidence/handoff~digest-24",
+  );
 });
 
 it("does not guess which table owns prose in a multiple-table section", () => {
@@ -66,9 +70,10 @@ it("keeps source references in Evidence while preserving the exact paragraph add
     />,
   );
   expect(screen.queryByText(/secret-filing/)).toBeNull();
-  expect(screen.getByText("Qualification recorded in Evidence.")).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Qualification source" })).toHaveAttribute(
-    "href",
-    "#evidence/24",
-  );
+  // G-8: read in the opened control, not drawn beside the chart
+  expect(screen.queryByText("Qualification recorded in Evidence.")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Sources/ }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText("Qualification recorded in Evidence.")).toBeVisible();
+  expect(dialog.getByRole("link", { name: /evidence/i })).toHaveAttribute("href", "#evidence/24");
 });

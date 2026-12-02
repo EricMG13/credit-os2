@@ -151,7 +151,7 @@ export function GapNote({ className, children }: { className?: string; children:
 }
 
 /**
- * The same gap where a sentence stands in for a passage, not a figure: the hatched mark, then the
+ * The same gap where a sentence stands in for a passage, not a figure: a bullet, then the
  * words. One line-sized member of the gap pattern, so a sentence that says what the page does not
  * show reads as a gap and not as a finding.
  */
@@ -165,7 +165,8 @@ export function GapSentence({ className, children }: { className?: string; child
     >
       <span
         aria-hidden="true"
-        className="gap-hatch mt-0.5 size-4 flex-none rounded-ds-xs border border-dashed border-border-gap"
+        data-bullet
+        className="mt-1.5 size-2 flex-none rounded-full bg-pastel-red-ink"
       />
       <span className="min-w-0 text-pretty">{children}</span>
     </p>
