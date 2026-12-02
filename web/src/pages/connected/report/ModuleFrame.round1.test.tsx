@@ -189,3 +189,18 @@ it("C6-7: a drawing's tile is named without the file and page it cites", () => {
   expect(screen.queryByRole("link", { name: /credit_agreement/ })).toBeNull();
   expect(screen.queryByRole("button", { name: /credit_agreement/ })).toBeNull();
 });
+
+it("G-8: a chart that is not drawn has a red dot; a limitation well keeps the amber one", () => {
+  page(
+    [
+      section("Findings", 2, 1),
+      section("Chart data: maturity", 3, 20, [table(21, ["P", "V"], [["a", "1"]])]),
+      section("Limitations", 3, 30, [text(31, "One period was supplied.")]),
+    ],
+    { chartGaps: [{ table: 21, title: "Maturity profile", gap: "Not supplied: no data" }] },
+  );
+  const dotOf = (label: string) =>
+    screen.getByText(label).closest("li")?.querySelector("[data-bullet]");
+  expect(dotOf("Maturity profile: not drawn")).toHaveClass("bg-pastel-red-ink");
+  expect(dotOf("One period was supplied.")).toHaveClass("bg-pastel-amber-ink");
+});

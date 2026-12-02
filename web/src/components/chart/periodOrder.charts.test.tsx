@@ -111,7 +111,11 @@ it("states no gap for a trend chart whose periods are all placed, and keeps one 
   );
   const figure = screen.getByRole("figure", { name: "One" });
   expect(figure.querySelector("figcaption")).toBeNull(); // G-8
-  expect(noteOf(figure)).toContain("x"); // G-8
+  // G-8: the Basis is exactly the note, with no gap sentence appended
+  fireEvent.click(within(figure).getByRole("button", { name: /Sources/ }));
+  const basis = within(screen.getByRole("dialog")).getByText("x");
+  expect(basis.textContent).toBe("x");
+  expect(screen.getByRole("dialog")).not.toHaveTextContent("Not placed");
 });
 
 it("draws a path chart in the same order, each label, value and table cell with its period", () => {
