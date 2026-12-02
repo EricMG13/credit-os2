@@ -1,0 +1,31 @@
+"""q2-data: cashflow_of renders a repeated fiscal-year label (annual_periods) or a repeated
+forecast year as two columns, no error, while the history path of the same module rejects repeated
+column ids ("history column ids repeat"). Offline, synthetic records."""
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "src"))
+from deploy_workflow.credit_os import cashflow as c
+
+def yr(y):
+    return {"year": y, "planning_start": f"{y}-01-01", "planning_end": f"{y}-12-31"}
+
+bad = []
+cases = {
+    "repeated fiscal label": ([("FY2023", {}), ("FY2023", {}), ("FY2024", {})], [yr(2025)]),
+    "repeated forecast year": ([("FY2023", {}), ("FY2024", {})], [yr(2025), yr(2025), yr(2026)]),
+}
+for name, (fiscal, years) in cases.items():
+    try:
+        grid = c.cashflow_of(([("Base case", years)], [], ["REFERENCE"]), (fiscal, {}, None), ([], []), None, 10**6)
+        labels = [x["label"] for x in grid["columns"]]
+        dup = sorted({l for l in labels if labels.count(l) > 1})
+        print(name, "-> accepted; columns:", labels, "repeated:", dup)
+        if dup:
+            bad.append(name)
+    except Exception as e:
+        print(name, "-> rejected:", type(e).__name__, e)
+print("expected: a repeated period is rejected as malformed (as history column ids are), not drawn twice")
+print("FAIL" if bad else "PASS", bad)
+sys.exit(1 if bad else 0)
