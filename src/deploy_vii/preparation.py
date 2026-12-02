@@ -653,10 +653,12 @@ def _worksheet_paths(workbook: ET.Element, relationships: dict[str, ET.Element])
     """Every listed worksheet's path, in order; a part listed twice is refused before any
     worksheet part is opened."""
     paths: list[str] = []
+    seen: set[str] = set()
     for sheet in workbook.findall("s:sheets/s:sheet", NS):
         path = _worksheet_path(relationships[sheet.attrib[REL]])
-        if path in paths:
+        if path in seen:
             raise ValueError("Worksheet part is referenced more than once")
+        seen.add(path)
         paths.append(path)
     return paths
 
