@@ -901,6 +901,12 @@ def _xlsx_content(raw: bytes, budget: WorkbookBudget | None) -> Extraction:  # n
         )
 
 
+def _error_name(error: Exception) -> str:
+    """The class a limitation names: `ValueError` for a typed `WorkbookRefused`, so the text
+    stays as it was before the refusals were typed."""
+    return "ValueError" if isinstance(error, WorkbookRefused) else type(error).__name__
+
+
 def prepare_source(request: SourceRequest, raw: bytes | None) -> Source:
     if raw is None:
         return Source(
@@ -951,7 +957,7 @@ def prepare_source(request: SourceRequest, raw: bytes | None) -> Source:
             sha256=digest,
             extractor=extractor,
             extraction_status="blocked",
-            limitation=f"Preparation failed ({type(error).__name__}): {error}",
+            limitation=f"Preparation failed ({_error_name(error)}): {error}",
         )
     if extraction.ocr_version:
         extractor += f"+tesseract/{extraction.ocr_version}"
