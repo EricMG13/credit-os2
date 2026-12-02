@@ -18,3 +18,67 @@ Start (recorded): 2026-12-02T20:12:57Z. Controller ran on Opus.
 | `uv run python tools/quality_gate.py --checks code --base 930f567249b07567f03f48ef0c69762736ffe98c` | 0 | 0 findings, 0 changed files |
 
 Baseline reds (registered as B-1, B-2, status platform-only): both in `tests/test_update_library.py`, an importer test outside OWNED; they rely on file-permission errors, which the cloud container (uid 0) does not raise.
+
+## Kind 1: quality — Blocked (round cap)
+
+KIND_START `053e02e29` (answer key commit). Answer key: `features.csv` 39 features (37 mapped, 2 written exclusions), `tests.csv` 333 rows (238 not-run, 95 N/A with reasons). Every listed entry point maps to a feature or an exclusion (unmapped entry points: 0).
+
+Stop state: **Blocked (round cap)**. Round 4 still returned new valid findings (Q-31, Q-34, Q-35 valid Low; Q-33 needs-decision), so per the contract the validated High and Medium rows were fixed and regressed and no confirm round was run. There were no High findings.
+
+Counts (validator rulings, 4 rounds): valid 27 (owned 25, cross-section 2), needs-decision 4, invalid 5, duplicate 1 (D8 -> Q-04). New per round: 12, 9, 6, 4. Fixed: 10 (all 10 owned Medium rows). Open: 15 Low/Info owned rows plus 2 cross-section rows; 4 decision rows.
+Agents (exact): 1 mx-advisor (plan critique), 1 mx-feature answer-key builder, 14 mx-feature finders, 4 mx-precise validators, 5 mx-feature fixers, 5 mx-precise fix reviews, 4 mx-adversary fix reviews: 34 agent runs.
+
+Fixed rows (commit; first-pass gates):
+- Q-01 `e809c7501` transport refuses a JSON number that overflows to infinity before any tool runs.
+- Q-05 `6c0d4f3c3` `PLAIN_AMOUNT` uses the launcher's thousands grouping (malformed `1,0` no longer read as 10).
+- Q-06 `19ec2d4c5` evidence reads check records through the bounded, non-blocking reader (no FIFO hang).
+- Q-07 `a7867e835` evidence refuses a linked `live/` or `requests/<module>/` folder and names it.
+- Q-08 `bae92f607` evidence names a deeply nested run JSON file instead of raising (library build continues).
+- Q-10 `ce8fe99cb` setup refuses a model directory that contains the run store.
+- Q-22 `0eba45b8f` tests pin earnings delta arithmetic (test-only).
+- Q-24 `096d5416d` tests pin the `Not supplied: <reason>` requirement (test-only).
+- Q-25 `f31605974` every Period chart table checks value cells and one unit across stated rows (residual: per-heading unit rule is an owner decision).
+- Q-30 `82b8e0dde` cash flow source cells read minus-signed negatives (CP-1 is instructed to write them; retained CP-1 fixtures use them).
+
+Ledger lines:
+```
+Q-01 agent=mx-feature fix-rounds=1 gates-first-pass=n
+Q-05 agent=mx-feature fix-rounds=1 gates-first-pass=y
+Q-06 agent=mx-feature fix-rounds=1 gates-first-pass=y
+Q-07 agent=mx-feature fix-rounds=1 gates-first-pass=y
+Q-08 agent=mx-feature fix-rounds=1 gates-first-pass=n
+Q-10 agent=mx-feature fix-rounds=1 gates-first-pass=y
+Q-22 agent=mx-feature fix-rounds=1 gates-first-pass=n
+Q-24 agent=mx-feature fix-rounds=1 gates-first-pass=n
+Q-25 agent=mx-feature fix-rounds=1 gates-first-pass=y
+Q-30 agent=mx-feature fix-rounds=1 gates-first-pass=n
+```
+(First-pass failures were all ruff format / E501 / UP031 in the new code, fixed before commit.)
+
+Reviews: each fix had one mx-precise review; Q-01, Q-05, Q-06, Q-07, Q-10, Q-25, Q-30 also had mx-adversary (money units, exact amounts, spend counters, trust boundaries). No High or Medium finding was raised on any fix, so no fix round reopened. Lows noted by reviewers (not fixed, kind at round cap): Q-07 check-then-open race between `leaves_run` and the open (a full fix is `openat`/`O_NOFOLLOW` per component in `source.regular_chunks`); a `requests/` link that stays inside the run drops that module's script checks silently; unreadable check records collide on one key so only the first is named; the `requests`-outside guard is not pinned by a test; Q-30 test compares `exact` numerically rather than as the written string; Q-24 test uses header `EBITDA` instead of `Adjusted EBITDA`; Q-25 builds its values list twice and its docstring describes only fixed tables; `_finite_json_float` duplicates `source._finite_float`.
+
+Review-noted candidates outside the find loop (unvalidated, pre-existing at base, not in the register): `evidence.run_calls` writes one issue per malformed `calls.jsonl` line with no cap (4 MiB of bad lines gave about 2.1 million issues and +251 MiB peak memory; reviewer suggests Medium); `cashflow.source_cell` drops the stated reason of a `Not supplied: <reason>` CP-1 cell ("source cell is not a number").
+
+Regress on `f31605974` (all fixes in):
+| Command | Exit | Result |
+|---|---|---|
+| own tests + `tests/test_sweep_p10_*.py` | 0 | 356 passed, 8 deselected |
+| importer batch 1 | 0 | 930 passed, 2 skipped |
+| importer batch 2 | 1 | 2 failed (B-1, B-2 platform-only), 322 passed |
+| `quality_gate.py --checks code --base 930f567` | 0 | 0 findings, 14 files, 676 lines in scope |
+| `quality_gate.py --checks imports` | 0 | 0 findings |
+| all 42 probes | - | 15 exit 0 (every fixed row's probe and the pass-records); 27 exit 1, each mapped to an open Low/Info, decision, not-a-defect or cross-section row, or a stated residual (Q-24 probe's static regex cannot match; Q-25 per-heading unit; Q-26 all-gap table) |
+
+Size: 528 changed lines (limit 800) outside RUN and lock files.
+
+Cross-section findings (not fixed here): Q-27 and Q-28 (web/src: Forecast header/breaks and Overview stress row draw Python `display` verbatim instead of `displayNumber(exact)`, so redo-review A-1/A-2 are not applied there). Twins of Q-01..Q-04 in `src/deploy_workflow/workflow.py` `serve_json_lines` (non-finite numbers, character-counted line limit, unlogged catch-all).
+
+Decisions for the owner:
+- Q-12: hide a recorded rerun/supersedes link whose target is another issuer's run?
+- Q-15: conflicting Document dates for one file: keep first-wins (as documented) or show no date plus an issue?
+- Q-20: should local audit receipts be free of absolute local paths (name an OSError by kind)?
+- Q-33: amend `tests/test_credit_os_store.py:2056-2060` so a history-limit breach is reported as kind `limit` (answer key F-32), or keep `file`?
+- Q-22 note: negative-base growth in the earnings delta: answer key F-17 says `delta / |prior|`, code returns missing with `NEGATIVE_DENOMINATOR`; no ruling found.
+- Q-25 residual: should each Period chart heading carry a fixed unit (leverage and interest cover in `x`, liquidity and debt maturities in the money unit, as the launcher does)?
+
+Evidence gaps: no browser or Impeccable check was run in this cloud session; Q-25 (Modules charts), Q-30 (Forecast grid history) and Q-10/Q-01 (none visible) — the visible ones need the real-browser check before completion. Rows needing the genuine CP-1 fixture (over 300 s: read/submit caps at 17/16, receipt tamper cases, `_verify_*`) stayed blocked. Slow tests were not run.
