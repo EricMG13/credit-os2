@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import logging
+import lzma
 import posixpath
 import re
 import shutil
@@ -15,6 +16,7 @@ import zlib
 from bisect import bisect_right
 from collections.abc import Mapping
 from contextlib import closing
+from enum import StrEnum
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any, Literal, Self
@@ -408,11 +410,61 @@ def _pdf_pages(pages: list[PageObject], ocr: _Ocr) -> Extraction:
     )
 
 
+class Refusal(StrEnum):
+    """Why the workbook reader refused a workbook: one member per limit it enforces."""
+
+    CELLS = "cells"
+    MEMORY = "memory"
+    EXPANDED = "expanded"
+    TEXT = "text"
+    SHARED_STRINGS = "shared strings"
+    STRUCTURE = "structure"
+    MEMBERS = "members"
+    COLUMNS = "columns"
+    ENCODING = "encoding"
+    UNPARSABLE = "unparsable"
+    SOURCE_SIZE = "source size"
+
+
+# What an analyst is told of a workbook the reader failed on for no reason a `Refusal` names: no
+# exception class, text or archive member name.
+UNREADABLE_XLSX = "it is not a readable .xlsx file"
+# How `prepare_source` opens the limitation of a source whose reader raised.
+PREPARE_FAILED = "Preparation failed ("
+
+
+class WorkbookRefused(ValueError):
+    """A workbook refused for a limit or an unreadable part. A `ValueError`, so every handler of
+    that keeps working; `reason` says which refusal, and a cell refusal keeps its `counted` and
+    `limit`, so a caller never matches the message."""
+
+    def __init__(
+        self, message: str, reason: Refusal, counted: int | None = None, limit: int | None = None
+    ) -> None:
+        super().__init__(message)
+        self.reason = reason
+        self.counted = counted
+        self.limit = limit
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return (type(self), (str(self), self.reason, self.counted, self.limit))
+
+
 def _cell_message(counted: int) -> str:
     return (
         f"Workbook cell count exceeds extraction limit: {counted:,} cells counted,"
         f" limit {MAX_CELLS:,}"
     )
+
+
+def require_size(raw: bytes) -> None:
+    """Refuse a source over `MAX_BYTES`, before any reader opens it."""
+    if len(raw) > MAX_BYTES:
+        raise WorkbookRefused("Source exceeds extraction byte limit", Refusal.SOURCE_SIZE)
+
+
+def _cells_refused(counted: int) -> WorkbookRefused:
+    return WorkbookRefused(_cell_message(counted), Refusal.CELLS, counted, MAX_CELLS)
 
 
 class WorkbookBudget:
@@ -433,8 +485,8 @@ class WorkbookBudget:
         """Add `size` bytes, or refuse when that would pass the limit."""
         if self.live + size > MAX_WORK_BYTES:
             if self.tags > MAX_CELLS:  # a book over the cell cap is refused for its cells
-                raise ValueError(_cell_message(self.tags))
-            raise ValueError("Workbook exceeds the extraction memory limit")
+                raise _cells_refused(self.tags)
+            raise WorkbookRefused("Workbook exceeds the extraction memory limit", Refusal.MEMORY)
         self.used += size
         self.live += size
 
@@ -449,7 +501,7 @@ class WorkbookBudget:
         )
         self.attributes += data.count(b"=")
         if self.elements > MAX_ELEMENTS or self.attributes > MAX_ATTRIBUTES:
-            raise ValueError("Workbook structure exceeds extraction limit")
+            raise WorkbookRefused("Workbook structure exceeds extraction limit", Refusal.STRUCTURE)
         wide = not data.isascii() or b"&#" in data
         self.charge(
             ((_WIDE_PART if wide else _ASCII_PART) - 2) * len(data)
@@ -490,9 +542,9 @@ class WorkbookBudget:
         self.cells += 1
         self.characters += characters
         if self.cells > MAX_CELLS:
-            raise ValueError(_cell_message(self.cells))
+            raise _cells_refused(self.cells)
         if self.characters > MAX_TEXT_CHARS:
-            raise ValueError("Workbook text exceeds extraction limit")
+            raise WorkbookRefused("Workbook text exceeds extraction limit", Refusal.TEXT)
 
 
 def _check_part(data: bytes) -> None:
@@ -502,9 +554,9 @@ def _check_part(data: bytes) -> None:
         raise ValueError("DTD/entity declarations are not supported")
     declared = _DECLARATION.match(data)
     if declared and declared.group(1).lower() not in {b"utf-8", b"utf8"}:
-        raise ValueError("Workbook part is not UTF-8")
+        raise WorkbookRefused("Workbook part is not UTF-8", Refusal.ENCODING)
     if _LONG_NAMESPACE.search(data) or _CROWDED_TAG.search(data):
-        raise ValueError("Workbook structure exceeds extraction limit")
+        raise WorkbookRefused("Workbook structure exceeds extraction limit", Refusal.STRUCTURE)
 
 
 def _started(
@@ -536,7 +588,7 @@ def xml_part(archive: ZipFile, path: str, budget: WorkbookBudget) -> ET.Element:
         try:
             utf8.decode(view[offset : offset + _CHUNK], final=offset + _CHUNK >= len(view))
         except UnicodeDecodeError:
-            raise ValueError("Workbook part could not be parsed") from None
+            raise WorkbookRefused("Workbook part could not be parsed", Refusal.UNPARSABLE) from None
         budget.chunk(data[offset : offset + _CHUNK])
         parser.feed(view[offset : offset + _CHUNK])
         found = _started(parser, budget, names)
@@ -602,7 +654,9 @@ def _row_number(stated: str | None, previous: int) -> int:
 def _hidden_columns(columns: list[ET.Element]) -> tuple[list[int], list[int]]:
     """The hidden `<col>` ranges, merged and sorted: their starts and ends, for one lookup each."""
     if len(columns) > MAX_COLUMNS:
-        raise ValueError("Worksheet column definitions exceed extraction limit")
+        raise WorkbookRefused(
+            "Worksheet column definitions exceed extraction limit", Refusal.COLUMNS
+        )
     hidden = sorted(
         (int(item.attrib["min"]), int(item.attrib["max"]))
         for item in columns
@@ -626,8 +680,10 @@ def _column_hidden(ranges: tuple[list[int], list[int]], index: int) -> bool:
 def _shared_strings(root: ET.Element, budget: WorkbookBudget) -> list[str]:
     if len(root) > MAX_CELLS:
         if budget.tags > MAX_CELLS:  # the whole-book cell count chooses the refusal
-            raise ValueError(_cell_message(budget.tags))
-        raise ValueError("Workbook shared strings exceed extraction limit")
+            raise _cells_refused(budget.tags)
+        raise WorkbookRefused(
+            "Workbook shared strings exceed extraction limit", Refusal.SHARED_STRINGS
+        )
     strings: list[str] = []
     for item in root:
         text = _bounded(
@@ -691,7 +747,7 @@ def xlsx_content(raw: bytes, budget: WorkbookBudget | None = None) -> Extraction
 def _xlsx_content(raw: bytes, budget: WorkbookBudget | None) -> Extraction:  # noqa: C901, PLR0912, PLR0915 - pre-existing (C901 21, 21 branches, 72 statements at base)
     """Read OOXML lexemes, never calculate formulas, execute macros or follow links."""
     if raw.count(b"PK\x01\x02") > MAX_MEMBERS:
-        raise ValueError("Workbook member count exceeds extraction limit")
+        raise WorkbookRefused("Workbook member count exceeds extraction limit", Refusal.MEMBERS)
     if budget is None:
         budget = WorkbookBudget()
     with ZipFile(io.BytesIO(raw)) as archive:
@@ -702,7 +758,7 @@ def _xlsx_content(raw: bytes, budget: WorkbookBudget | None) -> Extraction:  # n
         if any(len(info.filename) > MAX_MEMBER_NAME for info in infos):
             raise ValueError("Workbook member name exceeds the 255 character limit")
         if sum(info.file_size for info in infos) > MAX_EXPANDED_BYTES:
-            raise ValueError("Expanded workbook exceeds extraction limit")
+            raise WorkbookRefused("Expanded workbook exceeds extraction limit", Refusal.EXPANDED)
         workbook = xml_part(archive, "xl/workbook.xml", budget)
         rels = xml_part(archive, "xl/_rels/workbook.xml.rels", budget)
         relationships = {item.attrib["Id"]: item for item in rels}
@@ -860,6 +916,22 @@ def _xlsx_content(raw: bytes, budget: WorkbookBudget | None) -> Extraction:  # n
         )
 
 
+def _xlsx_read(raw: bytes) -> Extraction:
+    """`xlsx_content`, with the one `OSError` zipfile raises for a damaged member read as damaged
+    input: `bz2` signals "Invalid data stream" as a bare `OSError`. Only this call is covered, so
+    an `OSError` from the PDF reader's own tools still stops the run."""
+    try:
+        return xlsx_content(raw)
+    except OSError as error:
+        raise BadZipFile(str(error)) from error
+
+
+def _error_name(error: Exception) -> str:
+    """The class a limitation names: `ValueError` for a typed `WorkbookRefused`, so the text
+    stays as it was before the refusals were typed."""
+    return "ValueError" if isinstance(error, WorkbookRefused) else type(error).__name__
+
+
 def prepare_source(request: SourceRequest, raw: bytes | None) -> Source:
     if raw is None:
         return Source(
@@ -877,12 +949,11 @@ def prepare_source(request: SourceRequest, raw: bytes | None) -> Source:
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "ooxml-lexemes/1",
     }[request.media_type]
     try:
-        if len(raw) > MAX_BYTES:
-            raise ValueError("Source exceeds extraction byte limit")
+        require_size(raw)
         extraction = {
             "text/plain": text_content,
             "application/pdf": pdf_content,
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": xlsx_content,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": _xlsx_read,
         }[request.media_type](raw)
     # Damaged input in any of the three readers is an unreadable source, never a crash of the
     # whole pack: zlib.error, EOFError and RuntimeError (an encrypted member) come from zipfile,
@@ -894,6 +965,7 @@ def prepare_source(request: SourceRequest, raw: bytes | None) -> Source:
         DependencyError,
         BadZipFile,
         zlib.error,
+        lzma.LZMAError,
         EOFError,
         RuntimeError,
         ET.ParseError,
@@ -910,7 +982,7 @@ def prepare_source(request: SourceRequest, raw: bytes | None) -> Source:
             sha256=digest,
             extractor=extractor,
             extraction_status="blocked",
-            limitation=f"Preparation failed ({type(error).__name__}): {error}",
+            limitation=f"{PREPARE_FAILED}{_error_name(error)}): {error}",
         )
     if extraction.ocr_version:
         extractor += f"+tesseract/{extraction.ocr_version}"

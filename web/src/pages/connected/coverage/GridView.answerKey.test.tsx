@@ -2,6 +2,10 @@
 // phase-b-s2-plan.md section 6 K1 and the appended rulings (M1-M3, C-D5-1, S6-Q12, S6-Q28, S6-Q29,
 // T5-L2). The implementer does not edit, rename, skip or weaken it. Every expected string is copied
 // from the file named beside it. "Re-keyed at T4b / L-S4b1": the default column list (K1-1); re-keyed at T4b / L-S4b1 (K1-2/K1-3 headings from R16's catalogue).
+// S6-C1b (phase-c-plan.md section 6.1): K1-1 and K1-3 re-keyed at T4b for the credit columns
+// (headings "Composite rating", "Int cover", "Δ Int cover YoY"; thirteen defaults) with the
+// Northbridge cases (gross, secured, stated gaps). Column ids F_GROSS and F_SECURED are
+// model.ts:722 and the new export of section 3.1; they are written out here as the C-S6 key reads them.
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { GridView, type Sort } from "./GridView";
 import {
@@ -13,10 +17,41 @@ import {
   type Column,
   type Reply,
 } from "./model";
+import type { Coverage, Fact } from "../coverageData";
 import { build, CASH, fact, NET, REVENUE, UNDRAWN } from "./replyFixture";
 
 // replyFixture.ts:5 (not exported)
 const COVER = "cp-1/coverage-data/interest-cover";
+// model.ts:722 (today unexported) and the new field of phase-c-plan.md 3.1.
+const GROSS = "cp-1/coverage-data/gross-leverage";
+const SECURED = "cp-1/coverage-data/secured-leverage";
+// The two fields a reply sends beside build()'s six (coverage-fixture.cjs change 5; CP-1.md:190-193).
+const CREDIT_FIELDS: Coverage["fields"] = [
+  {
+    id: GROSS,
+    module: "CP-1",
+    group: "Coverage data",
+    label: "gross leverage",
+    kind: "number",
+    series: "period",
+  },
+  {
+    id: SECURED,
+    module: "CP-1",
+    group: "Coverage data",
+    label: "secured leverage",
+    kind: "number",
+    series: "period",
+  },
+];
+// A stated gap in the shape of coverage_typed.py:146-166 (text "Not supplied: <reason>", at null, gap true).
+const GAP_REASON = "debt stack gives cumulative leverage by instrument"; // proof/handoffs/CP-1.md:192, :210
+const gapFact = (issuer: string, period = "FY2024", group: string | null = "FY/2024-Q3"): Fact => ({
+  ...fact(issuer, SECURED, `Not supplied: ${GAP_REASON}`, "x", period, group),
+  at: null,
+  gap: true,
+  reason: GAP_REASON,
+});
 
 afterEach(cleanup);
 
@@ -76,6 +111,12 @@ function cellOf(name: string, heading: string): HTMLElement {
   return cell;
 }
 
+/** Coverage.tsx:163-166 drops a default column whose field the reply does not carry: so does the key. */
+const defaultsOf = (data: Reply): string[] => {
+  const present = new Set(allColumns(data).map((column) => column.id));
+  return DEFAULT_COLUMNS.filter((id) => present.has(id));
+};
+
 const dotsIn = (cell: HTMLElement) => [...cell.querySelectorAll<HTMLElement>("[data-temperature]")];
 
 const withBands = (data: Reply, bands: Record<string, readonly number[]>): Reply => {
@@ -91,7 +132,7 @@ describe("K1-1: structure on DataTable", () => {
     );
 
   it("draws one named, focusable, pinned region holding the named table", () => {
-    draw(data(), DEFAULT_COLUMNS, { sort: { field: "issuer", dir: "asc" } });
+    draw(data(), defaultsOf(data()), { sort: { field: "issuer", dir: "asc" } });
     // DataTable draws no region of its own under stickyHeader (data-table.tsx:241).
     const regions = screen.getAllByRole("region");
     expect(regions).toHaveLength(1);
@@ -105,18 +146,19 @@ describe("K1-1: structure on DataTable", () => {
     expect(region?.contains(table)).toBe(true);
   });
 
-  it("has the nine default headings in order, and the sort on the Issuer heading", () => {
-    // model.ts:305-315 (DEFAULT_COLUMNS), :330-377 (labels), :373-377 (columnLabel)
-    draw(data(), DEFAULT_COLUMNS, { sort: { field: "issuer", dir: "asc" } });
+  // Re-keyed at T4b (phase-c-plan.md 3.1, 6.1): the defaults are the thirteen of 3.1; a default whose
+  // field the reply does not carry is dropped (fact 3), so build()'s six fields draw nine.
+  it("re-keyed at T4b: with the six fields, nine default headings in order, and the sort on Issuer", () => {
+    draw(data(), defaultsOf(data()), { sort: { field: "issuer", dir: "asc" } });
     expect(headings()).toEqual([
       "Issuer",
-      "Index rtg",
       "Sector",
+      "Composite rating",
       "3Y DM",
       "Net lev",
-      "Int cover",
-      "Liquidity",
       "Δ Net lev YoY",
+      "Int cover",
+      "Δ Int cover YoY",
       "News",
     ]);
     expect(screen.getByRole("columnheader", { name: "Issuer" })).toHaveAttribute(
@@ -125,8 +167,32 @@ describe("K1-1: structure on DataTable", () => {
     );
   });
 
+  it("re-keyed at T4b: with gross and secured leverage in the reply, the thirteen defaults of 3.1 in order", () => {
+    const withCredit = build(
+      ["a", "b", "c", "d"],
+      [fact("a", NET, "2.25", "x"), fact("a", GROSS, "2.80", "x"), fact("a", SECURED, "1.50", "x")],
+      { extraFields: CREDIT_FIELDS },
+    );
+    draw(withCredit, defaultsOf(withCredit));
+    expect(headings()).toEqual([
+      "Issuer",
+      "Sector",
+      "Composite rating",
+      "3Y DM",
+      "Net lev",
+      "Δ Net lev YoY",
+      "Total lev",
+      "Δ Total lev YoY",
+      "Secured lev",
+      "Δ Secured lev YoY",
+      "Int cover",
+      "Δ Int cover YoY",
+      "News",
+    ]);
+  });
+
   it("draws the four rows in the order given, each issuer a link to its report", () => {
-    draw(data(), DEFAULT_COLUMNS);
+    draw(data(), defaultsOf(data()));
     const names = screen
       .getAllByRole("link")
       .map((link) => link.textContent)
@@ -140,7 +206,7 @@ describe("K1-1: structure on DataTable", () => {
   });
 
   it("pressing a heading asks the page to sort that column, once", () => {
-    const { onSort } = draw(data(), DEFAULT_COLUMNS);
+    const { onSort } = draw(data(), defaultsOf(data()));
     fireEvent.click(screen.getByText("Net lev"));
     expect(onSort).toHaveBeenCalledTimes(1);
     expect(onSort).toHaveBeenCalledWith(`fact:${NET}`);
@@ -148,7 +214,7 @@ describe("K1-1: structure on DataTable", () => {
 
   it("M3: the first heading and each row's first cell carry the kit's pinned classes", () => {
     // data-table.tsx:73 PINNED and :191-195 (sticky left-0)
-    draw(data(), DEFAULT_COLUMNS);
+    draw(data(), defaultsOf(data()));
     const [first] = screen.getAllByRole("columnheader");
     expect(first?.classList.contains("sticky")).toBe(true);
     expect(first?.classList.contains("left-0")).toBe(true);
@@ -163,7 +229,7 @@ describe("K1-1: structure on DataTable", () => {
   });
 
   it("holds the open-panel button in the Issuer cell: one call with the key", () => {
-    const { onSelect } = draw(data(), DEFAULT_COLUMNS);
+    const { onSelect } = draw(data(), defaultsOf(data()));
     const button = within(rowOf("Issuer A")).getByRole("button", { name: "Open Issuer A panel" });
     expect(button).toHaveAttribute("data-open-panel", "a");
     expect(rowOf("Issuer A").children[0]?.contains(button)).toBe(true);
@@ -173,7 +239,7 @@ describe("K1-1: structure on DataTable", () => {
   });
 
   it("S6-Q12: the selected issuer's button is pressed, every other is not", () => {
-    draw(data(), DEFAULT_COLUMNS, { selected: "a" });
+    draw(data(), defaultsOf(data()), { selected: "a" });
     expect(screen.getByRole("button", { name: "Open Issuer A panel" })).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -187,14 +253,14 @@ describe("K1-1: structure on DataTable", () => {
   });
 
   it("S6-Q12: with no selection no button is pressed", () => {
-    draw(data(), DEFAULT_COLUMNS);
+    draw(data(), defaultsOf(data()));
     for (const button of screen.getAllByRole("button", { name: /^Open .* panel$/ })) {
       expect(button).toHaveAttribute("aria-pressed", "false");
     }
   });
 
   it("draws no never-drawn word and no temperature word", () => {
-    const { container } = draw(data(), DEFAULT_COLUMNS);
+    const { container } = draw(data(), defaultsOf(data()));
     expect(container.textContent).not.toMatch(NEVER);
     expect(container.textContent).not.toMatch(TEMPERATURE_WORD);
   });
@@ -350,7 +416,7 @@ describe("K1-3: G-7, C-D5-1, S6-Q28 and S6-Q29: a change is its own column, draw
   // heading, img name (deltaBadgeProps.ts:14-22), data-tone, arrow, visible text (U+2013 dash form).
   const rows: [string, string, string, "up" | "down", string][] = [
     ["Δ Net lev YoY", "fell 0.75x year on year, better", "better", "down", "–0.75x YoY"],
-    ["Δ interest cover YoY", "rose 0.80x year on year, better", "better", "up", "+0.80x YoY"],
+    ["Δ Int cover YoY", "rose 0.80x year on year, better", "better", "up", "+0.80x YoY"],
     // Cash has no ruled direction (direction.ts:16-33): no tone.
     ["Δ cash YoY", "rose 20.0% year on year", "none", "up", "+20.0% YoY"],
     // C-D5-2: revenue maps to the tone() key "revenue" (higher is better), so a rise is "better";
@@ -419,7 +485,7 @@ describe("K1-3: G-7, C-D5-1, S6-Q28 and S6-Q29: a change is its own column, draw
       build(["a"], [fact("a", COVER, "4.00", "x", "FY2023", null), fact("a", COVER, "3.00", "x")]),
       ["issuer", `delta:${COVER}`],
     );
-    const [badge] = within(cellOf("Issuer A", "Δ interest cover YoY")).getAllByRole("img");
+    const [badge] = within(cellOf("Issuer A", "Δ Int cover YoY")).getAllByRole("img");
     expect(badge).toHaveAttribute("data-tone", "worse");
     expect(badge).toHaveAccessibleName("fell 1.00x year on year, worse");
     expect(badge?.textContent).toBe("–1.00x YoY");
@@ -451,6 +517,61 @@ describe("K1-3: G-7, C-D5-1, S6-Q28 and S6-Q29: a change is its own column, draw
     expect(cell.textContent).toContain("–");
     expect(within(cell).queryAllByRole("img")).toHaveLength(0);
     expect(cell.querySelector("sup")).toBeNull();
+  });
+
+  // S6-C1b (phase-c-plan.md 6.1, K1-3 new cases). Northbridge's gross leverage 3.75 -> 2.80
+  // (proof/handoffs/CP-1.md:190, :208); secured leverage is a stated gap in both years (:192, :210).
+  describe("the credit columns: Total lev and Secured lev", () => {
+    const gross = () =>
+      build(["a"], [fact("a", GROSS, "3.75", "x", "FY2023", null), fact("a", GROSS, "2.80", "x")], {
+        extraFields: CREDIT_FIELDS,
+      });
+
+    it("gross 3.75 -> 2.80: one badge, down, better, named in words, and the figure cell reads 2.80x alone", () => {
+      draw(gross(), ["issuer", `fact:${GROSS}`, `delta:${GROSS}`]);
+      const cell = cellOf("Issuer A", "Δ Total lev YoY");
+      const badges = within(cell).getAllByRole("img");
+      expect(badges).toHaveLength(1);
+      const [badge] = badges;
+      expect(badge).toHaveAccessibleName("fell 0.95x year on year, better");
+      expect(badge).toHaveAttribute("data-tone", "better");
+      expect(badge?.querySelector('[data-arrow="down"]')).not.toBeNull();
+      expect(badge?.textContent).toBe("–0.95x YoY");
+      // S6-Q29: the figure's own cell holds the figure and nothing of the change.
+      const figure = cellOf("Issuer A", "Total lev");
+      expect(figure.textContent).toBe("2.80x");
+      expect(within(figure).queryAllByRole("img")).toHaveLength(0);
+    });
+
+    it("secured 2.00 -> 1.50 (hand-written): `–0.50x YoY`, tone none (C-D5-1: no row in the direction table)", () => {
+      const data = build(
+        ["a"],
+        [fact("a", SECURED, "2.00", "x", "FY2023", null), fact("a", SECURED, "1.50", "x")],
+        { extraFields: CREDIT_FIELDS },
+      );
+      draw(data, ["issuer", `fact:${SECURED}`, `delta:${SECURED}`]);
+      const [badge] = within(cellOf("Issuer A", "Δ Secured lev YoY")).getAllByRole("img");
+      expect(badge).toHaveAttribute("data-tone", "none");
+      expect(badge?.querySelector('[data-arrow="down"]')).not.toBeNull();
+      expect(badge?.textContent).toBe("–0.50x YoY");
+      expect(badge).toHaveAccessibleName("fell 0.50x year on year");
+      expect(cellOf("Issuer A", "Secured lev").textContent).toBe("1.50x");
+    });
+
+    it("secured as a stated gap in both years: Secured lev is a dash carrying the reason, the change cell a dash with no img", () => {
+      const data = build(["a"], [gapFact("a", "FY2023", null), gapFact("a")], {
+        extraFields: CREDIT_FIELDS,
+      });
+      draw(data, ["issuer", `fact:${SECURED}`, `delta:${SECURED}`]);
+      const figure = cellOf("Issuer A", "Secured lev");
+      expect(figure.textContent).toBe(`–${GAP_REASON}`);
+      expect(figure.querySelector(`[title="${GAP_REASON}"]`)).not.toBeNull();
+      expect(figure.textContent).not.toMatch(/\d/);
+      expect(within(figure).queryAllByRole("img")).toHaveLength(0);
+      const change = cellOf("Issuer A", "Δ Secured lev YoY");
+      expect(change.textContent).toBe("–");
+      expect(within(change).queryAllByRole("img")).toHaveLength(0);
+    });
   });
 
   it("draws no never-drawn word and no temperature word", () => {

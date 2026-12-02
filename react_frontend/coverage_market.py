@@ -10,12 +10,23 @@ from __future__ import annotations
 import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Any
 
 from deploy_vii.inputs.portfolio_export import Cell, read_date
-from deploy_workflow.market_file import MarketIssuer, MarketRow, match_market_rows
+from deploy_workflow.market_file import MarketIssuer
 from deploy_workflow.owners.cp2h import COMBINED_SCALE
+from deploy_workflow.rv_book import Block, RvRow, RvValue, TabRead, is_error
+from deploy_workflow.rv_matching import SECTORS_DIFFER, IssuerMatch, MatchResult, match_issuers
+from react_frontend.market import (
+    Snapshot,
+    bound_figis,
+    figi_borrower_names,
+    figi_current,
+    rv_issuers,
+    tab_sector,
+    tab_stale,
+)
 
 NR = "NR"
 RUN_START = "entered at run start"
@@ -23,14 +34,11 @@ NO_MATURITY = "maturity not stated"
 UNREAD_MATURITY = "maturity not read"
 NO_READ_TIME = "read time not stated"
 _ISO = re.compile(r"\d{4}-\d{2}-\d{2}")
-# The agencies, the file's columns for each, and the written unit of each measure.
-_AGENCIES = (
-    ("Moody's", "moodys", "moodys_date"),
-    ("S&P", "sp", "sp_date"),
-    ("Fitch", "fitch", "fitch_date"),
-)
+# The RV book's Rating cell is "<Moody's> / <S&P>", in that order (B-O1); no dates, no Fitch.
+_RATING_SEPARATOR = " / "
+_RATING_AGENCIES = ("Moody's", "S&P")
 _UNITS = {"yield": "%", "dm": "bps", "spread": "bps"}
-_PLAIN = ("price", "size")
+_UNIT_IN_HEADER = re.compile(r"\(([^()]*)\)")
 # One position is one notch; Moody's and S&P/Fitch share positions 1-21, so the S&P list names them.
 _SYMBOL = {n: s for s, n in COMBINED_SCALE["S&P"].items()}
 # R15-26: the written words that mean each seniority, whole text, case-insensitive.
@@ -45,19 +53,35 @@ _SENIORITY = {
     for rank, (name, words) in enumerate(_SENIORITY_WORDS.items())
     for word in words
 }
+# B-O2 (owner, 2026-12-02): the RV book writes "1L Gtd Sr. Secd", "2L Gtd Sr. Secd", "1L SuperP
+# Sr. Secd" and the like. The leading lien token decides the group; R15-26's whole-text words above
+# are tried first and keep their groups. Any other word keeps its own text as its group (C-B-O2a).
+_LIEN_TOKENS = {"1l": (0, "1L"), "2l": (1, "2L")}
 _OTHER = 4
 _WATCH = re.compile(r"(?P<symbol>\S+)\s+(?P<mark>\*[+-]?)")
 
 
+def _seniority_of(written: str) -> tuple[int, str]:
+    """(rank, group): R15-26's whole-text words, else the leading lien token (B-O2), else rank 4
+    and the text as written."""
+    folded = written.strip().casefold()
+    known = _SENIORITY.get(folded)
+    if known is not None:
+        return known
+    first = folded.split(maxsplit=1)[0] if folded else ""
+    return _LIEN_TOKENS.get(first, (_OTHER, written))
+
+
 def seniority_rank(written: str) -> int:
-    """0 for 1L, 1 for 2L, 2 secured, 3 unsecured, 4 any other wording (R15-26)."""
-    return _SENIORITY.get(written.strip().casefold(), (_OTHER, ""))[0]
+    """0 for 1L, 1 for 2L, 2 secured, 3 unsecured, 4 any other wording (R15-26, B-O2)."""
+    return _seniority_of(written)[0]
 
 
 def seniority_group(written: str) -> str:
     """The market-group label of a written seniority: 1L, 2L, secured or unsecured for the words
-    that mean them, else the text as written (R15-26)."""
-    return _SENIORITY.get(written.strip().casefold(), (_OTHER, written))[1]
+    that mean them (R15-26) and for a Ranking led by a lien token (B-O2), else the text as
+    written."""
+    return _seniority_of(written)[1]
 
 
 def bucket(symbol: str) -> str:
@@ -105,11 +129,24 @@ def _mapped(
     return agencies, unmapped, composite(mapped)
 
 
-def _row_ratings(values: Mapping[str, str]) -> list[tuple[str, str, str | None]]:
+def _is_error_half(text: str) -> bool:
+    """A Rating half that is empty or an error token by `rv_book.is_error`: not supplied."""
+    return not text or is_error(text)
+
+
+def _row_ratings(cell: RvValue) -> list[tuple[str, str, str | None]]:
+    """The Rating cell split on its one " / ": Moody's, then S&P, `date` None. A cell that is not
+    text, or has no or more than one separator, gives no ratings; an error-token half is left
+    out."""
+    if not isinstance(cell.value, str):
+        return []
+    halves = [half.strip() for half in cell.value.split(_RATING_SEPARATOR)]
+    if len(halves) != len(_RATING_AGENCIES):
+        return []
     return [
-        (agency, values[column], values.get(date_column) or None)
-        for agency, column, date_column in _AGENCIES
-        if values.get(column)
+        (agency, half, None)
+        for agency, half in zip(_RATING_AGENCIES, halves, strict=True)
+        if not _is_error_half(half)
     ]
 
 
@@ -145,47 +182,103 @@ def tenor(maturity: str, read_at: str | None) -> tuple[str | None, str | None]:
     return ("3 to 5 years" if five is None or due <= five else "over 5 years"), None
 
 
-def _measure(values: Mapping[str, str], key: str) -> dict[str, Any]:
-    text = values.get(key, "")
-    found: dict[str, Any] = {"text": text} if text else {"missing": True}
-    if key in _UNITS:
-        found["unit"] = _UNITS[key]
+def _text_of(row: RvRow, header: str) -> str:
+    """A text cell as written, "" when it is not supplied."""
+    cell = row.values.get(header)
+    return cell.value.strip() if cell is not None and isinstance(cell.value, str) else ""
+
+
+def _measure(row: RvRow, header: str, unit: str | None) -> dict[str, Any]:
+    """A figure as `{text}` or `{missing: true}`, with the unit when one is given."""
+    cell = row.values.get(header)
+    token = {"missing": True} if cell is None else value_token(cell)
+    found: dict[str, Any] = {"missing": True} if token.get("missing") else {"text": token["text"]}
+    if unit:
+        found["unit"] = unit
     return found
 
 
+def _size_measure(row: RvRow, unit: str | None) -> dict[str, Any]:
+    """The size as written, with the header's own unit only when a size is given (P-6)."""
+    found = _measure(row, "Size", None)
+    if unit and "text" in found:
+        found["unit"] = unit
+    return found
+
+
+def _header_unit(headers: Mapping[str, str], name: str) -> str | None:
+    """The unit a header writes in brackets ("Size ($Mn)" gives "$Mn"), else None."""
+    found = _UNIT_IN_HEADER.search(headers.get(name, ""))
+    return found[1].strip() or None if found else None
+
+
+def _maturity(row: RvRow, read_at: str | None) -> tuple[dict[str, Any], str | None]:
+    """The reply's maturity and its tenor bucket (R15-9 unchanged)."""
+    cell = row.values.get("Maturity")
+    token: dict[str, Any] = {"missing": True} if cell is None else value_token(cell)
+    text = str(token.get("text") or token.get("token") or "")
+    bucket_, why = tenor(text, read_at)
+    maturity: dict[str, Any] = {"text": text or None}
+    if why:
+        maturity["reason"] = why
+    return maturity, bucket_
+
+
+def _size(row: RvRow) -> Decimal | None:
+    cell = row.values.get("Size")
+    return cell.value if cell is not None and isinstance(cell.value, Decimal) else None
+
+
+def _figi_flags(
+    row: RvRow, snapshot: Snapshot, names: Mapping[str, tuple[str, ...]]
+) -> dict[str, Any] | None:
+    """The stored OpenFIGI result of the row's FIGI while it describes the FIGI's current Borrower
+    Names (I9); None when the FIGI was not checked."""
+    figi = _text_of(row, "FIGI")
+    result = snapshot.checks.get(figi) if figi else None
+    if result is None or not figi_current(result, names.get(figi, ())):
+        return None
+    return {"flags": list(result.flags), "failure": result.failure}
+
+
 def _instrument(
-    key: str, row: MarketRow, read_at: str | None
+    key: str,
+    row: RvRow,
+    tab: TabRead,
+    snapshot: Snapshot,
+    names: Mapping[str, tuple[str, ...]],
 ) -> tuple[dict[str, Any], tuple[int, Decimal | None]]:
-    values = row.values
-    agencies, unmapped, combined = _mapped(_row_ratings(values))
-    bucket_, why = tenor(values.get("maturity", ""), read_at)
-    maturity: dict[str, Any] = {"text": values.get("maturity", "") or None}
+    """One matched RV row as the reply's instrument (phase-b-plan 3.5, B-L2): nothing is computed
+    that is not ruled; a field the book lacks is sent in the reply's missing form."""
+    read_at = tab.rows_read_at.isoformat() if tab.rows_read_at else None
+    agencies, unmapped, combined = _mapped(_row_ratings(row.values.get("Rating", RvValue(None))))
+    maturity, bucket_ = _maturity(row, read_at)
+    ranking = _text_of(row, "Ranking")
     item: dict[str, Any] = {
         "issuer": key,
         "line": row.line,
-        "instrument": values["instrument"],
-        "seniority": values.get("seniority", ""),
-        "seniorityGroup": seniority_group(values.get("seniority", "")),
-        "currency": values.get("currency", ""),
+        "tab": row.tab,
+        "instrument": _text_of(row, "Loan Type"),
+        "seniority": ranking,
+        "seniorityGroup": seniority_group(ranking),
+        "currency": None,
         "maturity": maturity,
         "tenor": bucket_,
         "ratings": agencies,
         "composite": combined,
         "compositeBucket": bucket(combined) if combined != NR else NR,
         "computed": True,
+        "size": _size_measure(row, _header_unit(tab.headers, "Size")),
+        "yield": _measure(row, "Mid YTM", _UNITS["yield"]),
+        "dm": _measure(row, "Mid 3Y DM", _UNITS["dm"]),
+        "price": {"missing": True},
+        "spread": {"missing": True, "unit": _UNITS["spread"]},
+        "rv": {name: value_token(cell) for name, cell in row.values.items()},
+        "figi": _figi_flags(row, snapshot, names),
     }
-    if why:
-        maturity["reason"] = why
     if unmapped:
         item["unmapped"] = unmapped
-    for name in (*_PLAIN, *_UNITS):
-        item[name] = _measure(values, name)
-    try:
-        parsed = Decimal(values.get("size", "").replace(",", ""))
-        size: Decimal | None = parsed if parsed.is_finite() else None
-    except InvalidOperation:
-        size = None
-    return item, (seniority_rank(values.get("seniority", "")), size)
+    return item, (seniority_rank(ranking), _size(row))
 
 
 def _senior(
@@ -193,21 +286,149 @@ def _senior(
 ) -> dict[str, Any] | None:
     """The most senior instrument with a mapped rating; a tie goes to the larger size, then the
     first file row (R15-6)."""
-    rated = [(i, k) for i, k in found if i["composite"] != NR]
+    rated = [(place, i, k) for place, (i, k) in enumerate(found) if i["composite"] != NR]
     if not rated:
         return None
     best = min(
         rated,
-        key=lambda pair: (
-            pair[1][0],
-            -(pair[1][1] if pair[1][1] is not None else Decimal("-Infinity")),
-            pair[0]["line"],
+        key=lambda held: (
+            held[2][0],
+            -(held[2][1] if held[2][1] is not None else Decimal("-Infinity")),
+            held[0],  # the earlier book row: instruments are held in book order (tab, line)
         ),
     )
-    return best[0]
+    return best[1]
 
 
 NOT_READ = "context not read"
+NO_BOOK_READ = "no RV book read"
+MARKET_OFF = "market data off"
+_UNCLASSIFIED = "Unclassified"
+
+
+def value_token(value: RvValue) -> dict[str, Any]:
+    """One RV-book cell as the reply sends it: supplied `{text, kind}` (a number as an exact
+    plain decimal, a date as ISO), else `{missing: true}` with the cell's error token if it held
+    one. A supplied zero is `"0"`; no unit is added (section 3.5)."""
+    found = value.value
+    if found is None:
+        return {"missing": True, "token": value.token} if value.token else {"missing": True}
+    if isinstance(found, Decimal):
+        return {"text": format(found, "f"), "kind": "number"}
+    if isinstance(found, date):
+        return {"text": found.isoformat(), "kind": "date"}
+    return {"text": found, "kind": "text"}
+
+
+def _unclassified(reason: str) -> dict[str, Any]:
+    return {
+        "l1": _UNCLASSIFIED,
+        "l2": None,
+        "l3": None,
+        "subGroup": None,
+        "source": "none",
+        "reason": reason,
+        "tab": None,
+    }
+
+
+def _rows_tab(match: IssuerMatch) -> str | None:
+    """The sheet title of the tab holding the matched rows; None for no rows, two or more tabs,
+    or an issuer left unclassified because its rows' sectors differ."""
+    if match.reason == SECTORS_DIFFER:
+        return None
+    tabs = {row.tab for row in match.rows}
+    return next(iter(tabs)) if len(tabs) == 1 else None
+
+
+def _match(snapshot: Snapshot, identities: Sequence[MarketIssuer]) -> MatchResult | None:
+    """The RV matching of the stored book to the app issuers; None when no book was read. Uses the
+    snapshot's aliases and tab mapping and, FIGI-first (O-14), the stored FIGIs it carries for
+    issuers whose names are unchanged; nothing is written."""
+    if snapshot.book is None:
+        return None
+    return match_issuers(
+        snapshot.book.rows(),
+        rv_issuers(identities),
+        snapshot.aliases,
+        snapshot.mapping,
+        bound_figis(snapshot, identities),
+    )
+
+
+def issuer_sectors(
+    snapshot: Snapshot | None, identities: Sequence[MarketIssuer]
+) -> dict[str, dict[str, Any]]:
+    """`market.sectors`: one entry per identity key, the same for Library and Coverage.
+
+    No desk (`snapshot` None) is `Unclassified`, "market data off"; a desk that has read no book
+    is "no RV book read"; otherwise the RV matching decides, with its own reason for an issuer
+    left unmatched. A key whose text cannot be encoded is left out of matching and so
+    out of the result (logged by `rv_issuers`)."""
+    if snapshot is None:
+        return {issuer.key: _unclassified(MARKET_OFF) for issuer in rv_issuers(identities)}
+    return _sectors(identities, _match(snapshot, identities))
+
+
+def _sectors(
+    identities: Sequence[MarketIssuer], found: MatchResult | None
+) -> dict[str, dict[str, Any]]:
+    """`issuer_sectors` over a match already made (`market_reply` matches once per reply)."""
+    if found is None:
+        return {issuer.key: _unclassified(NO_BOOK_READ) for issuer in rv_issuers(identities)}
+    return {
+        key: {
+            "l1": match.sector.l1,
+            "l2": match.sector.l2,
+            "l3": match.sector.l3,
+            "subGroup": match.sector.sub_group,
+            "source": match.sector.source,
+            "reason": match.reason,
+            "tab": _rows_tab(match),
+        }
+        for key, match in found.issuers.items()
+    }
+
+
+def _block(block: Block) -> dict[str, Any]:
+    return {
+        "tab": block.tab,
+        "line": block.line,
+        "columns": list(block.columns),
+        "headers": dict(block.headers),
+        "missing": list(block.missing),
+        "rows": [{name: value_token(cell) for name, cell in row.items()} for row in block.rows],
+    }
+
+
+def _tabs(snapshot: Snapshot) -> list[dict[str, Any]]:
+    """The tabs holding rows, each with its own stale mark and read time."""
+    held = () if snapshot.book is None else snapshot.book.tabs
+    return [
+        {
+            "tab": tab.tab,
+            "readAt": tab.rows_read_at.isoformat() if tab.rows_read_at else None,
+            "stale": tab_stale(snapshot, tab.tab),
+            "headers": dict(tab.headers),
+            "sector": tab_sector(snapshot, tab.tab),
+        }
+        for tab in held
+        if tab.rows
+    ]
+
+
+def _averages(snapshot: Snapshot) -> list[dict[str, Any]]:
+    held = () if snapshot.book is None else snapshot.book.tabs
+    return [
+        {**_block(block), "sector": tab_sector(snapshot, block.tab)}
+        for tab in held
+        for block in tab.sector_averages
+    ]
+
+
+def _statistics(snapshot: Snapshot) -> list[dict[str, Any]]:
+    held = () if snapshot.book is None else snapshot.book.tabs
+    return [_block(block) for tab in held for block in tab.index_statistics]
 
 
 def _issuer_rating(
@@ -262,17 +483,39 @@ def market_reply(
     `run_start_ratings` maps an issuer key to its newest run's context `ratings` (keys `agency`,
     `scope`, `rating`, `outlook`, `as_of`; R15-20); `unread` the issuer keys whose newest
     run's pinned context was refused; those with no rating say `reason: "context not read"`."""
-    matched = match_market_rows(snapshot.rows, identities)
     held: dict[str, list[tuple[dict[str, Any], tuple[int, Decimal | None]]]] = {}
-    flat: list[dict[str, Any]] = []  # file order
-    for item in matched:
-        if item.issuer is not None:
-            made = _instrument(item.issuer, item.row, snapshot.read_at)
-            held.setdefault(item.issuer, []).append(made)
-            flat.append(made[0])
+    flat: list[dict[str, Any]] = []
+    found = _match(snapshot, identities)
+    if found is not None and snapshot.book is not None:
+        owners = {
+            (row.tab, row.line): match.issuer
+            for match in found.issuers.values()
+            if match.matched_by is not None
+            for row in match.rows
+        }
+        names = figi_borrower_names(snapshot.book.rows())
+        tabs = {tab.tab: tab for tab in snapshot.book.tabs}
+        for row in snapshot.book.rows():  # book order: tab, then line
+            owner = owners.get((row.tab, row.line))
+            if owner is not None:
+                made = _instrument(owner, row, tabs[row.tab], snapshot, names)
+                held.setdefault(owner, []).append(made)
+                flat.append(made[0])
     return {
         "readAt": snapshot.read_at,
         "stale": snapshot.stale,
+        "lastError": snapshot.last_error,
+        "sectors": _sectors(identities, found),
+        # The issuers the book matched: their market inputs are known (P-7, screens' per-issuer
+        # reset); an issuer not listed is unmatched, which is unknown, not out.
+        "matched": sorted(
+            key
+            for key, match in (found.issuers if found else {}).items()
+            if match.matched_by is not None
+        ),
+        "tabs": _tabs(snapshot),
+        "sectorAverages": _averages(snapshot),
+        "indexStatistics": _statistics(snapshot),
         "bands": {key: list(value) for key, value in bands.items()},
         "instruments": flat,
         "issuers": {

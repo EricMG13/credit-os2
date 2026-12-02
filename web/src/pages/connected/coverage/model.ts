@@ -12,6 +12,7 @@ import {
   type Fact,
   type Issuer,
 } from "../coverageData";
+import { DIRECTION_RULES } from "../directionRule";
 import { changeText, tone } from "../signal";
 import { dec, sum, marketGroup, marketTooltip, type Dec, type MarketPoint } from "./coverageMath";
 import { commonest, groupStats, type GroupEntry, type GroupStats } from "./cohort";
@@ -37,6 +38,8 @@ const seniorityOf = (item: MarketInstrument & { seniorityGroup?: string }) =>
 
 const DATA_GROUP = "Coverage data";
 export const F_NET = "cp-1/coverage-data/net-leverage";
+export const F_GROSS = "cp-1/coverage-data/gross-leverage";
+export const F_SECURED = "cp-1/coverage-data/secured-leverage";
 export const F_COVER = "cp-1/coverage-data/interest-cover";
 const F_CASH = "cp-1/coverage-data/cash";
 const F_UNDRAWN = "cp-1/coverage-data/undrawn-committed-facilities";
@@ -336,13 +339,17 @@ export type Column = {
 
 export const DEFAULT_COLUMNS = [
   "issuer",
-  "rating",
   "sector",
+  "rating",
   "mkt:dm",
   `fact:${F_NET}`,
-  `fact:${F_COVER}`,
-  LIQUIDITY,
   `delta:${F_NET}`,
+  `fact:${F_GROSS}`,
+  `delta:${F_GROSS}`,
+  `fact:${F_SECURED}`,
+  `delta:${F_SECURED}`,
+  `fact:${F_COVER}`,
+  `delta:${F_COVER}`,
   "news",
 ] as const;
 
@@ -370,7 +377,7 @@ export function allColumns(data: Coverage): Column[] {
   const nameOf = (id: string, fallback: string) => names.get(id) ?? fallback;
   const columns: Column[] = [
     { id: "issuer", label: "Issuer", numeric: false },
-    { id: "rating", label: "Index rtg", numeric: false },
+    { id: "rating", label: "Composite rating", numeric: false },
     { id: "agency:moodys", label: "Moody's", numeric: false, agency: "moodys" },
     { id: "agency:sp", label: "S&P", numeric: false, agency: "sp" },
     { id: "agency:fitch", label: "Fitch", numeric: false, agency: "fitch" },
@@ -409,6 +416,11 @@ export const columnLabel = (column: Column) => {
   if (column.id === `fact:${F_NET}`) return "Net lev";
   if (column.id === `fact:${F_COVER}`) return "Int cover";
   if (column.id === `delta:${F_NET}`) return "Δ Net lev YoY";
+  if (column.id === `fact:${F_GROSS}`) return "Total lev";
+  if (column.id === `delta:${F_GROSS}`) return "Δ Total lev YoY";
+  if (column.id === `fact:${F_SECURED}`) return "Secured lev";
+  if (column.id === `delta:${F_SECURED}`) return "Δ Secured lev YoY";
+  if (column.id === `delta:${F_COVER}`) return "Δ Int cover YoY";
   return column.label;
 };
 
@@ -719,25 +731,13 @@ export function deltaOf(
   };
 }
 
-const F_GROSS = "cp-1/coverage-data/gross-leverage";
 /**
  * The `signal.ts` key of each Coverage field whose direction `tone()` knows (C-D5-1, C-D5-2), module and typed
- * ids alike; any other field has none and is grey.
+ * ids alike, read from the one direction table (`directionRule.ts`); any other field has none and is grey.
  */
-const TONE_KEY: Readonly<Record<string, string>> = {
-  "cp-1/leverage/total-debt-ebitda": "leverage",
-  [F_GROSS]: "leverage",
-  "cp-1/leverage/net-debt-ebitda": "net_leverage",
-  [F_NET]: "net_leverage",
-  "cp-1/interest-cover/ebitda-cash-interest": "interestCover",
-  [F_COVER]: "interestCover",
-  "cp-1/liquidity/undrawn-committed-facilities": "undrawn",
-  [F_UNDRAWN]: "undrawn",
-  "cp-1/revenue-and-ebitda/revenue": "revenue",
-  "cp-1/coverage-data/revenue": "revenue",
-  "cp-1/revenue-and-ebitda/adjusted-ebitda": "adjusted_ebitda",
-  "cp-1/coverage-data/ebitda-adjusted": "adjusted_ebitda",
-};
+const TONE_KEY: Readonly<Record<string, string>> = Object.fromEntries(
+  DIRECTION_RULES.flatMap((row) => row.fields.map((id) => [id, row.keys[0] ?? "none"])),
+);
 
 /** A Δ badge's tone for a field: `tone()` from `signal.ts` through the field's key, `none` (grey) where it has none. */
 export function deltaTone(field: string, delta: Delta): ReturnType<typeof tone> {

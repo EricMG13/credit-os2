@@ -18,7 +18,9 @@ import {
   columnStats,
   dataFields,
   F_COVER,
+  F_GROSS,
   F_NET,
+  F_SECURED,
   fieldNames,
   marketText,
   marketUnit,
@@ -44,6 +46,8 @@ type Point = {
 
 const PARALLEL_COLUMNS = [
   { id: `fact:${F_NET}`, label: "Net lev" },
+  { id: `fact:${F_GROSS}`, label: "Total lev" },
+  { id: `fact:${F_SECURED}`, label: "Secured lev" },
   { id: `fact:${F_COVER}`, label: "Int cover" },
 ] as const;
 

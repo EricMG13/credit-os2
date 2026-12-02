@@ -172,7 +172,8 @@ describe("L2: a percent sign is accepted for yield only", () => {
   });
 });
 
-describe("L5: Index rtg sorts on the rating scale", () => {
+// PC-Q18: the rating column is headed "Composite rating" (id `rating` unchanged).
+describe("L5: Composite rating sorts on the rating scale", () => {
   const rating = (composite: string, bucket: string) => ({
     composite,
     bucket,
@@ -229,7 +230,9 @@ describe("L8: fields that share a name carry their module's name", () => {
     });
     const labels = allColumns(d).map(columnLabel);
     expect(labels.filter((label, at) => labels.indexOf(label) !== at)).toEqual([]);
-    expect(labels).toContain("Δ interest cover (Financial foundation) YoY");
+    // PC-Q18, S6-Q29: CP-1's own Δ column is "Δ Int cover YoY" by id; CP-2A's keeps its module name.
+    expect(labels).toContain("Δ Int cover YoY");
+    expect(labels).toContain("Δ interest cover (Downside) YoY");
     expect(labels).toContain("interest cover (Downside)");
     expect(labels).toContain("Int cover");
   });
