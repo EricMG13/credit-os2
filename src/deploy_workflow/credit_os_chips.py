@@ -586,10 +586,18 @@ def chip(loc: Locator, line: int, **fields: Any) -> dict[str, Any]:
 
 def source_bytes(path: Path) -> tuple[bytes | None, str | None, str | None]:
     """(bytes, their sha256, None) of a source-text file, or (None, None, why it was not read)."""
+    # Imported here: library_index imports this module at load.
+    from deploy_workflow import library_index
+    from deploy_workflow.credit_os.source import UnreadableFile, regular_chunks
+
     try:
-        raw = path.read_bytes()
+        if path.parent.is_symlink():  # A linked folder resolves every name outside the run.
+            raise UnreadableFile("a link")
+        raw = b"".join(regular_chunks(path, follow=False, limit=library_index.MAX_FILE_BYTES))
     except FileNotFoundError:
         return None, None, "source text file not found"
+    except UnreadableFile as error:
+        return None, None, f"source text unreadable: {error}"
     except OSError as error:
         return None, None, f"source text unreadable: {type(error).__name__}: {error}"
     return raw, hashlib.sha256(raw).hexdigest(), None
