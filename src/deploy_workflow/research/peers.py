@@ -277,11 +277,15 @@ def _candidate_issues(
 ) -> list["ReviewIssue"]:
     issues: list[ReviewIssue] = []
     seen: set[str] = set()
+    names: set[str] = set()
     for peer in pack.candidates:
         where = peer.peer_id
         if where in seen:
             issues.append(_issue(where, "peer_id appears twice in TDR.4"))
         seen.add(where)
+        if peer.name in names:
+            issues.append(_issue(where, "name appears twice in TDR.4"))
+        names.add(peer.name)
         if "." in where or len(where) > PEER_ID_MAX:
             issues.append(_issue(where, f"peer_id has no dot and is at most {PEER_ID_MAX} long"))
         issues += _text_issues(where, peer.basis_note)
