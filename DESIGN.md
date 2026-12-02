@@ -28,7 +28,7 @@ yet. In short:
 - **Gaps and basis:** a missing value is `–`; explanation, limitation and basis are in the source
   pane, signalled by the icon's four states, not inline.
 - **Colour:** blue and red for qualitative opposites; in models and Forecast a positive figure is
-  `text-primary` and a negative figure red (O-25, 2026-12-02); green and red for a number that moved elsewhere; a warm and a hot dot beside the
+  `pastel-blue-ink` and a negative figure red (O-25 revised, owner via lead coordinator, 2026-12-02); green and red for a number that moved elsewhere; a warm and a hot dot beside the
   figure (G-3), never a tint; red on the source icon for a gap.
 - **Type and spacing:** figures in the text face with tabular numerals, not Geist Mono; the
   spacing standard of the specification's §1.4.
@@ -337,7 +337,7 @@ The values per theme are in the register's "Theme values" table.
 | `red-soft` | modest UW | — |
 | `red` | worse; UW; Expensive; hot; a gap; Low or "Needs work" confidence; Blocked; a Critical count | — |
 | `amber` | warm; a limitation or adjustment; "Requires more work"; Unclear; Medium confidence; Restricted; a Material count | — |
-| `blue` | the supporting side of a qualitative pair; a basis note | a primary action |
+| `blue` | the supporting side of a qualitative pair; a basis note; a positive signed figure in models and Forecast; links, the focus ring and the current-tab underline (O-25 revised) | a primary action |
 | `violet`, `teal` | categories only (structure links, chart categories); approved (O-19, 2026-12-02) | better or worse |
 
 - Five existing names are aliases, so old call sites follow the themes: `trace-gap` and
@@ -345,9 +345,10 @@ The values per theme are in the register's "Theme values" table.
   `pastel-blue-ink`, `better-mark` is `pastel-green-ink`. New code uses the pastel names.
 - Every ink on its own fill, and every ink and text token on `surface-card`, `surface-raised`
   and `surface-subtle`, holds 4.5:1 in all three themes (`web/src/styles/theme.test.ts`).
-- Signature blue (`action`, `#1D4ED8` in every theme) is for primary actions, links and the focus
-  ring only (O-25, 2026-12-02). The current-tab underline and positive figures in models and
-  Forecast use `text-primary`.
+- Signature blue (`action`, `#1D4ED8` in every theme) is for primary actions only (O-25 revised,
+  owner via lead coordinator, 2026-12-02). Links, the focus ring, the current-tab underline and
+  positive figures in models and Forecast use `pastel-blue-ink`; the focus ring keeps at least 3:1
+  against every ground in each theme.
 
 | Status | Text | Fill | Edge | Mark | Used for |
 |---|---|---|---|---|---|
