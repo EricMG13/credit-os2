@@ -383,7 +383,7 @@ function Dashboard({ data: served }: { data: Reply }) {
 
   const issuers = !sentence && (
     <BentoCard key="grid" size="table" span={8} title="Issuers" rows={cardRows.grid}>
-      <div ref={measure("grid")} className="flex flex-col gap-3">
+      <div ref={measure("grid")} className="flex h-full min-h-0 flex-col gap-3">
         <div className="flex flex-wrap items-center gap-4">
           <details className="cs-cov-chooser">
             <summary>Columns</summary>

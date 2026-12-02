@@ -279,7 +279,7 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
 
   return (
     <div
-      className="cs-cov-table-wrap"
+      className="cs-cov-table-wrap min-h-0 flex-1"
       role="region"
       aria-label="Coverage grid"
       data-pin="first-column"
