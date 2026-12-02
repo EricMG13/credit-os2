@@ -188,7 +188,7 @@
   .cs-root .cs-report-chip {
     border-color: var(--cs-border);
     background-color: var(--cs-surface-muted);
-    color: var(--cs-ink-secondary);
+    color: var(--color-text-small-strong);
   }
 
   .cs-root .cs-report-tile {

@@ -493,7 +493,7 @@ function Deliverables({
 /** A quiet fact chip; a long fact wraps inside it rather than widening the page. */
 const CHIP =
   "cs-num flex min-h-6 max-w-full flex-wrap items-center gap-x-1 rounded-ds-full border px-2.5 py-0.5 text-caption wrap-anywhere";
-const QUIET = "cs-report-chip border-border-hairline bg-surface-card text-text-secondary";
+const QUIET = "cs-report-chip border-border-hairline bg-surface-card text-text-small-strong";
 const TEST = "border-action-subtle-hover bg-surface-selected font-medium text-text-link";
 const HOST = "border-warning-edge bg-warning-fill font-medium text-warning-text";
 const HOST_LABEL = "Host session · no independent QA";
