@@ -40,7 +40,8 @@ def test_value_token(value: RvValue, expected: dict[str, object]) -> None:
 
 
 def test_old_desk_snapshot_sends_the_new_keys_empty_and_keeps_the_old() -> None:
-    reply = cm.market_reply(Snapshot(READ_AT, False, ()), {"leverage": (5.5, 7.0)}, IDENTITIES, {})
+    # G-21: `Snapshot` has no `rows` argument any more (the flat file's rows are gone).
+    reply = cm.market_reply(Snapshot(READ_AT, False), {"leverage": (5.5, 7.0)}, IDENTITIES, {})
     assert (reply["tabs"], reply["sectorAverages"], reply["indexStatistics"]) == ([], [], [])
     assert reply["lastError"] is None
     assert reply["sectors"]["id:northbridge"]["reason"] == "no RV book read"
@@ -119,7 +120,7 @@ def test_a_stored_figi_the_book_does_not_hold_does_not_match(tmp_path: Path) -> 
 
 
 def test_the_old_desk_snapshot_holds_no_stored_figis() -> None:
-    snapshot = Snapshot(READ_AT, False, ())
+    snapshot = Snapshot(READ_AT, False)
     assert dict(snapshot.bound) == {}
     assert bound_figis(snapshot, IDENTITIES) == {}
     assert cm.issuer_sectors(snapshot, IDENTITIES)["id:northbridge"]["reason"] == "no RV book read"

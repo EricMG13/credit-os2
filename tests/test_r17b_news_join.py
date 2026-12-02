@@ -303,7 +303,8 @@ def test_a_signal_identity_is_checked_against_library_identifiers_only(tmp_path:
     """L1: two explicit Admin links whose names fold equal ("Straße"/"STRASSE") each keep the
     name: the check reads the Library's identifiers, not the Signal identities added before it, so
     a market row of that name reaches both and stays unmatched (ambiguity, D-17)."""
-    from deploy_workflow.market_file import MarketRow, match_market_rows
+    from deploy_workflow.rv_book import RvRow, RvValue
+    from deploy_workflow.rv_matching import match_issuers
 
     with closing(store.open_db(tmp_path)) as db:
         issuers.add_issuer(db, Form("Straße Holdings", (), None, "id:pgi"), "Admin")
@@ -311,5 +312,9 @@ def test_a_signal_identity_is_checked_against_library_identifiers_only(tmp_path:
     found = market.issuer_identities(_two_issuer_publication(), tmp_path)
     added = sorted((i.key, i.name) for i in found if i.name.casefold() == "strasse holdings")
     assert added == [("id:opco", "STRASSE HOLDINGS"), ("id:pgi", "Straße Holdings")]
-    row = MarketRow(1, {"issuer": "Strasse Holdings", "instrument": "6% 2030"})
-    assert match_market_rows([row], found)[0].issuer is None
+    # G-22: the RV matching (Borrower Name) replaces the flat name match; the book row stays
+    # unmatched for both issuers (ambiguity, D-17).
+    row = RvRow("software", 2, {"Borrower Name": RvValue("Strasse Holdings")})
+    result = match_issuers([row], market.rv_issuers(found), (), {})
+    assert [result.issuers[key].matched_by for key in ("id:pgi", "id:opco")] == [None, None]
+    assert result.unmatched_borrowers == ("Strasse Holdings",)

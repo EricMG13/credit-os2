@@ -11,19 +11,27 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from rv_book_workbook import build_rv_book
 
 from react_frontend import coverage
 from react_frontend.market import Desk, Options
 
-CSV = Path(__file__).parent / "fixtures" / "coverage" / "m3-synthetic-market.csv"
+BOOK_NAME = "synthetic-rv-book.xlsx"
+KESTREL = "Kestrel Ridge Finco Inc"  # the borrower of telecoms lines 17 and 18 of the built book
 
 
 def _desk(root: Path, *, read: bool) -> Desk:
-    """A real desk over a tmp dir; with `read` it has read the synthetic market file once."""
+    """A real desk over a tmp dir; with `read` it has read a built RV workbook once, and the
+    Admin alias links Northbridge to the Kestrel borrower (G-21: the flat CSV is gone)."""
     desk = Desk(root, lambda: datetime(2026, 12, 1, 12, tzinfo=UTC))
     if read:
-        desk.configure(Options(path=str(CSV), interval_minutes=60, enabled=True))
+        folder = root / "books"
+        folder.mkdir(exist_ok=True)
+        rated = {(row, "Ratings"): "B1 / B" for row in (15, 16)}  # lines 17 and 18
+        book = build_rv_book(folder / BOOK_NAME, edits={"telecoms": rated})
+        desk.configure(Options(path=str(book), interval_minutes=60, enabled=True))
         desk.refresh_due()
+        desk.set_aliases([{"name": "Northbridge Synthetic Group", "borrower_name": KESTREL}])
     return desk
 
 
@@ -83,12 +91,14 @@ def test_reply_carries_market_ratings_peers_and_no_path(tmp_path: Path) -> None:
     assert reply is not None and reply["market"] is not None
     assert reply["market"]["readAt"] == "2026-12-01T12:00:00+00:00"
     rating = reply["market"]["issuers"]
-    assert rating["id:northbridge"]["composite"] == "B"  # the market row's B1 / B
+    assert (
+        rating["id:northbridge"]["composite"] == "B"
+    )  # G-21: the RV row's "B1 / B" (Moody's, S&P)
     assert rating["id:northbridge"]["source"] == "market"
     assert rating["id:vsat"]["composite"] == "NR"
     assert reply["peers"] == {}  # no issuer states a period, so no group and no peers
     text = json.dumps(reply)
-    for leak in (str(CSV), str(tmp_path), "m3-synthetic", ".csv", ".sqlite"):
+    for leak in (str(tmp_path), BOOK_NAME, ".xlsx", ".sqlite"):
         assert leak not in text
     assert publication == before  # the cached publication is not mutated
 

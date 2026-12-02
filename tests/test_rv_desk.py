@@ -56,14 +56,15 @@ def _store(root: Path) -> Path:
 # --- The post-open link check, and the path-check order ----------------------------------------
 
 
-def test_read_market_file_refuses_a_file_with_a_second_hard_link(tmp_path: Path) -> None:
-    from deploy_workflow.market_file import MarketFileError, read_market_file
+def test_read_rv_book_refuses_a_file_with_a_second_hard_link(tmp_path: Path) -> None:
+    # G-21: was read_market_file on a flat CSV; the flat reader is gone, the RV book's read is it.
+    from deploy_workflow.market_file import MarketFileError
+    from deploy_workflow.rv_book import read_rv_book
 
-    flat = tmp_path / "desk.csv"
-    flat.write_text("Instrument\r\n", encoding="utf-8")
-    os.link(flat, tmp_path / "other-name.csv")
+    book = build_rv_book(tmp_path / "desk.xlsx")
+    os.link(book, tmp_path / "other-name.xlsx")
     with pytest.raises(MarketFileError) as refused:
-        read_market_file(flat)
+        read_rv_book(book, read_at=datetime(2026, 12, 1, 10, tzinfo=UTC))
     assert str(refused.value) == LINKS_REFUSED
     assert str(tmp_path) not in str(refused.value)
 
