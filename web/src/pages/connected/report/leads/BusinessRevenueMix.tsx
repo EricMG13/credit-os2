@@ -1,7 +1,10 @@
 import { PartDonut } from "@/components/chart/PartDonut";
+import { DeltaBadge } from "@/components/kit/DeltaBadge";
+import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import { displayNumber } from "@/utils/displayNumber";
 import { periodLabel } from "@/utils/periodLabel";
 import type { Table } from "../../publishedReport";
+import { changeSign, tone } from "../../signal";
 import { readBusinessMix, revenueMovement } from "./businessMix";
 import { LeadFigure, LeadGap, Trace } from "./parts";
 import { sourceOf, writtenTable } from "./written";
@@ -26,9 +29,28 @@ function MixGap({ children }: { children: string }) {
   return <p className="text-small text-text-secondary">{children}</p>;
 }
 
+/** A revenue growth as the kit badge: its text as written, its tone from the owner's revenue direction. */
+function GrowthBadge({ change }: { change: NonNullable<ReturnType<typeof revenueMovement>> }) {
+  // Sign and tone come from the written difference, not from the float growth.
+  const sign = changeSign(change.difference);
+  if (sign === null) return <span className="tabular-nums">{change.text}</span>;
+  const plain = change.text.replace(/^≈/u, "");
+  const props = deltaBadgeProps({
+    text: plain,
+    sign,
+    tone: tone("revenue", change.difference),
+  });
+  return (
+    <DeltaBadge
+      {...props}
+      text={change.text}
+      label={change.approximate ? `approximately ${props.label}` : props.label}
+    />
+  );
+}
+
 function SegmentGrowth({ segments, href }: { segments: Mix["segments"]; href: Href }) {
   const comparisons = segments.map((row) => ({ row, change: revenueMovement(row) }));
-  const scale = Math.max(1, ...comparisons.map(({ change }) => Math.abs(change?.growth ?? 0)));
   return (
     <section
       aria-label="Segment revenue growth"
@@ -40,23 +62,10 @@ function SegmentGrowth({ segments, href }: { segments: Mix["segments"]; href: Hr
           {comparisons.map(({ row, change }) => (
             <li
               key={row.line}
-              className="grid min-w-0 grid-cols-[minmax(96px,1fr)_minmax(56px,2fr)_auto_auto] items-center gap-2 border-b border-border-hairline py-1 text-small"
+              className="grid min-w-0 grid-cols-[minmax(96px,1fr)_auto_auto] items-center gap-2 border-b border-border-hairline py-1 text-small"
             >
               <span>{row.label}</span>
-              <span aria-hidden="true" className="relative h-2 rounded-sm bg-surface-subtle">
-                {change && change.growth !== 0 && (
-                  <span
-                    className={
-                      change.growth > 0
-                        ? "absolute left-1/2 h-full rounded-sm bg-better-mark"
-                        : "absolute right-1/2 h-full rounded-sm bg-worse-mark"
-                    }
-                    style={{ width: `${String((Math.abs(change.growth) / scale) * 50)}%` }}
-                  />
-                )}
-                <span className="absolute left-1/2 h-full border-l border-border-strong" />
-              </span>
-              <span className="text-right tabular-nums">{change?.text ?? "–"}</span>
+              <span className="text-right">{change ? <GrowthBadge change={change} /> : "–"}</span>
               <Trace href={href(row.line)} name={`${row.label} revenue growth`} />
             </li>
           ))}
@@ -148,7 +157,7 @@ export function BusinessRevenueMix({
           {total && (
             <span className="ml-3 inline-flex flex-wrap items-baseline gap-x-2 text-small text-text-secondary">
               <strong className="text-body text-text-primary">{moneyLabel(total.amount)}</strong>
-              {movement && <span>{movement.text}</span>}
+              {movement && <GrowthBadge change={movement} />}
             </span>
           )}
         </>

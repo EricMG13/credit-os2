@@ -1,10 +1,11 @@
 // Verbatim excerpts of a real CP-4 handoff (offline replay of an issuer run): the covenant headroom
 // chart table with its closing note, and the capacity register. Expected text is typed from it.
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { OutputEntry } from "../../publishedReport";
 import { legalPage } from "./legal.fixture";
 import { sectionsOf } from "./markdown.fixture";
+import { regionNamed } from "../regionQueries";
 
 afterEach(cleanup);
 
@@ -63,7 +64,7 @@ function real(): OutputEntry {
 
 it("marks thresholds with missing certified ratios and retains exact conditions", () => {
   render(legalPage(real()));
-  const tile = within(screen.getByRole("region", { name: "Covenant headroom" }));
+  const tile = within(regionNamed("Covenant headroom")); // G-6
   const rows = within(tile.getByRole("list", { name: "Covenant tests" })).getAllByRole("listitem");
   expect(rows).toHaveLength(3);
   expect(rows[0]?.querySelector("[data-threshold]")).not.toBeNull();
@@ -78,7 +79,7 @@ it("marks thresholds with missing certified ratios and retains exact conditions"
 
 it("shows the written grower and the unsupported legacy capacity and usage", () => {
   render(legalPage(real()));
-  const tile = within(screen.getByRole("region", { name: "Baskets and capacity" }));
+  const tile = within(regionNamed("Baskets and capacity")); // G-6
   expect(tile.getByText("Grower: greater of USD 250 million and 10% general EBITDA")).toBeVisible();
   expect(tile.getByText("$250m")).toBeVisible();
   expect(tile.getByText("10.0%")).toBeVisible();

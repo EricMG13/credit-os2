@@ -15,6 +15,7 @@ import {
   readinessWord,
   sourceReadiness,
 } from "./sourceReadinessData";
+import { regionNamed } from "../regionQueries";
 
 afterEach(cleanup);
 
@@ -397,7 +398,8 @@ describe("SourceReadinessLead", () => {
     expect(screen.getAllByText("Bounded limitations carried").length).toBeGreaterThan(0);
     expect(container.textContent).not.toContain("Key limitation");
     fireEvent.click(
-      within(screen.getByRole("region", { name: "Readiness by area" })).getByRole("button", {
+      within(regionNamed("Readiness by area")).getByRole("button", {
+        // G-6
         name: "Table",
       }),
     );
@@ -424,7 +426,7 @@ describe("SourceReadinessLead", () => {
   });
   it("carries a table view with every area, state and reason", () => {
     lead(readiness(FIVE));
-    const area = within(screen.getByRole("region", { name: "Readiness by area" }));
+    const area = within(regionNamed("Readiness by area")); // G-6
     fireEvent.click(area.getByRole("button", { name: "Table" }));
     const cells = [...area.getByRole("table").querySelectorAll("tbody tr")].map((row) =>
       [...row.querySelectorAll("th, td")].slice(0, 3).map((cell) => cell.textContent),
@@ -453,7 +455,10 @@ describe("SourceReadinessLead", () => {
         "Source dates",
         "Findings",
       ];
-      const slots = titles.map((name) => screen.getByRole("region", { name }));
+      // G-6: only the cards a handoff fills are drawn, each in its declared place.
+      const slots = titles
+        .filter((name) => screen.queryAllByRole("region", { name }).length > 0) // G-6
+        .map((name) => regionNamed(name)); // G-6
       for (const [index, current] of slots.entries()) {
         const next = slots[index + 1];
         if (next)
@@ -461,8 +466,7 @@ describe("SourceReadinessLead", () => {
             current.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING,
           ).toBeTruthy();
       }
-      expect(slots[0]).toHaveTextContent("–");
-      expect(slots[2]).toHaveTextContent("–");
+      expect(screen.queryByRole("region", { name: "Overall source readiness" })).toBeNull(); // G-6
       cleanup();
     }
   });
@@ -523,7 +527,8 @@ describe("SourceReadinessLead", () => {
       ),
     );
     expect(
-      within(screen.getByRole("region", { name: "Overall source readiness" })).getByText(
+      within(regionNamed("Overall source readiness")).getByText(
+        // G-6
         "for retrospective analysis",
       ),
     ).toBeVisible();
@@ -537,7 +542,7 @@ describe("SourceReadinessLead", () => {
   });
   it("draws the objective-level state and preserves its row in the trace table", () => {
     lead(entry("CP-0", [], [objectiveGate("`READY_WITH_LIMITATIONS` for the objective overall.")]));
-    const tile = screen.getByRole("region", { name: "Overall source readiness" });
+    const tile = regionNamed("Overall source readiness"); // G-6
     expect(within(tile).getByText("Ready with limitations")).toBeVisible();
     expect(within(tile).getByText("for the objective overall.")).toBeVisible();
     expect(screen.queryByRole("list", { name: "Readiness by area" })).toBeNull();
@@ -553,7 +558,7 @@ describe("SourceReadinessLead", () => {
     const source = readiness(FIVE);
     source.output.parseError = "unreadable";
     lead(source);
-    expect(screen.getByRole("region", { name: "Readiness by area" })).toHaveTextContent("–");
+    expect(screen.queryByRole("region", { name: "Readiness by area" })).toBeNull(); // G-6
     expect(screen.queryByRole("list", { name: "Readiness by area" })).toBeNull();
     expect(
       screen.getByText(/output could not be read into sections: unreadable/),
@@ -564,7 +569,7 @@ describe("SourceReadinessLead", () => {
     source.sections.push(...bottomLine("Not assessable: no filings were supplied."));
     source.output.state = { established: false, declared: null };
     lead(source);
-    expect(screen.getByRole("region", { name: "Readiness by area" })).toHaveTextContent("–");
+    expect(screen.queryByRole("region", { name: "Readiness by area" })).toBeNull(); // G-6
     expect(screen.queryByRole("list", { name: "Readiness by area" })).toBeNull();
     expect(screen.getByText(/no filings were supplied/)).toBeInTheDocument();
   });

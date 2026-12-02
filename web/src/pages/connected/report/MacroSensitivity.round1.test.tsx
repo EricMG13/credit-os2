@@ -1,56 +1,10 @@
 import { render, screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
-import type { OutputEntry, Section } from "../publishedReport";
+import type { Section } from "../publishedReport";
 import { MacroSensitivity, macroView } from "./MacroSensitivity";
+import { rateLadderEntry, table } from "./fixtures/rateLadder";
 
-function table(heading: string, headers: string[], rows: string[][], line: number): Section {
-  return {
-    heading,
-    level: 3,
-    line,
-    blocks: [
-      {
-        type: "table",
-        line: line + 1,
-        headers,
-        rows: rows.map((cells, i) => ({ line: line + 3 + i, cells })),
-      },
-    ],
-  };
-}
-
-const RATE_HEADS = [
-  "Shock",
-  "Rate shock",
-  "Added annual interest before hedges",
-  "Added annual interest after hedges",
-  "Cash interest after the shock",
-  "Interest coverage after the shock",
-  "Change in interest coverage",
-  "Free cash flow after the shock",
-  "Added interest as share of EBITDA",
-];
-
-function ladder(rows: string[][]): OutputEntry {
-  return {
-    output: { module: "CP-2E", id: "test", label: "Rates", sha256: "hash", href: "rates.md" },
-    selected: true,
-    sections: [
-      table(
-        "Sourced operands",
-        ["Operand", "Value", "Basis"],
-        [["Reporting currency", "USD", "Filing p.1"]],
-        1,
-      ),
-      table(
-        "Interest rate shock",
-        RATE_HEADS,
-        rows.map((cells) => [...cells, "", "", "", "", ""]),
-        10,
-      ),
-    ],
-  };
-}
+const ladder = (rows: string[][]) => rateLadderEntry("USD", rows);
 
 function drawLadder(rows: string[][]) {
   const data = macroView(ladder(rows));
@@ -72,7 +26,7 @@ it("C8-3: a ladder whose cells write USD 8.00m is labelled $m, not the bare curr
   const tile = drawLadder(
     shocks(["USD 8.00m", "USD 16.00m", "USD 24.00m"], ["USD 0.00m", "USD 4.00m", "USD 8.00m"]),
   );
-  expect(within(tile).getByRole("img")).toHaveAccessibleName(/in \$m: /);
+  expect(within(tile).getByRole("list")).toHaveAccessibleName(/in \$m: /); // G-14
   expect(within(tile).getByText("$m")).toBeVisible();
 });
 
@@ -83,12 +37,12 @@ it("C8-3: USD 8.00 million is recognised too", () => {
       ["USD 0.00 million", "USD 4.00 million", "USD 8.00 million"],
     ),
   );
-  expect(within(tile).getByRole("img")).toHaveAccessibleName(/in \$m: /);
+  expect(within(tile).getByRole("list")).toHaveAccessibleName(/in \$m: /); // G-14
 });
 
 it("C8-3: cells with no magnitude keep the currency", () => {
   const tile = drawLadder(shocks(["8.00", "16.00", "24.00"], ["0.00", "4.00", "8.00"]));
-  expect(within(tile).getByRole("img")).toHaveAccessibleName(/in USD: /);
+  expect(within(tile).getByRole("list")).toHaveAccessibleName(/in USD: /); // G-14
 });
 
 it("C8-4: the ladder's accessible name carries the drawn text of a source-citing cell", () => {
@@ -98,7 +52,7 @@ it("C8-4: the ladder's accessible name carries the drawn text of a source-citing
       ["Not supplied: see funding-agreement.pdf p.12", "4.00", "8.00"],
     ),
   );
-  const name = within(tile).getByRole("img").getAttribute("aria-label") ?? "";
+  const name = within(tile).getByRole("list").getAttribute("aria-label") ?? ""; // G-14
   expect(name).not.toMatch(/funding-agreement\.pdf|p\.12/);
   expect(name).toMatch(/\+100 bp: before hedges 8\.00, after hedges /);
 });

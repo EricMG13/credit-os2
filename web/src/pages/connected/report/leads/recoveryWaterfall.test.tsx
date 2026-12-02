@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { markdownHandoff } from "./lead.fixture";
 import { recoveryPage } from "./recovery.fixture";
+import { regionNamed } from "../regionQueries";
 
 afterEach(cleanup);
 
@@ -33,7 +34,7 @@ function page(markdown = REGISTER) {
   return render(recoveryPage(markdownHandoff("CP-4C", markdown)));
 }
 
-const allocation = () => screen.getByRole("region", { name: "Value allocation" });
+const allocation = () => regionNamed("Value allocation"); // G-6
 
 it("names the written scenario when no case switch is needed", () => {
   page(

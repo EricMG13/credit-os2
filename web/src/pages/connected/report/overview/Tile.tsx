@@ -90,7 +90,7 @@ export function Tile({
     <section
       id={id}
       tabIndex={id === undefined ? undefined : -1}
-      aria-label={label}
+      aria-label={label || undefined}
       data-tone={tone}
       className={cx(
         "cs-report-tile flex min-w-0 flex-col gap-4 rounded-ds-lg border p-5 sm:p-6",

@@ -1,17 +1,12 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { OutputEntry, PublishedRun, Section, Snapshot } from "../publishedReport";
 import type { ReportView } from "../reportView";
 import { Modules } from "./Modules";
+import { text } from "./fixtures/blocks";
 
 afterEach(cleanup);
 
-const text = (line: number, value: string) => ({
-  type: "text" as const,
-  line,
-  end: line,
-  text: value,
-});
 const sections: Section[] = [
   { heading: "Findings", level: 2, line: 1, blocks: [] },
   {
@@ -43,7 +38,7 @@ function draw(pathway: string) {
 it("names CP-L10 by the credit screening pathway's own name in the module's findings", () => {
   draw("credit_screening");
   const findings = screen.getByRole("region", { name: "Findings" });
-  fireEvent.click(within(findings).getByText("Key findings", { selector: "summary" }));
+  // C-S2-I2: a lead-less paragraph is drawn in full, no summary to open
   expect(within(findings).getByText("Credit screening flags cover.")).toBeVisible();
   expect(screen.getByText("Credit screening sets the screen.")).toBeVisible();
   expect(screen.queryByText(/Short credit snapshot/)).toBeNull();
@@ -51,6 +46,6 @@ it("names CP-L10 by the credit screening pathway's own name in the module's find
 
 it("keeps the default name on another pathway", () => {
   draw("lite");
-  fireEvent.click(screen.getByText("Key findings", { selector: "summary" }));
+  // C-S2-I2: a lead-less paragraph is drawn in full, no summary to open
   expect(screen.getByText("Short credit snapshot flags cover.")).toBeVisible();
 });

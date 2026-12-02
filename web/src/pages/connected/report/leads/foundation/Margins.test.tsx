@@ -90,3 +90,77 @@ it("collapses wholly absent margin rows and preserves their table on demand", ()
   expect(disclosure).toHaveAttribute("open");
   expect(scope.getByRole("row", { name: /Operating margin/ })).toBeVisible();
 });
+
+// G-28 fix round 1: a chosen kind keeps every column of that kind, and the change compares only
+// the two latest that are adjacent for it. Expected values are written by hand.
+import { readMargins } from "./Margins";
+
+const KPI = ["KPI Category", "Metric Name"];
+
+it("Quarter keeps both consecutive quarters and draws their change as QoQ", () => {
+  const input = withMargins(
+    [...KPI, "Q2 2025", "Q3 2025"],
+    [["Margin", "Gross margin", "40.00%", "60.00%"]],
+  );
+  const data = readMargins({ entry: input }, "Quarter");
+  expect(data?.periods).toEqual(["Q2 2025", "Q3 2025"]);
+  expect(data?.comparator).toBe("QoQ");
+  expect(data?.rows[0]?.exact).toBe("20.00");
+});
+
+it("Quarter spans the year end: Q4 2024 to Q1 2025 is a QoQ change", () => {
+  const input = withMargins(
+    [...KPI, "Q4 2024", "Q1 2025"],
+    [["Margin", "Gross margin", "50.00%", "55.00%"]],
+  );
+  const data = readMargins({ entry: input }, "Quarter");
+  expect(data?.periods).toEqual(["Q4 2024", "Q1 2025"]);
+  expect(data?.comparator).toBe("QoQ");
+  expect(data?.rows[0]?.exact).toBe("5.00");
+});
+
+it("Quarter with the same quarter a year apart draws both columns and labels the change YoY", () => {
+  const input = withMargins(
+    [...KPI, "Q3 2024", "Q3 2025"],
+    [["Margin", "Gross margin", "40.00%", "60.00%"]],
+  );
+  const data = readMargins({ entry: input }, "Quarter");
+  expect(data?.periods).toEqual(["Q3 2024", "Q3 2025"]);
+  expect(data?.comparator).toBe("YoY");
+  expect(data?.rows[0]?.exact).toBe("20.00");
+});
+
+it("Quarter with quarters neither adjacent nor a year apart draws both and no change column", () => {
+  const input = withMargins(
+    [...KPI, "Q1 2025", "Q3 2025"],
+    [["Margin", "Gross margin", "40.00%", "60.00%"]],
+  );
+  const data = readMargins({ entry: input }, "Quarter");
+  expect(data?.periods).toEqual(["Q1 2025", "Q3 2025"]);
+  expect(data?.comparator).toBeNull();
+  expect(data?.rows[0]?.exact).toBeNull();
+});
+
+it("FY and LTM stay year on year, one kind each", () => {
+  const input = withMargins(
+    [...KPI, "FY2023", "FY2024", "LTM Dec-2024"],
+    [["Margin", "Gross margin", "40.00%", "60.00%", "62.00%"]],
+  );
+  const fy = readMargins({ entry: input }, "FY");
+  expect(fy?.periods).toEqual(["FY2023", "FY2024"]);
+  expect(fy?.comparator).toBe("YoY");
+  const ltm = readMargins({ entry: input }, "LTM");
+  expect(ltm?.periods).toEqual(["LTM Dec-2024"]);
+  expect(ltm?.comparator).toBe("YoY");
+  expect(ltm?.rows[0]?.exact).toBeNull();
+});
+
+it("S3-T9b: a chosen FY keeps the latest period form only, as the annual view does", () => {
+  const input = withMargins(
+    [...KPI, "FY2023", "FY2024", "CY2024"],
+    [["Margin", "Gross margin", "40.00%", "60.00%", "61.00%"]],
+  );
+  const fy = readMargins({ entry: input }, "FY");
+  // The latest column is CY2024, so its form is the one kept: FY2023 and FY2024 are not set beside it.
+  expect(fy?.periods).toEqual(["CY2024"]);
+});

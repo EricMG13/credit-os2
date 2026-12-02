@@ -134,3 +134,27 @@ it.each([undefined, "Unreadable handoff"])(
     expect(screen.queryByRole("button", { name: /Show sources/ })).toBeNull();
   },
 );
+
+it.each([
+  ["High", "green"],
+  ["Medium", "amber"],
+  ["Low", "red"],
+  ["Insufficient Information", "grey"],
+])("draws the %s confidence mark in the %s pastel role", (band, role) => {
+  const { entry, run, snapshot } = fixture();
+  entry.output.confidence = { value: 50, band };
+  render(
+    <ReportFindings
+      snapshot={snapshot}
+      run={run}
+      entry={entry}
+      entryIndex={0}
+      moduleConfidence={<p>Module confidence</p>}
+    />,
+  );
+  const box = within(screen.getByRole("group", { name: "Confidence score" }))
+    .getByText("Confidence")
+    .closest("div");
+  expect(box).toHaveClass(`bg-pastel-${role}-fill`, `text-pastel-${role}-ink`);
+  expect(box?.className).not.toMatch(/(^|\s)bg-brand-/);
+});

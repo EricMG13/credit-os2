@@ -2,7 +2,7 @@ import { cx } from "@/utils/cx";
 import { DeltaBadge } from "@/components/kit/DeltaBadge";
 import { Slope } from "../../overview/marks";
 import { Figure, GapNote } from "../../overview/Tile";
-import { FigureTile, GapTile } from "../kit/LeadFrame";
+import { CardFigureTile, CardGapTile } from "../parts";
 import {
   Dumbbell,
   GapSlot,
@@ -596,13 +596,13 @@ export function EarningsDebtTile({
   const data = !keepLeverage && read ? { ...read, leverage: null } : read;
   if (!data)
     return (
-      <GapTile span={12} label={LABEL} kicker={LABEL}>
+      <CardGapTile span={12} label={LABEL} kicker={LABEL}>
         {figureGap(lead.entry, "earnings") ?? ""}
-      </GapTile>
+      </CardGapTile>
     );
   const labels = data.periods.map((period) => period.label);
   return (
-    <FigureTile
+    <CardFigureTile
       props={lead}
       span={12}
       label={LABEL}
@@ -647,6 +647,6 @@ export function EarningsDebtTile({
           {absentText(data)}
         </p>
       )}
-    </FigureTile>
+    </CardFigureTile>
   );
 }

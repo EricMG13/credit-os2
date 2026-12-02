@@ -69,3 +69,13 @@ it("keeps the default head's title style and gives the small head the asked leve
   );
   expect(screen.getByRole("heading", { level: 2, name: "Runs" })).toHaveClass("text-small");
 });
+
+it("draws no aria-label and no named region for an empty label", () => {
+  const { container } = render(
+    <Tile span={4} label="" head="small">
+      <p>Body</p>
+    </Tile>,
+  );
+  expect(container.querySelector("[aria-label]")).toBeNull();
+  expect(screen.queryByRole("region")).toBeNull();
+});
