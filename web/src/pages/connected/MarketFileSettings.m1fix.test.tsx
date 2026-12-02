@@ -91,6 +91,8 @@ async function loaded() {
   await waitFor(() => {
     expect(screen.queryByText(/Loading/)).toBeNull();
   });
+  // The mapping row is drawn after the heading; wait for it so a loaded page is a drawn one.
+  await screen.findAllByRole("button", { name: /\bL1\b/ });
 }
 function press(element: Element) {
   const pointer = { button: 0, pointerType: "mouse", pointerId: 1 };
