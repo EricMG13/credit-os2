@@ -291,7 +291,16 @@ def _period_cells_ok(section: dict[str, Any], table: dict[str, Any]) -> bool:
             and all(map(MONEY_UNIT.fullmatch, stated))
             and all(STATED_GAP.match(c) or PLAIN_AMOUNT.fullmatch(c) for _, c in values)
         )
-    return not fixed or all(
+    if not fixed:  # Any other Period table: plain amounts or gaps, in one unit across stated cells.
+        values = [
+            (r["cells"][-2], r["cells"][c])
+            for r in table["rows"]
+            for c in _value_columns(heading, table["headers"])
+        ]
+        return len({u for u, c in values if not STATED_GAP.match(c)}) <= 1 and all(
+            STATED_GAP.match(c) or PLAIN_AMOUNT.fullmatch(c) for _, c in values
+        )
+    return all(
         STATED_GAP.match(c) or (PLAIN_AMOUNT.fullmatch(c) and r["cells"][-2] == "US$m")
         for r in table["rows"]
         for c in (r["cells"][i] for i in _value_columns(heading, table["headers"]))
