@@ -1,0 +1,24 @@
+"""q1-hostile: prohibited_issues is evaded by whitespace runs and invisible characters inside a phrase.
+Oracle: F-V4-02 (CP-1A/CP-2/CP-4/CP-6 stay descriptive; docs/rulings/2026-11-25-deliverables-and-recommendations.md).
+Expected values are literals: each text states a prohibited conclusion, so >= 1 issue (expected 1)."""
+import sys
+from deploy_vii.business_context import prohibited_issues
+
+CASES = {
+    "double space": "top  quartile of its peers",
+    "newline wrap": "expected\nrecovery is 80 percent",
+    "zero-width space": "we rec​ommend buying the notes",
+    "soft hyphen": "the bonds are over­weight",
+    "non-breaking hyphen": "best‑in‑class liquidity",
+    "tab": "peer\tranking",
+}
+bad = []
+for label, text in CASES.items():
+    issues = prohibited_issues("x", text)
+    # the "we recommend" case also hits 'buying'; require at least one issue for every text
+    if len(issues) < 1:
+        bad.append(label)
+    print(f"{label!r}: {len(issues)} issue(s) (expected >= 1)")
+if bad:
+    print("EVADED:", bad)
+    sys.exit(1)

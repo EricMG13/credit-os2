@@ -1,0 +1,21 @@
+"""q1-hostile: parse_threshold reads a decimal split by an invisible character or space as a
+different number (the figure after the split is read alone). Oracle: F-V4-29 (threshold is the
+number the clause writes, never shifted). Expected literals from the clause text."""
+import sys
+from decimal import Decimal
+from deploy_vii.cp4_legal import parse_threshold
+
+CASES = [  # (text, unit, expected value as the clause reads, or None = refuse; never a different number)
+    ("not exceed 5​.0x", "multiple", {Decimal("5.0"), None}),
+    ("not exceed 4​.50 to 1.00", "multiple", {Decimal("4.50"), None}),
+    ("at least 12​.5%", "percent", {Decimal("12.5"), None}),
+    ("at least 12﻿.5%", "percent", {Decimal("12.5"), None}),
+    ("not exceed 5⁠.0x", "multiple", {Decimal("5.0"), None}),
+]
+bad = False
+for text, unit, allowed in CASES:
+    value, reason = parse_threshold(text, unit)
+    ok = value in allowed
+    print(f"{text!r}: got {value} (allowed {sorted(map(str, filter(None, allowed)))} or refusal) {'ok' if ok else 'WRONG'}")
+    bad |= not ok
+sys.exit(1 if bad else 0)
