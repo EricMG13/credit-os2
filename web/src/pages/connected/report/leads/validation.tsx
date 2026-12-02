@@ -230,7 +230,7 @@ function IssueList({
   const empty = emptyRegisters(found);
   return (
     <div className="flex flex-col gap-3">
-      {empty && <p className="text-small text-text-secondary">{empty}</p>}
+      {empty && <p className="text-small text-text-small-strong">{empty}</p>}
       {found.groups.length > 0 && (
         <ul className="flex flex-col gap-4" aria-label="Issues and dispositions">
           {found.groups.map((group) => (
@@ -261,7 +261,7 @@ function IssueList({
                         {issueWords(issue.text) ?? "Not stated"}
                       </p>
                       {issueWords(issue.why) && (
-                        <p className="text-caption text-text-secondary text-pretty wrap-anywhere">
+                        <p className="text-caption text-text-small-strong text-pretty wrap-anywhere">
                           {issueWords(issue.why)}
                         </p>
                       )}
@@ -433,7 +433,7 @@ function clearanceSlot(props: LeadProps): ModuleSlotContent {
           <dl className="flex flex-wrap gap-x-6 gap-y-2">
             {counts.map(({ severity, value }) => (
               <div key={severity} className="flex items-center gap-2">
-                <dt className="text-small text-text-secondary">{severity}</dt>
+                <dt className="text-small text-text-small-strong">{severity}</dt>
                 <dd className="text-small font-medium text-text-primary tabular-nums">{value}</dd>
               </div>
             ))}
@@ -447,7 +447,7 @@ function clearanceSlot(props: LeadProps): ModuleSlotContent {
               {integrity.map((item) => (
                 <li
                   key={item.line}
-                  className="flex min-h-8 min-w-0 items-center gap-2 rounded-ds-sm bg-surface-subtle px-3 py-1 text-caption text-text-secondary"
+                  className="flex min-h-8 min-w-0 items-center gap-2 rounded-ds-sm bg-surface-subtle px-3 py-1 text-caption text-text-small-strong"
                   data-module-result={item.result}
                 >
                   <StatusMark shape={item.shape} />
@@ -486,23 +486,23 @@ function ClearanceStatus({
         </div>
       </div>
       {verdict.evaluated && (
-        <p className="text-caption text-text-secondary wrap-anywhere">
+        <p className="text-caption text-text-small-strong wrap-anywhere">
           Evaluated set: {verdict.evaluated.text}
         </p>
       )}
       {verdict.notEvaluated && (
-        <p className="text-caption text-text-secondary wrap-anywhere">
+        <p className="text-caption text-text-small-strong wrap-anywhere">
           Not evaluated: {verdict.notEvaluated.text}
         </p>
       )}
       {verdict.limit && (
-        <p className="text-caption text-text-secondary text-pretty wrap-anywhere">
+        <p className="text-caption text-text-small-strong text-pretty wrap-anywhere">
           {verdict.limit.text}
         </p>
       )}
       {verdict.after && (
         <div className="flex max-w-[72ch] items-start gap-3">
-          <p className="min-w-0 text-small text-text-secondary text-pretty wrap-anywhere">
+          <p className="min-w-0 text-small text-text-small-strong text-pretty wrap-anywhere">
             {verdict.after.text}
           </p>
           <Trace href={href(verdict.after.line)} name="the clearance note" />
@@ -534,7 +534,7 @@ function remediationSlot(props: LeadProps): ModuleSlotContent {
           trace={<Trace href={leadHref(props)(gaps.line)} name="the gap action register" />}
           className="cs-mod-card"
         >
-          <p className="text-small text-text-secondary">No gap actions are listed.</p>
+          <p className="text-small text-text-small-strong">No gap actions are listed.</p>
         </Tile>
       ),
     };
@@ -619,7 +619,7 @@ function RemediationTile({ lead, line, list }: { lead: LeadProps; line: number; 
                 </p>
               )}
               {Array.isArray(issue.affected) && issue.affected.length > 0 && (
-                <p className="text-caption text-text-secondary wrap-anywhere">
+                <p className="text-caption text-text-small-strong wrap-anywhere">
                   Affects: {issue.affected.join(", ")}
                 </p>
               )}

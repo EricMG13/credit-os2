@@ -169,7 +169,7 @@ export function Disclosure({
 export function Notes({ notes }: { notes: readonly ReactNode[] }) {
   if (!notes.length) return null;
   return (
-    <ul className="flex flex-col gap-1.5 border-t border-border-hairline pt-3 text-caption text-text-secondary">
+    <ul className="flex flex-col gap-1.5 border-t border-border-hairline pt-3 text-caption text-text-small-strong">
       {notes.map((note, at) => (
         <li key={at} className="wrap-anywhere">
           {note}
@@ -771,7 +771,7 @@ function MapDrawing({ edges, tones }: { edges: readonly Edge[]; tones?: EdgeTone
           <span
             key={route.key}
             data-route
-            className="absolute flex w-32 -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-0.5 bg-surface-card px-1 text-center text-caption leading-tight text-text-secondary"
+            className="absolute flex w-32 -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-0.5 bg-surface-card px-1 text-center text-caption leading-tight text-text-small-strong"
             style={{ left: route.x, top: route.y }}
           >
             <EdgeWords edge={route.edge} tone={toneOf(tones, route.edge)} />
@@ -851,7 +851,7 @@ export function NodeList({
                       key={edge.line}
                       className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5"
                     >
-                      <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-small text-text-secondary">
+                      <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-small text-text-small-strong">
                         <span aria-hidden="true" className={glyph}>
                           →
                         </span>
@@ -870,7 +870,7 @@ export function NodeList({
                     <li key={edge.line} className="flex min-w-0 flex-col gap-1.5 pl-3">
                       <span
                         className={cx(
-                          "flex flex-wrap items-baseline gap-x-2 gap-y-0.5 pl-3 text-small text-text-secondary",
+                          "flex flex-wrap items-baseline gap-x-2 gap-y-0.5 pl-3 text-small text-text-small-strong",
                           tone
                             ? cx("border-l-2", EDGE_CLASS[tone].rule)
                             : "border-l border-connector",
@@ -1002,7 +1002,7 @@ export function DatedList({
             <Published text={item.published} />
           </span>
           {item.relevance && (
-            <span className="text-caption wrap-anywhere text-text-secondary">{item.relevance}</span>
+            <span className="text-caption wrap-anywhere text-text-small-strong">{item.relevance}</span>
           )}
         </span>
       </li>
@@ -1027,7 +1027,7 @@ export function DatedList({
       )}
       {unplaced.length > 0 && (
         <div className="flex min-w-0 flex-col gap-1 border-t border-border-hairline pt-2">
-          <p className="text-caption text-text-secondary">
+          <p className="text-caption text-text-small-strong">
             {`This page could not place ${String(unplaced.length)} of the ${String(total)} dated rows:`}
           </p>
           <ul aria-label={`${label}, rows not placed by date`} className="flex flex-col">
