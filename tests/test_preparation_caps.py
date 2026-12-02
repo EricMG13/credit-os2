@@ -27,13 +27,24 @@ LIMIT = 32_767
 ONE = datetime(2026, 12, 2, tzinfo=UTC)
 
 
-def workbook(rows: str, *, shared: list[str] | None = None, sheets: int = 1) -> bytes:
+def workbook(  # noqa: PLR0913 - one builder for every probe
+    rows: str,
+    *,
+    shared: list[str] | None = None,
+    sheets: int = 1,
+    name: str = "S",
+    head: str = "",
+    tail: str = "",
+    styles: str | None = None,
+    same_part: bool = False,
+) -> bytes:
     """A minimal workbook whose every sheet holds `rows` (XML of `<row>` elements)."""
     names = "".join(
-        f"<sheet name='S{n}' sheetId='{n}' r:id='rId{n}'/>" for n in range(1, sheets + 1)
+        f"<sheet name='{name}{n}' sheetId='{n}' r:id='rId{n}'/>" for n in range(1, sheets + 1)
     )
     rels = "".join(
-        f"<Relationship Id='rId{n}' Type='ws' Target='worksheets/sheet{n}.xml'/>"
+        f"<Relationship Id='rId{n}' Type='ws' "
+        f"Target='worksheets/sheet{1 if same_part else n}.xml'/>"
         for n in range(1, sheets + 1)
     )
     buffer = BytesIO()
@@ -48,11 +59,13 @@ def workbook(rows: str, *, shared: list[str] | None = None, sheets: int = 1) -> 
         for n in range(1, sheets + 1):
             parts.writestr(
                 f"xl/worksheets/sheet{n}.xml",
-                f"<worksheet {MAIN}><sheetData>{rows}</sheetData></worksheet>",
+                f"<worksheet {MAIN}>{head}<sheetData>{rows}</sheetData>{tail}</worksheet>",
             )
         if shared is not None:
             items = "".join(f"<si><t>{text}</t></si>" for text in shared)
             parts.writestr("xl/sharedStrings.xml", f"<sst {MAIN}>{items}</sst>")
+        if styles is not None:
+            parts.writestr("xl/styles.xml", f"<styleSheet {MAIN}>{styles}</styleSheet>")
     return buffer.getvalue()
 
 
@@ -210,3 +223,154 @@ def test_market_file_refuses_with_market_file_error(
     path.write_bytes(over_cap(monkeypatch))
     with pytest.raises(MarketFileError, match="could not be parsed"):
         market_file.read_market_file(path)
+
+
+# --- review round 1 ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("empty", ["<v/>", "<v></v>"])
+def test_an_empty_value_element_is_an_absent_cache(empty: str):
+    raw = workbook(f"<row r='1'><c r='A1'><f>BDP(B1)</f>{empty}</c></row>")
+    span = xlsx_content(raw).spans[0]
+    assert span.cached_value is None
+    assert span.text == "Formula: BDP(B1)\nStored cache: [absent]"
+
+
+def test_the_refresh_check_still_refuses_a_formula_with_an_empty_value_element():
+    from deploy_workflow import sector_rv_refresh as srv
+
+    def text(ref: str, value: str) -> str:
+        return inline(ref, value)
+
+    head = "<row r='1'>" + "".join(
+        text(f"{c}1", v) for c, v in zip("ABCD", ("Company", "Bloomberg ID", "FIGI", "Bid"))
+    )
+    body = (
+        "</row><row r='2'>"
+        + text("A2", "Aster Co")
+        + text("B2", "AST 5 01/01/30 Corp")
+        + text("C2", "BBG000000001")
+        + "<c r='D2'><f>BDP(B2,\"PX_BID\")</f><v/></c></row>"
+    )
+    sha, error, _, _ = srv._verify_output_content(workbook(head + body, name="RV"), "0" * 64)
+    assert sha is None
+    assert error is not None and "has no cached value" in error
+
+
+def test_elements_are_counted_before_a_part_is_parsed(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(preparation, "MAX_ELEMENTS", 40)
+    parsed: list[str] = []
+    real = preparation.ET.fromstring
+    monkeypatch.setattr(preparation.ET, "fromstring", lambda t: parsed.append(t) or real(t))
+    with pytest.raises(ValueError, match="structure exceeds"):
+        xlsx_content(workbook("<row r='1'/>" * 60))
+    assert all("<row" not in text for text in parsed)
+
+
+def test_elements_outside_the_cells_count_too(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(preparation, "MAX_ELEMENTS", 40)
+    with pytest.raises(ValueError, match="structure exceeds"):
+        xlsx_content(workbook("", tail="<mergeCells>" + "<x/>" * 60 + "</mergeCells>"))
+
+
+def test_the_shared_string_count_is_capped(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(preparation, "MAX_CELLS", 3)
+    with pytest.raises(ValueError, match="shared strings"):
+        xlsx_content(workbook("<row r='1'/>", shared=["a"] * 4))
+    assert xlsx_content(workbook("<row r='1'/>", shared=["a"] * 3)).spans == ()
+
+
+def test_merged_ranges_count_as_cells(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(preparation, "MAX_CELLS", 5)
+    merged = "<mergeCells>" + "<mergeCell ref='A1'/>" * 6 + "</mergeCells>"
+    with pytest.raises(ValueError, match="cell count"):
+        xlsx_content(workbook("<row r='1'/>", tail=merged))
+
+
+def test_comments_count_as_cells_and_their_text_as_characters(monkeypatch: pytest.MonkeyPatch):
+    def part(count: int, text: str) -> bytes:
+        items = "".join(
+            f"<comment ref='A{n}'><text><t>{text}</t></text></comment>" for n in range(1, count + 1)
+        )
+        body = f"<comments {MAIN}><authors/><commentList>{items}</commentList></comments>"
+        buffer = BytesIO(workbook("<row r='1'/>"))
+        with zipfile.ZipFile(buffer, "a") as parts:
+            parts.writestr("xl/comments1.xml", body)
+        return buffer.getvalue()
+
+    monkeypatch.setattr(preparation, "MAX_CELLS", 5)
+    with pytest.raises(ValueError, match="cell count"):
+        xlsx_content(part(6, "x"))
+    monkeypatch.setattr(preparation, "MAX_CELLS", 100)
+    monkeypatch.setattr(preparation, "MAX_TEXT_CHARS", 10)
+    with pytest.raises(ValueError, match="text exceeds"):
+        xlsx_content(part(3, "xxxx"))
+
+
+def test_a_sheet_name_over_excels_limit_is_refused():
+    assert len(xlsx_content(workbook("<row r='1'/>", name="a" * 30)).coverage) == 1
+    with pytest.raises(ValueError, match="sheet name"):
+        xlsx_content(workbook("<row r='1'/>", name="a" * 31))
+
+
+def test_a_number_format_code_over_255_characters_is_refused():
+    def styles(code: str) -> str:
+        return f"<numFmts><numFmt numFmtId='164' formatCode='{code}'/></numFmts>"
+
+    xlsx_content(workbook("<row r='1'/>", styles=styles("0" * 255)))
+    with pytest.raises(ValueError, match="255"):
+        xlsx_content(workbook("<row r='1'/>", styles=styles("0" * 256)))
+
+
+def test_a_comment_author_over_255_characters_is_refused():
+    def part(author: str) -> bytes:
+        body = (
+            f"<comments {MAIN}><authors><author>{author}</author></authors><commentList>"
+            "<comment ref='A1'><text><t>x</t></text></comment></commentList></comments>"
+        )
+        buffer = BytesIO(workbook("<row r='1'/>"))
+        with zipfile.ZipFile(buffer, "a") as parts:
+            parts.writestr("xl/comments1.xml", body)
+        return buffer.getvalue()
+
+    assert xlsx_content(part("a" * 255)).spans[0].note == "a" * 255
+    with pytest.raises(ValueError, match="255"):
+        xlsx_content(part("a" * 256))
+
+
+def test_more_columns_than_excel_has_are_refused():
+    cols = "<cols>" + "<col min='1' max='1'/>" * 16_385 + "</cols>"
+    with pytest.raises(ValueError, match="column"):
+        xlsx_content(workbook("<row r='1'/>", head=cols))
+
+
+def test_hidden_columns_are_found_from_ranges_built_once():
+    cols = (
+        "<cols><col min='2' max='3' hidden='1'/><col min='5' max='5' hidden='true'/>"
+        "<col min='7' max='7'/><col min='3' max='4' hidden='1'/></cols>"
+    )
+    cells = "".join(f"<c r='{c}1'/>" for c in "ABCDEFG")
+    spans = xlsx_content(workbook(f"<row r='1'>{cells}</row>", head=cols)).spans
+    assert [span.hidden for span in spans] == [False, True, True, True, True, False, False]
+
+
+@pytest.mark.parametrize("stated", ["A" * 4 + "1", "A1" + "1" * 7, "A", "1", "A1:B2", "A-1", "ß1"])
+def test_a_malformed_cell_reference_is_refused(stated: str):
+    with pytest.raises(ValueError, match="cell reference"):
+        xlsx_content(workbook(f"<row r='1'><c r='{stated}'/></row>"))
+
+
+@pytest.mark.parametrize("stated", ["x", "-1", "12345678", pytest.param("1" * 5000, id="long")])
+def test_a_malformed_row_number_is_refused(stated: str):
+    with pytest.raises(ValueError, match="row number"):
+        xlsx_content(workbook(f"<row r='{stated}'><c/></row>"))
+
+
+def test_well_formed_references_are_read():
+    raw = workbook("<row r='9999999'><c r='XFD9999999'/><c r='a1'/></row>")
+    assert [s.locator for s in xlsx_content(raw).spans] == ["sheet:S1!XFD9999999", "sheet:S1!a1"]
+
+
+def test_a_worksheet_part_referenced_twice_is_refused():
+    with pytest.raises(ValueError, match="more than once"):
+        xlsx_content(workbook("<row r='1'/>", sheets=2, same_part=True))
