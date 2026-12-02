@@ -21,9 +21,7 @@ function kindOf(label: string, written: string | null | undefined): Kind | null 
   return null;
 }
 
-export function periodKinds(
-  periods: readonly { label: string; kind?: string | null }[],
-): Kind[] {
+export function periodKinds(periods: readonly { label: string; kind?: string | null }[]): Kind[] {
   const held = new Set(periods.map((p) => kindOf(p.label, p.kind)));
   return ORDER.filter((kind) => held.has(kind));
 }
