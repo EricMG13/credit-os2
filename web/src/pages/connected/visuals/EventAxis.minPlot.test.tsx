@@ -86,3 +86,72 @@ it("OI-3: a period label that fits neither inside nor beside its bar is drawn wh
   const lane = screen.getByRole("group", { name: "Scheduled lane" });
   expect(lane.style.height).toBe("152px");
 });
+
+const NAME = "Refinancing of the term loan";
+const at = (date: string) => Date.parse(`${date}T00:00:00Z`);
+const record = (index: number, over: Record<string, unknown>) =>
+  ({ ...events[0], index, ...over }) as unknown as EventRecord;
+const mark = (index: number, date: string, event: string) =>
+  record(index, { date, precision: "day", event, from: at(date), to: at(date) });
+const quarter = (index: number) =>
+  record(index, {
+    date: "2026-Q4",
+    precision: "quarter",
+    event: NAME,
+    from: at("2026-10-01"),
+    to: at("2026-12-31"),
+  });
+
+/** Where each drawn label sits as [row, left, right] in the default-floor plot (560px in jsdom). */
+function drawn() {
+  return screen.getAllByRole("button").map((button) => {
+    const label = button.querySelector<HTMLElement>("[data-event-label]");
+    const side = label?.dataset.labelSide;
+    const wide = Math.ceil(
+      (label?.querySelector(".font-mono")?.textContent.length ?? 0) * 7.4 +
+        6 +
+        (label?.querySelector(".truncate")?.textContent.length ?? 0) * 7.2,
+    );
+    const start = (Number.parseFloat(button.style.left) / 100) * FALLBACK;
+    const row =
+      Math.round((Number.parseFloat(button.style.top) - 4) / 48) + (side === "below" ? 1 : 0);
+    const left =
+      side === "left"
+        ? start - 22 - 6 - wide
+        : side === "below"
+          ? start + Number.parseFloat(label?.style.marginLeft ?? "0")
+          : start + (side === "right" ? 22 + 6 : 0);
+    return { side, row, left, right: left + wide, button };
+  });
+}
+const FALLBACK = 560;
+
+it("OI-3: at the default floor a period whose label fits 60-99% inside its bar is drawn whole below, overlapping nothing", () => {
+  // Bar 200px of 560: its label (about 260px) neither fits inside (190px) nor beside it.
+  render(
+    <EventAxis
+      {...props}
+      events={[mark(0, "2026-07-24", "A"), quarter(1), mark(2, "2027-04-08", "B")]}
+    />,
+  );
+  const plot = screen.getByTestId("event-axis").firstElementChild;
+  expect(plot).toHaveClass("min-w-[720px]");
+  const items = drawn();
+  const bar = items.find(({ button }) => button.getAttribute("aria-label")?.startsWith(NAME));
+  expect(bar?.side).toBe("below");
+  const label = bar?.button.querySelector("[data-event-label]");
+  expect(label).toHaveTextContent(NAME);
+  items.forEach((a, i) => {
+    items.slice(i + 1).forEach((b) => {
+      if (a.row === b.row) expect(a.left >= b.right || b.left >= a.right).toBe(true);
+    });
+  });
+});
+
+it("OI-3: a period whose label fits fully inside its bar is unchanged: inside, on its row", () => {
+  render(<EventAxis {...props} events={[quarter(0), mark(1, "2027-03-22", "B")]} />);
+  const bar = drawn().find(({ button }) => button.getAttribute("aria-label")?.startsWith(NAME));
+  expect(bar?.side).toBe("inside");
+  expect(bar?.button.style.top).toBe("4px");
+  expect(screen.getByRole("group", { name: "Scheduled lane" }).style.height).toBe("56px");
+});
