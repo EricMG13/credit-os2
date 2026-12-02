@@ -139,7 +139,7 @@ def _texts(answer: Answer) -> list[str]:
     return [text for text in found if text]
 
 
-def _language_issues(answer: Answer) -> list[ReviewIssue]:
+def language_issues(answer: Answer) -> list[ReviewIssue]:
     qid = answer.question_id
     texts = _texts(answer)
     issues = [
@@ -330,7 +330,7 @@ def research_issues(
         issues += _completeness_issues(answer)
         issues += _citation_issues(answer, held)
         issues += _independence_issues(answer, family_of)
-        issues += _language_issues(answer)
+        issues += language_issues(answer)
     claim_ids = [claim.claim_id for answer in submission.answers for claim in answer.claims]
     issues += [
         ReviewIssue(_owner_of(submission, claim_id), f"claim_id {claim_id} appears twice")

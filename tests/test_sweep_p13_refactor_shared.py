@@ -57,3 +57,15 @@ def test_one_atomic_bytes_writer(tmp_path: Path) -> None:
         and {"fsync", "replace"} <= {a.attr for a in ast.walk(n) if isinstance(a, ast.Attribute)}
     )
     assert owners == ["contracts.py"]
+
+
+def test_no_private_cross_module_imports() -> None:
+    bad = [
+        f"{f.name}:{a.name}"
+        for f in RESEARCH.glob("*.py")
+        for n in ast.walk(_tree(f))
+        if isinstance(n, ast.ImportFrom) and (n.module or "").startswith("deploy_workflow.research")
+        for a in n.names
+        if a.name.startswith("_")
+    ]
+    assert bad == []
