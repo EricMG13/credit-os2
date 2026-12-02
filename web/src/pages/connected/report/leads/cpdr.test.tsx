@@ -130,7 +130,7 @@ it("keeps an older written synthesis and its catalyst gap in their fixed places"
   );
   assertOrder(["Research questions and answers", "Research catalysts", "Statements and records"]); // G-6
   const questions = within(screen.getByRole("region", { name: NAMES[0] })); // G-6
-  fireEvent.click(questions.getByText("Research synthesis"));
+  // C-S2-I (O-20 extended): a lead-less paragraph is drawn in full, not behind a summary.
   expect(questions.getByText(/The count was not reported/)).toBeVisible();
   expect(questions.getByText("The result remains partial.")).toBeVisible();
   const catalysts = within(screen.getByRole("region", { name: NAMES[2] })); // G-6

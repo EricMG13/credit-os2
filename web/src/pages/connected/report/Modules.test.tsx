@@ -196,7 +196,8 @@ it("places a published zero and its confidence band in the module header with a 
   renderModule({ confidence: { value: 0, band: "Insufficient Information" } }, true);
   const header = within(screen.getByRole("region", { name: "Credit analysis" })); // G-6
   const score = within(header.getByRole("group", { name: "Confidence score" }));
-  expect(header.getByRole("group", { name: "Confidence score" })).toHaveTextContent("0"); // G-9: the ring gauge draws no "/ 100"
+  expect(score.getByText("0", { exact: true })).toBeVisible(); // G-9: the ring gauge draws no "/ 100"
+  expect(score.getByRole("meter")).toHaveAttribute("aria-valuenow", "0");
   expect(score.getByText("Insufficient Information")).toBeVisible();
   expect(screen.queryByText("Confidence score")).toBeNull();
   expect(header.getByText("Reported liquidity covers the next payment.")).toBeVisible();

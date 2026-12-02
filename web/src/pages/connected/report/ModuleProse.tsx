@@ -2,12 +2,11 @@ import { ArrowRight } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { BentoCard } from "@/components/kit/Bento";
 import { cx } from "@/utils/cx";
-import { FindingParagraph } from "../ReportContent";
 import { evidencePath, readParagraph, readerText, type OutputEntry } from "../publishedReport";
 import { traceKey } from "../reportView";
 import { richParts } from "../richText";
 import { typedModuleTable } from "./ModuleTable";
-import { Anchor, ANCHOR, HeldTrace } from "./ModuleFrame";
+import { Anchor, ANCHOR, HeldTrace, ModuleParagraph } from "./ModuleFrame";
 import { NamedCard } from "./leads/parts";
 import type { ModuleSlot, ModuleSlotContent } from "./leads/types";
 import type { DrawingGap, ProseSection } from "./moduleFrameModel";
@@ -114,12 +113,12 @@ function ProseTile({
             key={block.line}
             className={cx("break-inside-avoid", !measured && "[&_.reading-copy]:max-w-none")}
           >
-            <FindingParagraph
+            <ModuleParagraph
               block={block}
-              trace={traceKey(entry, block.line)}
-              href={evidencePath(folder, entry, block.line)}
+              entry={entry}
+              folder={folder}
               pathway={pathway}
-              disclosure={prose.title}
+              heading={prose.title}
             />
           </div>
         ))}
