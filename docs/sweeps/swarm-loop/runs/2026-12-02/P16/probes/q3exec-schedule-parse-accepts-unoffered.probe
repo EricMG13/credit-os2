@@ -1,0 +1,15 @@
+"""F69: 'text that is not an offered label is refused' (ScheduleError text: 'is not one of the schedules offered').
+parse() accepts labels options() never offers (other times of day, day 29/30)."""
+import sys
+from deploy_workflow.signal import schedule as s
+offered = set(s.options())
+accepted = []
+for text in ("Daily, 13:45 UTC", "Weekly, Friday 23:59 UTC", "Monthly, day 29 (or the last day of a shorter month), 07:00 UTC"):
+    try:
+        s.parse(text)
+        accepted.append(text)
+    except s.ScheduleError:
+        pass
+bad = [t for t in accepted if t not in offered]
+print("ACTUAL accepted though not offered:", bad, "EXPECTED: none")
+sys.exit(1 if bad else 0)

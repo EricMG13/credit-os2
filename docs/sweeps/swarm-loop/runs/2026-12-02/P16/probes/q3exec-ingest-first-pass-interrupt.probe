@@ -1,0 +1,30 @@
+"""F56: ingest --loop must be interruptible; Ctrl-C in the FIRST pass (outside the try) gives a traceback."""
+import sys, tempfile
+from pathlib import Path
+from deploy_workflow.signal import cli
+
+root = Path(tempfile.mkdtemp())
+calls = {"n": 0, "sleeps": 0}
+
+def run_due(db, now):
+    calls["n"] += 1
+    if calls["n"] == 1:
+        raise KeyboardInterrupt
+    return []
+
+def sleep(_):
+    calls["sleeps"] += 1
+    raise KeyboardInterrupt
+
+cli.run_due = run_due
+cli.time.sleep = sleep
+# control: interrupt in the sleep is handled
+calls["n"] = 1
+assert cli.main(["--root", str(root), "ingest", "--loop"]) == 0, "interrupt in sleep not handled"
+calls["n"] = 0
+try:
+    rc = cli.main(["--root", str(root), "ingest", "--loop"])
+    print("first-pass interrupt handled, rc", rc)
+except KeyboardInterrupt:
+    print("ACTUAL: KeyboardInterrupt escapes in first pass (traceback); EXPECTED: 'stopped', clean exit")
+    sys.exit(1)
