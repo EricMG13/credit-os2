@@ -74,3 +74,7 @@ def test_first_applicable_refusal_wins() -> None:
     assert _issues(f"{GOOD} and May 1, 2026", at="June 1, 2026") == [
         "p: as_of_text June 1, 2026 does not occur in the quote"
     ]
+    unlabelled = "Total leverage 7.10x and net debt 6.50x"  # label fails and as_of is absent
+    assert _issues(unlabelled) == [
+        "p: total_leverage value_text 6.50 is not labelled total_leverage in the quote"
+    ]
