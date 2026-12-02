@@ -24,6 +24,7 @@ VII's placement, recorded in `methods/cp4.md`, not r14's layout.
 """
 
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -308,9 +309,19 @@ def _decimal(text: str) -> Decimal:
     return Decimal(text.replace(",", ""))
 
 
+# A digit, one space, then a point and digit ("5 .0x") or a three-digit group ("1 000x"): the
+# number may be split by the space, and neither reading is the clause's, so none is given.
+_SPLIT = re.compile(r"[0-9] (?:\.[0-9]|[0-9]{3}(?![0-9]|[.,][0-9]))")
+
+
 def _threshold_values(plain: str, unit: str) -> tuple[list[Decimal], str | None]:
     """Every multiple or percent threshold a normalised text writes, in order, and the reason
-    one of them cannot be read (a ratio to other than one, a fractional percentage)."""
+    one of them cannot be read (a ratio to other than one, a fractional percentage, a number
+    split by a space). Format characters (category Cf: zero-width space, BOM, word joiner) are
+    invisible in the clause and removed first, so they never split a number."""
+    plain = " ".join("".join(c for c in plain if unicodedata.category(c) != "Cf").split())
+    if unit in ("multiple", "percent") and _SPLIT.search(plain):
+        return [], "a number in it is split by a space and cannot be read; quote it unbroken"
     plain = _LEADER.sub(" ", plain)
     values: list[Decimal] = []
     issue: str | None = None
