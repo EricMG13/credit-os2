@@ -192,8 +192,10 @@ function measure(minTarget) {
       continue;
     let size = Number.parseFloat(getComputedStyle(el).fontSize);
     const svg = el.closest("svg");
-    if (svg && el instanceof SVGGraphicsElement)
-      size *= el.getScreenCTM()?.a ?? 1;
+    if (svg && el instanceof SVGGraphicsElement) {
+      const m = el.getScreenCTM();
+      if (m) size *= Math.hypot(m.a, m.b);
+    }
     if (size < 11.5) small.add(`text at ${size.toFixed(1)}px: ${name(el)}`);
   }
   failures.push(...small);
