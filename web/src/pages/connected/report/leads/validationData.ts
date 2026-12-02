@@ -356,11 +356,13 @@ const COUNTS = `${COUNT}(?:\\s*,\\s*${COUNT})*`;
 /**
  * A clause stating severity counts ("Critical Issues: 1.", "Material Issues: 1 (covenant);",
  * "Critical Issues: 1, Material Issues: 2.", "(Critical Issues: 1 (blocking))"): module-written, never drawn (O-6).
- * A bracketed clause ends at its closing bracket. A bare one ends at "." or ";" not followed by a digit, so "1.5x" and "1.2025" stay whole: a digit after the
- * point cannot be told from a decimal, and an unread figure is kept rather than guessed.
+ * A clause ends at "." or ";" not followed by a digit, so "1.5x" and "1.2025" stay whole: a digit after the
+ * point cannot be told from a decimal, and an unread figure is kept rather than guessed. A bare clause also ends at the
+ * end of the text. A bracketed one ends there too, or before whitespace and a capital letter (case-sensitive despite the
+ * "i" flag), so "(Material: 2) remain open" and "(Material: 2), of which" run on into a sentence and are kept whole.
  */
 const COUNT_CLAUSE = new RegExp(
-  `(?<=^|\\.\\s+|;\\s*)(?:\\(\\s*${COUNTS}\\s*\\)\\s*(?:[.;](?!\\d))?|${COUNTS}\\s*(?:[.;](?!\\d)|$))\\s*`,
+  `(?<=^|\\.\\s+|;\\s*)(?:\\(\\s*${COUNTS}\\s*\\)(?:\\s*[.;](?!\\d)|\\s*$|(?=\\s+(?-i:[A-Z])))|${COUNTS}\\s*(?:[.;](?!\\d)|$))\\s*`,
   "gi",
 );
 
