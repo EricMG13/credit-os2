@@ -11,6 +11,10 @@ const DRIVE = path.join(__dirname, "drive-synthetic-run.cjs");
 test("the drive resolves Playwright without NODE_PATH", () => {
   const env = { ...process.env, PREVIEW_ORIGIN: "http://127.0.0.1:9" };
   delete env.NODE_PATH;
-  const r = spawnSync(process.execPath, [DRIVE], { env, encoding: "utf8", timeout: 120000 });
+  const r = spawnSync(process.execPath, [DRIVE], {
+    env,
+    encoding: "utf8",
+    timeout: 120000,
+  });
   assert.doesNotMatch(r.stderr, /Cannot find module/);
 });

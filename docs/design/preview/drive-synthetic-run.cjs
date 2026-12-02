@@ -1,8 +1,8 @@
-const { chromium } = require('playwright'); const fs=require('fs'); const path=require('path');
+const { launchBrowser } = require('./test-browser.cjs'); const fs=require('fs'); const path=require('path');
 const proof = path.resolve(__dirname, '../../../proof');
 const ORIGIN = process.env.PREVIEW_ORIGIN || 'http://127.0.0.1:8765';
 (async()=>{
- const b = await chromium.launch(); const page = await (await b.newContext({viewport:{width:1440,height:1000}})).newPage();
+ const b = await launchBrowser(); const page = await (await b.newContext({viewport:{width:1440,height:1000}})).newPage();
  const x={exact:true};
  await page.goto(ORIGIN + '/');
  await page.locator('main').getByRole('link',{name:'Start run',...x}).click();
