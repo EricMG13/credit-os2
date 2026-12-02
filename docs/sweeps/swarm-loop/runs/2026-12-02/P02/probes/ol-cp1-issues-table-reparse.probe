@@ -1,0 +1,24 @@
+"""Probe (ol): cp1_issues re-parses the same `### heading` table; exits 1 while repeats exist.
+Counts calls only (no timing). Needs tests/ on the path for the CP-1 fixture builder."""
+import collections
+import sys
+
+sys.path[:0] = ["tests", "src"]
+import test_cpos_cp1_check as t
+
+from deploy_workflow.owners import cpos_cp1_check as c
+
+seen: collections.Counter[str] = collections.Counter()
+real = c._table
+
+
+def counting(lines, heading):
+    seen[heading] += 1
+    return real(lines, heading)
+
+
+c._table = counting
+assert c.cp1_issues(t.build()) == ()
+calls, distinct = sum(seen.values()), len(seen)
+print(f"_table calls={calls} distinct headings={distinct}")
+sys.exit(1 if calls > distinct else 0)
