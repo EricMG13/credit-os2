@@ -465,7 +465,7 @@ describe("K7-1 each section of the page draws from the status", () => {
 });
 
 describe("K7-2 the tab mapping table", () => {
-  it("is a DataTable of 32 px rows, one row per mapped tab, and L1 and L2 are SelectMenus from bics", async () => {
+  it("is a DataTable of 32 px rows, one row per read tab, and L1 and L2 are SelectMenus from bics", async () => {
     stubFetch(() => ({ body: FULL }));
     render(<MarketFileSettings />);
     await loaded();
@@ -473,7 +473,8 @@ describe("K7-2 the tab mapping table", () => {
     const mapping = tables.find((props) => /mapping/i.test(props.label));
     expect(mapping, "a DataTable labelled as the mapping").toBeDefined();
     expect(mapping?.rowHeight).toBe(32);
-    expect(mapping?.rows).toHaveLength(2);
+    // C-S4-T7-M1 (coordinator): mapping rows come from status.tabs
+    expect(mapping?.rows).toHaveLength(3);
     expect(screen.getByRole("region", { name: mapping?.label })).toBeInTheDocument();
     const menus = vi.mocked(SelectMenu).mock.calls.map(([props]) => props);
     const l1 = menus.filter((props) => /\bL1\b/.test(props.label));
