@@ -280,6 +280,111 @@ async function checkWidth(browser, width) {
         );
     });
 
+    // Item 2b (S6-C5c; phase-c-plan.md 3.5, 6.2: "item 2 holds for a row with a not-supplied RV
+    // cell and for a row with the OpenFIGI control"; L3). The fixture's issuer b holds a not-supplied
+    // "Δ1M" cell (`#N/A N/A`) and issuer c's 3Y instrument carries the OpenFIGI flag "name differs"
+    // (coverage-fixture.cjs, change 6). Both rows stay 32 px; b's cell reads `–` with the reason
+    // "Not supplied in the RV book." and never the token; c's 3Y DM cell holds one "limitation"
+    // button; a (a check with no flag) and e (no check) hold none.
+    await item(width, "2b", async () => {
+      const r = await box.evaluate((e) => {
+        const rows = [...e.querySelectorAll('tr, [role="row"]')];
+        const heads = [
+          ...rows
+            .find((x) => x.querySelector('th, [role="columnheader"]'))
+            .querySelectorAll('th, [role="columnheader"]'),
+        ].map((h) => (h.textContent ?? "").trim());
+        const body = rows.filter(
+          (x) => !x.querySelector('th, [role="columnheader"]'),
+        );
+        const rowOf = (name) =>
+          body.find((x) => (x.children[0].textContent ?? "").includes(name));
+        const at = (re) => heads.findIndex((t) => re.test(t));
+        const out = {
+          heads,
+          delta: at(/Δ\s?1M/u),
+          dm: at(/3Y DM/u),
+          rows: {},
+        };
+        for (const key of ["a", "b", "c", "e"]) {
+          const row = rowOf(`Issuer ${key.toUpperCase()} Holdings`);
+          if (!row) continue;
+          const info = { height: row.getBoundingClientRect().height };
+          if (out.delta >= 0) {
+            const cell = row.children[out.delta];
+            info.deltaText = cell.textContent ?? "";
+            info.deltaHeight = cell.getBoundingClientRect().height;
+          }
+          if (out.dm >= 0) {
+            const cell = row.children[out.dm];
+            info.dmHeight = cell.getBoundingClientRect().height;
+            info.buttons = [...cell.querySelectorAll("button")].map(
+              (b) => b.getAttribute("aria-label") ?? b.textContent ?? "",
+            );
+          }
+          out.rows[key] = info;
+        }
+        out.gridText = e.textContent ?? "";
+        return out;
+      });
+      if (r.delta < 0) {
+        fail(
+          width,
+          "2b",
+          `no "Δ 1M" column (headings: ${r.heads.join(" | ")})`,
+        );
+      } else {
+        const b = r.rows.b;
+        if (!b) fail(width, "2b", "no row for issuer B");
+        else {
+          if (!b.deltaText.startsWith("–"))
+            fail(
+              width,
+              "2b",
+              `B's Δ 1M cell does not read "–": "${b.deltaText}"`,
+            );
+          if (!b.deltaText.includes("Not supplied in the RV book."))
+            fail(width, "2b", `B's Δ 1M cell has no reason: "${b.deltaText}"`);
+          if (!near(b.height, 32) || b.deltaHeight > b.height + 0.5)
+            fail(
+              width,
+              "2b",
+              `B's row is ${String(b.height)} px (cell ${String(b.deltaHeight)}), not 32`,
+            );
+        }
+        if (r.gridText.includes("#N/A"))
+          fail(width, "2b", "the token #N/A N/A is drawn in the grid");
+      }
+      if (r.dm < 0) fail(width, "2b", "no 3Y DM column");
+      else {
+        const c = r.rows.c;
+        if (!c) fail(width, "2b", "no row for issuer C");
+        else {
+          if (c.buttons.length !== 1 || !/limitation/iu.test(c.buttons[0]))
+            fail(
+              width,
+              "2b",
+              `C's 3Y DM cell should hold one "limitation" button, holds [${c.buttons.join(" | ")}]`,
+            );
+          if (!near(c.height, 32) || c.dmHeight > c.height + 0.5)
+            fail(
+              width,
+              "2b",
+              `C's row is ${String(c.height)} px (cell ${String(c.dmHeight)}), not 32`,
+            );
+        }
+        for (const key of ["a", "e"]) {
+          const row = r.rows[key];
+          if (row && row.buttons.length !== 0)
+            fail(
+              width,
+              "2b",
+              `${key.toUpperCase()}'s 3Y DM cell holds a button, but its check has no flag`,
+            );
+        }
+      }
+    });
+
     await item(width, "3a", async () => {
       await box.evaluate((e) => {
         e.scrollLeft = 0;
