@@ -52,15 +52,27 @@ def test_each_store_has_its_own_streak(
     assert len(errors) == 2
     assert "Signal" in errors[1].getMessage()
 
-    # A repeat of the Signal failure stays quiet; the market streak is untouched by it.
-    library_cards.library_rv(desk, publication, None)
-    assert len(_library_errors(caplog)) == 2
-    assert _infos(caplog) == []
+    # The market read succeeded on that call, so its INFO is logged there, not withheld.
+    infos = _infos(caplog)
+    assert len(infos) == 1
+    assert "market" in infos[0]
+    assert "Signal" not in infos[0]
 
-    # Both stores read: one INFO per store.
+    # The market store fails again: a first failure after a success, so ERROR, not DEBUG.
+    desk.error = sqlite3.OperationalError("database is locked")
+    library_cards.library_rv(desk, publication, None)
+    assert len(_library_errors(caplog)) == 3
+
+    # It reads again while the Signal failure repeats: the repeat is quiet, the market INFO logs.
+    desk.error = None
+    library_cards.library_rv(desk, publication, None)
+    assert len(_library_errors(caplog)) == 3
+    assert len(_infos(caplog)) == 2
+
+    # Both stores read: the Signal INFO follows.
     _signal_fails(monkeypatch, False)
     assert library_cards.library_rv(desk, publication, None)["desk"] == "configured"
     infos = _infos(caplog)
-    assert len(infos) == 2
+    assert len(infos) == 3
     assert sum("Signal" in m for m in infos) == 1
-    assert sum("market" in m and "Signal" not in m for m in infos) == 1
+    assert sum("market" in m and "Signal" not in m for m in infos) == 2
