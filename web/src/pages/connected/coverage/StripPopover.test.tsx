@@ -20,3 +20,15 @@ it("leaves an idle button untinted", () => {
   );
   expect(screen.getByRole("button", { name: "Rating" }).className).not.toContain("bg-surface-selected");
 });
+
+it("Q-M1: an idle button draws small text in the strong small-text colour, never secondary or tertiary", () => {
+  render(
+    <StripPopover label="Rating">
+      <p>body</p>
+    </StripPopover>,
+  );
+  const { className } = screen.getByRole("button", { name: "Rating" });
+  expect(className).not.toContain("text-text-secondary");
+  expect(className).not.toContain("text-text-tertiary");
+  expect(className).toContain("text-text-small-strong");
+});
