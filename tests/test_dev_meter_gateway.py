@@ -640,7 +640,7 @@ def test_hosted_tools_and_remote_media_are_refused(tmp_path: Path, extra: object
     [
         ({"type": ["function"]}, "tool type ['function'] is not an approved local function"),
         ({"type": {"a": 1}}, "tool type {'a': 1} is not an approved local function"),
-        ({"type": {"function"}}, "tool type {'function'} is not an approved local function"),
+        ({"type": bytearray(b"f")}, "tool type bytearray(b'f') is not an approved local function"),
         ({"name": "f"}, "tool type None is not an approved local function"),
     ],
 )
