@@ -535,7 +535,7 @@ export type PublicOrigin = {
   fetchedAt: string;
 };
 /** Where a file Credit OS wrote from publishers' answers came from (Reference rates, GLEIF). */
-export type WrittenOrigin = {
+type WrittenOrigin = {
   kind: "written";
   sha256: string;
   provider: string;
