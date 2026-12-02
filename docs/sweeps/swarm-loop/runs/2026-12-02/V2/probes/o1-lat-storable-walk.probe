@@ -1,0 +1,40 @@
+"""o1-lat: json_object walks the whole parsed document for lone surrogates though the payload text
+holds neither a raw lone surrogate nor a surrogate escape.
+
+Counts live.schema._storable calls inside json_object on the FinancialReview payload. A fix that
+searches the payload text first (`\\ud800`-`\\udfff` escape or raw half) and walks the document only
+on a hit reaches 0 calls. Deterministic work count, no wall clock.
+Run from the repo root: uv run python <this file>. Offline, writes nothing.
+"""
+
+import json
+import sys
+from pathlib import Path
+
+root = next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").exists())
+sys.path[:0] = [str(root), str(root / "tests")]
+
+from test_financial_workflow import financials, make_pack  # noqa: E402
+
+from deploy_vii.live import schema  # noqa: E402
+
+LIMIT = 0  # the trial fix reaches 0 (was 21,173)
+pack = make_pack()
+raw = financials(pack)["financial"]
+raw["pack_sha256"] = pack.content_hash()
+payload = json.dumps(raw)
+calls = [0]
+original = schema._storable
+
+
+def counted(node):  # type: ignore[no-untyped-def]
+    calls[0] += 1
+    return original(node)
+
+
+schema._storable = counted  # type: ignore[assignment]
+document = schema.json_object(payload)
+schema._storable = original
+print(f"_storable calls in one json_object: {calls[0]} (limit {LIMIT}); parsed={document is not None}")
+if calls[0] > LIMIT:
+    sys.exit(f"FAIL: {calls[0]} _storable calls for a payload with no surrogate, expected at most {LIMIT}")
