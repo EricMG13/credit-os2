@@ -4,6 +4,20 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Refactoring sweep, changed-update since `7ec20130b` (`claude/sweep-prepare-30b072`)
+
+Offline from main `0a5bc8ffc`; no provider ran; USD 0. Owner: "Run discover", then "Launch them" (R-02–R-08). Register: `docs/sweeps/refactoring/runs/2026-12-02/register.md`.
+
+- T1 R-02 gate keeps a ruff finding whose range covers a changed line (I001 missed on #318): agent=mx-feature fix-rounds=0 gates-first-pass=y.
+- T2 R-03/R-05/R-08 six gate findings, shared `_strip_comments`, dead `_first_failure`: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
+- T3 R-04 one `_live_binding` for both CP-OS entries (spend-cap binding): agent=mx-feature fix-rounds=0 gates-first-pass=y.
+- T4 R-06/R-07 shared chart-gap tile and paragraph list in report leads: agent=mx-feature fix-rounds=0 gates-first-pass=y.
+- T5 R-09 four import blocks the old gate could not see: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. T6 review Lows (accept-path and gap-branch tests): agent=mx-feature fix-rounds=0 gates-first-pass=y.
+
+Fidelity (R-06/R-07, presentation scope: CP-1A, CP-2D, CP-2G, CP-3C, CP-4 leads): 85 test renders byte-identical base vs candidate, every gap branch included; proof:connected Chrome and Edge at `d1508a92c`; Impeccable on the five module pages of one synthetic run, base and candidate builds: identical findings (7, all pre-existing). Gates: quality gate code/imports/security and the whole-range gate exit 0; 2,076 targeted pytest; Vitest 11,291 in 8 shards; lint, format, types, unused, Fallow 3.51.0, duplication, build, scripts, file gates, gitleaks exit 0. Pre-merge `mx-architect` (Fable 5.2, fallback review: skill not loadable) PASS.
+
+Not verified: weekly full pytest; Vitest coverage threshold (shards ran without coverage); a live provider run; ruff ranges for codes other than I001 under the real tool; GitNexus re-index (fails on invalid UTF-8). Owner items: R-01 (merge before CI), R-10 (meter `TypeError`), `run_comparison` live accept path untested at base.
+
 ## 2026-12-02 — Screens survive a Signal-store outage and a corrupt market store (`claude/owner-items-ef`)
 
 Offline from main `0d7d1d869`; no provider ran; USD 0. The PR manager's ruling, following the owner's precedent for #317 ("Fix after #316", "Same"); the owner may override: a Signal-store outage and a corrupt market-store row must not halt the screens evaluator; each fix starts with a test that fails for the reported cause. Coordinator rulings OI-17–OI-22 and the /advisor rulings in the plan: a Signal outage also skips market screens (their issuer identities need Signal's links); any malformed part of a stored market read makes the whole read an outage, never a partial read (a dropped row could change a composite rating and invent a notification); a corrupt Signal alias list is a StoreError.

@@ -4,7 +4,7 @@
 |---|---|---|
 | prepare | done | start `0a5bc8ffc`, base `7ec20130b`, manifest `c096333b…f67a` |
 | discover | done 2026-12-02 | same identities rechecked; tree clean except `docs/sweeps/refactoring/` (owned, uncommitted) |
-| launch | not authorized | needs owner word; R-01 owner decision does not block R-02–R-08 |
+| launch | done 2026-12-02 | owner: "Launch them" (R-02–R-08); final `d1508a92c` + records |
 
 Measurements (start commit):
 - `quality_gate.py --checks code --base 7ec20130b`: exit 1, 6 findings, 165 files, 38,642 lines in scope.
