@@ -1,0 +1,42 @@
+"""q3ex: cp2a stores a computed zero as '0E+1' (zero total debt), where the base row stores '0'.
+
+code-only: two paths of the same module disagree on the stored amount text of a zero
+(T2B.4.s00 '0' vs T2B.4.s01 '0E+1'); cpl10._plain and cp2e._exact state the convention that a
+stored zero is '0', never an exponent form ('its text (hash, view, reader)'). Display is unaffected
+('0.00x'). Offline; run with `uv run python <this file>`; exits 1 while the defect exists.
+"""
+import sys
+from decimal import Decimal as D
+
+from deploy_vii.contracts import Fact
+from deploy_workflow.owners import cp2a as m
+
+P = "FY25: 2025-01-01 to 2025-12-31"
+col = m._column(P)
+vals = dict(ebitda=100, cash_interest=-10, fcf=20, total_debt=0, cash_closing=0,
+            total_leverage_reported=3, net_leverage_reported=2.5,
+            interest_coverage_reported=10, fcf_to_debt="0.0667")
+facts = []
+for k, v in vals.items():
+    unit = "MILLIONS" if k in ("ebitda", "cash_interest", "fcf", "total_debt", "cash_closing") else (
+        "MULTIPLE" if "reported" in k else "PERCENT")
+    kw = dict(fact_id=f"T4.10.r.{k}", label=f"{col} · {k}", table_id="T4.10", row_id="r", field=k,
+              unit=unit, period=P, value_class="source")
+    if unit == "MILLIONS":
+        kw.update(scale=D(1000000), currency="USD")
+    facts.append(Fact(**kw, amount=D(str(v))))
+sub = m.DownsideSubmission(
+    base_period=P,
+    scenarios=(m.Scenario(name="Mild", ebitda_decline="0.2", interest_increase="0.5",
+                          category="Analyst Interpretation", rationale="Round shock", limitation=None),),
+    thresholds=(),
+    assessment=m.Assessment(rationale="Moderate", category="Analyst Interpretation",
+                            confidence="Medium", limitation=None),
+    gaps=(),
+)
+inp = m.Inputs(submission=sub, cp1_facts=tuple(facts), offered_periods=(P,), names=("Alder",))
+assert not m.validate(inp)
+out = {f.fact_id: f.model_dump(mode="json")["amount"] for f in m._composed(inp).facts}
+base, stressed = out["T2B.4.s00.total_leverage"], out["T2B.4.s01.total_leverage"]
+print("base zero stored as", repr(base), "; stressed zero stored as", repr(stressed))
+sys.exit(0 if stressed == base == "0" else 1)
