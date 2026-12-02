@@ -312,14 +312,14 @@
   --ring-color-secondary_alt: var(--color-border-container);
   --text-color-placeholder: var(--color-text-tertiary);
   --text-color-error-primary: var(--color-error-text);
-  --text-color-brand-tertiary: var(--color-action);
-  --text-color-fg-brand-primary: var(--color-action);
+  --text-color-brand-tertiary: var(--color-text-link);
+  --text-color-fg-brand-primary: var(--color-text-link);
 
   /* File upload: the drop zone's link button and the retry link, the row's icon box and divider */
   --text-color-brand-secondary_hover: var(--color-action-hover);
-  --text-color-fg-brand-secondary_alt: var(--color-action);
+  --text-color-fg-brand-secondary_alt: var(--color-text-link);
   --text-color-fg-brand-secondary_hover: var(--color-action-hover);
-  --text-decoration-color-fg-brand-secondary_alt: var(--color-action);
+  --text-decoration-color-fg-brand-secondary_alt: var(--color-text-link);
   --text-color-error-primary_hover: var(--color-bg-error-solid_hover);
   --text-color-fg-error-secondary: var(--color-error-mark);
   --text-color-fg-error-primary: var(--color-error-text);
@@ -476,11 +476,7 @@
   /* Brand text roles follow the link blue (proposed): action draws below 4.5:1 as text here. */
   --text-color-utility-brand-700: var(--color-text-link);
   --text-color-utility-brand-500: var(--color-text-link);
-  --text-color-fg-brand-primary: var(--color-text-link);
-  --text-color-brand-tertiary: var(--color-text-link);
-  --text-color-fg-brand-secondary_alt: var(--color-text-link);
   --text-color-featured-icon-light-fg-brand: var(--color-text-link);
-  --text-decoration-color-fg-brand-secondary_alt: var(--color-text-link);
   --text-color-brand-secondary_hover: var(--color-text-primary);
   --text-color-fg-brand-secondary_hover: var(--color-text-primary);
 }
@@ -588,11 +584,7 @@
   /* Brand text roles follow the link blue (proposed): action draws below 4.5:1 as text here. */
   --text-color-utility-brand-700: var(--color-text-link);
   --text-color-utility-brand-500: var(--color-text-link);
-  --text-color-fg-brand-primary: var(--color-text-link);
-  --text-color-brand-tertiary: var(--color-text-link);
-  --text-color-fg-brand-secondary_alt: var(--color-text-link);
   --text-color-featured-icon-light-fg-brand: var(--color-text-link);
-  --text-decoration-color-fg-brand-secondary_alt: var(--color-text-link);
   --text-color-brand-secondary_hover: var(--color-text-primary);
   --text-color-fg-brand-secondary_hover: var(--color-text-primary);
 }
@@ -774,7 +766,7 @@
   --shadow-card-hover: var(--depth-card-hover);
   --text-color-brand-secondary: var(--color-text-link);
   --text-color-brand-secondary_hover: var(--color-action-hover);
-  --text-color-brand-tertiary: var(--color-action);
+  --text-color-brand-tertiary: var(--color-text-link);
   --text-color-error-primary: var(--color-error-text);
   --text-color-error-primary_hover: var(--color-bg-error-solid_hover);
   --text-color-featured-icon-light-fg-brand: var(--color-action);
@@ -782,8 +774,8 @@
   --text-color-featured-icon-light-fg-gray: var(--color-text-tertiary);
   --text-color-featured-icon-light-fg-success: var(--color-success-mark);
   --text-color-featured-icon-light-fg-warning: var(--color-warning-mark);
-  --text-color-fg-brand-primary: var(--color-action);
-  --text-color-fg-brand-secondary_alt: var(--color-action);
+  --text-color-fg-brand-primary: var(--color-text-link);
+  --text-color-fg-brand-secondary_alt: var(--color-text-link);
   --text-color-fg-brand-secondary_hover: var(--color-action-hover);
   --text-color-fg-error-primary: var(--color-error-text);
   --text-color-fg-error-secondary: var(--color-error-mark);
@@ -809,7 +801,7 @@
   --text-color-utility-sky-700: var(--color-info-text);
   --text-color-utility-yellow-500: var(--color-warning-mark);
   --text-color-utility-yellow-700: var(--color-warning-text);
-  --text-decoration-color-fg-brand-secondary_alt: var(--color-action);
+  --text-decoration-color-fg-brand-secondary_alt: var(--color-text-link);
 }
 
 @utility reading-copy {
