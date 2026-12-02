@@ -34,7 +34,7 @@ function fixture(outputs: OutputEntry[]) {
 function openMarginsEvidence() {
   fireEvent.click(
     within(screen.getByRole("region", { name: "Financial foundation" })).getByRole("button", {
-      name: "Sources · 6 gaps", // G-6
+      name: "Sources · 11 gaps", // G-6, C-S3-13
     }),
   );
   return within(screen.getByRole("dialog")).getByRole("link", { name: "Open in Evidence" });
