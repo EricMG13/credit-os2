@@ -220,6 +220,14 @@ class Desk:
             with closing(self._connect()) as db:
                 return _retained(db, _read_options(db), _last_read(db), self._clock())
 
+    def bands(self) -> dict[str, tuple[float, float]]:
+        """The admin's current temperature bands; the defaults before any option is saved."""
+        with self._lock:
+            if not self._store.exists():
+                return dict(DEFAULT_BANDS)
+            with closing(self._connect()) as db:
+                return dict(_read_options(db).bands)
+
     def admin_status(self, issuers: Sequence[MarketIssuer] = ()) -> dict[str, object]:
         with self._lock:
             if not self._store.exists():
@@ -321,7 +329,8 @@ def _text(value: object) -> str:
 def issuer_identities(
     publication: dict[str, Any] | None, signal_root: Path | None
 ) -> tuple[MarketIssuer, ...]:
-    """Use the admitted library identity and any explicit Signal link to it."""
+    """Use the Library identities plus the explicit Admin links only (R17-15); no automatic
+    link is made, and where both name an identifier the Library identifier wins."""
     if publication is None:
         return ()
     run_index = publication["workspace"]["runs"].values()
@@ -343,19 +352,42 @@ def issuer_identities(
             MarketIssuer(key, name, _text(entry.get("cik")), _text(entry.get("ticker")), aliases)
         )
     if signal_root and (signal_root / "signal" / "signal.db").is_file():
+        library = {key: tuple(held) for key, held in found.items()}  # before any Signal identity
         with closing(signal_store.open_db(signal_root)) as db:
             for linked in signal_issuers.every(db):
-                if linked.library_key in found:
-                    matches = found[linked.library_key]
-                    matches.append(
-                        MarketIssuer(
-                            linked.library_key,
-                            linked.name,
-                            linked.cik or "",
-                            aliases=linked.aliases,
-                        )
-                    )
+                key = linked.library_key
+                if key in found:  # explicit links only; None and UNLINKED are not keys (R17-15)
+                    found[key].append(_signal_identity(key, linked, library))
     return tuple(issuer for listed in found.values() for issuer in listed)
+
+
+def _folded(text: str) -> str:
+    return text.strip().casefold()
+
+
+def _plain_cik(text: str) -> str:
+    return text.lstrip("0") if text.isascii() and text.isdigit() and len(text) <= 10 else ""
+
+
+def _signal_identity(
+    key: str, linked: signal_issuers.Issuer, found: Mapping[str, Sequence[MarketIssuer]]
+) -> MarketIssuer:
+    """A Signal issuer's identifiers for its explicit Library key, leaving out any CIK, name or
+    alias that is another Library issuer's own identifier: the Library's identities win (R17-15)."""
+    ciks: set[str] = set()
+    texts: set[str] = set()
+    for other, held in found.items():
+        if other != key:
+            for one in held:
+                ciks.add(_plain_cik(one.cik))
+                texts.update(_folded(t) for t in (one.name, one.ticker, *one.aliases))
+    cik = linked.cik or ""
+    return MarketIssuer(
+        key,
+        "" if _folded(linked.name) in texts else linked.name,
+        "" if _plain_cik(cik) in ciks else cik,
+        aliases=tuple(a for a in linked.aliases if _folded(a) not in texts),
+    )
 
 
 def admin_reply(

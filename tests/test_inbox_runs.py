@@ -488,9 +488,9 @@ def test_command_passes_the_approved_earlier_run_and_refuses_a_name_that_is_an_o
         )
 
     assert "--prior" not in argv("")  # no approval recorded: the launcher searches
-    for named in ("none", "tdg-reader-format-001"):
+    for named, flag in (("none", "--approved-history"), ("tdg-reader-format-001", "--prior")):
         found = argv(named)
-        assert found[found.index("--prior") : found.index("--prior") + 2] == ["--prior", named]
+        assert found[found.index(flag) : found.index(flag) + 2] == [flag, named]
     for bad in ("--live", "../x", "a b", "-x"):
         with pytest.raises(ValueError, match="prior"):
             argv(bad)

@@ -14,6 +14,7 @@ import {
 } from "../../visuals/visualData";
 import { namedTable } from "../../reportView";
 import { downsideView, scenarioShareLabel } from "../Downside";
+import { isFractionMeasure } from "../downsideReferences";
 import { columnAt, readFigureCell, type Cell } from "./figureData";
 import { labelText, readableWords, readerCell } from "./notes";
 import { readerReason } from "./reason";
@@ -290,8 +291,12 @@ function downsideCaseList(entry: OutputEntry, ids: string[], written: readonly W
   };
 }
 
-/** A measure's unit from its label's last bracket: "(x)", "(%)", "(USD millions)". */
-const unitOfMeasure = (measure: string) => /\(([^()]+)\)$/.exec(measure.trim())?.[1] ?? "";
+/**
+ * A measure's unit from its label's last bracket: "(x)", "(%)", "(USD millions)"; "fraction" for a
+ * label that declares one ("FCF / debt, fraction"), as the Downside page reads it.
+ */
+const unitOfMeasure = (measure: string) =>
+  /\(([^()]+)\)$/.exec(measure.trim())?.[1] ?? (isFractionMeasure(measure) ? "fraction" : "");
 
 /**
  * The stress results as small multiples: one panel a measure the handoff states, in its order and

@@ -3,7 +3,7 @@
 //
 // Usage:
 //   node docs/design/preview/check-render.cjs --out <dir> [--stress] [--fixture <file.cjs>]
-//        [--widths 1440,1280,1024,768,390] "<path-and-hash>" ["<path-and-hash>" ...]
+//        [--widths 1440,1280,1024,768,390] [--theme light|dark|dim] "<path-and-hash>" ...
 // Example:
 //   node docs/design/preview/check-render.cjs --out ~/shots --stress "/report/<run>#overview"
 //
@@ -11,6 +11,9 @@
 //             text wraps the way a real handoff's does. Layout only: never judge content on it.
 // --fixture   a module exporting (url, json) => json, applied to the same responses, for cases
 //             the synthetic run does not have (many events, long names, a blocked module).
+// --theme     stores that choice under credit-os:theme before every page loads, prints the measured
+//             <html data-theme> as theme=<value> for each page and width, fails when it differs,
+//             and puts the theme in the PNG file names. Any other value prints usage, exits 2.
 // Writes one full-page PNG per page and width, prints the failures, exits 1 if there are any.
 // It finds what a look would find; it does not replace looking at the PNGs.
 const { chromium } = require("playwright");
@@ -33,11 +36,15 @@ function options(argv) {
     else if (arg === "--widths")
       found.widths = argv[(i += 1)].split(",").map(Number);
     else if (arg === "--stress") found.stress = true;
+    else if (arg === "--theme") found.theme = argv[(i += 1)] ?? "";
     else found.pages.push(arg);
   }
-  if (!found.out || found.pages.length === 0) {
+  const badTheme =
+    found.theme !== undefined &&
+    !["light", "dark", "dim"].includes(found.theme);
+  if (!found.out || found.pages.length === 0 || badTheme) {
     console.error(
-      "usage: check-render.cjs --out <dir> [--stress] [--fixture f.cjs] <path> ...",
+      "usage: check-render.cjs --out <dir> [--stress] [--fixture f.cjs] [--theme light|dark|dim] <path> ...",
     );
     process.exit(2);
   }
@@ -208,6 +215,12 @@ async function check(browser, target, width, found) {
   const context = await browser.newContext({
     viewport: { width, height: 900 },
   });
+  if (found.theme) {
+    await context.addInitScript(
+      (value) => window.localStorage.setItem("credit-os:theme", value),
+      found.theme,
+    );
+  }
   const page = await context.newPage();
   const failures = [];
   page.on("pageerror", (error) =>
@@ -240,7 +253,17 @@ async function check(browser, target, width, found) {
     height = next;
   }
   // The screenshot comes first: the measure scrolls sideways-scrolled boxes to each control.
-  const file = `${target.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "")}-${width}.png`;
+  const stem = target.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "");
+  const file = `${stem}-${width}${found.theme ? `-${found.theme}` : ""}.png`;
+  let theme;
+  if (found.theme) {
+    theme = await page.evaluate(
+      () => document.documentElement.dataset.theme ?? "none",
+    );
+    if (theme !== found.theme) {
+      failures.push(`wrong theme: measured ${theme}, asked for ${found.theme}`);
+    }
+  }
   await page.screenshot({ path: path.join(found.out, file) });
   // A phone is narrower than 480px, as the pages' `max-[480px]` styles are.
   const seen = await page.evaluate(measure, width < 480 ? 44 : 32);
@@ -255,7 +278,7 @@ async function check(browser, target, width, found) {
       failures.push(`${kind}: ${list.length - 6} more of this kind`);
   }
   await context.close();
-  return { target, width, height, file, failures };
+  return { target, width, height, file, failures, theme };
 }
 
 (async () => {
@@ -268,7 +291,7 @@ async function check(browser, target, width, found) {
       const result = await check(browser, target, width, found);
       failed += result.failures.length;
       console.log(
-        `${result.failures.length ? "FAIL" : "ok  "} ${target} @${width} (${result.height}px) ${result.file}`,
+        `${result.failures.length ? "FAIL" : "ok  "} ${target} @${width} (${result.height}px) ${result.file}${result.theme ? ` theme=${result.theme}` : ""}`,
       );
       const counts = new Map();
       for (const failure of result.failures)

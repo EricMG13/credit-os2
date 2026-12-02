@@ -2,7 +2,20 @@ import { expect, it } from "vitest";
 // Search matches the text the page draws, not the raw module text: a passage drawn as
 // "Read this in Evidence." is not found by what is hidden, and Markdown marks and module codes
 // are read as the page draws them.
-import { matchIssuers, NO_FILTERS, type Coverage, type Fact } from "./coverageData";
+import { matchIssuers, type Coverage, type Fact } from "./coverageData";
+
+// The open filters of `matchIssuers` (R16-30: coverageData no longer exports a second `NO_FILTERS`).
+const NO_FILTERS: Parameters<typeof matchIssuers>[1] = {
+  query: "",
+  sector: "all",
+  pathway: "all",
+  module: "all",
+  state: "all",
+  choice: "all",
+  word: "all",
+  min: "",
+  max: "",
+};
 
 const SHA = "d".repeat(64);
 const issuer = (key: string) => ({

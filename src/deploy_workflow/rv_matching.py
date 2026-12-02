@@ -1,0 +1,193 @@
+"""Matching RV book rows to the app's issuers (ruling G-22).
+
+An RV book issuer is a distinct Borrower Name. Per app issuer the first step that finds rows
+wins: (1) rows whose Borrower Name equals one of the issuer's names, (2) rows whose Company
+equals one, (3) the issuer's aliases, read as the Borrower Name they stand for. Names are
+compared with `market_file._name` (strip and casefold); there is no fuzzy match. A row whose
+Borrower Name (steps 1 and 3) or Company (step 2) is not supplied never matches at that step.
+A match spanning two RV book issuers, or two issuers holding one name, is left unmatched and
+says why.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+from typing import Literal
+
+from .bics_sectors import UNCLASSIFIED, Sector, TabMapping, sector_of
+from .market_file import _name
+from .rv_book import RvRow, RvValue
+
+MatchedBy = Literal["borrower name", "company", "alias"]
+
+NO_ROW = "no RV book row"
+TWO_RV_ISSUERS = "matches two issuers"
+SHARED_NAME = "two issuers share this name"
+SECTORS_DIFFER = "sectors differ"
+
+
+@dataclass(frozen=True)
+class RvIssuer:
+    key: str
+    names: tuple[str, ...]  # every name the app holds for it (catalogue, Signal link)
+
+
+@dataclass(frozen=True)
+class Alias:
+    name: str  # the issuer's name as the app holds it
+    borrower_name: str  # the RV book Borrower Name it stands for
+
+
+@dataclass(frozen=True)
+class IssuerMatch:
+    issuer: str  # RvIssuer.key
+    matched_by: MatchedBy | None  # None: unmatched
+    rows: tuple[RvRow, ...]  # tab then line order
+    identifiers: tuple[tuple[RvValue, RvValue], ...]  # (Bloomberg, FIGI) per row, as read
+    sector: Sector  # UNCLASSIFIED when unmatched or sectors differ
+    reason: str | None
+
+
+@dataclass(frozen=True)
+class MatchResult:
+    issuers: Mapping[str, IssuerMatch]  # every issuer given, by key
+    unmatched: tuple[str, ...]  # issuer keys, input order
+    unmatched_borrowers: tuple[str, ...]  # Borrower Names (as written, first seen) matching none
+
+
+_NO_SECTOR = Sector(UNCLASSIFIED, None, None, None, "none")
+_NOT_SUPPLIED = RvValue(None)
+
+
+def _text(row: RvRow, header: str) -> str | None:
+    cell = row.values.get(header)
+    if cell is None or not isinstance(cell.value, str) or not cell.value.strip():
+        return None
+    return cell.value
+
+
+def _index(rows: Sequence[RvRow], header: str) -> dict[str, list[RvRow]]:
+    found: dict[str, list[RvRow]] = defaultdict(list)
+    for row in rows:
+        text = _text(row, header)
+        if text is not None:
+            found[_name(text)].append(row)
+    return found
+
+
+def _rows_for(
+    index: Mapping[str, list[RvRow]], order: Mapping[int, int], names: set[str]
+) -> list[RvRow]:
+    """Rows under any of the names, each once, in the order the book gave them."""
+    picked = {id(row): row for name in names for row in index.get(name, ())}
+    return sorted(picked.values(), key=lambda row: order[id(row)])
+
+
+def _borrower_key(row: RvRow) -> str | None:
+    text = _text(row, "Borrower Name")
+    return None if text is None else _name(text)
+
+
+def _unmatched(issuer: str, reason: str) -> IssuerMatch:
+    return IssuerMatch(issuer, None, (), (), _NO_SECTOR, reason)
+
+
+def _sector(rows: Sequence[RvRow], mapping: TabMapping) -> tuple[Sector, str | None]:
+    """The rows' common L1 and L2; UNCLASSIFIED with a reason when they differ."""
+    sectors = [sector_of(row, mapping) for row in rows]
+    first = sectors[0]
+    if any((s.l1, s.l2) != (first.l1, first.l2) for s in sectors[1:]):
+        return _NO_SECTOR, SECTORS_DIFFER
+    l3 = first.l3 if all(s.l3 == first.l3 for s in sectors) else None
+    sub_group = first.sub_group if all(s.sub_group == first.sub_group for s in sectors) else None
+    return replace(first, l3=l3, sub_group=sub_group), None
+
+
+def _matched(issuer: str, by: MatchedBy, rows: list[RvRow], mapping: TabMapping) -> IssuerMatch:
+    sector, reason = _sector(rows, mapping)
+    identifiers = tuple(
+        (row.values.get("Bloomberg", _NOT_SUPPLIED), row.values.get("FIGI", _NOT_SUPPLIED))
+        for row in rows
+    )
+    return IssuerMatch(issuer, by, tuple(rows), identifiers, sector, reason)
+
+
+class _Book:
+    def __init__(self, rows: Sequence[RvRow], aliases: Sequence[Alias]) -> None:
+        self.order = {id(row): position for position, row in enumerate(rows)}
+        self.by_borrower = _index(rows, "Borrower Name")
+        self.by_company = _index(rows, "Company")
+        self.aliases: dict[str, set[str]] = defaultdict(set)
+        for alias in aliases:
+            self.aliases[_name(alias.name)].add(_name(alias.borrower_name))
+
+    def find(self, names: set[str]) -> tuple[MatchedBy, list[RvRow], str | None] | None:
+        """The first step that finds rows: (step, rows, reason when it spans two issuers)."""
+        by_name = _rows_for(self.by_borrower, self.order, names)
+        if by_name:
+            return "borrower name", by_name, _spans(by_name)
+        by_company = _rows_for(self.by_company, self.order, names)
+        if by_company:
+            return "company", by_company, _spans(by_company)
+        borrowers = {b for name in names for b in self.aliases.get(name, ())}
+        by_alias = _rows_for(self.by_borrower, self.order, borrowers)
+        if by_alias:
+            return "alias", by_alias, _spans(by_alias)
+        return None
+
+
+def _spans(rows: Sequence[RvRow]) -> str | None:
+    """Two supplied Borrower Names among the rows are two RV book issuers."""
+    keys = {_borrower_key(row) for row in rows} - {None}
+    return TWO_RV_ISSUERS if len(keys) > 1 else None
+
+
+def _shared_names(issuers: Sequence[RvIssuer]) -> set[str]:
+    """Names held by two distinct issuer keys."""
+    holders: dict[str, set[str]] = defaultdict(set)
+    for issuer in issuers:
+        for name in issuer.names:
+            holders[_name(name)].add(issuer.key)
+    return {name for name, keys in holders.items() if len(keys) > 1}
+
+
+def _match_one(issuer: RvIssuer, shared: set[str], book: _Book, mapping: TabMapping) -> IssuerMatch:
+    names = {_name(name) for name in issuer.names}
+    if names & shared:
+        return _unmatched(issuer.key, SHARED_NAME)
+    found = book.find(names)
+    if found is None:
+        return _unmatched(issuer.key, NO_ROW)
+    by, rows, reason = found
+    if reason is not None:
+        return _unmatched(issuer.key, reason)
+    return _matched(issuer.key, by, rows, mapping)
+
+
+def _unmatched_borrowers(rows: Sequence[RvRow], matches: Sequence[IssuerMatch]) -> tuple[str, ...]:
+    used = {id(row) for match in matches for row in match.rows}
+    seen: dict[str, str] = {}
+    for row in rows:
+        written = _text(row, "Borrower Name")
+        if written is not None and id(row) not in used:
+            seen.setdefault(_name(written), written)
+    return tuple(seen.values())
+
+
+def match_issuers(
+    rows: Sequence[RvRow],
+    issuers: Sequence[RvIssuer],
+    aliases: Sequence[Alias],
+    mapping: TabMapping,
+) -> MatchResult:
+    """Match every issuer to its RV book rows; nothing is guessed."""
+    book = _Book(rows, aliases)
+    shared = _shared_names(issuers)
+    matches = [_match_one(issuer, shared, book, mapping) for issuer in issuers]
+    return MatchResult(
+        issuers={match.issuer: match for match in matches},
+        unmatched=tuple(match.issuer for match in matches if match.matched_by is None),
+        unmatched_borrowers=_unmatched_borrowers(rows, matches),
+    )

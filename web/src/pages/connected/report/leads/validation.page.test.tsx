@@ -20,6 +20,14 @@ const proof = () =>
     identity,
   );
 
+// G-16: these two tests read the tracked CP-5 as it was before O-5 (no verdict, no register).
+const oldTracked = () =>
+  fixtureEntry(
+    "CP-5",
+    path.resolve(import.meta.dirname, "fixtures", "cp5_tracked_pre_g16.md"),
+    identity,
+  );
+
 const region = (name: string) => screen.getByRole("region", { name });
 const records = () => within(region("Statements and records"));
 const navLabels = () =>
@@ -52,9 +60,7 @@ it("keeps the clearance counts, open exceptions and separately preserved disposi
   const { container } = renderValidationPage(replay());
   const clearance = region("Clearance");
   expect(clearance.querySelector("[data-clearance]")).toHaveTextContent(/^Fail$/);
-  expect(clearance).toHaveTextContent(
-    "Critical Issues: 1. Material Issues: 1. Minor Issues: 1. Committee Use: Blocked.",
-  );
+  expect(clearance).toHaveTextContent("Committee Use: Blocked."); // G-16: O-6, the written counts are not drawn
   expect(clearance).toHaveTextContent("it does not establish an issuer covenant breach");
   expect(clearance.querySelectorAll("[data-issue]")).toHaveLength(3);
   expect(clearance.querySelectorAll("[data-disposition]")).toHaveLength(4);
@@ -76,7 +82,7 @@ it("keeps the clearance counts, open exceptions and separately preserved disposi
 });
 
 it("preserves the Northbridge register gap and written 3.1x without inferring clearance", () => {
-  renderValidationPage(proof());
+  renderValidationPage(oldTracked()); // G-16: proof() now has a verdict and a register
   const clearance = region("Clearance");
   expect(clearance.querySelector("[data-clearance]")).toBeNull();
   expect(clearance.querySelector("[data-issue]")).toBeNull();
@@ -97,16 +103,14 @@ it("preserves the Northbridge register gap and written 3.1x without inferring cl
   const findings = within(region("Findings"));
   fireEvent.click(findings.getByText("Interest cover is thin at 3.1x", { selector: "summary" }));
   expect(findings.getByText("The synthetic issuer's cover is thin at 3.1x.")).toBeVisible();
-  const minor = within(clearance).getByRole("button", {
-    name: "Show sources for the recorded minor count",
-  });
-  expect(minor.parentElement).toHaveTextContent("Minor1");
-  fireEvent.click(minor);
-  expect(screen.getByRole("dialog")).toHaveTextContent("MINOR");
+  // G-16: the count is the reader's (an explicit "None." gap section: 0), not the written Minor 1
+  const minor = [...clearance.querySelectorAll("dt")].find((dt) => dt.textContent === "Minor");
+  expect(minor?.nextElementSibling).toHaveTextContent("0"); // G-16: was the written Minor 1
 });
 
-it("keeps unavailable clearance, the written register gap and authored counts in Table view", () => {
-  renderValidationPage(proof());
+it("keeps unavailable clearance, the written register gap and reader counts in Table view", () => {
+  // G-16: title was "…and authored counts…"
+  renderValidationPage(oldTracked()); // G-16: proof() now has a verdict and a register
   const clearance = within(region("Clearance"));
   fireEvent.click(clearance.getByRole("button", { name: /Table view: Clearance status/ }));
   const table = within(clearance.getByRole("table"));
@@ -127,24 +131,10 @@ it("keeps unavailable clearance, the written register gap and authored counts in
   );
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
 
-  for (const [severity, value, line] of [
-    ["Critical", "0", 45],
-    ["Material", "0", 46],
-    ["Minor", "1", 47],
-  ] as const) {
+  for (const severity of ["Critical", "Material", "Minor"]) {
+    // G-16: was written counts 0, 0, 1 with traces
     const row = within(table.getByRole("row", { name: new RegExp(severity) }));
-    expect(row.getByRole("cell", { name: value })).toBeVisible();
-    fireEvent.click(
-      row.getByRole("button", {
-        name: `Show sources for the recorded ${severity.toLowerCase()} count`,
-      }),
-    );
-    const drawer = within(screen.getByRole("dialog"));
-    expect(drawer.getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
-      "href",
-      `/report/run#evidence/fixture%2FCP-5~${identity.sha256}-${String(line)}`,
-    );
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(row.getByRole("cell", { name: "0" })).toBeVisible(); // G-16: reader count, no written trace
   }
 });
 
@@ -182,7 +172,7 @@ it("links the replay's Clearance Scope row to the complete decision on line 155"
   const scope = within(clearance.getByRole("row", { name: /^Scope\b/ }));
   expect(
     scope.getByRole("cell", {
-      name: /Critical Issues: 1.*Material Issues: 1.*Minor Issues: 1.*Committee Use: Blocked/,
+      name: /^Committee Use: Blocked\.$/, // G-16: O-6, the written counts are not drawn
     }),
   ).toBeVisible();
   fireEvent.click(scope.getByRole("button", { name: "Show sources for Scope" }));
