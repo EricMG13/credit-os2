@@ -29,7 +29,16 @@ from deploy_workflow.market_file import (
     validate_rv_book_path,
 )
 from deploy_workflow.openfigi_check import CheckOptions, CheckResult, FigiEntry, FigiResult
-from deploy_workflow.rv_book import Block, RvBookRead, RvRow, RvValue, TabRead, merge_last_good
+from deploy_workflow.rv_book import (
+    MAX_NUMBER_TEXT,
+    Block,
+    RvBookRead,
+    RvRow,
+    RvValue,
+    TabRead,
+    merge_last_good,
+    number_in_bounds,
+)
 from deploy_workflow.rv_matching import (
     TWO_RV_ISSUERS,
     Alias,
@@ -289,8 +298,6 @@ def admin_reply(
 _STORE_VERSION = 2
 _CONFIGURE_TRIES = 3
 _COMMIT_TRIES = 3
-_MAX_NUMBER_TEXT = 40
-_MAX_EXPONENT = 999  # the reader never keeps a number above 3 exponent digits
 _DECODE_ERRORS = (
     ValueError,
     KeyError,
@@ -471,12 +478,12 @@ def _operand(item: list[Any], place: int) -> str:
 
 
 def _stored_number(text: str) -> Decimal:
-    if len(text) > _MAX_NUMBER_TEXT:
+    if len(text) > MAX_NUMBER_TEXT:
         raise ValueError("a stored number is longer than any the reader keeps")
     number = Decimal(text)
     if not number.is_finite():
         raise ValueError("a stored number is not finite")
-    if abs(number.adjusted()) > _MAX_EXPONENT:
+    if not number_in_bounds(number):  # the reader's own bound, so it never stores what this refuses
         raise ValueError("a stored number is out of range")
     return number
 
