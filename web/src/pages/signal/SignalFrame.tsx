@@ -155,7 +155,7 @@ function FollowRow({
         <ButtonUtility
           tooltip={`${followed ? "Unfollow" : "Follow"} ${item.name}`}
           aria-pressed={followed}
-          className={cx("size-8", followed && "text-pastel-blue-ink hover:text-action-hover")}
+          className={cx("size-8", followed && "text-pastel-blue-ink hover:text-pastel-blue-ink")}
           icon={<Star01 data-icon className={followed ? "fill-current" : undefined} />}
           onPress={() => {
             follow.toggle(item);
