@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { XClose } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
+import { StaleMark } from "@/components/gap/StaleMark";
 import { displayNumber } from "@/utils/displayNumber";
 import { AgencyMark } from "./AgencyMark";
 import {
@@ -26,6 +27,7 @@ import {
   type Row,
 } from "./model";
 import type { Stats } from "./coverageMath";
+import { instrumentStale, sectorOf, type SectorView } from "./rvReply";
 import type { PanelDepth } from "../coverageBento/layoutModel";
 
 type Props = {
@@ -59,6 +61,18 @@ function Strip({ stats, value }: { stats: Stats; value: string }) {
       <circle cx={at(value)} cy={13} r={5} className="cs-cov-dot" />
     </svg>
   );
+}
+
+/** The sector words of the panel's heading: the line and the optional L3 line (phase-c-plan.md 3.7). */
+function sectorLines(view: SectorView, group: string): { line: string; l3: string | null } {
+  if (view.kind === "not known") return { line: `Sector not known · ${group}`, l3: null };
+  if (view.kind === "unclassified") {
+    const l3 =
+      view.l3 === null ? null : `${view.l3From === "run" ? "Run sector: " : "L3: "}${view.l3}`;
+    return { line: `Unclassified · ${group}`, l3 };
+  }
+  const level = view.l2 === null ? view.l1 : `${view.l1} · ${view.l2}`;
+  return { line: `${level} · ${group}`, l3: view.l3 === null ? null : `L3: ${view.l3}` };
 }
 
 const NO_UNIT = "no unit stated";
@@ -178,6 +192,12 @@ export function SidePanel({ data, group, rows, row, onClose, depth = "compact" }
   // S6-Q28: the panel draws a negative with the inline dash, the grid with brackets.
   const dmText =
     held && dmValue !== null ? displayNumber(dmValue, held.dm.unit ?? "", "inline") : "–";
+  const sector = sectorOf(data, issuer);
+  const sectorWords = sectorLines(sector, group.label.split(" (")[0] ?? group.label);
+  // C3-Q6: one stale mark for the card. It sits on the 3Y DM line when that instrument is stale, else
+  // on the sector line when the issuer's sector is a kept read.
+  const dmStale = held !== null && instrumentStale(data, held);
+  const sectorStale = sector.kind !== "not known" && sector.stale;
   const news =
     data.news && Object.hasOwn(data.news, issuer.key) ? data.news[issuer.key] : undefined;
   const stories = news?.stories.slice(0, 3) ?? [];
@@ -203,8 +223,17 @@ export function SidePanel({ data, group, rows, row, onClose, depth = "compact" }
             )}
           </h3>
           <p className="text-small text-text-small-strong">
-            {issuer.sector ?? "Sector not recorded"} · {group.label.split(" (")[0]}
+            {sectorWords.line}
+            {sectorStale && !dmStale && (
+              <>
+                {" "}
+                <StaleMark />
+              </>
+            )}
           </p>
+          {sectorWords.l3 !== null && (
+            <p className="text-small text-text-small-strong">{sectorWords.l3}</p>
+          )}
         </div>
         <button type="button" className="cs-cov-open" aria-label="Close panel" onClick={close}>
           <XClose className="size-4" aria-hidden="true" />
@@ -220,7 +249,15 @@ export function SidePanel({ data, group, rows, row, onClose, depth = "compact" }
           <li className="flex flex-col gap-1">
             <div className="flex items-baseline justify-between gap-2">
               <span className="text-small text-text-small-strong">3Y DM</span>
-              <span className="font-medium tabular-nums">{dmText}</span>
+              <span className="font-medium tabular-nums">
+                {dmText}
+                {dmStale && (
+                  <>
+                    {" "}
+                    <StaleMark />
+                  </>
+                )}
+              </span>
             </div>
             <p className="text-caption text-text-small-strong">{place ? place.text : why}</p>
           </li>

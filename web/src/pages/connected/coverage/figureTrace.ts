@@ -1,5 +1,5 @@
 // S6-Q31: the sources of a Coverage figure, for the kit's trace drawer. One citation per plotted fact
-// (its own output, text and hash), a gap citing its stated reason, a market point citing the market read.
+// (its own output, text and hash), a gap citing its stated reason, a market point citing the RV book and its read.
 // Nothing is computed or invented: what a fact does not state stays null.
 import {
   localTrace,
@@ -17,7 +17,7 @@ type FigureNames = {
   field?: (id: string) => string;
 };
 
-const MARKET_FILE = "market data";
+const RV_BOOK = "RV book";
 
 function factCitation(fact: Fact, names: FigureNames | undefined): TraceCitation {
   const label = [
@@ -39,7 +39,7 @@ function factCitation(fact: Fact, names: FigureNames | undefined): TraceCitation
 
 /**
  * The trace of a figure: `facts` are the Coverage facts it plots (gaps included), `instruments` the
- * market instruments whose `measure` value it plots. `readAt` is the market read's time as written.
+ * market instruments whose `measure` value it plots. `readAt` is the RV book's read time in the words of `readTimeText`; none given, the reason names the read without a time.
  */
 export function figureTrace(
   title: string,
@@ -54,10 +54,10 @@ export function figureTrace(
     return [
       {
         label: `${names?.issuer?.(item.issuer) ?? item.issuer} · ${item.instrument}`,
-        file: MARKET_FILE,
+        file: RV_BOOK,
         pages: null,
         quote: value.text,
-        reason: readAt === null ? "market read" : `market read ${readAt}`,
+        reason: readAt === null ? `${RV_BOOK} read` : `${RV_BOOK} read ${readAt}`,
         sha256: null,
       },
     ];
