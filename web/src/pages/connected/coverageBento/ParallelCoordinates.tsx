@@ -8,7 +8,7 @@ import {
   type ParallelLine,
   type PlottedLine,
 } from "./parallelCoordinatesModel";
-import { rvCellText } from "./rvCell";
+import { figureCellText } from "./rvCell";
 
 export interface ParallelCoordinatesProps {
   title: string;
@@ -126,7 +126,7 @@ export function ParallelCoordinates({
   const head = ["Issuer", ...kept.map((a) => a.label)];
   const rows: TableRowData[] = lines.map((line) => ({
     label: line.label,
-    cells: kept.map((a) => rvCellText(line.values[a.key], a.unit)),
+    cells: kept.map((a) => figureCellText(line.values[a.key], a.unit)),
     current: line.id === selectedId,
   }));
 
