@@ -1,121 +1,85 @@
-import {
-  COVERAGE_COLUMNS,
-  DEFAULT_COLUMN_KEYS,
-  chosenColumns,
-  toggleColumn,
-  type ColumnGroup,
-  type CoverageColumn,
-} from "./columnChooser";
+import { COVERAGE_COLUMNS, type ColumnGroup } from "./columnChooser";
 
-const HEADERS = [
-  "Issuer",
-  "L1/L2",
-  "L3",
-  "Sub-Group",
-  "Sector",
-  "Rating",
-  "Moody's",
-  "S&P",
-  "Fitch",
-  "Index rtg",
-  "RV book rating",
-  "3Y DM",
-  "Δ 1M",
-  "YTM",
-  "Net lev",
-  "Δ Net lev YoY",
-  "Total lev",
-  "Cover",
-  "Liquidity",
-  "Size ($Mn)",
-  "Margin",
-  "Maturity",
-  "Bid",
-  "Ask",
-  "Δ 1D",
-  "Δ 1W",
-  "Δ 3M",
-  "Δ 6M",
-  "Δ 1YR",
-  "Δ YTD",
-  "Loan Type",
-  "Ranking",
-  "Public/Private",
-  "News",
-];
+const ids = (group: ColumnGroup) =>
+  COVERAGE_COLUMNS.filter((c) => c.group === group).map((c) => c.key);
 
-describe("columnChooser", () => {
-  it("catalogue is exactly the planned list in order", () => {
-    expect(COVERAGE_COLUMNS.map((c: CoverageColumn) => c.header)).toEqual(HEADERS);
-  });
-
-  it("groups match the plan", () => {
-    const by = (g: ColumnGroup) => COVERAGE_COLUMNS.filter((c) => c.group === g).map((c) => c.key);
-    expect(by("issuer")).toEqual(["issuer"]);
-    expect(by("sector")).toEqual(["bics", "subSector", "subGroup", "sector"]);
-    expect(by("rating")).toEqual(["rating", "moodys", "sp", "fitch", "indexRating", "rvRating"]);
-    expect(by("credit")).toEqual(["netLev", "netLevYoY", "totalLev", "cover", "liquidity"]);
-    expect(by("news")).toEqual(["news"]);
-    expect(by("market")).toHaveLength(34 - 1 - 4 - 6 - 5 - 1);
-  });
-
-  it("numeric flags", () => {
-    const numeric = COVERAGE_COLUMNS.filter((c) => c.numeric).map((c) => c.key);
-    expect(numeric).toEqual([
-      "dm3y",
-      "delta1m",
-      "ytm",
-      "netLev",
-      "netLevYoY",
-      "totalLev",
-      "cover",
+describe("columnChooser catalogue (3.5)", () => {
+  it("lists the thirty-nine columns in the chooser's order", () => {
+    expect(COVERAGE_COLUMNS.map((c) => c.key)).toEqual([
+      "issuer",
+      "rv:bics",
+      "rv:l3",
+      "rv:sub-group",
+      "sector",
+      "rating",
+      "agency:moodys",
+      "agency:sp",
+      "agency:fitch",
+      "rv:rating",
+      "mkt:dm",
+      "rv:delta-1m",
+      "mkt:yield",
+      "fact:cp-1/coverage-data/net-leverage",
+      "delta:cp-1/coverage-data/net-leverage",
+      "fact:cp-1/coverage-data/gross-leverage",
+      "delta:cp-1/coverage-data/gross-leverage",
+      "fact:cp-1/coverage-data/secured-leverage",
+      "delta:cp-1/coverage-data/secured-leverage",
+      "fact:cp-1/coverage-data/interest-cover",
+      "delta:cp-1/coverage-data/interest-cover",
       "liquidity",
-      "size",
-      "margin",
-      "bid",
-      "ask",
-      "delta1d",
-      "delta1w",
-      "delta3m",
-      "delta6m",
-      "delta1yr",
-      "deltaYtd",
+      "mkt:size",
+      "mkt:price",
+      "mkt:spread",
+      "rv:margin",
+      "rv:maturity",
+      "rv:bid",
+      "rv:ask",
+      "rv:delta-1d",
+      "rv:delta-1w",
+      "rv:delta-3m",
+      "rv:delta-6m",
+      "rv:delta-1yr",
+      "rv:delta-ytd",
+      "rv:loan-type",
+      "rv:ranking",
+      "rv:public-private",
       "news",
     ]);
   });
 
-  it("chosenColumns(null) is the ten default headers in order", () => {
-    expect(chosenColumns(null).columns.map((c) => c.header)).toEqual([
-      "Issuer",
-      "L1/L2",
-      "Rating",
-      "3Y DM",
-      "Δ 1M",
-      "YTM",
-      "Net lev",
-      "Total lev",
-      "Cover",
-      "News",
+  it("groups", () => {
+    expect(ids("issuer")).toEqual(["issuer"]);
+    expect(ids("sector")).toEqual(["rv:bics", "rv:l3", "rv:sub-group", "sector"]);
+    expect(ids("rating")).toEqual([
+      "rating",
+      "agency:moodys",
+      "agency:sp",
+      "agency:fitch",
+      "rv:rating",
     ]);
-    expect(chosenColumns(null).unknown).toEqual([]);
-    expect(DEFAULT_COLUMN_KEYS).toHaveLength(10);
+    expect(ids("credit")).toHaveLength(9);
+    expect(ids("news")).toEqual(["news"]);
+    expect(ids("market")).toHaveLength(39 - 1 - 4 - 5 - 9 - 1);
   });
 
-  it("unknown keys are kept by toggleColumn and reported by chosenColumns", () => {
-    const toggled = toggleColumn(["zeta", "ytm", "alpha", "zeta"], "cover");
-    expect(toggled).toEqual(["issuer", "ytm", "cover", "zeta", "alpha"]);
-    expect(chosenColumns(toggled).unknown).toEqual(["zeta", "alpha"]);
-    expect(toggleColumn(toggled, "zeta")).toEqual(["issuer", "ytm", "cover", "alpha"]);
+  it("the book's date, text and rating-text columns are not numeric; its figures are", () => {
+    const numeric = new Set(COVERAGE_COLUMNS.filter((c) => c.numeric).map((c) => c.key));
+    for (const id of [
+      "rv:maturity",
+      "rv:loan-type",
+      "rv:ranking",
+      "rv:public-private",
+      "rv:rating",
+    ])
+      expect(numeric.has(id)).toBe(false);
+    for (const id of ["rv:margin", "rv:bid", "rv:ask", "rv:delta-1m", "rv:delta-ytd", "mkt:size"])
+      expect(numeric.has(id)).toBe(true);
   });
 
-  it("a key the catalogue never offers cannot be added, only removed if saved", () => {
-    expect(() => toggleColumn(null, "bogus")).toThrow(/not an offered column/);
-    expect(() => toggleColumn(["ytm"], "seniorLev")).toThrow();
-    expect(toggleColumn(["ytm", "bogus"], "bogus")).toEqual(["issuer", "ytm"]);
-  });
-
-  it("toggling issuer normalises and never removes it", () => {
-    expect(toggleColumn(["ytm", "issuer"], "issuer")).toEqual(["issuer", "ytm"]);
-    expect(toggleColumn([], "issuer")).toEqual(["issuer"]);
+  it("offers the price and spread columns the RV book leaves empty, in no default", () => {
+    for (const id of ["mkt:price", "mkt:spread"]) {
+      expect(COVERAGE_COLUMNS.find((c) => c.key === id)?.isDefault).toBe(false);
+    }
   });
 });
