@@ -108,3 +108,53 @@ KIND_START `c4af255b2`.
 - `uv run ruff check --config tools/ruff-gate.toml <owned>`: 42 findings (E501 28, PLR0913 11, PLR0911 3); exit 1 (existing code is outside
   the changed-lines gate scope).
 - `uv run python tools/quality_gate.py --checks imports`: 0 findings, exit 0.
+
+## Kind 2: refactoring — Clean
+
+KIND_START `c4af255b2`; final refactoring tree `b162e0d8d`. Four find rounds (round 4 = CONFIRM): lenses Ledger reconciliation, Defects,
+Duplicated truth, Dead and unreachable (r1); Complexity, Boundaries (r2); Defects, Duplicated truth, Dead and unreachable (r3); Complexity,
+Boundaries, Ledger reconciliation (r4). Every lens ran; round 3 and the confirm round produced no new valid finding.
+
+Counts: valid 5 (R-01, R-02, R-03, R-05, R-10), new 5, fixed 4 (R-01, R-03, R-05, R-10). Duplicates 2 (R-08 → R-02; R-17 → R-01, which
+completed R-01's fix), needs-decision 4 (R-04, R-06, R-07, R-09), cross-section 4 (R-11, R-12, R-13, R-18; R-02 is valid but its only real
+fix spans the cp2*/cp3*/cp6* owners), invalid 3 (R-14, R-15, R-16). Register rows 37 of 40.
+
+Fixes (each test first; reviewed by mx-precise, PASS, no High/Medium; no mx-adversary: structural moves, no money arithmetic, ordering or
+trust-boundary change):
+- R-03 (Medium) b84c32e6f: `cpos_forecast.base_operands` and `cpos_periods.named_operands` are the one build of the forecast's base operands
+  and named operand map, read by publication (`model_files` history) and acceptance (`reported_forecast_years`). Before 2 copies each, after 1.
+- R-01 (Low) e79796b91 + b162e0d8d (R-17): cp1d imports cp1c's `BASIS_QUALIFIERS` and `BASIS_UNIT_CLAUSE`. Before 2 definitions each, after 1.
+- R-05 (Low) e79796b91: dead `CellFact.cell_state` and `CellState` removed. Before 1 reference (the definition), after 0.
+- R-10 (Low) e79796b91: three cp1d function-level imports hoisted (no cycle). Before 3, after 0.
+
+Before/after (project tools, c4af255b2 → b162e0d8d):
+| Measure | Before | After |
+|---|---|---|
+| jscpd `--threshold 3` on the 9 owned files | 9 clones, 105 duplicated lines (0.97%) | 8 clones, 100 lines (0.93%) |
+| ruff-gate on the owned files | 42 (E501 28, PLR0913 11, PLR0911 3) | 42 (unchanged; none introduced) |
+| `--checks imports` / `lint-imports` | 0 / 5 kept 0 broken | 0 / 5 kept 0 broken |
+| Changed lines from KIND_START (size check, cap 800) | — | 183 |
+
+REGRESS at b162e0d8d: section + sweep + credit snapshot tests 1052 passed; importers and extended net 941 passed; test_cpos_launch (see
+below); gate code 0 findings; lint-imports 5 kept, 0 broken; probes: fixed rows exit 0, all others exit 1.
+
+Owner decisions (recorded, not changed):
+- R-04: cp1d's bound-module reader returns a non-CP-1 module (cp1b refuses with `identity_mismatch`); moving the check changes the refusal
+  point and exception type (bounded issue line today). Reachable only with a corrupt journal.
+- R-06: `cpos_cp1_check.REGISTER_UNIT` is used only by a test oracle; removing it needs an existing-test edit.
+- R-07: cp1c writes "Period basis: " where cp1d/cp2d/cp3c write "Period basis refused: "; model- and verifier-facing text compared on replay.
+- R-09: cpos_forecast ↔ cpos_periods import cycle (function-level imports, private names); the split is ~170 lines.
+Cross-section (deferred to owning sections): R-02/R-08 shared `_stale_issues`/`_model_text_issues`/`_bounded` for all owners; R-11
+cpos_cp1_statements private names (cpos_launch_tables, tools/cp1_check_proof); R-12 research/peers.py `_amount`; R-13 earnings private
+names; R-18 `deploy_vii.live.submission._with_rules` (6 owners; copies in cp2h, cp4c).
+
+Ledger lines:
+- R-03 agent=mx-feature fix-rounds=1 gates-first-pass=y
+- R-01 agent=mx-scaffold fix-rounds=2 gates-first-pass=y
+- R-05 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
+- R-10 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
+
+Plain summary: four structural passes over the CP-1 owner files found five real structural defects. Four are fixed without changing
+behaviour: the forecast's operand filter now has one source shared by acceptance and publication, cp1d reads cp1c's Basis vocabulary
+instead of copying it, and a dead property and three needless function-level imports are gone. The fifth (shared validator helpers) and
+four boundary items belong to other sections; four items need an owner decision.
