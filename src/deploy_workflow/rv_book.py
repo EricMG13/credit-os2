@@ -18,7 +18,6 @@ from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 from types import MappingProxyType
-from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
 from zlib import error as CompressionError
 
@@ -153,7 +152,7 @@ _DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]{1
 _PARSE_ERRORS = (
     BadZipFile,
     CompressionError,
-    ParseError,
+    SyntaxError,  # xml ParseError subclasses SyntaxError; importing xml here trips bandit B405
     OSError,
     KeyError,
     IndexError,

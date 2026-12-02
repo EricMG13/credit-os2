@@ -1900,8 +1900,8 @@ INSTRUCTION_BUDGET = {
     "distressed_restructuring": 1_188_321,
     "earnings_update": 661_559,
     "portfolio_decision": 956_947,
-    "relative_value": 1_077_609,  # G-29
-    "short_snapshot": 165_772,
+    "relative_value": 1_078_799,  # G-29, O-9 (+1,190: the capital structure paragraph)
+    "short_snapshot": 166_043,  # O-9 (+271 over the old ceiling; its slack took the rest)
 }
 
 
@@ -2222,6 +2222,9 @@ def test_refinancing_split_cells_bind_to_the_current_instruction_pin(tmp_path):
 
 
 WORKING_CAPITAL_ROW = re.compile(r"^\| working capital \|.*\n", re.MULTILINE)
+CAPITAL_ROWS = re.compile(
+    r"^\| (?:enterprise value|equity value|share of EV)[^\n]*\n", re.MULTILINE
+)  # O-9
 
 
 def test_a_new_launch_cp1_answer_without_working_capital_is_sent_back(tmp_path):  # G-29
@@ -2241,10 +2244,39 @@ def test_a_new_launch_cp1_answer_without_working_capital_is_sent_back(tmp_path):
 def test_an_r06_v1_only_cp1_answer_is_not_asked_for_working_capital(tmp_path):  # G-29
     prepared, old, context = good_task(tmp_path, "CP-1")
     raw = answer(context, list(prepared.plan.layout.routes))
-    bare = WORKING_CAPITAL_ROW.sub("", raw).encode()
+    bare = CAPITAL_ROWS.sub("", WORKING_CAPITAL_ROW.sub("", raw)).encode()  # O-9
     pinned = b"\n\nCoverage data contract R06 v1. A run pinned before the cash conversion contract."
     older = dataclasses.replace(old, instructions=pinned)
     assert _checked_handoff(older, bare, checker(prepared.layout)) == ()
+
+
+def test_a_new_launch_cp1_answer_without_capital_structure_rows_is_sent_back(tmp_path):  # O-9
+    prepared, old, context = good_task(tmp_path, "CP-1")
+    raw = answer(context, list(prepared.plan.layout.routes))
+    current = (prepared.directory / prepared.plan.instructions["CP-1"].path).read_bytes()
+    assert b"\n\nCapital structure contract O9 v1." in current
+    assert "| enterprise value | FY2024 |" in raw  # the proof's rows, every one Not supplied
+    bare = re.sub(
+        r"^\| (?:enterprise value|equity value|share of EV)[^\n]*\n", "", raw, flags=re.MULTILINE
+    )
+    assert bare != raw
+    new = dataclasses.replace(old, instructions=current)
+    check = checker(prepared.layout)
+    assert _checked_handoff(new, raw.encode(), check) == ()
+    issues = " ".join(_checked_handoff(new, bare.encode(), check))
+    for name in ("enterprise value", "equity value", "share of EV (Senior notes)"):
+        assert name in issues
+
+
+def test_a_g29_only_cp1_answer_is_not_asked_for_capital_structure_rows(tmp_path):  # O-9
+    prepared, old, context = good_task(tmp_path, "CP-1")
+    raw = answer(context, list(prepared.plan.layout.routes))
+    bare = re.sub(
+        r"^\| (?:enterprise value|equity value|share of EV)[^\n]*\n", "", raw, flags=re.MULTILINE
+    )
+    pinned = b"\n\nCoverage data contract R06 v1.\n\nCash conversion contract G29 v1. Bridge."
+    older = dataclasses.replace(old, instructions=pinned)
+    assert _checked_handoff(older, bare.encode(), checker(prepared.layout)) == ()
 
 
 def _with_quarter_and_ltm(raw: str) -> str:
@@ -2265,6 +2297,7 @@ def _with_quarter_and_ltm(raw: str) -> str:
         line
         for line in lines
         if re.fullmatch(r"\| [^|]+ \| FY2024 \| [^|]+ \| [^|]+ \| [^|]+ \|", line)
+        and not re.match(r"\| (?:enterprise value|equity value|share of EV)", line)  # O-9
     ]
     added = []
     for label, kind in (("LTM Q1 2025", "LTM"), ("Q1 2025", "Q")):
@@ -2277,6 +2310,12 @@ def _with_quarter_and_ltm(raw: str) -> str:
     text = text.replace(own[-1], own[-1] + "\n" + "\n".join(added))
     dated = "| FY2024 | 2023-10-01 | 2024-09-30 |"
     periods = ["| LTM Q1 2025 | 2024-04-01 | 2025-03-31 |", "| Q1 2025 | 2025-01-01 | 2025-03-31 |"]
+    text = re.sub(  # O-9: the capital-structure rows sit under a period ending on the latest date
+        r"^(\| (?:enterprise value|equity value|share of EV)[^|]*\| )FY2024 ",
+        r"\1Q1 2025 ",
+        text,
+        flags=re.MULTILINE,
+    )
     return text.replace(dated, "\n".join([dated, *periods]))
 
 

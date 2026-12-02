@@ -14,16 +14,27 @@ rules gain `Cash conversion contract G29 v1` in CP-1's pinned instructions. CP-1
 sources do not state is written `Not supplied: <reason>` and nothing is computed to make the bridge add up. On a new
 launch's CP-1 answer a reconciliation check reads Adjusted EBITDA less cash interest and cash taxes, plus the change in
 working capital and other operating items, against operating cash flow, and operating cash flow plus capital
-expenditures against free cash flow, within 0.5 of the unit (proposed; owner to confirm). A difference is recorded as
-a flag naming both totals and never rejects the answer (coordinator's interim rule, 2026-12-01). A statement written in thousands is
+expenditures against free cash flow, within 0.5 of the unit (approved, ruling C-P1, 2026-12-02). A difference is recorded as
+a flag naming both totals and never rejects the answer (flag-only for this redo, ruling C-P1, 2026-12-02). A statement written in thousands is
 scaled exactly to the money unit; a row in another unit or currency leaves the period unchecked. The check never reads
 Reported EBITDA, does not run for a period with a gap or without Adjusted EBITDA, and never runs on a retained,
 resumed or CP-8 prior read. CP-1's period rule asks for quarterly statement columns where the
 sources hold them, keeps LTM out of statement column headers, and writes every period stated, LTM included, in the
 Period table and Coverage data with its period kind and end date; no column is padded.
-Earnings changes (CP-1B) and Forward credit model (CP-2G) are unchanged: their existing period checks refuse such columns
-(`method_scripts_cp1b._t44` refuses a T4.4 holding more than one period kind with a year-earlier column;
-CP-2G's `_check_flow_period` resolves only fiscal-year or twelve-month flow headers), so G-28's quarterly and LTM columns for them wait on a later revision. A previously pinned run keeps its
+The transport rules also gain `Capital structure contract O9 v1` in CP-1's pinned instructions (O-9 as
+revised, rulings C-O9, C-R19, 2026-12-02): Coverage data gains `enterprise value`, `enterprise value basis` (`book
+value` or `market value`), `enterprise value date`, `equity value`, `equity value basis` and one `share of EV
+(<Facility>)` per Facility of `Chart data: debt stack`, written once under the period ending on the Period table's
+latest End date; enterprise and equity value only as a source states them, else `Not supplied: <reason>`; a share
+CP-1 works out has a Basis starting `Worked out from` that names the stated enterprise value and the facility's
+stated amount, each as written. Nothing is computed downstream.
+Earnings changes (CP-1B) gains the pin `Period columns contract G28 v1` in its pinned instructions (ruling C-P2):
+its T4.4 check pairs each period kind at that kind's own latest year, the fiscal-year pair (a bare or calendar year
+included) governs the YoY column, and quarter and LTM comparisons go in T4.6 and `Chart data: prior and current
+results`; an answer under earlier instructions keeps the earlier pairing, in the launcher's check and in the
+recorded method checks. Forward credit model (CP-2G) gains one sentence only (rulings C-S7-3, C-R17): a flow stays
+under the fiscal-year column and a balance may sit at a quarter end; `_check_flow_period` is unchanged, and its
+existing acceptance of an LTM flow base stays (C-S7-7) although no CP-1 statement column is headed LTM. A previously pinned run keeps its
 original contract (`Coverage data contract R06 v1`). Selected source revision: the rulings above. Limit: offline
 proof only; no model has read this text.
 

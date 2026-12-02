@@ -453,7 +453,8 @@ FORECAST_BLOCK = (
     "column's. A fiscal year the Period table dates outside twelve months is refused as a flow "
     "base; name an LTM column instead. A balance (debt, cash, undrawn) may be named under a "
     "quarter-end column "
-    "(`Q3 2025`, `H1 2025` or `9M 2025`). The Forecast page shows history only for a line "
+    "(`Q3 2025`, `H1 2025` or `9M 2025`); a flow stays under the fiscal-year column. "  # G-28
+    "The Forecast page shows history only for a line "
     "named under a period header. `base_drivers` is "
     "the method's base-case driver "
     "submission (revenue_growth, ebitda_margin, capex_pct_revenue, tax_wc_pct_revenue, "

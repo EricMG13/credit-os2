@@ -132,10 +132,10 @@ describe("the Signal frame", () => {
     show("/signal/main/feed/for-you");
     const star = screen.getByRole("button", { name: "Follow Telecoms" });
     expect(star).toHaveAttribute("aria-pressed", "false");
-    expect(star.className).not.toContain("text-action");
+    expect(star.className).not.toContain("text-pastel-blue-ink"); // O-25
     fireEvent.click(star);
     const now = screen.getByRole("button", { name: "Unfollow Telecoms" });
-    expect(now.className).toContain("text-action");
+    expect(now.className).toContain("text-pastel-blue-ink"); // O-25
     expect(now).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "Unfollow Shipping" })).toHaveAttribute(
       "aria-pressed",
