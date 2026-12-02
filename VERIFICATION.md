@@ -4,6 +4,17 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill D-4: end-batch docs items needing no further landing (`68e2a7dc3`)
+
+Spec and `02` (identical where quoted; `compare_1_9.py` identical, 468 lines each): §1.5 Recommendation row
+names §1.9.5's set (D-1b); C-R17 in §1.7.7; C-R18 and C-D4-3 in §4 Financial foundation; §3.2 item 6 names
+CP-2G's FY-only columns (C-D4-1); the §4 Forward credit model header example reads `<base>A | FY25E | …`
+(C-D4-2). C-R14 and C-R15 were already recorded (D-2e, D-2f). `01` records D-4 and C-D4-1 to C-D4-4; `03` §11
+no longer lists D-1b. `test_repo_rules.py` 32 passed. C-R13's final values wait for L-S2a.
+
+- D-4/D-4b docs: agent=mx-architect fix-rounds=0 gates-first-pass=y model=opus/claude-opus-5-5 (Fable limited until 07:00) effort=xhigh/unverified cost=subscription.
+- Not verified: the batched docs review (end); "vs LTM" examples in §1.2, §1.7.1 and §4 are inert for CP-2G under C-D4-1 and left as written; Markdown rendering.
+
 ## 2026-12-02 — Design grill D-3: rulings since D-2f recorded (docs only)
 
 `01`, `02`, `03` and the spec record every coordinator ruling made since D-2f and the owner's T8 round-4
