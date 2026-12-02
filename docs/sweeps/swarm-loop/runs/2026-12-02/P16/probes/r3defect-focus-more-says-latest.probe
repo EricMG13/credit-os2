@@ -1,0 +1,16 @@
+import tempfile
+from pathlib import Path
+from datetime import datetime, UTC, timedelta
+from deploy_workflow.signal import store, groups, threads, group_view
+from deploy_workflow.signal.identity import User
+db = store.open_db(Path(tempfile.mkdtemp()))
+owner = User("Ann", "owner")
+gid = groups.create_group(db, owner, "G", "everyone")
+t0 = datetime(2026, 11, 1, tzinfo=UTC)
+ids = [threads.share(db, owner, gid, threads.Item(None, f"note {i}"), t0 + timedelta(hours=i))[0] for i in range(40)]
+page = group_view.build(db, owner, t0 + timedelta(days=3), focus=ids[0]).groups[0]
+notes = [t["note"] for t in page["threads"]]
+latest = [f"note {i}" for i in range(39, 39 - len(notes), -1)]
+says_latest = page["more"] is not None and "the latest" in page["more"]
+print(f"more={page['more']!r} oldest-shown={notes[-1]!r}; expected: not claim 'latest' for a page that holds the oldest thread")
+raise SystemExit(1 if says_latest and notes != latest else 0)

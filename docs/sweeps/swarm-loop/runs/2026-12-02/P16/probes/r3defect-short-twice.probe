@@ -1,0 +1,7 @@
+import re
+from pathlib import Path
+src = Path("src/deploy_workflow/signal")
+homes = [p.name for p in sorted(src.glob("*.py")) if re.search(r"^def _short\(error: object\)", p.read_text(), re.M)]
+limits = [p.name for p in sorted(src.glob("*.py")) if re.search(r"^_ERROR_TEXT_LIMIT\s*=", p.read_text(), re.M)]
+print(f"def _short in {homes}; _ERROR_TEXT_LIMIT in {limits}; expected: one definition of the error-text bound")
+raise SystemExit(1 if len(homes) > 1 or len(limits) > 1 else 0)
