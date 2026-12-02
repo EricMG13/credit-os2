@@ -85,7 +85,8 @@ def _longest_tail(prefix: str, middle: Sequence[str], columns: Sequence[str]) ->
     return len(prefix) + max((len(m) + 1 for m in middle), default=0) + 1 + max(map(len, columns))
 
 
-PEER_ID_MAX: Final = 160 - max(
+IDENTIFIER_MAX: Final = 160  # `deploy_vii.contracts.Identifier` max_length; review re-exports it
+PEER_ID_MAX: Final = IDENTIFIER_MAX - max(
     _longest_tail("TDR.4.", (), TDR4_COLUMNS),
     _longest_tail("TDR.5.", get_args(Dimension), TDR5_COLUMNS),
     _longest_tail("TDR.6.", (LONGEST_OPERAND,), TDR6_COLUMNS),
