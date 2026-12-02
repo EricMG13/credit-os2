@@ -1,0 +1,27 @@
+"""r4cx: AST complexity scan of the 11 owned modules (elif not counted as nesting).
+Fails (exit 1) while any function exceeds 80 lines or real nesting > 4; exit 2 on missing/unparsable file."""
+import ast, pathlib, sys
+D = pathlib.Path("src/deploy_workflow/owners")
+FILES = "blank cp0_attachments cp2 cp2a cp2d cp2e cpdr cpl10 page_unit period_basis valuation_basis".split()
+NEST = (ast.If, ast.For, ast.While, ast.Try, ast.With, ast.AsyncFor, ast.AsyncWith, ast.Match)
+def depth(n, d=0, elif_=False):
+    m = d
+    for c in ast.iter_child_nodes(n):
+        if isinstance(c, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)): continue
+        is_elif = isinstance(n, ast.If) and isinstance(c, ast.If) and n.orelse == [c]
+        nd = d + 1 if isinstance(c, NEST) and not is_elif else d
+        m = max(m, depth(c, nd))
+    return m
+bad = []
+for m in FILES:
+    p = D / f"{m}.py"
+    try:
+        t = ast.parse(p.read_text(), filename=str(p))
+    except (OSError, SyntaxError) as e:
+        print("ERROR", p, e); sys.exit(2)
+    for f in ast.walk(t):
+        if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            ln, dp = f.end_lineno - f.lineno + 1, depth(f)
+            if ln > 80 or dp > 4: bad.append((m, f.name, f.lineno, ln, dp))
+for b in bad: print("OVER", b)
+sys.exit(1 if bad else 0)
