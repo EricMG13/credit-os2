@@ -331,7 +331,10 @@ export function LibraryTable({
         return (
           runsHeights[shown.id] ??
           measured.runsPad +
-            (shown.runs.length + qualifierSentences(shown.row.nextEvent).length) * RUN_LINE_HEIGHT
+            (shown.runs.length +
+              qualifierSentences(shown.row.nextEvent).length +
+              (shown.row.runSector === undefined ? 0 : 1)) *
+              RUN_LINE_HEIGHT
         );
       return ISSUER_ROW_HEIGHT;
     },

@@ -121,15 +121,22 @@ function reasonGaps(held: RvIssuer | undefined): Gap[] {
 /** The reply's `sectorReason` for an issuer the RV book does not hold: `rv_matching.NO_ROW` in `src/deploy_workflow/rv_matching.py`. */
 const NO_RV_ROW = "no RV book row";
 
+/**
+ * Whether a run states a sector. The store writes the placeholder "Unclassified" when a run has
+ * none (`coverage_peers._PLACEHOLDER_SECTOR`), so that and blank mean "none stated": the same rule
+ * as `sectorStated` in `coverage/model.ts`. The catalogue types `sector` as a string, but the
+ * reply is JSON and may omit it.
+ */
+function sectorStated(sector: string | undefined): sector is string {
+  return sector !== undefined && !["", "unclassified"].includes(sector.trim().toLowerCase());
+}
+
 /** C-O22: the drawn run's own catalogue sector, only for an issuer the RV book does not hold; nothing when the run states none. */
 function runSectorOf(
   held: RvIssuer | undefined,
   sector: string | undefined,
 ): { runSector?: string } {
-  // The catalogue types `sector` as a string, but the reply is JSON and may omit it.
-  return held?.sectorReason === NO_RV_ROW && sector !== undefined && sector.trim() !== ""
-    ? { runSector: sector }
-    : {};
+  return held?.sectorReason === NO_RV_ROW && sectorStated(sector) ? { runSector: sector } : {};
 }
 
 function sectorsOf(
