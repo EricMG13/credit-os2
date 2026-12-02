@@ -1,0 +1,20 @@
+import random, sys
+from decimal import Decimal, localcontext
+sys.path.insert(0,"src")
+from deploy_workflow.owners import cp2g
+def old(x):
+    if x == 0: return Decimal(0)
+    with localcontext() as ctx:
+        ctx.prec = 80
+        return Decimal(format(x.normalize(), "f"))
+random.seed(1); bad=0
+for _ in range(1000):
+    d=random.randint(1,38); n=random.randint(0,10**d); e=random.randint(-40,40)
+    x=Decimal(random.choice([-1,1])*n).scaleb(e)
+    for ctxprec in (None,):
+        if old(x)!=cp2g._exact(x) or str(old(x))!=str(cp2g._exact(x)): bad+=1
+with localcontext(cp2g._EXACT):
+    for _ in range(1000):
+        x=Decimal(random.randint(-10**37,10**37)).scaleb(random.randint(-40,40))
+        if str(old(x))!=str(cp2g._exact(x)): bad+=1
+print("mismatches",bad)
