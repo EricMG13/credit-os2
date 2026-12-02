@@ -1,0 +1,79 @@
+"""q1-exec: cp4c.content_issues raises instead of returning an issue for a 39-digit statement figure.
+
+A cited balance-sheet row whose cell is a long run of digits (garbled extraction) passes
+`_source_row_issues` (the ASCII cell grammar `-?[0-9]+(\\.[0-9]+)?` has no length bound, amount > 0), so
+`content_issues` reaches `waterfall`, whose `_rank_total` sums in the 38-digit Inexact context and raises
+ValueError. F-P05-051 / F-P05-054 (code-only): "Issues are ... non-empty whenever an input is invalid;
+never a crash". `Execution.submit_step` documents that a validator exception leaves the step pending for
+resumption, i.e. the model gets no repair round, where a stated issue would give it one.
+Exit non-zero while content_issues raises on such a row.
+"""
+
+import sys
+import hashlib
+from datetime import date
+from decimal import Decimal as D
+from deploy_vii.business_context import Quote
+from deploy_vii.contracts import Fact, Run, Source, Span
+from deploy_vii.preparation import PreparedPack
+from deploy_workflow.owners import cp4c as c
+from deploy_workflow.owners.period_basis import DEFAULT_BASIS as B
+def F(fid,label=None,table=None,amount=None,text=None,period=None,unit=None,status="known",row="r01",field="v",limitation=None):
+    return Fact(fact_id=fid,label=label or fid,table_id=table or fid.rsplit(".",2)[0],row_id=row,field=field,amount=amount,text=text,status=status,unit=unit,period=period,value_class="source",limitation=limitation,currency="USD" if unit=="MILLIONS" else None)
+def page(extra_row, unit="IFRS; USD; amounts in millions; unaudited."):
+    return f"NORTHBRIDGE\n{unit}\nCONSOLIDATED BALANCE SHEET\nPeriod end  Opening 2024-12-31  Q4 2025-12-31\n{extra_row}"
+def pack(extra_row,unit="IFRS; USD; amounts in millions; unaudited."):
+    t=page(extra_row,unit)
+    src=Source(source_id="financial",name="fin.pdf",status="ready",sha256=hashlib.sha256(t.encode()).hexdigest(),spans=(Span(locator="page:4",text=t),),extraction_status="complete")
+    return PreparedPack(run=Run(run_id="r",issuer_id="nb",issuer_name="Northbridge",as_of=date(2026,3,31),case_kind="synthetic"),sources=(src,))
+def cp1(debt="100",ebitda="20"):
+    return c.Cp1Head("accepted",
+        (F("T4.10.d","%s · total_debt"%B.ltm_column,"T4.10",D(debt),period=B.ltm_period,unit="MILLIONS"),F("T4.10.e","%s · ebitda"%B.ltm_column,"T4.10",D(ebitda),period=B.ltm_period,unit="MILLIONS")),
+        "tlb",F("T4.18.s",text="SECURED"),F("T4.18.q",text="SENIOR"))
+def cp4head():
+    rows=[F("T4C.11.r01.facility_id","fid","T4C.11",text="tlb",row="r01",field="facility_id"),F("T4C.11.r01.facility","fac","T4C.11",text="Term Loan B",row="r01",field="facility"),
+      F("T4.10.r05.permits","p","T4.10",text="No",row="r05",field="permits"),F("T4.10.r05.conditions","c","T4.10",text=c._PINNED_CONDITIONS,row="r05",field="conditions"),
+      F(c.CP4_RATING,"rating","T4.13",text=c._PINNED_RATING,row="rating",field="rating")]
+    return c.Cp4Head("accepted",tuple(rows))
+def cp2g(ebitda="50"):
+    es=[]
+    for case,r in (("base","b"),("down","d")):
+        for y,n in zip(B.year_labels,(26,27,28)):
+            es.append(c.Cp2gEbitda(case,y,F(f"T2H.4.{r}{n}.ebitda",None,"T2H.4",D(ebitda),period=f"{y}: x",unit="MILLIONS")))
+    return c.Cp2gHead("accepted",tuple(es),F("T2H.7.b01.base_first",text="FY2027"),F("T2H.7.b01.down_first",text="FY2027"),F("T2H.3.d01.source",text="CP-2A T2B.1.s01.ebitda_decline"),F("T2H.3.d02.source",text="CP-2A T2B.1.s01.interest_increase"))
+
+def quote(q): return Quote(source_id="financial",locator="page:4",quote=q)
+def claim(cid,name,kind,rank,src,row=None):
+    return c.ClaimClass(class_id=cid,name=name,kind=kind,rank=rank,amount_source=src,amount_quote=quote(row) if row else None,period_column=B.bs_column if row else None,support=(),rationale="Stated in the balance sheet.",category="Documentary Fact",limitation=None)
+def submission(row="Trade payables"):
+    claims=(claim("c01","Term loan","secured_debt","1","cp1_total_debt"),claim("c02","Trade creditors","unsecured_trade","2","source_row",row))
+    vals=tuple(c.Valuation(case_id=f"v{i:02d}",label=l,ebitda_case=ec,ebitda_year="FY2027",multiple=m,rationale="Analyst multiple.",category="Analyst Interpretation",limitation=None) for i,(l,ec,m) in enumerate([("low case","down","3"),("base case","base","5"),("high case","base","7")],1))
+    return vals,claims
+
+def full(row="Trade payables", fulcrum=None, plan=None):
+    vals,claims=submission(row)
+    ful=tuple(c.FulcrumJudgment(case_id=f"v{i:02d}",class_ids=(),rationale="Value covers claims.",category="Analyst Interpretation",limitation=None) for i in (1,2,3)) if fulcrum is None else fulcrum
+    treat=lambda *t: tuple(c.Treatment(class_id=cid,treatment=tr) for cid,tr in t)
+    pl=plan or tuple(c.PlanJudgment(case_id=f"v{i:02d}",treatments=treat(("c01","Paid in full"),("c02","Paid in full"),("equity","Equity retained")),rationale="Paid.",category="Analyst Interpretation",limitation=None) for i in (1,2,3))
+    return c.RestructuringSubmission(claims=claims,valuation=vals,fulcrum=ful,plan=pl,assessment=c.Assessment(rationale="Judgement.",category="Analyst Interpretation",confidence="Low",limitation=None),gaps=())
+def inputs(sub,row_text,unit=None):
+    ctx=c.Cp4cContext(pack=pack(row_text) if unit is None else pack(row_text,unit),cp1=cp1(),cp2a=c.Cp2aHead("accepted",tuple(F(f"T2B.1.s01.{n}",None,"T2B.1",text="x" if n=="name" else None,amount=None if n=="name" else D("0.1"),period="FY2026: x" if n!="name" else None,unit=None if n=="name" else "PERCENT",row="s01",field=n) for n in ("name","ebitda_decline","interest_increase"))),cp2g=cp2g(),cp4=cp4head())
+    return c.Cp4cInputs(context=ctx,submission=sub)
+
+
+ful = tuple(
+    c.FulcrumJudgment(case_id=f"v{i:02d}", class_ids=("equity",), rationale="Value covers.",
+                      category="Analyst Interpretation", limitation=None)
+    for i in (1, 2, 3)
+)
+sub = full(fulcrum=ful)
+assert c.content_issues(inputs(sub, "Trade payables  17  20")) == (), "control: a normal row is clean"
+assert c.content_issues(inputs(sub, "Trade payables  17  " + "1" * 38)), "control: 38 digits give issues"
+digits = "1" * 39
+try:
+    got = c.content_issues(inputs(sub, f"Trade payables  17  {digits}"))
+    print("content_issues returned", got[:1])
+    sys.exit(0)
+except Exception as error:  # the defect: an uncaught exception, not a stated issue
+    print(f"39-digit figure: actual {type(error).__name__}: {str(error)[:100]} expected: a stated issue")
+    sys.exit(1)

@@ -1,0 +1,76 @@
+"""q1-exec: cp3c.compute and cp3d.market_implied_result emit fewer registers than the selected method.
+
+METHODOLOGY-REVIEW-selected: cp-3c-refinancing-lme-risk/SKILL.md Output profile `required_register_ids`
+T3D.1-T3D.11, and cp-3d-market-implied-risk/SKILL.md T3E.1-T3E.10 (rows T-P05-514, T-P05-515). The
+modules' own ids also carry other meanings (cp3c T3D.8 is the gaps ledger, the method's T3D.11;
+cp3d T3E.9 is Limitations, the method's T3E.10 is missing/stale). Likely a documented owner-lease
+reduction whose lease is not in the repo; reported as Info for the controller to adjudicate.
+Exit non-zero while a required id is absent from the module's output.
+"""
+
+import sys
+from datetime import date
+
+from deploy_workflow.owners import cp3c, cp3d
+
+# --- cp3c: a minimal valid input (one facility, 10m resources against 50m, step-up 100 bp) ---
+M = "MILLIONS"
+from decimal import Decimal as D
+
+
+def f1(table="T4.10", amount=None, text=None):
+    return cp3c.Cp1Fact(table, "Q4 2025", "known", amount=amount, text=text,
+                        unit=M if amount is not None else None, value_class="source", currency="USD")
+
+
+def f2(fid, amount=None, text=None, unit=M):
+    return cp3c.Cp2dFact(fid, "known", amount=amount, text=text, unit=unit if amount is not None else None,
+                         period="Q4 2025", value_class="source", currency="USD")
+
+
+paths = tuple(
+    cp3c.PathAssessment(kind=k, feasibility="Insufficient Information", category="Insufficient Information",
+                        text="Evidence is thin.", credit_implication="Watch.", basis_refs=(), limitation="No evidence")
+    for k in cp3c.KINDS
+)
+terms = cp3c.FacilityTerms("A", "USD", f1("T4.18", text="A"), f1("T4.18", text="SECURED"), f1("T4.18", text="SENIOR"),
+                           f1("T4.18", amount=D(0)))
+wall = cp3c.WallRow("A", f2("w.p", D(50)), f2("w.m", text="2026-06-30", unit=None), f2("w.mo", D(6), unit="months"),
+                    f2("w.in", text="Yes", unit=None))
+inputs = cp3c.Cp3cInputs(
+    date(2025, 12, 31), date(2026, 1, 15), "USD",
+    cp3c.Cp1Operands(f1(amount=D(10)), f1(amount=D(0)), f1(amount=D(20)), f1(amount=D(-5)), (terms,)),
+    cp3c.Cp2dOperands(f2("h", D(12), unit="months"), f2("rr", D(0)), f2("mc", D(0)), f2("fg", D(0)), (wall,)),
+    cp3c.RefinancingRiskSubmission(repricing=cp3c.StepUp(bps=100, rationale="Margin rises."),
+                                   repricing_absence=None, paths=paths),
+    {},
+)
+result = cp3c.compute(inputs)
+have3c = {t.table_id for t in result.tables} | {result.judgments.table_id, result.gaps_ledger.table_id, result.trace.table_id}
+need3c = {f"T3D.{n}" for n in range(1, 12)}
+print("cp3c emits", sorted(have3c), "missing", sorted(need3c - have3c))
+
+# --- cp3d ---
+q = lambda t: cp3d.QuoteRef(source_id="mkt", locator="page:1", quote=t)  # noqa: E731
+page = "Alder Term Loan B bid 98.125 offer 99.125. Margin 350 bps. Matures June 30, 2029. SOFR 4.3125 percent."
+sub = cp3d.MarketImpliedSubmission(
+    instrument=cp3d.Instrument(name="Alder Term Loan B", quote=q("Alder Term Loan B")),
+    observations=(
+        cp3d.Observation(kind="bid", source_id="mkt", locator="page:1", quote="bid 98.125", level_text="98.125", as_of_text="January 5, 2026"),
+        cp3d.Observation(kind="offer", source_id="mkt", locator="page:1", quote="offer 99.125", level_text="99.125", as_of_text="January 5, 2026"),
+    ),
+    terms=cp3d.Terms(
+        maturity=cp3d.MaturityTerm(quote=q("Matures June 30, 2029"), date_text="June 30, 2029"),
+        margin=cp3d.MarginTerm(quote=q("Margin 350 bps"), bps_text="350"),
+        amortisation=cp3d.AmortisationTerm(quote=q("Amortisation 0"), value_text="0"),
+        reference_rate=cp3d.ReferenceRate(name="SOFR", quote=q("SOFR 4.3125 percent"),
+                                          level=cp3d.ReferenceLevel(quote=q("SOFR 4.3125 percent"), percent_text="4.3125")),
+    ),
+    recovery=cp3d.Recovery(percent_text="37.5", rationale="r"), technicals=(), summary=cp3d.Summary(text="s"),
+)
+ctx = cp3d.MarketContext(pages={"mkt": {"page:1": page}}, names={"mkt": "Mkt"}, third_party=frozenset({"mkt"}),
+                         published={}, run_as_of=date(2026, 1, 10), context_quote_rows={})
+have3d = {t.table_id for t in cp3d.market_implied_result(submission=sub, context=ctx).tables}
+need3d = {f"T3E.{n}" for n in range(1, 11)}
+print("cp3d emits", sorted(have3d), "missing", sorted(need3d - have3d))
+sys.exit(1 if (need3c - have3c) or (need3d - have3d) else 0)
