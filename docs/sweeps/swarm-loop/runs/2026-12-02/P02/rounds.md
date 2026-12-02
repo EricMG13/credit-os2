@@ -14,3 +14,6 @@ Quality FIX (round cap path): Q-01 (1 fix round), Q-16a (2 rounds: 9f323d7e2, f0
 f98d26366, a93de6bc5, then mx-autonomous plan and a fresh mx-feature 5ea746b55). Agents: 6 mx-feature/mx-scaffold implementers, 1 mx-autonomous,
 6 mx-precise reviews, 5 mx-adversary reviews. REGRESS at 5ea746b55: probes for fixed rows exit 0 (8), all others exit 1 (16); section, extended
 and launch tests green; gates code/imports 0. No CONFIRM round (kind stopped at the round cap).
+
+| refactoring | 1 | Ledger reconciliation, Defects, Duplicated truth, Dead and unreachable | 4 finders returned; 8 raw (ledger 0 open; rd 2, dt 3, dd 2); 6 after dedupe (rd+dt named-operands merged into R-03) | 4 (R-01, R-02, R-03, R-05) | 4 | 0 | 1 | 0 (R-02 fix is cross-section, row valid) | 2 (R-04, R-06) | 22:13Z | 22:25Z | 4 mx-feature finders, 1 mx-precise validator |
+| refactoring | 2 | Complexity, Boundaries | 2 finders returned; 7 raw (cx 2, bd 5); 7 after dedupe | 1 (R-10) | 1 | 0 | 1 (R-08 → R-02) | 3 (R-11, R-12, R-13) | 2 (R-07, R-09) | 22:13Z | 22:26Z | 2 mx-feature finders, 1 mx-precise validator |
