@@ -724,7 +724,7 @@ describe("R16-35: the 3Y DM line gives the real reason", () => {
     expect(await reason()).toEqual({ value: "100bps", note: SMALL_GROUP });
   });
 
-  it("a 3–5 year instrument whose market file gives no DM is not called a small group", async () => {
+  it("a 3–5 year instrument the RV book gives no DM for is not called a small group", async () => {
     serve(
       build(["a", "b", "c"], [], {
         instruments: [
