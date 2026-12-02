@@ -149,11 +149,16 @@ describe("adapter extras", () => {
     ]);
   });
 
-  it("a drawn run with no issuer key was never looked up: sector not known", () => {
+  // S5 r2 L-S5c: rv keyed as Python's identity key (issuerKey || folder of the last record)
+  it("a drawn run with no issuer key is looked up by its folder: Unclassified when absent", () => {
     const index = reply({ rv: { desk: "configured", issuers: {} } });
     const run = index.workspace.runs.a;
     if (run) delete run.issuerKey;
     const [row] = libraryTableRows(index);
-    expect([row?.sectorL1, row?.sectorL2, row?.rating]).toEqual(["Sector not known", null, null]);
+    expect([row?.sectorL1, row?.sectorL2, row?.rating]).toEqual([
+      "Unclassified",
+      "Unclassified",
+      null,
+    ]);
   });
 });
