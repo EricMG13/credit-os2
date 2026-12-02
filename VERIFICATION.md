@@ -4,6 +4,27 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill L-S4b1b: Coverage reply fields, the RV book cut-over, clear_binding, refusal texts (`eaec4a26d`)
+
+`design/base` `3365fd39d` → `eaec4a26d`. S4 (63 picks: K6 keys `757881d4`, `14e5ddab`, then `c2c9baa3..951f2b452` first-parent without
+merges or reports), no conflict; the tree equals S4's `05808badd` plus L-S2f and the records, minus S4's report. T6: the
+Coverage reply's market fields (K6a–d, PC-Q4): `market.sectors` through `coverage_market.issuer_sectors` (FIGI-first, O-14),
+`market.matched`, `currency` null when the book omits it (C-S4-T5b-3). T5b, the desk cut-over (three rounds): one bound for
+reader and store (M1/M1a, mutation-proved), screens judged per issuer at the cut-over with store-wide `market_cut_over` and
+`market_matched` (C-S4-P7a–e, A1, D-P7e-2), unknown per input, no fallback for an absent `matched`; spread filters kept
+(C-S4-T5b-L3). `clear_binding` back end (route and page in L-S4b2). T9 (two rounds): refusal texts name what was refused with
+no path or exception text; `WorkbookRefused(ValueError)` with `reason`, T8 messages byte-identical, `Source.limitation` still
+"(ValueError)"; LZMA/BZIP2 damaged members refused, not crashing. Keys in their own commits; the cut-over answer key is
+unedited; the mixed commits change S4's own unit tests with the design. Outside S4, as ruled: `inputs/portfolio.py` and
+`rv_quotes.py` refusal text and DAMAGED classes, `docs/templates/README.md` row. Gates: S4's affected tests (68 files)
+2,723 passed, 1 skipped (APFS); quality gate `--base 3365fd39d` 0; `--checks security` 0; `lint-imports` 0; gitleaks 0;
+repo rules 0; build 0; `proof:connected` 0 (Chrome and Edge). Reviews (S4): mx-precise on T6, T5b, clear_binding, T9;
+mx-adversary on T5b and clear_binding; mx-invariants on T5b rounds 1–3; no open High or Medium.
+
+- S4-T6: agent=mx-feature fix-rounds=0 gates-first-pass=n. S4-T5b: agent=mx-feature+mx-autonomous fix-rounds=3 gates-first-pass=y (round 3 mx-autonomous then a fresh mx-feature). S4-CB: agent=mx-feature fix-rounds=0 gates-first-pass=y. S4-T9: agent=mx-feature fix-rounds=2 gates-first-pass=y.
+- Open for L-S4b2: `validate-input rv` reports a cell-count refusal as "not a readable .xlsx file" (`tests/test_preparation_caps.py` edit not confirmed); the clause comes through `refusal_reason`, test first.
+- Known limits (final PR): (d)–(h). Not verified: the grid drawing `market.sectors` (L-S6c2) and the Library sector column (L-S5c); a browser run on this tip (S4's ran on T5b's `6a43c979`); the weekly full suite; CI until written.
+
 ## 2026-12-02 — Design grill L-S2f: QoQ changes on consecutive quarters; whole EventAxis labels (`3c5de2fdb`)
 
 `design/base` `3f704f65b` → `3c5de2fdb`. S2 (14, picked in S2's order; each patch id equals S2's). OI-1 (C-S2-OI1, an additive
@@ -919,15 +940,6 @@ Owner: "Yes, land as one batch". Reviews ran on Opus (`opus55-reviewer`) in plac
 
 - Redo N-64 through N-70 record the case control, assumptions, lender grid, written forecast, cash waterfall, stress thresholds and Downside layout. Reference `52d599558` on `c3fb7f669` passed 511 tests and 12 paired Chrome and Edge checks. Its 12 broader test failures reproduced on the base. Eight Kit captures match. USD 0.
 - Forecast keeps written and calculated figures on their own bases. Downside and What breaks share compatible thresholds. The combined M2 owner review remains pending.
-
-## 2026-12-01 — Redo R10 Fundamental credit
-
-- Fixed ranked findings, transmission and outlook slots from tested `370d6e6ed` on `19c34c417`. The retained TransDigm and synthetic Northbridge reports passed source, keyboard and layout checks in Chrome and Edge. The eight captures match the approved Kit. Redo N-63. USD 0.
-
-## 2026-12-01 — Authored leads in ordinary report paragraphs
-
-- PR #277 head `22dd09c5f` on base `6e3d952d7`, fixed code `b13038a8e`. 85 focused tests passed with a clean typecheck. Chrome and Edge on the exact build showed both the authored 5.0x lead and body in Records at 1024, 1280 and 1440 px.
-- Both browsers also passed the existing typed and retained disclosure, Evidence-link and focus checks at those widths. The rendered review confirmed the authored claim reads before its body, with the single trace control beside it.
 
 ## 2026-12-01 — Redo report header and pinned Changes
 
