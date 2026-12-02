@@ -1,0 +1,17 @@
+"""Re-adding an existing member to a group at MAX_MEMBERS: add_member is INSERT OR IGNORE (idempotent) but the
+cap check runs first, so a no-op add answers Conflict 409 (code-only self-inconsistency)."""
+import tempfile
+from pathlib import Path
+from deploy_workflow.signal import groups, identity, store
+db = store.open_db(Path(tempfile.mkdtemp()))
+owner = identity.User("Owner", "owner") if hasattr(identity, "User") else None
+gid = groups.create_group(db, owner, "Desk", "invited")
+for n in range(groups.MAX_MEMBERS):
+    groups.add_member(db, owner, gid, f"Member {n}")
+outcome = "no error"
+try:
+    groups.add_member(db, owner, gid, "Member 0")      # already a member
+except groups.GroupError as exc:
+    outcome = f"{type(exc).__name__}: {exc}"
+print("actual:", outcome, "| expected: no error (adding an existing member changes nothing)")
+raise SystemExit(0 if outcome == "no error" else 1)

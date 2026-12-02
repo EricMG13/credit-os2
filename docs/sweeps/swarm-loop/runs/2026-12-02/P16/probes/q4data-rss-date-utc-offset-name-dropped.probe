@@ -1,0 +1,6 @@
+"""'UTC+1' / 'GMT+1' in a pubDate: the zone is on no list, so feeds.py promises the entry stays undated (takes the
+fetch time); it is instead dated as UTC, silently one hour wrong (code-only: the module's own comment)."""
+from deploy_workflow.signal import feeds
+got = feeds._rss_date("Wed, 02 Oct 2002 13:00:00 UTC+1")
+print("actual:", got, "| expected: None (undated) or 2002-10-02 12:00:00+00:00 (13:00 at +01:00); never 13:00 UTC")
+raise SystemExit(0 if got is None or got.hour == 12 else 1)
