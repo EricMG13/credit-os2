@@ -907,10 +907,10 @@ export function sectionTraces(
 }
 
 const CONFIDENCE_MARK_TONES = new Map([
-  ["High", "bg-brand-700 text-text-on-action"],
-  ["Medium", "bg-brand-200 text-text-primary"],
-  ["Low", "bg-brand-50 text-text-primary"],
-  ["Insufficient Information", "bg-surface-subtle text-text-secondary"],
+  ["High", "bg-pastel-green-fill text-pastel-green-ink"],
+  ["Medium", "bg-pastel-amber-fill text-pastel-amber-ink"],
+  ["Low", "bg-pastel-red-fill text-pastel-red-ink"],
+  ["Insufficient Information", "bg-pastel-grey-fill text-pastel-grey-ink"],
 ]);
 const CONFIDENCE_MARK_TRACE = "module-confidence";
 
@@ -922,7 +922,7 @@ function ConfidenceMark({ value, band, trace }: { value: number; band: string; t
       aria-label="Confidence score"
     >
       <div
-        className={`grid w-full justify-items-center gap-0.5 rounded-ds-sm px-2 py-2 text-center ${CONFIDENCE_MARK_TONES.get(band) ?? "bg-surface-subtle text-text-secondary"}`}
+        className={`grid w-full justify-items-center gap-0.5 rounded-ds-sm px-2 py-2 text-center ${CONFIDENCE_MARK_TONES.get(band) ?? "bg-pastel-grey-fill text-pastel-grey-ink"}`}
       >
         <span className="text-xs font-medium">Confidence</span>
         <span className="font-display text-h4 tabular-nums">
