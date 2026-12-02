@@ -446,6 +446,54 @@ export function DeltaBadge(props: DeltaBadgeProps): ReactElement;
   and no session changes `changeText`, `tone`, `displayNumber`, `periodLabel` or `basisTag`. A
   need to change one is reported, not done.
 
+**The direction rule** (amended on the owner's word, 2026-12-02: C-D5-2 (c); built as T15,
+after L-S3b and L-S6b). `tone()` and Coverage's `changeTrend` (`coverage/direction.ts`, D-12)
+follow one table, so a delta badge and Coverage's Trend filter never disagree on the same
+measure and figures. `DESIGN.md`'s direction table states the same rows for readers; a row
+changes there and here together, on the owner's word. This is the only change to `tone` since
+the freeze, and the bullet above still holds for every session.
+
+| Measure | Better when | Endpoint rule | `tone()` key | Coverage field |
+|---|---|---|---|---|
+| Total debt / EBITDA | lower | zero or above | `leverage` | `cp-1/leverage/total-debt-ebitda`; CP-1 "gross leverage" |
+| Net debt / EBITDA | lower | zero or above | `net_leverage` | `cp-1/leverage/net-debt-ebitda`; CP-1 "net leverage" |
+| EBITDA / cash interest | higher | none | `coverage`, `interestCover` | `cp-1/interest-cover/ebitda-cash-interest`; CP-1 "interest cover" |
+| Undrawn committed facilities | higher | none | `undrawn` | `cp-1/liquidity/undrawn-committed-facilities`; CP-1 "undrawn committed facilities" |
+| Committed resources | higher | none | `committed_resources` (new) | `cp-3c/refinancing-need/committed-resources` |
+| Revenue | higher | none | `revenue` | `cp-1/revenue-and-ebitda/revenue`; CP-1 "revenue" |
+| Adjusted EBITDA | higher | none | `adjusted_ebitda` | `cp-1/revenue-and-ebitda/adjusted-ebitda`; CP-1 "EBITDA adjusted" |
+| Covenant headroom | higher | none | `covenant_headroom` (new) | CP-4 "tightest test headroom" |
+| Trigger headroom | higher | none | `trigger_headroom` (new) | CP-2H "notches to next trigger" |
+| EBITDA margin | higher | none | `ebitda_margin` | none |
+| Added interest from a rate shock | lower | none | `added_interest` | none |
+
+- Fields. A quoted Coverage field is a typed field (`<module>/coverage-data/<name as a slug>`)
+  and has its direction only in the module named: the same name written by another module
+  (CP-2 levels, CP-2A stressed figures) has none. Cash, debt maturing, yield and every
+  other measure, key or field have no direction.
+- Outside the table and outside this amendment: `tone()` also holds `netDebt`, `net_debt` and
+  `gross_debt` (lower) and `liquidity`, `freeCashFlow` and `free_cash_flow` (higher), as it did
+  at the freeze. They carry no endpoint rule and no Coverage field maps to them, so Coverage's
+  "net debt", "total debt" and "FCF" have no direction in the badge and in Trend alike. Whether
+  they join the table is the owner's to decide.
+- Endpoint rule. The endpoints are the two figures the change runs between. A leverage row has
+  a direction only when both are read and neither is below zero. A zero endpoint is judged:
+  `0.50x` to `0.00x` is better, `0.00x` to `0.50x` worse. A negative endpoint at either end
+  (`–0.50x` to `1.50x`), or one that cannot be read, gives no direction. No other row reads its
+  endpoints: a negative EBITDA / cash interest is judged by the sign of its change, so `–0.70x`
+  to `–0.20x` is better. `tone(key, change)` called with neither endpoint reads the row's
+  direction alone; a caller that draws a leverage change passes both.
+- Verdict. With a direction and a change that can be read, a move the better way is `better`,
+  the other way `worse`, and no change is `flat` ("no change" in `changeTrend`). With no
+  direction, or a change that cannot be read, `tone()` returns `none`, and `changeTrend` words
+  the move "up", "down" or "no change" with no colour. The two agree when both say better, both
+  say worse, or neither does.
+- Coverage's badge passes the key in its field's row, and no key for a field with no row.
+- What changes: `tone()` gains the three keys marked new, judges a zero leverage endpoint (it
+  returned `none`), and no longer reads the endpoints of EBITDA / cash interest (it returned
+  `none` for a negative or unread one). `changeTrend`, its `verdict` and the saved-screen reader
+  (`react_frontend/screens.py` `trend_word`) already follow this rule and do not change.
+
 #### 1.9.3 Metric tile (owner: S2)
 
 File `web/src/components/kit/MetricTile.tsx` (the older static library keeps its own
