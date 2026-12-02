@@ -104,3 +104,48 @@ def test_subunit_money_cell_and_claim_keep_decimals():
     assert added.shown == "0.43"  # two places, ROUND_HALF_UP
     assert "adds 0 US$ m" not in claim
     assert "adds 0.43 US$ m" in claim
+
+
+def test_upstream_trace_keeps_two_places_like_the_cells():
+    small_fac = c.FacilityTerms(
+        "F1",
+        "USD",
+        t1("T4.18", sp, "Term loan"),
+        t1("T4.18", sp, "SECURED"),
+        t1("T4.18", sp, "SENIOR"),
+        f1("T4.18", sp, "0.25"),
+    )
+    small_cp1 = c.Cp1Operands(
+        cp1.cash_closing,
+        cp1.undrawn_rcf,
+        cp1.adjusted_ebitda,
+        f1("T4.10", LTM, "-0.3"),
+        (small_fac,),
+    )
+    small_wall = (
+        c.WallRow(
+            "F1",
+            d("T2E.4.r01.principal", "0.4", unit=M),
+            wall[0].maturity_date,
+            wall[0].months,
+            wall[0].inside_horizon,
+        ),
+    )
+    small_cp2d = c.Cp2dOperands(
+        cp2d.horizon, cp2d.run_rate, cp2d.minimum_cash, cp2d.funding_gap, small_wall
+    )
+    r = c.compute(
+        c.Cp3cInputs(
+            balance_date=date(2025, 12, 31),
+            as_of=date(2026, 1, 10),
+            currency="USD",
+            cp1=small_cp1,
+            cp2d=small_cp2d,
+            submission=sub,
+            offered={},
+        )
+    )
+    rows = {x[0]: x for x in r.trace.rows}
+    assert rows["cp2d.F1.principal"][3] == "0.40"
+    assert rows["cash_interest"][3] == "(0.30)"
+    assert rows["F1.annual_amortisation"][3] == "0.25"

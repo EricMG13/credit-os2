@@ -1811,7 +1811,15 @@ def _upstream_shown(
 ) -> str:
     if status != "known":
         return GAP_SHOWN[status]
-    fact = Fact(fact_id="upstream", label=name, amount=amount, text=text, unit=unit, period=period)
+    fact = Fact(
+        fact_id="upstream",
+        label=name,
+        amount=amount,
+        text=text,
+        unit=unit,
+        period=period,
+        decimals=2 if unit == "MILLIONS" else None,  # as Cell.fact: not "0" below one million
+    )
     return fact_spelling(fact, None)[2]
 
 
