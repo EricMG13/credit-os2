@@ -1,19 +1,9 @@
-/* --- Clean-Sheet Coverage (redo R16): grid, scatter, trend, filter rail and side panel --- */
+/* --- Clean-Sheet Coverage: grid, scatter and trend views, filter chips and side panel --- */
 
 @layer components {
   .cs-cov-card {
     @apply rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] shadow-[var(--cs-shadow-card)];
     padding: var(--cs-pad-card);
-  }
-
-  .cs-cov-page {
-    @apply flex min-w-0 flex-col;
-    gap: 16px;
-  }
-
-  .cs-cov-top {
-    @apply flex flex-wrap items-center justify-between;
-    gap: 12px 24px;
   }
 
   .cs-cov-screens {
@@ -40,7 +30,7 @@
   }
 
   .cs-cov-asof {
-    @apply flex items-center gap-3 text-small text-text-secondary;
+    @apply flex items-center gap-3 text-small text-text-small-strong;
   }
 
   .cs-cov-stale {
@@ -51,7 +41,7 @@
   }
 
   .cs-cov-field {
-    @apply flex flex-col gap-1 text-caption text-text-secondary;
+    @apply flex flex-col gap-1 text-caption text-text-small-strong;
   }
 
   .cs-cov-chooser {
@@ -75,7 +65,7 @@
     /*
      * R16-39: bounded to the viewport (the side column's pattern, minus the bar twice so the page's own bar and
      * the box's gap clear), so the box scrolls down and the sticky header holds. No scroll-padding (R16-43):
-     * Chromium applies it to the sticky cells too; scrollClear clears the header and pinned column itself.
+     * Chromium applies it to the sticky cells too; the body rows carry a scroll-margin-top below instead.
      */
     max-height: calc(100vh - 2 * var(--cs-topbar-h) - 16px);
     /* A4.4: an edge shade where more columns are cut off. The cover gradients scroll with the content ("local") and
@@ -108,7 +98,7 @@
   }
 
   .cs-cov-table thead th {
-    @apply sticky top-0 z-10 border-b border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-3 py-1 text-caption font-semibold text-[var(--cs-ink-secondary)];
+    @apply sticky top-0 z-10 border-b border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-3 py-1 text-caption font-semibold text-text-small-strong;
   }
 
   .cs-cov-table tbody tr {
@@ -120,7 +110,7 @@
   .cs-cov-table tbody th {
     @apply px-3 py-1.5 align-middle;
     font-variant-numeric: tabular-nums lining-nums;
-    /* Figures, changes, dates and agency marks never wrap (R16-24); only the issuer's name may. */
+    /* Figures, changes, dates and agency marks never wrap (R16-24). */
     white-space: nowrap;
   }
 
@@ -154,7 +144,7 @@
   }
 
   .cs-cov-position {
-    @apply text-caption text-text-tertiary;
+    @apply text-caption text-text-small-strong;
   }
 
   .cs-cov-grid {
@@ -163,8 +153,8 @@
   }
 
   .cs-cov-tick {
-    font-size: 11.5px;
-    fill: var(--cs-ink-secondary);
+    font-size: 12px;
+    fill: var(--color-text-small-strong);
   }
 
   /* An end label may sit over the baseline grid line: a card-coloured halo lets the line pass under it. */
@@ -177,7 +167,7 @@
 
   .cs-cov-axis {
     font-size: 12px;
-    fill: var(--cs-ink-secondary);
+    fill: var(--color-text-small-strong);
   }
 
   .cs-cov-fit {
@@ -229,21 +219,6 @@
 }
 
 @layer components {
-  .cs-cov-table tbody td.cs-cov-clip {
-    @apply max-w-[180px] overflow-hidden text-ellipsis whitespace-nowrap;
-  }
-
-  .cs-cov-name a {
-    @apply inline-flex min-h-8 items-center;
-  }
-
-  .cs-cov-clamp {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow: hidden;
-  }
-
   .cs-cov-c {
     @apply ml-0.5 rounded-[var(--cs-radius-chip)] border border-[var(--cs-accent-edge)] bg-[var(--cs-accent-soft)] px-1 text-caption font-semibold leading-none text-[var(--cs-accent)];
   }

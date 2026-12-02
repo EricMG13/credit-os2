@@ -141,11 +141,11 @@ function RangeEditor({
         ))}
       </div>
       {problem && (
-        <span role="alert" className="text-small-strong">
+        <span role="alert" className="text-text-small-strong">
           not a number
         </span>
       )}
-      <p className="text-small-strong">An issuer with no figure is not in a range.</p>
+      <p className="text-text-small-strong">An issuer with no figure is not in a range.</p>
     </>
   );
 }
@@ -320,7 +320,7 @@ function kindsOf(props: Props): Kind[] {
             />
             Stories in the last 7 days
           </label>
-          {data.newsError && <p className="text-small-strong">{data.newsError}</p>}
+          {data.newsError && <p className="text-text-small-strong">{data.newsError}</p>}
         </>
       ),
     },

@@ -310,7 +310,7 @@ export function ScatterView({
             Fitted line
           </label>
         )}
-        <p className="text-small text-text-secondary">
+        <p className="text-small text-text-small-strong">
           {few && total === rows.length
             ? `${String(total)} ${total === 1 ? "issuer has" : "issuers have"} both figures`
             : `${String(total)} of ${String(rows.length)} ${total === 1 ? "issuers has" : "issuers have"} both figures`}
@@ -323,7 +323,7 @@ export function ScatterView({
         {points.length > 0 && <FigureSources trace={trace} />}
       </div>
       {points.length === 0 ? (
-        <p className="text-text-secondary">No issuer in this group has both figures.</p>
+        <p className="text-text-small-strong">No issuer in this group has both figures.</p>
       ) : few ? (
         table
       ) : (
@@ -430,7 +430,7 @@ export function ScatterView({
                   </span>
                 </p>
               ) : (
-                <p className="text-text-secondary">
+                <p className="text-text-small-strong">
                   No fitted line: it needs five issuers with both figures; this group has{" "}
                   {points.length}.
                 </p>

@@ -24,7 +24,7 @@ export function AgencyMark({ item, stacked = false }: { item: AgencyRating; stac
       {item.date === null ? (
         <span className="sr-only">, date not stated</span>
       ) : (
-        <span className="text-caption text-text-secondary">{dateText(item.date)}</span>
+        <span className="text-caption text-text-small-strong">{dateText(item.date)}</span>
       )}
     </span>
   );
