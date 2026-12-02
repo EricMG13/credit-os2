@@ -233,6 +233,34 @@ async function checkWidth(browser, width) {
         );
     });
 
+    await item(width, "2a", async () => {
+      // S-M1: agency cells never wrap (every column is on, so the Moody's column is shown).
+      const r = await box.evaluate((e) => {
+        const rows = [...e.querySelectorAll('tr, [role="row"]')].filter(
+          (x) => !x.querySelector('th, [role="columnheader"]'),
+        );
+        const heads = [...e.querySelectorAll('th, [role="columnheader"]')].map(
+          (h) => (h.textContent ?? "").trim(),
+        );
+        const col = heads.findIndex((t) => /moody/i.test(t));
+        if (col < 0) return { col, bad: [] };
+        const bad = rows.flatMap((row) => {
+          const cell = row.children[col];
+          const h = cell.getBoundingClientRect().height;
+          const rh = row.getBoundingClientRect().height;
+          return h <= rh + 0.5 ? [] : [h];
+        });
+        return { col, bad };
+      });
+      if (r.col < 0) fail(width, "2a", "no Moody's column header found");
+      else if (r.bad.length > 0)
+        fail(
+          width,
+          "2a",
+          `${String(r.bad.length)} Moody's cells are taller than their row (first: ${String(r.bad[0])})`,
+        );
+    });
+
     await item(width, "3a", async () => {
       await box.evaluate((e) => {
         e.scrollLeft = 0;
@@ -368,11 +396,9 @@ async function checkWidth(browser, width) {
           "7a",
           `first row's "Open ... panel" button is ${String(o.w)} x ${String(o.h)}, under 32 x 32`,
         );
-      const rowJ = box
-        .getByRole("row")
-        .filter({
-          has: page.getByRole("link", { name: /^Issuer J Holdings/ }),
-        });
+      const rowJ = box.getByRole("row").filter({
+        has: page.getByRole("link", { name: /^Issuer J Holdings/ }),
+      });
       const gaps = rowJ.getByRole("button", { name: "Sources · 1 gap" });
       const n = await gaps.count();
       if (n < 1)
