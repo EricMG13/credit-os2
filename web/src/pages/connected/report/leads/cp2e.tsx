@@ -5,8 +5,6 @@ import { ticks } from "../../visuals/visualData";
 import { Ladder } from "../BreakPoints";
 import { share } from "../Downside";
 import {
-  ForeignShareTile,
-  foreignGap,
   FxShocksTile,
   HedgeTermsTile,
   macroCurrency,
@@ -467,30 +465,19 @@ const slots: readonly ModuleSlot[] = [
     title: "Foreign-currency share",
     label: "Currency share",
     read: (lead) => {
-      // G-14: a figure card only when the handoff writes the figure. Without one, the module's own
-      // limitation on foreign currency stays as the gap card; with neither, the unfilled-slot path.
+      // G-5, G-14: a card only when the handoff writes the figure; otherwise the unfilled-slot path.
       const written = currencyShare(lead.entry);
-      if (written)
-        return sourcedTile(
-          lead,
-          [],
-          <WrittenFigureTile
-            title="Foreign-currency share"
-            figure={written}
-            href={leadHref(lead)}
-            span={12}
-          />,
-        );
-      const gap = foreignGap(lead.entry);
-      return gap
-        ? {
-            ...sourcedTile(
-              lead,
-              [],
-              <ForeignShareTile fxGap={gap} href={leadHref(lead)} span={12} />,
-            ),
-            indicator: "gap",
-          }
+      return written
+        ? sourcedTile(
+            lead,
+            [],
+            <WrittenFigureTile
+              title="Foreign-currency share"
+              figure={written}
+              href={leadHref(lead)}
+              span={12}
+            />,
+          )
         : null;
     },
   },

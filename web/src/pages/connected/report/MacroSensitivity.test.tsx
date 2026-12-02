@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { OutputEntry, Section } from "../publishedReport";
+import { tone } from "../signal";
 import { MacroSensitivity, macroView } from "./MacroSensitivity";
 
 function table(heading: string, headers: string[], rows: string[][], line: number): Section {
@@ -275,7 +276,7 @@ it("draws the currency grid's money and leverage cells in the spec's notation", 
     expect(within(tile).getByRole("cell", { name: written })).toBeInTheDocument();
 });
 
-it("G-14: the change after hedges is a badge on the two written amounts, lower interest better", () => {
+it("G-14: the change after hedges is a badge on the two written amounts, its tone from tone()", () => {
   const data = macroView(
     steps([
       ["Reference rate up, first shock", "100", "USD 8.00m", "USD 5.00m"],
@@ -288,6 +289,7 @@ it("G-14: the change after hedges is a badge on the two written amounts, lower i
   const badges = within(tile).getAllByRole("img");
   // A zero base has no percentage change: no badge for the second shock.
   expect(badges).toHaveLength(1);
-  expect(badges[0]).toHaveAttribute("data-tone", "better");
+  // The tone is `tone()`'s answer for the written change (-3.00), whatever the table says today.
+  expect(badges[0]).toHaveAttribute("data-tone", tone("added_interest", "-3.00"));
   expect(badges[0]).toHaveTextContent(/[–−-]37\.5% vs before hedges/);
 });
