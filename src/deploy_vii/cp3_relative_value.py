@@ -1552,6 +1552,19 @@ class _Composer:
         )
 
 
+def _labels(offered: Mapping[str, Facility]) -> dict[str, str]:
+    """Each facility's reader-facing name; a name two facilities share is numbered (1), (2) in
+    facility-id order (the financial_series rule), so a facility_name is never taken as a key."""
+    counts = Counter(f.name for f in offered.values())
+    placed: Counter[str] = Counter()
+    labels: dict[str, str] = {}
+    for facility_id in sorted(offered):
+        name = offered[facility_id].name
+        placed[name] += 1
+        labels[facility_id] = f"{name} ({placed[name]})" if counts[name] > 1 else name
+    return labels
+
+
 def _instruments(
     submission: RelativeValueSubmission, offered: Mapping[str, Facility], out: _Composer
 ) -> list[tuple[str, str, Cell]]:
@@ -1559,8 +1572,9 @@ def _instruments(
     returns the FP 01 lines (the fundamental view, then the market observation)."""
     rows: list[_Row] = []
     lines: list[tuple[str, str, Cell]] = []
+    labels = _labels(offered)
     for index, row in enumerate(submission.instruments, 1):
-        row_id, name = f"i{index:02d}", offered[row.facility_id].name
+        row_id, name = f"i{index:02d}", labels[row.facility_id]
         view = out.text(row.fundamental_view)
         market = NO_MARKET if _none(row.market_observation) else out.text(row.market_observation)
         rows.append(
@@ -1625,7 +1639,8 @@ def _preference(
     """T3.4 and the FP 01 preference line: the ordering spelled by Python from the CP-1
     facility names, then the model's rationale."""
     row = submission.preference
-    ordering = " > ".join(offered[f].name for f in row.ordering) or "No ordering"
+    labels = _labels(offered)
+    ordering = " > ".join(labels[f] for f in row.ordering) or "No ordering"
     rationale = out.text(row.rationale) + (
         LABEL["Insufficient Information"] if row.confidence == "Insufficient Information" else ""
     )
