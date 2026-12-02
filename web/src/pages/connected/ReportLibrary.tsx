@@ -464,7 +464,7 @@ function Deliverables({
               <span className="font-display text-h4 font-semibold text-text-primary group-hover:text-text-link">
                 Credit Snapshot
               </span>
-              <span className="text-small font-semibold text-action">
+              <span className="text-small font-semibold text-pastel-blue-ink">
                 Download Excel workbook · XLSX
               </span>
             </a>
@@ -483,7 +483,9 @@ function Deliverables({
               <span className="font-display text-h4 font-semibold text-text-primary group-hover:text-text-link">
                 {name}
               </span>
-              <span className="text-small font-semibold text-action">Open print dialog</span>
+              <span className="text-small font-semibold text-pastel-blue-ink">
+                Open print dialog
+              </span>
             </button>
           </li>
         ))}

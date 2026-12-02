@@ -1115,7 +1115,7 @@ export function NextModule({
       </span>
       <span
         aria-hidden="true"
-        className="grid size-10 flex-none place-items-center rounded-ds-sm border border-action-subtle-hover bg-surface-selected text-action"
+        className="grid size-10 flex-none place-items-center rounded-ds-sm border border-action-subtle-hover bg-surface-selected text-pastel-blue-ink"
       >
         <ArrowRight className="size-4" />
       </span>
