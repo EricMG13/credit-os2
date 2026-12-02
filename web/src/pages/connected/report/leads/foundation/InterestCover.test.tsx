@@ -54,6 +54,7 @@ describe("interest cover: the accepted CP-1, two periods", () => {
     expect(tile.textContent).toContain("EBITDA / cash interest · x");
     // G-8: with a note, the one source control is a button that opens it.
     expect(sourceControls(tile)).toHaveLength(1);
+    expect(sourceControls(tile)[0]).toBe(within(tile).getByRole("button", { name: /^Sources ·/ }));
   });
 
   it("draws FY2023 left and FY2024 right on X, with vertical cover from zero, joined", () => {

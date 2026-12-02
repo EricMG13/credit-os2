@@ -565,7 +565,7 @@ it("shows the retained unavailable downside in the normal forecast case picker",
   expect(screen.getByRole("table", { name: "Forecast grid" })).toHaveTextContent("n.a.");
   expect(screen.queryByRole("group", { name: "Year" })).toBeNull();
   fireEvent.click(
-    // G-12: the source icon is named by its state ("Sources · 1 gap"); "Show sources for ..." is its description.
+    // G-8 (§1.9.4): the source icon is named by its state ("Sources · 1 gap"); "Show sources for ..." is its description.
     within(downsideLabel).getByRole("button", { name: "Sources · 1 gap" }),
   );
   // G-8: the dialog now writes the claim and the limitation in their own sections.

@@ -158,7 +158,7 @@ it("opens one control with the assumptions, statement, waterfall and stress in f
     caseControl()
       .getAllByRole("radio")
       .map(({ textContent }) => textContent),
-  ).toEqual(["Base case", "Upside case", "Downside case", "All"]); // G-10: chips carry the full case name
+  ).toEqual(["Base case", "Upside case", "Downside case", "All"]); // S2 choice: ForecastHeader chip text is the case's full name (S2 report open item)
   expect(assumptions().getByText("10.3%")).toBeVisible();
   expect(grid().getByText("$100m")).toBeVisible();
   expect(grid().getByText("3.33x")).toBeVisible();
