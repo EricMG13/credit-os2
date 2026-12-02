@@ -1,0 +1,30 @@
+"""Methods with no caller in src, tests, tools, proof, react_frontend or scripts. Exit 1 while any exists."""
+import pathlib
+import re
+import sys
+
+targets = {
+    "src/deploy_vii/execution.py": "replace_pack",
+    "src/deploy_vii/live/settings.py": "escalated",
+    "src/deploy_vii/live/prompts.py": "as_dict",
+    "src/deploy_vii/live/tools.py": "from_settings",
+}
+suffixes = {".py", ".ts", ".tsx", ".md", ".toml"}
+texts = []
+for root in ("src", "tests", "tools", "proof", "react_frontend", "scripts"):
+    base = pathlib.Path(root)
+    if base.is_dir():
+        for path in base.rglob("*"):
+            if path.suffix in suffixes and "node_modules" not in path.parts and path.is_file():
+                texts.append(path.read_text(errors="ignore"))
+dead = []
+for file, name in targets.items():
+    if not re.search(rf"^\s+def {name}\b", pathlib.Path(file).read_text(), re.M):
+        continue
+    word = re.compile(rf"\b{name}\b")
+    uses = sum(len(word.findall(t)) for t in texts)
+    if uses <= 1:
+        dead.append(f"{file}:{name}")
+if dead:
+    print("method defined, never called:", ", ".join(dead))
+    sys.exit(1)

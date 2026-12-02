@@ -1,0 +1,13 @@
+"""submission.Prefill._bound_entity takes `context` and never reads it. Exit 1 while it does."""
+import ast
+import pathlib
+import sys
+
+tree = ast.parse(pathlib.Path("src/deploy_vii/live/submission.py").read_text())
+for node in ast.walk(tree):
+    if isinstance(node, ast.FunctionDef) and node.name == "_bound_entity":
+        params = {a.arg for a in node.args.args}
+        used = {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+        if "context" in params and "context" not in used:
+            print(f"unused parameter `context` of _bound_entity at line {node.lineno}")
+            sys.exit(1)
