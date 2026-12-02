@@ -27,6 +27,13 @@ const QuickItemsContext = createContext<((items: readonly PaletteDestination[]) 
   null,
 );
 
+const HasSignalContext = createContext(false);
+
+/** Whether the hosting ConnectedApp explicitly offers Signal. */
+export function useHasSignal(): boolean {
+  return useContext(HasSignalContext);
+}
+
 /** Registers page-specific destinations (such as loaded issuers) into CleanShell's CommandPalette. */
 export function useRegisterQuickItems(items: readonly PaletteDestination[]) {
   const register = useContext(QuickItemsContext);
@@ -64,6 +71,7 @@ export function CleanShell(props: Props) {
   const [registeredItems, setRegisteredItems] = useState<readonly PaletteDestination[]>([]);
 
   const links = railLinks(props.sections);
+  const hasSignal = Boolean(props.sections?.some((entry) => entry.area === "signal"));
   const paletteItems: PaletteDestination[] = [
     ...[...links.primary, ...links.utilities, ...links.admin].map((navItem) => ({
       id: `nav-${navItem.area}`,
@@ -165,9 +173,11 @@ export function CleanShell(props: Props) {
           tabIndex={-1}
           className={props.bleed ? "cs-main cs-main-bleed" : "cs-main"}
         >
-          <QuickItemsContext.Provider value={setRegisteredItems}>
-            {props.children}
-          </QuickItemsContext.Provider>
+          <HasSignalContext.Provider value={hasSignal}>
+            <QuickItemsContext.Provider value={setRegisteredItems}>
+              {props.children}
+            </QuickItemsContext.Provider>
+          </HasSignalContext.Provider>
         </main>
       </div>
       <CommandPalette
