@@ -613,3 +613,84 @@ it("says where a file fetched from the SEC came from, beside its name, and links
   ).toHaveAttribute("href", url);
   expect(uploadedRow).toHaveTextContent(/^Issuer\.txt$/);
 });
+
+const RATE_URLS = [
+  "https://markets.newyorkfed.org/api/rates/secured/sofr/search.csv?startDate=2026-11-17&endDate=2026-12-01",
+  "https://data-api.ecb.europa.eu/service/data/EST/B.EU000A2X2A25.WT?format=csvdata&startPeriod=2026-11-17&endPeriod=2026-12-01",
+  "https://www.bankofengland.co.uk/boeapps/database/_iadb-fromshowcolumns.asp?csv.x=yes&Datefrom=17/Nov/2026&Dateto=01/Dec/2026&SeriesCodes=IUDSOIA&CSVF=TN&UsingCodes=Y",
+];
+const RATE_SHAS = [
+  "042a0bbfa73921067c5f0776e0b73c040feb464f8d3af0fa515960ab696f7a15",
+  "1329ab2805782454b6378db929df4356f3ceca227baa406b5d013e030273967b",
+  "db159ce2589bad3cccc800f5d7befe2987e9c769a3f5cfc4d78be857b6be8ee4",
+];
+const written = {
+  ...source,
+  name: "Reference rates 2026-12-01.md",
+  origin: {
+    kind: "written" as const,
+    sha256: "e".repeat(64),
+    provider: "Reference rates",
+    asOf: "2026-12-01",
+    title: "Reference rates for a run as of 2026-12-01",
+    fetchedAt: "2026-12-02T04:00:00Z",
+    answers: RATE_URLS.map((url, i) => ({
+      url,
+      sha256: RATE_SHAS[i] ?? "",
+      fetchedAt: "2026-12-02T04:00:00Z",
+    })),
+  },
+};
+
+it("says which answers a written file was made from, one line each, beside its name", () => {
+  render(
+    <EvidenceSources
+      folder="case"
+      entries={[h1]}
+      sourceGroups={[{ label: "Used by a module", rows: [written] }]}
+      modules={["CP-1"]}
+      snapshot={snapshot({})}
+    />,
+  );
+  const row = within(screen.getByRole("table", { name: "Used by a module" })).getByRole(
+    "rowheader",
+  );
+  const lines = Array.from(row.querySelectorAll("div > span")).map((line) => line.textContent);
+  expect(lines).toEqual([
+    "Written from Reference rates answers for as-of 2026-12-01, fetched 2026-12-02 04:00 UTC",
+    ...RATE_URLS.map((url, i) => `${url} · SHA-256 ${RATE_SHAS[i] ?? ""}`),
+  ]);
+  expect(within(row).queryByRole("link")).toBeNull();
+});
+
+it("draws a written and a fetched origin each in its own form", () => {
+  const sec = {
+    ...source,
+    name: "SEC 8-K ex.htm.jsonl",
+    origin: {
+      sha256: "f".repeat(64),
+      provider: "SEC EDGAR",
+      url: "https://www.sec.gov/Archives/edgar/data/1/000000000026000001/ex.htm",
+      accession: "0001590895-26-000032",
+      form: "8-K",
+      filed: "2026-10-27",
+      documentType: "EX-99.1",
+      fetchedAt: "2026-11-30T09:15:00Z",
+    },
+  };
+  render(
+    <EvidenceSources
+      folder="case"
+      entries={[h1]}
+      sourceGroups={[{ label: "Used by a module", rows: [sec, written] }]}
+      modules={["CP-1"]}
+      snapshot={snapshot({})}
+    />,
+  );
+  const [secRow, writtenRow] = within(
+    screen.getByRole("table", { name: "Used by a module" }),
+  ).getAllByRole("rowheader");
+  expect(secRow).toHaveTextContent("Fetched from SEC EDGAR");
+  expect(writtenRow).toHaveTextContent("Written from Reference rates answers");
+  expect(writtenRow).not.toHaveTextContent("Fetched from");
+});

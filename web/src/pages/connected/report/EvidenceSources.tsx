@@ -3,7 +3,7 @@ import { EmptyState } from "@/components/application/empty-state/empty-state";
 import { Badge } from "@/components/base/badges/badges";
 import { Check, Copy01, FileSearch02 } from "@untitledui/icons";
 import { useEffect, useId, useRef, useState } from "react";
-import { moduleName, type PublicOrigin } from "../api";
+import { moduleName, type PublicOrigin, type SourceOrigin } from "../api";
 import { citedSourcePages } from "../sourceFiles";
 import {
   evidencePath,
@@ -522,7 +522,30 @@ function UnmatchedCitations({
  * fetched and the fetched bytes' SHA-256 (copyable, as the row's own), with the address it was
  * fetched from (ruling 2026-11-30-public-filings-at-run-start).
  */
-function FetchedOrigin({ origin, name }: { origin: PublicOrigin; name: string }) {
+function FetchedOrigin({ origin, name }: { origin: SourceOrigin; name: string }) {
+  return "kind" in origin ? (
+    <WrittenFrom origin={origin} />
+  ) : (
+    <SecOrigin origin={origin} name={name} />
+  );
+}
+
+/** A file Credit OS wrote from publishers' answers: the as-of date, the fetch time and each answer. */
+function WrittenFrom({ origin }: { origin: Extract<SourceOrigin, { kind: "written" }> }) {
+  const fetched = origin.fetchedAt.replace("T", " ").replace(/:\d\dZ$/, " UTC");
+  return (
+    <div className="mt-1 grid gap-0.5 text-caption font-normal text-text-secondary">
+      <span>{`Written from ${origin.provider} answers for as-of ${origin.asOf}, fetched ${fetched}`}</span>
+      {origin.answers.map((answer) => (
+        <span key={answer.url} className="tabular-nums wrap-anywhere">
+          {`${answer.url} · SHA-256 ${answer.sha256}`}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function SecOrigin({ origin, name }: { origin: PublicOrigin; name: string }) {
   const kind =
     origin.documentType === origin.form
       ? origin.form

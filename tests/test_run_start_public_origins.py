@@ -687,3 +687,33 @@ def test_submit_refuses_a_written_file_carried_in_for_another_date_after_the_sum
     refused = served.call("POST", f"/api/submissions/{draft}/submit", sent)
     assert refused.status == 400 and OTHER_AS_OF in refused.body.decode(), refused.body
     assert {p.name for p in kept.iterdir()} == before
+
+
+def test_a_written_file_has_its_origin_on_evidence_only_while_its_bytes_are_held(tmp_path):
+    drop = tmp_path / "drops" / "run-w"
+    drop.mkdir(parents=True)
+    (drop / RATES).write_bytes((MARKET / RATES).read_bytes())
+    public_origin.run_file(tmp_path, "run-w").parent.mkdir(parents=True)
+    public_origin.run_file(tmp_path, "run-w").write_bytes(public_origin.dumps([_written()]))
+    kept = public_origin.answers_folder(tmp_path, "run-w")
+    kept.mkdir(parents=True)
+    for sha, body in _fixture_answers().items():
+        (kept / sha).write_bytes(body)
+    pinned = {RATES: {"sha256": RATES_SHA}}
+    assert fetched_origins(tmp_path, "run-w", pinned) == {
+        RATES: {
+            "kind": "written",
+            "sha256": RATES_SHA,
+            "provider": "Reference rates",
+            "asOf": "2026-12-01",
+            "title": "Reference rates for a run as of 2026-12-01",
+            "fetchedAt": "2026-12-02T04:00:00Z",
+            "answers": [
+                {"url": u, "sha256": ANSWER_SHAS[u], "fetchedAt": "2026-12-02T04:00:00Z"}
+                for u in (NYFED, ECB, BOE)
+            ],
+        }
+    }
+    assert fetched_origins(tmp_path, "run-w", {}) == {}  # not pinned: no origin
+    (drop / RATES).write_bytes(b"changed")
+    assert fetched_origins(tmp_path, "run-w", pinned) == {}
