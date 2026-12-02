@@ -20,7 +20,7 @@ afterEach(() => {
 
 const NEVER = /\b(score|weight|cheap|rich|attractive|improving|deteriorating|recommendation)s?\b/i;
 const TEMPERATURE_WORD = /\b(warm|hot)\b/i;
-const SHA = "c".repeat(64); // replyFixture.ts:7
+const SHA = "c".repeat(64); // replyFixture.ts:10
 /** H2: the default `labelWithState` name of a trace button (TraceControl.tsx:128-131). */
 const SOURCES = /^Sources · \d+ (reference|gap|limitation|note)s?$/;
 
@@ -149,6 +149,23 @@ describe("K2-9: the readers the page's empty rule uses", () => {
     expect(trendHasFigures(data, rowsFor(data).rows)).toBe(false);
   });
 });
+
+
+/** Each segment's x values, sorted by first x: a polyline's points, or a path's d split at every M (absolute M/L). */
+function chartSegments(chart: Element): number[][] {
+  const segments: number[][] = [];
+  for (const line of chart.querySelectorAll("polyline")) {
+    const numbers = (line.getAttribute("points") ?? "").match(/-?\d*\.?\d+/gu) ?? [];
+    segments.push(numbers.map(Number).filter((_, index) => index % 2 === 0));
+  }
+  for (const path of chart.querySelectorAll("path")) {
+    for (const part of (path.getAttribute("d") ?? "").split("M").slice(1)) {
+      const numbers = part.match(/-?\d*\.?\d+/gu) ?? [];
+      segments.push(numbers.map(Number).filter((_, index) => index % 2 === 0));
+    }
+  }
+  return segments.sort((left, right) => (left[0] ?? 0) - (right[0] ?? 0));
+}
 
 describe("K2-10: Quartiles and peers", () => {
   const one = () => build(["a"], [fact("a", NET, "2.25", "x")]);
@@ -330,23 +347,26 @@ describe("K2-12: the trend body", () => {
       ],
     );
     const { container } = render(<TrendView data={data} rows={rowsFor(data).rows} depth="compact" />);
-    expect(container.querySelectorAll("svg circle")).toHaveLength(4);
-    const lines = [...container.querySelectorAll("svg polyline")];
+    const [chart] = container.querySelectorAll('svg[role="img"]');
+    if (!chart) throw new Error("no chart");
+    expect(chart.querySelectorAll("circle")).toHaveLength(4);
+    const segments = chartSegments(chart);
     // One line over the two fiscal years and one over the two LTM periods; none across the change of kind.
-    expect(lines).toHaveLength(2);
-    for (const line of lines) {
-      const points = (line.getAttribute("points") ?? "").trim().split(/\s+/);
-      expect(points).toHaveLength(2);
-    }
-    const [first, second] = lines.map((line) => (line.getAttribute("points") ?? "").trim().split(/\s+/));
-    const x = (point: string | undefined) => Number((point ?? "").split(",")[0]);
-    expect(x(first?.[1])).toBeLessThan(x(second?.[0]));
+    expect(segments).toHaveLength(2);
+    const [first, second] = segments;
+    expect(first).toHaveLength(2);
+    expect(second).toHaveLength(2);
+    expect(first?.at(-1) ?? Infinity).toBeLessThan(second?.[0] ?? -Infinity);
   });
 
   it("one kind keeps one line", () => {
     const data = series();
     const { container } = render(<TrendView data={data} rows={rowsFor(data).rows} depth="compact" />);
-    expect(container.querySelectorAll("svg polyline")).toHaveLength(1);
+    const [chart] = container.querySelectorAll('svg[role="img"]');
+    if (!chart) throw new Error("no chart");
+    const segments = chartSegments(chart);
+    expect(segments).toHaveLength(1);
+    expect(segments[0]).toHaveLength(3);
   });
 });
 
@@ -360,8 +380,7 @@ describe("H2: one trace button per figure card, named by its state and described
     expect(traceButtons().map((item) => item.title)).toEqual(["Scatter against DM", "Measures side by side"]);
     for (const { button } of traceButtons()) {
       // Every plotted issuer's figure and its market figure: at least one reference per issuer.
-      const count = Number(/\d+/.exec(button.getAttribute("aria-label") ?? "")?.[0]);
-      expect(count).toBeGreaterThanOrEqual(5);
+      expect(button).toHaveAccessibleName("Sources · 10 references");
       expect(button).toHaveAttribute("data-trace-state", "source");
     }
   });

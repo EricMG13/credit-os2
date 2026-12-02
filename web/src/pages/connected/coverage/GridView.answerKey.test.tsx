@@ -1,7 +1,7 @@
 // S6 Phase B, key K1 (B1): Coverage's grid on the S2 `DataTable`. Written by hand from
 // phase-b-s2-plan.md section 6 K1 and the appended rulings (M1-M3, C-D5-1, S6-Q12, S6-Q28, S6-Q29,
 // T5-L2). The implementer does not edit, rename, skip or weaken it. Every expected string is copied
-// from the file named beside it. "Re-keyed at T4b / L-S4b1": the default column list (K1-1).
+// from the file named beside it. "Re-keyed at T4b / L-S4b1": the default column list (K1-1); re-keyed at T4b / L-S4b1 (K1-2/K1-3 headings from R16's catalogue).
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { GridView, type Sort } from "./GridView";
 import {
@@ -130,7 +130,7 @@ describe("K1-1: structure on DataTable", () => {
   });
 
   it("M3: the first heading and each row's first cell carry the kit's pinned classes", () => {
-    // data-table.tsx:57 PINNED and :185-188 (sticky left-0)
+    // data-table.tsx:73 PINNED and :191-195 (sticky left-0)
     draw(data(), DEFAULT_COLUMNS);
     const [first] = screen.getAllByRole("columnheader");
     expect(first?.classList.contains("sticky")).toBe(true);
