@@ -73,3 +73,7 @@ Ledger lines:
 
 Evidence gaps: no offline test drives the CP-2A, CP-2D or CP-L10 `submit` through a real `Execution` (the adversary's differential harness did, in scratch, with stand-in validators); the full fast suite runs once on the final tree (below); the R-005 refusal line was checked through the constant, not a refused-context run.
 Plain summary: the refactoring loop found 14 valid issues, all Low or Info, and fixed 7 of them. That removed 6 of 10 code clones and 3 of 42 ruff-gate findings, and put several duplicated texts and defaults in one place, without changing any output. The other 5 tidy-ups did not fit inside the 800-line PR limit.
+
+## Optimization kind
+
+KIND_START `bb066dc49` (final refactored tree). Earlier baselines are void; every measurement below is taken on this tree, one finder measuring at a time with no concurrent suite.
