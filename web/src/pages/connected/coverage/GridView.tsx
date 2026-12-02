@@ -1,13 +1,18 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { ChevronRight } from "@untitledui/icons";
 import { DataTable, type DataTableColumn } from "@/components/application/table/data-table";
 import { DeltaBadge } from "@/components/kit/DeltaBadge";
 import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import { MissingValue } from "@/components/gap/MissingValue";
+import { StaleMark } from "@/components/gap/StaleMark";
+import { TraceButton } from "@/pages/library/parts/TraceControl";
+import { TraceDrawer } from "@/pages/library/parts/TraceDrawer";
+import { localTrace, type TraceCitation } from "@/pages/library/parts/TraceParts";
 import { displayNumber } from "@/utils/displayNumber";
 import { compareDecimal, readDecimal } from "@/utils/decimalText";
 import { columnHelp } from "./columnHelp";
 import { AgencyMark } from "./AgencyMark";
+import { figiFlagsOf } from "./rvReply";
 import { TemperatureDot } from "./TemperatureDot";
 import {
   agencyOf,
@@ -83,6 +88,49 @@ function Missing({ why }: { why: string }) {
   );
 }
 
+/** What the OpenFIGI check found on one instrument, in the kit's drawer; the flag is never drawn in the cell (3.5, PC-Q12). */
+function FigiCheck({
+  name,
+  check,
+}: {
+  name: string;
+  check: { flags: readonly string[]; failure: string | null };
+}) {
+  const [open, setOpen] = useState(false);
+  const cite = (label: string): TraceCitation => ({
+    label,
+    file: "OpenFIGI check",
+    pages: null,
+    quote: null,
+    reason: null,
+    sha256: null,
+  });
+  const trace = {
+    ...localTrace("OpenFIGI check", {}),
+    citations: [...check.flags, ...(check.failure === null ? [] : [check.failure])].map(cite),
+  };
+  return (
+    <span className="-my-1 inline-flex">
+      <TraceButton
+        label={name}
+        status={{ state: "limitation", count: check.flags.length }}
+        open={() => {
+          setOpen(true);
+        }}
+      />
+      {open && (
+        <TraceDrawer
+          trace={trace}
+          isOpen
+          onClose={() => {
+            setOpen(false);
+          }}
+        />
+      )}
+    </span>
+  );
+}
+
 /** The panel's own sentence for a computed Liquidity that has no figure (T5-L2). */
 const NO_LIQUIDITY = "No figure in this period group.";
 
@@ -138,6 +186,14 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
         </span>
       );
     }
+    if (column.id === "rv:bics") {
+      return (
+        <span className="inline-flex items-baseline gap-1.5">
+          <span>{shown.text}</span>
+          {shown.stale && <StaleMark />}
+        </span>
+      );
+    }
     if (column.id === "rating") {
       const rating = ratingOf(data, row.issuer.key);
       const computed = (rating?.agencies.length ?? 0) > 0;
@@ -159,7 +215,8 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
     }
     if (column.measure === "dm") {
       // R16-35: where no mark is drawn the cell says why, as the panel does.
-      const { place, why } = dmMark(data, row.issuer.key);
+      const { held, place, why } = dmMark(data, row.issuer.key);
+      const check = held ? figiFlagsOf(held) : null;
       return (
         <span className="inline-flex items-baseline justify-end gap-1.5" title={why ?? undefined}>
           {shown.text}
@@ -172,7 +229,19 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
               <span className="sr-only">{place.text}</span>
             </span>
           )}
+          {check && check.flags.length > 0 && <FigiCheck name={row.issuer.name} check={check} />}
         </span>
+      );
+    }
+    if (shown.why) {
+      return shown.why.trace ? (
+        <MissingValue
+          subject={`${row.issuer.name} · ${columnLabel(column)}`}
+          reason={shown.why.text}
+          className="-my-1 justify-end text-text-small-strong"
+        />
+      ) : (
+        <Missing why={shown.why.text} />
       );
     }
     if (column.delta) {
