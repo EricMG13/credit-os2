@@ -65,7 +65,7 @@
     /*
      * R16-39: bounded to the viewport (the side column's pattern, minus the bar twice so the page's own bar and
      * the box's gap clear), so the box scrolls down and the sticky header holds. No scroll-padding (R16-43):
-     * Chromium applies it to the sticky cells too; the body rows carry a scroll-margin-top below instead.
+     * Chromium applies it to the sticky cells too; the grid's body rows and cells carry a scroll-margin-top below instead.
      */
     max-height: calc(100vh - 2 * var(--cs-topbar-h) - 16px);
     /* A4.4: an edge shade where more columns are cut off. The cover gradients scroll with the content ("local") and
@@ -101,10 +101,14 @@
     @apply sticky top-0 z-10 border-b border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-3 py-1 text-caption font-semibold text-text-small-strong;
   }
 
-  /* R16-44 (S6-Q38): scroll-margin-top lets a keyboard-focused row clear the top bar and the sticky header (WCAG 2.2 2.4.11). */
   .cs-cov-table tbody tr {
     @apply border-t border-[var(--cs-border)] transition-colors duration-100 hover:bg-[var(--cs-surface-muted)];
     height: 40px;
+  }
+
+  /* R16-44 (S6-Q38): scroll-margin-top lets a keyboard-focused grid row (Up/Down) or cell (Left/Right) clear the top
+     bar and the sticky header (WCAG 2.2 2.4.11). On the grid's own box: its DataTable table has no .cs-cov-table. */
+  .cs-cov-table-wrap tbody :is(tr, td, th) {
     scroll-margin-top: calc(var(--cs-topbar-h) + 8 * var(--cs-grid));
   }
 

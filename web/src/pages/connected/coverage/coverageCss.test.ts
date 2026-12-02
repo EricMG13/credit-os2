@@ -13,15 +13,17 @@ function rules(selector: string): string {
   const found: string[] = [];
   const bare = css.replace(/\/\*[\s\S]*?\*\//gu, "");
   for (const match of bare.matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
-    const list = (match[1] ?? "").split(",").map((item) => item.trim().replace(/\s+/gu, " "));
+    const list = (match[1] ?? "")
+      .split(/,(?![^(]*\))/u)
+      .map((item) => item.trim().replace(/\s+/gu, " "));
     if (list.includes(selector)) found.push(match[2] ?? "");
   }
   return found.join(";");
 }
 
 // §1.9.8: the kit pins the first column (GridView.answerKey K1-1/M3 asserts `sticky left-0` on the first
-// heading and each row's first cell). R16-17's test of `.cs-cov-name`'s pinned rules is deleted: rule
-// replaced by §1.9.8. "No scroll padding" stays (R16-43).
+// heading and each row's first cell), so there are no `.cs-cov-name` pinned rules to test. "No scroll
+// padding" stays (R16-43).
 describe("R16-17: the Issuer column is sticky", () => {
   it("the scroll box has no scroll padding (R16-43: Chromium applies it to the pinned cells too)", () => {
     expect(rules(".cs-cov-table-wrap")).not.toMatch(/scroll-padding/u);
@@ -31,7 +33,7 @@ describe("R16-17: the Issuer column is sticky", () => {
 describe("R16-24: figures, dates and agencies do not wrap", () => {
   it("cells do not wrap; only the issuer name may", () => {
     expect(rules(".cs-cov-table tbody td")).toMatch(/white-space:\s*nowrap/u);
-    // §1.9.8: the `td.cs-cov-name` line is dropped: the kit pins the column and the name is one line in a 32 px row.
+    // The kit pins the first column (§1.9.8), so no rule is written for the issuer name's cell.
   });
 });
 
@@ -58,6 +60,13 @@ describe("R16-39 / R16-43: the scroll box is viewport-bounded so the header hold
   });
 
   // R16-39's drawer line deleted: rule retired by G-24 (no drawer).
+
+  it("R16-44 (S6-Q38): grid rows and cells keep a scroll margin that clears the top bar and sticky header", () => {
+    // GridView renders `div.cs-cov-table-wrap > DataTable`, whose table has no `.cs-cov-table`.
+    expect(rules(".cs-cov-table-wrap tbody :is(tr, td, th)")).toMatch(
+      /scroll-margin-top:\s*calc\(var\(--cs-topbar-h\) \+ 8 \* var\(--cs-grid\)\)/u,
+    );
+  });
 });
 
 describe("U3b: Trend, grid and rail CSS", () => {
