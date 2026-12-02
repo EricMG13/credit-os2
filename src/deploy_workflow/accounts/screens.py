@@ -152,6 +152,7 @@ def _trend(value: object) -> dict[str, str] | None:
 
 def _filters(value: object) -> dict[str, Any]:
     names = ("rating", "sector", "tenor", "ranges", "trend", "pathway", "state", "news7d")
+    names = (*names, "sectorL1", "sectorL2")
     one = _keys(value if value is not None else {}, names, "filters")
     ranges = _kind(one.get("ranges", {}), dict, "ranges")
     if len(ranges) > MAX_RANGES:
@@ -159,6 +160,8 @@ def _filters(value: object) -> dict[str, Any]:
     return {
         "rating": _rating(one.get("rating")),
         "sector": _texts(one.get("sector", []), "a sector", MAX_NAME),
+        "sectorL1": _texts(one.get("sectorL1", []), "a sector level 1", MAX_NAME),
+        "sectorL2": _texts(one.get("sectorL2", []), "a sector level 2", MAX_NAME),
         "tenor": [
             _choice(t, TENORS, "a tenor") for t in _kind(one.get("tenor", []), list, "tenor")
         ],
