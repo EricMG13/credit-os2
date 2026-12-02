@@ -28,3 +28,9 @@ Round R-R1 notes:
 - RR4 cp2g `_t2h7` 11 branches — invalid: under the gate limit of 12 (ruff-gate shows no PLR0912); flagged only by a private max-branches=8 config. probe r1-complexity-cp2g-t2h7-branches.probe.
 - RX1 cross-section: `_run_text_issues` / `_RUN_TEXT` byte-identical in cp2g, cp2h and cp4c (`_RUN_TEXT` also cp1c, cp1d, cp2e, cp3d); a shared helper must live outside OWNED. probe r1-dup-run-text-issues.probe exit 1.
 - RX2 cross-section: the negative-cash reason literal is duplicated in src/deploy_workflow/cpos_forecast.py (`NEGATIVE_CASH`) of cp2g `NC_NEGATIVE_CASH`; repair belongs in cpos_forecast (`NEGATIVE_CASH = cp2g.NC_NEGATIVE_CASH`); drift already pinned by tests/test_sweep_p04_cp2g_negative_cash.py. probe r1-defects-negative-cash-duplicate.probe exit 1.
+| R-R2 | refactoring | Dead and unreachable code, Boundaries | 2 (mx-feature) | 1 (mx-precise) | 5 raw (5 after dedupe) | 0 | 0 | 0 | 0 | 2 (RB1, RB2) | 1 (F36, merging RD1-RD3) | 2026-12-02T23:10Z | 2026-12-02T23:30Z |
+
+Round R-R2 notes:
+- RB1 cross-section: cpos_forecast.py (8), cpos_periods.py (10) and cpos_facilities.py (3) read cp2g private symbols `_EXACT`, `_exact`, `_ratio`, `_known`, `_apply`, `_OPERAND_WORDS` (21 reaches; same .importlinter layer, imports gate 0). Repair needs files outside OWNED (public names or a shared exact-arithmetic module). probe r2-bound-cp2g-private-reach.probe exit 1.
+- RB2 cross-section: cp8 imports `_with_rules` (deploy_vii.live.submission; also cp1c, cp1d, cp2e, cp3d, cpdr) and `_FORBIDDEN_TEXT` (deploy_vii.report_view; deliberate reuse of the renderer's null spellings). The public name belongs in deploy_vii. probe r2-bound-cp8-private-imports.probe exit 1.
+- All six refactoring lenses have now run (R-R1: Ledger reconciliation, Defects, Duplicated truth, Complexity; R-R2: Dead and unreachable, Boundaries) and R-R2 returned 0 new valid findings: the find loop stops; fixes F34, F35 and the Q02 residue are in; a CONFIRM round follows.
