@@ -2,7 +2,11 @@ import type { ReactNode } from "react";
 import { BarCell } from "@/components/kit/BarCell";
 import { STATUS_SETS } from "@/components/status/sets";
 import { StatusBadge } from "@/components/status/StatusBadge";
+import { DataTable, type DataTableColumn } from "@/components/application/table/data-table";
+import { StatusChip, recommendationRole, relativeValueRole } from "@/components/kit/StatusChip";
 import { cx } from "@/utils/cx";
+import { decimalMagnitude, decimalText, halfUp, readDecimal, tenTo } from "@/utils/decimalText";
+import { displayNumber } from "@/utils/displayNumber";
 import {
   blocked,
   containsReference,
@@ -21,6 +25,7 @@ import {
   sectionParagraphs,
   type Paragraph,
 } from "./leads/read";
+import { pricesAsOf, type InstrumentRow } from "./leads/instrumentRows";
 import { sourceOf, writtenTable } from "./leads/written";
 import { Key } from "./overview/figureParts";
 import { Bento, Tile } from "./overview/Tile";
@@ -487,6 +492,109 @@ export function InstrumentTable({ data, href }: { data: Instruments; href: Evide
         </div>
       }
       notes={data.spread ? undefined : [NO_SPREAD]}
+    />
+  );
+}
+
+/** A written decimal at two places, half-up, with `suffix`; any other text as `displayNumber` reads it. */
+function twoPlaces(written: string | null, suffix = "") {
+  const value = written === null ? null : readDecimal(written.replace(/\s*%$/u, ""));
+  if (!value) return displayNumber(written, null, "table");
+  const cut = value.places - 2;
+  const scaled =
+    cut > 0
+      ? halfUp(decimalMagnitude(value.n), tenTo(cut))
+      : decimalMagnitude(value.n) * tenTo(-cut);
+  return `${decimalText(value.n < 0n ? -scaled : scaled, 2, true)}${suffix}`;
+}
+
+/** A status word as a chip; a stated gap or an absent cell keeps its gap word and reason. */
+function WordCell({
+  word,
+  gap,
+  role,
+}: {
+  word: string | null;
+  gap: string | null;
+  role: (word: string) => ReturnType<typeof recommendationRole>;
+}) {
+  if (word !== null) return <StatusChip role={role(word)}>{reader(word)}</StatusChip>;
+  return <GapCell word="Not supplied" reason={gap} />;
+}
+
+/** A written ISO day as "31 Mar 2025"; any other text as written. */
+function dayLabel(written: string) {
+  const [, year = "", month = "", day = ""] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(written) ?? [];
+  const name = MONTHS[Number(month) - 1];
+  return name === undefined ? written : `${String(Number(day))} ${name} ${year}`;
+}
+
+/** The caption's words: the one quote date every row writes, or the dates the rows disagree on. */
+function pricesCaption(entry: OutputEntry) {
+  const asOf = pricesAsOf(entry);
+  if (!asOf) return undefined;
+  if (asOf.date !== null) return `Prices as of ${dayLabel(asOf.date)}`;
+  return `Prices as of ${asOf.dates.map((date) => dayLabel(date)).join(", ")}`;
+}
+
+/** CP-3's "Instrument data" as one table: a row per instrument, one source icon per row. */
+export function InstrumentDecisions({
+  entry,
+  rows,
+  href,
+}: {
+  entry: OutputEntry;
+  rows: InstrumentRow[];
+  href: EvidenceHref;
+}) {
+  const columns: DataTableColumn<InstrumentRow>[] = [
+    { key: "instrument", header: "Instrument", cell: (row) => reader(row.instrument) },
+    { key: "rank", header: "Rank", cell: (row) => row.rankShort },
+    {
+      key: "price",
+      header: "Price",
+      numeric: true,
+      cell: (row) => (row.price === null ? null : twoPlaces(row.price)),
+    },
+    {
+      key: "yield",
+      header: "Yield",
+      numeric: true,
+      cell: (row) => (row.yield === null ? null : twoPlaces(row.yield, row.yieldUnit)),
+    },
+    {
+      key: "rv",
+      header: "RV",
+      cell: (row) => <WordCell word={row.rv} gap={row.rvGap} role={relativeValueRole} />,
+    },
+    {
+      key: "recommendation",
+      header: "Recommendation",
+      cell: (row) => (
+        <WordCell word={row.recommendation} gap={row.recommendationGap} role={recommendationRole} />
+      ),
+    },
+    {
+      key: "source",
+      header: "Source",
+      cell: (row) => <Trace href={href(row.line)} name={reader(row.instrument)} />,
+    },
+  ];
+  const caption = pricesCaption(entry);
+  return (
+    <LeadFigure
+      span={12}
+      label="Recommendation by instrument"
+      title="Recommendation by instrument"
+      basis={caption}
+      figure={
+        <DataTable
+          label="Instrument decisions"
+          columns={columns}
+          rows={rows}
+          rowId={(row) => String(row.line)}
+        />
+      }
     />
   );
 }
