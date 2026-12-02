@@ -37,6 +37,7 @@ from deploy_workflow.signal.store import StoreError
 
 from . import coverage_typed
 from .failure_streak import FailureStreak
+from .market import MarketStoreCorrupt
 from .screen_periods import change_label
 
 if TYPE_CHECKING:
@@ -757,7 +758,7 @@ def _market_read_at(sources: Sources) -> str | None:
     read the pass makes, once per failure streak."""
     try:
         return sources.read_at()
-    except (sqlite3.Error, OSError, StoreError) as error:
+    except (sqlite3.Error, OSError, StoreError, MarketStoreCorrupt) as error:
         _LOGGER.debug("The market read time could not be read: %r", error)
         return MARKET_UNREADABLE
 
