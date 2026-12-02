@@ -19,7 +19,7 @@ import {
   INDEX_BLOCK,
   TELECOMS_AVERAGE_BLOCK,
   type RvAverageBlock,
-  type RvBlock as WireBlock,
+  type RvBlockWire as WireBlock,
   type RvToken,
 } from "../coverage/replyFixture";
 

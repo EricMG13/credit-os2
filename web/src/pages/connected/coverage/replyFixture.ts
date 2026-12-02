@@ -30,7 +30,7 @@ export type RvTab = {
   headers: Record<string, string>;
   sector: { l1: string; l2: string } | null;
 };
-export type RvBlock = {
+export type RvBlockWire = {
   tab: string;
   line: number;
   columns: readonly string[];
@@ -38,7 +38,7 @@ export type RvBlock = {
   missing: readonly string[];
   rows: readonly Record<string, RvToken>[];
 };
-export type RvAverageBlock = RvBlock & { sector: { l1: string; l2: string } | null };
+export type RvAverageBlock = RvBlockWire & { sector: { l1: string; l2: string } | null };
 
 const text = (value: string): RvToken => ({ text: value, kind: "text" });
 const num = (value: string): RvToken => ({ text: value, kind: "number" });
@@ -168,7 +168,7 @@ const INDEX_WRITTEN = [
   "3Y DM",
 ];
 /** tests/fixtures/market-data/index-statistics.csv:1-5 (header, then four index rows). */
-export const INDEX_BLOCK: RvBlock = {
+export const INDEX_BLOCK: RvBlockWire = {
   tab: "index-statistics",
   line: 1,
   columns: INDEX_COLUMNS,
@@ -537,7 +537,7 @@ export type Options = {
     /** Default: the telecoms ratings average (INDEX and average values are the CSVs'). */
     sectorAverages?: readonly RvAverageBlock[];
     /** Default: the index-statistics block. */
-    indexStatistics?: readonly RvBlock[];
+    indexStatistics?: readonly RvBlockWire[];
   };
 };
 
