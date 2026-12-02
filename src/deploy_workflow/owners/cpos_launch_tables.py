@@ -100,7 +100,8 @@ CASH_BRIDGE_PIN = "Cash conversion contract G29 v1"
 CAPITAL_STRUCTURE_PIN = "Capital structure contract O9 v1"
 CAPITAL_BASES = ("book value", "market value")
 DEBT_STACK_HEADING = "Chart data: debt stack"
-SHARE_FIELD = re.compile(r"share of EV \((.+)\)")
+SHARE_OF_EV_PREFIX = "share of EV"
+SHARE_FIELD = re.compile(rf"{SHARE_OF_EV_PREFIX} \((.+)\)")
 CAPITAL_FIXED_FIELDS = {
     "enterprise value": MONEY,
     "enterprise value basis": "text",
@@ -108,6 +109,8 @@ CAPITAL_FIXED_FIELDS = {
     "equity value": MONEY,
     "equity value basis": "text",
 }
+# CP-1's capital-structure field names; each share of EV row is `share of EV (<Facility>)`.
+CAPITAL_STRUCTURE_FIELDS = {**CAPITAL_FIXED_FIELDS, SHARE_OF_EV_PREFIX: "%"}
 BRIDGE_TOLERANCE = Decimal("0.5")  # proposed; owner to confirm (S7 brief T1)
 COVERAGE_PERIOD_KINDS = ("FY", "LTM", "Q", "H", "9M", "YTD", "PYTD", "PF")
 COVERAGE_FIELDS: dict[str, dict[str, str]] = {
@@ -286,11 +289,13 @@ CASH_BRIDGE_RULE = (
 CAPITAL_STRUCTURE_RULE = (
     f"{CAPITAL_STRUCTURE_PIN}. In the same Coverage data table write these fields once, under the "
     "one Period whose End date is the latest in your Period table, not in the other periods: "
-    "enterprise value (US$m or the money unit), enterprise value basis (text), enterprise value "
-    "date (date), equity value (US$m or the money unit), equity value basis (text) and, for each "
+    "enterprise value (the stated money unit in millions), enterprise value basis (text), "
+    "enterprise value date (date), equity value (the stated money unit in millions), equity "
+    "value basis (text) and, for each "
     f"Facility of `### {DEBT_STACK_HEADING}` as written there, share of EV (<Facility>) (%). State "
-    "enterprise value and equity value only as a source states them; add no enterprise value row "
-    "unless a source states it. The enterprise value date is the pricing or measurement date of "
+    "enterprise value and equity value only as a source states them, and write `Not supplied: "
+    "<reason>` here when none does; the debt stack still gets no enterprise value row unless a "
+    "source states it. The enterprise value date is the pricing or measurement date of "
     "that value. A basis is `book value` or `market value`. A share of EV is stated by a source "
     "or worked out from a stated enterprise value and that facility's stated amount, with both "
     "named in Basis. A share you work out has a Basis starting `Worked out from` that names the "
@@ -3037,6 +3042,12 @@ def _debt_stack_amounts(findings: str) -> dict[str, str]:
     return amounts
 
 
+def _names_figure(basis: str, cell: str) -> bool:
+    """The cell as written, standing alone: not inside a longer number (a sentence-ending full
+    stop or comma does not join it to the next word)."""
+    return re.search(rf"(?<!\d)(?<!\d[.,]){re.escape(cell)}(?![.,]?\d)", basis) is not None
+
+
 def _worked_share_issues(findings: str, rows: list[list[str]], ev: str) -> list[str]:
     """A share whose Basis starts `Worked out from` names the stated enterprise value and the
     facility's stated amount as written (substring match; nothing is recomputed)."""
@@ -3049,7 +3060,11 @@ def _worked_share_issues(findings: str, rows: list[list[str]], ev: str) -> list[
         amount = amounts.get(match[1], "")
         if ev.startswith(NOT_SUPPLIED):
             issues.append(f"`{field}` Basis `{WORKED_OUT}` needs a stated `enterprise value`")
-        elif ev not in basis or not amount or amount not in basis:
+        elif amount.startswith(NOT_SUPPLIED):
+            issues.append(
+                f"`{field}` Basis `{WORKED_OUT}` needs the facility's stated amount, not `{amount}`"
+            )
+        elif not (_names_figure(basis, ev) and amount and _names_figure(basis, amount)):
             issues.append(
                 f"`{field}` Basis `{WORKED_OUT}` must name the stated enterprise value `{ev}` "
                 f"and the facility's stated amount `{amount}` as written"
@@ -3069,6 +3084,8 @@ def _capital_basis_issues(seen: dict[str, str]) -> list[str]:
         stated = seen.get(stem, NOT_SUPPLIED)
         if gap and not stated.startswith(NOT_SUPPLIED):
             issues.append(f"state the basis of a stated `{stem}`")
+        if not gap and stated.startswith(NOT_SUPPLIED):
+            issues.append(f"`{stem} basis` is `Not supplied: <reason>` when `{stem}` is")
     return issues
 
 
