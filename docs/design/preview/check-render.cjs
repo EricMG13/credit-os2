@@ -16,9 +16,14 @@
 //             and puts the theme in the PNG file names. Any other value prints usage, exits 2.
 // Writes one full-page PNG per page and width, prints the failures, exits 1 if there are any.
 // It finds what a look would find; it does not replace looking at the PNGs.
-const { chromium } = require("playwright");
-const fs = require("node:fs");
 const path = require("node:path");
+// playwright is a web/ dependency; resolve it from there (CI installs web/ only).
+const { chromium } = require(
+  require.resolve("playwright", {
+    paths: [path.join(__dirname, "..", "..", "..", "web")],
+  }),
+);
+const fs = require("node:fs");
 
 const ORIGIN = process.env.PREVIEW_ORIGIN || "http://127.0.0.1:8765";
 
@@ -150,6 +155,13 @@ function measure(minTarget) {
     "a[href], button, summary, select, [role=button], input:not([type=hidden], [type=checkbox], [type=radio])";
   for (const el of document.querySelectorAll(controls)) {
     if (!shown(el) || el.closest("p, li > span, td > span") !== null) continue;
+    // react-aria's HiddenSelect (web/node_modules/react-aria/dist/private/select/HiddenSelect.mjs)
+    // renders a native <select> in an aria-hidden container clipped to 1 px with its select at
+    // tabIndex -1: neither a pointer nor a keyboard target. The condition below does not test the
+    // clip, only aria-hidden AND tabIndex < 0, so a visible, clickable aria-hidden tabIndex -1
+    // control would also be skipped (rare).
+    if (el.closest('[aria-hidden="true"]') !== null && el.tabIndex < 0)
+      continue;
     // A control a pointer cannot reach is no touch target (target size is about pointers).
     if (getComputedStyle(el).pointerEvents === "none") continue;
     // A control inside a sideways-scrolled box is hit-tested where a reader scrolls it to: in
@@ -281,7 +293,7 @@ async function check(browser, target, width, found) {
   return { target, width, height, file, failures, theme };
 }
 
-(async () => {
+async function main() {
   const found = options(process.argv.slice(2));
   fs.mkdirSync(found.out, { recursive: true });
   const browser = await chromium.launch();
@@ -303,4 +315,8 @@ async function check(browser, target, width, found) {
   await browser.close();
   console.log(failed ? `${failed} failures` : "no failures");
   process.exit(failed ? 1 : 0);
-})();
+}
+
+if (require.main === module) main();
+
+module.exports = { measure };
