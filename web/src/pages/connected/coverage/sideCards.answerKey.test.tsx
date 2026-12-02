@@ -3,6 +3,8 @@
 // TraceButton per figure card), H3 (`figureTrace`), M6 (C-O4r: peers for an issuer with no net
 // leverage, a trend that breaks where the period kind changes), S6-Q28 (panels write a negative with
 // a dash). The implementer does not edit, rename, skip or weaken it.
+// S6-C5b (phase-c-plan.md 6.2): K2-10 re-keyed for the panel's sector lines (3.7), H3 re-keyed for the
+// RV book's file and reason (3.4), and K-CUR item 10 (3.10).
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { ScatterView } from "./ScatterView";
@@ -11,7 +13,15 @@ import { TrendView } from "./TrendView";
 import { figureTrace } from "./figureTrace";
 import { scatterHasFigures, trendHasFigures } from "./panelReaders";
 import { groupOf, rowsOf, type Reply } from "./model";
-import { build, fact, instrument, NET, type Options } from "./replyFixture";
+import {
+  build,
+  fact,
+  instrument,
+  NET,
+  sectorEntry,
+  type Options,
+  type RvSector,
+} from "./replyFixture";
 
 afterEach(() => {
   cleanup();
@@ -293,6 +303,147 @@ describe("K2-10: Quartiles and peers", () => {
   });
 });
 
+describe("K2-10 (re-keyed, C5b): the panel's sector lines (phase-c-plan.md 3.7, 3.3 sectorOf)", () => {
+  // The heading's own words: the period group is `FY · Q3-24` (the label of replyFixture's group without
+  // its count; SidePanel.tsx:205-207 draws it after the sector today).
+  const GROUP = "FY · Q3-24";
+  const draw = (data: Reply, key = "a") => {
+    const { group, rows } = rowsFor(data);
+    const row = rows.find((item) => item.issuer.key === key);
+    if (!row) throw new Error(`no row ${key}`);
+    return render(
+      <SidePanel
+        data={data}
+        group={group}
+        rows={rows}
+        row={row}
+        onClose={vi.fn()}
+        depth="compact"
+      />,
+    );
+  };
+  /** The paragraphs of the panel's header, in order: the sector line, then the optional L3 line. */
+  const lines = (container: HTMLElement) =>
+    [...(container.querySelector("header")?.querySelectorAll("p") ?? [])].map(
+      (item) => item.textContent,
+    );
+  const withEntry = (entry: RvSector | null, over: Options = {}) =>
+    build(["a"], [fact("a", NET, "2.25", "x")], {
+      ...over,
+      rv: {
+        sectors: entry ? { a: entry } : {},
+        matched: over.rv?.matched ?? ["a"],
+        ...(over.rv ?? {}),
+      },
+    });
+
+  it("known: 'L1 · L2 · <group>', then 'L3: <sub-sector>' where the book gives one", () => {
+    const { container } = draw(withEntry(sectorEntry({ l3: "Cable", subGroup: "Broadband" })));
+    expect(lines(container)).toEqual([
+      `Communications · Telecommunications · ${GROUP}`,
+      "L3: Cable",
+    ]);
+  });
+
+  it("known with no L3: the one line only", () => {
+    const { container } = draw(withEntry(sectorEntry({ source: "bics", l2: "Media" })));
+    expect(lines(container)).toEqual([`Communications · Media · ${GROUP}`]);
+  });
+
+  const UNCLASSIFIED = { l1: "Unclassified", l2: null, source: "none" as const };
+
+  it("unclassified and held: 'Unclassified · <group>' and the book's sub-sector as L3", () => {
+    const { container } = draw(withEntry(sectorEntry({ ...UNCLASSIFIED, l3: "Cable" })));
+    expect(lines(container)).toEqual([`Unclassified · ${GROUP}`, "L3: Cable"]);
+  });
+
+  it("unclassified, held, sectors differ (l3 null): the one line only", () => {
+    const { container } = draw(
+      withEntry(sectorEntry({ ...UNCLASSIFIED, reason: "sectors differ", tab: null })),
+    );
+    expect(lines(container)).toEqual([`Unclassified · ${GROUP}`]);
+  });
+
+  it("unclassified and not held (not in matched): 'Run sector: <sector>' (O-22)", () => {
+    const { container } = draw(
+      withEntry(sectorEntry({ ...UNCLASSIFIED, reason: "no RV book row", tab: null }), {
+        rv: { matched: [] },
+      }),
+    );
+    expect(lines(container)).toEqual([`Unclassified · ${GROUP}`, "Run sector: Aerospace"]);
+  });
+
+  it("unclassified, not held, the run states no sector: the one line only", () => {
+    const { container } = draw(
+      withEntry(sectorEntry({ ...UNCLASSIFIED, reason: "no RV book row", tab: null }), {
+        rv: { matched: [] },
+        sectors: { a: null },
+      }),
+    );
+    expect(lines(container)).toEqual([`Unclassified · ${GROUP}`]);
+  });
+
+  it("no entry for the issuer while the desk is read: 'Sector not known · <group>', no second line", () => {
+    const { container } = draw(withEntry(null));
+    expect(lines(container)).toEqual([`Sector not known · ${GROUP}`]);
+  });
+
+  it("the desk not known (never read): 'Sector not known · <group>'", () => {
+    const { container } = draw(withEntry(sectorEntry(), { rv: { readAt: null } }));
+    expect(lines(container)).toEqual([`Sector not known · ${GROUP}`]);
+  });
+});
+
+describe("K-CUR item 10: the panel's market-group sentence (phase-c-plan.md 3.10 point 3)", () => {
+  const NO_CURRENCY =
+    "The RV book states no currency for this instrument, so it joins no market group.";
+  const keys = ["a", "b", "c", "d"];
+  const dmValues = ["400", "410", "430", "500"]; // hand-worked in the plan: median of a, b, c is 410
+  const data = () =>
+    build(keys, [], {
+      instruments: keys.map((key, at) =>
+        instrument(key, 1, {
+          currency: key === "d" ? null : "USD",
+          dm: { text: dmValues[at] ?? "", unit: "bps" },
+        }),
+      ),
+    });
+  const dmItem = (key: string) => {
+    const { group, rows } = rowsFor(data());
+    const row = rows.find((item) => item.issuer.key === key);
+    if (!row) throw new Error(`no row ${key}`);
+    render(
+      <SidePanel
+        data={data()}
+        group={group}
+        rows={rows}
+        row={row}
+        onClose={vi.fn()}
+        depth="compact"
+      />,
+    );
+    const section = screen.getByRole("region", { name: "Figures against the group" });
+    const item = within(section).getByText("3Y DM").closest("li");
+    if (!item) throw new Error("no 3Y DM item");
+    return item;
+  };
+
+  it("(fails first) d, no stated currency: its own 500bps, the reason sentence, and no 'vs median' sentence", () => {
+    const item = dmItem("d");
+    expect(item.querySelectorAll("span")[1]?.textContent).toBe("500bps");
+    expect(item.querySelector("p")?.textContent).toBe(NO_CURRENCY);
+    expect(item.textContent).not.toContain("vs median");
+  });
+
+  it("c, three USD instruments: the 'vs median of 3' sentence (N counts d out)", () => {
+    const item = dmItem("c");
+    expect(item.querySelectorAll("span")[1]?.textContent).toBe("430bps");
+    expect(item.querySelector("p")?.textContent).toBe(
+      "+20bps vs median of 3 (1L · 3–5y · B), computed",
+    );
+  });
+});
+
 describe("K2-11: no drawer at any width (G-24)", () => {
   const stubWidth = (narrow: boolean) => {
     // The query the retired drawer used (R16, SidePanel.tsx: "(max-width: 1439px)").
@@ -522,24 +673,31 @@ describe("H3: figureTrace cites what a figure plots, nothing more, nothing inven
     expect(trace.citations?.[0]?.label).toContain("FY2023");
   });
 
-  it("a market point cites the instrument, the value as written, and the market file with no hash", () => {
-    const trace = figureTrace("Scatter against DM", [], [dm]);
+  // Re-keyed at C5b (phase-c-plan.md 3.4: "the trace's file reads 'RV book' and its reason 'RV book read <time>'").
+  it("a market point cites the instrument, the value as written, and the RV book with no hash", () => {
+    const trace = figureTrace("Scatter against DM", [], [dm], { readAt: "12:00 UTC" });
     expect(trace.citations).toHaveLength(1);
     const [citation] = trace.citations ?? [];
     expect(citation).toMatchObject({
-      file: "market data",
+      file: "RV book",
       pages: null,
       quote: "100",
       sha256: null,
+      reason: "RV book read 12:00 UTC",
     });
     expect(citation?.label).toContain("p1 1");
-    expect(citation?.reason).toMatch(/^market read/);
+  });
+
+  it("with no read time given the reason still names the RV book's read, and the file is never 'market data'", () => {
+    const [citation] = figureTrace("Scatter against DM", [], [dm]).citations ?? [];
+    expect(citation?.file).toBe("RV book");
+    expect(citation?.reason).toMatch(/^RV book read/);
   });
 
   it("one citation per figure and per market point, in the order given", () => {
     const trace = figureTrace("Scatter against DM", [written, gap], [dm]);
     expect(trace.citations).toHaveLength(3);
-    expect(trace.citations?.map((item) => item.file)).toEqual(["o", "o", "market data"]);
+    expect(trace.citations?.map((item) => item.file)).toEqual(["o", "o", "RV book"]);
   });
 
   it("with nothing plotted it cites nothing (missing stays missing)", () => {
