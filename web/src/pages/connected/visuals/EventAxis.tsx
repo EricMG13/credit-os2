@@ -212,7 +212,7 @@ function choices(frame: Frame, wanted: number, plotPx: number, rule: number | nu
     return [{ side: best.side, label: best.room, max: best.room, shift: 0 }];
   }
   const side = best?.side ?? "right";
-  return within ? [within] : [{ side, label: MIN_LABEL_PX, max: MIN_LABEL_PX, shift: 0 }];
+  return [{ side, label: MIN_LABEL_PX, max: MIN_LABEL_PX, shift: 0 }];
 }
 
 /** `extra` is the label's extent on the row under the bar, for a `below` label. */
