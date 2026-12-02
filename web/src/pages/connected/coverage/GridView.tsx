@@ -11,7 +11,7 @@ import {
   agencyOf,
   columnLabel,
   columnStats,
-  deltaBadgeProps,
+  deltaBadgeOf,
   dmMark,
   LIQUIDITY,
   missingWhy,
@@ -106,7 +106,7 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
               <a
                 href={`/report/${encodeURIComponent(run.folder)}`}
                 title={row.issuer.name}
-                className="inline-flex min-h-8 max-w-full items-center font-medium text-text-link hover:underline"
+                className="inline-flex min-h-8 min-w-8 max-w-full items-center font-medium text-text-link hover:underline"
               >
                 <span className="truncate">{row.issuer.name}</span>
               </a>
@@ -154,7 +154,7 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
     if (column.agency) {
       const found = agencyOf(ratingOf(data, row.issuer.key), column.agency);
       return found ? (
-        <span className="whitespace-nowrap">
+        <span className="whitespace-nowrap [&>span]:flex-nowrap">
           <AgencyMark item={found} />
         </span>
       ) : (
@@ -184,7 +184,7 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
       if (!found) return "–";
       return (
         <span className="inline-flex items-center justify-end gap-1.5" title={found.computedFrom}>
-          <DeltaBadge {...deltaBadgeProps(column.delta, found)} />
+          <DeltaBadge {...deltaBadgeOf(column.delta, found)} />
           <sup className="cs-cov-c">
             c<span className="sr-only"> {found.computedFrom}</span>
           </sup>
@@ -246,7 +246,7 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
             unavailable
           </span>
         );
-      if (!entry) return shown.text;
+      if (!entry) return <span className="whitespace-nowrap">{shown.text}</span>;
       const latest = entry.latest ? `${entry.latest.headline}, ${entry.latest.date}` : "";
       return (
         <span className="inline-flex items-baseline justify-end gap-1.5" title={latest}>
@@ -255,7 +255,7 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
         </span>
       );
     }
-    return shown.text;
+    return <span className="whitespace-nowrap">{shown.text}</span>;
   };
 
   const tableColumns: DataTableColumn<Row>[] = columns.map((column) => ({

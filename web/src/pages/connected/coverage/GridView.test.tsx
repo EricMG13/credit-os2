@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { GridView, type Sort } from "./GridView";
 import {
   allColumns,
-  deltaBadgeProps,
+  deltaBadgeOf,
   deltaOf,
   groupOf,
   rowsOf,
@@ -37,7 +37,7 @@ function draw(data: Reply, ids: readonly string[], sort: Sort = null) {
   return { onSort };
 }
 
-describe("deltaBadgeProps", () => {
+describe("deltaBadgeOf", () => {
   const delta = (field: string, label: string, unit: string, prior: string, now: string) => {
     const data = build(
       ["a"],
@@ -51,7 +51,7 @@ describe("deltaBadgeProps", () => {
   };
 
   it("words a fall in net leverage as better, with the dash form of the text", () => {
-    const props = deltaBadgeProps(NET, delta(NET, "net leverage", "x", "3.00", "2.25"));
+    const props = deltaBadgeOf(NET, delta(NET, "net leverage", "x", "3.00", "2.25"));
     expect(props).toEqual({
       text: "–0.75x YoY",
       sign: -1,
@@ -61,14 +61,19 @@ describe("deltaBadgeProps", () => {
   });
 
   it("words a change of nothing as unchanged and flat, with no amount", () => {
-    const props = deltaBadgeProps(NET, delta(NET, "net leverage", "x", "3.00", "3.00"));
+    const props = deltaBadgeOf(NET, delta(NET, "net leverage", "x", "3.00", "3.00"));
     expect(props.sign).toBe(0);
     expect(props.tone).toBe("flat");
-    expect(props.label).toBe("unchanged year on year");
+    expect(props.label).toBe("was unchanged, 0.00x year on year");
+  });
+
+  it("draws a negative figure in the computed-from sentence in parentheses, as grid text", () => {
+    const found = delta(NET, "net leverage", "x", "-2.00", "1.00");
+    expect(found.computedFrom).toBe("computed from FY24 1.00x and FY23 (2.00x)");
   });
 
   it("gives a field tone() does not know the grey tone and no judging word", () => {
-    const props = deltaBadgeProps(
+    const props = deltaBadgeOf(
       "cp-1/coverage-data/unknown",
       delta(REVENUE, "revenue", "US$m", "100", "120"),
     );
@@ -107,6 +112,7 @@ describe("GridView", () => {
     issuer.runs = [];
     const group = groupOf(data.periodGroups, null);
     if (!group) throw new Error("no group");
+    const onSelect = vi.fn<(issuer: string) => void>();
     render(
       <GridView
         data={data}
@@ -115,11 +121,62 @@ describe("GridView", () => {
         sort={null}
         onSort={() => undefined}
         selected={null}
-        onSelect={() => undefined}
+        onSelect={onSelect}
       />,
     );
     expect(screen.queryByRole("link")).toBeNull();
     expect(screen.getByRole("button", { name: "Open Issuer A panel" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Open Issuer A panel" }));
+    expect(onSelect).toHaveBeenCalledWith("a");
+  });
+
+  it("gives the issuer link a 32 px square target", () => {
+    const data = build(["a"], [fact("a", NET, "2", "x")]);
+    draw(data, ["issuer"]);
+    const link = screen.getByRole("link", { name: "Issuer A" });
+    expect(link).toHaveClass("min-h-8");
+    expect(link).toHaveClass("min-w-8");
+  });
+
+  it("never wraps an agency cell: its wrapper forces the mark to one line", () => {
+    const data = build(["a"], [fact("a", NET, "2", "x")], {
+      ratings: {
+        a: {
+          composite: "BB",
+          bucket: "BB",
+          source: "market",
+          instrument: null,
+          unmapped: [],
+          agencies: [{ agency: "Moody's", rating: "Ba2", date: "2024-09-30" }],
+        },
+      },
+    });
+    draw(data, ["issuer", "agency:moodys"]);
+    const wrapper = screen.getByText("Ba2").closest("td")?.firstElementChild;
+    expect(wrapper).toHaveClass("whitespace-nowrap");
+    expect(wrapper).toHaveClass("[&>span]:flex-nowrap");
+  });
+
+  it("never wraps a plain-text cell (a text fact, an empty news cell)", () => {
+    const data = build(["a"], [fact("a", "cp-1/coverage-data/note", "500 USD", "")], {
+      extraFields: [
+        {
+          id: "cp-1/coverage-data/note",
+          module: "CP-1",
+          group: "Coverage data",
+          label: "note",
+          kind: "text",
+          series: "period",
+        },
+      ],
+    });
+    draw(data, ["issuer", "fact:cp-1/coverage-data/note", "news"]);
+    const row = screen.getByRole("link", { name: "Issuer A" }).closest("tr") as HTMLElement;
+    for (const at of [1, 2]) {
+      const inner = row.children[at]?.firstElementChild;
+      expect(inner?.tagName).toBe("SPAN");
+      expect(inner).toHaveClass("whitespace-nowrap");
+    }
+    expect(row.children[1]).toHaveTextContent("500 USD");
   });
 });

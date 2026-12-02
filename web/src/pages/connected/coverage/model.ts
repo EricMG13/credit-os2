@@ -13,7 +13,7 @@ import {
   type Fact,
   type Issuer,
 } from "../coverageData";
-import { changeSign, changeText, tone } from "../signal";
+import { changeText, tone } from "../signal";
 import { dec, sum, marketGroup, marketTooltip, type Dec, type MarketPoint } from "./coverageMath";
 import { commonest, groupStats, type GroupEntry, type GroupStats } from "./cohort";
 import { changeTrend as trendOf, type Trend } from "./direction";
@@ -639,6 +639,8 @@ function liquidityOf(row: Row): Liquidity | null {
 export type Delta = {
   text: string;
   change: Dec;
+  /** The sign of `change`, read once from the decimal the cell is drawn from. */
+  sign: -1 | 0 | 1;
   trend: Trend;
   prior: Fact;
   /** The latest figure the change is from, as written. */
@@ -701,12 +703,13 @@ export function deltaOf(
     ? { n: change.n * tenTo(base.places), d: base.n * tenTo(change.places) }
     : rankOf(change);
   const [shownNow, shownPrior] = [
-    displayNumber(now.value, now.unit),
-    displayNumber(only.prior.text, now.unit),
+    displayNumber(now.value, now.unit, "grid"),
+    displayNumber(only.prior.text, now.unit, "grid"),
   ];
   return {
     text,
     change: only.found.change,
+    sign: change.n > 0n ? 1 : change.n < 0n ? -1 : 0,
     trend: only.found,
     prior: only.prior,
     current: now.value,
@@ -744,13 +747,12 @@ export function deltaTone(field: string, delta: Delta): ReturnType<typeof tone> 
 }
 
 /** What `DeltaBadge` draws for a Δ column's cell (G-7): the `changeText` text, the arrow's sign, `tone()`'s tone, the sentence read aloud. */
-export function deltaBadgeProps(field: string, delta: Delta): DeltaBadgeProps {
-  const sign = changeSign(delta.change) ?? 0;
+export function deltaBadgeOf(field: string, delta: Delta): DeltaBadgeProps {
   const badgeTone = deltaTone(field, delta);
-  const lead = sign === 1 ? "rose" : sign === -1 ? "fell" : "unchanged";
-  const amount = sign === 0 ? "" : ` ${delta.text.replace(/^[+–-]/u, "").replace(/ YoY$/u, "")}`;
+  const words = delta.text.replace(/^[+–−-]/u, "").replace(/\bYoY$/u, "year on year");
+  const lead = delta.sign === 0 ? "was unchanged, " : delta.sign === 1 ? "rose " : "fell ";
   const word = badgeTone === "better" || badgeTone === "worse" ? `, ${badgeTone}` : "";
-  return { text: delta.text, sign, tone: badgeTone, label: `${lead}${amount} year on year${word}` };
+  return { text: delta.text, sign: delta.sign, tone: badgeTone, label: `${lead}${words}${word}` };
 }
 
 type Range = { min: string; max: string; unit?: string };
