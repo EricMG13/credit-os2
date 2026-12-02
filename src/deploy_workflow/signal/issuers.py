@@ -170,11 +170,23 @@ def clean(form: Form) -> Form:
     return Form(name, _aliases(name, form.aliases), _cik(form.cik), _key(form.library_key))
 
 
+def _stored_aliases(row: sqlite3.Row) -> tuple[str, ...]:
+    """The issuer's stored aliases; StoreError naming the issuer when the column is not a JSON
+    array of strings (a corrupt row), with the cause chained."""
+    try:
+        found = json.loads(row["aliases"])
+        if not isinstance(found, list) or not all(isinstance(one, str) for one in found):
+            raise ValueError("aliases are not a list of text")
+    except (ValueError, TypeError) as error:
+        raise StoreError(f"issuer {row['id']} has unreadable stored aliases ({error})") from error
+    return tuple(found)
+
+
 def _issuer(row: sqlite3.Row) -> Issuer:
     return Issuer(
         int(row["id"]),
         str(row["name"]),
-        tuple(json.loads(row["aliases"])),
+        _stored_aliases(row),
         row["cik"],
         row["library_key"],
         row["source_id"],

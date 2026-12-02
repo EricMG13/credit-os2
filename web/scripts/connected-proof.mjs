@@ -1820,15 +1820,17 @@ async function checkCompactLibrary(page, endpoint, run) {
   assert.ok(found);
   // C1-025/C3-001 adds only the designated card paragraph and its exact provenance. a72326f7 added
   // the run's verified-publication facts; tests/test_react_performance.py (40571751) expects the
-  // same key set.
+  // same key set. C-D3-2 adds the run's calendar payload and O-18 its Secured lev reading.
   assert.deepEqual(Object.keys(found).sort(), [
     "assessmentScope",
+    "calendar",
     "folder",
     "issuerKey",
     "lead",
     "pathway",
     "publicationVerified",
     "publishedAt",
+    "securedLeverage",
   ]);
   const snapshot = await page.request.get(
     new URL(`/connected/snapshot?run=${encodeURIComponent(run)}`, endpoint).href,

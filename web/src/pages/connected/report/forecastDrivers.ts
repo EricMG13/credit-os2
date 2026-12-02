@@ -147,7 +147,7 @@ type DriverCell = {
 };
 
 const NOT_STATED: DriverCell = {
-  text: "Not stated",
+  text: displayNumber(null),
   parts: [],
   title: "",
   unlike: false,
@@ -202,9 +202,9 @@ export function driverTable(document: Record<string, unknown>, shockName = "Down
       const counted = at > 0 && !isShock;
       const compared = counted && base !== null ? compareValues(base, recorded) : "same";
       return {
-        text: parts.map((part) => part ?? "Not stated").join(" · "),
+        text: parts.map((part) => part ?? displayNumber(null)).join(" · "),
         parts,
-        title: recorded.map((text) => text ?? "Not stated").join(" · "),
+        title: recorded.map((text) => text ?? displayNumber(null)).join(" · "),
         unlike: compared === "unlike",
         stated: true,
         differs: compared === "differs",

@@ -268,8 +268,8 @@ it("marks a period a case does not publish apart from a figure it publishes as u
     "$5m",
     "n.a. Not calculable",
     "n.a.",
-    "Not published This case publishes no FY2029E column.",
-    "Not published This case publishes no FY2030E column.",
+    "Not published This case publishes no FY29E column.", // C-P3
+    "Not published This case publishes no FY30E column.", // C-P3
   ]);
 });
 
@@ -302,7 +302,7 @@ it("marks an unpublished period in the line-item comparison when no case is sele
     "$102m",
     "$80m",
     "$81m",
-    "Not published This case publishes no FY2028E column.",
+    "Not published This case publishes no FY28E column.", // C-P3
   ]);
 });
 
