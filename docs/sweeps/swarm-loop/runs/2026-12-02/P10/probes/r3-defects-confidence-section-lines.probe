@@ -1,0 +1,26 @@
+"""r3-defects: store.confidence_section numbers its blocks with str.splitlines(), which also breaks
+on U+2028, U+0085, \\x0c, \\x1c-\\x1e. Every other line number of the library (source.physical_lines,
+delivery's) counts newlines only, "so a line N citation is the line a reader opens". A handoff with
+one such separator before the Confidence inputs section draws that section one line late on the
+trace drawer. Offline; expected line comes from splitting on "\\n" (independent of production)."""
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "src")); sys.path.insert(0, str(ROOT / "tests"))
+from test_confidence_trace_projection import handoff
+from deploy_workflow.credit_os import store
+
+bad = []
+for sep in (" ", "\x85", "\x0c", "\x1c"):
+    text = handoff().replace("## Findings", "## Findings\nIntro prose.", 1).replace(
+        "Intro prose.", "Intro" + sep + "prose.")
+    expected = text.split("\n").index("### Confidence inputs") + 1
+    sections, _ = store.structured(text.encode(), True)
+    parser = next(s["line"] for s in sections if s["heading"] == "Confidence inputs")
+    drawn = store.confidence_fields(text.encode())["confidenceTrace"]["section"]["line"]
+    print(f"{sep!r}: reader line {expected}, parser line {parser}, confidence section line {drawn}")
+    if drawn != expected:
+        bad.append(sep)
+print("FAIL" if bad else "PASS", [hex(ord(s)) for s in bad])
+sys.exit(1 if bad else 0)
