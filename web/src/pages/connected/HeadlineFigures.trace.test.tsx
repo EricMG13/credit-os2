@@ -31,6 +31,7 @@ const NOT_STATED = "Not supplied: the measure is not stated";
 /** Delivery's own words for a tile whose figure is not quoted: they say nothing about the module. */
 const NOT_SHOWN = "Not shown here";
 const SHA = "e".repeat(64);
+const UNORDERED = "The reported periods could not be ordered.";
 
 const chart = (title: string, line: number, headers: string[], rows: [number, ...string[]][]) => ({
   heading: `Chart data: ${title}`,
@@ -180,12 +181,12 @@ function snapshot({ cash = "275", periods = ["FY2023", "FY2024"], omit = [] }: V
   } as unknown as Snapshot;
 }
 
-function openOverview(variant?: Variant) {
+function openOverview(variant?: Variant, hash = "overview") {
   vi.stubGlobal(
     "fetch",
     vi.fn(() => Promise.resolve(Response.json(snapshot(variant)))),
   );
-  window.history.replaceState(null, "", "/report/northbridge-2026#overview");
+  window.history.replaceState(null, "", `/report/northbridge-2026#${hash}`);
   render(<ConnectedApp path="/report/northbridge-2026" mode="synthetic" />);
 }
 
@@ -247,10 +248,11 @@ describe("the credit gauges on Overview", () => {
     async () => {
       await opened({ periods: ["FY2023 / 2023-09-30", "FY2024 / 2024-09-30"] });
       expect(gauge("Gross leverage").getByText("2.80x")).toBeVisible();
-      // G-3/G-15: period and basis sit on one line, the change is a badge with no "YoY", and the net figure is its own tile.
-      expect(gauge("Gross leverage").getByText(/FY24/)).toBeVisible();
+      // G-3: period and basis sit on one line and the change is a badge.
+      // S2 report open item (net beside gross: frozen MetricTile has no second figure; sent for ruling)
+      expect(gauge("Gross leverage").getByText("FY24")).toBeVisible();
       expect(gauge("Net leverage").getByText("2.25x")).toBeVisible();
-      expect(gauge("Gross leverage").getByText(/0\.95x/)).toBeVisible();
+      expect(gauge("Gross leverage").getByText("–0.95x YoY")).toBeVisible();
       const drawer = await openGauge("Gross leverage");
       expect(drawer).toHaveTextContent("FY2023 / 2023-09-30");
       expect(drawer).toHaveTextContent("FY2024 / 2024-09-30");
@@ -267,17 +269,31 @@ describe("the credit gauges on Overview", () => {
       const strip = within(screen.getByRole("region", { name: "Credit gauges" }));
       expect(strip.queryByText("Gross leverage")).toBeNull();
       expect(strip.queryByText("2.80x")).toBeNull();
+      // G-5: the reason, exactly as the reader computes it, is in Evidence > What's missing, under the module.
+      cleanup();
+      openOverview({ periods: ["First half", "Second half"] }, "evidence/missing");
+      const missing = await screen.findByRole("region", { name: "Figures not drawn" }, READER);
+      expect(within(missing).getByText(`Gross leverage: ${UNORDERED}`)).toBeVisible();
     },
   );
 
-  it("keeps the written liquidity gap and its reference inside the pane", READER, async () => {
-    const gap = "Not supplied: not stated in northbridge-filing.txt page 4 [E3]";
-    await opened({ cash: gap });
-    // G-5: a gauge with no figure is not drawn; nothing of the gap is drawn as a figure on the strip.
-    const strip = within(screen.getByRole("region", { name: "Credit gauges" }));
-    expect(strip.queryByText("Liquidity")).toBeNull();
-    expect(strip.queryByText(/northbridge-filing|\$0m/)).toBeNull();
-  });
+  it(
+    "lists the written liquidity gap, its file name and its row, in What's missing",
+    READER,
+    async () => {
+      const gap = "Not supplied: not stated in northbridge-filing.txt page 4 [E3]";
+      await opened({ cash: gap });
+      // G-5: a gauge with no figure is not drawn; nothing of the gap is drawn as a figure on the strip.
+      const strip = within(screen.getByRole("region", { name: "Credit gauges" }));
+      expect(strip.queryByText("Liquidity")).toBeNull();
+      expect(strip.queryByText(/northbridge-filing|\$0m/)).toBeNull();
+      // G-5: the written gap is in Evidence > What's missing, exactly.
+      cleanup();
+      openOverview({ cash: gap }, "evidence/missing");
+      const missing = await screen.findByRole("region", { name: "Figures not drawn" }, READER);
+      expect(within(missing).getByText(`Liquidity: ${gap}`)).toBeVisible();
+    },
+  );
 });
 
 describe("a headline figure the catalogue does not carry", () => {

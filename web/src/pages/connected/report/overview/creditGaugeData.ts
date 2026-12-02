@@ -1,7 +1,8 @@
 import { compareDecimal, decimalText, readDecimal } from "@/utils/decimalText";
 import { displayNumber } from "@/utils/displayNumber";
 import { moneyCode } from "@/utils/moneyNotation";
-import { blocked } from "../../publishedReport";
+import { blocked, type OutputEntry } from "../../publishedReport";
+import type { GapReaderRow } from "../gapReader";
 import type { ReportView } from "../../reportView";
 import { changeSign, changeText, exactDifference, tone } from "../../signal";
 import { figureSource } from "./figureData";
@@ -217,4 +218,45 @@ export function overviewGauges(view: ReportView) {
       undrawn: inMoney(undrawn) ? undrawn.change : undefined,
     },
   };
+}
+
+const GAUGES = [
+  ["gross", "Gross leverage"],
+  ["net", "Net leverage"],
+  ["cover", "Interest cover"],
+  ["cash", "Liquidity"],
+  ["undrawn", "Undrawn facilities"],
+] as const;
+
+/**
+ * The gauge figures a module's handoff could not draw (G-5, §1.9.6 rule 3: counted on the module's
+ * source icon and listed in Evidence > What's missing). One row per figure, `<gauge label>: <the
+ * reason the gauge strip holds>`, with one `dedupKey` however many pages ask. Financial foundation
+ * owns the five credit gauges; Legal & covenants owns the covenant test. A blocked handoff draws
+ * none of them and its state says so; a figure with no written reason adds no row.
+ */
+export function gaugeGapRows(entry: OutputEntry): GapReaderRow[] {
+  const { module } = entry.output;
+  if ((module !== "CP-1" && module !== "CP-4") || blocked(entry)) return [];
+  const view = { entries: [{ ...entry, selected: true }] } as unknown as ReportView;
+  const row = (label: string, reason: string | undefined): GapReaderRow[] =>
+    reason
+      ? [
+          {
+            kind: "unfilled-slot",
+            module,
+            severity: null,
+            reason: `${label}: ${reason}`,
+            dedupKey: `${module}|unfilled-slot|gauge:${label}`,
+          },
+        ]
+      : [];
+  if (module === "CP-4") {
+    const covenant = overviewCovenant(view);
+    return covenant.drawable ? [] : row("Covenant test", covenant.gap);
+  }
+  const { readings, values } = overviewGauges(view);
+  return GAUGES.flatMap(([key, label]) =>
+    values[key] === null ? row(label, readings[key].gap) : [],
+  );
 }

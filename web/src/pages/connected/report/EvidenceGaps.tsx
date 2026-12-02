@@ -4,6 +4,7 @@ import { moduleName } from "../api";
 import { evidencePath, readerText, type OutputEntry, type PublishedRun } from "../publishedReport";
 import type { ReportView } from "../reportView";
 import { richParts } from "../richText";
+import { gaugeGapRows } from "./overview/creditGaugeData";
 import { Tile } from "./overview/Tile";
 import { handoffName } from "./evidenceLabels";
 import {
@@ -275,6 +276,44 @@ function ModuleLimitations({ run, entries, module }: GapProps) {
   );
 }
 
+/**
+ * The gauge figures the strip could not draw (G-5), each under the module that wrote it, with the
+ * reason as the handoff and reader give it. Nothing draws while every figure was drawn.
+ */
+function UndrawnFigures({ run, entries, module }: GapProps) {
+  const selected = entries.filter(
+    (entry) => entry.selected && (!module || entry.output.module === module),
+  );
+  const rows = readGaps(selected, { module, unfilled: selected.flatMap(gaugeGapRows) }).filter(
+    (row) => row.kind === "unfilled-slot",
+  );
+  const modules = [...new Set(rows.map((row) => row.module))];
+  if (!modules.length) return null;
+  return (
+    <Tile span={12} label="Figures not drawn" title="Figures not drawn" className="cs-mod-card">
+      {modules.map((id) => {
+        const entry = selected.find((item) => item.output.module === id);
+        return (
+          <section key={id} className="grid gap-1 border-t border-border-hairline pt-3">
+            <h4 className="font-medium text-text-primary">
+              {entry ? handoffName(entry, run.pathway) : moduleName(id, run.pathway)}
+            </h4>
+            <ul className="grid gap-2">
+              {rows
+                .filter((row) => row.module === id)
+                .map((row) => (
+                  <li key={row.dedupKey} className="text-small text-text-secondary wrap-anywhere">
+                    {row.reason}
+                  </li>
+                ))}
+            </ul>
+          </section>
+        );
+      })}
+    </Tile>
+  );
+}
+
 export function EvidenceGaps({ run, entries, module }: GapProps) {
   const [filter, setFilter] = useState<GapFilter | null>(null);
   const items = rowsOf(entries, module);
@@ -308,6 +347,7 @@ export function EvidenceGaps({ run, entries, module }: GapProps) {
         <GapLedger run={run} items={ordered(shown)} />
       </Tile>
       <ModuleLimitations run={run} entries={entries} module={filter?.module ?? module} />
+      <UndrawnFigures run={run} entries={entries} module={filter?.module ?? module} />
     </>
   );
 }
