@@ -9,7 +9,7 @@ established in [2026-11-29-work-pc-pdf-stack.md](../rulings/2026-11-29-work-pc-p
 | Need | Component | Pin / Source | Status | Where Used |
 | :--- | :--- | :--- | :--- | :--- |
 | Fast PDF text extraction | `pypdfium2` | `5.15.2` (`pyproject.toml` `[project.optional-dependencies] work-pc`, locked in `uv.lock`, zero transitive deps, BSD-3-Clause / Apache-2.0) | Approved | `src/deploy_vii/pdf_text.py` (called by `src/deploy_workflow/model/handoff.py`; serialized via `_PDFIUM_LOCK`, automatic fallback to `pypdf`) |
-| Fallback PDF / cover parser | `pypdf` | `6.21.2` (`[project] dependencies`, locked in `uv.lock`) | Approved | `src/deploy_vii/preparation.py`, `src/deploy_workflow/model/handoff.py` (`pdf_cover_pages` + fallback) |
+| Fallback PDF / cover parser | `pypdf` | `6.21.4` (`[project] dependencies`, locked in `uv.lock`) | Approved | `src/deploy_vii/preparation.py`, `src/deploy_workflow/model/handoff.py` (`pdf_cover_pages` + fallback) |
 | Scanned PDF rendering | `pdftoppm` (Poppler) | Corporate distribution on `PATH` | Approved | `src/deploy_vii/preparation.py` (`_Ocr`) |
 | Scanned PDF OCR | `tesseract` | `5.5.0` on `PATH` | Explicitly supported | `src/deploy_vii/preparation.py` (`_Ocr`, augmented with `ocr_numeric_warnings`) |
 | PowerPoint (`.pptx`) | Python stdlib (`zipfile`, `xml.etree.ElementTree`) | Built into Python 3.13 | Approved (0 deps) | `src/deploy_workflow/pptx_text.py`, `src/deploy_workflow/owners/cpos_launch.py` |
@@ -26,7 +26,7 @@ uv sync --locked --extra work-pc
 
 - If `pypdfium2` cannot be installed in a restricted environment (including the standalone
   `apps/issuer-library/packaging/runtime.py` wheel bundle), omit `--extra work-pc`; Credit OS
-  automatically falls back to `pypdf==6.21.2` (with Priority 1 single-pass extraction and fast cover
+  automatically falls back to `pypdf==6.21.4` (with Priority 1 single-pass extraction and fast cover
   detection enabled by default).
 - For scanned PDFs, ensure corporate `pdftoppm` (Poppler) and `tesseract` (`5.5.0`) are on `PATH`.
   Because Tesseract 5.5.0 can misread dot-leader financial tables (e.g. `$6,261` → `§ 6.261`,

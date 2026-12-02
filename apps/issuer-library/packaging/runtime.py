@@ -17,7 +17,7 @@ PINS = {
     "annotated-types": "0.8.0",
     "typing-extensions": "4.16.0",
     "typing-inspection": "0.4.4",
-    "pypdf": "6.21.2",
+    "pypdf": "6.21.4",
     "openpyxl": "3.1.5",
     "et-xmlfile": "2.0.0",
 }

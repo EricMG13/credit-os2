@@ -301,7 +301,7 @@ export function SidePanel({ data, group, rows, row, onClose }: Props) {
         {peers && (
           <p className="mb-1.5 text-small">
             {peers.netLeverage === null
-              ? "No net leverage for this issuer"
+              ? "This issuer: no net leverage stated"
               : `This issuer: net leverage ${displayNumber(peers.netLeverage, unitOfPeer(issuer.key))}`}
           </p>
         )}
