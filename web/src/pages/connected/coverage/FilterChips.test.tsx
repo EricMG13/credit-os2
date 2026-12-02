@@ -74,11 +74,28 @@ it("a pathway chosen but no longer offered is shown as not in this data, never b
   expect(seen.filters.pathways).toEqual([]);
 });
 
-it("toggles sectors, tenors and report states in their editors", async () => {
-  const seen = draw();
-  let box = await open("Sector");
+it("S6-C9: the editor says a sector not known is in no L1 or L2 filter", async () => {
+  draw();
+  const box = await open("Sector");
+  expect(
+    box.getByText("An issuer whose sector is not known is in no L1 or L2 filter."),
+  ).toBeTruthy();
+});
+
+it("S6-C9: a run sector in force is a removable Run sector toggle, and L1 toggles set sectorL1", async () => {
+  const seen = draw({ ...NO_FILTERS, sectors: ["Rail"] });
+  const box = await open(/^Sector:/);
+  fireEvent.click(box.getByRole("button", { name: "Communications" }));
+  expect(seen.filters.sectorL1).toEqual(["Communications"]);
   fireEvent.click(box.getByRole("button", { name: "Rail" }));
-  expect(seen.filters.sectors).toEqual(["Rail"]);
+  expect(seen.filters.sectors).toEqual([]);
+});
+
+it("toggles tenors and report states in their editors", async () => {
+  const seen = draw();
+  let box = await open("Tenor bucket");
+  fireEvent.click(box.getByRole("button", { name: "over 5 years" }));
+  expect(seen.filters.tenors).toEqual(["over 5 years"]);
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 50));

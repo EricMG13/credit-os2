@@ -10,6 +10,7 @@ import {
   fieldNames,
   LIQUIDITY,
   rangeUnit,
+  sectorLevels,
   REPORT_STATES,
   savedRangeUnit,
   TENOR_3Y,
@@ -104,6 +105,38 @@ function Toggles({
 }
 
 const plain = (values: readonly string[]) => values.map((value) => ({ id: value, label: value }));
+
+const NO_SECTOR = "An issuer whose sector is not known is in no L1 or L2 filter.";
+
+function SectorGroup({
+  name,
+  values,
+  chosen,
+  onToggle,
+}: {
+  name: string;
+  values: readonly string[];
+  chosen: readonly string[];
+  onToggle: (value: string) => void;
+}) {
+  return (
+    <div role="group" aria-label={name} className="flex flex-col gap-1">
+      <span className="text-small font-medium">{name}</span>
+      <Toggles values={plain(values)} chosen={chosen} onToggle={onToggle} />
+    </div>
+  );
+}
+
+/** The distinct L1 and non-null L2 of the group's issuers by `sectorOf`, sorted as the chip's other options. */
+function sectorOptions(data: Reply, rows: readonly Row[]) {
+  const levels = rows.map((row) => sectorLevels(data, row.issuer));
+  const distinct = (values: readonly (string | null)[]) =>
+    [...new Set(values.filter((value): value is string => value !== null))].sort();
+  return {
+    l1: distinct(levels.map((item) => item.l1)),
+    l2: distinct(levels.map((item) => item.l2)),
+  };
+}
 
 function rangeSummary(range: Filters["ranges"][string] | undefined, unit: string): string {
   const min = range?.min.trim() ?? "";
@@ -276,7 +309,8 @@ function TrendEditor({
 }
 
 function kindsOf(props: Props): Kind[] {
-  const { data, filters, options, onChange } = props;
+  const { data, rows, filters, options, onChange } = props;
+  const levels = sectorOptions(data, rows);
   const set = (change: Partial<Filters>) => {
     onChange({ ...filters, ...change });
   };
@@ -315,17 +349,39 @@ function kindsOf(props: Props): Kind[] {
     },
     {
       kind: "Sector",
-      summary: filters.sectors.join(", "),
-      reset: { sectors: [] },
-      offered: options.sectors.length > 0,
+      summary: [...filters.sectorL1, ...filters.sectorL2, ...filters.sectors].join(", "),
+      reset: { sectors: [], sectorL1: [], sectorL2: [] },
+      offered: levels.l1.length > 0,
       editor: (
-        <Toggles
-          values={plain(withChosen(options.sectors, filters.sectors))}
-          chosen={filters.sectors}
-          onToggle={(value) => {
-            set({ sectors: toggle(filters.sectors, value) });
-          }}
-        />
+        <>
+          <SectorGroup
+            name="L1"
+            values={withChosen(levels.l1, filters.sectorL1)}
+            chosen={filters.sectorL1}
+            onToggle={(value) => {
+              set({ sectorL1: toggle(filters.sectorL1, value) });
+            }}
+          />
+          <SectorGroup
+            name="L2"
+            values={withChosen(levels.l2, filters.sectorL2)}
+            chosen={filters.sectorL2}
+            onToggle={(value) => {
+              set({ sectorL2: toggle(filters.sectorL2, value) });
+            }}
+          />
+          {filters.sectors.length > 0 && (
+            <SectorGroup
+              name="Run sector"
+              values={filters.sectors}
+              chosen={filters.sectors}
+              onToggle={(value) => {
+                set({ sectors: toggle(filters.sectors, value) });
+              }}
+            />
+          )}
+          <p className="text-text-small-strong">{NO_SECTOR}</p>
+        </>
       ),
     },
     {

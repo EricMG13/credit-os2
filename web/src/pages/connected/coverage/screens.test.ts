@@ -1,4 +1,5 @@
-import { listScreens, saveScreen } from "./screens";
+import { NO_FILTERS, type Filters } from "./model";
+import { filtersOf, listScreens, recordOf, saveScreen, type ScreenRecord } from "./screens";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -42,5 +43,40 @@ describe("saved screens release the unread body (the page must reach network idl
     const cancel = answer(200);
     expect(await listScreens(new AbortController().signal)).toEqual([]);
     expect(cancel).not.toHaveBeenCalled();
+  });
+});
+
+describe("S6-C9: the Sector chip's two lists in a saved record", () => {
+  const view = (filters: Filters) => ({
+    view: "grid" as const,
+    periodGroup: null,
+    columns: ["issuer"],
+    sort: null,
+    filters,
+  });
+
+  it("recordOf writes sectorL1 and sectorL2, and an untouched spread range", () => {
+    const record = recordOf(
+      "x",
+      view({
+        ...NO_FILTERS,
+        sectorL1: ["Energy"],
+        sectorL2: ["Oil"],
+        ranges: { spread: { min: "1", max: "2" } },
+      }),
+    );
+    expect(record.filters.sectorL1).toEqual(["Energy"]);
+    expect(record.filters.sectorL2).toEqual(["Oil"]);
+    expect(record.filters.ranges.spread).toEqual({ min: "1", max: "2" });
+  });
+
+  it("filtersOf reads a record stored before the change as two empty lists", () => {
+    const stored = { id: "1", owner: "u", ...recordOf("old", view(NO_FILTERS)) };
+    const before = { ...stored.filters };
+    delete before.sectorL1;
+    delete before.sectorL2;
+    const read = filtersOf({ ...stored, filters: before }, "");
+    expect(read.sectorL1).toEqual([]);
+    expect(read.sectorL2).toEqual([]);
   });
 });
