@@ -1,5 +1,5 @@
 {
-  "about": "Shared answer key for saved-screen membership (R17-24). Each case: a reply fragment (the /connected/coverage fields the rules read), the screen's filters, and the issuer keys that must be members. Expected keys are written by hand from the rulings (R17-18..23), never computed. Run by tests/test_screens_membership_cases.py over screens.members now, and by a vitest over the page's filterRows when R16 merges R17.",
+  "about": "Shared answer key for saved-screen membership (R17-24). Each case: a reply fragment (the /connected/coverage fields the rules read), the screen's filters, and the issuer keys that must be members. Expected keys are written by hand from the rulings (R17-18..23), never computed. Run by tests/test_screens_membership_cases.py over screens.members now, and by a vitest over the page's filterRows when R16 merges R17. Cases u and v are Python pins: the page side stays red until C6 (u) and C9 (v).",
   "cases": [
     {
       "name": "a-state-delivered-keeps-A-drops-B",
@@ -2786,11 +2786,68 @@
                 "missing": true,
                 "unit": "%"
               }
+            },
+            {
+              "issuer": "y",
+              "tab": "software",
+              "line": 10,
+              "instrument": "Y software 10",
+              "seniority": "1L",
+              "seniorityGroup": "1L",
+              "tenor": "3 to 5 years",
+              "currency": "USD",
+              "price": {
+                "missing": true
+              },
+              "size": {
+                "text": "500"
+              },
+              "dm": {
+                "text": "500",
+                "unit": "bps"
+              },
+              "spread": {
+                "missing": true,
+                "unit": "bps"
+              },
+              "yield": {
+                "missing": true,
+                "unit": "%"
+              }
+            },
+            {
+              "issuer": "y",
+              "tab": "software",
+              "line": 11,
+              "instrument": "Y software 11",
+              "seniority": "1L",
+              "seniorityGroup": "1L",
+              "tenor": "3 to 5 years",
+              "currency": "USD",
+              "price": {
+                "missing": true
+              },
+              "size": {
+                "text": "500"
+              },
+              "dm": {
+                "text": "300",
+                "unit": "bps"
+              },
+              "spread": {
+                "missing": true,
+                "unit": "bps"
+              },
+              "yield": {
+                "missing": true,
+                "unit": "%"
+              }
             }
           ],
           "sectors": {},
           "matched": [
-            "x"
+            "x",
+            "y"
           ],
           "stale": false,
           "lastError": null,
