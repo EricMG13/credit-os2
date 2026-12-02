@@ -156,7 +156,10 @@ HEADER = ["Topic", "Finding", "Materiality", "Evidence", "Next step"]
 # from before the R06 metadata and Coverage contracts.
 LITE_INSTRUCTIONS_AT_BASE = {
     "CP-0": (74872, "6b14bad8ec90dbda08b9fda4816c378002b36fc0552089ee208e50c67b24afe9"),
-    "CP-1": (64444, "ef4cd43282c91181814d4f66ec3d8a2e389ec7b95320931a44a8250ce9674c05"),  # G-29
+    "CP-1": (
+        65634,
+        "6ffbe47b4af8f02f6440286445186d1279563f5ea07c33181dbe0861c8f5f55a",
+    ),  # G-29, O-9
 }
 
 

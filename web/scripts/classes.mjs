@@ -4,6 +4,10 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
+// Strings in the source that look like colour, shadow, radius or size classes but are not.
+// Each entry carries its reason. Empty today.
+export const NOT_CLASSES = [];
+
 const FAMILIES = [
   "bg",
   "text",

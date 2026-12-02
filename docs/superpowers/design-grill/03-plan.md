@@ -11,6 +11,13 @@ and L-S4b2 (§4, §5a, §6), new file owners (§5), the notation remainder (§2a
 C-O21 and C-P4 are withdrawn, L-S4b2 also waits for L-S4b1 (§4, §6), and two files pass to S7
 (§5; C-P2, narrowed for CP-2G by C-S7-3); then the owner's ruling of that day: the `AGENTS.md` wording of O-21 is approved
 and the final PR is exempt from the 800-line cap (§6, §11, §12).
+Revised again on 2026-12-02 by mx-architect (Opus 5.5, xhigh: Fable's fallback while its
+capacity is limited until 2026-12-02 07:00): the coordinator's later rulings of that day
+and the owner's approval of S4 T8's fourth round (`01`): L-S4b1's composition and
+L-S4b1-T8, and L-S7b landing with S3-T15 (§4, §6); two file owners (§5); the landing
+checklist (§6 step 4, §7); the owner's open T8 findings and T8's fifth round (§11); then
+C-D3-1, C-D3-7 and C-D3-8, the coordinator's rulings on that revision's contradictions
+(§5, §11), and C-D3b-1 and C-D3b-2 on what that pass found (§5, §11).
 
 # Coordinator plan: design grill (G-1 to G-31)
 
@@ -210,9 +217,10 @@ Landings (the names every brief uses):
 | L-S6a | S6 panel components and layout model; not wired | — |
 | L-S2a | S2 kit: delta badge, metric tile, source icon look, chips, empty rule, bento, table shape and select (§1.9.2 to §1.9.8) | L-S1a |
 | L-S2b | S2 pages: Overview, tiles on pages, findings, gauge, caveats, toggles, timeline | L-S2a, L-S3a; L-S1b for its one change in `StressRow.tsx` (§5) |
-| L-S7b | S7 web readers for the new fields | L-S1b, L-S7a |
+| L-S7b | S7 web readers for the new fields, landed together with S3-T15 (S3's ladder first-level label) in one landing, S7's commits then S3's (C-S3-1) | L-S1b, L-S7a; S3-T15 ready |
 | L-R16 | R16 with R15, R17 and R17b: PR 308 merged to `main` (`c3c1c967d`), then `origin/main` merged into `design/base` (O-4). **Landed 2026-12-02**, `e4e01d467` | — |
-| L-S4b1 | S4's back end wired into the service and the Coverage reply (T5a, T6, T5b, T8). Lands when ready (C-S4-6) | L-R16, L-S4a |
+| L-S4b1 | S4's back end wired into the service and the Coverage reply: T3b, T5a1, T5a2, T6 and T5b, without T8 (L-S4b1's composition, 2026-12-02, replacing C-S4-6's list); its first commit fixes `rv_book.py`'s B405 (§5). Lands when ready | L-R16, L-S4a |
+| L-S4b1-T8 | S4's T8 (one byte budget per upload: `MAX_WORK_BYTES` 768 MiB, `MAX_CELLS` 200,000), on its own. **Held:** owner decision pending on a fifth round (§11) | the owner's decision |
 | L-S4b2 | S4's admin page (T7) (C-S4-6) | L-S4b1, L-S1a, L-S2a |
 | L-S3b | S3 module layouts | L-S1b, L-S2b, L-S3a, L-S7b |
 | L-S5b | S5 Library page | L-R16, L-S1b, L-S2a, L-S4b1, L-S5a |
@@ -225,10 +233,20 @@ through `DataTable`; it is not a second table. S6 waits for L-S5a only if its gr
 windowing.
 
 **L-S4b is split (C-S4-6; coordinator, 2026-12-02, under the owner's `/goal`).** L-S4b1 is
-the back end (T5a, T6, T5b, T8) and waits for L-R16 and L-S4a. L-S4b2 is the admin page (T7)
-and waits for L-S4b1, L-S1a and L-S2a: T7 edits the mapping the back end stores. S5 and S6
-waited on "L-S4b" for the reply fields; they now wait for L-S4b1. The briefs still say
-"L-S4b"; read it as L-S4b1 for the reply fields.
+the back end and waits for L-R16 and L-S4a. Its composition (coordinator, 2026-12-02) is
+T3b, T5a1, T5a2, T6 and T5b, without T8: S4 showed the separation by reverting T8's six
+commits on a scratch tree (the related suites gave 417 passed). T8 lands on its own as
+**L-S4b1-T8**, held while the owner decides on a fifth round (§11). L-S4b2 is the admin
+page (T7) and waits for L-S4b1, L-S1a and L-S2a: T7 edits the mapping the back end stores.
+S5 and S6 waited on "L-S4b" for the reply fields; they now wait only for L-S4b1, not for
+L-S4b1-T8. The briefs still say "L-S4b"; read it as L-S4b1 for the reply fields.
+
+**L-S7b and S3-T15 land together (C-S3-1; coordinator, 2026-12-02).** L-S7b alone would
+make Financial foundation's ladder label a Reported first level "EBITDA (Adjusted)". S3
+builds S3-T15 (the drawn first-level label, from the ebitda step's `bases`) on
+`design/s3-ladder-label`, cut from S7's ready tip, and the coordinator lands S7's commits
+and then S3-T15's in one landing, so `design/base` never carries the wrong label. That
+landing's ownership and tree-equality checks (§6 step 4) cover both sessions' files.
 
 | Session | Rulings | Phase A | Phase B | Brief |
 |---|---|---|---|---|
@@ -284,6 +302,12 @@ and the second touches it only in Phase B after the first has landed. Paths were
 | `src/deploy_vii/preparation.py` (`xlsx_content` only: a cell-count cap and a string-length cap, the Medium S4's review inherited; owner, 2026-12-02). The module is one file; there is no `preparation/xlsx_content.py` | nobody | S4, in Phase B (test-first; `mx-adversary` review; the test sets a low cap and does not reproduce the memory growth, §7) |
 | `tests/test_coverage_market.py`, `tests/test_coverage_service.py`, `tests/test_r17b_news_join.py` (on the list lifted at L-R16, below; no owner until C-S4-1, coordinator, 2026-12-02) | nobody | S4, in Phase B, for T5b only; each changed expectation is marked G-21 or G-22 and its reason is in S4's report |
 | `react_frontend/__init__.py` (on the same list; no owner until C-S4-4, coordinator, 2026-12-02) | nobody | S5, in Phase B, after L-S4b1, for the one change that passes the desk into `library_cards.py` and nothing else |
+| `react_frontend/coverage_typed.py` (Coverage's reader; on the list lifted at L-R16; no owner until C-S7-6, coordinator, 2026-12-02) | nobody | S7, in Phase B (L-S7b), for C-S7-6's one change and nothing else: the reader's known fields take CP-1's capital-structure names and the `share of EV (<Facility>)` form, imported from `cpos_launch_tables`; the two failing tests in `tests/test_coverage_typed.py` are its failing tests and are not edited. Then S6, after L-S7b |
+| `src/deploy_workflow/owners/cpos_launch_prompts.py` (no owner until C-R17 as amended; listed by C-D3-8, coordinator, 2026-12-02) | nobody | S7, in Phase B (L-S7b), for CP-2G's instruction sentence in `FORECAST_BLOCK` (C-R17, C-S7-3) and nothing else |
+| `web/src/pages/connected/ReportContent.tsx`, `web/src/pages/connected/report/evidenceSearchModel.ts` (no owner until 2026-12-02; listed by C-D3-8) | nobody | S3, in Phase B (L-S3b): in `ReportContent.tsx`, the trace drawer draws no CP-5 written severity counts (O-6), the hard-coded white (S1's routing), the "High" chip's `bg-brand-700` (O-25) and S3-T16's confidence colours; in `evidenceSearchModel.ts`, gaps come from the §1.9.9 reader |
+| `src/deploy_workflow/model/handoff.py` (its three `xml_part` calls, about lines 635 to 646, only; listed by C-D3-8) | nobody | S4, in T8's scope (L-S4b1-T8, held; §4): the calls take the upload's byte budget. Its page text outside the budget is the owner's finding H3 (§11), not T8's |
+| `src/deploy_vii/inputs/portfolio_export.py` (`workbook_sheets`' unlogged catch only); `src/deploy_workflow/credit_snapshot.py`, `reference_portfolios.py` and `portfolio_workbook.py` (their refusal texts only); listed by C-D3-8 | nobody | S4, after T5b: the catch is logged, and each refusal text says what was refused |
+| L-S1c's no-owner files, read from its commits (`87f362da0`, `77f9f9de3`, `ece067ed6`, `b3472cbde`, `f5c531195`): `web/scripts/{open-from-disk.mjs,classes.test.mjs}`; `web/src/components/base/{badges/badges.tsx,button-group/button-group.tsx,button-group/button-group.test.tsx,tooltip/tooltip.tsx}`; `web/src/pages/connected/ConnectedApp.signal.test.tsx`; `web/src/pages/connected/report/{IssuerFrontPage,PublishedTrace}.tsx`; `web/src/pages/connected/start/{DocumentsStep,ReviewSheet}.tsx`; `web/src/pages/connected/visuals/{EventAxis.tsx,EventLane.tsx,ForecastGrid.tsx,ForecastStatement.test.tsx}`; `web/src/pages/library/parts/{RunFeed,RunFrame,SourcesSwitch}.tsx`; `web/src/pages/model/parts/{Banner,ModelShell,SectionIndex}.tsx`; `web/src/pages/run/activity/{Feed,ModuleSteps}.tsx`; `web/src/pages/run/start/{Documents.tsx,Documents.test.tsx}`; `web/src/pages/signal/{SignalFrame.tsx,frame.test.tsx}`; `web/src/styles/{clean-sheet-ops.css,clean-sheet-signal.css,smallStrongClass.test.ts}` (listed by C-D3-8) | nobody | S1, in L-S1c (landed 2026-12-02). The same commits also changed S1's own files and two files this table gives to S3: `web/src/pages/library/parts/ModuleNav.tsx` and `clean-sheet-report.css`. C-D3b-1: both stay S3's. S1's one-line token change to `ModuleNav.tsx` (`text-action` to pastel blue ink) is accepted as a token pass; `clean-sheet-report.css`'s three small-text lines were ruled to L-S1c, and S3 keeps the classes and resolves them on its next merge |
 | `web/src/pages/connected/AccountSettings.test.tsx` (not named in this table until C-S4-5, coordinator, 2026-12-02; `AccountSettings.tsx` is S1's) | — | S4, in Phase B, for T7; changed expectations marked |
 | new folder `web/src/pages/connected/libraryTable/` (name proposed) | S5 | — |
 | `web/src/pages/connected/libraryRows/*`, `issuerEntry.ts`, `react_frontend/library_cards.py` (the files R18 changed; R18 is dropped and PR 309 closed: O-4, owner, 2026-12-01) | nobody | S5, in Phase B; it may re-make what it needs from R18, under its own review |
@@ -291,6 +315,13 @@ and the second touches it only in Phase B after the first has landed. Paths were
 | `src/deploy_workflow/method_scripts_cp1b.py` (CP-1B's T4.4 check) and `src/deploy_workflow/owners/cpos_forecast.py` (CP-2G's `_check_flow_period`); neither had an owner (C-P2 as revised, coordinator, 2026-12-02) | nobody | S7, in Phase B (L-S7b): CP-1B's T4.4 check is extended to accept quarterly and LTM columns, test-first (G-28, G-29). CP-2G's `_check_flow_period` is not changed (C-S7-3): it already takes an LTM base and quarter-end balances, and CP-2G gets one instruction sentence instead |
 | `web/src/pages/connected/Coverage.tsx`, `coverage/**`, `coverageData.ts`, `web/src/styles/clean-sheet-coverage.css`, the Coverage check in `web/scripts/connected-proof.mjs`, the Fallow guard in `.github/workflows/checks.yml` | Wave 4 until L-R16 (landed 2026-12-02) | S6, in Phase B |
 | `src/deploy_workflow/owners/cpos_launch_tables.py`, `src/deploy_workflow/credit_os/handoff_fields.py`, `proof/handoffs/*.md` except `CP-5.md`, the output regenerated from S7's handoff edits (`report/leads/fixtures/**` except CP-5's files, and the entries of `report/leads/proof.fixture.ts` other than CP-5's), the module method texts (paths not confirmed; S7's controller locates them), new `web/src/utils/periodKinds.ts` | S7 | — |
+
+**`src/deploy_workflow/rv_book.py`'s B405** (CI 46807359533; coordinator, 2026-12-02). The
+file is S4's already (the RV book reader of L-S4a; the S4 row above). #313's bandit ratchet
+flags its line 21 (`from xml.etree.ElementTree import ParseError`), which `main`'s baseline
+does not hold. S4 fixes it in L-S4b1's first commit: no `xml` import and no `nosec`, the
+exception taken from the parser module `rv_book` already calls (`portfolio_export`) or the
+one that module raises; the baseline is not raised.
 
 **Overview's other files** (coordinator ruling on the S0 review, 2026-12-01). Six files
 under `report/overview/` had no owner. S2 is the first session whose Phase A work reaches
@@ -450,7 +481,8 @@ name, so a new export name is checked with `git grep` before it is added.
    4. checks tree equality for the session's owned files:
       `git diff <session ready SHA> <post-landing SHA> -- <owned files>` prints nothing. Any
       difference goes to `mx-feature`;
-   5. reruns the landing's gates (§7) on the post-landing SHA, the quality gate with
+   5. reruns the landing's gates (§7, with its landing checklist additions) on the
+      post-landing SHA, the quality gate with
       `--base <pre-landing SHA>`, and reruns the render check and the brief's browser acceptance
       on that SHA;
    6. pushes, runs `gh workflow run checks.yml --ref design/base` and waits for the run. CI does
@@ -480,10 +512,12 @@ name, so a new export name is checked with `git grep` before it is added.
    `grep -n 'RV book workbook as saved' AGENTS.md` shows whether it is in. No session edits
    `AGENTS.md`.
 5. **Order (contract first).** S0 docs (done, the first row of `landings.md`); L-S1a; then, as
-   each is ready, L-S1b, L-S3a, L-S7a, L-S4a, L-S5a, L-S6a; L-S2a; L-S2b; L-S7b; L-R16 when
-   Wave 4 reports and the owner confirms; L-S4b1 when ready, and L-S4b2 once L-S4b1, L-S1a and
-   L-S2a are in (C-S4-6); L-S3b and L-S5b; L-S6b last. If L-S1a and
-   L-S1b are both ready, the quick wins go first (G-18), but L-S1a is never held for them.
+   each is ready, L-S1b, L-S3a, L-S7a, L-S4a, L-S5a, L-S6a; L-S2a; L-S2b; L-S7b, with
+   S3-T15 in the same landing (C-S3-1); L-R16 when Wave 4 reports and the owner
+   confirms; L-S4b1 when ready (without T8); L-S4b1-T8 on its own once the owner has
+   decided on a fifth round (§11); L-S4b2 once L-S4b1, L-S1a and L-S2a are in
+   (C-S4-6); L-S3b and L-S5b; L-S6b last. If L-S1a and L-S1b are both ready, the quick
+   wins go first (G-18), but L-S1a is never held for them.
    Two landings are in, out of this order (`landings.md`): L-R16 on 2026-12-02, through `main`
    (O-4), and L-S5a, which landed ahead of L-S1a on the owner's word (2026-12-02). The order
    stays contract-first otherwise.
@@ -515,8 +549,20 @@ gate, which only the owner may do. Each task still aims to stay small.
 | Stack | Per task (affected only) | Per landing | On `design/base` at the end |
 |---|---|---|---|
 | Web | `cd web && npx vitest run <affected files>`, run from `web/` (`npm --prefix web exec vitest run <files>` from the repo root is not used: it does not resolve the `@/` alias, which `web/vitest.config.ts` sets); `npm --prefix web run typecheck`; `npm --prefix web run lint` | `npm --prefix web run gates`; `npx --yes fallow@3.51.0 dead-code --root web` (as CI runs it); `node docs/design/preview/check-render.cjs --out <dir> --widths 1440,1280,1024 --stress [--theme <theme>] "/report/<run>#<page>" …` on each changed page; the brief's browser acceptance on the Northbridge run | all of these, plus `npm --prefix web run proof:connected` |
-| Python | `timeout 300 uv run pytest <affected tests>`; `uv run python tools/quality_gate.py --base origin/design/base` | `uv run python tools/quality_gate.py --base <base> --checks code`, `--checks imports`; the tests the brief names; `uv run pytest tests/test_repo_rules.py` | the same |
+| Python | `timeout 300 uv run pytest <affected tests>`; `uv run python tools/quality_gate.py --base origin/design/base` | `uv run python tools/quality_gate.py --base <base> --checks code`, `--checks imports`; the tests the brief names; `uv run pytest tests/test_repo_rules.py`; the landing checklist additions below | the same |
 | All | — | `gitleaks`; no new package without a decision record | the same |
+
+**Landing checklist additions (coordinator, 2026-12-02; `01`, "Rulings after S0").** Besides
+the per-landing gates above, the lead coordinator runs, at each landing:
+
+- `uv run pytest -q proof/test_launcher.py` when the landing changes `proof/handoffs/` (CI
+  46794078218 failed on a proof change that test pinned);
+- `npm --prefix web run proof:connected` when the landing changes pages (`web/*.html`,
+  `web/public/` or the connected bundle), run by the lead coordinator in branded Chrome and
+  Edge: cloud sessions have only Chrome for Testing, cannot run it, and name it on their
+  `Not verified:` line (L-S3b, L-S2a, L-S2b, L-S5b, L-S6b, L-S1c);
+- `uv run python tools/quality_gate.py --checks security` on every landing (#313's bandit
+  ratchet; its baseline is never raised).
 
 The render check: `--out <dir>` is required. A report page is given by its full address,
 `"/report/<run>#overview"`, where `<run>` comes from the report address that
@@ -616,6 +662,21 @@ Still with the owner. The coordinator does not rule on these:
 - The two Thesis-composer questions filed under O-8, for the work-PC phase: whether the
   composer offers the proposed recommendation of the 2026-11-25 ruling (R5, R6) as a
   suggestion, and whether G-25 replaces that ruling's R1, R2, R3 and R5.
+- **T8 fifth round: decision pending.** S4's T8 had its owner-approved fourth round (below);
+  `mx-adversary` then found Mediums in round 4's own changes (M-1 to M-3) and an answer-key
+  breach (L-4; the original key stands). S4 stopped. T8 is held as L-S4b1-T8 (§4) until the
+  owner chooses a fifth round or parks it; its ledger line shows `fix-rounds=4`,
+  owner-approved.
+- The owner's open findings from S4's T8 review. They predate the change, so they are the
+  owner's, parked and not in T8 (owner, 2026-12-02):
+  - H1: a ZIP member's size is understated, so decompression is unbounded.
+  - H3: `handoff.py`'s page text is outside the upload budget.
+  - M4: `prepare()`'s pack serialisation is outside the budget.
+  - L1: parsing the ZIP directory costs CPU outside the budget.
+- C-D3-1, reported to the owner: the owner's `/goal` of 2026-12-02 is taken as the owner's
+  word for additive §1.9 amendments only (optional props, new optional fields), so S5 Q12's
+  `rowCount` and `rowIndex` stand; a change that renames, removes or alters a frozen name
+  goes to the owner.
 
 Ruled by the owner on 2026-12-02 ("approve O-21 wording and exempt the final PR", relayed by
 the lead coordinator), after the coordinator withdrew its own rulings C-O21 and C-P4:
@@ -625,6 +686,10 @@ the lead coordinator), after the coordinator withdrew its own rulings C-O21 and 
   workbook). Change 3: the one-workbook bullet stands and no PDF file is approved (R3 stands).
   The wording is in `01-ruling-design-grill.md`, "The `AGENTS.md` change this needs".
 - The final PR is exempt from the 800-line cap; its body records the exemption (§6).
+
+Ruled by the owner on 2026-12-02 in the words "Yes, round 4" (from the lead coordinator's
+record): S4 T8's fourth fix round, one fresh `mx-feature` round on this task's findings
+H2, M1, M2 and M3, then `mx-adversary` (`01`, "Rulings after S0").
 
 Everything else that stood in this section was ruled by the lead coordinator on 2026-12-02
 under the owner's `/goal` of that day ("act as coordinator, manage sub-sessions and apply your
@@ -647,10 +712,18 @@ after S0", under "Coordinator rulings of 2026-12-02".
   FY.
 - The notation remainder among PR 298's deferred findings (C-P3; §2a). Every row of §2a now
   names a ruling.
-- Figma is not used (C-P5).
+- Figma (C-P5, revised by C-D3-7): connected in the lead coordinator's session and used
+  locally by the coordinator at the end-of-run design review; cloud sessions cannot reach
+  it. The first form, replaced: Figma was not used.
 - S4's Phase B items (C-S4-1 to C-S4-10; the split of L-S4b is in §4, the files in §5) and
   S2's report items (C-S2-2, 3, 4, 13, 16 to 19, 21 and 22).
-- Low findings wait for the end batch.
+- Low findings ride with the next fix in the same files or wait for the end batch (C-D3-6;
+  corrected by C-D3b-2); S7's open Lows wait for the end batch, and the §1.5 colour row
+  (D-1b) was applied by D-4 (C-D4-4). The first form said Low findings wait for the end
+  batch.
+- The later rulings of 2026-12-02: C-R17 to C-R19, C-S7-6 to C-S7-9, C-S3-1, and the S1,
+  S3, S4, S5 and S6 session rulings and landing rules (`01`, "Rulings after S0", from
+  "Later rulings of 2026-12-02").
 
 Ruled by the owner before that: O-4 (R16 through `main`, R18 dropped), O-5, O-6, O-8 (the
 recommendation chips), O-23, O-24 and O-32 (§0, §6 step 7); `AGENTS.md` change 1 (§6 step 4).
@@ -706,4 +779,16 @@ lists (T5a to T8, T6, T7) were not read, so the tasks named in §4 and §5 are a
 give them; `landings.md` was not re-read, so which of these landings are already in (the
 ruling says L-R16 and L-S4a are) is not checked here; the two period checks C-P2 names were
 found by name in the two files and not read; the owner's words on O-21 and the 800-line cap
-were relayed by the lead coordinator and not seen.
+were relayed by the lead coordinator and not seen. For the revision on the later rulings of
+2026-12-02: they were copied from the lead coordinator's rulings file, and the owner's words
+on T8's fourth round from its record of them, not seen; the sessions' reports, the commits,
+CI runs and test counts they name, `rv_book.py`, `coverage_typed.py` and
+`proof/test_launcher.py` were not read or run; whether T8's commits apply to `design/base`
+on their own, without L-S4b1, was not checked. For C-D3-1, C-D3-7 and C-D3-8: copied from
+the lead coordinator's rulings file, and the Figma entry from its owner-rulings record, not
+seen; the §5 paths for `workbook_sheets`, `credit_snapshot`, `reference_portfolios` and
+`portfolio_workbook` were found with `git grep` and `git ls-files` by this revision's
+writer, and the catch and refusal texts in them were not read; L-S1c's file list was read
+from its five commits with `git show --name-only`. For C-D3b-1 and C-D3b-2: copied from
+the same file, not seen; L-S1c's change to `ModuleNav.tsx` was read only as a one-line
+count.
