@@ -1,0 +1,25 @@
+"""o4-work: work count of cp8 _Checker._text on the longest analyst prose paragraph in tests/fixtures (run from a worktree root)."""
+import pathlib, re, sys, unicodedata, collections
+from deploy_workflow.owners import cp8
+import deploy_workflow.owners.blank as blank
+
+best = ""
+for p in pathlib.Path("tests/fixtures").rglob("*.md"):
+    for para in p.read_text(errors="ignore").split("\n\n"):
+        para = re.sub(r"[0-9\[\]{}]", "", para)
+        if len(para) > len(best) and "|" not in para and not para.lstrip().startswith("#") and not cp8._PROHIBITED.search(para):
+            best = para  # digit-free, reference-free so _text reaches the guard
+print("paragraph chars", len(best))
+C = collections.Counter()
+orig_cat, orig_norm = unicodedata.category, cp8.normalise
+class P:
+    def __init__(s, pat): s.pat = pat
+    def search(s, *a): C["prohibited.search"] += 1; return s.pat.search(*a)
+cp8._PROHIBITED = P(cp8._PROHIBITED)
+def is_blank(t): C["is_blank calls"] += 1; C["is_blank chars"] += len(t); return real_blank(t)
+real_blank = cp8.is_blank; cp8.is_blank = is_blank
+def norm(t): C["normalise"] += 1; C["normalise chars"] += len(t); return orig_norm(t)
+cp8.normalise = norm
+chk = object.__new__(cp8._Checker); chk.found = []
+for _ in range(100): chk._text("x", best)
+print(dict(sorted(C.items())), "found", chk.found[:1])

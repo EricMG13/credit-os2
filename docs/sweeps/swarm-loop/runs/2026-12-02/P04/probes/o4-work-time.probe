@@ -1,0 +1,17 @@
+"""o4-work: us per cp8 _Checker._text call on the longest clean fixture paragraph and on a 200-char sentence slice; N=500, run from a worktree root."""
+import pathlib, re, time
+from deploy_workflow.owners import cp8
+best = ""
+for p in pathlib.Path("tests/fixtures").rglob("*.md"):
+    for para in p.read_text(errors="ignore").split("\n\n"):
+        para = re.sub(r"[0-9\[\]{}]", "", para)
+        if len(para) > len(best) and "|" not in para and not para.lstrip().startswith("#") and not cp8._PROHIBITED.search(para):
+            best = para
+chk = object.__new__(cp8._Checker); chk.found = []
+out = []
+for text in (best, best[:200]):
+    chk._text("x", text)
+    t = time.perf_counter()
+    for _ in range(500): chk._text("x", text)
+    out.append(round((time.perf_counter() - t) / 500 * 1e6, 1))
+print("us/call long,short", out, "found", chk.found)

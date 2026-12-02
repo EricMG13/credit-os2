@@ -1,0 +1,15 @@
+"""o4-work: differential of old vs trial _without_cf over 1,000 random strings with invisible characters."""
+import random
+from deploy_workflow.owners import cp8
+from deploy_workflow.owners.blank import is_blank
+from deploy_vii.quotes import normalise
+def old(text, join):
+    return normalise("".join(join if not c.isspace() and is_blank(c) else c for c in text))
+alpha = list("ab c \n\t.-") + ["​", "­", "͏", "ㅤ", "⠀", "\x07", "﻿", "’", "–", "\U000e0100", "\ud800"]
+random.seed(7); bad = 0
+for _ in range(1000):
+    t = "".join(random.choice(alpha) for _ in range(random.randint(0, 40)))
+    for j in ("", " "):
+        bad += old(t, j) != cp8._without_cf(t, j)
+print("mismatches", bad)
+raise SystemExit(bad != 0)
