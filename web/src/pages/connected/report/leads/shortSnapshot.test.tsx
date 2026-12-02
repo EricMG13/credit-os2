@@ -239,8 +239,9 @@ describe("shortSnapshotData: accounting negatives", () => {
     );
     const margin = cell("Operating margin, FY24");
     expect(margin?.querySelector('[data-part="change"]')).toHaveTextContent(/^–120bps YoY$/);
-    expect(margin?.querySelector("svg[role=img]")?.getAttribute("aria-label")).toBe(
-      "Operating margin: 18.4% in FY23, 17.2% in FY24",
+    // G-7: the ruler is gone; the change is a badge whose name says the same in words
+    expect(margin?.querySelector('[data-part="change"] [role=img]')).toHaveAccessibleName(
+      "fell 120bps year on year",
     );
     fireEvent.click(
       within(regionNamed("Key figures")).getByRole("button", {
@@ -297,14 +298,12 @@ describe("shortSnapshotData: accounting negatives", () => {
     // Spec 1.2 changeText: a multiple changes at two places with its period word (`+0.26x YoY`).
     expect(cover?.querySelector('[data-part="change"]')).toHaveTextContent(/^–0\.40x YoY$/);
     expect(cover).toHaveTextContent("from (2.90x) in FY23");
-    const ticks = [...(cover?.querySelectorAll("svg[role=img] text") ?? [])].map(
-      (t) => t.textContent,
-    );
-    expect(ticks.length).toBeGreaterThan(0);
-    for (const tick of ticks) expect(tick).not.toMatch(/[()]/);
-    expect(ticks.every((tick) => /^[-−]/.test(tick))).toBe(true);
+    expect(cover?.querySelector("polygon, circle, polyline")).toBeNull(); // G-7: no ruler
     const fcf = document.querySelector('li[data-figure="Free cash flow, FY24"]');
-    expect(fcf?.querySelector('[data-part="change"]')).toHaveTextContent(/^−2 worse$/);
+    expect(fcf?.querySelector('[data-part="change"]')).toHaveTextContent(/^−2$/); // G-7: the word is the badge's name
+    expect(fcf?.querySelector('[data-part="change"] [role=img]')).toHaveAccessibleName(
+      "fell 2, worse",
+    );
     expect(fcf).toHaveTextContent("(1,160)");
   });
 });
@@ -347,25 +346,23 @@ describe("ShortSnapshotLead", () => {
     const leverage = cell("Total leverage, FY24");
     expect(leverage).toHaveTextContent("6.10x");
     // Spec 1.2 changeText: `6.27x → 6.53x` is drawn `+0.26x YoY`.
-    expect(leverage?.querySelector('[data-part="change"]')).toHaveTextContent("+0.50x YoY worse");
-    expect(leverage?.querySelector('[data-part="change"]')).toHaveClass("text-worse-mark");
+    expect(leverage?.querySelector('[data-part="change"]')).toHaveTextContent(/^\+0\.50x YoY$/); // G-7
+    const badge = leverage?.querySelector('[data-part="change"] [role=img]');
+    expect(badge).toHaveAccessibleName("rose 0.50x year on year, worse");
+    expect(badge).toHaveAttribute("data-tone", "worse");
     expect(leverage).toHaveTextContent("from 5.60x in FY23");
-    expect(within(leverage as HTMLElement).getByRole("img")).toHaveAccessibleName(
-      "Total leverage: 5.60x in FY23, 6.10x in FY24",
-    );
     // Reason (spec 1.2): a money change is drawn as growth, 150 on 1,050 = 14.2857...% = +14.3%, YoY; the amount stays in the pane.
     expect(cell("Liquidity, FY24")?.querySelector('[data-part="change"]')).toHaveTextContent(
-      "+14.3% YoY better",
+      /^\+14\.3% YoY$/, // G-7
     );
     expect(within(tile).getByRole("heading", { level: 3 })).toHaveTextContent(/^Key figures$/);
   });
 
-  it("draws a pair as a ruler from the earlier to the later figure, never a two-point sparkline", () => {
+  it("draws a pair as prior then current with one change badge, no ruler and no sparkline (G-7)", () => {
     renderSnapshotPage(snapshot());
     const leverage = cell("Total leverage, FY24");
-    expect(leverage?.querySelectorAll("polyline")).toHaveLength(0);
-    expect(leverage?.querySelectorAll("circle").length).toBeGreaterThan(0);
-    expect(leverage?.querySelectorAll("polygon")).toHaveLength(1);
+    expect(leverage?.querySelectorAll("polyline, polygon, circle")).toHaveLength(0);
+    expect(leverage?.querySelectorAll("[data-part=change] [role=img]")).toHaveLength(1);
   });
 
   it("puts every figure's value on its own line, in the same row of its band, however long its label", () => {
@@ -377,8 +374,8 @@ describe("ShortSnapshotLead", () => {
       ]),
     );
     for (const item of document.querySelectorAll("li[data-figure]")) {
-      // Four rows in a fixed order: label, value, change line, mark; the subgrid aligns the bands.
-      expect(item.children).toHaveLength(4);
+      // Three rows in a fixed order: label, value, change line; the subgrid aligns the bands. // G-7
+      expect(item.children).toHaveLength(3);
       expect(item.className).toContain("grid-rows-subgrid");
       expect(item.children[0]?.tagName).toBe("P");
       expect(item.children[1]?.tagName).toBe("DIV");
@@ -424,6 +421,7 @@ describe("ShortSnapshotLead", () => {
     );
     const cash = cell("Cash, FY24");
     expect(cash?.querySelector('[data-part="change"]')).toHaveTextContent("−4");
+    expect(cash?.querySelector("[data-part=change] [role=img]")).toHaveAttribute("data-tone", "none"); // G-7
     expect(cash).not.toHaveTextContent(/better|worse/);
     expect(cell("Net leverage, LTM Mar-25")).not.toHaveTextContent(/better|worse/);
     expect(cell("Net leverage, FY24")).not.toHaveTextContent(/better|worse/);
