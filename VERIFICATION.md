@@ -4,6 +4,18 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill L-S2h: GapTile region label and an inline TraceButton (`084a62408`)
+
+`design/base` `bded611d0` → `084a62408`. S2 (3 picks: `423838cbe`, `1b36785c5`, `e256fef3f`), no conflict. S2's end-batch kit
+Lows done early (ruling L-S2h): `GapTile` takes a `regionLabel` its card can blank (no S3 import); `TraceButton` takes
+`opens: "dialog" | "inline"`, default unchanged, inline drops `aria-haspopup` and requires `expanded` (type test). The wheel
+item was already on base (L-S2e). Each change test first. Gates: web gates 0 (906 files, 12,710 tests); audit, unused,
+duplication, build, test:scripts, test:file:gates 0; `proof:connected` 0; quality gate `--base bded611d0` 0; Fallow 0;
+gitleaks 0; repo rules 0; compare_1_9 0. Render: `/library`, Overview, CP-1, CP-2E, CP-3, `--stress`, light/dark/dim, 0.
+
+- S2-L-S2h: agent=mx-feature fix-rounds=0 gates-first-pass=y.
+- Callers to switch to `opens="inline"` (end batch): `libraryTable/NoteMark.tsx:47` (S5), `MarketFileSettings.tsx:563` (S4). Not verified: Impeccable (end of run); CI until written.
+
 ## 2026-12-02 — Design grill T15: one direction rule for tone, movedColour, verdict and trend_word (`da96c74bb`)
 
 `design/base` `705c5eed6` → `da96c74bb`. Coordinator task T15 (owner C-D5-2 (c), coordinator C-D6, C-D6-4), 6 picks from
@@ -21,7 +33,7 @@ check-render light/dark/dim 0, K1-B 0, K4-B 0, K-N-B 0; Library, Overview, CP-1 
 `s1-acceptance --landing all` 0.
 
 - T15: agent=mx-feature fix-rounds=0 gates-first-pass=n (key by mx-scaffold; the review Low by mx-feature, no round counted).
-- Known limit (k): a saved Trend cover screen may send one "left" note (the rule correction). Not verified: Impeccable (end of run); CI until written.
+- Known limit (k): a saved Trend cover screen may send one "left" note (the rule correction). Not verified: Impeccable (end of run). CI 46938416272 success.
 
 ## 2026-12-02 — Design grill L-S2g: a "below" label keeps off the as-of line (`1ef8c2625`)
 

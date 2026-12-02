@@ -65,3 +65,4 @@ A landing a session waits for has landed when its row is here. The SHA is the ti
 | O-19 | `d3239ef42` | 2026-12-02 | Coordinator key change: S1 acceptance item 6 expects Debt maturities at the owner-approved chart-card size (6/12 at 1440, 8/12 at 1024). |
 | L-S2g | `1ef8c2625` | 2026-12-02 | S2 (2): an EventAxis "below" label keeps off the as-of line (C-S2-EA, end-batch item done now). |
 | T15 | `da96c74bb` | 2026-12-02 | Coordinator: one direction rule (§1.9.2) for tone, movedColour, verdict and trend_word; Reported EBITDA higher-is-better (C-D6-4). |
+| L-S2h | `084a62408` | 2026-12-02 | S2 (3): GapTile region label; TraceButton inline toggle option (end-batch kit Lows, done early). |
