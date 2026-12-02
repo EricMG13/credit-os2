@@ -35,7 +35,10 @@ function handoff(): OutputEntry {
   return { ...entry, selected: true };
 }
 
-function model(entry: OutputEntry) {
+type Variant = { written?: boolean; ltm?: boolean };
+
+function model(entry: OutputEntry, { written, ltm }: Variant = {}) {
+  const withLtm = <T,>(values: T[], first: T) => (ltm ? [first, ...values] : values);
   return {
     id: entry.output.id,
     issuerKey: "issuer",
@@ -47,28 +50,76 @@ function model(entry: OutputEntry) {
     cashflow: {
       limits: [],
       units: "USD millions",
-      columns: [
-        { label: "FY2026E", group: "Base case", start: "2026-01-01", end: "2026-12-31" },
-        { label: "Q1 2026E", group: "Base case", start: "2026-01-01", end: "2026-03-31" },
-      ],
+      columns: withLtm(
+        [
+          { label: "FY2026E", group: "Base case", start: "2026-01-01", end: "2026-12-31" },
+          { label: "Q1 2026E", group: "Base case", start: "2026-01-01", end: "2026-03-31" },
+        ],
+        {
+          label: "LTM Dec-2025",
+          group: "Last twelve months",
+          start: "2025-01-01",
+          end: "2025-12-31",
+        },
+      ),
       rows: [
         {
+          id: "revenue",
           label: "Revenue",
           band: "P&L",
           kind: "money",
           total: true,
-          cells: ["400", "100"].map(cell),
+          cells: withLtm(["400", "100"], "380").map(cell),
+        },
+        {
+          id: "net_leverage",
+          label: "Net leverage (net debt / EBITDA)",
+          band: "Credit metrics",
+          kind: "multiple",
+          cells: withLtm(["3.0", "3.2"], "3.1").map(cell),
         },
       ],
+      ...(written
+        ? {
+            written: {
+              units: "USD millions",
+              columns: [
+                {
+                  label: "FY2026E",
+                  group: "Base case",
+                  case: "BASE",
+                  start: "2026-01-01",
+                  end: "2026-12-31",
+                },
+                {
+                  label: "Q1 2026E",
+                  group: "Base case",
+                  case: "BASE",
+                  start: "2026-01-01",
+                  end: "2026-03-31",
+                },
+              ],
+              rows: [
+                {
+                  id: "revenue",
+                  label: "Revenue",
+                  band: "P&L",
+                  kind: "money",
+                  cells: ["401", "101"].map(cell),
+                },
+              ],
+            },
+          }
+        : {}),
     },
   };
 }
 
-function open() {
+function open(variant: Variant = {}, custom?: (entry: OutputEntry) => unknown) {
   const entry = handoff();
   const view: ReportView = {
     entries: [entry],
-    models: [model(entry)],
+    models: [(custom ? custom(entry) : model(entry, variant)) as ReturnType<typeof model>],
     catalogue: undefined,
     lead: undefined,
     modules: [{ id: "CP-2G", name: "Forward credit model", state: "Delivered", outputs: [entry] }],
@@ -104,4 +155,73 @@ it("pressing Quarter draws Q1 2026E and not FY2026E", () => {
   expect(chip("Quarter")).toHaveAttribute("aria-checked", "true");
   expect(grid().getByText(/Q1-26/)).toBeVisible();
   expect(grid().queryByText(/FY26E/)).toBeNull();
+});
+
+const GAP = /no unique ratio for this case and recorded date span/;
+
+it("M1: under FY the grid, with the written figures, holds FY only, and no gap is drawn", () => {
+  open({ written: true });
+  expect(grid().queryByText(/Q1-26/)).toBeNull();
+  expect(grid().getByText(/FY26E/)).toBeVisible();
+  expect(screen.getAllByText(/\$401m/).length).toBeGreaterThan(0);
+  expect(screen.queryAllByText(/\$101m/)).toHaveLength(0);
+  expect(screen.queryAllByTitle(GAP)).toHaveLength(0);
+});
+
+it("M1: pressing Quarter holds Q1 only, and no gap is drawn", () => {
+  open({ written: true });
+  fireEvent.click(chip("Quarter"));
+  expect(grid().getByText(/Q1-26/)).toBeVisible();
+  expect(screen.getAllByText(/\$101m/).length).toBeGreaterThan(0);
+  expect(grid().queryByText(/FY26E/)).toBeNull();
+  expect(screen.queryAllByText(/\$401m/)).toHaveLength(0);
+  expect(screen.queryAllByTitle(GAP)).toHaveLength(0);
+});
+
+it("defect A: an LTM history column no chip offers stays under FY and under Quarter", () => {
+  open({ ltm: true });
+  expect(screen.getAllByText(/\$380m/).length).toBeGreaterThan(0);
+  fireEvent.click(chip("Quarter"));
+  expect(screen.getAllByText(/\$380m/).length).toBeGreaterThan(0);
+});
+
+it("defect B: Sources and uses is drawn under FY and not drawn under Quarter, with no false gap", () => {
+  open();
+  expect(screen.getByRole("region", { name: "Sources and uses" })).toBeVisible();
+  fireEvent.click(chip("Quarter"));
+  expect(screen.queryByRole("region", { name: "Sources and uses" })).toBeNull();
+  expect(screen.queryByText(/publishes no forecast year/)).toBeNull();
+});
+
+it("LOW 2b: a Q1 column only in the other grid is not offered as a chip, and the grid stays readable", () => {
+  open({}, (entry) => {
+    const base = model(entry);
+    return {
+      ...base,
+      cashflow: {
+        ...base.cashflow,
+        columns: [base.cashflow.columns[0]],
+        rows: base.cashflow.rows.map((row) => ({ ...row, cells: [row.cells[0]] })),
+        other: {
+          columns: [
+            { label: "Q1 2026E", group: "Upside case", start: "2026-01-01", end: "2026-03-31" },
+          ],
+          rows: [
+            {
+              id: "revenue",
+              label: "Revenue",
+              band: "P&L",
+              kind: "money",
+              total: true,
+              cells: [cell("120")],
+            },
+          ],
+        },
+      },
+    };
+  });
+  expect(
+    screen.queryAllByRole("radio", { name: /^(FY|LTM|Quarter)$/ }).map((c) => c.textContent),
+  ).toEqual(["FY"]);
+  expect(screen.queryByText(/no readable calculation record/)).toBeNull();
 });
