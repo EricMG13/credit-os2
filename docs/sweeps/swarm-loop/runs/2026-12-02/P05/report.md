@@ -127,3 +127,7 @@ No baseline reds; nothing registered from the baseline. Note: the section tests 
   - P05-R02 agent=mx-feature fix-rounds=1 gates-first-pass=y (reverted: PR size)
   - P05-R03 agent=mx-feature fix-rounds=1 gates-first-pass=y
   - P05-R04 agent=mx-feature fix-rounds=1 gates-first-pass=n
+
+## Optimization
+
+- KIND_START e6a3ce768 (final refactored tree; earlier baselines void). Row budget: 4 rows left under the 40 cap.
