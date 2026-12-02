@@ -179,7 +179,7 @@ def refusal_clause(raw: bytes) -> str | None:
     limit, else None. Called only for a refusal `prepare_source` reported as a `ValueError`: the
     same readers read the file again under the same budget and stop at the same limit."""
     # Imported here: `portfolio_export` imports this module.
-    from deploy_vii.inputs.portfolio_export import refusal_reason  # noqa: PLC0415
+    from deploy_vii.inputs.portfolio_export import refusal_reason
 
     try:
         require_size(raw)
