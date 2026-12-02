@@ -7,7 +7,7 @@ import { evidencePath, type OutputEntry } from "../../publishedReport";
 import { changeText, exactDifference } from "../../signal";
 import { PublishedSource } from "../PublishedTrace";
 import { financialTable, slotSections } from "./foundation/financialSlots";
-import { PagePeriods, followingKind } from "./foundation/periodKind";
+import { PagePeriods, followingKind, type Page } from "./foundation/periodKind";
 import { tableUnder } from "./kit/tables";
 import { GapNote } from "../overview/Tile";
 import {
@@ -575,6 +575,9 @@ function resultPeriods(entry: OutputEntry): readonly string[] {
   );
 }
 
+/** The Results card hosts the chips: a kind is offered only when a Results row survives it. */
+const resultsPage: Page = { labels: resultPeriods, cards: [resultsSlot] };
+
 const deltaSlots: readonly ModuleSlot[] = [
   {
     id: "results",
@@ -584,8 +587,8 @@ const deltaSlots: readonly ModuleSlot[] = [
     // G-28: the page's one period control sits in its first card; the cards follow its kind.
     read: followingKind(
       resultsSlot,
-      (lead) => <PagePeriods lead={lead} labels={resultPeriods} />,
-      resultPeriods,
+      (lead) => <PagePeriods lead={lead} page={resultsPage} />,
+      resultsPage,
     ),
   },
   {
@@ -643,7 +646,7 @@ const deltaSlots: readonly ModuleSlot[] = [
         };
       },
       undefined,
-      resultPeriods,
+      resultsPage,
     ),
   },
 ];
