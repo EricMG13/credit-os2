@@ -5,4 +5,4 @@
 | Q1 | quality | Execute, Inventory, Journeys, Hostile input | 4 mx-feature | 1 mx-precise | 14 (7+3+3+1) | 12 (11 valid + 1 needs-decision after split into 13 root causes) | 12 | 1 (C8) | 3 (dedupe) | 0 (twins in workflow.py noted) | 1 (Q-12) | 20:21 | 20:32 |
 | Q2 | quality | Data and ordering, Operations, Test strength | 3 mx-feature | 1 mx-precise | 12 (6+3+3) | 7 valid + 2 needs-decision | 9 | 2 (D6, D9) | 1 (D8 -> Q-04) | 0 | 2 (Q-15, Q-20) | 20:29 | 21:13 |
 | Q3 | quality | Execute, Inventory, Journeys, Hostile input | 4 mx-feature | 1 mx-precise | 8 (3+1+2+2) | 4 valid owned + 2 cross-section | 6 | 0 | 3 (E1 found by 4 finders) | 2 (Q-27, Q-28 web/src) | 0 | 21:09 | 21:22 |
-| Q4 | quality | Data and ordering, Operations, Test strength | 3 mx-feature | 1 mx-precise | 5 (1+2+2, plus 1 unprobed group) | 3 valid + 1 needs-decision | 4 | 2 (G2, G6) | 0 | 0 | 1 (Q-33) | 21:19 | 21:46 |
+| Q4 | quality | Data and ordering, Operations, Test strength | 3 mx-feature | 1 mx-precise | 5 (1+2+2, plus 1 unprobed group) | 3 valid + 1 needs-decision | 4 | 2 (G2, G6) | 0 | 0 | 1 (Q-33) | 21:19 | 21:36 |
