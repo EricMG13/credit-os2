@@ -1,0 +1,11 @@
+"""Defect: /api/status reports one loop_error: the first failing job; a second failing job is invisible."""
+import sys, tempfile, pathlib
+from types import SimpleNamespace
+from deploy_workflow.signal import service
+loop = SimpleNamespace(last_error="the last ingest pass failed (ValueError); see the log",
+    ai_error="the last AI pass failed (KeyError); see the log", digest_error=None, market_error=None, logo_error=None)
+shown = service._loop_error(loop)
+print("status loop_error:", shown)
+ok = "AI" in (shown or "")
+print("expected: both failing jobs (ingest and AI) named; AI named =", ok)
+sys.exit(0 if ok else 1)

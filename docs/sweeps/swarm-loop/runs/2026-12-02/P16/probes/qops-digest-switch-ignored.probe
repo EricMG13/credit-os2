@@ -1,0 +1,24 @@
+"""Defect: the 'A digest of mine is ready / In Signal' switch (spec 5.9) is read nowhere.
+Turning it off must stop the digest raising the channel count (unread mark); it does not."""
+import sys, tempfile, pathlib
+from datetime import UTC, datetime
+sys.path.insert(0, "tests")
+import signal_ai_fakes
+from deploy_workflow.signal import digests, notif, snapshot, store
+from deploy_workflow.signal.digests import Form
+from deploy_workflow.signal.identity import User
+
+NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
+U = User("Mara L", "writer")
+db = store.open_db(pathlib.Path(tempfile.mkdtemp()))
+spec = digests.spec_from_form(db, U.name, Form("Brief", ["All stories"], "Weekly, Friday 07:00 UTC", "Up to 5 points", ""))
+ident = digests.create(db, U.name, spec, NOW)
+digests.run_now(db, U.name, ident, NOW)
+def unread():
+    b = snapshot.build(db, U, NOW, service=snapshot.Service(ai=signal_ai_fakes.status_on()))
+    return b["scenes"][0]["snapshot"]["channels"]["digests"][0]["unread"]
+before = unread()
+notif.set_switch(db, U.name, "digest", "inSignal", False)
+after = unread()
+print(f"unread before={before} after switching digest/inSignal off={after}; expected after=False")
+sys.exit(1 if after else 0)
