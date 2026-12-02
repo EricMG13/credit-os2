@@ -2,3 +2,8 @@
 
 | kind | round | lenses | returned | valid | new | invalid | duplicate | cross-section | needs-decision | start UTC | end UTC | agents |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+
+## Answer-key review (mx-precise, read-only, 2026-12-02 ~20:55Z)
+
+Unmapped entry points: 0. Appended (append-only) F61–F63 (owned modules outside the entry-point list, written exclusions that keep them in finder scope) and T532–T535 (superseding T264, T246, T177 citations; T534 states the ruling's three-write bound).
+Controller ruling for validation: rows whose cited oracle the review found silent or contrary are treated as `code-only` (crash/inconsistency only, never a value pass): T001, T028, T029, T030, T032, T039, T041, T046, T047, T055, T065, T075, T082, T088, T154, T156, T177, T246, T262, T263, T264, T271, T272, T289, T308, T327, T336, T345, T354, T363, T372, T381, T390, T399, T408, T417, T426, T435, T444, T453, T462, T471, T480, T489, T498, T507, T516, T525; feature-level F11, F12, F13, F26 citations likewise.

@@ -530,3 +530,7 @@ T528,F59,concurrency,not applicable,,N/A: immutable data map,,N/A
 T529,F59,interrupted or repeated,Validate twice,same view,Equal results,code-only,planned
 T530,F59,performance,"1,000 facts of one named table","view with 1,000 facts",Completes; no crash,code-only,planned
 T531,F59,accessibility,not applicable,,N/A: data map; rendered labels are covered by the web sections,,N/A
+T532,F30,boundary,CONTEXT itself rounds ties to even (supersedes tautological T264),"CONTEXT.quantize(Decimal('2.5'), Decimal('1')) and CONTEXT.quantize(Decimal('3.5'), Decimal('1'))",Decimal('2') and Decimal('4'),IEEE 754-2008 roundTiesToEven; code-only for choosing half-even,planned
+T533,F28,boundary,30 unread pages (supersedes T246's code oracle),30 citations page:0..29,20 lines: 19 page lines then one overflow line naming 11 further cited pages,code-only (arithmetic 30-19=11),planned
+T534,F04,boundary,Total model writes for one module on one input set,begin; submit_step invalid x2; begin repair; submit_step invalid x2,Count of model writes for the module on that input set is at most 3; a fourth write is refused,docs/rulings/2026-11-12-module-output-review-changes.md §Limits ('the three writes a module has'),planned
+T535,F20,concurrency,Racing begins on distinct modules (supersedes T177's ruling citation),8 threads x 100 iterations begin on distinct modules while readers poll,"Each snapshot read verifies its hash; no snapshot has two pending attempts; losers raise ValueError, none swallowed",code-only (single-pending rule),planned

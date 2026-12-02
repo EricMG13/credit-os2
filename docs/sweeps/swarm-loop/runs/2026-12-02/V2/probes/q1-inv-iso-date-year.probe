@@ -1,0 +1,4 @@
+from deploy_vii.model.dates import fiscal_year_number as f
+
+bad = {s: f(s) for s, want in [("2008-09-30", 2008), ("2011-12-31", 2011), ("2009-10-31", 2009), ("2008-09-30 / FY2008", 2008)] if f(s) != want}
+assert not bad, f"fiscal_year_number reads an ISO date YYYY-MM-DD as a two-year spelling when MM == (YYYY+1)%100: {bad}"
