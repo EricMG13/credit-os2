@@ -550,6 +550,7 @@ _REFUSAL_CLAUSES = {
     Refusal.COLUMNS: "is too complex to read",
     Refusal.ENCODING: "declares a text encoding other than UTF-8",
     Refusal.UNPARSABLE: "has a part that cannot be parsed",
+    Refusal.SOURCE_SIZE: "is over the size limit for a workbook",
 }
 
 

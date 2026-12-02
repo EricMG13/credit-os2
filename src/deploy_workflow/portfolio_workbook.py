@@ -35,7 +35,7 @@ from deploy_vii.inputs.portfolio_export import (
     validate_export,
 )
 from deploy_vii.inputs.rv_quotes import ValidationReport
-from deploy_vii.preparation import xlsx_content
+from deploy_vii.preparation import require_size, xlsx_content
 
 # The pathways whose run start page asks for the workbook (owner, 2026-11-15: "yes, wire in the
 # portfolio workbook."). Elsewhere a workbook is an ordinary source and nothing here applies. The
@@ -116,74 +116,48 @@ def _refused(error: Exception) -> str:
 
 _LOG = logging.getLogger(__name__)
 _UNREAD = "prepare cannot read this file as an OOXML workbook: "
-# What the template validator puts after `_UNREAD` when the reader failed on the file: the
-# exception's class and text, which can carry an archive member name.
-_LEAKY = ("Preparation failed (", "damaged ZIP member (")
 
 
-def _leaky(item: Issue) -> bool:
-    return item.problem.removeprefix(_UNREAD).startswith(_LEAKY)
-
-
-def _unread(name: str, raw: bytes, found: Issue) -> Issue:
-    """`found` (a validator finding that the reader failed on the file) with a fixed sentence:
-    the typed refusal's clause when reading the file again gives one, else "it is not a readable
-    .xlsx file". The exception's class and text and any member name go to the log only."""
-    try:
-        xlsx_content(raw)
-    except _XLSX_ERRORS as error:
-        _LOG.warning(
-            "portfolio workbook %s: the reader refused the file: %s",
-            name,
-            found.problem.removeprefix(_UNREAD),
-            exc_info=True,
-        )
-        return found.model_copy(update={"problem": f"{_UNREAD}{_refused(error)}"})
-    _LOG.warning("portfolio workbook %s: %s", name, found.problem)
-    return found.model_copy(update={"problem": f"{_UNREAD}it is not a readable .xlsx file"})
+def _unreadable(name: str, error: Exception) -> ValidationReport:
+    """The one finding for a workbook the reader failed on: a fixed sentence from `error` (see
+    `_refused`). The exception goes to the log, with its traceback."""
+    _LOG.warning(
+        "portfolio workbook %s: the reader refused the file: %s",
+        name,
+        type(error).__name__,
+        exc_info=error,
+    )
+    issue = Issue(
+        file=name,
+        sheet="Mandate",
+        cell="A1",
+        problem=f"{_UNREAD}{_refused(error)}",
+        fix="save the file as an Excel Workbook (.xlsx) and validate again",
+    )
+    return ValidationReport(ok=False, rows=0, issues=(issue,))
 
 
 def _validate_workbook(name: str, raw: bytes, run_date: date) -> ValidationReport:
     try:
-        report = validate_portfolio_bytes(name, raw, run_date=run_date)
+        return validate_portfolio_bytes(name, raw, run_date=run_date)
     except _XLSX_ERRORS as error:
-        _LOG.warning(
-            "portfolio workbook %s: the validator could not read the file: %s",
-            name,
-            type(error).__name__,
-            exc_info=True,
-        )
-        return ValidationReport(
-            ok=False,
-            rows=0,
-            issues=(
-                Issue(
-                    file=name,
-                    sheet="Mandate",
-                    cell="A1",
-                    problem=f"{_UNREAD}{_refused(error)}",
-                    fix="save the file as an Excel Workbook (.xlsx) and validate again",
-                ),
-            ),
-        )
-    if not any(_leaky(item) for item in report.issues):
-        return report
-    issues = tuple(_unread(name, raw, item) if _leaky(item) else item for item in report.issues)
-    return report.model_copy(update={"issues": issues})
+        return _unreadable(name, error)
 
 
-def _read_sheets(raw: bytes) -> tuple[str, ...] | None:
-    """The sheet names of an OOXML workbook, or None when it cannot be read as one."""
+def _read_sheets(raw: bytes) -> tuple[str, ...] | Exception:
+    """The sheet names of an OOXML workbook, or the error the reader failed on."""
     try:
+        require_size(raw)
         coverage = xlsx_content(raw).coverage
-    except _XLSX_ERRORS:
-        return None
+    except _XLSX_ERRORS as error:
+        return error
     return tuple(unquote(item.locator.removeprefix("sheet:")) for item in coverage)
 
 
 def sheet_names(raw: bytes) -> tuple[str, ...]:
     """The sheet names of an OOXML workbook, or () when it cannot be read as one."""
-    return _read_sheets(raw) or ()
+    sheets = _read_sheets(raw)
+    return () if isinstance(sheets, Exception) else sheets
 
 
 def is_portfolio_workbook(raw: bytes) -> bool:
@@ -198,19 +172,20 @@ def check(
     if pathway not in PATHWAYS:
         return PortfolioCheck(collected=False, declared=declared)
     templates: dict[str, bytes] = {}
-    corrupt: dict[str, bytes] = {}
+    corrupt: dict[str, Exception] = {}
     for name, raw in sorted(files.items()):
         if not name.lower().endswith(".xlsx"):
             continue
         sheets = _read_sheets(raw)
-        if sheets is None:
-            corrupt[name] = raw
+        if isinstance(sheets, Exception):
+            corrupt[name] = sheets
         elif len(set(sheets) & set(SIGNATURE)) >= SIGNATURE_LEAST:
             templates[name] = raw
-    found = [
-        Workbook(name, _validate_workbook(name, raw, run_date))
-        for name, raw in sorted({**templates, **corrupt}.items())
-    ]
+    # A file the reader failed on is reported from that error: the validator reads it through the
+    # same `xlsx_content` and would fail on it again.
+    reports = {name: _validate_workbook(name, raw, run_date) for name, raw in templates.items()}
+    reports |= {name: _unreadable(name, error) for name, error in corrupt.items()}
+    found = [Workbook(name, reports[name]) for name in sorted(reports)]
     handled = set(templates) | set(corrupt)
     rest = {name: raw for name, raw in files.items() if name not in handled}
     roles = recognise(rest)
