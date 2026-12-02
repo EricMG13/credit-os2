@@ -69,3 +69,24 @@ def test_a_stored_key_that_is_not_a_given_issuer_neither_blocks_nor_matches():
 def test_figi_comparison_is_exact_text():
     result = match_issuers(ROWS, NOBODY, [], {}, stored={"x": frozenset({"figi-a"})})
     assert result.issuers["x"].matched_by is None
+
+
+def _named(line: int, figi: str, borrower: str) -> RvRow:
+    return RvRow("t", line, {"FIGI": RvValue(figi), "Borrower Name": RvValue(borrower)})
+
+
+def test_a_stored_figi_of_an_issuer_left_unmatched_is_still_its_claim():
+    rows = [_named(2, "F9", "Point"), _named(3, "F1", "Point"), _named(4, "F2", "Ridge")]
+    issuers = [RvIssuer("ridge", ("Ridge",)), RvIssuer("point", ("Point",))]
+    result = match_issuers(rows, issuers, [], {}, stored={"ridge": frozenset({"F1", "F2"})})
+    for key in ("ridge", "point"):
+        match = result.issuers[key]
+        assert (match.matched_by, match.reason) == (None, "matches two issuers")
+
+
+def test_a_name_match_whose_figi_is_written_on_another_borrowers_row_matches_two_issuers():
+    rows = [_named(2, "F1", "Point"), _named(3, "F1", "Ridge")]
+    result = match_issuers(rows, [RvIssuer("point", ("Point",))], [], {})
+    match = result.issuers["point"]
+    assert (match.matched_by, match.reason) == (None, "matches two issuers")
+    assert result.unmatched_borrowers == ("Point", "Ridge")
