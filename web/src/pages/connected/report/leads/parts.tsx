@@ -1163,6 +1163,7 @@ function LaneFigure({
         <EventAxis
           events={lane.events.map((event, index) => ({ ...event, index, source: "" }))}
           asOf={axisAsOf(asOf)}
+          minPlotPx={0}
           rowId={rowId}
           onSelect={(index) => {
             focusRow(rowId(index));
