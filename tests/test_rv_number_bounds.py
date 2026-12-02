@@ -40,8 +40,9 @@ PROBES = (
 )
 
 
-def _read(lexeme: str) -> RvValue:
-    return rv_book._value("Bid", portfolio_export.Cell(lexeme, numeric=True))
+def _read(lexeme: str, *, percent: bool = False) -> RvValue:
+    cell = portfolio_export.Cell(lexeme, numeric=True, percent_format=percent)
+    return rv_book._value("Bid", cell)
 
 
 def _round_trip(value: RvValue) -> RvValue:
@@ -69,11 +70,41 @@ def test_a_lexeme_inside_the_bound_stays_a_number(lexeme: str, expected: Decimal
     assert _round_trip(value) == value
 
 
+@pytest.mark.parametrize("lexeme", ["." + "1" * 39, "1" * 36 + "e3"])
+def test_a_lexeme_whose_text_is_over_the_length_bound_is_kept_as_text(lexeme: str) -> None:
+    value = _read(lexeme)
+    assert value == RvValue(lexeme)
+    assert _round_trip(value) == value
+
+
+@pytest.mark.parametrize("digits", [39, 40])
+def test_an_integer_of_39_or_40_digits_stays_a_number(digits: int) -> None:
+    lexeme = "1" * digits
+    value = _read(lexeme)
+    assert value == RvValue(Decimal(lexeme))
+    assert _round_trip(value) == value
+
+
+def test_a_percent_cell_past_the_bound_is_a_missing_value_with_the_token() -> None:
+    lexeme = "1" + "0" * 38
+    value = _read(lexeme, percent=True)
+    assert value == RvValue(None, token=lexeme)
+    assert not value.supplied
+    assert _round_trip(value) == value
+
+
+def test_a_percent_cell_inside_the_bound_stays_a_number() -> None:
+    lexeme = "1" + "0" * 37
+    value = _read(lexeme, percent=True)
+    assert value == RvValue(Decimal("1" + "0" * 39))
+    assert _round_trip(value) == value
+
+
 _LEXEME = st.builds(
     lambda sign, whole, frac, exp: f"{sign}{whole}{frac}{exp}",
     st.sampled_from(["", "-", "+"]),
-    st.text("0123456789", min_size=1, max_size=36),
-    st.one_of(st.just(""), st.text("0123456789", max_size=12).map(lambda d: "." + d)),
+    st.one_of(st.just(""), st.text("0123456789", min_size=1, max_size=36)),
+    st.one_of(st.just(""), st.text("0123456789", max_size=40).map(lambda d: "." + d)),
     st.one_of(st.just(""), st.integers(-999, 999).map(lambda e: f"e{e}")),
 )
 
@@ -84,9 +115,9 @@ _LEXEME = st.builds(
     deadline=None,
     suppress_health_check=list(HealthCheck),
 )
-@given(_LEXEME)
-def test_every_accepted_lexeme_round_trips_exactly(lexeme: str) -> None:
-    value = _read(lexeme)
+@given(_LEXEME.filter(lambda text: any(ch.isdigit() for ch in text.split("e")[0])), st.booleans())
+def test_every_accepted_lexeme_round_trips_exactly(lexeme: str, percent: bool) -> None:
+    value = _read(lexeme, percent=percent)
     assert _round_trip(value) == value
 
 
