@@ -109,6 +109,36 @@ type PeriodGroups = {
 };
 /** A market value as the file wrote it; `unit` is the measure's written unit (R15-17). */
 type MarketValue = { text?: string; missing?: boolean; unit?: string };
+/** One RV-book cell as sent: a value, or missing with the token the book held (if any). */
+type RvToken =
+  { text: string; kind: "text" | "number" | "date" } | { missing: true; token?: string };
+/** One issuer's sector as the RV book gives it; "Unclassified" is `l1` with `source` "none". */
+type SectorEntry = {
+  l1: string;
+  l2: string | null;
+  l3: string | null;
+  subGroup: string | null;
+  source: "bics" | "tab mapping" | "none";
+  reason: string | null;
+  /** The one tab the issuer's rows are on; null for no rows, two tabs, or differing sectors. */
+  tab: string | null;
+};
+/** One tab holding rows; `headers` maps the canonical heading to the heading as written. */
+type MarketTab = {
+  tab: string;
+  readAt: string | null;
+  stale: boolean;
+  headers: Record<string, string>;
+  sector: { l1: string; l2: string } | null;
+};
+type RvBlockWire = {
+  tab: string;
+  line: number;
+  columns: readonly string[];
+  headers: Record<string, string>;
+  missing: readonly string[];
+  rows: readonly Record<string, RvToken>[];
+};
 type MarketInstrument = {
   issuer: string;
   line: number;
@@ -129,6 +159,12 @@ type MarketInstrument = {
   yield: MarketValue;
   dm: MarketValue;
   spread: MarketValue;
+  /** The RV book tab the row is on. */
+  tab: string;
+  /** Every cell of the row, by canonical heading. */
+  rv: Record<string, RvToken>;
+  /** The stored OpenFIGI result; null when the FIGI was not checked. */
+  figi: { flags: readonly string[]; failure: string | null } | null;
 };
 type IssuerRating = {
   composite: string;
@@ -144,9 +180,18 @@ type IssuerRating = {
 type Market = {
   readAt: string | null;
   stale: boolean;
+  /** Why the latest read failed, path-free; null before a read, after a good one, or when stale by age. */
+  lastError: string | null;
   bands: Record<string, readonly number[]>;
   instruments: readonly MarketInstrument[];
   issuers: Record<string, IssuerRating>;
+  /** One entry per issuer key. */
+  sectors: Record<string, SectorEntry>;
+  /** The issuer keys the book gave at least one row. */
+  matched: readonly string[];
+  tabs: readonly MarketTab[];
+  sectorAverages: readonly (RvBlockWire & { sector: { l1: string; l2: string } | null })[];
+  indexStatistics: readonly RvBlockWire[];
 };
 type PeerEntry = {
   issuer: string;
