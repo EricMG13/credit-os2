@@ -286,7 +286,7 @@ describe("the credit gauges on Overview", () => {
       await opened({ cash: gap });
       // G-5: a gauge with no figure is not drawn; nothing of the gap is drawn as a figure on the strip.
       const strip = within(screen.getByRole("region", { name: "Credit gauges" }));
-      expect(strip.queryByText("Cash")).toBeNull();
+      expect(strip.queryByText("Liquidity")).toBeNull();
       expect(strip.queryByText(/northbridge-filing|\$0m/)).toBeNull();
       // G-5: the written gap is in Evidence > What's missing, exactly.
       cleanup();
