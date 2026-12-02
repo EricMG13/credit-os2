@@ -1,0 +1,27 @@
+import tempfile, sys
+from datetime import UTC, datetime
+from pathlib import Path
+from deploy_workflow.signal import service
+from deploy_workflow.signal.routing import Incoming
+from deploy_workflow.accounts.store import Account
+
+
+def call(root, method, path, body=None, profile="admin"):
+    acct = Account(1, "t", "o", "Probe " + profile, "e@x", None, None, profile, datetime.now(UTC), False)
+    inc = Incoming(method, path, "", acct, lambda: body, lambda: body or {})
+    try:
+        r = service.answer(root, None, inc)
+    except Exception as e:  # Reply carries the refusal
+        return e.status, e.body
+    return r.status, r.body
+
+
+root = Path(tempfile.mkdtemp())
+
+# Expected (code-only, self-consistency): the id echoed in a success body is the canonical decimal
+# text (admin routes echo str(int(id)); the snapshot uses the same), so /api/groups/001/... says "1".
+made = call(root, "POST", "/api/groups", {"name": "G", "visibility": "everyone"}, "analyst")
+gid = made[1]["group"]
+echo = call(root, "POST", f"/api/groups/00{gid}/rename", {"name": "H"}, "analyst")
+print("created", made, "echo for 00%s" % gid, echo, "expected group =", repr(gid))
+sys.exit(0 if echo[1].get("group") == gid else 1)

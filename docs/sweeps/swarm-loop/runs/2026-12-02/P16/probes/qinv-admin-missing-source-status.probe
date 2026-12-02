@@ -1,0 +1,27 @@
+import tempfile, sys
+from datetime import UTC, datetime
+from pathlib import Path
+from deploy_workflow.signal import service
+from deploy_workflow.signal.routing import Incoming
+from deploy_workflow.accounts.store import Account
+
+
+def call(root, method, path, body=None, profile="admin"):
+    acct = Account(1, "t", "o", "Probe " + profile, "e@x", None, None, profile, datetime.now(UTC), False)
+    inc = Incoming(method, path, "", acct, lambda: body, lambda: body or {})
+    try:
+        r = service.answer(root, None, inc)
+    except Exception as e:  # Reply carries the refusal
+        return e.status, e.body
+    return r.status, r.body
+
+
+root = Path(tempfile.mkdtemp())
+
+# Expected (code-only, self-consistency): a source id that is not there is 404 on every route that
+# names an id (the sibling admin routes and api_settings's own contract say so); approve/pause say 400.
+a = call(root, "POST", "/api/admin/sources/999/approve")
+p = call(root, "POST", "/api/admin/sources/999/pause")
+t = call(root, "DELETE", "/api/admin/threads/999")
+print("approve", a, "pause", p, "sibling missing thread", t[0], "expected 404 for all")
+sys.exit(0 if a[0] == p[0] == t[0] == 404 else 1)

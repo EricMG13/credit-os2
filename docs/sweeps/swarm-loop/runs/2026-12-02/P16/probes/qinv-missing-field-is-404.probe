@@ -1,0 +1,27 @@
+import tempfile, sys
+from datetime import UTC, datetime
+from pathlib import Path
+from deploy_workflow.signal import service
+from deploy_workflow.signal.routing import Incoming
+from deploy_workflow.accounts.store import Account
+
+
+def call(root, method, path, body=None, profile="admin"):
+    acct = Account(1, "t", "o", "Probe " + profile, "e@x", None, None, profile, datetime.now(UTC), False)
+    inc = Incoming(method, path, "", acct, lambda: body, lambda: body or {})
+    try:
+        r = service.answer(root, None, inc)
+    except Exception as e:  # Reply carries the refusal
+        return e.status, e.body
+    return r.status, r.body
+
+
+root = Path(tempfile.mkdtemp())
+
+# Expected (code-only, self-consistency + api_settings contract: 400 for a value not accepted, 404 for
+# an id that is not there): a body with the event / rule field missing is a 400, not a 404.
+n = call(root, "POST", "/api/notifications", {"channel": "inSignal", "on": True}, "analyst")
+g = call(root, "POST", "/api/groups", {"name": "G", "visibility": "everyone"}, "analyst")
+r = call(root, "POST", f"/api/groups/{g[1]['group']}/rules", {"on": True}, "analyst")
+print("notification w/o event", n, "rule w/o rule", r, "expected 400 both")
+sys.exit(0 if n[0] == r[0] == 400 else 1)
