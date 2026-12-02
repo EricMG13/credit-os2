@@ -1,4 +1,12 @@
 import { useState } from "react";
+import { TraceButton } from "@/pages/library/parts/TraceControl";
+import { TraceDrawer } from "@/pages/library/parts/TraceDrawer";
+import { traceState, type SourcedTrace } from "@/pages/library/parts/TraceParts";
+import { ParallelCoordinates } from "../coverageBento/ParallelCoordinates";
+import type { ParallelAxis, ParallelLine } from "../coverageBento/parallelCoordinatesModel";
+import type { PanelDepth } from "../coverageBento/layoutModel";
+import type { Fact } from "../coverageData";
+import { figureTrace } from "./figureTrace";
 import { displayNumber } from "@/utils/displayNumber";
 import { decimalText, readDecimal } from "@/utils/decimalText";
 import { cx } from "@/utils/cx";
@@ -7,8 +15,11 @@ import { scrollClear } from "./scrollClear";
 import { useWidth } from "./useWidth";
 import { compare, fitLine, type Dec, type Fit } from "./coverageMath";
 import {
+  allColumns,
   cellOf,
+  columnStats,
   dataFields,
+  F_COVER,
   F_NET,
   fieldNames,
   marketText,
@@ -21,7 +32,86 @@ import {
   type Row,
 } from "./model";
 
-type Point = { key: string; name: string; x: string; y: string; xUnit: string; yUnit: string };
+type Instrument = ReturnType<typeof instrumentsOf>[number];
+type Point = {
+  key: string;
+  name: string;
+  x: string;
+  y: string;
+  xUnit: string;
+  yUnit: string;
+  fact: Fact;
+  held: Instrument;
+};
+
+/** The one trace button of a figure card: its sources open in the kit's drawer (S6-Q21, H2). */
+export function FigureSources({ trace }: { trace: SourcedTrace }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <TraceButton
+        label={trace.heading}
+        status={traceState(trace)}
+        open={() => {
+          setOpen(true);
+        }}
+      />
+      {open && (
+        <TraceDrawer
+          trace={trace}
+          isOpen
+          onClose={() => {
+            setOpen(false);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+const PARALLEL_COLUMNS = [
+  { id: `fact:${F_NET}`, label: "Net lev" },
+  { id: `fact:${F_COVER}`, label: "Int cover" },
+] as const;
+
+/**
+ * The parallel-coordinates figure's lines (S6-Q16): written figures only. A fact value is drawn where its row
+ * is a member of that column's cohort (one unit, R16-8); 3Y DM is the row's 3 to 5 year instrument's DM.
+ * Also the facts and instruments plotted, for the figure's trace.
+ */
+function parallelOf(data: Reply, rows: readonly Row[]) {
+  const columns = allColumns(data);
+  const axes: ParallelAxis[] = [];
+  const lines: ParallelLine[] = rows.map((row) => ({ id: row.issuer.key, label: row.issuer.name, values: {} }));
+  const values = lines.map((): Record<string, string | null> => ({}));
+  const facts: Fact[] = [];
+  const instruments: Instrument[] = [];
+  for (const item of PARALLEL_COLUMNS) {
+    const column = columns.find((candidate) => candidate.id === item.id);
+    const stats = column ? columnStats(rows, column) : null;
+    if (!column || !stats) continue;
+    axes.push({ key: item.id, label: item.label, unit: stats.unit });
+    const members = new Set(stats.members.map((member) => member.issuer));
+    rows.forEach((row, at) => {
+      const cell = members.has(row.issuer.key) ? cellOf(row, column.field ?? "", column.fieldLabel ?? "") : null;
+      (values[at] ?? {})[item.id] = cell?.value ?? null;
+      if (cell?.value != null) facts.push(cell.fact);
+    });
+  }
+  axes.push({ key: "mkt:dm", label: "3Y DM", unit: marketUnit("dm") });
+  rows.forEach((row, at) => {
+    const held = threeYear(instrumentsOf(data.market, row.issuer.key));
+    const value = held ? marketText(held.dm, "dm") : null;
+    (values[at] ?? {})["mkt:dm"] = value;
+    if (held && value !== null) instruments.push(held);
+  });
+  return {
+    axes,
+    lines: lines.map((line, at) => ({ ...line, values: values[at] ?? {} })),
+    facts,
+    instruments,
+  };
+}
 
 /** A reduced fraction ("9/10", "-3/4", "5") as a position; the exact text is what the fit returned. */
 function exactNumber(text: string): number {
@@ -64,9 +154,18 @@ function pointsOf(data: Reply, rows: readonly Row[], field: string, label: strin
     const cell = cellOf(row, field, label);
     const held = threeYear(instrumentsOf(data.market, row.issuer.key));
     const y = held ? marketText(held[measure], measure) : null;
-    if (!cell || cell.value === null || y === null) return [];
+    if (!cell || cell.value === null || y === null || !held) return [];
     return [
-      { key: row.issuer.key, name: row.issuer.name, x: cell.value, y, xUnit: cell.unit, yUnit: marketUnit(measure) },
+      {
+        key: row.issuer.key,
+        name: row.issuer.name,
+        x: cell.value,
+        y,
+        xUnit: cell.unit,
+        yUnit: marketUnit(measure),
+        fact: cell.fact,
+        held,
+      },
     ];
   });
   const cohort = groupStats(found.map((item) => ({ issuer: item.key, value: item.x, unit: item.xUnit, heading: label })));
@@ -83,7 +182,17 @@ const extent = (values: readonly Dec[]): [Dec, Dec] => {
   );
 };
 
-export function ScatterView({ data, rows }: { data: Reply; rows: readonly Row[] }) {
+export function ScatterView({
+  data,
+  rows,
+  depth = "compact",
+  selected = null,
+}: {
+  data: Reply;
+  rows: readonly Row[];
+  depth?: PanelDepth;
+  selected?: string | null;
+}) {
   const fields = dataFields(data).filter((item) => item.kind === "number");
   const [xField, setXField] = useState(fields.find((item) => item.id === F_NET)?.id ?? fields[0]?.id ?? "");
   const [measure, setMeasure] = useState<Measure>("dm");
@@ -99,6 +208,12 @@ export function ScatterView({ data, rows }: { data: Reply; rows: readonly Row[] 
     points.map(({ key, x, y }) => ({ key, x, y })),
     measure === "yield" ? "percent" : "bps",
   );
+  const trace = figureTrace("Scatter against DM", points.map((p) => p.fact), points.map((p) => p.held), {
+    measure,
+    readAt: data.market?.readAt ?? null,
+    names: { field: (id) => names.get(id) ?? id },
+  });
+  const parallel = depth === "detailed" ? parallelOf(data, rows) : null;
   const words = new Map(fit?.distances.map((item) => [item.key, item.words]));
   const xUnit = points[0]?.xUnit ?? "";
   const yUnit = points[0]?.yUnit ?? "";
@@ -155,7 +270,7 @@ export function ScatterView({ data, rows }: { data: Reply; rows: readonly Row[] 
   );
 
   return (
-    <section aria-label="Scatter" className="cs-cov-card flex flex-col gap-4">
+    <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-end gap-4">
         <label className="cs-cov-field">
           <span>Across</span>
@@ -207,6 +322,7 @@ export function ScatterView({ data, rows }: { data: Reply; rows: readonly Row[] 
           {rows.length > total ? `; ${String(rows.length - total)} missing a figure` : ""}
           {few ? `; a scatter needs ${NEEDS}` : ""}
         </p>
+        {points.length > 0 && <FigureSources trace={trace} />}
       </div>
       {points.length === 0 ? (
         <p className="text-text-secondary">No issuer in this group has both figures.</p>
@@ -299,6 +415,22 @@ export function ScatterView({ data, rows }: { data: Reply; rows: readonly Row[] 
           {table}
         </details>
       )}
-    </section>
+      {parallel && (
+        <ParallelCoordinates
+          title="Measures side by side"
+          axes={parallel.axes}
+          lines={parallel.lines}
+          selectedId={selected}
+          actions={
+            <FigureSources
+              trace={figureTrace("Measures side by side", parallel.facts, parallel.instruments, {
+                readAt: data.market?.readAt ?? null,
+                names: { field: (id) => names.get(id) ?? id },
+              })}
+            />
+          }
+        />
+      )}
+    </div>
   );
 }
