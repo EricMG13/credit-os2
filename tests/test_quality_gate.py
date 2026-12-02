@@ -1239,3 +1239,8 @@ def test_an_unsorted_import_block_with_no_changed_line_in_it_stays_out_of_scope(
     unsorted = "from os import (\n    path,\n    getcwd,\n)\n\nprint(getcwd, path)\n"
     after = unsorted + "print(1)\n"
     assert _import_findings(_repo(tmp_path), after, before=unsorted) == []
+
+
+def test_a_ruff_row_without_an_end_row_fails_loudly() -> None:
+    with pytest.raises(quality_gate.GateError, match="ruff"):
+        quality_gate._range_end({"location": {"row": 3}, "filename": "x.py"})

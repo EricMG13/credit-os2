@@ -99,6 +99,8 @@ def test_a_run_not_bound_to_its_live_executor_is_refused(case, tmp_path, entry, 
     assert str(refused.value) == message
 
 
+# The run_handoffs case proves acceptance by reaching the next failure (_pinned_inputs opening
+# northbridge-filing.txt); reordering the post-binding steps changes this, not the binding.
 @pytest.mark.parametrize(
     ("entry", "later"),
     [

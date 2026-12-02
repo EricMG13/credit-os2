@@ -157,6 +157,8 @@ def _tool_refusal(tools: object) -> str | None:
 def _single_tool_refusal(tool: object) -> str | None:
     if not isinstance(tool, dict):
         return "each tool must be an object"
+    if isinstance(tool.get("type"), (list, dict)):
+        return f"tool type {tool.get('type')!r} is not an approved local function"
     if tool.get("type") == "function":
         if not isinstance(tool.get("name"), str) or not tool["name"]:
             return "function tools must carry a name"

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from tools.dev_meter_gateway import GatewayConfig, handle_responses
+from tools.dev_meter_gateway import GatewayConfig, _refusal, handle_responses
 
 ROOT = Path(__file__).resolve().parents[1]
 LEDGER = ROOT / "tools" / "dev_ledger.py"
@@ -633,6 +633,20 @@ def test_hosted_tools_and_remote_media_are_refused(tmp_path: Path, extra: object
     assert status == 403
     assert not called
     assert ledgers(db) == []
+
+
+@pytest.mark.parametrize(
+    ("tool", "message"),
+    [
+        ({"type": ["function"]}, "tool type ['function'] is not an approved local function"),
+        ({"type": {"a": 1}}, "tool type {'a': 1} is not an approved local function"),
+        ({"name": "f"}, "tool type None is not an approved local function"),
+    ],
+)
+def test_a_non_string_tool_type_is_refused_not_a_crash(
+    tool: dict[str, object], message: str
+) -> None:
+    assert _refusal({"tools": [tool], "input": "x"}) == message
 
 
 def test_loopback_forward_requires_flag_and_loopback_host(monkeypatch: pytest.MonkeyPatch) -> None:

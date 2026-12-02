@@ -5,7 +5,7 @@ import { forecastMeasure } from "../forecastData";
 import { forwardPath, NET_LEVERAGE, unbased } from "../overview/stressData";
 import { withDraws } from "./draws";
 import { slotSections } from "./foundation/financialSlots";
-import { LeadParagraphs } from "./kit/leadParagraphs";
+import { LeadParagraphs } from "./kit/LeadParagraphs";
 import { drawsNothing } from "./read";
 import type { LeadProps, ModuleSlot } from "./types";
 

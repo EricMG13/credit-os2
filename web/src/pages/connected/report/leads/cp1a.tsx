@@ -10,7 +10,7 @@ import { businessMixTable } from "./businessMix";
 import { businessStructure } from "./businessStructureData";
 import { withDraws } from "./draws";
 import { slotSections } from "./foundation/financialSlots";
-import { LeadParagraphs } from "./kit/leadParagraphs";
+import { LeadParagraphs } from "./kit/LeadParagraphs";
 import { drawsNothing, eventsOf, leadHref, mapOf } from "./read";
 import type { LeadProps, ModuleSlot } from "./types";
 
