@@ -1,0 +1,46 @@
+"""q3inv: evidence.read_evidence accepts rows whose content EvidenceItem refuses.
+
+owners/cpdr._evidence_rows promises that a damaged evidence.json is the named
+WorkflowError("evidence_unrecorded"); read_evidence validates only that values are strings, so a
+row with a non-date `published`, a malformed `item_id` or a non-hex `sha256` passes the reader and
+then crashes cpdr._items with a raw ValueError / ValidationError. Offline; no network.
+"""
+
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+from deploy_workflow.owners import cpdr
+from deploy_workflow.research.evidence import EvidenceRecordInvalid, read_evidence
+
+GOOD = {
+    "item_id": "ev-1", "family": "f", "published": None, "locator": "l",
+    "sha256": "a" * 64, "retrieved": "2026-01-01T00:00:00Z", "path": "p",
+    "origin": "supplied", "url": None,
+}
+CASES = {
+    "published not a date": {"published": "not-a-date"},
+    "item_id not ev-N": {"item_id": "zzz"},
+    "sha256 not 64 hex": {"sha256": "xyz"},
+}
+bad = 0
+with tempfile.TemporaryDirectory() as tmp:
+    path = Path(tmp) / "evidence.json"
+    for name, patch in CASES.items():
+        path.write_text(json.dumps([{**GOOD, **patch}]), encoding="utf-8")
+        try:
+            rows = read_evidence(path)
+        except EvidenceRecordInvalid:
+            print(f"{name}: reader raised EvidenceRecordInvalid (expected)")
+            continue
+        try:
+            cpdr._items(rows)
+        except Exception as error:  # noqa: BLE001 - the probe reports the type
+            bad += 1
+            print(f"{name}: reader accepted; cpdr._items raised {type(error).__name__}; "
+                  "expected EvidenceRecordInvalid from the reader (-> evidence_unrecorded)")
+        else:
+            print(f"{name}: reader accepted and the consumer accepted")
+print("defect present" if bad else "fixed")
+sys.exit(1 if bad else 0)

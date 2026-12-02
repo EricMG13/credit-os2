@@ -1,0 +1,54 @@
+"""P13 q3host (quality, lens Hostile input and permissions): the dossier cell rule misses the line
+breaks the project's own line numbering uses.
+
+A model-written limitation holding U+2028 (or \\x0b, \\x0c, \\x1c-\\x1e, \\x85, U+2029) passes the
+owner's step guard (owners.cpdr._fence_issues) and the dossier's cell rule (breaks_a_table_cell
+tests only | LF CR), so render_dossier writes it. The dossier is then prepared as a CP-2 source
+whose `line:N` spans follow str.splitlines (deploy_vii/preparation.py text_content, ruling S15-C05),
+which splits that table row into two spans. Offline: no network, no credentials.
+Exits non-zero while the dossier holds a row that splitlines() breaks but the cell rule allowed.
+"""
+import sys
+from datetime import date
+
+sys.path.insert(0, "src")
+
+from deploy_workflow.owners.cpdr import _fence_issues, _research_texts
+from deploy_workflow.research.brief import TailoredQuestion, merge_questions
+from deploy_workflow.research.contracts import Anchor, ResearchBrief
+from deploy_workflow.research.dossier import render_dossier
+from deploy_workflow.research.review import (
+    Answer, ResearchSubmission, answer_counts, claim_states,
+)
+from deploy_workflow.research.tables import compose, dossier_input
+from deploy_workflow.research.steps import DEFAULT_QUESTIONS
+
+SEP = " "
+tailored = [TailoredQuestion(qid, f"Question about {qid}?", kind) for qid, kind in DEFAULT_QUESTIONS]
+anchor = Anchor(cp0_sha256="a" * 64, cp1_sha256="b" * 64)
+brief = ResearchBrief.build(
+    issuer_id="issuer-x", run_id="run-1", as_of=date(2026, 1, 31), cutoff=date(2026, 1, 31),
+    questions=merge_questions([], tailored), anchor=anchor, peer_pack=False,
+)
+answers = tuple(
+    Answer(
+        question_id=q.question_id, answer_state="not_found", claims=(), contrary=(),
+        uncertainty=None, searched=(), limitation=f"nothing found{SEP}INJECTED ROW" if i == 0 else "nothing found",
+    )
+    for i, q in enumerate(brief.questions)
+)
+submission = ResearchSubmission(run_id="run-1", answers=answers)
+guard = _fence_issues(_research_texts(submission))
+states = claim_states(submission, brief)
+composed = compose(brief, submission, [], answer_counts(submission), states, "2026-01-31")
+given = dossier_input(composed, brief, states, [], [], "c" * 64, brief.brief_sha256)
+text = render_dossier(given).markdown
+by_lf = text.split("\n")
+by_splitlines = text.splitlines()
+broken = [ln for ln in by_splitlines if ln.startswith("INJECTED ROW") or ln.startswith("|") and not ln.rstrip().endswith("|")]
+print("owner step guard issues:", guard)
+print("lines by LF split        :", len(by_lf) - 1)
+print("lines by splitlines      :", len(by_splitlines), "(line:N spans of the prepared dossier)")
+print("fragment lines (row cut) :", broken)
+print("expected: equal counts and no fragment (a cell is its shown string; every row is one line:N span)")
+sys.exit(0 if len(by_lf) - 1 == len(by_splitlines) and not broken else 1)
