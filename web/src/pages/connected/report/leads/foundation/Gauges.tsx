@@ -113,6 +113,21 @@ export const readFigure = (written: string, ratio: boolean) =>
       : written,
   );
 
+const WRITTEN_END = /\s\/\s(\d{4})(-\d{2}-\d{2})\s*$/;
+
+/**
+ * The period as the change rule reads it. A written " / <end date>" is the only evidence two
+ * periods are not a year apart (a changed year end), so the name alone stands for it only where
+ * both ends are written exactly a year apart; otherwise the label stays whole and no change is drawn.
+ */
+function namedFor(point: { period: string }, other: { period: string }) {
+  const [mine, theirs] = [WRITTEN_END.exec(point.period), WRITTEN_END.exec(other.period)];
+  if (!mine && !theirs) return point.period;
+  const apart =
+    mine && theirs && mine[2] === theirs[2] && Math.abs(Number(mine[1]) - Number(theirs[1])) === 1;
+  return apart ? writtenPeriodName(point.period) : point.period;
+}
+
 /**
  * The change: one year earlier on the same written basis and unit, else none (missing is never
  * zero). The module page and Overview's strip both draw it; `key` is the surface's tone key.
@@ -122,8 +137,8 @@ export function gaugeChange(latest: Point, prior: Point | undefined, key: string
   const [now, then] = [readFigure(latest.written, ratio), readFigure(prior.written, ratio)];
   if (now.kind !== "number" || then.kind !== "number") return null;
   const change = changeBetween(
-    { period: writtenPeriodName(prior.period), cell: then, unit: prior.unit },
-    { period: writtenPeriodName(latest.period), cell: now, unit: latest.unit },
+    { period: namedFor(prior, latest), cell: then, unit: prior.unit },
+    { period: namedFor(latest, prior), cell: now, unit: latest.unit },
   );
   if (change?.reading.kind !== "number" || change.sign === null) return null;
   const text = changeText(change.text, latest.unit, {
