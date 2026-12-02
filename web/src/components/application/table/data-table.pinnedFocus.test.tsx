@@ -97,3 +97,71 @@ it("brings a cell clear when focus lands on a link inside it", () => {
   });
   expect(cell.getBoundingClientRect().left).toBeGreaterThanOrEqual(PINNED_WIDTH);
 });
+
+/** Queues animation frames so a test runs them when react-aria's later scroll has happened. */
+function queueFrames() {
+  const queue = new Map<number, FrameRequestCallback>();
+  let next = 1;
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+    const id = next;
+    next += 1;
+    queue.set(id, callback);
+    return id;
+  });
+  vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+    queue.delete(id);
+  });
+  return () => {
+    const pending = [...queue.values()];
+    queue.clear();
+    pending.forEach((callback) => {
+      callback(0);
+    });
+  };
+}
+
+function renderSticky() {
+  render(
+    <div data-testid="scroller" style={{ overflowX: "auto" }}>
+      <DataTable stickyHeader label="Coverage" rowId={(r) => r.id} rows={rows} columns={columns} />
+    </div>,
+  );
+  const scroller = screen.getByTestId("scroller");
+  setWidths(scroller, 520, 300);
+  mockCells(scroller);
+  return scroller;
+}
+
+it("clears a cell that react-aria's later scroll covered after focus", () => {
+  const flush = queueFrames();
+  const scroller = renderSticky();
+  const cell = screen.getAllByRole("gridcell")[1];
+  if (!cell) throw new Error("no cell");
+  scroller.scrollLeft = 0;
+  act(() => {
+    cell.focus();
+  });
+  expect(scroller.scrollLeft).toBe(0);
+  scroller.scrollLeft = 250; // react-aria's scrollIntoView, after the focus event
+  expect(cell.getBoundingClientRect().left).toBeLessThan(PINNED_WIDTH);
+  flush();
+  expect(cell.getBoundingClientRect().left).toBeGreaterThanOrEqual(PINNED_WIDTH);
+});
+
+it("does not correct after focus has moved on before the frame", () => {
+  const flush = queueFrames();
+  const scroller = renderSticky();
+  const cells = screen.getAllByRole("gridcell");
+  const cell = cells[1];
+  const pinned = screen.getAllByRole("rowheader")[0];
+  if (!cell || !pinned) throw new Error("no cell");
+  act(() => {
+    cell.focus();
+  });
+  scroller.scrollLeft = 250;
+  act(() => {
+    pinned.focus();
+  });
+  flush();
+  expect(scroller.scrollLeft).toBe(250);
+});
