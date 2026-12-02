@@ -4,6 +4,19 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill T20b: check-render launches CI's browser; its spawned tests assert the exit code (`74bac9558`)
+
+`design/base` `4addd67c1` → `74bac9558` (coordinator landing fix). T20's tests 8 and 9 spawn `check-render.cjs`, which called
+bare `chromium.launch()`; CI installs `chrome msedge` only, so the child crashed (test 8 failed; test 9 passed on the crash).
+Test first (`a3fe87927`): the child's exit code is asserted (test 8 non-zero, test 9 zero); with an empty
+`PLAYWRIGHT_BROWSERS_PATH` both failed at `4addd67c1` on "Executable doesn't exist". Fix: check-render launches through
+`test-browser.cjs`'s `launchBrowser()` (Chrome, bundled Chromium, `CHROMIUM_PATH`/`CHROME_PATH`), which also gives cloud
+sessions a browser-path setting (S3 OI-7). Gates: the empty-browsers reproduction 0 (10 pass); `test:scripts` 0 (104
+pass); prettier 0; gitleaks 0.
+
+- T20b: agent=mx-scaffold fix-rounds=0 gates-first-pass=y (its forbidden `git checkout` was refused by the permission check; HEAD never moved).
+- Not verified: the bundled-Chromium and `CHROMIUM_PATH` fallbacks (this Mac used Chrome); CI until written.
+
 ## 2026-12-02 — Design grill T20 and D-7: check-render fixture status; plan amended for the L-S4b1 split (`956031c8d`)
 
 `design/base` `3a27adc57` → T20 (`5497fe031` test, `9eb0e1d1c` fix; coordinator landing fix, S6-Q39) and D-7 (docs,
@@ -16,7 +29,8 @@ gitleaks 0. D-7: `03-plan.md` §4 splits L-S4b1 into L-S4b1a (landed) and L-S4b1
 `screens.py` files to S6 (PC-Q3) and `StaleMark.tsx` to S6 (PC-Q5); §11 records the owner's T8 rounds. Repo rules 0.
 
 - T20: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. D-7: agent=mx-architect (Fable) docs.
-- Not verified: `status` combined with `--stress` or `--theme`; a proof-server run on `/connected/screens` (S6's render check covers it); CI until written.
+- CI: `checks.yml` run 46885343140 on `4addd67c1`: failure in `test:scripts` test 8: the spawned check-render called bare `chromium.launch()`, which needs Playwright's headless shell that CI does not install; test 9 passed vacuously. Fixed by T20b.
+- Not verified: `status` combined with `--stress` or `--theme`; a proof-server run on `/connected/screens` (S6's render check covers it).
 
 ## 2026-12-02 — Design grill L-S4b1-T8: one workbook budget and a 150,000-cell cap on the upload path (`407c2d31b`)
 
@@ -56,7 +70,8 @@ Medium (1,000-case fuzz: no unmatched-list change between reads, no FIGI stored 
 - S4-T5a2: agent=mx-feature fix-rounds=3 gates-first-pass=n (round 3 mx-autonomous then a fresh mx-feature, within the coordinator's approval; round 1's security gate flagged B608). model=sonnet effort=medium cost=subscription.
 - T19: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
 - Renamed L-S4b1a (coordinator correction C-L4b1-split): the plan's L-S4b1 also held T6 and T5b; they land next as L-S4b1b (D-7).
-- Not verified: the lone-surrogate refusal on this Mac (Linux CI covers it); browser and Impeccable (RvDesk is not on a route until T5b); multi-machine clock skew; the live OpenFIGI API; CI until written. "unrecorded": S4 did not log the first-pass result before its container restarted.
+- CI: `checks.yml` run 46880585732 on `33d04e6cb`: success.
+- Not verified: the lone-surrogate refusal on this Mac (Linux CI covers it); browser and Impeccable (RvDesk is not on a route until T5b); multi-machine clock skew; the live OpenFIGI API. "unrecorded": S4 did not log the first-pass result before its container restarted.
 
 ## 2026-12-02 — Design grill T17: check-render measures rotated SVG text at its real size (`0a147206b`)
 

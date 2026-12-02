@@ -20,12 +20,9 @@
 // Writes one full-page PNG per page and width, prints the failures, exits 1 if there are any.
 // It finds what a look would find; it does not replace looking at the PNGs.
 const path = require("node:path");
-// playwright is a web/ dependency; resolve it from there (CI installs web/ only).
-const { chromium } = require(
-  require.resolve("playwright", {
-    paths: [path.join(__dirname, "..", "..", "..", "web")],
-  }),
-);
+// The browser comes from test-browser.cjs: installed Chrome, then Playwright's bundled
+// Chromium, then the executable named by CHROMIUM_PATH or CHROME_PATH.
+const { launchBrowser } = require("./test-browser.cjs");
 const fs = require("node:fs");
 
 const ORIGIN = process.env.PREVIEW_ORIGIN || "http://127.0.0.1:8765";
@@ -308,7 +305,7 @@ async function check(browser, target, width, found) {
 async function main() {
   const found = options(process.argv.slice(2));
   fs.mkdirSync(found.out, { recursive: true });
-  const browser = await chromium.launch();
+  const browser = await launchBrowser();
   let failed = 0;
   for (const target of found.pages) {
     for (const width of found.widths) {
