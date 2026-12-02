@@ -15,10 +15,10 @@ from deploy_vii.financial_validation import records
 
 pack, review = _review(pro_forma_facility=False)
 book = review.books[0]
-obs = records(book, Observation)[0]
+obs = next(iter(records(book, Observation)))
 zero = obs.model_copy(update={"amount": Decimal("0.00")})
 cell = _observed(zero, book, outflow=True)
-a = str(cell.amount) if hasattr(cell, "amount") else str(cell[0])
+a = str(cell.value)
 b = str(_term("x", zero, outflow=True).amount)
 print(f"model_interface._observed: actual={a} expected=0.00")
 print(f"financial_reconciliation._term: actual={b} expected=0.00")

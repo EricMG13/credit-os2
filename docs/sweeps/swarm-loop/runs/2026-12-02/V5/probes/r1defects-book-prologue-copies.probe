@@ -1,0 +1,15 @@
+"""Structural: the 'validate review, round-trip, find book or raise Unknown financial book' prologue
+is written out in many entry points; the copies that skip the guard are the root of
+r1defects-unknown-book-escapes. Measured with grep; expected 1 shared helper (code-only)."""
+import pathlib, re, sys
+guard, bare = [], []
+for p in sorted(pathlib.Path("src/deploy_vii").glob("*.py")):
+    for n, line in enumerate(p.read_text().splitlines(), 1):
+        if "Unknown financial book" in line:
+            guard.append(f"{p.name}:{n}")
+        if re.search(r"next\(\s*\(?\s*\w+ for \w+ in review\.books if \w+\.book_id == book_id\s*\)?\s*\)", line):
+            bare.append(f"{p.name}:{n}")
+print("guarded copies (ValueError):", len(guard), guard)
+print("unguarded next(...) copies (StopIteration):", len(bare), bare)
+print("expected: 1 helper, 0 unguarded")
+sys.exit(1 if len(guard) > 1 or bare else 0)
