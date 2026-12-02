@@ -1,4 +1,6 @@
-// S6-B0 K5: small text on Coverage reads text-small-strong (plan §6 K5, §5.7; the lead widened the scan).
+// S6-B0 K5: small text on Coverage reads text-text-small-strong (plan §6 K5, §5.7; the lead widened the scan).
+// Only `text-text-small-strong` or `var(--color-text-small-strong)` count: the bare utility
+// `text-small-strong` is not a class the build generates (theme.css:359 lists text-text-small-strong).
 // Selectors and sources: styles/clean-sheet-coverage.css (the rules() reader is copied from
 // coverage/coverageCss.test.ts:11-20); `--color-text-small-strong` is defined at styles/theme.css:19.
 import { readFileSync, readdirSync } from "node:fs";
@@ -28,7 +30,9 @@ const SIX = [
 ];
 const FORBIDDEN_IN_CSS =
   /text-text-secondary|text-text-tertiary|--cs-ink-secondary|--color-text-secondary|--color-text-tertiary/u;
-const STRONG = /text-small-strong|var\(--color-text-small-strong\)/u;
+const STRONG = /text-text-small-strong|var\(--color-text-small-strong\)/u;
+// a whole class token `text-small-strong` (not the tail of `text-text-small-strong`)
+const BARE_STRONG = /(?<![\w-])text-small-strong(?![\w-])/u;
 
 /** Every non-test source of Coverage's page, panels and bento cards, as `path` relative to `connected/`. */
 function sources(): { file: string; lines: string[] }[] {
@@ -51,12 +55,54 @@ const ALWAYS_WEAK =
 // fontSize 12-14 as a JSX number, a quoted px string, or a style/CSS value
 const SMALL_FONT = /fontSize[=:]\s*\{?\s*["']?(?:1[234])(?:\.\d+)?(?:px)?["']?/u;
 
+/**
+ * Composed-constants heuristic (per file): collect top-level `const NAME = "..."` strings. For each
+ * `cx(...)` call or `className={...}` expression, take the identifiers in it; if one constant among
+ * them holds a 12-14 px size class and a constant among them holds a weak colour class, flag the
+ * call's line. (The size and colour may sit in different constants, as StripPopover's BUTTON and OFF did.)
+ */
+function composed(file: string, lines: string[]): string[] {
+  const text = lines.join("\n");
+  const consts = new Map<string, string>();
+  for (const m of text.matchAll(
+    /^const\s+(\w+)\s*(?::[^=\n]+)?=\s*(["'])((?:(?!\2)[^\\\n]|\\.)*)\2/gmu,
+  )) {
+    consts.set(m[1] ?? "", m[3] ?? "");
+  }
+  const found: string[] = [];
+  for (const start of text.matchAll(/\bcx\(|className=\{/gu)) {
+    const open = start.index + start[0].length;
+    let depth = 1;
+    let at = open;
+    for (; at < text.length && depth > 0; at += 1) {
+      const ch = text[at];
+      if (ch === "(" || ch === "{") depth += 1;
+      else if (ch === ")" || ch === "}") depth -= 1;
+    }
+    const names = [...text.slice(open, at).matchAll(/\b[A-Za-z_]\w*\b/gu)].map((n) => n[0]);
+    const bodies = names.filter((n) => consts.has(n)).map((n) => consts.get(n) ?? "");
+    if (bodies.some((b) => SMALL_CLASS.test(b)) && bodies.some((b) => WEAK_CLASS.test(b))) {
+      const line = text.slice(0, start.index).split("\n").length;
+      found.push(
+        `${file}:${String(line)} composes a small-size constant with a weak-colour constant`,
+      );
+    }
+  }
+  return found;
+}
+
 /** Each offending site as `file:line`, with the reason. */
 function offences(): string[] {
   const found: string[] = [];
   for (const { file, lines } of sources()) {
+    found.push(...new Set(composed(file, lines)));
     lines.forEach((line, at) => {
       const site = `${file}:${String(at + 1)}`;
+      if (BARE_STRONG.test(line)) {
+        found.push(
+          `${site} uses the bare class text-small-strong; the class is text-text-small-strong`,
+        );
+      }
       if (ALWAYS_WEAK.test(line)) found.push(`${site} uses a weak text colour for fill or style`);
       // one string literal holding both a small size and a weak colour
       for (const literal of line.matchAll(/(["'`])((?:(?!\1)[^\\\n]|\\.)*)\1/gu)) {
@@ -82,7 +128,7 @@ describe("small text answer key", () => {
     }
   });
 
-  it("(a) the first four resolve to text-small-strong", () => {
+  it("(a) the first four resolve to text-text-small-strong", () => {
     for (const selector of SIX.slice(0, 4)) expect(rules(selector), selector).toMatch(STRONG);
   });
 
