@@ -177,6 +177,18 @@ it("draws no covenant element when no covenant test is written (§1.9.6)", () =>
   expect(screen.queryByText("Covenant test")).toBeNull();
 });
 
+it.each([
+  ["only a percent row", [["Liquidity", "20", "25", "5%", "Passes at or above", "%", ""]]],
+  [
+    "no threshold written",
+    [["Net leverage", "Not supplied: not stated", "4.70", "", "Passes at or below", "x", ""]],
+  ],
+])("draws no covenant element when the table has no drawable test: %s (§1.9.6)", (_name, rows) => {
+  const { container } = render(<OverviewCreditGauges {...rowProps([legal(rows)])} />);
+  expect(container.querySelector("[data-covenant]")).toBeNull();
+  expect(screen.queryByText("Covenant test")).toBeNull();
+});
+
 it("names the covenant dot as the tile dots are named, from the exact headroom, in the kit tooltip", () => {
   // Headroom 0.30x on a 5.00x limit is 6% of the limit: warm, band 5%-15% (hand-worked).
   render(
