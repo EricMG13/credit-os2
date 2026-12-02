@@ -283,7 +283,9 @@ def _block(text: str, source: str = "CP-2G") -> str:
 def coverage_periods(text: str) -> tuple[str, ...]:
     """The first two fiscal years as stated in the CP-2G inputs block, including a declined run."""
     try:
-        raw = json_object(_block(text))
+        block = _block(text)
+        json.loads(block, object_pairs_hook=_unique_forecast_keys)
+        raw = json_object(block)
     except ValueError:
         return ()
     years = None if raw is None else raw.get("years")
@@ -871,10 +873,9 @@ def _stated_block(
     document = json_object(block)
     if document is None:
         raise ValueError(f"{source}: the forecast inputs block is not a bounded JSON object")
+    json.loads(block, object_pairs_hook=_unique_forecast_keys)
     _declined(document, source)
     _check_written_contract(document, source, require_lines)
-    if document.get("forecast_lines") is not None:
-        json.loads(block, object_pairs_hook=_unique_forecast_keys)
     stated = _to_millions(document, source)
     try:
         inputs = ForecastInputs.model_validate_json(exact_json(document))
