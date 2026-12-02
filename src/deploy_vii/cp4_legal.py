@@ -310,19 +310,68 @@ def _decimal(text: str) -> Decimal:
     return Decimal(text.replace(",", ""))
 
 
-# A digit, one space, then a point and digit ("5 .0x") or a three-digit group ("1 000x"): the
-# number may be split by the space, and neither reading is the clause's, so none is given.
-_SPLIT = re.compile(r"[0-9] (?:\.[0-9]|[0-9]{3}(?![0-9]|[.,][0-9]))")
+# A threshold number is split, or its point is a lookalike, when a digit, a point or a non-ASCII
+# digit stands against it ("4. 50", "5 .0x", "4\u00b750", "\u0664.50"): neither reading is the
+# clause's, so none is given. A reference ("Schedule 1 100%") before the digits is no split.
+_POINTS = "\u00b7\u2024\uff0e\u066b\u066c"
+_BLANK = "\u3164\u2800"
+_REFERENCE = re.compile(
+    r"(?:section|clause|article|schedule|paragraph|part|annex|appendix"
+    r"|exhibit|item|note|no)\.?\s*[0-9][0-9.,\s]*$",
+    re.IGNORECASE,
+)
+_TRAILING_SPLIT = re.compile(rf"[.{_POINTS}]\s*[0-9]")
+_SPLIT_REASON = "a number in it is split by a space and cannot be read; quote it unbroken"
+_LOOKALIKE_REASON = "a number in it has a digit or point other than 0-9 and . and cannot be read"
+
+
+def _is_blank(char: str) -> bool:
+    return char in _BLANK or char.isspace() or unicodedata.category(char) in ("Zs", "Cc", "Cf")
+
+
+def _unreadable_number(plain: str, start: int, stop: int) -> str | None:
+    """The reason the number `plain[start:stop]` is split or has a lookalike neighbour, if so."""
+    kept = plain[:start]
+    while kept and _is_blank(kept[-1]):
+        kept = kept[:-1]
+    gap, prior, after = len(kept) < start, kept[-1:], plain[stop : stop + 1]
+    # A run of marks ("Ratio\u00b7\u00b7\u00b74 to 1") is a leader; one after a digit is a point.
+    leader = prior in _POINTS and not kept[-2:-1].isdigit()
+    for char, ok in ((after, False), ("" if gap else prior, leader)):
+        if char and not ok and (char in _POINTS or (char.isdigit() and not char.isascii())):
+            return _LOOKALIKE_REASON
+    if gap and re.search(r"(?<!\d)\d{1,3}$", kept) and not _REFERENCE.search(kept):
+        return _SPLIT_REASON
+    point = prior != "" and (prior == "." or prior in _POINTS)
+    if gap and point and "." not in plain[start:stop] and kept[-2:-1].isdigit():
+        return _SPLIT_REASON
+    return None
+
+
+def _split_reason(plain: str, unit: str) -> str | None:
+    patterns = {"multiple": ((_RATIO, (1, 2, 3)), (_TIMES, (1,))), "percent": ((_PERCENT, (1,)),)}
+    for pattern, groups in patterns.get(unit, ()):
+        for match in pattern.finditer(plain):
+            for group in groups:
+                if match[group] and (why := _unreadable_number(plain, *match.span(group))):
+                    return why
+            denominator = (match[2] or match[3] or ".") if pattern is _RATIO else "."
+            if "." not in denominator and _TRAILING_SPLIT.match(plain, match.end()):
+                return _SPLIT_REASON  # "1. 50": the denominator's decimal part is cut off
+    return None
 
 
 def _threshold_values(plain: str, unit: str) -> tuple[list[Decimal], str | None]:
     """Every multiple or percent threshold a normalised text writes, in order, and the reason
     one of them cannot be read (a ratio to other than one, a fractional percentage, a number
-    split by a space). Format characters (category Cf: zero-width space, BOM, word joiner) are
-    invisible in the clause and removed first, so they never split a number."""
-    plain = " ".join("".join(c for c in plain if unicodedata.category(c) != "Cf").split())
-    if unit in ("multiple", "percent") and _SPLIT.search(plain):
-        return [], "a number in it is split by a space and cannot be read; quote it unbroken"
+    split by a space or beside a lookalike digit or point). Format characters and combining
+    marks (categories Cf, Mn, Me: zero-width space, BOM, word joiner) are invisible in the
+    clause and removed first, so they never split a number."""
+    plain = " ".join(
+        "".join(c for c in plain if unicodedata.category(c) not in ("Cf", "Mn", "Me")).split()
+    )
+    if reason := _split_reason(plain, unit):
+        return [], reason
     plain = _LEADER.sub(" ", plain)
     values: list[Decimal] = []
     issue: str | None = None
@@ -669,7 +718,9 @@ def _schedule_issues(
         return [f"{found} its governing quote states"]
     issues: list[str] = []
     for quote in stating:
-        stated, _ = _threshold_values(_sentence_context(quote, sources), unit)
+        stated, reason = _threshold_values(_sentence_context(quote, sources), unit)
+        if reason is not None:
+            issues.append(f"{path}: the governing text around threshold_text {reason}")
         if len(set(stated)) > 1:
             listed = ", ".join(str(value) for value in dict.fromkeys(stated))
             issues.append(
