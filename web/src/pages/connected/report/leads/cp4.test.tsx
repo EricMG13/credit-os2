@@ -377,12 +377,89 @@ it("draws each edge type as its own pastel connector in the Structure card", () 
     .getAllByRole("listitem")
     .map((item) => item.textContent);
   expect(links).toEqual([
-    "Synthetic AOwnershipSynthetic B",
-    "Synthetic APayment rankSynthetic B",
-    "Synthetic BSecurity rankSynthetic C",
+    "Synthetic AOwnershipSynthetic BSynthetic link", // G-13 round 3
+    "Synthetic APayment rankSynthetic BSynthetic link", // G-13 round 3
+    "Synthetic BSecurity rankSynthetic CSecond link", // G-13 round 3
   ]);
   const roles = ["Ownership", "Payment rank", "Security rank"].map(
     (word) => within(chain).getByText(word).parentElement?.className,
   );
   expect(new Set(roles).size).toBe(3);
+});
+
+// G-13 round 3: the Structure card draws each link's Relationship, and claims map sections by the
+// rows it drew.
+const structureSlot = (made: ReturnType<typeof synthetic>) =>
+  LegalLead.slots?.find(({ id }) => id === "structure")?.read(leadProps(made));
+
+it("draws each link's Relationship words after the To part", () => {
+  render(legalPage(synthetic()));
+  const card = regionNamed("Structure");
+  const chain = within(card).getByRole("list", { name: "Entity chain" });
+  expect(
+    within(chain)
+      .getAllByRole("listitem")
+      .map((item) => item.textContent),
+  ).toEqual([
+    "Synthetic AOwnershipSynthetic BSynthetic link",
+    "Synthetic APayment rankSynthetic BSynthetic link",
+  ]);
+  expect(within(card).getAllByText("Synthetic link")).toHaveLength(2);
+});
+
+it("gives each stated link row a trace control to its own line", () => {
+  const made = synthetic();
+  render(legalPage(made));
+  const chain = within(regionNamed("Structure")).getByRole("list", { name: "Entity chain" });
+  const lines = within(chain)
+    .getAllByRole("listitem")
+    .map((item) => within(item).getAllByRole("link"));
+  for (const links of lines) expect(links).toHaveLength(1);
+  const hrefs = lines.map(([link]) => link?.getAttribute("href"));
+  expect(new Set(hrefs).size).toBe(2);
+});
+
+it("draws a dash with the reason for a Not supplied Relationship and marks the card gap", () => {
+  const made = synthetic();
+  const table = made.sections
+    .flatMap((section) => section.blocks)
+    .find((block) => block.type === "table" && block.headers.includes("Edge type"));
+  if (table?.type !== "table") throw new Error("no map table");
+  const [row] = table.rows;
+  if (!row) throw new Error("no row");
+  row.cells[1] = "Not supplied: terms not read";
+  render(legalPage(made));
+  const chain = within(regionNamed("Structure")).getByRole("list", { name: "Entity chain" });
+  const [item] = within(chain).getAllByRole("listitem");
+  expect(item?.textContent).toContain("–");
+  expect(item?.textContent).not.toContain("terms not read");
+  expect(
+    within(item as HTMLElement)
+      .getAllByRole("button")
+      .some((button) => /terms not read/.test(button.getAttribute("aria-label") ?? "")),
+  ).toBe(true);
+  expect(structureSlot(made)?.indicator).toBe("gap");
+});
+
+it("does not claim a map section whose table lacks the Edge type column", () => {
+  const made = synthetic();
+  const proof = structureSlot(made)?.sectionLines ?? [];
+  const maps = made.sections.filter(({ heading }) => heading.startsWith("Map: "));
+  expect(maps.length).toBeGreaterThanOrEqual(2);
+  for (const { line } of maps) expect(proof).toContain(line);
+  const stray = {
+    heading: "Map: legal entities",
+    level: 3,
+    line: 888,
+    blocks: [
+      {
+        type: "table" as const,
+        line: 889,
+        headers: ["From", "Relationship", "To"],
+        rows: [{ line: 890, cells: ["Synthetic A", "Synthetic link", "Synthetic B"] }],
+      },
+    ],
+  };
+  made.sections.push(stray);
+  expect(structureSlot(made)?.sectionLines).not.toContain(stray.line);
 });
