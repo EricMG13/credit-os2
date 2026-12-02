@@ -158,3 +158,30 @@ Plain summary: four structural passes over the CP-1 owner files found five real 
 behaviour: the forecast's operand filter now has one source shared by acceptance and publication, cp1d reads cp1c's Basis vocabulary
 instead of copying it, and a dead property and three needless function-level imports are gone. The fifth (shared validator helpers) and
 four boundary items belong to other sections; four items need an owner decision.
+
+## Kind 3: optimization — Clean
+
+Run on the final refactored tree `45e8ede7f`, one finder measuring at a time (CONTRACT §5: K=5 isolated runs after 1 warm-up, median and
+IQR; timed acceptance >= 10% median (15% test critical path) AND >= 2x the larger IQR; deterministic >= 15% on a hot path, 2 identical runs).
+
+| Lens | Baseline | Result |
+|---|---|---|
+| Test critical path | own+importers 1172 tests 20.60 s; test_cpos_launch 1140 tests 258.9 s (single runs); owned code 0.39 s of 86.65 s profiled (0.45%) | no candidate (15% out of reach from owned files; hot spots are in model/redact.py, handoff_delivery.py, test helpers) |
+| Offline latency, work counts | cp1_issues median 2.358 ms IQR 0.106; money_unit 0.112 ms IQR 0.001 | `_table` re-parsed 20x for 6 headings; trial memo 8.3% (< 10%, < 2x IQR): rejected |
+| Memory (+ forecast latency) | model_files(history=True) 4.896 ms IQR 0.041, peak 162.8 KB; history 1.405 ms; reported_forecast_years 0.778 ms | memory: none (< 15% movable). O-01 found: 10 table parses of one CP-1 text per model_files call |
+| CONFIRM (final tree) | see rounds.md | owned: none; O-02 cross-section (method_scripts_cp1c.py) |
+
+O-01 (fixed, 20dcc67bc + c118cea22): `_check_base` and `model_files` parse CP-1's tables once (explicit argument, no module cache); public
+`parse` keeps its signature, the shared tables go through private `_parse`. Before → after (om-ab, same fixture, two interleaved rounds):
+model_files(history=False) 3.076 (IQR 0.084) / 3.089 (0.062) → 1.850 (0.074) / 2.266 (0.021) ms; history=True 4.605 (0.136) / 4.984
+(0.124) → 3.455 (0.189) / 3.334 (0.303) ms; confirm-round re-measure 1.897 / 3.268 ms. Score impact 3 x confidence 3 / risk 2 = 4.5.
+Guard: tests/test_sweep_p02_forecast_parse_once.py counts `_tables` and `reader_passages` calls (<= 1) and pins hand-derived published
+values; no wall-clock assertion. Not on the test critical path (a few ms per call beside ~250 s launch tests).
+
+Ledger line:
+- O-01 agent=mx-feature fix-rounds=2 gates-first-pass=n (first gate run: 100 findings, all in RUN measurement helpers committed as .py;
+  renamed to .probe-lib in e41e8dac2, and the probe's loader path followed; product lines were clean)
+
+Plain summary: the CP-1 owner code is a tiny share of test and run time. One real saving was in reach: publishing the forecast model parsed
+the same CP-1 tables once per base operand; it now parses them once, which roughly halves model_files time with identical output. The
+adversarial review of that change also surfaced a pre-existing Low (Q-19), left open with its one-line fix recorded.
