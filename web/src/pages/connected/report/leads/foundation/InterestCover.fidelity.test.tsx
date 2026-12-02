@@ -103,8 +103,15 @@ it.each([
     ).toEqual(["3x", "5x"]);
     expect(interestCover(input)?.change?.text ?? null).toBe(compared ? "2" : null);
     expect(tile.querySelector('[data-part="change"]')?.textContent ?? null).toBe(
-      compared ? "FY2024 to FY2025: +2x" : null,
+      compared ? "FY2024 to FY2025: +2x" : null, // G-7
     );
+    // G-7, C-S3-5: the badge's name carries direction and tone.
+    expect(
+      tile.querySelector('[data-part="change"] [role=img]')?.getAttribute("aria-label") ?? null,
+    ).toBe(compared ? "rose 2x, better" : null);
+    expect(
+      tile.querySelector('[data-part="change"] [role=img]')?.getAttribute("data-tone") ?? null,
+    ).toBe(compared ? "better" : null);
     expect(tile.querySelectorAll('[data-part="link"]')).toHaveLength(compared ? 1 : 0);
     expect(within(tile).getByRole("link", { name: /Source for interest cover/ })).toBeVisible();
 
@@ -184,7 +191,7 @@ it.each([
       [...cover.querySelectorAll('[data-part="value"]')].map((node) => node.textContent),
     ).toEqual(["3x", "5x"]);
     expect(cover.querySelector('[data-part="change"]')?.textContent ?? null).toBe(
-      compared ? "FY2024 to FY2025: +2x" : null,
+      compared ? "FY2024 to FY2025: +2x" : null, // G-7
     );
     expect(cover.querySelectorAll('[data-part="link"]')).toHaveLength(compared ? 1 : 0);
     expect(within(cover).getByRole("link", { name: /Source for interest cover/ })).toBeVisible();

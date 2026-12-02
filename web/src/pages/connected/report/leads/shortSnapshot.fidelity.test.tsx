@@ -107,6 +107,9 @@ describe("Short Snapshot fidelity to the synthetic key-figure table", () => {
       expect(within(tile).getByText(`from $100m in ${prior}`, { exact: false })).toBeVisible();
       // Spec 1.2: a money change is drawn as growth (20 on a base of 100 is +20.0%), YoY for periods a year apart, never the amount (the amount stays in the pane). The word is the DESIGN.md direction table's (revenue: higher is better).
       expect(tile.querySelector("[data-part=change]")?.textContent).toBe("+20.0% YoY"); // G-7
+      expect(tile.querySelector("[data-part=change] [role=img]")).toHaveAccessibleName(
+        "rose 20.0% year on year, better",
+      ); // G-7, C-S3-5
       expect(tile.textContent).not.toContain("Annual p.");
       expect(tile.textContent).not.toContain("10-K");
       fireEvent.click(

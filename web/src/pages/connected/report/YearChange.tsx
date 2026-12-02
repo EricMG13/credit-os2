@@ -1,6 +1,6 @@
 import { DeltaBadge } from "@/components/kit/DeltaBadge";
 import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
-import { changeText, movedColour } from "../signal";
+import { changeSign, changeText, tone } from "../signal";
 
 /** A dated comparison as one badge: the arrow is the direction, the tint the better or worse tone, the name says both in words. */
 export function YearChange({
@@ -22,12 +22,14 @@ export function YearChange({
 }) {
   const text = changeText(change, unit, { priorPeriod: prior, currentPeriod, priorValue });
   if (!text) return null;
-  const { tone, direction } = movedColour(metricKey, change, current, priorValue);
-  // A readable change with no direction is a zero change.
-  const sign = direction === "up" ? 1 : direction === "down" ? -1 : 0;
+  const sign = changeSign(change);
+  // A change whose sign cannot be read is drawn as its text alone: no arrow, no tone, never "unchanged".
+  if (sign === null) return <p className="cs-num min-w-0 text-caption tabular-nums">{text}</p>;
   return (
     <p className="cs-num flex min-w-0 flex-wrap items-center gap-x-1">
-      <DeltaBadge {...deltaBadgeProps({ text, sign, tone })} />
+      <DeltaBadge
+        {...deltaBadgeProps({ text, sign, tone: tone(metricKey, change, current, priorValue) })}
+      />
     </p>
   );
 }

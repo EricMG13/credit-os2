@@ -410,6 +410,10 @@ it("keeps fiscal end dates comparable and qualifiers visible, while refusing a s
   const mix = within(regionNamed("Revenue mix")); // G-6
   expect(mix.getAllByText("≈£12m")).toHaveLength(2);
   expect(mix.getAllByText("≈+20.0% YoY")).toHaveLength(2);
+  // G-7, C-S3-5: the name carries direction, tone and the approximation, with no "≈" symbol.
+  expect(
+    mix.getAllByRole("img", { name: "approximately rose 20.0% year on year, better" }),
+  ).toHaveLength(2);
   expect(
     mix.getByRole("region", { name: "Revenue by end market" }).querySelector("circle"),
   ).toBeNull();
