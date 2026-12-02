@@ -577,12 +577,12 @@ def test_run_repo_checks_on_handoffs_passes_bytes_upstream(
     real_record = ocr_benchmark_compare.method_scripts.record
 
     def spy_record(
-        module: str, raw: bytes, upstream: dict[str, bytes] | None = None
+        module: str, raw: bytes, upstream: dict[str, bytes] | None = None, **kwargs: Any
     ) -> dict[str, Any] | None:
         assert isinstance(raw, bytes)
         assert upstream is not None and all(isinstance(v, bytes) for v in upstream.values())
         seen.append((module, type(raw), {k: type(v) for k, v in upstream.items()}))
-        return real_record(module, raw, upstream)
+        return real_record(module, raw, upstream, **kwargs)
 
     monkeypatch.setattr(ocr_benchmark_compare.method_scripts, "record", spy_record)
 
