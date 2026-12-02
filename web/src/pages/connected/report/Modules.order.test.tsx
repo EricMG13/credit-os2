@@ -363,7 +363,7 @@ it("keeps the Liquidity limitations in the header drawer and the written view in
   expect(screen.queryByRole("region", { name: "Limitations of this module" })).toBeNull();
   fireEvent.click(
     within(screen.getByRole("region", { name: "Credit analysis" })).getByRole("button", {
-      name: /^Sources · \d+ gaps?$/,
+      name: "Sources · 1 limitation",
     }),
   );
   expect(within(screen.getByRole("dialog")).getByText(/Limitations says so/)).toBeVisible();

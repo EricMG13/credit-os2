@@ -223,7 +223,7 @@ function GapLedger({ run, items }: { run: PublishedRun; items: RegisterGapRow[] 
  * nothing else of the view). A run record without a module table (a bare test fixture, never a
  * published run) has no run order to read them by: the caller then lists no limitation rows.
  */
-export function limitationSource(entries: OutputEntry[], run: PublishedRun) {
+function limitationSource(entries: OutputEntry[], run: PublishedRun) {
   const hasModuleTable = (run as Partial<PublishedRun>).modules !== undefined;
   return hasModuleTable ? { view: { entries } as ReportView, run } : undefined;
 }

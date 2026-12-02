@@ -19,12 +19,13 @@ import {
   evidencePath,
   readerText,
   type OutputEntry,
+  type PublishedRun,
   type Section,
   type Table,
 } from "../publishedReport";
-import { traceKey } from "../reportView";
+import { traceKey, type ReportView } from "../reportView";
 import { richParts } from "../richText";
-import type { GapReaderRow } from "./gapReader";
+import { readGaps, type GapReaderRow } from "./gapReader";
 import { labelText, readableWords } from "./overview/notes";
 import { GapNote, Tile } from "./overview/Tile";
 import { stageOf } from "./stageNumber";
@@ -486,6 +487,18 @@ function HeaderBottom({
   ) : null;
 }
 
+/**
+ * The reader's rows for one module, from the entry alone (unfilled slots excluded; a caller that
+ * holds the slots passes its own rows to `ModuleHeader`). The reader reads a run's limitations from
+ * the view's entries and the run's module table, so a one-module run record and view stand in:
+ * the module is the only one its limitation read omits or orders against.
+ */
+export function headerGapRows(entry: OutputEntry, moduleId: string, pathway?: string | null) {
+  const run = { pathway, modules: { [moduleId]: {} } } as unknown as PublishedRun;
+  const view = { entries: [entry] } as unknown as ReportView;
+  return readGaps([entry], { module: moduleId, limitations: { view, run } });
+}
+
 function TitleRow({ module }: { module: FrameModule }) {
   const blocked = module.state === "Not assessable";
   return (
@@ -581,6 +594,8 @@ export function ModuleHeader({
 }) {
   const blocked = module.state === "Not assessable";
   const stage = stageLine(module);
+  // `gapRows`, when given, wins; otherwise the module's own reader rows (no unfilled slots).
+  const rows = gapRows ?? (entry ? headerGapRows(entry, module.id, pathway) : undefined);
   return (
     <Tile
       span={12}
@@ -592,7 +607,7 @@ export function ModuleHeader({
           <TitleRow module={module} />
           {stage && <p className="text-small text-text-tertiary">{stage}</p>}
           {entry && basis && <BasisLine basis={basis} entry={entry} folder={folder} />}
-          {gapRows && <ModuleSourceIcon rows={gapRows} moduleId={module.id} />}
+          {rows && <ModuleSourceIcon rows={rows} moduleId={module.id} />}
           {about}
         </div>
         {confidence && (
@@ -970,6 +985,8 @@ export function ModuleLimitations({
   folder: string;
   span: 8 | 12;
   pathway?: string | null;
+  /** No longer drawn (G-8): the row is a reader row. Kept optional so S3's mount still compiles; S3 drops it. */
+  summaryLimitation?: { text: string; line: number };
 }) {
   const tables = (section?.blocks ?? []).filter((block): block is Table => block.type === "table");
   const written = (section?.blocks ?? []).some((block) => block.type === "text" && readable(block));
