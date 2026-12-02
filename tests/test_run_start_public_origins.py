@@ -6,7 +6,9 @@ tests/public_filings_fixtures.py; expected values are written by hand.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import http.client
 import io
 import json
 import shutil
@@ -1263,8 +1265,8 @@ def test_c1_two_carries_on_one_draft_never_interleave(served, monkeypatch):
 
 
 def test_c1_a_carry_that_copies_a_file_whose_record_another_carry_keeps_removes_it(served):
-    """Carry A has written its record (and not yet copied); carry B copies its same-named file
-    first: B is refused and the file is removed, so no copy stays without a matching record."""
+    """Carry A holds the draft (its record written, not yet copied); carry B onto the same draft
+    is refused before it copies anything, so no copy stays without a matching record."""
     layout = served.watcher.layout
     run_a, run_b = _run_a(served), _run_with_other_rates(served)
     draft = _bare_draft(served)
@@ -1274,3 +1276,181 @@ def test_c1_a_carry_that_copies_a_file_whose_record_another_carry_keeps_removes_
     assert (reply.status, reply.json()["error"]) == (400, COPY_FAILED)
     assert RATES not in _held(layout, draft)
     assert _recorded_names(layout, draft) == {RATES}  # A's record, for A's copy to come
+
+
+# --- S3-1 C1 root fix: one carry per draft at a time ---
+
+
+def _observe(layout, sid):
+    """(RATES present in the draft, RATES held under a record for its bytes)."""
+    files = submissions.files_folder(layout, sid)
+    manifest = public_origin.read_file(files.parent / public_sources.MANIFEST)
+    held = RATES in {r.name for r in public_origin.file_held(manifest, files)}
+    return RATES in _held(layout, sid), held
+
+
+C1_ORDERS = [
+    "a_copies_first",
+    "a_first_carried_write_fails",
+    "b_copies_first",
+    "b_first_remove_fails",
+]
+
+
+class _TwoCarries:
+    """Carry A (run A) and carry B (run B, same rate file name, other bytes) onto one draft, ordered
+    by events (each wait capped at 20 s): who copies first, and which step fails."""
+
+    def __init__(self, served, monkeypatch, order):
+        self.served, self.mp, self.order = served, monkeypatch, order
+        self.run_a, self.run_b = _run_a(served), _run_with_other_rates(served)
+        self.draft = _bare_draft(served)
+        self.layout = served.watcher.layout
+        self.real = SimpleNamespace(
+            records=public_sources.carry_records,
+            carried=public_sources.carried,
+            carry=submissions.carry,
+            remove=submissions.remove_file,
+        )
+        self.b_step, self.release_b, self.b_done = (threading.Event() for _ in range(3))
+        self.got: dict[str, Any] = {}
+        self.seen: list[tuple[Any, ...]] = []
+        self.thread = threading.Thread(target=self.carry_b, daemon=True)
+
+    def window(self, label):
+        present, held = _observe(self.layout, self.draft)
+        error, run_new = _summary_then_submit(self.served, self.draft, "2026-11-20")
+        lost = _run_without_record(self.served, run_new) if run_new else None
+        self.seen.append((label, present, held, error, run_new, lost))
+
+    def carry_b(self):
+        failing = self.order == "b_first_remove_fails"
+        if failing:
+            self.mp.setattr(submissions, "remove_file", self.failing_remove)
+        try:
+            self.got["b"] = self.post(self.run_b)
+        finally:
+            if failing:
+                self.mp.setattr(submissions, "remove_file", self.real.remove)
+            self.b_step.set()
+            self.b_done.set()
+
+    @staticmethod
+    def failing_remove(lay, sid, name):
+        raise OSError("busy")
+
+    def post(self, run):
+        return self.served.call("POST", f"/api/submissions/{self.draft}/carry", {"run": run})
+
+    def records(self, lay, sid, run_id, names, stuck):
+        self.real.records(lay, sid, run_id, names, stuck)
+        a_first = self.order.startswith("a_")
+        if run_id == self.run_b and a_first:
+            self.b_step.set()
+            self.release_b.wait(20)  # B copies only after A's whole carry
+        elif run_id == self.run_a:
+            self.thread.start()
+            assert (self.b_step if a_first else self.b_done).wait(20)
+
+    def carry(self, lay, sid, source, *rest):
+        result = self.real.carry(lay, sid, source, *rest)
+        if self.run_b in str(source) and self.order.startswith("b_"):
+            self.window("after B's copies")
+        return result
+
+    def carried(self, lay, sid, run_id):
+        if run_id != self.run_a:
+            return self.real.carried(lay, sid, run_id)
+        if self.order == "a_copies_first" and not self.seen:
+            self.window("after A's copies")
+        if self.order != "a_first_carried_write_fails":
+            return self.real.carried(lay, sid, run_id)
+        real_write = public_origin.write_atomic
+
+        def write(path, data):
+            if path.name == public_sources.MANIFEST:
+                raise OSError("disk full")
+            real_write(path, data)
+
+        self.mp.setattr(public_origin, "write_atomic", write)
+        try:
+            return self.real.carried(lay, sid, run_id)
+        finally:
+            self.mp.setattr(public_origin, "write_atomic", real_write)
+
+    def run(self):
+        self.mp.setattr(public_sources, "carry_records", self.records)
+        self.mp.setattr(public_sources, "carried", self.carried)
+        self.mp.setattr(submissions, "carry", self.carry)
+        self.got["a"] = self.post(self.run_a)
+        self.release_b.set()
+        self.thread.join(30)
+        sealed = any(s[4] for s in self.seen)  # a run was made in the window: the draft is gone
+        end = None if sealed else _observe(self.layout, self.draft)
+        if not sealed:
+            self.window("after both")
+        return end
+
+
+@pytest.mark.parametrize("order", C1_ORDERS)
+def test_c1_two_carries_on_one_name_leave_the_file_under_its_record(served, monkeypatch, order):
+    """Two overlapping carries (runs A and B, same name, other bytes, each with a complete record)
+    in every order: a present rate file always has a matching record, the 2026-11-20 summary is
+    refused, no run holds the file without its record, and a 200 naming it keeps it in the draft."""
+    carries = _TwoCarries(served, monkeypatch, order)
+    end = carries.run()
+    detail = (order, carries.got["a"].body[:160], carries.got["b"].body[:160], end, carries.seen)
+    for _label, present, held, error, run_new, lost in carries.seen:
+        assert not present or held, detail
+        assert run_new is None or lost == [], detail
+        assert error == OTHER_AS_OF, detail
+    for reply in carries.got.values():
+        if reply.status == 200 and end is not None:
+            body = reply.json()
+            if RATES in body["carried"] or RATES in body["kept"]:
+                assert end[0], detail  # the file the carry reported is in the draft
+
+
+def test_c1_a_carry_never_removes_an_upload_that_replaced_its_copy(served, monkeypatch):
+    """An analyst upload that replaces the carried rate file after its copy keeps its bytes."""
+    run_a = _run_a(served)
+    draft = _bare_draft(served)
+    layout = served.watcher.layout
+    real_add = submissions.add_file
+    mine = b"# my own rates note\n"
+    seen = {}
+
+    def add(lay, sid, name, body, length):
+        stored = real_add(lay, sid, name, body, length)
+        if isinstance(body, submissions._Carried) and stored == RATES and "up" not in seen:
+            seen["up"] = real_add(lay, sid, RATES, io.BytesIO(mine), len(mine))
+        return stored
+
+    monkeypatch.setattr(submissions, "add_file", add)
+    got = served.call("POST", f"/api/submissions/{draft}/carry", {"run": run_a})
+    path = submissions.files_folder(layout, draft) / RATES
+    assert seen.get("up") == RATES, (got.status, got.body[:200])
+    assert path.is_file() and path.read_bytes() == mine, (got.status, got.body[:200])
+
+
+@pytest.mark.parametrize("where", ["copy", "carried"])
+def test_c1_a_failed_carry_does_not_block_the_next(served, monkeypatch, where):
+    """A carry that fails part-way leaves nothing that blocks the next carry onto the draft."""
+    run_a, run_b = _run_a(served), _run_with_other_rates(served)
+    draft = _bare_draft(served)
+    layout = served.watcher.layout
+
+    def boom(*args, **kwargs):
+        raise OSError("boom")
+
+    target = {"copy": (submissions, "add_file"), "carried": (public_sources, "carried")}[where]
+    with monkeypatch.context() as m:
+        m.setattr(*target, boom)
+        with contextlib.suppress(OSError, http.client.HTTPException):
+            # the OSError escapes the handler: a 500 or a dropped connection
+            served.call("POST", f"/api/submissions/{draft}/carry", {"run": run_a})
+    for name in submissions.listing(submissions.files_folder(layout, draft)):
+        submissions.remove_file(layout, draft, name)
+    got = served.call("POST", f"/api/submissions/{draft}/carry", {"run": run_b})
+    assert got.status == 200, got.body
+    assert _observe(layout, draft) == (True, True)

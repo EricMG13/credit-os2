@@ -565,7 +565,6 @@ class Handler(http_base.Handler):
                         self._layout, sid, run, names, stuck
                     ),
                 )
-                public_sources.refuse_unrecorded(self._layout, sid, run, copied["carried"])
                 public_sources.carried(self._layout, sid, run)
             return copied
 
