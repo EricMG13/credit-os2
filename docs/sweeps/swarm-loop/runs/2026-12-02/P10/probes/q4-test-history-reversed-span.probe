@@ -1,0 +1,25 @@
+"""History columns are validated as a whole (history_inputs docstring: dates are checked before use),
+and the written forecast column rejects a span whose start is after its end
+(cashflow.written_column). A history column with start after end is accepted and its
+length compared against the prior as a negative span. Expected: refused (ValueError)."""
+import sys
+
+from deploy_workflow.credit_os import cashflow as cf
+
+
+def col(cid, kind, prior, start, end):
+    return {"id": cid, "kind": kind, "label": cid, "prior": prior, "reason": None,
+            "start": start, "end": end, "values": {}}
+
+
+record = {"history": {"schema_version": cf.HISTORY_SCHEMA, "columns": [
+    col("Q1", "QUARTER", None, "2023-01-01", "2023-03-31"),
+    col("Q2", "QUARTER", "Q1", "2024-03-31", "2024-01-01"),  # start after end
+]}}
+try:
+    cf.history_inputs(record)
+except (ValueError, TypeError) as exc:
+    print("refused:", exc)
+    sys.exit(0)
+print("observed: reversed history span 2024-03-31..2024-01-01 accepted; expected: refused like written_column")
+sys.exit(1)

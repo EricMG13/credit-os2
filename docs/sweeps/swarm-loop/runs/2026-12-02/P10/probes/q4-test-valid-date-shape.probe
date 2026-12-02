@@ -1,0 +1,37 @@
+"""q4-test: source.valid_date must accept only a real YYYY-MM-DD date (AGENTS.md: preserve dates; tests.csv
+T-237/T-238 expect False for non-ISO-shape text). Mutant: drop the ISO_DATE.fullmatch shape check, leaving
+datetime.date.fromisoformat, which on Python 3.11+ also accepts '20241231' and '2024-W01-1'. The mutant
+survived all 814 OWN+IMPORTER tests in a scratch worktree. In-memory source replace + exec.
+Exits 1 while no test under tests/ calls valid_date with a non-YYYY-MM-DD ISO form."""
+import re
+import subprocess
+import sys
+import types
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "src"))
+import deploy_workflow.credit_os.source as REAL
+
+SRC = Path(REAL.__file__).read_text()
+OLD = "return bool(ISO_DATE.fullmatch(text)) and bool(datetime.date.fromisoformat(text))"
+assert OLD in SRC
+mod = types.ModuleType("deploy_workflow.credit_os.source_mut")
+mod.__package__ = "deploy_workflow.credit_os"
+mod.__file__ = REAL.__file__
+sys.modules[mod.__name__] = mod
+exec(compile(SRC.replace(OLD, "return bool(datetime.date.fromisoformat(text))", 1), REAL.__file__, "exec"), mod.__dict__)
+
+cases = ["20241231", "2024-W01-1", "2024-12-31", "2023-02-29"]
+real = {c: REAL.valid_date(c) for c in cases}
+mut = {c: mod.valid_date(c) for c in cases}
+print("real   :", real)
+print("mutant :", mut)
+assert real == {"20241231": False, "2024-W01-1": False, "2024-12-31": True, "2023-02-29": False}, real
+assert mut["20241231"] and mut["2024-W01-1"], "mutant not observably different on this Python"
+
+# closure signal: does any test under tests/ pin the shape check?
+hits = subprocess.run(["grep", "-rlE", r"valid_date\(\s*[\"'](\d{8}|\d{4}-W)", str(ROOT / "tests"), "--include=*.py"],
+                      capture_output=True, text=True).stdout.split()
+print("tests pinning non-ISO-shape rejection:", hits or "none")
+sys.exit(0 if hits else 1)
