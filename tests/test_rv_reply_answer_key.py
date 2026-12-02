@@ -1,0 +1,394 @@
+"""Answer key K6 for the Coverage reply's new fields (S4 Phase B plan `phase-b-plan.md` section
+3.5 and section 5.2, as amended by section 8: P-2, P-9, P-13, and section 9: O-14).
+
+Scope (P-2): only what holds before T5b, that is the new top-level keys `sectors`, `tabs`,
+`sectorAverages`, `indexStatistics` and `coverage_market.issuer_sectors`, plus the existing keys
+staying as they are. The instrument-key items (`tab`, `rv`, `figi`, and the feed of `dm`, `yield`,
+`size`, ...) need instruments built from RV rows and are K6b, written at T5b.
+
+Every expected value comes from the plan, `schema.json` or the fixture CSVs read here; none is read
+from production output. The workbook is built at test time by `rv_book_workbook.build_rv_book`;
+the desk is `react_frontend.market.RvDesk(root, clock)` with its clock fixed at 2026-12-01 12:00
+UTC. The tab mapping and aliases are put on the `Snapshot` with `dataclasses.replace` (they are
+plain fields), so no admin method is needed. Production modules are imported inside the tests. The
+implementer does not edit this file.
+
+Assumptions (also listed in the report):
+- `issuer_sectors(snapshot, identities)`: `snapshot` is the desk's `Snapshot`, or `None` when
+  market data is off (P-13: "with no desk"); `identities` a sequence of `MarketIssuer`.
+- `tabs`, `sectorAverages`, `indexStatistics` are lists in workbook order; `indexStatistics`
+  blocks carry no `sector` key; a tab with no mapping has `sector` null.
+- A cell holding a dash (`-`) in a number column is a token (`{"missing": true, "token": "-"}`).
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from rv_book_workbook import FIXTURES, build_rv_book, csv_table
+
+START = datetime(2026, 12, 1, 12, tzinfo=UTC)
+START_TEXT = "2026-12-01T12:00:00+00:00"
+SCHEMA = json.loads((FIXTURES / "schema.json").read_text(encoding="utf-8"))
+ISSUER_TABS = ["entertainment", "it-services", "software", "telecoms"]  # sheets holding rows
+AVERAGE_TABS = [f"{tab}-ratings-average" for tab in ISSUER_TABS]
+NORTHBRIDGE = "Northbridge Synthetic Group"
+KESTREL = "Kestrel Ridge Finco Inc"
+TELECOMS = {"telecoms": ("Communications", "Telecommunications")}
+BANDS = {"leverage": (5.5, 7.0), "cover": (2.5, 2.0)}
+UNCLASSIFIED = {
+    "l1": "Unclassified",
+    "l2": None,
+    "l3": None,
+    "subGroup": None,
+    "source": "none",
+}
+KESTREL_SECTOR = {
+    "l1": "Communications",
+    "l2": "Telecommunications",
+    "l3": "Cable",
+    "subGroup": "Broadband",
+    "source": "tab mapping",
+    "reason": None,
+}
+
+
+class Clock:
+    def __init__(self, now: datetime = START) -> None:
+        self.now = now
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, delta: timedelta) -> None:
+        self.now += delta
+
+
+def _canonical(header: str) -> str:
+    """The plan's canonical name of a workbook header: the unit and the space in a delta go."""
+    return {"Size ($Mn)": "Size", "Bloomberg ID": "Bloomberg", "Ratings": "Rating"}.get(
+        header, header.replace("Δ ", "Δ")
+    )
+
+
+def _desk(tmp_path: Path, clock: Clock, **build: Any) -> tuple[Any, Path]:
+    """A desk that has read a built book once, at the clock's start."""
+    from react_frontend.market import Options, RvDesk
+
+    folder = tmp_path / "books"
+    folder.mkdir(exist_ok=True)
+    book = build_rv_book(folder / "book.xlsx", **build)
+    desk = RvDesk(tmp_path / "root", clock)
+    desk.configure(Options(str(book), 60, True))
+    desk.refresh_due()
+    return desk, book
+
+
+def _snapshot(desk: Any, *, mapped: bool = True, alias: bool = True) -> Any:
+    from deploy_workflow.rv_matching import Alias
+
+    return replace(
+        desk.snapshot(),
+        mapping=dict(TELECOMS) if mapped else {},
+        aliases=(Alias(NORTHBRIDGE, KESTREL),) if alias else (),
+    )
+
+
+def _identities() -> tuple[Any, ...]:
+    from deploy_workflow.market_file import MarketIssuer
+
+    return (MarketIssuer("id:northbridge", NORTHBRIDGE), MarketIssuer("id:kestrel", KESTREL))
+
+
+def _reply(snapshot: Any, identities: Any = None) -> dict[str, Any]:
+    from react_frontend.coverage_market import market_reply
+
+    ratings = {
+        "id:northbridge": [
+            {"agency": "S&P", "scope": "issuer", "rating": "B+", "as_of": "2026-06-27"}
+        ]
+    }
+    return market_reply(
+        snapshot, BANDS, _identities() if identities is None else identities, ratings
+    )
+
+
+def _supplied(text: str, kind: str) -> dict[str, Any]:
+    return {"text": text, "kind": kind}
+
+
+def _by_tab(blocks: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    assert len({block["tab"] for block in blocks}) == len(blocks)
+    return {block["tab"]: block for block in blocks}
+
+
+def _is_token(token: Any) -> bool:
+    if token.get("missing") is True:
+        return set(token) <= {"missing", "token"} and isinstance(token.get("token", ""), str)
+    return set(token) == {"text", "kind"} and token["kind"] in ("text", "number", "date")
+
+
+# --- 1 and 2. issuer_sectors ---------------------------------------------------------------------
+
+
+def test_an_issuer_with_no_rv_book_row_is_unclassified(tmp_path: Path) -> None:
+    from react_frontend.coverage_market import issuer_sectors
+
+    desk, _ = _desk(tmp_path, Clock())
+    found = issuer_sectors(_snapshot(desk, alias=False), _identities())
+    assert found["id:northbridge"] == {**UNCLASSIFIED, "reason": "no RV book row"}
+    assert set(found) == {"id:northbridge", "id:kestrel"}
+
+
+def test_the_alias_and_the_tab_mapping_give_the_issuer_its_sector(tmp_path: Path) -> None:
+    from react_frontend.coverage_market import issuer_sectors
+
+    desk, _ = _desk(tmp_path, Clock())
+    snapshot = _snapshot(desk)
+    found = issuer_sectors(snapshot, _identities())
+    assert found["id:kestrel"] == KESTREL_SECTOR
+    assert found["id:northbridge"] == KESTREL_SECTOR  # the alias makes it the same borrower
+    assert issuer_sectors(snapshot, _identities()) == found  # a pure function of its inputs
+
+
+def test_a_tab_without_a_mapping_leaves_the_issuer_unclassified_with_the_sub_sector(
+    tmp_path: Path,
+) -> None:
+    from react_frontend.coverage_market import issuer_sectors
+
+    desk, _ = _desk(tmp_path, Clock())
+    found = issuer_sectors(_snapshot(desk, mapped=False), _identities())["id:kestrel"]
+    assert (found["l1"], found["l2"], found["source"]) == ("Unclassified", None, "none")
+    assert (found["l3"], found["subGroup"]) == ("Cable", "Broadband")  # the rows' own words
+
+
+def test_one_entry_per_identity_key(tmp_path: Path) -> None:
+    from deploy_workflow.market_file import MarketIssuer
+    from react_frontend.coverage_market import issuer_sectors
+
+    desk, _ = _desk(tmp_path, Clock())
+    identities = (
+        MarketIssuer("id:kestrel", KESTREL),
+        MarketIssuer("id:kestrel", "", cik="0000123456"),
+    )
+    found = issuer_sectors(_snapshot(desk), identities)
+    assert list(found) == ["id:kestrel"]
+    assert found["id:kestrel"] == KESTREL_SECTOR
+
+
+def test_before_any_read_the_reason_is_no_rv_book_read(tmp_path: Path) -> None:
+    from react_frontend.coverage_market import issuer_sectors
+    from react_frontend.market import Options, RvDesk
+
+    desk = RvDesk(tmp_path / "root", Clock())
+    desk.configure(Options(str(tmp_path / "never-read.xlsx"), 60, True))  # enabled, never read
+    snapshot = desk.snapshot()
+    assert snapshot.read_at is None
+    found = issuer_sectors(snapshot, _identities())
+    for key in ("id:northbridge", "id:kestrel"):
+        assert found[key] == {**UNCLASSIFIED, "reason": "no RV book read"}
+
+
+def test_with_no_desk_every_issuer_is_unclassified_market_data_off() -> None:
+    from react_frontend.coverage_market import issuer_sectors
+
+    found = issuer_sectors(None, _identities())
+    assert found == {key: {**UNCLASSIFIED, "reason": "market data off"} for key in found}
+    assert set(found) == {"id:northbridge", "id:kestrel"}
+
+
+# --- 3. The reply's new keys ---------------------------------------------------------------------
+
+
+def test_the_reply_carries_the_sectors_and_keeps_its_existing_keys(tmp_path: Path) -> None:
+    from react_frontend.coverage_market import issuer_sectors
+
+    desk, _ = _desk(tmp_path, Clock())
+    snapshot = _snapshot(desk, alias=False)
+    reply = _reply(snapshot)
+    assert reply["sectors"] == issuer_sectors(snapshot, _identities())
+    assert reply["sectors"]["id:northbridge"] == {**UNCLASSIFIED, "reason": "no RV book row"}
+    assert {"readAt", "stale", "bands", "instruments", "issuers"} <= set(reply)
+    assert {"sectors", "tabs", "sectorAverages", "indexStatistics"} <= set(reply)
+    assert (reply["readAt"], reply["stale"]) == (START_TEXT, False)
+    assert reply["bands"] == {"leverage": [5.5, 7.0], "cover": [2.5, 2.0]}
+    assert isinstance(reply["instruments"], list)
+    assert all(item["issuer"] != "id:northbridge" for item in reply["instruments"])
+    assert set(reply["issuers"]) == {"id:northbridge", "id:kestrel"}
+    rating = reply["issuers"]["id:northbridge"]
+    assert (rating["composite"], rating["bucket"], rating["source"]) == (
+        "B+",
+        "B",
+        "entered at run start",
+    )
+
+
+def test_tabs_lists_the_tabs_holding_rows_with_their_headers_as_written(tmp_path: Path) -> None:
+    desk, _ = _desk(tmp_path, Clock())
+    tabs = _reply(_snapshot(desk))["tabs"]
+    assert [tab["tab"] for tab in tabs] == ISSUER_TABS  # workbook order; no peer or average tab
+    written = SCHEMA["layouts"]["issuers"]
+    assert len(written) == 25
+    for tab in tabs:
+        assert set(tab) == {"tab", "readAt", "stale", "headers", "sector"}
+        assert (tab["readAt"], tab["stale"]) == (START_TEXT, False)
+        assert tab["headers"] == {_canonical(header): header for header in written}
+        assert tab["sector"] == (
+            {"l1": "Communications", "l2": "Telecommunications"}
+            if tab["tab"] == "telecoms"
+            else None
+        )
+    headers = tabs[0]["headers"]
+    assert (headers["Size"], headers["Δ1D"], headers["Bloomberg"]) == (
+        "Size ($Mn)",
+        "Δ 1D",
+        "Bloomberg ID",
+    )
+
+
+def test_a_header_change_marks_that_tab_stale_with_the_first_reads_time(tmp_path: Path) -> None:
+    clock = Clock()
+    desk, book = _desk(tmp_path, clock)
+    changed = build_rv_book(
+        book.parent / "changed.xlsx", rename={"telecoms": {"Mid 3Y DM": "3Y DM"}}
+    )
+    shutil.copyfile(changed, book)
+    clock.advance(timedelta(minutes=60))
+    desk.refresh_due()
+    reply = _reply(_snapshot(desk))
+    assert reply["stale"] is False  # the file read fine; only a tab kept its rows
+    by_tab = {tab["tab"]: tab for tab in reply["tabs"]}
+    assert (by_tab["telecoms"]["stale"], by_tab["telecoms"]["readAt"]) == (True, START_TEXT)
+    later = "2026-12-01T13:00:00+00:00"
+    for name in ("entertainment", "it-services", "software"):
+        assert (by_tab[name]["stale"], by_tab[name]["readAt"]) == (False, later)
+    assert reply["readAt"] == later
+
+
+def test_a_stale_file_marks_every_tab_stale(tmp_path: Path) -> None:
+    clock = Clock()
+    desk, book = _desk(tmp_path, clock)
+    book.write_bytes(b"these bytes are no workbook")
+    clock.advance(timedelta(minutes=61))
+    desk.refresh_due()
+    reply = _reply(_snapshot(desk))
+    assert reply["stale"] is True
+    assert [tab["stale"] for tab in reply["tabs"]] == [True] * 4
+    assert {tab["readAt"] for tab in reply["tabs"]} == {START_TEXT}
+
+
+# --- 4. Index statistics and sector averages -----------------------------------------------------
+
+
+def test_index_statistics_block_holds_four_rows_of_value_tokens(tmp_path: Path) -> None:
+    desk, _ = _desk(tmp_path, Clock())
+    blocks = _reply(_snapshot(desk))["indexStatistics"]
+    assert len(blocks) == 1
+    block = blocks[0]
+    assert set(block) == {"tab", "line", "columns", "headers", "missing", "rows"}
+    assert (block["tab"], block["line"], block["missing"]) == ("index-statistics", 1, [])
+    assert block["columns"] == [_canonical(name) for name in SCHEMA["index_columns"]]
+    assert block["headers"] == {_canonical(name): name for name in SCHEMA["index_columns"]}
+    assert block["headers"]["Market Value ($Bn)"] == "Market Value ($Bn)"  # as written, unit kept
+    rows = block["rows"]
+    assert [row["Index"]["text"].rpartition(": ")[2] for row in rows] == ["Ba", "Ba/B", "B", "Caa"]
+    first = rows[0]
+    assert first["Index"] == _supplied("Synthetic Leveraged Loan Index: Ba", "text")
+    assert first["Index ID"] == _supplied("SYNIDX01", "text")
+    assert first["Market Value ($Bn)"] == _supplied("342.7", "number")
+    assert first["Avg Price"] == _supplied("99.17", "number")
+    assert first["Δ1D"] == _supplied("-0.0625", "number")
+    assert first["YTM"] == _supplied("5.9", "number")
+    assert first["3Y DM"] == _supplied("240", "number")
+    assert rows[1]["Δ1D"] == _supplied("0", "number")  # a supplied zero is zero
+    assert rows[1]["Avg Price"] == _supplied("97.10", "number")  # exact, trailing zero kept
+    for row in rows:
+        assert set(row) == set(block["columns"])
+        assert all(_is_token(token) for token in row.values())
+
+
+def test_sector_averages_are_four_blocks_in_workbook_order(tmp_path: Path) -> None:
+    desk, _ = _desk(tmp_path, Clock())
+    blocks = _reply(_snapshot(desk))["sectorAverages"]
+    assert [block["tab"] for block in blocks] == AVERAGE_TABS
+    columns = [_canonical(name) for name in SCHEMA["ratings_average_columns"]]
+    for block in blocks:
+        assert set(block) == {"tab", "line", "columns", "headers", "missing", "rows", "sector"}
+        assert (block["line"], block["missing"], block["columns"]) == (1, [], columns)
+        assert block["sector"] is None  # a tab of its own with no mapping
+    software = _by_tab(blocks)["software-ratings-average"]
+    assert software["headers"]["Size"] == "Size ($Mn)"
+    assert software["headers"]["Δ1D"] == "Δ 1D"
+    rows = software["rows"]
+    assert [row["Rating"]["text"] for row in rows] == SCHEMA["ratings_average_buckets"]
+    assert len(rows) == 9
+    first = rows[0]
+    assert first["Rating"] == _supplied("Ba2", "text")
+    assert first["# Issuers"] == _supplied("4", "number")
+    assert first["Size"] == _supplied("3090.25", "number")
+    assert first["Maturity"] == _supplied("2030-08-05", "date")
+    assert first["Mid 3Y DM"] == _supplied("178.5", "number")
+
+
+def test_a_sector_average_block_carries_its_tabs_mapping(tmp_path: Path) -> None:
+    desk, _ = _desk(tmp_path, Clock(), stack_block={"telecoms": ("telecoms-ratings-average", 1)})
+    blocks = _reply(_snapshot(desk))["sectorAverages"]
+    on_telecoms = [block for block in blocks if block["tab"] == "telecoms"]
+    assert len(on_telecoms) == 1
+    assert on_telecoms[0]["sector"] == {"l1": "Communications", "l2": "Telecommunications"}
+    assert on_telecoms[0]["rows"][0]["Rating"] == _supplied("Ba2", "text")
+    assert [block["sector"] for block in blocks if block["tab"] != "telecoms"] == [None] * 4
+
+
+# --- 5. The value token: missing is never null, empty or zero ---------------------------------
+
+
+def test_missing_cells_are_never_null_empty_or_zero(tmp_path: Path) -> None:
+    desk, _ = _desk(
+        tmp_path,
+        Clock(),
+        edits={
+            "index-statistics": {
+                (0, "Avg Price"): "#N/A N/A",
+                (1, "YTM"): None,
+                (0, "Δ 1D"): 0,
+            },
+            "software-ratings-average": {(0, "Bid"): "#N/A Field Not Applicable"},
+        },
+    )
+    reply = _reply(_snapshot(desk))
+    rows = reply["indexStatistics"][0]["rows"]
+    assert rows[0]["Avg Price"] == {"missing": True, "token": "#N/A N/A"}
+    assert rows[1]["YTM"] == {"missing": True}  # a blank cell has no token to show
+    assert rows[0]["Δ1D"] == _supplied("0", "number")  # an edited zero stays a zero
+    average = _by_tab(reply["sectorAverages"])["software-ratings-average"]["rows"]
+    assert average[0]["Bid"] == {"missing": True, "token": "#N/A Field Not Applicable"}
+    assert average[0]["Ask"] == _supplied("100.59", "number")  # the neighbour is untouched
+    assert average[7]["Size"] == {"missing": True, "token": "-"}  # Caa3: no issuers, dashes
+    assert average[7]["# Issuers"] == _supplied("0", "number")
+    for block in (*reply["indexStatistics"], *reply["sectorAverages"]):
+        for row in block["rows"]:
+            for token in row.values():
+                assert _is_token(token)
+                assert ("text" in token) != token.get("missing", False)  # one form or the other
+
+
+# --- 6. Nothing the reader must not see ---------------------------------------------------------
+
+
+def test_the_reply_is_json_and_holds_no_path_unmatched_or_unit_of_its_own(tmp_path: Path) -> None:
+    desk, book = _desk(tmp_path, Clock())
+    for snapshot in (_snapshot(desk), _snapshot(desk, alias=False)):
+        text = json.dumps(_reply(snapshot))
+        assert str(book) not in text
+        assert str(tmp_path) not in text
+        assert book.name not in text
+        assert "unmatched" not in text.lower()
+    assert "Size ($Mn)" in csv_table("telecoms")[0]  # the unit lives in the header as written
+    reply = _reply(_snapshot(desk))
+    assert "unit" not in json.dumps([reply["tabs"], reply["indexStatistics"]]).lower()
