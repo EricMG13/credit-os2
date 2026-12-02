@@ -176,7 +176,9 @@ describe("L2 the L2 placeholder is visible", () => {
     render(<MarketFileSettings />);
     await loaded();
     // The kit select keeps its options in a hidden native select; the text must be drawn outside it.
-    const drawn = screen.getByText("Choose an L1 sector first", { ignore: "option, select, script" });
+    const drawn = screen.getByText("Choose an L1 sector first", {
+      ignore: "option, select, script",
+    });
     expect(drawn.closest("[aria-hidden='true'], select")).toBeNull();
   });
 });
