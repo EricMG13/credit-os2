@@ -89,7 +89,7 @@ const LABEL = "grid min-w-0 gap-1 text-small font-medium text-text-primary";
 const GROUP = "grid gap-3 rounded-ds-md border border-border-subtle p-4";
 const HEADING = "text-small font-semibold text-text-primary";
 const SUMMARY =
-  "cursor-pointer rounded-ds-xs text-small font-medium text-text-primary outline-focus-ring focus-visible:outline-2";
+  "min-h-8 cursor-pointer rounded-ds-xs py-1.5 text-small font-medium text-text-primary outline-focus-ring focus-visible:outline-2";
 const read = (signal: AbortSignal) => request<Status>(API, { signal });
 
 function when(value: string | null) {
