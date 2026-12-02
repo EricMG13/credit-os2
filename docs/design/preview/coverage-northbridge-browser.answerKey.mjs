@@ -963,8 +963,11 @@ async function item9(browser) {
           );
         // G-5 (no figure, no card; `scatterHasFigures`, web/src/pages/connected/coverage/panelReaders.ts):
         // item 5's state has no 3Y instrument, so "Scatter against DM" is left out. Every side card
-        // drawn must be 4 wide, so Scatter is still checked whenever it is drawn.
-        const sides = s.cards.filter((x) => x.name !== "Issuers");
+        // drawn must be 4 wide, so Scatter is still checked whenever it is drawn. The top strip
+        // "Screens and filters" is 12 columns (spec 2026-11-30-redo-redesign.md:1217), not a side card.
+        const sides = s.cards.filter(
+          (x) => x.name !== "Issuers" && x.name !== "Screens and filters",
+        );
         for (const name of ["Sector averages", "Index statistics", "Trend"])
           if (!sides.some((x) => x.name === name))
             fail(width, "9", `${label}: "${name}" is not drawn`);
