@@ -1,0 +1,40 @@
+"""A call record whose settled_usd is a huge-exponent decimal ends the whole publication.
+
+Expected (library_index.build_library: "One unreadable folder must not stop the others from being
+listed"; execution_record keeps a charge it cannot use as `unknown_charges`): the library publishes,
+both runs listed, the bad charge counted unknown.
+Actual at defect: decimal.Overflow (an ArithmeticError, not a ValueError) escapes execution_record
+-> admit_run -> build_library's narrow except -> update_library; no library is written.
+"""
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "src")]
+from library_fixtures import make_run, method  # noqa: E402
+
+import deploy_workflow.library_index as li  # noqa: E402
+from deploy_workflow import update_library  # noqa: E402
+
+li.current_method = lambda: method()
+ws = Path(tempfile.mkdtemp(prefix="rf-defects-spend-"))
+make_run(ws, "run-a")
+bad = make_run(ws, "run-b")
+(bad / "live").mkdir(exist_ok=True)
+(bad / "live" / "calls.jsonl").write_text(
+    json.dumps({"settled_usd": "1E+20000000", "requested_model": "m", "requested_effort": "low"})
+    + "\n",
+    encoding="utf-8",
+)
+try:
+    listed = [r["id"] for r in update_library.update_library(ws).runs]
+    outcome = f"published, listed {listed}"
+    ok = listed == ["run-a", "run-b"] and (ws / "library" / "data.js").is_file()
+except BaseException as error:  # the probe reports whatever escapes
+    outcome = f"{type(error).__name__} escaped update_library.update_library"
+    ok = False
+print("expected: published with both runs listed, run-b's charge counted unknown")
+print("actual:  ", outcome)
+sys.exit(0 if ok else 1)

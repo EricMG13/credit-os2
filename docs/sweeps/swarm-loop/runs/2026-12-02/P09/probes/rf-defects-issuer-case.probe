@@ -1,0 +1,27 @@
+"""Issuer identity is read two ways: CP-8 history and the update_library history check compare
+issuer_id case-insensitively (changes._HistoryQuery.includes, update_library._matches_listing);
+library_index.mark_latest compares it exactly.
+
+Expected (internal consistency; code-only, no ruling states case rules): runs the CP-8 history
+treats as one issuer ("ACME", "acme") share one latest evidence date: only the later run is latest.
+Actual at defect: both are flagged latest (one per spelling).
+"""
+import sys
+from datetime import date
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path[:0] = [str(ROOT / "src")]
+from deploy_workflow.changes import _HistoryQuery  # noqa: E402
+from deploy_workflow.library_index import mark_latest  # noqa: E402
+
+old = {"issuer_id": "ACME", "as_of": "2025-01-31", "pathway": "credit_snapshot"}
+new = {"issuer_id": "acme", "as_of": "2025-06-30", "pathway": "credit_snapshot"}
+query = _HistoryQuery("acme", "Acme", "issuer", "credit_snapshot", date(2025, 6, 30), None, {})
+history_same_issuer = query.includes(old)
+runs = [dict(old), dict(new)]
+mark_latest(runs)
+flags = [r["latest"] for r in runs]
+print("expected: CP-8 history same issuer ->", history_same_issuer, "so latest flags [False, True]")
+print("actual:   latest flags", flags)
+sys.exit(0 if flags == [False, True] else 1)
