@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import type { Coverage } from "../coverageData";
 import { SidePanel } from "./SidePanel";
 import { groupOf, rowsOf, type Reply } from "./model";
-import { build, fact, instrument, NET, type Rating } from "./replyFixture";
+import { build, fact, instrument, NET, type Options, type Rating } from "./replyFixture";
 
 afterEach(cleanup);
 
@@ -118,5 +118,38 @@ describe("SidePanel", () => {
   it("Compact draws no news-error text", () => {
     panel({ ...build(["a"], []), newsError: "news unavailable" }, "compact");
     expect(screen.queryByText("news unavailable")).toBeNull();
+  });
+
+  describe("the stale mark (C3-Q6): one per card", () => {
+    const MARK = '[title="Last good read of the RV book"]';
+    const withDm = (rv: Options) =>
+      build(["a"], [], {
+        ...rv,
+        instruments: [instrument("a", 1, { dm: { text: "400", unit: "bps" } })],
+      });
+
+    it("none when the file is fresh", () => {
+      const { container } = panel(withDm({}), "compact");
+      expect(container.querySelectorAll(MARK)).toHaveLength(0);
+    });
+
+    it("one, on the 3Y DM line, when the file is stale", () => {
+      const { container } = panel(withDm({ rv: { stale: true } }), "compact");
+      expect(container.querySelectorAll(MARK)).toHaveLength(1);
+      expect(container.querySelector("header")?.querySelector(MARK)).toBeNull();
+    });
+
+    it("one, on the sector line, when the issuer holds no 3Y DM and its sector is a stale read", () => {
+      const data = build(["a"], [], { rv: { stale: true } });
+      const { container } = panel(data, "compact");
+      expect(container.querySelectorAll(MARK)).toHaveLength(1);
+      expect(container.querySelector("header")?.querySelector(MARK)).not.toBeNull();
+    });
+
+    it("none when the sector is not known: nothing is read to be stale", () => {
+      const data = build(["a"], [], { rv: { stale: true, sectors: {} } });
+      const { container } = panel(data, "compact");
+      expect(container.querySelectorAll(MARK)).toHaveLength(0);
+    });
   });
 });
