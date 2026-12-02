@@ -52,3 +52,11 @@ def _has_name(module: str, cls: str | None, name: str) -> bool:
 )
 def test_dead_aliases_and_methods_are_gone(module: str, cls: str | None, name: str) -> None:
     assert not _has_name(module, cls, name)
+
+
+def test_write_error_has_no_code_parameter() -> None:
+    tree = ast.parse((_SRC / "pdf_extract.py").read_text(encoding="utf-8"))
+    (fn,) = [
+        n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_write_error"
+    ]
+    assert [a.arg for a in fn.args.args] == ["out_path", "reason"]
