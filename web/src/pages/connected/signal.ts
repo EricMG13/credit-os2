@@ -14,6 +14,7 @@ import {
 } from "@/utils/displayNumber";
 import { moneyCode } from "@/utils/moneyNotation";
 import { DIRECTION } from "./coverage/direction";
+import { judge, ruleOfField, ruleOfKey } from "./directionRule";
 import { withUnit } from "./moneyUnits";
 import { changePeriodLabel } from "./report/leads/kit/changes";
 
@@ -73,52 +74,30 @@ export function changeText(change: string, unit?: string | null, comparison?: Ch
     : `${value.n > 0n ? "+" : ""}${drawn} ${changePeriodLabel(comparison.priorPeriod, comparison.currentPeriod)}`;
 }
 
-const lowerIsBetter = new Set([
-  "leverage",
-  "net_leverage",
-  "netDebt",
-  "gross_debt",
-  "net_debt",
-  "added_interest",
-]);
-const higherIsBetter = new Set([
-  "coverage",
-  "interestCover",
-  "revenue",
-  "adjusted_ebitda",
-  "ebitda_margin",
-  "undrawn",
-  "liquidity",
-  "freeCashFlow",
-  "free_cash_flow",
-]);
-const leverageKeys = new Set(["leverage", "net_leverage"]);
-const coverageKeys = new Set(["coverage", "interestCover"]);
-
 function endpointSign(value: string | number | null | undefined) {
   if (typeof value === "number") return Number.isFinite(value) ? Math.sign(value) : null;
   return direction((value ?? "").trim().replace(/x$/iu, "").trim());
 }
 
-const DIRECTION_ALIASES: Readonly<Record<string, keyof typeof DIRECTION>> = {
-  leverage: "cp-1/leverage/total-debt-ebitda",
-  net_leverage: "cp-1/leverage/net-debt-ebitda",
-  coverage: "cp-1/interest-cover/ebitda-cash-interest",
-  interestCover: "cp-1/interest-cover/ebitda-cash-interest",
-  undrawn: "cp-1/liquidity/undrawn-committed-facilities",
-  revenue: "cp-1/revenue-and-ebitda/revenue",
-  adjusted_ebitda: "cp-1/revenue-and-ebitda/adjusted-ebitda",
-  committed_resources: "cp-3c/refinancing-need/committed-resources",
-};
-
-const HEADROOM = new Set(["covenant_headroom", "trigger_headroom"]);
+/** The keys `movedColour` judges: the approved table's measures that a mark is drawn for. */
+const MOVED_KEYS = new Set([
+  "leverage",
+  "net_leverage",
+  "coverage",
+  "interestCover",
+  "undrawn",
+  "revenue",
+  "adjusted_ebitda",
+  "committed_resources",
+  "covenant_headroom",
+  "trigger_headroom",
+]);
 const MARK = {
   better: "text-better-mark",
   worse: "text-worse-mark",
   flat: "text-text-secondary",
   none: "text-text-secondary",
 } as const;
-type MovedTone = keyof typeof MARK;
 
 /** Marks movement without judging measures absent from the approved direction table. */
 export function movedColour(
@@ -127,22 +106,14 @@ export function movedColour(
   current?: string | number | null,
   prior?: string | number | null,
 ) {
-  const field = Object.hasOwn(DIRECTION_ALIASES, metric)
-    ? (DIRECTION_ALIASES[metric] ?? metric)
-    : metric;
-  const better = HEADROOM.has(metric)
-    ? "higher"
-    : Object.hasOwn(DIRECTION, field)
-      ? DIRECTION[field]
+  const row = MOVED_KEYS.has(metric)
+    ? ruleOfKey(metric)
+    : Object.hasOwn(DIRECTION, metric)
+      ? ruleOfField(metric)
       : undefined;
   const sign = direction(change);
-  let tone: MovedTone = "none";
-  const positive =
-    better !== "lower" || [current, prior].every((value) => endpointSign(value) === 1);
-  if (better && positive && sign !== null) {
-    if (sign === 0) tone = "flat";
-    else tone = sign > 0 === (better === "higher") ? "better" : "worse";
-  }
+  // A mark draws no unread endpoint: a multiple needs both figures it holds.
+  const tone = row ? judge(row, sign, [endpointSign(current), endpointSign(prior)]) : "none";
   return {
     tone,
     mark: MARK[tone],
@@ -153,24 +124,20 @@ export function movedColour(
 /** Whether a change is better or worse for credit, by the owner's fixed table. */
 export function tone(
   key: string,
-  change: string,
+  change: string | null,
   current?: string | number | null,
   prior?: string | number | null,
 ): "better" | "worse" | "flat" | "none" {
-  const known = lowerIsBetter.has(key) || higherIsBetter.has(key);
-  const sign = direction(change);
-  if (!known || sign === null) return "none";
+  const row = ruleOfKey(key);
+  if (!row) return "none";
   // Without endpoints the two-argument form reads the fixed direction table alone.
-  // Display callers pass the pair. Leverage requires positive values, cover non-negative values.
-  if (
-    (current !== undefined || prior !== undefined) &&
-    (leverageKeys.has(key) || coverageKeys.has(key))
-  ) {
-    const minimum = leverageKeys.has(key) ? 1 : 0;
-    if ([current, prior].some((value) => (endpointSign(value) ?? -1) < minimum)) return "none";
-  }
-  if (sign === 0) return "flat";
-  return sign > 0 === higherIsBetter.has(key) ? "better" : "worse";
+  // Display callers pass the pair; the three multiples need both at or above zero.
+  const alone = current === undefined && prior === undefined;
+  return judge(
+    row,
+    change === null ? null : direction(change),
+    alone ? "alone" : [endpointSign(current), endpointSign(prior)],
+  );
 }
 
 export { direction as changeSign };

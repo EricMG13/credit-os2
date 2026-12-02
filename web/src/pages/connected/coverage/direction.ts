@@ -1,8 +1,13 @@
 import type { Fact } from "../coverageData";
 import { changePeriodLabel } from "../report/leads/kit/changes";
+import { judge, ruleOfField, slug } from "../directionRule";
 import { compare, dec, difference, type Dec } from "./coverageMath";
 
-/** The ruled better/worse table (DESIGN.md, "Colour as signal"): exactly these fields, and no cash. */
+/**
+ * The ruled better/worse table (DESIGN.md, "Colour as signal"): exactly these fields, and no cash. Written out
+ * because `tests/test_screens_membership_cases.py` reads this literal and compares it with `screens.py`; the rows
+ * are the module fields of `DIRECTION_RULES` (`../directionRule.ts`), where the endpoint rule and the keys live.
+ */
 export const DIRECTION: Readonly<Record<string, "lower" | "higher">> = {
   "cp-1/leverage/total-debt-ebitda": "lower",
   "cp-1/leverage/net-debt-ebitda": "lower",
@@ -34,13 +39,6 @@ export const TYPED_DIRECTION: Readonly<
   "cp-2h": { "notches to next trigger": "higher" },
 };
 
-/** The slug `react_frontend/coverage_typed.field_id` writes for a name: casefold, runs of non-[a-z0-9] to "-", trimmed. */
-const slug = (name: string): string =>
-  name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-
 /** The ruled direction of a base name within one module, or of a bare base name (any module) when no id is given. */
 function typedDirection(module: string | null, id: string): "lower" | "higher" | undefined {
   const tables = module === null ? Object.values(TYPED_DIRECTION) : [TYPED_DIRECTION[module] ?? {}];
@@ -64,19 +62,16 @@ function directionOf(field: string): "lower" | "higher" | undefined {
   return typedDirection(null, field);
 }
 
-/** Null when the field has no ruled direction, or a "lower" field is negative at either end (a negative multiple). */
+/** Null when the field has no ruled direction, or a multiple (leverage, cover) is negative at either end. */
 export function verdict(id: string, value: Dec, change: Dec): "better" | "worse" | "none" | null {
   const wanted = directionOf(id);
   if (wanted === undefined) return null;
   const earlier = difference(value, change);
-  if (
-    wanted === "lower" &&
-    (earlier === null || compare(value, "0") < 0 || compare(earlier, "0") < 0)
-  )
-    return null;
-  const sign = compare(change, "0");
-  if (sign === 0) return "none";
-  return sign < 0 === (wanted === "lower") ? "better" : "worse";
+  const rule = { direction: wanted, endpointRule: ruleOfField(id)?.endpointRule === true };
+  if (rule.endpointRule && earlier === null) return null;
+  const ends = earlier === null ? [] : [compare(value, "0"), compare(earlier, "0")];
+  const judged = judge(rule, compare(change, "0"), ends);
+  return judged === "flat" ? "none" : judged === "none" ? null : judged;
 }
 
 const BELOW = new Set(["Passes below", "Passes at or below"]);

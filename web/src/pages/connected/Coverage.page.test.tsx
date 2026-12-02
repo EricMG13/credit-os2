@@ -215,6 +215,9 @@ const rowOf = async (name: string) => {
 };
 // §1.9.8: the row's children in column order (the DataTable's `tr` children).
 const cellsOf = (row: HTMLElement) => [...row.children] as HTMLElement[];
+// G-24: a cell is found by its column's heading, not by a position §3.1 can move.
+const headingAt = (name: string) =>
+  screen.getAllByRole("columnheader").indexOf(screen.getByRole("columnheader", { name }));
 
 it("draws the composite as BB with computed, and each agency as written", async () => {
   serve(
@@ -235,8 +238,10 @@ it("draws the composite as BB with computed, and each agency as written", async 
   );
   render(<Coverage />);
   const row = await rowOf("Issuer A");
-  expect(cellsOf(row)[1]?.textContent).toContain("BB");
-  expect(cellsOf(row)[1]?.textContent).toContain("computed");
+  // PC-Q18, G-24: the Composite rating cell is found by its heading.
+  const rating = headingAt("Composite rating");
+  expect(cellsOf(row)[rating]?.textContent).toContain("BB");
+  expect(cellsOf(row)[rating]?.textContent).toContain("computed");
   fireEvent.click(screen.getByText("Columns"));
   for (const name of ["Moody's", "S&P", "Fitch"])
     fireEvent.click(screen.getByRole("checkbox", { name }));
@@ -268,16 +273,19 @@ it("marks net leverage and cover by a dot and its band, with no tint and no word
   const dots = (name: string, at: number) => [
     ...cell(name, at).querySelectorAll<HTMLElement>("[data-temperature]"),
   ];
-  const expected: [string, number, "warm" | "hot" | null, string | null][] = [
-    ["Issuer A", 4, "warm", "5.5x–7.0x warm band"],
-    ["Issuer B", 4, "hot", "7.0x and above: hot band"],
-    ["Issuer C", 4, null, null],
-    ["Issuer A", 5, "warm", "2.0x–2.5x warm band"],
-    ["Issuer B", 5, "hot", "below 2.0x: hot band"],
-    ["Issuer C", 5, null, null],
-    ["Issuer D", 4, null, null],
+  const expected: [string, string, "warm" | "hot" | null, string | null][] = [
+    ["Issuer A", "Net lev", "warm", "5.5x–7.0x warm band"],
+    ["Issuer B", "Net lev", "hot", "7.0x and above: hot band"],
+    ["Issuer C", "Net lev", null, null],
+    // G-24, S6-Q29: Int cover follows Δ Net lev YoY, so it is the seventh cell.
+    ["Issuer A", "Int cover", "warm", "2.0x–2.5x warm band"],
+    ["Issuer B", "Int cover", "hot", "below 2.0x: hot band"],
+    ["Issuer C", "Int cover", null, null],
+    ["Issuer D", "Net lev", null, null],
   ];
-  for (const [name, at, level, band] of expected) {
+  for (const [name, heading, level, band] of expected) {
+    // G-24: the column is found by its heading.
+    const at = headingAt(heading);
     const found = dots(name, at);
     if (level === null) {
       expect(found).toHaveLength(0);
@@ -289,7 +297,7 @@ it("marks net leverage and cover by a dot and its band, with no tint and no word
     expect(cell(name, at).className).not.toMatch(/cs-cov-(warm|hot)/);
     expect(cell(name, at).textContent).not.toMatch(/\b(warm|hot)\b/i);
   }
-  expect(cell("Issuer D", 4).textContent).toContain("–");
+  expect(cell("Issuer D", headingAt("Net lev")).textContent).toContain("–");
 });
 
 it("fits a line over five issuers, labelled computed, with R2 0.81 and the point 100bps below", async () => {
@@ -478,7 +486,8 @@ it("draws a dash for news until the reply carries it", async () => {
   serve(build([{ key: "a" }]));
   render(<Coverage />);
   const cells = cellsOf(await rowOf("Issuer A"));
-  expect(cells[cells.length - 2]?.textContent).toBe("–");
+  // G-24: the News cell is found by its heading (the end-relative index named another column).
+  expect(cells[headingAt("News")]?.textContent).toBe("–");
 });
 
 it("sums cash and undrawn facilities as computed liquidity; a missing figure or two units give a dash", async () => {
@@ -490,7 +499,14 @@ it("sums cash and undrawn facilities as computed liquidity; a missing figure or 
     ]),
   );
   render(<Coverage />);
-  const liquidity = async (name: string) => cellsOf(await rowOf(name))[6];
+  // G-24: Liquidity leaves the defaults and stays in the chooser; the test adds it and finds it by heading.
+  await rowOf("Issuer A");
+  fireEvent.click(screen.getByText("Columns"));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Liquidity" }));
+  const at = screen
+    .getAllByRole("columnheader")
+    .indexOf(screen.getByRole("columnheader", { name: "Liquidity" }));
+  const liquidity = async (name: string) => cellsOf(await rowOf(name))[at];
   expect((await liquidity("Issuer A"))?.textContent).toContain("$750m");
   expect((await liquidity("Issuer A"))?.textContent).toContain("computed");
   expect((await liquidity("Issuer A"))?.querySelector("[title]")?.getAttribute("title")).toContain(
