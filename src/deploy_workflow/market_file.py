@@ -90,10 +90,10 @@ def validate_path(value: str | Path) -> Path:
 
 def validate_rv_book_path(value: str | Path) -> Path:
     """Apply validate_path's checks; the RV book must also be an .xlsx workbook."""
-    path = validate_path(value)
-    suffix = path.suffix
+    suffix = Path(value).suffix
     if not suffix.isascii() or suffix.lower() != ".xlsx":
         raise MarketFileError("Use an XLSX workbook as the RV book.")
+    path = validate_path(value)
     try:
         links = path.lstat().st_nlink
     except OSError:
@@ -123,6 +123,8 @@ def _read_bytes(path: Path) -> bytes:
         opened = os.fstat(stream.fileno())
         if not stat.S_ISREG(opened.st_mode):
             raise MarketFileError("Market file must be a regular file.")
+        if opened.st_nlink != 1:
+            raise MarketFileError("Market file paths cannot use links.")
         if os.name == "nt" and not os.path.samestat(opened, validate_path(path).lstat()):
             raise MarketFileError("Market file changed during the read.")
         if opened.st_size > MAX_BYTES:
