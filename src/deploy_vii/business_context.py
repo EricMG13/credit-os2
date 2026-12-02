@@ -431,6 +431,7 @@ PROHIBITED: Mapping[str, tuple[str, ...]] = {
     "recovery conclusion": (
         "recovery conclusion",
         "expected recovery",
+        "expected recoveries",
         "recovery rate",
         "recovery estimate",
         "recovery value of",
@@ -456,6 +457,31 @@ INSTRUMENT_NOUN = (
     r"(?:creditors?|lenders?|noteholders?|bondholders?|holders?|investors|claims?|bonds?|notes?|"
     r"loans?|instruments?|debts?|tranches?|securities|facility|revolver|lien)"
 )
+# Sentence-shaped conclusions (regular expressions, case-insensitive): an imperative, a modal or
+# a first-person rating of an instrument, and a stated recovery figure. Narrow by design: the
+# subject is the reader's side ("we", investors, creditors, lenders, holders), so "The issuer
+# would sell the notes" and "Management will hold an investor call" stay clean.
+_GAP = r"(?:\W+\w+){0,4}?\W+"
+_SIDE = r"(?:we|i|investors|creditors|lenders|(?:note|bond)?holders)"
+_SENTENCE: Mapping[str, tuple[tuple[str, str], ...]] = {
+    "instrument recommendation": (
+        (
+            "imperative buy/sell/hold",
+            rf"(?:^|[.!?]\s+)(?:buy|sell|hold|switch into)\b{_GAP}{INSTRUMENT_NOUN}\b",
+        ),
+        (
+            "buy/sell/hold by the reader's side",
+            rf"\b{_SIDE}\s+(?:should|must|would|will|to)\s+(?:not\s+)?(?:buy|sell|hold)\b{_GAP}{INSTRUMENT_NOUN}\b",
+        ),
+        ("we rate ... buy/hold/sell", r"\bwe\s+rate\b(?:\W+\w+){0,5}?\W+an?\s+(?:buy|hold|sell)\b"),
+    ),
+    "recovery conclusion": (
+        (
+            "recovery will be",
+            rf"\brecovery\s+(?:will|would)\s+be\b[^.]{{0,60}}?(?:\d\s*%|\bpercent\b|\b{INSTRUMENT_NOUN}\b)",
+        ),
+    ),
+}
 # Task 8.3 (CP-3, ruling 3): explicit action phrases, the narrowed instrument recommendation a
 # relative-value ordering may not state (buy, sell, overweight, underweight, recommend, switch
 # into or out of). Not a CP-1A kind: `prohibited_issues` checks it only when a caller selects it.
@@ -510,6 +536,10 @@ _PROHIBITED = tuple(
     for table, pattern in ((PROHIBITED, _word), (NEAR_INSTRUMENT, _near), (ACTIONS, _word))
     for kind, phrases in table.items()
     for phrase in phrases
+) + tuple(
+    (kind, label, re.compile(pattern, re.IGNORECASE))
+    for kind, entries in _SENTENCE.items()
+    for label, pattern in entries
 )
 # The kinds checked when a caller selects none: CP-1A's three, exactly as before task 8.3.
 DEFAULT_KINDS = frozenset(PROHIBITED)
