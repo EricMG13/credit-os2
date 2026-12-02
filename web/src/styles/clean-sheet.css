@@ -306,7 +306,7 @@
   display: none;
 }
 .cs-kbd {
-  @apply inline-flex min-w-5 items-center justify-center rounded-[var(--radius-ds-xs)] border border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-1.5 py-px font-mono text-xs font-medium text-[var(--cs-ink-secondary)];
+  @apply inline-flex min-w-5 items-center justify-center rounded-[var(--radius-ds-xs)] border border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-1.5 py-px font-mono text-xs font-medium text-[var(--color-text-small-strong)];
 }
 .cs-keycaps {
   @apply inline-flex shrink-0 items-center gap-1;
@@ -315,10 +315,10 @@
   @apply px-3 pt-3 pb-1 text-xs font-semibold tracking-wide text-[var(--color-text-small-strong)] uppercase;
 }
 .cs-palette-detail {
-  @apply text-xs font-normal text-[var(--cs-ink-muted)];
+  @apply text-xs font-normal text-[var(--color-text-small-strong)];
 }
 .cs-palette-footer {
-  @apply flex items-center gap-4 border-t border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-3.5 py-2 text-xs text-[var(--cs-ink-muted)];
+  @apply flex items-center gap-4 border-t border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-3.5 py-2 text-xs text-[var(--color-text-small-strong)];
 }
 .cs-palette-hint {
   @apply inline-flex items-center gap-1.5;

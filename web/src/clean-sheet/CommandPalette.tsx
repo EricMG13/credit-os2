@@ -8,8 +8,6 @@ export type PaletteDestination = {
   href: string;
   group: "Destinations" | "Actions" | "Issuers" | "Channels";
   detail?: string;
-  /** Key caps shown at the row's right, for example `["G", "L"]`. */
-  shortcut?: readonly string[];
   keywords?: string;
   onSelect?: () => void;
 };
@@ -264,9 +262,7 @@ export function CommandPalette({ open, onClose, items, onSelect, triggerRef }: P
                       <span>{item.label}</span>
                       {item.detail && <span className="cs-palette-detail">{item.detail}</span>}
                     </span>
-                    {item.shortcut && item.shortcut.length > 0 ? (
-                      <KeyCaps keys={item.shortcut} />
-                    ) : null}
+                    <span className="sr-only">, {item.group}</span>
                   </a>
                 </li>
               </Fragment>

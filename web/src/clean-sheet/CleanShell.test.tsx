@@ -344,7 +344,7 @@ describe("CleanShell", () => {
     const atlasOptions = within(dialog).getAllByRole("option", { name: /Atlas Components/ });
     expect(atlasOptions).toHaveLength(2);
     expect(atlasOptions[0]).toHaveAttribute("href", "/report/atlas-deep-2025");
-    expect(within(dialog).getByText("Issuers")).toBeVisible();
+    expect(atlasOptions[0]).toHaveAccessibleName(/Atlas Components.*Issuers/);
     expect(atlasOptions[1]).toHaveAttribute("href", "/report/atlas-lite-2026");
 
     // Exact date query matches only the newer related Lite run, not the December Deep primary item.
