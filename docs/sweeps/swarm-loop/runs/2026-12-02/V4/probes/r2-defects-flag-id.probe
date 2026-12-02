@@ -1,0 +1,6 @@
+"""Exits non-zero while the T2D.4 Flag ID format is spelled in two places (flag_ids and the T2D.4 composer)."""
+import pathlib, sys
+src = pathlib.Path("src/deploy_vii/business_context.py").read_text()
+n = src.count('f"CP-2C-FLAG-{index:03d}"')
+print("flag-id format literals:", n)
+sys.exit(0 if n == 1 else 1)
