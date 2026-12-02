@@ -1,4 +1,4 @@
-import { ArrowRight } from "@untitledui/icons";
+import { ArrowRight, ChevronDown } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { evidencePath, type OutputEntry } from "../../publishedReport";
 import { PublishedSource } from "../PublishedTrace";
@@ -113,9 +113,13 @@ function Words({
 }: Drawn & { className: string; drawn: DrawnFigures }) {
   if ("table" in passage)
     return (
-      <details className="min-w-0">
-        <summary className="min-h-8 cursor-pointer text-small font-medium text-text-primary">
+      <details className="group min-w-0">
+        <summary className="inline-flex min-h-8 items-center gap-1 cursor-pointer list-none [&::-webkit-details-marker]:hidden text-small font-medium text-text-primary">
           Read the module's text
+          <ChevronDown
+            aria-hidden="true"
+            className="size-4 shrink-0 text-current motion-safe:transition-transform group-open:rotate-180"
+          />
         </summary>
         <PassageGrid run={run} entry={entry} passage={passage} />
       </details>
