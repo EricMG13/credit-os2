@@ -4,6 +4,18 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill: `origin/main` merge (#318) into `design/base` (`be15d4d11`)
+
+`origin/main` `0a5bc8ffc` (#318: screens survive a Signal-store outage and a corrupt market store;
+`react_frontend/{coverage,market,screens}.py`, `market_file.py`, `signal/issuers.py`; the work-PC change pack)
+merged with a merge commit; one conflict, `VERIFICATION.md` (both new entries kept; base's trim of the
+2026-11-26/28 entries kept). Gates on `be15d4d11`: affected Python (market store corrupt, screens Signal
+outage, market, screens, coverage, Signal issuers, RV book, repo rules) 449 passed; quality gate
+`--base 2e4ebb6aa` 0; `--checks security` 0; `lint-imports` 0; gitleaks 0; web build 0; `proof:connected` 0
+(Chrome and Edge, this Mac). No web source changed, so the web gates were not rerun locally.
+
+- Not verified: the web gates on this merge (CI runs them); CI on the merge until written.
+
 ## 2026-12-02 — Design grill L-S7b (CP-1 capital structure, period columns, cash ladder steps) with S3-T15 (ladder first level)
 
 `design/base` `7d463e6c0` → `366cf40d7`. S7 (17): `8e34118d9`..`7b8bdbdd7` (S7's files tree-equal to `7b8bdbdd7`); then
