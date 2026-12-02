@@ -12,3 +12,10 @@ Invalid rulings from round 2 on are logged here, not in the register (keeps the 
 - R06 cp2h known text-only T2H.6 fact crash — invalid: CP-2G never writes such a fact. probe q2-data-cp2h-known-text-fact-crash.probe sha256 979d756a0aa1ce2e1636d0e3fb418c28b151120f4bbed64e6f9d3ce5ce8b5a70
 - R15 cp8 _authority invariant / dedup / NC reason swap — invalid as submitted (no reproducer); Info.
 | Q-R3 | quality | Execute, Inventory, Journeys, Hostile input and permissions | 4 (mx-feature) | 1 (mx-precise) | 6 raw (5 after dedupe) | 3 (Q25, Q26, Q28) | 3 | 1 (T04 multiple-rounding part) | 1 | 0 | 2 (Q27, Q29) | 2026-12-02T20:35Z | 2026-12-02T21:05Z |
+| Q-R4 | quality | Data and ordering, Operations, Test strength | 3 (mx-feature) | 1 (mx-precise) | 8 raw (8 after dedupe) | 6 (Q30-Q33 new; U06 merged into Q17, U08 merged into Q20) | 4 | 2 (U02, U03) | 2 (merges) | 0 | 0 | 2026-12-02T21:00Z | 2026-12-02T22:40Z |
+
+Invalid rulings, round 4:
+- U02 cp8 RULES absence message names no field — invalid: by design (protocol section 2; same rule in cp3d.py:2777-2787, cp2e.py:2157). probe q4-ops-cp8-rules-absence-no-field.probe sha256 prefix 989f1573602b7831
+- U03 cp8 identical field-less lines for a missing Prior Case record — invalid: documented "one defect, one issue, never de-duplicated" (cp8.py:570), mirrors readiness.citation_issues; bounded_issues counts cut lines. probe q4-ops-cp8-missing-prior-case-identical-lines.probe sha256 prefix 80b08f616dbc104e
+
+Quality find loop stopped at the round cap (round 4 had 4 new valid findings). Per contract: fix and regress validated High and Medium, then report quality Blocked (round cap). Low and Info rows stay open.
