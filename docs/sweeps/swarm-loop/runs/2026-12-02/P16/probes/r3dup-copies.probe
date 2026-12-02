@@ -1,0 +1,29 @@
+import re, pathlib
+from deploy_workflow.signal import api_groups, threads, snapshot, texts, feeds, fetch, schedule, digests
+bad = []
+if set(api_groups._WORDS.values()) != set(threads.WORDS) or list(api_groups._WORDS.values()) != list(threads.WORDS):
+    bad.append("reaction words")
+web = pathlib.Path("web/src/pages/signal")
+if re.search(r'"Agree", "Disagree", "Seen"', (web / "parts/Messages.tsx").read_text()) is None:
+    bad.append("web words")
+if set(snapshot._KIND) != set(texts.SOURCE_KIND_LABELS):
+    bad.append(f"kind keys/order {list(snapshot._KIND)} vs {list(texts.SOURCE_KIND_LABELS)}")
+for f in ("FeedPage.tsx", "ShareDialog.tsx", "GroupPage.tsx"):
+    for n in re.findall(r"maxLength[:=]\{?\s*(\d+)", (web / f).read_text()):
+        if int(n) != threads.MAX_TEXT:
+            bad.append(f"{f} maxLength {n} != MAX_TEXT {threads.MAX_TEXT}")
+if feeds._ERROR_TEXT_LIMIT != fetch._ERROR_TEXT_LIMIT:
+    bad.append("error text limit")
+for s in ("x" * 300, "a\n b\t" * 90):
+    if feeds._short(s) != fetch._short(s):
+        bad.append("_short")
+if digests.DEFAULT_SCHEDULE not in schedule.options():
+    bad.append("default schedule not offered")
+# Info: two definitions of one helper (jscpd --min-tokens 30 --min-lines 4: feeds.py 280-284 vs fetch.py 168-172)
+if feeds._short.__code__.co_code == fetch._short.__code__.co_code:
+    print("info: feeds._short and fetch._short are identical copies; _ERROR_TEXT_LIMIT also defined twice")
+    info = True
+else:
+    info = False
+print("disagreements:", bad or "none")
+raise SystemExit(1 if (bad or info) else 0)
