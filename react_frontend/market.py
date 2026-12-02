@@ -643,8 +643,48 @@ def _encode_cells(cells: Mapping[str, RvValue]) -> dict[str, list[str]]:
     return {name: _encode_value(item) for name, item in cells.items()}
 
 
-def _decode_cells(cells: Mapping[str, list[str]]) -> Mapping[str, RvValue]:
-    return MappingProxyType({name: _decode_value(item) for name, item in cells.items()})
+def _stored_text(value: object) -> str:
+    if type(value) is not str:
+        raise ValueError("a stored field is not text")
+    return value
+
+
+def _whole(value: object) -> int:
+    if type(value) is not int:
+        raise ValueError("a stored field is not a whole number")
+    return value
+
+
+def _texts(value: object) -> tuple[str, ...]:
+    if type(value) is not list:
+        raise ValueError("a stored field is not a list")
+    return tuple(_stored_text(item) for item in value)
+
+
+def _text_map(value: object) -> Mapping[str, str]:
+    if type(value) is not dict:
+        raise ValueError("a stored field is not a map")
+    return MappingProxyType(
+        {_stored_text(name): _stored_text(item) for name, item in value.items()}
+    )
+
+
+def _stamp(value: object) -> datetime | None:
+    """A stored time: None, or ISO-8601 text with its UTC offset."""
+    if value is None:
+        return None
+    found = datetime.fromisoformat(_stored_text(value))
+    if found.tzinfo is None:
+        raise ValueError("a stored time has no offset")
+    return found
+
+
+def _decode_cells(cells: object) -> Mapping[str, RvValue]:
+    if type(cells) is not dict:
+        raise ValueError("stored cells are not a map")
+    return MappingProxyType(
+        {_stored_text(name): _decode_value(item) for name, item in cells.items()}
+    )
 
 
 def _encode_block(block: Block) -> dict[str, object]:
@@ -657,14 +697,20 @@ def _encode_block(block: Block) -> dict[str, object]:
     }
 
 
+def _list_of(value: object) -> list[Any]:
+    if type(value) is not list:
+        raise ValueError("a stored field is not a list")
+    return value
+
+
 def _decode_block(tab: str, found: Mapping[str, Any]) -> Block:
     return Block(
         tab,
-        found["line"],
-        tuple(found["columns"]),
-        MappingProxyType(dict(found["headers"])),
-        tuple(found["missing"]),
-        tuple(_decode_cells(row) for row in found["rows"]),
+        _whole(found["line"]),
+        _texts(found["columns"]),
+        _text_map(found["headers"]),
+        _texts(found["missing"]),
+        tuple(_decode_cells(row) for row in _list_of(found["rows"])),
     )
 
 
@@ -685,22 +731,24 @@ def _tab_values(position: int, tab: TabRead) -> tuple[object, ...]:
 
 
 def _decode_tab(row: Mapping[str, Any]) -> TabRead:
-    title = row["tab"]
+    """Strict: every structural field has the type the encoder wrote, or it is a ValueError."""
+    title = _stored_text(row["tab"])
+    if row["kept"] not in {0, 1} or type(row["kept"]) is not int:
+        raise ValueError("a stored kept mark is not 0 or 1")
     rows = tuple(
-        RvRow(title, found["line"], _decode_cells(found["values"]))
-        for found in json.loads(row["rows_json"])
+        RvRow(title, _whole(found["line"]), _decode_cells(found["values"]))
+        for found in _list_of(json.loads(row["rows_json"]))
     )
-    stamp = row["rows_read_at"]
     return TabRead(
         title,
-        row["result"],
+        _stored_text(row["result"]),
         rows,
-        MappingProxyType(json.loads(row["headers_json"])),
+        _text_map(json.loads(row["headers_json"])),
         bool(row["kept"]),
-        datetime.fromisoformat(stamp) if stamp else None,
-        tuple(_decode_block(title, found) for found in json.loads(row["averages_json"])),
-        tuple(_decode_block(title, found) for found in json.loads(row["index_json"])),
-        tuple(json.loads(row["notes_json"])),
+        _stamp(row["rows_read_at"]),
+        tuple(_decode_block(title, found) for found in _list_of(json.loads(row["averages_json"]))),
+        tuple(_decode_block(title, found) for found in _list_of(json.loads(row["index_json"]))),
+        _texts(json.loads(row["notes_json"])),
     )
 
 
@@ -774,13 +822,13 @@ def _book_key(state: Mapping[str, Any]) -> tuple[object, object, object]:
 
 def _load(db: sqlite3.Connection, *, history: bool, cached: object) -> _Stored:
     with _transaction(db), _decoding("The market store"):
-        last = db.execute("SELECT * FROM reads ORDER BY id DESC LIMIT 1").fetchone()
+        last = db.execute("SELECT * FROM reads ORDER BY read_at DESC, id DESC LIMIT 1").fetchone()
         state = _state(db)
         return _Stored(
             _read_options(db),
             state,
             None if last is None else dict(last),
-            _all(db, "SELECT read_at, row_count, error FROM reads ORDER BY id DESC")
+            _all(db, "SELECT read_at, row_count, error FROM reads ORDER BY read_at DESC, id DESC")
             if history
             else (),
             None
@@ -904,13 +952,13 @@ def _refuse_links(store: Path) -> None:
             raise sqlite3.DatabaseError("The market store path cannot use links.")
 
 
-def _due(now: datetime, interval: timedelta, requested: bool, stamps: Sequence[str | None]) -> bool:
-    """A read is due when asked for, when the path has none, when the latest attempt (or the
-    stored book) is stamped later than the clock, or one interval after the latest attempt."""
-    if requested or stamps[0] is None:
+def _due(now: datetime, interval: timedelta, requested: bool, latest: str | None) -> bool:
+    """A read is due when asked for, when the path has no attempt stamped at or before the clock
+    (none yet, or the clock was set back past all of them), or one interval after the latest
+    such attempt. A book stamped later than the clock is stale, but it does not force reads."""
+    if requested or latest is None:
         return True
-    times = [datetime.fromisoformat(stamp) for stamp in stamps if stamp is not None]
-    return any(stamp > now for stamp in times) or now >= times[0] + interval
+    return now >= datetime.fromisoformat(latest) + interval
 
 
 class RvDesk:
@@ -930,6 +978,7 @@ class RvDesk:
         self._reading_since: datetime | None = None  # a read is in flight in this desk (I5)
         self._failed: tuple[int, datetime] | None = None  # (revision, time) of a failed commit
         self._cache: tuple[object, RvBookRead | None] = (None, None)  # (book key, decoded book)
+        self._fill = threading.Lock()  # one decode per key (not the store lock)
 
     def _connect(self) -> sqlite3.Connection:
         _refuse_links(self._store)
@@ -953,9 +1002,17 @@ class RvDesk:
         return replace(stored, book=cache[1])
 
     def _snapshot_of(self, stored: _Stored) -> Snapshot:
-        snapshot = _snapshot(stored, self._clock())
-        if stored.tabs is not None:
-            self._cache = (_book_key(stored.state), snapshot.book)
+        """Decode, once per book key however many callers ask at once (never under the store
+        lock): the others wait on `_fill` and then use the cached book."""
+        if stored.tabs is None:
+            return _snapshot(stored, self._clock())
+        key = _book_key(stored.state)
+        with self._fill:
+            if self._cache[0] == key:
+                stored = replace(stored, tabs=None, book=self._cache[1])
+            snapshot = _snapshot(stored, self._clock())
+            if stored.tabs is not None:
+                self._cache = (key, snapshot.book)
         return snapshot
 
     def _settings(self) -> tuple[Options, int]:
@@ -1024,24 +1081,26 @@ class RvDesk:
                 options = _read_options(db)
                 state = _state(db)
                 now = self._clock()
-                last = db.execute(
-                    "SELECT read_at FROM reads WHERE path = ? ORDER BY id DESC LIMIT 1",
+                attempts = db.execute(
+                    "SELECT read_at FROM reads WHERE path = ? ORDER BY read_at DESC, id DESC",
                     (options.path,),
-                ).fetchone()
-                interval = timedelta(minutes=options.interval_minutes)
-                stored_at = state["book_read_at"] if state["book_path"] == options.path else None
-                due = _due(
-                    now,
-                    interval,
-                    bool(state["read_requested"]),
-                    [None if last is None else last["read_at"], stored_at],
                 )
-            failed = self._failed
-            waiting = (
-                failed is not None
-                and failed[0] == state["revision"]
-                and failed[1] <= now < failed[1] + interval
-            )
+                latest = next(
+                    (
+                        row["read_at"]
+                        for row in attempts
+                        if datetime.fromisoformat(row["read_at"]) <= now
+                    ),
+                    None,
+                )
+                interval = timedelta(minutes=options.interval_minutes)
+                due = _due(now, interval, bool(state["read_requested"]), latest)
+                failed = self._failed
+                waiting = (
+                    failed is not None
+                    and failed[0] == state["revision"]
+                    and failed[1] <= now < failed[1] + interval
+                )
             if not options.enabled or not due or waiting:
                 return None
             self._reading_since = now
@@ -1080,12 +1139,17 @@ class RvDesk:
             return key, None
         if key == cache[0]:
             return key, cache[1]
-        try:
-            book = _decode_book(state, tabs)
-        except _BookUndecodable:
-            _LOGGER.warning("The stored RV book could not be decoded; it is not carried forward.")
-            return key, None
-        self._cache = (key, book)
+        with self._fill:
+            if self._cache[0] == key:
+                return key, self._cache[1]
+            try:
+                book = _decode_book(state, tabs)
+            except _BookUndecodable:
+                _LOGGER.warning(
+                    "The stored RV book could not be decoded; it is not carried forward."
+                )
+                return key, None
+            self._cache = (key, book)
         return key, book
 
     def _commit_read(
