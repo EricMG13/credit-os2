@@ -1,0 +1,18 @@
+"""r2-dup2 F1: cp5 re-declares business_context.Severity; cp6 re-declares INSUFFICIENT_LEVEL.
+Exits non-zero while either local copy exists."""
+import pathlib, re, sys
+root = pathlib.Path("src/deploy_vii")
+cp5 = (root / "cp5_integrity.py").read_text()
+cp6 = (root / "cp6_committee.py").read_text()
+bc = (root / "business_context.py").read_text()
+found = []
+if re.search(r'^Severity = Literal\["Critical", "Material", "Minor"\]', cp5, re.M) and re.search(
+    r'^Severity = Literal\["Critical", "Material", "Minor"\]', bc, re.M
+):
+    found.append("Severity defined in cp5_integrity and business_context")
+if re.search(r'^INSUFFICIENT = "Insufficient Information"', cp6, re.M) and re.search(
+    r'^INSUFFICIENT_LEVEL = "Insufficient Information"', bc, re.M
+):
+    found.append("INSUFFICIENT (cp6) == INSUFFICIENT_LEVEL (business_context)")
+print(found)
+sys.exit(1 if found else 0)

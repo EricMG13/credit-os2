@@ -1,0 +1,18 @@
+"""r2-dup2 F2: the step id of CP-1A..CP-6 is declared in registry.STEP_CHAINS and again as
+STEP_ID in the owned module (and CP-6's owner file). Exits non-zero while a literal copy exists."""
+import pathlib, re, sys
+from deploy_vii import registry
+root = pathlib.Path("src/deploy_vii")
+files = {"CP-1A": "business_context", "CP-2": "cp2_synthesis", "CP-3": "cp3_relative_value",
+         "CP-4": "cp4_legal", "CP-5": "cp5_integrity", "CP-6": "cp6_committee"}
+copies = []
+for mid, f in files.items():
+    m = re.search(r'^STEP_ID = "(\w+)"', (root / f"{f}.py").read_text(), re.M)
+    if m:
+        assert m.group(1) == registry.step_chain(mid).steps[0]  # agree today
+        copies.append((mid, f))
+w = pathlib.Path("src/deploy_workflow/owners/cp6.py").read_text()
+if re.search(r'^STEP_ID = "committee_challenge"', w, re.M):
+    copies.append(("CP-6", "deploy_workflow/owners/cp6.py (cross-section)"))
+print(copies)
+sys.exit(1 if copies else 0)
