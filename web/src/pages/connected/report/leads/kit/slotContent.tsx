@@ -1,6 +1,8 @@
 import { FindingParagraph, findingBlocks, readFinding } from "../../../ReportContent";
 import { evidencePath, type OutputEntry, type Section } from "../../../publishedReport";
 import { traceKey } from "../../../reportView";
+import { KEY_FINDINGS } from "../../moduleFrameModel";
+import { LeadFindings } from "../../ModuleFrame";
 import { slotSections } from "../foundation/financialSlots";
 import { LaneTile, statedGap } from "../parts";
 import { eventsOf, leadHref } from "../read";
@@ -12,7 +14,12 @@ function SlotPassage({ lead, section }: { lead: LeadProps; section: Section }) {
   // A legacy section gives all its paragraphs the same disclosure name. Open that section once.
   const grouped =
     paragraphs.length > 1 && paragraphs.every(({ text }) => !("lead" in readFinding(text)));
-  const content = paragraphs.map((block) => (
+  // Key findings that carry a lead are drawn as the always-open lead list (G-4); a lead-less
+  // paragraph is drawn as before.
+  const led = section.heading.toLowerCase() === KEY_FINDINGS.toLowerCase();
+  const leads = led ? paragraphs.filter(({ text }) => "lead" in readFinding(text)) : [];
+  const plain = leads.length ? paragraphs.filter((block) => !leads.includes(block)) : paragraphs;
+  const content = plain.map((block) => (
     <FindingParagraph
       key={block.line}
       block={block}
@@ -30,7 +37,18 @@ function SlotPassage({ lead, section }: { lead: LeadProps; section: Section }) {
       <div className="grid gap-3 py-2">{content}</div>
     </details>
   ) : (
-    content
+    <>
+      {leads.length > 0 && (
+        <LeadFindings
+          blocks={leads}
+          entry={entry}
+          folder={run.folder}
+          pathway={run.pathway}
+          heading={section.heading}
+        />
+      )}
+      {content}
+    </>
   );
 }
 

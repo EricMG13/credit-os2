@@ -95,7 +95,9 @@ it("preserves the Northbridge register gap and written 3.1x without inferring cl
   fireEvent.keyDown(register, { key: "Escape" });
 
   const findings = within(region("Findings"));
-  fireEvent.click(findings.getByText("Interest cover is thin at 3.1x", { selector: "summary" }));
+  // G-4: Key findings leads are always open; "Read more" opens the full paragraphs.
+  expect(findings.getByText("Interest cover is thin at 3.1x")).toBeVisible();
+  fireEvent.click(findings.getByRole("button", { name: "Read more" }));
   expect(findings.getByText("The synthetic issuer's cover is thin at 3.1x.")).toBeVisible();
   const minor = within(clearance).getByRole("button", {
     name: "Show sources for the recorded minor count",
