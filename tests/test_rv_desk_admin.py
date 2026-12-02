@@ -1510,3 +1510,208 @@ def test_the_snapshot_carries_the_latest_attempts_error_beside_the_last_good_sta
     desk.refresh_due()
     assert desk.snapshot().last_error is None
     assert desk.snapshot().stale is False
+
+
+# --- Fix round 3 -------------------------------------------------------------------------------
+
+POINT = ("id:point", "Kestrel Point Holdco LLC")
+RIDGE = ("id:ridge", KESTREL)
+TYPO = {"telecoms": {(14, "FIGI"): "SYN01884PBNZ"}}
+POINT_ROW = ("id:point", "telecoms", 16, "SYN8403014", "SYN01VSK7VW7")
+RIDGE_ROWS = {
+    ("id:ridge", "telecoms", 17, "SYN8256223", "SYN01884PBNZ"),
+    ("id:ridge", "telecoms", 18, "SYN6321352", "SYN01XC2X70H"),
+}
+TWO = "matches two issuers"
+
+
+def _given(*pairs: tuple[str, str]) -> tuple[Any, ...]:
+    from deploy_workflow.market_file import MarketIssuer
+
+    return tuple(MarketIssuer(key, name) for key, name in pairs)
+
+
+def _reread(desk: Any, clock: Clock, book: Path, **edits: Any) -> None:
+    """Rebuild the workbook with these edits and read it again an hour later."""
+    renamed = build_rv_book(book.with_name("next.xlsx"), **edits)
+    renamed.replace(book)
+    clock.now += timedelta(minutes=60)
+    desk.refresh_due()
+
+
+def _unmatched(desk: Any, given: tuple[Any, ...]) -> list[tuple[str, str]]:
+    return sorted((u["issuer"], u["reason"]) for u in desk.admin_status(given)["unmatched"])
+
+
+def test_a_figi_typed_onto_another_issuers_row_leaves_both_unmatched_until_corrected(
+    tmp_path: Path,
+) -> None:
+    clock = Clock()
+    desk, book = _ready(tmp_path, clock)
+    both = _given(RIDGE, POINT)
+    assert _unmatched(desk, both) == []
+    assert set(_identifiers(tmp_path)) == {POINT_ROW, *RIDGE_ROWS}
+    _reread(desk, clock, book, edits=TYPO)
+    for _ in range(3):
+        assert _unmatched(desk, both) == [("id:point", TWO), ("id:ridge", TWO)]
+        assert set(_identifiers(tmp_path)) == {POINT_ROW, *RIDGE_ROWS}
+    _reread(desk, clock, book)
+    assert _unmatched(desk, both) == []
+    assert set(_identifiers(tmp_path)) == {POINT_ROW, *RIDGE_ROWS}
+
+
+def test_an_issuer_unmatched_by_its_own_stored_figi_still_claims_it_against_a_name_match(
+    tmp_path: Path,
+) -> None:
+    clock = Clock()
+    desk, book = _ready(tmp_path, clock)
+    assert _unmatched(desk, _given(RIDGE)) == []
+    both = _given(RIDGE, POINT)
+    _reread(desk, clock, book, edits={"telecoms": {(15, "Borrower Name"): POINT[1]}})
+    for _ in range(3):
+        assert _unmatched(desk, both) == [("id:point", TWO), ("id:ridge", TWO)]
+        assert set(_identifiers(tmp_path)) == RIDGE_ROWS
+    _reread(desk, clock, book)
+    assert _unmatched(desk, both) == []
+    assert set(_identifiers(tmp_path)) == {POINT_ROW, *RIDGE_ROWS}
+
+
+def test_a_figi_typed_onto_a_lone_issuers_row_does_not_bind_it_to_the_other_borrowers_row(
+    tmp_path: Path,
+) -> None:
+    clock = Clock()
+    desk, book = _ready(tmp_path, clock)
+    only = _given(POINT)
+    assert _unmatched(desk, only) == []
+    _reread(desk, clock, book, edits=TYPO)
+    for _ in range(3):
+        assert _unmatched(desk, only) == [("id:point", TWO)]
+        assert _identifiers(tmp_path) == [POINT_ROW]
+    _reread(desk, clock, book)
+    assert _unmatched(desk, only) == []
+    assert _identifiers(tmp_path) == [POINT_ROW]
+
+
+class _Takeover:
+    """Two desks on one store; each check thread is named `old` or `new`, and each name's first
+    request can wait on its own gate."""
+
+    def __init__(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gated: tuple[str, ...]
+    ) -> None:
+        from deploy_workflow import openfigi_check
+        from react_frontend.market import RvDesk
+
+        self.by: list[str] = []
+        self.gates = {name: threading.Event() for name in gated}
+        self.reached = {name: threading.Event() for name in ("old", "new")}
+        self._seen: set[str] = set()
+        self._lock = threading.Lock()
+        fake = _Fake()
+
+        def post(body: bytes, headers: Mapping[str, str], **kw: Any) -> Any:
+            name = threading.current_thread().name
+            with self._lock:
+                self.by.append(name)
+                first = name not in self._seen
+                self._seen.add(name)
+            if first and name in self.reached:
+                self.reached[name].set()
+            if first and name in self.gates:
+                assert self.gates[name].wait(5), "the test never released the transport"
+            return fake(body, headers, **kw)
+
+        monkeypatch.setattr(openfigi_check, "_post", post)
+        monkeypatch.setattr(openfigi_check, "UNKEYED_SPACING", 0.0)
+        monkeypatch.delenv("OPENFIGI_API_KEY", raising=False)
+        self.old, _ = _ready(tmp_path)
+        self.old.set_openfigi(True)
+        self.new = RvDesk(tmp_path / "root", Clock(START + timedelta(minutes=10)))
+        for desk, name in ((self.old, "old"), (self.new, "new")):
+            self._name(desk, name)
+
+    @staticmethod
+    def _name(desk: Any, name: str) -> None:
+        original = desk._run_check
+
+        def run(*args: Any, **kwargs: Any) -> None:
+            threading.current_thread().name = name
+            original(*args, **kwargs)
+
+        desk._run_check = run
+
+    def start_both(self) -> None:
+        self.old.start_check(_issuers())
+        assert self.reached["old"].wait(5)
+        self.new.start_check(_issuers())  # the old mark is ten minutes unseen: taken over
+        assert self.reached["new"].wait(5)
+
+    def finish(self) -> None:
+        for gate in self.gates.values():
+            gate.set()
+        for desk in (self.old, self.new):
+            if desk._check_thread is not None:
+                desk._check_thread.join(5)
+
+
+def _ran_at(tmp_path: Path) -> str | None:
+    rows = _query(tmp_path, "SELECT ran_at FROM check_runs")
+    return str(rows[0][0]) if rows else None
+
+
+def test_a_check_whose_mark_was_taken_over_sends_no_further_request_and_stores_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    run = _Takeover(tmp_path, monkeypatch, ("old", "new"))
+    taken = (START + timedelta(minutes=10)).isoformat()
+    try:
+        run.start_both()
+        with caplog.at_level(logging.WARNING):
+            run.gates["old"].set()
+            run.old._check_thread.join(5)
+        assert not run.old._check_thread.is_alive()
+        assert run.by.count("old") == 1
+        assert _query(tmp_path, "SELECT count(*) FROM check_runs") == [(0,)]
+        assert _query(tmp_path, "SELECT count(*) FROM figi_checks") == [(0,)]
+        assert _query(tmp_path, "SELECT check_started FROM state") == [(taken,)]
+        assert "lost its running mark" in caplog.text
+    finally:
+        run.finish()
+    assert _ran_at(tmp_path) == taken
+
+
+def test_a_check_whose_mark_was_cleared_by_a_later_check_stores_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = _Takeover(tmp_path, monkeypatch, ("old",))
+    taken = (START + timedelta(minutes=10)).isoformat()
+    try:
+        run.start_both()
+        run.new._check_thread.join(5)  # the later check runs to its end and clears the mark
+        assert not run.new._check_thread.is_alive()
+        assert _query(tmp_path, "SELECT check_started FROM state") == [(None,)]
+        assert _ran_at(tmp_path) == taken
+    finally:
+        run.finish()
+    assert run.by.count("old") == 1
+    assert _ran_at(tmp_path) == taken
+
+
+def test_a_lone_surrogate_in_an_issuer_name_or_alias_is_left_out_and_the_reply_encodes(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from deploy_workflow.market_file import MarketIssuer
+
+    desk, _ = _ready(tmp_path)
+    given = (
+        MarketIssuer("id:bad", "Bad \udc80 Name"),
+        MarketIssuer("id:alias", " ", ("Alias \ud800",)),
+    )
+    with caplog.at_level(logging.WARNING):
+        status = desk.admin_status(given)
+    assert status["unmatched"] == [
+        {"issuer": "id:bad", "name": None, "reason": "no RV book row"},
+        {"issuer": "id:alias", "name": None, "reason": "no RV book row"},
+    ]
+    json.dumps(status, ensure_ascii=False).encode("utf-8")
+    assert "name that is not valid text" in caplog.text
