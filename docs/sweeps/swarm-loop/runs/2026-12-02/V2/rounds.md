@@ -14,3 +14,7 @@ Controller ruling for validation: rows whose cited oracle the review found silen
 
 
 Quality find loop stopped at the round cap (round 4 new = 9 > 0). Per contract: FIX and REGRESS validated High and Medium only (V2-Q01, V2-Q09, V2-Q20), then report quality Blocked (round cap). Low and Info rows stay open for the owner/next sweep.
+
+| kind | round | lenses | returned | valid | new | invalid | duplicate | cross-section | needs-decision | start UTC | end UTC | agents |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| refactoring | 1 | Ledger reconciliation, Defects, Duplicated truth, Dead and unreachable | 13 | 8 (R01,R02,R04,R06,R07,R08,R09,R12) | 12 | 0 (3 probes rejected, rows kept on valid probes/measurements) | 1 (R1-DUP-3 into R03) | 0 (R08 wider copies noted) | 4 (R03,R05,R10,R11) | 22:00 | 22:16 | 4 mx-feature finders + 1 mx-precise validator |
