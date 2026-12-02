@@ -1,4 +1,5 @@
-"""Answer key for `run_secured_leverage`: the Secured lev figure carries its source (K5c amendment 2).
+"""Answer key for `run_secured_leverage`: the Secured lev figure carries its source.
+(K5c amendment 2.)
 
 K5c amendment 2 2026-12-02 (source line): a result with a `line` also carries the CP-1 output id and
 the handoff sha256 the page builds its evidence link from. The workspace is hand-built; the expected
