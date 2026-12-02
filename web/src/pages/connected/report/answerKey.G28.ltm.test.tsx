@@ -105,6 +105,27 @@ describe("G-28 LTM: Financial foundation with FY2023, FY2024 and an LTM period",
   });
 });
 
+describe("G-28 LTM: the Cash conversion card", () => {
+  const card = () => textOf(screen.getByRole("region", { name: "Cash conversion" }));
+
+  it("G-28 LTM: after pressing LTM, the Cash conversion card draws the LTM period", () => {
+    page();
+    // FY selected, as today: FY2024 first level 500 (Reported), operating cash flow 275.
+    expect(card()).toMatch(/FY2024/);
+    expect(card()).toMatch(/EBITDA \(Reported\)\s*500/);
+    fireEvent.click(chip("LTM")[0] as HTMLElement);
+    const text = card();
+    // The LTM period's first level 520 and operating cash flow 290, with its label.
+    expect(text).toMatch(/LTM Dec-?(20)?24/);
+    expect(text).toMatch(/EBITDA \(Reported\)\s*520/);
+    expect(text).toMatch(/Net Cash from Operating\s*Activities\s*290/);
+    // No longer the FY2024 500 / 275 pair.
+    expect(text).not.toMatch(/EBITDA \(Reported\)\s*500/);
+    expect(text).not.toMatch(/Activities\s*275/);
+    expect(text).not.toMatch(/FY2024/);
+  });
+});
+
 describe("G-28 LTM: Northbridge holds FY only", () => {
   it("G-28 LTM: one chip FY, selected", () => {
     renderModulePage("CP-1", "Financial foundation", northbridge("CP-1"));
