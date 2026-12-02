@@ -8,44 +8,19 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ConnectedApp } from "./ConnectedApp";
 import { HeadlineFigures } from "./HeadlineFigures";
-import type { CatalogueRun, Snapshot } from "./publishedReport";
+import type { CatalogueRun } from "./publishedReport";
+import { chart, gaugeCharts, northbridge, openSnapshot } from "./report/fixtures/headlineFigures";
 
 // The first render of the whole reader can pass the 1 s default on a busy machine, and a test
 // that renders it and opens drawers can pass the 5 s one: the reader tests state their own limit.
 configure({ asyncUtilTimeout: 5000 });
 const READER = { timeout: 30000 };
 
-const EVIDENCE = {
-  sources: [],
-  unused: [],
-  unrecorded: [],
-  noSourcesModules: [],
-  handoffs: [],
-  zip: null,
-  downloads: [],
-  record: { hashes: [], instructions: [], calls: [], cap: null },
-};
 const NOT_STATED = "Not supplied: the measure is not stated";
 /** Delivery's own words for a tile whose figure is not quoted: they say nothing about the module. */
 const NOT_SHOWN = "Not shown here";
-const SHA = "e".repeat(64);
 const UNORDERED = "The reported periods could not be ordered.";
-
-const chart = (title: string, line: number, headers: string[], rows: [number, ...string[]][]) => ({
-  heading: `Chart data: ${title}`,
-  level: 3,
-  line,
-  blocks: [
-    {
-      type: "table",
-      line: line + 2,
-      headers: ["Period", ...headers, "Reporting unit", "Basis and limitation"],
-      rows: rows.map(([at, ...cells]) => ({ line: at, cells })),
-    },
-  ],
-});
 
 /** The handoff's period table: when each period starts and ends (calendar years, or to its date). */
 function periodTable(periods: [string, string]) {
@@ -82,7 +57,6 @@ type Variant = {
 
 /** A run whose CP-1 states the five headline figures and says Adjusted EBITDA FY2024 is not stated. */
 function snapshot({ cash = "275", periods = ["FY2023", "FY2024"], omit = [] }: Variant = {}) {
-  const id = "northbridge-2026/outputs/CP-1.md";
   const figure = (value: string, unit: string) => ({ value, unit, period: periods[1] });
   const metrics: CatalogueRun["metrics"] = Object.fromEntries(
     Object.entries({
@@ -93,101 +67,37 @@ function snapshot({ cash = "275", periods = ["FY2023", "FY2024"], omit = [] }: V
       cash: figure("275", "US$m"),
     }).filter(([key]) => !omit.includes(key)),
   );
-  return {
-    catalogue: {
-      real: [
-        {
-          id: "northbridge-2026",
-          name: "Northbridge",
-          issuer: "Northbridge",
-          title: "Full credit assessment",
-          date: "2025-03-31",
-          sector: "Industrials",
-          period: "FY2024",
-          metrics,
-        },
-      ],
-    },
-    workspace: {
-      runs: {
-        north: {
-          folder: "northbridge-2026",
-          issuer: "Northbridge",
-          issuerKey: "northbridge-2026",
-          title: "Full credit assessment",
-          period: "FY2024",
-          asOf: "2025-03-31",
-          pathway: "credit_snapshot",
-          modules: { "CP-1": { outputs: [id], default: id } },
-          changes: { first_run: true },
-          evidence: EVIDENCE,
-        },
+  return northbridge(
+    [
+      {
+        id: "northbridge-2026",
+        name: "Northbridge",
+        issuer: "Northbridge",
+        title: "Full credit assessment",
+        date: "2025-03-31",
+        sector: "Industrials",
+        period: "FY2024",
+        metrics,
       },
-      outputs: {
-        [id]: {
-          id,
-          run: "north",
-          module: "CP-1",
-          label: "Financial foundation",
-          href: id,
-          sha256: SHA,
-          state: { established: true, declared: null },
-        },
-      },
-      handoffs: {
-        [SHA]: [
-          periodTable(periods),
-          chart(
-            "leverage",
-            20,
-            ["Total debt / EBITDA", "Net debt / EBITDA"],
-            [
-              [24, periods[0], "3.75", "3.00", "x", "Synthetic."],
-              [25, periods[1], "2.80", "2.25", "x", "Synthetic."],
-            ],
-          ),
-          chart(
-            "interest cover",
-            30,
-            ["EBITDA / cash interest"],
-            [
-              [34, periods[0], "3.20", "x", "Synthetic."],
-              [35, periods[1], "4.00", "x", "Synthetic."],
-            ],
-          ),
-          chart(
-            "liquidity",
-            40,
-            ["Cash"],
-            [
-              [44, periods[0], "300", "US$m", "Synthetic."],
-              [45, periods[1], cash, "US$m", "Synthetic."],
-            ],
-          ),
-          chart(
-            "revenue and EBITDA",
-            50,
-            ["Revenue", "Adjusted EBITDA"],
-            [
-              [54, "FY2023", "2,100", "410", "US$m", "Synthetic."],
-              [55, "FY2024", "2,250", NOT_STATED, "US$m", "Synthetic."],
-            ],
-          ),
+    ],
+    [
+      periodTable(periods),
+      ...gaugeCharts(periods, cash),
+      chart(
+        "revenue and EBITDA",
+        50,
+        ["Revenue", "Adjusted EBITDA"],
+        [
+          [54, "FY2023", "2,100", "410", "US$m", "Synthetic."],
+          [55, "FY2024", "2,250", NOT_STATED, "US$m", "Synthetic."],
         ],
-      },
-      models: [],
-    },
-    chips: {},
-  } as unknown as Snapshot;
+      ),
+    ],
+  );
 }
 
 function openOverview(variant?: Variant, hash = "overview") {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(() => Promise.resolve(Response.json(snapshot(variant)))),
-  );
-  window.history.replaceState(null, "", `/report/northbridge-2026#${hash}`);
-  render(<ConnectedApp path="/report/northbridge-2026" mode="synthetic" />);
+  openSnapshot(snapshot(variant), hash);
 }
 
 /** One tile of the catalogue's headline figures (the Library's), by its term. */
