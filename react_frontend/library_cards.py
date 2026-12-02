@@ -9,9 +9,9 @@ from decimal import Decimal
 from typing import Any
 
 from deploy_workflow.changes import custom_lead_order
-from deploy_workflow.credit_os_catalogue import period_order
 from deploy_workflow.credit_os.handoff_fields import reader_fields, report_fields
 from deploy_workflow.credit_os.source import structured
+from deploy_workflow.credit_os_catalogue import is_reported, period_order
 from react_frontend import coverage_typed
 
 _METHOD_NOTE = re.compile(
@@ -305,23 +305,33 @@ def response_assessment(raw: bytes) -> str:
     return "not-assessable" if problem or _blocked(fields, sections) else "readable"
 
 
-def _secured_facts(sections: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
-    """CP-1's unqualified "secured leverage" facts oldest first; None when not exactly orderable.
+def _unplaced(facts: list[dict[str, Any]], reason: str) -> dict[str, Any]:
+    """A written figure that cannot be placed: an explicit gap, never a silent None."""
+    units = {fact["unit"] for fact in facts}
+    return {
+        "key": "secured_leverage",
+        "period": None,
+        "unit": units.pop() if len(units) == 1 else None,
+        "gap": reason,
+    }
 
-    A period the ordering rule cannot place, or one written twice, is not guessed: None."""
-    typed = coverage_typed.read("CP-1", sections)
-    if typed.state != coverage_typed.TYPED:
-        return None
-    found = [
-        fact
-        for field, fact in coverage_typed.facts("CP-1", typed)
-        if field["label"] == "secured leverage" and fact["row"] is None
-    ]
-    keyed = [(period_order(fact["period"]), fact) for fact in found]
+
+def _reported_facts(facts: list[dict[str, Any]]) -> list[dict[str, Any]] | dict[str, Any]:
+    """The reported (actual, YTD, LTM) facts oldest first, or the gap that stops their ordering."""
+    keyed = [(period_order(fact["period"]), fact) for fact in facts]
+    for key, fact in keyed:
+        if key is None:
+            return _unplaced(facts, f"periods cannot be ordered: {fact['period']}")
     placed = [(key, fact) for key, fact in keyed if key is not None]
-    if not found or len(placed) != len(found) or len({key for key, _ in placed}) != len(placed):
-        return None
-    return [fact for _, fact in sorted(placed, key=lambda pair: pair[0])]
+    seen: set[tuple[int, ...]] = set()
+    for key, fact in placed:
+        if key in seen:
+            return _unplaced(facts, f"two rows for {fact['period']}")
+        seen.add(key)
+    reported = sorted((pair for pair in placed if is_reported(pair[0])), key=lambda pair: pair[0])
+    if not reported:
+        return _unplaced(facts, "no reported period")
+    return [fact for _, fact in reported]
 
 
 def _exact_change(current: str, prior: str) -> str | None:
@@ -338,16 +348,31 @@ def secured_leverage(sections: list[dict[str, Any]]) -> dict[str, Any] | None:
     and Q7b (read through coverage_typed here; credit_os_catalogue is untouched). The latest period
     is current, the one before it prior. A stated gap in the current period is returned with its
     reason, never a zero; a prior is drawn, with the exact Decimal change, only when supplied."""
-    ordered = _secured_facts(sections)
-    if ordered is None:
+    typed = coverage_typed.read("CP-1", sections)
+    if typed.state == coverage_typed.UNREADABLE:
+        return {
+            "key": "secured_leverage",
+            "period": None,
+            "unit": None,
+            "gap": typed.reason,
+        }
+    facts = [
+        fact
+        for field, fact in coverage_typed.facts("CP-1", typed)
+        if field["label"] == "secured leverage" and fact["row"] is None
+    ]
+    if typed.state != coverage_typed.TYPED or not facts:
         return None
+    ordered = _reported_facts(facts)
+    if isinstance(ordered, dict):
+        return ordered
     current = ordered[-1]
     head = {"key": "secured_leverage", "unit": current["unit"], "period": current["period"]}
     if current["gap"]:
         return {**head, "gap": current["reason"]}
     result: dict[str, Any] = {"key": "secured_leverage", "value": current["text"]}
     result.update(unit=current["unit"], period=current["period"])
-    if len(ordered) > 1 and not ordered[-2]["gap"]:
+    if len(ordered) > 1 and not ordered[-2]["gap"] and ordered[-2]["unit"] == current["unit"]:
         prior = ordered[-2]
         result["prior"] = {"value": prior["text"], "period": prior["period"]}
         if (change := _exact_change(current["text"], prior["text"])) is not None:
