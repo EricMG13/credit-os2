@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import itertools
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -72,3 +73,36 @@ def test_out_of_range_index_exits_nonzero():
     )
     assert result.returncode != 0
     assert "outside 0..2" in result.stdout + result.stderr
+
+
+def _passed(out: str) -> int:
+    match = re.search(r"(\d+) passed", out)
+    return int(match.group(1)) if match else 0
+
+
+def test_a_test_that_runs_an_inner_pytest_is_not_re_sharded():
+    """Surface: the signal-adapter probes launch their own pytest. Run in six shards, their passes
+    must add up to the unsharded count and no shard may fail (exit 5 = it holds none of them)."""
+    cmd = [
+        sys.executable,
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "tests/test_signal_ai_adapter.py",
+        "-k",
+        "background_thread",
+    ]
+    base = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_SHARD_")}
+    whole = subprocess.run(cmd, cwd=ROOT, env=base, capture_output=True, text=True, check=False)
+    assert whole.returncode == 0, whole.stdout + whole.stderr
+    expected = _passed(whole.stdout)
+    assert expected >= 4
+    total = 0
+    for k in range(6):
+        env = {**base, "PYTEST_SHARD_TOTAL": "6", "PYTEST_SHARD_INDEX": str(k)}
+        run = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, check=False)
+        assert run.returncode in (0, 5), f"shard {k}: {run.stdout}{run.stderr}"
+        total += _passed(run.stdout)
+    assert total == expected

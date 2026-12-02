@@ -150,15 +150,20 @@ def no_real_network(request: pytest.FixtureRequest) -> Any:
 
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """Keep every PYTEST_SHARD_TOTAL-th test from PYTEST_SHARD_INDEX (checks.yml's shards).
+    """Keep the tests whose node id's crc32 modulo PYTEST_SHARD_TOTAL is PYTEST_SHARD_INDEX.
 
     Runs last, after -m and --deselect, so shards split only the tests that would run. Selection by
-    crc32 of the node id makes the shards a partition whatever order each runner collects in.
+    crc32 of the node id makes the shards a partition whatever order each runner collects in. The
+    two variables are popped, so only this session is sharded: a test that launches its own pytest
+    (the signal-adapter probes) does not inherit them and run its single test deselected.
     """
-    total = int(os.environ.get("PYTEST_SHARD_TOTAL", "1"))
+    total = int(os.environ.pop("PYTEST_SHARD_TOTAL", "1"))
+    index_text = os.environ.pop("PYTEST_SHARD_INDEX", None)
     if total <= 1:
         return
-    index = int(os.environ["PYTEST_SHARD_INDEX"])
+    if index_text is None:
+        raise pytest.UsageError("PYTEST_SHARD_TOTAL is set without PYTEST_SHARD_INDEX")
+    index = int(index_text)
     if not 0 <= index < total:
         raise pytest.UsageError(f"PYTEST_SHARD_INDEX={index} outside 0..{total - 1}")
     keep = [t for t in items if zlib.crc32(t.nodeid.encode()) % total == index]
