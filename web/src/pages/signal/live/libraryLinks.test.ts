@@ -16,6 +16,14 @@ it("leaves a Signal name unlinked when two like names point at different Library
   expect(map.size).toBe(0);
 });
 
+it("leaves the name unlinked whichever of two colliding names comes first", () => {
+  const map = withLinks(byKey, [
+    { name: "Acme Inc", libraryKey: "k2" },
+    { name: "Acme Inc.", libraryKey: "k1" },
+  ]);
+  expect(map.size).toBe(0);
+});
+
 it("still links a single name, and a name repeated with the same Library issuer", () => {
   const map = withLinks(byKey, [
     { name: "Thor", libraryKey: "k3" },

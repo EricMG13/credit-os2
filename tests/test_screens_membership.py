@@ -4,6 +4,7 @@ are the R17 brief's answer keys, written by hand; nothing is derived from the co
 from __future__ import annotations
 
 import logging
+import sqlite3
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -426,3 +427,32 @@ def test_programming_errors_log_at_error_and_data_errors_at_warning(
     assert {r.levelno for r in failed} == {level}
     assert all(r.exc_info for r in failed)
     assert store.to_evaluate()[0]["baseline"] is None
+
+
+@pytest.mark.parametrize("error", [sqlite3.Error("db"), ValueError("bad")])
+def test_data_errors_are_logged_at_warning_and_the_evaluator_thread_survives(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, error: Exception
+) -> None:
+    store = Store(tmp_path)
+    store.create(1, admin=False, record=_grid_record(), now=NOW)
+    calls = {"n": 0}
+
+    def build() -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise error  # the call is patched to raise, once
+        return _reply([_fact(LEV, "a", "3.9")]), {}
+
+    run = screens.Evaluator(store, lambda: "p1", build, lambda: NOW)
+    run.start(period=0.01)
+    try:
+        deadline = time.monotonic() + 5
+        while calls["n"] < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert run._worker is not None and run._worker.is_alive()
+    finally:
+        run.close()
+    assert calls["n"] >= 2  # the next tick ran after the failure
+    failed = [r for r in caplog.records if "could not be evaluated" in r.getMessage()]
+    assert [r.levelno for r in failed] == [logging.WARNING]
+    assert failed[0].exc_info is not None and failed[0].exc_info[1] is error

@@ -113,18 +113,6 @@ describe("scrollClear", () => {
     expect(scrollBy).toHaveBeenCalledWith(0, -331);
   });
 
-  it("the drawer's programmatic focus return with :focus-visible false (a pointer close) never scrolls the page", () => {
-    const { focused, scrollBy } = pageSetup("Coverage grid");
-    focused("cell", false);
-    expect(scrollBy).not.toHaveBeenCalled();
-  });
-
-  it("the drawer's programmatic focus return with :focus-visible true (a keyboard close) clears the bar", () => {
-    const { focused, scrollBy } = pageSetup("Coverage grid");
-    focused("cell", true);
-    expect(scrollBy).toHaveBeenCalledWith(0, -331);
-  });
-
   it("pointer focus, and the drawer's focus return after a pointer press, never scroll the page", () => {
     const { focused, scrollBy } = pageSetup("Coverage grid");
     focused("cell", false);
@@ -133,6 +121,12 @@ describe("scrollClear", () => {
 
   it("keyboard focus in the Trend table box never scrolls the page", () => {
     const { focused, scrollBy } = pageSetup("Trend table");
+    focused("cell", true);
+    expect(scrollBy).not.toHaveBeenCalled();
+  });
+
+  it("keyboard focus in the Scatter table box never scrolls the page", () => {
+    const { focused, scrollBy } = pageSetup("Scatter table");
     focused("cell", true);
     expect(scrollBy).not.toHaveBeenCalled();
   });
