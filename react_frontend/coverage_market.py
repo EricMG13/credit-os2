@@ -17,7 +17,7 @@ from deploy_vii.inputs.portfolio_export import Cell, read_date
 from deploy_workflow.market_file import MarketIssuer, MarketRow, match_market_rows
 from deploy_workflow.owners.cp2h import COMBINED_SCALE
 from deploy_workflow.rv_book import Block, RvValue
-from deploy_workflow.rv_matching import match_issuers
+from deploy_workflow.rv_matching import SECTORS_DIFFER, IssuerMatch, match_issuers
 from react_frontend.market import Snapshot, tab_sector, bound_figis, rv_issuers, tab_stale
 
 NR = "NR"
@@ -238,7 +238,17 @@ def _unclassified(reason: str) -> dict[str, Any]:
         "subGroup": None,
         "source": "none",
         "reason": reason,
+        "tab": None,
     }
+
+
+def _rows_tab(match: IssuerMatch) -> str | None:
+    """The sheet title of the tab holding the matched rows; None for no rows, two or more tabs,
+    or an issuer left unclassified because its rows' sectors differ."""
+    if match.reason == SECTORS_DIFFER:
+        return None
+    tabs = {row.tab for row in match.rows}
+    return next(iter(tabs)) if len(tabs) == 1 else None
 
 
 def issuer_sectors(
@@ -272,6 +282,7 @@ def issuer_sectors(
             "subGroup": match.sector.sub_group,
             "source": match.sector.source,
             "reason": match.reason,
+            "tab": _rows_tab(match),
         }
         for key, match in found.issuers.items()
     }
