@@ -32,7 +32,7 @@ function serve(body: Data, screens: unknown = null) {
 
 const rowOf = async (name: string) =>
   (await screen.findByRole("link", { name })).closest("tr") as HTMLElement;
-// §1.9.8: a row's cells in column order (the DataTable's `tr` children).
+// §1.9.8: the row's children in column order (the DataTable's `tr` children).
 const cellsOf = (row: HTMLElement) => [...row.children] as HTMLElement[];
 // G-24, K2-10: the issuer's panel is the card region "Quartiles and peers", its heading level 3.
 const quartiles = async () =>
@@ -227,7 +227,7 @@ describe("R16-20 / R16-27 / L-a: the key list", () => {
     return { key, items: [...key.querySelectorAll("li")].map((item) => item.textContent) };
   };
 
-  // The 72-character limit belonged to the retired strip (G-24); the items are columnHelp's sentences.
+  // Q-L2: the 72-character limit was replaced by §3.6/K1-H (S6-Q11's interim key list, whose words run longer).
   it("is one item per key, no prose paragraph", async () => {
     serve(build(["a"], [fact("a", NET, "4.00", "x")]));
     render(<Coverage />);
@@ -398,18 +398,21 @@ describe("R16-23: at 1440 and wider, opening the panel moves focus to its headin
     const opener = await screen.findByRole("button", { name: "Open Issuer A panel" });
     opener.focus();
     fireEvent.click(opener);
-    // G-24, K2-10: the card region "Quartiles and peers", its heading level 3.
-    const panel = await screen.findByRole("region", { name: "Quartiles and peers" });
-    const heading = within(panel).getByRole("heading", { level: 3 });
+    // G-24, K2-10 (S-M1): the card region "Quartiles and peers", its level-3 heading naming Issuer A.
+    const panel = await panelOf("Issuer A");
+    const heading = panel.getByRole("heading", { level: 3, name: "Issuer A" });
     await waitFor(() => {
       expect(document.activeElement).toBe(heading);
     });
-    expect(panel.getAttribute("aria-modal")).toBeNull();
+    expect(
+      screen.getByRole("region", { name: "Quartiles and peers" }).getAttribute("aria-modal"),
+    ).toBeNull();
     expect(document.querySelector("[inert]")).toBeNull();
     expect(document.querySelector(".cs-cov-backdrop")).toBeNull();
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("region", { name: "Quartiles and peers" })).not.toBeNull();
-    fireEvent.click(within(panel).getByRole("button", { name: "Close panel" }));
+    // G-24, K2-10 (S-M1): after Escape the same issuer's card is still open.
+    await panelOf("Issuer A");
+    fireEvent.click(panel.getByRole("button", { name: "Close panel" }));
     await waitFor(() => {
       expect(document.activeElement).toBe(
         screen.getByRole("button", { name: "Open Issuer A panel" }),
@@ -906,9 +909,9 @@ describe("R16-45: the PR 308 review fixes", () => {
     render(<Coverage />);
     await rowOf("Issuer AMC");
     fireEvent.click(screen.getByRole("button", { name: "Open Issuer AMC panel" }));
-    // G-24, K2-10: the card region, its heading level 3.
-    const panel = await screen.findByRole("region", { name: "Quartiles and peers" });
-    const heading = within(panel).getByRole("heading", { level: 3 });
+    // G-24, K2-10 (S-M1): the card region, its level-3 heading naming Issuer AMC.
+    const panel = await panelOf("Issuer AMC");
+    const heading = panel.getByRole("heading", { level: 3, name: "Issuer AMC" });
     await waitFor(() => {
       expect(document.activeElement).toBe(heading);
     });
@@ -918,14 +921,13 @@ describe("R16-45: the PR 308 review fixes", () => {
     await waitFor(() => {
       expect(screen.queryByRole("button", { name: "Open Issuer AMC panel" })).toBeNull();
     });
-    expect(screen.queryByRole("region", { name: "Quartiles and peers" })).not.toBeNull();
+    // G-24, K2-10 (S-M1): the card still names Issuer AMC while the filter hides its row.
+    await panelOf("Issuer AMC");
     fireEvent.change(search, { target: { value: "" } });
     await screen.findByRole("button", { name: "Open Issuer AMC panel" });
     expect(document.activeElement).toBe(search);
     expect(document.activeElement).not.toBe(
-      within(screen.getByRole("region", { name: "Quartiles and peers" })).getByRole("heading", {
-        level: 3,
-      }),
+      (await panelOf("Issuer AMC")).getByRole("heading", { level: 3, name: "Issuer AMC" }),
     );
   });
 
