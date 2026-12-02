@@ -21,6 +21,7 @@ import { ModuleConfidence } from "./Confidence";
 import { leadFor } from "./leads";
 import { unfilledSlotRows } from "./leads/kit/unfilledSlots";
 import { readGaps } from "./gapReader";
+import { gaugeGapRows } from "./overview/creditGaugeData";
 import { BentoGrid } from "@/components/kit/Bento";
 import type { LeadProps, ModuleSlot } from "./leads/types";
 import { LeadEvidence } from "./leads/kit/LeadFrame";
@@ -36,7 +37,7 @@ import {
   type FrameModule,
 } from "./ModuleFrame";
 import { FixedSlot, ProseTiles } from "./ModuleProse";
-import { readModuleSlots } from "./moduleSlotRows";
+import { readModuleSlots, slotRowsBesideGauges } from "./moduleSlotRows";
 import { ModuleRecords } from "./ModuleRecords";
 import { ModuleStats } from "./ModuleStats";
 import { moduleRecords } from "./moduleRecordsModel";
@@ -128,7 +129,10 @@ function pageOf(props: LeadProps) {
     ? consumedSections(entry, fixed, frame, profileLines(entry, pathway), confidenceTrace)
     : undefined;
   const gapRows = fixed
-    ? headerGaps(entry, run.pathway, unfilledSlotRows(entry.output.module, fixed))
+    ? headerGaps(entry, run.pathway, [
+        ...gaugeGapRows(entry),
+        ...slotRowsBesideGauges(entry, fixed),
+      ])
     : undefined;
   const unshownRows = fixed?.flatMap(({ filled }) => filled?.unshownRows ?? []);
   const records = fixed ? undefined : moduleRecords(entry, pathway);

@@ -12,7 +12,7 @@ import { CashLadderTile } from "./CashLadder";
 import { CapitalLadder } from "./DebtStack";
 import { capitalLadder } from "../structureCardData";
 import { EarningsDebtTile } from "./EarningsDebt";
-import { foundationGauges } from "./Gauges";
+import { foundationGaugeCollected, foundationGauges } from "./Gauges";
 import { MarginTile, readMargins } from "./Margins";
 import { MaturityTile } from "./Maturity";
 import { cashLadder, debtStack, earningsAgainstDebt } from "./foundationData";
@@ -93,6 +93,9 @@ export const foundationSlots: readonly ModuleSlot[] = [
     ...slotCaption("gauges", "Credit gauges", "metric"),
     // G-28: the page's one period control sits in its first card.
     read: (lead) => {
+      // G-5, nothing collected, nothing drawn: no gauge figure collected draws no card. The
+      // figures' gap rows carry the gap, so moduleSlotRows does not also count this slot.
+      if (!foundationGaugeCollected(lead.entry)) return null;
       const gauges = foundationGauges(lead);
       return {
         ...gauges,

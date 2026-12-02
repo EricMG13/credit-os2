@@ -154,6 +154,10 @@ function noPlaceReason(
   return `Written in ${latest.unit.trim() || "no unit"}, not ${field.temperature ? "x" : "a currency"}.`;
 }
 
+/** Whether the reader draws a figure for this gauge: its latest reported point has a place. */
+const isDrawn = (pair: ReturnType<typeof gaugePair>, field: Field) =>
+  gaugePlace(field, pair.latest).place !== null;
+
 /**
  * The credit gauge figures (the module page's four and Overview's Undrawn facilities) that the
  * module's handoff gives no figure for, each with the reason and the handoff line it is written at.
@@ -161,7 +165,7 @@ function noPlaceReason(
 export function foundationGaugeGaps(entry: OutputEntry) {
   return [...FIELDS, UNDRAWN].flatMap((field) => {
     const pair = gaugePair(entry, field);
-    if (gaugePlace(field, pair.latest).place !== null) return [];
+    if (isDrawn(pair, field)) return [];
     return [
       {
         label: field.label,
@@ -171,6 +175,10 @@ export function foundationGaugeGaps(entry: OutputEntry) {
     ];
   });
 }
+
+/** True when at least one credit gauge figure has a place: the test foundationGaugeGaps uses, asked of any figure. */
+export const foundationGaugeCollected = (entry: OutputEntry) =>
+  [...FIELDS, UNDRAWN].some((field) => isDrawn(gaugePair(entry, field), field));
 
 export function foundationGauges(lead: LeadProps) {
   const selected = FIELDS.map((field) => {

@@ -14,13 +14,7 @@ const empty: OutputEntry = {
   output: { id: "a", module: "CP-1", label: "a", href: "", sha256: "a".repeat(64) },
   sections: [],
 };
-const FIGURES = [
-  "Total leverage",
-  "Net leverage",
-  "Interest cover",
-  "Cash",
-  "Undrawn facilities",
-];
+const FIGURES = ["Total leverage", "Net leverage", "Interest cover", "Cash", "Undrawn facilities"];
 
 it("lists each gauge figure's gap once and no Credit gauges row for an empty CP-1", () => {
   render(<EvidenceGaps run={{ folder: "case" } as unknown as PublishedRun} entries={[empty]} />);
