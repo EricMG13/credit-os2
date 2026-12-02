@@ -37,6 +37,8 @@ export type LibraryTableRow = {
   sectorL2: string | null;
   pathway: string;
   period: string;
+  /** The key `/coverage?issuer=` accepts, from the reply's last run record of the drawn run's folder; absent draws no link. */
+  coverageKey?: string;
   state: string;
   /** ISO date of the drawn report's as-of; the Report column sorts by it. */
   asOf: string;
