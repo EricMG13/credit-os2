@@ -1,0 +1,18 @@
+"""Count module-level definitions in research/ that hard-code the Identifier max_length 160."""
+import ast, pathlib, sys
+root = pathlib.Path("src/deploy_workflow/research")
+hits = []
+for f in sorted(root.glob("*.py")):
+    for n in ast.parse(f.read_text()).body:
+        if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None:
+            tgt = n.targets[0] if isinstance(n, ast.Assign) else n.target
+            if getattr(tgt, "id", "").endswith("ID_MAX") or getattr(tgt, "id", "") == "IDENTIFIER_MAX":
+              if any(isinstance(c, ast.Constant) and c.value == 160 for c in ast.walk(n.value)):
+                  hits.append(f"{f.name}:{n.lineno}")
+from typing import get_args
+from deploy_vii.contracts import Identifier
+upstream = [x.max_length for m in get_args(Identifier)[1:] for x in m.metadata if hasattr(x, "max_length")][0]
+print("upstream Identifier max_length:", upstream)
+print("research modules hard-coding 160:", hits)
+print("expected: 0 or 1 hard-coded copy (rest derived from one definition)")
+sys.exit(1 if len(hits) > 1 else 0)

@@ -1,0 +1,11 @@
+"""Count independent literal definitions of the 2,000,000-char text cap and 5,000,000-byte body cap."""
+import ast, pathlib, sys
+root = pathlib.Path("src/deploy_workflow/research")
+bad = []
+for f in sorted(root.glob("*.py")):
+    for n in ast.parse(f.read_text()).body:
+        if isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant) and n.value.value in (2_000_000, 5_000_000):
+            bad.append(f"{f.name}:{n.lineno} {n.targets[0].id}={n.value.value}")
+print("literal cap definitions:", bad)
+print("expected: one definition per value (weblookup already imports pdf_extract)")
+sys.exit(1 if len(bad) > 2 else 0)
