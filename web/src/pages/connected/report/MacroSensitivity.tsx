@@ -14,7 +14,7 @@ import {
 } from "../publishedReport";
 import { namedRow, namedTable } from "../reportView";
 import { amount, distinct, sharePosition, ticks } from "../visuals/visualData";
-import { changeSign, changeText } from "../signal";
+import { changeSign, changeText, tone } from "../signal";
 import { share } from "./Downside";
 import { hedgeTerms, type HedgeTerm, type LabelledFigure } from "./leads/rateShockData";
 import { sourceOf, writtenTable } from "./leads/written";
@@ -328,7 +328,7 @@ function plainMillions(text: string, currency: string) {
 
 /**
  * The change after hedges against before hedges, as the kit badge: `changeText` on the two written
- * amounts. Added interest is better when lower (DESIGN.md direction table, O-10). Null when either
+ * amounts. The tone is `tone()`'s answer for the written change; nothing is classified here. Null when either
  * amount is not one stated amount or the base is not positive.
  */
 function hedgeChange(row: RateRow, currency: string) {
@@ -347,7 +347,7 @@ function hedgeChange(row: RateRow, currency: string) {
   return deltaBadgeProps({
     text,
     sign,
-    tone: sign === 0 ? "flat" : sign < 0 ? "better" : "worse",
+    tone: tone("added_interest", change),
   });
 }
 
