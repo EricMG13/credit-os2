@@ -4,4 +4,4 @@
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | quality | 1 | Execute, Inventory, Journeys, Hostile input and permissions | 4 finders returned 8 items (7 probes + 1 answer-key note) | 2 | 2 | 5 | 0 | 0 | 0 | 20:46:10 | 21:10 | 4 mx-feature finders, 1 mx-precise validator |
 | quality | 2 | Data and ordering, Operations, Test strength (only 3 eligible: all others ran in round 1) | 3 finders returned 5 probes + 2 refiled corrected probes | 2 | 2 | 4 | 0 | 1 (P03-Q-009 research) | 0 | 20:58:30 | 21:24 | 3 mx-feature finders (1 resumed to refile), 1 mx-precise validator (resumed once) |
-| quality | 3 | Execute, Inventory, Journeys, Hostile input and permissions | 4 finders returned 5 probes + 1 answer-key note | 2 | 2 | 2 | 0 | 1 (P03-Q-019 prompts) | 0 | 21:24:30 | 21:36 | 4 mx-feature finders, 1 mx-precise validator |
+| quality | 3 | Execute, Inventory, Journeys, Hostile input and permissions | 4 finders returned 5 probes + 1 answer-key note | 2 | 2 | 2 | 0 | 1 (P03-Q-019 prompts) | 0 | 21:24:30 | 21:32 | 4 mx-feature finders, 1 mx-precise validator |
