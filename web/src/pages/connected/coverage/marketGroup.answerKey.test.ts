@@ -70,7 +70,7 @@ describe("K-CUR 1-4. marketGroup and an instrument with no stated currency", () 
     }
   });
 
-  it("3. a blank currency among three is no member of the USD group, and as the target gives null", () => {
+  it("3. (pin) a blank currency among three is no member of the USD group, and as the target gives null", () => {
     const points = [
       point("u1", "USD", "400"),
       point("u2", "USD", "410"),
