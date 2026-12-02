@@ -4,7 +4,7 @@ import { periodLabel } from "@/utils/periodLabel";
 import { periodKinds } from "@/utils/periodKinds";
 import type { PanelDepth } from "../coverageBento/layoutModel";
 import { figureTrace } from "./figureTrace";
-import { FigureSources } from "./ScatterView";
+import { FigureSources } from "./FigureSources";
 import { fieldUnits, trend, type Fact } from "../coverageData";
 import { dec } from "./coverageMath";
 import { scrollClear } from "./scrollClear";
@@ -20,7 +20,9 @@ const BELOW = 16;
 const ABOVE = -8;
 
 const draw = (fact: Fact | null, unit: string) =>
-  fact === null || fact.gap || dec(fact.text) === null ? "–" : displayNumber(fact.text, unit, "inline");
+  fact === null || fact.gap || dec(fact.text) === null
+    ? "–"
+    : displayNumber(fact.text, unit, "inline");
 
 /** The period's kind, or null where its label states none: a line is never drawn across a change of kind (C-O4r). */
 const kindOf = (period: string | null) => periodKinds([{ label: period ?? "" }])[0] ?? null;
@@ -40,9 +42,19 @@ function runsOf<T extends { fact: Fact }>(have: readonly T[]): T[][] {
 }
 
 /** Small multiples: one measure over each issuer's reported periods, every panel on one scale. */
-export function TrendView({ data, rows, depth = "compact" }: { data: Reply; rows: readonly Row[]; depth?: PanelDepth }) {
+export function TrendView({
+  data,
+  rows,
+  depth = "compact",
+}: {
+  data: Reply;
+  rows: readonly Row[];
+  depth?: PanelDepth;
+}) {
   const fields = dataFields(data).filter((item) => item.kind === "number");
-  const [field, setField] = useState(fields.find((item) => item.id === F_NET)?.id ?? fields[0]?.id ?? "");
+  const [field, setField] = useState(
+    fields.find((item) => item.id === F_NET)?.id ?? fields[0]?.id ?? "",
+  );
   const [pick, setPick] = useState<string | null>(null);
   const issuers = rows.map((row) => row.issuer);
   const units = fieldUnits(data, issuers, field);
@@ -52,13 +64,20 @@ export function TrendView({ data, rows, depth = "compact" }: { data: Reply; rows
     item.points.flatMap((fact) => (fact && fact.at !== null && !fact.gap ? [fact.at] : [])),
   );
   const [lo, hi] = [Math.min(...values), Math.max(...values)];
-  const y = (value: number) => H - PAD.bottom - ((value - lo) / (hi - lo || 1)) * (H - PAD.top - PAD.bottom);
+  const y = (value: number) =>
+    H - PAD.bottom - ((value - lo) / (hi - lo || 1)) * (H - PAD.top - PAD.bottom);
   const x = (index: number) =>
-    PAD.left + (drawn.periods.length < 2 ? 0.5 : index / (drawn.periods.length - 1)) * (W - PAD.left - PAD.right);
+    PAD.left +
+    (drawn.periods.length < 2 ? 0.5 : index / (drawn.periods.length - 1)) *
+      (W - PAD.left - PAD.right);
   const names = fieldNames(data);
   const label = names.get(field) ?? "";
-  const plotted = drawn.series.flatMap((item) => item.points.flatMap((fact) => (fact && fact.at !== null && !fact.gap ? [fact] : [])));
-  const trace = figureTrace("Trend", plotted, [], { names: { field: (id) => names.get(id) ?? id } });
+  const plotted = drawn.series.flatMap((item) =>
+    item.points.flatMap((fact) => (fact && fact.at !== null && !fact.gap ? [fact] : [])),
+  );
+  const trace = figureTrace("Trend", plotted, [], {
+    names: { field: (id) => names.get(id) ?? id },
+  });
 
   const tableBox = (
     <div
@@ -135,7 +154,8 @@ export function TrendView({ data, rows, depth = "compact" }: { data: Reply; rows
         )}
         {!drawn.ordered && (
           <p className="text-small text-text-secondary">
-            These periods could not be put in time order; they are drawn as written, with no connecting line.
+            These periods could not be put in time order; they are drawn as written, with no
+            connecting line.
           </p>
         )}
         {plotted.length > 0 && <FigureSources trace={trace} />}
@@ -153,7 +173,10 @@ export function TrendView({ data, rows, depth = "compact" }: { data: Reply; rows
             // One name for the card's figures, whether drawn as text or as a chart.
             const summary = `${item.name}, ${label}, ${have.map(({ fact }) => `${periodLabel(fact.period ?? "")} ${draw(fact, unit)}`).join(", ")}`;
             return (
-              <li key={item.run.key} className="flex flex-col gap-1 rounded-lg border border-border-hairline p-3">
+              <li
+                key={item.run.key}
+                className="flex flex-col gap-1 rounded-lg border border-border-hairline p-3"
+              >
                 <a
                   href={`/report/${encodeURIComponent(item.run.folder)}`}
                   title={item.name}
@@ -177,8 +200,20 @@ export function TrendView({ data, rows, depth = "compact" }: { data: Reply; rows
                     </dl>
                   </div>
                 ) : (
-                  <svg width={W} height={H} viewBox={`0 0 ${String(W)} ${String(H)}`} role="img" aria-label={summary}>
-                    <line x1={PAD.left} x2={W - PAD.right} y1={H - PAD.bottom} y2={H - PAD.bottom} className="cs-cov-grid" />
+                  <svg
+                    width={W}
+                    height={H}
+                    viewBox={`0 0 ${String(W)} ${String(H)}`}
+                    role="img"
+                    aria-label={summary}
+                  >
+                    <line
+                      x1={PAD.left}
+                      x2={W - PAD.right}
+                      y1={H - PAD.bottom}
+                      y2={H - PAD.bottom}
+                      className="cs-cov-grid"
+                    />
                     {drawn.ordered &&
                       runsOf(have)
                         .filter((run) => run.length > 1)
@@ -186,11 +221,22 @@ export function TrendView({ data, rows, depth = "compact" }: { data: Reply; rows
                           <polyline
                             key={run[0]?.fact.period}
                             className="cs-cov-trend"
-                            points={run.map(({ fact, index }) => `${String(x(index))},${String(y(fact.at ?? 0))}`).join(" ")}
+                            points={run
+                              .map(
+                                ({ fact, index }) =>
+                                  `${String(x(index))},${String(y(fact.at ?? 0))}`,
+                              )
+                              .join(" ")}
                           />
                         ))}
                     {have.map(({ fact, index }) => (
-                      <circle key={fact.line} cx={x(index)} cy={y(fact.at ?? 0)} r={3.5} className="cs-cov-dot" />
+                      <circle
+                        key={fact.line}
+                        cx={x(index)}
+                        cy={y(fact.at ?? 0)}
+                        r={3.5}
+                        className="cs-cov-dot"
+                      />
                     ))}
                     {[first, last].map((end, at) => {
                       if (!end || (at !== 0 && end === first)) return null;
@@ -231,7 +277,9 @@ export function TrendView({ data, rows, depth = "compact" }: { data: Reply; rows
           tableBox
         ) : (
           <details className="text-small">
-            <summary className="inline-flex min-h-8 cursor-pointer items-center text-text-link">Table view</summary>
+            <summary className="inline-flex min-h-8 cursor-pointer items-center text-text-link">
+              Table view
+            </summary>
             {tableBox}
           </details>
         ))}
