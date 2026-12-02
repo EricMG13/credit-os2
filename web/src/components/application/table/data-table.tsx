@@ -81,6 +81,9 @@ const WRAPPER = "[&>div]:overflow-visible";
 
 /** How long after focus react-aria's own scroll into view is still corrected, in ms. */
 const FOCUS_SCROLL_WINDOW_MS = 300;
+/** Input that means the user, not react-aria, is moving the scroll box. */
+const USER_SCROLL_EVENTS = ["wheel", "pointerdown", "touchstart"] as const;
+const CAPTURE = { capture: true, passive: true } as const;
 
 const PINNED = "sticky left-0 z-1 bg-surface-card group-hover:bg-surface-subtle";
 
@@ -299,6 +302,114 @@ export function DataTable<Row>({
     // frame), which can slide it under the pinned column again. For a short window, correct each
     // scroll of the box while the target still holds focus; a later user scroll is left alone.
     watch.current?.();
+    },
+    [],
+  );
+
+  // Keeps a focused cell from sitting under the pinned column (§1.9.8). react-aria draws the
+  // headings after this component's first layout, so the width is read again whenever the box's
+  // contents change or it resizes; an environment without ResizeObserver reads on contents only.
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    const measure = () => {
+      setPadding(pinnedWidth(element, columns));
+    };
+    measure();
+    const mutations = new MutationObserver(measure);
+    mutations.observe(element, { childList: true, subtree: true });
+    const resizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    resizes?.observe(element);
+    return () => {
+      mutations.disconnect();
+      resizes?.disconnect();
+    };
+  }, [rows.length, columns]);
+
+  if (rows.length === 0) return null;
+
+  const sortDescriptor: SortDescriptor | undefined = sort
+    ? { column: sort.column, direction: sort.direction }
+    : undefined;
+
+  const table = (
+    <Table
+      aria-label={label}
+      render={tableRender(rowCount)}
+      sortDescriptor={sortDescriptor}
+      onSortChange={(descriptor) => onSortChange?.(nextSort(sort, String(descriptor.column)))}
+    >
+      <Table.Header ref={headerRef(rowIndex !== undefined)}>
+        {columns.map((column, index) => (
+          <Table.Head
+            key={column.key}
+            id={column.key}
+            isRowHeader={index === 0}
+            label={column.header}
+            help={column.help}
+            numeric={isEnd(column)}
+            allowsSorting={column.sortable === true}
+            className={cx(
+              stickyHeader && "sticky top-0 z-2 bg-surface-subtle",
+              column.pinned && "sticky left-0 z-3",
+              column.pinned && "bg-surface-subtle",
+            )}
+          />
+        ))}
+      </Table.Header>
+      <Table.Body>
+        {rows.map((row) => {
+          const open = fullRow?.(row);
+          const id = rowId(row);
+          if (isValidElement(open)) {
+            return (
+              <Table.Row key={id} id={id} className="h-auto" render={rowRender(rowIndex?.(row))}>
+                <Table.Cell colSpan={columns.length}>{open}</Table.Cell>
+              </Table.Row>
+            );
+          }
+          return (
+            <Table.Row
+              key={id}
+              id={id}
+              className={cx("group", ROW_HEIGHT[rowHeight])}
+              render={rowRender(rowIndex?.(row))}
+            >
+              {columns.map((column) => {
+                const value = column.cell(row);
+                return (
+                  <Table.Cell
+                    key={column.key}
+                    numeric={column.numeric === true}
+                    className={cx(
+                      rowHeight !== 40 && "py-1",
+                      column.align === "end" && !column.numeric && "text-right",
+                      column.pinned && PINNED,
+                    )}
+                  >
+                    {isMissing(value) ? "–" : value}
+                  </Table.Cell>
+                );
+              })}
+            </Table.Row>
+          );
+        })}
+      </Table.Body>
+    </Table>
+  );
+
+  // Own box: the known scroller. With `stickyHeader`: the caller's box, searched from past
+  // DataTable's own wrapper divs, which are overflow-visible whatever their scrollWidth.
+  const onFocus = (event: FocusEvent<HTMLElement>) => {
+    const root = event.currentTarget;
+    const scroller = stickyHeader ? sidewaysScroller(root.parentElement) : root;
+    const target = event.target;
+    clearPinnedColumn(root, target, scroller);
+    // react-aria's scrollIntoView is instant but runs after the focusin handler, so it can slide
+    // the cell under the pinned column again. For a short window, correct each scroll of the box
+    // while the target still holds focus; the window ends at the user's own wheel, pointer or
+    // touch input, or after FOCUS_SCROLL_WINDOW_MS, so a user scroll is left alone.
+    watch.current?.();
     watch.current = null;
     if (!scroller) return;
     const onScroll = () => {
@@ -307,10 +418,12 @@ export function DataTable<Row>({
     const stop = () => {
       window.clearTimeout(timer);
       scroller.removeEventListener("scroll", onScroll);
+      for (const kind of USER_SCROLL_EVENTS) scroller.removeEventListener(kind, stop, CAPTURE);
       if (watch.current === stop) watch.current = null;
     };
     const timer = window.setTimeout(stop, FOCUS_SCROLL_WINDOW_MS);
     scroller.addEventListener("scroll", onScroll);
+    for (const kind of USER_SCROLL_EVENTS) scroller.addEventListener(kind, stop, CAPTURE);
     watch.current = stop;
   };
 
