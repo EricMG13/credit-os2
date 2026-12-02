@@ -247,7 +247,7 @@ type LadderLine =
   | {
       id: string;
       kind: "line";
-      label: string;
+      label: ReactNode;
       amount: ReactNode;
       cumulative: ReactNode;
       share: ReactNode;
@@ -322,14 +322,28 @@ type Reader = Capital["enterpriseValue"];
 
 const NOT_SUPPLIED = /^Not supplied/;
 
-/** The latest end date CP-1 writes for the EV, as written; null when it writes none. */
-function evDate(capital: Capital | null) {
-  const cell = capital?.enterpriseValueDate?.cell;
-  return cell?.kind === "text" || cell?.kind === "number" ? cell.text : null;
+const DATE_NOT_STATED = "EV date not stated";
+
+/**
+ * The latest end date CP-1 writes for the EV, as written; when it writes none, or a gap, the
+ * reason it is not named (the written reason, or that the date is not stated).
+ */
+function evDate(capital: Capital | null): { text: string | null; reason: string; line?: number } {
+  const field = capital?.enterpriseValueDate;
+  const cell = field?.cell;
+  if (cell?.kind === "text" || cell?.kind === "number")
+    return { text: cell.text, reason: "", line: field?.line };
+  return {
+    text: null,
+    reason: cell?.kind === "gap" ? cell.reason : DATE_NOT_STATED,
+    line: field?.line,
+  };
 }
 
+type EvDate = ReturnType<typeof evDate>;
+
 /** One EV or equity row. A row CP-1 writes Not supplied is not drawn; any other gap is a dash with its icon. */
-function capitalRow(name: string, field: Reader, date: string | null, href: Href): LadderLine[] {
+function capitalRow(name: string, field: Reader, date: EvDate, href: Href): LadderLine[] {
   if (!field || (field.cell.kind === "gap" && NOT_SUPPLIED.test(field.cell.text))) return [];
   const { cell } = field;
   const amount =
@@ -340,7 +354,15 @@ function capitalRow(name: string, field: Reader, date: string | null, href: Href
     {
       id: name,
       kind: "line",
-      label: date ? `${name} · ${date}` : name,
+      label:
+        date.text === null ? (
+          <span className="inline-flex items-center gap-1">
+            {name}
+            {figureCell(`${name} date`, null, date.reason, "", href(date.line ?? field.line))}
+          </span>
+        ) : (
+          `${name} · ${date.text}`
+        ),
       amount,
       cumulative: null,
       share: null,
@@ -348,10 +370,15 @@ function capitalRow(name: string, field: Reader, date: string | null, href: Href
   ];
 }
 
-/** A facility's share of EV: a figure, or a dash with the gap icon; null when CP-1 writes no share row. */
+const NO_SHARE_ROW = "share of EV not written for this class";
+
+/** A facility's share of EV: a figure, or a dash with the gap icon (also where CP-1 writes no share row for it). */
 function shareCell(capital: Capital | null, facility: string, href: Href) {
   const share = capital?.shares.find((item) => item.facility === facility);
-  if (!share) return null;
+  if (!share) {
+    const at = capital?.shares[0]?.line ?? capital?.enterpriseValue?.line;
+    return figureCell(`${facility} share of EV`, null, NO_SHARE_ROW, "%", href(at));
+  }
   const { cell } = share;
   if (cell.kind === "gap")
     return figureCell(`${facility} share of EV`, null, cell.reason, "%", href(share.line));
@@ -486,7 +513,7 @@ export function CapitalLadder({ lead }: { lead: LeadProps }) {
       ? [
           {
             key: "share",
-            header: date ? `Share of EV · ${date}` : "Share of EV",
+            header: `Share of EV · ${date.text ?? DATE_NOT_STATED}`,
             numeric: true,
             cell: figure((line) => line.share),
           },
