@@ -9,4 +9,4 @@
 | refactoring | 1 | Ledger reconciliation, Defects, Duplicated truth, Dead and unreachable | 4 finders returned 11 probes (9 root causes after merging 2 pairs) | 6 | 6 | 1 | 2 (merged probes) | 0 | 2 | 22:04:26 | 22:13 | 4 mx-feature finders, 1 mx-precise validator |
 | refactoring | 2 | Complexity, Boundaries (only 2 eligible: the other 4 ran in round 1) | 2 finders returned 5 probes | 4 | 4 | 0 | 0 | 1 (P03-R-010 deploy_vii, financial_workflow) | 0 | 22:14 | 22:18 | 2 mx-feature finders, 1 mx-precise validator |
 | refactoring | 3 | Ledger reconciliation, Defects, Duplicated truth, Dead and unreachable | 4 finders returned 6 probes | 4 | 4 | 0 | 1 (into P03-R-009) | 0 | 1 | 22:19 | 22:26 | 4 mx-feature finders, 1 mx-precise validator |
-| refactoring | 4 | Complexity, Boundaries | 2 finders returned 4 probes (1 reported 0 new) | 0 | 0 | 3 | 1 | 0 | 0 | 22:27 | 22:36 | 2 mx-feature finders, 1 mx-precise validator |
+| refactoring | 4 | Complexity, Boundaries | 2 finders returned 4 probes (1 reported 0 new) | 0 | 0 | 3 | 1 | 0 | 0 | 22:27 | 22:30 | 2 mx-feature finders, 1 mx-precise validator |
