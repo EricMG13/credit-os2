@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { ScatterView } from "./ScatterView";
+import { ScatterView, shownTickLabels } from "./ScatterView";
 import { groupOf, rowsOf, type Reply } from "./model";
 import { build, fact, instrument, NET } from "./replyFixture";
 
@@ -34,6 +34,24 @@ describe("ScatterView layout in a narrow side card", () => {
     // The fixed 240 px column is never unconditional (it left the plot ~40 px in a 4-of-12 card).
     expect(grid?.className.split(/\s+/u)).not.toContain("grid-cols-[minmax(0,1fr)_240px]");
     expect(grid?.closest(".\\@container")).not.toBeNull();
+  });
+});
+
+describe("ScatterView x tick labels", () => {
+  const labels = ["0.50x", "1.00x", "1.50x", "2.00x", "2.50x"];
+  it("draws the first, middle and last when the plot is narrow (206 px svg)", () => {
+    expect(shownTickLabels(labels, 206 - 64 - 24)).toEqual([true, false, true, false, true]);
+  });
+  it("draws all five when the plot is wide", () => {
+    expect(shownTickLabels(labels, 720 - 64 - 24)).toEqual([true, true, true, true, true]);
+  });
+  it("renders five x labels at the default width", () => {
+    const data = dataOf();
+    const { container } = render(<ScatterView data={data} rows={rowsOfData(data)} />);
+    const xs = [...container.querySelectorAll("svg[role=img] text.cs-cov-tick")].filter(
+      (node) => node.getAttribute("text-anchor") === "middle",
+    );
+    expect(xs).toHaveLength(5);
   });
 });
 
