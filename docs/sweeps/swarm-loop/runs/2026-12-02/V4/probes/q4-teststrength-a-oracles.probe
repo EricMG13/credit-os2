@@ -1,0 +1,43 @@
+"""Documents missing tests: asserts oracle behaviour on REAL code as literals; exits 0 now
+(the fix is a new test that kills 8 surviving mutants, see the report)."""
+from decimal import Decimal as D
+
+from deploy_vii.business_context import (
+    DIMENSIONS, GovernanceItem, MIN_SCORED_DIMENSIONS, dimension_score, governance_sponsor_score,
+)
+from deploy_vii.cp4_legal import parse_threshold
+
+bad = []
+def eq(name, got, want):
+    if got != want:
+        bad.append(f"{name}: got {got!r} want {want!r}")
+
+# F-V4-29: a ratio to other than one, and two thresholds, yield no threshold
+eq("ratio to 0.5", parse_threshold("not to exceed 5 to 0.5", "multiple")[0], None)
+eq("ratio zero denominator reason", parse_threshold("5 to 0", "multiple")[1], "the ratio has a zero denominator")
+eq("two thresholds", parse_threshold("not exceed 4.0x and 5.0x", "multiple")[0], None)
+eq("fractional percent", parse_threshold("at least 1/2% of", "percent")[0], None)
+
+def row(direction, dim, quality="High"):
+    return GovernanceItem(kind="governance_topic", topic="t", documented_fact="f", direction=direction,
+        behaviour_type=None, amount_funding_source=None, legal_capacity_link=None, dimension=dim,
+        risk_mechanic="m", credit_implication="c", evidence_quality=quality,
+        category="Documentary Fact", citations=(), limitation=None)
+
+# F-V4-05 (REF_CP-2C_STEPS.md L132-135): 1/3/5 and >=4 dimensions
+eq("min", MIN_SCORED_DIMENSIONS, 4)
+eq("all supportive", dimension_score(DIMENSIONS[0], [row("Supportive", DIMENSIONS[0])]).score, "1")
+eq("adverse+supportive", dimension_score(DIMENSIONS[0], [row("Supportive", DIMENSIONS[0]), row("Creditor-Adverse", DIMENSIONS[0])]).score, "3")
+eq("supportive+neutral", dimension_score(DIMENSIONS[0], [row("Supportive", DIMENSIONS[0]), row("Neutral", DIMENSIONS[0])]).score, "3")
+eq("adverse only", dimension_score(DIMENSIONS[0], [row("Creditor-Adverse", DIMENSIONS[0])]).score, "5")
+sup = lambda n: [row("Supportive", d, "Medium") for d in DIMENSIONS[:n]]
+g3, g4 = governance_sponsor_score(sup(3)), governance_sponsor_score(sup(4))
+eq("3 scored", (g3.composite, g3.risk_level), ("Not Scorable", "Insufficient Information"))
+eq("4 scored", (g4.composite, g4.risk_level), ("1", "Low"))
+mixed = [row("Supportive", DIMENSIONS[0], "Medium"), row("Neutral", DIMENSIONS[1], "Medium"),
+         row("Supportive", DIMENSIONS[2], "Medium"), row("Supportive", DIMENSIONS[3], "Medium")]
+gm = governance_sponsor_score(mixed)
+eq("most adverse composite", (gm.composite, gm.risk_level), ("3", "Medium"))
+low = governance_sponsor_score([row("Creditor-Adverse", DIMENSIONS[0], "High")])
+eq("high action below min", (low.composite, low.risk_level), ("Not Scorable", "High"))
+print("\n".join(bad) or "oracle holds on current code (tests missing)")
