@@ -42,7 +42,7 @@ from zipfile import BadZipFile, LargeZipFile
 from deploy_vii.contracts import Span
 from deploy_vii.inputs.csv_text import CsvDecodeError, decode_csv_text
 from deploy_vii.inputs.rv_quotes import Issue, ValidationReport, sheet_cells
-from deploy_vii.preparation import Refusal, WorkbookRefused, xlsx_content
+from deploy_vii.preparation import UNREADABLE_XLSX, Refusal, WorkbookRefused, xlsx_content
 
 _LOG = logging.getLogger(__name__)
 
@@ -953,7 +953,15 @@ def _parts(files: Mapping[str, bytes]) -> tuple[list[Part], dict[str, str]]:
                 try:
                     found += _workbook_parts(name, raw)
                 except _WORKBOOK_ERRORS as error:
-                    refused[name] = (str(error), True)
+                    # The analyst is told a fixed sentence (a member name or a path stays out
+                    # of it); the exception goes to the log.
+                    _LOG.warning(
+                        "portfolio export: the workbook reader refuses a file: %s",
+                        type(error).__name__,
+                        exc_info=True,
+                    )
+                    clause = refusal_reason(error)
+                    refused[name] = (f"it {clause}" if clause else UNREADABLE_XLSX, True)
     beside = any(part.role in ("mandate", "constraints") for part in found)
     kept = [part for part in found if beside or part.sheet is not None or part.role != "holdings"]
     return kept, {name: error for name, (error, headed) in refused.items() if headed or beside}
