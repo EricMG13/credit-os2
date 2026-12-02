@@ -1,0 +1,19 @@
+"""rf-dead3: credit_os_chips.parse_locators and chips_for_output have no caller outside tests."""
+import ast, pathlib, sys
+
+repo = pathlib.Path(__file__).resolve().parents[7]
+names = {"parse_locators", "chips_for_output"}
+used = {n: [] for n in names}
+for p in (repo / "src").rglob("*.py"):
+    for n in ast.walk(ast.parse(p.read_text())):
+        if isinstance(n, ast.Name) and n.id in names and isinstance(n.ctx, ast.Load):
+            used[n.id].append(f"{p}:{n.lineno}")
+        elif isinstance(n, ast.Attribute) and n.attr in names:
+            used[n.attr].append(f"{p}:{n.lineno}")
+        elif isinstance(n, ast.ImportFrom):
+            for a in n.names:
+                if a.name in names:
+                    used[a.name].append(f"{p}:{n.lineno}")
+dead = sorted(k for k, v in used.items() if not v)
+print(f"actual: no src caller for {dead}; expected: none")
+sys.exit(1 if dead else 0)
