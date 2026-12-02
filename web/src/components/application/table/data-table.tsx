@@ -77,6 +77,9 @@ const ROW_HEIGHT = { 40: "h-10", 36: "h-9", 32: "h-8" } as const;
 /** The `Table` wraps itself in an `overflow-x-auto` box; this table owns scrolling instead. */
 const WRAPPER = "[&>div]:overflow-visible";
 
+/** How long after focus react-aria's own scroll into view is still corrected, in ms. */
+const FOCUS_SCROLL_WINDOW_MS = 300;
+
 const PINNED = "sticky left-0 z-1 bg-surface-card group-hover:bg-surface-subtle";
 
 /**
@@ -181,12 +184,12 @@ export function DataTable<Row>({
 }: DataTableProps<Row>): ReactElement | null {
   const box = useRef<HTMLDivElement>(null);
   const [padding, setPadding] = useState(0);
-  const frame = useRef<number | null>(null);
+  const watch = useRef<(() => void) | null>(null);
 
-  // A pending focus correction is dropped when the table goes away.
+  // A focus watch still running is dropped when the table goes away.
   useEffect(
     () => () => {
-      if (frame.current !== null) cancelAnimationFrame(frame.current);
+      watch.current?.();
     },
     [],
   );
@@ -289,15 +292,23 @@ export function DataTable<Row>({
     const scroller = stickyHeader ? sidewaysScroller(root.parentElement) : root;
     const target = event.target;
     clearPinnedColumn(root, target, scroller);
-    // react-aria scrolls the cell into view after the focus event, which can slide it under the
-    // pinned column again; check once more next frame if the target still holds focus.
-    if (frame.current !== null) cancelAnimationFrame(frame.current);
-    frame.current = requestAnimationFrame(() => {
-      frame.current = null;
-      if (document.activeElement === target) {
-        clearPinnedColumn(root, target, scroller);
-      }
-    });
+    // react-aria scrolls the cell into view after the focus event (smooth, so after the next
+    // frame), which can slide it under the pinned column again. For a short window, correct each
+    // scroll of the box while the target still holds focus; a later user scroll is left alone.
+    watch.current?.();
+    watch.current = null;
+    if (!scroller) return;
+    const onScroll = () => {
+      if (document.activeElement === target) clearPinnedColumn(root, target, scroller);
+    };
+    const stop = () => {
+      window.clearTimeout(timer);
+      scroller.removeEventListener("scroll", onScroll);
+      if (watch.current === stop) watch.current = null;
+    };
+    const timer = window.setTimeout(stop, FOCUS_SCROLL_WINDOW_MS);
+    scroller.addEventListener("scroll", onScroll);
+    watch.current = stop;
   };
 
   // The caller owns the scroll box with `stickyHeader`: focus moves it, no padding is set here.
