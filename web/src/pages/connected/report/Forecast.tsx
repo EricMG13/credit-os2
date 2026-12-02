@@ -28,6 +28,7 @@ import {
 } from "../visuals/LegacyForecast";
 import { canCompareLeverage, LeveragePath, type PathNote } from "../visuals/ForecastPath";
 import { ForecastStatement } from "../visuals/ForecastStatement";
+import { withChartNotes } from "./leverageNotes";
 import { PublishedSource } from "./PublishedTrace";
 import {
   caseDriverGroup,
@@ -268,19 +269,9 @@ function forecastSources(
   };
 }
 
-/** The reason each recorded gap row of a trace context already states, lower-cased. */
-function statedReasons(context: ComponentProps<typeof PublishedSource>["context"]) {
-  return (context?.notes?.gaps ?? []).flatMap((gap) =>
-    typeof gap === "string"
-      ? []
-      : gap.value.split("; ").map((part) => part.split(": ")[0]?.toLowerCase() ?? ""),
-  );
-}
-
 /**
  * The net leverage chart's trace control carrying its notes (G-8): true caveats as limitations,
- * missing-value sentences as gaps, and none twice. A gap sentence that quotes a reason the pane
- * already lists under the figure's recorded gaps is left to that row.
+ * missing-value sentences as gaps, and none twice (see `withChartNotes`).
  */
 function leverageNoteTrace(base: ReactNode, notes: PathNote[], evidenceHref: string | undefined) {
   const own = isValidElement<ComponentProps<typeof PublishedSource>>(base) ? base : undefined;
@@ -289,21 +280,7 @@ function leverageNoteTrace(base: ReactNode, notes: PathNote[], evidenceHref: str
     statement: "",
     details: [],
   };
-  const reasons = statedReasons(context).filter(Boolean);
-  const gaps = notes
-    .filter(
-      ({ gap, text }) => gap && !reasons.some((reason) => text.toLowerCase().includes(reason)),
-    )
-    .map(({ text }) => text);
-  const limitations = notes.filter(({ gap }) => !gap).map(({ text }) => text);
-  const merged = {
-    ...context,
-    notes: {
-      ...context.notes,
-      gaps: [...(context.notes?.gaps ?? []), ...gaps],
-      limitations: [...(context.notes?.limitations ?? []), ...limitations],
-    },
-  };
+  const merged = withChartNotes(context, notes);
   return own ? (
     cloneElement(own, { context: merged })
   ) : (

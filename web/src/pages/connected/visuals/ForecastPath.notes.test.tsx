@@ -55,7 +55,12 @@ it("hands the chart's notes to its trace control and does not draw them", () => 
     />,
   );
   expect(screen.queryByText(NOTE)).toBeNull();
-  expect(seen.at(-1)).toContainEqual({ text: NOTE, gap: true }); // G-8: a missing value is a gap
+  // G-8: a missing value is a gap, carrying the recorded fact it describes (raw reason, row, period)
+  expect(seen.at(-1)).toContainEqual({
+    text: NOTE,
+    gap: true,
+    fact: { row: NET, period: "FY2022", reason: "EBITDA is not positive" },
+  });
   expect(screen.getByRole("button", { name: "Show sources for Net leverage path" })).toBeVisible();
 });
 

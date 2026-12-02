@@ -936,7 +936,7 @@ function reading(measure: Measure, drawn: MeasureCase[], slots: Slot[], schedule
   return `Net leverage by period. ${[...before, ...cases, ...last].join("; ")}.${lane}`;
 }
 
-function missingNotes(drawn: MeasureCase[], slots: Slot[]) {
+function missingNotes(measure: Measure, drawn: MeasureCase[], slots: Slot[]): PathNote[] {
   return drawn.flatMap((item) => {
     const absent = slots.filter((slot) => isForecast(slot) && !cellAt(item, slot));
     const blank = slots.flatMap((slot) => {
@@ -944,20 +944,64 @@ function missingNotes(drawn: MeasureCase[], slots: Slot[]) {
       return cell && cell.value === null ? [cell] : [];
     });
     return [
+      // An absent cell is recorded nowhere: no fact, so it is always kept.
       ...(absent.length
-        ? [`${item.name}: ${periodList(absent.map(({ label }) => label))} not published.`]
+        ? [
+            {
+              text: `${item.name}: ${periodList(absent.map(({ label }) => label))} not published.`,
+              gap: true,
+            },
+          ]
         : []),
-      ...blank.map((cell) =>
-        sentence(
+      ...blank.map((cell): PathNote => ({
+        text: sentence(
           `${item.name}, ${cell.period}: ${drawnReason(cell.reason) || "not calculated by the model"}`,
         ),
-      ),
+        gap: true,
+        // The raw reason, before any reader rewriting; none recorded, no fact.
+        ...(cell.reason.trim() && {
+          fact: {
+            row: measure.label,
+            case: item.name,
+            period: cell.period,
+            reason: cell.reason.trim(),
+          },
+        }),
+      })),
     ];
   });
 }
 
+/**
+ * The chart's history sentences, each with the fact it describes: the leverage row, the period
+ * and the reason as the row records it (the case is not stated for a period outside the forecast).
+ */
+function historyPathNotes(measure: Measure): PathNote[] {
+  const facts = new Map<string, GapFact>();
+  for (const { period, reason } of measure.historyGaps.blank) {
+    if (!reason.trim()) continue;
+    for (const where of ["Before the forecast", "Not placed in time order"])
+      facts.set(sentence(`${where}, ${period}: ${drawnReason(reason)}`), {
+        row: measure.label,
+        period,
+        reason: reason.trim(),
+      });
+  }
+  return historyNotes(measure.historyGaps).map((text): PathNote => {
+    const fact = facts.get(text);
+    return fact ? { text, gap: true, fact } : { text, gap: true };
+  });
+}
+
 /** A note under the chart: a caveat on the figure, or a sentence about a value not stated. */
-export type PathNote = { text: string; gap: boolean };
+export type PathNote = { text: string; gap: boolean; fact?: GapFact };
+
+/**
+ * The recorded fact a gap sentence describes: the row, the period, the case where the sentence
+ * names one, and the reason exactly as the row records it. A gap with no such fact (an absent
+ * cell, a schedule year) is recorded nowhere else.
+ */
+export type GapFact = { row: string; case?: string; period: string; reason: string };
 
 function notes(
   measure: Measure,
@@ -982,8 +1026,8 @@ function notes(
     ...unplacedNote(
       measure.unplaced.filter(({ period }) => slots.some((slot) => slot.label === period)),
     ).map(caveat),
-    ...historyNotes(measure.historyGaps).map(gap),
-    ...missingNotes(drawn, slots).map(gap),
+    ...historyPathNotes(measure),
+    ...missingNotes(measure, drawn, slots),
   );
   for (const item of schedule.years)
     if (item.cell && isStatedGap(item.cell) && yearAt(slots, item.year) >= 0)

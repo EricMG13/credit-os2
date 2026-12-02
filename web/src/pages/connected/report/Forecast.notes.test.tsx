@@ -10,14 +10,23 @@ const NET = "Net leverage (net debt / Adj EBITDA)";
 const NOTE = "Before the forecast, FY2022: EBITDA is not positive.";
 const value = (exact: string) => ({ status: "value", exact, display: `${exact}x` });
 
-function page(withInput = false) {
-  const columns = [
+type Cell = ReturnType<typeof value> | { status: string; display: string; reason?: string };
+type Shape = { columns: { label: string; group: string }[]; cells: Cell[] };
+const DEFAULT: Shape = {
+  columns: [
     { label: "FY2022", group: "Fiscal year" },
     { label: "FY2023", group: "Fiscal year" },
     ...["Base case", "Downside case"].flatMap((group) =>
       ["FY2025E", "FY2026E"].map((label) => ({ label, group })),
     ),
-  ];
+  ],
+  cells: [
+    { status: "unavailable", display: "n.a.", reason: "EBITDA is not positive" },
+    ...["6.10", "4.60", "4.10", "5.00", "5.30"].map(value),
+  ],
+};
+
+function page(withInput = false, { columns, cells } = DEFAULT) {
   const model = {
     id: "model",
     issuerKey: "issuer",
@@ -36,10 +45,7 @@ function page(withInput = false) {
           band: "Leverage",
           kind: "multiple",
           total: false,
-          cells: [
-            { status: "unavailable", display: "n.a.", reason: "EBITDA is not positive" },
-            ...["6.10", "4.60", "4.10", "5.00", "5.30"].map(value),
-          ],
+          cells,
         },
       ],
     },
@@ -110,4 +116,54 @@ it("draws one case control on the Forward model page", () => {
   render(<ForwardForecast entry={entry} view={view} run={{ folder: "current" } as PublishedRun} />);
   expect(screen.getAllByRole("radiogroup", { name: "Case" })).toHaveLength(1);
   expect(screen.queryByRole("group", { name: "Assumption cases" })).toBeNull();
+});
+
+function paneOf(shape: Shape) {
+  page(true, shape);
+  const region = screen.getByRole("region", { name: "Net leverage path" });
+  fireEvent.click(within(region).getByRole("button", { name: /^Sources/ }));
+  return screen.getByRole("dialog").textContent;
+}
+const occurrences = (text: string, part: string) => text.split(part).length - 1;
+const unavailable = (reason?: string) => ({
+  status: "unavailable",
+  display: "n.a.",
+  ...(reason && { reason }),
+});
+const col = (group: string, ...labels: string[]) => labels.map((label) => ({ label, group }));
+
+// G-8, dedupe on the recorded fact (row, case, period, raw reason), never on a fragment of words:
+// a recorded "Not published" does not remove the sentence for a cell that is absent.
+it("keeps the sentence for an absent cell beside a recorded reason of the same words", () => {
+  const pane = paneOf({
+    columns: [
+      ...col("Fiscal year", "FY2022"),
+      ...col("Base case", "FY2025E"),
+      ...col("Downside case", "FY2025E", "FY2026E"),
+    ],
+    cells: [unavailable("Not published"), value("4.6"), value("5.0"), value("5.3")],
+  });
+  expect(occurrences(pane, "Base case: FY2026E not published.")).toBe(1);
+});
+
+// A blank cell with no recorded reason is not the recorded row "Not calculated: EBITDA negative".
+it("keeps the sentence for a blank cell with no recorded reason", () => {
+  const pane = paneOf({
+    columns: [...col("Fiscal year", "FY2022"), ...col("Base case", "FY2025E", "FY2026E")],
+    cells: [unavailable("Not calculated: EBITDA negative"), value("4.6"), unavailable()],
+  });
+  expect(occurrences(pane, "Base case, FY2026E: not calculated by the model.")).toBe(1);
+  expect(occurrences(pane, "Not calculated: EBITDA negative")).toBe(1);
+});
+
+// A reader-rewritten reason (a cited source) is compared on its raw words, so it is not lost and
+// not repeated.
+it("lists a reason the reader rewrites once, from its raw words", () => {
+  const raw = "Not reported (T4.18; T4.19)";
+  const pane = paneOf({
+    columns: [...col("Fiscal year", "FY2022"), ...col("Base case", "FY2025E", "FY2026E")],
+    cells: [unavailable(raw), value("4.6"), value("4.1")],
+  });
+  expect(occurrences(pane, raw)).toBe(1);
+  expect(occurrences(pane, "Reason recorded in model evidence.")).toBe(0);
 });
