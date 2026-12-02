@@ -1,0 +1,91 @@
+"""T-145/T-147/T-156: earnings delta values by hand-computed expectation (offline, no patching)."""
+import sys
+from decimal import Decimal as D
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "src"))
+from deploy_vii.contracts import Fact, ModuleView
+from deploy_workflow import earnings as E
+
+SCOPE = "IFRS · consolidated group"
+PERIODS = {"FY2023": ("2023-01-01", "2023-12-31"), "FY2024": ("2024-01-01", "2024-12-31")}
+MEAS = E._MEASURES
+_n = [0]
+
+
+def fid():
+    _n[0] += 1
+    return f"f{_n[0]}"
+
+
+def period_rows():
+    out = []
+    for pid, (s, e) in PERIODS.items():
+        vals = {"period_id": pid, "period_type": "FY", "fiscal_year": pid[2:], "start_date": s,
+                "end_date": e, "currency": "USD", "unit": "MILLIONS", "accounting_basis": "IFRS",
+                "entity_perimeter": "consolidated group"}
+        for f in E._PERIOD_FIELDS:
+            if f == "fiscal_quarter":
+                out.append(Fact(fact_id=fid(), label=f, table_id="T4.14", row_id=pid, field=f,
+                                status="not_applicable", limitation="n/a", period=pid, basis=SCOPE))
+            else:
+                out.append(Fact(fact_id=fid(), label=f, table_id="T4.14", row_id=pid, field=f,
+                                text=vals[f], period=pid, basis=SCOPE))
+    return out
+
+
+def module(values):
+    facts = period_rows()
+    # fiscal_quarter is in _PERIOD_FIELDS; the loop above covers it
+    for m in MEAS:
+        facts.append(Fact(fact_id=fid(), label=m, table_id="T4.10", row_id=m, field="field_1",
+                          text=m, period="FY2024", basis=SCOPE))
+        for pid, (s, e) in PERIODS.items():
+            unit, cur, scale = E._dimensions(m, "USD")
+            amount = values.get((m, pid), D(1))
+            col = E._basis(E._duration_period({
+                "period_type": Fact(fact_id=fid(), label="x", text="FY"),
+                "period_id": Fact(fact_id=fid(), label="x", text=pid),
+                "start_date": Fact(fact_id=fid(), label="x", text=s),
+                "end_date": Fact(fact_id=fid(), label="x", text=e)}))
+            facts.append(Fact(fact_id=fid(), label=m, table_id="T4.10", row_id=m, field=col,
+                              amount=amount, unit=unit, currency=cur, scale=scale,
+                              period=f"{pid}: {s} to {e}", basis=SCOPE))
+    return ModuleView(module_id="CP-1", title="t", aliases=(), status="accepted",
+                      artifact_sha256="a" * 64, facts=tuple(facts))
+
+
+bad = []
+r = E.build_earnings_delta_in(module({("revenue", "FY2023"): D("1000.00"),
+                                      ("revenue", "FY2024"): D("1100.00")}), "FY2023", "FY2024", "USD")
+p = next(x for x in r.points if x.measure_id == "revenue")
+print("T-145 delta/growth:", p.delta, p.growth, p.growth_status, "expected 100.00 / 0.1 / known")
+if p.delta != D(100) or p.growth != D("0.1") or p.growth_status != "known":
+    bad.append("T-145")
+
+r = E.build_earnings_delta_in(module({("revenue", "FY2023"): D("0"), ("revenue", "FY2024"): D("5")}),
+                              "FY2023", "FY2024", "USD")
+p = next(x for x in r.points if x.measure_id == "revenue")
+print("T-147 delta/growth/status/reason:", p.delta, p.growth, p.growth_status, p.reason,
+      "expected 5 / None / missing / stated reason")
+if p.delta != D(5) or p.growth is not None or p.growth_status != "missing" or not p.reason:
+    bad.append("T-147")
+
+r = E.build_earnings_delta_in(module({("ebitda_margin", "FY2023"): D("0.25"),
+                                      ("ebitda_margin", "FY2024"): D("0.30")}), "FY2023", "FY2024", "USD")
+p = next(x for x in r.points if x.measure_id == "ebitda_margin")
+print("margin pp delta:", p.delta, p.delta_unit, "expected 5.00 PERCENTAGE_POINTS")
+if p.delta != D("5.00") or p.delta_unit != "PERCENTAGE_POINTS":
+    bad.append("margin-pp")
+
+try:
+    r = E.build_earnings_delta_in(module({}), "FY2024", "FY2024", "USD")
+    print("T-156 same period: NO ERROR, deltas", [str(x.delta) for x in r.points][:3])
+    bad.append("T-156")
+except ValueError as e:
+    print("T-156 same period refused:", e, "(expected incompatible_periods or incomplete_register)")
+    if str(e) not in ("incompatible_periods", "incomplete_register"):
+        bad.append("T-156")
+print("FAIL" if bad else "PASS", bad)
+sys.exit(1 if bad else 0)

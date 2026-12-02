@@ -1,0 +1,58 @@
+"""T-001/T-002/T-003/T-004/T-007 (F-01): financial_workflow.main run as a user would (subprocess,
+offline, tmp dirs). Exits non-zero while any row disagrees with its expectation."""
+import json, subprocess, sys, tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "tests")); sys.path.insert(0, str(ROOT / "src"))
+import test_financial_workflow as t
+
+tmp = Path(tempfile.mkdtemp())
+pack = tmp / "pack.json"
+pack.write_text(t.make_pack().model_dump_json())
+
+def run(name, stdin, *, pack_path=pack, participant=True, directory=None, model=None):
+    d = directory or tmp / name / "store"
+    m = model or tmp / name / "model"
+    r = tmp / name / "receipt.json"
+    (tmp / name).mkdir(exist_ok=True)
+    cmd = [sys.executable, "-I", "-c", "import sys; sys.path.insert(0, %r); from deploy_workflow.financial_workflow import main; main()" % str(ROOT / "src"),
+           "--directory", str(d), "--pack", str(pack_path), "--model-directory", str(m), "--receipt", str(r)]
+    if participant:
+        cmd += ["--participant", "probe"]
+    p = subprocess.run(cmd, input=stdin, capture_output=True, text=True, timeout=120, cwd=tmp)
+    return p, d, m, r
+
+bad = []
+p, d, m, r = run("t1", '{"operation":"read_inputs"}\n{"operation":"write_receipt"}\n')
+lines = p.stdout.strip().splitlines()
+print("T-001 rc", p.returncode, "reply lines", len(lines), [json.loads(l).get("status") for l in lines], "receipt exists", r.exists())
+# Expected (AGENTS.md/react-workflow): one JSON reply per request; receipt exists only after write_receipt.
+# read_inputs is refused at CP-0 source_readiness before sources are read, write_receipt before CP-0 settles is refused.
+print("   stderr tail:", p.stderr.strip().splitlines()[-1:] )
+if len(lines) != 2:
+    bad.append("T-001 reply count")
+
+bad_pack = tmp / "bad.json"; bad_pack.write_text("{not a pack")
+p, d, m, r = run("t2", "", pack_path=bad_pack)
+print("T-002 rc", p.returncode, "store created", d.exists(), "model created", m.exists())
+if p.returncode == 0 or d.exists() or m.exists():
+    bad.append("T-002")
+
+p, d, m, r = run("t3", "")
+print("T-003 rc", p.returncode, "receipt", r.exists(), "model", m.exists())
+if p.returncode != 0 or r.exists() or m.exists():
+    bad.append("T-003")
+
+p, d, m, r = run("t4", "", participant=False)
+print("T-004 rc", p.returncode, "usage" in p.stderr.lower(), "store", d.exists())
+if p.returncode != 2 or d.exists():
+    bad.append("T-004")
+
+p1, d, m, r = run("t7", "")
+p2, d2, m2, r2 = run("t7", "", directory=d, model=m)
+print("T-007 second run rc", p2.returncode, "stderr tail", p2.stderr.strip().splitlines()[-1:])
+if p2.returncode == 0:
+    bad.append("T-007 second run did not refuse the existing destination")
+print("FAIL" if bad else "PASS", bad)
+sys.exit(1 if bad else 0)

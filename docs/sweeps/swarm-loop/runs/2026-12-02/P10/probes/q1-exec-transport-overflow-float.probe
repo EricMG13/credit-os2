@@ -1,0 +1,28 @@
+"""T-013/F-02: a JSON number that overflows to infinity (1e999) must be refused before any tool
+runs and record no call, exactly as NaN/Infinity literals are. Offline; no patching."""
+import io, json, sys, tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "tests")); sys.path.insert(0, str(ROOT / "src"))
+import test_financial_workflow as t
+from deploy_workflow.financial_workflow import MAX_INVOKES, serve_json_lines
+
+def send(arguments):
+    tmp = Path(tempfile.mkdtemp())
+    w, _ = t.start(tmp)
+    out = io.StringIO()
+    line = '{"operation":"invoke","tool":"read_pages","arguments":%s}\n' % arguments
+    serve_json_lines(w, io.StringIO(line), out, destination=tmp / "r.json", participant="p")
+    return json.loads(out.getvalue()), w
+
+bad = []
+for literal in ("NaN", "Infinity", "1e999"):
+    reply, w = send('{"v":%s}' % literal)
+    recorded = len(w._calls)
+    counted = w._limits[(w._binding.ticket_id, w._binding.step_id, "invoke")]
+    print(f"{literal}: reply={reply} calls_recorded={recorded} invoke_counter={counted} (expected: reply without call_id, 0 recorded, counter 0)")
+    if recorded != 0 or counted != 0:
+        bad.append(literal)
+print("FAIL" if bad else "PASS", bad)
+sys.exit(1 if bad else 0)
