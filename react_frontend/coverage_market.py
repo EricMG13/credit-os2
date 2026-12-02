@@ -18,7 +18,7 @@ from deploy_workflow.market_file import MarketIssuer, MarketRow, match_market_ro
 from deploy_workflow.owners.cp2h import COMBINED_SCALE
 from deploy_workflow.rv_book import Block, RvValue
 from deploy_workflow.rv_matching import match_issuers
-from react_frontend.market import Snapshot, _tab_sector, bound_figis, rv_issuers, tab_stale
+from react_frontend.market import Snapshot, tab_sector, bound_figis, rv_issuers, tab_stale
 
 NR = "NR"
 RUN_START = "entered at run start"
@@ -297,7 +297,7 @@ def _tabs(snapshot: Snapshot) -> list[dict[str, Any]]:
             "readAt": tab.rows_read_at.isoformat() if tab.rows_read_at else None,
             "stale": tab_stale(snapshot, tab.tab),
             "headers": dict(tab.headers),
-            "sector": _tab_sector(snapshot, tab.tab),
+            "sector": tab_sector(snapshot, tab.tab),
         }
         for tab in held
         if tab.rows
@@ -307,7 +307,7 @@ def _tabs(snapshot: Snapshot) -> list[dict[str, Any]]:
 def _averages(snapshot: Snapshot) -> list[dict[str, Any]]:
     held = () if snapshot.book is None else snapshot.book.tabs
     return [
-        {**_block(block), "sector": _tab_sector(snapshot, block.tab)}
+        {**_block(block), "sector": tab_sector(snapshot, block.tab)}
         for tab in held
         for block in tab.sector_averages
     ]

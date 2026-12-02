@@ -447,6 +447,30 @@ def test_a_stored_mapping_or_alias_that_is_not_text_is_a_database_error(
             call()
 
 
+@pytest.mark.parametrize("column", ["issuer", "figi"])
+@pytest.mark.parametrize("value", ["X'00'", "CAST(7 AS BLOB)"])
+def test_a_stored_identifier_that_is_not_text_is_a_database_error(
+    tmp_path: Path, column: str, value: str
+) -> None:
+    desk, _ = _ready(tmp_path)
+    desk.set_aliases(_alias())
+    desk.admin_status(_issuers())
+    assert len(_identifiers(tmp_path)) > 0
+    _exec(tmp_path, f"UPDATE identifiers SET {column} = {value} WHERE rowid = 1")
+    with pytest.raises(sqlite3.DatabaseError):
+        desk.snapshot()
+
+
+def test_a_stored_name_input_that_is_not_json_is_a_database_error(tmp_path: Path) -> None:
+    desk, _ = _ready(tmp_path)
+    desk.set_aliases(_alias())
+    desk.admin_status(_issuers())
+    assert _query(tmp_path, "SELECT count(*) FROM name_inputs") != [(0,)]
+    _exec(tmp_path, "UPDATE name_inputs SET inputs_json = '{not json'")
+    with pytest.raises(sqlite3.DatabaseError):
+        desk.snapshot()
+
+
 def test_a_stored_check_result_of_the_wrong_shape_is_a_database_error(tmp_path: Path) -> None:
     desk, _ = _ready(tmp_path)
     rest = '"market_sector": null, "security_type": null, "failure": null}'

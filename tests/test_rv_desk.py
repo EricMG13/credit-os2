@@ -584,6 +584,14 @@ def test_tab_stale_without_a_book_is_the_file_mark() -> None:
     assert tab_stale(Snapshot(None, True), "software") is True
 
 
+def test_tab_sector_is_public_and_gives_a_tabs_mapped_sector() -> None:
+    from react_frontend.market import Snapshot, tab_sector
+
+    snapshot = Snapshot(None, False, mapping={"telecoms": ("Communications", "Media")})
+    assert tab_sector(snapshot, "telecoms") == {"l1": "Communications", "l2": "Media"}
+    assert tab_sector(snapshot, "software") is None
+
+
 # --- Corners of the store and the read protocol ------------------------------------------------
 
 JUNK = b"these bytes are no workbook"
