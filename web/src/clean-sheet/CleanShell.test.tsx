@@ -38,13 +38,14 @@ describe("CleanShell", () => {
       </CleanShell>,
     );
     const banner = screen.getByRole("banner");
-    // G-18: the logo moved from the top bar to the top of the rail, as a brand mark (not a link)
+    // G-18: the logo moved from the top bar to the top of the rail, as the home link (Q3)
     expect(banner.querySelector("img")).toBeNull();
     expect(within(banner).queryByText("Credit OS")).toBeNull();
-    const logo = screen.getByText("Credit OS").parentElement;
-    expect(logo?.querySelector("img")?.getAttribute("src")).toBe("./symbol.svg");
-    expect(logo?.closest("a, button")).toBeNull();
+    const logo = screen.getByRole("link", { name: "Credit OS home" });
+    expect(logo).toHaveAttribute("href", "/coverage");
+    expect(logo.querySelector("img")?.getAttribute("src")).toBe("./symbol.svg");
     const railFirst = rendered.container.querySelector(".cs-rail-content")?.firstElementChild;
+    expect(railFirst).toBe(logo);
     expect(railFirst?.querySelector("img")?.getAttribute("src")).toBe("./symbol.svg");
     expect(screen.getByText("Credit OS").classList.contains("cs-rail-label")).toBe(true);
     expect(within(banner).queryByRole("navigation")).toBeNull();
@@ -52,13 +53,14 @@ describe("CleanShell", () => {
     const nav = screen.getByRole("navigation", { name: "Areas" });
     const navLinks = within(nav).getAllByRole("link");
     expect(navLinks.map((el) => [el.textContent, el.getAttribute("href")])).toEqual([
+      ["Credit OS", "/coverage"],
       ["Coverage", "/coverage"],
       ["Library", "/"],
       ["Signal", "/signal"],
       ["Runs", "/runs"],
     ]);
-    expect(navLinks[1]).toHaveAttribute("aria-current", "page");
-    expect(navLinks[0]).not.toHaveAttribute("aria-current");
+    expect(navLinks[2]).toHaveAttribute("aria-current", "page");
+    expect(navLinks[1]).not.toHaveAttribute("aria-current");
     expect(nav).not.toContainElement(within(banner).getByRole("link", { name: "Start run" }));
     const main = screen.getByRole("main");
     expect(main).toHaveClass("cs-main");

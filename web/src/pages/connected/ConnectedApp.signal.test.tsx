@@ -41,6 +41,7 @@ describe("where the server hosts Signal", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "For you" })).toBeVisible();
     expect(document.title).toBe("Signal — Credit OS");
     expect(areas()).toEqual([
+      ["Credit OS", "/coverage"], // Q3
       ["Coverage", "/coverage"],
       ["Library", "/"],
       ["Signal", "/signal"],
