@@ -39,6 +39,7 @@ import {
 } from "./ForecastRecord";
 import {
   caseYears,
+  modelPeriods,
   cellsOf,
   cites,
   COVER_ON_EBITDA,
@@ -59,11 +60,13 @@ import {
   ForecastStats,
   type CaseChoice,
 } from "./ForecastHeader";
+import { PeriodControl } from "./PeriodControl";
 import { ModuleGap } from "./ForecastGaps";
 import { WhatBreaks } from "./ForecastBreaks";
 import { AssumptionsByCase } from "./ForecastAssumptions";
 import { ForecastPlanningGrid } from "./ForecastPlanningGrid";
 import {
+  inputPeriods,
   planningCaseFor,
   planningGrid,
   type DownsideInputs,
@@ -815,10 +818,12 @@ export function ForwardForecast({
   const href = (line: number) => evidencePath(run.folder, entry, line);
   const units = model ? modelUnits(model, input, view) : "";
   const source = forecastSources(model, input, href, reading.selectedCase, units);
+  const periods = model ? modelPeriods(model) : input ? inputPeriods(input.value) : [];
   return (
     <Bento>
-      {(cases.length > 1 || ownModels.length > 1 || replay) && (
+      {(cases.length > 1 || ownModels.length > 1 || replay || periods.length > 0) && (
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 lg:col-span-12">
+          <PeriodControl periods={periods} />
           {replay && (
             <div className="flex items-center gap-2">
               <span className="text-small text-text-secondary">Test preview calculation</span>
@@ -915,6 +920,7 @@ export function Forecast({
           cases={cases}
           current={current?.key}
           onSelect={setChosenCase}
+          periods={model ? modelPeriods(model) : []}
           basis={model ? basisItems(model, group, units, caseMode) : []}
           hasModel={Boolean(model)}
           caseFigure={

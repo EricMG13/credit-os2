@@ -5,6 +5,7 @@ import { moneyCode } from "@/utils/moneyNotation";
 import { displayNumber } from "@/utils/displayNumber";
 import { evidencePath } from "../../publishedReport";
 import { changeText, exactDifference } from "../../signal";
+import { PeriodControl } from "../PeriodControl";
 import { PublishedSource } from "../PublishedTrace";
 import { financialTable, slotSections } from "./foundation/financialSlots";
 import { tableUnder } from "./kit/tables";
@@ -559,8 +560,43 @@ function resultsSlot(lead: LeadProps) {
   );
 }
 
+/** The periods the results state: the written table's two columns, else each pair's own. */
+function resultPeriods(lead: LeadProps) {
+  const table = tableUnder(lead.entry, "Headline results");
+  const [, prior, current] = table?.headers ?? [];
+  if (prior && current) return [{ label: prior }, { label: current }];
+  const results = earningsResults(lead.entry);
+  if (results.kind !== "ready") return [];
+  return [
+    ...results.groups.flatMap(({ drawn }) => drawn),
+    ...results.unstated.map(({ pair }) => pair),
+  ].flatMap(({ priorPeriod, currentPeriod }) =>
+    [priorPeriod, currentPeriod].flatMap((label) => (label ? [{ label }] : [])),
+  );
+}
+
 const deltaSlots: readonly ModuleSlot[] = [
-  { id: "results", size: "table", title: RESULTS, label: RESULTS, read: resultsSlot },
+  {
+    id: "results",
+    size: "table",
+    title: RESULTS,
+    label: RESULTS,
+    // G-28: the page's one period control sits in its first card.
+    read: (lead) => {
+      const results = resultsSlot(lead);
+      return results
+        ? {
+            ...results,
+            content: (
+              <>
+                <PeriodControl periods={resultPeriods(lead)} comparator />
+                {results.content}
+              </>
+            ),
+          }
+        : null;
+    },
+  },
   {
     id: "variance-bridge",
     size: "chart",

@@ -3,6 +3,9 @@ import { classifySections, evidencePath } from "../../../publishedReport";
 import { traceKey } from "../../../reportView";
 import { readableTitle } from "../../moduleRecordsModel";
 import { figureSource } from "../../overview/figureData";
+import { KEY_FINDINGS } from "../../moduleFrameModel";
+import { LeadFindings } from "../../ModuleFrame";
+import { PeriodControl } from "../../PeriodControl";
 import type { BentoSize } from "@/components/kit/Bento";
 import type { LeadProps, ModuleSlot } from "../types";
 import { tableUnder } from "../kit/tables";
@@ -13,7 +16,7 @@ import { EarningsDebtTile } from "./EarningsDebt";
 import { foundationGauges } from "./Gauges";
 import { MarginTile, readMargins } from "./Margins";
 import { MaturityTile } from "./Maturity";
-import { cashLadder, debtStack, earningsAgainstDebt } from "./foundationData";
+import { cashLadder, debtStack, earningsAgainstDebt, statedPeriods } from "./foundationData";
 import { slotSections } from "./financialSlots";
 
 const slotCaption = (id: string, title: string, size: BentoSize) => ({
@@ -36,7 +39,14 @@ function prose(lead: LeadProps) {
     .flatMap(({ line, heading, blocks }) => {
       const paragraphs = blocks.filter((block) => block.type === "text");
       return paragraphs.length
-        ? [{ line, heading: readableTitle(heading, "Finding", lead.run.pathway), paragraphs }]
+        ? [
+            {
+              line,
+              heading: readableTitle(heading, "Finding", lead.run.pathway),
+              keyFindings: heading.toLowerCase() === KEY_FINDINGS.toLowerCase(),
+              paragraphs,
+            },
+          ]
         : [];
     });
   if (!sections.length) return null;
@@ -44,7 +54,19 @@ function prose(lead: LeadProps) {
     sectionLines: sections.map(({ line }) => line),
     content: (
       <div className="grid gap-2">
-        {sections.map(({ line, heading, paragraphs }) => {
+        {sections.map(({ line, heading, keyFindings, paragraphs }) => {
+          // Ruling 17: Key findings are the numbered lead list every module draws.
+          if (keyFindings)
+            return (
+              <LeadFindings
+                key={line}
+                blocks={paragraphs}
+                entry={lead.entry}
+                folder={lead.run.folder}
+                pathway={lead.run.pathway}
+                heading={heading}
+              />
+            );
           const useSectionLead =
             paragraphs.length > 1 && paragraphs.every(({ text }) => !("lead" in readFinding(text)));
           const content = paragraphs.map((block) => (
@@ -78,7 +100,22 @@ function prose(lead: LeadProps) {
 export const foundationSlots: readonly ModuleSlot[] = [
   {
     ...slotCaption("gauges", "Credit gauges", "metric"),
-    read: foundationGauges,
+    // G-28: the page's one period control sits in its first card.
+    read: (lead) => {
+      const gauges = foundationGauges(lead);
+      return {
+        ...gauges,
+        content: (
+          <>
+            <PeriodControl
+              periods={statedPeriods(lead.entry).labels.map((label) => ({ label }))}
+              comparator
+            />
+            {gauges.content}
+          </>
+        ),
+      };
+    },
   },
   {
     ...slotCaption("margins", "Margins and KPIs", "table"),

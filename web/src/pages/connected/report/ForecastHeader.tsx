@@ -33,6 +33,7 @@ import { ModuleGap } from "./ForecastGaps";
 import { blockedReason, moduleSource } from "./overview/figureData";
 import { bottomLine } from "./overview/read";
 import { Tile } from "./overview/Tile";
+import { PeriodControl } from "./PeriodControl";
 import { PublishedSource } from "./PublishedTrace";
 import type { ForecastSource } from "./ForecastRecord";
 
@@ -264,6 +265,7 @@ export function ForecastHeader({
   onSelect,
   basis,
   hasModel,
+  periods = [],
   caseFigure,
   children,
 }: {
@@ -276,6 +278,8 @@ export function ForecastHeader({
   onSelect: (name: string) => void;
   basis: { label: string; value: string }[];
   hasModel: boolean;
+  /** The model's forecast periods: the period chips offer the kinds they hold. */
+  periods?: readonly { label: string }[];
   /** The selected case's cash proxy figure, drawn under the switch. */
   caseFigure?: ReactNode;
   children?: ReactNode;
@@ -300,12 +304,13 @@ export function ForecastHeader({
           {hasModel && <PageIndex />}
         </div>
         <div className="flex min-w-0 flex-col items-start gap-3 lg:max-w-[60%] lg:items-end">
-          {(cases.length >= 2 || state !== undefined) && (
+          {(cases.length >= 2 || state !== undefined || periods.length > 0) && (
             <div
               role="toolbar"
               aria-label="Forecast controls"
               className="flex min-w-0 flex-wrap items-start gap-3 lg:justify-end"
             >
+              <PeriodControl periods={periods} />
               {/* New case names are keyed afresh. */}
               <ForecastCaseSwitch
                 key={cases.map(({ name }) => name).join("\n")}

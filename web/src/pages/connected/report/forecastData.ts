@@ -278,6 +278,14 @@ export function caseYears(model: unknown, group: string | undefined) {
   return { first: sorted[0], last: sorted.at(-1) };
 }
 
+/** The labels of the model's forecast columns, once each, for the page's period kinds. */
+export function modelPeriods(model: unknown): { label: string }[] {
+  const labels = grids(model).flatMap((grid) =>
+    grid.columns.filter((column) => isForecastPeriod(column.label)).map(({ label }) => label),
+  );
+  return [...new Set(labels)].map((label) => ({ label }));
+}
+
 /** The model's cases from its forecast columns, named once, base first. */
 export function modelCases(model: unknown) {
   const names = forecastCaseNames(record(record(model).cashflow));
