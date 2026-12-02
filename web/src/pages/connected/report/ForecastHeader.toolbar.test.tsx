@@ -12,7 +12,7 @@ const view = {
   models: [],
 } as unknown as ReportView;
 
-function header(cases: { name: string; rawGroup: string; hatched: boolean }[]) {
+function header(cases: { name: string; rawGroup: string; hatched: boolean; absent?: string }[]) {
   return render(
     <ForecastHeader
       run={{ folder: "c", issuer: "Northbridge" } as PublishedRun}
@@ -42,4 +42,22 @@ it("keeps every control in the normal tab order: one tab stop for the selected c
   ]);
   expect(screen.getByRole("radio", { name: "Base" })).toHaveAttribute("tabindex", "0");
   expect(screen.getByRole("radio", { name: "Downside" })).toHaveAttribute("tabindex", "-1");
+});
+
+// Replaces the two deleted stacking tests ("stacks the case switch one case per row..." and "keeps
+// the case switch on one row..."): the chips wrap, so every case stays one press away, name whole.
+it("draws every case as one chip with its full name, a hatched one with its reason, and wraps", () => {
+  const long = "Downside shock with refinancing at a 300 bp wider spread";
+  header([
+    { name: "Base", rawGroup: "Base", hatched: false },
+    { name: long, rawGroup: long, hatched: false },
+    { name: "Upside", rawGroup: "Upside", hatched: true, absent: "not in this run" },
+  ]);
+  const group = screen.getByRole("radiogroup", { name: "Case" });
+  const radios = within(group).getAllByRole("radio");
+  expect(radios).toHaveLength(3);
+  expect(radios[0]).toHaveTextContent("Base");
+  expect(radios[1]?.textContent).toContain(long);
+  expect(radios[2]?.textContent).toContain("Upside: not in this run");
+  expect(group.classList.contains("flex-wrap")).toBe(true);
 });

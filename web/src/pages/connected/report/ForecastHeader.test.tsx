@@ -86,8 +86,8 @@ it("switches case from the header and marks a case with no leverage path", () =>
     cases.getByRole("radio", { name: "Downside shock: No net leverage figure for this case." }),
   );
   expect(onSelect).toHaveBeenCalledWith("Downside shock");
-  // The lead's own words, not the switch's.
-  expect(screen.getByText("Hatched: No net leverage figure for this case.")).toBeInTheDocument();
+  // G-10: the chip's own name carries the lead's words; the separate "Hatched:" note is gone.
+  expect(screen.queryByText(/^Hatched/)).toBeNull();
 });
 
 it("draws the gap in place of the bottom line when the forward model did not run", () => {

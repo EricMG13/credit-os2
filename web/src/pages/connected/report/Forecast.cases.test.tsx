@@ -119,6 +119,7 @@ it("shows each same-label case's own columns and marks its own cash proxy row cu
     const name = caseShowing(figure);
     selectByName(name);
     expect(
+      // G-10: case chips are radios (ToggleChips), not Segmented buttons
       within(screen.getByRole("radiogroup", { name: "Case" }))
         .getAllByRole("radio")
         .filter((button) => button.getAttribute("aria-checked") === "true"),
@@ -203,6 +204,7 @@ it("draws no module code in a case name on the Forecast page", () => {
     2,
   );
   expect(
+    // G-10: case chips are radios (ToggleChips), not Segmented buttons
     within(screen.getByRole("radiogroup", { name: "Case" }))
       .getAllByRole("radio")
       .filter((button) => button.textContent.startsWith("Downside drivers")),
@@ -320,6 +322,7 @@ it("opens on the case the model marks as its base case, whatever order the cases
       run={run}
     />,
   );
+  // G-10: case chips are radios (ToggleChips), not Segmented buttons
   const pressed = caseButtons().find((button) => button.getAttribute("aria-checked") === "true");
   expect(pressed).toHaveAccessibleName("Base case");
   expect(caseFigure()).toHaveTextContent("120");
@@ -330,6 +333,7 @@ it("opens on the first listed case when the model marks none as base", () => {
   render(
     <Forecast view={viewOf(columns, { [CASH_PROXY]: [value("150"), value("90")] })} run={run} />,
   );
+  // G-10: case chips are radios (ToggleChips), not Segmented buttons
   expect(screen.getByRole("radio", { name: "Downside case" })).toHaveAttribute(
     "aria-checked",
     "true",
@@ -348,6 +352,7 @@ it("hatches no case when the page reads no net leverage row, and says why once, 
       run={run}
     />,
   );
+  // G-10: case chips are radios (ToggleChips), not Segmented buttons
   expect(screen.getByRole("radio", { name: "Base case" })).toBeInTheDocument();
   expect(screen.getByRole("radio", { name: "Downside case" })).toBeInTheDocument();
   expect(screen.getByRole("radio", { name: "Upside: not in this run" })).toBeInTheDocument();

@@ -57,6 +57,7 @@ const gridNotice = () =>
 /** The selected case's cash proxy figure in the header, with its notice. */
 const caseFigure = () => screen.getByLabelText("Selected case cash proxy");
 const caseCard = () => caseFigure().parentElement as HTMLElement;
+// G-10: case chips are radios (ToggleChips), not Segmented buttons
 const caseButton = (name: string) =>
   within(screen.getByRole("radiogroup", { name: "Case" })).getByRole("radio", {
     name: name,
