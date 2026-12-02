@@ -2,17 +2,26 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
 from pydantic import BaseModel
 
+from deploy_vii.live import schema
 from deploy_vii.live.schema import normalise
 
 
 class _Doc(BaseModel):
     name: str
     note: str = "none"
+
+
+@pytest.fixture(autouse=True)
+def _cold_cache() -> Iterator[None]:
+    schema._model_schema.cache_clear()
+    yield
+    schema._model_schema.cache_clear()
 
 
 @pytest.fixture

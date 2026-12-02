@@ -51,6 +51,7 @@ relaxations applied (`schema_relaxations`).
 """
 
 import copy
+import functools
 import json
 import re
 from collections.abc import Callable, Iterator
@@ -190,9 +191,15 @@ def _strip_defaults(node: object) -> None:
             _strip_defaults(item)
 
 
+@functools.lru_cache(maxsize=64)
+def _model_schema(model: type[BaseModel]) -> dict[str, Any]:
+    # One schema per model class; callers only read it (strict_copy deep-copies before editing).
+    return model.model_json_schema()
+
+
 def strict_copy(model: type[BaseModel]) -> dict[str, Any]:
     """A strict-mode copy of `model.model_json_schema()`; the model's own schema is untouched."""
-    schema = copy.deepcopy(model.model_json_schema())
+    schema = copy.deepcopy(_model_schema(model))
     tags = _tags(schema)
     _strip_defaults(schema)
     done: set[int] = set()
@@ -755,7 +762,7 @@ class Marked:
 def marked_fields(model: type[BaseModel], document: dict[str, Any]) -> tuple[Marked, ...]:
     """Every marked property of `document`, walked with `model`'s own schema as `normalise`
     walks it (a union branch only where it is determined), in document order."""
-    schema = model.model_json_schema()
+    schema = _model_schema(model)
     walker = _Walker(schema)
     found: list[Marked] = []
 
@@ -875,7 +882,7 @@ def normalise(model: type[BaseModel], payload: str) -> tuple[str, tuple[str, ...
     document = json_object(payload)
     if document is None:
         return payload, ()
-    schema = model.model_json_schema()
+    schema = _model_schema(model)
     walker = _Walker(schema)
     walker.fill(schema, document, "")
     if not walker.paths:
