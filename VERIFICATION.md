@@ -4,6 +4,12 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — `/dev` hosts xloop as a stage (`claude/dev-xloop-stage`)
+
+- Scope: docs only. `AGENTS.md` one line (200/200); dev-coordinator spec contract item 5 (`xloop: yes/no` on the card) and `### xloop stage` (plan review by the two non-host vendors in place of `/advisor`, code inspection by Claude or Codex before the integrated review, ledger reviewer attempts within the worker ceiling, card routes only, separate CLI launch accepted per run, excluded from reviewer-route experiments). `.claude/commands/dev.md` and `.agents/skills/dev/SKILL.md` restate none of these rules and are unchanged. D13: xloop names no Fable medium route; Claude calls use the card's `mx-*` routing.
+- Gates: `tests/test_repo_rules.py` 33 passed; both `CLAUDE.md` drift checks 0. One `mx-feature` docs review PASS (`0H/0M/3L`, Lows parked: mixed-vendor build inspector, explicit no-change sentence, approval scope of a consolidated plan). Ledger: `agent=coordinator(docs) fix-rounds=0 gates-first-pass=y`.
+- Not verified: xloop itself (not installed); `tools/dev_ledger.py` accepting a CLI-launched reviewer attempt from `codex exec` or `agy -p`.
+
 ## 2026-12-02 — PR manager role, cross-client (`claude/pr-manager-agent-1d0531`)
 
 - Scope: ruling `docs/rulings/2026-12-02-pr-manager.md` (owner D5–D8, D10; coordinator D9), skill `.agents/skills/pr-manager/SKILL.md`, command `.claude/commands/pr-manager.md`, 5-line `AGENTS.md` section (199/200 lines), `test_pr_manager_role_is_wired`. No runtime code.
@@ -937,47 +943,6 @@ focus and blur. The marker and row still receive their own activation callbacks.
 - Not verified: native Windows, real Entra and HTTPS deployment, and final GitHub checks on the
   draft. This draft changes no pages. The old Signal name dialog is removed in slice 5. Live use
   depends on the work-PC sign-in rollout.
-
-## 2026-11-26 — Sign-in slice 3, offline Entra flow and registration
-
-- Scope: slice 3 and TODO item 22, stacked on #119 at `de2a5543` and #108. The owner authorized
-  proceeding while both remain drafts and excluded work-PC and Windows validation. The ordinary
-  HTTP launcher refuses paired Entra settings before the store or Scheduler starts. Without the
-  settings it prints the sign-in-off notice to stderr and still reports the address on stdout.
-  An explicit constructor provider runs the actual configured routes in the offline proof. A
-  dedicated deployment hostname and HTTPS remain rollout work. [RFC 6265 §8.5](https://www.rfc-editor.org/rfc/rfc6265.html#section-8.5)
-- Shared HTTP logs omit request queries, including in access, parser and service-error paths.
-  MSAL 1.39.0 completed the public-client PKCE flow through the injected loopback transport. It
-  accepted both the independently verified signed control and the altered-signature token with the
-  same claims. The test provider checks declared request values at authorization and at token
-  exchange. The real application drops the MSAL token-cache event. DEBUG captures and database
-  checks covered submitted passcodes, session values, authorization codes, PKCE verifiers and the
-  issued ID, access and refresh tokens. [Dependency record](docs/rulings/2026-11-26-sign-in-msal-pin.md)
-- The configured handler opens exact method and path pairs. The matrix covered 468 paths and seven
-  methods in eight shards of 819 app requests, half signed out and half signed in. It retains the
-  original gate-only cases. Two callbacks racing on the same flow produced one session. Other tests
-  covered wrong state, replay, tenant, issuer, audience and nonce refusal, first-sign-in Reader,
-  disabled account refusal, Admin passcode and lockout, and sign-out. The store remained outside
-  `--root`. Tests stayed within six threads and 1,000 sequential connections each.
-- Local macOS: 597 targeted Python tests, changed-code quality gate and three import
-  contracts passed. The MSAL query-mode warning remains visible. Confidence review, the post-edit
-  rewrite tournament and changed-update sweep ran. Per-task precise, order, defensive security and
-  pre-merge reviews passed. The owner approved GPT for advisor and architect after the Opus 5.5
-  xhigh attempt hit expired Claude authentication.
-- Desktop fidelity: lint, format, typecheck, unused-code, duplication, 18 focused web tests and the
-  production web build passed. Chromium rendered the actual sign-in and connected account pages
-  through the configured app at 1024, 1280 and 1440 px. A local HTTP driver finished the real
-  loopback callback and imported its returned session cookie. The browser showed the actual fixed
-  400 callback alert, Reader, Admin after passcode and the signed-out page. The sign-in view loaded
-  three initial resources. All 40 browser requests stayed on loopback.
-- GitHub's first run passed Python, import and leak checks. Its theme test found two inline hex
-  literals. The account trigger now uses the existing focus token, and the standalone test checks
-  the equivalent RGB color within the focus rule. All 32 targeted web tests and the web gates
-  passed. A fresh Chromium run confirmed the same focus color and completed all 40 requests on
-  loopback. The GPT task and architecture closure reviews passed.
-- Not verified: real Entra, browser navigation through Microsoft, live TLS rollout and native
-  Windows (TODO item 15), all excluded by the owner. The browser proof used the integrated local
-  provider. The full weekly suite and draft CI are separate from these local checks.
 
 ## 2026-12-01 — Redo report header and pinned Changes
 
