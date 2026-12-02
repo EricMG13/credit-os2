@@ -113,8 +113,8 @@ it("preserves the Northbridge register gap and written 3.1x without inferring cl
   fireEvent.click(more[0] as HTMLElement);
   expect(findings.getByText("The synthetic issuer's cover is thin at 3.1x.")).toBeVisible();
   // G-16: the count is the reader's (an explicit "None." gap section: 0), not the written Minor 1
-  const minor = [...clearance.querySelectorAll("dt")].find((dt) => dt.textContent === "Minor");
-  expect(minor?.nextElementSibling).toHaveTextContent("0"); // G-16: was the written Minor 1
+  // G-17: the count is the Minor chip
+  expect(within(clearance).getByRole("button", { name: /^Minor\s*0$/ })).toBeVisible(); // G-16: was the written Minor 1
 });
 
 it("keeps unavailable clearance, the written register gap and reader counts in Table view", () => {
@@ -178,7 +178,7 @@ it("links the replay's Clearance Scope row to the complete decision on line 155"
   renderValidationPage(replay());
   const clearance = within(region("Clearance"));
   fireEvent.click(clearance.getByRole("button", { name: /Table view: Clearance status/ }));
-  const scope = within(clearance.getByRole("row", { name: /^Scope\b/ }));
+  const scope = within(clearance.getByRole("row", { name: /^Scope\b(?! limit)/ }));
   expect(
     scope.getByRole("cell", {
       name: /^Committee Use: Blocked\.$/, // G-16: O-6, the written counts are not drawn
