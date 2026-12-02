@@ -9,6 +9,7 @@ import { displayNumber } from "@/utils/displayNumber";
 import { decimalText, readDecimal } from "@/utils/decimalText";
 import { cx } from "@/utils/cx";
 import { groupStats } from "./cohort";
+import { deskState, readTimeText } from "./rvReply";
 import { scrollClear } from "./scrollClear";
 import { useWidth } from "./useWidth";
 import { compare, fitLine, type Dec, type Fit } from "./coverageMath";
@@ -184,6 +185,8 @@ const extent = (values: readonly Dec[]): [Dec, Dec] => {
   );
 };
 
+const LAST_GOOD = "RV book · last good read";
+
 export function ScatterView({
   data,
   rows,
@@ -212,13 +215,17 @@ export function ScatterView({
     points.map(({ key, x, y }) => ({ key, x, y })),
     measure === "yield" ? "percent" : "bps",
   );
+  const desk = deskState(data);
+  const readAt = desk.kind === "read" ? readTimeText(desk.readAt, new Date()) : null;
+  // C3-Q6: under a stale file a figure carries one caption, not a mark beside a value.
+  const lastGood = desk.kind === "read" && desk.stale;
   const trace = figureTrace(
     "Scatter against DM",
     points.map((p) => p.fact),
     points.map((p) => p.held),
     {
       measure,
-      readAt: data.market?.readAt ?? null,
+      readAt,
       names: { field: (id) => names.get(id) ?? id },
     },
   );
@@ -343,6 +350,9 @@ export function ScatterView({
           {rows.length > total ? `; ${String(rows.length - total)} missing a figure` : ""}
           {few ? `; a scatter needs ${NEEDS}` : ""}
         </p>
+        {points.length > 0 && lastGood && (
+          <p className="text-small text-text-small-strong">{LAST_GOOD}</p>
+        )}
         {points.length > 0 && <FigureSources trace={trace} />}
       </div>
       {points.length === 0 ? (
@@ -478,12 +488,15 @@ export function ScatterView({
           lines={parallel.lines}
           selectedId={selected}
           actions={
-            <FigureSources
-              trace={figureTrace("Measures side by side", parallel.facts, parallel.instruments, {
-                readAt: data.market?.readAt ?? null,
-                names: { field: (id) => names.get(id) ?? id },
-              })}
-            />
+            <>
+              {lastGood && <span className="text-small text-text-small-strong">{LAST_GOOD}</span>}
+              <FigureSources
+                trace={figureTrace("Measures side by side", parallel.facts, parallel.instruments, {
+                  readAt,
+                  names: { field: (id) => names.get(id) ?? id },
+                })}
+              />
+            </>
           }
         />
       )}

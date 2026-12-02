@@ -52,16 +52,15 @@ describe("figureTrace", () => {
     expect(citation?.reason).toBeNull();
   });
 
-  it("a market point cites the value as written, the market file and the read time, with no hash", () => {
+  it("a market point cites the value as written, the RV book and the read time, with no hash", () => {
     const [citation] =
-      figureTrace("Scatter against DM", [], [dm], { readAt: "2026-12-01T12:00:00+00:00" })
-        .citations ?? [];
+      figureTrace("Scatter against DM", [], [dm], { readAt: "12:00 UTC" }).citations ?? [];
     expect(citation).toEqual({
       label: "p1 · p1 1",
-      file: "market data",
+      file: "RV book",
       pages: null,
       quote: "100",
-      reason: "market read 2026-12-01T12:00:00+00:00",
+      reason: "RV book read 12:00 UTC",
       sha256: null,
     });
   });
@@ -70,6 +69,10 @@ describe("figureTrace", () => {
     const held = instrument("p1", 1, { spread: { text: "250", unit: "bps" } });
     expect(figureTrace("t", [], [held], { measure: "spread" }).citations?.[0]?.quote).toBe("250");
     expect(figureTrace("t", [], [held]).citations).toEqual([]);
+  });
+
+  it("with no read time the reason names the read and invents no time", () => {
+    expect(figureTrace("t", [], [dm]).citations?.[0]?.reason).toBe("RV book read");
   });
 
   it("with nothing plotted it cites nothing", () => {

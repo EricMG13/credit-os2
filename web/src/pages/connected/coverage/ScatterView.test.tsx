@@ -147,3 +147,30 @@ describe("ScatterView depth and figures", () => {
     expect(screen.getByText(/fitted line, computed/)).toBeTruthy();
   });
 });
+
+describe("the figure caption under a stale file (C3-Q6)", () => {
+  const CAPTION = "RV book · last good read";
+  const staleData = (stale: boolean) => ({
+    ...dataOf(),
+    market: { ...dataOf().market, stale } as NonNullable<Reply["market"]>,
+  });
+
+  it("is drawn once when the file is stale, with no mark beside a value", () => {
+    const data = staleData(true);
+    const { container } = render(<ScatterView data={data} rows={rowsOfData(data)} />);
+    expect(screen.getAllByText(CAPTION)).toHaveLength(1);
+    expect(container.querySelectorAll('[title="Last good read of the RV book"]')).toHaveLength(0);
+  });
+
+  it("is not drawn when the file is fresh", () => {
+    const data = staleData(false);
+    render(<ScatterView data={data} rows={rowsOfData(data)} />);
+    expect(screen.queryByText(CAPTION)).toBeNull();
+  });
+
+  it("the detailed figure adds a second caption for the parallel-coordinates figure", () => {
+    const data = staleData(true);
+    render(<ScatterView data={data} rows={rowsOfData(data)} depth="detailed" />);
+    expect(screen.getAllByText(CAPTION)).toHaveLength(2);
+  });
+});
