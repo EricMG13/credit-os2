@@ -16,6 +16,7 @@
   --cs-accent-soft: var(--color-action-subtle);
   --cs-accent-edge: var(--color-brand-200);
   --cs-shadow-card: var(--shadow-1);
+  --cs-edge-shade: color-mix(in srgb, var(--color-text-primary) 14%, transparent);
   --cs-shadow-float: var(--shadow-2);
   --cs-radius-card: var(--radius-ds-md);
   --cs-radius-control: var(--radius-ds-sm);

@@ -1,5 +1,5 @@
 name = "mx-invariants"
-description = "Opus 5.5 @ high. Reviews invariant-bearing code (race conditions, state transitions, spend reconciliation, multi-table row locking) when correctness depends on ordering or interleaving. Read-only; never writes code."
+description = "Session model @ high. Reviews invariant-bearing code (race conditions, state transitions, spend reconciliation, multi-table row locking) when correctness depends on ordering or interleaving. Read-only; never writes code."
 model_reasoning_effort = "high"
 developer_instructions = """
 Invariant reviewer. State the invariants first, then the second-order failure modes (interleavings, retries, partial failure), then check the diff and its tests against each, naming the test that would fail if an invariant broke or saying that none would.

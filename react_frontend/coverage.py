@@ -23,6 +23,7 @@ from deploy_workflow.signal.store import StoreError
 from react_frontend import coverage_market, coverage_peers, coverage_periods, coverage_typed
 from react_frontend import market as market_desk
 from react_frontend import screens as screen_service
+from react_frontend.failure_streak import FailureStreak
 from react_frontend.library_cards import _blocked, _bottom_line, _designated_output, lead_summary
 
 _LOG = logging.getLogger(__name__)
@@ -155,7 +156,7 @@ def _cell(
         return {"state": "no-handoff" if code in asked else "not-in-pathway"}, None
     sections = workspace.get("handoffs", {}).get(output["sha256"], [])
     if output.get("parseError"):
-        return {"state": "unreadable"}, None
+        return {"state": coverage_typed.UNREADABLE}, None
     if _blocked(output, sections):
         return {"state": "not-assessable"}, output
     cell = {"state": "assessed", "gaps": _stated_gaps(output, sections)}
@@ -386,7 +387,9 @@ def _run_cells(
         cell, output = _cell(workspace, record, key, code)
         if code in fixed_set:
             cells[code] = cell
-        elif code not in NO_COLUMN and (output is not None or cell["state"] == "unreadable"):
+        elif code not in NO_COLUMN and (
+            output is not None or cell["state"] == coverage_typed.UNREADABLE
+        ):
             other.append({"code": code, "title": module_titles.get(code, code), **cell})
         if output is not None and cell["state"] == "assessed":
             assessed_outputs.append((code, output))
@@ -516,7 +519,7 @@ def _typed_states(
 
 
 def _issuer_periods(
-    workspace: dict[str, Any], outputs: list[tuple[str, dict[str, Any]]]
+    workspace: dict[str, Any], outputs: list[tuple[str, dict[str, Any]]], unreadable: bool
 ) -> tuple[list[coverage_periods.Period], list[dict[str, Any]]]:
     """The periods of the issuer's CP-1 (typed rows, else an older run's Period table) and those
     left out; an issuer whose CP-1 cannot be read has no period and says so."""
@@ -536,8 +539,9 @@ def _issuer_periods(
             found, left = coverage_periods.from_typed(typed.rows)
         else:  # An older run, or a typed table that cannot be read: its period table.
             found, left = coverage_periods.from_period_table(sections)
-    if not found and not left:
-        left = [{"period": None, "reason": coverage_periods.NO_END}]
+    if not found and left in ([], [{"period": None, "reason": coverage_periods.NO_END}]):
+        reason = coverage_periods.UNREADABLE if unreadable else coverage_periods.NO_END
+        left = [{"period": None, "reason": reason}]
     return found, left
 
 
@@ -583,6 +587,14 @@ def _named(workspace: dict[str, Any], outputs: list[tuple[str, dict[str, Any]]])
     return []
 
 
+def _streak(desk: object, name: str) -> FailureStreak:
+    """The failure streak `name` held on the desk the reply is read through (one desk per live
+    application, shared by the HTTP threads and the evaluator thread). `setdefault` on the
+    desk's own dict is one atomic step, so two first callers end with one streak."""
+    streak: FailureStreak = vars(desk).setdefault(name, FailureStreak(_LOG))
+    return streak
+
+
 def _market(
     desk: market_desk.Desk | None,
     snapshot: dict[str, Any],
@@ -591,39 +603,44 @@ def _market(
     unread: Collection[str],
 ) -> tuple[dict[str, Any] | None, str | None]:
     """(market, error): null without a desk. A store error is logged and sent as
-    `market data unavailable` with the rest of the reply intact (R15-28, documented fail-open)."""
+    `market data unavailable` with the rest of the reply intact (R15-28, documented fail-open).
+    A store that keeps failing logs one traceback per failure streak, held on the desk."""
     if desk is None:
         return None, None
+    streak = _streak(desk, "market_failures")
     try:
-        return (
-            coverage_market.market_reply(
-                desk.snapshot(),
-                desk.bands(),
-                market_desk.issuer_identities(snapshot, signal_root),
-                start,
-                unread,
-            ),
-            None,
+        market = coverage_market.market_reply(
+            desk.snapshot(),
+            desk.bands(),
+            market_desk.issuer_identities(snapshot, signal_root),
+            start,
+            unread,
         )
-    except (sqlite3.Error, OSError, StoreError):
-        _LOG.exception("Coverage: the market store could not be read")
+    except (sqlite3.Error, OSError, StoreError, market_desk.MarketStoreCorrupt) as error:
+        streak.failed(error, "Coverage: the market store could not be read")
         return None, MARKET_UNAVAILABLE
+    streak.succeeded("Coverage: the market store is readable again")
+    return market, None
 
 
 def _news(
-    snapshot: dict[str, Any], signal_root: Path | None
+    snapshot: dict[str, Any], signal_root: Path | None, desk: market_desk.Desk | None = None
 ) -> tuple[dict[str, Any] | None, str | None]:
     """(news, error): Signal's News per Library issuer key (R17-5); null, so the reply has no
     `news`, where Signal holds no store. An issuer with no linked Signal issuer is absent, never
     `count7d: 0`. The page reads the three latest stories; the 7-day id list is the notifier's
     alone. A Signal store error is logged and sent as `news unavailable` with the rest of the
-    reply intact (documented fail-open, as R15-28)."""
+    reply intact (documented fail-open, as R15-28). The failure streak is held on `desk`, the
+    application's long-lived object (Signal's own loop is not threaded here); with no desk
+    (preview) every failure is logged, as before."""
+    streak = FailureStreak(_LOG) if desk is None else _streak(desk, "news_failures")
     try:
         library = screen_service.library_issuers(market_desk.issuer_identities(snapshot, None))
         found = screen_service.signal_news(signal_root, library, datetime.now(UTC))
-    except (sqlite3.Error, OSError, StoreError):
-        _LOG.exception("Coverage: the Signal store could not be read for News")
+    except (sqlite3.Error, OSError, StoreError) as error:
+        streak.failed(error, "Coverage: the Signal store could not be read for News")
         return None, NEWS_UNAVAILABLE
+    streak.succeeded("Coverage: the Signal store is readable again")
     if found is None:
         return None, None
     return {
@@ -683,7 +700,11 @@ def coverage(
         issuer["typed"] = _typed_states(
             workspace, records[newest], issuer["runs"][0], assessed[newest]
         )
-        found, left = _issuer_periods(workspace, assessed[newest])
+        found, left = _issuer_periods(
+            workspace,
+            assessed[newest],
+            issuer["typed"]["CP-1"]["state"] == coverage_typed.UNREADABLE,
+        )
         periods[issuer["key"]] = (str(issuer["name"]), found, left)
         for field, fact in _run_facts(workspace, assessed[newest]):
             fields.setdefault(field["id"], field)
@@ -718,7 +739,7 @@ def coverage(
     buckets = {key: coverage_market.run_start_bucket(rows) for key, rows in start.items()}
     buckets.update({k: v["bucket"] for k, v in (market["issuers"] if market else {}).items()})
     ordered = sorted(issuers.values(), key=lambda item: str(item["name"]).casefold())
-    news, news_error = _news(snapshot, signal_root)
+    news, news_error = _news(snapshot, signal_root, desk)
     return {
         "columns": cols,
         "issuers": ordered,

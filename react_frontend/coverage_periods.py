@@ -18,6 +18,7 @@ from react_frontend import coverage_typed
 KIND_FIELD = "period kind"
 END_FIELD = "period end date"
 NO_END = "end date not stated"
+UNREADABLE = "CP-1 Coverage data table unreadable"
 NO_KIND = "period kind not stated"
 AMBIGUOUS = "period table ambiguous"
 PREFERRED_HEADING = "Period table"

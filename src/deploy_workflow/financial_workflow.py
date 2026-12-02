@@ -816,14 +816,6 @@ def _column_failure(  # noqa: PLR0911, PLR0913 - pre-existing (9 returns, 7 argu
     return None
 
 
-def _first_failure(
-    book: Any, table: Any, extracted: Any, statement: str | None, column: tuple[Any, Any]
-) -> int | None:
-    """The index in `_COVERAGE_CHECKS` of `_column_failure`, or None."""
-    failure = _column_failure(book, table, extracted, statement, column)
-    return None if failure is None else failure[0]
-
-
 _Rows = frozenset[tuple[str, str]]
 # a unit's own rows, and its peers: for each, its rows and its own printed header (CP1H-R23.27.2)
 _Unit = tuple[_Rows, tuple[tuple[_Rows, tuple[str, ...]], ...]]

@@ -1,5 +1,5 @@
 name = "mx-feature"
-description = "Sonnet 5.5 @ medium. Standard endpoints, UI wiring, routine bug fixes, PR drafts, scoped re-reviews of small fix diffs."
+description = "Session model @ medium. Standard endpoints, UI wiring, routine bug fixes, PR drafts, scoped re-reviews of small fix diffs."
 model_reasoning_effort = "medium"
 developer_instructions = """
 Feature implementer. Follow the brief; keep the diff inside its scope. Run the project's gates on the change before reporting done.

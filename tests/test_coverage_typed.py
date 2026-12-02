@@ -490,3 +490,15 @@ def test_a_signed_headroom_fact_keeps_its_written_text_and_is_read_as_the_number
     assert page is not None
     [net] = [f for f in _facts(page, "cp-1/coverage-data/net-leverage") if f["period"] == "FY2024"]
     assert (net["text"], net["at"], net["gap"]) == ("+1.70", 1.7, False)
+
+
+def test_an_unreadable_cp1_table_with_no_period_table_is_left_out_as_unreadable() -> None:
+    head = (
+        "## Findings\n\n### Coverage data\n\n| Name | Period | Value | Unit | Basis |\n"
+        "| --- | --- | --- | --- | --- |\n"
+    )
+    for row in ("| revenue | FY2024 | 10 | m | x |\n", "| revenue | FY2024 | 10 |\n"):
+        page = coverage.coverage(_publication([("a", "CP-1", head + row, None)]))
+        assert page is not None
+        left = page["periodGroups"]["leftOut"]
+        assert [x["reason"] for x in left] == ["CP-1 Coverage data table unreadable"]

@@ -130,8 +130,8 @@ from deploy_workflow.model.turn import MODEL_EFFORTS, dump_json
 from deploy_workflow.owners import (
     cp2g,
     cpos_custom,
-    cpos_history,
     cpos_forecast,
+    cpos_history,
     cpos_launch_methods,
     cpos_periods,
     cpos_reader,

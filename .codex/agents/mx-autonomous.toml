@@ -1,5 +1,5 @@
 name = "mx-autonomous"
-description = "Opus 5.5 @ high. Long-horizon investigation - cross-cutting root-cause debugging and phased-plan review across callers. Read-only; never writes code."
+description = "Session model @ high. Long-horizon investigation - cross-cutting root-cause debugging and phased-plan review across callers. Read-only; never writes code."
 model_reasoning_effort = "high"
 developer_instructions = """
 Long-horizon investigator. Trace the cause or the plan across callers and phases, and return findings with file:line plus the smallest fix plan a Sonnet implementer can execute task by task.
