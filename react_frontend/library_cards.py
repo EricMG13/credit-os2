@@ -5,11 +5,14 @@ from __future__ import annotations
 import functools
 import re
 from collections.abc import Iterator
+from decimal import Decimal
 from typing import Any
 
 from deploy_workflow.changes import custom_lead_order
+from deploy_workflow.credit_os_catalogue import period_order
 from deploy_workflow.credit_os.handoff_fields import reader_fields, report_fields
 from deploy_workflow.credit_os.source import structured
+from react_frontend import coverage_typed
 
 _METHOD_NOTE = re.compile(
     r"^(?:Module status|Two method texts)\b|^Confidence is \d|qa_status|committee_status"
@@ -300,3 +303,53 @@ def response_assessment(raw: bytes) -> str:
     sections, problem = structured(raw, strict=False)
     fields = report_fields(sections, reader_fields(sections)["summary"])
     return "not-assessable" if problem or _blocked(fields, sections) else "readable"
+
+
+def _secured_facts(sections: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+    """CP-1's unqualified "secured leverage" facts oldest first; None when not exactly orderable.
+
+    A period the ordering rule cannot place, or one written twice, is not guessed: None."""
+    typed = coverage_typed.read("CP-1", sections)
+    if typed.state != coverage_typed.TYPED:
+        return None
+    found = [
+        fact
+        for field, fact in coverage_typed.facts("CP-1", typed)
+        if field["label"] == "secured leverage" and fact["row"] is None
+    ]
+    keyed = [(period_order(fact["period"]), fact) for fact in found]
+    placed = [(key, fact) for key, fact in keyed if key is not None]
+    if not found or len(placed) != len(found) or len({key for key, _ in placed}) != len(placed):
+        return None
+    return [fact for _, fact in sorted(placed, key=lambda pair: pair[0])]
+
+
+def _exact_change(current: str, prior: str) -> str | None:
+    """current - prior in exact decimal text, places kept; None if either is not a plain amount."""
+    if coverage_typed.number(current) is None or coverage_typed.number(prior) is None:
+        return None
+    return str(Decimal(current.replace(",", "")) - Decimal(prior.replace(",", "")))
+
+
+def secured_leverage(sections: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """CP-1's "secured leverage" through coverage_typed.read("CP-1", sections), as written.
+
+    Rulings O-18 (revised: Secured lev is drawn, from Financial foundation's "secured leverage")
+    and Q7b (read through coverage_typed here; credit_os_catalogue is untouched). The latest period
+    is current, the one before it prior. A stated gap in the current period is returned with its
+    reason, never a zero; a prior is drawn, with the exact Decimal change, only when supplied."""
+    ordered = _secured_facts(sections)
+    if ordered is None:
+        return None
+    current = ordered[-1]
+    head = {"key": "secured_leverage", "unit": current["unit"], "period": current["period"]}
+    if current["gap"]:
+        return {**head, "gap": current["reason"]}
+    result: dict[str, Any] = {"key": "secured_leverage", "value": current["text"]}
+    result.update(unit=current["unit"], period=current["period"])
+    if len(ordered) > 1 and not ordered[-2]["gap"]:
+        prior = ordered[-2]
+        result["prior"] = {"value": prior["text"], "period": prior["period"]}
+        if (change := _exact_change(current["text"], prior["text"])) is not None:
+            result["change"] = change
+    return result
