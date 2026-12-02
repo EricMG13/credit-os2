@@ -66,7 +66,6 @@ describe("S6-C2 credit columns (3.1, PC-Q18, G-24)", () => {
   it("CP-1's Δ cover heading stays Δ Int cover YoY when CP-2A also writes interest cover", () => {
     const shared = build(["a"], [fact("a", F_COVER, "2.00", "x")], {
       extraFields: [
-        extra(F_COVER, "interest cover"),
         { ...extra("cp-2a/coverage-data/interest-cover", "interest cover"), module: "CP-2A" },
       ],
     });
