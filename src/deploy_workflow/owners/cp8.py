@@ -14,7 +14,6 @@ A ``ValueError`` starting "invariant:" marks a state no validated submission rea
 """
 
 import re
-import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -559,7 +558,7 @@ class RecordedSize:
 
 def _without_cf(text: str, join: str) -> str:
     """``text`` normalised, each Unicode format (Cf) character replaced by ``join``."""
-    return normalise("".join(join if unicodedata.category(c) == "Cf" else c for c in text))
+    return normalise("".join(join if not c.isspace() and is_blank(c) else c for c in text))
 
 
 def breached(size: RecordedSize | None, value: Decimal | None) -> bool | None:

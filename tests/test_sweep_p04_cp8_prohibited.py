@@ -24,6 +24,7 @@ def _found(text: str) -> list[str]:
         ("recom\u200bmend it", "recommend"),
         ("over\u200bweight", "overweight"),
         ("X\u200brecommend", "recommend"),  # a Cf before the word: still refused
+        *((f"We should{c}have sold", "should have") for c in "\u034f\u3164\u2800"),
     ],
 )
 def test_prohibited_variants_refused_with_one_issue(text: str, phrase: str) -> None:
