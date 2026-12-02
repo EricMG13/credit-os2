@@ -1,8 +1,6 @@
-import { useEffect, useState, type RefObject } from "react";
 import { serviceText } from "../api";
 import { outputEntries, type Snapshot } from "../publishedReport";
 import { buildCalendar, upcomingCalendarRows } from "../report/Calendar";
-import type { LoadSnapshot } from "./rowSnapshot";
 
 export type NextEvent = {
   /** The date as the module wrote it. */
@@ -44,59 +42,4 @@ export function nextDatedEvent(snapshot: Snapshot, folder: string): NextEvent | 
       unplaced: gaps.length > 0,
     };
   return gaps.length > 0 ? "unknown" : "none";
-}
-
-export type NextEventState =
-  | { status: "idle" | "loading" | "none" | "unknown" | "failed" }
-  | { status: "found"; event: NextEvent };
-
-/** The run's next dated event, read once the row is in view or has been opened (`enabled`) and kept after. */
-export function useNextEvent(
-  folder: string | undefined,
-  enabled: boolean,
-  load: LoadSnapshot,
-): NextEventState {
-  const [state, setState] = useState<{ folder: string; value: NextEventState } | null>(null);
-  useEffect(() => {
-    if (!enabled || !folder) return;
-    let current = true;
-    void load(folder)
-      .then((snapshot) => {
-        const event = snapshot ? nextDatedEvent(snapshot, folder) : "unknown";
-        return typeof event === "string"
-          ? ({ status: event } as const)
-          : ({ status: "found", event } as const);
-      })
-      .catch(() => ({ status: "failed" }) as const)
-      .then((value) => {
-        if (current) setState({ folder, value });
-      });
-    return () => {
-      current = false;
-    };
-  }, [folder, enabled, load]);
-  if (!enabled || !folder) return { status: "idle" };
-  return state?.folder === folder ? state.value : { status: "loading" };
-}
-
-/**
- * Whether the element has come into view, kept once true. Where the browser cannot say, it stays
- * false and the row reads its dates when it is opened.
- */
-export function useSeen(target: RefObject<Element | null>): boolean {
-  const [seen, setSeen] = useState(false);
-  useEffect(() => {
-    const element = target.current;
-    if (seen || !element || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver((entries) => {
-      if (!entries.some(({ isIntersecting }) => isIntersecting)) return;
-      observer.disconnect();
-      setSeen(true);
-    });
-    observer.observe(element);
-    return () => {
-      observer.disconnect();
-    };
-  }, [target, seen]);
-  return seen;
 }
