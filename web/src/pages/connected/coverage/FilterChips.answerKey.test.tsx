@@ -48,10 +48,9 @@ function draw(data: Reply, options: Options, start: Filters = NO_FILTERS) {
 
 const OPTIONS: Options = {
   ratings: BUCKETS,
-  sectors: ["Aerospace"],
   pathways: [{ id: "p", title: "Full credit assessment" }],
 };
-const NO_OPTIONS: Options = { ratings: BUCKETS, sectors: [], pathways: [] };
+const NO_OPTIONS: Options = { ratings: BUCKETS, pathways: [] };
 const one = () => build(["a"], [fact("a", NET, "6.53", "x")]);
 // The desk never read: sectorOf is "not known" for every issuer, so the group offers no L1 or L2 (3.3).
 const unknown = () => build(["a"], [fact("a", NET, "6.53", "x")], { rv: { readAt: null } });
