@@ -1,5 +1,6 @@
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { ChartTable, type TableRowData } from "@/components/chart/ChartTable";
+import { useWidth } from "../coverage/useWidth";
 import { ChartWithTable } from "@/components/chart/ChartWithTable";
 import {
   parallelCoordinatesModel,
@@ -14,22 +15,25 @@ export interface ParallelCoordinatesProps {
   axes: readonly ParallelAxis[];
   lines: readonly ParallelLine[];
   selectedId?: string | null;
+  /** Controls for the figure card, drawn in its header (the figure's trace button). */
+  actions?: ReactNode;
 }
 
-const WIDTH = 640;
+const WIDTH = 640; // the width before the figure is measured
 const HEIGHT = 280;
 const LEFT = 40;
 const RIGHT = 40;
 const TOP = 24;
 const BOTTOM = 56;
 
-const xAt = (axis: number, count: number) => LEFT + (axis * (WIDTH - LEFT - RIGHT)) / (count - 1);
+const xAt = (axis: number, count: number, width: number) =>
+  LEFT + (axis * (width - LEFT - RIGHT)) / (count - 1);
 const yAt = (t: number) => TOP + (1 - t) * (HEIGHT - TOP - BOTTOM);
 
-function pathData(line: PlottedLine, count: number): string {
+function pathData(line: PlottedLine, count: number, width: number): string {
   return line.segments
     .map((run) => {
-      const points = run.map((p) => `${String(xAt(p.axis, count))} ${String(yAt(p.t))}`);
+      const points = run.map((p) => `${String(xAt(p.axis, count, width))} ${String(yAt(p.t))}`);
       // A run of one point is drawn as a dot: a zero-length stroke with round caps.
       return `M${points.join(" L")}${run.length === 1 ? ` L${points.join("")}` : ""}`;
     })
@@ -41,7 +45,9 @@ function Figure({
   axes,
   lines,
   selectedId,
+  width,
 }: {
+  width: number;
   name: string;
   axes: { key: string; label: string }[];
   lines: PlottedLine[];
@@ -57,24 +63,25 @@ function Figure({
     <svg
       role="img"
       aria-label={name}
-      viewBox={`0 0 ${String(WIDTH)} ${String(HEIGHT)}`}
-      className="w-full"
+      width={width}
+      height={HEIGHT}
+      viewBox={`0 0 ${String(width)} ${String(HEIGHT)}`}
     >
       {axes.map((axis, i) => (
         <g key={axis.key}>
           <line
-            x1={xAt(i, axes.length)}
-            x2={xAt(i, axes.length)}
+            x1={xAt(i, axes.length, width)}
+            x2={xAt(i, axes.length, width)}
             y1={TOP}
             y2={HEIGHT - BOTTOM}
             stroke="var(--color-border-hairline)"
           />
           <text
-            x={xAt(i, axes.length)}
+            x={xAt(i, axes.length, width)}
             y={HEIGHT - BOTTOM + 24}
             textAnchor="middle"
             fontSize={13}
-            fill="var(--color-text-secondary)"
+            style={{ fill: "var(--color-text-small-strong)" }}
           >
             {axis.label}
           </text>
@@ -86,7 +93,7 @@ function Figure({
           <path
             key={line.id}
             data-issuer={line.id}
-            d={pathData(line, axes.length)}
+            d={pathData(line, axes.length, width)}
             fill="none"
             stroke={selected ? "var(--color-chart-1)" : "var(--color-chart-other)"}
             strokeWidth={selected ? 3 : 1.5}
@@ -107,7 +114,9 @@ export function ParallelCoordinates({
   axes,
   lines,
   selectedId = null,
+  actions,
 }: ParallelCoordinatesProps): ReactElement | null {
+  const [widthRef, width] = useWidth<HTMLDivElement>(WIDTH);
   const model = parallelCoordinatesModel(axes, lines);
   const hasPoint = model.lines.some((l) => l.segments.length > 0);
   if (!hasPoint || model.axes.length < 2) return null;
@@ -121,7 +130,13 @@ export function ParallelCoordinates({
     current: line.id === selectedId,
   }));
 
-  if (lines.length < 3) return <ChartTable caption={title} head={head} rows={rows} />;
+  if (lines.length < 3)
+    return (
+      <div className="flex flex-col gap-2">
+        {actions && <div className="flex justify-end">{actions}</div>}
+        <ChartTable caption={title} head={head} rows={rows} />
+      </div>
+    );
 
   const name = `${String(lines.length)} issuers across ${String(kept.length)} measures: ${kept
     .map((a) => a.label)
@@ -129,7 +144,18 @@ export function ParallelCoordinates({
   return (
     <ChartWithTable
       title={title}
-      chart={<Figure name={name} axes={model.axes} lines={model.lines} selectedId={selectedId} />}
+      actions={actions}
+      chart={
+        <div ref={widthRef} className="min-w-0">
+          <Figure
+            name={name}
+            axes={model.axes}
+            lines={model.lines}
+            selectedId={selectedId}
+            width={width}
+          />
+        </div>
+      }
       table={{ head, rows }}
     />
   );
