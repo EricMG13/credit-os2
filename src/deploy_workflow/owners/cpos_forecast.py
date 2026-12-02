@@ -284,11 +284,13 @@ def coverage_periods(text: str) -> tuple[str, ...]:
     """The first two fiscal years as stated in the CP-2G inputs block, including a declined run."""
     try:
         block = _block(text)
-        json.loads(block, object_pairs_hook=_unique_forecast_keys)
         raw = json_object(block)
+        if raw is None:
+            return ()
+        json.loads(block, object_pairs_hook=_unique_forecast_keys)
     except ValueError:
         return ()
-    years = None if raw is None else raw.get("years")
+    years = raw.get("years")
     if not isinstance(years, list) or len(years) < 2:
         return ()
     first, second = (entry.get("year") if isinstance(entry, dict) else None for entry in years[:2])
