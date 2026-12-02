@@ -58,7 +58,7 @@ const gridNotice = () =>
 const caseFigure = () => screen.getByLabelText("Selected case cash proxy");
 const caseCard = () => caseFigure().parentElement as HTMLElement;
 const caseButton = (name: string) =>
-  within(screen.getByRole("group", { name: "Case" })).getByRole("button", {
+  within(screen.getByRole("radiogroup", { name: "Case" })).getByRole("radio", {
     name: name,
   });
 const allCases = () => {
