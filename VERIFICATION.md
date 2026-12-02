@@ -7,6 +7,15 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 ## 2026-12-02 — Codex agent labels and drift check (PR #323, merged `b932e3d4f`)
 - Docs/config only. Quality gate (code) exit 0; `tests/test_repo_rules.py` 32 passed; one `mx-feature` review. `agent=mx-scaffold fix-rounds=0 gates-first-pass=y`. Not verified: a Codex session using the relabelled agents.
 
+## 2026-12-02 — Free market sources: S0/F0, S2a, S3 (#319, #320, #322) and the BoE User-Agent fix (#328)
+
+- Scope: spec revision 3 (`docs/superpowers/specs/2026-12-02-free-market-sources.md`), owner-approved 2026-12-02 ("approved"); rulings `docs/rulings/2026-12-02-free-market-sources.md` and `2026-12-02-ice-bofa-series-kept.md` (D-02, owner: "Approved - except do not remove ICE BofA"). F0 fixtures: NY Fed, ECB, BoE and GLEIF answers captured 2026-12-02, with hand-written contracts. Offline; no provider run; USD 0.
+- S0/F0 (#319, docs/data): `mx-architect` on Opus xhigh (Fable limited) drafted; `mx-feature` docs review 1M (R-1 missing, fixed). CI fix `da55f1f83` (ruff I001 from the merged S3 branch).
+- S2a-1 (#320, cloud session): agent=mx-feature fix-rounds=2 gates-first-pass=n.
+- S3-1 (#322, cloud session): agent=mx-feature fix-rounds=1 gates-first-pass=n. S3-2: agent=mx-feature fix-rounds=1 gates-first-pass=n. CI fix `520995e69` (knip unused export).
+- BoE fix (#328): live `BOE:IUDSOIA` got HTTP 403 with `Python-urllib`; BoE now gets Signal's feed User-Agent, other hosts unchanged. TDD (2 tests fail on main for the cause); live after the fix BoE/FRED/ECB 200; `mx-precise` PASS (1L). agent=mx-feature fix-rounds=0 gates-first-pass=y.
+- Not verified: browser and Impeccable on the Evidence written-origin lines and the backdrop table at 1440 px (S2b acceptance); `tests/signal_reader_check.py` on ECB/BoE/ICE snapshots; the cloud sessions' pre-merge steps beyond their PR bodies; BoE's own confirmation of the 403 cause; weekly full suite.
+
 ## 2026-12-02 — Decision Maker mod; `mx-*` agents get its tool (`claude/decision-maker-mod-849be3`)
 
 - Scope: the repo change is the eight `.claude/agents/mx-*.md` tool lists (`mcp__decision-maker__LogDecision`), copied from `~/.claude/agents` (drift check exit 0). The mod itself lives outside the repo (`~/.claude/mods/decision-maker`, commit `666185c`).
@@ -972,15 +981,6 @@ focus and blur. The marker and row still receive their own activation callbacks.
 - Not verified: real Entra, browser navigation through Microsoft, live TLS rollout and native
   Windows (TODO item 15), all excluded by the owner. The browser proof used the integrated local
   provider. The full weekly suite and draft CI are separate from these local checks.
-
-## 2026-11-26 — Credit Snapshot workbook: four sheets, download endpoint, fidelity check (PR #124)
-
-- Scope: offline only. No provider call, no paid run, no Excel and no LibreOffice (owner: "no libra office should be required"). Evidence: a synthetic every-module run, a synthetic run with no scorecard and the one retained real CP-1 handoff (TransDigm, as of 2024-09-30, outdated; CP-1 blocks only). The CP-1A, CP-1B, CP-1C, CP-1D, CP-2 and CP-DR shapes are synthetic. Rulings: `docs/rulings/2026-11-25-deliverables-and-recommendations.md`, section "Credit Snapshot workbook".
-- Built: `GET /connected/deliverables/<folder>/credit-snapshot.xlsx` writes one workbook (Snapshot, Inputs, Matrix, Sources) from a finished run's verified handoffs and pinned context; `credit_snapshot_workbook.py` is the one workbook writer (`tests/test_repo_rules.py`). Copied figures keep their digits; a missing value is a gap in words, never zero; every non-empty reader cell has one Sources row, and source references, file names, hashes and module ids appear on Sources only. The proposed recommendation is live Excel arithmetic over module-written scores and analyst cells, labelled proposed until confirmed. FIGI and Bloomberg ID are copied from a supplied RV worksheet on an exact maturity and asset-type join; no Bloomberg formula is written (`docs/TODO.md` item 14, work PC only).
-- Presentation change and its fidelity check: `tests/test_credit_snapshot_fidelity.py` re-reads the saved file against a frozen answer key written apart from the reader (`tests/fixtures/credit_snapshot/`, `tests/credit_snapshot_case.py`) on the three cases. Formulas checked by exact text and by hand evaluation against `recommendation.py`; mutation testing (mutmut 3.8.1) on the figure path, every survivor killed or justified as equivalent.
-- Coordinator's own check, PR head `02e05049` merged onto `main` `36c39519`: the fidelity, workbook, formulas, recommendation and repo-rules tests 602 passed; the every-module and TransDigm workbooks, built and reopened with openpyxl, hold exactly the four sheets, live formulas on the reader sheets and the formulas listed as text on Sources.
-- Reviews: task reviews with fix rounds (Task 3b's third through an `mx-autonomous` plan); confidence review 2 Medium fixed; rewrite tournament six simplifications, output identical over 61,755 cells; sweep one defect fixed, structural rows to the next phase sweep; pre-merge review on Opus while Fable is rate-limited (owner: "Use Opus meanwhile"), 6 Medium, then 2, fixed, then pass. 18 Lows parked for the end batch.
-- Not verified: Excel's own evaluation and rendering on Windows and Mac (hand-check steps in the PR body); a real run with a scorecard; real handoffs other than CP-1; an RV worksheet with real Bloomberg cached values; reading CP-1's `Asset type` (follow-up); the realised and unrealised split until CP-1D carries the Add-Back IDs; the weekly full suite.
 
 ## 2026-12-01 — Redo report header and pinned Changes
 
