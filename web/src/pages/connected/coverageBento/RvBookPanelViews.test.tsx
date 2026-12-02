@@ -106,21 +106,13 @@ describe("the drawer's notes", () => {
 
 describe("the cards' bar", () => {
   it("each card holds one trace button named by H2's pattern, described by the card's title", () => {
-    const { unmount } = render(
-      <IndexStatisticsPanel blocks={[INDEX]} depth="compact" readAt={null} />,
-    );
+    const { unmount } = render(<IndexStatisticsPanel blocks={[INDEX]} depth="compact" />);
     const [index] = screen.getAllByRole("button", { name: SOURCES });
     expect(index?.getAttribute("aria-description")).toBe("Index statistics");
     expect(screen.getAllByRole("button", { name: SOURCES })).toHaveLength(1);
     unmount();
     render(
-      <SectorAveragesPanel
-        blocks={[AVERAGES]}
-        chosen={null}
-        onChoose={vi.fn()}
-        depth="compact"
-        readAt={null}
-      />,
+      <SectorAveragesPanel blocks={[AVERAGES]} chosen={null} onChoose={vi.fn()} depth="compact" />,
     );
     const [sector] = screen.getAllByRole("button", { name: SOURCES });
     expect(sector?.getAttribute("aria-description")).toBe("Sector averages");
@@ -139,11 +131,11 @@ describe("the cards' bar", () => {
 
   it("a stale file draws one mark on the card, none when fresh", () => {
     const { container, unmount } = render(
-      <IndexStatisticsPanel blocks={[{ ...INDEX, stale: true }]} depth="compact" readAt={null} />,
+      <IndexStatisticsPanel blocks={[{ ...INDEX, stale: true }]} depth="compact" />,
     );
     expect(container.querySelectorAll(`[title="${STALE_TITLE}"]`)).toHaveLength(1);
     unmount();
-    const fresh = render(<IndexStatisticsPanel blocks={[INDEX]} depth="compact" readAt={null} />);
+    const fresh = render(<IndexStatisticsPanel blocks={[INDEX]} depth="compact" />);
     expect(fresh.container.querySelectorAll(`[title="${STALE_TITLE}"]`)).toHaveLength(0);
   });
 
@@ -152,7 +144,7 @@ describe("the cards' bar", () => {
       ...INDEX,
       rows: INDEX.rows.map((row, at) => (at === 0 ? { ...row, YTM: gone("#N/A N/A") } : row)),
     };
-    render(<IndexStatisticsPanel blocks={[patched]} depth="compact" readAt={null} />);
+    render(<IndexStatisticsPanel blocks={[patched]} depth="compact" />);
     fireEvent.click(screen.getByRole("button", { name: "Sources · 1 gap" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(/#N\/A N\/A/)).toBeInTheDocument();

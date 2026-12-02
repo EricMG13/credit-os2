@@ -70,12 +70,12 @@ function CardBar({
 export function IndexStatisticsPanel({
   blocks,
   depth,
-  readAt,
+  readAt = null,
 }: {
   blocks: readonly RvBlock[];
   depth: RvDepth;
   /** The RV book's read time as the reply wrote it, for the drawer. */
-  readAt: string | null;
+  readAt?: string | null;
 }): ReactElement | null {
   const tables = blockTables(blocks, INDEX_STATISTICS_SCHEMA, depth);
   if (tables.length === 0) return null;
@@ -94,14 +94,14 @@ export function SectorAveragesPanel({
   chosen,
   onChoose,
   depth,
-  readAt,
+  readAt = null,
 }: {
   blocks: readonly RvBlock[];
   /** The block id the page has settled on (the reader's pick, else the issuer's block); null means the first. */
   chosen: string | null;
   onChoose: (id: string) => void;
   depth: RvDepth;
-  readAt: string | null;
+  readAt?: string | null;
 }): ReactElement | null {
   const tables = blockTables(blocks, SECTOR_AVERAGES_SCHEMA, depth);
   const shownId = shownBlockId(
