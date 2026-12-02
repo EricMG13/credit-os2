@@ -1,0 +1,51 @@
+"""Mutation probe (q4-strength): copy src to /tmp, apply each listed one-line mutation to an owner
+module in turn, run the section tests plus other tests touching the owners against the copy. Exit 1
+while any mutant leaves every test passing (the test gap exists); exit 0 once every mutant is killed.
+Offline, writes only /tmp. Runs from the repo root: uv run python <this file>."""
+import os, pathlib, shutil, subprocess, sys, tempfile
+
+MUTANTS = [
+    ('cp2g.py', 'lambda s, e: s - e, run.supported, ops.ebitda', 'lambda s, e: e - s, run.supported, ops.ebitda'),
+    ('cp2g.py', '_apply(lambda e, s: e - s, run.path[case].years[0].ebitda, run.supported)', '_apply(lambda e, s: s - e, run.path[case].years[0].ebitda, run.supported)'),
+    ('cp2g.py', 'change = _known(last.amount - run.tl0.amount)', 'change = _known(run.tl0.amount - last.amount)'),
+    ('cp2g.py', 'if change.amount < 0\n', 'if change.amount <= 0\n'),
+    ('cp2g.py', 'top = max(known)', 'top = min(known)'),
+    ('cp2g.py', 'run.basis.year_labels[known.index(top)]', 'run.basis.year_labels[-1]'),
+    ('cp2g.py', '    if settled == (True, False):\n', '    if settled == (False, True):\n'),
+    ('cp2g.py', 'None if run.min_liq is not None else "Minimum liquidity was not assessed."', '"Minimum liquidity was not assessed." if run.min_liq is not None else None'),
+]
+TESTS = [
+    "tests/test_cpos_forecast_debt_repayment_limit.py", "tests/test_cpos_facilities.py",
+    "tests/test_cpos_periods.py", "tests/test_negative_cash_not_calculable.py",
+    "tests/test_owner_display_precision.py", "tests/test_cp8_comparison.py",
+    "tests/test_downside_follows_forward_model.py", "tests/test_method_scripts_cp2_triggers.py",
+    "tests/test_cp2_scorecard.py", "tests/test_cp8_history_launch_publish.py",
+]
+SENTINEL = False  # True: the mutation is a module-level raise, to show the module is not imported
+root = pathlib.Path.cwd()
+survivors = []
+for FILE, OLD, NEW in MUTANTS:
+    work = pathlib.Path(tempfile.mkdtemp(prefix="q4-mut-"))
+    shutil.copytree(root / "src", work / "src", ignore=shutil.ignore_patterns("__pycache__"))
+    for entry in root.iterdir():  # repo-relative resources resolve beside the copied src
+        if entry.name not in {"src", ".git", ".venv", "node_modules"} and not (work / entry.name).exists():
+            (work / entry.name).symlink_to(entry)
+    target = work / "src/deploy_workflow/owners" / FILE
+    text = target.read_text()
+    assert text.count(OLD) == 1, f"mutation anchor not unique: {text.count(OLD)}"
+    target.write_text(text.replace(OLD, NEW))
+    env = {**os.environ, "PYTHONPATH": str(work / "src")}
+    mod = FILE[:-3]
+    chk = subprocess.run([sys.executable, "-c", f"import deploy_workflow.owners.{mod} as m;print(m.__file__)"],
+                         env=env, capture_output=True, text=True)
+    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-m",
+                        "not live and not browser and not slow", "-x", *TESTS],
+                       cwd=work, env=env, capture_output=True, text=True)
+    last = r.stdout.strip().splitlines()[-1]
+    print("mutant", FILE, repr(OLD[:60]), "->", repr(NEW[:60]), "| imports from", chk.stdout.strip() or chk.stderr.strip()[-80:],
+          "| pytest rc", r.returncode, last)
+    if r.returncode == 0:
+        survivors.append(OLD[:60])
+    shutil.rmtree(work, ignore_errors=True)
+print("survivors:", len(survivors), "of", len(MUTANTS))
+sys.exit(1 if survivors else 0)
