@@ -10,3 +10,4 @@
 | R2 | refactoring | Complexity, Boundaries (only never-run lenses; round-1 lenses not repeated consecutively) | 2 mx-feature | 1 mx-precise | 6 (4+2) | 5 valid + 1 needs-decision | 6 | 0 | 0 | 0 | 1 (R-12) | 22:01 | 22:21 |
 | R3 | refactoring | Ledger reconciliation, Defects, Duplicated truth, Dead and unreachable | 4 mx-feature | 1 mx-precise | 9 (3+2+3+1) | 6 valid + 1 needs-decision | 7 | 1 (R-22) | 1 (ledger F2 = dup F1+F2; split into 2 root causes) | 0 | 1 (R-25) | 22:22 | 22:32 |
 | R4 | refactoring | Complexity, Boundaries | 2 mx-feature | 1 mx-precise | 3 (1+2) | 2 valid (R-26, R-27) | 2 (+2 cross-section) | 0 | 0 | 2 (R-28, R-29) | 0 | 22:33 | 22:42 |
+| O1 | optimization | Test critical path, Offline latency, Memory, Deterministic work counts (one finder at a time) | 4 mx-feature (sequential) | 1 mx-precise | 2 (0+1+1+0) | 1 (O-02) | 1 | 1 (O-01) | 0 | 0 | 0 | 23:10 | 23:28 |
