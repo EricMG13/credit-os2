@@ -39,8 +39,21 @@ export type LibraryTableRow = {
   netLev: FigureCell | null;
   intCover: FigureCell | null;
   rating: string | null;
-  nextEvent: { date: string; label: string } | null;
+  nextEvent: {
+    date: string;
+    label: string;
+    status?: string;
+    withinRecordedPeriod?: boolean;
+    unplaced?: boolean;
+    href?: string;
+  } | null;
+  /** Why `nextEvent` is null: no upcoming dated event, or the Calendar could not say. */
+  nextEventState?: "none" | "unknown";
   runs: readonly LibraryRunEntry[];
+  /** The desk's last good book is drawn (C-D3-4). */
+  stale?: boolean;
+  /** Fields the reply holds no figure for, with the reason it wrote. */
+  gaps?: { field: string; reason: string }[];
 };
 
 export type LibrarySortColumn =
