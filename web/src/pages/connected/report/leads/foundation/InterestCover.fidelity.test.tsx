@@ -103,7 +103,7 @@ it.each([
     ).toEqual(["3x", "5x"]);
     expect(interestCover(input)?.change?.text ?? null).toBe(compared ? "2" : null);
     expect(tile.querySelector('[data-part="change"]')?.textContent ?? null).toBe(
-      compared ? "FY2024 to FY2025: +2x, up, better" : null,
+      compared ? "FY2024 to FY2025: +2x" : null,
     );
     expect(tile.querySelectorAll('[data-part="link"]')).toHaveLength(compared ? 1 : 0);
     expect(within(tile).getByRole("link", { name: /Source for interest cover/ })).toBeVisible();
@@ -184,7 +184,7 @@ it.each([
       [...cover.querySelectorAll('[data-part="value"]')].map((node) => node.textContent),
     ).toEqual(["3x", "5x"]);
     expect(cover.querySelector('[data-part="change"]')?.textContent ?? null).toBe(
-      compared ? "FY2024 to FY2025: +2x, up, better" : null,
+      compared ? "FY2024 to FY2025: +2x" : null,
     );
     expect(cover.querySelectorAll('[data-part="link"]')).toHaveLength(compared ? 1 : 0);
     expect(within(cover).getByRole("link", { name: /Source for interest cover/ })).toBeVisible();

@@ -1,3 +1,4 @@
+import { DeltaBadge } from "@/components/kit/DeltaBadge";
 import { cx } from "@/utils/cx";
 import { FigureTile, GapTile } from "../kit/LeadFrame";
 import { GapSlot, LINE, Measured, SIZE } from "../kit/marks";
@@ -173,7 +174,7 @@ function CoverPlot({ cover, width }: { cover: InterestCover; width: number }) {
  * order, on one scale from zero (the latest reported period as the dot, the others as rings, a
  * line by period),
  * each figure as written. The one change printed is the kit's rule (`changeBetween`: the latest
- * two periods of one kind exactly a year apart), its better/worse word from signal.ts only.
+ * two periods of one kind exactly a year apart), its better/worse tone from signal.ts only, drawn as a badge.
  */
 export function InterestCoverTile({ lead }: { lead: LeadProps }) {
   const cover = interestCover(lead.entry);
@@ -208,8 +209,12 @@ export function InterestCoverTile({ lead }: { lead: LeadProps }) {
     >
       <Legend items={coverLegend(cover)} />
       {change && (
-        <p data-part="change" className="text-caption text-text-secondary">
-          {change}
+        <p
+          data-part="change"
+          className="flex items-center gap-1.5 text-caption text-text-secondary"
+        >
+          {change.period}:{" "}
+          {change.badge ? <DeltaBadge {...change.badge} /> : <span>{change.text}</span>}
         </p>
       )}
       <Measured fallback={FALLBACK}>

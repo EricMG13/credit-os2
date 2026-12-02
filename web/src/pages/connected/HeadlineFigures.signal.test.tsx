@@ -52,20 +52,18 @@ describe("headline year comparator", () => {
       />,
     );
     // §1.1–1.2: YearChange gets only the prior period from this host, never guesses YoY.
-    const lev = screen.getByText("+0.20x vs FY23");
-    expect(lev.textContent).toContain("worse");
-    expect(lev.querySelector("svg:not([data-shape])")).toHaveClass("text-worse-mark");
-    const cov = screen.getByText("–0.50x vs FY23");
-    expect(cov.textContent).toContain("worse");
-    const cash = screen.getByText("–8.3% vs FY23");
-    for (const word of ["better", "worse", "unchanged"])
-      expect(cash.textContent).not.toContain(word);
-    expect(within(cash).getByText("down")).toBeVisible();
-    expect(cash.querySelector("svg")).toHaveClass("text-text-secondary");
+    // G-7: each change is a DeltaBadge named in words.
+    const lev = screen.getByRole("img", { name: "rose 0.20x compared with FY23, worse" });
+    expect(lev).toHaveAttribute("data-tone", "worse");
+    expect(lev.textContent).toBe("+0.20x vs FY23");
+    const cov = screen.getByRole("img", { name: "fell 0.50x compared with FY23, worse" });
+    expect(cov).toHaveAttribute("data-tone", "worse");
+    const cash = screen.getByRole("img", { name: "fell 8.3% compared with FY23" });
+    expect(cash).toHaveAttribute("data-tone", "none");
+    expect(cash.querySelector('[data-arrow="down"]')).not.toBeNull();
     expect(cash.querySelector("[data-shape]")).toBeNull();
-    const flat = screen.getByText("0.0% vs FY23");
-    expect(flat.textContent).toContain("unchanged");
-    expect(flat.querySelector('[data-shape="ring"]')).not.toBeNull();
+    const flat = screen.getByRole("img", { name: "was unchanged, 0.0% compared with FY23" });
+    expect(flat).toHaveAttribute("data-tone", "flat");
     expect(screen.getAllByText(/ vs /)).toHaveLength(4);
   });
 
@@ -86,26 +84,18 @@ describe("headline year comparator", () => {
         })}
       />,
     );
-    const line = (text: RegExp) => {
-      const el = screen.getByText(text);
-      expect(el.className).not.toContain("sr-only");
-      expect(el.querySelector(".sr-only")).toBeNull();
-      return el;
-    };
-    const count = (el: HTMLElement, word: string) => el.textContent.split(word).length - 1;
-    const [lev, cov] = screen.getAllByText("+0.20x vs FY23"); // §1.1–1.2 display only.
-    if (!lev || !cov) throw new Error("both 0.2x comparators should be drawn");
-    expect(within(lev).getByText("worse")).toBeVisible();
-    expect(count(lev, "worse")).toBe(1);
-    expect(lev.querySelector('[data-shape="diamond"]')).not.toBeNull();
-    expect(within(cov).getByText("better")).toBeVisible();
-    expect(cov.querySelector("svg:not([data-shape])")).toHaveClass("text-better-mark");
-    expect(count(cov, "better")).toBe(1);
-    expect(cov.querySelector('[data-shape="filled circle"]')).not.toBeNull();
-    for (const el of [lev, cov]) expect(el.querySelector(".sr-only")).toBeNull();
-    const flat = line(/0\.0% vs FY23/);
-    expect(count(flat, "unchanged")).toBe(1);
-    expect(flat.querySelector('[data-shape="ring"]')).not.toBeNull();
+    // G-7: each change is one badge; the tone is its tint and its accessible name, never a drawn word or shape.
+    const lev = screen.getByRole("img", { name: "rose 0.20x compared with FY23, worse" });
+    const cov = screen.getByRole("img", { name: "rose 0.20x compared with FY23, better" });
+    expect(lev).toHaveAttribute("data-tone", "worse");
+    expect(cov).toHaveAttribute("data-tone", "better");
+    for (const el of [lev, cov]) {
+      expect(el.textContent).toBe("+0.20x vs FY23");
+      expect(el.querySelector("[data-shape]")).toBeNull();
+      expect(el.querySelector('[data-arrow="up"]')).not.toBeNull();
+    }
+    const flat = screen.getByRole("img", { name: "was unchanged, 0.0% compared with FY23" });
+    expect(flat).toHaveAttribute("data-tone", "flat");
   });
 });
 
@@ -129,11 +119,12 @@ describe("revenue and cash cards", () => {
     );
     expect(screen.getByText("Revenue")).toBeVisible();
     expect(screen.getByText("$2,250m")).toBeVisible();
-    const revenue = screen.getByText("+7.1% vs FY23"); // §1.2 displays money changes as growth.
-    expect(within(revenue).getByText("better")).toBeVisible();
-    expect(revenue.querySelector('[data-shape="filled circle"]')).not.toBeNull();
-    const cash = screen.getByText("–1.2% vs FY23");
-    expect(cash.textContent).not.toMatch(/better|worse|unchanged/);
+    // §1.2 displays money changes as growth. G-7: a badge, its tone in its name only.
+    const revenue = screen.getByRole("img", { name: "rose 7.1% compared with FY23, better" });
+    expect(revenue).toHaveAttribute("data-tone", "better");
+    expect(revenue.textContent).toBe("+7.1% vs FY23");
+    const cash = screen.getByRole("img", { name: "fell 1.2% compared with FY23" });
+    expect(cash).toHaveAttribute("data-tone", "none");
     expect(cash.querySelector("[data-shape]")).toBeNull();
   });
 
@@ -193,10 +184,10 @@ it("does not render YearChange for whitespace-only prior and renders neutral Yea
       })}
     />,
   );
-  expect(screen.queryByText(/vs FY25/)).not.toBeNull(); // §1.1 compact period.
+  // G-7: the change is a badge named in words; no better or worse word and no shape for an unjudged change
   expect(screen.getAllByText(/vs FY25/)).toHaveLength(1);
-  const netLevChange = screen.getByText("–0.86x vs FY25");
+  const netLevChange = screen.getByRole("img", { name: "fell 0.86x compared with FY25" });
+  expect(netLevChange).toHaveAttribute("data-tone", "none");
   expect(netLevChange.textContent).not.toMatch(/better|worse/);
   expect(netLevChange.querySelector("[data-shape]")).toBeNull();
-  expect(netLevChange.querySelector("svg")).toHaveClass("text-text-secondary");
 });
