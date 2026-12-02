@@ -279,7 +279,8 @@ export type MarketPoint = {
   /** Tenor bucket as sent, e.g. "3 to 5 years". */
   tenor: string;
   bucket: string;
-  currency: string;
+  /** Null, "" or blank: no stated currency, so in no market group (3.10). */
+  currency: string | null;
   measure: string;
   /** Written value; null or a non-figure leaves the instrument out (never zero). */
   value: string | null;
@@ -290,6 +291,10 @@ export type MarketGroup = {
   /** Exact distance from the median for each instrument in the group. */
   members: { key: string; value: Dec; distance: Dec }[];
 };
+
+/** True where a currency is stated: not null, not empty, not blank (3.10). */
+export const statesCurrency = (currency: string | null): currency is string =>
+  currency !== null && currency.trim() !== "";
 
 /**
  * `unit` is the measure's written unit ("%" accepts one trailing percent sign on each value). Median and
@@ -304,6 +309,8 @@ export function marketGroup(
   target: Omit<MarketPoint, "key" | "value">,
   unit: MeasureUnit = "bps",
 ): MarketGroup | null {
+  // 3.10: an instrument that states no currency is in no group, as a member or as the target.
+  if (!statesCurrency(target.currency)) return null;
   const same = (p: MarketPoint) =>
     (p.seniorityGroup ?? p.seniority) === (target.seniorityGroup ?? target.seniority) &&
     p.tenor === target.tenor &&

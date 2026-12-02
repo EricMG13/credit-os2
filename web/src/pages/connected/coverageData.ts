@@ -146,7 +146,8 @@ type MarketInstrument = {
   seniority: string;
   /** `1L`, `2L`, `secured`, `unsecured`, else the written text (R15-26). */
   seniorityGroup?: string;
-  currency: string;
+  /** Null where the RV book states none (3.10); never an empty string from the desk. */
+  currency: string | null;
   maturity: { text: string | null; reason?: string };
   tenor: string | null;
   ratings: readonly { agency: string; rating: string; date: string | null; watch?: string }[];
