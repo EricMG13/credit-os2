@@ -1,5 +1,6 @@
 import { useId } from "react";
 import type { ReactElement } from "react";
+import { textLinkClass } from "@/pages/run/TextLink";
 
 type GroupHeaderProps = {
   l1: string;
@@ -15,7 +16,7 @@ export function GroupHeader({ l1, count, collapsed, onToggle }: GroupHeaderProps
       type="button"
       aria-expanded={!collapsed}
       onClick={onToggle}
-      className="inline-flex items-center gap-2 font-medium"
+      className="inline-flex min-h-8 cursor-pointer items-center gap-2 font-medium"
     >
       <svg
         aria-hidden="true"
@@ -33,26 +34,50 @@ export function GroupHeader({ l1, count, collapsed, onToggle }: GroupHeaderProps
   );
 }
 
+const LINK = textLinkClass();
+
 type RunsPartProps = {
-  runs: readonly { id: string; label: string; changesHref: string; deliverablesHref: string }[];
+  /** A run without a published report has no hrefs, and draws its label alone. */
+  runs: readonly { id: string; label: string; changesHref?: string; deliverablesHref?: string }[];
 };
+
+/** Fixed height in px of one run's line; the page measures a runs row as this times the run count plus padding. */
+export const RUN_LINE_HEIGHT = 32;
+
+/** §6.2's stale mark: the value beside it is the RV book's last good read. */
+export function StaleMark(): ReactElement {
+  return (
+    <span
+      title="Last good read of the RV book; the latest read failed"
+      className="rounded-ds-xs border border-border-control px-1 text-caption text-text-small-strong"
+    >
+      stale
+    </span>
+  );
+}
 
 /** The full-row list of an expanded issuer's runs, each with its Changes and Deliverables links. */
 export function RunsPart({ runs }: RunsPartProps): ReactElement {
   const base = useId();
   return (
-    <ul className="flex flex-col gap-1">
+    <ul className="flex flex-col">
       {runs.map((run, index) => {
         const labelId = `${base}-${String(index)}`;
         return (
-          <li key={run.id} className="flex items-center gap-4">
-            <span id={labelId}>{run.label}</span>
-            <a href={run.changesHref} aria-describedby={labelId}>
-              Changes
-            </a>
-            <a href={run.deliverablesHref} aria-describedby={labelId}>
-              Deliverables
-            </a>
+          <li key={run.id} className="flex h-8 items-center gap-4">
+            <span id={labelId} className="text-text-small-strong">
+              {run.label}
+            </span>
+            {run.changesHref !== undefined && (
+              <a href={run.changesHref} aria-describedby={labelId} className={LINK}>
+                Changes
+              </a>
+            )}
+            {run.deliverablesHref !== undefined && (
+              <a href={run.deliverablesHref} aria-describedby={labelId} className={LINK}>
+                Deliverables
+              </a>
+            )}
           </li>
         );
       })}

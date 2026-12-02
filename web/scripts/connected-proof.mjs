@@ -1880,11 +1880,12 @@ async function checkLibrarySearch(context, endpoint) {
   library.setDefaultTimeout(15000);
   try {
     await library.goto(endpoint);
-    const search = library.getByRole("searchbox", { name: "Search issuers" });
+    // G-19: the Library is a table; the search box is named "Search the library" and each row's link "Open <issuer>".
+    const search = library.getByRole("searchbox", { name: "Search the library" });
     await search.fill("zz no match");
     await library.getByText(/No issuers match these filters/).waitFor();
     await search.fill("Northbridge");
-    await library.getByRole("link", { name: /^Open .* — Northbridge/ }).waitFor();
+    await library.getByRole("link", { name: /^Open Northbridge/ }).waitFor();
     await search.fill("zz again");
     await library.getByText(/No issuers match these filters/).waitFor();
     await search.fill("");

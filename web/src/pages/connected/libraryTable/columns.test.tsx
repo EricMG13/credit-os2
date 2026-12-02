@@ -132,4 +132,50 @@ describe("libraryColumns cells", () => {
   it("leaves the Issuer column unpinned", () => {
     expect(setup().columns.some((c) => c.pinned === true)).toBe(false);
   });
+
+  it("draws the stated gap in the cell of a missing value, and nothing for a missing value without one", () => {
+    const gap = vi.fn<NonNullable<LibraryCellRender["gap"]>>(() => <i>G</i>);
+    const columns = libraryColumns({
+      delta: () => null,
+      state: () => null,
+      expand: () => null,
+      open: () => null,
+      gap,
+    });
+    const row = issuerRow({
+      ...full,
+      securedLev: null,
+      gaps: [{ field: "securedLev", reason: "Not supplied" }],
+    });
+    expect(text(columns.find((c) => c.key === "securedLev")?.cell(row))).toBe("G");
+    expect(gap).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "i1" }),
+      "securedLev",
+      "Not supplied",
+    );
+    expect(
+      columns.find((c) => c.key === "totalLev")?.cell(issuerRow({ ...full, totalLev: null })),
+    ).toBeNull();
+  });
+
+  it("marks each desk value stale on a last good read, and a missing one not at all", () => {
+    const { columns } = setup();
+    const stale = issuerRow({ ...full, stale: true, sectorL2: null });
+    expect(text(columns.find((c) => c.key === "sectorL1")?.cell(stale))).toBe("Technologystale");
+    expect(text(columns.find((c) => c.key === "rating")?.cell(stale))).toBe("BB+stale");
+    expect(columns.find((c) => c.key === "sectorL2")?.cell(stale)).toBeNull();
+  });
+
+  it("draws the figure's trace control inside its cell when the caller supplies one", () => {
+    const trace = vi.fn<NonNullable<LibraryCellRender["trace"]>>(() => <i>T</i>);
+    const columns = libraryColumns({
+      delta: () => null,
+      state: () => null,
+      expand: () => null,
+      open: () => null,
+      trace,
+    });
+    expect(text(columns.find((c) => c.key === "intCover")?.cell(issuerRow(full)))).toBe("6.00xT");
+    expect(trace).toHaveBeenCalledWith(full.intCover, full);
+  });
 });
