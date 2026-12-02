@@ -8,7 +8,7 @@ const MEDIAN = "△ above · ▽ below · ○ at the group median (computed; thr
  */
 export function columnHelp(column: Column, market: Market | null | undefined): string | null {
   if (column.delta !== undefined) {
-    return "The change from a year earlier, computed. Green better, red worse, grey where no direction is ruled. Money shows growth, others the difference.";
+    return "The change from a year earlier, computed. Green better, red worse; grey where no direction is ruled or an endpoint is zero or negative. Money shows growth, others the difference.";
   }
   if (column.id === "rating") return "c = computed: the composite of the agency ratings.";
   if (column.id === "mkt:dm") {
