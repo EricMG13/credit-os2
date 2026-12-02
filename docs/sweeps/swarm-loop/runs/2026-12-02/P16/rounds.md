@@ -20,3 +20,6 @@ Between confirm rounds: Q33 fixed (122bd6c2e; docstring Low ba18611e0); Q31 roun
 | refactoring | 4 (confirm) | Defects, Duplicated truth (+ Dead for new or orphaned symbols); Complexity, Boundaries measured by the controller | 2 (r4defect 1, r4dup 1) | 1 (Q36 Low) | 1 row (Q36) | 1 (r4dup: no observable effect, code-only expectation) | 0 | 0 | 0 | 2026-12-02T23:39:18Z | 2026-12-02T23:52Z | 2 mx-feature finders, 1 mx-precise validator |
 
 Confirm round 4 found a new valid row (Q36, introduced by the Q35 round-2 fix): loop restarts — fix Q36, then confirm again.
+| refactoring | 5 (confirm, past the 4-round cap) | Defects (incl. route and GET-query fuzz, parser stress), Duplicated truth + Dead for new/orphaned symbols | 2 (r5dup 2; r5defect 0) | 0 | 0 | 2 (r5dup: structural-count probes, no behavioural disagreement, code-only) | 0 | 0 | 0 | 2026-12-02T23:45Z | 2026-12-02T23:50Z | 2 mx-feature finders, 1 mx-precise validator |
+
+Round 5 ran past the brief's 4-round cap: the controller launched it before applying the cap. Its result (new = 0, every lens run) is recorded as evidence only. The kind's stop state follows the cap rule: round 4 produced a new valid row (Q36 Low), so refactoring is Blocked (round cap). Q36 (Low) was fixed (44e213fe7) because it was a regression from the Q35 fix; nothing found in round 5 was fixed.
