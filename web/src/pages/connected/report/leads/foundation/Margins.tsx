@@ -1,9 +1,11 @@
+import { DeltaBadge } from "@/components/kit/DeltaBadge";
+import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import { CollapsedRows } from "@/components/gap/CollapsedRows";
 import { decimalText, exactDifference, readDecimal } from "@/utils/decimalText";
 import { displayNumber } from "@/utils/displayNumber";
 import { periodLabel } from "@/utils/periodLabel";
 import { evidencePath } from "../../../publishedReport";
-import { changeText } from "../../../signal";
+import { changeSign, changeText, tone } from "../../../signal";
 import { PublishedSource } from "../../PublishedTrace";
 import { Tile } from "../../overview/Tile";
 import { MissingValue } from "@/components/gap/MissingValue";
@@ -20,9 +22,7 @@ function percent(written: string) {
   if (amount === written) return null;
   const parsed = readDecimal(amount);
   if (!parsed) return null;
-  const exact = decimalText(parsed.n, parsed.places);
-  const position = Number(exact);
-  return { exact, position: Number.isFinite(position) ? position : null };
+  return { exact: decimalText(parsed.n, parsed.places) };
 }
 
 export function readMargins({ entry }: Pick<LeadProps, "entry">) {
@@ -57,70 +57,13 @@ export function readMargins({ entry }: Pick<LeadProps, "entry">) {
   return rows.length ? { periods, rows, tableLine: table.line } : null;
 }
 
-function MarginMark({
-  label,
-  positions: [earlier, current],
-  axis: [low, high],
-  changeScale,
-}: {
-  label: string;
-  positions: [number, number];
-  axis: [number, number];
-  changeScale: number;
-}) {
-  const range = high - low;
-  if (!Number.isFinite(range)) return null;
-  const percentAt = (value: number) => ((value - low) / range) * 100;
-  const from = percentAt(earlier);
-  const to = percentAt(current);
-  const width = Math.abs(to - from);
-  if (width === 0) return null;
-  if (width < 10)
-    return (
-      <span aria-hidden="true" className="grid h-2 w-12 items-center">
-        <span
-          data-margin-change-bar=""
-          className="h-1 min-w-px rounded-full bg-text-secondary"
-          style={{
-            width: `${String(Math.min(100, (Math.abs(current - earlier) / changeScale) * 100))}%`,
-          }}
-        />
-      </span>
-    );
-  return (
-    <span
-      role="img"
-      aria-label={`${label}, earlier and current on the margin scale`}
-      className="relative flex h-4 w-16 items-center"
-    >
-      <span className="absolute inset-x-0 h-px bg-border-hairline" />
-      <span
-        className="absolute h-0.5 bg-text-secondary"
-        style={{ left: `${String(Math.min(from, to))}%`, width: `${String(width)}%` }}
-      />
-      <span
-        className="absolute size-1.5 -translate-x-1/2 rounded-full border border-text-secondary bg-surface-card"
-        style={{ left: `${String(from)}%` }}
-      />
-      <span
-        className="absolute size-1.5 -translate-x-1/2 rounded-full bg-text-primary"
-        style={{ left: `${String(to)}%` }}
-      />
-    </span>
-  );
-}
-
 const CELL = "px-2 py-2";
+/** The one margin row the owner's direction table judges: higher EBITDA margin is better. */
+const EBITDA_MARGIN = /\bEBITDA margin\b/i;
 type Margins = NonNullable<ReturnType<typeof readMargins>>;
 
 function MarginTable({ lead, data }: { lead: LeadProps; data: Margins }) {
   const { periods, rows } = data;
-  const plotted = rows.flatMap(({ levels }) =>
-    levels.flatMap(({ read }) => (read?.position == null ? [] : [read.position])),
-  );
-  const axis: [number, number] = [Math.min(0, ...plotted), Math.max(100, ...plotted)];
-  const changes = rows.map(({ exact }) => Math.abs(Number(exact))).filter(Number.isFinite);
-  const changeScale = Math.max(1, ...changes);
   return (
     <table className="w-full border-collapse text-left text-small">
       <thead className="border-b border-border-hairline text-text-secondary">
@@ -143,14 +86,11 @@ function MarginTable({ lead, data }: { lead: LeadProps; data: Margins }) {
       </thead>
       <tbody className="divide-y divide-border-hairline text-text-primary">
         {rows.map(({ label, line, levels, note, exact }) => {
-          const [before, after] = levels;
           const text =
             exact === null
               ? null
-              : changeText(exact, "%", {
-                  priorPeriod: periods[0],
-                  currentPeriod: periods[1],
-                })?.replace(/ YoY$/u, "");
+              : changeText(exact, "%", { priorPeriod: periods[0], currentPeriod: periods[1] });
+          const sign = exact === null ? null : changeSign(exact);
           return (
             <tr key={line}>
               <th scope="row" className={`${CELL} font-medium`}>
@@ -162,19 +102,20 @@ function MarginTable({ lead, data }: { lead: LeadProps; data: Margins }) {
                 </td>
               ))}
               <td className={`${CELL} text-right tabular-nums`}>
-                <span className="inline-flex items-center gap-3">
-                  {text ?? DASH}
-                  {exact !== null &&
-                    before?.read?.position != null &&
-                    after?.read?.position != null && (
-                      <MarginMark
-                        label={label}
-                        axis={axis}
-                        changeScale={changeScale}
-                        positions={[before.read.position, after.read.position]}
-                      />
-                    )}
-                </span>
+                {text !== null && sign !== null ? (
+                  <DeltaBadge
+                    {...deltaBadgeProps({
+                      text,
+                      sign,
+                      tone: tone(
+                        EBITDA_MARGIN.test(label) ? "ebitda_margin" : "margin",
+                        exact ?? "",
+                      ),
+                    })}
+                  />
+                ) : (
+                  DASH
+                )}
               </td>
               <td className="px-2 text-right">
                 <PublishedSource

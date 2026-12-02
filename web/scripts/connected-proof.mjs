@@ -1299,16 +1299,16 @@ export async function checkCompactModules(report, page, captureMobile) {
 }
 
 // 5de0e9dc and 562d5125 rebuilt the Forecast page: parts (Path, What breaks, Assumptions, Scope,
-// Grid) in place of the old chart cards, the cases as a "Case" button group, the scope as a list,
+// Grid) in place of the old chart cards, the cases as a "Case" radio group (L-S2b G-10), the scope as a list,
 // and the cash-flow model as the "Forecast grid" table.
 async function checkForecastPresentation(report, page, channel) {
   const scope = report.getByRole("region", { name: "Scope and limits", exact: true });
   await scope.getByText(/conditional illustration/u).waitFor();
   await scope.getByText("Synthetic; not analytical review.", { exact: true }).waitFor();
   await scope.getByRole("link", { name: "Full model notes and limitations" }).waitFor();
-  const cases = report.getByRole("group", { name: "Case", exact: true });
-  await cases.getByRole("button", { name: "Base case", exact: true, pressed: true }).waitFor();
-  await cases.getByRole("button", { name: "Downside shock", exact: true }).waitFor();
+  const cases = report.getByRole("radiogroup", { name: "Case", exact: true });
+  await cases.getByRole("radio", { name: "Base case", exact: true, checked: true }).waitFor();
+  await cases.getByRole("radio", { name: "Downside shock", exact: true }).waitFor();
   const leverage = report.getByRole("region", { name: "Net leverage path", exact: true });
   await leverage
     .getByRole("group", { name: "Net leverage view", exact: true })
@@ -1521,21 +1521,21 @@ async function checkForecastEvidence(report, artifacts, channel, page) {
   const firstYear = async () => (await ebitdaRow.getByRole("cell").allInnerTexts())[1];
   await ebitdaRow.getByRole("cell", { name: "$315m", exact: true }).waitFor();
   assert.equal(await firstYear(), "$315m");
-  const cases = report.getByRole("group", { name: "Case", exact: true });
-  await cases.getByRole("button", { name: "Downside shock", exact: true }).click();
+  const cases = report.getByRole("radiogroup", { name: "Case", exact: true });
+  await cases.getByRole("radio", { name: "Downside shock", exact: true }).click();
   // A new case drops the analyst's model-basis pick; choose the calculated model again.
   const calculated = () =>
     basis.getByRole("button", { name: "Calculated model", exact: true }).click();
   await calculated();
-  await cases.getByRole("button", { name: "Downside shock", exact: true, pressed: true }).waitFor();
+  await cases.getByRole("radio", { name: "Downside shock", exact: true, checked: true }).waitFor();
   await ebitdaRow.getByRole("cell", { name: "$252m", exact: true }).waitFor();
   assert.equal(await firstYear(), "$252m");
   assert.equal(await ebitdaRow.getByRole("cell", { name: "$315m", exact: true }).count(), 0);
-  await cases.getByRole("button", { name: "Base case", exact: true }).click();
+  await cases.getByRole("radio", { name: "Base case", exact: true }).click();
   // A new case drops the analyst's model-basis pick; choose the calculated model again.
   await calculated();
   await ebitdaRow.getByRole("cell", { name: "$315m", exact: true }).waitFor();
-  await cases.getByRole("button", { name: "All", exact: true }).click();
+  await cases.getByRole("radio", { name: "All", exact: true }).click();
   // A new case drops the analyst's model-basis pick; choose the calculated model again.
   await calculated();
   await report
@@ -1549,7 +1549,7 @@ async function checkForecastEvidence(report, artifacts, channel, page) {
     .click();
   await ebitdaRow.getByRole("cell", { name: "$315m", exact: true }).waitFor();
   await ebitdaRow.getByRole("cell", { name: "$252m", exact: true }).waitFor();
-  await cases.getByRole("button", { name: "Base case", exact: true }).click();
+  await cases.getByRole("radio", { name: "Base case", exact: true }).click();
   // A new case drops the analyst's model-basis pick; choose the calculated model again.
   await calculated();
 }

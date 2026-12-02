@@ -57,7 +57,9 @@ it("draws a lead-less opening Bottom line paragraph open, as the module's call",
 
 it("keeps a paragraph with a lead behind its lead", () => {
   const header = page(["Lead: Leverage is stable\nThe covenant holds with room."]);
-  expect(within(header).getByText("The covenant holds with room.")).not.toBeVisible();
-  fireEvent.click(within(header).getByText("Leverage is stable", { selector: "summary" }));
+  // G-4: the lead is always open; "Read more" opens the paragraph.
+  expect(within(header).getByText("Leverage is stable")).toBeVisible();
+  expect(within(header).queryByText("The covenant holds with room.")).toBeNull();
+  fireEvent.click(within(header).getByRole("button", { name: "Read more" }));
   expect(within(header).getByText("The covenant holds with room.")).toBeVisible();
 });

@@ -1,8 +1,20 @@
+import { ArrowRight } from "@untitledui/icons";
+import { Button } from "@/components/base/buttons/button";
+import { MetricTile } from "@/components/kit/MetricTile";
+import { compareDecimal, readDecimal } from "@/utils/decimalText";
+import { displayNumber } from "@/utils/displayNumber";
+import { periodLabel } from "@/utils/periodLabel";
+import { comparePeriodKeys } from "@/utils/periodOrder";
+import { evidencePath } from "../../publishedReport";
+import { periodPlace } from "../../reportView";
+import { PublishedSource } from "../PublishedTrace";
 import { forwardStatement, pathGeometry, PATH, type forwardPath } from "../overview/stressData";
 import { leadPath } from "./cp2g";
-import { FigureTile, GapTile, LeadFrame, Link } from "./kit/LeadFrame";
+import { FigureTile, GapTile, LeadFrame } from "./kit/LeadFrame";
 import { BAR, GapSlot, Legend, LINE, Measured, NARROW, SIZE, textWidth, wrap } from "./kit/marks";
+import { readCell } from "./kit/numbers";
 import { safeText } from "./kit/reader";
+import { columnOf, tableUnder } from "./kit/tables";
 import type { Lead, LeadProps } from "./types";
 
 /*
@@ -13,6 +25,115 @@ import type { Lead, LeadProps } from "./types";
  * no retained real published model is used. No value is singled out (no high, no peak): every
  * period's figure is the model's own, and the table view lists them all.
  */
+
+/** "Open the forecast": a secondary button that stays a link to the Forecast page (G-18), a 32 px target. */
+function OpenForecast() {
+  return (
+    <Button
+      color="secondary"
+      size="sm"
+      href="#forecast"
+      iconTrailing={ArrowRight}
+      className="min-h-8 self-start border border-border-hairline ring-0 max-[480px]:min-h-11"
+    >
+      Open the forecast
+    </Button>
+  );
+}
+
+type Written = { period: string; text: string; value: number; line: number; basis: string };
+
+/** The Base case's stated ratio for each forecast year, as the module's Coverage data writes it. */
+function baseForecast(props: LeadProps, field: "net leverage" | "interest cover"): Written[] {
+  const table = tableUnder(props.entry, "Coverage data");
+  if (!table) return [];
+  const [key, period, value, unit, basis] = ["Field", "Period", "Value", "Unit", "Basis"].map(
+    (header) => columnOf(table, header),
+  );
+  if ([key, period, value, unit].some((at) => at === undefined || at < 0)) return [];
+  return table.rows.flatMap(({ cells, line }) => {
+    const label = (cells[key ?? 0] ?? "").trim().toLowerCase();
+    const when = (cells[period ?? 0] ?? "").trim();
+    const reading = readCell(cells[value ?? 0] ?? "");
+    const stated = (cells[unit ?? 0] ?? "").trim().toLowerCase() === "x";
+    // A forecast year is a placed period that is not reported and is written with its "E".
+    const forecast = periodPlace(when) && !periodPlace(when)?.reported && /E$/iu.test(when);
+    if (label !== `${field} (base)` || !stated || !forecast || reading.kind !== "number") return [];
+    return [
+      {
+        period: when,
+        text: reading.text,
+        value: reading.value,
+        line,
+        basis: (cells[basis ?? 0] ?? "").trim(),
+      },
+    ];
+  });
+}
+
+const pick = (items: Written[], better: (cmp: -1 | 0 | 1) => boolean) =>
+  items.reduce<Written | undefined>((best, item) => {
+    const [a, b] = [readDecimal(item.text), best && readDecimal(best.text)];
+    return !best || (a && b && better(compareDecimal(a, b))) ? item : best;
+  }, undefined);
+
+const lastYear = (items: Written[]) =>
+  items.reduce<Written | undefined>((last, item) => {
+    const [a, b] = [periodPlace(item.period)?.key, last && periodPlace(last.period)?.key];
+    return !last || (a && b && comparePeriodKeys(a, b) > 0) ? item : last;
+  }, undefined);
+
+/**
+ * The forecast tiles: three written Base-case figures, each in its forecast year. The run writes no
+ * base-period ratio, so no change is derived and no badge is drawn.
+ */
+function ForecastTiles({ props }: { props: LeadProps }) {
+  const leverage = baseForecast(props, "net leverage");
+  const cover = baseForecast(props, "interest cover");
+  const last = lastYear(leverage);
+  const tiles = [
+    { label: "Net leverage, highest forecast year", at: pick(leverage, (cmp) => cmp > 0) },
+    {
+      label: `Net leverage, ${last ? periodLabel(last.period) : ""}`,
+      at: last,
+    },
+    { label: "Interest cover, lowest forecast year", at: pick(cover, (cmp) => cmp < 0) },
+  ];
+  const drawn = tiles.flatMap(({ label, at }) => (at ? [{ label, at }] : []));
+  if (drawn.length === 0) return null;
+  return (
+    <div className="grid grid-cols-3 gap-(--bento-gap) lg:col-span-12">
+      {drawn.map(({ label, at }) => (
+        <MetricTile
+          key={label}
+          label={label}
+          value={displayNumber(at.text, "x")}
+          period={periodLabel(at.period)}
+          source={
+            <PublishedSource
+              href={evidencePath(props.run.folder, props.entry, at.line)}
+              name={label}
+              context={{
+                heading: label,
+                statement: "",
+                details: [],
+                notes: {
+                  recorded: [
+                    { label: "Period", value: at.period },
+                    { label: "Written figure", value: at.text },
+                  ],
+                  basis: at.basis ? [at.basis] : [],
+                },
+              }}
+            >
+              Source
+            </PublishedSource>
+          }
+        />
+      ))}
+    </div>
+  );
+}
 
 type Path = NonNullable<ReturnType<typeof forwardPath>>;
 
@@ -320,7 +441,7 @@ function ForwardTile({ props, path }: { props: LeadProps; path: Path }) {
       span={12}
       label="Forward net leverage"
       kicker={`${path.measure}${axisNote(path)}`}
-      caption={<Link href="#forecast">Open the forecast</Link>}
+      caption={<OpenForecast />}
       title="Net leverage by case"
       source="the forward path"
       notes={[...(path.unbased ? [end(path.unbased)] : []), ...gaps, ...path.limits]}
@@ -347,6 +468,7 @@ function Content(props: LeadProps) {
   const path = model ? leadPath(model) : null;
   return (
     <>
+      <ForecastTiles props={props} />
       {path ? (
         <ForwardTile props={props} path={path} />
       ) : (
@@ -355,7 +477,7 @@ function Content(props: LeadProps) {
             ? (forwardStatement(model) ??
               "This page could not read a net leverage path from the published model.")
             : "This page could not read a published model for this run."}{" "}
-          <Link href="#forecast">Open the forecast</Link>
+          <OpenForecast />
         </GapTile>
       )}
     </>

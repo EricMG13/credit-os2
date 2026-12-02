@@ -1,5 +1,7 @@
+import type { DeltaBadgeProps } from "@/components/kit/DeltaBadge";
+import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import type { Mark } from "../../overview/marks";
-import { tone } from "../../../signal";
+import { changeText, tone } from "../../../signal";
 import { changeBetween } from "../kit/changes";
 import {
   LINE,
@@ -82,7 +84,7 @@ export const pairNamed = (data: EarningsAgainstDebt) =>
     : null;
 
 /** The stated change with its sign: "+1,355", "−6,585", "0". */
-export const signedChangeText = (change: string) => signedText(group(change), Number(change));
+const signedChangeText = (change: string) => signedText(group(change), Number(change));
 
 /** "up, better", "up, worse", "down", "unchanged": direction, and better or worse only from `tone()`. */
 function changeNote(key: string, change: string) {
@@ -133,13 +135,11 @@ export function leverageMarks(leverage: LeverageSeries): Mark[] {
 }
 
 /** The leverage change a lead may print, in `x`: the figures' exact change over the comparison. */
-export const leverageChange = (
-  leverage: LeverageSeries,
-  comparison: EarningsAgainstDebt["comparison"],
-) => printedChange(leverage.values, comparison, "x");
+const leverageChange = (leverage: LeverageSeries, comparison: EarningsAgainstDebt["comparison"]) =>
+  printedChange(leverage.values, comparison, "x");
 
 /** "worse" or "better" where the owner's table judges the printed move; otherwise no word. */
-export function leverageWord(series: LeverageSeries | null, change: string | null) {
+function leverageWord(series: LeverageSeries | null, change: string | null) {
   const judged = change === null ? "none" : series?.tone;
   return judged === "worse" || judged === "better" ? judged : null;
 }
@@ -149,6 +149,42 @@ export const leverageGaps = (leverage: LeverageSeries) =>
   leverage.values.flatMap((value) =>
     value.cell?.kind === "number" ? [] : [`${value.label}: ${cellWords(value.cell)}`],
   );
+
+const MONEY_DRAWN = /^(?:\p{Sc}|[A-Z]{3})m$/u;
+
+/**
+ * The kit badge for one series' change between the compared periods: the exact difference the
+ * kit allows (one unit, periods a year apart, both figures numbers), as `changeText` writes it;
+ * null when no change may be printed.
+ */
+export function changeBadge(
+  values: readonly PeriodCell[],
+  comparison: EarningsAgainstDebt["comparison"],
+  unit: string,
+  key: string,
+): DeltaBadgeProps | null {
+  if (!comparison) return null;
+  const cellAt = (label: string) => values.find((value) => value.label === label)?.cell ?? null;
+  const [prior, current] = [cellAt(comparison.from), cellAt(comparison.to)];
+  const change = changeBetween(
+    { period: comparison.from, cell: prior, unit },
+    { period: comparison.to, cell: current, unit },
+  );
+  if (change?.reading.kind !== "number" || change.sign === null) return null;
+  // The page's unit is drawn ("$m"); `changeText` reads a money change as growth by its money unit.
+  const text = changeText(change.text, MONEY_DRAWN.test(unit) ? "USD millions" : unit, {
+    priorPeriod: comparison.from,
+    currentPeriod: comparison.to,
+    priorValue: prior?.kind === "number" ? prior.text : null,
+  });
+  if (text === null) return null;
+  const endpoints = [current, prior].map((cell) => (cell?.kind === "number" ? cell.text : null));
+  return deltaBadgeProps({
+    text,
+    sign: change.sign,
+    tone: tone(key, change.text, endpoints[0], endpoints[1]),
+  });
+}
 
 /** The leverage reading: every stated figure, the stated change and the owner's word. */
 export function leverageReading(
@@ -160,12 +196,8 @@ export function leverageReading(
     (value) =>
       `${value.label} ${value.cell?.kind === "number" ? `${group(value.cell.text)}x` : cellWords(value.cell)}`,
   );
-  const moved = leverageChange(leverage, comparison);
-  const word = leverageWord(leverage, moved);
-  const change =
-    moved === null
-      ? ""
-      : `, ${signedChangeText(moved)}x${word ? `, ${word}` : ""}${pair ? ` (${pair})` : ""}`;
+  const badge = changeBadge(leverage.values, comparison, "x", "leverage");
+  const change = badge ? `, ${badge.label}${pair ? ` (${pair})` : ""}` : "";
   return `${leverage.label} on its own scale: ${figures.join(", ")}${change}.`;
 }
 
@@ -441,12 +473,9 @@ export function lineLayout(data: EarningsAgainstDebt, width: number) {
 export function earningsReading(data: EarningsAgainstDebt, form: string) {
   const parts = data.measures.map((measure) => {
     const figures = measure.values.map((value) => `${value.label} ${cellWords(value.cell)}`);
-    const moved = printedChange(measure.values, data.comparison, data.unit);
+    const badge = changeBadge(measure.values, data.comparison, data.unit, TONE_KEY[measure.key]);
     const pair = pairNamed(data);
-    const change =
-      moved === null
-        ? ""
-        : `, ${signedChangeText(moved)} ${changeNote(TONE_KEY[measure.key], moved)}${pair ? ` (${pair})` : ""}`;
+    const change = badge ? `, ${badge.label}${pair ? ` (${pair})` : ""}` : "";
     return `${measure.label} ${figures.join(", ")}${change}`;
   });
   return `${data.unit}, ${form} on one scale from zero: ${parts.join("; ")}.`;

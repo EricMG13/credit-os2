@@ -141,8 +141,7 @@ const ORDER = [
   "Downside scenarios",
   "Forward path",
   "Dates to watch",
-  "What this run could not do",
-];
+]; // G-8: "What this run could not do" is removed
 
 it("assembles the Overview from its tile rows in the mockup's order, under one hidden h2", async () => {
   open("#overview");
@@ -169,15 +168,7 @@ it("draws none of the interim Overview's blocks", async () => {
   expect(screen.queryByRole("region", { name: "Company" })).toBeNull();
 });
 
-it("keeps the limitations and dates anchors on their tiles", async () => {
-  open("#overview/limitations");
-  const limits = await screen.findByRole("heading", { name: "What this run could not do" });
-  expect(limits).toHaveAttribute("id", "overview-limitations");
-  // The heading can be found before the passive effect that focuses it has run.
-  await waitFor(() => {
-    expect(document.activeElement).toBe(limits);
-  });
-  cleanup();
+it("keeps the dates anchor on its tile", async () => {
   open("#overview/dates");
   const dates = await screen.findByRole("heading", { name: "Dates to watch" });
   expect(dates).toHaveAttribute("id", "overview-dates");
@@ -298,7 +289,7 @@ it("keeps run navigation available when no comparison was published", async () =
   expect(within(menu).getAllByRole("menuitem", { name: /Full credit assessment/ })).toHaveLength(2);
 });
 
-it("draws the sections as one segmented control, Calendar included and current where open", async () => {
+it("draws the sections as page tabs, Calendar included and current where open", async () => {
   open("#overview");
   const nav = await screen.findByRole("navigation", { name: "Report sections" });
   const links = within(nav).getAllByRole("link");
@@ -311,7 +302,8 @@ it("draws the sections as one segmented control, Calendar included and current w
     "#deliverables",
     "#calendar",
   ]);
-  expect(within(nav).getByRole("link", { name: "Modules 2" })).toBeVisible();
+  // G-10: tabs carry no count
+  expect(within(nav).getByRole("link", { name: "Modules" })).toBeVisible();
   expect(within(nav).getByRole("link", { current: "page" })).toHaveTextContent("Overview");
   cleanup();
   open("#calendar");

@@ -39,9 +39,12 @@ it("plots distinct nonnegative percent-of-NAV exposure and limit pairs and prese
   if (!result) throw new Error("valid portfolio limits were rejected");
   const { container } = render(result);
   const figure = screen.getByRole("figure", { name: "Portfolio limits" });
-  expect(
-    within(figure).getByText("Current exposure and limits in % NAV · 2026-01-31"),
-  ).toBeInTheDocument();
+  // G-8: the basis note is not drawn under the chart; its control opens it
+  const basisNote = "Current exposure and limits in % NAV · 2026-01-31";
+  expect(within(figure).queryByText(basisNote)).toBeNull();
+  fireEvent.click(within(figure).getByRole("button", { name: /Sources/ }));
+  expect(within(screen.getByRole("dialog")).getByText(basisNote)).toBeVisible();
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   expect(within(figure).getByText("Single issuer")).toBeInTheDocument();
   expect(within(figure).getByText("Sector")).toBeInTheDocument();
   // Screen review F7: value against a limit is a bullet, as on the covenant tests: the exposure a

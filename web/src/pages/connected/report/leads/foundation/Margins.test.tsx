@@ -32,11 +32,13 @@ it("draws only margins in period order and computes basis points from the writte
   const report = within(scope.getByRole("row", { name: /Reported EBITDA margin/ }));
   expect(report.getByText("47.8%")).toBeVisible();
   expect(report.getByText("48.0%")).toBeVisible();
-  expect(report.getByText("+22bps")).toBeVisible();
-  expect(report.queryByRole("img")).toBeNull();
+  // G-7: the change is the kit badge; the margin dumbbell and change bar are retired.
+  expect(report.getByText("+22bps YoY")).toBeVisible();
+  // O-10: the EBITDA margin is in the owner's direction table (higher is better), so the badge says so.
+  expect(report.getByRole("img", { name: "rose 22bps year on year, better" })).toBeVisible();
 
   const gross = within(scope.getByRole("row", { name: /Gross margin/ }));
-  expect(gross.getByRole("img", { name: /Gross margin/ })).toBeVisible();
+  expect(gross.getByRole("img", { name: "rose 2,000bps year on year" })).toBeVisible();
   const missing = within(scope.getByRole("row", { name: /Operating margin/ }));
   expect(missing.getByText("0.0%")).toBeVisible();
   expect(missing.getAllByText("–")).toHaveLength(2);
@@ -69,7 +71,7 @@ it("retains an accounting negative and distinguishes it from an unstated percent
   const scope = within(screen.getByRole("region", { name: "Margins and KPIs" }));
   const operating = within(scope.getByRole("row", { name: /Operating margin/ }));
   expect(operating.getByText("(2.5%)")).toBeVisible();
-  expect(operating.getByText("+250bps")).toBeVisible();
+  expect(operating.getByText("+250bps YoY")).toBeVisible();
   const gross = within(scope.getByRole("row", { name: /Gross margin/ }));
   expect(gross.getAllByText("–")).toHaveLength(2);
 });
