@@ -525,6 +525,48 @@ def test_the_writer_still_records_when_the_submission_is_sealed_after_the_file_w
     ]
 
 
+def _manifest_write_fails(monkeypatch):
+    real = public_origin.write_atomic
+
+    def failing(path, data):
+        if path.name == public_sources.MANIFEST:
+            raise OSError("disk full")
+        real(path, data)
+
+    monkeypatch.setattr(public_origin, "write_atomic", failing)
+
+
+def test_a_failed_record_on_a_sealed_submission_takes_the_file_and_its_answers_with_it(
+    box, monkeypatch
+):
+    """/code-review G2: sealed after the file was added, the manifest write fails."""
+    sid = _rates_draft(box)
+    sealed = submissions.seal(box.layout, sid)
+    _manifest_write_fails(monkeypatch)
+    with pytest.raises(submissions.Refused) as refused:
+        public_sources.record(box.layout, sid, _written(), _fixture_answers())
+    assert str(refused.value) == "The file was fetched but its origin could not be kept; try again."
+    assert not (sealed / RATES).exists()
+    assert not list(public_origin.submission_answers(sealed).iterdir())
+
+
+def test_a_failed_record_keeps_an_answer_another_held_record_lists(box, monkeypatch):
+    sid = _rates_submission(box)  # the held record lists all three answers
+    other = _written(name="Other rates.md")
+    submissions.add_file(box.layout, sid, "Other rates.md", io.BytesIO(b"o"), 1)
+    _manifest_write_fails(monkeypatch)
+    with pytest.raises(submissions.Refused, match="origin could not be kept"):
+        public_sources.record(box.layout, sid, other, _fixture_answers())
+    kept = public_origin.submission_answers(submissions.files_folder(box.layout, sid))
+    assert {p.name for p in kept.iterdir()} == set(ANSWER_SHAS.values())
+
+
+def test_a_record_whose_name_is_not_text_is_refused_not_a_type_error(box):
+    sid = _rates_draft(box)
+    with pytest.raises(submissions.Refused, match="origin could not be kept"):
+        public_sources.record(box.layout, sid, replace(_written(), name=b"x"), _fixture_answers())
+
+
 @pytest.mark.parametrize(
     "damage",
     ["missing", "changed", "link", "record link", "answers link", "run folder link", "target link"],
@@ -723,6 +765,27 @@ def test_submit_refuses_a_carry_that_lands_between_its_recheck_and_the_keeping(s
     assert {p.name for p in kept.iterdir()} == before
 
 
+def test_a_carry_that_cannot_bring_a_written_files_record_leaves_the_file_out_too(served, caplog):
+    """/code-review G1: run A lost one of its kept answers; a carry into a draft dated 2026-11-20
+    must not leave the rates file in the draft without its record, nor report it as carried."""
+    layout = served.watcher.layout
+    first = _served_draft(served, record=True)
+    run_a = served.call(
+        "POST", f"/api/submissions/{first}/submit", _approved(served, first, "2026-12-01")
+    ).json()["run"]
+    (public_origin.answers_folder(layout.engine, run_a) / ANSWER_SHAS[ECB]).unlink()
+    draft = _served_draft(served, record=False)
+    submissions.remove_file(layout, draft, RATES)
+    reply = served.call("POST", f"/api/submissions/{draft}/carry", {"run": run_a}).json()
+    files = submissions.files_folder(layout, draft)
+    assert not (files / RATES).exists()
+    assert public_origin.read_file(files.parent / public_sources.MANIFEST) == []
+    assert RATES not in reply["carried"] + reply["kept"]
+    assert RATES in caplog.text and "not carried" in caplog.text
+    summary = _approved(served, draft, "2026-11-20")
+    assert OTHER_AS_OF not in summary["error"] and RATES not in summary["error"]
+
+
 def test_a_run_folder_that_is_a_link_gives_no_written_record(tmp_path):
     real = tmp_path / "elsewhere"
     (real / "answers").mkdir(parents=True)
@@ -806,3 +869,35 @@ def test_a_record_with_a_field_of_the_wrong_type_takes_the_file_with_it(box):
             box.layout, sid, replace(_written(), title=b"bytes"), _fixture_answers()
         )
     assert not (submissions.files_folder(box.layout, sid) / RATES).exists()
+
+
+@pytest.mark.parametrize("taken", ["folder", "file"])
+def test_a_resume_never_touches_records_already_kept_under_its_new_id(box, taken):
+    kept = box.layout.engine / public_origin.FOLDER
+    (kept / "run-n").mkdir(parents=True)
+    (kept / "run-n" / "x").write_bytes(b"mine")
+    if taken == "file":
+        (kept / "run-n.json").write_bytes(b"mine")
+    with pytest.raises(submissions.Refused, match="already exists"):
+        submissions.stage_resume_files(box.layout, _plan("run-e"), "run-n")
+    assert (kept / "run-n" / "x").read_bytes() == b"mine"
+    assert taken != "file" or (kept / "run-n.json").read_bytes() == b"mine"
+
+
+@pytest.mark.parametrize("taken", ["folder", "file"])
+def test_keeping_for_a_run_that_already_has_records_refuses_and_removes_nothing(box, taken):
+    layout = box.layout
+    sealed = submissions.seal(layout, _rates_submission(box))
+    kept = layout.engine / public_origin.FOLDER
+    kept.mkdir(parents=True)
+    mine = kept / "run-k" if taken == "folder" else kept / "run-k.json"
+    if taken == "folder":
+        mine.mkdir()
+        mine = mine / "x"
+    mine.write_bytes(b"mine")
+    with (
+        pytest.raises(OSError, match="already has kept records"),
+        public_sources.kept_for_run(layout, "run-k", sealed, "2026-12-01"),
+    ):
+        pass
+    assert mine.read_bytes() == b"mine"

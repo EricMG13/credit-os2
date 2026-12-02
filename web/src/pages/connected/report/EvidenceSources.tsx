@@ -518,9 +518,12 @@ function UnmatchedCitations({
 }
 
 /**
- * Where a file the start page fetched from the SEC came from: the filing, its date, when it was
- * fetched and the fetched bytes' SHA-256 (copyable, as the row's own), with the address it was
- * fetched from (ruling 2026-11-30-public-filings-at-run-start).
+ * Where a file came from, of either kind. A file the start page fetched from the SEC: the filing,
+ * its date, when it was fetched and the fetched bytes' SHA-256 (copyable, as the row's own), with
+ * the address it was fetched from (ruling 2026-11-30-public-filings-at-run-start). A file Credit OS
+ * wrote from publishers' answers: the provider, the as-of date, the fetch time and each answer's
+ * address and SHA-256 (ruling 2026-12-02-free-market-sources). The written kind's `title` is
+ * carried for the file's own header and is not drawn on Evidence.
  */
 function FetchedOrigin({ origin, name }: { origin: SourceOrigin; name: string }) {
   return "kind" in origin ? (

@@ -397,18 +397,26 @@ def copy_answers(record: Record, source: Path, target: Path) -> None:
         write_atomic(plain_folder(target) / answer.sha256, data)
 
 
+class RecordsUnreadable(OSError):
+    """A run's record file is a link or cannot be read (not an answer problem)."""
+
+
 def copy_run(engine: Path, earlier: str, later: str) -> None:
     """Keep an earlier run's records for a run made from it (a resume, whose drop folder is a
     verified copy of the earlier one). Nothing is written when the earlier run has none. Each
     written record's answers are copied first (``copy_answers``); one missing, linked or changed
-    raises ``OSError`` (the resume is refused). The record file is copied last, byte for byte; its
+    raises ``OSError`` (the resume is refused); a record file that is a link or cannot be read
+    raises its subclass ``RecordsUnreadable``. The record file is copied last, byte for byte; its
     records are checked against the later run's own drop folder whenever they are read."""
     source = run_file(engine, earlier)
     if source.is_symlink():
-        raise OSError(f"the earlier run's records are a link: {source.name}")
+        raise RecordsUnreadable(f"the earlier run's records are a link: {source.name}")
     if not source.is_file():
         return
-    raw = source.read_bytes()
+    try:
+        raw = source.read_bytes()
+    except OSError as error:
+        raise RecordsUnreadable(f"the earlier run's records cannot be read: {error}") from error
     records = loads(raw)
     if not records:
         return

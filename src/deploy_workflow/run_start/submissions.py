@@ -2720,7 +2720,8 @@ def stage_resume_files(
     run_final = layout.runs / new_id
     include_ref = bool(plan.reference_portfolio_files)
     ref_final = (ref_runs / new_id) if include_ref else None
-    for final in (drop_final, run_final, ref_runs / new_id):
+    kept_final = (public_origin.run_file(layout.engine, new_id), records / new_id)
+    for final in (drop_final, run_final, ref_runs / new_id, *kept_final):
         if os.path.lexists(final):
             raise Refused(f"destination {final.name!r} already exists")
     tag = uuid.uuid4().hex
@@ -2736,6 +2737,11 @@ def stage_resume_files(
         # The fetched files' origins go with the copied drop; each is re-checked when read.
         try:
             public_origin.copy_run(layout.engine, old_id, new_id)
+        except public_origin.RecordsUnreadable as error:
+            log.warning("resume %s: the kept records were not copied: %s", old_id, error)
+            raise Refused(
+                "The earlier run's origin records cannot be read, so it cannot be resumed."
+            ) from None
         except OSError as error:
             log.warning("resume %s: the kept records were not copied: %s", old_id, error)
             raise Refused(

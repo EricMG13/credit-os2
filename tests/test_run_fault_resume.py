@@ -2195,3 +2195,34 @@ def test_a_resume_is_refused_and_rolled_back_when_an_earlier_answer_is_gone(
         old.id,
         f"{old.id}.json",
     ]  # no run file or answers folder for the new id
+
+
+@pytest.mark.parametrize("cause", ["link", "unreadable"])
+def test_a_resume_says_when_the_earlier_runs_record_file_cannot_be_read(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cause: str
+) -> None:
+    from deploy_workflow import public_origin
+
+    scheduler, old = _make_stopped_run(root, tmp_path, monkeypatch, fail_on="CP-2")
+    lay = layout(root)
+    _kept_written(lay, old.id)
+    record = public_origin.run_file(lay.engine, old.id)
+    if cause == "link":
+        real = tmp_path / "real-record"
+        record.rename(real)
+        record.symlink_to(real)
+    else:
+        original = Path.read_bytes
+
+        def read_bytes(self: Path) -> bytes:
+            if self == record:
+                raise OSError("input/output error")
+            return original(self)
+
+        monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    p = scheduler.issue_resume_preview(old.id)
+    with pytest.raises(submissions.Refused) as refused:
+        scheduler.resume(old.id, p["digest"], submitted_by="Alex M")
+    assert str(refused.value) == (
+        "The earlier run's origin records cannot be read, so it cannot be resumed."
+    )
