@@ -352,8 +352,8 @@ def _decoding(what: str) -> Iterator[None]:
         raise
     except MarketStoreCorrupt as error:  # the shared options reader's outage, as this store's
         raise _BookUndecodable(f"{what} could not be decoded.") from error
-    except _DECODE_ERRORS:
-        raise _BookUndecodable(f"{what} could not be decoded.") from None
+    except _DECODE_ERRORS as error:  # chained (C-S4 / #318); the message stays fixed and path-free
+        raise _BookUndecodable(f"{what} could not be decoded.") from error
 
 
 @contextmanager

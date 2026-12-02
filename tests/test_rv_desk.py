@@ -393,6 +393,21 @@ def test_a_stored_book_that_cannot_be_decoded_is_a_database_error_for_the_reader
         desk.admin_status()
 
 
+def test_an_undecodable_stored_tab_chains_its_decode_error_as_the_cause(tmp_path: Path) -> None:
+    # C-S4 / #318: a corrupt store is an outage with its cause chained, whichever value is damaged.
+    root = tmp_path / "root"
+    desk = _read_once(root, build_rv_book(tmp_path / "book.xlsx"))
+    with sqlite3.connect(_store(root)) as db:
+        db.execute("UPDATE tabs SET rows_json = '{' WHERE tab = 'software'")
+        # a new book_version, so the warm cache does not skip the decode
+        db.execute("UPDATE state SET book_version = book_version + 1 WHERE id = 1")
+    with pytest.raises(sqlite3.DatabaseError) as raised:
+        desk.snapshot()
+    assert isinstance(raised.value.__cause__, json.JSONDecodeError)
+    assert str(tmp_path) not in str(raised.value)
+    assert "{" not in str(raised.value)
+
+
 def test_a_read_over_an_undecodable_stored_book_commits_with_no_earlier_rows(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
