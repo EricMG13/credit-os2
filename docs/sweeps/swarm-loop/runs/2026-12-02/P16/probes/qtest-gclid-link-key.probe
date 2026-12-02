@@ -1,0 +1,7 @@
+# Info test-gap (correct today; exits 0). Mutant: fold._TRACKING_NAMES without gclid survives.
+# Oracle: code-only (fold.link_key docstring: tracking parameters dropped); see also README ## Signal folding.
+import sys
+from deploy_workflow.signal.fold import link_key
+ok = link_key("https://e.example/n?id=7&gclid=x") == link_key("https://e.example/n?id=7")
+print("gclid dropped:", ok, "expected True")
+sys.exit(0 if ok else 1)

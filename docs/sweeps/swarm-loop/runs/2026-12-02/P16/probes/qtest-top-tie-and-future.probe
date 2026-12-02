@@ -1,0 +1,16 @@
+# Info test-gap (behaviour correct today; exits 0). Mutants survive: threadrank tie order by published_at
+# reversed; a future published time not clamped to age 0.
+# Oracle: spec 2026-11-13-signal-design.md 5.6 (Top: strength decayed by age; Latest by published time);
+# answer key F68 edge "future-dated stories still order; equal scores in the Latest order".
+import sys
+from datetime import UTC, datetime, timedelta
+from deploy_workflow.signal.threadrank import Standing, top_order
+now = datetime(2026, 1, 10, tzinfo=UTC)
+# strength 1 now vs strength 2 a half-life (24h) older: equal score, newer published first
+a = Standing(1, now, strength=1); b = Standing(2, now - timedelta(hours=24), strength=2)
+tie = top_order([b, a], now)
+# a story 10 days ahead counts as age 0, so strength 2 now outranks it
+c = Standing(3, now + timedelta(days=10), strength=1); d = Standing(4, now, strength=2)
+fut = top_order([d, c], now)
+print("tie", tie, "expected [1, 2]; future", fut, "expected [4, 3]")
+sys.exit(0 if tie == [1, 2] and fut == [4, 3] else 1)
