@@ -654,7 +654,11 @@ export function ModuleHeader({
   );
 }
 
-function Paragraph({
+/**
+ * One paragraph of a module section. A lead-less paragraph is drawn in full; one with a written
+ * `Lead:` line shows the lead and its own "Read more" (C-S2-I, O-20 extended).
+ */
+export function ModuleParagraph({
   block,
   entry,
   folder,
@@ -667,14 +671,32 @@ function Paragraph({
   pathway?: string | null;
   heading: string;
 }) {
+  const finding = readFinding(block.text);
+  if (!("lead" in finding)) {
+    return (
+      <FindingParagraph
+        block={block}
+        trace={traceKey(entry, block.line)}
+        href={evidencePath(folder, entry, block.line)}
+        pathway={pathway}
+      />
+    );
+  }
   return (
-    <FindingParagraph
-      block={block}
-      trace={traceKey(entry, block.line)}
-      href={evidencePath(folder, entry, block.line)}
-      pathway={pathway}
-      disclosure={heading}
-    />
+    <div className={`${TRACE_HOST} flex items-start justify-start gap-3`}>
+      <LedParagraph
+        block={block}
+        lead={finding.lead}
+        entry={entry}
+        folder={folder}
+        pathway={pathway}
+        heading={heading}
+      />
+      <HeldTrace
+        trace={traceKey(entry, block.line)}
+        label={`Show sources for ${heading.toLowerCase()}`}
+      />
+    </div>
   );
 }
 
@@ -765,7 +787,7 @@ function PassageBlocks({
   return section.blocks.map((block) =>
     block.type === "text" ? (
       readable(block) && (
-        <Paragraph
+        <ModuleParagraph
           key={block.line}
           block={block}
           entry={entry}
