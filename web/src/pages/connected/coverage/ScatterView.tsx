@@ -121,6 +121,20 @@ function ticks(lo: Dec, hi: Dec): Dec[] {
   );
 }
 
+/** Width of one tick-label character and the least gap between neighbouring labels, in svg px. */
+const TICK_CHAR_PX = 7;
+const TICK_GAP_PX = 8;
+
+/**
+ * The x tick labels to draw: all of them when the widest fits in a quarter of the plot with a gap,
+ * else the first, middle and last. Gridlines are drawn for every tick; only labels are dropped.
+ */
+export function shownTickLabels(labels: readonly string[], plotWidth: number): readonly boolean[] {
+  const widest = Math.max(0, ...labels.map((label) => label.length));
+  const fits = plotWidth / Math.max(1, labels.length - 1) >= widest * TICK_CHAR_PX + TICK_GAP_PX;
+  return labels.map((_, at) => fits || at % 2 === 0);
+}
+
 /**
  * Points with both figures, in the one unit rule 2 chooses (`groupStats`: the most common, a tie going
  * to the first in group order, which the grid's sort never changes).
@@ -215,6 +229,11 @@ export function ScatterView({
   const sx = (v: number) => PAD.left + ((v - x0) / (x1 - x0 || 1)) * (W - PAD.left - PAD.right);
   const sy = (v: number) =>
     H - PAD.bottom - ((v - y0) / (y1 - y0 || 1)) * (H - PAD.top - PAD.bottom);
+  const xTicks = ticks(xLo, xHi);
+  const showX = shownTickLabels(
+    xTicks.map((t) => displayNumber(t, xUnit)),
+    W - PAD.left - PAD.right,
+  );
   const describe = (p: Point) =>
     [
       p.name,
@@ -336,7 +355,7 @@ export function ScatterView({
               role="img"
               aria-label={`${label} against ${measureLabel}`}
             >
-              {ticks(xLo, xHi).map((t, at) => (
+              {xTicks.map((t, at) => (
                 <g key={`x${String(at)}`}>
                   <line
                     x1={sx(Number(t))}
@@ -345,14 +364,16 @@ export function ScatterView({
                     y2={H - PAD.bottom}
                     className="cs-cov-grid"
                   />
-                  <text
-                    x={sx(Number(t))}
-                    y={H - PAD.bottom + 18}
-                    textAnchor="middle"
-                    className="cs-cov-tick"
-                  >
-                    {displayNumber(t, xUnit)}
-                  </text>
+                  {showX[at] ? (
+                    <text
+                      x={sx(Number(t))}
+                      y={H - PAD.bottom + 18}
+                      textAnchor="middle"
+                      className="cs-cov-tick"
+                    >
+                      {displayNumber(t, xUnit)}
+                    </text>
+                  ) : null}
                 </g>
               ))}
               {ticks(yLo, yHi).map((t, at) => (
