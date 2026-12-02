@@ -422,6 +422,7 @@ class Refusal(StrEnum):
     COLUMNS = "columns"
     ENCODING = "encoding"
     UNPARSABLE = "unparsable"
+    SOURCE_SIZE = "source size"
 
 
 # What an analyst is told of a workbook the reader failed on for no reason a `Refusal` names: no
@@ -451,6 +452,12 @@ def _cell_message(counted: int) -> str:
         f"Workbook cell count exceeds extraction limit: {counted:,} cells counted,"
         f" limit {MAX_CELLS:,}"
     )
+
+
+def require_size(raw: bytes) -> None:
+    """Refuse a source over `MAX_BYTES`, before any reader opens it."""
+    if len(raw) > MAX_BYTES:
+        raise WorkbookRefused("Source exceeds extraction byte limit", Refusal.SOURCE_SIZE)
 
 
 def _cells_refused(counted: int) -> WorkbookRefused:
@@ -929,8 +936,7 @@ def prepare_source(request: SourceRequest, raw: bytes | None) -> Source:
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "ooxml-lexemes/1",
     }[request.media_type]
     try:
-        if len(raw) > MAX_BYTES:
-            raise ValueError("Source exceeds extraction byte limit")
+        require_size(raw)
         extraction = {
             "text/plain": text_content,
             "application/pdf": pdf_content,
