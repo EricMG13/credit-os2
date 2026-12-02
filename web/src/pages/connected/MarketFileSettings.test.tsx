@@ -816,6 +816,7 @@ describe("K7-7 the admin console keeps its one link", () => {
     expect(links[0]).toHaveAttribute("href", "/settings#market-file");
     // "RV book settings" is proposed copy (plan §3.6); today's words are also accepted.
     expect(links[0]?.textContent).toMatch(/^(Market file settings|RV book settings)$/);
+    expect(links[0]).toHaveClass("inline-flex", "min-h-8", "items-center");
   });
 });
 

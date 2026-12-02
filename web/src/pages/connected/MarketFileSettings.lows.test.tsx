@@ -226,3 +226,14 @@ describe("L6 and L7 clearing the last binding", () => {
     expect(screen.queryByRole("heading", { name: "Bindings" })).toBeNull();
   });
 });
+
+describe("T23 summaries are 32 px targets", () => {
+  it("gives every summary the min-h-8 class", async () => {
+    stubFetch(() => ({ body: status({ bindings: [KESTREL] }) }));
+    const { container } = render(<MarketFileSettings />);
+    await screen.findByRole("button", { name: /clear binding for kestrel/i });
+    const summaries = Array.from(container.querySelectorAll("summary"));
+    expect(summaries.length).toBeGreaterThan(0);
+    for (const summary of summaries) expect(summary).toHaveClass("min-h-8");
+  });
+});
