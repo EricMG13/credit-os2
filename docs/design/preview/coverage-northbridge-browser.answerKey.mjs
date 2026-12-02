@@ -235,7 +235,7 @@ async function checkWidth(browser, width) {
       // C-O18: secured leverage is a stated gap in both years: a dash carrying the stated reason,
       // then a change cell that is a dash and no badge.
       const secured = cellOf(row, "Secured lev");
-      if (!secured.text.startsWith("–") || !secured.text.includes(REASON))
+      if (secured.text !== `–${REASON}`)
         fail(
           width,
           "1",
@@ -358,7 +358,7 @@ async function checkWidth(browser, width) {
       if (Math.abs(row.rowHeight - 32) > 0.5)
         fail(width, "3a", `row 1 is ${String(row.rowHeight)} px high, not 32`);
       const secured = cellOf(row, "Secured lev");
-      if (!secured.text.startsWith("–") || !secured.text.includes(REASON))
+      if (secured.text !== `–${REASON}`)
         fail(width, "3a", `the Secured lev gap cell reads "${secured.text}"`);
       const tall = row.cells.filter((c) => c.height > 32.5);
       if (tall.length > 0)

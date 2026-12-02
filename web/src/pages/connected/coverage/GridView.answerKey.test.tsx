@@ -564,8 +564,7 @@ describe("K1-3: G-7, C-D5-1, S6-Q28 and S6-Q29: a change is its own column, draw
       });
       draw(data, ["issuer", `fact:${SECURED}`, `delta:${SECURED}`]);
       const figure = cellOf("Issuer A", "Secured lev");
-      expect(figure.textContent.startsWith("–")).toBe(true);
-      expect(figure.textContent).toContain(GAP_REASON);
+      expect(figure.textContent).toBe(`–${GAP_REASON}`);
       expect(figure.querySelector(`[title="${GAP_REASON}"]`)).not.toBeNull();
       expect(figure.textContent).not.toMatch(/\d/);
       expect(within(figure).queryAllByRole("img")).toHaveLength(0);
