@@ -19,7 +19,7 @@
   --color-text-small-strong: #27272a;
   --color-text-disabled: #686872;
   --color-text-on-action: #ffffff;
-  --color-text-link: #1d4ed8;
+  --color-text-link: var(--color-pastel-blue-ink);
 
   /* Action, hover and focus */
   --color-action: #1d4ed8;
@@ -28,7 +28,7 @@
   --color-action-subtle: #eff6ff;
   --color-action-subtle-hover: #dbeafe;
   --color-action-disabled: #e4e4e7;
-  --color-focus: #1d4ed8;
+  --color-focus: var(--color-pastel-blue-ink);
   --color-focus-inverse: #93c5fd;
 
   /* Border */
@@ -295,7 +295,7 @@
   /* Tabs: unselected text, the selected and hovered text and line, the track line, the focus ring */
   --text-color-quaternary: var(--color-text-tertiary);
   --text-color-brand-secondary: var(--color-text-link);
-  --border-color-fg-brand-primary_alt: var(--color-action);
+  --border-color-fg-brand-primary_alt: var(--color-pastel-blue-ink);
   --background-color-border-secondary: var(--color-border-hairline);
   --outline-color-focus-ring: var(--color-focus);
 
@@ -387,15 +387,23 @@
   --color-text-small-strong: #e4e4e7;
   --color-text-disabled: #8c8c97;
   --color-text-on-action: #ffffff;
-  --color-text-link: #8db4ff;
+  --color-text-link: var(--color-pastel-blue-ink);
   --color-action: #1d4ed8;
   --color-action-hover: #2563eb;
   --color-action-pressed: #1e40af;
   --color-action-subtle: #172554;
   --color-action-subtle-hover: #1e3a8a;
   --color-action-disabled: #2a2a31;
-  --color-focus: #8db4ff;
+  --color-focus: var(--color-pastel-blue-ink);
   --color-focus-inverse: #93c5fd;
+  /* Chart series: 3:1 or more on the card (WCAG 1.4.11); hue families as in Light */
+  --color-chart-1: #9cbbff;
+  --color-chart-2: #8341cf;
+  --color-chart-3: #8e8e94;
+  --color-chart-4: #f36d1f;
+  --color-chart-5: #9677dd;
+  --color-chart-6: #68a9f7;
+  --color-chart-other: #808088;
   --color-border-subtle: #2a2a31;
   --color-border-hairline: #2a2a31;
   --color-border-control: #8c8c97;
@@ -473,7 +481,6 @@
   --text-color-fg-brand-secondary_alt: var(--color-text-link);
   --text-color-featured-icon-light-fg-brand: var(--color-text-link);
   --text-decoration-color-fg-brand-secondary_alt: var(--color-text-link);
-  --border-color-fg-brand-primary_alt: var(--color-text-link);
   --text-color-brand-secondary_hover: var(--color-text-primary);
   --text-color-fg-brand-secondary_hover: var(--color-text-primary);
 }
@@ -492,15 +499,23 @@
   --color-text-small-strong: #ebe7de;
   --color-text-disabled: #c2bcb1;
   --color-text-on-action: #ffffff;
-  --color-text-link: #b3caff;
+  --color-text-link: var(--color-pastel-blue-ink);
   --color-action: #1d4ed8;
   --color-action-hover: #2563eb;
   --color-action-pressed: #1e40af;
   --color-action-subtle: #2e3b5c;
   --color-action-subtle-hover: #3c4d78;
   --color-action-disabled: #57534e;
-  --color-focus: #b3caff;
+  --color-focus: var(--color-pastel-blue-ink);
   --color-focus-inverse: #93c5fd;
+  /* Chart series: 3:1 or more on the card (WCAG 1.4.11); hue families as in Light */
+  --color-chart-1: #d1dfff;
+  --color-chart-2: #a372dc;
+  --color-chart-3: #aeaeb3;
+  --color-chart-4: #f79e6a;
+  --color-chart-5: #b49fe7;
+  --color-chart-6: #8fbff9;
+  --color-chart-other: #9d9da3;
   --color-border-subtle: #57534e;
   --color-border-hairline: #57534e;
   --color-border-control: #a8a399;
@@ -578,7 +593,6 @@
   --text-color-fg-brand-secondary_alt: var(--color-text-link);
   --text-color-featured-icon-light-fg-brand: var(--color-text-link);
   --text-decoration-color-fg-brand-secondary_alt: var(--color-text-link);
-  --border-color-fg-brand-primary_alt: var(--color-text-link);
   --text-color-brand-secondary_hover: var(--color-text-primary);
   --text-color-fg-brand-secondary_hover: var(--color-text-primary);
 }
@@ -612,7 +626,7 @@
   --background-color-utility-yellow-50: var(--color-warning-fill);
   --background-color-warning-secondary: var(--color-warning-fill);
   --border-color-container: var(--color-border-container);
-  --border-color-fg-brand-primary_alt: var(--color-action);
+  --border-color-fg-brand-primary_alt: var(--color-pastel-blue-ink);
   --border-color-secondary: var(--color-border-hairline);
   --color-action: #1d4ed8;
   --color-action-disabled: #e4e4e7;
@@ -635,6 +649,16 @@
   --color-border-primary: var(--color-border-control);
   --color-border-strong: #0a0a0a;
   --color-border-subtle: #e4e4e7;
+  --color-chart-1: #1d4ed8;
+  --color-chart-2: #341b55;
+  --color-chart-3: #8e8e96;
+  --color-chart-4: #ea580c;
+  --color-chart-5: #6d4bb5;
+  --color-chart-6: #4f93f7;
+  --color-chart-other: #71717a;
+  --color-waterfall-down: var(--color-chart-4);
+  --color-waterfall-total: var(--color-chart-2);
+  --color-waterfall-up: var(--color-chart-1);
   --color-connector: #a1a1aa;
   --color-error-edge: #fecaca;
   --color-error-fill: #fef2f2;
@@ -642,7 +666,7 @@
   --color-error-text: #991b1b;
   --color-fg-quaternary: var(--color-text-tertiary);
   --color-fg-quaternary_hover: var(--color-text-secondary);
-  --color-focus: #1d4ed8;
+  --color-focus: var(--color-pastel-blue-ink);
   --color-focus-inverse: #93c5fd;
   --color-gap-text: #52525b;
   --color-info-edge: #cbd5e1;
@@ -696,7 +720,7 @@
   --color-surface-raised: #ffffff;
   --color-surface-selected: #eff6ff;
   --color-text-disabled: #686872;
-  --color-text-link: #1d4ed8;
+  --color-text-link: var(--color-pastel-blue-ink);
   --color-text-on-action: #ffffff;
   --color-text-secondary_hover: var(--color-text-primary);
   --color-text-small-strong: #27272a;
@@ -710,7 +734,7 @@
   --color-warning-mark: #ea580c;
   --color-warning-text: #9a3412;
   --color-worse-mark: var(--color-pastel-red-ink);
-  --cs-accent: var(--color-action);
+  --cs-accent: var(--color-pastel-blue-ink);
   --cs-accent-soft: var(--color-action-subtle);
   --cs-border: var(--color-border-subtle);
   --cs-border-control: var(--color-border-control);
