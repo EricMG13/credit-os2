@@ -23,7 +23,6 @@ from deploy_workflow.rv_book import RvValue
 from react_frontend import market
 
 
-
 class Raw(Num):
     """A number cell written with exactly this lexeme, exponent included (`Num` takes none)."""
 

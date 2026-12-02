@@ -488,7 +488,8 @@ def _market_members(
     issuer's first known read is its baseline and tells nothing (`first known`, its members taken
     as computed); an issuer not matched now keeps the baseline's membership of it, so unknown is
     never out; a known one is computed. A baseline without the `feed` mark (written
-    before the cut-over) reads as nobody known yet, whatever else it holds. `known` is what the next baseline records."""
+    before the cut-over) reads as nobody known yet, whatever else it holds. `known` is what the
+    next baseline records."""
     listed = (reply.get("market") or {}).get("matched")
     matched = set(names) if listed is None else set(listed) & set(names)
     before = set(baseline["members"]) if baseline is not None else set()

@@ -161,7 +161,9 @@ def _levels_screen() -> dict[str, Any]:
     }
 
 
-def _figures_reply(figure: str, *in_screen: str, matched: list[str] | None = None) -> dict[str, Any]:
+def _figures_reply(
+    figure: str, *in_screen: str, matched: list[str] | None = None
+) -> dict[str, Any]:
     facts = [_fact(LEV, key, figure) for key in ("a", "b", "c")]
     market = _market(*in_screen)
     if matched is not None:
