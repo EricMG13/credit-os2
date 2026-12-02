@@ -525,6 +525,9 @@ class Evaluator:
     ) -> None:
         self._store, self._probe, self._build, self._clock = store, probe, build, clock
         self._seen: str | None = None
+        # The unbaselined (screen id, revision) set of the last extra pass that baselined nothing;
+        # read and written only inside `tick`, under `_lock`, like `_seen`.
+        self._unbaselinable: frozenset[tuple[int, int]] | None = None
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._worker: threading.Thread | None = None
@@ -536,14 +539,26 @@ class Evaluator:
         with self._lock:
             fingerprint = self._probe()
             if fingerprint == self._seen:
-                if all(item["baseline"] is not None for item in self._store.to_evaluate()):
-                    return 0
+                waiting = self._unbaselined()
+                if not waiting or waiting == self._unbaselinable:
+                    return 0  # nothing to baseline, or the last extra pass baselined none of these
                 reply, news = self._build()
-                return evaluate_all(self._store, reply, news, self._clock(), only_new=True)
+                stored = evaluate_all(self._store, reply, news, self._clock(), only_new=True)
+                self._unbaselinable = waiting if self._unbaselined() == waiting else None
+                return stored
             reply, news = self._build()
             stored = evaluate_all(self._store, reply, news, self._clock())
             self._seen = fingerprint
+            self._unbaselinable = None
             return stored
+
+    def _unbaselined(self) -> frozenset[tuple[int, int]]:
+        """The (id, revision) of each screen to evaluate that has no baseline yet."""
+        return frozenset(
+            (item["screen"]["id"], item["revision"])
+            for item in self._store.to_evaluate()
+            if item["baseline"] is None
+        )
 
     def _run(self, period: float) -> None:
         while not self._stop.wait(period):

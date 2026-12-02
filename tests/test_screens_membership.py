@@ -4,6 +4,7 @@ are the R17 brief's answer keys, written by hand; nothing is derived from the co
 from __future__ import annotations
 
 import logging
+import sqlite3
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -426,3 +427,95 @@ def test_programming_errors_log_at_error_and_data_errors_at_warning(
     assert {r.levelno for r in failed} == {level}
     assert all(r.exc_info for r in failed)
     assert store.to_evaluate()[0]["baseline"] is None
+
+
+def _unbaselinable_record(name: str) -> dict[str, Any]:
+    """A news-dependent screen: with no Signal news it cannot be baselined."""
+    return {
+        **_screen(news7d=True),
+        "name": name,
+        "view": "grid",
+        "columns": ["a"],
+        "sort": None,
+        "shared": False,
+    }
+
+
+def _counting_evaluator(store: Store, state: dict[str, Any]) -> screens.Evaluator:
+    def build() -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        state["builds"] += 1
+        return _reply([_fact(LEV, "a", "3.9")]), None  # no Signal news
+
+    return screens.Evaluator(store, lambda: state["print"], build, lambda: NOW)
+
+
+def test_an_unbaselinable_screen_does_not_rebuild_on_every_unchanged_tick(tmp_path: Path) -> None:
+    store = Store(tmp_path)
+    store.create(1, admin=False, record=_unbaselinable_record("S"), now=NOW)
+    state: dict[str, Any] = {"print": "p1", "builds": 0}
+    run = _counting_evaluator(store, state)
+    for _ in range(5):
+        run.tick()
+    assert store.to_evaluate()[0]["baseline"] is None
+    assert state["builds"] == 2  # the first pass, and one extra pass that baselined nothing
+
+
+def test_a_changed_unbaselined_set_still_runs_the_extra_pass(tmp_path: Path) -> None:
+    store = Store(tmp_path)
+    store.create(1, admin=False, record=_unbaselinable_record("S"), now=NOW)
+    state: dict[str, Any] = {"print": "p1", "builds": 0}
+    run = _counting_evaluator(store, state)
+    for _ in range(3):
+        run.tick()
+    assert state["builds"] == 2
+    store.create(1, admin=False, record=_unbaselinable_record("T"), now=NOW)  # a new unbaselined
+    run.tick()
+    assert state["builds"] == 3
+    run.tick()
+    assert state["builds"] == 3  # unchanged again: skipped
+
+
+def test_a_changed_fingerprint_still_builds_with_an_unbaselinable_screen(tmp_path: Path) -> None:
+    store = Store(tmp_path)
+    store.create(1, admin=False, record=_unbaselinable_record("S"), now=NOW)
+    state: dict[str, Any] = {"print": "p1", "builds": 0}
+    run = _counting_evaluator(store, state)
+    for _ in range(3):
+        run.tick()
+    assert state["builds"] == 2
+    state["print"] = "p2"
+    run.tick()
+    assert state["builds"] == 3
+    run.tick()
+    assert state["builds"] == 4  # the extra pass runs once for the new fingerprint
+    run.tick()
+    assert state["builds"] == 4
+
+
+@pytest.mark.parametrize("error", [sqlite3.Error("db"), ValueError("bad")])
+def test_data_errors_are_logged_at_warning_and_the_evaluator_thread_survives(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, error: Exception
+) -> None:
+    store = Store(tmp_path)
+    store.create(1, admin=False, record=_grid_record(), now=NOW)
+    calls = {"n": 0}
+
+    def build() -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise error  # the call is patched to raise, once
+        return _reply([_fact(LEV, "a", "3.9")]), {}
+
+    run = screens.Evaluator(store, lambda: "p1", build, lambda: NOW)
+    run.start(period=0.01)
+    try:
+        deadline = time.monotonic() + 5
+        while calls["n"] < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert run._worker is not None and run._worker.is_alive()
+    finally:
+        run.close()
+    assert calls["n"] >= 2  # the next tick ran after the failure
+    failed = [r for r in caplog.records if "could not be evaluated" in r.getMessage()]
+    assert [r.levelno for r in failed] == [logging.WARNING]
+    assert failed[0].exc_info is not None and failed[0].exc_info[1] is error
