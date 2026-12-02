@@ -343,31 +343,39 @@ async function checkWidth(browser, width) {
               "2b",
               `B's Δ 1M cell does not read "–": "${b.deltaText}"`,
             );
-          // 3.5 rule 2: the reason is in the trace drawer, not in the cell's text. Open the cell's
-          // trace control, read the dialog, close it with Escape so later checks see the page as before.
-          const cellB = box
-            .getByRole("row")
-            .filter({
-              has: page.getByRole("link", { name: /^Issuer B Holdings/ }),
-            })
-            .locator(":scope > *")
-            .nth(r.delta);
-          const control = cellB.getByRole("button");
-          if ((await control.count()) < 1)
-            fail(width, "2b", `B's Δ 1M cell has no trace control`);
-          else {
-            await control.first().click();
-            const dialog = page.getByRole("dialog");
-            await dialog.waitFor();
-            const said = (await dialog.textContent()) ?? "";
-            if (!said.includes("Not supplied in the RV book."))
-              fail(
-                width,
-                "2b",
-                `B's Δ 1M trace drawer has no reason: "${said.slice(0, 160)}"`,
-              );
-            await page.keyboard.press("Escape");
-            await dialog.waitFor({ state: "detached" });
+          // 3.5 rule 2: the reason is in the trace drawer, not in the cell's text. The drawer is read in
+          // its own fresh page (same width, URL and fixture), closed afterwards: a click on the main
+          // page makes the react-aria grid remember that cell, which moves item 6's first Tab.
+          const fresh = await openPage(browser, width);
+          try {
+            const cellB = fresh.box
+              .getByRole("row")
+              .filter({
+                has: fresh.page.getByRole("link", {
+                  name: /^Issuer B Holdings/,
+                }),
+              })
+              .locator(":scope > *")
+              .nth(r.delta);
+            const control = cellB.getByRole("button");
+            if ((await control.count()) < 1)
+              fail(width, "2b", `B's Δ 1M cell has no trace control`);
+            else {
+              await control.first().click();
+              const dialog = fresh.page.getByRole("dialog");
+              await dialog.waitFor();
+              const said = (await dialog.textContent()) ?? "";
+              if (!said.includes("Not supplied in the RV book."))
+                fail(
+                  width,
+                  "2b",
+                  `B's Δ 1M trace drawer has no reason: "${said.slice(0, 160)}"`,
+                );
+              await fresh.page.keyboard.press("Escape");
+              await dialog.waitFor({ state: "detached" });
+            }
+          } finally {
+            await fresh.context.close();
           }
           if (!near(b.height, 32) || b.deltaHeight > b.height + 0.5)
             fail(
