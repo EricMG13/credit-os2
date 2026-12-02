@@ -455,6 +455,21 @@ _LEGAL_MECHANICS = frozenset({"repaid in full"})
 _PROHIBITED_HERE = tuple(
     item for item in _PROHIBITED if item[0] in DEFAULT_KINDS and item[1] not in _LEGAL_MECHANICS
 )
+# An instrument action used as advice or a rating is a recommendation (F-V4-31); the same verbs in
+# contract mechanics ("may not sell", "assets sold", "share buy-back") are not.
+_ADVICE = (
+    r"switch(?:ing|es|ed)? (?:into|out of)",
+    r"(?:is|are|as) an? (?:buy|sell|overweight|underweight)",
+    (
+        r"(?:we|you|investors?|holders?|lenders?|creditors?|noteholders?|bondholders?)"
+        r"(?: (?:should|must|would|could|may want to|might))?(?: consider)?"
+        r" (?:buy|buying|sell|selling|switch|overweight|underweight)"
+    ),
+)
+_ADVICE_HERE = tuple(
+    ("instrument recommendation", re.compile(rf"(?<![A-Za-z])(?:{p})(?![A-Za-z])", re.IGNORECASE))
+    for p in _ADVICE
+)
 _PYTHON_OWNED = tuple(
     re.compile(pattern, re.IGNORECASE)
     for pattern in (
@@ -846,6 +861,10 @@ def prohibited_issues_cp4(path: str, text: str) -> tuple[str, ...]:
         f'{path}: prohibited conclusion ({kind}): "{phrase}"'
         for kind, phrase, pattern in _PROHIBITED_HERE
         if pattern.search(seen)
+    ) + tuple(
+        f'{path}: prohibited conclusion ({kind}): "{match[0]}"'
+        for kind, pattern in _ADVICE_HERE
+        if (match := pattern.search(seen))
     )
 
 
