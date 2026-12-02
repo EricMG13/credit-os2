@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   configure,
   fireEvent,
@@ -206,9 +207,14 @@ afterEach(() => {
   window.history.replaceState(null, "", "/coverage");
 });
 
-const rowOf = async (name: string) =>
-  (await screen.findByRole("link", { name })).closest("tr") as HTMLElement;
-const cellsOf = (row: HTMLElement) => within(row).getAllByRole("cell");
+// G-24: every card is on one page and the Trend card links each issuer too, so a row is asked of the grid.
+const gridRegion = () => within(screen.getByRole("region", { name: "Coverage grid" }));
+const rowOf = async (name: string) => {
+  await screen.findByRole("region", { name: "Coverage grid" });
+  return (await gridRegion().findByRole("link", { name })).closest("tr") as HTMLElement;
+};
+// §1.9.8: the row's children in column order (the DataTable's `tr` children).
+const cellsOf = (row: HTMLElement) => [...row.children] as HTMLElement[];
 
 it("draws the composite as BB with computed, and each agency as written", async () => {
   serve(
@@ -239,7 +245,8 @@ it("draws the composite as BB with computed, and each agency as written", async 
   expect(text).toContain("BB-");
 });
 
-it("tints net leverage and cover by the bands, and not a missing figure", async () => {
+// G-3 (K1-2): a figure that crosses a band draws a dot and its band, no tint class and no word.
+it("marks net leverage and cover by a dot and its band, with no tint and no word, and not a missing figure", async () => {
   serve(
     build([
       { key: "a", net: "6.53", cover: "2.00" },
@@ -256,19 +263,33 @@ it("tints net leverage and cover by the bands, and not a missing figure", async 
       ),
     ),
   );
-  const tint = (name: string, at: number) =>
-    cellsOf(rows.get(name) as HTMLElement)[at]?.className ?? "";
-  expect(tint("Issuer A", 4)).toContain("cs-cov-warm");
-  expect(tint("Issuer B", 4)).toContain("cs-cov-hot");
-  expect(tint("Issuer C", 4)).not.toMatch(/cs-cov-(warm|hot)/);
-  expect(tint("Issuer A", 5)).toContain("cs-cov-warm");
-  expect(tint("Issuer B", 5)).toContain("cs-cov-hot");
-  expect(tint("Issuer C", 5)).not.toMatch(/cs-cov-(warm|hot)/);
-  expect(tint("Issuer D", 4)).not.toMatch(/cs-cov-(warm|hot)/);
-  expect(cellsOf(await rowOf("Issuer D"))[4]?.textContent).toContain("–");
-  // A word accompanies each tint.
-  expect(cellsOf(await rowOf("Issuer A"))[4]?.textContent).toContain("warm");
-  expect(cellsOf(await rowOf("Issuer B"))[4]?.textContent).toContain("hot");
+  const cell = (name: string, at: number) =>
+    cellsOf(rows.get(name) as HTMLElement)[at] as HTMLElement;
+  const dots = (name: string, at: number) => [
+    ...cell(name, at).querySelectorAll<HTMLElement>("[data-temperature]"),
+  ];
+  const expected: [string, number, "warm" | "hot" | null, string | null][] = [
+    ["Issuer A", 4, "warm", "5.5x–7.0x warm band"],
+    ["Issuer B", 4, "hot", "7.0x and above: hot band"],
+    ["Issuer C", 4, null, null],
+    ["Issuer A", 5, "warm", "2.0x–2.5x warm band"],
+    ["Issuer B", 5, "hot", "below 2.0x: hot band"],
+    ["Issuer C", 5, null, null],
+    ["Issuer D", 4, null, null],
+  ];
+  for (const [name, at, level, band] of expected) {
+    const found = dots(name, at);
+    if (level === null) {
+      expect(found).toHaveLength(0);
+    } else {
+      expect(found).toHaveLength(1);
+      expect(found[0]?.getAttribute("data-temperature")).toBe(level);
+      expect(found[0]?.getAttribute("data-band")).toBe(band);
+    }
+    expect(cell(name, at).className).not.toMatch(/cs-cov-(warm|hot)/);
+    expect(cell(name, at).textContent).not.toMatch(/\b(warm|hot)\b/i);
+  }
+  expect(cell("Issuer D", 4).textContent).toContain("–");
 });
 
 it("fits a line over five issuers, labelled computed, with R2 0.81 and the point 100bps below", async () => {
@@ -276,7 +297,8 @@ it("fits a line over five issuers, labelled computed, with R2 0.81 and the point
   const ys = ["100", "300", "200", "400", "500"];
   serve(build(xs.map((x, i) => ({ key: `p${x}`, net: x, dm: { text: ys[i] ?? "" } }))));
   render(<Coverage />);
-  fireEvent.click(await screen.findByRole("button", { name: "Scatter" }));
+  // G-24: no view buttons; the scatter card is on the page.
+  await screen.findByRole("region", { name: "Scatter against DM" });
   expect(screen.queryByText(/fitted line, computed/)).toBeNull();
   fireEvent.click(screen.getByRole("checkbox", { name: "Fitted line" }));
   const label = screen.getByText(/fitted line, computed/).parentElement?.textContent ?? "";
@@ -337,23 +359,49 @@ it("opens on the reply's group, shows its label and note, and names nobody left 
   };
   serve(data);
   render(<Coverage />);
-  await screen.findByRole("link", { name: "Issuer A" });
-  const select = screen.getByRole<HTMLSelectElement>("combobox", { name: "Period group" });
-  expect(select.selectedOptions[0]?.textContent).toBe("LTM · Q3-24 (7 issuers)");
+  await rowOf("Issuer A");
+  // G-24: the period group is a SelectMenu button, not a combobox.
+  expect(screen.getByRole("button", { name: /Period group/ })).toHaveTextContent(
+    "LTM · Q3-24 (7 issuers)",
+  );
   expect(screen.getByText("ends Jul-24 to Sep-24")).toBeTruthy();
   expect(screen.queryByText(/Issuer Z/)).toBeNull();
   expect(document.body.textContent).not.toMatch(/left out|end date not stated/i);
+  // negative checks stay page-wide: an issuer filtered out must appear nowhere, Trend card included (G-24)
   expect(screen.queryByRole("link", { name: "Issuer B" })).toBeNull();
+  // O-32: the one issuer with no end date is named only on request.
+  const noEnd = screen.getByRole("button", { name: "1 with no end date" });
+  act(() => {
+    noEnd.focus();
+  });
+  fireEvent.click(noEnd);
+  const dialog = await screen.findByRole("dialog", { name: "Issuers with no end date" });
+  expect(
+    within(dialog)
+      .getAllByRole("listitem")
+      .map((item) => item.textContent),
+  ).toEqual(["Issuer Z"]);
 });
 
-it("never draws the forbidden words on any view", async () => {
+// G-24 (§5.5, page:349): no views to click; the words are checked over the whole page, at rest and with
+// each card expanded and Detailed in turn (K4-12).
+it("never draws the forbidden words on any card, at rest, expanded or Detailed", async () => {
   serve(build([{ key: "a", net: "6.53", cover: "2.00", dm: { text: "100" } }]));
   render(<Coverage />);
-  await screen.findByRole("link", { name: "Issuer A" });
+  await rowOf("Issuer A");
+  fireEvent.click(screen.getByRole("button", { name: "Open Issuer A panel" }));
+  await screen.findByRole("region", { name: "Quartiles and peers" });
   const words = /\b(score|weight|cheap|rich|attractive|improving|deteriorating|recommendation)\b/i;
-  for (const view of ["Grid", "Scatter", "Trend"]) {
-    fireEvent.click(screen.getByRole("button", { name: view }));
+  expect(document.body.textContent).not.toMatch(words);
+  for (const title of ["Scatter against DM", "Quartiles and peers", "Trend"]) {
+    fireEvent.click(screen.getByRole("button", { name: `Expand ${title}` }));
+    fireEvent.click(
+      within(screen.getByRole("radiogroup", { name: `${title} depth` })).getByRole("radio", {
+        name: "Detailed",
+      }),
+    );
     expect(document.body.textContent).not.toMatch(words);
+    fireEvent.click(screen.getByRole("button", { name: `Collapse ${title}` }));
   }
 });
 
@@ -386,7 +434,9 @@ it("opens on ?issuer= with the panel open, in a group that holds the issuer", as
   serve(data);
   window.history.replaceState(null, "", "/coverage?issuer=b");
   render(<Coverage />);
-  expect(await screen.findByRole("complementary", { name: "Issuer B panel" })).toBeTruthy();
+  // G-24, K2-10: the panel is the card region "Quartiles and peers", its heading level 3.
+  const panel = await screen.findByRole("region", { name: "Quartiles and peers" });
+  expect(within(panel).getByRole("heading", { level: 3, name: "Issuer B" })).toBeTruthy();
 });
 
 it("says there are no saved screens when the service has none, and lists chips when it does", async () => {
@@ -446,8 +496,16 @@ it("sums cash and undrawn facilities as computed liquidity; a missing figure or 
   expect((await liquidity("Issuer A"))?.querySelector("[title]")?.getAttribute("title")).toContain(
     "cash $300m + undrawn committed facilities $450m, computed",
   );
-  expect((await liquidity("Issuer B"))?.textContent).toBe("–");
-  expect((await liquidity("Issuer C"))?.textContent).toBe("–");
+  // T5-L2 (§1.9.6 item 4): a dash plus a source control naming the gap.
+  for (const name of ["Issuer B", "Issuer C"]) {
+    const gap = (await liquidity(name)) as HTMLElement;
+    expect(gap.textContent).toContain("–");
+    // Q-L1 (T5-L2): the dash is the aria-hidden mark, no money symbol, and one source control.
+    expect(gap.querySelector('[aria-hidden="true"]')?.textContent).toBe("–");
+    expect(gap.textContent).not.toContain("$");
+    expect(within(gap).getAllByRole("button")).toHaveLength(1);
+    expect(within(gap).getByRole("button", { name: "Sources · 1 gap" })).toBeTruthy();
+  }
 });
 
 it("writes the market read month from a fixed three-letter list, so September is Sep", async () => {

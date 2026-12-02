@@ -53,7 +53,12 @@ describe("headroom", () => {
     const t = row("4.5", { direction: "Passes below" });
     expect(headroom(t, row("3.2", { unit: "USD millions" }))).toBeNull();
     expect(headroom(t, row("n/a", { at: null }))).toBeNull();
-    expect(headroom(row("4.5", { at: null, text: "Not supplied", direction: "Passes below" }), row("3.2"))).toBeNull();
+    expect(
+      headroom(
+        row("4.5", { at: null, text: "Not supplied", direction: "Passes below" }),
+        row("3.2"),
+      ),
+    ).toBeNull();
     expect(headroom(row("4.5"), row("3.2"))).toBeNull();
     expect(headroom(row("4.5", { direction: "Within" }), row("3.2"))).toBeNull();
     expect(headroom(t, row("3.2", { direction: "Passes above" }))).toBeNull();
@@ -88,7 +93,11 @@ describe("typed field directions (R15-13)", () => {
     expect(verdict("cp-2h/coverage-data/notches-to-next-trigger", "4", "1")).toBe("better");
     expect(verdict("cp-1/coverage-data/tightest-test-headroom", "4", "1")).toBeNull();
     expect(
-      changeTrend("cp-2/coverage-data/interest-cover", { value: "4", period: "2025-04-30" }, { value: "3", period: "2024-04-30" })?.word,
+      changeTrend(
+        "cp-2/coverage-data/interest-cover",
+        { value: "4", period: "2025-04-30" },
+        { value: "3", period: "2024-04-30" },
+      )?.word,
     ).toBe("up");
   });
   it("judges a typed field and leaves cash and others without a direction", () => {
@@ -140,7 +149,10 @@ describe("trend reads the written period labels (R15-15)", () => {
     expect(changeTrend("constructor", at("5", "FY2024"), at("4", "FY2023"))?.word).toBe("up");
   });
   it("a typed field named by its reply id maps back to its base name exactly", () => {
-    expect(changeTrend("cp-1/coverage-data/net-leverage", at("3.0", "FY2024"), at("3.5", "FY2023"))?.word).toBe("better");
+    expect(
+      changeTrend("cp-1/coverage-data/net-leverage", at("3.0", "FY2024"), at("3.5", "FY2023"))
+        ?.word,
+    ).toBe("better");
     expect(verdict("cp-1/coverage-data/interest-cover", "4", "1")).toBe("better");
     expect(verdict("cp-1/coverage-data/net-leverages", "4", "1")).toBeNull();
     expect(verdict("cp-1/other-group/net-leverage", "4", "1")).toBeNull();

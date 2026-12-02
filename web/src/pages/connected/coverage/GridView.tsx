@@ -1,27 +1,31 @@
 import { useMemo } from "react";
 import { ChevronRight } from "@untitledui/icons";
+import { DataTable, type DataTableColumn } from "@/components/application/table/data-table";
+import { DeltaBadge } from "@/components/kit/DeltaBadge";
+import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
+import { MissingValue } from "@/components/gap/MissingValue";
 import { displayNumber } from "@/utils/displayNumber";
 import { compareDecimal, readDecimal } from "@/utils/decimalText";
-import { cx } from "@/utils/cx";
+import { columnHelp } from "./columnHelp";
 import { AgencyMark } from "./AgencyMark";
-import { scrollClear } from "./scrollClear";
+import { TemperatureDot } from "./TemperatureDot";
 import {
   agencyOf,
+  columnLabel,
   columnStats,
+  deltaTone,
   dmMark,
   LIQUIDITY,
   missingWhy,
   RUN_START,
   ratingOf,
   shownIn,
-  temperature,
+  temperatureOf,
   type Column,
   type ColumnStats,
   type Reply,
   type Row,
-  type Shown,
 } from "./model";
-import { columnLabel } from "./model";
 
 export type Sort = { field: string; dir: "asc" | "desc" } | null;
 
@@ -43,9 +47,20 @@ const MARK = { above: "△", below: "▽", at: "○" } as const;
  * Where a figure sits against the group median: a mark and its words, computed. Only for a row whose
  * figure is one of the cohort's members (R16-8): a figure in another unit is not compared.
  */
-function Position({ row, value, group, unit }: { row: Row; value: string; group: ColumnStats | undefined; unit: string }) {
+function Position({
+  row,
+  value,
+  group,
+  unit,
+}: {
+  row: Row;
+  value: string;
+  group: ColumnStats | undefined;
+  unit: string;
+}) {
   const median = group?.stats?.median;
-  if (median === undefined || !group?.members.some((member) => member.issuer === row.issuer.key)) return null;
+  if (median === undefined || !group?.members.some((member) => member.issuer === row.issuer.key))
+    return null;
   const [v, m] = [readDecimal(value), readDecimal(median)];
   if (!v || !m) return null;
   const where = compareDecimal(v, m);
@@ -59,9 +74,6 @@ function Position({ row, value, group, unit }: { row: Row; value: string; group:
   );
 }
 
-/** The column header says "YoY"; the cell keeps it for screen readers only (R16-24). */
-const YEAR_ON_YEAR = / YoY$/u;
-
 /** A figure that is not there, with the one reason the grid and the panel give (R16-19). */
 function Missing({ why }: { why: string }) {
   return (
@@ -71,8 +83,8 @@ function Missing({ why }: { why: string }) {
   );
 }
 
-const TEMP_WORD = { warm: "warm", hot: "hot" } as const;
-type Temperature = ReturnType<typeof temperature>;
+/** The panel's own sentence for a computed Liquidity that has no figure (T5-L2). */
+const NO_LIQUIDITY = "No figure in this period group.";
 
 export function GridView({ data, rows, columns, sort, onSort, selected, onSelect }: Props) {
   const stats = useMemo(
@@ -80,31 +92,28 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
     [columns, rows],
   );
 
-  // One read per cell: the drawn value and its temperature serve both the cell's class and its content.
-  const cell = (row: Row, column: Column, shown: Shown, temp: Temperature) => {
-    const run = row.issuer.runs[0];
+  const cell = (row: Row, column: Column) => {
+    const shown = shownIn(data, row, column);
     if (column.field && !shown.cell) {
       return <Missing why={missingWhy(data, row, column.field)} />;
     }
     if (column.id === "issuer") {
       // R16-34: the open-panel control sits in this pinned cell, so handing focus back to it never scrolls the grid sideways.
+      const run = row.issuer.runs[0];
       const on = selected === row.issuer.key;
       return (
-        <div className="flex items-center justify-between gap-2">
-          <span className="min-w-0">
+        <div className="-my-1 flex h-8 w-48 items-center justify-between gap-2">
+          <span className="min-w-0 flex-1">
             {run ? (
               <a
                 href={`/report/${encodeURIComponent(run.folder)}`}
                 title={row.issuer.name}
-                className="font-medium text-text-link hover:underline"
-                onClick={(event) => {
-                  event.stopPropagation();
-                }}
+                className="inline-flex min-h-8 min-w-8 max-w-full items-center font-medium text-text-link hover:underline"
               >
-                <span className="cs-cov-clamp">{row.issuer.name}</span>
+                <span className="truncate">{row.issuer.name}</span>
               </a>
             ) : (
-              row.issuer.name
+              <span className="block truncate">{row.issuer.name}</span>
             )}
           </span>
           <button
@@ -113,14 +122,20 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
             aria-label={`Open ${row.issuer.name} panel`}
             aria-pressed={on}
             data-open-panel={row.issuer.key}
-            onClick={(event) => {
-              event.stopPropagation();
+            onClick={() => {
               onSelect(row.issuer.key);
             }}
           >
             <ChevronRight className="size-4" aria-hidden="true" />
           </button>
         </div>
+      );
+    }
+    if (column.id === "sector") {
+      return (
+        <span className="block max-w-[180px] truncate" title={row.issuer.sector ?? undefined}>
+          {shown.text}
+        </span>
       );
     }
     if (column.id === "rating") {
@@ -140,7 +155,7 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
     }
     if (column.agency) {
       const found = agencyOf(ratingOf(data, row.issuer.key), column.agency);
-      return found ? <AgencyMark item={found} stacked /> : "–";
+      return found ? <AgencyMark item={found} /> : "–";
     }
     if (column.measure === "dm") {
       // R16-35: where no mark is drawn the cell says why, as the panel does.
@@ -151,7 +166,9 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
           {why && <span className="sr-only">{why}</span>}
           {place && (
             <span className="cs-cov-position" title={place.text}>
-              <span aria-hidden="true">{MARK[place.sign > 0 ? "above" : place.sign < 0 ? "below" : "at"]}</span>
+              <span aria-hidden="true">
+                {MARK[place.sign > 0 ? "above" : place.sign < 0 ? "below" : "at"]}
+              </span>
               <span className="sr-only">{place.text}</span>
             </span>
           )}
@@ -161,53 +178,73 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
     if (column.delta) {
       const found = shown.delta;
       if (!found) return "–";
-      const { word } = found.trend;
-      const tone = word === "better" ? "text-better-mark" : word === "worse" ? "text-worse-mark" : "text-text-secondary";
-      const arrow = found.change.startsWith("-") ? "▼" : found.change === "0" ? "●" : "▲";
       return (
-        <span
-          className={cx("inline-flex items-baseline justify-end gap-1.5", tone)}
-          title={`${word}; ${found.computedFrom}`}
-        >
-          <span aria-hidden="true">{arrow}</span>
-          {found.text.replace(YEAR_ON_YEAR, "")}
-          <span className="sr-only"> YoY</span>
+        <span className="inline-flex items-center justify-end gap-1.5" title={found.computedFrom}>
+          <DeltaBadge
+            {...deltaBadgeProps({
+              text: found.text,
+              sign: found.sign,
+              tone: deltaTone(column.delta, found),
+            })}
+          />
           <sup className="cs-cov-c">
             c<span className="sr-only"> {found.computedFrom}</span>
           </sup>
-          <span className="sr-only">, {word}</span>
         </span>
       );
     }
     if (column.id === LIQUIDITY) {
       return shown.value === null ? (
-        "–"
+        <MissingValue
+          subject={`${row.issuer.name} · ${column.label}`}
+          reason={NO_LIQUIDITY}
+          className="-my-1 justify-end text-text-small-strong"
+        />
       ) : (
         <span className="inline-flex items-baseline justify-end gap-1.5" title={shown.computedFrom}>
           {shown.text}
           <sup className="cs-cov-c">
             c<span className="sr-only"> computed: {shown.computedFrom}</span>
           </sup>
-          <Position row={row} value={shown.value} group={stats.get(column.id) ?? undefined} unit={shown.unit ?? ""} />
+          <Position
+            row={row}
+            value={shown.value}
+            group={stats.get(column.id) ?? undefined}
+            unit={shown.unit ?? ""}
+          />
         </span>
       );
     }
     if (column.field && column.numeric) {
       if (shown.value === null) return <Missing why={missingWhy(data, row, column.field)} />;
+      const mark = temperatureOf(shown.cell ?? null, column.fieldLabel ?? "", data.market);
       return (
-        <span className="inline-flex items-baseline justify-end gap-1.5">
-          {temp !== "none" && <span className="cs-cov-temp">{TEMP_WORD[temp]}</span>}
+        <span className="inline-flex items-center justify-end gap-1.5">
+          {mark && <TemperatureDot mark={mark} />}
           {shown.text}
-          <Position row={row} value={shown.value} group={stats.get(column.id) ?? undefined} unit={shown.cell?.unit ?? ""} />
+          <Position
+            row={row}
+            value={shown.value}
+            group={stats.get(column.id) ?? undefined}
+            unit={shown.cell?.unit ?? ""}
+          />
         </span>
       );
     }
     if (column.id === "news") {
-      const entry = data.news && Object.hasOwn(data.news, row.issuer.key) ? data.news[row.issuer.key] : undefined;
+      const entry =
+        data.news && Object.hasOwn(data.news, row.issuer.key)
+          ? data.news[row.issuer.key]
+          : undefined;
       // R16-29 / R16-33: a Signal store failure is not "no linked issuer"; the cell says "unavailable".
       if (!entry && data.newsError)
         return (
-          <span role="img" title={data.newsError} aria-label={data.newsError} className="text-text-tertiary">
+          <span
+            role="img"
+            title={data.newsError}
+            aria-label={data.newsError}
+            className="text-text-small-strong"
+          >
             unavailable
           </span>
         );
@@ -223,81 +260,49 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
     return shown.text;
   };
 
+  const tableColumns: DataTableColumn<Row>[] = columns.map((column) => ({
+    key: column.id,
+    header: columnLabel(column),
+    numeric: column.numeric,
+    sortable: true,
+    pinned: column.id === "issuer",
+    // S6-Q11 / S6-Q27: the heading is the tooltip trigger; its words are the heading's description.
+    help: columnHelp(column, data.market) ?? undefined,
+    // §3.2 / R16-24: one line in every cell. The issuer cell alone truncates, by design.
+    cell: (row) => {
+      const drawn = cell(row, column);
+      // An empty output (the cell never returns null) goes back raw: DataTable's isMissing draws the dash for it, never a blank.
+      if (column.id === "issuer" || drawn === "") return drawn;
+      return <span className="whitespace-nowrap [&>span]:flex-nowrap">{drawn}</span>;
+    },
+  }));
+
   return (
     <div
-      className="cs-cov-table-wrap"
+      className="cs-cov-table-wrap min-h-0 flex-1"
       role="region"
       aria-label="Coverage grid"
+      data-pin="first-column"
       // The box scrolls sideways: it is named and reachable from the keyboard (DESIGN.md render check).
       // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
       tabIndex={0}
-      onFocus={scrollClear}
     >
-      <table className="cs-cov-table">
-        <thead>
-          <tr>
-            {columns.map((column) => {
-              const on = sort?.field === column.id;
-              return (
-                <th
-                  key={column.id}
-                  scope="col"
-                  aria-sort={on ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
-                  className={cx(column.numeric && "text-right", column.id === "issuer" && "cs-cov-name")}
-                >
-                  <button
-                    type="button"
-                    className="cs-cov-sort"
-                    onClick={() => {
-                      onSort(column.id);
-                    }}
-                  >
-                    {columnLabel(column)}
-                    <span aria-hidden="true">{on ? (sort.dir === "asc" ? " ↑" : " ↓") : ""}</span>
-                  </button>
-                </th>
-              );
-            })}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => {
-            const on = selected === row.issuer.key;
-            return (
-              <tr
-                key={row.issuer.key}
-                data-selected={on || undefined}
-                className={cx("cursor-pointer", on && "bg-surface-selected")}
-                onClick={() => {
-                  onSelect(row.issuer.key);
-                }}
-              >
-                {columns.map((column) => {
-                  const shown = shownIn(data, row, column);
-                  const tint = column.field && column.numeric
-                    ? temperature(shown.cell ?? null, column.fieldLabel ?? "", data.market)
-                    : "none";
-                  return (
-                    <td
-                      key={column.id}
-                      title={column.id === "sector" ? row.issuer.sector ?? undefined : undefined}
-                      className={cx(
-                        column.id === "sector" && "cs-cov-clip",
-                        column.id === "issuer" && "cs-cov-name",
-                        column.numeric && "text-right tabular-nums",
-                        tint === "warm" && "cs-cov-warm",
-                        tint === "hot" && "cs-cov-hot",
-                      )}
-                    >
-                      {cell(row, column, shown, tint)}
-                    </td>
-                  );
-                })}
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+      <DataTable
+        label="Issuer table"
+        columns={tableColumns}
+        rows={rows}
+        rowId={(row) => row.issuer.key}
+        rowHeight={32}
+        stickyHeader
+        sort={
+          sort
+            ? { column: sort.field, direction: sort.dir === "asc" ? "ascending" : "descending" }
+            : null
+        }
+        onSortChange={(next) => {
+          onSort(next.column);
+        }}
+      />
     </div>
   );
 }

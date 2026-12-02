@@ -2219,20 +2219,17 @@ async function checkBrowserRun(context, service, workspace, channel, brand) {
 }
 
 /**
- * The current Coverage page once a run is published: the View group offers Grid, Scatter and Trend, the
- * grid shows an issuer row, and opening a row's panel shows that issuer's heading.
+ * The current Coverage page once a run is published: no View group (the page is one bento grid), the
+ * region "Coverage grid" shows an issuer row, and opening a row's panel shows that issuer's level-3
+ * heading in the card "Quartiles and peers".
  */
 export async function checkCoverageDashboard(page) {
-  const views = await page
-    .getByRole("group", { name: "View", exact: true })
-    .getByRole("button")
-    .allTextContents();
-  assert.deepEqual(
-    views,
-    ["Grid", "Scatter", "Trend"],
-    "the View group offers Grid, Scatter and Trend",
-  );
-  const rows = await page.locator("table.cs-cov-table tbody tr").count();
+  const views = await page.getByRole("group", { name: "View", exact: true }).count();
+  assert.equal(views, 0, "the page offers no View group");
+  const rows = await page
+    .getByRole("region", { name: "Coverage grid", exact: true })
+    .locator("tbody tr")
+    .count();
   assert.ok(rows >= 1, "the grid shows at least one issuer row");
   const opener = page.locator("[data-open-panel]").first();
   const label = await opener.getAttribute("aria-label");
@@ -2240,10 +2237,10 @@ export async function checkCoverageDashboard(page) {
   assert.ok(panel, `a row's open button names its issuer (${String(label)})`);
   await opener.click();
   await page
-    .locator("aside.cs-cov-panel")
-    .getByRole("heading", { level: 2, name: panel })
+    .getByRole("region", { name: "Quartiles and peers", exact: true })
+    .getByRole("heading", { level: 3, name: panel })
     .waitFor();
-  return { views, rows, panel };
+  return { rows, panel };
 }
 
 async function checkCoveragePage(page, endpoint, channel) {
@@ -2265,15 +2262,13 @@ async function checkCoveragePage(page, endpoint, channel) {
   assert.ok(Object.keys(manifest.built_bundles).some((bundle) => bundle.endsWith(".js")));
   const outcome = {
     issuers: data?.issuers?.length ?? 0,
-    current_views: [],
     source_manifest: manifest,
   };
   if (outcome.issuers === 0) {
     await page.getByText("No published runs yet", { exact: true }).waitFor();
     outcome.state = "empty";
   } else {
-    const { views, rows, panel } = await checkCoverageDashboard(page);
-    outcome.current_views = views;
+    const { rows, panel } = await checkCoverageDashboard(page);
     outcome.grid_rows = rows;
     outcome.panel_heading = panel;
     outcome.state = "dashboard";
