@@ -726,10 +726,12 @@ def _verify_output_content(
         EOFError,
         RuntimeError,
     ) as error:
+        reason = "refreshed workbook failed OOXML inspection"
         if isinstance(error, _OverLimit):
-            return None, f"refreshed workbook failed OOXML inspection: {error}", (), ()
-        _LOG.warning("Refreshed workbook failed OOXML inspection: %s", error, exc_info=error)
-        return None, "refreshed workbook failed OOXML inspection", (), ()
+            reason = f"{reason}: {error}"
+        else:
+            _LOG.warning("Refreshed workbook failed OOXML inspection: %s", error, exc_info=error)
+        return None, reason, (), ()
     if not rv_headers:
         return None, "refreshed workbook has no Sector RV sheet", (), ()
     fatal, unresolved, resolved = _scan_refreshed_spans(extraction, rv_headers)

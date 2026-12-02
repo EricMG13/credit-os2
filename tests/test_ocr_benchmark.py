@@ -594,11 +594,11 @@ def test_run_repo_checks_on_handoffs_passes_bytes_upstream(
 
 
 @pytest.mark.parametrize(
-    ("instructions", "retained", "expected"),
+    ("instructions", "expected"),
     [
-        ("Note.\n\nPeriod columns contract G28 v1. Write quarterly columns.", True, True),
-        ("Instructions without the period columns pin.", True, False),
-        (None, False, False),  # no retained request: today's behaviour, the pin is not assumed
+        ("Note.\n\nPeriod columns contract G28 v1. Write quarterly columns.", True),
+        ("Instructions without the period columns pin.", False),
+        (None, False),  # no retained request: today's behaviour, the pin is not assumed
     ],
 )
 def test_cp1b_record_carries_the_pin_its_request_held(
@@ -606,7 +606,6 @@ def test_cp1b_record_carries_the_pin_its_request_held(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     instructions: str | None,
-    retained: bool,
     expected: bool,
 ) -> None:
     run_dir = tmp_path / "run_pin"
@@ -615,6 +614,7 @@ def test_cp1b_record_carries_the_pin_its_request_held(
     req_dir.mkdir(parents=True, exist_ok=True)
     (req_dir / "1.response.md").write_text("# CP-1B\n\n## Findings\nOK\n", encoding="utf-8")
     (req_dir / "1.review.json").write_text(json.dumps({"issues": []}), encoding="utf-8")
+    retained = instructions is not None
     if retained:
         (req_dir / "1.request.json").write_text(
             json.dumps({"instructions": instructions}), encoding="utf-8"

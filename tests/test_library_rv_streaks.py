@@ -19,9 +19,7 @@ LOGGER = "react_frontend.library_cards"
 
 def _infos(caplog: pytest.LogCaptureFixture) -> list[str]:
     return [
-        r.getMessage()
-        for r in caplog.records
-        if r.name == LOGGER and r.levelno == logging.INFO
+        r.getMessage() for r in caplog.records if r.name == LOGGER and r.levelno == logging.INFO
     ]
 
 

@@ -965,7 +965,7 @@ def _period_pin(run_dir: Path, handoff_path: str, module: str) -> bool:
     """Whether the request that produced a handoff carried the period columns pin (G-28), as
     `owners/cpos.py` derives it from the task's instructions. The instructions are read from the
     attempt's retained `<n>.request.json` beside the response. Without that file the pin is not
-    assumed: False (this tool's behaviour before the pin was read), and one line names the module."""
+    assumed: False (this tool's behaviour before the pin was read), and a line names the module."""
     response = run_dir / handoff_path
     request = response.with_name(response.name.replace(".response.md", ".request.json"))
     instructions = _load_json_dict(request).get("instructions") if request.is_file() else None
