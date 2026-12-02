@@ -36,7 +36,8 @@ const snapshot = {
   chips: {},
 } as unknown as Snapshot;
 
-// S2 answer key T14 (O-25): the current tab's underline is text-primary, not blue.
+// S2 answer key T14 (O-25, REVISED G-27): the current tab's underline is pastel-blue-ink, not
+// saturated action blue and not text-primary.
 async function nav() {
   window.history.replaceState(null, "", "/#modules");
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(snapshot)));
@@ -45,10 +46,11 @@ async function nav() {
   return within(bar);
 }
 
-it("underlines the current tab in text-primary, not action blue", async () => {
+it("underlines the current tab in pastel-blue-ink", async () => {
   const bar = await nav();
   const current = bar.getAllByRole("link").filter((l) => l.getAttribute("aria-current") === "page");
   expect(current).toHaveLength(1);
-  expect(current[0]?.classList.contains("border-text-primary")).toBe(true);
+  expect(current[0]?.classList.contains("border-pastel-blue-ink")).toBe(true);
   expect(current[0]?.classList.contains("border-action")).toBe(false);
+  expect(current[0]?.classList.contains("border-text-primary")).toBe(false);
 });
