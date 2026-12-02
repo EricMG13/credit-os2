@@ -205,7 +205,7 @@ export function KeyValues({
       {items.map(({ key, value }) => (
         <div key={key} className="contents">
           <dt className="wrap-anywhere text-text-tertiary">{key}</dt>
-          <dd className={cx("wrap-anywhere text-text-secondary", stacked && "mb-1.5 last:mb-0")}>
+          <dd className={cx("wrap-anywhere text-text-small-strong", stacked && "mb-1.5 last:mb-0")}>
             {value}
           </dd>
         </div>
