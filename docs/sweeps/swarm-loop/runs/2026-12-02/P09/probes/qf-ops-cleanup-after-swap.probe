@@ -1,0 +1,28 @@
+"""update_library.publish: the new library is installed, then removing the staging folder (which
+after an exchange holds the PREVIOUS library) fails. The failure branch of the same finally logs a
+warning and returns; the success branch propagates, so a completed publication ends in a traceback
+(and `main` never prints 'Published ...'). Expected (internal consistency, code-only): the same
+cleanup failure is handled the same way in both branches: publish returns the new Library."""
+import sys, tempfile
+from pathlib import Path
+from deploy_workflow import update_library as ul
+
+ws = Path(tempfile.mkdtemp(prefix="qf-ops-")) / "ws"
+(ws / "runs").mkdir(parents=True)
+ul.publish(ws)  # first publication: library/ now exists
+real = ul.remove_folder
+def flaky(folder):
+    if Path(folder).name.startswith(".library-new-"):
+        raise PermissionError(13, "simulated cleanup failure", str(folder))
+    return real(folder)
+ul.remove_folder = flaky
+try:
+    ul.publish(ws)
+    print("publish returned; cleanup failure was handled")
+    rc = 0
+except OSError as e:
+    print(f"actual: publish raised {type(e).__name__} after the new library was installed: {e}")
+    print("expected: publish returns the new Library and logs the leftover staging folder")
+    rc = 1
+print("library installed:", (ws / "library" / "data.js").is_file())
+sys.exit(rc)

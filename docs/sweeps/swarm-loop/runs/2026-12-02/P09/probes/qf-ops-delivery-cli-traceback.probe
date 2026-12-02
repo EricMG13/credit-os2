@@ -1,0 +1,18 @@
+"""handoff_delivery CLI on reachable bad input (missing manifest file, manifest that is not a
+valid manifest). Expected: a one-line refusal and a non-zero exit, as update_library.main gives for
+a Refused (SystemExit(message)); actual: a Python traceback (code-only crash finding)."""
+import subprocess, sys, tempfile
+from pathlib import Path
+
+work = Path(tempfile.mkdtemp(prefix="qf-ops-"))
+(work / "empty.json").write_text("{}")
+bad = 0
+for label, manifest in (("missing", work / "nope.json"), ("invalid", work / "empty.json")):
+    r = subprocess.run(
+        [sys.executable, "-m", "deploy_workflow.handoff_delivery", "--manifest", str(manifest),
+         "--output", str(work / f"out-{label}")], capture_output=True, text=True)
+    tb = "Traceback" in r.stderr
+    print(f"{label}: rc={r.returncode} traceback={tb} last line: {r.stderr.strip().splitlines()[-1:]}")
+    bad += tb
+print("expected: rc != 0 and no traceback for both")
+sys.exit(1 if bad else 0)
