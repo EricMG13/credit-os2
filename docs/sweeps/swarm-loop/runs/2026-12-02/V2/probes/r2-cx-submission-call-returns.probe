@@ -1,0 +1,16 @@
+"""Probe r2-cx-submission-call-returns: ruff-gate PLR0911 on src/deploy_vii/live/submission.py must be absent (_Prefill.__call__ 9 returns). Writes nothing."""
+import json, subprocess, sys
+
+FILES = "src/deploy_vii/live/submission.py".split(",")
+CODES = "PLR0911".split(",")
+out = subprocess.run(
+    ["uv", "run", "ruff", "check", "--config", "tools/ruff-gate.toml", "--no-cache",
+     "--output-format", "json", *FILES],
+    capture_output=True, text=True, timeout=120,
+)
+hits = [f"{d['filename'].split('src/')[-1]}:{d['location']['row']} {d['code']}"
+        for d in json.loads(out.stdout or "[]") if d["code"] in CODES]
+if hits:
+    print("PRESENT (_Prefill.__call__ 9 returns):", *hits, sep="\n  ")
+    sys.exit(1)
+print("ok: none")

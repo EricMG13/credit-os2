@@ -1,0 +1,16 @@
+"""Probe r2-cx-format-residue: ruff-gate ISC004,I001 on src/deploy_vii/live/context.py,src/deploy_vii/execution.py must be absent (implicit concat and import order). Writes nothing."""
+import json, subprocess, sys
+
+FILES = "src/deploy_vii/live/context.py,src/deploy_vii/execution.py".split(",")
+CODES = "ISC004,I001".split(",")
+out = subprocess.run(
+    ["uv", "run", "ruff", "check", "--config", "tools/ruff-gate.toml", "--no-cache",
+     "--output-format", "json", *FILES],
+    capture_output=True, text=True, timeout=120,
+)
+hits = [f"{d['filename'].split('src/')[-1]}:{d['location']['row']} {d['code']}"
+        for d in json.loads(out.stdout or "[]") if d["code"] in CODES]
+if hits:
+    print("PRESENT (implicit concat and import order):", *hits, sep="\n  ")
+    sys.exit(1)
+print("ok: none")

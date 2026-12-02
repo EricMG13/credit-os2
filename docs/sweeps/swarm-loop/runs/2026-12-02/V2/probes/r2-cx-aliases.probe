@@ -1,0 +1,17 @@
+"""Probe r2-cx-aliases: `import X as X` for names no other module reads from live.context/schema."""
+import pathlib
+import re
+import sys
+
+UNCONSUMED = {"FULL", "NARRATIVE_EVIDENCE", "READINESS_INPUTS", "PREFILLED_MARKER",
+              "DECIMAL_MARKER", "PREFIXED_ENUM_MARKER"}
+hits = []
+for f in ("src/deploy_vii/live/context.py", "src/deploy_vii/live/schema.py"):
+    for n, line in enumerate(pathlib.Path(f).read_text().splitlines(), 1):
+        m = re.search(r"import (\w+) as \1\b", line)
+        if m and m.group(1) in UNCONSUMED:
+            hits.append(f"{f}:{n} {line.strip()}")
+if hits:
+    print("PRESENT (redundant re-export aliases, no consumer outside the module):", *hits, sep="\n  ")
+    sys.exit(1)
+print("ok: none")
