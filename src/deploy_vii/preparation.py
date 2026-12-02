@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import logging
+import lzma
 import posixpath
 import re
 import shutil
@@ -913,6 +914,16 @@ def _xlsx_content(raw: bytes, budget: WorkbookBudget | None) -> Extraction:  # n
         )
 
 
+def _xlsx_read(raw: bytes) -> Extraction:
+    """`xlsx_content`, with the one `OSError` zipfile raises for a damaged member read as damaged
+    input: `bz2` signals "Invalid data stream" as a bare `OSError`. Only this call is covered, so
+    an `OSError` from the PDF reader's own tools still stops the run."""
+    try:
+        return xlsx_content(raw)
+    except OSError as error:
+        raise BadZipFile(str(error)) from error
+
+
 def _error_name(error: Exception) -> str:
     """The class a limitation names: `ValueError` for a typed `WorkbookRefused`, so the text
     stays as it was before the refusals were typed."""
@@ -940,7 +951,7 @@ def prepare_source(request: SourceRequest, raw: bytes | None) -> Source:
         extraction = {
             "text/plain": text_content,
             "application/pdf": pdf_content,
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": xlsx_content,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": _xlsx_read,
         }[request.media_type](raw)
     # Damaged input in any of the three readers is an unreadable source, never a crash of the
     # whole pack: zlib.error, EOFError and RuntimeError (an encrypted member) come from zipfile,
@@ -952,6 +963,7 @@ def prepare_source(request: SourceRequest, raw: bytes | None) -> Source:
         DependencyError,
         BadZipFile,
         zlib.error,
+        lzma.LZMAError,
         EOFError,
         RuntimeError,
         ET.ParseError,

@@ -13,6 +13,7 @@ hidden), merged ranges as metadata. Numbers are `Decimal`s parsed from the store
 never floats.
 """
 
+import lzma
 import re
 import zlib
 from collections.abc import Mapping, Sequence
@@ -96,7 +97,9 @@ FIX: Mapping[str, str] = {
 }
 ECHO = 80  # characters of a cell value a message quotes
 # What `zipfile` raises for damaged members beyond `prepare_source`'s own refusals.
-DAMAGED = (zlib.error, EOFError, RuntimeError)
+# `lzma.LZMAError` is a damaged LZMA member; `OSError` is how `bz2` reports a damaged BZIP2 one
+# ("Invalid data stream"), and the call this guards reads bytes in memory, so it is nothing else.
+DAMAGED = (zlib.error, lzma.LZMAError, EOFError, RuntimeError, OSError)
 # Native XLSX coordinates: bound the lexeme before integer/column arithmetic.
 ADDRESS = re.compile(r"([A-Z]{1,3})([1-9][0-9]{0,6})")
 # A plain decimal with at most a two-digit exponent (as `portfolio.NUMBER`): `Decimal` reads every
