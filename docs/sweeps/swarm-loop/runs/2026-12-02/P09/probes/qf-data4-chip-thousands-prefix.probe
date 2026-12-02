@@ -1,0 +1,23 @@
+"""A numeric quote must not be found as the leading groups of a larger number: quote 165 is
+not '165,000'; quote 1,234 is not '1,234,567'. Oracle: docs/design/2026-11-09-module-report-spec.md
+('quote_found ... thousands separators tolerated ... Never fuzzier than that'); the code already
+refuses the same prefix with a decimal part ('165' vs '165.5') and with more digits."""
+import hashlib, json, sys, tempfile
+from pathlib import Path
+from deploy_workflow.credit_os_chips import chips_for_output
+
+CASES = [("165", "revenue 165,000 here"), ("1,234", "total 1,234,567 only"), ("5", "5,000 units")]
+bad = 0
+for quote, text in CASES:
+    run = Path(tempfile.mkdtemp()) / "run"
+    (run / "source-text").mkdir(parents=True)
+    raw = (json.dumps({"page": 1, "text": text}) + "\n").encode()
+    (run / "source-text" / "K.jsonl").write_bytes(raw)
+    inv = {"K": ("K.jsonl", hashlib.sha256(raw).hexdigest())}
+    sections = [{"heading": "H", "level": 3, "line": 1, "blocks": [{"type": "table", "line": 2,
+        "headers": ["Item", "Value", "Basis"],
+        "rows": [{"line": 4, "cells": ["a", quote, "K, page:1"]}]}]}]
+    (c,) = chips_for_output(run, "x/CP-1.md", "CP-1", sections, inv)["x/CP-1.md:4"]
+    print(f"quote {quote!r} page {text!r}: quote_found={c['quote_found']} match={c['match']!r} (expected False)")
+    bad += c["quote_found"] is True
+sys.exit(1 if bad else 0)

@@ -1,0 +1,13 @@
+"""changes.number() reads a bracketed zero as the negative zero '-0', which the pack then
+carries as a value (and CP-8 must print). The delivery rule is 'a bracketed zero is positive
+zero' (tests/test_markdown_delivery_literal.py C1R-3; P09-F29; AGENTS.md 'preserve ... genuine
+zeroes')."""
+import sys
+from deploy_workflow.changes import number
+
+bad = 0
+for cell, expected in (("(0)", "0"), ("(0.0)", "0.0"), ("(0.00x)", "0.00"), ("(0%)", "0")):
+    got = number(cell)
+    print(f"number({cell!r}) = {got!r} (expected {expected!r})")
+    bad += got != expected
+sys.exit(1 if bad else 0)
