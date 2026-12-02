@@ -185,8 +185,9 @@ def test_before_any_read_the_reason_is_no_rv_book_read(tmp_path: Path) -> None:
     from react_frontend.coverage_market import issuer_sectors
     from react_frontend.market import Options, RvDesk
 
+    book = build_rv_book(tmp_path / "never-read.xlsx")  # the path must exist to be configured
     desk = RvDesk(tmp_path / "root", Clock())
-    desk.configure(Options(str(tmp_path / "never-read.xlsx"), 60, True))  # enabled, never read
+    desk.configure(Options(str(book), 60, True))  # enabled, never read
     snapshot = desk.snapshot()
     assert snapshot.read_at is None
     found = issuer_sectors(snapshot, _identities())
