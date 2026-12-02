@@ -1,0 +1,11 @@
+"""Exits non-zero while cp5_integrity.validate_integrity exists with no caller in src/tests/proof."""
+import pathlib, re, sys
+hits = []
+for d in ("src", "tests", "proof"):
+    for p in pathlib.Path(d).rglob("*.py"):
+        for i, line in enumerate(p.read_text().splitlines(), 1):
+            if re.search(r"\bvalidate_integrity\b", line) and not line.lstrip().startswith("#"):
+                hits.append(f"{p}:{i}")
+callers = [h for h in hits if not h.endswith("cp5_integrity.py:767")]
+print(callers)
+sys.exit(1 if pathlib.Path("src/deploy_vii/cp5_integrity.py").read_text().count("def validate_integrity") and not callers else 0)
