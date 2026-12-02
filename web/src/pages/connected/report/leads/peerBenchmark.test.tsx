@@ -327,7 +327,9 @@ describe("PeerBenchmarkLead", () => {
 
   it("gives every figure one trace control and a table view, and no source reference", () => {
     render(<PeerBenchmarkLead {...leadProps(peers(PERCENT, MULTIPLES))} />);
-    expect(screen.getAllByRole("link", { name: /Source for peer range/ })).toHaveLength(2);
+    // G-8: the percent tile's note sits in its source pane, so its one control is a "Sources" button.
+    expect(screen.getAllByRole("button", { name: /^Sources/ })).toHaveLength(1);
+    expect(screen.getAllByRole("link", { name: /Source for peer range/ })).toHaveLength(1);
     const buttons = screen.getAllByRole("button", { name: /Table view/ });
     expect(buttons).toHaveLength(2);
     for (const button of buttons) fireEvent.click(button);

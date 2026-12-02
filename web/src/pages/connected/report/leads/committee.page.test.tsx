@@ -166,7 +166,10 @@ it("keeps action, sizing and the evidence-validation objection distinct in the T
   );
   await closePane();
   expect(stanceButton).toHaveFocus();
-  const limitations = inspect(screen.getByRole("button", { name: /4 limitations/i }));
+  // G-8: the limitations are read in the header's source icon, not in a button on the page.
+  const limitations = inspect(
+    region("Committee decision").getByRole("button", { name: /^Sources · \d+ gaps?$/ }),
+  );
   expect(limitations.getByText(/legal objection remains open/)).toBeVisible();
   expect(
     limitations.getByText(
@@ -176,8 +179,8 @@ it("keeps action, sizing and the evidence-validation objection distinct in the T
   await closePane();
 
   const findings = region("Findings");
+  // O-20: Key findings (lead-less) is drawn in full, so it has no summary to open
   for (const heading of [
-    "Key findings",
     "Contrary evidence and what would change the view",
     "Portfolio posture",
     "Committee challenge",

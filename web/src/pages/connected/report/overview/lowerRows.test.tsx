@@ -3,7 +3,6 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { OutputEntry, PublishedRun, Snapshot } from "../../publishedReport";
 import type { ReportView } from "../../reportView";
 import { DatesRow } from "./DatesRow";
-import { LimitsRow } from "./LimitsRow";
 
 const mocks = vi.hoisted(() => ({
   lines: [] as unknown[],
@@ -34,21 +33,6 @@ const entry = (module: string): OutputEntry => ({
   sections: [],
   selected: true,
 });
-const line = (
-  id: string,
-  name: string,
-  state: string,
-  text: string | null,
-  referenced = false,
-) => ({
-  id,
-  name,
-  state,
-  entry: entry(id),
-  text,
-  referenced,
-  line: text === null && !referenced ? null : 4,
-});
 const run = { folder: "run", asOf: "2025-03-31" } as PublishedRun;
 const snapshot = {} as Snapshot;
 const view = { lead: entry("CP-6"), entries: [] } as unknown as ReportView;
@@ -63,6 +47,7 @@ const event = (iso: string, name: string) => ({
   timingWithinRecordedPeriod: false,
 });
 
+// G-8: the "What this run could not do" tile is gone; its tests are replaced by LimitsRow.test.tsx.
 afterEach(() => {
   cleanup();
   mocks.lines = [];
@@ -70,55 +55,6 @@ afterEach(() => {
   mocks.calendar = [];
   mocks.gaps = [];
   mocks.upcoming = [];
-});
-
-it("groups limitations into one well per module and keeps the in-page anchor", () => {
-  mocks.limitations = [
-    {
-      id: "CP-2",
-      name: "Fundamental credit",
-      entry: entry("CP-2"),
-      text: "Two periods only.",
-      line: 7,
-    },
-    {
-      id: "CP-2",
-      name: "Fundamental credit",
-      entry: entry("CP-2"),
-      text: "See debt.xlsx.",
-      line: 8,
-    },
-    { id: "CP-3", name: "Security selection", entry: entry("CP-3"), text: "No yields.", line: 9 },
-  ];
-  mocks.lines = [
-    line("CP-4", "Legal & covenants", "Not assessable", "Not assessable: no document."),
-  ];
-  render(<LimitsRow {...props} />);
-  const tile = screen.getByRole("region", { name: "What this run could not do" });
-  const heading = within(tile).getByRole("heading", {
-    level: 3,
-    name: "What this run could not do",
-  });
-  expect(heading).toHaveAttribute("id", "overview-limitations");
-  expect(heading).toHaveAttribute("tabindex", "-1");
-  const wells = within(tile)
-    .getAllByRole("listitem")
-    .filter((li) => li.className.includes("border-dashed"));
-  expect(wells).toHaveLength(3);
-  expect(wells[0]).toHaveClass("border-warning-mark", "gap-hatch");
-  expect(wells[0]?.className).not.toMatch(/repeating-linear-gradient/);
-  for (const link of within(tile).getAllByRole("link", { name: /^(Legal|Fundamental|Security)/ }))
-    expect(link).toHaveClass("min-h-8", "max-[480px]:min-h-11");
-  expect(within(wells[0] as HTMLElement).getByText("Not assessable")).toBeInTheDocument();
-  expect(within(wells[1] as HTMLElement).getByText("2 recorded")).toBeInTheDocument();
-  expect(
-    within(tile).getByRole("link", { name: "Read this limitation in Evidence" }),
-  ).toBeInTheDocument();
-});
-
-it("says so when no limitation is listed", () => {
-  render(<LimitsRow {...props} />);
-  expect(screen.getByText(/No limitation is listed on this page for this run/)).toBeInTheDocument();
 });
 
 it("keeps the dates tile and its anchor for a run with no recorded dates, and says so", () => {
@@ -321,29 +257,6 @@ it("prints a date that is not a full date as the handoff states it", () => {
   expect(within(tile).getAllByText("2025-Q3").length).toBeGreaterThan(0);
   expect(within(tile).getAllByText("2026").length).toBeGreaterThan(0);
   expect(tile).not.toHaveTextContent(/1 July 2025|1 January 2026/);
-});
-
-it("draws the limitations as one list when every module recorded one, after the blocked wells", () => {
-  mocks.limitations = [
-    {
-      id: "CP-2",
-      name: "Fundamental credit",
-      entry: entry("CP-2"),
-      text: "Two periods only.",
-      line: 7,
-    },
-    { id: "CP-3", name: "Security selection", entry: entry("CP-3"), text: "No yields.", line: 9 },
-  ];
-  mocks.lines = [line("CP-4", "Legal & covenants", "Not assessable", "No document.")];
-  render(<LimitsRow {...props} />);
-  const tile = screen.getByRole("region", { name: "What this run could not do" });
-  expect(within(tile).queryAllByText(/recorded$/)).toHaveLength(0);
-  const list = within(tile).getByRole("list", { name: "Limitations by module" });
-  expect(list.children).toHaveLength(2);
-  expect(within(list).getByRole("link", { name: "Fundamental credit" })).toHaveAttribute(
-    "href",
-    "#modules/CP-2",
-  );
 });
 
 it("says how many recorded events could not be placed on the axis, beside the dated ones, and no more", () => {

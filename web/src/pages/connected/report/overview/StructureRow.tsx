@@ -357,7 +357,7 @@ function StackLabels({
               <Figure className="text-small font-medium">{figureText(row.amount.text)}</Figure>
             )}
           </span>
-          <span className="text-caption font-normal text-text-secondary">
+          <span className="text-caption font-normal text-text-small-strong">
             <StackDetail row={row} href={href} />
           </span>
         </li>

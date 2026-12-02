@@ -1,5 +1,5 @@
-import { AlertTriangle, Diamond01, FileSearch02, InfoCircle } from "@untitledui/icons";
-import { useContext, type ReactNode } from "react";
+import { AlertTriangle, FileSearch02, InfoCircle } from "@untitledui/icons";
+import { useContext, type ComponentProps, type ReactNode } from "react";
 import { Tooltip, TooltipTrigger } from "@/components/base/tooltip/tooltip";
 import { cx } from "@/utils/cx";
 import { RunContext } from "./RunContext";
@@ -57,16 +57,35 @@ export function TraceControl({
  */
 const TIP = "bottom right";
 
+/** The limitation glyph: a rhombus outline drawn here, 16 px, in the ink of its context. */
+function DiamondGlyph(props: ComponentProps<"svg">) {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <path d="M8 1.5 14.5 8 8 14.5 1.5 8Z" />
+    </svg>
+  );
+}
+
 const LOOK = {
-  gap: { Icon: AlertTriangle, shape: "triangle", color: "text-trace-gap", name: "gap" },
+  gap: { Icon: AlertTriangle, shape: "triangle", color: "text-pastel-red-ink", name: "gap" },
   limitation: {
-    Icon: Diamond01,
+    Icon: DiamondGlyph,
     shape: "diamond",
-    color: "text-trace-limitation",
+    color: "text-pastel-amber-ink",
     name: "limitation",
   },
-  note: { Icon: InfoCircle, shape: "info", color: "text-trace-note", name: "note" },
-  source: { Icon: FileSearch02, shape: "file", color: "text-text-tertiary", name: "reference" },
+  note: { Icon: InfoCircle, shape: "info", color: "text-pastel-blue-ink", name: "note" },
+  source: { Icon: FileSearch02, shape: "file", color: "text-pastel-grey-ink", name: "reference" },
 } as const;
 
 function TraceGlyph({ state }: { state: TraceState }) {
@@ -130,8 +149,8 @@ export function TraceButton({
             ? "w-auto gap-1.5 px-2 text-caption font-medium whitespace-nowrap text-text-secondary"
             : "gap-0.5",
           !children && count > 1 && "w-auto min-w-8 px-1",
-          "cursor-pointer transition-colors duration-150 motion-reduce:transition-none",
-          "border-transparent text-text-tertiary hover:border-border-control hover:bg-action-subtle hover:text-action focus-visible:border-border-control focus-visible:ring-focus group-hover/trace:border-border-control in-data-[sources=on]:border-border-control",
+          "cursor-pointer transition duration-150 motion-reduce:transition-none",
+          "border-transparent text-text-tertiary motion-safe:hover:-translate-y-px motion-safe:focus-visible:-translate-y-px hover:border-border-control hover:bg-surface-subtle focus-visible:border-border-control focus-visible:ring-focus group-hover/trace:border-border-control in-data-[sources=on]:border-border-control",
         )}
       >
         <TraceGlyph state={state} />
@@ -168,7 +187,7 @@ function MissingTrace({ label }: { label: string }) {
         className={cx(
           FOOTPRINT,
           "cursor-default border-dashed",
-          "border-border-gap text-gap-text focus-visible:ring-focus",
+          "border-border-gap text-pastel-red-ink focus-visible:ring-focus",
         )}
       >
         <TraceGlyph state="gap" />

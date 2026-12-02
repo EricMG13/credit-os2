@@ -279,8 +279,11 @@ describe("CP-1D real handoff shape", () => {
     expect(document.body.textContent).not.toMatch(
       /appears more than once|earnings quality bridge|leverage on the statements/,
     );
+    // G-8: the bridge's notes sit in its source pane, so its one control is the "Sources" button.
     expect(
-      screen.getByRole("link", { name: "Source for the earnings-quality bridge" }),
+      within(screen.getByRole("region", { name: "Earnings quality" })).getByRole("button", {
+        name: /^Sources/,
+      }),
     ).toBeVisible();
     expect(screen.getByRole("link", { name: "Source for restated leverage" })).toBeVisible();
   });
@@ -468,9 +471,15 @@ describe("retained CP-1D T1D.4 handoff shape", () => {
     expect(excludedRow?.textContent).toContain("49$m");
     expect(excludedRow?.textContent).toContain("Unresolved [Insufficient Information]");
     expect(excludedRow?.textContent).toContain("Not credited");
-    expect(document.body.textContent).toContain(
-      "A02 combined noncash compensation: $217m, not credited.",
+    // G-8: the module's own treatment notes are read in the tile's source pane.
+    expect(document.body.textContent).not.toContain("A02 combined noncash compensation: $2");
+    fireEvent.click(
+      within(screen.getByRole("region", { name: "Earnings quality" })).getByRole("button", {
+        name: /^Sources/,
+      }),
     );
+    const pane = screen.getByRole("dialog").textContent;
+    expect(pane).toContain("A02 combined noncash compensation: $217m, not credited.");
     expect(document.body.textContent).toContain("A03 identifiable net write-offs");
   });
 

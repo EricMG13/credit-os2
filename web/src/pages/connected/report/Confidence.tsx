@@ -1,3 +1,4 @@
+import { ConfidenceGauge } from "@/components/kit/ConfidenceGauge";
 import { TraceControl } from "@/pages/library/parts/TraceControl";
 import type { OutputEntry } from "../publishedReport";
 
@@ -29,8 +30,6 @@ export function ModuleConfidence({
         <span className="text-small text-gap-text">Not scored: {confidence.missing}</span>
       </div>
     );
-  const { value, band } = confidence;
-  const width = Math.max(0, Math.min(100, value));
   return (
     <div
       role="group"
@@ -41,19 +40,7 @@ export function ModuleConfidence({
         <span className="text-caption text-text-tertiary">Confidence</span>
         {control}
       </div>
-      <p className="flex items-baseline gap-1.5 whitespace-nowrap">
-        <span className="font-mono text-h3 font-medium text-text-primary tabular-nums">
-          {value}
-        </span>{" "}
-        <span className="font-mono text-caption text-text-tertiary">/ 100</span>
-      </p>
-      <span aria-hidden="true" className="h-1.5 w-full rounded-ds-full bg-surface-subtle">
-        <span
-          className="block h-full rounded-ds-full bg-action"
-          style={{ width: `${String(width)}%` }}
-        />
-      </span>
-      <span className="text-small font-medium text-text-secondary">{band}</span>
+      <ConfidenceGauge value={confidence.value} band={confidence.band} />
     </div>
   );
 }

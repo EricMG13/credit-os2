@@ -31,6 +31,15 @@ const ORDERED = [
 const ORDERED_CELLS = ["1.0x", "2.0x", "3.0x", "4.0x", "5.0x", "7.0x", "8.0x", "9.0x"];
 const GAP = "Not placed in time order, shown last: Run-rate.";
 
+/** G-8: a chart's note is read from its source control, not drawn under the chart. */
+function noteOf(figure: HTMLElement): string {
+  fireEvent.click(within(figure).getByRole("button", { name: /Sources/ }));
+  const dialog = screen.getByRole("dialog");
+  const text = dialog.textContent;
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  return text;
+}
+
 const xTicks = (container: HTMLElement) =>
   [
     ...container.querySelectorAll(
@@ -63,7 +72,8 @@ it("draws a trend chart's LTM and PF after the fiscal years and before the forec
   );
   expect(xTicks(container)).toEqual(ORDERED);
   const figure = within(screen.getByRole("figure", { name: "Net leverage" }));
-  expect(figure.getByText(GAP)).toBeVisible();
+  expect(figure.queryByText(GAP)).toBeNull(); // G-8
+  expect(noteOf(screen.getByRole("figure", { name: "Net leverage" }))).toContain(GAP); // G-8
   fireEvent.click(figure.getByRole("button", { name: "Table" }));
   const grid = within(figure.getByRole("table", { name: "Net leverage" }));
   expect(grid.getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual([
@@ -83,9 +93,10 @@ it("says so once when none of a chart's labels is a period, and draws them as wr
     />,
   );
   expect(xTicks(container)).toEqual(["Second", "First"]);
-  expect(
-    screen.getByRole("figure", { name: "Steps" }).querySelector("figcaption"),
-  ).toHaveTextContent("Shown in the order written: the periods could not be placed in time order.");
+  // G-8: read in the source control, not in a figcaption
+  expect(noteOf(screen.getByRole("figure", { name: "Steps" }))).toContain(
+    "Shown in the order written: the periods could not be placed in time order.",
+  );
 });
 
 it("states no gap for a trend chart whose periods are all placed, and keeps one period", () => {
@@ -99,7 +110,12 @@ it("states no gap for a trend chart whose periods are all placed, and keeps one 
     />,
   );
   const figure = screen.getByRole("figure", { name: "One" });
-  expect(figure.querySelector("figcaption")?.textContent).toBe("x");
+  expect(figure.querySelector("figcaption")).toBeNull(); // G-8
+  // G-8: the Basis is exactly the note, with no gap sentence appended
+  fireEvent.click(within(figure).getByRole("button", { name: /Sources/ }));
+  const basis = within(screen.getByRole("dialog")).getByText("x");
+  expect(basis.textContent).toBe("x");
+  expect(screen.getByRole("dialog")).not.toHaveTextContent("Not placed");
 });
 
 it("draws a path chart in the same order, each label, value and table cell with its period", () => {
@@ -120,7 +136,8 @@ it("draws a path chart in the same order, each label, value and table cell with 
     [...container.querySelectorAll("[data-tick]")].map((tick) => tick.getAttribute("data-tick")),
   ).toEqual(ORDERED);
   const figure = within(screen.getByRole("figure", { name: "EBITDA" }));
-  expect(figure.getByText(GAP)).toBeVisible();
+  expect(figure.queryByText(GAP)).toBeNull(); // G-8
+  expect(noteOf(screen.getByRole("figure", { name: "EBITDA" }))).toContain(GAP); // G-8
   // Each point's own label is drawn: the label text travels with its value.
   expect(
     [...container.querySelectorAll(".recharts-wrapper [data-label]")].map(
