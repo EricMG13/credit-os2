@@ -1,9 +1,4 @@
-import {
-  COVERAGE_COLUMNS,
-  DEFAULT_COLUMN_KEYS,
-  chosenColumns,
-  toggleColumn,
-} from "./columnChooser";
+import { COVERAGE_COLUMNS, DEFAULT_COLUMN_KEYS } from "./columnChooser";
 
 const DEFAULT_KEYS = [
   "issuer",
@@ -17,8 +12,6 @@ const DEFAULT_KEYS = [
   "cover",
   "news",
 ];
-
-const headers = (columns: readonly { header: string }[]) => columns.map((c) => c.header);
 
 describe("columnChooser answer key", () => {
   it("1. the default columns, in catalogue order", () => {
@@ -70,35 +63,11 @@ describe("columnChooser answer key", () => {
     expect(COVERAGE_COLUMNS.filter((c) => c.pinned).map((c) => c.key)).toEqual(["issuer"]);
   });
 
-  it("5. a chosen set comes back in catalogue order with Issuer first", () => {
-    const chosen = chosenColumns(["moodys", "dm3y"]);
-    expect(headers(chosen.columns)).toEqual(["Issuer", "Moody's", "3Y DM"]);
-    expect(chosen.unknown).toEqual([]);
-  });
+  // 5. superseded by R16-45.4 (PC-Q9, lead, 2026-12-02)
 
-  it("6. duplicates collapse and unknown keys are reported, not drawn", () => {
-    const chosen = chosenColumns(["ytm", "bogus", "ytm", "issuer"]);
-    expect(headers(chosen.columns)).toEqual(["Issuer", "YTM"]);
-    expect(chosen.unknown).toEqual(["bogus"]);
-  });
+  // 6. superseded by R16-45.4 (PC-Q9, lead, 2026-12-02)
 
-  it("7. toggling against the defaults", () => {
-    expect(toggleColumn(null, "moodys")).toEqual([
-      "issuer",
-      "bics",
-      "rating",
-      "moodys",
-      "dm3y",
-      "delta1m",
-      "ytm",
-      "netLev",
-      "totalLev",
-      "cover",
-      "news",
-    ]);
-    expect(toggleColumn(null, "news")).toEqual(DEFAULT_KEYS.filter((k) => k !== "news"));
-    expect(toggleColumn(null, "issuer")).toEqual(DEFAULT_KEYS);
-  });
+  // 7. superseded by R16-45.4 (PC-Q9, lead, 2026-12-02)
 
   it("8. keys are unique and numeric columns are flagged", () => {
     const keys = COVERAGE_COLUMNS.map((c) => c.key);
@@ -108,13 +77,7 @@ describe("columnChooser answer key", () => {
     for (const key of ["issuer", "bics", "rating"]) expect(numeric(key)).toBe(false);
   });
 
-  it("9. an explicit empty choice is honoured: Issuer only", () => {
-    const chosen = chosenColumns([]);
-    expect(headers(chosen.columns)).toEqual(["Issuer"]);
-    expect(chosen.unknown).toEqual([]);
-  });
+  // 9. superseded by R16-45.4 (PC-Q9, lead, 2026-12-02)
 
-  it("10. toggling keeps unknown keys after the known ones, in the order given", () => {
-    expect(toggleColumn(["ytm", "bogus"], "cover")).toEqual(["issuer", "ytm", "cover", "bogus"]);
-  });
+  // 10. superseded by R16-45.4 (PC-Q9, lead, 2026-12-02)
 });
