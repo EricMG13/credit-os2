@@ -117,6 +117,8 @@ def _check_source(db: sqlite3.Connection, source: sqlite3.Row, now: datetime, pl
     try:
         fetched = plan.fetch(source["url"], etag, modified)
         if fetched.body is None:
+            if etag is None and modified is None:  # unconditional request: keep none (see below)
+                return Check(now, True, "not modified", None, None, 0)
             return Check(
                 now, True, "not modified", fetched.etag or etag, fetched.modified or modified, 0
             )
