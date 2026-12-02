@@ -49,3 +49,30 @@ Row-cap reading: the brief lists "40 register rows" under "ROUND, per kind"; thi
   - `Q-002 agent=mx-feature fix-rounds=1 gates-first-pass=y`
   - `Q-029 agent=mx-feature fix-rounds=1 gates-first-pass=n` (the fixer's first gate run flagged E501/I001/format in its own new lines; fixed before handing back)
 - Evidence gaps: no real browser or Impeccable check (no fixed row changes a display; Q-029 changes only a stored failure note shown by the CLI); no live or paid call; races simulated in one process; permission behaviour not shown (root container).
+
+### Refactoring — Clean
+
+- Stop state: **Clean**. Round 4 (the confirm round on the final refactored tree, lenses Complexity and Boundaries; the round-3 lenses could not repeat in consecutive rounds) found no new valid finding. Every lens has run, no High or Medium row is open, and every row has a final status with before and after measurements. Four rows are final as `deferred`, with the after value equal to the before value: R-002, R-003, R-005 (cross-section P16) and R-007 (its fix needs an edit of the read-only importer test `tests/test_signal_digest.py:607`). The coordinator may read "every row final" more strictly and count these four as not final; if so, the stop state is Blocked (deferred rows outside the section's edit rights).
+- KIND_START `061618f66`. Rounds: 4 (R1 Ledger reconciliation, Defects, Duplicated truth, Dead and unreachable; R2 Complexity, Boundaries; R3 confirm with the R1 lenses, which found 3 new; R4 confirm with the R2 lenses). Agents: 12 mx-feature finders, 2 mx-precise validators, 3 fixers (1 mx-scaffold batch for R-001, R-006, R-007, R-008; 1 mx-feature for R-004; 1 mx-feature batch for R-009..R-011), mx-precise review of every fix, 2 mx-adversary reviews (R-004, R-010/R-011), 1 mx-invariants review (R-004).
+- Counts: finder findings returned 13; register rows 11 (R-001..R-011); valid 11 (5 in R1, 3 in R3, plus 3 R1 rows judged cross-section); new valid per round 5 / 0 / 3 / 0; invalid 0; duplicate 2 (merged); cross-section 3 (R-002, R-003, R-005, all P16); needs-decision 0.
+- By severity: High 0, Medium 0, Low 10, Info 1 (R-011).
+- Fixed: 7. R-001 `1e9288650`, R-004 `32abe6389`, R-006 `6b0185140`, R-008 `04edc437c`, R-009 `3ec6407e3`, R-010 `1db003915`, R-011 `cde5391bd`. Deferred: R-002, R-003, R-005 (P16) and R-007 (read-only importer test; the fix was tried, broke `tests/test_signal_digest.py:607`, and was reverted before commit).
+- Before and after measurements (project tools):
+  - jscpd `--threshold 3 --format python` over the 26 owned files: before, a clone at `digests.py` 1257-1260 = 1262-1265 (R-004); after (final tree), 0 clones and 0.00% duplication over 8,176 lines.
+  - `ruff check --config tools/ruff-gate.toml` over the owned files: before, 2 I001 (R-008); after, all checks passed. Highest C901 is 12 against the limit of 15.
+  - `tools/quality_gate.py --checks imports`: 0 before and after; `lint-imports` 5 contracts kept, 0 broken. No import cycle inside `signal`.
+  - The probe for each fixed row exits 0 on the final tree; the four deferred probes (r1dead-digestview-unused-digest, r1def-private-names-imported, r1dup-in-chunk-500, r1dup-month-names) still exit 1.
+- Regression (tree `cde5391bd`): own + `tests/test_sweep_p15_*` 268 passed (exit 0); importer tests 1303 passed (exit 0); `--checks code --base 930f567` 0 findings (exit 0); `--checks imports` 0 findings (exit 0). Kind diff since KIND_START (excluding RUN and locks): 371 lines (limit 800).
+- Behaviour preservation: each fix began with a structural guard that failed on the parent tree, plus behaviour pins with hand-written expected values (`tests/test_sweep_p15_refactor_guards.py`, `tests/test_sweep_p15_digest_handlers.py`, `tests/test_sweep_p15_refactor_round3.py`). mx-adversary tested each fix against its parent with generated cases: R-004 4,128 cases, R-010 332 cases, R-011 352 scenarios on each of 2 entry points, all with 0 mismatches. HEAD against the pre-R-004 file also gave 0 mismatches.
+- Cross-section (P16): R-002 (month names tuple defined three times, one in P16), R-003 (500-id IN-list chunk loop copied four times), R-005 (21 imports of underscore-private names from P16 `store.py` and `api_settings.py`).
+- Observation (pre-existing, Low, not registered as a row; found by mx-adversary while reviewing R-004): `digests._fail` (digests.py ~1225) catches only `sqlite3.Error`. A non-sqlite error raised while recording a failure (for example a corrupted stored `period_from`) therefore escapes and aborts the whole digest pass, which contradicts the `run_due` docstring (one digest's failure does not stop the others). The reproducer stayed in the reviewer's scratch space. It is quality behaviour, not structure, and the quality kind had already closed.
+- Review notes (Low, not reopening): the R-009 guard counts `"post is written already:"` rather than the brief's `"written already"`, because the `post_now` docstring also contains the shorter phrase; the round-3 test file landed in the R-009 commit, so its R-010 and R-011 guards fail at the two intermediate commits (only HEAD is green).
+- Ledger lines:
+  - `R-001 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`
+  - `R-006 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`
+  - `R-008 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`
+  - `R-004 agent=mx-feature fix-rounds=1 gates-first-pass=y`
+  - `R-009 agent=mx-feature fix-rounds=1 gates-first-pass=y`
+  - `R-010 agent=mx-feature fix-rounds=1 gates-first-pass=y`
+  - `R-011 agent=mx-feature fix-rounds=1 gates-first-pass=y`
+- Evidence gaps: no display change (R-009 keeps the refusal text exactly), so no browser check is owed; no live or paid call.
