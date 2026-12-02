@@ -95,6 +95,11 @@ ENDPOINT_RULE_FIELDS = frozenset(
     }
 )
 _SLUG = re.compile(r"[^a-z0-9]+")
+# A bare base name ("net leverage") resolves in any module, so it carries the endpoint rule when
+# its slug is the tail of an endpoint-rule typed id, as `ruleOfField` (section 1.9.2).
+_ENDPOINT_BARE_SLUGS = frozenset(
+    f.split("/", 2)[2] for f in ENDPOINT_RULE_FIELDS if "/coverage-data/" in f
+)
 TENOR_3Y = "3 to 5 years"
 # S4 cut-over (P-7, amended C-S4-P7a/b/e): a baseline written while the market was the flat file
 # has no `feed` mark. A screen that reads the market keeps that baseline's levels and stories. An
@@ -237,7 +242,10 @@ class _Reply:
         wanted = self.direction(field)
         if wanted is None:
             return None
-        if field in ENDPOINT_RULE_FIELDS and (current < 0 or before < 0):
+        bare = (
+            "/" not in field and _SLUG.sub("-", field.casefold()).strip("-") in _ENDPOINT_BARE_SLUGS
+        )
+        if (field in ENDPOINT_RULE_FIELDS or bare) and (current < 0 or before < 0):
             return None  # a negative multiple or cover has no better or worse
         return "better" if (change < 0) == (wanted == "lower") else "worse"
 
