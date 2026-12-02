@@ -13,7 +13,6 @@ import { useCanStart } from "./startAction";
 import { useResource } from "./useResource";
 import { FilterChips } from "./coverage/FilterChips";
 import { GridView, type Sort } from "./coverage/GridView";
-import { columnHelp } from "./coverage/columnHelp";
 import { noEndDateIssuers } from "./coverage/noEndDate";
 import { PanelCard } from "./coverage/PanelCard";
 import { scatterHasFigures, trendHasFigures } from "./coverage/panelReaders";
@@ -247,7 +246,6 @@ function Dashboard({ data: served }: { data: Reply }) {
   };
 
   const noEnd = noEndDateIssuers(data.periodGroups);
-  const helps = [...new Set(columns.flatMap((column) => columnHelp(column, data.market) ?? []))];
   const sentence = !group
     ? "No period group yet: issuers join one when their run states a period kind and an end date."
     : ordered.length === 0
@@ -421,13 +419,6 @@ function Dashboard({ data: served }: { data: Reply }) {
           selected={selected}
           onSelect={setSelected}
         />
-        {helps.length > 0 && (
-          <ul aria-label="Key" className="flex flex-col gap-1 text-small text-text-small-strong">
-            {helps.map((help) => (
-              <li key={help}>{help}</li>
-            ))}
-          </ul>
-        )}
       </div>
     </BentoCard>
   );

@@ -428,9 +428,11 @@ describe("R16-8: a figure in another unit is not compared with the group", () =>
     await rowOf("Issuer A");
     fireEvent.click(screen.getByText("Columns"));
     fireEvent.click(screen.getByRole("checkbox", { name: "FCF / debt" }));
-    const at = screen
-      .getAllByRole("columnheader")
-      .findIndex((head) => head.textContent.startsWith("FCF / debt"));
+    // S6-Q11 / G-24: a heading holds its hidden help, so the column is found by accessible name.
+    const heads = screen.getAllByRole("columnheader");
+    const at = heads.findIndex(
+      (head) => head === screen.getByRole("columnheader", { name: "FCF / debt" }),
+    );
     const text = cellsOf(await rowOf("Issuer D"))[at]?.textContent;
     expect(text).toContain("5.0%");
     expect(text).not.toMatch(/group median/);
@@ -946,10 +948,10 @@ describe("R16-15/16: a Δ cell is computed from named figures and its column sor
     serve(build(["a"], [fact("a", NET, "5.00", "x", "FY2023", null), fact("a", NET, "4.50", "x")]));
     render(<Coverage />);
     const row = await rowOf("Issuer A");
-    const headers = screen.getAllByRole("columnheader").map((item) => item.textContent);
-    const cell = cellsOf(row)[
-      headers.findIndex((item) => item.startsWith("Δ Net lev YoY"))
-    ] as HTMLElement;
+    // S6-Q11 / G-24: heading names, not textContent (the hidden help is in the heading).
+    const heads = screen.getAllByRole("columnheader");
+    const delta = screen.getByRole("columnheader", { name: "Δ Net lev YoY" });
+    const cell = cellsOf(row)[heads.indexOf(delta)] as HTMLElement;
     const words = "computed from FY24 4.50x and FY23 5.00x";
     expect(cell.querySelector("[title]")?.getAttribute("title")).toContain(words);
     expect(cell.textContent).toContain(words);

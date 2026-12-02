@@ -1,14 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { GridView, type Sort } from "./GridView";
-import {
-  allColumns,
-  deltaTone,
-  deltaOf,
-  groupOf,
-  rowsOf,
-  type Column,
-  type Reply,
-} from "./model";
+import { allColumns, deltaTone, deltaOf, groupOf, rowsOf, type Column, type Reply } from "./model";
 import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import { build, CASH, fact, NET, REVENUE } from "./replyFixture";
 

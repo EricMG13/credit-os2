@@ -221,23 +221,30 @@ describe("R16-19 / L-c: one reason for a missing figure on the grid and the pane
   });
 });
 
-// G-24, G-3, K1-H: the legend strip is retired; the grid card draws a list named "Key" of columnHelp's own
-// sentences, one item per distinct sentence of the shown columns (until the heading help, S6-Q11).
-describe("R16-20 / R16-27 / L-a: the key list", () => {
+// G-24, G-3, K1-H, S6-Q11: the legend strip and the interim "Key" list are retired; each grid heading carries
+// columnHelp's own sentence as its tooltip and description (the heading's hidden description span).
+describe("R16-20 / R16-27 / L-a: the heading help", () => {
   const MEDIAN = "△ above · ▽ below · ○ at the group median (computed; three or more).";
   const keyItems = async () => {
     await rowOf("Issuer A");
-    const key = screen.getByRole("list", { name: "Key" });
-    return { key, items: [...key.querySelectorAll("li")].map((item) => item.textContent) };
+    expect(screen.queryByRole("list", { name: "Key" })).toBeNull();
+    const heads = within(screen.getByRole("region", { name: "Coverage grid" })).getAllByRole(
+      "columnheader",
+    );
+    const spans = heads.flatMap((head) => head.querySelector("span[hidden]") ?? []);
+    // One entry per distinct sentence, as the key list drew it.
+    return {
+      spans,
+      items: [...new Set(spans.map((span) => span.textContent))],
+    };
   };
 
   // Q-L2: the 72-character limit was replaced by §3.6/K1-H (S6-Q11's interim key list, whose words run longer).
-  it("is one item per key, no prose paragraph", async () => {
+  it("is one sentence per help heading, no prose paragraph", async () => {
     serve(build(["a"], [fact("a", NET, "4.00", "x")]));
     render(<Coverage />);
-    const { key, items } = await keyItems();
-    expect(key.tagName).toBe("UL");
-    expect(key.querySelector("p")).toBeNull();
+    const { spans, items } = await keyItems();
+    for (const span of spans) expect(span.querySelector("p")).toBeNull();
     expect(items.length).toBeGreaterThanOrEqual(6);
   });
 
@@ -964,9 +971,10 @@ describe("R16-45: the PR 308 review fixes", () => {
     render(<Coverage />);
     await rowOf("Issuer AMC");
     // G-24, G-3, K1-H: the key's own sentence, bounds one decimal.
-    const items = [...screen.getByRole("list", { name: "Key" }).querySelectorAll("li")].map(
-      (i) => i.textContent,
-    );
+    // S6-Q11 / G-24: the sentence is the heading's description now, not a list item.
+    const items = within(screen.getByRole("region", { name: "Coverage grid" }))
+      .getAllByRole("columnheader")
+      .flatMap((head) => head.querySelector("span[hidden]")?.textContent ?? []);
     expect(
       items.some((i) => i.startsWith("A dot marks 5.5x–7.0x (amber) or 7.0x and above (red).")),
     ).toBe(true);

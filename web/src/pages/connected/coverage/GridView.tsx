@@ -6,6 +6,7 @@ import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import { MissingValue } from "@/components/gap/MissingValue";
 import { displayNumber } from "@/utils/displayNumber";
 import { compareDecimal, readDecimal } from "@/utils/decimalText";
+import { columnHelp } from "./columnHelp";
 import { AgencyMark } from "./AgencyMark";
 import { TemperatureDot } from "./TemperatureDot";
 import {
@@ -265,6 +266,8 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
     numeric: column.numeric,
     sortable: true,
     pinned: column.id === "issuer",
+    // S6-Q11 / S6-Q27: the heading is the tooltip trigger; its words are the heading's description.
+    help: columnHelp(column, data.market) ?? undefined,
     // §3.2 / R16-24: one line in every cell. The issuer cell alone truncates, by design.
     cell: (row) => {
       const drawn = cell(row, column);
