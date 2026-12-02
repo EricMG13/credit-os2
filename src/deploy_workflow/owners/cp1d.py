@@ -64,6 +64,7 @@ from deploy_vii.execution import (
 )
 from deploy_vii.financial_contracts import Number
 from deploy_vii.live.schema import exact_json, json_object
+from deploy_vii.live.schema import normalise as normalise_payload
 from deploy_vii.live.submission import Submitted, _with_rules
 from deploy_vii.live.tools import Seen, unread_citation_issues
 from deploy_vii.preparation import PreparedPack
@@ -75,6 +76,8 @@ from deploy_vii.readiness import citation_issues, shape_issues
 from deploy_vii.report_view import fact_spelling, figure_unit, scale_label
 from deploy_workflow.context import ContextRefused, context_facts
 from deploy_workflow.owners.blank import is_blank, one_per_page
+from deploy_workflow.owners.cp1a import OneStep, probe_one_step, submit_one_step
+from deploy_workflow.owners.cp1c import BASIS_QUALIFIERS as _BASIS_QUALIFIERS
 from deploy_workflow.owners.period_basis import (
     DEFAULT_BASIS,
     PeriodBasis,
@@ -90,7 +93,6 @@ Recurrence = Literal["Non-recurring", "Recurring", "Not applicable", "Not assess
 Cp1bState = Literal["unbound", "settled", "blocked"]
 FactStatus = Literal["known", "missing", "not_applicable"]
 ValueClass = Literal["source", "calculated", "analyst_judgment"]
-CellState = Literal["known", "gap", "not_meaningful"]
 
 # --- submission schema (reference and judgment only; no computed number) ----------------------
 
@@ -266,13 +268,6 @@ class CellFact:
     def amount_exact(self) -> str | None:
         return None if self.amount is None else exact_text(self.amount)
 
-    @property
-    def cell_state(self) -> CellState:
-        """`report_view.fact_spelling` state: missing -> gap, not_applicable -> not_meaningful."""
-        if self.status == "known":
-            return "known"
-        return "not_meaningful" if self.status == "not_applicable" else "gap"
-
     def record(self) -> dict[str, object]:
         """Every field with exact decimals as canonical text (`amount_exact`, `scale`)."""
         return {
@@ -418,8 +413,7 @@ _TYPES = ("Saving", "Cost")
 # MILLIONS in the run's currency, so page:1 must state exactly that.
 _BASIS_UNIT_CLAUSE = "amounts in millions"
 _CURRENCY_CODE = re.compile(r"[A-Z]{3}")
-# The only later clauses (letter case folded): the same words as cp1c `BASIS_QUALIFIERS`.
-_BASIS_QUALIFIERS = frozenset({"", "ifrs", "net", "peers", "unaudited"})
+# The only later clauses (letter case folded): cp1c `BASIS_QUALIFIERS`, the one source.
 # Round 4 (k): an amount is the product `financial_contracts.Number` (-1e18 < x < 1e18, 28
 # digits, 10 places). Bridge amounts, quoted basis amounts and CP-1 amount operands hold it, so
 # every sum and product here is exact and every value spells exactly (`display.format_value`).
@@ -2634,9 +2628,6 @@ def submit(
 ) -> Submitted:
     """Journal the one `earnings_quality` step (null resolution through `SCHEMAS`, the rule
     issues appended) and, when it is valid, settle CP-1D with the Python candidate."""
-    from deploy_vii.live.schema import normalise as normalise_payload
-    from deploy_workflow.owners.cp1a import OneStep, submit_one_step
-
     if step_id != STEP_ID:
         raise ValueError(f"CP-1D has one step, {STEP_ID}")
     normal, resolved = normalise_payload(EarningsQualitySubmission, payload)
@@ -2653,8 +2644,6 @@ def submit(
 def probe(store: Execution, snapshot: ExecutionSnapshot, attempt: Attempt) -> None:
     """Rerun the step validator and settlement over the settled snapshot (nothing is written);
     `WorkflowError("identity_mismatch")` unless the head rebuilds exactly."""
-    from deploy_workflow.owners.cp1a import probe_one_step
-
     probe_one_step(store, snapshot, attempt, validate=_validate_step, build=_candidate)
 
 

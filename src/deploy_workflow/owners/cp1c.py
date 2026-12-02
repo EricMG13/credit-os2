@@ -155,8 +155,9 @@ BASIS_PREFIX = "Basis:"
 # The one supported clause pair is the run's currency and this unit (Phase 8: the currency is the
 # run's, so a peers page stating another currency is outside the table rule).
 BASIS_UNIT_CLAUSE = "amounts in millions"
-# The only clauses besides that pair (letter case folded; cp1d `_BASIS_QUALIFIERS` holds the same
-# words): any other could state another currency or scale, so the line fails closed (Q-12).
+# The only clauses besides that pair (letter case folded; cp1d imports this one set as
+# `_BASIS_QUALIFIERS`): any other could state another currency or scale, so the line fails
+# closed (Q-12).
 BASIS_QUALIFIERS = frozenset({"", "ifrs", "net", "peers", "unaudited"})
 # The unit a settled source amount carries under the supported clause; the no-source gap twins
 # carry it too (a missing fact carries its settled twin's unit).
