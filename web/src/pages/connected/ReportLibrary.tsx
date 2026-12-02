@@ -11,7 +11,6 @@ import {
 } from "react";
 import { Callout } from "@/components/alert/Alert";
 import { Button } from "@/components/base/buttons/button";
-import { Segmented } from "@/components/kit/Segmented";
 import { cx } from "@/utils/cx";
 import { periodLabel } from "@/utils/periodLabel";
 import { useRegisterQuickItems } from "../../clean-sheet/CleanShell";
@@ -221,22 +220,11 @@ function useReportPlace(root: RefObject<HTMLElement | null>, hash: string, ready
   }, [hash, ready, root]);
 }
 
-/** The report's sections as one segmented control; the current section carries the accent tint and a dot. */
-function ReportNav({ tab, modules }: { tab: Tab; modules: number }) {
-  const segments = tabs.map(([key, title]) => ({
-    key,
-    href: tabHref(key),
-    accessibleLabel: key === "modules" ? `Modules ${String(modules)}` : undefined,
-    label:
-      key === "modules" ? (
-        <>
-          {title}
-          <span className="cs-num font-mono text-caption font-normal tabular-nums">{modules}</span>
-        </>
-      ) : (
-        title
-      ),
-  }));
+const TAB =
+  "inline-flex h-10 max-[480px]:min-h-11 items-center border-b-2 px-3 text-small font-medium whitespace-nowrap outline-focus-ring transition-colors duration-100 ease-linear focus-visible:outline-2 focus-visible:outline-offset-2";
+
+/** The report's sections as underlined page tabs; the current one carries the action underline. */
+function ReportNav({ tab }: { tab: Tab }) {
   return (
     // Opening Forecast moves focus to the section control, so the wrapper takes the target id.
     <div
@@ -244,12 +232,23 @@ function ReportNav({ tab, modules }: { tab: Tab; modules: number }) {
       tabIndex={tab === "forecast" ? -1 : undefined}
       className="max-w-full outline-none"
     >
-      <Segmented
-        label="Report sections"
-        segments={segments}
-        current={tab}
-        className="cs-report-nav"
-      />
+      <nav aria-label="Report sections" className="flex flex-wrap border-b border-border-hairline">
+        {tabs.map(([key, title]) => (
+          <a
+            key={key}
+            href={tabHref(key)}
+            aria-current={key === tab ? "page" : undefined}
+            className={cx(
+              TAB,
+              key === tab
+                ? "border-action text-text-primary"
+                : "border-transparent text-text-secondary hover:text-text-primary",
+            )}
+          >
+            {title}
+          </a>
+        ))}
+      </nav>
     </div>
   );
 }
@@ -696,7 +695,7 @@ function ReportHeader({
         {tab !== "deliverables" && <DifferingRating differing={differing} />}
       </div>
       <div className="cs-report-sections">
-        <ReportNav tab={tab} modules={view.modules.length} />
+        <ReportNav tab={tab} />
       </div>
       {utilities && <div className="cs-report-utilities">{utilities}</div>}
     </section>

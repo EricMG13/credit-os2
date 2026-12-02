@@ -11,14 +11,14 @@ import { forecastTraceContext, RecordedForecastAssumptions } from "./ForecastRec
 
 type View = ReturnType<typeof buildReportView>;
 const caseButton = (name: string | RegExp) =>
-  within(screen.getByRole("group", { name: "Case" })).getByRole("button", { name });
+  within(screen.getByRole("radiogroup", { name: "Case" })).getByRole("radio", { name });
 /** The selected case's cash proxy figure, drawn in the header under the case switch. */
 const caseFigure = () => screen.getByLabelText("Selected case cash proxy");
 /** The read-only figure of one case, with its description, reason and trace: the case is
  * selected with the switch, and the figure names it. */
 const caseItem = (name: string) => {
-  const button = within(screen.getByRole("group", { name: "Case" }))
-    .getAllByRole("button")
+  const button = within(screen.getByRole("radiogroup", { name: "Case" }))
+    .getAllByRole("radio")
     .find((node) => {
       const label = node.getAttribute("aria-label") ?? node.textContent;
       return label === name || label.startsWith(`${name}: `);
@@ -556,7 +556,7 @@ it("shows the retained unavailable downside in the normal forecast case picker",
     </PublishedTraceProvider>,
   );
   fireEvent.click(caseButton(/^Downside shock/));
-  expect(caseButton(/^Downside shock/)).toHaveAttribute("aria-pressed", "true");
+  expect(caseButton(/^Downside shock/)).toHaveAttribute("aria-checked", "true");
   const downsideLabel = caseItem("Downside shock");
   expect(downsideLabel.textContent).toContain("No downside scenario was computed.");
   expect(screen.getByRole("table", { name: "Forecast grid" })).toHaveTextContent("n.a.");
@@ -639,7 +639,7 @@ it("sorts forecast labels before choosing the default latest case period", () =>
     if (firstCell && secondCell) row.cells.splice(0, 2, secondCell, firstCell);
   }
   render(<Forecast view={view} run={run} />);
-  expect(caseButton(/^Base case/)).toHaveAttribute("aria-pressed", "true");
+  expect(caseButton(/^Base case/)).toHaveAttribute("aria-checked", "true");
   expect(caseItem("Base case").textContent).toContain("FY2027E");
 });
 
@@ -683,8 +683,8 @@ it.each(["separate grids", "one grid"])(
     expect(caseItem("Upside case · Upside").textContent).toContain("6");
     expect(caseItem("Upside case · second case").textContent).toContain("20");
     fireEvent.click(second);
-    expect(second).toHaveAttribute("aria-pressed", "true");
-    expect(first).toHaveAttribute("aria-pressed", "false");
+    expect(second).toHaveAttribute("aria-checked", "true");
+    expect(first).toHaveAttribute("aria-checked", "false");
     traceRevenue();
     const drawer = within(screen.getByRole("dialog"));
     expect(drawer.getByText(/Upside case · Upside case.*FY2027E.*20/)).toBeInTheDocument();

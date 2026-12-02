@@ -279,11 +279,16 @@ it("draws the Forecast tiles for a published model in place of section jumps", (
   expect(document.getElementById("forecast-run-charts")).not.toBeNull();
   // The cases' figures and the model are drawn with their values: each case in the header's
   // switch, the selected case's cash proxy under it.
-  const items = within(screen.getByRole("group", { name: "Case" })).getAllByRole("button");
-  expect(items.map((item) => item.textContent)).toEqual(["Base", "Upside", "Downside", "All"]);
+  const items = within(screen.getByRole("radiogroup", { name: "Case" })).getAllByRole("radio");
+  expect(items.map((item) => item.textContent)).toEqual([
+    "Base case",
+    "Upside: not in this run", // G-10: a hatched chip carries its reason
+    "Downside case",
+    "All",
+  ]); // G-10: chips draw the unique case name;
   expect(screen.getByLabelText("Selected case cash proxy")).toHaveTextContent("12");
   fireEvent.click(
-    within(screen.getByRole("group", { name: "Case" })).getByRole("button", {
+    within(screen.getByRole("radiogroup", { name: "Case" })).getByRole("radio", {
       name: /^Downside case/u,
     }),
   );

@@ -311,7 +311,8 @@ it("draws the sections as one segmented control, Calendar included and current w
     "#deliverables",
     "#calendar",
   ]);
-  expect(within(nav).getByRole("link", { name: "Modules 2" })).toBeVisible();
+  // G-10: tabs carry no count
+  expect(within(nav).getByRole("link", { name: "Modules" })).toBeVisible();
   expect(within(nav).getByRole("link", { current: "page" })).toHaveTextContent("Overview");
   cleanup();
   open("#calendar");
