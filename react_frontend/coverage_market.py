@@ -129,8 +129,9 @@ def _mapped(
     return agencies, unmapped, composite(mapped)
 
 
-def _is_error_half(text: str) -> bool:
-    """A Rating half that is empty or an error token by `rv_book.is_error`: not supplied."""
+def _is_error_text(text: str) -> bool:
+    """Trimmed Rating text (a whole cell or one half of it) that is empty or an error token by
+    `rv_book.is_error`: not supplied."""
     return not text or is_error(text)
 
 
@@ -146,7 +147,7 @@ def _row_ratings(cell: RvValue) -> list[tuple[str, str, str | None]]:
     return [
         (agency, half, None)
         for agency, half in zip(_RATING_AGENCIES, halves, strict=True)
-        if not _is_error_half(half)
+        if not _is_error_text(half)
     ]
 
 
@@ -404,7 +405,7 @@ def _supplied_rating(row: RvRow) -> str | None:
     if cell is None or not isinstance(cell.value, str):
         return None
     text = cell.value.strip()
-    return None if _is_error_half(text) else text
+    return None if _is_error_text(text) else text
 
 
 def issuer_index_ratings(
@@ -415,7 +416,14 @@ def issuer_index_ratings(
     (compared after trimming, case-sensitive; the first row's in book order), `{"ratingReason":
     "instruments rated differently"}` when they differ, else `{}` (no text, unmatched issuer, no
     desk, no book read). No composite and no scale mapping; nothing is written."""
-    found = None if snapshot is None else _match(snapshot, identities)
+    return _index_ratings(identities, None if snapshot is None else _match(snapshot, identities))
+
+
+def _index_ratings(
+    identities: Sequence[MarketIssuer], found: MatchResult | None
+) -> dict[str, dict[str, str]]:
+    """`issuer_index_ratings` over a match already made, the twin of `_sectors`: a reply that
+    wants both readers matches once."""
     if found is None:
         return {issuer.key: {} for issuer in rv_issuers(identities)}
     return {key: _index_rating(match) for key, match in found.issuers.items()}
