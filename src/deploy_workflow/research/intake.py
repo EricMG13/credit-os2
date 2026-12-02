@@ -20,7 +20,7 @@ from typing import Any, Literal
 from deploy_vii.preparation import MAX_BYTES
 from deploy_workflow.html_text import UndecodableHtml, convert_html
 from deploy_workflow.platform_io import flags, regular_open
-from deploy_workflow.prompts.fence import FenceError, UntrustedItem, untrusted_evidence_block
+from deploy_workflow.prompts.fence import FenceError, UntrustedItem, data_block, untrusted_evidence_block
 from deploy_workflow.research.contracts import (
     CutoffViolation,
     EvidenceFetchRefused,
@@ -108,8 +108,13 @@ def _cell_text(row: Mapping[str, Any], key: str) -> str:
             f"manifest row {key} contains a pipe character, a line feed or a carriage return, "
             "which a dossier table cell cannot hold"
         )
-    if "<<<" in text:
-        raise IntakeError(f"manifest row {key} contains <<<, which a dossier block cannot show")
+    try:
+        data_block("CONTEXT", "dossier", text)
+    except FenceError as error:
+        raise IntakeError(
+            f"manifest row {key} contains a block delimiter or a lookalike of one, "
+            "which a dossier block cannot show"
+        ) from error
     return text
 
 
