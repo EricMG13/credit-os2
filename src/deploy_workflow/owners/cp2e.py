@@ -964,8 +964,8 @@ def validate_macro_fx(
     *,
     submission: Mapping[str, Any],
     pages: Mapping[str, str],
-    periods: Periods = DEFAULT_PERIODS,
-    currency: str = DEFAULT_CURRENCY.currency,
+    periods: Periods,
+    currency: str,
 ) -> tuple[str, ...]:
     """Issues of a macro_fx submission against the pack's financial pages (locator -> text); the
     statement rows must sit under the `periods` fiscal-year column, and a page unit statement may

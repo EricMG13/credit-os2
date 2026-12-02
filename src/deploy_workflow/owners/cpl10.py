@@ -357,9 +357,7 @@ def context_quarters(current_period: str, facts: Iterable[Fact]) -> tuple[Quarte
     return tuple(quarters)
 
 
-def bind_operands(
-    facts: Iterable[Fact], quarters: tuple[Quarter, ...] = QUARTERS
-) -> dict[str, Fact]:
+def bind_operands(facts: Iterable[Fact], quarters: tuple[Quarter, ...]) -> dict[str, Fact]:
     """The 28 T4.10 operands by label; zero or several matches refuse (never zero, never first)."""
     labels = tuple(f"{q.column} · {t.cp1_metric}" for t in TOPICS for q in quarters)
     found: dict[str, list[Fact]] = {}
@@ -759,9 +757,7 @@ def _cp1_limitation(r: TopicResult) -> str | None:
     return missing.limitation
 
 
-def _topic_row(
-    r: TopicResult, pair_period: str, cp1: Mapping[str, Fact], currency: str = "USD"
-) -> _Cells:
+def _topic_row(r: TopicResult, pair_period: str, cp1: Mapping[str, Fact], currency: str) -> _Cells:
     """TL10.2: the copied CP-1 cells, the exact change, its rating, rank and pointers."""
     t, s = r.topic, r.screen
     cells = _Cells("TL10.2", t.topic_id, cp1, currency)
@@ -1132,9 +1128,7 @@ def _parse(
         return shape_issues(error)
 
 
-def _comparison_issues(
-    comparison: Comparison, quarters: tuple[Quarter, ...] = QUARTERS
-) -> list[str]:
+def _comparison_issues(comparison: Comparison, quarters: tuple[Quarter, ...]) -> list[str]:
     periods = tuple(q.period for q in quarters)
     issues = [
         f"comparison.{name}: not an offered period"

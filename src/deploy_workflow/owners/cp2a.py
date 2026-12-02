@@ -1559,7 +1559,7 @@ def _in_millions(fact: Fact, currency: str) -> bool:
     )
 
 
-def offered_bases(cp1: Iterable[Fact], currency: str = "USD") -> tuple[OfferedBase, ...]:
+def offered_bases(cp1: Iterable[Fact], currency: str) -> tuple[OfferedBase, ...]:
     """The base periods of a CP-1 head, in the order the head first states them.
 
     A period is offered only if its label parses (`period_kind`, `_column`) and CP-1 holds exactly

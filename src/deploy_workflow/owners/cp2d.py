@@ -433,7 +433,7 @@ def _ordered(facilities: tuple[Facility, ...]) -> tuple[Facility, ...]:
     )
 
 
-def _currency_gap(f: Facility, base: str = DEFAULT_BASIS.currency) -> Gap | None:
+def _currency_gap(f: Facility, base: str) -> Gap | None:
     if f.currency is None:
         return Gap(CURRENCY_UNSTATED.format(fid=f.facility_id))
     if f.currency != base:
@@ -466,7 +466,7 @@ def _principal(f: Facility) -> Num:
     return f.principal
 
 
-def _usd_principal(f: Facility, base: str = DEFAULT_BASIS.currency) -> Num:
+def _usd_principal(f: Facility, base: str) -> Num:
     """The principal in the run currency: missing when unstated or in another currency."""
     principal = _principal(f)
     if isinstance(principal, Gap):
@@ -495,13 +495,13 @@ def _schedule_gap(operands: Operands) -> Gap | None:
     return Gap(SCHEDULE_EMPTY)
 
 
-def _schedule(
+def _schedule(  # noqa: PLR0913 -- the horizon, its dates, the gap and the currency, all passed
     ordered: tuple[Facility, ...],
     horizon_months: int,
     balance_date: date,
     horizon_end: date,
     absent: Gap | None,
-    base: str = DEFAULT_BASIS.currency,
+    base: str,
 ) -> tuple[Num, Num]:
     """(maturities, amortisation) inside the horizon, each missing at its first gap."""
     if absent is not None:
@@ -522,9 +522,7 @@ def _schedule(
     return maturities, amortisation
 
 
-def _undrawn_term(
-    ordered: tuple[Facility, ...], absent: Gap | None, base: str = DEFAULT_BASIS.currency
-) -> Num:
+def _undrawn_term(ordered: tuple[Facility, ...], absent: Gap | None, base: str) -> Num:
     """Undrawn term commitment: the sum of commitment less drawn (shown, not counted)."""
     if absent is not None:
         return absent
@@ -567,7 +565,7 @@ def _wall(
     balance_date: date,
     horizon_end: date,
     total_debt: Num,
-    base: str = DEFAULT_BASIS.currency,
+    base: str,
 ) -> tuple[WallRow, ...]:
     """One row per facility in wall order. A row whose share or date is missing makes its own
     and every later cumulative share missing with the first reason."""
@@ -856,15 +854,15 @@ def check_cp1_totals(*, operands: Operands, bridge: Bridge) -> tuple[tuple[str, 
 # --- spelling ---------------------------------------------------------------------------------
 
 
-def amount_text(value: Decimal, unit: str = DEFAULT_BASIS.money_unit) -> str:
+def amount_text(value: Decimal, unit: str) -> str:
     """Money prose spelling in the run's unit: 0 dp half-up, negatives in brackets (display.py)."""
     return format_value(value, "amount", "known") + f" {unit}"
 
 
-def exact_amount_text(value: Decimal, unit: str = DEFAULT_BASIS.money_unit) -> str:
+def exact_amount_text(value: Decimal, unit: str) -> str:
     """Ruling L3: a difference spelled exactly (normalised, negatives in brackets, no
-    rounding), in the run's unit. Trailing zeros are stripped from the text: ``Decimal.normalize`` would
-    round to the context precision."""
+    rounding), in the run's unit. Trailing zeros are stripped from the text:
+    ``Decimal.normalize`` would round to the context precision."""
     body = format(value.copy_abs(), "f")
     if "." in body:
         body = body.rstrip("0").rstrip(".")
@@ -932,9 +930,7 @@ def _known_nonzero(value: Num) -> Decimal | None:
     return value if not isinstance(value, Gap) and value != 0 else None
 
 
-def _facility_limitations(
-    f: Facility, balance_date: date, base: str = DEFAULT_BASIS.currency
-) -> list[tuple[str, str, str]]:
+def _facility_limitations(f: Facility, balance_date: date, base: str) -> list[tuple[str, str, str]]:
     out: list[tuple[str, str, str]] = []
     fid = f.facility_id
     if f.currency is not None and f.currency != base:
@@ -1558,7 +1554,7 @@ GAP_NOT_ASSESSED = "The funding gap is not calculated: the minimum cash has not 
 class _Claims:
     """Writes claims with ``{id|<money unit>}`` slots for known cells and ``[id]`` chips for gaps."""
 
-    def __init__(self, tables: tuple[Table, ...], unit: str = DEFAULT_BASIS.money_unit) -> None:
+    def __init__(self, tables: tuple[Table, ...], unit: str) -> None:
         self.cells = {c.fact_id: c for t in tables for r in t.rows for c in r.cells}
         self.unit = unit
 
@@ -1596,9 +1592,7 @@ def _currency_facility(b: Bridge) -> Facility | None:
     return next((f for f in b.ordered_facilities if _currency_gap(f, base) is not None), None)
 
 
-def _facility_cause(
-    f: Facility, balance_date: date, horizon_end: date, base: str = DEFAULT_BASIS.currency
-) -> str | None:
+def _facility_cause(f: Facility, balance_date: date, horizon_end: date, base: str) -> str | None:
     """Ruling D-2 form 3: what a facility lacks for the funding gap, in the ruled order (FX,
     currency, maturity date (unstated, or before D0: round 11), principal; annual amortisation
     when it matures after the horizon)."""
@@ -1983,15 +1977,15 @@ class FactBinding:
     label: str
 
 
-def bind45(label: str, basis: PeriodBasis = DEFAULT_BASIS) -> FactBinding:
+def bind45(label: str, basis: PeriodBasis) -> FactBinding:
     return FactBinding("T4.5", basis.t45_period, f"{label} · {basis.ltm_tag}")
 
 
-def bind46(label: str, basis: PeriodBasis = DEFAULT_BASIS) -> FactBinding:
+def bind46(label: str, basis: PeriodBasis) -> FactBinding:
     return FactBinding("T4.6", basis.t46_period, f"{label} · {basis.schedule_period}")
 
 
-def bind410(metric: str, basis: PeriodBasis = DEFAULT_BASIS) -> FactBinding:
+def bind410(metric: str, basis: PeriodBasis) -> FactBinding:
     return FactBinding("T4.10", basis.ltm_period, f"{basis.ltm_column} · {metric}")
 
 
@@ -2028,7 +2022,7 @@ _T46_LABELS = (
 )
 
 
-def fact_bindings(basis: PeriodBasis = DEFAULT_BASIS) -> Mapping[str, FactBinding]:
+def fact_bindings(basis: PeriodBasis) -> Mapping[str, FactBinding]:
     """The CP-1 fact each name selects, for the run's periods. Name order is the manifest's. Each
     predicate selects exactly one fact ("zero or several fail")."""
     return MappingProxyType(
@@ -2094,7 +2088,7 @@ def _currency_words(code: str) -> str:
     return "US dollars" if code == DEFAULT_BASIS.currency else code
 
 
-def _usd_millions(name: str, fact: Fact, basis: PeriodBasis = DEFAULT_BASIS) -> None:
+def _usd_millions(name: str, fact: Fact, basis: PeriodBasis) -> None:
     """A money fact must be the run currency in millions (CP-1: scale 1e6, or `MILLIONS`); a
     ratio must be a PERCENT fraction. Anything else cannot be read as the Stage 1 amount."""
     if fact.amount is None:
@@ -2114,7 +2108,7 @@ def _usd_millions(name: str, fact: Fact, basis: PeriodBasis = DEFAULT_BASIS) -> 
         )
 
 
-def _operand_of(name: str, fact: Fact, basis: PeriodBasis = DEFAULT_BASIS) -> Operand:
+def _operand_of(name: str, fact: Fact, basis: PeriodBasis) -> Operand:
     """The Stage 1 operand of a CP-1 fact: its status, amount, own period and, when it is not
     known, CP-1's limitation verbatim. A known fact is never defaulted and a non-known one never
     becomes an amount."""
@@ -2516,7 +2510,7 @@ def _citations(*groups: Sequence[Fact]) -> tuple[Citation, ...]:
     return tuple(dict.fromkeys(c for group in groups for fact in group for c in fact.citations))
 
 
-def _shape(unit: str | None, currency: str = DEFAULT_BASIS.currency) -> dict[str, Any]:
+def _shape(unit: str | None, currency: str) -> dict[str, Any]:
     if unit == "MILLIONS":
         return {"unit": unit, "currency": currency, "scale": Decimal(1000000)}
     return {} if unit is None else {"unit": unit}
