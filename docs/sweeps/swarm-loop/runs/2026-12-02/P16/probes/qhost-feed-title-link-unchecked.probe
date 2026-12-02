@@ -1,0 +1,64 @@
+import dataclasses, json, sys, tempfile
+from datetime import UTC, datetime
+from pathlib import Path
+
+from deploy_workflow.accounts.store import Account
+from deploy_workflow.http_base import Reply
+from deploy_workflow.signal import ingest, service, store
+from deploy_workflow.signal.routing import Incoming
+
+root = Path(tempfile.mkdtemp())
+store.open_db(root).close()
+
+
+def acct(i, name, kind):
+    return Account(
+        id=i, tenant_id="t", object_id=f"o{i}", display_name=name, email=f"{name}@example.org",
+        given_name=None, family_name=None, profile_type=kind, created_at=datetime(2026, 11, 26),
+        disabled=False,
+    )
+
+
+WRITER, OTHER, ADMIN = acct(2, "Writer", "analyst"), acct(4, "Other", "analyst"), acct(3, "Admin", "admin")
+
+
+def ask(method, target, account, body=None):
+    path, _, query = target.partition("?")
+    given = lambda: {} if body is None else body
+    try:
+        return service.answer(root, None, Incoming(method, path, query, account, body=given, optional_body=given))
+    except Reply as refusal:
+        return refusal
+
+
+def approved_source():
+    db = store.open_db(root)
+    sid = store.propose_source(db, "S", "news", "https://example.com/f", "Writer")
+    store.set_source_state(db, sid, "approved")
+    db.close()
+    return sid
+
+
+def rss(*items):
+    return ("<rss><channel>" + "".join(items) + "</channel></rss>").encode()
+
+
+def item(title, link):
+    return f"<item><title>{title}</title><link>{link}</link></item>"
+
+
+def load(sid, body):
+    db = store.open_db(root)
+    ingest.import_feed_bytes(db, sid, body, datetime.now(UTC))
+    db.close()
+
+# A feed's title and link are stored and delivered with format characters (bidi override) and a link
+# with a space, although group names, topic keywords and source names refuse control and format
+# characters, and the fetcher refuses any address with a space. Code-only inconsistency.
+sid = approved_source()
+load(sid, rss(item("‮evil headline", "https://e.com/a"), item("plain", "https://e.com/a b")))
+cards = ask("GET", "/api/feed?view=latest", WRITER).body["cards"]
+bidi = [c["title"] for c in cards if "‮" in c["title"]]
+spaced = [c["link"] for c in cards if " " in c["link"]]
+print(f"expected: no format character in a title, no space in a link; actual: bidi titles={len(bidi)} spaced links={len(spaced)}")
+sys.exit(1 if bidi or spaced else 0)

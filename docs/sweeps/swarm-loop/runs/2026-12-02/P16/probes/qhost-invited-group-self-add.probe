@@ -1,0 +1,65 @@
+import dataclasses, json, sys, tempfile
+from datetime import UTC, datetime
+from pathlib import Path
+
+from deploy_workflow.accounts.store import Account
+from deploy_workflow.http_base import Reply
+from deploy_workflow.signal import ingest, service, store
+from deploy_workflow.signal.routing import Incoming
+
+root = Path(tempfile.mkdtemp())
+store.open_db(root).close()
+
+
+def acct(i, name, kind):
+    return Account(
+        id=i, tenant_id="t", object_id=f"o{i}", display_name=name, email=f"{name}@example.org",
+        given_name=None, family_name=None, profile_type=kind, created_at=datetime(2026, 11, 26),
+        disabled=False,
+    )
+
+
+WRITER, OTHER, ADMIN = acct(2, "Writer", "analyst"), acct(4, "Other", "analyst"), acct(3, "Admin", "admin")
+
+
+def ask(method, target, account, body=None):
+    path, _, query = target.partition("?")
+    given = lambda: {} if body is None else body
+    try:
+        return service.answer(root, None, Incoming(method, path, query, account, body=given, optional_body=given))
+    except Reply as refusal:
+        return refusal
+
+
+def approved_source():
+    db = store.open_db(root)
+    sid = store.propose_source(db, "S", "news", "https://example.com/f", "Writer")
+    store.set_source_state(db, sid, "approved")
+    db.close()
+    return sid
+
+
+def rss(*items):
+    return ("<rss><channel>" + "".join(items) + "</channel></rss>").encode()
+
+
+def item(title, link):
+    return f"<item><title>{title}</title><link>{link}</link></item>"
+
+
+def load(sid, body):
+    db = store.open_db(root)
+    ingest.import_feed_bytes(db, sid, body, datetime.now(UTC))
+    db.close()
+
+# Oracle: docs/superpowers/specs/2026-11-13-signal-design.md (line 201: visibility "everyone, or invited
+# members"). A writer who is not a member of an invited group can add themselves and read its threads.
+# Likely needs-decision: groups.py documents that writers manage every group.
+ask("POST", "/api/groups", WRITER, {"name": "Secret", "visibility": "invited"})
+ask("POST", "/api/groups/1/members", WRITER, {"name": "Writer"})
+ask("POST", "/api/groups/1/threads", WRITER, {"note": "private deal note"})
+before = "private deal note" in json.dumps(ask("GET", "/api/snapshot?thread=1", OTHER).body)
+added = ask("POST", "/api/groups/1/members", OTHER, {"name": "Other"}).status
+after = "private deal note" in json.dumps(ask("GET", "/api/snapshot?thread=1", OTHER).body)
+print(f"expected: a non-member cannot join an invited group alone; actual: added status {added}, saw thread before={before} after={after}")
+sys.exit(1 if after and not before else 0)
