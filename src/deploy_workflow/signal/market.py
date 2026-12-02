@@ -391,6 +391,7 @@ def row_of(series: Series, body: bytes, today: date | None = None) -> Row:
     failure to read the CSV is this series' row only: the other series still post."""
     try:
         observed, note = _until(parse_csv(body, series.id), today)
+        row = table_row(series, observed)  # its date arithmetic can leave the calendar (year 1)
     except MarketError as error:
         return Row(series, None, (), f"Could not be read: {error}")
     except (csv.Error, ValueError, ArithmeticError) as error:  # one series' failure, in its row
@@ -400,7 +401,7 @@ def row_of(series: Series, body: bytes, today: date | None = None) -> Row:
             (),
             f"Could not be read: the CSV could not be parsed ({type(error).__name__})",
         )
-    return replace(table_row(series, observed), note=note)
+    return replace(row, note=note)
 
 
 def _plain(amount: Decimal) -> str:
