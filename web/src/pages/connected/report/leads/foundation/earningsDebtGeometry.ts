@@ -82,7 +82,7 @@ export const pairNamed = (data: EarningsAgainstDebt) =>
     : null;
 
 /** The stated change with its sign: "+1,355", "−6,585", "0". */
-export const signedChangeText = (change: string) => signedText(group(change), Number(change));
+const signedChangeText = (change: string) => signedText(group(change), Number(change));
 
 /** "up, better", "up, worse", "down", "unchanged": direction, and better or worse only from `tone()`. */
 function changeNote(key: string, change: string) {
@@ -133,13 +133,11 @@ export function leverageMarks(leverage: LeverageSeries): Mark[] {
 }
 
 /** The leverage change a lead may print, in `x`: the figures' exact change over the comparison. */
-export const leverageChange = (
-  leverage: LeverageSeries,
-  comparison: EarningsAgainstDebt["comparison"],
-) => printedChange(leverage.values, comparison, "x");
+const leverageChange = (leverage: LeverageSeries, comparison: EarningsAgainstDebt["comparison"]) =>
+  printedChange(leverage.values, comparison, "x");
 
 /** "worse" or "better" where the owner's table judges the printed move; otherwise no word. */
-export function leverageWord(series: LeverageSeries | null, change: string | null) {
+function leverageWord(series: LeverageSeries | null, change: string | null) {
   const judged = change === null ? "none" : series?.tone;
   return judged === "worse" || judged === "better" ? judged : null;
 }
