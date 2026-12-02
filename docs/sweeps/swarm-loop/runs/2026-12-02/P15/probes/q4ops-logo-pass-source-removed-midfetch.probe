@@ -1,0 +1,69 @@
+# --- P15 offline preamble (paste verbatim at the top of every .probe) ---
+import os, socket, sys, tempfile
+from pathlib import Path
+REPO = Path(__file__).resolve().parents[7]  # RUN/probes -> repo root
+sys.path[:0] = [str(REPO / "tests"), str(REPO / "src")]
+for _k in [k for k in os.environ if "TOKEN" in k or "KEY" in k or k.startswith("COPILOT") or k == "CREDIT_OS_SIGNAL_AI"]:
+    del os.environ[_k]
+_TMP = Path(tempfile.mkdtemp(prefix="p15probe-"))
+os.environ["HOME"] = str(_TMP / "home")
+_LOOP = {"127.0.0.1", "::1", "localhost", "0.0.0.0", "::", "", None}
+_real_gai, _real_conn = socket.getaddrinfo, socket.socket.connect
+def _guard_violation(what):
+    sys.stderr.write(f"PROBE-GUARD: {what}\n"); os._exit(99)  # 99 = probe defect, never a finding
+def _gai(host, *a, **k):
+    if host not in _LOOP:
+        try: _real_gai(host, None, flags=socket.AI_NUMERICHOST)
+        except Exception: _guard_violation(f"lookup {host!r}")
+    return _real_gai(host, *a, **k)
+def _conn(self, addr, *a, **k):
+    if isinstance(addr, tuple) and addr[0] not in _LOOP: _guard_violation(f"connect {addr[0]!r}")
+    return _real_conn(self, addr, *a, **k)
+socket.getaddrinfo, socket.socket.connect = _gai, _conn
+from deploy_workflow.model import copilot_adapter as _ca
+_built = _ca.CopilotAdapter.__init__
+def _adapter_guard(self, *a, **k):
+    f = k.get("client_factory")
+    if f is None or f is _ca.real_client: _guard_violation("live Copilot adapter built")
+    _built(self, *a, **k)
+_ca.CopilotAdapter.__init__ = _adapter_guard
+# use tests/signal_ai_fakes.py (FakeModel, ENV, write_ruling) for any AI call; all stores under _TMP
+# --- end preamble ---
+
+# Finding: the owner removes a source (CLI, another process) while the loop's logo pass has that
+# source's icon fetch in flight. logos._store then inserts a source_logos row for a source that is
+# gone, the foreign key refuses it, the IntegrityError escapes fetch_one (its handlers only wrap the
+# fetch) and the whole pass aborts: the sources after it get no icon fetch this pass.
+from datetime import UTC, datetime
+from signal_ai_fakes import ENV  # noqa: F401  (tests/ on path; no AI call is made here)
+from deploy_workflow.signal import logos, store
+from deploy_workflow.signal.fetch import Fetched
+
+_root = _TMP / "store"
+_root.mkdir()
+db = store.open_db(_root)
+other = store.open_db(_root)  # the owner's separate process
+NOW = datetime(2026, 12, 2, 8, 0, tzinfo=UTC)
+ids = []
+for n in range(3):
+    sid = store.propose_source(db, f"Feed {n}", "news", f"https://s{n}.example/feed", "Mara L")
+    store.set_source_state(db, sid, "approved")
+    ids.append(sid)
+PNG = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + (16).to_bytes(4, "big") + (16).to_bytes(4, "big")
+       + b"\x08\x06\x00\x00\x00" + b"\x00" * 30)
+asked = []
+def fake(url):
+    asked.append(url)
+    if url.startswith("https://s0."):  # the owner removes source 0 while its icon is in flight
+        store.remove_source(other, ids[0], with_stories=False)
+    return Fetched(PNG, None, None)
+
+try:
+    got = logos.run_due(db, NOW, fake)
+    err = None
+except Exception as e:  # noqa: BLE001
+    got, err = None, f"{type(e).__name__}: {e}"
+have = {r[0] for r in db.execute("SELECT source_id FROM source_logos WHERE data IS NOT NULL")}
+print("expected: the pass goes on; sources", ids[1:], "get icons")
+print("actual: raised", err, "| fetched", len(asked), "urls | icons held for", sorted(have))
+sys.exit(1 if err or not set(ids[1:]) <= have else 0)
