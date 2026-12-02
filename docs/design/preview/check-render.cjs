@@ -10,7 +10,10 @@
 // --stress    triples every one-line prose string in the /connected/* JSON the page loads, so
 //             text wraps the way a real handoff's does. Layout only: never judge content on it.
 // --fixture   a module exporting (url, json) => json, applied to the same responses, for cases
-//             the synthetic run does not have (many events, long names, a blocked module).
+//             the synthetic run does not have (many events, long names, a blocked module). The
+//             function may carry a `status` property, (url, status) => number, that sets the
+//             status of each fulfilled response (e.g. 200 for a designed 404 that would log a
+//             console error).
 // --theme     stores that choice under credit-os:theme before every page loads, prints the measured
 //             <html data-theme> as theme=<value> for each page and width, fails when it differs,
 //             and puts the theme in the PNG file names. Any other value prints usage, exits 2.
@@ -84,6 +87,13 @@ async function intercept(page, { stress, fixture }) {
     let json = await response.json();
     if (fixture) json = fixture(route.request().url(), json);
     if (stress) json = stressed(json);
+    if (fixture && typeof fixture.status === "function") {
+      return route.fulfill({
+        response,
+        json,
+        status: fixture.status(route.request().url(), response.status()),
+      });
+    }
     return route.fulfill({ response, json });
   });
 }
@@ -192,8 +202,10 @@ function measure(minTarget) {
       continue;
     let size = Number.parseFloat(getComputedStyle(el).fontSize);
     const svg = el.closest("svg");
-    if (svg && el instanceof SVGGraphicsElement)
-      size *= el.getScreenCTM()?.a ?? 1;
+    if (svg && el instanceof SVGGraphicsElement) {
+      const m = el.getScreenCTM();
+      if (m) size *= Math.hypot(m.a, m.b);
+    }
     if (size < 11.5) small.add(`text at ${size.toFixed(1)}px: ${name(el)}`);
   }
   failures.push(...small);
