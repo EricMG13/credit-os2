@@ -1,0 +1,16 @@
+"""strict_loads must not silently keep the last of two equal keys. The repo's other JSON readers
+refuse them (signal/ai_labels._unique_keys, owners/cpos_forecast._unique_forecast_keys,
+model/providers.py duplicate-key note); a retained calculation record with two `amount` entries
+would otherwise be read as the later one with nothing said."""
+import sys
+from deploy_workflow.credit_os.source import strict_loads
+
+bad = 0
+text = '{"revenue": {"amount": "100", "reason": null, "amount": "999"}}'
+try:
+    out = strict_loads(text)
+    print("duplicate key accepted ->", out)
+    bad += 1
+except ValueError as e:
+    print("duplicate key refused:", e)
+sys.exit(1 if bad else 0)

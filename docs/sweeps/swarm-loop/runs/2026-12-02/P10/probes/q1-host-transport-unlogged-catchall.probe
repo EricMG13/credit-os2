@@ -1,0 +1,31 @@
+"""serve_json_lines turns any unexpected exception into {"status":"error","error_code":"internal_error"}
+and nothing else: no log line, no stderr. Standing rule: a catch-all hiding a failure must be
+documented AND logged. Monkeypatching the external boundary used here: the workflow's read_inputs
+raises RuntimeError, as a real internal fault would."""
+import io, logging, sys, tempfile
+from pathlib import Path
+sys.path.insert(0, "tests")
+import test_financial_workflow as T
+from deploy_workflow.financial_workflow import serve_json_lines
+
+records: list[logging.LogRecord] = []
+class Catch(logging.Handler):
+    def emit(self, record): records.append(record)
+logging.getLogger().addHandler(Catch())
+logging.getLogger().setLevel(logging.DEBUG)
+
+with tempfile.TemporaryDirectory() as t:
+    t = Path(t)
+    wf, _ = T.start(t)
+    def boom():
+        raise RuntimeError("internal fault")
+    wf.read_inputs = boom
+    out, err = io.StringIO(), io.StringIO()
+    real = sys.stderr
+    sys.stderr = err
+    try:
+        serve_json_lines(wf, io.StringIO('{"operation":"read_inputs"}\n'), out, destination=t / "r", participant="p")
+    finally:
+        sys.stderr = real
+print("reply:", out.getvalue().strip(), "| log records:", len(records), "| stderr bytes:", len(err.getvalue()))
+sys.exit(0 if records or err.getvalue() else 1)

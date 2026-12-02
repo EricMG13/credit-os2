@@ -1,0 +1,32 @@
+"""financial_workflow.serve_json_lines transport limits (answer key F-02: 'each line at most
+MAX_LINE=4 MiB'; 'non-finite JSON numbers are refused before any tool runs').
+ 1. a 6 MiB (bytes) request of 3 M two-byte characters is counted as 3 M 'characters' and served.
+ 2. `1e999` (overflows to inf) in arguments is not refused before the tool: a call is recorded,
+    unlike the literal NaN / Infinity, which records none."""
+import io, json, sys, tempfile
+from pathlib import Path
+sys.path.insert(0, "tests")
+import test_financial_workflow as T
+from deploy_workflow.financial_workflow import MAX_LINE, serve_json_lines
+
+def run(line: str):
+    with tempfile.TemporaryDirectory() as t:
+        t = Path(t)
+        wf, _ = T.start(t)
+        out = io.StringIO()
+        serve_json_lines(wf, io.StringIO(line + "\n"), out, destination=t / "r.json", participant="p")
+        return json.loads(out.getvalue()), len(wf._calls)
+
+bad = 0
+big = '{"operation":"invoke","tool":"read_pages","arguments":{"x":"' + "é" * (3 * 1024 * 1024) + '"}}'
+assert len(big.encode()) > MAX_LINE and len(big) < MAX_LINE
+reply, calls = run(big)
+print("6 MiB request ->", reply.get("status"), reply.get("error_code"), "calls recorded:", calls)
+if calls:
+    bad += 1
+reply, calls = run('{"operation":"invoke","tool":"read_pages","arguments":{"a":1e999}}')
+print("1e999 argument ->", reply.get("status"), reply.get("error_code"), "calls recorded:", calls)
+if calls:
+    bad += 1
+print("defects:", bad, "(expected 0)")
+sys.exit(1 if bad else 0)

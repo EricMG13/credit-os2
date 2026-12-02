@@ -1,0 +1,26 @@
+"""Evidence readers: a deeply nested run JSON file must be named in issues (documented fail-open),
+not crash the store. store.recorded_run catches RecursionError; evidence.run_json / run_calls do not."""
+import sys, tempfile
+from pathlib import Path
+from deploy_workflow.credit_os import evidence
+
+bad = 0
+with tempfile.TemporaryDirectory() as t:
+    run = Path(t)
+    (run / "live").mkdir()
+    (run / "x.json").write_text("[" * 200000 + "]" * 200000)
+    (run / "live" / "calls.jsonl").write_text("[" * 200000 + "]" * 200000 + "\n")
+    for label, call in (
+        ("run_json", lambda i: evidence.run_json(run / "x.json", i, "x.json")),
+        ("run_calls", lambda i: evidence.run_calls(run, "f", i)),
+    ):
+        issues: list[str] = []
+        try:
+            out = call(issues)
+            print(label, "ok; issues:", issues)
+            if not issues:
+                bad += 1
+        except RecursionError as e:
+            print(label, "RAISED RecursionError (expected: an issue naming the file, no raise)")
+            bad += 1
+sys.exit(1 if bad else 0)

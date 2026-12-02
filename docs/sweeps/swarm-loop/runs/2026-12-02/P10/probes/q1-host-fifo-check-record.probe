@@ -1,0 +1,31 @@
+"""A FIFO named like a script-check record must not hang the Evidence build.
+evidence.attempt_records calls Path.read_bytes() (blocking open, no size bound) on every
+`<n>.method-checks.json` under requests/<module>/<req>/, while source.regular_chunks documents that
+a FIFO is refused without blocking. A SIGALRM guard turns the hang into a failure (10 s)."""
+import os, signal, sys, tempfile
+from pathlib import Path
+from deploy_workflow.credit_os import evidence
+
+class Hang(Exception):
+    pass
+
+def alarm(*_):
+    raise Hang
+
+signal.signal(signal.SIGALRM, alarm)
+with tempfile.TemporaryDirectory() as t:
+    run = Path(t) / "run-1"
+    req = run / "requests" / "CP-1" / "r1"
+    req.mkdir(parents=True)
+    os.mkfifo(req / "1.method-checks.json")
+    issues: list[str] = []
+    signal.alarm(10)
+    try:
+        found = evidence.run_script_checks(
+            run, {"modules": {"CP-1": {"outputs": []}}, "folder": "run-1"}, {}, issues)
+        signal.alarm(0)
+        print("returned", found, issues)
+        sys.exit(0 if issues or found == [] else 1)
+    except Hang:
+        print("HANG: read_bytes() blocked on a FIFO for 10 s (expected: refused, named in issues)")
+        sys.exit(1)

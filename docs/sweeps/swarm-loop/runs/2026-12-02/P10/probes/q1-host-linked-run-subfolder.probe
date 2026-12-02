@@ -1,0 +1,37 @@
+"""A run's `live/` (and `requests/<module>/`) folder that is a symlink out of the run must not be
+read. The store treats links as hostile (store.linked, O_NOFOLLOW, handoff_files confinement), but
+regular_chunks(follow=False) only refuses a link in the LAST path component, so evidence.run_calls
+reads outside the run through a linked `live` folder. Expected: no outside call is listed."""
+import os, sys, tempfile
+from pathlib import Path
+from deploy_workflow.credit_os import evidence
+
+bad = 0
+with tempfile.TemporaryDirectory() as t:
+    base = Path(t)
+    outside = base / "outside"
+    outside.mkdir()
+    (outside / "calls.jsonl").write_text('{"module_id": "OUTSIDE-MODULE"}\n')
+    run = base / "runs" / "run-1"
+    run.mkdir(parents=True)
+    os.symlink(outside, run / "live", target_is_directory=True)
+    issues: list[str] = []
+    calls = evidence.run_calls(run, "run-1", issues)
+    print("run_calls ->", calls, issues)
+    if calls:
+        bad += 1
+    # requests/<module> linked out of the run
+    mod_out = base / "out-req" / "r1"
+    mod_out.mkdir(parents=True)
+    (mod_out / "1.method-checks.json").write_text('{"checks": [{"status": "agreed", "figure": "OUTSIDE"}]}')
+    (run / "requests").mkdir()
+    os.symlink(base / "out-req", run / "requests" / "CP-1", target_is_directory=True)
+    issues = []
+    found = evidence.run_script_checks(
+        run, {"modules": {"CP-1": {"outputs": []}}, "folder": "run-1"}, {}, issues)
+    seen = evidence.check_files(run / "requests" / "CP-1")
+    print("check_files via linked module folder ->", sorted(seen), issues)
+    if seen:
+        bad += 1
+print("defects:", bad, "(expected 0)")
+sys.exit(1 if bad else 0)

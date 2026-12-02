@@ -1,0 +1,23 @@
+"""A bridge whose Amount cells are not plain numbers (`1,0`, `5,`) must not be drawn as a waterfall.
+Oracle: the launcher's own refusal (owners/cpos_launch_tables.PLAIN_NUMBER needs thousands groups);
+handoff_fields documents that it mirrors the launcher's check. Also checks a non-ASCII digit cell."""
+import sys
+from deploy_workflow.credit_os import source as s, handoff_fields as h
+from deploy_workflow.owners.cpos_launch_tables import PLAIN_NUMBER
+
+def md(amounts):
+    rows = "\n".join(f"| {n} | {a} | {i} | US$m | Basis |" for n, a, i in zip(
+        ("Opening", "Change", "Closing"), amounts, ("Not applicable", "AB-1", "Not applicable")))
+    return ("## Chart data: EBITDA bridge\n\n| Step | Amount | Add-Back ID | Reporting unit | Basis and limitation |\n"
+            "|---|---|---|---|---|\n" + rows + "\n")
+
+bad = 0
+for amounts in (["1,0", "5,", "15"], ["1,2,3", "1", "123"], ["١٠", "5", "15"]):
+    launcher_ok = all(PLAIN_NUMBER.fullmatch(a) for a in amounts)
+    out = h.reader_fields(s.sections_of(md(amounts)))
+    drawn = len(out["charts"])
+    print(amounts, "launcher accepts:", launcher_ok, "store draws charts:", drawn, "issue:", out["issue"])
+    if drawn and not launcher_ok:
+        bad += 1
+print("defects:", bad, "(expected 0: every row refused as 'not in its fixed table')")
+sys.exit(1 if bad else 0)
