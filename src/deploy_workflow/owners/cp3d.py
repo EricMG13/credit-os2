@@ -2457,16 +2457,11 @@ class Upstream:
 
 def _third_party(cp0: Module) -> frozenset[str]:
     """The sources whose CP-0 T3 authority fact reads `third_party`."""
-    out: set[str] = set()
-    for fact in cp0.facts:
-        parts = fact.fact_id.split(".")
-        if (
-            len(parts) == 3
-            and (parts[0], parts[2]) == ("T3", "authority")
-            and fact.text == "third_party"
-        ):
-            out.add(parts[1])
-    return frozenset(out)
+    return frozenset(
+        fact.row_id
+        for fact in cp0.facts
+        if fact.table_id == "T3" and fact.field == "authority" and fact.text == "third_party"
+    )
 
 
 def upstream_of(*, pack: PreparedPack, cp0: Module) -> Upstream:
