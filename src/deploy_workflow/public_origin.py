@@ -302,7 +302,7 @@ def read_verified(path: Path, sha256: str) -> bytes | None:
 def _answers_held(record: Record, answers: Path | None) -> bool:
     if isinstance(record, Origin):
         return True
-    if answers is None or answers.is_symlink():
+    if answers is None or answers.is_symlink() or answers.parent.is_symlink():
         return False
     return all(file_sha256(answers / a.sha256) == a.sha256 for a in record.answers)
 

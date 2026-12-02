@@ -694,3 +694,28 @@ it("draws a written and a fetched origin each in its own form", () => {
   expect(writtenRow).toHaveTextContent("Written from Reference rates answers");
   expect(writtenRow).not.toHaveTextContent("Fetched from");
 });
+
+it("shows an unusual fetch time as written and keys a repeated answer address apart", () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const first = written.origin.answers[0];
+  const odd = {
+    ...written,
+    origin: {
+      ...written.origin,
+      fetchedAt: "2026-12-02T04:00:00.5+00:00",
+      answers: first ? [first, first] : [],
+    },
+  };
+  render(
+    <EvidenceSources
+      folder="case"
+      entries={[h1]}
+      sourceGroups={[{ label: "Used by a module", rows: [odd] }]}
+      modules={["CP-1"]}
+      snapshot={snapshot({})}
+    />,
+  );
+  expect(screen.getByText(/fetched 2026-12-02T04:00:00.5\+00:00$/)).toBeVisible();
+  expect(error).not.toHaveBeenCalled();
+  error.mockRestore();
+});

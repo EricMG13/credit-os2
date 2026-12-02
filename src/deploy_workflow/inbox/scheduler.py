@@ -768,7 +768,7 @@ class Scheduler:
         submitted = self.now().astimezone(UTC)
         with (
             reference_portfolio.kept_for_run(self.layout, record.id, compared, submitted),
-            public_sources.kept_for_run(self.layout, record.id, sealed),
+            public_sources.kept_for_run(self.layout, record.id, sealed, as_of),
         ):
             self._put(record)
         return record

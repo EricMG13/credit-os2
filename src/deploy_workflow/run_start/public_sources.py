@@ -796,13 +796,18 @@ def _carry_answers(layout: Layout, files: Path, run_id: str, held: public_origin
 
 
 @contextmanager
-def kept_for_run(layout: Layout, run_id: str, sealed: Path) -> Iterator[None]:
+def kept_for_run(layout: Layout, run_id: str, sealed: Path, as_of: str) -> Iterator[None]:
     """Keep the records of the sealed files that still hold the fetched bytes for a new run, and
     each written record's answers (verified) under the run's answers folder; then run the body
     (which saves the run's record). If anything fails the run's records and answers are removed
     again. A written record whose answers are not all held is left out and logged. Nothing is
-    written when no record is held."""
+    written when no record is held. The records read here are checked against ``as_of`` (filed
+    after it, written for another date, answers missing) before anything is written: a carry may
+    have landed since Submit's earlier check, and ``Refused`` is raised as that check does."""
     records = _read_manifest(sealed.parent)
+    submissions.refuse_filed_after_as_of(sealed, as_of, records)
+    submissions.refuse_written_for_other_as_of(sealed, as_of, records)
+    submissions.refuse_written_answers_missing(sealed, records)
     answers = public_origin.submission_answers(sealed)
     held = public_origin.still_held(records, sealed, answers)
     for lost in public_origin.file_held(records, sealed):

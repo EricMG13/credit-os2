@@ -950,14 +950,15 @@ def refuse_filed_elsewhere(layout: Layout, answers: Answers) -> None:
     )
 
 
-def refuse_filed_after_as_of(files: Path, as_of: str) -> None:
+def refuse_filed_after_as_of(
+    files: Path, as_of: str, records: list[public_origin.Record] | None = None
+) -> None:
     """``Refused`` when a file fetched from the SEC was filed after the run's as-of date: one
     fetched under a later date, before the analyst moved the date earlier (ruling
-    2026-11-30-public-filings-at-run-start, rule 5: such a filing is not offered)."""
+    2026-11-30-public-filings-at-run-start, rule 5: such a filing is not offered). ``records``:
+    the manifest records already read; read from the submission when None."""
     later = [
-        o
-        for o in public_origin.sec_only(public_origin.submission_records(files))
-        if o.filed > as_of
+        o for o in public_origin.sec_only(_held(files, records, answers=False)) if o.filed > as_of
     ]
     if later:
         named = "; ".join(f"{o.name} (filed {o.filed})" for o in later)
@@ -967,18 +968,32 @@ def refuse_filed_after_as_of(files: Path, as_of: str) -> None:
         )
 
 
-def _written_files(files: Path, *, answers: bool) -> list[public_origin.Written]:
+def _held(
+    files: Path, records: list[public_origin.Record] | None, *, answers: bool
+) -> list[public_origin.Record]:
+    """``records`` (read from the submission when None) whose stored file still has the recorded
+    bytes and, with ``answers``, whose answers are kept."""
+    if records is None:
+        return public_origin.submission_records(files, answers=answers)
+    if answers:
+        return public_origin.still_held(records, files, public_origin.submission_answers(files))
+    return public_origin.file_held(records, files)
+
+
+def _written_files(
+    files: Path, records: list[public_origin.Record] | None, *, answers: bool
+) -> list[public_origin.Written]:
     return [
-        r
-        for r in public_origin.submission_records(files, answers=answers)
-        if isinstance(r, public_origin.Written)
+        r for r in _held(files, records, answers=answers) if isinstance(r, public_origin.Written)
     ]
 
 
-def refuse_written_for_other_as_of(files: Path, as_of: str) -> None:
+def refuse_written_for_other_as_of(
+    files: Path, as_of: str, records: list[public_origin.Record] | None = None
+) -> None:
     """``Refused`` when a file written from publishers' answers was written for another as-of
     date than the draft's (earlier or later): its rates or records are not the run date's."""
-    other = [w for w in _written_files(files, answers=False) if w.as_of != as_of]
+    other = [w for w in _written_files(files, records, answers=False) if w.as_of != as_of]
     if other:
         named = "; ".join(f"{w.name} (as of {w.as_of})" for w in other)
         one = len(other) == 1
@@ -988,11 +1003,13 @@ def refuse_written_for_other_as_of(files: Path, as_of: str) -> None:
         )
 
 
-def refuse_written_answers_missing(files: Path) -> None:
+def refuse_written_answers_missing(
+    files: Path, records: list[public_origin.Record] | None = None
+) -> None:
     """``Refused`` when a written file's kept answers are not all held (its bytes cannot be traced
     to what the publishers answered)."""
-    held = {w.name for w in _written_files(files, answers=True)}
-    lost = [w.name for w in _written_files(files, answers=False) if w.name not in held]
+    held = {w.name for w in _written_files(files, records, answers=True)}
+    lost = [w.name for w in _written_files(files, records, answers=False) if w.name not in held]
     if lost:
         one = len(lost) == 1
         raise Refused(

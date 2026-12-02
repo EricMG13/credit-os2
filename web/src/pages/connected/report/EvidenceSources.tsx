@@ -530,14 +530,19 @@ function FetchedOrigin({ origin, name }: { origin: SourceOrigin; name: string })
   );
 }
 
+/** "2026-12-02T04:00:00Z" as "2026-12-02 04:00 UTC"; any other text as it is. */
+function utcMinutes(time: string): string {
+  return time.replace(/^(\d{4}-\d\d-\d\d)T(\d\d:\d\d):\d\dZ$/, "$1 $2 UTC");
+}
+
 /** A file Credit OS wrote from publishers' answers: the as-of date, the fetch time and each answer. */
 function WrittenFrom({ origin }: { origin: Extract<SourceOrigin, { kind: "written" }> }) {
-  const fetched = origin.fetchedAt.replace("T", " ").replace(/:\d\dZ$/, " UTC");
+  const fetched = utcMinutes(origin.fetchedAt);
   return (
     <div className="mt-1 grid gap-0.5 text-caption font-normal text-text-secondary">
       <span>{`Written from ${origin.provider} answers for as-of ${origin.asOf}, fetched ${fetched}`}</span>
-      {origin.answers.map((answer) => (
-        <span key={answer.url} className="tabular-nums wrap-anywhere">
+      {origin.answers.map((answer, i) => (
+        <span key={`${String(i)}-${answer.url}`} className="tabular-nums wrap-anywhere">
           {`${answer.url} · SHA-256 ${answer.sha256}`}
         </span>
       ))}

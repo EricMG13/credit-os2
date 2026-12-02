@@ -40,7 +40,7 @@ def test_submit_keeps_the_origins_for_the_run_and_evidence_reads_them_from_the_d
     sid = new_submission(box)
     name = fetch_doc(box, sid, Q3_RESULTS, RELEASE, "2026-11-30").json()["name"]
     sealed = submissions.seal(layout, sid)
-    with public_sources.kept_for_run(layout, "run-1", sealed):
+    with public_sources.kept_for_run(layout, "run-1", sealed, "2026-12-01"):
         pass
     kept = public_origin.run_file(layout.engine, "run-1")
     assert [origin.name for origin in public_origin.loads(kept.read_bytes())] == [name]
@@ -62,7 +62,10 @@ def test_a_failed_record_save_removes_the_runs_origins_again(box):
     sid = new_submission(box)
     fetch_doc(box, sid, Q3_RESULTS, RELEASE, "2026-11-30")
     sealed = submissions.seal(layout, sid)
-    with pytest.raises(RuntimeError), public_sources.kept_for_run(layout, "run-2", sealed):
+    with (
+        pytest.raises(RuntimeError),
+        public_sources.kept_for_run(layout, "run-2", sealed, "2026-12-01"),
+    ):
         raise RuntimeError("the record could not be saved")
     assert not public_origin.run_file(layout.engine, "run-2").exists()
 
@@ -70,7 +73,7 @@ def test_a_failed_record_save_removes_the_runs_origins_again(box):
 def test_a_submission_with_no_fetched_file_keeps_nothing_for_its_run(box):
     sid = new_submission(box)
     sealed = submissions.seal(box.layout, sid)
-    with public_sources.kept_for_run(box.layout, "run-3", sealed):
+    with public_sources.kept_for_run(box.layout, "run-3", sealed, "2026-12-01"):
         pass
     assert not (box.layout.engine / public_origin.FOLDER).exists()
 
@@ -80,7 +83,7 @@ def test_a_carry_keeps_the_earlier_runs_origins_and_a_resume_copies_them(box):
     sid = new_submission(box)
     name = fetch_doc(box, sid, Q3_RESULTS, RELEASE, "2026-11-30").json()["name"]
     sealed = submissions.seal(layout, sid)
-    with public_sources.kept_for_run(layout, "run-4", sealed):
+    with public_sources.kept_for_run(layout, "run-4", sealed, "2026-12-01"):
         pass
     sealed.rename(layout.drops / "run-4")
     later = new_submission(box)
@@ -440,7 +443,7 @@ def _rates_submission(box):
 def _earlier_run(box, run_id="run-e"):
     """A submitted run whose kept records are the rate file's and its answers."""
     sealed = submissions.seal(box.layout, _rates_submission(box))
-    with public_sources.kept_for_run(box.layout, run_id, sealed):
+    with public_sources.kept_for_run(box.layout, run_id, sealed, "2026-12-01"):
         pass
     sealed.rename(box.layout.drops / run_id)
 
@@ -449,11 +452,14 @@ def test_submit_keeps_each_answers_bytes_beside_the_run_and_a_resume_copies_them
     layout = box.layout
     sealed = submissions.seal(layout, _rates_submission(box))
     assert not any(p.name in ANSWER_SHAS.values() for p in sealed.rglob("*"))
-    with pytest.raises(RuntimeError), public_sources.kept_for_run(layout, "run-f", sealed):
+    with (
+        pytest.raises(RuntimeError),
+        public_sources.kept_for_run(layout, "run-f", sealed, "2026-12-01"),
+    ):
         raise RuntimeError("the record could not be saved")  # a failed Submit removes both
     assert not (layout.engine / "public_sources" / "run-f").exists()
     assert not public_origin.run_file(layout.engine, "run-f").exists()
-    with public_sources.kept_for_run(layout, "run-w", sealed):
+    with public_sources.kept_for_run(layout, "run-w", sealed, "2026-12-01"):
         pass
     kept = public_origin.answers_folder(layout.engine, "run-w")
     assert kept == layout.engine / "public_sources" / "run-w" / "answers"
@@ -473,7 +479,7 @@ def test_submit_keeps_each_answers_bytes_beside_the_run_and_a_resume_copies_them
 
 
 @pytest.mark.parametrize("damage", ["changed", "link"])
-def test_answers_that_are_changed_or_linked_are_not_held_or_kept_for_the_run(box, caplog, damage):
+def test_answers_that_are_changed_or_linked_are_not_held_and_the_keeping_refuses(box, damage):
     sealed = submissions.seal(box.layout, _rates_submission(box))
     answer = public_origin.submission_answers(sealed) / ANSWER_SHAS[NYFED]
     answer.unlink()
@@ -482,10 +488,12 @@ def test_answers_that_are_changed_or_linked_are_not_held_or_kept_for_the_run(box
     else:
         answer.symlink_to(MARKET / ANSWER_FILES[NYFED])  # the right bytes, through a link
     assert public_origin.submission_records(sealed) == []
-    with public_sources.kept_for_run(box.layout, "run-m", sealed):
+    with (
+        pytest.raises(submissions.Refused, match="Kept answers missing"),
+        public_sources.kept_for_run(box.layout, "run-m", sealed, "2026-12-01"),
+    ):
         pass
     assert not (box.layout.engine / "public_sources").exists()
-    assert "answers missing" in caplog.text
 
 
 @pytest.mark.parametrize("case", ["wrong hash", "malformed", "no answers", "extra answer"])
@@ -577,7 +585,7 @@ def test_a_linked_folder_is_never_written_through(box, tmp_path, caplog, where):
         sealed = submissions.seal(layout, _rates_submission(box))
         with (
             pytest.raises(OSError, match="link"),
-            public_sources.kept_for_run(layout, "run-k", sealed),
+            public_sources.kept_for_run(layout, "run-k", sealed, "2026-12-01"),
         ):
             pass
     assert list(away.iterdir()) == []
@@ -627,7 +635,7 @@ def test_a_failed_cleanup_is_logged_and_the_original_failure_is_raised(box, capl
     with (
         mock.patch("shutil.rmtree", side_effect=OSError("busy")),
         pytest.raises(RuntimeError, match="body"),
-        public_sources.kept_for_run(box.layout, "run-b", sealed),
+        public_sources.kept_for_run(box.layout, "run-b", sealed, "2026-12-01"),
     ):
         raise RuntimeError("body")
     assert "busy" in caplog.text
@@ -687,6 +695,44 @@ def test_submit_refuses_a_written_file_carried_in_for_another_date_after_the_sum
     refused = served.call("POST", f"/api/submissions/{draft}/submit", sent)
     assert refused.status == 400 and OTHER_AS_OF in refused.body.decode(), refused.body
     assert {p.name for p in kept.iterdir()} == before
+
+
+def test_submit_refuses_a_carry_that_lands_between_its_recheck_and_the_keeping(served, monkeypatch):
+    """Review R1: the carry's record lands after Submit's first check and before the run's
+    records are kept; the keeping itself refuses it (answer key 4's text) and keeps nothing."""
+    layout = served.watcher.layout
+    first = _served_draft(served, record=True)
+    sent = _approved(served, first, "2026-12-01")
+    run_a = served.call("POST", f"/api/submissions/{first}/submit", sent).json()["run"]
+    draft = _served_draft(served, record=False)
+    sent = _approved(served, draft, "2026-11-20")
+    assert sent["error"] == "" and sent["digest"], sent
+    submissions.carry(layout, draft, layout.drops / run_a, [])
+    real = public_sources.kept_for_run
+
+    def late(lay, run_id, sealed, as_of):
+        public_sources.carried(lay, draft, run_a)  # the carry request's second half, now
+        return real(lay, run_id, sealed, as_of)
+
+    monkeypatch.setattr(public_sources, "kept_for_run", late)
+    kept = served.root / "_engine" / "public_sources"
+    before = {p.name for p in kept.iterdir()}
+    refused = served.call("POST", f"/api/submissions/{draft}/submit", sent)
+    assert refused.status == 400 and json.loads(refused.body)["error"] == OTHER_AS_OF, refused.body
+    assert {p.name for p in kept.iterdir()} == before
+
+
+def test_a_run_folder_that_is_a_link_gives_no_written_record(tmp_path):
+    real = tmp_path / "elsewhere"
+    (real / "answers").mkdir(parents=True)
+    for sha, body in _fixture_answers().items():
+        (real / "answers" / sha).write_bytes(body)
+    (tmp_path / "public_sources").mkdir()
+    (tmp_path / "public_sources" / "run-1").symlink_to(real)
+    public_origin.run_file(tmp_path, "run-1").write_bytes(public_origin.dumps([_written()]))
+    (tmp_path / "drops" / "run-1").mkdir(parents=True)
+    (tmp_path / "drops" / "run-1" / RATES).write_bytes((MARKET / RATES).read_bytes())
+    assert public_origin.read_run(tmp_path, "run-1") == []
 
 
 def test_a_written_file_has_its_origin_on_evidence_only_while_its_bytes_are_held(tmp_path):
