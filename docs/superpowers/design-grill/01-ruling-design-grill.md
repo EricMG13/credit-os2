@@ -5,7 +5,8 @@ Revised again on 2026-12-02 by mx-architect (Fable 5.2): the coordinator rulings
 2026-12-02 (C-O*, C-P*, C-S4-*, C-S2-*), made under the owner's `/goal`, and the same day
 their revision after a contradiction check (C-O9, C-O18, C-O25, C-S2-13, C-S2-18, C-P2 and
 C-S4-6 revised; C-O21 and C-P4 withdrawn), the owner's ruling of that day on O-21 and the
-final PR's 800-line cap, and the coordinator's rulings C-R1 to C-R13 on what the check left.
+final PR's 800-line cap, and the coordinator's rulings C-R1 to C-R15 on what the check left
+and C-S7-1 to C-S7-5 on S7's Phase B.
 
 # Design grill: tiles, changes, caveats, bento layouts, RV book market data, Library, Coverage and the Thesis composer
 
@@ -512,7 +513,9 @@ Found while writing (owner to decide):
   draws only Legal & covenants' own written figures; EV, equity and % of EV are drawn on
   Financial foundation's page, where CP-1 writes them, and the card carries one link to them.
   Completed again by C-R10: the whole ladder is drawn on Financial foundation's page, and the
-  card draws CP-4's own items with two links. The first form of C-O9, replaced: the card drew that support map
+  card draws CP-4's own items with two links. For a capital-structure row written Not
+  supplied, C-S7-5 replaces "the empty rule until written": the row is not drawn. The first
+  form of C-O9, replaced: the card drew that support map
   and S7 added no EV or equity field. The question was which
   "evidence support map" G-13 means (the build's only support map
   is Evidence validation's "Map: support and contradiction"; Legal & covenants draws "Legal
@@ -709,12 +712,16 @@ Plan items (`03-plan.md` §2a, §6, §11):
 
 - **C-P1 S7's reconciliation.** The 0.5-of-the-unit tolerance is approved. The check stays
   flag-only (no rejection, no feedback) for this redo.
-- **C-P2 (revised) G-28's quarterly and LTM columns for CP-1B and CP-2G.** G-28 and G-29
-  (owner) stand. S7, in L-S7b, extends CP-1B's T4.4 check
-  (`src/deploy_workflow/method_scripts_cp1b.py`) and CP-2G's `_check_flow_period`
-  (`src/deploy_workflow/owners/cpos_forecast.py`) to accept quarterly and LTM columns,
-  test-first. Both files pass to S7 for Phase B (`03-plan.md` §5). The first form, replaced:
-  the columns were out of this redo.
+- **C-P2 (revised, then completed by C-S7-3) G-28's quarterly and LTM columns for CP-1B and
+  CP-2G.** G-28 and G-29 (owner) stand. CP-1B: S7, in L-S7b, extends the T4.4 check
+  (`src/deploy_workflow/method_scripts_cp1b.py`) to accept quarterly and LTM columns,
+  test-first. CP-2G: `_check_flow_period` (`src/deploy_workflow/owners/cpos_forecast.py`) is
+  unchanged. It already takes an LTM base and quarter-end balances, and a quarter flow is
+  never a twelve-month base. CP-2G gets one instruction sentence (flows sit on the
+  fiscal-year column; balances may sit at a quarter end), and its chips offer FY. An LTM flow
+  base is unreachable, because CP-1 never heads a statement column with LTM (G-29). Both
+  files passed to S7 for Phase B (`03-plan.md` §5). The first form, replaced: the columns were
+  out of this redo. The second form, replaced: `_check_flow_period` was to be extended.
 - **C-P3 The notation remainder (`03-plan.md` §2a).** A session that edits a file in Phase B
   applies spec §1.1 and §1.2 there through the frozen helpers; the rest of the unowned files
   go to the end batch.
@@ -822,6 +829,26 @@ owner's `/goal` as restated that day):
 - **C-R13 (O-19's markers on sizes).** O-19 covers sizes as well as words. The "proposed"
   markers left outside §1.9 are removed in the end-batch docs pass, which records the final
   built values after the Impeccable critique; until then the built value is the rule.
+- **C-R14 (one debt-stack drawing).** Financial foundation draws one debt-stack drawing: the
+  ladder replaces the earlier debt stack item (both read CP-1's "Chart data: debt stack").
+- **C-R15 (CP-4's capital-structure section).** It is drawn on the Structure card as its
+  written table: fixed layout, nothing added. The end-batch docs pass records it.
+
+S7 Phase B refinements (coordinator, 2026-12-02):
+
+- **C-S7-1.** `enterprise value date` is added. EV and equity are written only as a source
+  states them. Each class's share of EV may be worked out by CP-1 (module analysis) from a
+  stated EV and the facility amount, both named in Basis. One set, at the latest End date.
+- **C-S7-2.** The corrected `_t44` is gated by the CP-1B pin `Period columns contract G28 v1`.
+- **C-S7-3.** CP-2G: one instruction sentence only (flows on the fiscal-year column; balances
+  may sit at a quarter end); chips FY; an LTM flow base is unreachable (CP-1 never heads a
+  statement column with LTM). It completes C-P2.
+- **C-S7-4.** `INSTRUCTION_BUDGET` may rise for pathways carrying CP-1, CP-1B and CP-2G,
+  provided no pathway's per-run estimate exceeds its `AGENTS.md` cap. S7 reports each estimate
+  against its cap; otherwise it stops.
+- **C-S7-5.** The proof CP-1's capital-structure rows are all Not supplied (D6). A
+  capital-structure row written Not supplied is not drawn (G-13); this replaces C-O9's
+  "empty rule until written" for those rows. The gap stays in the trace and in Evidence.
 
 ## The `AGENTS.md` change this needs (for the owner to approve)
 
@@ -889,4 +916,6 @@ owner's words were relayed by the lead coordinator and not seen; `AGENTS.md` was
 which capital-structure figures Legal & covenants itself writes; that secured leverage is
 the house's senior leverage measure (C-R5, as given); the landing log's D-2 row and the
 messages to sessions (C-R9) were not read. For C-R10 to C-R13: CP-4's and CP-1's handoffs and
-S4's report were not read; the rulings are recorded as given.
+S4's report were not read; the rulings are recorded as given. For C-R14, C-R15 and C-S7-1 to
+C-S7-5: S7's report, `_check_flow_period`, `_t44`, the CP-1B pin, `INSTRUCTION_BUDGET` and the
+per-run estimates against their caps were not read or run.

@@ -871,7 +871,7 @@ Delivery writes no lead of its own.
 
 | Module | Fields |
 |---|---|
-| Financial foundation | revenue; EBITDA reported; EBITDA adjusted; EBITDA margin; capex; FCF; total debt; net debt; gross leverage; net leverage; secured leverage; interest cover; cash; undrawn committed facilities; fiscal year end; period kind and end date for each period; working capital; enterprise value; equity value; each class's share of EV (% of EV) (EV, equity and % of EV each with the basis the module states, book or market value; O-9, ruled: Financial foundation writes all three and S7 adds them to the CP-1 contract in L-S7b) |
+| Financial foundation | revenue; EBITDA reported; EBITDA adjusted; EBITDA margin; capex; FCF; total debt; net debt; gross leverage; net leverage; secured leverage; interest cover; cash; undrawn committed facilities; fiscal year end; period kind and end date for each period; working capital; enterprise value; enterprise value date; equity value; each class's share of EV (% of EV) (EV, equity and % of EV each with the basis the module states, book or market value; O-9, ruled: Financial foundation writes all three and S7 adds them to the CP-1 contract in L-S7b) |
 | Earnings changes | revenue growth YoY; EBITDA growth YoY; margin change |
 | Earnings quality | add-backs as a share of EBITDA; quality-adjusted EBITDA; quality-adjusted leverage |
 | Business & governance | sponsor; ownership type; segment count; largest segment's share of revenue |
@@ -922,13 +922,15 @@ downside (amounts by §1.2: `–$5m`); forward path; dates to watch; one link "N
 FY24 | Δ YoY`, margins only, the last column a delta badge, no bar); earnings and debt (dumbbell;
 its right column the delta badge); cash conversion waterfall (§3.2 item 4: it starts from
 Adjusted EBITDA, or from Reported EBITDA, labelled as such, in a year with no Adjusted EBITDA);
-debt stack; maturities. No Periods card. The capital structure ladder
-(G-13) is drawn here: a stacked bar and a table `Class | Amount | Cum. lev | % EV`, rows Cash
+maturities. No Periods card. The capital structure ladder
+(G-13) is the page's one debt-stack drawing, in place of the earlier debt stack item (C-R14): a stacked bar and a table `Class | Amount | Cum. lev | % EV`, rows Cash
 (drawn negative), Secured, Unsecured, Subordinated, Net debt, Equity, EV. It reads the module's
 debt stack and the EV, equity and % of EV the module writes, each with the basis the module
 states (book or market value). Amounts and cumulative leverage are drawn as written; the page
-does not reconcile them and computes nothing. Until EV, equity and % of EV are written, their
-slots take the empty rule (§1.9.6) (O-9, ruled).
+does not reconcile them and computes nothing. A capital-structure row the module writes as Not
+supplied is not drawn (G-13); its gap stays in the trace and in Evidence (C-S7-5, in place of
+the empty rule until written, for these rows). The module also writes the enterprise value
+date (O-9, ruled).
 
 **Earnings changes.** Period chips (§1.7.7); Results table with a delta badge column; bridge
 waterfall. **Earnings quality.** Leverage

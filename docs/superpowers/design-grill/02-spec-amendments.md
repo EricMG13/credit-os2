@@ -769,7 +769,7 @@ In item 2 (**Gap severity**), append:
 > only (O-6, owner, 2026-12-01). The reader reads every table that any of these lists reads on
 > `design/base` when the fix starts (the union), so no gap listed today drops out.
 
-In item 3's table, Financial foundation row, add: "working capital; enterprise value; equity value; each class's share of EV (% of EV) (EV, equity and % of EV each with the basis the module states, book or market value; O-9, ruled: Financial foundation writes all three and S7 adds them to the CP-1 contract in L-S7b)".
+In item 3's table, Financial foundation row, add: "working capital; enterprise value; enterprise value date; equity value; each class's share of EV (% of EV) (EV, equity and % of EV each with the basis the module states, book or market value; O-9, ruled: Financial foundation writes all three and S7 adds them to the CP-1 contract in L-S7b)".
 
 Add item 6:
 
@@ -797,13 +797,15 @@ with:
 
 > Period chips (§1.7.7); tiles; Margins and KPIs table (`Metric | FY23 | FY24 | Δ YoY`, the last
 > column a delta badge, no bar); earnings and debt (dumbbell; its right column the delta badge);
-> cash conversion waterfall (§3.2 item 4); debt stack; maturities. No Periods card. The capital structure ladder
-> (G-13) is drawn here: a stacked bar and a table `Class | Amount | Cum. lev | % EV`, rows Cash
+> cash conversion waterfall (§3.2 item 4); maturities. No Periods card. The capital structure ladder
+> (G-13) is the page's one debt-stack drawing, in place of the earlier debt stack item (C-R14): a stacked bar and a table `Class | Amount | Cum. lev | % EV`, rows Cash
 > (drawn negative), Secured, Unsecured, Subordinated, Net debt, Equity, EV. It reads the module's
 > debt stack and the EV, equity and % of EV the module writes, each with the basis the module
 > states (book or market value). Amounts and cumulative leverage are drawn as written; the page
-> does not reconcile them and computes nothing. Until EV, equity and % of EV are written, their
-> slots take the empty rule (§1.9.6) (O-9, ruled).
+> does not reconcile them and computes nothing. A capital-structure row the module writes as Not
+> supplied is not drawn (G-13); its gap stays in the trace and in Evidence (C-S7-5, in place of
+> the empty rule until written, for these rows). The module also writes the enterprise value
+> date (O-9, ruled).
 
 **Earnings changes.** Prepend "Period chips (§1.7.7);" and replace "Results table with YoY" with
 "Results table with a delta badge column".
@@ -1238,6 +1240,11 @@ text; §1.9 is not changed):
   Secured, Unsecured, Subordinated, Net debt, cumulative leverage, Equity, EV, % of EV) is
   in Financial foundation's paragraph, read from that module's debt stack and the EV, equity
   and % of EV it writes. §3.2 item 3 is unchanged.
+- **§4 Financial foundation and §3.2 item 3 (C-R14, C-S7-5).** The ladder is the page's one
+  debt-stack drawing; the earlier "debt stack" item is gone from the list. A capital-structure
+  row written Not supplied is not drawn, and its gap stays in the trace and Evidence; this
+  replaces "empty rule until written" for those rows. The Financial foundation row of §3.2
+  item 3 gains "enterprise value date".
 - **§4 Rates, FX & hedging (O-11).** The hedge terms table adds the module-written Notional
   column. Its place is S3's fixed-layout choice and follows the module's column order (C-R12).
 - **§6.2 headers (O-13).** A tab in the peers layout is not read and reads "peer layout: not
@@ -1287,4 +1294,5 @@ peer-layout text) and S1's values were not read; which markers O-19 covers is th
 reading of the ruling's three named groups. For C-R10 and C-R11: CP-4's and CP-1's handoffs
 ("Chart data: debt stack", the capital-structure section) and S4's report of the 25 required
 headers were not read; the count of 25 matches the headers listed in §6.2 less the two BICS
-columns.
+columns. For C-R14 and C-S7-5: the proof CP-1's capital-structure rows (all Not supplied, as the
+ruling gives them) were not read.
