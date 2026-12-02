@@ -7,6 +7,7 @@ messages and log lines are written by hand from the owner items' answer key."""
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import sqlite3
 from contextlib import closing
@@ -224,15 +225,22 @@ def test_a_news_screen_created_during_the_outage_logs_its_skip_once(
     above, and recovery baselines the screen without inventing a notification."""
     world = _World(tmp_path, monkeypatch)
     _healthy(world, caplog)
-    world.corrupt_file()
+    good = world.corrupt_file()
     world.evaluator.tick()
-    world.add("N2", _news_screen())
+    n2 = world.add("N2", _news_screen())
+    caplog.clear()
     world.evaluator.tick()  # the first pass over N2: its skip is logged here
+    (skip,) = _skips(caplog, n2)
+    assert skip.levelno == logging.WARNING and NEWS_LINE in skip.getMessage()
     caplog.clear()
     world.evaluator.tick()
     world.evaluator.tick()
     assert not [r for r in caplog.records if r.levelno >= logging.INFO]
     assert world.messages() == []
+    world.db_path.write_bytes(good)
+    world.evaluator.tick()
+    assert n2 in world.baseline_rows()  # baselined on recovery
+    assert world.messages() == []  # with no notification invented
 
 
 def test_the_skip_wording_follows_which_errors_the_reply_carries(
@@ -270,3 +278,41 @@ def test_a_stored_alias_list_that_is_not_a_json_array_of_strings_is_a_store_erro
                 read()
             assert f"issuer {one}" in str(raised.value)
             assert raised.value.__cause__ is not None
+
+
+def test_a_library_read_failure_is_not_taken_for_a_signal_outage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """L1: `library()` is read outside the Signal guard, so its OSError reaches the caller."""
+    world = _World(tmp_path, monkeypatch)
+
+    def broken() -> list[issuers.LibraryIssuer]:
+        raise OSError("library unreadable")
+
+    sources = dataclasses.replace(world.sources, library=broken)
+    with pytest.raises(OSError, match="library unreadable"):
+        screens.inputs(sources)
+
+
+def test_a_signal_outage_adds_news_error_to_a_reply_that_lacks_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """L2: whatever the coverage reply carries, an unreadable Signal store makes the reply state
+    `newsError`, and the reply the coverage reader returned is not changed."""
+    world = _World(tmp_path, monkeypatch)
+    given: list[dict[str, Any]] = []
+
+    def without_news_error(scope: Any, /, **kwargs: Any) -> dict[str, Any] | None:
+        reply = coverage.coverage(scope, **kwargs)
+        assert reply is not None
+        reply = {k: v for k, v in reply.items() if k != "newsError"}
+        given.append(reply)
+        return reply
+
+    sources = dataclasses.replace(world.sources, coverage=without_news_error)
+    world.corrupt_file()
+    reply, news = screens.inputs(sources)
+    assert news is None and reply is not None
+    assert reply["newsError"] == coverage.NEWS_UNAVAILABLE
+    assert "newsError" not in given[0]
+    assert reply is not given[0]

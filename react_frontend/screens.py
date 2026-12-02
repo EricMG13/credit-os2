@@ -718,8 +718,9 @@ def inputs(sources: Sources) -> tuple[dict[str, Any] | None, dict[str, Any] | No
     """The coverage reply and the News by Library key, as a signed-in page reads them."""
     news: dict[str, Any] | None
     news_unread = False
+    library = sources.library()
     try:
-        news = signal_news(sources.signal_root, sources.library(), datetime.now(UTC))
+        news = signal_news(sources.signal_root, library, datetime.now(UTC))
     except (sqlite3.Error, OSError, StoreError) as error:
         news, news_unread = None, True
         _news_unreadable(sources, error)
@@ -771,9 +772,8 @@ def probe(sources: Sources) -> str:
     published = [run["id"] for run in scope["catalogue"]["real"]] if scope else None
     raw = http_base.read_regular(sources.publication)
     digest = None if raw is None else hashlib.sha256(raw).hexdigest()
-    stories: int | None = None
+    stories: int | str | None = None
     links: list[Any] = []
-    unreadable = False
     if sources.signal_root is not None and (sources.signal_root / "signal" / "signal.db").is_file():
         try:
             with closing(signal_store.open_db(sources.signal_root)) as db:
@@ -783,13 +783,13 @@ def probe(sources: Sources) -> str:
             # Documented fail-open: the outage is a fingerprint value, so the pass still runs and
             # recovery changes it. The pass's own read logs the failure once per streak.
             _LOGGER.debug("The Signal store could not be read for the fingerprint: %r", error)
-            stories, links, unreadable = None, [], True
+            stories, links = SIGNAL_UNREADABLE, []
     library = [dataclasses.astuple(one) for one in sources.library()]
     return fingerprint(
         digest,
         published,
         _market_read_at(sources),
-        SIGNAL_UNREADABLE if unreadable else stories,
+        stories,
         links=[links, library],
         hour=datetime.now(UTC).strftime("%Y%m%d%H"),
     )
