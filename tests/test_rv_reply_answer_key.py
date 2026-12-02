@@ -554,3 +554,184 @@ def test_a_value_stale_by_age_alone_has_no_last_error(tmp_path: Path) -> None:
     assert reply["stale"] is True
     assert reply["readAt"] == START_TEXT
     _last_good_values_stay(reply)
+
+
+# --- 8. PC-Q4: S6's reply asks (instrument RV cells and tab; sector tab and source; contract) -----
+# The instrument tests are marked `# T5b: needs instruments from RV rows`: red until T5b feeds
+# instruments from the RV book. Expected values are plan section 5.2 items 3 and 9 and the fixtures.
+
+BICS_L1 = "BICS_LEVEL_1_SECTOR_NAME"  # the two BICS headers as the book writes them
+BICS_L2 = "BICS_LEVEL_2_INDUSTRY_GROUP_NAME"
+KESTREL_ROWS = (15, 16)  # data-row indexes of telecoms lines 17 and 18
+
+
+def _kestrel_instruments(reply: dict[str, Any]) -> dict[int, dict[str, Any]]:
+    found = {item["line"]: item for item in reply["instruments"] if item["issuer"] == "id:kestrel"}
+    assert set(found) == {17, 18}
+    return found
+
+
+def _with_figi_result(snapshot: Any, flags: tuple[str, ...]) -> Any:
+    from deploy_workflow.openfigi_check import FigiResult
+
+    result = FigiResult("SYN01884PBNZ", (KESTREL,), flags, "Other Name Inc", None, None, None)
+    return replace(snapshot, checks={"SYN01884PBNZ": result})
+
+
+# T5b: needs instruments from RV rows
+def test_instruments_carry_their_tab_and_the_rv_cells_as_value_tokens(tmp_path: Path) -> None:
+    desk, _ = _desk(tmp_path, Clock())
+    found = _kestrel_instruments(_reply(_snapshot(desk, alias=False)))
+    written = SCHEMA["layouts"]["issuers"]
+    for item in found.values():
+        assert item["tab"] == "telecoms"
+        assert {_canonical(header) for header in written} <= set(item["rv"])
+        assert "Δ1M" in item["rv"]
+        assert all(_is_token(token) for token in item["rv"].values())
+    line17 = found[17]["rv"]
+    assert line17["Bloomberg"] == _supplied("SYN8256223", "text")
+    assert line17["FIGI"] == _supplied("SYN01884PBNZ", "text")
+    assert line17["Size"] == _supplied("3925", "number")
+    assert line17["Margin"] == _supplied("250", "number")
+    assert line17["Maturity"] == _supplied("2027-11-07", "date")
+    assert line17["Bid"] == _supplied("99.625", "number")
+    assert line17["Ask"] == _supplied("100.375", "number")
+    assert line17["Δ1D"] == _supplied("0.125", "number")
+    assert line17["Δ1M"] == {"missing": True, "token": "#N/A N/A"}
+    assert line17["Mid YTM"] == _supplied("6.5", "number")
+    assert line17["Mid 3Y DM"] == _supplied("252", "number")
+    line18 = found[18]["rv"]
+    assert line18["Δ1D"] == {"text": "0", "kind": "number"}
+    assert line18["Maturity"] == _supplied("2033-01-28", "date")
+    assert line18["Mid 3Y DM"] == _supplied("270", "number")
+
+
+# T5b: needs instruments from RV rows
+def test_an_instruments_figi_is_its_stored_flags_or_null_when_not_checked(tmp_path: Path) -> None:
+    desk, _ = _desk(tmp_path, Clock())
+    snapshot = _snapshot(desk, alias=False)
+    flagged = _kestrel_instruments(_reply(_with_figi_result(snapshot, ("name differs",))))
+    assert flagged[17]["figi"] == {"flags": ["name differs"], "failure": None}
+    assert flagged[18]["figi"] is None  # another FIGI, no stored result
+    assert _kestrel_instruments(_reply(snapshot))[17]["figi"] is None  # no result at all
+
+
+# --- 9. The sector entry's `tab`, and its `source` word ------------------------------------------
+
+
+def test_a_matched_issuers_sector_entry_names_the_tab_of_its_rows(tmp_path: Path) -> None:
+    from react_frontend.coverage_market import issuer_sectors
+
+    desk, _ = _desk(tmp_path, Clock())
+    snapshot = _snapshot(desk, alias=False)
+    found = issuer_sectors(snapshot, _identities())
+    assert found["id:kestrel"]["tab"] == "telecoms"
+    assert found["id:northbridge"]["tab"] is None  # no rows
+    assert _reply(snapshot)["sectors"] == found
+
+
+def test_an_issuer_with_no_sector_mapping_still_names_its_tab(tmp_path: Path) -> None:
+    from react_frontend.coverage_market import issuer_sectors
+
+    desk, _ = _desk(tmp_path, Clock())
+    found = issuer_sectors(_snapshot(desk, mapped=False), _identities())["id:kestrel"]
+    assert (found["source"], found["tab"]) == ("none", "telecoms")  # rows found, no sector
+
+
+def test_rows_on_two_tabs_with_one_sector_give_no_tab(tmp_path: Path) -> None:
+    from react_frontend.coverage_market import issuer_sectors
+
+    # Software lines 2 and 3 are re-named onto Kestrel; both tabs map to the same L1 and L2.
+    edits = {"software": {(0, "Borrower Name"): KESTREL, (1, "Borrower Name"): KESTREL}}
+    desk, _ = _desk(tmp_path, Clock(), edits=edits)
+    snapshot = _snapshot(desk, alias=False)
+    snapshot = replace(snapshot, mapping={**TELECOMS, "software": TELECOMS["telecoms"]})
+    found = issuer_sectors(snapshot, _identities())["id:kestrel"]
+    assert (found["l1"], found["l2"], found["source"]) == (
+        "Communications",
+        "Telecommunications",
+        "tab mapping",
+    )
+    assert found["reason"] is None
+    assert found["tab"] is None  # coordinator ruling: rows on two tabs, so no one tab
+    assert _reply(snapshot)["sectors"]["id:kestrel"] == found
+
+
+def test_rows_on_two_tabs_with_different_sectors_are_unclassified_with_no_tab(
+    tmp_path: Path,
+) -> None:
+    from react_frontend.coverage_market import issuer_sectors
+
+    edits = {"software": {(0, "Borrower Name"): KESTREL}}
+    desk, _ = _desk(tmp_path, Clock(), edits=edits)
+    snapshot = replace(
+        _snapshot(desk, alias=False),
+        mapping={**TELECOMS, "software": ("Technology", "Software & Tech Services")},
+    )
+    found = issuer_sectors(snapshot, _identities())["id:kestrel"]
+    assert found == {
+        "l1": "Unclassified",
+        "l2": None,
+        "l3": None,
+        "subGroup": None,
+        "source": "none",
+        "reason": "sectors differ",
+        "tab": None,
+    }
+
+
+def test_the_bics_columns_give_the_sector_with_source_bics_ahead_of_the_mapping(
+    tmp_path: Path,
+) -> None:
+    from react_frontend.coverage_market import issuer_sectors
+
+    # Kestrel's two rows carry BICS L1/L2 that differ from the telecoms mapping; the BICS pair wins.
+    extra = {
+        "telecoms": {
+            BICS_L1: dict.fromkeys(KESTREL_ROWS, "Communications"),
+            BICS_L2: dict.fromkeys(KESTREL_ROWS, "Media"),
+        }
+    }
+    desk, _ = _desk(tmp_path, Clock(), extra_columns=extra)
+    snapshot = _snapshot(desk, alias=False)
+    found = issuer_sectors(snapshot, _identities())["id:kestrel"]
+    assert (found["l1"], found["l2"], found["source"]) == ("Communications", "Media", "bics")
+    assert (found["l3"], found["subGroup"], found["reason"]) == ("Cable", "Broadband", None)
+    assert found["tab"] == "telecoms"
+    unmapped = issuer_sectors(replace(snapshot, mapping={}), _identities())["id:kestrel"]
+    assert (unmapped["l1"], unmapped["l2"], unmapped["source"]) == (
+        "Communications",
+        "Media",
+        "bics",
+    )  # no mapping needed when the rows carry the pair
+
+
+# --- 10. Reply contract: one read, one stale mark (the file-level one) ---------------------------
+
+
+def test_no_block_carries_its_own_stale_or_read_time(tmp_path: Path) -> None:
+    desk, _ = _desk(tmp_path, Clock())
+    reply = _reply(_snapshot(desk))
+    blocks = [*reply["sectorAverages"], *reply["indexStatistics"]]
+    assert blocks
+    for block in blocks:
+        assert "stale" not in block
+        assert "readAt" not in block
+
+
+def test_after_an_unreadable_read_the_blocks_are_the_last_good_reads_and_the_file_is_stale(
+    tmp_path: Path,
+) -> None:
+    clock = Clock()
+    desk, book = _desk(tmp_path, clock)
+    good = _reply(_snapshot(desk))
+    _break_and_read(desk, book, clock)
+    after = _reply(_snapshot(desk))
+    assert after["stale"] is True  # the one stale mark of the blocks
+    assert after["lastError"] is not None
+    assert after["sectorAverages"] == good["sectorAverages"]
+    assert after["indexStatistics"] == good["indexStatistics"]
+    assert after["sectorAverages"]
+    for block in (*after["sectorAverages"], *after["indexStatistics"]):
+        assert "stale" not in block
+        assert "readAt" not in block
