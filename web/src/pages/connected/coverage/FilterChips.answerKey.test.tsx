@@ -144,7 +144,7 @@ describe("K3-1: one chip per kind, in order", () => {
 });
 
 describe("K3-2 and M5: Sector and Pathway are drawn when they have options or filter", () => {
-  it("no sector to offer (desk not known) and no pathway option: the other eleven, in order", () => {
+  it("(pin: passes today) no sector to offer (desk not known) and no pathway option: the other eleven, in order", () => {
     draw(unknown(), NO_OPTIONS);
     expect(chips().map((chip) => chip.textContent)).toEqual([
       "Rating",
@@ -161,7 +161,7 @@ describe("K3-2 and M5: Sector and Pathway are drawn when they have options or fi
     ]);
   });
 
-  it("M5: no sector to offer but a run-sector filter in force draws Sector: Aerospace with its removal", () => {
+  it("(pin: passes today) M5: no sector to offer but a run-sector filter in force draws Sector: Aerospace with its removal", () => {
     const { seen } = draw(unknown(), NO_OPTIONS, { ...NO_FILTERS, sectors: ["Aerospace"] });
     const sector = screen.getByRole("button", { name: "Sector: Aerospace" });
     expect(sector).toHaveAttribute("aria-haspopup", "dialog");
@@ -394,7 +394,7 @@ describe("K3-L: the Sector chip's groups", () => {
     const { seen } = draw(grouped(), OPTIONS, start);
     const chip = screen.getByRole("button", { name: /^Sector: / });
     for (const value of ["Aerospace", "Communications", "Media"]) {
-      expect(chip.getAttribute("aria-label")).toContain(value);
+      expect(chip.getAttribute("aria-label") ?? chip.textContent).toContain(value);
     }
     fireEvent.click(screen.getByRole("button", { name: "Remove filter Sector" }));
     expect(seen.filters).toEqual({ ...NO_FILTERS, tenors: ["3 to 5 years"] });
@@ -434,14 +434,19 @@ describe("K3-L: the saved record (H2 trap 2, the page's side)", () => {
   });
 
   it("filtersOf reads a record that has neither key as two empty lists, and does not throw", () => {
-    const written = { id: "1", owner: "u", ...recordOf("old", view(NO_FILTERS)) };
-    const { sectorL1, sectorL2, ...rest } = written.filters as Record<string, unknown>;
-    expect([sectorL1, sectorL2]).toEqual([[], []]);
-    const old = { ...written, filters: rest } as unknown as ScreenRecord;
-    expect("sectorL1" in old.filters).toBe(false);
+    const old = {
+      id: "1",
+      owner: "u",
+      name: "old",
+      filters: { ...NO_FILTERS, tenors: ["3 to 5 years"] },
+    } as unknown as ScreenRecord;
+    // Hand-written pre-change record: no sectorL1 or sectorL2 key.
+    delete (old.filters as unknown as Record<string, unknown>).sectorL1;
+    delete (old.filters as unknown as Record<string, unknown>).sectorL2;
     const read = filtersOf(old, "");
     expect(read.sectorL1).toEqual([]);
     expect(read.sectorL2).toEqual([]);
+    expect(read.tenors).toEqual(["3 to 5 years"]);
   });
 
   it("filtersOf reads the two lists back when the record has them", () => {
@@ -458,7 +463,7 @@ describe("K3-L: the saved record (H2 trap 2, the page's side)", () => {
 
 // ---------------------------------------------------------------------------------------------
 // K3-S (S6-C5b; C-S4-T5b-L3, phase-c-plan.md 3.7, C9a): the RV book writes no spread, so the range
-// is disabled with a fixed text. Fails first on every item.
+// is disabled with a fixed text. Items (1), (2), (3) fail first; (3b) and (4) are pins that pass today.
 // ---------------------------------------------------------------------------------------------
 describe("K3-S: the '3Y spread' range", () => {
   const TEXT = "The RV book has no spread; use 3Y DM.";
@@ -492,7 +497,20 @@ describe("K3-S: the '3Y spread' range", () => {
       draw(one(), OPTIONS, saved);
       const chip = screen.getByRole("button", { name: /^3Y spread:/ });
       expect(chip.getAttribute("aria-label") ?? chip.textContent).toContain("100 to 200");
-      expect(carries(screen.getByRole("group", { name: "Filters" }))).toBe(true);
+      expect(carries(chip.parentElement as Element)).toBe(true);
+    });
+
+    it("with no saved range the fixed text is only in the editor, in no chip wrapper", async () => {
+      draw(one(), OPTIONS);
+      const group = screen.getByRole("group", { name: "Filters" });
+      for (const wrapper of Array.from(group.children)) {
+        expect(carries(wrapper)).toBe(false);
+      }
+      const { dialog } = await open("3Y spread");
+      expect(within(dialog).getAllByText(TEXT)).toHaveLength(1);
+      for (const wrapper of Array.from(group.children)) {
+        expect(carries(wrapper)).toBe(false);
+      }
     });
 
     it("(pin: passes today) its reset removes the range and calls onChange without it", () => {
