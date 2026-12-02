@@ -588,7 +588,7 @@ describe("a third period: the compared pair is named and carries the tone (round
         const tile = draw(withLtm(where));
         const slope = within(tile).getByRole("img", { name: /^Total debt \/ EBITDA/ });
         expect(slope.getAttribute("aria-label")).toBe(
-          "Total debt / EBITDA on its own scale: FY2023 6.27x, FY2024 6.53x, LTM Dec-2024 6.90x, +0.26x, worse (FY2023 → FY2024).",
+          "Total debt / EBITDA on its own scale: FY2023 6.27x, FY2024 6.53x, LTM Dec-2024 6.90x, rose 0.26x year on year, worse (FY2023 → FY2024).",
         );
         expect(
           [...slope.querySelectorAll("[data-dot]")].map((dot) => [
@@ -625,9 +625,11 @@ describe("a third period: the compared pair is named and carries the tone (round
         const reading = tile.querySelector("svg[aria-label*='on one scale from zero']");
         const text = reading?.getAttribute("aria-label") ?? "";
         expect(text).toContain("Gross debt FY2023 19,750, FY2024 24,880");
-        expect(text).toContain("+5,130 up, worse (FY2023 → FY2024)");
+        // G-7: the reading carries the badge's sentence (growth of the money figure), not "+5,130 up, worse".
+        expect(text).toContain("rose 26.0% year on year, worse (FY2023 → FY2024)");
         expect(text).toContain("Revenue FY2023 6,585, FY2024 7,940");
-        expect(text).toContain("+1,355 up, better (FY2023 → FY2024)");
+        // G-7: as above.
+        expect(text).toContain("rose 20.6% year on year, better (FY2023 → FY2024)");
       });
     });
   }
@@ -682,7 +684,7 @@ describe("Earnings and debt: five scrambled periods on X in the one period order
     );
     expect(lev.querySelector("svg")?.getAttribute("aria-label")).toBe(
       "Total debt / EBITDA on its own scale: FY2023 6.27x, FY2024 6.53x, LTM Jun-2025 6.40x, " +
-        "PF FY2024 7.10x, FY2025E 5.90x, +0.26x, worse (FY2023 → FY2024).",
+        "PF FY2024 7.10x, FY2025E 5.90x, rose 0.26x year on year, worse (FY2023 → FY2024).",
     );
     // The basis words are the latest reported row's (LTM Jun-2025), never the forecast row's.
     expect(lev.querySelector("[data-basis]")?.textContent).toBe("Twelve-month row.");

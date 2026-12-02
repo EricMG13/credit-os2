@@ -261,7 +261,8 @@ describe("a pro forma period beside the reported ones, and a period that cannot 
     ).toEqual(["FY2023", "FY2024", "FY2024 pro forma"]);
     expect(leverage.querySelector("svg")?.getAttribute("aria-label")).toBe(
       "Total debt / EBITDA on its own scale: FY2023 6.27x, FY2024 6.53x, " +
-        "FY2024 pro forma 7.10x, +0.26x, worse (FY2023 → FY2024).",
+        // G-7: the badge's sentence replaces "+0.26x, worse".
+        "FY2024 pro forma 7.10x, rose 0.26x year on year, worse (FY2023 → FY2024).",
     );
     // G-7: the badge, then the pair it compares.
     expect(tile.querySelector("[data-change]")?.textContent).toBe("+0.26x YoYFY2023 → FY2024");
@@ -299,7 +300,10 @@ describe("a pro forma period beside the reported ones, and a period that cannot 
     // reported pair's: 24,880 − 19,750 = 5,130.
     const earnings = screen.getByRole("region", { name: "Earnings and debt" });
     expect(said(earnings)).toMatch(/Gross debt[^;]*FY2024 pro forma 24,880/);
-    expect(said(earnings)).toMatch(/Gross debt[^;]*\+5,130 up, worse \(FY2023 → FY2024\)/);
+    // G-7: the badge sentence (growth of 19,750 → 24,880) replaces "+5,130 up, worse".
+    expect(said(earnings)).toMatch(
+      /Gross debt[^;]*rose 26\.0% year on year, worse \(FY2023 → FY2024\)/,
+    );
   });
 
   it("a leverage row for a period that cannot be placed: drawn last, no line to it, named once per tile", () => {

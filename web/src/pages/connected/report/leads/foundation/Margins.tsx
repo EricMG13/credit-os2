@@ -58,6 +58,8 @@ export function readMargins({ entry }: Pick<LeadProps, "entry">) {
 }
 
 const CELL = "px-2 py-2";
+/** The one margin row the owner's direction table judges: higher EBITDA margin is better. */
+const EBITDA_MARGIN = /\bEBITDA margin\b/i;
 type Margins = NonNullable<ReturnType<typeof readMargins>>;
 
 function MarginTable({ lead, data }: { lead: LeadProps; data: Margins }) {
@@ -102,7 +104,14 @@ function MarginTable({ lead, data }: { lead: LeadProps; data: Margins }) {
               <td className={`${CELL} text-right tabular-nums`}>
                 {text !== null && sign !== null ? (
                   <DeltaBadge
-                    {...deltaBadgeProps({ text, sign, tone: tone("margin", exact ?? "") })}
+                    {...deltaBadgeProps({
+                      text,
+                      sign,
+                      tone: tone(
+                        EBITDA_MARGIN.test(label) ? "ebitda_margin" : "margin",
+                        exact ?? "",
+                      ),
+                    })}
                   />
                 ) : (
                   DASH

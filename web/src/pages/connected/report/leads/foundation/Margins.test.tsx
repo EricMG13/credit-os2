@@ -34,7 +34,8 @@ it("draws only margins in period order and computes basis points from the writte
   expect(report.getByText("48.0%")).toBeVisible();
   // G-7: the change is the kit badge; the margin dumbbell and change bar are retired.
   expect(report.getByText("+22bps YoY")).toBeVisible();
-  expect(report.getByRole("img", { name: "rose 22bps year on year" })).toBeVisible();
+  // O-10: the EBITDA margin is in the owner's direction table (higher is better), so the badge says so.
+  expect(report.getByRole("img", { name: "rose 22bps year on year, better" })).toBeVisible();
 
   const gross = within(scope.getByRole("row", { name: /Gross margin/ }));
   expect(gross.getByRole("img", { name: "rose 2,000bps year on year" })).toBeVisible();
