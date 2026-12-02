@@ -1,0 +1,24 @@
+"""q1-hostile: a payload str holding a lone surrogate (what json.loads gives for a model tool
+argument containing the escape \\ud800) crashes submit_cp0_review with UnicodeEncodeError instead of
+a refused step. Oracle: F-V4-07 / T-V4-?? invalid input: a malformed review is refused with an issue,
+not a traceback (code-only for the crash)."""
+import json, sys, tempfile
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[7]))
+import tests.test_financial_workflow as T
+from deploy_vii.cp0_workflow import submit_cp0_review
+from deploy_vii.execution import Execution
+
+pack = T.make_pack()
+payload = json.loads(json.dumps(T.readiness(pack)))  # a str
+payload = payload.replace('"objective": "', '"objective": "' + json.loads('"\\ud800"'), 1)
+with tempfile.TemporaryDirectory() as d:
+    store = Execution.create(Path(d) / "s", pack)
+    ticket = store.begin("CP-0").ticket_id
+    try:
+        step = submit_cp0_review(store, ticket, payload).steps[0]
+    except Exception as error:
+        print("CRASH", type(error).__name__, str(error)[:80])
+        sys.exit(1)
+    print("handled:", step.status)
+    sys.exit(0 if step.status == "invalid" else 1)

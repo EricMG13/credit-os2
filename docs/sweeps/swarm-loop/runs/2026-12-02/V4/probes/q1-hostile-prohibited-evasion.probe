@@ -19,6 +19,12 @@ for label, text in CASES.items():
     if len(issues) < 1:
         bad.append(label)
     print(f"{label!r}: {len(issues)} issue(s) (expected >= 1)")
+from deploy_vii.cp4_legal import prohibited_issues_cp4
+for label, text in {'cp4 double space': 'The issuer is in  compliance', 'cp4 nbsp': 'The issuer is in\u00a0compliance'}.items():
+    n = len(prohibited_issues_cp4('x', text))
+    print(f'{label!r}: {n} issue(s) (expected >= 1)')
+    if n < 1:
+        bad.append(label)
 if bad:
     print("EVADED:", bad)
     sys.exit(1)

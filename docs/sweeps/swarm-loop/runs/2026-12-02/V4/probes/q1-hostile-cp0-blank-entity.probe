@@ -1,0 +1,31 @@
+"""q1-hostile: CP-0 review accepts a blank (whitespace / zero-width only) entity or period as a
+resolved classification. Oracle: F-V4-07 (readiness reasons; an unresolved source classification
+states a limitation; docs/rulings/2026-11-25-deliverables-and-recommendations.md and
+METHODOLOGY-REVIEW.md CP-0). Expected: status invalid with 'Unresolved source classification
+requires limitation: identity' (the same refusal an EMPTY entity gets)."""
+import copy, json, sys, tempfile
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[7]))  # repo root, for tests.test_financial_workflow
+import tests.test_financial_workflow as T
+from deploy_vii.cp0_workflow import submit_cp0_review
+from deploy_vii.execution import Execution
+
+pack = T.make_pack()
+good = json.loads(T.readiness(pack))
+
+def outcome(entity):
+    g = copy.deepcopy(good)
+    g["sources"][0]["entity"] = entity
+    with tempfile.TemporaryDirectory() as d:
+        store = Execution.create(Path(d) / "s", pack)
+        ticket = store.begin("CP-0").ticket_id
+        step = submit_cp0_review(store, ticket, json.dumps(g)).steps[0]
+        return step.status, step.issues
+
+bad = False
+for label, entity in [("empty", ""), ("space", " "), ("zero-width", "​"), ("nbsp", " ")]:
+    status, issues = outcome(entity)
+    ok = status == "invalid"  # expected literal: refused like the empty entity
+    print(f"entity {label}: status={status} (expected invalid) {'ok' if ok else 'ACCEPTED'}")
+    bad |= not ok
+sys.exit(1 if bad else 0)
