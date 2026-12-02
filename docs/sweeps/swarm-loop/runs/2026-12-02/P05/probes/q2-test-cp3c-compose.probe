@@ -106,6 +106,15 @@ cp_ = c.compose_refinancing(operands=ops(facilities=(cap,)), step_up_bps=0)
 chk("amort capped", cp_.maturities[0].amortisation_before_maturity, D(100))
 chk("balloon zero", cp_.maturities[0].principal_payable, D(0))
 chk("zero balloon cover gap", isinstance(cp_.maturities[0].cover, c.Gap), True)
+# resources spent at an earlier maturity are not available at a later one (paid_before is what was
+# applied, not what was owed): 50 of resources, F1 owes 100, F2 owes 100 -> F2 sees 0, not -50.
+a1 = c.FacilityOperand("A1", D(100), date(2027, 6, 30), 12, True, D(0), "SECURED", "SENIOR")
+a2 = c.FacilityOperand("A2", D(100), date(2028, 6, 30), 24, False, D(0), "SECURED", "SENIOR")
+sp = c.compose_refinancing(operands=ops(cash=D(50), undrawn_revolver=D(0), minimum_cash=D(0),
+                                        run_rate_annual=D(0), facilities=(a1, a2)), step_up_bps=0)
+chk("A1 applied", sp.maturities[0].applied, D(50))
+chk("A2 resources", sp.maturities[1].resources, D(0))
+chk("A2 need", sp.maturities[1].need, D(100))
 neg = c.compose_refinancing(operands=ops(cash_interest_paid=D(-5)), step_up_bps=50)
 chk("negative paid pro forma gap", isinstance(neg.pro_forma_interest, c.Gap), True)
 # EBITDA exactly 0: ratios over it are not meaningful

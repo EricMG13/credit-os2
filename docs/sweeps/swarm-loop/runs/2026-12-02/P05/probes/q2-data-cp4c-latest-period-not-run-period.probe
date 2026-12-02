@@ -2,7 +2,6 @@
 text), not by the run's period basis; CP-3C reads the same T4.18 at `basis.schedule_period`. A
 register that also lists a later quarter makes CP-4C read the secured facility at a period other
 than the run's (and report 'no secured facility' though the run period has exactly one).
-Also two T4.14 rows sharing one period_id are not refused (shared `period_register` refuses).
 Oracle: code-only (CP-3C vs CP-4C read the same CP-1 table at different periods)."""
 import sys
 from datetime import date
