@@ -5,7 +5,13 @@ const CASH_PROXY = "Cash proxy (not issuer free cash flow)";
 
 it("keeps a written period with neither a value nor a reason as an explicit missing detail", () => {
   const columns = [
-    { label: "FY2027E", group: "Base case", start: "2027-04-01", end: "2028-03-31" },
+    {
+      label: "FY2027E",
+      group: "Base case",
+      case: "REFERENCE",
+      start: "2027-04-01",
+      end: "2028-03-31",
+    },
   ];
   const model = {
     cashflow: {
@@ -15,7 +21,14 @@ it("keeps a written period with neither a value nor a reason as an explicit miss
       written: {
         units: "USD millions",
         columns,
-        rows: [{ id: "dividends", label: "Dividends", band: "Cash", cells: [{}] }],
+        rows: [
+          {
+            id: "dividends",
+            label: "Dividends",
+            band: "Cash",
+            cells: [{ status: "na", exact: null, display: "n.a." }],
+          },
+        ],
       },
     },
   } as unknown as ForecastModel;
