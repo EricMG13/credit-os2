@@ -557,7 +557,8 @@ class RecordedSize:
 
 
 def _without_cf(text: str, join: str) -> str:
-    """``text`` normalised, each Unicode format (Cf) character replaced by ``join``."""
+    """``text`` normalised; each invisible character (a non-space ``is_blank`` treats as
+    blank) is replaced by ``join``."""
     return normalise("".join(join if not c.isspace() and is_blank(c) else c for c in text))
 
 
@@ -650,10 +651,10 @@ class _Checker:
 
     def _text(self, path: str, text: str) -> None:
         """Analyst text: non-empty, digit-free, no reference syntax, no prohibited conclusion."""
-        hit = _PROHIBITED.search(text)  # raw keeps the lookbehind a stripped Cf could defeat
-        for join in ("", " "):  # a Cf inside a word is dropped; one between words is a space
+        hit = _PROHIBITED.search(text)  # raw keeps the lookbehind a stripped character could defeat
+        for join in ("", " "):  # invisible inside a word: dropped; between words: a space
             hit = hit or _PROHIBITED.search(_without_cf(text, join))
-        if is_blank(text):  # round 12 B10: whitespace and Cf characters
+        if is_blank(text):  # round 12 B10: whitespace and invisible characters
             self.found.append(f"{path}: text is empty")
         elif text.strip().lower() in _FORBIDDEN_TEXT:  # the renderer's own null spellings
             self.found.append(f"{path}: text is a null spelling")

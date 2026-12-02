@@ -23,6 +23,7 @@ def _found(text: str) -> list[str]:
         ("recom\u00admend it", "recommend"),
         ("recom\u200bmend it", "recommend"),
         ("over\u200bweight", "overweight"),
+        ("We should\x07have sold", "should have"),  # a Cc control character
         ("X\u200brecommend", "recommend"),  # a Cf before the word: still refused
         *((f"We should{c}have sold", "should have") for c in "\u034f\u3164\u2800"),
     ],
