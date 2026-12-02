@@ -671,7 +671,11 @@ class _Cells:
     """Collects the cells of one table row, in column order."""
 
     def __init__(
-        self, table: str, row: str, cp1: Mapping[str, Fact], currency: str = "USD"
+        self,
+        table: str,
+        row: str,
+        cp1: Mapping[str, Fact],
+        currency: str = DEFAULT_CURRENCY.currency,
     ) -> None:
         self.table, self.row_id, self.cp1, self.cells = table, row, cp1, list[Cell]()
         self.currency = currency

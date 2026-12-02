@@ -712,7 +712,10 @@ class _Check:
     """Accumulates the validator's issues in rule order over one pack's financial pages."""
 
     def __init__(
-        self, pages: Mapping[str, str], header: re.Pattern[str], currency: str = "USD"
+        self,
+        pages: Mapping[str, str],
+        header: re.Pattern[str],
+        currency: str = DEFAULT_CURRENCY.currency,
     ) -> None:
         self.currency = currency  # the book's reporting currency
         self.pages = pages

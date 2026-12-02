@@ -622,7 +622,8 @@ class Inputs:
     offered_periods: tuple[str, ...]
     names: tuple[str, ...]
     pinned: bool = False
-    currency: str = "USD"  # the run's reporting currency (`currency_basis`); USD without a context
+    # the run's reporting currency (`currency_basis`); USD without a context
+    currency: str = DEFAULT_CURRENCY.currency
 
 
 def _bad_name(text: str) -> bool:
@@ -890,7 +891,7 @@ class Result:
 
 
 class _Composer:
-    def __init__(self, base: BaseOperands, currency: str = "USD") -> None:
+    def __init__(self, base: BaseOperands, currency: str = DEFAULT_CURRENCY.currency) -> None:
         self.base = base
         self.currency = currency
         self.money_unit = currency_of(currency).money_unit
@@ -1612,7 +1613,10 @@ def _run_currency(pack: PreparedPack, cp1: Iterable[Fact]) -> str:
 
 
 def _inputs(
-    pack: PreparedPack, submission: DownsideSubmission, upstream: Upstream, currency: str = "USD"
+    pack: PreparedPack,
+    submission: DownsideSubmission,
+    upstream: Upstream,
+    currency: str = DEFAULT_CURRENCY.currency,
 ) -> Inputs:
     """The store adapter: the settled CP-1 head's offered T4.10 facts (in the head's order), the
     offered periods and the issuer name, as the Stage 1 `Inputs` the core reads. Submit, probe and
