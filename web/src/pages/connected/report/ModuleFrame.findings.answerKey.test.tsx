@@ -63,10 +63,17 @@ it("gives each lead its source icon", () => {
 
 it("opens the full paragraphs behind Read more", () => {
   const { findings } = page();
-  const before = within(findings).queryByText(FULL);
+  // Controller amendment (C-S3-13): other paragraphs with a Lead line (e.g. Contrary evidence)
+  // carry their own Read more under C-O20, so the query is narrowed to this finding's item.
+  const item = within(findings).getByText(LEAD).closest("li");
+  expect(item).not.toBeNull();
+  const own = within(item as HTMLElement);
+  const before = own.queryByText(FULL);
   if (before) expect(before).not.toBeVisible();
-  fireEvent.click(within(findings).getByRole("button", { name: "Read more" }));
-  const full = within(findings).getByText(FULL);
+  const buttons = own.getAllByRole("button", { name: "Read more" });
+  expect(buttons).toHaveLength(1);
+  fireEvent.click(buttons[0] as HTMLElement);
+  const full = own.getByText(FULL);
   expect(full).toBeVisible();
   expect(full.closest("[data-timeline]")).not.toBeNull();
 });

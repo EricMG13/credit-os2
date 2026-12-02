@@ -2,6 +2,7 @@ import type { DeltaBadgeProps } from "@/components/kit/DeltaBadge";
 import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import type { Mark } from "../../overview/marks";
 import { changeText, tone } from "../../../signal";
+import { moneyCode } from "@/utils/moneyNotation";
 import { changeBetween } from "../kit/changes";
 import {
   LINE,
@@ -86,6 +87,16 @@ export const pairNamed = (data: EarningsAgainstDebt) =>
 /** The stated change with its sign: "+1,355", "−6,585", "0". */
 const signedChangeText = (change: string) => signedText(group(change), Number(change));
 
+/** A series' change as the exact difference of its two stated figures, signed, no direction or tone word; null if none. */
+export function writtenChange(
+  values: readonly PeriodCell[],
+  comparison: EarningsAgainstDebt["comparison"],
+  unit: string,
+) {
+  const change = printedChange(values, comparison, unit);
+  return change === null ? null : signedChangeText(change);
+}
+
 /** "up, better", "up, worse", "down", "unchanged": direction, and better or worse only from `tone()`. */
 function changeNote(key: string, change: string) {
   const judged = tone(key, change);
@@ -150,7 +161,28 @@ export const leverageGaps = (leverage: LeverageSeries) =>
     value.cell?.kind === "number" ? [] : [`${value.label}: ${cellWords(value.cell)}`],
   );
 
-const MONEY_DRAWN = /^(?:\p{Sc}|[A-Z]{3})m$/u;
+/** The ruled one-to-one table (docs/rulings/2026-11-26-money-unit-symbols.md): drawn unit to code. */
+const MONEY_SYMBOL_CODE: Readonly<Record<string, string>> = {
+  $m: "USD",
+  CA$m: "CAD",
+  A$m: "AUD",
+  "£m": "GBP",
+  "€m": "EUR",
+  "¥m": "JPY",
+};
+/** A money-looking unit: a currency symbol, or a figure scale ("m", "bn") after a space or symbol. */
+const MONEY_LOOKING = /\p{Sc}|\s(?:m|bn)$/u;
+
+/**
+ * The unit `changeText` reads: a ruled symbol as its code form, a code-only unit as written,
+ * null for any other money-looking unit (its change is then written as plain text by the caller).
+ */
+function readerUnit(unit: string) {
+  const code = MONEY_SYMBOL_CODE[unit];
+  if (code) return `${code}m`;
+  if (moneyCode(unit) || !MONEY_LOOKING.test(unit)) return unit;
+  return null;
+}
 
 /**
  * The kit badge for one series' change between the compared periods: the exact difference the
@@ -172,7 +204,9 @@ export function changeBadge(
   );
   if (change?.reading.kind !== "number" || change.sign === null) return null;
   // The page's unit is drawn ("$m"); `changeText` reads a money change as growth by its money unit.
-  const text = changeText(change.text, MONEY_DRAWN.test(unit) ? "USD millions" : unit, {
+  const read = readerUnit(unit);
+  if (read === null) return null;
+  const text = changeText(change.text, read, {
     priorPeriod: comparison.from,
     currentPeriod: comparison.to,
     priorValue: prior?.kind === "number" ? prior.text : null,
