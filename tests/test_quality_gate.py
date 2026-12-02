@@ -1215,3 +1215,32 @@ def test_an_unusable_lockfile_is_a_gate_error(tmp_path, content):
         (tmp_path / "web/package-lock.json").write_text(content, encoding="utf-8")
     with pytest.raises(quality_gate.GateError):
         quality_gate.npm_lock_count(tmp_path)
+
+
+_SORTED_IMPORT = "from os import (\n    getcwd,\n    path,\n)\n\nprint(getcwd, path)\n"
+
+
+def _import_findings(repo: Path, after: str, before: str = _SORTED_IMPORT) -> list[str]:
+    (repo / "m.py").write_text(before, encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "base")
+    (repo / "m.py").write_text(after, encoding="utf-8")
+    result = quality_gate.code_gate(repo, "HEAD")
+    return [f"{f.line}:{f.code}" for f in result.findings if f.code == "I001"]
+
+
+def test_a_name_added_inside_an_import_block_reports_the_block_finding(tmp_path):
+    # Ruff reports I001 at the block's first line; the changed line is inside its range.
+    after = _SORTED_IMPORT.replace("    getcwd,\n", "    getcwd,\n    environ,\n")
+    assert _import_findings(_repo(tmp_path), after) == ["1:I001"]
+
+
+def test_an_unsorted_import_block_with_no_changed_line_in_it_stays_out_of_scope(tmp_path):
+    unsorted = "from os import (\n    path,\n    getcwd,\n)\n\nprint(getcwd, path)\n"
+    after = unsorted + "print(1)\n"
+    assert _import_findings(_repo(tmp_path), after, before=unsorted) == []
+
+
+def test_a_ruff_row_without_an_end_row_fails_loudly() -> None:
+    with pytest.raises(quality_gate.GateError, match="ruff"):
+        quality_gate._range_end({"filename": "x.py"})

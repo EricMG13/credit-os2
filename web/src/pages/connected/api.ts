@@ -534,6 +534,17 @@ export type PublicOrigin = {
   documentType: string;
   fetchedAt: string;
 };
+/** Where a file Credit OS wrote from publishers' answers came from (Reference rates, GLEIF). */
+type WrittenOrigin = {
+  kind: "written";
+  sha256: string;
+  provider: string;
+  asOf: string;
+  title: string;
+  fetchedAt: string;
+  answers: { url: string; sha256: string; fetchedAt: string }[];
+};
+export type SourceOrigin = PublicOrigin | WrittenOrigin;
 export type PublicAsk = { cik: string; accession: string; document: string; as_of: string };
 const PUBLIC_FILINGS = "/api/public-filings";
 const query = (values: Record<string, string>) => new URLSearchParams(values).toString();

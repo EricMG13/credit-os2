@@ -2121,3 +2121,130 @@ def test_a_resume_keeps_the_fetched_files_origins_and_a_rollback_removes_them(
     resumed = scheduler.resume(old.id, p["digest"], submitted_by="Alex M")
     assert [o.name for o in public_origin.read_run(lay.engine, resumed.id)] == [name]
     assert [o.name for o in public_origin.read_run(lay.engine, old.id)] == [name]
+
+
+def _kept_written(lay: Any, run_id: str, *, second: bool = True) -> tuple[str, bytes]:
+    """A kept written record for a drop file of the run (same bytes), with two answers (fixture
+    CSVs; the second's bytes kept only when ``second``); the file's name and the record's bytes."""
+    from deploy_workflow import public_origin
+
+    market, drop = Path(__file__).parent / "fixtures" / "market-sources", lay.drops / run_id
+    name = min(p.name for p in drop.iterdir() if p.is_file() and p.name != "context.json")
+    csvs = [
+        (market / f"{n}-2026-11-17_2026-12-01.csv").read_bytes() for n in ("nyfed-sofr", "ecb-estr")
+    ]
+    sha, at = (lambda b: hashlib.sha256(b).hexdigest()), "2026-12-02T04:00:00Z"
+    answers = [
+        {"url": f"https://markets.newyorkfed.org/{i}", "sha256": sha(c), "fetched_at": at}
+        for i, c in enumerate(csvs)
+    ]
+    row = {
+        "kind": "written",
+        "name": name,
+        "sha256": sha((drop / name).read_bytes()),
+        "answers": answers,
+        "provider": "Reference rates",
+        "as_of": "2026-12-01",
+        "fetched_at": at,
+        "title": "Reference rates",
+    }
+    kept = public_origin.run_file(lay.engine, run_id)
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    kept.write_bytes(public_origin.dumps([public_origin.parse(row)]))  # type: ignore[list-item]
+    folder = public_origin.answers_folder(lay.engine, run_id)
+    folder.mkdir(parents=True)
+    for body in csvs[: 1 + second]:
+        (folder / sha(body)).write_bytes(body)
+    return name, kept.read_bytes()
+
+
+def test_a_resume_copies_a_written_record_byte_for_byte_with_its_answers(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from deploy_workflow import public_origin
+
+    scheduler, old = _make_stopped_run(root, tmp_path, monkeypatch, fail_on="CP-2")
+    lay = layout(root)
+    name, record = _kept_written(lay, old.id)
+    p = scheduler.issue_resume_preview(old.id)
+    resumed = scheduler.resume(old.id, p["digest"], submitted_by="Alex M")
+    assert public_origin.run_file(lay.engine, resumed.id).read_bytes() == record
+    assert [r.name for r in public_origin.read_run(lay.engine, resumed.id)] == [name]
+    assert sorted(
+        f.name for f in public_origin.answers_folder(lay.engine, resumed.id).iterdir()
+    ) == (sorted(f.name for f in public_origin.answers_folder(lay.engine, old.id).iterdir()))
+
+
+def test_a_resume_is_refused_and_rolled_back_when_an_earlier_answer_is_gone(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from deploy_workflow import public_origin
+
+    scheduler, old = _make_stopped_run(root, tmp_path, monkeypatch, fail_on="CP-2")
+    lay = layout(root)
+    _kept_written(lay, old.id, second=False)  # the first answer is copied before the second fails
+    before = {p.name for p in lay.drops.iterdir()}
+    p = scheduler.issue_resume_preview(old.id)
+    with pytest.raises(submissions.Refused) as refused:
+        scheduler.resume(old.id, p["digest"], submitted_by="Alex M")
+    assert str(refused.value) == (
+        "The earlier run's kept answers are missing or changed, so it cannot be resumed."
+    )
+    assert {p.name for p in lay.drops.iterdir()} == before  # no drop folder for the new id
+    assert sorted(f.name for f in (lay.engine / public_origin.FOLDER).iterdir()) == [
+        old.id,
+        f"{old.id}.json",
+    ]  # no run file or answers folder for the new id
+
+
+def test_a_resume_whose_records_cannot_be_written_says_so_not_that_an_answer_is_gone(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from deploy_workflow import public_origin
+
+    scheduler, old = _make_stopped_run(root, tmp_path, monkeypatch, fail_on="CP-2")
+    lay = layout(root)
+    _kept_written(lay, old.id)
+    real = public_origin.write_atomic
+
+    def failing(path: Path, data: bytes) -> None:
+        if path.suffix == ".json":
+            raise OSError("disk full")
+        real(path, data)
+
+    monkeypatch.setattr(public_origin, "write_atomic", failing)
+    p = scheduler.issue_resume_preview(old.id)
+    with pytest.raises(submissions.Refused) as refused:
+        scheduler.resume(old.id, p["digest"], submitted_by="Alex M")
+    assert str(refused.value) == "The earlier run's origin records could not be copied; try again."
+
+
+@pytest.mark.parametrize("cause", ["link", "unreadable"])
+def test_a_resume_says_when_the_earlier_runs_record_file_cannot_be_read(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cause: str
+) -> None:
+    from deploy_workflow import public_origin
+
+    scheduler, old = _make_stopped_run(root, tmp_path, monkeypatch, fail_on="CP-2")
+    lay = layout(root)
+    _kept_written(lay, old.id)
+    record = public_origin.run_file(lay.engine, old.id)
+    if cause == "link":
+        real = tmp_path / "real-record"
+        record.rename(real)
+        record.symlink_to(real)
+    else:
+        original = Path.read_bytes
+
+        def read_bytes(self: Path) -> bytes:
+            if self == record:
+                raise OSError("input/output error")
+            return original(self)
+
+        monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    p = scheduler.issue_resume_preview(old.id)
+    with pytest.raises(submissions.Refused) as refused:
+        scheduler.resume(old.id, p["digest"], submitted_by="Alex M")
+    assert str(refused.value) == (
+        "The earlier run's origin records cannot be read, so it cannot be resumed."
+    )
