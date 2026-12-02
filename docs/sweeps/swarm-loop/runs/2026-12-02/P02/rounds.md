@@ -9,3 +9,8 @@
 
 Quality find loop stopped at the round cap (round 4 produced a new valid finding). Per contract: fix and regress the validated High and
 Medium only (Q-01, Q-12, Q-16a); Low test gaps Q-06..Q-11 stay open; kind reported Blocked (round cap).
+
+Quality FIX (round cap path): Q-01 (1 fix round), Q-16a (2 rounds: 9f323d7e2, f0bf06611 fixing an adversary Medium), Q-12 (3 rounds:
+f98d26366, a93de6bc5, then mx-autonomous plan and a fresh mx-feature 5ea746b55). Agents: 6 mx-feature/mx-scaffold implementers, 1 mx-autonomous,
+6 mx-precise reviews, 5 mx-adversary reviews. REGRESS at 5ea746b55: probes for fixed rows exit 0 (8), all others exit 1 (16); section, extended
+and launch tests green; gates code/imports 0. No CONFIRM round (kind stopped at the round cap).
