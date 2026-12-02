@@ -1,6 +1,8 @@
+import path from "node:path";
 import { expect, it } from "vitest";
 import type { OutputEntry, PublishedRun } from "../publishedReport";
 import { searchEvidence } from "./evidenceSearchModel";
+import { fixtureEntry } from "./leads/markdown.fixture";
 
 const sha = "a".repeat(64);
 const entry = (module: string, id: string, selected = true): OutputEntry => ({
@@ -157,4 +159,20 @@ it("shows and matches a module by its name, never by its code", () => {
   expect(searchEvidence("fundamental credit", [coded], run).lines[0]?.title).toBe(
     "Fundamental credit",
   );
+});
+
+it("finds a gap the gap reader reads by headers (CP-5 Gaps register under Findings)", () => {
+  const cp5 = fixtureEntry(
+    "CP-5",
+    path.resolve(import.meta.dirname, "leads/fixtures/cp5_g16_register.md"),
+    {
+      id: "case/CP-5.md",
+      sha256: sha,
+    },
+  );
+  const found = (query: string) => searchEvidence(query, [cp5], run).gaps;
+  expect(found("acquisition").map(({ title, location }) => [title, location?.module])).toEqual([
+    ["Acquisition financing terms are absent", "Evidence validation"],
+  ]);
+  expect(found("hedge terms").map(({ title }) => title)).toEqual(["Hedge terms are summarised"]);
 });

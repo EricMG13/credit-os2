@@ -11,7 +11,7 @@ import {
 } from "../publishedReport";
 import { handoffBlockAt, traceDetails } from "../ReportContent";
 import { citationsAt } from "./traceCitations";
-import { collectGaps } from "./EvidenceGaps";
+import { readGaps, registerGapRows } from "./gapReader";
 import { drawnSections } from "./evidenceDrawn";
 import { handoffName } from "./evidenceLabels";
 
@@ -94,9 +94,10 @@ export function searchEvidence(
     const lower = text.toLowerCase();
     return words.every((word) => lower.includes(word));
   };
-  const gaps: SearchHit[] = collectGaps(entries).flatMap(({ entry, gap }) => {
+  const gaps: SearchHit[] = registerGapRows(readGaps(entries)).flatMap((gap) => {
+    const { entry } = gap;
     const module = moduleName(entry.output.module, run.pathway);
-    const title = clean(gap.title);
+    const title = clean(gap.reason);
     if (!holds(`${title} ${module}`)) return [];
     const found = handoffBlockAt(entry, gap.line);
     if (!found) return [];
