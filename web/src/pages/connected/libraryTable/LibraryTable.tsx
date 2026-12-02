@@ -227,7 +227,7 @@ function cellRender(
 }
 
 function runLabel(run: { pathway: string; period: string; date: string }) {
-  return `${run.pathway} · ${run.period} · ${asOfDate(run.date)}`;
+  return [run.pathway, run.period, asOfDate(run.date)].filter(Boolean).join(" · ");
 }
 
 function runsOf(row: LibraryTableRow, group: IssuerGroup) {

@@ -125,17 +125,17 @@ export function libraryColumns(render: LibraryCellRender): DataTableColumn<Libra
       key: "report",
       header: "Report",
       sortable: true,
-      cell: issuerCell((display) => (
-        <span className="inline-flex items-center gap-2 whitespace-nowrap">
-          <span
-            className="max-w-[14rem] truncate"
-            title={`${display.row.pathway} · ${display.row.period}`}
-          >
-            {`${display.row.pathway} · ${display.row.period}`}
+      cell: issuerCell((display) => {
+        const report = [display.row.pathway, display.row.period].filter(Boolean).join(" · ");
+        return (
+          <span className="inline-flex items-center gap-2 whitespace-nowrap">
+            <span className="max-w-[14rem] truncate" title={report}>
+              {report}
+            </span>
+            {render.state(display.row)}
           </span>
-          {render.state(display.row)}
-        </span>
-      )),
+        );
+      }),
     },
     {
       key: "totalLev",

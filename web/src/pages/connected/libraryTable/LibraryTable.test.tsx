@@ -499,6 +499,35 @@ describe("Discuss in Signal", () => {
   });
 });
 
+describe("Run label", () => {
+  const base = () => ({
+    catalogue: {
+      real: [
+        {
+          id: "acme-2026",
+          name: "Acme Corp",
+          issuer: "ACME",
+          title: "Full credit assessment",
+          date: "2026-03-31",
+          sector: "",
+          period: "",
+          metrics: {},
+        },
+      ],
+    },
+    workspace: {
+      runs: { a: { folder: "acme-2026", issuerKey: "id:acme", pathway: "credit_snapshot" } },
+    },
+  });
+
+  it("drops the empty period from an opened run's label", async () => {
+    serve(base());
+    render(<ReportLibrary />);
+    fireEvent.click(await screen.findByRole("button", { name: "Show runs of Acme Corp" }));
+    expect(screen.getByText("Full credit assessment \u00b7 31 March 2026")).toBeVisible();
+  });
+});
+
 describe("Next event qualifiers and source", () => {
   const WITHIN = "Timing falls within the recorded period; the exact date is unresolved.";
   const UNPLACED =
