@@ -117,9 +117,15 @@ export function TraceButton({
   status = { state: "source", count: 0 },
   children,
   labelWithState = true,
+  opens = "dialog",
+  expanded,
 }: {
   label: string;
   open: () => void;
+  /** What pressing does: open the trace dialog (default), or toggle an inline row, which announces no popup. */
+  opens?: "dialog" | "inline";
+  /** Whether the inline row is open; read only with `opens="inline"`. */
+  expanded?: boolean;
   status?: ReturnType<typeof traceState>;
   children?: ReactNode;
   labelWithState?: boolean;
@@ -139,7 +145,8 @@ export function TraceButton({
           if (description) button?.setAttribute("aria-description", description);
           else button?.removeAttribute("aria-description");
         }}
-        aria-haspopup="dialog"
+        aria-haspopup={opens === "dialog" ? "dialog" : undefined}
+        aria-expanded={opens === "inline" ? expanded : undefined}
         data-trace-state={state}
         onPress={open}
         className={cx(
