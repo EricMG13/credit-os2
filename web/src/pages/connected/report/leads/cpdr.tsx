@@ -159,12 +159,14 @@ function questionsOf(lead: LeadProps) {
 const slots: readonly ModuleSlot[] = [
   {
     id: "research-questions",
+    size: "prose",
     title: "Research questions and answers",
     label: "Questions and answers",
     read: questionsOf,
   },
   {
     id: "causal-downside",
+    size: "prose",
     title: "Causal downside and monitoring",
     label: "Causal downside",
     read: (lead) =>
@@ -172,12 +174,14 @@ const slots: readonly ModuleSlot[] = [
   },
   {
     id: "research-catalysts",
+    size: "list",
     title: CATALYSTS,
     label: "Catalysts",
     read: (lead) => datedSlot(lead, CATALYSTS, CATALYSTS),
   },
   {
     id: "research-findings",
+    size: "prose",
     title: "Findings",
     label: "Findings",
     read: (lead) =>

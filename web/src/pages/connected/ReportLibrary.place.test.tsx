@@ -149,6 +149,25 @@ describe("report redrawing", () => {
   });
 });
 
+// C-S2-21: the run charts moved to Evidence > Audit (#evidence/audit), so the old Forecast hash
+// no longer names a section to focus.
+describe("retired forecast hash", () => {
+  it("does not focus a forecast run-charts section", async () => {
+    const stale = document.createElement("div");
+    stale.id = "forecast-run-charts";
+    stale.tabIndex = -1;
+    document.body.append(stale);
+    try {
+      open("#forecast/run-charts");
+      await screen.findByRole("heading", { level: 2, name: "Forecast" });
+      await new Promise((done) => setTimeout(done, 50));
+      expect(document.activeElement).not.toBe(stale);
+    } finally {
+      stale.remove();
+    }
+  });
+});
+
 function stubWindowScroll() {
   let y = 0;
   const originalY = Object.getOwnPropertyDescriptor(window, "scrollY");

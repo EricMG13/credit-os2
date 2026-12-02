@@ -1,6 +1,5 @@
-import { FindingParagraph, findingBlocks } from "../../ReportContent";
-import { classifySections, evidencePath, type Section } from "../../publishedReport";
-import { traceKey } from "../../reportView";
+import { findingBlocks } from "../../ReportContent";
+import { classifySections, type Section } from "../../publishedReport";
 import { FixedSlot } from "../ModuleProse";
 import { Bento } from "../overview/Tile";
 import { BusinessCapitalTimeline } from "./BusinessCapitalTimeline";
@@ -11,15 +10,17 @@ import { businessMixTable } from "./businessMix";
 import { businessStructure } from "./businessStructureData";
 import { withDraws } from "./draws";
 import { slotSections } from "./foundation/financialSlots";
+import { WrittenSections } from "./parts";
 import { drawsNothing, eventsOf, leadHref, mapOf } from "./read";
 import type { LeadProps, ModuleSlot } from "./types";
 
 function writtenSections(lead: LeadProps, sections: Section[]) {
   const { entry, run } = lead;
-  const paragraphs = sections.flatMap(({ blocks, heading }) =>
-    blocks.flatMap((block) => (block.type === "text" ? [{ block, heading }] : [])),
-  );
-  if (!paragraphs.length) return null;
+  const written = sections.flatMap(({ blocks, heading, line }) => {
+    const prose = blocks.filter((block) => block.type === "text");
+    return prose.length ? [{ heading, line, prose }] : [];
+  });
+  if (!written.length) return null;
   return {
     sectionLines: entry.sections.flatMap(({ line, blocks }) =>
       sections.some((section) => section.line === line) &&
@@ -28,18 +29,7 @@ function writtenSections(lead: LeadProps, sections: Section[]) {
         : [],
     ),
     content: (
-      <div className="grid min-w-0 gap-2">
-        {paragraphs.map(({ block, heading }) => (
-          <FindingParagraph
-            key={block.line}
-            block={block}
-            trace={traceKey(entry, block.line)}
-            href={evidencePath(run.folder, entry, block.line)}
-            pathway={run.pathway}
-            disclosure={heading}
-          />
-        ))}
-      </div>
+      <WrittenSections entry={entry} run={run} written={written} className="grid min-w-0 gap-4" />
     ),
   };
 }
@@ -74,6 +64,7 @@ function drawingProse(lead: LeadProps, headings: string[]) {
 const businessSlots: readonly ModuleSlot[] = [
   {
     id: "revenue-mix",
+    size: "chart",
     title: "Revenue mix",
     label: "Revenue mix",
     read: (lead) => {
@@ -89,6 +80,7 @@ const businessSlots: readonly ModuleSlot[] = [
   },
   {
     id: "corporate-structure",
+    size: "chart",
     title: "Corporate and debt structure",
     label: "Structure",
     read: (lead) => {
@@ -109,6 +101,7 @@ const businessSlots: readonly ModuleSlot[] = [
   },
   {
     id: "capital-allocation",
+    size: "chart",
     title: "Capital allocation",
     label: "Capital allocation",
     read: (lead) => {
@@ -132,6 +125,7 @@ const businessSlots: readonly ModuleSlot[] = [
   },
   {
     id: "operating-model",
+    size: "chart",
     title: "Operating model to credit",
     label: "Operating model",
     read: (lead) => {
@@ -145,7 +139,7 @@ const businessSlots: readonly ModuleSlot[] = [
       };
     },
   },
-  { id: "findings", title: "Findings", label: "Findings", read: findings },
+  { id: "findings", size: "prose", title: "Findings", label: "Findings", read: findings },
 ];
 
 const slots = businessSlots.map((slot): ModuleSlot => ({
@@ -159,7 +153,7 @@ export const BusinessLead = withDraws(
     return (
       <Bento>
         {slots.map((slot) => (
-          <FixedSlot key={slot.id} slot={slot} filled={slot.read(lead)} href={leadHref(lead)()} />
+          <FixedSlot key={slot.id} slot={slot} filled={slot.read(lead)} />
         ))}
       </Bento>
     );

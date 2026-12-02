@@ -143,6 +143,10 @@ describe("Earnings and debt: the accepted handoff, FY2023 and FY2024", () => {
     const slope = lev.querySelector("svg[role=img]") as SVGElement;
     expect(slope.textContent).toContain("6.27x");
     expect(slope.textContent).toContain("6.53x");
+    // The two-period reading, exactly: the pair is not named, only the figures and the change.
+    expect(slope.getAttribute("aria-label")).toBe(
+      "Total debt / EBITDA on its own scale: FY2023 6.27x, FY2024 6.53x, rose 0.26x year on year, worse.",
+    );
     expect(slope.querySelector(".stroke-worse-mark")).toBeNull();
     expect(lev.querySelector("[data-change]")?.textContent).toBe("+0.26x YoY");
     expect(lev.querySelector("[data-tone]")?.getAttribute("data-tone")).toBe("worse");

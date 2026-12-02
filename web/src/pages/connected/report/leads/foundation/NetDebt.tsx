@@ -2,7 +2,8 @@ import { useId, useState, type ReactNode } from "react";
 import { cx } from "@/utils/cx";
 import { Figure, Well } from "../../overview/Tile";
 import { latestReportedItem, unplacedNotes } from "../kit/tables";
-import { FigureTile, GapTile } from "../kit/LeadFrame";
+import { CardFigureTile, CardGapTile } from "../parts";
+
 import { GapSlot, LINE, SIZE, useFigureWidth } from "../kit/marks";
 import { HALO, HALO_CLASS, XScrollFrame, YGrid } from "../kit/marks/parts";
 import { safeText } from "../kit/reader";
@@ -505,14 +506,14 @@ export function NetDebtTile({ lead }: { lead: LeadProps }) {
   const view = netDebtView(lead.entry);
   if (!view)
     return (
-      <GapTile span={5} label={LABEL} kicker={LABEL}>
+      <CardGapTile span={5} label={LABEL} kicker={LABEL}>
         {figureGap(lead.entry, "netDebt") ?? ""}
-      </GapTile>
+      </CardGapTile>
     );
   const proForma = proFormaBars(view);
   const none = view.noAdjustmentsWords;
   return (
-    <FigureTile
+    <CardFigureTile
       props={lead}
       span={5}
       label={LABEL}
@@ -533,6 +534,6 @@ export function NetDebtTile({ lead }: { lead: LeadProps }) {
         </p>
       )}
       <Liquidity view={view} />
-    </FigureTile>
+    </CardFigureTile>
   );
 }

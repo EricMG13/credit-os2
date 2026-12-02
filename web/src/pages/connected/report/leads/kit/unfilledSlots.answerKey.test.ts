@@ -6,9 +6,16 @@ const funding: ModuleSlot = {
   id: "funding",
   title: "Funding",
   label: "Funding gap",
+  size: "list", // G-6
   read: () => null,
 };
-const debt: ModuleSlot = { id: "debt", title: "Debt", label: "Debt stack", read: () => null };
+const debt: ModuleSlot = {
+  id: "debt",
+  title: "Debt",
+  label: "Debt stack",
+  size: "list", // G-6
+  read: () => null,
+};
 
 it("lists a slot that read nothing as an unfilled-slot row", () => {
   expect(

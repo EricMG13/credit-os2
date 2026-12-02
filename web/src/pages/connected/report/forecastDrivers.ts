@@ -266,6 +266,11 @@ function planningYears(document: Record<string, unknown>) {
   }));
 }
 
+/** The forecast years the inputs name that carry a readable label, for the page's period kinds. */
+export function inputPeriods(document: Record<string, unknown>): { label: string }[] {
+  return planningYears(document).flatMap(({ label }) => (label === null ? [] : [{ label }]));
+}
+
 function planningValue(raw: unknown, index: number) {
   const values = recordedValues(raw);
   return values?.[typeof raw === "number" || typeof raw === "string" ? 0 : index] ?? null;

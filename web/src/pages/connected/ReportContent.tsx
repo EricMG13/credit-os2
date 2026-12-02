@@ -2,7 +2,7 @@ import { Button } from "@/components/base/buttons/button";
 import { ArrowRight } from "@untitledui/icons";
 import { GapPanel } from "@/components/gap/GapPanel";
 import { sourceCitationNote, sourceFileLinks } from "./sourceFiles";
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, useId, useState, type ReactNode } from "react";
 import { BottomLine } from "../library/parts/BottomLine";
 import { RunContext } from "../library/parts/RunContext";
 import { TraceControl, TRACE_HOST } from "../library/parts/TraceControl";
@@ -179,13 +179,17 @@ export function traceDetails(
   return { chips, statement, basis, chipGroups };
 }
 
+/** O-6: a module-written severity count is drawn in no pane; Evidence > Audit keeps it. */
+const SEVERITY_COUNT_LABEL = /^(?:critical|material|minor|scope limit)(?: (?:issues|gaps))?$/i;
+
 function confidenceNodes(entry: OutputEntry, block?: Block): TreeNode[] {
   const recorded = entry.output.confidenceTrace;
-  const inputs =
+  const written =
     recorded?.inputs ??
     (block?.type === "table"
       ? block.rows.map(({ cells }) => ({ label: cells[0] ?? "", value: cells[1] ?? "" }))
       : []);
+  const inputs = written.filter(({ label }) => !SEVERITY_COUNT_LABEL.test(label.trim()));
   const group = (label: string, rows: { label: string; value: string }[]): TreeNode => ({
     label,
     value: "",
@@ -775,6 +779,35 @@ export function readFinding(text: string) {
     : readParagraph(text);
 }
 
+/** A lead that is always drawn, and a "Read more" that opens the paragraph in place. */
+function LedBody({ lead, children }: { lead: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  return (
+    <div className="grid min-w-0 flex-1 gap-2">
+      <p className="reading-copy min-w-0 text-body font-medium text-text-primary">{lead}</p>
+      {children && (
+        <>
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={panelId}
+            onClick={() => {
+              setOpen((was) => !was);
+            }}
+            className="min-h-8 w-fit cursor-pointer rounded-ds-xs text-small font-medium text-text-link focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+          >
+            Read more
+          </button>
+          <div id={panelId} hidden={!open}>
+            {children}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function FindingParagraph({
   block,
   trace,
@@ -787,7 +820,11 @@ export function FindingParagraph({
   trace: string | null;
   href: string;
   pathway?: string | null;
-  /** Module section heading for older paragraphs without an authored lead. */
+  /**
+   * Set for a paragraph in a module section (C-O20, C-S2-18 revised): a paragraph with a `Lead:`
+   * line draws its lead and its own "Read more"; one without is drawn in full. Unset, the
+   * paragraph is drawn as written. The heading is never drawn as a control.
+   */
   disclosure?: string;
   traceLabel?: string;
 }) {
@@ -810,13 +847,8 @@ export function FindingParagraph({
   );
   return (
     <div className={`${TRACE_HOST} flex items-start justify-start gap-3`}>
-      {disclosure ? (
-        <details className="min-w-0 flex-1">
-          <summary className="min-h-8 cursor-pointer rounded-ds-xs py-1 text-body font-medium text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
-            {visibleLead || disclosure}
-          </summary>
-          {body}
-        </details>
+      {disclosure && visibleLead ? (
+        <LedBody lead={visibleLead}>{body}</LedBody>
       ) : visibleLead ? (
         <div className="min-w-0">
           <p className="reading-copy text-body font-medium text-text-primary">{visibleLead}</p>
@@ -903,10 +935,10 @@ export function sectionTraces(
 }
 
 const CONFIDENCE_MARK_TONES = new Map([
-  ["High", "bg-brand-700 text-white"],
-  ["Medium", "bg-brand-200 text-text-primary"],
-  ["Low", "bg-brand-50 text-text-primary"],
-  ["Insufficient Information", "bg-surface-subtle text-text-secondary"],
+  ["High", "bg-pastel-green-fill text-pastel-green-ink"],
+  ["Medium", "bg-pastel-amber-fill text-pastel-amber-ink"],
+  ["Low", "bg-pastel-red-fill text-pastel-red-ink"],
+  ["Insufficient Information", "bg-pastel-grey-fill text-pastel-grey-ink"],
 ]);
 const CONFIDENCE_MARK_TRACE = "module-confidence";
 
@@ -918,7 +950,7 @@ function ConfidenceMark({ value, band, trace }: { value: number; band: string; t
       aria-label="Confidence score"
     >
       <div
-        className={`grid w-full justify-items-center gap-0.5 rounded-ds-sm px-2 py-2 text-center ${CONFIDENCE_MARK_TONES.get(band) ?? "bg-surface-subtle text-text-secondary"}`}
+        className={`grid w-full justify-items-center gap-0.5 rounded-ds-sm px-2 py-2 text-center ${CONFIDENCE_MARK_TONES.get(band) ?? "bg-pastel-grey-fill text-pastel-grey-ink"}`}
       >
         <span className="text-xs font-medium">Confidence</span>
         <span className="font-display text-h4 tabular-nums">

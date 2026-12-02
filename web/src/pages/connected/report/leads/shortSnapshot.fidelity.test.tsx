@@ -106,7 +106,10 @@ describe("Short Snapshot fidelity to the synthetic key-figure table", () => {
       expect(within(tile).getByText(`Revenue, ${current}`)).toBeVisible();
       expect(within(tile).getByText(`from $100m in ${prior}`, { exact: false })).toBeVisible();
       // Spec 1.2: a money change is drawn as growth (20 on a base of 100 is +20.0%), YoY for periods a year apart, never the amount (the amount stays in the pane). The word is the DESIGN.md direction table's (revenue: higher is better).
-      expect(tile.querySelector("[data-part=change]")?.textContent).toBe("+20.0% YoY better");
+      expect(tile.querySelector("[data-part=change]")?.textContent).toBe("+20.0% YoY"); // G-7
+      expect(tile.querySelector("[data-part=change] [role=img]")).toHaveAccessibleName(
+        "rose 20.0% year on year, better",
+      ); // G-7, C-S3-5
       expect(tile.textContent).not.toContain("Annual p.");
       expect(tile.textContent).not.toContain("10-K");
       fireEvent.click(
@@ -170,7 +173,7 @@ describe("Short Snapshot fidelity to the synthetic key-figure table", () => {
     );
     expect(within(tile).getByText("Revenue, FY25 (restated)")).toBeVisible();
     // Spec 1.2: a money change is drawn as growth (20 on a base of 100 is +20.0%), YoY for periods a year apart, never the amount (the amount stays in the pane). The word is the DESIGN.md direction table's (revenue: higher is better).
-    expect(tile.querySelector("[data-part=change]")?.textContent).toBe("+20.0% YoY better");
+    expect(tile.querySelector("[data-part=change]")?.textContent).toBe("+20.0% YoY"); // G-7
   });
 
   it("shows bare impossible calendar dates as written and withholds arithmetic", () => {
@@ -201,7 +204,7 @@ describe("Short Snapshot fidelity to the synthetic key-figure table", () => {
     expect(within(tile).getByText("Revenue, FY25")).toBeVisible();
     expect(within(tile).getByText("$1,200m")).toBeVisible();
     // Spec 1.2: growth, 200 on a base of 1,000 is +20.0% YoY; the amount stays in the pane.
-    expect(tile.querySelector("[data-part=change]")?.textContent).toBe("+20.0% YoY better");
+    expect(tile.querySelector("[data-part=change]")?.textContent).toBe("+20.0% YoY"); // G-7
     expect(within(tile).getByText("from $1,000m in FY24", { exact: false })).toBeVisible();
   });
 });

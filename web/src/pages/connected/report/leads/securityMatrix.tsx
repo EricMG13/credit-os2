@@ -4,9 +4,8 @@ import { StatusChip, recommendationRole, relativeValueRole } from "@/components/
 import { periodLabel } from "@/utils/periodLabel";
 import type { OutputEntry, Table } from "../../publishedReport";
 import { namedTable } from "../../reportView";
-import { Tile } from "../overview/Tile";
 import { SecurityBasis } from "../Securities";
-import { GapCell, LeadGap, Trace, statedGap } from "./parts";
+import { GapCell, LeadGap, LeadTile, Trace, statedGap } from "./parts";
 import {
   CELL_IN_EVIDENCE,
   percentFigure,
@@ -274,7 +273,7 @@ export function InstrumentMatrix({ data, href }: { data: Matrix; href: (line: nu
     );
   }
   return (
-    <Tile
+    <LeadTile
       span={12}
       label="Instrument matrix"
       title="Instrument matrix"
@@ -319,6 +318,6 @@ export function InstrumentMatrix({ data, href }: { data: Matrix; href: (line: nu
           </li>
         ))}
       </ul>
-    </Tile>
+    </LeadTile>
   );
 }

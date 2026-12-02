@@ -1,8 +1,15 @@
 import { useState } from "react";
 import { StatsStrip } from "@/components/kit/StatsStrip";
 import { moduleName } from "../api";
-import { evidencePath, readerText, type OutputEntry, type PublishedRun } from "../publishedReport";
+import {
+  evidencePath,
+  readerText,
+  type OutputEntry,
+  type PublishedRun,
+  type Snapshot,
+} from "../publishedReport";
 import type { ReportView } from "../reportView";
+import { unfilledRowsOf } from "./moduleSlotRows";
 import { richParts } from "../richText";
 import { undrawnGaugeFigures } from "./overview/creditGaugeData";
 import { Tile } from "./overview/Tile";
@@ -11,6 +18,7 @@ import {
   gapCounts,
   readGaps,
   registerGapRows,
+  type GapReaderRow,
   type GapReaderSeverity,
   type RegisterGapRow,
 } from "./gapReader";
@@ -73,7 +81,13 @@ function highestGaps(items: RegisterGapRow[]) {
     .slice(0, 5);
 }
 
-type GapProps = { run: PublishedRun; entries: OutputEntry[]; module?: string };
+type GapProps = {
+  run: PublishedRun;
+  entries: OutputEntry[];
+  module?: string;
+  snapshot?: Snapshot;
+  view?: ReportView;
+};
 
 export function GapSummary({ run, entries, module }: GapProps) {
   const items = rowsOf(entries, module);
@@ -175,8 +189,16 @@ function GapGrid({
 
 const GAP_COLUMNS = ["Severity", "Gap", "Module", "Area", "Trace"];
 
-function GapLedger({ run, items }: { run: PublishedRun; items: RegisterGapRow[] }) {
-  if (!items.length)
+function GapLedger({
+  run,
+  items,
+  unfilled,
+}: {
+  run: PublishedRun;
+  items: RegisterGapRow[];
+  unfilled: readonly GapReaderRow[];
+}) {
+  if (!items.length && !unfilled.length)
     return <p className="text-small text-text-secondary">No gaps for this selection.</p>;
   return (
     <div className="overflow-x-auto rounded-ds-md border border-border-hairline">
@@ -213,6 +235,17 @@ function GapLedger({ run, items }: { run: PublishedRun; items: RegisterGapRow[] 
               </tr>
             );
           })}
+          {unfilled.map(({ module, reason, dedupKey }) => (
+            <tr key={dedupKey} className="border-t border-border-hairline align-top">
+              <td className="px-4 py-3">—</td>
+              <th scope="row" className="px-4 py-3 font-medium">
+                {reason}
+              </th>
+              <td className="px-4 py-3">{moduleName(module, run.pathway)}</td>
+              <td className="px-4 py-3">Unfilled slot</td>
+              <td className="px-4 py-2">—</td>
+            </tr>
+          ))}
         </tbody>
       </table>
     </div>
@@ -326,9 +359,16 @@ function UndrawnFigures({ run, entries, module }: GapProps) {
   );
 }
 
-export function EvidenceGaps({ run, entries, module }: GapProps) {
+export function EvidenceGaps({ run, entries, module, snapshot, view }: GapProps) {
   const [filter, setFilter] = useState<GapFilter | null>(null);
   const items = rowsOf(entries, module);
+  // The module pages count their unfilled slots and never draw them; this ledger lists them.
+  const unfilled = unfilledRowsOf(
+    entries.filter(({ output }) => !module || output.module === module),
+    run,
+    view ?? ({ entries } as ReportView),
+    snapshot ?? ({} as Snapshot),
+  );
   const modules = [...new Set(entries.map(({ output }) => output.module))].filter(
     (id) => !module || id === module,
   );
@@ -356,7 +396,7 @@ export function EvidenceGaps({ run, entries, module }: GapProps) {
             Clear gap filter
           </button>
         )}
-        <GapLedger run={run} items={ordered(shown)} />
+        <GapLedger run={run} items={ordered(shown)} unfilled={filter ? [] : unfilled} />
       </Tile>
       <ModuleLimitations run={run} entries={entries} module={filter?.module ?? module} />
       <UndrawnFigures run={run} entries={entries} module={filter?.module ?? module} />
