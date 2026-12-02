@@ -601,7 +601,6 @@ async function showColumns(page, names) {
   return missing;
 }
 
-/** Cell texts of the first body row by heading; a heading that is not there is a recorded failure. */
 /** Show the L3 and Sub-Group columns (3.5: "where shown"); a column the chooser lacks is a failure. */
 async function shown(page, width, id) {
   const missing = await showColumns(page, ["L3", "Sub-Group"]);
@@ -665,6 +664,27 @@ const firstColumn = (locator) =>
     return rows.map((r) => (r.children[0]?.textContent ?? "").trim());
   });
 
+/** One body cell of a card's table: the row whose first cell is `rowName`, the column headed `heading`; null when either is absent. */
+const tableCell = (locator, rowName, heading) =>
+  locator.evaluate(
+    (e, [rowName, heading]) => {
+      const cells = (r) =>
+        [...r.children].map((c) => (c.textContent ?? "").trim());
+      const rows = [...e.querySelectorAll('tr, [role="row"]')];
+      const head = rows.find((r) =>
+        r.querySelector('th, [role="columnheader"]'),
+      );
+      const at = head ? cells(head).indexOf(heading) : -1;
+      const body = rows.find(
+        (r) =>
+          !r.querySelector('th, [role="columnheader"]') &&
+          cells(r)[0] === rowName,
+      );
+      return at < 0 || !body ? null : (cells(body)[at] ?? null);
+    },
+    [rowName, heading],
+  );
+
 /** Item 4's strip and card checks, shared where a state asserts the same RV cards. */
 async function checkReadLine(page, width, id, readAt) {
   const strip = await textOf(card(page, "Screens and filters"));
@@ -721,6 +741,15 @@ async function checkAverageCard(page, width, id) {
       width,
       id,
       `Sector averages does not name its block by its tab title "entertainment-ratings-average": "${text.slice(0, 160)}"`,
+    );
+  // The first block's Ba2 row, Mid 3Y DM: entertainment-ratings-average.csv row 2 is 191.33
+  // (telecoms has 209), so a card drawn from another block cannot pass.
+  const mid = await tableCell(el, "Ba2", "Mid 3Y DM");
+  if (mid !== "191.33")
+    fail(
+      width,
+      id,
+      `Sector averages Ba2 Mid 3Y DM reads ${mid === null ? "no cell" : `"${mid}"`}, not "191.33" (the first block)`,
     );
 }
 
