@@ -1,0 +1,33 @@
+"""Unknown book id: the public entry points that take a prebuilt `regs`/`historical` skip the
+book guard and leak StopIteration, while every other entry raises ValueError("Unknown financial book").
+Expected: ValueError for all (code-only internal inconsistency; sibling of
+financial_adapter.kernel_registers, model_interface, statement_output, model_readiness)."""
+import sys, json
+sys.path.insert(0, "tests")
+from test_period_reconciliation_pf import _review
+from deploy_vii.financial_adapter import kernel_registers
+from deploy_vii.financial_periods import historical_report
+from deploy_vii.canonical_kpis import canonical_kpis
+from deploy_vii.period_reconciliation import reconcile_periods
+from deploy_vii.statement_output import statement_report
+
+pack, review = _review(pro_forma_facility=False)
+bid = review.books[0].book_id
+regs = kernel_registers(pack, review, bid)
+hist = historical_report(pack, review, bid, regs=regs)
+cases = {
+    "statement_report": lambda: statement_report(pack, review, "nope"),
+    "historical_report(regs=)": lambda: historical_report(pack, review, "nope", regs=regs),
+    "canonical_kpis(regs=)": lambda: canonical_kpis(pack, review, "nope", regs=regs),
+    "reconcile_periods(historical=)": lambda: reconcile_periods(pack, review, "nope", historical=hist),
+}
+bad = 0
+for name, call in cases.items():
+    try:
+        call(); got = "no error"
+    except BaseException as e:
+        got = type(e).__name__
+    ok = got == "ValueError"
+    bad += not ok
+    print(f"{name}: actual={got} expected=ValueError {'ok' if ok else 'DEFECT'}")
+sys.exit(1 if bad else 0)

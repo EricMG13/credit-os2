@@ -1,0 +1,16 @@
+"""Structural: the validate / re-parse / find-book prologue is copied across owned modules.
+Expected after refactor: the 'Unknown financial book' guard text defined once (code-only: one truth, one place)."""
+import pathlib, sys
+n = {}
+for p in pathlib.Path("src/deploy_vii").glob("*.py"):
+    c = p.read_text().count('f"Unknown financial book: {book_id}"')
+    if c:
+        n[p.name] = c
+print("copies of the guard:", n, "total", sum(n.values()), "expected 1")
+rt = {}
+for p in pathlib.Path("src/deploy_vii").glob("*.py"):
+    c = p.read_text().count("FinancialReview.model_validate_json(review.model_dump_json())")
+    if c:
+        rt[p.name] = c
+print("copies of the FinancialReview round-trip:", rt, "total", sum(rt.values()), "expected <= 2")
+sys.exit(1 if sum(n.values()) > 1 else 0)

@@ -1,0 +1,27 @@
+"""Refactoring: `dimensions.currency != book.currency` is unreachable after a monetary-kind guard.
+Expected (code-only): zero such clauses; AFTER measurement 0 (BEFORE: 2)."""
+import re, subprocess, sys
+from types import SimpleNamespace
+sys.path.insert(0, "src")
+from deploy_vii.financial_contracts import statement_dimensions
+
+# invariant: for kind == monetary the effective currency always equals the book currency
+for cur in ("USD", "EUR", "GBP"):
+    for unit in ("UNITS", "THOUSANDS", "MILLIONS"):
+        book = SimpleNamespace(currency=cur, unit=unit)
+        d = statement_dimensions(book, SimpleNamespace(quantity=None))
+        assert d.kind == "monetary" and d.currency == cur, (d, cur)
+        q = SimpleNamespace(kind="monetary", scale=unit)
+        d = statement_dimensions(book, SimpleNamespace(quantity=q))
+        assert d.currency == cur, (d, cur)
+        q = SimpleNamespace(kind="shares", scale=unit)
+        assert statement_dimensions(book, SimpleNamespace(quantity=q)).currency is None
+
+out = subprocess.run(
+    ["grep", "-n", "dimensions.currency != book.currency",
+     "src/deploy_vii/cash_bridge.py", "src/deploy_vii/expense_composition.py"],
+    capture_output=True, text=True).stdout
+print("clauses guarded by a prior kind == monetary check:\n" + out)
+n = len(out.strip().splitlines())
+print(f"actual {n}, expected 0")
+sys.exit(1 if n else 0)

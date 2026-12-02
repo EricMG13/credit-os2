@@ -1,0 +1,7 @@
+"""Structural: the audited-FY/unaudited-quarter WARN rewrite is built twice, and its message text lives in three places.
+Expected: text literal defined once (code-only)."""
+import pathlib, sys
+lit = "Audited FY / unaudited quarter basis difference: "
+n = {p.name: p.read_text().count(lit) for p in pathlib.Path("src/deploy_vii").glob("*.py") if lit in p.read_text()}
+print("literal copies:", n, "total", sum(n.values()), "expected 1")
+sys.exit(1 if sum(n.values()) > 1 else 0)

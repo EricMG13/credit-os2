@@ -1,0 +1,18 @@
+"""Refactoring: report/tamper validators in owned modules with no caller anywhere.
+Expected (code-only): each public validate_* has >= 1 caller, or is removed/wired; actual below."""
+import subprocess, sys
+names = """validate_canonical_audit validate_canonical_gaps validate_canonical_kpis
+validate_canonical_tables validate_downstream_report validate_model_report
+validate_historical_report validate_reconciliation_report validate_model_interface
+validate_model_readiness validate_period_reconciliation validate_quality_report""".split()
+dead = []
+for n in names:
+    out = subprocess.run(
+        ["grep", "-rnw", n, "src", "proof", "tests", "tools", "react_frontend", "web/src"],
+        capture_output=True, text=True).stdout.splitlines()
+    callers = [l for l in out if f"def {n}" not in l]
+    print(n, len(callers))
+    if not callers:
+        dead.append(n)
+print(f"actual {len(dead)} with no caller, expected 0")
+sys.exit(1 if dead else 0)
