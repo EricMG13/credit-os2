@@ -185,3 +185,44 @@ Ledger line:
 Plain summary: the CP-1 owner code is a tiny share of test and run time. One real saving was in reach: publishing the forecast model parsed
 the same CP-1 tables once per base operand; it now parses them once, which roughly halves model_files time with identical output. The
 adversarial review of that change also surfaced a pre-existing Low (Q-19), left open with its one-line fix recorded.
+
+## Final tree (2d5436083 product tree; records after it touch RUN only)
+
+| Check | Result |
+|---|---|
+| Section, sweep and extended tests | green after each fix (latest: 854 + 941 at c118cea22; launch 1140 passed, 1 skipped at 20dcc67bc) |
+| `tools/quality_gate.py --checks code --base 930f567` | 0 findings (15 changed files, 1,110 lines in scope) |
+| `--checks imports` / `lint-imports` | 0 findings / 5 kept, 0 broken |
+| `--checks security` | 0 findings |
+| `tests/test_repo_rules.py` | 33 passed |
+| Six-shard fast suite (`tests proof/test_launcher.py`, known failures deselected) | 16,093 passed, 14 skipped, 4 failed: `test_update_library` x2 (root ignores permission errors) and `test_http_base` IPv6 x2 (no IPv6 in this container). All 4 also fail on base 930f567 in the same container (rerun): environmental, not P02 |
+| `bash tools/gitleaks_tracked.sh` | not run: gitleaks CLI not installed in this container (`tests/test_gitleaks_tracked.py` skipped for the same reason) |
+| Protected paths (`docs/reuse .importlinter tests/known-failures.txt pyproject.toml uv.lock web/package-lock.json`) | `git diff 930f567...HEAD` empty |
+| Size (non-RUN, excluding locks) | quality 456 (from f6783192e), refactoring 183 (from c4af255b2), optimization 140 (from 45e8ede7f); whole branch 769 |
+
+## Stop state
+
+- quality: Blocked (round cap). Valid 9 (+ Q-19 found later by the O-01 adversarial review, valid Low, open), new 9, fixed 3.
+- refactoring: Clean. Valid 5, new 5, fixed 4.
+- optimization: Clean. Valid 1 in section (O-01), new 1, fixed 1; O-02 cross-section.
+
+Ledger lines (all kinds):
+- Q-01 agent=mx-feature fix-rounds=1 gates-first-pass=y
+- Q-12 agent=mx-feature fix-rounds=3 gates-first-pass=y
+- Q-16a agent=mx-feature fix-rounds=2 gates-first-pass=y
+- R-03 agent=mx-feature fix-rounds=1 gates-first-pass=y
+- R-01 agent=mx-scaffold fix-rounds=2 gates-first-pass=y
+- R-05 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
+- R-10 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
+- O-01 agent=mx-feature fix-rounds=2 gates-first-pass=n
+
+Disclosures: the register reached its 40-row cap at the last optimization row. The probe om-model-files-tables-reparse had only its fixture
+loader path changed (e41e8dac2) when the measurement helpers were renamed from .py to .probe-lib to keep evidence out of the Python gate;
+its assertion is unchanged. R-17 completed R-01 after the confirm round's FIND; no fifth round re-confirmed that 2-line change (round cap).
+
+Not verified: confidence-review, rewrite-tournament, `/sweep refactoring discover changed-update`, the mx-architect pre-merge review,
+`/code-review` and `/security-review` (skills not available in this cloud section session); gitleaks (CLI absent); the GitHub reuse search
+(not applicable: no new feature, tool or module created); slow, live and browser tests; browser/Impeccable (no analyst-visible layout
+change); retained live payloads and real-size issuer handoffs (timings and the Q-19 reachability for CP-1 handoffs accepted before
+072f09a9e); answer-key rows needing an Execution store (F01-F02, F05-F07, F17-F21, F26-F27) run only partly; byte-for-byte model JSON on a
+retained run before and after R-03 and O-01 (identity rests on moved-verbatim code, the adversarial differential and passing tests).
