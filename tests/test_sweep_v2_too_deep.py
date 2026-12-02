@@ -2,6 +2,7 @@
 
 import random
 import sys
+import tracemalloc
 
 import pytest
 
@@ -46,6 +47,8 @@ _PINS = [
     ("]]]]" + "[" * 69, True),
     ('{"k": "\u00e9\n\U0001f600"}' + "[" * 64, False),
     ('{"k": "\u00e9\n\U0001f600"}' + "\n[" * 65, True),
+    ('"\\\n' + "[" * 65 + '"', False),
+    ('"\\' + "\n" + '"' + "[" * 65, True),
     ('"\ud800"' + "[" * 65, True),
     ('"' + "[" * 70 + "\ud800", False),
     ("é\n" + "[" * 64, False),
@@ -90,3 +93,15 @@ def test_work_does_not_grow_with_characters() -> None:
         sys.settrace(None)
     assert result is False
     assert lines[0] < 5_000, lines[0]
+
+
+def test_long_string_keeps_memory_flat() -> None:
+    payload = '"' + "a" * 200_000 + '"'
+    tracemalloc.start()
+    try:
+        result = too_deep(payload)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert result is False
+    assert peak < 1_000_000

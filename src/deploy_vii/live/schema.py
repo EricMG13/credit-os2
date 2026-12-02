@@ -788,8 +788,9 @@ MAX_NESTING = 64
 
 
 # A JSON string, or an unterminated one running to the end of the text (a lone trailing backslash
-# included); the alternation is unambiguous, so matching cannot backtrack catastrophically.
-_JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*(?:"|\\?\Z)', re.DOTALL)
+# included); possessive quantifiers keep no backtracking state, so time and memory stay linear and
+# flat.
+_JSON_STRING = re.compile(r'"[^"\\]*+(?:\\.[^"\\]*+)*+(?:"|\\?\Z)', re.DOTALL)
 _BRACKET = re.compile(r"[\[\]{}]")
 
 
