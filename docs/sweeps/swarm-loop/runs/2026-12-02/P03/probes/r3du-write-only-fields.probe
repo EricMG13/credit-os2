@@ -1,0 +1,31 @@
+"""r3du: dataclass fields of owned modules that are written but never read (no `.name` load anywhere in
+src, apps, tools, tests, scripts; none read by string key either). Exit 1 while any remain; 0 after
+the fields (and the code that computes them) are removed. Offline, read-only."""
+import ast, pathlib, sys
+
+root = pathlib.Path(__file__).resolve().parents[7]
+fields = {
+    ("cp2a", "Result"): ["stressed", "crossings"],
+    ("cp2d", "Cell"): ["cp1_unit"],
+    ("cp2e", "FxShock"): ["ebitda_after"],
+    ("cp2e", "Sensitivity"): ["hedge"],
+    ("cpl10", "Cell"): ["derives_from", "copied_from_cp1"],
+    ("cpl10", "ScreenResult"): ["required_assessments"],
+    ("period_basis", "PeriodBasis"): ["q4_start"],
+}
+loads, strs = set(), set()
+for d in ("src", "apps", "tools", "tests", "scripts"):
+    for p in (root / d).rglob("*.py"):
+        for n in ast.walk(ast.parse(p.read_text(errors="ignore"))):
+            if isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Load):
+                loads.add(n.attr)
+            if isinstance(n, ast.Constant) and isinstance(n.value, str):
+                strs.add(n.value)
+dead = []
+for (mod, cls), names in fields.items():
+    t = ast.parse((root / f"src/deploy_workflow/owners/{mod}.py").read_text())
+    present = {b.target.id for c in ast.walk(t) if isinstance(c, ast.ClassDef) and c.name == cls
+               for b in c.body if isinstance(b, ast.AnnAssign) and isinstance(b.target, ast.Name)}
+    dead += [f"{mod}.{cls}.{n}" for n in names if n in present and n not in loads and n not in strs]
+print(f"write_only_fields={len(dead)} {dead}")
+sys.exit(1 if dead else 0)

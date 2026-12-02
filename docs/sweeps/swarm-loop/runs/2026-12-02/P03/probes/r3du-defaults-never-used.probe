@@ -1,0 +1,50 @@
+"""r3du: parameters of owned functions that carry a default no call ever uses (every call in src, apps,
+tools, tests, scripts passes the argument). Exit 1 while any remain. Offline, read-only."""
+import ast, pathlib, sys
+
+root = pathlib.Path(__file__).resolve().parents[7]
+targets = {
+    "cp2a": {"offered_bases": "currency"},
+    "cp2d": {"_schedule": "base", "_undrawn_term": "base", "_wall": "base", "_facility_limitations": "base",
+             "_facility_cause": "base", "compose_bridge": "basis", "amount_text": "unit",
+             "exact_amount_text": "unit", "bind45": "basis", "bind46": "basis", "bind410": "basis",
+             "fact_bindings": "basis", "_usd_millions": "basis", "_operand_of": "basis", "_shape": "currency",
+             "_Claims": "unit"},
+    "cp2e": {"validate_macro_fx": "periods"},
+    "cpl10": {"bind_operands": "quarters", "_topic_row": "currency", "_comparison_issues": "quarters"},
+}
+calls = {}
+for d in ("src", "apps", "tools", "tests", "scripts"):
+    for p in (root / d).rglob("*.py"):
+        for n in ast.walk(ast.parse(p.read_text(errors="ignore"))):
+            if isinstance(n, ast.Call):
+                f = n.func
+                nm = f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else None
+                if nm:
+                    calls.setdefault(nm, []).append(n)
+dead, omitted = [], []
+for mod, fns in targets.items():
+    t = ast.parse((root / f"src/deploy_workflow/owners/{mod}.py").read_text())
+    for node in ast.walk(t):
+        if isinstance(node, ast.ClassDef) and node.name in fns:
+            node = next(b for b in node.body if isinstance(b, ast.FunctionDef) and b.name == "__init__")
+            key = [k for k in fns if k == next(c.name for c in ast.walk(t) if isinstance(c, ast.ClassDef) and node in c.body)][0]
+        elif isinstance(node, ast.FunctionDef) and node.name in fns:
+            key = node.name
+        else:
+            continue
+        a, pn = node.args, fns[key]
+        pos = [x.arg for x in a.posonlyargs + a.args]
+        pos = pos[1:] if pos[:1] in (["self"], ["cls"]) else pos
+        has_default = pn in {x.arg for x in a.args[len(a.args) - len(a.defaults):]} | {
+            x.arg for x, dv in zip(a.kwonlyargs, a.kw_defaults) if dv}
+        if not has_default:
+            continue
+        idx = pos.index(pn) if pn in pos else None
+        for c in calls.get(key, []):
+            if not (any(k.arg == pn for k in c.keywords) or (idx is not None and len(c.args) > idx)):
+                omitted.append(f"{mod}.{key}:{c.lineno}")
+        dead.append(f"{mod}.{key}.{pn}")
+dead = [d for d in dead if not any(o.startswith(d.rsplit('.', 1)[0] + ":") for o in omitted)]
+print(f"defaults_never_used={len(dead)} {dead}")
+sys.exit(1 if dead else 0)
