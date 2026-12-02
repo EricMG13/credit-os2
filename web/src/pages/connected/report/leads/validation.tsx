@@ -440,7 +440,7 @@ function clearanceSlot(props: LeadProps): ModuleSlotContent {
               <GapChip reason={statusReason} />
             )}
           </div>
-          {gapRows && <SeverityChips rows={registerGapRows(gapRows)} />}
+          {gapRows && read && <SeverityChips rows={registerGapRows(gapRows)} counts={read} />}
         </div>
         <IssueList found={found} notes={notes} href={href} />
         {integrity && (
@@ -471,7 +471,13 @@ function clearanceSlot(props: LeadProps): ModuleSlotContent {
 }
 
 /** O-7 chips: the gap reader's count by severity; pressing one opens the pane on that severity's gaps. */
-function SeverityChips({ rows }: { rows: readonly RegisterGapRow[] }) {
+function SeverityChips({
+  rows,
+  counts,
+}: {
+  rows: readonly RegisterGapRow[];
+  counts: Record<GapReaderSeverity, number>;
+}) {
   const [open, setOpen] = useState<GapReaderSeverity | null>(null);
   const shown = open === null ? [] : rows.filter(({ severity }) => severity === open);
   return (
@@ -481,7 +487,7 @@ function SeverityChips({ rows }: { rows: readonly RegisterGapRow[] }) {
           <StatusChip
             key={severity}
             role={SEVERITY_ROLE[severity]}
-            count={rows.filter((row) => row.severity === severity).length}
+            count={counts[severity]}
             onPress={() => {
               setOpen(severity);
             }}
