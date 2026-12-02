@@ -1,0 +1,9 @@
+"""Desired: REGISTER_UNIT (alias of MONEY) is either used by product code or removed; today only a test reads it."""
+import pathlib, re
+n = 0
+for p in pathlib.Path("src").rglob("*.py"):
+    t = p.read_text()
+    c = len(re.findall(r"\bREGISTER_UNIT\b", t))
+    if c: print(p, c)
+    n += c - (1 if p.name == "cpos_cp1_check.py" else 0)
+assert n > 0 or "REGISTER_UNIT" not in pathlib.Path("src/deploy_workflow/owners/cpos_cp1_check.py").read_text(), "REGISTER_UNIT has no product-code use"

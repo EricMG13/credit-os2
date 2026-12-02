@@ -1,0 +1,14 @@
+"""Desired post-refactor: CellFact.cell_state (and CellState alias) has no zero-caller property."""
+import pathlib, re, sys
+src = pathlib.Path("src/deploy_workflow/owners/cp1d.py").read_text()
+refs = []
+for p in list(pathlib.Path("src").rglob("*.py")) + list(pathlib.Path("tests").rglob("*.py")) + list(pathlib.Path("tools").rglob("*.py")) + list(pathlib.Path("web").rglob("*")):
+    if p.is_file():
+        try: t = p.read_text()
+        except Exception: continue
+        refs += [(str(p), m.start()) for m in re.finditer(r"\bcell_state\b", t)]
+defs = [r for r in refs if r[0].endswith("owners/cp1d.py")]
+callers = [r for r in refs if not r[0].endswith("owners/cp1d.py")]
+print("cell_state references: def-file", len(defs), "elsewhere", len(callers))
+assert not callers, "has callers"
+assert not re.search(r"def cell_state\b", src), "dead property cell_state still defined in cp1d.CellFact"
