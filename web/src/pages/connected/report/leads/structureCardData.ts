@@ -2,10 +2,17 @@ import type { OutputEntry, Row, Table } from "../../publishedReport";
 import { latestReported, periodPlace, type ReportView } from "../../reportView";
 import { figureSource, unitOf, type Cell } from "../overview/figureData";
 import { stackRows, type StackRow } from "../overview/structureData";
-import { said } from "./validationData";
+import { said, type Said } from "./validationData";
 
 /** One link between two entities, the edge type as the module wrote it. */
-export type EntityLink = { from: string; to: string; word: string; line: number };
+export type EntityLink = {
+  from: string;
+  to: string;
+  word: string;
+  /** The row's Relationship cell as written (a gap or empty cell does not skip the row). */
+  relationship: Said;
+  line: number;
+};
 
 const MAPS = ["Map: legal entities", "Map: intercreditor"];
 const MAP_HEADERS = ["From", "Relationship", "Edge type", "To"];
@@ -21,13 +28,15 @@ export type SkippedLink = {
   from: string | null;
   to: string | null;
   word: string | null;
+  relationship: Said;
   reason: string;
   line: number;
 };
 
 /**
  * The entity chain of Legal & covenants: entities in first-seen order and each edge as written
- * (legal-entity map first, then intercreditor map), and each row it could not draw with its reason
+ * (legal-entity map first, then intercreditor map) with the row's Relationship cell as written (a
+ * gap or empty Relationship does not skip a row), and each row it could not draw with its reason
  * (a stated gap cell keeps the module's words; an empty cell reads "not stated"). Null when neither
  * map holds a row. (Unlike the other readers it reads each of the two maps; it does not treat a
  * repeated map as absent.)
@@ -41,14 +50,16 @@ export function entityChain(entry: OutputEntry) {
   const skipped: SkippedLink[] = [];
   for (const table of tables) {
     const [from, edge, to] = ["From", "Edge type", "To"].map((name) => table.headers.indexOf(name));
+    const relation = table.headers.indexOf("Relationship");
     for (const row of table.rows) {
       const readings = [from, edge, to].map((at) => said(row.cells[at ?? -1]));
       const [start, word, end] = [from, edge, to].map((at, index) =>
         readings[index]?.kind === "text" ? (row.cells[at ?? -1] ?? "").trim() : null,
       );
+      const relationship = said(row.cells[relation]);
       if (start && word && end) {
         for (const name of [start, end]) if (!entities.includes(name)) entities.push(name);
-        links.push({ from: start, to: end, word, line: row.line });
+        links.push({ from: start, to: end, word, relationship, line: row.line });
         continue;
       }
       const reason =
@@ -58,6 +69,7 @@ export function entityChain(entry: OutputEntry) {
         from: start ?? null,
         to: end ?? null,
         word: word ?? null,
+        relationship,
         reason,
         line: row.line,
       });
