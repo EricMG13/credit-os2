@@ -5,7 +5,6 @@ import { afterEach, expect, it } from "vitest";
 import type { OutputEntry, PublishedRun, Section, Snapshot } from "../../publishedReport";
 import type { ReportView } from "../../reportView";
 import { CallRow } from "./CallRow";
-import { measuredAt } from "./resize.fixture";
 
 afterEach(cleanup);
 
@@ -368,8 +367,7 @@ it("spreads no call-row tile apart: only the call's foot goes to the foot", () =
 });
 
 // G-9: the bar and its 0/100 scale labels became a ring gauge; the ring has no scale text to size.
-it("draws the confidence as a ring gauge with no scale labels, its figure at the readable size", () => {
-  const restore = measuredAt(204);
+it("draws the confidence as a ring gauge with no scale labels", () => {
   const lead = entry("CP-2", [text("Bottom line", "The view.")], {
     confidence: { value: 53, band: "Low" },
   });
@@ -378,7 +376,6 @@ it("draws the confidence as a ring gauge with no scale labels, its figure at the
   expect(gauge.querySelectorAll("svg text")).toHaveLength(0);
   expect(gauge).toHaveTextContent("53");
   expect(gauge).not.toHaveTextContent("100");
-  restore();
 });
 
 it("removes inline source markers from the bottom line and links a passage carrying an unnamed id", () => {

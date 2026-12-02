@@ -279,14 +279,14 @@ describe("the credit gauges on Overview", () => {
   );
 
   it(
-    "lists the written liquidity gap, its file name and its row, in What's missing",
+    "lists the written cash gap, its file name and its row, in What's missing",
     READER,
     async () => {
       const gap = "Not supplied: not stated in northbridge-filing.txt page 4 [E3]";
       await opened({ cash: gap });
       // G-5: a gauge with no figure is not drawn; nothing of the gap is drawn as a figure on the strip.
       const strip = within(screen.getByRole("region", { name: "Credit gauges" }));
-      expect(strip.queryByText("Liquidity")).toBeNull();
+      expect(strip.queryByText("Cash")).toBeNull();
       expect(strip.queryByText(/northbridge-filing|\$0m/)).toBeNull();
       // G-5: the written gap is in Evidence > What's missing, exactly.
       cleanup();

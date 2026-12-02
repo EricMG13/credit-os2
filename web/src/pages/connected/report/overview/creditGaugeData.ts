@@ -221,7 +221,7 @@ export function overviewGauges(view: ReportView) {
   };
 }
 
-export type UndrawnFigure = { row: GapReaderRow; label: string; line?: number };
+type UndrawnFigure = { row: GapReaderRow; label: string; line?: number };
 
 /**
  * The credit gauge figures a module's handoff gave no figure for (G-5, §1.9.6 rule 3: counted on
