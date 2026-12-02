@@ -4,6 +4,18 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill D-5: S6's later questions into the spec (`dd14f03d8`)
+
+Spec and `02` (`compare_1_9.py` identical, 474 lines each): §1.9.8 gains the additive `DataTableColumn.help`
+(S6-Q11; S2 builds it in L-S2b; listed for the owner with C-D3-1); §6.3's side text names the "Open <issuer>
+panel" button as the selector (S6-Q12). `01` records S6-Q11, S6-Q12, S6-Q21 (a `TraceButton` on each Coverage
+figure) and C-D5-1: D-5 found the first S6-Q14 (tone from Coverage's `changeTrend`) broke frozen §1.9.2, so the
+coordinator revised it to `tone()` through a column-to-key lookup. `03` §4 adds L-S6c (B1h, only if L-S2b
+lands after L-S6b) and L-S2b's `help`; §11 lists `help`. Protected paths unchanged; `test_repo_rules.py` 32 passed.
+
+- D-5 docs: agent=mx-architect fix-rounds=0 gates-first-pass=y model=opus/claude-opus-5-5 (Fable limited until 07:00) effort=xhigh/unverified cost=subscription.
+- Not verified: `help` and the column-to-key lookup in code (S2 and S6 build them); Markdown rendering.
+
 ## 2026-12-02 — Design grill: `origin/main` merge (#318) into `design/base` (`be15d4d11`)
 
 `origin/main` `0a5bc8ffc` (#318: screens survive a Signal-store outage and a corrupt market store;
@@ -14,7 +26,8 @@ outage, market, screens, coverage, Signal issuers, RV book, repo rules) 449 pass
 `--base 2e4ebb6aa` 0; `--checks security` 0; `lint-imports` 0; gitleaks 0; web build 0; `proof:connected` 0
 (Chrome and Edge, this Mac). No web source changed, so the web gates were not rerun locally.
 
-- Not verified: the web gates on this merge (CI runs them); CI on the merge until written.
+- CI: run 46825398140 on `688bf0bfd`, all 12 jobs success (web gates included).
+- Not verified: the web gates locally on this merge (CI ran them).
 
 ## 2026-12-02 — Design grill L-S7b (CP-1 capital structure, period columns, cash ladder steps) with S3-T15 (ladder first level)
 
