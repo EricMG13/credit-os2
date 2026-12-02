@@ -122,31 +122,31 @@ function pinnedWidth<Row>(box: HTMLElement, columns: readonly DataTableColumn<Ro
   return widest;
 }
 
+/** A box that really scrolls sideways: computed overflow-x auto or scroll, and content wider than it. */
 function scrollsSideways(element: HTMLElement): boolean {
-  if (element.scrollWidth > element.clientWidth) return true;
   const overflow = getComputedStyle(element).overflowX;
-  return overflow === "auto" || overflow === "scroll";
+  return (
+    (overflow === "auto" || overflow === "scroll") && element.scrollWidth > element.clientWidth
+  );
 }
 
-/** The nearest ancestor of `from` that scrolls horizontally, or null. */
-function sidewaysScroller(from: HTMLElement): HTMLElement | null {
-  for (let node = from.parentElement; node; node = node.parentElement) {
+/** The nearest box at or above `from` that scrolls horizontally, or null. */
+function sidewaysScroller(from: HTMLElement | null): HTMLElement | null {
+  for (let node = from; node; node = node.parentElement) {
     if (scrollsSideways(node)) return node;
   }
   return null;
 }
 
 /**
- * When focus enters a body cell that lies under the pinned column, scrolls the nearest sideways
- * scrolling ancestor back by the overlap so the cell is clear of it (§1.9.8). A pinned cell, or
+ * When focus enters a body cell (or something inside it) that lies under the pinned column,
+ * scrolls `scroller` back by the overlap so the cell is clear of it (§1.9.8). A pinned cell, or
  * one already clear, leaves `scrollLeft` alone.
  */
-function clearPinnedColumn(table: HTMLElement, cell: HTMLElement): void {
+function clearPinnedColumn(table: HTMLElement, target: HTMLElement, scroller: HTMLElement | null) {
+  const cell = target.closest<HTMLElement>("td, th");
   const pinned = table.querySelector<HTMLElement>("thead th[class*='sticky'][class*='left-0']");
-  if (!pinned || cell.closest("td, th") !== cell || cell.matches("[class*='left-0']")) return;
-  if (!cell.closest("tbody")) return;
-  const scroller = sidewaysScroller(cell);
-  if (!scroller) return;
+  if (!pinned || !scroller || !cell?.closest("tbody") || cell.matches("[class*='left-0']")) return;
   const overlap = pinned.getBoundingClientRect().right - cell.getBoundingClientRect().left;
   if (overlap > 0) scroller.scrollLeft -= overlap;
 }
@@ -273,8 +273,12 @@ export function DataTable<Row>({
     </Table>
   );
 
+  // Own box: the known scroller. With `stickyHeader`: the caller's box, searched from past
+  // DataTable's own wrapper divs, which are overflow-visible whatever their scrollWidth.
   const onFocus = (event: FocusEvent<HTMLElement>) => {
-    clearPinnedColumn(event.currentTarget, event.target);
+    const root = event.currentTarget;
+    const scroller = stickyHeader ? sidewaysScroller(root.parentElement) : root;
+    clearPinnedColumn(root, event.target, scroller);
   };
 
   // The caller owns the scroll box with `stickyHeader`: focus moves it, no padding is set here.
