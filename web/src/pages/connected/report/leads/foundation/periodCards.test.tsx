@@ -6,7 +6,8 @@ import { afterEach, expect, it } from "vitest";
 import type { OutputEntry } from "../../../publishedReport";
 import { entry, section, table } from "../../overview/rows.fixture";
 import { renderModulePage, textOf } from "../../answerKey.fixture";
-import { ltmCp1 } from "../fixtures/mutations";
+import { addRow, ltmCp1 } from "../fixtures/mutations";
+import { cp1Entry } from "../fixtures/load";
 
 afterEach(cleanup);
 
@@ -116,4 +117,40 @@ it("Earnings changes: the chips offer FY and LTM and the Results card keeps the 
   expect(results()).toContain("Costs");
   expect(results()).not.toContain("Revenue");
   expect(kindChips()[1]).toHaveAttribute("aria-checked", "true");
+});
+
+// G-28 fix round 1: the chips offer only kinds a following card draws, so a chosen kind always
+// leaves the card hosting the chips on the page.
+it("a quarter stated only by the segment schedule is not offered: the chips stay FY and nothing is stuck", () => {
+  const base = cp1Entry();
+  const withQuarter = addRow(base, "Segment schedule", [
+    "Airframe",
+    "Q3 2025",
+    "100",
+    "50",
+    "USD millions",
+    "Test.",
+    "Test.",
+  ]);
+  renderModulePage("CP-1", "Financial foundation", withQuarter);
+  expect(kindChips().map((chip) => chip.textContent)).toEqual(["FY"]);
+  expect(screen.getByRole("region", { name: "Credit gauges" })).toBeVisible();
+});
+
+it("Earnings changes: a kind no Results row survives is not offered", () => {
+  const input = entry(
+    "CP-1B",
+    [],
+    [
+      section(
+        "Chart data: prior and current results",
+        1,
+        table(3, PAIR, [["Revenue", "FY2023", "100", "FY2024", "110", "US$m", "Test."]]),
+      ),
+      section("Headline results", 10, table(12, ["Measure", "FY2023", "LTM Dec-2024"], [])),
+    ],
+  );
+  renderModulePage("CP-1B", "Earnings changes", input);
+  expect(kindChips().map((chip) => chip.textContent)).not.toContain("LTM");
+  expect(screen.getByRole("region", { name: "Results" })).toBeVisible();
 });
