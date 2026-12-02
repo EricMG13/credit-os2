@@ -59,7 +59,7 @@
   "PRODUCT.md": "a722bda31cacb81eadaba3d8b37347ff336be4be",
   "README.md": "65a0370fc09c671d14b0ea498306f73938cae6b3",
   "Run-React-Proof.cmd": "2d1eb15245dcb4fcbebf043e31bd59ae322f2a91",
-  "VERIFICATION.md": "dabb1330edc98a1ef4a3e4efc046db4e26b8d17f",
+  "VERIFICATION.md": "c880c533789b8bb70f7098181b146df44f50cfd2",
   "apps/issuer-library/README.md": "c6b82e59fdf959bc0c6a6ca83a124b295c1e1fa7",
   "apps/issuer-library/credit_os/SOURCE.md": "8482616e80d277b249c146accbe20ca5053508af",
   "apps/issuer-library/engine/run_workflow.py": "56f39bb92ff81c784ed30203494b8c0313d2abf0",
@@ -3071,7 +3071,7 @@
   "src/deploy_workflow/signal/issuer_view.py": "0132e56b82bd75dfe29c7782e8224eba17f5d327",
   "src/deploy_workflow/signal/issuers.py": "178c156909b7960de6a889bce28a6ec6cbeac996",
   "src/deploy_workflow/signal/logos.py": "e8bca50f5dbe4cbdd2a6bb91671b156838ea911b",
-  "src/deploy_workflow/signal/market.py": "1c5cd826322257a0eca475018905cdfd517e289d",
+  "src/deploy_workflow/signal/market.py": "53c7b9897bdbbb785a25f1ecbc565ea5d3eb9f2a",
   "src/deploy_workflow/signal/notif.py": "6b520fe808a240cf3fe1591af3eac07183c28fce",
   "src/deploy_workflow/signal/routing.py": "6990a0c1dd9316a50c23c7932ad52a8b3d3897d5",
   "src/deploy_workflow/signal/schedule.py": "c69db316544199ef54b6f89804d2fe1e80bd937c",
@@ -3545,7 +3545,7 @@
   "tests/test_signal_links_news.py": "ad79ebc38a46e84c5911cc7b966f1bef0a968f27",
   "tests/test_signal_logos.py": "86984622650ca040ca0ddffb5e36ed102eca4aee",
   "tests/test_signal_market.py": "a078caf8cabf374493c1f57c8288c7d253a98201",
-  "tests/test_signal_market_sources.py": "477895757f6cd16a2547ce694b8163e8f044916c",
+  "tests/test_signal_market_sources.py": "19e4100aab97439cfe2ba51073ec34aa39307a4f",
   "tests/test_signal_netguard.py": "22df3e677218c6818489eefdfd62ef5ccb9b439e",
   "tests/test_signal_notif.py": "509eade88ed509613a550b48f36b3301018cbe88",
   "tests/test_signal_properties.py": "c3ddfc00c031e8e626abb8bf25785592ba558743",
@@ -5166,7 +5166,7 @@
   "web/vite.connected.config.ts": "0b492c1b2438f1694ff4eabca3d3ab0a1d94aa52",
   "web/vitest.config.ts": "7ef0af97263b5492a78d8702d4a5336a7bef98f2"
  },
- "head": "b932e3d4fd885123e1ede076d234068e5b0cbba6",
- "head_date": "2026-12-02T15:05:52Z",
- "last_pack": 113
+ "head": "0bb5c8627205658393d80d2d0e9b7797278150dc",
+ "head_date": "2026-12-02T16:20:15Z",
+ "last_pack": 114
 }
