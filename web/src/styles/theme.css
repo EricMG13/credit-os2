@@ -711,7 +711,6 @@
   --color-warning-text: #9a3412;
   --color-worse-mark: var(--color-pastel-red-ink);
   --cs-accent: var(--color-action);
-  --cs-accent-hover: var(--color-action-hover);
   --cs-accent-soft: var(--color-action-subtle);
   --cs-border: var(--color-border-subtle);
   --cs-border-control: var(--color-border-control);

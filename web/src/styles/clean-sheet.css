@@ -12,7 +12,6 @@
   --cs-border-control: var(--color-border-control);
   --cs-border-strong: var(--color-border-container);
   --cs-accent: var(--color-action);
-  --cs-accent-hover: var(--color-action-hover);
   --cs-accent-soft: var(--color-action-subtle);
   --cs-accent-edge: var(--color-brand-200);
   --cs-shadow-card: var(--shadow-card);
@@ -50,6 +49,7 @@
 /* Accent as text (links, current item, tab underline) follows the link blue in Dark and Dim: the action
    blue stays the primary-action background under white text (--color-action) and is too dark to read as
    text on the dark grounds. theme.test.ts checks it. */
+/* The export paper block in theme.css re-declares --cs-accent with its Light value. */
 :root[data-theme="dark"],
 :root[data-theme="dim"] {
   --cs-accent: var(--color-text-link);

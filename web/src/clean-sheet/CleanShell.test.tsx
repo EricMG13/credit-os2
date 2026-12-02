@@ -44,6 +44,9 @@ describe("CleanShell", () => {
     const logo = screen.getByText("Credit OS").parentElement;
     expect(logo?.querySelector("img")?.getAttribute("src")).toBe("./symbol.svg");
     expect(logo?.closest("a, button")).toBeNull();
+    const railFirst = rendered.container.querySelector(".cs-rail-content")?.firstElementChild;
+    expect(railFirst?.querySelector("img")?.getAttribute("src")).toBe("./symbol.svg");
+    expect(screen.getByText("Credit OS").classList.contains("cs-rail-label")).toBe(true);
     expect(within(banner).queryByRole("navigation")).toBeNull();
     expect(within(banner).queryByRole("button", { name: "Compact" })).toBeNull();
     const nav = screen.getByRole("navigation", { name: "Areas" });
