@@ -55,7 +55,7 @@ const HELPED: readonly { id: string; name: string; help: string }[] = [
   },
   {
     id: "rating",
-    name: "Index rtg",
+    name: "Composite rating",
     help: "c = computed: the composite of the agency ratings.",
   },
   {
