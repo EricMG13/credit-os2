@@ -432,7 +432,7 @@ function clearanceSlot(props: LeadProps): ModuleSlotContent {
         {...table}
       >
         <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-6 gap-y-3">
-          <div className="min-w-0 flex-1">
+          <div className="w-full min-w-0">
             {verdict ? (
               <ClearanceStatus verdict={verdict} href={href} />
             ) : (
@@ -483,16 +483,19 @@ function SeverityChips({
     <>
       <div className="flex flex-wrap items-center gap-2" aria-label="Gaps by severity" role="group">
         {COUNTED.map((severity) => (
-          <StatusChip
+          // The kit's pressable chip is 24 px tall; the button around the plain chip is the 32 px target.
+          <button
             key={severity}
-            role={SEVERITY_ROLE[severity]}
-            count={counts[severity]}
-            onPress={() => {
+            type="button"
+            className="inline-flex min-h-8 cursor-pointer items-center rounded-ds-full outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2"
+            onClick={() => {
               setOpen(severity);
             }}
           >
-            {severity}
-          </StatusChip>
+            <StatusChip role={SEVERITY_ROLE[severity]} count={counts[severity]}>
+              {severity}
+            </StatusChip>
+          </button>
         ))}
       </div>
       {open !== null && (
@@ -520,15 +523,17 @@ function ClearanceStatus({
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      <div className="flex min-w-0 items-center gap-3">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
         {verdict.status && (
-          <span data-clearance={verdict.status}>
+          <span data-clearance={verdict.status} className="shrink-0">
             <StatusChip role={verdict.shape ? STATUS_ROLE[verdict.shape] : null}>
               {verdict.status}
             </StatusChip>
           </span>
         )}
-        {verdict.scope && <p className="text-caption text-text-tertiary">{verdict.scope}</p>}
+        {verdict.scope && (
+          <p className="min-w-0 basis-60 flex-1 text-caption text-text-tertiary">{verdict.scope}</p>
+        )}
       </div>
       {verdict.evaluated && (
         <p className="text-caption text-text-small-strong wrap-anywhere">
