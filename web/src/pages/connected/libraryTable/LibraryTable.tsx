@@ -12,6 +12,7 @@ import { useScopedSnapshots } from "../libraryRows/rowSnapshot";
 import { changeSign, changeText, tone } from "../signal";
 import { libraryColumns, type LibraryCellRender } from "./columns";
 import { FigureTrace } from "./FigureTrace";
+import { qualifierSentences } from "./qualifiers";
 import { openName } from "./openName";
 import { NoteMark } from "./NoteMark";
 import { useGridKeys } from "./gridKeys";
@@ -192,6 +193,21 @@ function cellRender(
         text={reason}
       />
     ),
+    qualified: (_row, sentences) => (
+      <NoteMark state="note" label="Date qualified" text={sentences} />
+    ),
+    nextSource: (row) =>
+      row.nextEvent?.href === undefined ? null : (
+        <FigureTrace
+          catalogue={groupFor(context, row).newest}
+          load={load}
+          metricKey="next_event"
+          name="next event"
+          issuer={row.issuer}
+          label={`Show source for the next event, ${row.issuer}`}
+          direct={{ href: row.nextEvent.href }}
+        />
+      ),
     unreadable: (row) => (
       <NoteMark
         state="note"
@@ -246,6 +262,14 @@ function fullRowOf(
       <div data-full-row="runs" className="py-2">
         <RunsPart
           runs={runsOf(display.row, groupFor(context, display.row))}
+          {...(qualifierSentences(display.row.nextEvent).length > 0
+            ? {
+                qualifiers: {
+                  sentences: qualifierSentences(display.row.nextEvent),
+                  calendarHref: `${reportPath(groupFor(context, display.row).newest.id)}#calendar`,
+                },
+              }
+            : {})}
           {...(context.hasSignal
             ? {
                 signal: {
@@ -295,7 +319,11 @@ export function LibraryTable({
     (index: number) => {
       const shown = display[index];
       if (shown?.kind === "group") return measured.group;
-      if (shown?.kind === "runs") return measured.runsPad + shown.runs.length * RUN_LINE_HEIGHT;
+      if (shown?.kind === "runs")
+        return (
+          measured.runsPad +
+          (shown.runs.length + qualifierSentences(shown.row.nextEvent).length) * RUN_LINE_HEIGHT
+        );
       return ISSUER_ROW_HEIGHT;
     },
     [display, measured],

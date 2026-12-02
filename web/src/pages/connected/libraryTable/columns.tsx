@@ -5,6 +5,7 @@ import { readDecimal } from "@/utils/decimalText";
 import { displayNumber } from "@/utils/displayNumber";
 import type { FigureCell, LibraryDisplayRow, LibraryTableRow } from "./model";
 import { StaleMark } from "./parts";
+import { qualifierSentences } from "./qualifiers";
 
 export type LibraryCellRender = {
   /** The figure's YoY badge. Called only when the figure has `change` and `prior`. */
@@ -21,6 +22,10 @@ export type LibraryCellRender = {
   gap?: (row: LibraryTableRow, field: string, reason: string) => ReactNode;
   /** The `–` of a Next event that is not known (no payload, unreadable table, invalid as-of date), with its note. */
   unreadable?: (row: LibraryTableRow) => ReactNode;
+  /** The control that shows the sentences qualifying a next event's date, in full. */
+  qualified?: (row: LibraryTableRow, sentences: readonly string[]) => ReactNode;
+  /** The control that opens the next event's source row. */
+  nextSource?: (row: LibraryTableRow) => ReactNode;
 };
 
 type IssuerDisplay = Extract<LibraryDisplayRow, { kind: "issuer" }>;
@@ -79,17 +84,10 @@ function figureCell(
   });
 }
 
-const WITHIN_PERIOD = "Timing falls within the recorded period; the exact date is unresolved.";
-const UNPLACED =
-  "Some dated rows in this report could not be placed on the Calendar, so an earlier date may exist.";
-
-/** One line, so the row keeps its 36 px; the full sentence is the title. */
-function Qualifier({ text }: { text: string }) {
-  return (
-    <span title={text} className="max-w-[16rem] truncate text-caption text-text-small-strong">
-      {text}
-    </span>
-  );
+/** The qualifier control of a next event: nothing when no flag is set. */
+function qualified(render: LibraryCellRender, row: LibraryTableRow): ReactNode {
+  const sentences = qualifierSentences(row.nextEvent);
+  return sentences.length === 0 ? null : render.qualified?.(row, sentences);
 }
 
 /** A row with no next event: "None stated" when the Calendar read none, else the note saying it could not read. */
@@ -193,8 +191,8 @@ export function libraryColumns(render: LibraryCellRender): DataTableColumn<Libra
             <span title={row.nextEvent.label} className="max-w-[12rem] truncate">
               {row.nextEvent.label}
             </span>
-            {row.nextEvent.withinRecordedPeriod && <Qualifier text={WITHIN_PERIOD} />}
-            {row.nextEvent.unplaced && <Qualifier text={UNPLACED} />}
+            {qualified(render, row)}
+            {row.nextEvent.href !== undefined && render.nextSource?.(row)}
           </span>
         ),
       ),

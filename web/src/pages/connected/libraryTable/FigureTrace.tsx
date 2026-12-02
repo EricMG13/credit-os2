@@ -15,6 +15,7 @@ export function FigureTrace({
   name,
   issuer,
   direct,
+  label,
 }: {
   catalogue: CatalogueRun;
   load: LoadSnapshot;
@@ -23,13 +24,15 @@ export function FigureTrace({
   issuer: string;
   /** The row the reply names as the figure's source, when the catalogue cannot find it (Secured lev). */
   direct?: DirectSource;
+  /** The control's accessible name; default "Show sources for <name>, <issuer>". */
+  label?: string;
 }): ReactElement {
   const { request, triggerRef, notes } = useFigureTrace(catalogue, load);
   const host = useRef<HTMLSpanElement>(null);
   return (
     <span ref={host} className="relative flex">
       <TraceButton
-        label={`Show sources for ${name}, ${issuer}`}
+        label={label ?? `Show sources for ${name}, ${issuer}`}
         labelWithState={false}
         open={() => {
           triggerRef.current = host.current?.querySelector("button") ?? null;

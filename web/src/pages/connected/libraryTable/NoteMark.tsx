@@ -13,7 +13,7 @@ export function NoteMark({
   dash = false,
 }: {
   label: string;
-  text: string;
+  text: string | readonly string[];
   state: "gap" | "note";
   dash?: boolean;
 }): ReactElement {
@@ -60,7 +60,11 @@ export function NoteMark({
           aria-label={label}
           className="absolute top-full right-0 z-10 w-72 rounded-ds-sm bg-surface-card px-3 py-2 outline-focus-ring focus-visible:outline-2 text-caption whitespace-normal text-text-small-strong shadow-lg"
         >
-          {text}
+          {([] as readonly string[]).concat(text).map((line) => (
+            <span key={line} className="block">
+              {line}
+            </span>
+          ))}
         </span>
       )}
     </span>

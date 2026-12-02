@@ -1,5 +1,6 @@
 import { useId } from "react";
 import type { ReactElement } from "react";
+import { UNPLACED } from "./qualifiers";
 import { textLinkClass } from "@/pages/run/TextLink";
 
 type GroupHeaderProps = {
@@ -41,6 +42,8 @@ type RunsPartProps = {
   runs: readonly { id: string; label: string; changesHref?: string; deliverablesHref?: string }[];
   /** Drawn above the runs when Signal is hosted: the issuer's name and its Signal address. */
   signal?: { issuer: string; href: string };
+  /** The sentences qualifying the issuer's next event, each on its own line, and the report's Calendar address. */
+  qualifiers?: { sentences: readonly string[]; calendarHref: string };
 };
 
 /** Fixed height in px of one run's line; the page measures a runs row as this times the run count plus padding. */
@@ -59,7 +62,7 @@ export function StaleMark(): ReactElement {
 }
 
 /** The full-row list of an expanded issuer's runs, each with its Changes and Deliverables links. */
-export function RunsPart({ runs, signal }: RunsPartProps): ReactElement {
+export function RunsPart({ runs, signal, qualifiers }: RunsPartProps): ReactElement {
   const base = useId();
   return (
     <>
@@ -71,6 +74,20 @@ export function RunsPart({ runs, signal }: RunsPartProps): ReactElement {
           </a>
         </div>
       )}
+      {qualifiers?.sentences.map((sentence) => (
+        <p
+          key={sentence}
+          data-qualifier
+          className="flex min-h-8 flex-wrap items-center gap-x-2 text-small text-text-small-strong"
+        >
+          {sentence}
+          {sentence === UNPLACED && (
+            <a href={qualifiers.calendarHref} className={LINK}>
+              <span data-text>Open its Calendar</span>
+            </a>
+          )}
+        </p>
+      ))}
       <ul className="flex flex-col">
         {runs.map((run, index) => {
           const labelId = `${base}-${String(index)}`;

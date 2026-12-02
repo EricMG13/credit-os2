@@ -14,7 +14,8 @@ export function readMeasured(box: HTMLElement, previous: Measured): Measured {
   const header = box.querySelector("thead tr")?.getBoundingClientRect().height ?? 0;
   const group = heightOf(box.querySelector("[data-full-row='group']"));
   const runs = box.querySelector("[data-full-row='runs']");
-  const lines = runs?.querySelectorAll("li").length ?? 0;
+  // Each run and each qualifier sentence is one fixed line (RUN_LINE_HEIGHT).
+  const lines = runs?.querySelectorAll("li, [data-qualifier]").length ?? 0;
   const pad = heightOf(runs) - lines * RUN_LINE_HEIGHT;
   return {
     header: header > 0 ? header : previous.header,

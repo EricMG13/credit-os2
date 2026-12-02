@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CleanShell } from "../../../clean-sheet/CleanShell";
 import { ReportLibrary } from "../LibraryIndex";
+import { EVENT_HEADERS } from "../visuals/EventLane";
 import type { IssuerGroup } from "../libraryRows/group";
 import { openName } from "./openName";
 
@@ -497,5 +498,168 @@ describe("Discuss in Signal", () => {
       "href",
       "/signal?issuer=Acme%20Corp",
     );
+  });
+});
+
+describe("Next event qualifiers and source", () => {
+  const WITHIN = "Timing falls within the recorded period; the exact date is unresolved.";
+  const UNPLACED =
+    "Some dated rows in this report could not be placed on the Calendar, so an earlier date may exist.";
+  const SHA = "d".repeat(64);
+  const eventRow = (date: string, kind: string, name: string) => [
+    date,
+    kind,
+    "2026-01-01",
+    name,
+    "Scheduled — Contract",
+    "Not a file",
+    "Refinancing",
+  ];
+  const withEvents = (rows: string[][]) => ({
+    catalogue: {
+      real: [
+        {
+          id: "acme-2026",
+          name: "Acme Corp",
+          issuer: "ACME",
+          title: "Full credit assessment",
+          date: "2026-03-31",
+          sector: "",
+          period: "FY25",
+          metrics: {},
+        },
+      ],
+    },
+    workspace: {
+      runs: {
+        a: {
+          folder: "acme-2026",
+          issuerKey: "acme",
+          pathway: "credit_snapshot",
+          calendar: {
+            folder: "acme-2026",
+            asOf: "2026-03-31",
+            pathway: "credit_snapshot",
+            modules: {
+              "CP-2D": { outputs: ["acme-2026/liquidity"], default: "acme-2026/liquidity" },
+            },
+            outputs: {
+              "acme-2026/liquidity": {
+                id: "acme-2026/liquidity",
+                module: "CP-2D",
+                sha256: SHA,
+                state: { established: true },
+                events: [{ table: 20, lane: "Dated events", gap: null }],
+              },
+            },
+            handoffs: {
+              [SHA]: [
+                {
+                  heading: "Events: Dated events",
+                  level: 3,
+                  line: 19,
+                  blocks: [
+                    {
+                      type: "table",
+                      line: 20,
+                      headers: EVENT_HEADERS,
+                      rows: rows.map((cells, index) => ({ line: 22 + index, cells })),
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+      },
+    },
+  });
+  const quarter = () => withEvents([eventRow("2026-Q1", "quarter", "Quarter-end test")]);
+  const unplaced = () =>
+    withEvents([
+      eventRow("2029-06-30", "day", "Notes due"),
+      eventRow("mid-2027", "mid", "Refinancing window"),
+    ]);
+  const plain = () => withEvents([eventRow("2026-09-15", "day", "Notes call date")]);
+
+  const press = (button: HTMLElement) => {
+    fireEvent.pointerDown(button, { pointerType: "mouse", button: 0, isPrimary: true });
+    fireEvent.mouseDown(button, { button: 0 });
+    act(() => {
+      button.focus();
+    });
+    fireEvent.click(button);
+  };
+
+  it("the cell exposes the recorded-period sentence in full through a Date qualified control", async () => {
+    serve(quarter());
+    render(<ReportLibrary />);
+    const row = within(await screen.findByRole("row", { name: /Acme Corp/ }));
+    expect(row.getByText("Quarter-end test")).toBeVisible();
+    press(row.getByRole("button", { name: "Date qualified" }));
+    const note = screen.getByRole("dialog", { name: "Date qualified" });
+    expect(within(note).getByText(WITHIN)).toBeVisible();
+    expect(within(note).queryByText(UNPLACED)).toBeNull();
+  });
+
+  it("the cell exposes the unplaced sentence in full", async () => {
+    serve(unplaced());
+    render(<ReportLibrary />);
+    const row = within(await screen.findByRole("row", { name: /Acme Corp/ }));
+    press(row.getByRole("button", { name: "Date qualified" }));
+    const note = screen.getByRole("dialog", { name: "Date qualified" });
+    expect(within(note).getByText(UNPLACED)).toBeVisible();
+    expect(within(note).queryByText(WITHIN)).toBeNull();
+  });
+
+  it("an unflagged next event has no qualifier control and an opened row no qualifier lines", async () => {
+    serve(plain());
+    render(<ReportLibrary />);
+    const row = within(await screen.findByRole("row", { name: /Acme Corp/ }));
+    expect(row.queryByRole("button", { name: "Date qualified" })).toBeNull();
+    fireEvent.click(row.getByRole("button", { name: "Show runs of Acme Corp" }));
+    expect(screen.queryByText(WITHIN)).toBeNull();
+    expect(screen.queryByText(UNPLACED)).toBeNull();
+    expect(screen.queryByRole("link", { name: "Open its Calendar" })).toBeNull();
+  });
+
+  it("the opened row draws the qualifier in full, near-black, with the Calendar link for the unplaced one", async () => {
+    serve(unplaced());
+    render(<ReportLibrary />);
+    fireEvent.click(await screen.findByRole("button", { name: "Show runs of Acme Corp" }));
+    expect(screen.getByText(UNPLACED)).toHaveClass("text-text-small-strong");
+    expect(screen.getByText(UNPLACED).closest("[data-qualifier]")).not.toBeNull();
+    expect(screen.getByRole("link", { name: "Open its Calendar" })).toHaveAttribute(
+      "href",
+      "/report/acme-2026#calendar",
+    );
+    expect(screen.queryByText(WITHIN)).toBeNull();
+  });
+
+  it("the opened row draws the recorded-period sentence without a Calendar link", async () => {
+    serve(quarter());
+    render(<ReportLibrary />);
+    fireEvent.click(await screen.findByRole("button", { name: "Show runs of Acme Corp" }));
+    expect(screen.getByText(WITHIN)).toHaveClass("text-text-small-strong");
+    expect(screen.getByText(WITHIN).closest("[data-qualifier]")).not.toBeNull();
+    expect(screen.queryByRole("link", { name: "Open its Calendar" })).toBeNull();
+  });
+
+  it("a next event with an evidence address has a source control that asks for the run's report", async () => {
+    const fetch = vi.fn(() => Promise.resolve(Response.json(plain())));
+    vi.stubGlobal("fetch", fetch);
+    render(<ReportLibrary />);
+    const row = within(await screen.findByRole("row", { name: /Acme Corp/ }));
+    press(row.getByRole("button", { name: "Show source for the next event, Acme Corp" }));
+    await vi.waitFor(() => {
+      expect(fetch).toHaveBeenCalledWith("/connected/snapshot?run=acme-2026", expect.anything());
+    });
+  });
+
+  it("a row with no next event has no source control", async () => {
+    serve(reply(1));
+    render(<ReportLibrary />);
+    const row = within(await screen.findByRole("row", { name: /Issuer 001/ }));
+    expect(row.queryByRole("button", { name: /Show source for the next event/ })).toBeNull();
   });
 });
