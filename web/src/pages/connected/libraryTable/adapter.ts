@@ -18,6 +18,9 @@ type SecuredLeverage = {
   unit: string | null;
   gap?: string;
   value?: string;
+  /** The handoff row the reading is from (T5c): absent when the reply carries none. */
+  line?: number;
+  source?: { output: string; sha256: string };
 };
 
 type RvIssuer = {
@@ -67,13 +70,20 @@ function figure(key: string, metric: Metric | undefined): FigureCell | null {
   };
 }
 
-type Secured = { cell: FigureCell | null; gap?: { field: string; reason: string } };
+type Gap = NonNullable<LibraryTableRow["gaps"]>[number];
+
+type Secured = { cell: FigureCell | null; gap?: Gap };
 
 function securedFigure(secured: SecuredLeverage | undefined): Secured {
   if (!secured) return { cell: null };
+  const where = {
+    ...(secured.line === undefined ? {} : { line: secured.line }),
+    ...(secured.source === undefined ? {} : { source: secured.source }),
+  };
   if (secured.gap !== undefined)
-    return { cell: null, gap: { field: "securedLev", reason: secured.gap } };
-  return { cell: figure(secured.key, secured) };
+    return { cell: null, gap: { field: "securedLev", reason: secured.gap, ...where } };
+  const cell = figure(secured.key, secured);
+  return { cell: cell && { ...cell, ...where } };
 }
 
 function nextEventOf(
@@ -97,7 +107,6 @@ function nextEventOf(
 }
 
 type Sectors = Pick<LibraryTableRow, "sectorL1" | "sectorL2" | "rating" | "stale">;
-type Gap = { field: string; reason: string };
 
 const NOT_KNOWN: Sectors = { sectorL1: "Sector not known", sectorL2: null, rating: null };
 

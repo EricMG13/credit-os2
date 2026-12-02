@@ -95,11 +95,17 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function serve(snapshot: Snapshot, source: () => Response | Promise<Response>) {
+function serve(
+  snapshot: Snapshot,
+  source: () => Response | Promise<Response>,
+  runExtra: object = {},
+) {
   const index = {
     catalogue: structuredClone(snapshot.catalogue),
     workspace: {
-      runs: { current: { folder: "current", issuerKey: "acme", pathway: "credit_snapshot" } },
+      runs: {
+        current: { folder: "current", issuerKey: "acme", pathway: "credit_snapshot", ...runExtra },
+      },
     },
   };
   const fetch = vi.fn((url: string) =>
@@ -234,4 +240,31 @@ it("J4-001 ignores a completed source lookup after its displayed figure changes"
   });
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.getByText("$1,300.00m")).toBeVisible();
+});
+
+it("N1: a Secured lev value that carries its line and source opens the drawer at that row", async () => {
+  const snapshot = fixture();
+  serve(snapshot, () => Response.json(snapshot), {
+    securedLeverage: {
+      key: "secured_leverage",
+      period: "FY2025",
+      unit: "x",
+      value: "1.75",
+      line: 22,
+      source: { output: "current/foundation", sha256: SHA },
+    },
+  });
+  render(<ReportLibrary />);
+  await screen.findByRole("rowheader", { name: /Acme/ });
+  const trace = screen.getByRole("button", { name: "Show sources for Secured lev, Acme" });
+  expect(trace).toHaveAttribute("data-trace-state", "source");
+  fireEvent.pointerDown(trace, { pointerType: "mouse", button: 0, isPrimary: true });
+  fireEvent.mouseDown(trace, { button: 0 });
+  trace.focus();
+  fireEvent.click(trace);
+  const drawer = await screen.findByRole("dialog", { name: "Sources for Chart data: leverage" });
+  expect(within(drawer).getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
+    "href",
+    `/report/current#evidence/current%2Ffoundation~${SHA}-22`,
+  );
 });

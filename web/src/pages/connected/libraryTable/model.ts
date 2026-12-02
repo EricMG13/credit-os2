@@ -15,6 +15,9 @@ export type FigureCell = {
   basis?: string;
   /** The heading the catalogue states the figure under, when not the plain name. */
   label?: string;
+  /** Where the reply says the figure is read from, when it says (Secured lev only). */
+  line?: number;
+  source?: { output: string; sha256: string };
 };
 
 export type LibraryRunEntry = {
@@ -57,7 +60,12 @@ export type LibraryTableRow = {
   /** The desk's last good book is drawn (C-D3-4). */
   stale?: boolean;
   /** Fields the reply holds no figure for, with the reason it wrote. */
-  gaps?: { field: string; reason: string }[];
+  gaps?: {
+    field: string;
+    reason: string;
+    line?: number;
+    source?: { output: string; sha256: string };
+  }[];
   /** More text the search reads: the drawn run's as-of date as written and in the long form, every run's ticker. */
   searchText?: readonly string[];
 };
