@@ -18,7 +18,7 @@ from deploy_workflow.market_file import MarketIssuer, MarketRow, match_market_ro
 from deploy_workflow.owners.cp2h import COMBINED_SCALE
 from deploy_workflow.rv_book import Block, RvValue
 from deploy_workflow.rv_matching import match_issuers
-from react_frontend.market import Snapshot, _tab_sector, rv_issuers, tab_stale
+from react_frontend.market import Snapshot, _tab_sector, bound_figis, rv_issuers, tab_stale
 
 NR = "NR"
 RUN_START = "entered at run start"
@@ -248,15 +248,21 @@ def issuer_sectors(
 
     No desk (`snapshot` None) is `Unclassified`, "market data off"; a desk that has read no book
     is "no RV book read"; otherwise the RV matching decides, with its own reason for an issuer
-    left unmatched. The match uses the snapshot's aliases and tab mapping, not stored FIGIs
-    (the snapshot holds none). A key whose text cannot be encoded is left out of matching and so
+    left unmatched. The match uses the snapshot's aliases and tab mapping and, FIGI-first (O-14),
+    the stored FIGIs it carries for issuers whose names are unchanged; nothing is written. A key whose text cannot be encoded is left out of matching and so
     out of the result (logged by `rv_issuers`)."""
     issuers = rv_issuers(identities)
     if snapshot is None:
         return {issuer.key: _unclassified(MARKET_OFF) for issuer in issuers}
     if snapshot.book is None:
         return {issuer.key: _unclassified(NO_BOOK_READ) for issuer in issuers}
-    found = match_issuers(snapshot.book.rows(), issuers, snapshot.aliases, snapshot.mapping)
+    found = match_issuers(
+        snapshot.book.rows(),
+        issuers,
+        snapshot.aliases,
+        snapshot.mapping,
+        bound_figis(snapshot, identities),
+    )
     return {
         key: {
             "l1": match.sector.l1,

@@ -86,6 +86,15 @@ class Options:
 
 
 @dataclass(frozen=True)
+class BoundFigis:
+    """One issuer's stored FIGIs (the `identifiers` table) and the name inputs they were written
+    from (`name_inputs`; None: no inputs row). Read only: a snapshot carries it, nothing writes."""
+
+    figis: frozenset[str]
+    inputs: tuple[str, ...] | None
+
+
+@dataclass(frozen=True)
 class Snapshot:
     """What the desk holds. `rows` is the old flat file's (removed at the cut-over); the other
     fields are the RV desk's, passed by keyword. `repr` never holds the workbook's path."""
@@ -99,6 +108,7 @@ class Snapshot:
     aliases: tuple[Alias, ...] = ()
     checks: Mapping[str, FigiResult] = MappingProxyType({})  # OpenFIGI result per FIGI
     last_error: str | None = None  # the latest attempt's error text (path-free), else None
+    bound: Mapping[str, BoundFigis] = MappingProxyType({})  # stored FIGIs per issuer key (O-14)
 
 
 def _band(key: str, value: object) -> tuple[float, float]:
@@ -871,8 +881,8 @@ class _Stored:
     aliases: tuple[dict[str, Any], ...]
     checks: tuple[str, ...]
     book: RvBookRead | None = None
-    identifiers: tuple[dict[str, Any], ...] = ()  # only when asked (matching)
-    inputs: tuple[dict[str, Any], ...] = ()  # only when asked (matching)
+    identifiers: tuple[dict[str, Any], ...] = ()
+    inputs: tuple[dict[str, Any], ...] = ()
     last_check: dict[str, Any] | None = None  # the last finished check (only when asked)
 
 
@@ -894,7 +904,8 @@ def _book_key(state: Mapping[str, Any]) -> tuple[object, object, object]:
 def _load(
     db: sqlite3.Connection, *, history: bool, cached: object, matching: bool = False
 ) -> _Stored:
-    """Everything in one transaction. `matching` also reads the identifiers and the last check."""
+    """Everything in one transaction, the stored FIGIs and name inputs included (a snapshot
+    carries them). `matching` also reads the last check."""
     with _transaction(db), _decoding("The market store"):
         last = db.execute("SELECT * FROM reads ORDER BY seq DESC, id DESC LIMIT 1").fetchone()
         state = _state(db)
@@ -912,11 +923,9 @@ def _load(
             _all(db, "SELECT tab, l1, l2 FROM mapping ORDER BY position"),
             _all(db, "SELECT name, borrower_name FROM aliases ORDER BY position"),
             tuple(row[0] for row in db.execute("SELECT result_json FROM figi_checks")),
-            identifiers=_all(db, "SELECT * FROM identifiers ORDER BY issuer, tab, line")
-            if matching
-            else (),
+            identifiers=_all(db, "SELECT * FROM identifiers ORDER BY issuer, tab, line"),
             last_check=None if ran is None else dict(ran),
-            inputs=_all(db, "SELECT * FROM name_inputs ORDER BY issuer") if matching else (),
+            inputs=_all(db, "SELECT * FROM name_inputs ORDER BY issuer"),
         )
 
 
@@ -953,6 +962,7 @@ def _snapshot(stored: _Stored, now: datetime) -> Snapshot:
             ),
             checks=MappingProxyType({result.figi: result for result in checks}),
             last_error=_optional_text(stored.last["error"]) if stored.last else None,
+            bound=_bound_of(stored.identifiers, stored.inputs),
         )
 
 
@@ -1223,6 +1233,34 @@ def _stored_figis(rows: Sequence[Mapping[str, Any]]) -> dict[str, frozenset[str]
         if row["figi"] is not None:
             found.setdefault(row["issuer"], set()).add(row["figi"])
     return {key: frozenset(figis) for key, figis in found.items()}
+
+
+def _bound_of(
+    identifiers: Sequence[Mapping[str, Any]], inputs: Sequence[Mapping[str, Any]]
+) -> Mapping[str, BoundFigis]:
+    """Per issuer key, its stored FIGIs and the inputs they were written from."""
+    held = _held_inputs(inputs)
+    return MappingProxyType(
+        {key: BoundFigis(figis, held.get(key)) for key, figis in _stored_figis(identifiers).items()}
+    )
+
+
+def _changed_inputs(
+    current: Mapping[str, tuple[str, ...]], held: Mapping[str, tuple[str, ...]]
+) -> set[str]:
+    """The issuers whose names or alias targets differ from those their stored FIGIs were written
+    from; an issuer with no stored inputs has not changed. One rule for `_matched` and
+    `bound_figis`."""
+    return {key for key, found in current.items() if key in held and held[key] != found}
+
+
+def bound_figis(snapshot: Snapshot, issuers: Sequence[MarketIssuer]) -> dict[str, frozenset[str]]:
+    """The stored FIGIs `_matched` keeps for these issuers, read from the snapshot, no write: an
+    issuer's FIGIs count only while its current inputs equal the stored ones (O-14)."""
+    current = _inputs_of(issuers, snapshot.aliases)
+    held = {key: b.inputs for key, b in snapshot.bound.items() if b.inputs is not None}
+    changed = _changed_inputs(current, held)
+    return {key: b.figis for key, b in snapshot.bound.items() if key not in changed}
 
 
 def _versions(state: Mapping[str, Any]) -> tuple[object, ...]:
@@ -1556,7 +1594,7 @@ class RvDesk:
             snapshot = self._snapshot_of(stored)
             inputs = _inputs_of(issuers, snapshot.aliases)
             held = _held_inputs(stored.inputs)
-            changed = {key for key, found in inputs.items() if key in held and held[key] != found}
+            changed = _changed_inputs(inputs, held)
             kept = [row for row in stored.identifiers if row["issuer"] not in changed]
             match = _match_of(snapshot, issuers, kept)
             shared = {
