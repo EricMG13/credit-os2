@@ -1,0 +1,55 @@
+"""q4data: a not_found answer may carry a cited contrary entry (review's not_found rule checks only
+claims, limitation and searched), and Python then counts it in TDR.3 `contrary_items`, the TDR.3
+total row's `contrary` text and the head's count claim, while that question's own TDR.3 `contrary`
+cell is a gap (`_answer_cells` returns missing facts for a question with no claim and never reads
+`answer.contrary`). So the dossier states "contrary evidence cited in 1 items" with no contrary
+item shown on any question row. Offline, pure. Exit non-zero while the defect exists.
+Oracle: src/deploy_vii/methods/cpdr.md#Rules (Python owns every count; the table is the claim's
+evidence; a gap is a missing result) and AGENTS.md#Final Workflow (preserve values across the
+boundary; every figure traceable to a cell). Feature F09/F10."""
+import hashlib
+import sys
+from datetime import date
+
+from deploy_vii.contracts import Citation, Source, Span
+from deploy_workflow.research.contracts import Anchor, EvidenceItem, ResearchBrief, ResearchQuestion
+from deploy_workflow.research.dossier import render_dossier
+from deploy_workflow.research.review import (
+    Answer, CitedContrary, ResearchSubmission, answer_counts, claim_states, research_issues,
+)
+from deploy_workflow.research.tables import compose, dossier_input
+
+text = "Alpha Co reported steady demand."
+sha = hashlib.sha256(text.encode()).hexdigest()
+source = Source(source_id="ev-1", name="ev-1", status="ready", sha256=sha, media_type="text/plain",
+                spans=(Span(locator="line:1", text=text),))
+item = EvidenceItem(item_id="ev-1", origin="supplied", sha256=sha, locator="a.txt",
+                    published=date(2024, 1, 1), family="Outlet")
+h = "a" * 64
+brief = ResearchBrief.build(
+    issuer_id="iss", run_id="r1", as_of=date(2024, 9, 30), cutoff=date(2024, 9, 30),
+    questions=[ResearchQuestion(question_id="q0", text="a question", kind="custom",
+                                receivers=("CP-1C", "CP-2"))],
+    anchor=Anchor(cp0_sha256=h, cp1_sha256=h), peer_pack=False)
+cite = Citation(source_id="ev-1", source_sha256=sha, locator="line:1", quote="steady demand")
+answer = Answer(
+    question_id="q0", answer_state="not_found", claims=(),
+    contrary=(CitedContrary(kind="cited", item="ev-1", citation=cite, limitation=None,
+                            text="Demand looks steady"),),
+    uncertainty=None, searched=("ev-1",), limitation="no located answer to the question")
+sub = ResearchSubmission(run_id="r1", answers=(answer,))
+issues = research_issues(submission=sub, brief=brief, evidence=[item], sources=[source])
+print("review issues:", [str(i) for i in issues])
+assert not issues, "review must accept the submission for the probe to apply"
+states = claim_states(sub, brief)
+counts = answer_counts(sub)
+composed = compose(brief, sub, [item], counts, states, "2024-09-30")
+facts = {f.fact_id: f for f in composed.facts}
+row_count = facts["TDR.3.q0.contrary_items"].amount
+row_cell = facts["TDR.3.q0.contrary"]
+rendered = render_dossier(dossier_input(composed, brief, states, [item], [], "b" * 64, brief.brief_sha256))
+contrary_line = next(l for l in rendered.markdown.splitlines() if l.startswith("| q0 |") and "∅" in l)
+print(f"actual: TDR.3 q0 contrary_items = {row_count}; q0 contrary cell status = {row_cell.status}")
+print("actual dossier q0 row:", contrary_line)
+print("expected: a question whose contrary cell is a gap counts 0 contrary items (count and cells agree)")
+sys.exit(0 if (row_cell.status == "missing" and row_count == 0) or row_cell.status == "known" else 1)

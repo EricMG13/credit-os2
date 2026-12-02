@@ -1,0 +1,96 @@
+"""P13 q4ops (quality, lens Operations): three research warnings log the run folder path.
+
+weblookup._filing_date logs 'a retained filing list could not be used ...: %s' and
+weblookup.known_pages logs 'retained page %s could not be read: %s' with the OSError text, which
+carries the absolute file path (the run folder, usually under the analyst's home). The sibling
+warning for a damaged index is tested to carry no path (tests/test_weblookup.py
+test_i1_a_damaged_index_is_logged_once_without_a_path), and plan.py names the plan file by
+path.name for the same reason. Offline: injected resolver/connector, a temp folder, no network.
+plan._parse_depth_state logs the same way for an unreadable depth_state.json.
+Exits 1 while any of the warnings holds the run folder path.
+"""
+import json
+import logging
+import sys
+import tempfile
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+from deploy_workflow.research import webfetch, weblookup
+from deploy_workflow.research.weblookup import Retained, WebLookup
+
+DOC = {"filings": {"recent": {"form": ["10-K"], "filingDate": ["2020-01-02"],
+                              "accessionNumber": ["0000320193-20-000096"]}}}
+BODIES = {
+    ("data.sec.gov", "/submissions/CIK0000320193.json"): json.dumps(DOC).encode(),
+}
+
+
+class Resp:
+    status = 200
+
+    def __init__(self, body, ctype):
+        self.body, self.ctype, self.pos = body, ctype, 0
+
+    def getheader(self, name, /):
+        return {"content-type": self.ctype}.get(name.lower())
+
+    def read(self, amt):
+        chunk = self.body[self.pos:self.pos + amt]
+        self.pos += len(chunk)
+        return chunk
+
+
+class Conn:
+    def __init__(self, host):
+        self.host, self.path = host, ""
+
+    def request(self, method, url, *, headers):
+        self.path = url
+
+    def getresponse(self):
+        return Resp(BODIES[(self.host, self.path)], "application/json")
+
+    def close(self):
+        pass
+
+
+records: list[str] = []
+
+
+class Grab(logging.Handler):
+    def emit(self, record):
+        records.append(record.getMessage())
+
+
+for name in ("deploy_workflow.research.weblookup", "deploy_workflow.research.plan"):
+    logging.getLogger(name).addHandler(Grab(level=logging.WARNING))
+tmp = Path(tempfile.mkdtemp(prefix="q4ops-"))
+run = tmp / "run"
+runtime = weblookup.Runtime(
+    resolver=lambda host: ["93.184.216.34"],
+    connect=lambda target: Conn(target.host),
+    clock=lambda: 1000.0,
+    sleep=lambda s: None,
+    now=lambda: datetime(2025, 7, 1, 9, 30, tzinfo=UTC),
+    env={"DEPLOY_WORKFLOW_SEC_USER_AGENT": "Example Co test@example.invalid"},
+)
+lookup = WebLookup(weblookup.RunScope(run, date(2025, 6, 30), "cp-dr", frozenset()), runtime)
+got = lookup.filing_list("320193")
+assert not isinstance(got, weblookup.Refused), got
+for body in (run / "web").glob("*.json"):
+    body.unlink()  # the retained body file is gone (cleanup, disk fault): an OSError, not damage
+lookup._filing_date("https://www.sec.gov/Archives/edgar/data/320193/000032019320000096/a.htm")
+weblookup.known_pages(run)
+from deploy_workflow.research import plan  # noqa: E402
+
+state_dir = tmp / "attempt"
+(state_dir / plan.DEPTH_STATE_FILENAME).mkdir(parents=True)  # unreadable as a file: an OSError
+plan.DepthTracker.load(state_dir)
+leaks = [m for m in records if str(tmp) in m]
+print("warnings logged:", len(records))
+for m in records:
+    print("  ", m)
+print("expected: no warning contains the run folder path", repr(str(tmp)))
+print("actual: warnings holding the path:", len(leaks))
+sys.exit(1 if leaks else 0)
