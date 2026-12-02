@@ -48,6 +48,29 @@ describe("the change on a credit gauge", () => {
       expect(badges(tileOf(label))).toEqual([]);
   });
 
+  it("compares dated periods only where their ends are a year apart", () => {
+    const dated = (prior: string, latest: string) =>
+      markdownHandoff(
+        "CP-1",
+        proof
+          .replaceAll("| FY2023 |", `| FY2023 / ${prior} |`)
+          .replaceAll("| FY2024 |", `| FY2024 / ${latest} |`),
+      );
+    const drawn = (entry: ReturnType<typeof dated>) => {
+      render(<OverviewCreditGauges {...rowProps([entry])} />);
+      const overview = badges(tileOf("Gross leverage")).length;
+      cleanup();
+      render(createElement(Fragment, null, foundationGauges(leadProps(entry)).content));
+      const module = badges(tileOf("Total leverage")).length;
+      cleanup();
+      return [overview, module];
+    };
+    expect(drawn(dated("2023-09-30", "2024-12-31"))).toEqual([0, 0]);
+    const [overview, module] = drawn(dated("2023-09-30", "2024-09-30"));
+    expect(overview).toBeGreaterThan(0);
+    expect(module).toBeGreaterThan(0);
+  });
+
   it("reads a prior written with its x like the module page", () => {
     const entry = markdownHandoff(
       "CP-1",
