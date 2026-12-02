@@ -73,12 +73,20 @@ export function changeText(change: string, unit?: string | null, comparison?: Ch
     : `${value.n > 0n ? "+" : ""}${drawn} ${changePeriodLabel(comparison.priorPeriod, comparison.currentPeriod)}`;
 }
 
-const lowerIsBetter = new Set(["leverage", "net_leverage", "netDebt", "gross_debt", "net_debt"]);
+const lowerIsBetter = new Set([
+  "leverage",
+  "net_leverage",
+  "netDebt",
+  "gross_debt",
+  "net_debt",
+  "added_interest",
+]);
 const higherIsBetter = new Set([
   "coverage",
   "interestCover",
   "revenue",
   "adjusted_ebitda",
+  "ebitda_margin",
   "undrawn",
   "liquidity",
   "freeCashFlow",

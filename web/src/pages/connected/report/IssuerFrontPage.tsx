@@ -1,3 +1,4 @@
+import { displayNumber } from "@/utils/displayNumber";
 import { Button } from "@/components/base/buttons/button";
 import { TRACE_HOST } from "@/pages/library/parts/TraceControl";
 import { ChartPrintContext } from "@/components/chart/ChartPrintContext";
@@ -241,7 +242,7 @@ function Headline({
                 <Source context={context} owner={owner} line={line} label={label} />
               </th>
               <td className="text-right font-semibold">{value}</td>
-              {pairedPeriod && <td className="text-right">{prior?.value ?? "—"}</td>}
+              {pairedPeriod && <td className="text-right">{displayNumber(prior?.value)}</td>}
               {!commonPeriod && (
                 <td className="pl-2 text-right text-text-small-strong">{period}</td>
               )}

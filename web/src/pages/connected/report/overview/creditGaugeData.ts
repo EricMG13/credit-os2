@@ -1,9 +1,11 @@
 import { compareDecimal, decimalText, readDecimal } from "@/utils/decimalText";
 import { displayNumber } from "@/utils/displayNumber";
 import { moneyCode } from "@/utils/moneyNotation";
-import { blocked } from "../../publishedReport";
+import { blocked, type OutputEntry } from "../../publishedReport";
+import type { GapReaderRow } from "../gapReader";
 import type { ReportView } from "../../reportView";
-import { changeText, exactDifference, tone } from "../../signal";
+import { changeSign, changeText, exactDifference, tone } from "../../signal";
+import { foundationGaugeGaps } from "../leads/foundation/Gauges";
 import { figureSource } from "./figureData";
 import { basisNoteList } from "./notes";
 import { entryOf, readSeries, timeline, type Point } from "./read";
@@ -67,8 +69,13 @@ function yearChange(latest: Point, prior: Point | undefined, unit: string, direc
     priorValue: prior.figure,
   });
   if (text === null) return undefined;
-  const signal = tone(direction, difference, latest.figure, prior.figure);
-  return { text, direction: signal === "none" ? ("flat" as const) : signal };
+  const sign = changeSign(difference);
+  if (sign === null) return undefined;
+  return {
+    text,
+    sign: sign === 0 ? (0 as const) : sign > 0 ? (1 as const) : (-1 as const),
+    tone: tone(direction, difference, latest.figure, prior.figure),
+  };
 }
 
 /** The written labels that make a pro forma figure a net one: the label names it directly, or the
@@ -110,6 +117,19 @@ function compareRoom(a: RelativeRoom, b: RelativeRoom) {
   );
 }
 
+const HEADROOM_PLACES = 12;
+
+/**
+ * The headroom as a percentage of its limit, rounded down at twelve places. Both band edges
+ * (5 and 15) sit on that grid, so rounding down never moves a value across an edge.
+ */
+function headroomPercent({ numerator, denominator }: RelativeRoom) {
+  const scaled =
+    numerator.n * 10n ** BigInt(denominator.places + HEADROOM_PLACES) -
+    (numerator.n < 0n ? denominator.n * 10n ** BigInt(numerator.places) - 1n : 0n);
+  return decimalText(scaled / (denominator.n * 10n ** BigInt(numerator.places)), HEADROOM_PLACES);
+}
+
 /** Use the closest stated test by relative headroom, or the ordinary maintenance level when
  * current comparisons are absent. Conditional incurrence limits cannot stand in for it. */
 export function overviewCovenant(view: ReportView) {
@@ -138,10 +158,10 @@ export function overviewCovenant(view: ReportView) {
     entry: source.entry,
     line: test?.line ?? source.table.line,
     test,
+    /** Whether the table writes any test the gauge could draw: an `x` unit with a threshold. */
+    drawable: tests.length > 0,
     qualifiers,
-    numerator: closest && decimalText(closest.room.numerator.n, closest.room.numerator.places),
-    denominator:
-      closest && decimalText(closest.room.denominator.n, closest.room.denominator.places),
+    headroom: closest && headroomPercent(closest.room),
     gap: !test
       ? "No comparable covenant headroom was stated."
       : test.current.value === null
@@ -193,8 +213,46 @@ export function overviewGauges(view: ReportView) {
     },
     changes: {
       gross: inMultiple(gross) ? gross.change : undefined,
+      net: inMultiple(net) ? net.change : undefined,
       cover: inMultiple(cover) ? cover.change : undefined,
       cash: inMoney(cash) ? cash.change : undefined,
+      undrawn: inMoney(undrawn) ? undrawn.change : undefined,
     },
   };
 }
+
+type UndrawnFigure = { row: GapReaderRow; label: string; line?: number };
+
+/**
+ * The credit gauge figures a module's handoff gave no figure for (G-5, §1.9.6 rule 3: counted on
+ * the module's source icon and listed in Evidence > What's missing). One per figure, labelled as
+ * the module page's tile is (Financial foundation: its reader, typed Coverage data first; Legal &
+ * covenants: "Covenant test"), `<label>: <the reason>`, with one `dedupKey` however many pages ask.
+ * Each figure's handoff line is kept beside its row, for Evidence only. A blocked handoff draws
+ * none of them and its state says so.
+ */
+export function undrawnGaugeFigures(entry: OutputEntry): UndrawnFigure[] {
+  const { module } = entry.output;
+  if ((module !== "CP-1" && module !== "CP-4") || blocked(entry)) return [];
+  const figure = (label: string, reason: string, line?: number): UndrawnFigure => ({
+    label,
+    line,
+    row: {
+      kind: "unfilled-slot",
+      module,
+      severity: null,
+      reason: `${label}: ${reason}`,
+      dedupKey: `${module}|unfilled-slot|gauge:${label}`,
+    },
+  });
+  if (module === "CP-1")
+    return foundationGaugeGaps(entry).map(({ label, reason, line }) => figure(label, reason, line));
+  const view = { entries: [{ ...entry, selected: true }] } as unknown as ReportView;
+  const covenant = overviewCovenant(view);
+  return covenant.drawable || !covenant.gap
+    ? []
+    : [figure("Covenant test", covenant.gap, covenant.line)];
+}
+
+export const gaugeGapRows = (entry: OutputEntry): GapReaderRow[] =>
+  undrawnGaugeFigures(entry).map(({ row }) => row);

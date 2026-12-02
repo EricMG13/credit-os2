@@ -5,6 +5,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { containsReference, type OutputEntry } from "../../../publishedReport";
+import { expectNote, sourceControls, sourcesText } from "../fixtures/sourceNote";
 import { cp1Entry, leadProps, relativeValueCp1Entry } from "../fixtures/load";
 import { addRow, dropTable, mixedPeriodsCp1, setCell, withRows } from "../fixtures/mutations";
 import { coverLayout } from "./coverGeometry";
@@ -51,9 +52,9 @@ describe("interest cover: the accepted CP-1, two periods", () => {
     const { tile } = draw(cp1Entry());
     expect(within(tile).getByRole("heading", { level: 3 }).textContent).toBe("Interest cover");
     expect(tile.textContent).toContain("EBITDA / cash interest · x");
-    expect(within(tile).getAllByRole("link", { name: /Source for interest cover/ })).toHaveLength(
-      1,
-    );
+    // G-8: with a note, the one source control is a button that opens it.
+    expect(sourceControls(tile)).toHaveLength(1);
+    expect(sourceControls(tile)[0]).toBe(within(tile).getByRole("button", { name: /^Sources ·/ }));
   });
 
   it("draws FY2023 left and FY2024 right on X, with vertical cover from zero, joined", () => {
@@ -103,7 +104,9 @@ describe("interest cover: the accepted CP-1, two periods", () => {
         "Same identity and annual duration; cash paid is not accrued interest expense.",
       ],
     ]);
-    expect(tile.textContent).toContain(
+    // G-8: the note is read from the source control, not under the figure.
+    expectNote(
+      tile,
       "Coverage is historical and uses net cash interest paid rather than a forward coupon run rate.",
     );
     expect(containsReference(tile.textContent)).toBe(false);
@@ -279,7 +282,8 @@ describe("interest cover: other handoffs and mutations", () => {
     // One line, FY2023 to FY2024: none runs to the period that is not placed.
     expect(tile.querySelectorAll('[data-part="link"]')).toHaveLength(1);
     expect(parts(tile, "change")).toEqual(["FY2023 to FY2024: +0.58x, up, better"]);
-    expect(tile.textContent.split("Not placed in time order, shown last: Current.")).toHaveLength(
+    // G-8: the note is read once from the source control, not under the figure.
+    expect(sourcesText(tile).split("Not placed in time order, shown last: Current.")).toHaveLength(
       2,
     );
     expect(svg?.getAttribute("aria-label")).toBe(

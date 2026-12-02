@@ -53,9 +53,15 @@ it("draws a period chart's rows in period order with LTM and PF between actuals 
     "FY2026E",
     "Run-rate",
   ]);
+  // G-8: read in the source control, not in a figcaption
+  const leverage = screen.getByRole("figure", { name: "Leverage" });
+  expect(leverage.querySelector("figcaption")).toBeNull();
+  fireEvent.click(within(leverage).getByRole("button", { name: /Sources/ }));
   expect(
-    screen.getByRole("figure", { name: "Leverage" }).querySelector("figcaption"),
-  ).toHaveTextContent("x (times) · Not placed in time order, shown last: Run-rate.");
+    within(screen.getByRole("dialog")).getByText(
+      /x \(times\) · Not placed in time order, shown last: Run-rate\./,
+    ),
+  ).toBeVisible();
 });
 
 it("keeps each row's figure, unit, basis and source with its own period in the Table form", () => {

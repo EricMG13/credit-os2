@@ -53,8 +53,9 @@ function viewOf(
 
 const CASH_PROXY = "Cash proxy (not issuer free cash flow)";
 
+// G-10: the case switch is ToggleChips (radios), not Segmented buttons.
 const caseButtons = () =>
-  within(screen.getByRole("group", { name: "Case" })).getAllByRole("button");
+  within(screen.getByRole("radiogroup", { name: "Case" })).getAllByRole("radio");
 /** The selected case's cash proxy figure, drawn in the header under the case switch. */
 const caseFigure = () => screen.getByLabelText("Selected case cash proxy");
 /** The figure with its description and reason. */
@@ -86,7 +87,7 @@ const caseShowing = (figure: string) => {
 // These models publish no net leverage, so each case's button is named with that notice.
 const selectCase = (name: string) =>
   fireEvent.click(
-    within(screen.getByRole("group", { name: "Case" })).getByRole("button", {
+    within(screen.getByRole("radiogroup", { name: "Case" })).getByRole("radio", {
       name: name,
     }),
   );
@@ -105,8 +106,9 @@ it("shows each same-label case's own columns and marks its own cash proxy row cu
   render(<Forecast view={view} run={run} />);
   const names = eachCase(figureName);
   expect(new Set(names).size).toBe(3);
+  // G-10: chips draw the unique case name, so the missing "Downside" is excluded by its notice.
   const buttons = caseButtons().filter(
-    (button) => !["Downside", "All"].includes(button.textContent),
+    (button) => !button.textContent.startsWith("Downside") && button.textContent !== "All",
   );
   expect(new Set(buttons.map((button) => button.textContent)).size).toBe(3);
 
@@ -117,9 +119,10 @@ it("shows each same-label case's own columns and marks its own cash proxy row cu
     const name = caseShowing(figure);
     selectByName(name);
     expect(
-      within(screen.getByRole("group", { name: "Case" }))
-        .getAllByRole("button")
-        .filter((button) => button.getAttribute("aria-pressed") === "true"),
+      // G-10: case chips are radios (ToggleChips), not Segmented buttons
+      within(screen.getByRole("radiogroup", { name: "Case" }))
+        .getAllByRole("radio")
+        .filter((button) => button.getAttribute("aria-checked") === "true"),
     ).toHaveLength(1);
     const statement = within(screen.getByRole("table", { name: "Forecast grid" }));
     for (const cell of own)
@@ -201,8 +204,9 @@ it("draws no module code in a case name on the Forecast page", () => {
     2,
   );
   expect(
-    within(screen.getByRole("group", { name: "Case" }))
-      .getAllByRole("button")
+    // G-10: case chips are radios (ToggleChips), not Segmented buttons
+    within(screen.getByRole("radiogroup", { name: "Case" }))
+      .getAllByRole("radio")
       .filter((button) => button.textContent.startsWith("Downside drivers")),
   ).toHaveLength(2);
   expect(container.textContent).not.toMatch(/CP-/);
@@ -318,7 +322,8 @@ it("opens on the case the model marks as its base case, whatever order the cases
       run={run}
     />,
   );
-  const pressed = caseButtons().find((button) => button.getAttribute("aria-pressed") === "true");
+  // G-10: case chips are radios (ToggleChips), not Segmented buttons
+  const pressed = caseButtons().find((button) => button.getAttribute("aria-checked") === "true");
   expect(pressed).toHaveAccessibleName("Base case");
   expect(caseFigure()).toHaveTextContent("120");
 });
@@ -328,8 +333,9 @@ it("opens on the first listed case when the model marks none as base", () => {
   render(
     <Forecast view={viewOf(columns, { [CASH_PROXY]: [value("150"), value("90")] })} run={run} />,
   );
-  expect(screen.getByRole("button", { name: "Downside case" })).toHaveAttribute(
-    "aria-pressed",
+  // G-10: case chips are radios (ToggleChips), not Segmented buttons
+  expect(screen.getByRole("radio", { name: "Downside case" })).toHaveAttribute(
+    "aria-checked",
     "true",
   );
 });
@@ -346,9 +352,10 @@ it("hatches no case when the page reads no net leverage row, and says why once, 
       run={run}
     />,
   );
-  expect(screen.getByRole("button", { name: "Base case" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Downside case" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Upside: not in this run" })).toBeInTheDocument();
+  // G-10: case chips are radios (ToggleChips), not Segmented buttons
+  expect(screen.getByRole("radio", { name: "Base case" })).toBeInTheDocument();
+  expect(screen.getByRole("radio", { name: "Downside case" })).toBeInTheDocument();
+  expect(screen.getByRole("radio", { name: "Upside: not in this run" })).toBeInTheDocument();
   expect(screen.queryByText(/^Hatched/)).toBeNull();
   expect(
     within(screen.getByRole("region", { name: "Net leverage path" })).getByText(

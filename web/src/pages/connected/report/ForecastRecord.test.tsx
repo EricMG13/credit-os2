@@ -67,7 +67,7 @@ it("finds a placeholder-only case's column from the card's selection, which name
   });
   expect(trace.heading).toBe("Downside case · Downside case");
   expect(trace.statement).toContain(
-    "Downside case · Downside: n.a. (no downside case was computed in this run)",
+    "Downside case · Downside: n.a.", // G-8: the reason is written once, as the figure's gap
   );
   expect(trace.statement).not.toContain("FY2027E");
 });

@@ -649,6 +649,8 @@ export interface DataTableColumn<Row> {
   key: string;
   /** The heading text. */
   header: string;
+  /** Optional (S6 Q11): help for the heading, drawn as a tooltip and as its accessible description. */
+  help?: string;
   /** "end" right-aligns the heading and its cells. Default "start"; `numeric` implies "end". */
   align?: "start" | "end";
   /** A figure column: tabular numerals, right-aligned (§1.4). */
@@ -748,6 +750,10 @@ export function SelectMenu<T extends string>(props: SelectMenuProps<T>): ReactEl
   `/goal`): `rowCount` and `rowIndex(row)` are optional. `DataTable` draws `rowCount` as the
   table's `aria-rowcount` and `rowIndex(row)` as each row's `aria-rowindex`, as the caller
   gives them; it computes neither. A caller that passes neither is unchanged.
+- Header help (additive amendment, S6 Q11; coordinator, 2026-12-02, under the owner's
+  `/goal`): `help` is optional. `DataTable` draws it as a tooltip trigger on the heading and
+  as the heading's accessible description; the heading stays the sort control. A column
+  without `help` is unchanged. Built by S2 in L-S2b; Coverage's header legend (§6.3) uses it.
 - Dependants: S3, S4 (the admin page), S5, S6, WP.
 
 #### 1.9.9 Gap reader rows (owner: S3; landing L-S3a; G-16, G-5, G-8)
@@ -1168,10 +1174,11 @@ through PR 308 (`c3c1c967d` on `main`; L-R16, `e4e01d467` on `design/base`; O-4 
 - **Side** (4 columns, stacked): a scatter of any numeric field against DM, spread or yield (DM
   first), points labelled on hover, the fitted line (§6.5) off by default; RV-book sector
   averages; index stats; the selected issuer's panel (its figures against the group's
-  quartiles, nearest peers by D-14, the latest three Signal stories, "Open report"). Selecting
-  a row fills that panel; the issuer's name opens its report. Each panel can expand to 12
-  columns and has a compact/detailed depth toggle. Trend is a panel: small multiples of one
-  measure over the issuers' reported periods.
+  quartiles, nearest peers by D-14, the latest three Signal stories, "Open report"). The
+  "Open <issuer> panel" button in the pinned Issuer cell selects the issuer and fills that
+  panel (pressed while selected; no row tint; S6-Q12); the issuer's name opens its report.
+  Each panel can expand to 12 columns and has a compact/detailed depth toggle. Trend is a
+  panel: small multiples of one measure over the issuers' reported periods.
 - The legend is in header tooltips. No paragraph of legend text, and no warm or hot words.
   A tooltip still names what a colour or mark means, so colour is never the only signal.
 - Kept from R16's rulings: the Issuer column stays pinned when the grid scrolls sideways, and

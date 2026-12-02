@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { ArrowUpRight, BookOpen01 } from "@untitledui/icons";
+import { displayNumber } from "@/utils/displayNumber";
 import { Badge } from "@/components/base/badges/badges";
 import { LIBRARY_ADDRESS } from "../../connected/ahead";
 import { pathwayName } from "../../connected/api";
@@ -373,7 +374,7 @@ export function LibraryUnfurlCard({
         </a>
         {metrics.map(([label, value]) => (
           <span key={label}>
-            {label} <b className="font-mono font-medium">{value ?? "—"}</b>
+            {label} <b className="font-mono font-medium">{displayNumber(value)}</b>
           </span>
         ))}
         <details>
@@ -420,7 +421,7 @@ export function LibraryUnfurlCard({
           <div key={label} className="min-w-0">
             <div className="text-caption text-text-tertiary">{label}</div>
             <div className="font-mono text-small font-medium text-text-primary tabular-nums">
-              {value ?? "—"}
+              {displayNumber(value)}
             </div>
           </div>
         ))}

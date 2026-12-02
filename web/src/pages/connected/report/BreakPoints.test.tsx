@@ -389,3 +389,19 @@ it("names the break legend without a basis when the module wrote one basis", () 
   ).toEqual(["Fall in EBITDA at the break"]);
   expect(container.querySelector("[data-decline]")).toHaveClass("bg-category-3");
 });
+
+it("C-P3 keeps the words 'not stated' in the figure's accessible name for a missing label", () => {
+  const data = breakPointView(
+    entry(
+      "T2B.7 First-break ranking",
+      ["Rank", "Break point", "Required EBITDA decline"],
+      [
+        ["Rank 1", "Cover falls to 1.25x", "10%"],
+        ["Rank 2", "FCF reaches zero", ""],
+      ],
+    ),
+  );
+  if (!data) throw new Error("ranking was rejected");
+  render(<BreakPoints data={data} href={() => "#evidence"} />);
+  expect(within(tile()).getByRole("img").getAttribute("aria-label")).toContain("not stated");
+});

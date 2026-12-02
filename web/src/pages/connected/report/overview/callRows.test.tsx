@@ -166,11 +166,13 @@ it("draws the call: the published credit view, the decisions not shown, confiden
   ).toBeVisible();
   expect(within(call).getByText("4 · all delivered")).toBeVisible();
   const confidence = screen.getByRole("region", { name: "Confidence" });
+  // G-9: the score is the ring's figure (role meter), the module name its caption.
+  expect(within(confidence).getByRole("meter")).toHaveAttribute("aria-valuenow", "53");
   expect(within(confidence).getByText("53")).toBeVisible();
   expect(within(confidence).getByText("Low").className).not.toMatch(
     /warning|success|error|better-mark|worse-mark|scale-better|scale-worse/,
   );
-  expect(within(confidence).getByText("Fundamental credit 53")).toBeInTheDocument();
+  expect(within(confidence).getByText("Fundamental credit")).toBeInTheDocument();
   expect(within(confidence).getByText("Security selection 56 · Low")).toBeInTheDocument();
   const clearance = screen.getByRole("region", { name: "Evidence clearance" });
   expect(

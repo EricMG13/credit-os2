@@ -199,7 +199,8 @@ it("places a published zero and its confidence band in the module header with a 
   renderModule({ confidence: { value: 0, band: "Insufficient Information" } }, true);
   const header = within(screen.getByRole("region", { name: "Credit analysis" }));
   const score = within(header.getByRole("group", { name: "Confidence score" }));
-  expect(header.getByRole("group", { name: "Confidence score" })).toHaveTextContent("0 / 100");
+  expect(score.getByText("0", { exact: true })).toBeVisible(); // G-9: the ring gauge draws no "/ 100"
+  expect(score.getByRole("meter")).toHaveAttribute("aria-valuenow", "0");
   expect(score.getByText("Insufficient Information")).toBeVisible();
   expect(screen.queryByText("Confidence score")).toBeNull();
   expect(header.getByText("Reported liquidity covers the next payment.")).toBeVisible();
@@ -212,7 +213,7 @@ it("shows the published confidence score with its band", () => {
   renderModule({ confidence: { value: 72, band: "Medium" } });
   const score = screen.getByRole("group", { name: "Confidence score" });
   expect(score).toHaveTextContent("72");
-  expect(score).toHaveTextContent("/ 100");
+  expect(score).not.toHaveTextContent("/ 100"); // G-9: the ring gauge draws no "/ 100"
   expect(score).toHaveTextContent("Medium");
   expect(
     within(score).getByRole("button", { name: "Show sources for the confidence score" }),
@@ -461,15 +462,14 @@ it("draws the reader passages in order and a gap for the missing one", () => {
   // The header carries the bottom line under the module's name; the passages follow in the owed order.
   const header = screen.getByRole("region", { name: "Credit analysis" });
   expect(within(header).getByText("Bottom line says so.")).toBeVisible();
-  const regions = ["Key findings", CONTRARY, "Limitations of this module"].map((name) =>
-    screen.getByRole("region", { name }),
-  );
+  // G-8: the limitation rows are not drawn on the page; they are listed in What's missing.
+  const regions = ["Key findings", CONTRARY].map((name) => screen.getByRole("region", { name }));
   [header, ...regions].slice(1).forEach((region, at) => {
     const before = [header, ...regions][at] as HTMLElement;
     expect(before.compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
   expect(regions[1]).toHaveTextContent("Not established for this run");
-  expect(within(regions[2] as HTMLElement).getByText("Limitations says so.")).toBeVisible();
+  expect(screen.queryByText("Limitations says so.")).toBeNull();
 });
 
 it("draws no bottom-line gap beside the module's own summary", () => {
@@ -532,7 +532,7 @@ it("gaps a passage whose section has no blocks", () => {
     passage(CONTRARY_HEADING, 6, ""),
     passage("Limitations", 8),
   ]);
-  expect(screen.getByText("Limitations says so.")).toBeInTheDocument();
+  expect(screen.queryByText("Limitations says so.")).toBeNull(); // G-8
   expect(gapOf(CONTRARY_HEADING)).toHaveTextContent("Not established for this run");
 });
 
@@ -544,7 +544,7 @@ it("gaps a passage holding only a method note", () => {
     passage(CONTRARY_HEADING, 6, "Module status: complete."),
     passage("Limitations", 8),
   ]);
-  expect(screen.getByText("Limitations says so.")).toBeInTheDocument();
+  expect(screen.queryByText("Limitations says so.")).toBeNull(); // G-8
   expect(screen.queryByText("Module status: complete.")).not.toBeInTheDocument();
   expect(gapOf(CONTRARY_HEADING)).toHaveTextContent("Not established for this run");
 });
@@ -584,7 +584,7 @@ it("draws a nested section named like a passage and keeps the real passage", () 
     },
     passage("Limitations", 12),
   ]);
-  expect(screen.getByText("Limitations says so.")).toBeInTheDocument();
+  expect(screen.queryByText("Limitations says so.")).toBeNull(); // G-8
   expect(screen.getByText("Cash is ample.")).toBeInTheDocument();
   expect(screen.getByText("Nested caveat on cash.")).toBeInTheDocument();
 });
@@ -609,13 +609,11 @@ it("picks the passage slot by role and line when a nested section of the same na
     },
     passage("Limitations", 12),
   ]);
-  // The real passage fills the limitations tile; the nested section stays a section of its own.
-  const slot = within(screen.getByRole("region", { name: "Limitations of this module" }));
-  expect(slot.getByText("Limitations says so.")).toBeVisible();
-  expect(slot.queryByText("Cash is ample.")).toBeNull();
-  expect(slot.queryByText("Nested caveat on cash.")).toBeNull();
+  // G-8: the real passage's rows are not drawn; the nested section stays a section of its own.
+  expect(screen.queryByRole("region", { name: "Limitations of this module" })).toBeNull();
+  expect(screen.queryByText("Limitations says so.")).toBeNull();
   const nested = within(screen.getByRole("region", { name: "Limitations" }));
-  fireEvent.click(nested.getByText("Limitations", { selector: "summary" }));
+  // C-S2-I (O-20 extended): a lead-less paragraph is drawn in full, not behind a summary.
   expect(nested.getByText("Nested caveat on cash.")).toBeVisible();
   const before = (first: string, second: string) =>
     Boolean(
@@ -623,7 +621,7 @@ it("picks the passage slot by role and line when a nested section of the same na
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
   // Ruling H1: Limitations follow Contrary evidence; the module's own sections come after.
-  expect(before("Limitations says so.", "Cash is ample.")).toBe(true);
+  // G-8: the Limitations rows are not drawn, so only the sections' own order remains.
   expect(before("Cash is ample.", "Nested caveat on cash.")).toBe(true);
 });
 
@@ -650,7 +648,7 @@ it("counts a passage drawn as a chart as present", () => {
     ],
     { chartGaps: [{ title: "Chart", table: 7, unit: "x", columns: [1], gap: "no data" }] },
   );
-  expect(screen.getByText("Limitations says so.")).toBeInTheDocument();
+  expect(screen.queryByText("Limitations says so.")).toBeNull(); // G-8
   expect(screen.queryByText(/The module wrote no such passage/)).not.toBeInTheDocument();
 });
 

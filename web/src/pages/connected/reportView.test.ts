@@ -491,7 +491,7 @@ describe("reader data fidelity", () => {
     };
     // The case names are the model's: made from its whole cash flow record, notes included.
     expect(cashProxyCases(grid, null, forecastCaseNames(grid)).rows).toEqual([
-      { label: "Downside case", cells: ["0.00", "No model driver"] },
+      { label: "Downside case", cells: ["0", "No model driver"] }, // C-P3
     ]);
     const stressed = {
       ...grid,

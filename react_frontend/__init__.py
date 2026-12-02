@@ -55,7 +55,12 @@ from . import (
     signal_host,
     sources,
 )
-from .library_cards import lead_summary, not_assessable_modules
+from .library_cards import (
+    calendar_payload,
+    lead_summary,
+    not_assessable_modules,
+    run_secured_leverage,
+)
 
 PROJECT = Path(__file__).resolve().parent.parent
 RUN_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z._-]{0,79}")
@@ -146,6 +151,9 @@ def _library_index(layout: Layout) -> http_base.Reply:
             field: record[field] for field in ("folder", "issuerKey", "pathway") if field in record
         }
         kept.update(_report_metadata(visible["workspace"], record, key))
+        kept["calendar"] = calendar_payload(visible["workspace"], key)
+        if (secured := run_secured_leverage(visible["workspace"], record, key)) is not None:
+            kept["securedLeverage"] = secured
         runs[key] = kept
     # Without each run's ``files``: every file of its run folder (about 40 kB a run, 95% of this
     # reply), which no page of the library reads.

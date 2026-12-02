@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { PublishedRun, Snapshot } from "../publishedReport";
 import { buildReportView } from "../reportView";
 import { CallRow } from "./overview/CallRow";
-import { LimitsRow } from "./overview/LimitsRow";
 import { overviewView } from "./overview/decision";
 import { Modules } from "./Modules";
 import { ReportEvidence } from "./Evidence";
@@ -108,7 +107,6 @@ it("Overview: no module code and no source or register column", () => {
   const { container } = render(
     <>
       <CallRow {...props} />
-      <LimitsRow {...props} />
     </>,
   );
   const { text, stripped } = withoutKnownIds(container);

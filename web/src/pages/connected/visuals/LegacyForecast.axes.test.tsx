@@ -71,8 +71,8 @@ it("formats Caesars-scale axes without altering series or recorded table precisi
 
 it("keeps zero and small signed axis values distinct", () => {
   expect(draw(["-0.0002", "0.0002"]).map((tick) => tick.label)).toEqual([
-    "-0.0002",
-    "-0.0001",
+    "–0.0002", // C-P3
+    "–0.0001", // C-P3
     "0",
     "0.0001",
     "0.0002",
@@ -128,7 +128,7 @@ it("labels small forecast axes in plain decimals", () => {
   cleanup();
   expect(labelsFor(["0.009", "0.024"])).toEqual(["0", "0.005", "0.01", "0.015", "0.02", "0.025"]);
   cleanup();
-  expect(labelsFor(["-0.02", "-0.001"])).toEqual(["-0.02", "-0.015", "-0.01", "-0.005", "0"]);
+  expect(labelsFor(["-0.02", "-0.001"])).toEqual(["–0.02", "–0.015", "–0.01", "–0.005", "0"]); // C-P3
   cleanup();
   for (const label of labelsFor(["2180", "12148"])) expect(label).toMatch(/^\d{1,3}(,\d{3})*$/u);
   cleanup();
