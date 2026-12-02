@@ -1,0 +1,7 @@
+"""MILLIONS scale spelled Decimal(1000000) in owned modules; single source is financial_contracts.STATEMENT_UNIT_FACTORS."""
+import re, sys, pathlib
+owned = "blank cp0_attachments cp2 cp2a cp2d cp2e cpdr cpl10 page_unit period_basis valuation_basis".split()
+pat = re.compile(r"Decimal\((?:1000000|1_000_000)\)|scale == 1000000")
+hits = [f"{n}.py:{i}" for n in owned for i, l in enumerate(pathlib.Path(f"src/deploy_workflow/owners/{n}.py").read_text().splitlines(), 1) if pat.search(l)]
+print(len(hits), hits)
+sys.exit(1 if hits else 0)

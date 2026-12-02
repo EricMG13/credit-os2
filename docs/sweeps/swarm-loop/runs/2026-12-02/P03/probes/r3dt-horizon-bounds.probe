@@ -1,0 +1,6 @@
+"""cp2d HORIZON_BOUNDS=(1,60) restated as literal text twice (raise at ~689, HORIZON_ISSUE ~1815)."""
+import re, sys, pathlib
+t = pathlib.Path("src/deploy_workflow/owners/cp2d.py").read_text().splitlines()
+hits = [i for i, l in enumerate(t, 1) if re.search(r"between 1 and 60", l)]
+print("literal 'between 1 and 60' lines:", hits)
+sys.exit(1 if hits else 0)
