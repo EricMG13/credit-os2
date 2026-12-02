@@ -629,14 +629,14 @@ def test_status_and_snapshot_return_quickly_over_a_large_stored_book(
 # 3. The status holds what is stored and no stand-in for what is not computed yet
 
 
-def test_the_status_draws_the_stored_mapping_and_aliases_and_no_placeholder_sections(
+def test_the_status_draws_the_stored_mapping_and_aliases_and_the_computed_sections(
     tmp_path: Path,
 ) -> None:
     root = tmp_path / "root"
     desk = _read_once(root, build_rv_book(tmp_path / "book.xlsx"))
     status = desk.admin_status()
-    for absent in ("unmatched", "unmatched_borrowers", "sector_notes", "openfigi"):
-        assert absent not in status
+    for computed in ("unmatched", "unmatched_borrowers", "sector_notes", "openfigi"):
+        assert computed in status  # T5a2: computed from the store, never a stand-in
     assert status["mapping"] == []
     assert status["aliases"] == []
     _sql(
@@ -928,19 +928,21 @@ def test_a_read_writes_everything_in_one_immediate_transaction(tmp_path: Path) -
     statements: list[str] = []
     _traced(desk, statements)
     desk.refresh_due()
+    # The attempt's start takes its sequence number under BEGIN IMMEDIATE (T5a2, L1), then the
+    # previous book is read, then everything the read writes goes in one more IMMEDIATE one.
     assert _controls(statements) == [
-        "BEGIN",
+        "BEGIN IMMEDIATE",
         "COMMIT",
         "BEGIN",
         "COMMIT",
         "BEGIN IMMEDIATE",
         "COMMIT",
     ]
-    begin = statements.index("BEGIN IMMEDIATE")
+    begin = len(statements) - 1 - statements[::-1].index("BEGIN IMMEDIATE")
     writes = [
         place
         for place, text in enumerate(statements)
-        if text.startswith(("INSERT", "UPDATE", "DELETE"))
+        if text.startswith(("INSERT", "UPDATE", "DELETE")) and "attempt_seq" not in text
     ]
     assert len(writes) >= 4
     assert all(begin < place for place in writes)
@@ -1321,3 +1323,164 @@ def test_concurrent_snapshots_of_one_book_decode_it_once(
     assert len(results) == 4
     assert len(decoded) == tabs
     assert all(result.book == results[0].book for result in results)
+
+
+# --- T5a2: the T5a1 round-2 re-reviews' test gaps (L4, M40, M57, M38/M39) -----------------------
+
+
+def test_the_stored_list_check_rejects_a_string_and_a_list_with_a_non_text_item() -> None:
+    from react_frontend.market import _texts
+
+    assert _texts(["a", "b"]) == ("a", "b")
+    for bad in ("ab", ("a", "b"), ["a", 1], {"a": "b"}, None):
+        with pytest.raises(ValueError):
+            _texts(bad)
+
+
+@pytest.mark.parametrize("column", ["notes_json", "headers_json", "rows_json", "averages_json"])
+def test_a_tab_column_of_the_wrong_json_type_is_a_database_error(
+    tmp_path: Path, column: str
+) -> None:
+    root = tmp_path / "root"
+    _read_once(root, build_rv_book(tmp_path / "book.xlsx"))
+    wrong = {"notes_json": '"abc"', "headers_json": "[]", "rows_json": '"abc"'}
+    _sql(root, f"UPDATE tabs SET {column} = ?", wrong.get(column, '"abc"'))
+    for name in ("snapshot", "admin_status"):
+        with pytest.raises(sqlite3.DatabaseError):
+            getattr(_desk(root), name)()
+
+
+@pytest.mark.parametrize("item", ["sx", ("s", "a"), {"s": "a"}, 5, None])
+def test_a_stored_value_must_be_a_list(item: Any) -> None:
+    from react_frontend.market import _decode_value
+
+    with pytest.raises(ValueError):
+        _decode_value(item)
+
+
+def test_the_commit_reads_the_stored_state_through_the_decode_guard(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    desk = _read_once(root, build_rv_book(tmp_path / "book.xlsx"))
+    _sql(root, "UPDATE state SET book_read_at = 'yesterday', read_requested = 1")
+    with pytest.raises(sqlite3.DatabaseError):  # not a bare ValueError from fromisoformat
+        desk.refresh_due()
+
+
+def test_the_worker_loop_logs_the_error_class_and_goes_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    desk = _desk(tmp_path / "root")
+    seen = threading.Event()
+
+    def failing() -> None:
+        seen.set()
+        raise sqlite3.OperationalError("disk is full")
+
+    monkeypatch.setattr(desk, "refresh_due", failing)
+    desk.start()
+    try:
+        assert seen.wait(5)
+        assert _wait(5, lambda: "could not update" in caplog.text)
+        assert "OperationalError" in caplog.text
+        assert desk._worker.is_alive()
+    finally:
+        desk.close()
+
+
+def _store_key(root: Path) -> tuple[object, ...]:
+    state = _stored_state(root)
+    return state["book_path"], state["book_read_at"], state["book_version"]
+
+
+def test_a_previous_book_that_another_caller_cached_while_it_waited_is_not_decoded_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from react_frontend import market
+
+    root = tmp_path / "root"
+    book = build_rv_book(tmp_path / "book.xlsx")
+    _read_once(root, book)
+    desk = _desk(root)  # no cache of its own
+    key = _store_key(root)
+    sentinel = object()
+    decoded: list[int] = []
+    real = market._decode_book
+
+    def counting(*args: Any) -> Any:
+        decoded.append(1)
+        return real(*args)
+
+    monkeypatch.setattr(market, "_decode_book", counting)
+    found: list[Any] = []
+    desk._fill.acquire()  # another caller is filling the cache
+    thread = threading.Thread(target=lambda: found.append(desk._previous(str(book))), daemon=True)
+    thread.start()
+    threading.Event().wait(0.3)  # the thread has fetched the rows and waits on `_fill`
+    desk._cache = (key, sentinel)  # the other caller's fill lands
+    desk._fill.release()
+    thread.join(5)
+    assert found == [(key, sentinel)]
+    assert decoded == []
+
+
+def test_a_snapshot_that_fills_the_cache_while_a_previous_book_waits_costs_one_decode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from react_frontend import market
+
+    root = tmp_path / "root"
+    book = build_rv_book(tmp_path / "book.xlsx")
+    _read_once(root, book)
+    desk = _desk(root)
+    tabs = len(_desk(root).snapshot().book.tabs)
+    decoded: list[str] = []
+    real = market._decode_tab
+    entered, release = threading.Event(), threading.Event()
+
+    def decoding(row: Any) -> Any:
+        decoded.append(row["tab"])
+        entered.set()
+        assert release.wait(5)
+        return real(row)
+
+    monkeypatch.setattr(market, "_decode_tab", decoding)
+    snapshots: list[Any] = []
+    previous: list[Any] = []
+    first = threading.Thread(target=lambda: snapshots.append(desk.snapshot()), daemon=True)
+    first.start()
+    assert entered.wait(5)  # the snapshot holds `_fill` and is decoding
+    second = threading.Thread(
+        target=lambda: previous.append(desk._previous(str(book))), daemon=True
+    )
+    second.start()
+    threading.Event().wait(0.3)  # `_previous` has fetched the rows and waits on `_fill`
+    release.set()
+    first.join(5)
+    second.join(5)
+    assert len(decoded) == tabs  # the book was decoded once, not twice
+    assert previous[0][1] == snapshots[0].book
+
+
+def test_the_lock_of_a_second_desk_is_free_while_it_decodes_the_previous_book(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from react_frontend import market
+
+    clock = Clock()
+    book = build_rv_book(tmp_path / "book.xlsx")
+    desk = _desk(tmp_path / "root", clock)
+    desk.configure(_options(book))
+    desk.refresh_due()
+    clock.now += timedelta(minutes=60)
+    other = _desk(tmp_path / "root", clock)  # no cache: it decodes the stored book
+    held: list[bool] = []
+    real = market._decode_tab
+
+    def decoding(row: Any) -> Any:
+        held.append(other._lock.locked() or desk._lock.locked())
+        return real(row)
+
+    monkeypatch.setattr(market, "_decode_tab", decoding)
+    other.refresh_due()
+    assert held
+    assert not any(held)
