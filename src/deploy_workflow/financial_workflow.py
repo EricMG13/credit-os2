@@ -1796,6 +1796,7 @@ class FinancialWorkflow:
             model_directory.exists()
             or model_directory.resolve() == directory.resolve()
             or directory.resolve() in model_directory.resolve().parents
+            or model_directory.resolve() in directory.resolve().parents
         ):
             raise WorkflowError("not_permitted")
         store = Execution.create(directory, pack)
