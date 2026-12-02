@@ -102,6 +102,44 @@ it("omits only Not supplied EV rows; another reader gap draws its row with a das
   expect(rowOf(card, /^Equity value/).textContent).toContain("$1,625m");
 });
 
+/** Drop the Coverage data rows whose Field cell is `field`. */
+function dropRow(entry: OutputEntry, field: string) {
+  const coverage = entry.sections
+    .flatMap((section) => section.blocks)
+    .find((block) => block.type === "table" && block.headers[0] === "Field");
+  if (coverage?.type !== "table") throw new Error("no coverage table");
+  coverage.rows = coverage.rows.filter((row) => row.cells[0] !== field);
+}
+
+it("draws a dash with the gap icon for a facility the handoff writes no share for (C-R16)", () => {
+  const entry = handoff();
+  write(entry, SUPPLIED);
+  dropRow(entry, "share of EV (Senior notes)");
+  const card = draw(entry);
+  const row = rowOf(card, /^Senior notes/);
+  expect(row.textContent).toContain("–");
+  expect(within(row).getAllByRole("button").length).toBeGreaterThan(0);
+  expect(row.querySelector("[title='share of EV not written for this class']")).not.toBeNull();
+  expect(rowOf(card, /^Cash/).querySelector("[title*='share of EV']")).toBeNull();
+});
+
+it.each([
+  ["no date row", undefined, "EV date not stated"],
+  ["a stated gap", "Not supplied: date withheld", "date withheld"],
+])("flags the EV as undated when the date is %s (C-R18)", (_name, date, reason) => {
+  const entry = handoff();
+  write(entry, { ...SUPPLIED, ...(date === undefined ? {} : { "enterprise value date": date }) });
+  if (date === undefined) dropRow(entry, "enterprise value date");
+  const card = draw(entry);
+  const ev = rowOf(card, /^Enterprise value/);
+  expect(ev.textContent).not.toContain("2025-03-31");
+  expect(ev.querySelector(`[title="${reason}"]`)).not.toBeNull();
+  expect(within(ev).getAllByRole("button").length).toBeGreaterThan(0);
+  expect(
+    within(card).getByRole("columnheader", { name: /Share of EV.*EV date not stated/ }),
+  ).toBeTruthy();
+});
+
 it("draws no EV or equity row when CP-1 writes them Not supplied", () => {
   const card = draw(handoff());
   expect(rowOf(card, /^Enterprise value/)).toBeUndefined();
