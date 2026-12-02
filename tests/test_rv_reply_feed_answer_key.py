@@ -76,7 +76,7 @@ def test_kestrels_line_17_existing_keys_come_from_its_rv_row(tmp_path: Path) -> 
     assert item["instrument"] == "B"
     assert item["seniority"] == "1L Gtd Sr. Secd"
     assert item["seniorityGroup"] == "1L"
-    assert item["currency"] == ""  # the book has none: "" always (B-L2)
+    assert item["currency"] is None  # the book has none: null always (B-L2, C-S4-T5b-3)
     assert item["maturity"] == {"text": "2027-11-07"}
     assert item["tenor"] == "under 3 years"
     assert item["dm"] == {"text": "252", "unit": "bps"}
@@ -100,7 +100,7 @@ def test_kestrels_line_18_existing_keys_come_from_its_rv_row(tmp_path: Path) -> 
     assert item["instrument"] == "FLSO"
     assert item["seniority"] == "1L Gtd Sr. Secd"
     assert item["seniorityGroup"] == "1L"
-    assert item["currency"] == ""
+    assert item["currency"] is None
     assert item["maturity"] == {"text": "2033-01-28"}
     assert item["tenor"] == "over 5 years"
     assert item["dm"] == {"text": "270", "unit": "bps"}
@@ -220,7 +220,7 @@ def test_a_cell_the_book_does_not_supply_uses_the_missing_form_never_null_empty_
     assert item["spread"] == {"missing": True, "unit": "bps"}
     assert item["instrument"] == ""
     assert (item["seniority"], item["seniorityGroup"]) == ("", "")
-    assert item["currency"] == ""
+    assert item["currency"] is None
     assert item["maturity"] == {"text": None, "reason": NO_MATURITY}
     assert item["tenor"] is None
 
