@@ -1,12 +1,12 @@
 import {
   runPathway,
+  sectorStated,
   type CatalogueRun,
   type LibraryIndex,
   type LibraryRun,
 } from "../publishedReport";
 import { groupIssuers, type IssuerGroup } from "../libraryRows/group";
 import { nextDatedEvent } from "../libraryRows/nextEvent";
-import { sectorStated } from "../coverage/model";
 import { calendarSnapshot, type CalendarPayload } from "./calendarPayload";
 import type { FigureCell, LibraryRunEntry, LibraryTableRow } from "./model";
 
