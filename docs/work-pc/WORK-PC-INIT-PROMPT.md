@@ -77,7 +77,7 @@ npm 11.9.0. The exact requirements follow.
 | # | Requirement | Exact pin | Pinned in | What uses it |
 | ---: | :--- | :--- | :--- | :--- |
 | 6 | pydantic | `2.14.1` | `pyproject.toml` `[project] dependencies`; `uv.lock` | Data models and validation in 66 files under `src/`: run inputs, handoffs, every module owner in `src/deploy_workflow/owners/`, the workflow. `github-copilot-sdk` needs it too. |
-| 7 | pypdf | `6.21.2` | `pyproject.toml` `[project] dependencies`; `uv.lock` | Reads PDF source documents: `src/deploy_vii/preparation.py`; `PyPdfError` in `react_frontend/sources.py`; imported on demand in `src/deploy_workflow/model/handoff.py`. |
+| 7 | pypdf | `6.21.4` | `pyproject.toml` `[project] dependencies`; `uv.lock` | Reads PDF source documents: `src/deploy_vii/preparation.py`; `PyPdfError` in `react_frontend/sources.py`; imported on demand in `src/deploy_workflow/model/handoff.py`. |
 | 8 | openpyxl | `3.1.5` | `pyproject.toml` `[project] dependencies`; `uv.lock` | Not read by the engine at run time (`src/deploy_vii/preparation.py` reads `.xlsx` through `zipfile`). Builds the synthetic workbooks in `tools/synthetic_portfolio_workbooks.py` and `tools/synthetic_portfolio_exports.py`; used by `tests/test_portfolio_workbook.py`, `tests/test_handoff_loop.py` and `tests/test_issuer_library_packaging.py`; also pinned in `apps/issuer-library/packaging/runtime.py`. |
 | 9 | github-copilot-sdk | `1.0.28` | `pyproject.toml` `[project] dependencies`; `uv.lock` | `src/deploy_workflow/model/copilot_adapter.py` (`real_client`, imported at call time, nowhere else) for live runs through the `copilot-*` configurations; `tests/model/test_copilot_adapter.py` imports it. No offline step calls a provider. |
 | 10 | issuer-library (workspace member) | `0.1.0`, from `apps/issuer-library`, not from an index | `pyproject.toml` `[tool.uv.sources]`; `uv.lock` (editable) | The legacy issuer library (R17): page parts and `update_library.py`, which rebuilds `library/data.js` after a run. The engine imports it and it imports the engine. |
@@ -91,6 +91,8 @@ npm 11.9.0. The exact requirements follow.
 | 13 | mypy | `2.4.0` | `pyproject.toml` `[dependency-groups] dev`; `uv.lock`; installed by `uv sync --locked` | `tools/quality_gate.py`: strict type check on changed code. |
 | 14 | hypothesis | `6.170.5` | `pyproject.toml` `[dependency-groups] dev`; `uv.lock`; installed by `uv sync --locked` | Property tests in 13 files under `tests/`. |
 | 15 | import-linter | `2.16` | `pyproject.toml` `[dependency-groups] dev`; `uv.lock`; installed by `uv sync --locked` | `tools/quality_gate.py --checks imports`: `lint-imports` on `.importlinter`. |
+| 15a | bandit | `1.9.4` | `pyproject.toml` `[dependency-groups] dev`; `uv.lock`; installed by `uv sync --locked` | `tools/quality_gate.py --checks security`: scan floor and count ratchet against `tools/bandit-baseline.json`. |
+| 15b | pip-audit | `2.10.1` | `pyproject.toml` `[dependency-groups] dev`; `uv.lock`; installed by `uv sync --locked` | `tools/quality_gate.py --checks security`: audit of the locked export (`uv export`). |
 
 **Python build tools (fetched during `uv sync --locked`, not locked)**
 

@@ -790,6 +790,27 @@ describe("R16-37: the grid's scroll box takes focus without scrolling itself", (
     render(<Coverage />);
     await rowOf("Issuer A");
     const box = screen.getByRole("region", { name: "Coverage grid" });
+    // jsdom lays nothing out: give the box, the header and the pinned header real sizes so that, without the
+    // `target === box` guard, scrollClear would take the box itself for a control under them and move it.
+    const rect = (left: number, top: number, width: number, height: number) =>
+      ({
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+        width,
+        height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    box.getBoundingClientRect = () => rect(100, 200, 800, 400);
+    Object.defineProperties(box, { clientWidth: { value: 800 }, clientHeight: { value: 400 } });
+    const head = box.querySelector("thead");
+    const pin = box.querySelector("thead th.cs-cov-name");
+    if (!head || !pin) throw new Error("grid header missing");
+    head.getBoundingClientRect = () => rect(100, 200, 800, 33);
+    pin.getBoundingClientRect = () => rect(100, 200, 208, 33);
     box.scrollLeft = 120;
     box.scrollTop = 80;
     box.focus();
