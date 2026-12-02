@@ -8,10 +8,10 @@ import { DECISION_MODULES, periodPlace } from "./reportView";
  * Coverage's reply (`react_frontend/coverage.py`). Every `text` is the module's own; `at` only
  * sorts and screens. Nothing here averages, differences or scores a delivered value.
  */
-export type CellState =
+type CellState =
   "assessed" | "not-assessable" | "unreadable" | "no-handoff" | "not-in-pathway" | "plan-unknown";
 /** `gaps` counts what the handoff states as missing; `issue` is a fixed table not in its shape. */
-export type Cell = {
+type Cell = {
   state: CellState;
   gaps?: number;
   issue?: boolean;
@@ -202,7 +202,8 @@ export async function getCoverage(signal: AbortSignal): Promise<Coverage | null>
   return (await response.json()) as Coverage | null;
 }
 
-export type Filters = {
+/** The filters `matchIssuers` reads. The page's own are `Filters` in coverage/model.ts (R16-30). */
+type MatchFilters = {
   query: string;
   sector: string;
   pathway: string;
@@ -215,18 +216,6 @@ export type Filters = {
   /** Bounds on the chosen number field, as typed; empty is open. */
   min: string;
   max: string;
-};
-
-export const NO_FILTERS: Filters = {
-  query: "",
-  sector: "all",
-  pathway: "all",
-  module: "all",
-  state: "all",
-  choice: "all",
-  word: "all",
-  min: "",
-  max: "",
 };
 
 /** The run every view reads for an issuer: its newest. The reply carries facts for that run only. */
@@ -355,7 +344,7 @@ export function readBound(text: string): { value: number | null; invalid: boolea
     : { value: null, invalid: true };
 }
 
-function within(fact: Fact | undefined, filters: Filters, unit: string | null): boolean {
+function within(fact: Fact | undefined, filters: MatchFilters, unit: string | null): boolean {
   const [min, max] = [readBound(filters.min).value, readBound(filters.max).value];
   if (min === null && max === null) return true;
   // A bound removes an issuer only after comparing its figure. A missing figure (never zero), a
@@ -383,7 +372,7 @@ function says(data: Coverage, issuer: Issuer, run: CoverageRun, query: string): 
 /** The issuers whose newest run passes every filter; the bounds read `field` at `period`. */
 export function matchIssuers(
   data: Coverage,
-  filters: Filters,
+  filters: MatchFilters,
   field: string | null,
   period: string | null = null,
   unit: string | null = null,
@@ -476,12 +465,15 @@ export type TrendSeries = {
   points: (Fact | null)[];
 };
 
-/** The reporting units the issuers' newest runs state a field's figures in. */
+/** The reporting units the issuers' newest runs state a field's figures in: the most common first, ties by text. */
 export function fieldUnits(data: Coverage, issuers: readonly Issuer[], field: string): string[] {
-  const units = newestFacts(data, issuers, field)
-    .filter((fact) => fact.at !== null)
-    .map((fact) => fact.unit ?? "");
-  return [...new Set(units)].sort();
+  const counts = new Map<string, number>();
+  for (const fact of newestFacts(data, issuers, field)) {
+    if (fact.at !== null) counts.set(fact.unit ?? "", (counts.get(fact.unit ?? "") ?? 0) + 1);
+  }
+  return [...counts.keys()].sort(
+    (a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0) || (a < b ? -1 : a > b ? 1 : 0),
+  );
 }
 
 /**
@@ -534,33 +526,4 @@ export function figure(fact: Fact): string {
 /** Where a fact is read: its run's Evidence page, at the module's own line. */
 export function evidenceLink(run: CoverageRun, fact: Fact): string {
   return `/report/${encodeURIComponent(run.folder)}#evidence/${encodeURIComponent(fact.output)}~${fact.sha256}-${String(fact.line)}`;
-}
-
-const GROUPS_KEY = "credit-os-coverage-groups";
-export type SavedGroup = { name: string; issuers: string[] };
-
-/** Saved groups live in this browser only; unreadable storage is no groups. */
-export function readGroups(): SavedGroup[] {
-  try {
-    const stored: unknown = JSON.parse(window.localStorage.getItem(GROUPS_KEY) ?? "[]");
-    if (!Array.isArray(stored)) return [];
-    return stored.filter(
-      (item): item is SavedGroup =>
-        typeof item === "object" &&
-        item !== null &&
-        typeof (item as SavedGroup).name === "string" &&
-        Array.isArray((item as SavedGroup).issuers) &&
-        (item as SavedGroup).issuers.every((key) => typeof key === "string"),
-    );
-  } catch {
-    return [];
-  }
-}
-
-export function writeGroups(groups: readonly SavedGroup[]): void {
-  try {
-    window.localStorage.setItem(GROUPS_KEY, JSON.stringify(groups));
-  } catch {
-    // The groups stay for this visit only.
-  }
 }
