@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { DataTable, type DataTableColumn } from "@/components/application/table/data-table";
 import { SelectMenu } from "@/components/base/select/select-menu";
@@ -145,8 +145,21 @@ function TemperatureBands({
   );
 }
 
+/**
+ * Orders the replies that set the page's status. Every request takes a ticket when it starts; a
+ * reply older than the newest one already applied is dropped, so a poll that was in flight when
+ * an action ran cannot put back the state the action changed.
+ */
+type Sync = {
+  begin: () => number;
+  /** Applies the reply and returns true, or drops it as stale and returns false. */
+  apply: (ticket: number, updated: Status, action: boolean) => boolean;
+  /** Whether no newer reply has been applied since this ticket was taken. */
+  isCurrent: (ticket: number) => boolean;
+};
+
 /** One admin action: the pending key, the words after it and the server's text when refused. */
-function useAdminAction(apply: (status: Status) => void) {
+function useAdminAction(sync: Sync) {
   const [pending, setPending] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -154,9 +167,10 @@ function useAdminAction(apply: (status: Status) => void) {
     setPending(key);
     setError("");
     setMessage("");
+    const ticket = sync.begin();
     try {
       const updated = await request<Status>(API, init);
-      apply(updated);
+      sync.apply(ticket, updated, true);
       setMessage(done);
       return updated;
     } catch (failure) {
@@ -271,14 +285,14 @@ function MappingTable({
   status,
   mapping,
   setMapping,
-  onSaved,
+  sync,
 }: {
   status: Status;
   mapping: Mapping[];
   setMapping: (mapping: Mapping[]) => void;
-  onSaved: (updated: Status) => void;
+  sync: Sync;
 }) {
-  const { pending, message, error, run } = useAdminAction(onSaved);
+  const { pending, message, error, run } = useAdminAction(sync);
   if (mapping.length === 0) return null;
   const l1Options = Object.keys(status.bics).map((name) => ({ value: name, label: name }));
   const change = (tab: string, patch: Partial<Mapping>) => {
@@ -442,6 +456,8 @@ function flagColumns(
       key: "trace",
       header: "Detail",
       cell: (row) => (
+        // The kit's TraceButton sets aria-haspopup although this opens a detail row, not a popup.
+        // That is the kit's behaviour and is left as it is here.
         <TraceButton
           label={`${opened.has(row.flag.figi) ? "Hide" : "Show"} detail for ${row.flag.figi}`}
           status={{ state: "limitation", count: row.flag.flags.length }}
@@ -476,14 +492,16 @@ function FlagDetail({ flag }: { flag: Flag }) {
 
 function OpenFigiSection({
   status,
-  apply,
+  sync,
   pollError,
+  stopped,
 }: {
   status: Status;
-  apply: (updated: Status) => void;
+  sync: Sync;
   pollError: string;
+  stopped: boolean;
 }) {
-  const { pending, message, error, run } = useAdminAction(apply);
+  const { pending, message, error, run } = useAdminAction(sync);
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const check = status.openfigi;
   const toggle = (figi: string) => {
@@ -535,6 +553,12 @@ function OpenFigiSection({
         )}
         <Feedback message={message} error={error || pollError} />
       </div>
+      {stopped && (
+        <p role="status" className="text-small text-warning-text">
+          {/* PROPOSED copy: not yet ruled by the owner. */}
+          This page has stopped re-reading the check. Use Refresh status to read it again.
+        </p>
+      )}
       <p className="text-small text-text-secondary">
         Last run {check.last_run ? `${when(check.last_run)} UTC` : "never"}
         {check.checked_read_at ? `, on the read of ${when(check.checked_read_at)} UTC.` : "."}
@@ -574,9 +598,11 @@ function OpenFigiSection({
   );
 }
 
-function Bindings({ status, apply }: { status: Status; apply: (updated: Status) => void }) {
-  const { pending, message, error, run } = useAdminAction(apply);
-  if (status.bindings.length === 0) return null;
+function Bindings({ status, sync }: { status: Status; sync: Sync }) {
+  const { pending, message, error, run } = useAdminAction(sync);
+  // The last binding may just have gone: the reply to it is shown outside the empty section.
+  if (status.bindings.length === 0)
+    return message || error ? <Feedback message={message} error={error} /> : null;
   const columns: DataTableColumn<Binding>[] = [
     { key: "name", header: "Issuer", cell: (row) => row.name },
     { key: "figis", header: "FIGIs", cell: (row) => row.figis.join(", ") },
@@ -599,7 +625,7 @@ function Bindings({ status, apply }: { status: Status; apply: (updated: Status) 
           isDisabled={pending !== null}
           onPress={() => {
             // PROPOSED copy: not yet ruled by the owner.
-            const ask = `Clear the binding for ${row.name}? Its FIGIs stop matching until a read binds them again.`;
+            const ask = `Clear the binding for ${row.name}? Its stored FIGIs are forgotten; the issuer is matched again by name the next time this page loads.`;
             if (!window.confirm(ask)) return;
             void run(
               "clear",
@@ -628,32 +654,33 @@ function Bindings({ status, apply }: { status: Status; apply: (updated: Status) 
   );
 }
 
-/** While the check runs, re-reads the status every POLL_MS, at most POLL_LIMIT times. */
-function usePollWhileRunning(status: Status, apply: (updated: Status) => void) {
-  const polls = useRef(0);
-  const [tick, setTick] = useState(0);
-  const [pollError, setPollError] = useState("");
+type Polling = {
+  status: Status;
+  sync: Sync;
+  /** Re-reads made since the last action reply. */
+  polled: number;
+  setPolled: Dispatch<SetStateAction<number>>;
+  setPollError: (text: string) => void;
+};
+
+/** While the check runs, re-reads the status every POLL_MS, at most POLL_LIMIT times in a row. */
+function usePollWhileRunning({ status, sync, polled, setPolled, setPollError }: Polling) {
   const running = status.openfigi.state === "running";
   useEffect(() => {
-    if (!running) {
-      polls.current = 0;
-      return;
-    }
-    if (polls.current >= POLL_LIMIT) return;
+    if (!running || polled >= POLL_LIMIT) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      polls.current += 1;
+      const ticket = sync.begin();
       request<Status>(API, { signal: controller.signal }).then(
         (updated) => {
           if (controller.signal.aborted) return;
-          setPollError("");
-          apply(updated);
-          setTick((count) => count + 1);
+          sync.apply(ticket, updated, false);
+          setPolled((count) => count + 1);
         },
         (failure: unknown) => {
           if (controller.signal.aborted) return;
-          setPollError(errorText(failure));
-          setTick((count) => count + 1);
+          if (sync.isCurrent(ticket)) setPollError(errorText(failure));
+          setPolled((count) => count + 1);
         },
       );
     }, POLL_MS);
@@ -661,13 +688,12 @@ function usePollWhileRunning(status: Status, apply: (updated: Status) => void) {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [running, tick, apply]);
-  return pollError;
+  }, [running, polled, sync, setPolled, setPollError]);
 }
 
-function SettingsForm({ status, apply }: { status: Status; apply: (updated: Status) => void }) {
+function SettingsForm({ status, sync }: { status: Status; sync: Sync }) {
   const [draft, setDraft] = useState(status.options);
-  const { pending, message, error, run } = useAdminAction(apply);
+  const { pending, message, error, run } = useAdminAction(sync);
   return (
     <form
       onSubmit={(event) => {
@@ -751,19 +777,45 @@ function SettingsForm({ status, apply }: { status: Status; apply: (updated: Stat
   );
 }
 
+const sameMapping = (a: Mapping[], b: Mapping[]) => JSON.stringify(a) === JSON.stringify(b);
+
 function MarketForm({ initial }: { initial: Status }) {
   const [status, setStatus] = useState(initial);
   const [mapping, setMapping] = useState(initial.mapping);
-  const pollError = usePollWhileRunning(status, setStatus);
+  const [polled, setPolled] = useState(0);
+  const [pollError, setPollError] = useState("");
+  const seeded = useRef(initial.mapping);
+  const tickets = useRef({ issued: 0, applied: 0 });
+  const sync = useMemo<Sync>(
+    () => ({
+      begin: () => (tickets.current.issued += 1),
+      isCurrent: (ticket) => ticket >= tickets.current.applied,
+      apply: (ticket, updated, action) => {
+        if (ticket < tickets.current.applied) return false;
+        tickets.current.applied = ticket;
+        // The mapping table follows the server unless it holds edits that are not saved yet.
+        const before = seeded.current;
+        seeded.current = updated.mapping;
+        setMapping((rows) => (sameMapping(rows, before) ? updated.mapping : rows));
+        setStatus(updated);
+        setPollError("");
+        if (action) setPolled(0);
+        return true;
+      },
+    }),
+    [],
+  );
+  usePollWhileRunning({ status, sync, polled, setPolled, setPollError });
+  const stopped = status.openfigi.state === "running" && polled >= POLL_LIMIT;
   return (
     <>
-      <SettingsForm status={status} apply={setStatus} />
+      <SettingsForm status={status} sync={sync} />
       <MarketReadStatus status={status} />
       <Tabs status={status} />
-      <MappingTable status={status} mapping={mapping} setMapping={setMapping} onSaved={setStatus} />
+      <MappingTable status={status} mapping={mapping} setMapping={setMapping} sync={sync} />
       <Matching status={status} />
-      <OpenFigiSection status={status} apply={setStatus} pollError={pollError} />
-      <Bindings status={status} apply={setStatus} />
+      <OpenFigiSection status={status} sync={sync} pollError={pollError} stopped={stopped} />
+      <Bindings status={status} sync={sync} />
     </>
   );
 }
