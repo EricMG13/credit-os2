@@ -13,3 +13,59 @@ Recorded start: 2026-12-02T20:38:01Z. Controller: cloud session (Opus 5.5). uv 0
 | `uv run python tools/quality_gate.py --checks imports` | 0 | 0 findings |
 
 Reds at base: none. The one skip needs a retained live run folder (`CPOS_RETAINED_DIRECT_RUN`); not a defect, not registered.
+
+## Quality
+
+Stop state: **Blocked (round cap)**. Four find rounds ran (KIND_START `97d8704a2`); fixes for validated High and Medium rows were made after round 4, then regression was run. The kind diff is 796 of 800 lines.
+
+Counts: 22 valid rows (21 from the four rounds, 1 found by the adversary review of a fix); 22 new (none was already in a ledger as an open item); 8 fixed (V4-Q-01, 02, 05, 12, 15, 17, 18, 19). The rest: 6 decision (V4-Q-03, 04, 08, 13, 16, 20), 3 cross-section (V4-Q-06, 07, 14), 3 Low left open (V4-Q-09, 10, 11; only High and Medium are fixed at the round cap), 1 deferred (V4-Q-21), 1 open High for the owner (V4-Q-22). 3 more finder reports were invalid.
+
+### Regression (tree `4179d686a`)
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| section batch 1 (threshold, loop, context cites, cp4c page, batch low, financial workflow, `tests/test_sweep_v4_*.py`) | 0 | 507 passed, 8 deselected, 62 s |
+| section batch 2 (`tests/test_cpos_launch.py`) | 0 | 1140 passed, 1 skipped, 222 s |
+| `uv run python tools/quality_gate.py --checks code --base 930f567` | 0 | 0 findings in 13 changed files, 945 lines in scope |
+| `uv run python tools/quality_gate.py --checks imports` | 0 | 0 findings |
+| all 25 probes, `uv run python` | see below | fixed rows exit 0 |
+
+Probes still exiting 1 match open rows only: q1-execute-cp4-negated-compliance (prints only "The covenant was breached in Q3.", decision V4-Q-03), q1-hostile-cp0-blank-entity (V4-Q-06), q1-hostile-cp0-lone-surrogate (V4-Q-07), q2-data-b-cp4-headroom-precision (V4-Q-09), q2-data-a-snapshot-source-locator (V4-Q-10), q2-operations-envelope-partial-write (V4-Q-11), q3-inventory-spelled-sign-subunit (V4-Q-14), and three probes whose findings were invalid (q2-data-b-cp4-facility-name, q3-hostile-cp3-crossed-quote, q3-execute-cp5-exact-value-rounding).
+
+### Cross-section findings
+
+- V4-Q-06 (Medium): CP-0 blank entity accepted; cause in `readiness.py`, not owned.
+- V4-Q-07 (Medium): lone surrogate in a CP-0 field crashes the envelope write; cause in `execution.py`, not owned.
+- V4-Q-14 (Medium): a spelled sign or sub-unit is lost in display; cause in `display.py`, not owned.
+
+### Owner decisions
+
+- V4-Q-03: should CP-4 prose refuse a passive past-tense status ("The covenant was breached in Q3.")? The probe still reports it. Reversible choice applied: left accepted.
+- V4-Q-04 (High, three fix rounds, `518a1c6cf`, `401ed3269`, `85232a1cc`): round 3 stops a threshold being read through an invisible or unexpected character, but its review found that legitimate grid rows are now refused (for example "3/31/2026 4.50:1.00", "Q4'25 5.00x", "year 1 4.50x"; the label rule at `cp4_legal.py:320`), and that "Year 1 4 50x" is still read as 50. No fourth round. Options: keep round 3 (safer, more refusals), drop the three commits (base behaviour), or authorize a further round. A second item: the review's proposal P-M2 conflicts with an assertion in `tests/test_sweep_v4_threshold_r2.py`, which this sweep may not weaken.
+- V4-Q-22 (High, present at base): the CP-4 step check accepts a quote cut from inside a longer number ("50x" from "4.50x", "5 per cent" from "12.5 per cent"). It was found during the V4-Q-04 round 3 review, after the round cap and with the kind at 796/800 lines, so it is not fixed here. The likely fix is a word-boundary check on the quote's start and end.
+- V4-Q-08: which CP-3 facility term is "latest" when two rows share a date.
+- V4-Q-13: the `call_scale` values have no documented oracle.
+- V4-Q-16: CP-6 requires every thesis point to be challenged; confirm that is the rule.
+- V4-Q-20: decision 0007 (CP-6 caps confidence below High under a restricted CP-5) has no test and no documented source.
+- V4-Q-21 (deferred): the oracle gaps are real, but answer-key row F-V4-29 conflicts with `METHODOLOGY-REVIEW.md` lines 155-156, so the test cannot be written without a ruling.
+
+### Evidence gaps
+
+- `submit_cp2_step`, `submit_cp3_step`, `submit_cp5_step` and `submit_cp6_step` cannot be run offline: no test calls them, the promoted case takes about 110 s, and the pack refuses CP-1A to CP-6. Fixes in those paths are tested at function level only.
+- The effect of the stricter CP-4 screens (V4-Q-02, 04, 05) on live retry rates was not measured, because live calls are not allowed.
+
+### Ledger lines
+
+- V4-Q-01 agent=mx-feature fix-rounds=2 gates-first-pass=y
+- V4-Q-02 agent=mx-feature fix-rounds=1 gates-first-pass=y
+- V4-Q-04 agent=mx-feature,mx-autonomous fix-rounds=3 gates-first-pass=y
+- V4-Q-05 agent=mx-feature fix-rounds=1 gates-first-pass=y
+- V4-Q-12 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
+- V4-Q-15 agent=mx-feature fix-rounds=1 gates-first-pass=y
+- V4-Q-17 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
+- V4-Q-18 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
+- V4-Q-19 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
+
+Plain summary: quality found 22 real problems in the CP-0 to CP-6 engine modules. 8 were fixed with tests first: phrase screens that could be bypassed with invisible characters or negation, CP-1A conclusion wording, shared CP-3 facility names, and missing test oracles. The covenant threshold reader (V4-Q-04) got three rounds and is still not right, so it goes to the owner along with a related High (V4-Q-22) and six other decisions.
+
+Not verified (quality): the fast suite and final-tree checks have not been run yet (they run once at the end); confidence-review, rewrite-tournament, `/sweep` and the pre-merge review were not run by this controller; the GitHub reuse search was skipped (bug fixes only); live model behaviour after the stricter screens was not checked.
