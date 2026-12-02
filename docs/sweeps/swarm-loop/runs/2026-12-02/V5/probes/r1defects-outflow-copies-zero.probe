@@ -1,0 +1,31 @@
+"""Four copies of "outflow shown as -abs(amount)" disagree on a known zero.
+model_interface._observed documents 'a zero keeps its source lexeme, never -0' (comment l.201);
+financial_reconciliation._term (and statement_output, financial_adapter) flip it to Decimal('-0').
+Expected: all copies keep "0.00" (oracle: the documented rule at model_interface.py:201 and
+AGENTS.md 'missing versus zero ... exact amounts'; otherwise code-only internal inconsistency).
+Also measures the copy count: expected 1 shared helper site, actual N."""
+import re, sys, pathlib
+sys.path.insert(0, "tests")
+from decimal import Decimal
+from test_period_reconciliation_pf import _review
+from deploy_vii.model_interface import _observed
+from deploy_vii.financial_reconciliation import _term
+from deploy_vii.financial_contracts import Observation
+from deploy_vii.financial_validation import records
+
+pack, review = _review(pro_forma_facility=False)
+book = review.books[0]
+obs = next(iter(records(book, Observation)))
+zero = obs.model_copy(update={"amount": Decimal("0.00")})
+cell = _observed(zero, book, outflow=True)
+a = str(cell.value)
+b = str(_term("x", zero, outflow=True).amount)
+print(f"model_interface._observed: actual={a} expected=0.00")
+print(f"financial_reconciliation._term: actual={b} expected=0.00")
+sites = []
+for p in sorted(pathlib.Path("src/deploy_vii").glob("*.py")):
+    for n, line in enumerate(p.read_text().splitlines(), 1):
+        if "copy_abs().copy_negate()" in line:
+            sites.append(f"{p.name}:{n}")
+print(f"copy_abs().copy_negate() sites in src/deploy_vii: {len(sites)} {sites} expected 1 helper")
+sys.exit(1 if (a != "0.00" or b != "0.00" or len(sites) > 1) else 0)
