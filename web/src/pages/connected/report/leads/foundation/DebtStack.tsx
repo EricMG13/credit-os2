@@ -3,7 +3,7 @@ import { DataTable, type DataTableColumn } from "@/components/application/table/
 import { MissingValue } from "@/components/gap/MissingValue";
 import { cx } from "@/utils/cx";
 import { displayNumber } from "@/utils/displayNumber";
-import { evidencePath } from "../../../publishedReport";
+import { evidencePath, unitLabel } from "../../../publishedReport";
 import { PublishedSource } from "../../PublishedTrace";
 import { capitalLadder, type LadderFigure, type LadderRow } from "../structureCardData";
 import { FigureTile, GapTile } from "../kit/LeadFrame";
@@ -499,7 +499,7 @@ export function CapitalLadder({ lead }: { lead: LeadProps }) {
     { key: "item", header: "Item", cell: (line) => line.label },
     {
       key: "amount",
-      header: ladder.unit ? `Amount, ${ladder.unit}` : "Amount",
+      header: ladder.unit ? `Amount, ${unitLabel(ladder.unit)}` : "Amount",
       numeric: true,
       cell: figure((line) => line.amount),
     },

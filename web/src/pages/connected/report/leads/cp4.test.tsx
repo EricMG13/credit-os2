@@ -433,11 +433,10 @@ it("draws a dash with the reason for a Not supplied Relationship and marks the c
   const [item] = within(chain).getAllByRole("listitem");
   expect(item?.textContent).toContain("–");
   expect(item?.textContent).not.toContain("terms not read");
-  expect(
-    within(item as HTMLElement)
-      .getAllByRole("button")
-      .some((button) => /terms not read/.test(button.getAttribute("aria-label") ?? "")),
-  ).toBe(true);
+  const [button] = within(item as HTMLElement).getAllByRole("button");
+  if (!button) throw new Error("no gap control");
+  fireEvent.click(button);
+  expect(screen.getAllByText(/terms not read/).length).toBeGreaterThan(0);
   expect(structureSlot(made)?.indicator).toBe("gap");
 });
 
