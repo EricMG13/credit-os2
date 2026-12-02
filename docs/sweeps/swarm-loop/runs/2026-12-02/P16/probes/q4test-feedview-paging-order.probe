@@ -1,0 +1,39 @@
+import sys, tempfile, pathlib
+from datetime import UTC, datetime, timedelta
+from deploy_workflow.signal.feeds import Entry
+from deploy_workflow.signal.feedview import feed, other_sources
+from deploy_workflow.signal.store import add_story, open_db, propose_source, set_source_state
+bad = []
+T = datetime(2026, 11, 13, 9, tzinfo=UTC)
+def mk(n_sources=1):
+    db = open_db(pathlib.Path(tempfile.mkdtemp()))
+    for i in range(n_sources):
+        set_source_state(db, propose_source(db, f"S{i}", "news", f"https://s{i}.org/f", "x"), "approved")
+    return db
+# exactly one full page of 30 -> no next cursor (feed "newest first", paged by cursor)
+db = mk()
+for n in range(30):
+    add_story(db, 1, Entry(f"Alpha story number {n}", f"https://s0.org/{n}", T - timedelta(minutes=n), "s"), T)
+page = feed(db, "u", "latest")
+if len(page.cards) != 30 or page.next_before is not None: bad.append(("exactly 30 stories", len(page.cards), page.next_before))
+# same-minute ties: newest id first, paging by cursor loses and repeats none
+db = mk()
+for n in range(35):
+    add_story(db, 1, Entry(f"Beta story number {n}", f"https://s0.org/b{n}", T, "s"), T)
+p1 = feed(db, "u", "latest"); p2 = feed(db, "u", "latest", before=p1.next_before)
+ids = [c.id for c in p1.cards + p2.cards]
+if ids != sorted(ids, reverse=True) or len(ids) != 35 or len(set(ids)) != 35: bad.append(("tie paging", ids[:5], len(ids)))
+# long search text: only the first 100 characters count
+db = mk()
+add_story(db, 1, Entry("Gamma rates outlook", "https://s0.org/g", T, "s"), T)
+q = "gamma" + " " * 95 + "zzzterm"
+if len(feed(db, "u", "latest", query=q).cards) != 1: bad.append(("query not cut at 100", None))
+# other_sources: first-seen order, not id order
+db = mk(3)
+add_story(db, 1, Entry("Delta bank files annual report", "https://s0.org/d", T, "s"), T)
+add_story(db, 3, Entry("Delta bank files annual report", "https://s2.org/d", T, "s"), T + timedelta(minutes=1))
+add_story(db, 2, Entry("Delta bank files annual report", "https://s1.org/d", T, "s"), T + timedelta(minutes=2))
+sid = feed(db, "u", "latest").cards[0].id
+names = [n for _, n in other_sources(db, sid)]
+if names != ["S2", "S1"]: bad.append(("other_sources order", names))
+print("bad:", bad); sys.exit(1 if bad else 0)

@@ -1,0 +1,30 @@
+import sys
+from deploy_workflow.signal.feeds import parse_feed
+bad = []
+def rss(items):
+    return ("<rss><channel>" + "".join(items) + "</channel></rss>").encode()
+def item(pub="", desc="", link="https://a.org/x", title="T"):
+    return f"<item><title>{title}</title><link>{link}</link><pubDate>{pub}</pubDate><description>{desc}</description></item>"
+# summary boundary (spec 2026-11-13 signal-design: summary cut to 300 chars)
+exact = " ".join(["abcd"] * 60)[:299] + "e"      # 300 chars with spaces
+assert len(exact) == 300
+e = parse_feed(rss([item(desc=exact)]))[0]
+if e.summary != exact: bad.append(("300-char summary altered", len(e.summary)))
+over = exact + "f"
+e = parse_feed(rss([item(desc=over)]))[0]
+if len(e.summary) > 300: bad.append(("301-char summary not cut", len(e.summary)))
+# lowercase pm and 12 am
+e = parse_feed(rss([item(pub="Mon, 02 Nov 2026 10:30 pm +0000")]))[0]
+if (e.published.hour, e.published.minute) != (22, 30): bad.append(("pm", e.published))
+e = parse_feed(rss([item(pub="Mon, 02 Nov 2026 0:30 AM +0000")]))[0]
+if e.published is not None: bad.append(("hour 0 with AM accepted", e.published))
+# upper-case scheme link usable
+if not parse_feed(rss([item(link="HTTP://A.org/x")])): bad.append(("HTTP:// link dropped", None))
+if parse_feed(rss([item(link="https://a.org:0/x")])): bad.append(("port 0 kept", None))
+# Atom category with a bidi override (format char) is not kept (spec issuers-filings-market: control or format character)
+atom = ('<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>T</title><link href="https://a.org/x"/>'
+        '<category term="8-K‮"/></entry></feed>').encode()
+if parse_feed(atom)[0].category is not None: bad.append(("format-char category kept", None))
+atom60 = atom.replace("8-K‮".encode(), ("x" * 60).encode())
+if parse_feed(atom60)[0].category != "x" * 60: bad.append(("60-char category dropped", None))
+print("bad:", bad); sys.exit(1 if bad else 0)

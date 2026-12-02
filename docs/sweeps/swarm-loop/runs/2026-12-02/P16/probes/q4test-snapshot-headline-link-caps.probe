@@ -1,0 +1,26 @@
+import sys, tempfile, pathlib
+from datetime import UTC, datetime, timedelta
+from deploy_workflow.signal import snapshot
+from deploy_workflow.signal.feeds import Entry
+from deploy_workflow.signal.identity import User
+from deploy_workflow.signal.store import open_db, propose_source, set_source_state, add_story
+bad = []
+NOW = datetime(2026, 11, 13, 9, tzinfo=UTC)
+db = open_db(pathlib.Path(tempfile.mkdtemp()))
+set_source_state(db, propose_source(db, "A", "news", "https://a.org/f", "x"), "approved")
+def link(n): return "https://a.org/" + "p" * (n - len("https://a.org/"))
+title500 = ("word " * 100)[:499] + "x"
+assert len(title500) == 500
+add_story(db, 1, Entry(title500, link(2048), NOW - timedelta(minutes=1), "s"), NOW)
+add_story(db, 1, Entry("Second story headline here", link(2049), NOW - timedelta(minutes=2), "s"), NOW)
+add_story(db, 1, Entry("q" * 502, "https://a.org/t", NOW - timedelta(minutes=3), "s"), NOW)
+built = snapshot.build(db, User("Mara L", "writer"), NOW)
+stories = built["scenes"][0]["snapshot"]["feed"]["stories"]
+by = {s["headline"][:8]: s for s in stories}
+a, b = by["word wor"], by["Second s"]
+if a["headline"] != title500: bad.append(("500-char headline altered", len(a["headline"])))
+if a["url"] != link(2048): bad.append(("2048-char link not delivered", a["url"] and len(a["url"])))
+if b["url"] is not None: bad.append(("2049-char link delivered", len(b["url"])))
+c = by["qqqqqqqq"]
+if len(c["headline"]) > 501 or c["headline"] == "q" * 502: bad.append(("501-char headline not cut", len(c["headline"])))
+print("bad:", bad); sys.exit(1 if bad else 0)

@@ -1,0 +1,21 @@
+import sys, tempfile, pathlib
+from deploy_workflow.signal import groups
+from deploy_workflow.signal.groups import GroupError
+from deploy_workflow.signal.identity import User
+from deploy_workflow.signal.store import open_db
+from deploy_workflow.signal.topics import add_topic
+bad = []
+db = open_db(pathlib.Path(tempfile.mkdtemp()))
+W = User("Mara L", "writer")
+g = groups.create_group(db, W, "Desk", "everyone")
+ids = [add_topic(db, f"Topic {n}", [f"kw{n}"], [], "Mara L") for n in range(21)]
+try:
+    got = groups.set_topics(db, W, g, ids[:20])
+    if got != sorted(ids[:20]): bad.append(("20 topics not stored", got))
+except GroupError as e:
+    bad.append(("exactly 20 topics refused", str(e)))
+try:
+    groups.set_topics(db, W, g, ids); bad.append(("21 topics accepted", None))
+except GroupError:
+    pass
+print("bad:", bad); sys.exit(1 if bad else 0)

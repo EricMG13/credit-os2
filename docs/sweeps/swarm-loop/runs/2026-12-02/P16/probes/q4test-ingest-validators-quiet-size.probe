@@ -1,0 +1,38 @@
+import sys, tempfile
+from datetime import UTC, datetime, timedelta
+from deploy_workflow.signal import fetch
+from deploy_workflow.signal.fetch import Fetched, FetchRefused
+from deploy_workflow.signal.ingest import health, run_due, import_feed_bytes
+from deploy_workflow.signal.feeds import FeedError
+from deploy_workflow.signal.store import open_db, propose_source, set_source_state, last_check
+bad = []
+NOW = datetime(2026, 11, 13, 9, tzinfo=UTC)
+import pathlib
+db = open_db(pathlib.Path(tempfile.mkdtemp()))
+s = propose_source(db, "A", "news", "https://a.org/f", "x"); set_source_state(db, s, "approved")
+stamp = (NOW - timedelta(days=7)).strftime("%a, %d %b %Y %H:%M:%S +0000")
+body = f"<rss><channel><item><title>Alpha beta gamma delta</title><link>https://a.org/1</link><pubDate>{stamp}</pubDate></item></channel></rss>".encode()
+calls = []
+def ok(url, e, m): calls.append((e, m)); return Fetched(body, '"e1"', "Mon, 01 Jan 2026 00:00:00 GMT")
+run_due(db, NOW, ok)
+c = last_check(db, s)
+if (c["etag"], c["modified"]) != ('"e1"', "Mon, 01 Jan 2026 00:00:00 GMT"): bad.append(("validators not stored", tuple(c)))
+h = health(db, s, NOW)
+if h.state != "healthy": bad.append(("item exactly 7 days old is not yet quiet", h.state))
+def refuse(url, e, m): raise FetchRefused("no")
+run_due(db, NOW + timedelta(hours=1), refuse)
+c = last_check(db, s)
+if c["ok"] or (c["etag"], c["modified"]) != ('"e1"', "Mon, 01 Jan 2026 00:00:00 GMT"): bad.append(("failed check dropped validators", tuple(c)))
+# size boundary
+pad = b"<!--" + b"x" * (fetch.MAX_BYTES - len(body) - 7) + b"-->"
+exact = body.replace(b"<rss>", b"<rss>" + pad)
+assert len(exact) == fetch.MAX_BYTES, len(exact)
+try:
+    import_feed_bytes(db, s, exact, NOW + timedelta(hours=2))
+except FeedError as e:
+    bad.append(("feed of exactly MAX_BYTES refused", str(e)[:40]))
+try:
+    import_feed_bytes(db, s, exact + b" ", NOW + timedelta(hours=2)); bad.append(("over MAX_BYTES accepted", None))
+except FeedError:
+    pass
+print("bad:", bad); sys.exit(1 if bad else 0)

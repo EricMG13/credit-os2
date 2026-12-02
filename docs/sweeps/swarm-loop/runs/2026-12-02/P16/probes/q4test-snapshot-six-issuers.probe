@@ -1,0 +1,27 @@
+import sys, tempfile, pathlib
+from datetime import UTC, datetime, timedelta
+from deploy_workflow.signal import snapshot, issuers
+from deploy_workflow.signal.issuers import Form
+from deploy_workflow.signal.feeds import Entry
+from deploy_workflow.signal.identity import User
+from deploy_workflow.signal.store import open_db, propose_source, set_source_state, add_story
+bad = []
+NOW = datetime(2026, 11, 13, 9, tzinfo=UTC)
+db = open_db(pathlib.Path(tempfile.mkdtemp()))
+set_source_state(db, propose_source(db, "A", "news", "https://a.org/f", "x"), "approved")
+names = ["Acme", "Borealis", "Cascadia", "Dunmore", "Eastgate", "Fairhaven", "Greystone"]
+for n in names:
+    issuers.add_issuer(db, Form(n), "Mara L")
+def one():
+    from deploy_workflow.signal.store import _write_transaction
+    add_story(db, 1, Entry("Acme Borealis Cascadia Dunmore Eastgate Fairhaven Greystone merge",
+                           "https://a.org/1", NOW - timedelta(minutes=1), "s"), NOW)
+    with _write_transaction(db):
+        sid = db.execute("SELECT id FROM stories").fetchone()[0]
+        issuers.link_story(db, sid)
+one()
+built = snapshot.build(db, User("Mara L", "writer"), NOW, fmt=2)
+st = built["scenes"][0]["snapshot"]["feed"]["stories"][0]
+# spec 2026-11-25-signal-issuers-filings-market.md line 285: a story carries at most 6 issuers
+if len(st["issuers"]) != 6: bad.append(("issuers on a card", len(st["issuers"])))
+print("bad:", bad); sys.exit(1 if bad else 0)

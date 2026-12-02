@@ -1,0 +1,30 @@
+import sys, tempfile, pathlib
+from datetime import UTC, datetime
+from deploy_workflow.signal.feeds import Entry
+from deploy_workflow.signal.store import open_db, propose_source, set_source_state, add_story, StoreError, Conflict
+from deploy_workflow.signal.topics import add_topic, match_story, MAX_TOPICS
+bad = []
+T = datetime(2026, 11, 13, 9, tzinfo=UTC)
+db = open_db(pathlib.Path(tempfile.mkdtemp()))
+# spec 2026-11-25-signal-issuers-filings-market.md line 92: market posts belong to no topic
+from deploy_workflow.signal.store import insert_source, _write_transaction
+with _write_transaction(db): m = insert_source(db, "Market", "market", "https://m.org/f", "x")
+set_source_state(db, m, "approved")
+t = add_topic(db, "Rates", ["yields"], [], "Mara L")
+add_story(db, m, Entry("Gilt yields today", "https://m.org/1", T, "s"), T)
+sid = db.execute("SELECT id FROM stories").fetchone()[0]
+if match_story(db, sid) != []: bad.append(("market post matched a topic", None))
+def refused(fn):
+    try: fn(); return False
+    except (StoreError, Conflict): return True
+db2 = open_db(pathlib.Path(tempfile.mkdtemp()))
+if refused(lambda: add_topic(db2, "n" * 80, ["k" * 60], [], "Mara L")): bad.append(("80-char name / 60-char keyword refused", None))
+if refused(lambda: add_topic(db2, "Twelve", [f"k{i}" for i in range(12)], [], "Mara L")): bad.append(("12 keywords refused", None))
+if not refused(lambda: add_topic(db2, "Thirteen", [f"k{i}" for i in range(13)], [], "Mara L")): bad.append(("13 keywords accepted", None))
+if not refused(lambda: add_topic(db2, "n" * 81, ["a"], [], "Mara L")): bad.append(("81-char name accepted", None))
+for n in range(MAX_TOPICS - 3):
+    add_topic(db2, f"T{n}", ["a"], [], "Mara L")
+try: add_topic(db2, "Last", ["a"], [], "Mara L")
+except Exception as e: bad.append(("topic number 50 refused", str(e)[:40]))
+if not refused(lambda: add_topic(db2, "Over", ["a"], [], "Mara L")): bad.append(("topic 51 accepted", None))
+print("bad:", bad); sys.exit(1 if bad else 0)
