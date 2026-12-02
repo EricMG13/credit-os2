@@ -186,3 +186,21 @@ it("Q-L2: a symbol unit sits against its figure; a word unit has a space", () =>
   expect(screen.getByRole("button", { name: /^revenue: from 5%$/ })).toBeTruthy();
   expect(screen.getByRole("button", { name: "3Y DM: 1 to 9 bps" })).toBeTruthy();
 });
+
+it("S6-C9a: a saved spread range keeps its bounds read-only, described by the RV book note", async () => {
+  draw({ ...NO_FILTERS, ranges: { spread: { min: "100", max: "200" } } });
+  const note = "The RV book has no spread; use 3Y DM.";
+  const dialog = await open(/^3Y spread/);
+  const min = dialog.getByLabelText(/minimum/) as HTMLInputElement;
+  const max = dialog.getByLabelText(/maximum/) as HTMLInputElement;
+  expect(min.value).toBe("100");
+  expect(max.value).toBe("200");
+  expect(min.disabled).toBe(true);
+  expect(max.disabled).toBe(true);
+  expect(dialog.queryByText("An issuer with no figure is not in a range.")).toBeNull();
+  expect(min).toHaveAccessibleDescription(expect.stringContaining(note));
+  expect(max).toHaveAccessibleDescription(expect.stringContaining(note));
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  fireEvent.click(screen.getByRole("button", { name: "Remove filter 3Y spread" }));
+  expect(screen.getByRole("group", { name: "Filters" }).textContent).not.toContain(note);
+});
