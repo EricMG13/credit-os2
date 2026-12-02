@@ -94,4 +94,80 @@ Ledger lines:
 Plain summary: the quality pass fixed 9 of the 12 validated High and Medium problems. The main product fix is that CP-2G no longer publishes net leverage and accessible liquidity for a year whose cash is negative. The CP-8 language guard can no longer be bypassed with spacing or invisible characters, and CP-2H refuses an oversized threshold cleanly. The other six fixes add tests for calculations that previously had none. Three more test gaps have their tests written but held back by the size cap. Eleven low-severity items and four owner decisions remain.
 
 
+### Refactoring: Blocked (round cap)
+
+The kind started at `f666d6d44` and ended with code `ff84b3a06` (records follow to `5302c7b26`). It ran 4 of 4 rounds, all logged in `rounds.md`:
+- R-R1: Ledger reconciliation, Defects, Duplicated truth, Complexity.
+- R-R2: Dead and unreachable code, Boundaries.
+- R-RC (confirm): Defects, Duplicated truth, Complexity.
+- R-R4 (final confirm): Dead and unreachable code, Boundaries.
+
+All six lenses ran, and no lens repeated in consecutive rounds. R-R2 returned no new valid row, but each confirm round did (R-RC: F37; R-R4: F38). The kind therefore stops at the round cap. Refactoring raised no High or Medium row.
+
+Before and after measurements (OWNED files):
+
+| Tool | Before (f666d6d44) | After (ff84b3a06) |
+|---|---|---|
+| `node web/node_modules/jscpd/run-jscpd.js --threshold 3 --format python <owned>` | 11 clones, 114 lines (1.30%) | 10 clones, 106 lines (1.21%) |
+| `uv run ruff check --config tools/ruff-gate.toml <owned>` | 46 (32 E501, 13 PLR0913, 1 PLR0911) | 44 (32 E501, 12 PLR0913, 0 PLR0911) |
+| `uv run python tools/quality_gate.py --checks imports --base 930f567` | 0 | 0 |
+
+Of the ruff-gate drop, only PLR0911 is fixed (F35). The PLR0913 on `_gap_row` already existed; it was suppressed with a documented `# noqa` when F34 touched the line. The signature is unchanged.
+
+Counts (validator rulings):
+- Valid: 4 rows (F34, F35, F37, F38), plus RR1, which was folded into Q02 as residue of its fix.
+- New: 4 (R-R1 2, R-R2 0, R-RC 1, R-R4 1).
+- Fixed: 3 (F34, F35, F37), plus the Q02 residue.
+- Open: F38 (Low; found in round 4 of 4, and the cap fixes High and Medium only).
+- Decision: F36.
+- Cross-section: 4 (RX1, RX2, RB1, RB2).
+- Invalid: 2 (RR4, R4b).
+
+Fixes. All are behaviour-preserving, and each was pinned by a test that passed before the change and was then shown to kill named mutants:
+- **Q02 residue** (`276217e3f`): the cp8 docstring and comments now say "invisible character", not "Cf"; one Cc test case added.
+- **F34** (`cf92cb271`): one `_GAP_FIELDS` tuple feeds the extra_gaps validator, the T7.8 extra rows and `_gap_row`. Validation and rendering can no longer cover different fields.
+- **F35** (`3773ac744`, `ff84b3a06`): `_observation` delegates its ordered refusals to `_observation_refusal`, with the same order and text.
+- **F37** (`e86c3154c`): `THESIS_OPTIONAL` is derived from the Thesis model, so the absence-needs-search rule cannot silently fail open when a field is added.
+
+Reviews:
+- F34, F35 and the residue: mx-precise PASS. Its differential test found 0 mismatches over 1,600 inputs (1,000 `_observation`, 300 validator, 300 T7.8).
+- mx-adversary (the CP-8 checker is a trust boundary) raised no High or Medium. Its differential runs found 0 differences: about 64,000 `validate_ledger`, 6,000 T7.8 seam and 600 end-to-end `decision_ledger`.
+  - Lows left open: the observation tests do not pin the as_of-before-value order or the `_norm` quote.
+  - Info left open: nothing pins `_GAP_FIELDS` against `ExtraGap.model_fields`.
+- F37 and the F35 extra case: mx-precise PASS.
+  - Low: the `is ThesisField` filter would drop a future field typed `ThesisField | None`. The old literal had the same gap for new fields.
+  - Low: the rc-dup probe now passes trivially. The behavioural test is the real check.
+
+Gates on the kind end, with exit codes:
+- section, sweep and CP-module tests: 682 passed, exit 0;
+- `quality_gate.py --checks code --base 930f567`: 0 findings across 15 files and 1,292 lines, exit 0;
+- `--checks imports`: exit 0;
+- kind size: 274 of 800, exit 0.
+
+Probes:
+- exit 0: r1-defects-without-cf-docstring, r1-dup-cp8-gap-fields, r1-complexity-cp8-observation-returns, rc-dup-thesis-optional (trivially, as noted above);
+- exit 1, open, decision or cross-section: r1-dup-run-text-issues, r1-defects-negative-cash-duplicate, r2-bound-*, r2-dead-*, r4-dead-fy-alias;
+- exit 1, invalid: r1-complexity-cp2g-t2h7-branches, r4-dead-validate-entrypoints.
+
+Decision for the owner:
+- **F36:** should the cp2g and cp2h compose-result dataclasses keep their write-only fields (the "Public API" shape the module docstrings attribute to the owner leases; `BreakRow` is named in answer-key row F13)? The reversible default applied is to keep them.
+
+Cross-section items, each repaired outside P04:
+- RX1, RB1: `_run_text_issues` and `_RUN_TEXT` are copied in cp2g, cp2h and cp4c. cpos_forecast, cpos_periods and cpos_facilities reach into 21 cp2g private symbols.
+- RX2: cpos_forecast `NEGATIVE_CASH` copies cp2g `NC_NEGATIVE_CASH`. The repair is `NEGATIVE_CASH = cp2g.NC_NEGATIVE_CASH` in cpos_forecast.
+- RB2: cp8 imports `_with_rules` and `_FORBIDDEN_TEXT` from deploy_vii. The public names belong in deploy_vii.
+
+Ledger lines:
+- Q02-residue agent=mx-feature fix-rounds=0 gates-first-pass=n
+- F34 agent=mx-feature fix-rounds=0 gates-first-pass=n
+- F35 agent=mx-feature fix-rounds=0 gates-first-pass=n
+- F37 agent=mx-feature fix-rounds=0 gates-first-pass=n
+
+Plain summary: the refactoring pass found that P04's three modules were already in reasonable structural shape. No earlier ledger item was still open on them. It fixed three small structural risks in CP-8, all without changing a figure or message:
+- the gap fields were listed in three places;
+- one check had too many exit points;
+- the optional thesis fields were written out by hand.
+
+Several issues reach into other sections' files and are handed to them. One question about keeping unused result fields goes to the owner.
+
 Not verified: everything after the baseline (the sweep is in progress).
