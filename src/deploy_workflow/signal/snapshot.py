@@ -227,7 +227,7 @@ def build(  # noqa: PLR0913 -- the store, viewer and time; keyword-only focus, s
         settings["groups"] = parts.settings_groups
         settings["rules"] = []  # per group now: settings.groups[].rules
         settings["notifications"] = group_view.notifications(db, user)
-        snapshot = {
+        snapshot: Json = {
             "viewer": _viewer(user),
             "channels": channels,
             "feed": feed,
@@ -238,6 +238,9 @@ def build(  # noqa: PLR0913 -- the store, viewer and time; keyword-only focus, s
         }
         key = held.rank.key if held.rank is not None else _unranked
         digestview.place(db, drawn, snapshot, (SHOWN + OLDER, 0), key)  # For you: all in latest
+        if user is not None and not notif.switches(db, user.name)["digest"][0]:
+            for entry in snapshot["channels"]["digests"]:
+                entry["unread"] = False  # "A digest of mine is ready": In Signal off, no rail mark
     built: Json = {"scenes": [{"id": "main", "snapshot": snapshot}]}
     if callable(at):
         built["asOf"] = store._utc_text(now)
