@@ -123,9 +123,8 @@ const focusState = (box) =>
     };
   });
 
-const press = async (page, key, times, gap = 16, stamps = null) => {
+const press = async (page, key, times, gap = 16) => {
   for (let i = 0; i < times; i += 1) {
-    if (stamps) stamps.push(performance.now());
     await page.keyboard.press(key);
     await page.waitForTimeout(gap);
   }
@@ -140,17 +139,18 @@ async function resetFocus(box) {
   await box.focus();
 }
 
-/** Fail, naming the gap, when two consecutive presses were more than 16 ms apart. */
-const checkGaps = (width, id, stamps) => {
-  for (let i = 1; i < stamps.length; i += 1) {
-    const gap = stamps[i] - stamps[i - 1];
-    if (gap > 16)
-      return fail(
-        width,
-        id,
-        `gap between key presses ${String(i)} and ${String(i + 1)} was ${gap.toFixed(1)} ms > 16 ms`,
-      );
-  }
+/**
+ * ArrowRight then Tab back to back; the measured ArrowRight→Tab gap must be ≤ 16 ms (lead's
+ * T5-L1 rule), else the run fails as not exercised.
+ */
+const arrowThenTab = async (page, width, id) => {
+  const t0 = performance.now();
+  await page.keyboard.press("ArrowRight");
+  const t1 = performance.now();
+  await page.keyboard.press("Tab");
+  const gap = t1 - t0;
+  if (gap > 16)
+    fail(width, id, `T5-L1 race not exercised: ArrowRight→Tab gap ${gap.toFixed(1)} ms > 16 ms`);
 };
 
 /** Item 4's pass rule. The box itself is not a hidden cell, so it passes. */
@@ -263,10 +263,9 @@ async function checkWidth(browser, width) {
     for (const tabs of [2, 3]) {
       await item(width, `4 (Tab x${String(tabs)})`, async () => {
         await resetFocus(box);
-        const stamps = [];
-        await press(page, "ArrowRight", 3, 16, stamps);
-        await press(page, "Tab", tabs, 16, stamps);
-        checkGaps(width, `4 (Tab x${String(tabs)})`, stamps);
+        await press(page, "ArrowRight", 2);
+        await arrowThenTab(page, width, `4 (Tab x${String(tabs)})`);
+        await press(page, "Tab", tabs - 1);
         await page.waitForTimeout(1500);
         const s = await focusState(box);
         if (!clearOfPin(s))
@@ -280,15 +279,13 @@ async function checkWidth(browser, width) {
 
     await item(width, "5", async () => {
       await resetFocus(box);
-      const stamps = [];
-      await press(page, "ArrowRight", 3, 16, stamps);
-      await press(page, "Tab", 1, 16, stamps);
+      await press(page, "ArrowRight", 2);
+      await arrowThenTab(page, width, "5");
       let s = await focusState(box);
       for (let i = 0; i < 6 && !(s.cellIndex >= 1 && !s.outside); i += 1) {
-        await press(page, "ArrowRight", 1, 16, stamps);
+        await press(page, "ArrowRight", 1);
         s = await focusState(box);
       }
-      checkGaps(width, "5", stamps);
       if (!(s.cellIndex >= 1 && !s.outside))
         return fail(
           width,
