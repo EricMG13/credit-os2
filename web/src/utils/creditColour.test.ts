@@ -20,7 +20,7 @@ it("uses admin bands where supplied and defaults for the other metrics", () => {
 });
 
 it.each([
-  ["0.000000000001", "text-action"],
+  ["0.000000000001", "text-pastel-blue-ink"], // O-25
   ["(0.01)", "text-worse-mark"],
   ["-0.0", "text-text-secondary"],
   [null, "text-text-secondary"],
