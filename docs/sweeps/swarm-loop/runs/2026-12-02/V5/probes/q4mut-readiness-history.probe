@@ -1,0 +1,96 @@
+"""q4mut probe A: model_readiness quarter checks and statement_history selection
+
+Re-applies each hand mutation in a scratch copy under a temp dir (the repo is never touched) and runs the existing non-slow tests that exercise the module. Exits non-zero while any mutant SURVIVES.
+Expected (oracle: AGENTS.md 'Preserve exact amounts, missing versus zero, quantity family, currency, dates'; docs/rulings/*): every mutant is killed by a failing test.
+"""
+import pathlib, shutil, subprocess, sys, tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[7]
+TESTS = 'tests/test_sparse_model_inputs.py tests/test_statement_history_undated.py tests/test_statement_lines.py tests/test_financial_adapter_pf.py tests/test_chart_period_delivery.py tests/test_cpos_periods.py tests/test_downside_follows_forward_model.py tests/test_pdf_headers_and_compose.py tests/test_financial_workflow.py'.split()
+SLOW = 'tests/test_financial_workflow.py::test_a_missing_basis_date_reads_null_never_python_none_in_the_calculation_register'
+MUTANTS = [
+ [
+  "src/deploy_vii/model_readiness.py",
+  "previous.end_date.toordinal() + 1 != quarter.start_date.toordinal()",
+  "previous.end_date.toordinal() != quarter.start_date.toordinal()",
+  "quarter continuity: a one-day gap/overlap between selected quarters accepted"
+ ],
+ [
+  "src/deploy_vii/model_readiness.py",
+  "not LTM_DAYS[0] <= (end - start).days + 1 <=",
+  "not LTM_DAYS[0] < (end - start).days + 1 <=",
+  "four-quarter window of exactly 364 days refused (lower bound exclusive)"
+ ],
+ [
+  "src/deploy_vii/model_readiness.py",
+  "<= LTM_DAYS[1]\n",
+  "< LTM_DAYS[1]\n",
+  "four-quarter window of exactly 371 days refused (upper bound exclusive)"
+ ],
+ [
+  "src/deploy_vii/model_readiness.py",
+  "!= 4 * prev_year + previous.fiscal_quarter + 1",
+  "!= 4 * prev_year + previous.fiscal_quarter + 2",
+  "fiscal slots must be consecutive: successor offset wrong"
+ ],
+ [
+  "src/deploy_vii/model_readiness.py",
+  "if len(quarters) < 4:",
+  "if len(quarters) < 3:",
+  "three quarters accepted where four complete quarters are required"
+ ],
+ [
+  "src/deploy_vii/statement_history.py",
+  "if len(amounts) > 1 or any(cell.status",
+  "if len(amounts) > 2 or any(cell.status",
+  "two disagreeing same-date amounts no longer block selection"
+ ],
+ [
+  "src/deploy_vii/statement_history.py",
+  "any(cell.status == \"conflicting\" for cell in available)",
+  "all(cell.status == \"conflicting\" for cell in available)",
+  "a conflicting same-date observation no longer blocks selection when another does not conflict"
+ ],
+ [
+  "src/deploy_vii/statement_history.py",
+  "if len(dimensions) > 1:\n        raise ValueError(f\"Statement dimensions vary",
+  "if len(dimensions) > 2:\n        raise ValueError(f\"Statement dimensions vary",
+  "unit/currency/scale varying across periods accepted"
+ ]
+]
+
+def main() -> int:
+    work = pathlib.Path(tempfile.mkdtemp(prefix="v5-q2mut-"))
+    try:
+        for d in ("src", "tests"):
+            shutil.copytree(ROOT / d, work / d, ignore=shutil.ignore_patterns("__pycache__"))
+        for entry in ROOT.iterdir():  # everything else is read-only data: link it
+            if entry.name not in ("src", "tests", ".git", ".venv", "__pycache__"):
+                (work / entry.name).symlink_to(entry)
+        env = {**__import__("os").environ, "PYTHONPATH": str(work / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
+        cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-x", "--deselect", SLOW, "-m",
+               "not live and not browser and not slow", *TESTS]
+        base = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=280)
+        print("unmutated baseline pytest exit", base.returncode)
+        if base.returncode:
+            print(base.stdout[-1500:])
+            return 2
+        survived = 0
+        for i, (rel, old, new, what) in enumerate(MUTANTS):
+            path = work / rel
+            original = path.read_text()
+            assert original.count(old) == 1, (rel, old)
+            path.write_text(original.replace(old, new))
+            run = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=280)
+            if run.returncode == 0:  # fast pass survived: rerun with the one slow test
+                run = subprocess.run([a for a in cmd if a not in ('--deselect', SLOW)], cwd=work, env=env, capture_output=True, text=True, timeout=280)
+            path.write_text(original)
+            status = "KILLED" if run.returncode else "SURVIVED"
+            print(f"mutant {i}: {what}\n  {rel}: {old!r} -> {new!r}\n  tests: {status} (pytest exit {run.returncode}) {run.stdout.strip().splitlines()[-1] if run.stdout.strip() else ''}")
+            survived += run.returncode == 0
+        print(f"survivors: {survived} of {len(MUTANTS)}; expected 0")
+        return 1 if survived else 0
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+sys.exit(main())
