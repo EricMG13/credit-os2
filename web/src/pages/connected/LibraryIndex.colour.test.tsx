@@ -198,6 +198,9 @@ it("draws the Colour key summary as a 32px target in near-black small text", asy
   serve([entry("a", "Alpha", "Food", BETTER_LEVERAGE)], ["a"]);
   render(<ConnectedApp path="/" mode="synthetic" />);
   const summary = (await screen.findByText("Colour key")).closest("summary");
-  expect(summary).toHaveClass("inline-flex", "min-h-8", "items-center", "text-text-small-strong");
+  expect(summary).toHaveClass("min-h-8", "py-[7px]", "text-text-small-strong");
+  expect(summary).not.toHaveClass("inline-flex"); // keeps the disclosure marker (display: list-item)
+  fireEvent.click(summary as HTMLElement);
+  expect(screen.getByLabelText("Tint colours").parentElement).toHaveClass("text-text-small-strong");
   expect(summary).not.toHaveClass("text-[var(--cs-ink-secondary)]");
 });

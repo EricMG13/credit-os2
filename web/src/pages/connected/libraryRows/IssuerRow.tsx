@@ -151,7 +151,7 @@ function Runs({ group }: { group: IssuerGroup }) {
             <time className="cs-num text-text-primary" dateTime={entry.date}>
               {asOfDate(entry.date)}
             </time>
-            <span className="text-text-secondary">{label}</span>
+            <span className="text-text-small-strong">{label}</span>
             {index === 0 && <Badge color="gray">Latest</Badge>}
             {group.entries.length > 1 && entry.id === group.newest.id && (
               <Badge color="brand">Default</Badge>
@@ -230,14 +230,14 @@ function NextEventDetail({
         <time dateTime={isoDay(event.date)} className="cs-num font-medium text-text-primary">
           {asOfDate(event.date)}
         </time>
-        <span className="text-text-secondary">{event.name}</span>
+        <span className="text-text-small-strong">{event.name}</span>
         <PublishedSource href={event.href} name={event.name} linkLabel={`Source for ${event.name}`}>
           View source
         </PublishedSource>
       </p>
-      {event.status && <p className="text-caption text-text-secondary">{event.status}</p>}
+      {event.status && <p className="text-caption text-text-small-strong">{event.status}</p>}
       {event.withinRecordedPeriod && (
-        <p className="text-caption text-text-secondary">{WITHIN_PERIOD}</p>
+        <p className="text-caption text-text-small-strong">{WITHIN_PERIOD}</p>
       )}
       {event.unplaced && (
         <p className="text-caption text-gap-text">
@@ -377,7 +377,7 @@ export function IssuerRow({
             {published && (
               <div className="cs-library-action">
                 {related.length > 0 && (
-                  <span>
+                  <span className="text-text-small-strong">
                     {isIssuerAssessment(published) ? "Standard assessment" : "Selected report"}
                   </span>
                 )}
@@ -494,11 +494,11 @@ export function IssuerRow({
                         >
                           {asOfDate(next.event.date)}
                         </time>
-                        <span className="text-[var(--cs-ink-secondary)]">{next.event.name}</span>
+                        <span className="text-text-small-strong">{next.event.name}</span>
                       </p>
                     )}
                     {"event" in next && next.event.withinRecordedPeriod && (
-                      <span className="text-caption text-text-secondary">{WITHIN_PERIOD}</span>
+                      <span className="text-caption text-text-small-strong">{WITHIN_PERIOD}</span>
                     )}
                     {"event" in next && next.event.unplaced && (
                       <span className="text-caption text-gap-text">{UNPLACED}</span>

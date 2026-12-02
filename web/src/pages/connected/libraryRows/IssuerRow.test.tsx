@@ -555,6 +555,9 @@ it("renders primary and same-day collapsed related links with WCAG Label-in-Name
     "Open Deep · 31 Dec 2025 — Atlas Components, Deep credit assessment, 31 December 2025",
   );
 
+  expect(screen.getByText(/^(Standard assessment|Selected report)$/)).toHaveClass(
+    "text-text-small-strong",
+  );
   const relatedList = screen.getByRole("list", { name: "Other reports, Atlas Components" });
   const relatedLinks = within(relatedList).getAllByRole("link");
   expect(relatedLinks).toHaveLength(3);

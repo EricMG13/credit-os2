@@ -136,7 +136,7 @@ export function useFigureTrace(catalogue: CatalogueRun, load: LoadSnapshot) {
     <>
       {statusMessage && (
         <div className="border-t border-[var(--cs-border)] px-3.5 py-2">
-          <p role="status" className="text-caption text-text-secondary">
+          <p role="status" className="text-caption text-text-small-strong">
             {statusMessage}
           </p>
         </div>
