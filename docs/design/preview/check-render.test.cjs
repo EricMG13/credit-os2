@@ -84,14 +84,18 @@ test("3. visible 20x20 button fails", async () => {
 });
 
 test("4. 20x20 tabindex=-1 button without aria-hidden still fails", async () => {
-  const failures = await targetFailures(`<button tabindex="-1" style="${SMALL}">Go</button>`);
+  const failures = await targetFailures(
+    `<button tabindex="-1" style="${SMALL}">Go</button>`,
+  );
   assert.equal(failures.length, 1, failures.join("\n"));
   assert.match(failures[0], /target under 32px \(20x20\)/);
 });
 
 test("5. visible 40x40 button passes", async () => {
   assert.deepEqual(
-    await targetFailures(`<button style="width:40px;height:40px;padding:0;border:0">Go</button>`),
+    await targetFailures(
+      `<button style="width:40px;height:40px;padding:0;border:0">Go</button>`,
+    ),
     [],
   );
 });
