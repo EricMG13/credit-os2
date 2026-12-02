@@ -6,6 +6,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { containsReference, evidencePath, type OutputEntry } from "../../../publishedReport";
+import { expectNote, openSources, sourceControls } from "../fixtures/sourceNote";
 import { cp1Entry, distressedCp1Entry, leadProps, relativeValueCp1Entry } from "../fixtures/load";
 import { dropTable, edited, setLabelled, threePeriodCp1 } from "../fixtures/mutations";
 import { CashLadderTile } from "./CashLadder";
@@ -123,7 +124,8 @@ describe("cash ladder: the accepted CP-1, FY2024 bars and FY2023 beneath", () =>
     const { tile } = draw(cp1Entry());
     expect(within(tile).getByRole("heading", { level: 3 }).textContent).toBe("Cash conversion");
     expect(tile.textContent).toContain("Cash conversion · $m, FY2024; FY2023 beneath");
-    expect(within(tile).getByRole("link", { name: /Source for cash conversion/ })).toBeTruthy();
+    // G-8: with notes, the one source control is a button that opens them.
+    expect(sourceControls(tile)).toHaveLength(1);
   });
 
   it("draws each stated level from zero and each deduction from the bar above it, as written", () => {
@@ -182,9 +184,8 @@ describe("cash ladder: the accepted CP-1, FY2024 bars and FY2023 beneath", () =>
   it("says where the stated levels do not follow from the steps above, with no number", () => {
     const { tile } = draw(cp1Entry());
     // Hand: taxes end at 2,476 (4,173 − 1,158 − 539) and cash from operations is stated 2,045.
-    expect(tile.textContent).toContain(
-      "Levels as stated; the steps between them are not all stated.",
-    );
+    // G-8: the note is read from the source control, not under the figure.
+    expectNote(tile, "Levels as stated; the steps between them are not all stated.");
     expect(tile.textContent).not.toMatch(/431|plug/);
   });
 
@@ -367,7 +368,8 @@ describe("cash ladder: other real handoffs and mutations", () => {
     });
     const { tile, all } = draw(entry);
     expect(tile.textContent).toContain("Cash conversion · $m, FY2024; FY2023 beneath");
-    expect(within(tile).getByRole("link", { name: /Source for cash conversion/ })).toHaveAttribute(
+    // G-8: the source control is a button; the Evidence link is in its dialog.
+    expect(openSources(tile).getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
       "href",
       evidencePath("run", entry, 71),
     );
@@ -437,7 +439,8 @@ describe("cash ladder: other real handoffs and mutations", () => {
     expect(dcf?.steps.find((step) => step.key === "afterDistributions")?.line).toBe(72);
     expect(dcf?.line).toBe(72);
     const { tile } = draw(dcfMetric);
-    expect(within(tile).getByRole("link", { name: /Source for cash conversion/ })).toHaveAttribute(
+    // G-8: the source control is a button; the Evidence link is in its dialog.
+    expect(openSources(tile).getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
       "href",
       evidencePath("run", dcfMetric, 72),
     );
