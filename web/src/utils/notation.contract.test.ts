@@ -147,6 +147,27 @@ export const NOT_DISPLAY: readonly Exemption[] = [
     reason: "CSS `left` length of a mark (style={{ left: share(...) }})",
   },
   {
+    file: `${D}report/BreakPoints.tsx`,
+    pattern: "hand-written missing marker",
+    code: '.map(({ label, text, value }) => `${label} ${value === null ? text || "not stated" : text}`)',
+    reason:
+      "the ladder's accessible name (role=img aria-label; the list is aria-hidden): words read aloud, not a drawn figure; the drawn cell uses displayNumber(null) (review M3)",
+  },
+  {
+    file: `${D}report/overview/structureData.ts`,
+    pattern: "period label built by hand",
+    code: "const prefix = yearPrefix(first.label, first.year);",
+    reason:
+      "a gap slot's written period key, kept in the module's form so it matches its written neighbours and compares by plain equality (§1.1: comparisons of periods unchanged; review M2)",
+  },
+  {
+    file: `${D}visuals/ForecastStatement.tsx`,
+    pattern: "period label built by hand",
+    code: "period: `FY${String(year)}E`,",
+    reason:
+      "the made-up column key in written form, compared by plain equality; the drawn message passes it through periodLabel (review M2)",
+  },
+  {
     file: `${D}report/overview/markLayout.ts`,
     pattern: "toLocaleString",
     code: '`${tick.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}${suffix}`;',
