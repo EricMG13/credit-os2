@@ -1362,6 +1362,7 @@ class Desk:
     def _write_catalog(self, table: str, rows: list[tuple[object, ...]]) -> None:
         """Replace one admin table whole and raise `catalog_version`, in one transaction."""
         delete, insert = _CATALOG_STATEMENTS[table]
+        # P-12: an explicit admin write may create the store; reads, polls and status never do.
         with self._lock, closing(self._connect()) as db, _transaction(db, "BEGIN IMMEDIATE"):
             db.execute(delete)
             db.executemany(insert, rows)
@@ -1374,6 +1375,7 @@ class Desk:
         nothing stored only raises the version. The key is matched exactly (`_stored_key`); a
         refused key, or a store with no state row, changes nothing."""
         key = _stored_key(issuer)
+        # P-12: an explicit admin write may create the store; reads, polls and status never do.
         with self._lock, closing(self._connect()) as db, _transaction(db, "BEGIN IMMEDIATE"):
             db.execute("DELETE FROM identifiers WHERE issuer = ?", (key,))
             db.execute("DELETE FROM name_inputs WHERE issuer = ?", (key,))
@@ -1392,6 +1394,7 @@ class Desk:
         if type(enabled) is not bool:
             raise MarketFileError("The OpenFIGI switch must be true or false.")
         with self._lock:
+            # P-12: an explicit admin write may create the store; reads, polls and status never do.
             with closing(self._connect()) as db, _transaction(db, "BEGIN IMMEDIATE"):
                 db.execute("UPDATE state SET openfigi = ? WHERE id = 1", (int(enabled),))
             if not enabled and self._check_stop is not None:
