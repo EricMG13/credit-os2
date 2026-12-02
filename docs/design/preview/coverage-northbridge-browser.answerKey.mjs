@@ -3,7 +3,7 @@
 // Source: .superpowers/sdd/s6-coverage/phase-c-plan.md section 8.1 and section 6.1's K-N-B row.
 // The controller's key: an implementer never edits it.
 //
-//   item 1   Grid, row 1: Northbridge's figures and changes in the thirteen default columns
+//   item 1   Grid, row 1: Northbridge's figures and changes in the fifteen default columns (re-keyed at C6 (§3.5))
 //            (CP-1.md:190-193, :208-211; S6-Q29; C-O18; PC-Q18).        FAILS today (no such headings).
 //   item 2   PIN, passes today (L1): after "Open Northbridge Synthetic Group panel" the panel says
 //            "Fewer than three issuers have a figure; no quartiles." and draws no quartile mark.
@@ -62,12 +62,14 @@ const WIDTHS = [1440, 1280, 1024];
 const NAME = "Northbridge Synthetic Group";
 // The reason the typed CP-1 fact states for secured leverage (proof/handoffs/CP-1.md:192, :210).
 const REASON = "debt stack gives cumulative leverage by instrument";
-// Plan 3.1: the thirteen default headings in order (Part 1; the real reply carries every field).
+// Re-keyed at C6 (§3.5), shared by items 1, 3a and 4-9: 3.5 and tests/.../columnChooser.answerKey.test.ts:14-28: the fifteen default headings in order.
 const HEADINGS = [
   "Issuer",
-  "Sector",
+  "L1/L2",
   "Composite rating",
   "3Y DM",
+  "Δ 1M",
+  "YTM",
   "Net lev",
   "Δ Net lev YoY",
   "Total lev",
@@ -429,24 +431,6 @@ const MAPPING = [
   { tab: "telecoms", l1: "Communications", l2: "Telecommunications" },
 ];
 const GAP = 16;
-// 3.5 and tests/.../columnChooser.answerKey.test.ts:14-28: the fifteen default headings in order.
-const HEADINGS_15 = [
-  "Issuer",
-  "L1/L2",
-  "Composite rating",
-  "3Y DM",
-  "Δ 1M",
-  "YTM",
-  "Net lev",
-  "Δ Net lev YoY",
-  "Total lev",
-  "Δ Total lev YoY",
-  "Secured lev",
-  "Δ Secured lev YoY",
-  "Int cover",
-  "Δ Int cover YoY",
-  "News",
-];
 const NO_CURRENCY =
   "The RV book states no currency for this instrument, so it joins no market group."; // 3.10 point 3
 const NO_3Y = "No 3–5 year instrument for this issuer."; // 8.2 item 5 (C-S4-3)
@@ -757,7 +741,7 @@ async function item4(browser) {
     await checkReadLine(page, width, "4", reply.market.readAt);
     await shown(page, width, "4");
     const { row, at } = await rowCells(box, width, "4");
-    for (const h of HEADINGS_15)
+    for (const h of HEADINGS)
       if (!row.headings.includes(h))
         fail(
           width,
