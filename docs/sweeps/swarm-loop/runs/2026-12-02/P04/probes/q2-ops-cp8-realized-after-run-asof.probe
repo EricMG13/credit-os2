@@ -1,0 +1,19 @@
+"""CP-8 _Checker never reads Upstream.as_of: a realized observation dated after the run's as-of
+date is accepted, while the module labels the run 'Run as of <as_of>' (code-only)."""
+import sys
+from datetime import date
+from deploy_workflow.owners import cp8
+
+up = cp8.Upstream(as_of=date(2024, 9, 30), authority={}, cp6=None)
+c = object.__new__(cp8._Checker)
+c.found = []
+c.decision_date = date(2024, 1, 1)
+c.authority = {}
+quote = "Loan bid 98.50 as of January 5, 2031"
+obs = cp8.ObservationEntry(side="realized", metric="loan_bid", value_text="98.50",
+    as_of_text="January 5, 2031", quote=cp8.QuoteRef(source_id="s", locator="p1", quote=quote))
+c._observation_source = lambda path, o: []
+c._page = lambda ref: quote
+issues = c._observation("observations[0]", obs)
+print("run as_of", up.as_of, "| realized as_of January 5, 2031 | issues:", issues)
+sys.exit(1 if issues == [] else 0)

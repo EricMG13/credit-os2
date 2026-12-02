@@ -1,0 +1,34 @@
+"""CP-2H T2R.5 'Tightest year' picks the earliest of years whose ROUNDED (2 dp) headrooms tie,
+although the exact headrooms differ. Exit 1 while the tightest year is the earlier, looser year."""
+import sys
+from decimal import Decimal as D
+from types import SimpleNamespace
+from unittest import mock
+
+from deploy_vii.contracts import Fact
+from deploy_workflow.owners import cp2h as h
+from deploy_workflow.owners.period_basis import DEFAULT_BASIS as basis
+
+calls = []
+class Book:
+    def number(self, at, label, value, *a, **k): calls.append(("number", at, value))
+    def text(self, at, label, value, *a, **k): calls.append(("text", at, value))
+    def unsettled(self, *a, **k): calls.append(("unsettled", a[0]))
+    def missing_text(self, *a, **k): calls.append(("missing_text", a[0]))
+    def row(self, *a, **k): pass
+
+def fact(row, amount):
+    return Fact(fact_id=f"T2H.6.{row}.fcf_to_debt", label="x", table_id="T2H.6", row_id=row,
+                field="fcf_to_debt", amount=amount, unit="PERCENT", period=basis.ltm_period,
+                value_class="calculated")
+# Below 5%: FY1 metric 6.004% (headroom 1.004pp exact), FY2 6.001% (1.001pp, tighter), FY3 9%
+amounts = {h.CASE_ROWS["base"][0]: D("0.06004"), h.CASE_ROWS["base"][1]: D("0.06001"),
+           h.CASE_ROWS["base"][2]: D("0.09")}
+up = SimpleNamespace(basis=basis, cp2g=SimpleNamespace(fact=lambda row, field: fact(row, amounts[row])))
+term = h.TriggerTerm("Alder", "Downgrade", "FCF to debt", "Below", "5.0%", D("0.05"), "line")
+metric = h.Metric("fcf_to_debt", "percent", "fcf_to_debt")
+out = h._forward(Book(), up, h._Test("t01", term, metric), "base")
+print("rounded headrooms:", out.headroom)
+year = [c for c in calls if c[1][-1] == "tightest_year"][0][2]
+print("tightest year reported:", year, "(exact tightest is", basis.year_labels[1] + ")")
+sys.exit(1 if year != basis.year_labels[1] else 0)
