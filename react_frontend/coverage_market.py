@@ -16,6 +16,9 @@ from typing import Any
 from deploy_vii.inputs.portfolio_export import Cell, read_date
 from deploy_workflow.market_file import MarketIssuer, MarketRow, match_market_rows
 from deploy_workflow.owners.cp2h import COMBINED_SCALE
+from deploy_workflow.rv_book import Block, RvValue
+from deploy_workflow.rv_matching import match_issuers
+from react_frontend.market import Snapshot, _tab_sector, rv_issuers, tab_stale
 
 NR = "NR"
 RUN_START = "entered at run start"
@@ -208,6 +211,104 @@ def _senior(
 
 
 NOT_READ = "context not read"
+NO_BOOK_READ = "no RV book read"
+MARKET_OFF = "market data off"
+_UNCLASSIFIED = "Unclassified"
+
+
+def value_token(value: RvValue) -> dict[str, Any]:
+    """One RV-book cell as the reply sends it: supplied `{text, kind}` (a number as an exact
+    plain decimal, a date as ISO), else `{missing: true}` with the cell's error token if it held
+    one. A supplied zero is `"0"`; no unit is added (section 3.5)."""
+    found = value.value
+    if found is None:
+        return {"missing": True, "token": value.token} if value.token else {"missing": True}
+    if isinstance(found, Decimal):
+        return {"text": format(found, "f"), "kind": "number"}
+    if isinstance(found, date):
+        return {"text": found.isoformat(), "kind": "date"}
+    return {"text": found, "kind": "text"}
+
+
+def _unclassified(reason: str) -> dict[str, Any]:
+    return {
+        "l1": _UNCLASSIFIED,
+        "l2": None,
+        "l3": None,
+        "subGroup": None,
+        "source": "none",
+        "reason": reason,
+    }
+
+
+def issuer_sectors(
+    snapshot: Snapshot | None, identities: Sequence[MarketIssuer]
+) -> dict[str, dict[str, Any]]:
+    """`market.sectors`: one entry per identity key, the same for Library and Coverage.
+
+    No desk (`snapshot` None) is `Unclassified`, "market data off"; a desk that has read no book
+    is "no RV book read"; otherwise the RV matching decides, with its own reason for an issuer
+    left unmatched. The match uses the snapshot's aliases and tab mapping, not stored FIGIs
+    (the snapshot holds none). A key whose text cannot be encoded is left out of matching and so
+    out of the result (logged by `rv_issuers`)."""
+    issuers = rv_issuers(identities)
+    if snapshot is None:
+        return {issuer.key: _unclassified(MARKET_OFF) for issuer in issuers}
+    if snapshot.book is None:
+        return {issuer.key: _unclassified(NO_BOOK_READ) for issuer in issuers}
+    found = match_issuers(snapshot.book.rows(), issuers, snapshot.aliases, snapshot.mapping)
+    return {
+        key: {
+            "l1": match.sector.l1,
+            "l2": match.sector.l2,
+            "l3": match.sector.l3,
+            "subGroup": match.sector.sub_group,
+            "source": match.sector.source,
+            "reason": match.reason,
+        }
+        for key, match in found.issuers.items()
+    }
+
+
+def _block(block: Block) -> dict[str, Any]:
+    return {
+        "tab": block.tab,
+        "line": block.line,
+        "columns": list(block.columns),
+        "headers": dict(block.headers),
+        "missing": list(block.missing),
+        "rows": [{name: value_token(cell) for name, cell in row.items()} for row in block.rows],
+    }
+
+
+def _tabs(snapshot: Snapshot) -> list[dict[str, Any]]:
+    """The tabs holding rows, each with its own stale mark and read time."""
+    held = () if snapshot.book is None else snapshot.book.tabs
+    return [
+        {
+            "tab": tab.tab,
+            "readAt": tab.rows_read_at.isoformat() if tab.rows_read_at else None,
+            "stale": tab_stale(snapshot, tab.tab),
+            "headers": dict(tab.headers),
+            "sector": _tab_sector(snapshot, tab.tab),
+        }
+        for tab in held
+        if tab.rows
+    ]
+
+
+def _averages(snapshot: Snapshot) -> list[dict[str, Any]]:
+    held = () if snapshot.book is None else snapshot.book.tabs
+    return [
+        {**_block(block), "sector": _tab_sector(snapshot, block.tab)}
+        for tab in held
+        for block in tab.sector_averages
+    ]
+
+
+def _statistics(snapshot: Snapshot) -> list[dict[str, Any]]:
+    held = () if snapshot.book is None else snapshot.book.tabs
+    return [_block(block) for tab in held for block in tab.index_statistics]
 
 
 def _issuer_rating(
@@ -273,6 +374,11 @@ def market_reply(
     return {
         "readAt": snapshot.read_at,
         "stale": snapshot.stale,
+        "lastError": snapshot.last_error,
+        "sectors": issuer_sectors(snapshot, identities),
+        "tabs": _tabs(snapshot),
+        "sectorAverages": _averages(snapshot),
+        "indexStatistics": _statistics(snapshot),
         "bands": {key: list(value) for key, value in bands.items()},
         "instruments": flat,
         "issuers": {
