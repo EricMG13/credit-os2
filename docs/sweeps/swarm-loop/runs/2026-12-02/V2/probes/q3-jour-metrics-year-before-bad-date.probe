@@ -1,0 +1,39 @@
+"""model.periods/_cells/debt read an end date through registers.iso_date (a non-YYYY-MM-DD end is
+"none": periods._anchor, _cells.opening_date), so historical_columns and account_frame accept a
+column whose end_date is not an ISO date and carry on. metrics._year_before alone calls
+date.fromisoformat directly, so metric_frame of the same columns raises ValueError.
+Run from the repo root: uv run python RUN/probes/q3-jour-metrics-year-before-bad-date.probe
+Exits non-zero while metric_frame raises on columns the earlier stages built."""
+import pathlib
+import sys
+from decimal import Decimal
+
+sys.path.insert(0, str(pathlib.Path.cwd() / "src"))
+
+from deploy_vii.model import history, metrics, statements
+from deploy_vii.model.frame import SourceRef
+from deploy_vii.model.registers import AccountRow, Cp1Registers, PeriodRow
+
+src = SourceRef("S1", "p1", "x")
+periods = (
+    PeriodRow("Q1_24", "2024", "Q1", "QUARTER", "2024-01-01", "2024-03-31", 91, "USD", "MILLIONS", ()),
+    PeriodRow("Q1_25", "2025", "Q1", "QUARTER", "2025-01-01", "not a date", 90, "USD", "MILLIONS", ()),
+)
+rows = tuple(AccountRow("revenue", p.period_id, Decimal(10), "VERIFIED", src) for p in periods)
+regs = Cp1Registers(periods, rows, (), (), (), (), (), "USD", "MILLIONS")
+try:
+    cols = history.historical_columns(regs)
+    acc = history.account_frame(regs, cols)
+    lf = history.ltm_frames(regs, cols)
+    rc = history.ltm_columns(regs, cols)
+    frame = statements.statement_frame(acc, cols, regs)
+    rolling = statements.statement_frame(lf, rc, regs)
+except Exception as error:  # earlier stages must not be the failing ones
+    print(f"earlier stage raised (probe invalid): {error!r}")
+    sys.exit(2)
+try:
+    metrics.metric_frame(cols, frame, rolling)
+except ValueError as error:
+    print(f"metric_frame raised {error!r} on a column whose end_date the earlier stages accepted")
+    sys.exit(1)
+print("ok")
