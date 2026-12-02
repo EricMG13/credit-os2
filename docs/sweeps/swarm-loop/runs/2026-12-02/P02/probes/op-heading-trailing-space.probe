@@ -1,0 +1,19 @@
+"""A `### T4.4 Income statement  ` heading with trailing spaces is read as absent, while
+`## Findings  ` with trailing spaces is accepted (cpos_cp1_statements._findings uses rstrip,
+_table uses exact lines.index). Oracle: CommonMark ATX headings ignore trailing whitespace."""
+import sys
+from deploy_workflow.owners.cpos_cp1_check import cp1_issues
+
+def doc(tail):
+    return ("## Findings\n\n### T4.4 Income statement" + tail + "\n\n"
+            "| Line item | FY2024 | Unit | Basis | Source |\n|---|---|---|---|---|\n"
+            "| EBITDA (Reported) | 10 | USD millions | x | y |\n")
+
+def missing(text):
+    return any("T4.4 Income statement" in i and "missing" in i.lower() or "`T4.4 Income statement`" in i
+               for i in cp1_issues(text))
+
+exact, spaced = missing(doc("")), missing(doc("  "))
+print("heading exact -> reported missing:", exact)
+print("heading with two trailing spaces -> reported missing:", spaced, "(expected same as exact)")
+sys.exit(1 if exact != spaced else 0)
