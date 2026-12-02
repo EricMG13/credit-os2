@@ -347,9 +347,22 @@ export function clearanceGap(entry: OutputEntry) {
   return value.kind === "gap" ? { line: status.line, reason: saidText(value) } : null;
 }
 
-/** A clause stating a severity count ("Critical Issues: 1.", "Material Issues: 1 (covenant);"): module-written, never drawn (O-6). */
-const COUNT_CLAUSE =
-  /(?<=^|\.\s+|;\s*)(?:critical|material|minor|scope[- ]limit)(?:\s+(?:issues?|gaps?))?\s*:\s*(?:\d+|none|zero|one|two|three|four|five|six|seven|eight|nine|ten)\s*(?:\([^()]*\))?\s*(?:[.;](?!\d)|$)\s*/gi;
+/** One count: "Critical Issues: 1" plus its own parenthetical (one nested level). */
+const COUNT =
+  "(?:critical|material|minor|scope[- ]limit)(?:\\s+(?:issues?|gaps?))?\\s*:\\s*(?:\\d+|none|zero|one|two|three|four|five|six|seven|eight|nine|ten)(?:\\s*\\((?:[^()]|\\([^()]*\\))*\\))?";
+/** Counts joined by commas, bare or wholly wrapped in one bracket pair. */
+const COUNTS = `${COUNT}(?:\\s*,\\s*${COUNT})*`;
+
+/**
+ * A clause stating severity counts ("Critical Issues: 1.", "Material Issues: 1 (covenant);",
+ * "Critical Issues: 1, Material Issues: 2.", "(Critical Issues: 1 (blocking))"): module-written, never drawn (O-6).
+ * A bracketed clause ends at its closing bracket. A bare one ends at "." or ";" not followed by a digit, so "1.5x" and "1.2025" stay whole: a digit after the
+ * point cannot be told from a decimal, and an unread figure is kept rather than guessed.
+ */
+const COUNT_CLAUSE = new RegExp(
+  `(?<=^|\\.\\s+|;\\s*)(?:\\(\\s*${COUNTS}\\s*\\)\\s*(?:[.;](?!\\d))?|${COUNTS}\\s*(?:[.;](?!\\d)|$))\\s*`,
+  "gi",
+);
 
 /** The module's words after its status with each count clause cut out by span; every other character as written. */
 export function withoutCounts(clauses: string) {
