@@ -1,0 +1,82 @@
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import type { Coverage } from "../coverageData";
+import { SidePanel } from "./SidePanel";
+import { groupOf, rowsOf, type Reply } from "./model";
+import { build, fact, NET, type Rating } from "./replyFixture";
+
+afterEach(cleanup);
+
+function panel(data: Reply, depth: "compact" | "detailed", key = "a", onClose = vi.fn()) {
+  const group = groupOf(data.periodGroups, null);
+  if (!group) throw new Error("no group");
+  const rows = rowsOf(data, group);
+  const row = rows.find((item) => item.issuer.key === key);
+  if (!row) throw new Error("no row");
+  return render(<SidePanel data={data} group={group} rows={rows} row={row} onClose={onClose} depth={depth} />);
+}
+
+const news: NonNullable<Coverage["news"]> = {
+  a: {
+    count7d: 1,
+    flag: null,
+    latest: { headline: "A story", date: "2026-11-30" },
+    stories: [{ headline: "A story", date: "2026-11-30", kind: "news", id: 1 }],
+    channel: "/issuer/a",
+  },
+};
+
+describe("SidePanel", () => {
+  it("draws quartile marks for an issuer in a cohort of three", () => {
+    const data = build(
+      ["a", "b", "c"],
+      [fact("a", NET, "2.00", "x"), fact("b", NET, "3.00", "x"), fact("c", NET, "4.00", "x")],
+    );
+    const { container } = panel(data, "compact");
+    expect(container.querySelector(".cs-cov-quartile")).not.toBeNull();
+    expect(screen.getByText(/3 issuers, computed/)).toBeTruthy();
+  });
+
+  it("the Signal link and the news-error words are in Detailed only (S6-Q15, R16 findings 2 and 4)", () => {
+    const withNews = { ...build(["a"], []), news };
+    panel(withNews, "compact");
+    expect(screen.queryByRole("link", { name: "Open the Signal channel" })).toBeNull();
+    cleanup();
+    panel(withNews, "detailed");
+    expect(screen.getByRole("link", { name: "Open the Signal channel" })).toHaveAttribute("href", "/signal/issuer/a");
+    expect(screen.getByText("A story", { exact: false })).toBeTruthy();
+    cleanup();
+    panel({ ...build(["a"], []), newsError: "news unavailable" }, "detailed");
+    expect(within(screen.getByRole("region", { name: "Latest stories" })).getByText("news unavailable")).toBeTruthy();
+  });
+
+  it("Detailed Ratings say there is no agency rating where none is written", () => {
+    panel(build(["a"], []), "detailed");
+    expect(within(screen.getByRole("region", { name: "Ratings" })).getByText(/No agency rating/)).toBeTruthy();
+  });
+
+  it("Detailed Ratings draw a written composite", () => {
+    const rating: Rating = { composite: "B+", bucket: "B", source: null, instrument: null, agencies: [], unmapped: [] };
+    panel(build(["a"], [], { ratings: { a: rating } }), "detailed");
+    expect(within(screen.getByRole("region", { name: "Ratings" })).getByText("B+")).toBeTruthy();
+  });
+
+  it("an issuer with no run draws its name as text, with no report link", () => {
+    const data = build(["a"], []);
+    const bare: Reply = { ...data, issuers: data.issuers.map((item) => ({ ...item, runs: [] })) };
+    const group = groupOf(bare.periodGroups, null);
+    if (!group) throw new Error("no group");
+    const rows = rowsOf(bare, group);
+    const row = rows[0];
+    if (!row) throw new Error("no row");
+    render(<SidePanel data={bare} group={group} rows={rows} row={row} onClose={vi.fn()} />);
+    expect(screen.getByRole("heading", { level: 3, name: "Issuer A" }).querySelector("a")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Open report" })).toBeNull();
+  });
+
+  it("Close panel calls onClose once", () => {
+    const onClose = vi.fn();
+    panel(build(["a"], []), "compact", "a", onClose);
+    fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
