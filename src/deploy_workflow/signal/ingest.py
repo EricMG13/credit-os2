@@ -117,7 +117,9 @@ def _check_source(db: sqlite3.Connection, source: sqlite3.Row, now: datetime, pl
     try:
         fetched = plan.fetch(source["url"], etag, modified)
         if fetched.body is None:
-            return Check(now, True, "not modified", etag, modified, 0)
+            return Check(
+                now, True, "not modified", fetched.etag or etag, fetched.modified or modified, 0
+            )
         parsed = parse(fetched.body)
         entries = [plan.shape(entry) for entry in parsed.entries]
     except (FetchRefused, FeedError) as error:
