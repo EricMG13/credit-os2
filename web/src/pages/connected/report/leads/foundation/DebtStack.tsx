@@ -1,4 +1,11 @@
+import type { ReactNode } from "react";
+import { DataTable, type DataTableColumn } from "@/components/application/table/data-table";
+import { MissingValue } from "@/components/gap/MissingValue";
 import { cx } from "@/utils/cx";
+import { displayNumber } from "@/utils/displayNumber";
+import { evidencePath } from "../../../publishedReport";
+import { PublishedSource } from "../../PublishedTrace";
+import { capitalLadder, type LadderFigure, type LadderRow } from "../structureCardData";
 import { FigureTile, GapTile } from "../kit/LeadFrame";
 import { GapSlot, LINE, Measured, SIZE } from "../kit/marks";
 import { Legend, type LegendEntry } from "../kit/marks/Legend";
@@ -11,7 +18,7 @@ import {
   type StackLayout,
   type StackSegment,
 } from "./debtStackGeometry";
-import { debtStack, figureGap, type DebtStack } from "./foundationData";
+import { capitalStructure, debtStack, figureGap, type DebtStack } from "./foundationData";
 
 const LABEL = "Debt stack";
 /** The figure's width before the first measure (and in jsdom): the span-6 tile at 1128 px. */
@@ -227,5 +234,236 @@ export function DebtStackTile({ lead }: { lead: LeadProps }) {
         {(width) => <StackFigure stack={stack} width={width} />}
       </Measured>
     </FigureTile>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// The capital-structure ladder (O-9): Cash, Secured, Unsecured and Net debt as one stacked bar and
+// one table, read from the same source as Overview's "Capital structure by rank".
+// ---------------------------------------------------------------------------------------------
+
+type LadderLine =
+  | { id: string; kind: "group"; label: string }
+  | {
+      id: string;
+      kind: "line";
+      label: string;
+      amount: ReactNode;
+      cumulative: ReactNode;
+      share: ReactNode;
+    };
+
+type Ladder = NonNullable<ReturnType<typeof capitalLadder>>;
+
+const BAR_WIDTH = 1000;
+const BAR_HEIGHT = 24;
+const GROUP_FILL = { Secured: "fill-category-3", Unsecured: "fill-category-4" } as const;
+const GROUP_TONE = { Secured: "category-3", Unsecured: "category-4" } as const;
+
+/** A stated figure in table notation; a gap is its dash with the written reason reachable. */
+function figureCell(label: string, text: string | null, reason: string | null, unit: string) {
+  if (reason !== null)
+    return (
+      <span title={reason}>
+        <MissingValue subject={label} reason={reason} />
+      </span>
+    );
+  return text === null ? null : displayNumber(text, unit, "table");
+}
+
+function rowCell(row: LadderRow, unit: string) {
+  const { amount } = row;
+  const stated = amount.value !== null;
+  return figureCell(row.label, stated ? amount.text : null, stated ? null : amount.reason, unit);
+}
+
+function figureLine(figure: LadderFigure, fallback: string): LadderLine {
+  const text =
+    figure.amount !== null && figure.sign === "negative" && !figure.amount.startsWith("-")
+      ? `-${figure.amount}`
+      : figure.amount;
+  return {
+    id: figure.label,
+    kind: "line",
+    label: figure.label,
+    amount: figureCell(figure.label, text, figure.gap ?? null, figure.unit ?? fallback),
+    cumulative: null,
+    share: null,
+  };
+}
+
+/** The lines in claim order: Cash, each class under its Secured value, Net debt, then any supplied EV rows. */
+function ladderLines(ladder: Ladder, entry: LeadProps["entry"]): LadderLine[] {
+  const capital = capitalStructure(entry);
+  const shareOf = (facility: string) => {
+    const share = capital?.shares.find((item) => item.facility === facility);
+    return share?.cell.kind === "number" ? displayNumber(share.cell.text, "%", "table") : null;
+  };
+  const lines: LadderLine[] = [];
+  if (ladder.cash) lines.push(figureLine(ladder.cash, ladder.unit));
+  for (const group of ladder.groups) {
+    if (group.name) lines.push({ id: `group-${group.name}`, kind: "group", label: group.name });
+    for (const row of group.rows) {
+      const lever = row.cumulative;
+      const stated = lever?.value != null;
+      lines.push({
+        id: `row-${row.label}`,
+        kind: "line",
+        label: row.label,
+        amount: rowCell(row, ladder.unit),
+        cumulative: lever
+          ? figureCell(
+              `${row.label} cumulative leverage`,
+              stated ? lever.text : null,
+              stated ? null : lever.reason,
+              "x",
+            )
+          : null,
+        share: shareOf(row.label),
+      });
+    }
+  }
+  if (ladder.netDebt) lines.push(figureLine(ladder.netDebt, ladder.unit));
+  const supplied = (name: string, field: NonNullable<typeof capital>["enterpriseValue"]) =>
+    field?.cell.kind === "number"
+      ? [
+          {
+            id: name,
+            kind: "line" as const,
+            label: `${name}${field.period ? ` · ${field.period}` : ""}`,
+            amount: displayNumber(field.cell.text, field.unit, "table"),
+            cumulative: null,
+            share: null,
+          },
+        ]
+      : [];
+  lines.push(
+    ...supplied("Enterprise value", capital?.enterpriseValue ?? null),
+    ...supplied("Equity value", capital?.equityValue ?? null),
+  );
+  return lines;
+}
+
+function LadderBar({ ladder }: { ladder: Ladder }) {
+  const parts = ladder.groups.flatMap((group) =>
+    group.rows.flatMap((row) =>
+      row.amount.value !== null && row.amount.value > 0
+        ? [{ group: group.name, label: row.label, value: row.amount.value, text: row.amount.text }]
+        : [],
+    ),
+  );
+  const total = parts.reduce((sum, part) => sum + part.value, 0);
+  if (total <= 0) return null;
+  const marks = parts.map((part, index) => ({
+    ...part,
+    x: (parts.slice(0, index).reduce((sum, earlier) => sum + earlier.value, 0) / total) * BAR_WIDTH,
+    width: (part.value / total) * BAR_WIDTH,
+  }));
+  const reading = marks
+    .map((mark) => `${mark.label} ${displayNumber(mark.text, ladder.unit, "table")}`)
+    .join(", ");
+  const names = [...new Set(parts.flatMap((part) => (part.group ? [part.group] : [])))];
+  return (
+    <div className="grid gap-2">
+      <Legend
+        items={names.map((name) => ({
+          kind: "square" as const,
+          tone: GROUP_TONE[name],
+          text: name,
+        }))}
+      />
+      <svg
+        viewBox={`0 0 ${String(BAR_WIDTH)} ${String(BAR_HEIGHT)}`}
+        width="100%"
+        height={BAR_HEIGHT}
+        preserveAspectRatio="none"
+        role="img"
+        aria-label={`Debt by rank, first claim first: ${reading}.`}
+        className="block"
+      >
+        {marks.map((mark) => (
+          <rect
+            key={mark.label}
+            data-segment={mark.label}
+            x={mark.x}
+            y={0}
+            width={Math.max(1, mark.width - 1)}
+            height={BAR_HEIGHT}
+            className={mark.group ? GROUP_FILL[mark.group] : "fill-category-8"}
+          />
+        ))}
+      </svg>
+    </div>
+  );
+}
+
+/**
+ * The capital-structure ladder: Cash as a deduction, each debt class under its written Secured
+ * value with its cumulative leverage, then Net debt, as a stacked bar and a table. Every figure is
+ * as the module wrote it; a class with no stated balance is a dash with its reason; the EV rows
+ * and the share-of-EV column are drawn only where CP-1 supplies them.
+ */
+export function CapitalLadder({ lead }: { lead: LeadProps }) {
+  const ladder = capitalLadder(lead.view);
+  if (!ladder) return null;
+  const lines = ladderLines(ladder, lead.entry);
+  const shared = lines.some((line) => line.kind === "line" && line.share !== null);
+  const figure =
+    (read: (line: Extract<LadderLine, { kind: "line" }>) => ReactNode) => (line: LadderLine) =>
+      line.kind === "line" ? read(line) : null;
+  const columns: DataTableColumn<LadderLine>[] = [
+    { key: "item", header: "Item", cell: (line) => line.label },
+    {
+      key: "amount",
+      header: ladder.unit ? `Amount, ${ladder.unit}` : "Amount",
+      numeric: true,
+      cell: figure((line) => line.amount),
+    },
+    {
+      key: "cumulative",
+      header: "Cumulative leverage",
+      numeric: true,
+      cell: figure((line) => line.cumulative),
+    },
+    ...(shared
+      ? [
+          {
+            key: "share",
+            header: "Share of EV",
+            numeric: true,
+            cell: figure((line) => line.share),
+          },
+        ]
+      : []),
+  ];
+  const line = debtStack(lead.entry)?.tableLine;
+  return (
+    <div className="grid min-w-0 gap-3">
+      <div className="flex items-start justify-between gap-3">
+        <p className="text-small text-text-secondary">
+          {ladder.period ? `Cash and net debt as of ${ladder.period}` : "First claim at the top"}
+        </p>
+        {line !== undefined && (
+          <PublishedSource
+            href={evidencePath(lead.run.folder, lead.entry, line)}
+            name="the capital structure"
+          >
+            View source
+          </PublishedSource>
+        )}
+      </div>
+      <LadderBar ladder={ladder} />
+      <DataTable
+        label="Capital structure ladder"
+        columns={columns}
+        rows={lines}
+        rowId={(row) => row.id}
+        fullRow={(row) =>
+          row.kind === "group" ? (
+            <span className="text-small font-medium text-text-secondary">{row.label}</span>
+          ) : undefined
+        }
+      />
+    </div>
   );
 }
