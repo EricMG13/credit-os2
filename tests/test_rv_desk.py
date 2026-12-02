@@ -133,11 +133,13 @@ def test_a_store_of_a_newer_version_is_a_database_error(tmp_path: Path) -> None:
 def test_two_desks_opening_one_old_store_migrate_it_once(tmp_path: Path) -> None:
     root = tmp_path / "root"
     _store(root).parent.mkdir(parents=True)
+    from react_frontend.market import DEFAULT_BANDS
+
     options = {
         "path": str(tmp_path / "old.csv"),
         "interval_minutes": 60,
         "enabled": False,
-        "bands": {"leverage": [5.5, 7.0]},
+        "bands": {key: list(band) for key, band in DEFAULT_BANDS.items()},
     }
     with sqlite3.connect(_store(root)) as db:
         db.execute("CREATE TABLE options (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT)")
@@ -650,6 +652,19 @@ def test_a_stored_value_that_cannot_be_decoded_is_a_database_error(
     for name in calls:
         with pytest.raises(sqlite3.DatabaseError):
             getattr(fresh, name)()
+
+
+def test_malformed_stored_options_are_a_database_error_chained_to_the_corrupt_store(
+    tmp_path: Path,
+) -> None:
+    from react_frontend.market import MarketStoreCorrupt
+
+    root = tmp_path / "root"
+    _read_once(root, build_rv_book(tmp_path / "book.xlsx"))
+    _bad_options(root)
+    with pytest.raises(sqlite3.DatabaseError) as raised:
+        _desk(root).snapshot()
+    assert isinstance(raised.value.__cause__, MarketStoreCorrupt)
 
 
 def test_the_worker_survives_a_store_it_cannot_decode(

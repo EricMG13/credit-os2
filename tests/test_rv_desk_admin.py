@@ -396,11 +396,13 @@ def test_an_old_store_keeps_the_order_of_its_attempts_and_continues_after_them(
     root = tmp_path / "root"
     store = root / "_engine" / "market.sqlite"
     store.parent.mkdir(parents=True)
+    from react_frontend.market import DEFAULT_BANDS
+
     options = {
         "path": "",
         "interval_minutes": 60,
         "enabled": False,
-        "bands": {"leverage": [5.5, 7.0]},
+        "bands": {key: list(band) for key, band in DEFAULT_BANDS.items()},
     }
     with sqlite3.connect(store) as db:
         db.executescript(

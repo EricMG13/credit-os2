@@ -534,6 +534,8 @@ def _decoding(what: str) -> Iterator[None]:
         yield
     except _BookUndecodable:
         raise
+    except MarketStoreCorrupt as error:  # the shared options reader's outage, as this store's
+        raise _BookUndecodable(f"{what} could not be decoded.") from error
     except _DECODE_ERRORS:
         raise _BookUndecodable(f"{what} could not be decoded.") from None
 
