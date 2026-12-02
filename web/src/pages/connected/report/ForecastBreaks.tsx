@@ -478,7 +478,7 @@ function ColumnFigure({
                         y={layout.labelTop}
                         textAnchor="middle"
                         fontSize={SIZE.tick}
-                        className="fill-text-secondary font-body"
+                        className="fill-text-small-strong font-body"
                       >
                         {labelLines.length <= 1
                           ? item.label
@@ -813,7 +813,7 @@ function StressMultiple({
               <text
                 x={across === 1 ? 0 : left}
                 y={top + 21}
-                className="fill-text-secondary text-caption"
+                className="fill-text-small-strong text-caption"
               >
                 {panel.measure}
               </text>
@@ -830,7 +830,7 @@ function StressMultiple({
                     }
                     className={cx(
                       "text-caption",
-                      item.control ? "fill-text-secondary" : "fill-text-primary",
+                      item.control ? "fill-text-small-strong" : "fill-text-primary",
                     )}
                   >
                     {(lines[row] ?? []).map((line, at) => (
@@ -930,7 +930,7 @@ function StressMultiple({
                         key={at}
                         x={left}
                         y={y + 27 + at * LINE}
-                        className="fill-text-secondary text-caption"
+                        className="fill-text-small-strong text-caption"
                       >
                         {line}
                       </text>
