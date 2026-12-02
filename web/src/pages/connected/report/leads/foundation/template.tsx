@@ -68,7 +68,8 @@ function prose(lead: LeadProps) {
               />
             );
           return (
-            <div key={line} className="grid gap-2">
+            <section key={line} className="grid min-w-0 gap-2">
+              <h4 className="text-small font-medium text-text-primary">{heading}</h4>
               {paragraphs.map((block) => (
                 <FindingParagraph
                   key={block.line}
@@ -79,7 +80,7 @@ function prose(lead: LeadProps) {
                   disclosure={heading}
                 />
               ))}
-            </div>
+            </section>
           );
         })}
       </div>
