@@ -99,6 +99,10 @@ export function ChartFrame({
         )}
       </div>
       {children(print ? "chart" : view)}
+      {print && note !== undefined && (
+        // Print has no pane to read the note in: its unit and qualification stay under the chart.
+        <figcaption className="text-small text-text-secondary">{note}</figcaption>
+      )}
     </figure>
   );
 }
