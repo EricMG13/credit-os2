@@ -16,7 +16,13 @@ with tempfile.TemporaryDirectory() as d:
     db = Path(d) / "l.sqlite"
     run(db, "start", "r", "s", "p", "1000", "3")
     run(db, "launch", "r", "a", "1", "10", "s", "p")
-    for step in (("settle", "r", "a", BIG), ("set-budget", "r", "5", BIG), ("set-budget", "r", BIG, BIG)):
+    import hashlib, json
+    pol = Path(d) / "p.json"
+    pol.write_text(json.dumps({"client": "openchamber", "provider": "openai", "model": "m", "effort": "high",
+        "input_usd_per_million": 1, "output_usd_per_million": 1, "max_output_tokens": 1,
+        "max_input_tokens": 10**20, "approved_data": "synthetic-only", "admission": "responses-v1"}))
+    shown = hashlib.sha256(pol.read_bytes()).hexdigest()
+    for step in (("metered-policy", "r", str(pol), "--shown-policy", shown), ("settle", "r", "a", BIG), ("set-budget", "r", "5", BIG), ("set-budget", "r", BIG, BIG)):
         rc, out, err = run(db, *step)
         tb = "Traceback" in err
         print(step[0], "rc", rc, "traceback" if tb else err[:80])

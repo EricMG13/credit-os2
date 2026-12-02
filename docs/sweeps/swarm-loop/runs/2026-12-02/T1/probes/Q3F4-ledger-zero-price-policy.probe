@@ -1,0 +1,24 @@
+"""A metered policy that prices both input and output at zero is accepted, so the route meters nothing."""
+import hashlib, json, subprocess, sys, tempfile
+from pathlib import Path
+
+LEDGER = Path.cwd() / "tools" / "dev_ledger.py"
+
+
+def run(db, *a):
+    r = subprocess.run([sys.executable, str(LEDGER), "--db", str(db), *a], capture_output=True, text=True)
+    return r.returncode, r.stdout.strip(), r.stderr.strip()
+
+
+with tempfile.TemporaryDirectory() as d:
+    db = Path(d) / "l.sqlite"
+    run(db, "start", "r", "s", "p", "1000", "1")
+    pol = Path(d) / "p.json"
+    pol.write_text(json.dumps({"client": "openchamber", "provider": "openai", "model": "gpt-6.2-sol",
+        "effort": "medium", "input_usd_per_million": 0, "output_usd_per_million": 0,
+        "max_output_tokens": 4000, "max_input_tokens": 64000, "approved_data": "synthetic-only",
+        "admission": "responses-v1"}))
+    shown = hashlib.sha256(pol.read_bytes()).hexdigest()
+    rc, out, err = run(db, "metered-policy", "r", str(pol), "--shown-policy", shown)
+    print("rc", rc, out[:100], err[:100])
+    sys.exit(1 if rc == 0 else 0)

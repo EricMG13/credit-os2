@@ -1,0 +1,29 @@
+"""export-trial then `dev_route apply` of the exported artifact, then the observer's own
+reconciliation (`record --registry`): the same evidence must be recognised as already applied."""
+import contextlib, io, json, os, sys, tempfile
+from pathlib import Path
+ROOT = os.getcwd()
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import test_dev_observe as t
+from tools import dev_observe, dev_route
+
+tmp = Path(tempfile.mkdtemp())
+root, db_path = tmp / "evidence", tmp / "dev.sqlite"
+db = dev_observe.open_db(db_path)
+policy = t.approved_policy(db_path)
+t.add_trial(db, root, db_path, stages=("baseline", "incumbent_replay", "challenger_replay"))
+policy_file = tmp / "policy.json"
+policy_file.write_text(policy.model_dump_json())
+out, man = tmp / "trial.json", tmp / "manifest.json"
+sys.argv = ["dev_observe", "--db", str(db_path), "export-trial", "run-1", "trial-1", "--evidence-root", str(root),
+            "--output", str(out), "--manifest", str(man), "--registry", str(db_path), "--route-policy", str(policy_file)]
+with contextlib.redirect_stdout(io.StringIO()):
+    assert dev_observe.main() == 0
+print("manual apply:", dev_route.apply_trial(out, man, root, db_path, "manual-canary-1"))
+try:
+    notices = dev_observe.apply_completed_reviews(db, db_path, root, policy)
+    print("observer after manual apply:", notices)
+except ValueError as exc:
+    print("DEFECT: observer re-applies already-applied evidence and aborts record:", exc)
+    sys.exit(1)
