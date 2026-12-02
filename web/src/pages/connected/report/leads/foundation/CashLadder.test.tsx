@@ -823,3 +823,52 @@ describe("cash ladder: the first level names its basis (C-S3-1)", () => {
     ]);
   });
 });
+
+describe("cash ladder: a period with no basis beside one with a basis (C-S3-1, round 1)", () => {
+  const GAP = "Not supplied: adjusted EBITDA is not stated";
+  /** Northbridge with FY2023 Reported 410 and FY2024 only the Adjusted row's stated gap. A mutation. */
+  const mutated = () =>
+    edited(
+      fixtureEntry(
+        "CP-1",
+        path.resolve(import.meta.dirname, "../../../../../../../proof/handoffs/CP-1.md"),
+      ),
+      (table, heading) => {
+        if (heading === "T4.4 Income statement") {
+          const [row] = table.rows;
+          if (!row) return table;
+          return {
+            ...table,
+            rows: [
+              { ...row, cells: ["EBITDA (Reported)", "410", GAP, "USD millions", "x", "y"] },
+              { ...row, cells: ["EBITDA (Adjusted)", GAP, GAP, "USD millions", "x", "y"] },
+            ],
+          };
+        }
+        if (heading === "Coverage data")
+          return {
+            ...table,
+            rows: table.rows.map((row) =>
+              row.cells[0] === "EBITDA adjusted"
+                ? { ...row, cells: row.cells.map((cell, at) => (at === 2 ? GAP : cell)) }
+                : row,
+            ),
+          };
+        return table;
+      },
+    );
+
+  it("labels the 410 Reported everywhere and keeps the gap under the step's own label", () => {
+    const { tile } = draw(mutated());
+    const first = (period: string) =>
+      tile.querySelector(`[data-ladder="${period}"] [data-label]`)?.getAttribute("data-label");
+    expect(first("FY2023")).toBe("EBITDA (Reported)");
+    expect(tile.querySelector('[data-ladder="FY2024"] [data-label="EBITDA (Reported)"]')).toBeNull();
+    expect(tile.querySelector('[data-ladder="FY2023"] [data-prior]')).toBeNull();
+    const rows = openTable(tile).filter(([step]) => step?.startsWith("EBITDA"));
+    expect(rows).toEqual([
+      ["EBITDA (Reported)", "410", "–", "Level"],
+      ["EBITDA (Adjusted)", "–", expect.stringContaining("Not supplied"), "Level"],
+    ]);
+  });
+});
