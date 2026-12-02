@@ -616,7 +616,7 @@ def _market(
             start,
             unread,
         )
-    except (sqlite3.Error, OSError, StoreError) as error:
+    except (sqlite3.Error, OSError, StoreError, market_desk.MarketStoreCorrupt) as error:
         streak.failed(error, "Coverage: the market store could not be read")
         return None, MARKET_UNAVAILABLE
     streak.succeeded("Coverage: the market store is readable again")

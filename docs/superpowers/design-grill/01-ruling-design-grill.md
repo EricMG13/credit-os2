@@ -13,6 +13,8 @@ capacity is limited until 2026-12-02 07:00): the coordinator's later rulings of 
 and landing rules) and the owner's approval of S4 T8's fourth round; then C-D3-1 to
 C-D3-8, the coordinator's rulings on that revision's contradictions, and C-D3b-1 to
 C-D3b-4 on what that pass found.
+Revised again on 2026-12-02 by mx-architect (Opus 5.5, xhigh), docs pass D-5: S6-Q11, S6-Q12,
+S6-Q21 as clarified, and C-D5-1, which revises S6-Q14 to comply with §1.9.2.
 
 # Design grill: tiles, changes, caveats, bento layouts, RV book market data, Library, Coverage and the Thesis composer
 
@@ -1206,6 +1208,37 @@ Rulings on D-3's contradictions (coordinator, 2026-12-02, under the owner's `/go
   view (`kit/tables`, through `ladderTable`), not a `DataTable`; a figure with its basis word
   follows `MetricTile`'s `basis` (`basisTag` output, §1.9.3). S3 draws the tag with
   `basisTag`.
+
+S6's later questions and C-D5-1 (coordinator, 2026-12-02, under the owner's `/goal`;
+recorded by D-5):
+
+- **S6-Q11 (header help).** Accepted: §1.9.8 gains an optional `help?: string` on
+  `DataTableColumn`, an additive amendment like S5 Q12, listed with C-D3-1 for the owner.
+  `DataTable` draws it as a tooltip trigger on the heading and as the heading's accessible
+  description; the heading stays the sort control; a column without `help` is unchanged.
+  Recorded identically in `02` and the spec (D-5). S2 builds it in L-S2b. S6 keeps B1h
+  parked: it lands in L-S6b if L-S2b is in, else in a follow-up L-S6c; until then the compact
+  key with no warm or hot words stands.
+- **S6-Q12 (the panel selector).** Accepted: the selector is the "Open <issuer> panel" button
+  in the pinned Issuer cell, carrying `aria-pressed` for the selected issuer, so the selection
+  is visible and announced without a row tint; the issuer's name still opens its report. No
+  kit change. §6.3's side text names that button in `02` and the spec (D-5, outside §1.9).
+- **C-D5-1 (S6-Q14 revised: Coverage's delta badge).** D-5 found that S6-Q14 broke frozen
+  §1.9.2 ("`tone` from `tone`"; a rule changes only on the owner's word, and C-D3-1 covers
+  additive amendments only). Revised, and compliant with §1.9.2: Coverage passes
+  `tone(key, change, current, prior)` from `signal.ts`, through a column-to-key lookup (Net
+  lev to `net_leverage`, Total lev to `leverage`, Cover to `interestCover`); a column with no
+  key (Secured lev, in neither direction table) gets `none`, grey. Both `tone()` and
+  `changeTrend` read the owner's `DESIGN.md` table; `changeTrend`'s words stay for Trend's
+  text. A case where the two disagree is reported as a finding, not worked around. The text
+  stays the `changeText` dash form (G-7, §1.7.2), replacing R16's "(0.50x)". The first form,
+  replaced: the tone came from Coverage's `changeTrend`, mapped to the badge's tones.
+- **S6-Q21 (a trace control on each Coverage figure).** Required, not optional: `AGENTS.md`
+  (one trace control per paragraph, row or figure) and `DESIGN.md:129`. Each figure card
+  (scatter, parallel coordinates, Trend) gets a `TraceButton` (§1.9.4) opening the existing
+  trace drawer on the figure's facts. Clarified: Coverage has no trace drawer today;
+  "existing" means the kit's `TraceButton` and `TraceDrawer` (§1.9.4; S2's `TraceControl` and
+  `TraceDrawer`), opened on the figure's facts.
 
 ## The `AGENTS.md` change this needs (for the owner to approve)
 

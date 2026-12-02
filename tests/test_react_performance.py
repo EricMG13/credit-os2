@@ -265,7 +265,8 @@ def test_compact_library_index_omits_report_content_and_activity(
     ]
     assert len(encoded) < 2000
     assert set(reply.body["workspace"]) == {"runs"}
-    # The index carries each run's identity and its verified-publication facts, and nothing else.
+    # The index carries each run's identity, its verified-publication facts, its calendar
+    # payload (C-D3-2) and its Secured lev reading (O-18), and nothing else.
     assert set(reply.body["workspace"]["runs"]["current-key"]) == {
         "folder",
         "issuerKey",
@@ -274,6 +275,8 @@ def test_compact_library_index_omits_report_content_and_activity(
         "lead",
         "assessmentScope",
         "publishedAt",
+        "calendar",
+        "securedLeverage",
     }
 
 
