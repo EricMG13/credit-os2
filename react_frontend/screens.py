@@ -530,18 +530,23 @@ def _known_now(
     names: Mapping[str, str], filters: Mapping[str, Any], reply: Mapping[str, Any]
 ) -> set[str]:
     """The issuers whose membership of the screen is known this pass (C-S4-P7d, unknown is per
-    input). Tenor, dm, spread, yield and a rating whose `source` is the market are market-only
-    inputs: known only for an issuer a read has matched (`market.matched`; a reply with no such
-    list matches nobody). A rating whose `source` is anything else (entered at run start) is
-    known whether or not the issuer is matched, and is diffed normally. A member must pass every
-    filter, so an issuer's membership is known when every filter the screen applies has a known
-    input for it; otherwise it is unknown and keeps its last known membership."""
+    input). Tenor, dm, yield and a rating whose `source` is the market are market-only inputs:
+    known only for an issuer a read has matched (`market.matched`; a reply with no such list
+    matches nobody). A rating whose `source` is anything else (entered at run start) is known
+    whether or not the issuer is matched, and is diffed normally. A sector level list is known
+    for every issuer the read classifies (`market.sectors`), matched or not. Spread is known for
+    nobody, matched or not: the RV book writes none (C-S4-T5b-L3), so a screen with a spread
+    range has no known issuer. A member must pass every filter, so an issuer's membership is
+    known when every filter the screen applies has a known input for it; otherwise it is unknown
+    and keeps its last known membership, `_market_members` re-checking it on the inputs that are
+    known for it (a spread is never one of them)."""
     market = reply.get("market") or {}
     matched = _matched(reply, names)
     issuers = market.get("issuers") or {}
     ranges = set(filters["ranges"]) & set(MARKET_MEASURES)
     market_only = bool(filters["tenor"] or ranges - {"spread"})
-    levels = bool(filters.get("sectorL1") or filters.get("sectorL2"))
+    # A record stored before sector levels existed has neither key: that is the only default.
+    levels = bool(filters.get("sectorL1", []) or filters.get("sectorL2", []))
     known = set(names)
     applied = False
     if "spread" in ranges:  # the RV book writes no spread: nobody's spread is known (C-S4-T5b-L3)
@@ -593,19 +598,30 @@ def _market_members(  # noqa: PLR0913 - the pass's reply, news and baseline deci
     view = _Reply(reply, screen.get("periodGroup"))
     market_issuers = (reply.get("market") or {}).get("issuers") or {}
     classified = _classified(reply, names)
+    matched = _matched(reply, names)
     kept = set()
     for issuer in reply.get("issuers", []):
         key = str(issuer["key"])
         if key not in held:
             continue
-        rating_known = (market_issuers.get(key) or {}).get("source") not in (None, "market")
+        # Unknown is per input: a matched issuer's tenor, dm, yield and market rating are known
+        # (C-S4-P7d); spread is known for nobody (C-S4-T5b-L3), so it is never re-checked.
+        is_matched = key in matched
+        rating_known = is_matched or (market_issuers.get(key) or {}).get("source") not in (
+            None,
+            "market",
+        )
         has_entry = key in classified
         known = {
             **filters,
             "sectorL1": filters.get("sectorL1", []) if has_entry else [],
             "sectorL2": filters.get("sectorL2", []) if has_entry else [],
-            "tenor": [],
-            "ranges": {f: b for f, b in filters["ranges"].items() if f not in MARKET_MEASURES},
+            "tenor": filters["tenor"] if is_matched else [],
+            "ranges": {
+                f: b
+                for f, b in filters["ranges"].items()
+                if f not in MARKET_MEASURES or (is_matched and f != "spread")
+            },
             "rating": filters["rating"] if rating_known else None,
         }
         if _issuer_ok(view, issuer, known, news or {}):

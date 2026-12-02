@@ -297,6 +297,15 @@ class MarketMarks:
     matched: frozenset[str]
 
 
+def _with_levels(record: Mapping[str, Any]) -> dict[str, Any]:
+    """The record with a missing `sectorL1`/`sectorL2` read as `[]`: a screen stored before sector
+    levels existed has neither key. That default is the only thing normalised."""
+    filters = record.get("filters")
+    if not isinstance(filters, Mapping):
+        return dict(record)
+    return {**record, "filters": {"sectorL1": [], "sectorL2": [], **filters}}
+
+
 def _public(row: sqlite3.Row, viewer: int | None = None) -> dict[str, Any]:
     """The screen as read by `viewer`. The owner's ``notify`` (the levels they watch) is theirs
     alone: another account's read of a shared screen omits it. ``viewer=None`` is the owner's
@@ -400,6 +409,7 @@ class Store:
         clean = validate(record)
         with self._write() as db:
             row = self._visible(db, account, screen_id)
+            stored = json.loads(row["record"])
             if row["owner"] == account:
                 if clean["shared"]:
                     _desk(clean, admin=admin, stored=bool(row["desk_default"]))
@@ -407,9 +417,11 @@ class Store:
                     clean["deskDefault"] = False  # the owner may always unshare; it is no default
             else:
                 clean = self._desk_only(row, clean, admin=admin)
+                # An Admin's desk mark must not move the owner's record: read it as C9s does.
+                stored = _with_levels(stored)
             body = {k: v for k, v in clean.items() if k not in ("shared", "deskDefault")}
             desk = int(clean["deskDefault"] and clean["shared"])
-            if body == json.loads(row["record"]) and int(clean["shared"]) == row["shared"]:
+            if body == stored and int(clean["shared"]) == row["shared"]:
                 # Only the desk-default mark moved: the owner's filters, revision and baseline stay.
                 db.execute("UPDATE screens SET desk_default=? WHERE id=?", (desk, screen_id))
                 return _public(self._visible(db, account, screen_id), account)
@@ -424,7 +436,7 @@ class Store:
     @staticmethod
     def _desk_only(row: sqlite3.Row, clean: dict[str, Any], *, admin: bool) -> dict[str, Any]:
         """Another account's shared screen: an Admin may change only its ``deskDefault``."""
-        stored = _public(row)
+        stored = _with_levels(_public(row))
         # The owner's notify is not shown to this account, so it is not compared; it stays stored.
         same = all(
             clean[key] == stored[key] for key in clean if key not in ("deskDefault", "notify")
