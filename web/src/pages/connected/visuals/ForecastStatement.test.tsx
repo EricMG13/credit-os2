@@ -692,7 +692,7 @@ it("draws a year missing inside the selected case's span as Not published, in pl
     .map((cell) => cell.getAttribute("aria-label") ?? cell.textContent);
   expect(cells.slice(0, 3)).toEqual([
     "$100m",
-    "Not published This case publishes no FY2026E column.",
+    "Not published This case publishes no FY26E column.", // C-P3
     "$120m",
   ]);
 });
@@ -878,7 +878,7 @@ it("finds a year missing inside a case's span from the years the rule reads", ()
       .getAllByRole("cell")
       .slice(0, 3)
       .map((cell) => cell.getAttribute("aria-label") ?? cell.textContent),
-  ).toEqual(["$100m", "Not published This case publishes no FY2027E column.", "$120m"]);
+  ).toEqual(["$100m", "Not published This case publishes no FY27E column.", "$120m"]); // C-P3
 });
 
 it("lays out the lender model with exact endpoints, credit marks and a separate trend column", () => {

@@ -299,6 +299,12 @@ describe("shortSnapshotData: accounting negatives", () => {
     expect(cover?.querySelector('[data-part="change"]')).toHaveTextContent(/^–0\.40x YoY$/);
     expect(cover).toHaveTextContent("from (2.90x) in FY23");
     expect(cover?.querySelector("polygon, circle, polyline")).toBeNull(); // G-7: no ruler
+    // C-P3 notation holds for any tick still drawn; G-7 removed the ruler, so none is required.
+    const ticks = [...(cover?.querySelectorAll("svg[role=img] text") ?? [])].map(
+      (t) => t.textContent,
+    );
+    for (const tick of ticks) expect(tick).not.toMatch(/[()]/); // C-P3
+    expect(ticks.every((tick) => /^–/.test(tick))).toBe(true); // C-P3
     const fcf = document.querySelector('li[data-figure="Free cash flow, FY24"]');
     expect(fcf?.querySelector('[data-part="change"]')).toHaveTextContent(/^−2$/); // G-7: the word is the badge's name
     expect(fcf?.querySelector('[data-part="change"] [role=img]')).toHaveAccessibleName(
