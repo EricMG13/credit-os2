@@ -153,3 +153,110 @@ No baseline reds; nothing registered from the baseline. Note: the section tests 
   cp3/cp4/cp5/cp6 entry points, and every `view`/`view_body`/`report` path, were not timed or heap-measured (no in-process
   fixture built); measurements used minimal synthetic fixtures, not a production-size issuer pack.
 - Ledger lines: none (no optimization fix).
+
+## Final tree (e949e5226; product tree unchanged since 71ee76db9)
+
+Run once, sequentially, with no agent active.
+
+| Command | Exit | Result |
+|---|---|---|
+| `timeout 300 uv run pytest -q -p no:cacheprovider -m "not live and not browser and not slow" tests/test_cpos_launch.py` | 0 | 1140 passed, 1 skipped, 202.6 s |
+| same markers: `tests/test_cp4c_page_unit.py tests/test_owner_display_precision.py tests/test_cp4_legal_threshold.py tests/test_cp3_ev_metric_unit.py tests/test_sweep_p05_*.py` | 0 | 241 passed |
+| `uv run python tools/quality_gate.py --checks code --base 930f567…` | 0 | 0 findings in 10 changed files, 1449 lines in scope |
+| `uv run python tools/quality_gate.py --checks imports` | 0 | 0 findings |
+| `uv run python tools/quality_gate.py --checks security` | 0 | 0 findings |
+| `uv run pytest -q -p no:cacheprovider tests/test_repo_rules.py` | 0 | 33 passed |
+| fast suite, 6 shards (`PYTEST_SHARD_INDEX=0..5 PYTEST_SHARD_TOTAL=6`, same markers, `tests proof/test_launcher.py`, the 2 ids in `tests/known-failures.txt` deselected) | 0,1,1,0,1,1 | shard 0: 2605 passed; 1: 1 failed, 2690 passed; 2: 1 failed, 2697 passed; 3: 2616 passed; 4: 1 failed, 2630 passed; 5: 1 failed, 2769 passed |
+| `bash tools/gitleaks_tracked.sh` | — | not run: the `gitleaks` binary is not installed in the container |
+| `git diff BASE...HEAD -- docs/reuse .importlinter tests/known-failures.txt pyproject.toml uv.lock web/package-lock.json` | — | empty |
+
+The 4 shard failures are platform-only. Each also fails at BASE 930f567 (rerun on a detached worktree), and none of the
+files they exercise changed on this branch:
+- `tests/test_update_library.py::test_update_library_preserves_prior_refusal_when_staging_cleanup_fails` and
+  `::test_remove_folder_handles_symlinks_files_and_propagates_errors`: the container runs as root (uid 0), so the
+  permission-denied setups do not raise.
+- `tests/test_http_base.py::test_ipv6_uncompressed_bind_accepts_canonical_host_header` and
+  `::test_ipv6_server_serves_requests_and_keeps_class_address_family_af_inet`: `OSError: [Errno 97] Address family not
+  supported by protocol` (no IPv6 in the container).
+
+## Section result
+
+| Kind | Stop state | Valid | New rows | Fixed | Deferred | Decision | Cross-section | Open High/Medium |
+|---|---|---|---|---|---|---|---|---|
+| quality | Blocked (row budget, D-P05-02) | 31 (24 owned + 2 cross-section + 5 decision) | 31 | 6 (all Medium) | 18 Low/Info | 5 | 2 | 0 |
+| refactoring | Blocked (PR size) | 5 root causes | 4 (R01-R04) | 2 (R03, R04) | 2 (R01 not attempted; R02 reverted) | 0 | 0 (RB1's deploy_vii/pins parts noted below, not registered) | 0 |
+| optimization | Clean | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+Register: 36 rows (cap 40). Diff since BASE (excluding RUN): owned code cp3c, cp3d, cp4 and cp4c, plus 7 new
+`tests/test_sweep_p05_*.py` files.
+
+Cross-section findings for the coordinator:
+- Q01X: `src/deploy_vii/business_context.py:496`, phrase-guard whitespace.
+- Q31: `src/deploy_workflow/owners/pins.py:519` `_normalised`, which does not fold dash look-alikes.
+- Observation from refactoring RB1, not registered (no project-tool measurement): the owned files import private names
+  from other modules:
+  - `deploy_vii.cp3_relative_value._validate_step`, `cp5_integrity._validate_step` and `cp6_committee._validate_step`
+  - `deploy_vii.live.submission._with_rules`
+  - `pins._normalised` (used by cp4c)
+  - the private module `deploy_vii.model._cells`
+  Making these names public needs edits in those modules.
+- Optimization observation, outside OWNED: the section's critical-path time sits in `redact._spans`, fsync, regex compile
+  and pydantic.
+
+Decisions for the owner:
+- Disposition of Q12, Q21 and Q24.
+- D-P05-Q07, Q09, Q10, Q29, Q30.
+- The Q28 follow-ons.
+- Q21 is display-affecting: it needs browser and Impeccable evidence and a VERIFICATION.md fidelity entry at merge.
+- Whether to redo R02 (the cp4c composer split, proven byte-identical) with a shorter pin test in a later kind or PR.
+- Whether to do R01 (unread members) there as well.
+
+Evidence gaps:
+- No CONFIRM round in any kind (row budget, PR size, or a Clean break).
+- The leases and `expected.json` are absent (D-P05-01), so several pin literals are labelled characterisations of the
+  pre-refactor output.
+- Optimization did not measure cp3d, cp3/cp4/cp5/cp6 or the `view`/`report` paths, and used only minimal fixtures.
+- The Q05/Q24/Q28/Q29/Q30 probes stop at Q12's unit refusal at HEAD.
+- gitleaks did not run.
+- The R02 brief stated no size cap: a controller gap that cost one reverted fix.
+
+Ledger lines (all kinds):
+- P05-Q19 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
+- P05-Q20 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
+- P05-Q21 agent=mx-feature fix-rounds=2 gates-first-pass=n
+- P05-Q24 agent=mx-feature fix-rounds=1 gates-first-pass=y
+- P05-Q12 agent=mx-feature fix-rounds=1 gates-first-pass=y
+- P05-Q28 agent=mx-feature fix-rounds=2 gates-first-pass=y
+- P05-R02 agent=mx-feature fix-rounds=1 gates-first-pass=y (reverted: PR size)
+- P05-R03 agent=mx-feature fix-rounds=1 gates-first-pass=y
+- P05-R04 agent=mx-feature fix-rounds=1 gates-first-pass=n
+
+## Plain summary
+
+This sweep covered the CP-3 to CP-6 owner modules.
+
+Quality: six real defects were fixed, each starting from a test that failed for the reported cause.
+- cp4c now refuses debt and EBITDA figures that are not in the run's currency millions, instead of mislabelling them.
+- cp4c no longer counts the same statement line twice as two claims.
+- cp4c labels a copied EBITDA decline with its true period.
+- cp3c writes money with two decimal places, so 0.425 is no longer shown as "0".
+- cp3d accepts third-party sources whose id contains a dot.
+- cp4's same-definition check catches the "…thereto in the <Document>" wording.
+
+Refactoring: two over-complex validator functions were split, with identical outputs. A larger split of the cp4c money
+composer was proven identical but reverted, because its test pushed the change past the 800-line cap.
+
+Optimization: nothing was changed. These modules take about 0% of test time and a few milliseconds per run.
+
+Nothing was merged, and no PR was opened.
+
+Not verified:
+- Not run in the cloud container (skills absent): confidence-review, rewrite-tournament and
+  `/sweep refactoring discover changed-update`.
+- Left to the coordinator at merge time: the mx-architect pre-merge review, `/code-review` and `/security-review`.
+- Browser and Impeccable evidence for Q21.
+- gitleaks (binary absent).
+- Cloud loading of `.claude/commands/`.
+- The weekly full suite, including slow, live and browser tests.
+- The GitHub reuse search (no new feature, tool or module).
+- Retained real issuer runs; all evidence is synthetic or fixture-scoped.

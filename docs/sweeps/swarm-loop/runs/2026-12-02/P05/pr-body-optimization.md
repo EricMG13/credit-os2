@@ -13,9 +13,9 @@ Clean. Details: `docs/sweeps/swarm-loop/runs/2026-12-02/P05/report.md`.
 
 ## Gates
 
-Not applicable to this kind alone (no change); the final-tree gates are in report.md.
+Final tree (e949e5226): section tests, `--checks code`, `--checks imports`, `--checks security`, `tests/test_repo_rules.py` exit 0; fast suite in 6 shards: 4 failures, platform-only and also failing at BASE (root user; no IPv6); see report.md.
 
-Not verified: confidence-review, rewrite-tournament and `/sweep refactoring discover changed-update` (skills absent in the
+Not verified: gitleaks (binary absent); confidence-review, rewrite-tournament and `/sweep refactoring discover changed-update` (skills absent in the
 cloud container); the mx-architect pre-merge review, `/code-review` and `/security-review` (merge-time, coordinator);
 Chrome DevTools/browser measurements (no browser-facing owned code measured); production-size fixtures; the weekly full
 suite.

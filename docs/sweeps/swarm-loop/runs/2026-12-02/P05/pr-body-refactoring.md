@@ -24,7 +24,9 @@ cap; P05-R01 (unread dataclass members) deferred. See `docs/sweeps/swarm-loop/ru
 `test_cpos_launch.py` exit 0 (1140 passed, 1 skipped); other section files + sweep tests exit 0 (266 passed);
 `quality_gate.py --checks code` exit 0 (0 findings); `--checks imports` exit 0; `tests/test_repo_rules.py` exit 0.
 
-Not verified: confidence-review, rewrite-tournament and `/sweep refactoring discover changed-update` (skills absent in the
+Final tree (e949e5226): section tests, `--checks code`, `--checks imports`, `--checks security`, `tests/test_repo_rules.py` exit 0; fast suite in 6 shards: 4 failures, platform-only and also failing at BASE (root user; no IPv6); see report.md.
+
+Not verified: gitleaks (binary absent); confidence-review, rewrite-tournament and `/sweep refactoring discover changed-update` (skills absent in the
 cloud container); the mx-architect pre-merge review, `/code-review` and `/security-review` (merge-time, coordinator); the
 GitHub reuse search (not applicable: no new code beyond helper extraction); the weekly full suite.
 
