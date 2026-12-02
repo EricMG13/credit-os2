@@ -204,6 +204,56 @@ def test_one_entry_per_identity_key(tmp_path: Path) -> None:
     assert found["id:kestrel"] == KESTREL_SECTOR
 
 
+def test_an_issuer_bound_by_stored_figis_gets_its_sector_after_its_name_changes(
+    tmp_path: Path,
+) -> None:
+    import sqlite3
+
+    from deploy_workflow.market_file import MarketIssuer
+    from react_frontend.coverage_market import issuer_sectors
+
+    clock = Clock()
+    desk, book = _desk(tmp_path, clock)
+    desk.set_mapping([{"tab": "telecoms", "l1": "Communications", "l2": "Telecommunications"}])
+    kestrel = (MarketIssuer("id:kestrel", KESTREL),)
+    desk.admin_status(kestrel)  # binds Kestrel and stores its FIGIs
+    renamed = build_rv_book(
+        book.with_name("renamed.xlsx"),
+        edits={
+            "telecoms": {  # lines 17 and 18 keep their FIGIs and lose the name
+                (15, "Borrower Name"): "Renamed Holdings Inc",
+                (16, "Borrower Name"): "Renamed Holdings Inc",
+            }
+        },
+    )
+    renamed.replace(book)
+    clock.advance(timedelta(minutes=60))
+    desk.refresh_due()
+    rows = desk.snapshot().book.tab("telecoms").rows
+    assert rows[15].values["Borrower Name"].value == "Renamed Holdings Inc"
+
+    def stored() -> tuple[Any, Any]:
+        with sqlite3.connect(tmp_path / "root" / "_engine" / "market.sqlite") as conn:
+            return (
+                conn.execute("SELECT * FROM identifiers ORDER BY issuer, tab, line").fetchall(),
+                conn.execute("SELECT * FROM name_inputs ORDER BY issuer").fetchall(),
+            )
+
+    stamp = "2026-12-01T12:00:00+00:00"
+    before = stored()
+    assert before == (
+        [
+            ("id:kestrel", "telecoms", 17, "SYN8256223", "SYN01884PBNZ", stamp),
+            ("id:kestrel", "telecoms", 18, "SYN6321352", "SYN01XC2X70H", stamp),
+        ],
+        [("id:kestrel", '["kestrel ridge finco inc"]')],
+    )
+    found = issuer_sectors(desk.snapshot(), kestrel)["id:kestrel"]
+    assert (found["l1"], found["l2"]) == ("Communications", "Telecommunications")
+    assert (found["source"], found["reason"]) == ("tab mapping", None)
+    assert stored() == before  # a read: nothing is written
+
+
 def test_before_any_read_the_reason_is_no_rv_book_read(tmp_path: Path) -> None:
     from react_frontend.coverage_market import issuer_sectors
     from react_frontend.market import Options, RvDesk
