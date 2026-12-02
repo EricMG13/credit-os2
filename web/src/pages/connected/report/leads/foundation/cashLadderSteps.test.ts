@@ -140,21 +140,11 @@ describe("cashLadder: a step the handoff does not supply or write", () => {
     expect(cells(wc?.values)).toEqual(["20", "gap: the working capital movement is not stated"]);
     expect(wc?.stated).toBe(true);
   });
-  it("keeps today's could-not-read gap for a step with no row at all", () => {
+  // G-29, C-S7-9
+  it("gives no step for a step with no row at all (C-S7-9)", () => {
     const ladder = cashLadder(cp1Entry());
-    for (const [key, words] of [
-      ["wc", "change in working capital"],
-      ["other", "other operating items"],
-    ] as const) {
-      const step = ladder?.steps.find((s) => s.key === key);
-      expect(step).toMatchObject({
-        kind: "deduction",
-        sign: "signed",
-        stated: false,
-        absent: `This page could not read ${words}.`,
-      });
-      expect(step?.values.every((v) => v.cell === null)).toBe(true);
-    }
+    // G-29, C-S7-9
+    expect(ladder?.steps.some((s) => s.key === "wc" || s.key === "other")).toBe(false);
   });
 });
 
