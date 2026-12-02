@@ -144,7 +144,7 @@ function Block({
             <h4 id={titleId} className="text-small font-medium text-text-primary">
               {title}
             </h4>
-            <p className="min-w-0 text-small text-small-strong">
+            <p className="min-w-0 text-small text-text-small-strong">
               {notGiven.length ? `${NOT_GIVEN}: ${notGiven.join(", ")}` : NOT_GIVEN}
             </p>
           </div>
@@ -168,7 +168,7 @@ function Block({
 /** A group's facts, then its inner groups; a group with neither reads as not given. */
 function GroupBody({ group, depth }: { group: InputGroup; depth: number }) {
   if (!group.facts.length && !group.groups.length)
-    return <p className="text-small text-small-strong">{NOT_GIVEN}</p>;
+    return <p className="text-small text-text-small-strong">{NOT_GIVEN}</p>;
   return (
     <>
       {group.facts.length > 0 && <Facts rows={group.facts} />}
@@ -213,7 +213,7 @@ function List({
       <h5 className="text-small font-medium text-text-primary">{title}</h5>
       <ul
         className={cx(
-          "list-disc space-y-1 pl-5 text-small text-small-strong",
+          "list-disc space-y-1 pl-5 text-small text-text-small-strong",
           columns && "sm:columns-2 sm:gap-6",
         )}
       >
@@ -366,7 +366,7 @@ function LimitRow({
   return (
     // The deciding column is capped: an opened "How to lift it" wraps inside it and never takes the
     // reason's room.
-    <li className="grid gap-x-6 gap-y-1 py-2 text-small text-small-strong first:pt-0 last:pb-0 md:grid-cols-[minmax(0,1fr)_fit-content(22rem)]">
+    <li className="grid gap-x-6 gap-y-1 py-2 text-small text-text-small-strong first:pt-0 last:pb-0 md:grid-cols-[minmax(0,1fr)_fit-content(22rem)]">
       <div className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1">
         <StatusBadge
           set="Run limits"
@@ -444,7 +444,7 @@ function LimitsToDecide({
         </div>
         {/* What needs no decision sits beside the heading; opened, it takes the full width. */}
         {passive.length > 0 && (
-          <details className="group/opener text-small text-small-strong open:basis-full">
+          <details className="group/opener text-small text-text-small-strong open:basis-full">
             <Opener>{`No action needed (${String(passive.length)})`}</Opener>
             <ul className="mt-1 mb-2 list-disc space-y-1 pl-5">
               {passive.map((item) => (
@@ -463,7 +463,7 @@ function LimitsToDecide({
         )}
       </div>
       {groups.length === 0 ? (
-        <p className="text-small text-small-strong">No limits found for this run.</p>
+        <p className="text-small text-text-small-strong">No limits found for this run.</p>
       ) : (
         <ul className="divide-y divide-border-hairline">
           {groups.map((group) => (
@@ -547,7 +547,7 @@ function LeavesTheBuilding({ summary, synthetic }: { summary: Summary; synthetic
   return (
     <section aria-label="What leaves the building" className="grid min-w-0 gap-2 wrap-anywhere">
       <h3 className="text-small font-medium text-text-primary">What leaves the building</h3>
-      <Well className="grid gap-2 text-small text-small-strong">
+      <Well className="grid gap-2 text-small text-text-small-strong">
         {synthetic ? (
           <p>
             This test uses canned responses locally. It sends no source text to a live analysis
@@ -795,7 +795,7 @@ function EverythingSubmitSends({
           />
           Everything Submit sends
         </span>
-        <span className="text-small text-small-strong tabular-nums">
+        <span className="text-small text-text-small-strong tabular-nums">
           {`${String(count)} groups of inputs${empty ? ` · ${String(empty)} not given` : ""}`}
         </span>
       </summary>
@@ -828,7 +828,7 @@ function EverythingSubmitSends({
                 items={documents.map((doc) => `${storedName(doc)} · ${documentDescription(doc)}`)}
               />
               {synthetic && documents.some((doc) => doc.kind === "unrecognised") && (
-                <p className="text-small text-small-strong">
+                <p className="text-small text-text-small-strong">
                   These are synthetic test documents; an unrecognised document type can still be a
                   supplied sample file.
                 </p>
@@ -862,7 +862,7 @@ function EverythingSubmitSends({
                 columns
               />
               {leftOut.length > 0 && (
-                <div className="flex flex-wrap items-center justify-between gap-3 text-small text-small-strong">
+                <div className="flex flex-wrap items-center justify-between gap-3 text-small text-text-small-strong">
                   <p>Left out: {leftOut.join(", ")}</p>
                   <Button
                     color="secondary"
@@ -879,7 +879,7 @@ function EverythingSubmitSends({
                 </div>
               )}
               {summary.omitted.length > 0 && (
-                <p className="text-small text-small-strong">{omittedSentence(summary)}</p>
+                <p className="text-small text-text-small-strong">{omittedSentence(summary)}</p>
               )}
             </Block>
             <Block title="Context" edit="context" {...block}>
@@ -917,7 +917,7 @@ function EverythingSubmitSends({
                 ]}
               />
               {!advanced && (
-                <p className="text-small text-small-strong">
+                <p className="text-small text-text-small-strong">
                   Model and effort are set at the Advanced form level.
                 </p>
               )}
