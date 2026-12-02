@@ -536,16 +536,12 @@ def _evaluate_pass(  # noqa: PLR0913 - one shared pass, its streaks and its two 
                 state, notes = found
                 if store.record_evaluation(screen_id, item["revision"], state, notes, now):
                     stored += len(notes)
-        except (OSError, sqlite3.Error, ValueError) as error:
-            failed = True
-            streak.failed(
-                error, f"Screen {screen_id} could not be evaluated", level=logging.WARNING
-            )
+                streak.succeeded(f"Screen {screen_id} evaluated again")
         except Exception as error:  # noqa: BLE001 - one screen's failure is logged, the rest go on
             failed = True
-            streak.failed(error, f"Screen {screen_id} could not be evaluated")
-        else:
-            streak.succeeded(f"Screen {screen_id} evaluated again")
+            data = isinstance(error, (OSError, sqlite3.Error, ValueError))
+            level = logging.WARNING if data else logging.ERROR
+            streak.failed(error, f"Screen {screen_id} could not be evaluated", level=level)
     return stored, failed
 
 
@@ -576,7 +572,8 @@ class Evaluator:
         pass in which any screen failed forgets the fingerprint, so the next tick runs the full
         pass again, even if the inputs have reverted to those of the last clean pass (a screen
         already evaluated at the same inputs stores nothing new); while a screen keeps failing
-        that costs one build per tick."""
+        that costs one build per tick, and every other screen's baseline row is rewritten each tick
+        (no notification changes)."""
         with self._lock:
             fingerprint = self._probe()
             if fingerprint == self._seen:

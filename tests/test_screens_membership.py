@@ -798,3 +798,27 @@ def test_a_screen_skipped_by_an_only_new_pass_is_neither_failed_nor_recovered(
     screens._evaluate_pass(store, reply, {}, NOW, True, streaks)  # S has a baseline: skipped
     assert caplog.records[before:] == []
     assert streaks[screen_id]._count == 1
+
+
+def test_a_pass_that_evaluates_nothing_is_not_a_recovery(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = Store(tmp_path)
+    store.create(1, admin=False, record=_grid_record(), now=NOW)
+    mode = {"raise": True}
+
+    def evaluate(*_: Any) -> None:
+        if mode["raise"]:
+            raise AttributeError("patched")
+
+    monkeypatch.setattr(screens, "evaluate", evaluate)
+    caplog.set_level(logging.DEBUG)
+    reply = _reply([_fact(LEV, "a", "3.9")])
+    streaks: dict[str, Any] = {}
+    screens._evaluate_pass(store, reply, {}, NOW, False, streaks)  # fails
+    mode["raise"] = False
+    screens._evaluate_pass(store, reply, {}, NOW, False, streaks)  # evaluate() gives None
+    mode["raise"] = True
+    screens._evaluate_pass(store, reply, {}, NOW, False, streaks)  # fails again
+    assert not [r for r in caplog.records if "evaluated again" in r.getMessage()]
+    assert len([r for r in caplog.records if r.levelno == logging.ERROR]) == 1

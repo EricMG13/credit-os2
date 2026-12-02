@@ -633,18 +633,14 @@ def _news(
     reply intact (documented fail-open, as R15-28). The failure streak is held on `desk`, the
     application's long-lived object (Signal's own loop is not threaded here); with no desk
     (preview) every failure is logged, as before."""
-    streak = None if desk is None else _streak(desk, "news_failures")
+    streak = FailureStreak(_LOG) if desk is None else _streak(desk, "news_failures")
     try:
         library = screen_service.library_issuers(market_desk.issuer_identities(snapshot, None))
         found = screen_service.signal_news(signal_root, library, datetime.now(UTC))
     except (sqlite3.Error, OSError, StoreError) as error:
-        if streak is None:
-            _LOG.exception("Coverage: the Signal store could not be read for News")
-        else:
-            streak.failed(error, "Coverage: the Signal store could not be read for News")
+        streak.failed(error, "Coverage: the Signal store could not be read for News")
         return None, NEWS_UNAVAILABLE
-    if streak is not None:
-        streak.succeeded("Coverage: the Signal store is readable again")
+    streak.succeeded("Coverage: the Signal store is readable again")
     if found is None:
         return None, None
     return {
