@@ -99,6 +99,19 @@ describe("ScatterPlot chart side", () => {
     expect(label?.getAttribute("text-anchor")).toBe("middle");
   });
 
+  it("draws the y-axis title once in the figure, at 13 px and unscaled", () => {
+    const { container } = render(<ScatterPlot {...base} />);
+    const copies = [...container.querySelectorAll("svg tspan, svg text")].filter(
+      (el) => el.textContent === "EBITDA margin",
+    );
+    // The text and its one tspan: a single drawn title.
+    expect(copies.filter((el) => el.tagName === "tspan")).toHaveLength(1);
+    const text = container.querySelector("svg text.recharts-label[transform^='rotate']");
+    expect(text?.getAttribute("font-size")).toBe("13");
+    expect(text?.getAttribute("transform")).not.toMatch(/scale/);
+    expect(text?.closest("g[transform]")).toBeNull();
+  });
+
   it("lists the incomplete holdings as not plotted, with the missing measure", () => {
     render(<ScatterPlot {...base} />);
     expect(
