@@ -28,3 +28,16 @@ Importers B is near the 300 s limit; later runs split it into `test_cpos_launch.
 | `uv run python tools/quality_gate.py --checks imports` | 0 |
 
 No red at baseline; nothing registered from the baseline.
+
+## Extended regression net (adopted from the plan critique)
+
+Direct importers of the section modules not in the brief's lists, run at every REGRESS and on the final tree
+(they do not replace the section tests): test_method_scripts_checks.py test_method_scripts_cp1c.py test_method_scripts_ev_copy.py test_method_scripts_cp1d.py test_cpos_forecast_withholding_on_acceptance.py test_credit_snapshot.py
+test_credit_snapshot_fidelity.py
+test_credit_snapshot_formulas.py
+test_credit_snapshot_reading.py
+test_credit_snapshot_workbook.py
+test_credit_snapshot_workbook_captions.py
+test_credit_snapshot_workbook_cells.py
+test_credit_snapshot_workbook_units.py test_method_scripts_rest.py test_cpos_launch_tables.py test_cpos_launch_review.py test_run_expectations_words.py.
+Base: 697 passed, exit 0, 26 s.
