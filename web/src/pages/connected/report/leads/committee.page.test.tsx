@@ -188,7 +188,8 @@ it("keeps action, sizing and the evidence-validation objection distinct in the T
     "Committee challenge",
     "Decision and greatest uncertainty",
   ]) {
-    fireEvent.click(findings.getByText(heading, { selector: "summary" }));
+    // C-S2-I (O-20 extended): lead-less sections are drawn in full, so no summary to open.
+    expect(findings.queryByText(heading, { selector: "summary" })).toBeNull();
   }
   expect(
     findings.getByText(

@@ -322,12 +322,12 @@ No dated financing event is stated for this run.
   render(liquidityPage(made));
   expectOrder();
   const bridge = within(screen.getByRole("region", { name: "Liquidity bridge" }));
-  fireEvent.click(bridge.getByText("Chart data: Liquidity bridge", { selector: "summary" }));
+  // C-S2-I (O-20 extended): a lead-less paragraph is drawn in full, not behind a summary.
   expect(
     bridge.getByText("The module could not chart this: no cash flow statement is supplied."),
   ).toBeVisible();
   const funding = within(screen.getByRole("region", { name: "Funding dates" }));
-  fireEvent.click(funding.getByText("Events: Financing", { selector: "summary" }));
+  // C-S2-I (O-20 extended): a lead-less paragraph is drawn in full, not behind a summary.
   expect(funding.getByText("No dated financing event is stated for this run.")).toBeVisible();
 });
 
