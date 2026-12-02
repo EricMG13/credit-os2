@@ -1,0 +1,11 @@
+"""Exit non-zero while the PeriodRefused issue prefix differs across cp2a/cp2d/cp2e (and cp1d/cp3c)."""
+import re, pathlib, sys
+root = pathlib.Path("src/deploy_workflow/owners")
+found = {}
+for f in ("cp2a", "cp2d", "cp2e", "cp1d", "cp3c"):
+    t = (root / f"{f}.py").read_text()
+    found[f] = sorted(set(re.findall(r'"((?:Currency|Period basis|Period) refused: ?)', t)))
+for k, v in found.items():
+    print(k, v)
+allp = {p for v in found.values() for p in v}
+sys.exit(1 if len(allp) > 1 else 0)
