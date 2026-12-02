@@ -2197,6 +2197,28 @@ def test_a_resume_is_refused_and_rolled_back_when_an_earlier_answer_is_gone(
     ]  # no run file or answers folder for the new id
 
 
+def test_a_resume_whose_records_cannot_be_written_says_so_not_that_an_answer_is_gone(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from deploy_workflow import public_origin
+
+    scheduler, old = _make_stopped_run(root, tmp_path, monkeypatch, fail_on="CP-2")
+    lay = layout(root)
+    _kept_written(lay, old.id)
+    real = public_origin.write_atomic
+
+    def failing(path: Path, data: bytes) -> None:
+        if path.suffix == ".json":
+            raise OSError("disk full")
+        real(path, data)
+
+    monkeypatch.setattr(public_origin, "write_atomic", failing)
+    p = scheduler.issue_resume_preview(old.id)
+    with pytest.raises(submissions.Refused) as refused:
+        scheduler.resume(old.id, p["digest"], submitted_by="Alex M")
+    assert str(refused.value) == "The earlier run's origin records could not be copied; try again."
+
+
 @pytest.mark.parametrize("cause", ["link", "unreadable"])
 def test_a_resume_says_when_the_earlier_runs_record_file_cannot_be_read(
     root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cause: str
