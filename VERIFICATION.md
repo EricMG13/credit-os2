@@ -149,6 +149,26 @@ unverified; cost: subscription. Gate: `tests/test_repo_rules.py` exit 0 each rou
 - S0-T4 batched `mx-feature` docs review (0 High, 3 Medium, 9 Low) fixed: agent=mx-architect fix-rounds=1 gates-first-pass=y.
 - `AGENTS.md` delivery exception: Coverage's market-file clause replaced by the RV book, BICS mapping and OpenFIGI wording the owner approved (2026-12-01), other permissions kept; applied by the lead coordinator.
 - Not verified: Markdown rendering; spec contracts against code; cloud `/goal`; 21st.dev from the cloud (refused by the container's network policy, S1).
+## 2026-12-01 — Workflow actions pinned to commit SHAs (`claude/jovial-lamarr-13c634`)
+
+Config and test only; no provider ran; USD 0. Every `uses:` in `.github/workflows/*.yml` (15 lines in three files) now names the commit its major tag pointed to on 2026-12-01, with the exact release as a trailing comment (checkout v4.4.0, setup-uv v5.4.2, setup-node v4.4.0, upload-artifact v4.6.2, setup-python v5.6.0), because tags can be force-pushed (the March 2026 `trivy-action` compromise). `tests/test_repo_rules.py::test_workflow_actions_are_pinned_to_a_commit` failed first with 15 offenders, then passed; `tests/test_repo_rules.py` 32 passed and `quality_gate.py --checks code` exit 0. Review: `mx-feature` config review PASS (`H=0/M=0`; SHAs re-resolved with `gh api`). The security gates (bandit, pip-audit, npm audit) follow in a stacked PR.
+
+- T1 SHA pins and repo-rules guard: agent=mx-scaffold fix-rounds=0 gates-first-pass=n (first `--checks code` run flagged `ruff format` on the new test).
+- Not verified: Actions running the pinned SHAs (this PR's checks are the evidence); actions pinned transitively inside these actions; flow-style or quoted `uses:` values; that each version comment names the release of its SHA (checked by hand for these five, not by the rule).
+
+## 2026-12-02 — CI fast tests as six shards (PR #314)
+
+Fast tests run as six crc32(nodeid) shards plus the aggregate "fast tests and page logic" check: 5m20s, against 16–23 min before. 15605 tests = 15601 + 4 new shard tests, with none skipped, moved or deleted. Exposed and fixed a test-isolation leak in tests/test_react_coverage.py. The newest-run key now follows R15-10 (PR manager's ruling after an independent review found an earlier attempt key-fitted).
+
+- ci-fast-tests shards (checks.yml, tests/conftest.py, tests/test_ci_shards.py, QUALITY-GATE.md): agent=mx-feature fix-rounds=1 gates-first-pass=n (inner-pytest re-sharding found in CI; fixed by popping the shard variables).
+- test_react_coverage isolation and R15-10 key: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+
+## 2026-12-02 — Redo batch: dead Coverage data exports (`claude/batch-dead-exports`)
+
+Offline on main `4b1c2c2e7`, then main `fabff669a` and `931c3c9ac` merged; no provider ran; USD 0. Part of the redo plan's post-merge Low/Info batch (owner, 2026-12-02: "Checkpoint done, start"), split into its own PR for the 800-line cap.
+
+- L-f dead coverageData exports, `coverage/shared.ts`, and the Fallow guard re-pointed at `coverage/model.ts` (ruling L-f-1): agent=mx-scaffold fix-rounds=0 gates-first-pass=n (the unused-code check failed first on the orphaned `shared.ts`, ruled).
+- Review: mx-precise PASS (no production importer of any deleted symbol; live-function assertions kept; Fallow 3.51.0 list and dead-code exit 0). Gates: unused, lint, typecheck, format, duplication, build, 6,510 connected Vitest, quality gate exit 0. Dead-code removal has no failing test; the probe and knip are its evidence.
 
 ## 2026-12-02 — Deferred #298 findings fixed on main (`claude/deferred-298-fixes`)
 
