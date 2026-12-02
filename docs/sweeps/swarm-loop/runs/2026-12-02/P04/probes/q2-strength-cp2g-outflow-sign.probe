@@ -1,0 +1,34 @@
+"""Mutation probe: copy src to /tmp, apply one exact-string mutation to an owner module, run the
+section tests plus other tests touching the owners against the copy. Exit 1 while every test passes
+on the mutant (the test gap exists); exit 0 once some test fails on it. Offline, writes only /tmp."""
+import os, pathlib, shutil, subprocess, sys, tempfile
+
+FILE, OLD, NEW = 'cp2g.py', 'vals[key] = _known(-fact.amount if key in OUTFLOWS else fact.amount)', 'vals[key] = _known(fact.amount)'
+TESTS = [
+    "tests/test_cpos_forecast_debt_repayment_limit.py", "tests/test_cpos_facilities.py",
+    "tests/test_cpos_periods.py", "tests/test_negative_cash_not_calculable.py",
+    "tests/test_owner_display_precision.py", "tests/test_cp8_comparison.py",
+    "tests/test_downside_follows_forward_model.py", "tests/test_method_scripts_cp2_triggers.py",
+    "tests/test_cp2_scorecard.py", "tests/test_cp8_history_launch_publish.py",
+]
+root = pathlib.Path.cwd()
+work = pathlib.Path(tempfile.mkdtemp(prefix="q2-mut-"))
+shutil.copytree(root / "src", work / "src", ignore=shutil.ignore_patterns("__pycache__"))
+for entry in root.iterdir():  # repo-relative resources resolve beside the copied src
+    if entry.name not in {"src", ".git", ".venv", "node_modules"} and not (work / entry.name).exists():
+        (work / entry.name).symlink_to(entry)
+target = work / "src/deploy_workflow/owners" / FILE
+text = target.read_text()
+assert text.count(OLD) == 1, f"mutation anchor not unique: {text.count(OLD)}"
+target.write_text(text.replace(OLD, NEW))
+env = {**os.environ, "PYTHONPATH": str(work / "src")}
+chk = subprocess.run([sys.executable, "-c", "import deploy_workflow.owners.cp2g as m;print(m.__file__)"],
+                     env={**env}, capture_output=True, text=True)
+print("imports from:", chk.stdout.strip())
+r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-m",
+                    "not live and not browser and not slow", "-x", *TESTS],
+                   cwd=work, env=env, capture_output=True, text=True)
+print("mutation:", FILE, repr(OLD[:70]), "->", repr(NEW[:70]))
+print("pytest on mutant rc", r.returncode, r.stdout.strip().splitlines()[-1])
+shutil.rmtree(work, ignore_errors=True)
+sys.exit(1 if r.returncode == 0 else 0)
