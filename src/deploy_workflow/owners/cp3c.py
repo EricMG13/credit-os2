@@ -1168,6 +1168,7 @@ class Cell:
             value_class=self.value_class,
             formula=self.formula,
             limitation=self.reason,
+            decimals=2 if self.unit == "MILLIONS" else None,  # a sub-million amount is not "0"
         )
 
 
