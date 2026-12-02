@@ -65,7 +65,7 @@ only in one Claude session's memory, which Codex and Antigravity sessions cannot
 
 - The plan's coordinator keeps writing the `VERIFICATION.md` ledger lines and the ledger's
   `merged` record.
-- The PR manager writes them only for PRs with no coordinator (cloud, or a run the owner calls orphaned with the push word; that is the owner's call).
+- The PR manager writes only the `VERIFICATION.md` lines, and no ledger record, for PRs with no coordinator (cloud, or a run the owner calls orphaned with the push word; that is the owner's call).
 - It holds merge until each task's `agent=<name> fix-rounds=<n> gates-first-pass=<y|n|n/a>` line
   is present in the PR. A line above 3 fix rounds goes to the owner.
 - A value the PR manager cannot establish from the PR's evidence is written as not known and
@@ -144,9 +144,9 @@ only in one Claude session's memory, which Codex and Antigravity sessions cannot
 - The PR manager presents each PR with its candidate SHA, base SHA, the overlap result, the checks
   run and their results, and the gaps.
 - One rule for every session (coordinator's ruling, joining the owner's 2026-11-16 and 2026-11-17
-  "No, PR manager merges" with the development coordinator specification): no coordinator merges
-  until the PR manager has shown the owner the overlap result for that candidate, and the owner's
-  word names the PR, the candidate and the base. If either SHA moves, the PR is presented again.
+  "No, PR manager merges" with the development coordinator specification): the PR manager runs every
+  merge, after showing the owner the overlap result for that candidate, on the owner's word
+  naming the PR, the candidate and the base. If either SHA moves, the PR is presented again.
 - A session's own report that the owner said to merge is not the owner's word.
 - Messages between clients go through the owner.
 - Clean-up of branches and sessions after a merge is on the owner's word.

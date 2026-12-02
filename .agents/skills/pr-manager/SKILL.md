@@ -74,7 +74,7 @@ manager", read this file by path). Where a step names a tool the client lacks, s
   head moved: start that PR again.
 - Where the client has the local `resolving-merge-conflicts` skill, use it in merge mode only.
 - A code fix starts with a test that fails for the reported cause. Read the task's ledger line
-  first: two `mx-feature` rounds, a third through `mx-autonomous` then a fresh `mx-feature`, no
+  first; rounds you cause count against its limit: two `mx-feature` rounds, a third through `mx-autonomous` then a fresh `mx-feature`, no
   fourth: take the open findings to the owner.
 
 ## Clean environment for a PR branch's code
@@ -100,8 +100,8 @@ manager", read this file by path). Where a step names a tool the client lacks, s
 - Each task needs its `agent=<name> fix-rounds=<n> gates-first-pass=<y|n|n/a>` line in
   `VERIFICATION.md`, in the PR. Hold the PR until it is there. Above 3 fix rounds goes to the
   owner.
-- The run's coordinator writes the lines and the ledger's `merged` record. You write them only
-  where no coordinator exists (cloud, or the owner calls the run orphaned with the push word).
+- The run's coordinator writes the lines and the ledger's `merged` record. You write only the
+  `VERIFICATION.md` lines, and no ledger record, where no coordinator exists (cloud, or the owner calls the run orphaned with the push word).
 - A value the PR's evidence does not establish is written as not known and shown to the owner.
 - A PR with no `/dev` run is recorded in `VERIFICATION.md` only. Create no ledger run or attempt.
 
