@@ -48,8 +48,9 @@ it("draws only the CP-1 cards a publication fills, in the template's order", () 
   expect(visibleSlots()).toEqual(slots.filter((id) => id !== "module-slot-margins")); // G-6
   const earnings = regionNamed("Earnings and debt"); // G-6
   expect(within(earnings).queryByText("Total debt / EBITDA", { exact: true })).toBeNull();
-  expect(earnings.parentElement).toHaveAttribute("id", "module-slot-earnings-debt");
-  expect(earnings.parentElement?.tagName).toBe("DIV");
+  // C-S3-11: the card is the one region; the slot's div is inside it, not around a second region.
+  const slot = earnings.querySelector("#module-slot-earnings-debt");
+  expect(slot?.tagName).toBe("DIV");
   first.unmount();
 
   const sparse = entry(
@@ -74,7 +75,7 @@ it("draws only the CP-1 cards a publication fills, in the template's order", () 
   ).toBeVisible(); // G-6
 });
 
-it("uses the typed observation and carries its missing reason without substituting older chart data", () => {
+it("uses the typed observation and carries its missing reason to the header's sources gap list without substituting older chart data", () => {
   const supplied = entry(
     "CP-1",
     [],
@@ -133,6 +134,16 @@ it("uses the typed observation and carries its missing reason without substituti
   expect(screen.getByText("Debt is high")).toBeVisible();
   // G-15: a figure the run does not supply draws no tile (MetricTile value null); never a zero.
   expect(gauges.queryByText("Net leverage")).toBeNull();
+  // G-5: the reason the handoff gave is listed in the header's sources pane (gaps), the lead-level
+  // surface that links on to Evidence; Evidence's own What's missing page is not drawn here.
+  fireEvent.click(
+    within(headerRegion("Financial foundation")).getAllByRole("button", {
+      name: /^Sources · \d+ gaps?$/,
+    })[0] as HTMLElement,
+  );
+  expect(
+    within(screen.getByRole("dialog")).getByText(/Not supplied: cash unavailable\./),
+  ).toBeVisible();
 });
 
 it("the findings slot draws Key findings as S2's numbered lead list (ruling 17)", () => {
