@@ -110,9 +110,10 @@ const legal = (rows: string[][]) =>
     ],
   );
 
+// G-3: the gauges are kit tiles, not a definition list; a gauge is the tile that holds its label.
 function gauge(label: string) {
-  const parent = screen.getByText(label, { selector: "dt" }).parentElement;
-  if (!parent) throw new Error(`No gauge for ${label}`);
+  const parent = screen.getByText(label).closest("[data-covenant], .grid > *");
+  if (!(parent instanceof HTMLElement)) throw new Error(`No gauge for ${label}`);
   return within(parent);
 }
 
@@ -120,12 +121,16 @@ it("pairs reported net and explicitly written PF with gross leverage, shows the 
   render(<OverviewCreditGauges {...rowProps([foundation()])} />);
   const leverage = gauge("Gross leverage");
   expect(leverage.getByText("6.53x")).toBeVisible();
-  expect(leverage.getByText("6.53x").closest("[data-temperature]")).toHaveAttribute(
-    "data-temperature",
-    "warm",
-  );
+  // G-3: temperature is a dot, never a word or a tint.
+  expect(
+    leverage.getByText("6.53x").parentElement?.querySelector('[data-temperature="warm"]'),
+  ).not.toBeNull();
   expect(leverage.getByText(/Net 4\.88x · PF net 6\.02x/)).toBeVisible();
-  expect(leverage.getByText("+0.26x YoY")).toHaveClass("text-worse-mark");
+  // G-7: the change is a badge; its colour role is the badge's tone.
+  expect(leverage.getByText("+0.26x YoY").closest("[data-tone]")).toHaveAttribute(
+    "data-tone",
+    "worse",
+  );
   expect(gauge("Interest cover").getByText("3.29x")).toBeVisible();
   expect(gauge("Liquidity").getByText("$0m")).toBeVisible();
   expect(gauge("Liquidity").getByText(/Undrawn \$1,006m/)).toBeVisible();
@@ -179,7 +184,7 @@ it("ranks written cushions relative to their own thresholds and omits a cash-den
   );
   const test = gauge("Covenant test");
   expect(test.getByText("4.80x")).toBeVisible();
-  expect(test.getByText("Hot")).toBeVisible();
+  expect(test.getByRole("img", { name: /^hot: / })).toHaveAttribute("data-temperature", "hot");
   expect(test.getByText(/Net leverage · level 5\.00x/)).toBeVisible();
 });
 
@@ -187,9 +192,9 @@ it("uses unrounded written covenant cushions at the five-percent boundary", () =
   const handoff = (room: string) =>
     legal([["Net leverage", "5.00", "4.75", room, "Passes at or below", "x", ""]]);
   const { rerender } = render(<OverviewCreditGauges {...rowProps([handoff("0.25x")])} />);
-  expect(gauge("Covenant test").getByText("Warm")).toBeVisible();
+  expect(gauge("Covenant test").getByRole("img", { name: /^warm: / })).toBeVisible();
   rerender(<OverviewCreditGauges {...rowProps([handoff("0.2499999999999999x")])} />);
-  expect(gauge("Covenant test").getByText("Hot")).toBeVisible();
+  expect(gauge("Covenant test").getByRole("img", { name: /^hot: / })).toBeVisible();
 });
 
 it("keeps every covenant test's written basis and limitation in the gauge's trace, naming its tests", async () => {

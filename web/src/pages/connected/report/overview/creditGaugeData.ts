@@ -3,7 +3,7 @@ import { displayNumber } from "@/utils/displayNumber";
 import { moneyCode } from "@/utils/moneyNotation";
 import { blocked } from "../../publishedReport";
 import type { ReportView } from "../../reportView";
-import { changeText, exactDifference, tone } from "../../signal";
+import { changeSign, changeText, exactDifference, tone } from "../../signal";
 import { figureSource } from "./figureData";
 import { basisNoteList } from "./notes";
 import { entryOf, readSeries, timeline, type Point } from "./read";
@@ -67,8 +67,13 @@ function yearChange(latest: Point, prior: Point | undefined, unit: string, direc
     priorValue: prior.figure,
   });
   if (text === null) return undefined;
-  const signal = tone(direction, difference, latest.figure, prior.figure);
-  return { text, direction: signal === "none" ? ("flat" as const) : signal };
+  const sign = changeSign(difference);
+  if (sign === null) return undefined;
+  return {
+    text,
+    sign: sign === 0 ? (0 as const) : sign > 0 ? (1 as const) : (-1 as const),
+    tone: tone(direction, difference, latest.figure, prior.figure),
+  };
 }
 
 /** The written labels that make a pro forma figure a net one: the label names it directly, or the
@@ -195,6 +200,7 @@ export function overviewGauges(view: ReportView) {
       gross: inMultiple(gross) ? gross.change : undefined,
       cover: inMultiple(cover) ? cover.change : undefined,
       cash: inMoney(cash) ? cash.change : undefined,
+      undrawn: inMoney(undrawn) ? undrawn.change : undefined,
     },
   };
 }
