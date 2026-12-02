@@ -741,3 +741,120 @@ def test_the_cut_over_row_is_write_once_when_two_evaluators_publish_different_is
     (row,) = _cut_over_rows(tmp_path)
     winner = {"one": {"a", "b"}, "two": {"a", "c"}}[order[0]]
     assert set(json.loads(row[1])) == winner  # the second committer did not replace it
+
+
+# ---- C-S4-P7f: an unknown issuer keeps its membership only while it passes every known filter
+LEV_MAX_5 = {LEV: {"min": None, "max": "5"}}
+
+
+def _lev_read(
+    lev: dict[str, str],
+    matched: list[str],
+    rated: dict[str, str],
+    *,
+    instruments: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """A reply whose net leverage is `lev` per issuer, whose market read has matched `matched`,
+    and in which `rated` gives each issuer's market rating (composite and bucket)."""
+    market = {
+        "readAt": "2026-12-01T08:00:00+00:00",
+        "stale": False,
+        "instruments": instruments or [],
+        "matched": matched,
+        "issuers": {
+            k: {"composite": b, "bucket": b, "source": "market"} for k, b in rated.items()
+        },
+    }
+    return _reply([_fact(LEV, k, v) for k, v in lev.items()], market=market)
+
+
+def _cut_over_store(tmp_path: Path, screen: dict[str, Any]) -> Store:
+    """A store as the flat-file build left it, with its baseline taken on a read that matched
+    both issuers (so the next pass is past each issuer's silent first read)."""
+    store = _new_store(tmp_path, screen)
+    both = _lev_read({"a": "3.0", "b": "3.0"}, ["a", "b"], {"a": "BB", "b": "BB"})
+    assert screens.evaluate_all(store, both, {}, NOW) == 0
+    _as_written_before_the_cut_over(store, tmp_path)
+    assert screens.evaluate_all(store, both, {}, NOW) == 0  # the silent first matched read
+    assert _baseline(store)["members"] == ["a", "b"]
+    return store
+
+
+def test_an_unknown_member_failing_a_known_filter_leaves(tmp_path: Path) -> None:
+    # The architect's probe: b is never matched by the RV book; its net leverage (a publication
+    # figure, known) goes to 6.0x against a 5x ceiling. It leaves with the normal note.
+    screen = _screen(rating=BB_SCREEN, ranges=LEV_MAX_5)
+    store = _new_store(tmp_path, screen)
+    flat = _lev_read({"a": "3.0", "b": "3.0"}, ["a", "b"], {"a": "BB", "b": "BB"})
+    assert screens.evaluate_all(store, flat, {}, NOW) == 0
+    _as_written_before_the_cut_over(store, tmp_path)
+    rated = {"a": "BB", "b": "BB"}
+    held = _lev_read({"a": "3.0", "b": "3.0"}, ["a"], rated)
+    assert screens.evaluate_all(store, held, {}, NOW) == 0  # b unknown, passes: held, silent
+    assert _baseline(store)["members"] == ["a", "b"]
+    crossed = _lev_read({"a": "3.0", "b": "6.0"}, ["a"], rated)
+    assert screens.evaluate_all(store, crossed, {}, NOW) == 1
+    assert _told(store) == ["B left S"]
+    assert _baseline(store)["members"] == ["a"]
+    assert screens.evaluate_all(store, crossed, {}, NOW) == 0  # told once
+
+
+def test_an_unknown_member_passing_every_known_filter_keeps_its_membership(
+    tmp_path: Path,
+) -> None:
+    screen = _screen(rating=BB_SCREEN, ranges=LEV_MAX_5)
+    store = _cut_over_store(tmp_path, screen)
+    for lev in ("3.0", "4.9", "5"):
+        read = _lev_read({"a": "3.0", "b": lev}, ["a"], {"a": "BB", "b": "B"})  # b's rating unknown
+        assert screens.evaluate_all(store, read, {}, NOW) == 0
+        assert _baseline(store)["members"] == ["a", "b"]
+    assert _told(store) == []
+
+
+def test_an_unknown_non_member_stays_out_with_no_entered(tmp_path: Path) -> None:
+    screen = _screen(rating=BB_SCREEN, ranges=LEV_MAX_5)
+    store = _new_store(tmp_path, screen)
+    start = _lev_read({"a": "3.0", "b": "6.0"}, ["a"], {"a": "BB", "b": "BB"})
+    assert screens.evaluate_all(store, start, {}, NOW) == 0
+    assert _baseline(store)["members"] == ["a"]
+    for _ in range(2):  # b's known filters now all pass, but its rating is still unknown
+        read = _lev_read({"a": "3.0", "b": "3.0"}, ["a"], {"a": "BB", "b": "BB"})
+        assert screens.evaluate_all(store, read, {}, NOW) == 0
+        assert _baseline(store)["members"] == ["a"]
+    assert _told(store) == []
+
+
+def test_an_issuer_that_left_on_a_known_filter_is_told_entered_when_matched_and_passing(
+    tmp_path: Path,
+) -> None:
+    screen = _screen(rating=BB_SCREEN, ranges=LEV_MAX_5)
+    store = _cut_over_store(tmp_path, screen)
+    out = _lev_read({"a": "3.0", "b": "6.0"}, ["a"], {"a": "BB", "b": "BB"})
+    assert screens.evaluate_all(store, out, {}, NOW) == 1
+    assert _told(store) == ["B left S"]
+    back = _lev_read({"a": "3.0", "b": "3.0"}, ["a", "b"], {"a": "BB", "b": "BB"})
+    assert screens.evaluate_all(store, back, {}, NOW) == 1
+    assert _told(store) == ["B entered S", "B left S"]
+    assert _baseline(store)["members"] == ["a", "b"]
+
+
+def test_on_a_mixed_screen_an_unknown_issuer_failing_the_known_filter_leaves(
+    tmp_path: Path,
+) -> None:
+    # Tenor is market-only (unknown for unmatched b); net leverage is known and fails.
+    screen = _screen(tenor=["under 3 years"], ranges=LEV_MAX_5)
+    store = _new_store(tmp_path, screen)
+    held = [{"issuer": k, "tenor": "under 3 years"} for k in ("a", "b")]
+    both = _lev_read({"a": "3.0", "b": "3.0"}, ["a", "b"], {}, instruments=held)
+    assert screens.evaluate_all(store, both, {}, NOW) == 0
+    _as_written_before_the_cut_over(store, tmp_path)
+    assert screens.evaluate_all(store, both, {}, NOW) == 0
+    assert _baseline(store)["members"] == ["a", "b"]
+    only_a = [{"issuer": "a", "tenor": "under 3 years"}]
+    ok = _lev_read({"a": "3.0", "b": "3.0"}, ["a"], {}, instruments=only_a)
+    assert screens.evaluate_all(store, ok, {}, NOW) == 0  # unknown and passing: held
+    assert _baseline(store)["members"] == ["a", "b"]
+    bad = _lev_read({"a": "3.0", "b": "6.0"}, ["a"], {}, instruments=only_a)
+    assert screens.evaluate_all(store, bad, {}, NOW) == 1
+    assert _told(store) == ["B left S"]
+    assert _baseline(store)["members"] == ["a"]
