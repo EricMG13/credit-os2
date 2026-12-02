@@ -7,6 +7,7 @@ plan's rules, not read from production output. Threads wait on events with timeo
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import shutil
@@ -922,7 +923,15 @@ def test_a_path_with_a_lone_surrogate_is_refused_without_naming_it(tmp_path: Pat
     from deploy_workflow.market_file import MarketFileError, validate_rv_book_path
 
     odd = tmp_path / "b\udc80ook.xlsx"  # a file name that is not UTF-8 (a surrogate escape)
-    shutil.copyfile(build_rv_book(tmp_path / "plain.xlsx"), odd)
+    try:
+        shutil.copyfile(build_rv_book(tmp_path / "plain.xlsx"), odd)
+    except OSError as refused_name:
+        if refused_name.errno != errno.EILSEQ:
+            raise
+        pytest.skip(
+            "this filesystem refuses file names that are not UTF-8 (APFS); "
+            "the refusal is checked on Linux CI"
+        )
     assert odd.is_file()
     with pytest.raises(MarketFileError) as refused:
         validate_rv_book_path(odd)
