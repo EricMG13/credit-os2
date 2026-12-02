@@ -4,11 +4,15 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
-## 2026-12-02 — Free market sources S0, S2a, S3 (#320 `4d063b093` and #322 `a09c03205` into #319, merged `8b71d7f2f`)
+## 2026-12-02 — Free market sources: S0/F0, S2a, S3 (#319, #320, #322) and the BoE User-Agent fix (#328)
 
-- Ledger: S0/F0 docs and fixtures (#319) `fix-rounds=1` (derived from its docs review's one fixed Medium; the PR states no ledger); S2a-1 (#320) `agent=mx-feature fix-rounds=2 gates-first-pass=n`; S3-1 and S3-2 (#322) `agent=mx-feature fix-rounds=1 gates-first-pass=n` each.
+- Scope: spec revision 3 (`docs/superpowers/specs/2026-12-02-free-market-sources.md`), owner-approved 2026-12-02 ("approved"); rulings `docs/rulings/2026-12-02-free-market-sources.md` and `2026-12-02-ice-bofa-series-kept.md` (D-02, owner: "Approved - except do not remove ICE BofA"). F0 fixtures: NY Fed, ECB, BoE and GLEIF answers captured 2026-12-02, with hand-written contracts. Offline; no provider run; USD 0.
+- S0/F0 (#319, docs/data): `mx-architect` on Opus xhigh (Fable limited) drafted; `mx-feature` docs review 1M (R-1 missing, fixed). CI fix `da55f1f83` (ruff I001 from the merged S3 branch).
+- S2a-1 (#320, cloud session): agent=mx-feature fix-rounds=2 gates-first-pass=n.
+- S3-1 (#322, cloud session): agent=mx-feature fix-rounds=1 gates-first-pass=n. S3-2: agent=mx-feature fix-rounds=1 gates-first-pass=n. CI fix `520995e69` (knip unused export).
+- BoE fix (#328): live `BOE:IUDSOIA` got HTTP 403 with `Python-urllib`; BoE now gets Signal's feed User-Agent, other hosts unchanged. TDD (2 tests fail on main for the cause); live after the fix BoE/FRED/ECB 200; `mx-precise` PASS (1L). agent=mx-feature fix-rounds=0 gates-first-pass=y.
 - Post-merge checks on main `c6f2566e9` (the checklists were not verified before merge): #319 fixture hashes, repo rules, links and attribution constants pass; #320 four Signal test files 281 passed, quality gate 0 findings, lint-imports 5 kept, notices equal the ruling's text, CLI round trip on a temp root, live ECB GETs return CSV; #322 three pytest files 180 passed, Evidence vitest 36 passed, the review sheet's SEC list excludes written records (`tests/test_run_start_public_origins.py:651`); `proof:connected` 2/2 (Chrome, Edge), browser-marked tests 17/17.
-- Not verified: the live Bank of England request answered HTTP 403 to the production headers (cause unconfirmed; sent to the free-sources session); no browser check of the Signal backdrop or of Evidence's written-origin lines at 1440 px; no React reader check on ECB, BoE and ICE rows; no Impeccable critique.
+- Not verified: browser and Impeccable on the Evidence written-origin lines and the backdrop table at 1440 px (S2b acceptance); `tests/signal_reader_check.py` on ECB/BoE/ICE snapshots; the cloud sessions' pre-merge steps beyond their PR bodies; BoE's own confirmation of the 403 cause; weekly full suite.
 
 ## 2026-12-02 — Codex agent labels and drift check (#323, `chore/codex-agent-labels`, merged `b932e3d4f`)
 
@@ -827,14 +831,6 @@ focus and blur. The marker and row still receive their own activation callbacks.
 - The fast CI job selects all 77 review-added Python test files. The offline selection passed 10,601 tests, plus six new CP-3 cases, after shorter macOS temporary paths resolved five environment errors. The merged quality gate, four import contracts and 577 library tests passed. Shared ForecastBreaks fixtures preserved the tested inputs and assertions, and the web duplication check passed at 2.97%.
 - Node 24.16.0 passed lint, formatting, types, unused and duplicate checks, both production builds and all 79 script tests. Before the Foundation merge, the eight bounded web batches passed all 10,046 tests in 657 files. Merged V8 line coverage was 98.36% against the existing 80% threshold.
 - Not verified: native Windows, real browser and live/provider execution, the weekly full Python suite, and a full web-suite rerun after the Foundation merge.
-
-## 2026-11-26 — Main-based TransDigm preview repairs
-
-- Local repairs build on GitHub main `f3e13da2`. The historical 2024-09-30 Deep retry has 18 accepted handoffs. Evidence validation and Committee are outstanding. The first attempt has one accepted handoff. The 19 individual HTTP downloads and both ZIP archives match retained response bytes.
-- Desktop browser fidelity covered all 18 module screens and the report tabs. Eight screens display the previously hidden findings and limitations with their source controls. The FY2024 and FY2023 cash charts show USD 1,880m and USD 1,236m after capex. Downside retains the exact threshold fractions and USD −86.4844m deep-case cash flow. The earnings bridge adds USD 21m and USD 52m to USD 3,813m and retains each excluded amount separately.
-- Restored calculation drawers preserve the operands and limitations in CP-2G C06/C07, CP-2H C03 and CP-3C C04. Forecast uses the existing calculator on the pinned CP-1 and CP-2G bytes. The test replay shows FY2027 base net leverage of 4.19x alongside 4.17x in the handoff. The USD 487m receivables balance is carried by the calculator instead of repaid at expiry. This is a partial, unpublished test preview.
-- History lists the 18-module retry ahead of the one-module attempt using the exact UTC receipt timestamps. Changes shows the stored first-run reason. Deliverables reports the partial run and shows no available artifacts.
-- Confidence review and rewrite tournament covered exact register headers and units, missing versus zero, run identity and timestamp ordering, and digest-checked downloads. The repairs reuse the normal download publisher. Targeted checks passed 981 frontend tests and 29 Python tests. The Python quality gate reported zero findings.
 
 ## 2026-11-26 — Sign-in slice 6, run preparation and submission by profile
 

@@ -56,6 +56,7 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from urllib.parse import urlsplit
 
 from deploy_workflow.signal import fetch, texts
 from deploy_workflow.signal.feeds import SUMMARY_LIMIT
@@ -85,6 +86,7 @@ SOURCE_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv"
 SERIES_URL = SOURCE_URL + "?id={id}"
 POST_LINK = "https://fred.stlouisfed.org/"
 ACCEPT = "text/csv, */*;q=0.5"
+BOE_HOST = "www.bankofengland.co.uk"
 USER_AGENT = f"Python-urllib/{sys.version_info.major}.{sys.version_info.minor}"
 DEFAULT_HOUR = 7
 HOUR_KEY = "market_hour"
@@ -214,8 +216,13 @@ Fetch = Callable[[str, str | None, str | None], Fetched]
 
 
 def fetch_series(url: str, etag: str | None, modified: str | None) -> Fetched:
-    """Fetch one FRED CSV series with CSV Accept and a standard urllib User-Agent."""
-    return fetch.fetch(url, etag, modified, accept=ACCEPT, user_agent=USER_AGENT)
+    """Fetch one series' CSV with CSV Accept and the User-Agent its host accepts.
+
+    FRED drops connections for User-Agents starting Mozilla/5.0, so it is asked as Python-urllib;
+    the Bank of England answers HTTP 403 to Python-urllib, so it gets Signal's feed User-Agent.
+    """
+    agent = fetch.USER_AGENT if urlsplit(url).hostname == BOE_HOST else USER_AGENT
+    return fetch.fetch(url, etag, modified, accept=ACCEPT, user_agent=agent)
 
 
 # Reading FRED's CSV
