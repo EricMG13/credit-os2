@@ -27,7 +27,12 @@ from xml.etree import ElementTree as ET
 from zipfile import BadZipFile, LargeZipFile
 
 from deploy_vii.inputs.portfolio import SHEETS, Issue, validate_portfolio_bytes
-from deploy_vii.inputs.portfolio_export import ExportReport, recognise, validate_export
+from deploy_vii.inputs.portfolio_export import (
+    ExportReport,
+    recognise,
+    refusal_reason,
+    validate_export,
+)
 from deploy_vii.inputs.rv_quotes import ValidationReport
 from deploy_vii.preparation import xlsx_content
 
@@ -101,6 +106,13 @@ _XLSX_ERRORS = (
 )
 
 
+def _refused(error: Exception) -> str:
+    """A fixed sentence for what the workbook was refused for; never the exception's own text,
+    which can carry a member name or a path."""
+    reason = refusal_reason(error)
+    return f"it {reason}" if reason else "it is not a readable .xlsx file"
+
+
 def _validate_workbook(name: str, raw: bytes, run_date: date) -> ValidationReport:
     try:
         return validate_portfolio_bytes(name, raw, run_date=run_date)
@@ -114,8 +126,7 @@ def _validate_workbook(name: str, raw: bytes, run_date: date) -> ValidationRepor
                     sheet="Mandate",
                     cell="A1",
                     problem=(
-                        "prepare cannot read this file as an OOXML workbook: "
-                        f"{type(error).__name__}: {error}"
+                        f"prepare cannot read this file as an OOXML workbook: {_refused(error)}"
                     ),
                     fix="save the file as an Excel Workbook (.xlsx) and validate again",
                 ),
