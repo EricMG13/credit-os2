@@ -104,8 +104,9 @@ Changes (`changeText`):
 
 A change is drawn only as the delta badge (§1.7.2). No inline bar, no "up", "down", "better"
 or "worse" word is drawn beside a change. In a table a change has its own column holding the
-badge. A forecast year is compared with the last actual period and reads `vs <label>`
-(`–1.96x vs LTM`). Money changes are growth in %; the amount stays in the pane.
+badge. A forecast year is compared with the last actual period the module writes and names
+it, `vs <label>` (`vs FY2025`; `–1.96x vs LTM` where a module writes LTM). Money changes are
+growth in %; the amount stays in the pane.
 
 `YoY` is used only when the two periods are a year apart by the existing rule
 (`kit/changes.ts` `yearApart`); `QoQ` only for consecutive quarters. A `pp` figure is used only
@@ -167,7 +168,7 @@ No Geist Mono for figures; mono stays for hashes and codes on Evidence.
 |---|---|---|
 | Qualitative opposites | pros and cons, supports and pressures, flow lanes, LME paths | `pastel-blue` and `pastel-red` |
 | A number that moved | the delta badge, everywhere but models and Forecast | `pastel-green` better, `pastel-red` worse, by `DESIGN.md`'s direction table; `pastel-grey` where it gives no direction |
-| A signed figure | models, Forecast, the assumptions grid | blue positive, red negative (meaning unchanged); **proposed** inks `pastel-blue-ink` and `pastel-red-ink`, because signature blue is for primary actions only (O-25) |
+| A signed figure | models, Forecast, the assumptions grid | blue positive, red negative (meaning unchanged); positive in `pastel-blue-ink` (O-25, ruled, below) and negative in the **proposed** ink `pastel-red-ink`, because signature blue is for primary actions only |
 | Credit temperature | a dot beside the figure, never a tint | `pastel-amber-ink` dot warm, `pastel-red-ink` dot hot, none otherwise |
 | Recommendation | chips that keep the word | OW `pastel-green`, modest OW `pastel-green-soft`, MW `pastel-grey`, modest UW `pastel-red-soft`, UW `pastel-red`; "Requires more work" `pastel-amber` |
 | Relative value | chips that keep the word | Attractive `pastel-green`, Fair `pastel-grey`, Unclear `pastel-amber`, Expensive `pastel-red` |
@@ -190,11 +191,14 @@ Examples: leverage `6.53x` warm dot, `7.00x` hot dot, `5.49x` no dot; cover `2.0
 ("5.5x–7.0x warm band"); its accessible name is "warm: 5.5x to 7.0x band". The tile carries no
 tint and no word (G-3). The bands stay and an admin may edit them.
 
-Owner to decide (O-10): whether the direction table gains "EBITDA margin: higher better" and
-"added interest from a rate shock: lower better". Until then both stay grey.
+Ruled (O-10; coordinator, 2026-12-02, under the owner's `/goal`): `DESIGN.md`'s
+direction table gains "EBITDA margin: higher is better" and "added interest: lower is better"
+(S1, L-S1b).
 
-Owner to decide (O-25): whether links, the focus ring and the current-tab underline keep
-signature blue. Until then they keep it, and S1 changes none of them.
+Ruled (O-25; coordinator, 2026-12-02, under the owner's `/goal`, holding G-27):
+saturated `action` blue is only on primary actions. Links, the focus ring, the current-tab
+underline and positive figures use `pastel-blue-ink`. S1 checks that the focus ring keeps at
+least 3:1 against every ground in each theme.
 
 ### 1.6 Visuals (D-27, D-28)
 
@@ -223,7 +227,8 @@ Adapted from `https://21st.dev/@ephraimduncan/components/stats-cards-with-links`
 - Row 3: caption `period · basis tag` (14/22) and the delta badge (§1.7.2), 8 px apart.
 - Padding 16 px; radius 20 px (`radius-lg`); depth by theme (§1.8).
 - Comparator: actuals against the period a year earlier (`YoY`), or the quarter before for a
-  quarter (`QoQ`); a forecast year against the last actual period (`vs LTM`). No prior, no badge.
+  quarter (`QoQ`); a forecast year against the last actual period the module writes, named in
+  the badge (`vs FY2025`; `vs LTM` where a module writes LTM). No prior, no badge.
 - No figure: the tile is not drawn. Never drawn: a "Better" pill, a "from X in FY23" line, a basis
   sentence, a band word, a tint.
 - Props: §1.9.3.
@@ -256,8 +261,8 @@ Adapted from `https://21st.dev/@designali-in/components/gauge/gauge` (MIT, per t
 #### 1.7.4 Toggles (G-10)
 
 - **Page tabs** (`https://21st.dev/@anubra266/components/tabs-component`): 40 px tall; label 14/22
-  medium; 12 px padding; current tab `text-primary` with a 2 px underline (**proposed** colour
-  `action`, O-25); others `text-secondary`. No count, no dot, no shadow, no fill.
+  medium; 12 px padding; current tab `text-primary` with a 2 px underline (colour
+  `pastel-blue-ink`, O-25); others `text-secondary`. No count, no dot, no shadow, no fill.
 - **Card view switch** (`https://21st.dev/@balick/components/segmented-control`): Figure | Table
   in the card's top-right corner, before the source icon; 32 px tall (the target minimum);
   radius 8 px; track `surface-subtle`; current segment `surface-card` with a hairline. No dot.
@@ -288,11 +293,13 @@ separate YoY/QoQ toggle and no module count beside it.
 
 Adapted from `https://21st.dev/@educalvolpz/components/ai-tool-call`. Bottom line and Key
 findings are always open: a numbered list of 1–3 leads, each with its source icon. "Read more"
-opens the full paragraphs in place. G-4 says a paragraph with no `Lead:` line shows its first
-sentence. The lead-less prose ruling of the same day draws a lead-less call open in full and
-forbids truncating module prose. Which holds is owner to decide (O-20); until then a lead-less
-Bottom line or Key finding is drawn as `design/base` draws it today. Where a module writes more
-than three key findings, whether the rest sit behind "Read more" is owner to decide. Other prose
+opens the full paragraphs in place; it applies only to a paragraph with a `Lead:` line. G-4
+says a paragraph with no `Lead:` line shows its first sentence; the lead-less prose ruling of
+the same day draws a lead-less call open in full and forbids truncating module prose. The
+lead-less prose ruling holds (O-20; coordinator, 2026-12-02, under the owner's `/goal`):
+a lead-less Bottom line or Key finding is drawn in full and never truncated. Where a module
+writes more than three key findings, every one is drawn in full; none is hidden behind a
+disclosure (C-S2-18, same authority). Other prose
 sections keep §3.1's rule. Long collapsed text may use
 `https://21st.dev/@nyxbui/components/timeline`. Delivery writes no lead and no sentence of its
 own.
@@ -331,7 +338,9 @@ repeated here.
   plus the hairline; a clickable card lifts 1 px with `shadow-card-hover` on hover (no lift under
   reduced motion). Dark and Dim: no shadow; a raised card uses `surface-raised`, one step lighter
   than `surface-card`.
-- Signature blue (`action`) is for primary actions only.
+- Signature blue (`action`) is for primary actions only. Links, the focus ring, the current-tab
+  underline and positive figures use `pastel-blue-ink`; the focus ring keeps at least 3:1
+  against every ground in each theme (O-25, ruled, §1.5).
 
 ### 1.9 Frozen contracts (new; owner ruling on parallel sessions, 2026-12-01)
 
@@ -861,7 +870,7 @@ Delivery writes no lead of its own.
 
 | Module | Fields |
 |---|---|
-| Financial foundation | revenue; EBITDA reported; EBITDA adjusted; EBITDA margin; capex; FCF; total debt; net debt; gross leverage; net leverage; secured leverage; interest cover; cash; undrawn committed facilities; fiscal year end; period kind and end date for each period; working capital; enterprise value; equity value (which module writes EV and equity, on book or market value, and whether it also writes each class's share of EV, is owner to decide, O-9) |
+| Financial foundation | revenue; EBITDA reported; EBITDA adjusted; EBITDA margin; capex; FCF; total debt; net debt; gross leverage; net leverage; secured leverage; interest cover; cash; undrawn committed facilities; fiscal year end; period kind and end date for each period; working capital; enterprise value; equity value; each class's share of EV (% of EV) (EV, equity and % of EV each with the basis the module states, book or market value; O-9, ruled: Financial foundation writes all three and S7 adds them to the CP-1 contract in L-S7b) |
 | Earnings changes | revenue growth YoY; EBITDA growth YoY; margin change |
 | Earnings quality | add-backs as a share of EBITDA; quality-adjusted EBITDA; quality-adjusted leverage |
 | Business & governance | sponsor; ownership type; segment count; largest segment's share of revenue |
@@ -947,7 +956,7 @@ rules between groups, signed figures blue and red, credit stats with the tempera
 G-3), one control bar (§1.7.4) holding the case chips, the period chips and "Show all rows".
 Sources and uses waterfall for the selected year. What breaks:
 the Downside reference lines. No list of notes under any chart. Credit-stat tiles compare
-each forecast year with the last actual (`0.29x · –1.96x vs LTM`). The link "Open the forecast"
+each forecast year with the last actual period the module writes, named in the badge (`vs FY2025`; `0.29x · –1.96x vs LTM` where a module writes LTM). The link "Open the forecast"
 is a secondary button. "Chart tables from this run" is not on Forecast; it is under
 Evidence › Audit.
 
@@ -963,11 +972,13 @@ connector (Ownership, Guarantee, Payment rank; three distinct pastel roles, each
 word; **proposed** `pastel-blue`, `pastel-violet` and `pastel-teal`, none of which means better
 or worse). Right: the capital structure ladder, a stacked bar and a table `Class | Amount | Cum.
 lev | % EV`, rows Cash (drawn negative), Secured, Unsecured, Subordinated, Net debt, Equity, EV.
-EV, Equity and `% EV` are not drawn until the module writes EV and equity. Delivery adds no
-analysis, so `% EV` is drawn only when the module writes it, unless the owner approves it as a
-ruled computation labelled computed (O-9). Amounts and cumulative leverage are drawn as the
-module wrote them; the page does not reconcile them. Which support map joins the card is owner
-to decide (O-9).
+EV, Equity and `% EV` are written by Financial foundation, each with the basis the module
+states (book or market value); until they are written, those slots take the empty rule
+(§1.9.6). Delivery adds no analysis: the page computes nothing, and no `AGENTS.md` exception
+is made (O-9, ruled). Amounts and cumulative leverage are drawn as the module wrote them; the
+page does not reconcile them. The card does not draw Evidence validation's support map
+(`AGENTS.md`: text written for another module is drawn nowhere); it carries one link to that
+module's "Map: support and contradiction".
 
 **Refinancing & LME.** Need by year (maturities against committed resources);
 paths grid (Feasibility across, Likelihood up, chips blue to red from consensual to coercive,
@@ -1003,7 +1014,8 @@ owner to decide, O-11). All-in cover and currency share are not drawn when not c
 **Evidence validation.** **Clearance card** (G-17), two cells. Left: the status as a status badge (§1.7.5; **proposed**
 roles Passed `pastel-green`, Restricted `pastel-amber`, Blocked `pastel-red`). Right: chips
 "Critical n", "Material n", "Minor n" (**proposed** roles red, amber, grey), counted by §3.2
-item 2's reader; each opens the pane on its gaps. A Scope limit chip is owner to decide (O-7).
+item 2's reader; each opens the pane on its gaps. A fourth chip, "Scope limit n", grey, is
+drawn too; all four chips are always drawn, a zero drawn as 0 (O-7, ruled).
 
 ## 5. Evidence (D-44, D-45)
 
@@ -1074,9 +1086,9 @@ The index-statistics block and the sector-average blocks are read by their own h
 `*-ratings-average.csv`) and feed Coverage's side panels.
 
 Matching (G-22): Borrower Name exact, then Company exact, then an admin alias. No fuzzy match.
-The matched row's Bloomberg ID and FIGI are stored with the issuer. Whether later reads match
-the stored FIGI first is owner to decide (O-14). Unmatched rows are "Unclassified" and listed
-for the admin.
+The matched row's Bloomberg ID and FIGI are stored with the issuer. Later reads match the
+stored FIGI first, then Borrower Name, Company and alias (O-14, ruled). Unmatched rows are
+"Unclassified" and listed for the admin.
 
 The path is validated (absolute, a regular file, no link) and never shown to readers.
 
@@ -1109,7 +1121,7 @@ through PR 308 (`c3c1c967d` on `main`; L-R16, `e4e01d467` on `design/base`; O-4 
   ranges, ranges for net leverage, cover and liquidity, trend (measure, YoY or QoQ, better,
   worse, no change), pathway or state, news in the last 7 days.
 - **Main** (8 columns): the issuer grid, a row per issuer. Default columns Issuer, L1/L2, Rating,
-  3Y DM, Δ DM 1M, YTM, Net lev, Total lev, Senior lev (each leverage with a delta badge), Cover,
+  3Y DM, Δ DM 1M, YTM, Net lev, Total lev, Senior lev headed "Secured lev" (§7, O-18; each leverage with a delta badge), Cover,
   News. Sort, pinned header, 32 px rows, and a column chooser over every Coverage data field,
   the three agency columns and the RV-book market fields. A credit metric in a band carries the
   temperature dot (§1.5; G-3). An issuer with no figure for the period group shows `–`; there
@@ -1194,8 +1206,9 @@ A table (§1.7.6) with 36 px rows, a sticky header and rows virtualised so hundr
 stay responsive. Rows group by Sector L1, each group collapsible with its count. Columns:
 Issuer, Sector L1, Sector L2, Report (pathway, period, state), Total lev, Senior lev, Net lev,
 Int cover (each with a YoY delta badge), Rating, Next event (date and short label), Open. No
-liquidity column. Which field "Senior lev" reads and which rating is shown is owner to decide
-(O-18). Sort by any column; a missing figure is `–` and sorts last in both directions. Filters:
+liquidity column. "Senior lev" reads Financial foundation's "secured leverage" and is headed "Secured lev",
+the measure the module wrote, here and in Coverage; Rating is the index rating as written
+(O-18, ruled). Sort by any column; a missing figure is `–` and sorts last in both directions. Filters:
 sector, pathway, rating, period; search. A row expands to its runs (all pathways together), with
 Changes and Deliverables links. Each row has "View in Coverage". No issuer-count pill and no
 State filter. A preview notice is drawn once at the top.
@@ -1209,8 +1222,9 @@ are offered as suggestions the analyst may copy; none is inserted unasked. Finan
 sheet and Credit metrics are filled read-only from the run. The preview follows the SSIM
 layout (owner's reference
 `~/Desktop/Enterprise data/credit snapshot/Screenshot 2026-11-13 at 10.43.56.png`). Export:
-Excel and PDF, each stamped with run ID, author and date. Each save is a new version on the run;
-earlier versions stay readable.
+Excel, stamped with run ID, author and date. No Credit Snapshot PDF file is written (R3 of
+the 2026-11-25 ruling stands; owner, 2026-12-02): a PDF is the purpose report opened in the
+print dialog. Each save is a new version on the run; earlier versions stay readable.
 
 **Distribution.** Primary: an `.eml` draft marked unsent (`X-Unsent: 1`), carrying the exports
 as attachments and recipients chosen from the application's users, downloaded for the user to
@@ -1222,11 +1236,14 @@ The Excel export is the Credit Snapshot workbook, written by the one module the 
 allows to write a workbook (`src/deploy_workflow/credit_snapshot_workbook.py`). No second
 workbook is generated.
 
-Whether this replaces R1, R2, R3 and R5 of
-`docs/rulings/2026-11-25-deliverables-and-recommendations.md` is owner to decide (O-8). §8 is not
-built until the owner approves the `AGENTS.md` wording in `01-ruling-design-grill.md` (O-21): today
-`AGENTS.md` makes the Deliverables page tiles only, with no contents shown, and R3 dropped the
-Credit Snapshot PDF.
+The owner approved the `AGENTS.md` wording on 2026-12-02 (O-21, `01-ruling-design-grill.md`;
+in `AGENTS.md` since `248a3dc7c`): the Deliverables page is tiles and the Thesis composer, with
+the analyst's own thesis text and a preview of the Credit Snapshot filled from the run; other
+files' contents are not shown; the Thesis export is the Credit Snapshot workbook, not a second
+workbook. R3 of `docs/rulings/2026-11-25-deliverables-and-recommendations.md` stands: no Credit
+Snapshot PDF file. Two questions filed under O-8 stay with the owner for the work-PC phase:
+whether the composer offers that ruling's proposed recommendation (R5, R6) as a suggestion,
+and whether G-25 replaces its R1, R2, R3 and R5.
 
 ## 9. Landing, login and Signal (new, later phase, G-30)
 
