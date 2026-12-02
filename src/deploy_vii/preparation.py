@@ -429,6 +429,8 @@ class Refusal(StrEnum):
 # What an analyst is told of a workbook the reader failed on for no reason a `Refusal` names: no
 # exception class, text or archive member name.
 UNREADABLE_XLSX = "it is not a readable .xlsx file"
+# How `prepare_source` opens the limitation of a source whose reader raised.
+PREPARE_FAILED = "Preparation failed ("
 
 
 class WorkbookRefused(ValueError):
@@ -980,7 +982,7 @@ def prepare_source(request: SourceRequest, raw: bytes | None) -> Source:
             sha256=digest,
             extractor=extractor,
             extraction_status="blocked",
-            limitation=f"Preparation failed ({_error_name(error)}): {error}",
+            limitation=f"{PREPARE_FAILED}{_error_name(error)}): {error}",
         )
     if extraction.ocr_version:
         extractor += f"+tesseract/{extraction.ocr_version}"

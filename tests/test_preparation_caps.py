@@ -190,7 +190,7 @@ def test_prepare_source_marks_the_source_unreadable(monkeypatch: pytest.MonkeyPa
 def test_rv_quotes_reports_an_issue_not_an_exception(monkeypatch: pytest.MonkeyPatch):
     report = rv_quotes.validate_rv_bytes("quotes.xlsx", over_cap(monkeypatch))
     assert report.issues
-    assert "cell count" in report.issues[0].problem
+    assert report.issues[0].problem.endswith("it is not a readable .xlsx file")
 
 
 def test_portfolio_export_book_raises_the_value_error_its_callers_handle(

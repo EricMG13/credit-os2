@@ -144,10 +144,12 @@ def _validate_workbook(name: str, raw: bytes, run_date: date) -> ValidationRepor
         return _unreadable(name, error)
 
 
-def _read_sheets(raw: bytes) -> tuple[str, ...] | Exception:
-    """The sheet names of an OOXML workbook, or the error the reader failed on."""
+def _read_sheets(raw: bytes, *, sized: bool = True) -> tuple[str, ...] | Exception:
+    """The sheet names of an OOXML workbook, or the error the reader failed on. `sized=False`
+    leaves the size limit to the caller."""
     try:
-        require_size(raw)
+        if sized:
+            require_size(raw)
         coverage = xlsx_content(raw).coverage
     except _XLSX_ERRORS as error:
         return error
@@ -176,11 +178,17 @@ def check(
     for name, raw in sorted(files.items()):
         if not name.lower().endswith(".xlsx"):
             continue
-        sheets = _read_sheets(raw)
+        sheets = _read_sheets(raw, sized=False)
         if isinstance(sheets, Exception):
             corrupt[name] = sheets
         elif len(set(sheets) & set(SIGNATURE)) >= SIGNATURE_LEAST:
-            templates[name] = raw
+            # The size limit applies to a portfolio workbook only: any other `.xlsx` is not ours
+            # to report on, however large.
+            oversize = _read_sheets(raw)
+            if isinstance(oversize, Exception):
+                corrupt[name] = oversize
+            else:
+                templates[name] = raw
     # A file the reader failed on is reported from that error: the validator reads it through the
     # same `xlsx_content` and would fail on it again.
     reports = {name: _validate_workbook(name, raw, run_date) for name, raw in templates.items()}

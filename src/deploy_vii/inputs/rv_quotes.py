@@ -13,6 +13,7 @@ hidden), merged ranges as metadata. Numbers are `Decimal`s parsed from the store
 never floats.
 """
 
+import logging
 import lzma
 import re
 import zlib
@@ -25,8 +26,14 @@ from urllib.parse import quote, unquote
 
 from pydantic import model_validator
 
-from deploy_vii.contracts import Contract, Span
-from deploy_vii.preparation import MAX_BYTES, SourceRequest, prepare_source
+from deploy_vii.contracts import Contract, Source, Span
+from deploy_vii.preparation import (
+    MAX_BYTES,
+    PREPARE_FAILED,
+    UNREADABLE_XLSX,
+    SourceRequest,
+    prepare_source,
+)
 
 SHEET = "rv_quotes"
 MEDIA_TYPE: Final[Literal["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"]] = (
@@ -96,7 +103,10 @@ FIX: Mapping[str, str] = {
     "read": "check the path and that the file is readable",
 }
 ECHO = 80  # characters of a cell value a message quotes
-# What `zipfile` raises for damaged members beyond `prepare_source`'s own refusals.
+# What `zipfile` raises for damaged members and `prepare_source` does not catch: `OSError` is
+# how `bz2` reports a damaged BZIP2 member. `prepare_source` itself catches `zlib.error`,
+# `lzma.LZMAError`, `EOFError` and `RuntimeError` and returns an unreadable `Source`; they stay
+# listed as a guard should that change.
 # `lzma.LZMAError` is a damaged LZMA member; `OSError` is how `bz2` reports a damaged BZIP2 one
 # ("Invalid data stream"), and the call this guards reads bytes in memory, so it is nothing else.
 DAMAGED = (zlib.error, lzma.LZMAError, EOFError, RuntimeError, OSError)
@@ -109,6 +119,9 @@ ISO_DATE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 SERIAL = re.compile(r"^[0-9]+(?:\.[0-9]+)?$")
 IDENTIFIER = re.compile(r"^[A-Za-z0-9_-]+$")
 CURRENCY = re.compile(r"^[A-Z]{3}$")
+
+
+_LOG = logging.getLogger(__name__)
 
 
 class Issue(Contract):
@@ -161,8 +174,9 @@ def validate_rv_quotes(path: Path) -> ValidationReport:
     return validate_rv_bytes(path.name, raw)
 
 
-def validate_rv_bytes(file: str, raw: bytes) -> ValidationReport:
-    """`validate_rv_quotes` on bytes already read; `file` names the workbook in each issue."""
+def _prepared(file: str, raw: bytes) -> Source | Issue:
+    """`prepare_source` on the workbook, or the issue when `prepare` would refuse it or it has no
+    quote sheet."""
 
     def issue(cell: str, problem: str, fix: str) -> Issue:
         return Issue(file=file, sheet=SHEET, cell=cell, problem=problem, fix=fix)
@@ -171,8 +185,7 @@ def validate_rv_bytes(file: str, raw: bytes) -> ValidationReport:
     try:
         source = prepare_source(request, raw)
     except DAMAGED as error:
-        # CPython's zipfile raises these for a corrupt deflate stream, a truncated member and a
-        # ZipCrypto-encrypted member; `prepare_source` does not catch them (follow-up), so
+        # Only what `prepare_source` lets through (a damaged BZIP2 member, as `OSError`), so
         # `prepare` would stop on the same file. Reported, never swallowed.
         kind = type(error).__name__
         kind = kind if type(error).__module__ == "builtins" else f"{type(error).__module__}.{kind}"
@@ -180,15 +193,33 @@ def validate_rv_bytes(file: str, raw: bytes) -> ValidationReport:
             "prepare cannot read this file as an OOXML workbook: damaged ZIP member "
             f"({kind}: {error})"
         )
-        return report(0, (issue("A1", problem, FIX["damaged"]),))
+        return issue("A1", problem, FIX["damaged"])
     if not source.coverage:
         # `prepare_source` failed to extract: the same refusal `prepare` would freeze.
-        problem = f"prepare cannot read this file as an OOXML workbook: {source.limitation}"
-        return report(0, (issue("A1", problem, FIX["workbook"]),))
+        reason = source.limitation
+        if reason is not None and reason.startswith(PREPARE_FAILED):
+            # `prepare_source`'s own text names the exception class and its message (a member
+            # name): the log keeps it, the analyst gets a fixed sentence.
+            _LOG.warning("rv quotes workbook %s: %s", file, reason)
+            reason = UNREADABLE_XLSX
+        problem = f"prepare cannot read this file as an OOXML workbook: {reason}"
+        return issue("A1", problem, FIX["workbook"])
     sheets = [unquote(item.locator.removeprefix("sheet:")) for item in source.coverage]
     if SHEET not in sheets:
         found = ", ".join(sheets) or "none"
-        return report(0, (issue("A1", f"no sheet named {SHEET} (found: {found})", FIX["sheet"]),))
+        return issue("A1", f"no sheet named {SHEET} (found: {found})", FIX["sheet"])
+    return source
+
+
+def validate_rv_bytes(file: str, raw: bytes) -> ValidationReport:
+    """`validate_rv_quotes` on bytes already read; `file` names the workbook in each issue."""
+
+    def issue(cell: str, problem: str, fix: str) -> Issue:
+        return Issue(file=file, sheet=SHEET, cell=cell, problem=problem, fix=fix)
+
+    source = _prepared(file, raw)
+    if isinstance(source, Issue):
+        return report(0, (source,))
     grids, locator_issues = sheet_cells(source.spans, file)
     if locator_issues:
         return report(0, locator_issues)
