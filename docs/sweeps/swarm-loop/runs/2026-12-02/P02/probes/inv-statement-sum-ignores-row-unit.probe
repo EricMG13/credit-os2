@@ -1,0 +1,27 @@
+"""CP-1 check: a statement's sum tie ignores each row's Unit (millions vs thousands).
+
+Oracle: docs/rulings/2026-11-13-cp1-deploy-v-method-and-acceptance-check.md "Own currency":
+money is in millions "even where a statement prints thousands. The ties run in that currency."
+The cross-table tie (_line_tie) scales by Statement.per(); the statement sum (_adds_up) does not.
+Hand arithmetic (tests/fixtures/live_2026_11_25/CP-1-replay-tdg.md, T4.6 FY2024):
+Total Liabilities 31869 + Total Equity -6283 = 25586 USD millions.
+  A: Total Assets '25586 USD thousands' = 25.586 millions -> does NOT tie, must be refused.
+  B: Total Assets '25586000 USD thousands' = 25,586 millions -> DOES tie, must be accepted.
+Run from the repo root: uv run python <this file>
+"""
+import sys
+from pathlib import Path
+
+from deploy_workflow.owners import cpos_cp1_check as C
+
+base = Path("tests/fixtures/live_2026_11_25/CP-1-replay-tdg.md").read_text()
+assert C.cp1_issues(base) == (), "fixture must be clean"
+old = "| Total Assets | 25586 | 19970 | USD millions"
+assert old in base
+a = base.replace(old, "| Total Assets | 25586 | 19970 | USD thousands")
+b = base.replace(old, "| Total Assets | 25586000 | 19970000 | USD thousands")
+ra, rb = C.cp1_issues(a), C.cp1_issues(b)
+print("A (1000x too small, must be refused): issues =", len(ra), "expected >= 1")
+print("B (equal value in thousands, must be accepted): issues =", len(rb), "expected 0",
+      [x[:110] for x in rb[:1]])
+sys.exit(0 if ra and not rb else 1)

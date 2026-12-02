@@ -1,0 +1,20 @@
+"""hi lens: a cell whose thousands grouping is malformed ("0,500", a comma-decimal 0.5) is read
+as the whole number 500 by the CP-1 cell reader and passes the CP-1 check as a plain number.
+Expected: not a number (an explicit gap / refusal), as "1,00" and "1,5" are. Oracle: AGENTS.md
+"Preserve exact amounts" and the check's own PLAIN rule (a plain number); hand arithmetic:
+0,500 in comma-decimal notation is 0.5, a 1000x difference from 500."""
+import sys
+
+from deploy_workflow.owners import cpos_cp1_check as check
+from deploy_workflow.owners.cpos_forecast import _signed
+
+failed = False
+for cell in ("0,500", "0,001", "00,500", "0,000,500"):
+    value = _signed(cell)
+    readable = check._readable(cell)
+    print(f"{cell!r}: _signed={value} check._readable={readable}  expected: None / False")
+    if value is not None or readable:
+        failed = True
+for cell in ("1,00", "1,5"):
+    print(f"control {cell!r}: _signed={_signed(cell)} readable={check._readable(cell)}")
+sys.exit(1 if failed else 0)
