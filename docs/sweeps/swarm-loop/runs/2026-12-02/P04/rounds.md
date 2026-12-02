@@ -34,3 +34,10 @@ Round R-R2 notes:
 - RB1 cross-section: cpos_forecast.py (8), cpos_periods.py (10) and cpos_facilities.py (3) read cp2g private symbols `_EXACT`, `_exact`, `_ratio`, `_known`, `_apply`, `_OPERAND_WORDS` (21 reaches; same .importlinter layer, imports gate 0). Repair needs files outside OWNED (public names or a shared exact-arithmetic module). probe r2-bound-cp2g-private-reach.probe exit 1.
 - RB2 cross-section: cp8 imports `_with_rules` (deploy_vii.live.submission; also cp1c, cp1d, cp2e, cp3d, cpdr) and `_FORBIDDEN_TEXT` (deploy_vii.report_view; deliberate reuse of the renderer's null spellings). The public name belongs in deploy_vii. probe r2-bound-cp8-private-imports.probe exit 1.
 - All six refactoring lenses have now run (R-R1: Ledger reconciliation, Defects, Duplicated truth, Complexity; R-R2: Dead and unreachable, Boundaries) and R-R2 returned 0 new valid findings: the find loop stops; fixes F34, F35 and the Q02 residue are in; a CONFIRM round follows.
+| R-RC | refactoring (confirm) | Defects, Duplicated truth, Complexity | 3 (mx-feature) | 1 (mx-precise) | 3 raw (1 after dedupe; 2 side notes duplicate Q31 and Q26) | 1 (F37) | 1 | 0 | 2 (Q31, Q26) | 0 | 0 | 2026-12-02T23:16Z | 2026-12-02T23:27Z |
+
+Round R-RC notes:
+- rc-complexity: 0. ruff-gate on OWNED 44 = 32 E501 + 12 PLR0913; the 46 -> 44 drop is PLR0911 fixed (F35) plus the pre-existing `_gap_row` PLR0913 suppressed with a documented `# noqa` (signature unchanged), i.e. one fix and one suppression.
+- rc-defects: 0 new; the three refactor commits introduce no defect. Side notes duplicate Q31 (impossible date reported as absent) and Q26 (vacuous only-date check).
+- rc-dup: F37 (valid Low). jscpd 10 clones / 106 lines (1.21%) after F34; the refactor added no clone.
+- The confirm round found a new valid row, so F37 is fixed and a final confirm round (round 4 of 4) follows.
