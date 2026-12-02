@@ -1,0 +1,19 @@
+"""Ruff gate findings (tools/ruff-gate.toml) on intake in src/deploy_workflow/research/intake.py; exits 1 while any of PLR0913 fires on it."""
+import ast, json, subprocess, sys
+FILE, QUAL, CODES = "src/deploy_workflow/research/intake.py", "intake", "PLR0913".split(",")
+tree = ast.parse(open(FILE).read())
+line = None
+for node in ast.walk(tree):
+    if isinstance(node, ast.ClassDef):
+        for sub in node.body:
+            if isinstance(sub, ast.FunctionDef) and f"{node.name}.{sub.name}" == QUAL:
+                line = sub.lineno
+    if isinstance(node, ast.FunctionDef) and node.name == QUAL:
+        line = node.lineno
+out = subprocess.run(["uv", "run", "ruff", "check", "--config", "tools/ruff-gate.toml",
+    "--output-format", "json", FILE], capture_output=True, text=True).stdout
+hits = [(d["code"], d["message"]) for d in json.loads(out)
+        if d["code"] in CODES and d["location"]["row"] == line]
+print(f"actual: {QUAL} (line {line}) findings = {hits}")
+print("expected: no PLR09xx/C901 finding (gate limits: args 5, returns 6, branches 12, complexity 15)")
+sys.exit(1 if hits else 0)

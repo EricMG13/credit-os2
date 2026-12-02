@@ -1,0 +1,12 @@
+"""Private names imported from modules outside research by research (cross-section fix needed)."""
+import ast, pathlib, sys
+hits = []
+for f in sorted(pathlib.Path("src/deploy_workflow/research").glob("*.py")):
+    for n in ast.walk(ast.parse(f.read_text())):
+        if isinstance(n, ast.ImportFrom) and n.module and n.module.startswith("deploy_workflow.") \
+           and not n.module.startswith("deploy_workflow.research"):
+            for a in n.names:
+                if a.name.startswith("_"):
+                    hits.append(f"{f.name}:{n.lineno} {n.module}.{a.name}")
+print("actual: %d" % len(hits)); print("expected: 0")
+print("\n".join(hits)); sys.exit(1 if hits else 0)

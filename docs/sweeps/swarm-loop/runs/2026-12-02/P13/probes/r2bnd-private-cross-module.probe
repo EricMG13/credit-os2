@@ -1,0 +1,12 @@
+"""Count underscore names imported across modules inside src/deploy_workflow/research (AST, offline)."""
+import ast, pathlib, sys
+root = pathlib.Path("src/deploy_workflow/research")
+hits = []
+for f in sorted(root.glob("*.py")):
+    for n in ast.walk(ast.parse(f.read_text())):
+        if isinstance(n, ast.ImportFrom) and n.module and (n.module.startswith("deploy_workflow.research.") or n.level):
+            for a in n.names:
+                if a.name.startswith("_"):
+                    hits.append(f"{f.name}:{n.lineno} {n.module}.{a.name}")
+print("actual: %d private cross-module imports" % len(hits)); print("expected: 0")
+print("\n".join(hits)); sys.exit(1 if hits else 0)
