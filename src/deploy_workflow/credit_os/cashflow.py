@@ -168,7 +168,7 @@ QUARTER_HEADER = re.compile(r"(\d{4}-\d{2}-\d{2})[–-](\d{4}-\d{2}-\d{2})", re.
 FISCAL_HEADER = re.compile(r"FY\d{4}", re.ASCII)
 TABLE_NUMBER = re.compile(r"(\()?([-\u2212])?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(\))?", re.ASCII)
 SEPARATOR_CELL = re.compile(r":?-+:?")
-CARRYING = re.compile(r"carrying\s+(\d[\d,]*(?:\.\d+)?)", re.ASCII)
+CARRYING = re.compile(r"carrying\s+((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?![\d,]*\d)", re.ASCII)
 REGISTER_DATE = re.compile(r"\b([A-Z][a-z]{2}) (\d{1,2}), (\d{4})\b", re.ASCII)
 
 
