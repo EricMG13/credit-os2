@@ -67,10 +67,13 @@ it("G-31 keeps every entry keyboard reachable with a 32px target", () => {
   }
 });
 
-it("G-31 draws the limitation glyph as a diamond shape and the gap as a glyph", () => {
+it("G-31 draws the limitation glyph as the kit's outline diamond and the gap as a glyph", () => {
   renderJump();
   const limitation = jump().getByRole("button", { name: "Records · limitation" });
-  expect(limitation.querySelector("svg[data-shape='diamond']")).not.toBeNull();
+  const diamond = limitation.querySelector("svg");
+  expect(diamond).toHaveAttribute("viewBox", "0 0 16 16"); // C-S3-4: the kit's DiamondGlyph
+  expect(diamond).toHaveAttribute("fill", "none");
+  expect(diamond).not.toHaveAttribute("data-shape");
   const gap = jump().getByRole("button", { name: "Sources · gap" });
   expect(gap.querySelector("svg")).not.toBeNull();
 });
