@@ -1,0 +1,34 @@
+"""P13 q3host (quality, lens Hostile input and permissions): plan._H2_OPEN_RE is quadratic in the
+trailing whitespace of one heading line.
+
+DepthTracker.check_handoff -> _split_h2_sections matches every visible line against
+r"^## (.+?)[ \\t]*$". A line "## a" + N spaces + "x" makes the lazy group retry at each of the N
+spaces and each retry rescans the remaining spaces, so the cost grows with N squared. The handoff
+is model output after reading untrusted web text, and nothing bounds a single line. Offline: pure
+regex over a string; sizes are 8,000 and 16,000 characters. Exits non-zero while doubling the
+line more than triples the time (linear would be about 2x).
+"""
+import sys
+import time
+
+sys.path.insert(0, "src")
+
+from deploy_workflow.research import plan
+
+
+def best(n: int) -> float:
+    md = "## a" + " " * n + "x\n"
+    runs = []
+    for _ in range(3):
+        start = time.perf_counter()
+        plan._split_h2_sections(md)
+        runs.append(time.perf_counter() - start)
+    return min(runs)
+
+
+small, large = best(8000), best(16000)
+ratio = large / small if small else float("inf")
+print(f"8,000 spaces : {small:.3f} s")
+print(f"16,000 spaces: {large:.3f} s   ratio {ratio:.1f}x")
+print("expected: ratio about 2x or less (linear in the line length); actual ratio above")
+sys.exit(1 if ratio > 3 else 0)
