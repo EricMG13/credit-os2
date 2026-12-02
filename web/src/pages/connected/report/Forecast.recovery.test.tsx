@@ -565,13 +565,15 @@ it("shows the retained unavailable downside in the normal forecast case picker",
   expect(screen.getByRole("table", { name: "Forecast grid" })).toHaveTextContent("n.a.");
   expect(screen.queryByRole("group", { name: "Year" })).toBeNull();
   fireEvent.click(
-    within(downsideLabel).getByRole("button", { name: "Show sources for Downside shock" }),
+    // G-12: the source icon is named by its state ("Sources · 1 gap"); "Show sources for ..." is its description.
+    within(downsideLabel).getByRole("button", { name: "Sources · 1 gap" }),
   );
+  // G-8: the dialog now writes the claim and the limitation in their own sections.
+  const dialog = within(screen.getByRole("dialog"));
   expect(
-    within(screen.getByRole("dialog")).getByText(
-      /Downside shock · Downside: n\.a\..*No downside scenario was computed\./,
-    ),
+    dialog.getByText(/Downside shock · Downside shock · Downside: n\.a\./),
   ).toBeInTheDocument();
+  expect(dialog.getByText(/No downside scenario was computed\./)).toBeInTheDocument();
 });
 
 it("withholds duplicated comparison periods and traces every retained date for the ambiguous case card", () => {

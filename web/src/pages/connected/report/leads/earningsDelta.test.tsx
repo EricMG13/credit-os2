@@ -1038,11 +1038,17 @@ describe("EarningsDeltaLead with an LTM period beside the two annual periods", (
     expect(rowMark(container, "Revenue").textContent).toContain("7,940");
     expect(badgeIn(rowMark(container, "Revenue"))?.textContent).toBe("+20.6% YoY");
     const tile = screen.getByRole("region", { name: RESULTS_NAME });
-    expect(
-      within(tile).getByText(
-        "Compared: FY2023 to FY2024. Also stated, in the table view only: LTM Dec-2024.",
-      ),
-    ).toBeVisible();
+    // G-8: the comparison note is read in the tile's source pane, not drawn under the chart.
+    const compared =
+      "Compared: FY2023 to FY2024. Also stated, in the table view only: LTM Dec-2024.";
+    expect(within(tile).queryByText(compared)).toBeNull();
+    fireEvent.click(within(tile).getByRole("button", { name: /^Sources/ }));
+    expect(within(screen.getByRole("dialog")).getByText(compared)).toBeVisible();
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getAllByRole("button", {
+        name: "Close",
+      })[0] as HTMLElement,
+    );
     const rows = rowsOf(tile);
     const head = [...tile.querySelectorAll("table thead th")].map((cell) => cell.textContent);
     expect(head.at(-1)).toBe("LTM Dec-2024");
@@ -1164,8 +1170,12 @@ describe("EarningsDeltaLead on chart tables", () => {
       ),
     );
     const tile = screen.getByRole("region", { name: RESULTS_NAME });
-    expect(within(tile).getByText("Reported, unaudited.")).toBeVisible();
-    expect(within(tile).queryByText(/jsonl/)).toBeNull();
+    // G-8: the module's own basis notes are read in the tile's source pane.
+    expect(within(tile).queryByText("Reported, unaudited.")).toBeNull();
+    fireEvent.click(within(tile).getByRole("button", { name: /^Sources/ }));
+    const pane = within(screen.getByRole("dialog"));
+    expect(pane.getByText("Reported, unaudited.")).toBeVisible();
+    expect(pane.queryByText(/jsonl/)).toBeNull();
   });
   it("draws two figures of different kinds of period without a change, and says so", () => {
     const { container } = lead(
