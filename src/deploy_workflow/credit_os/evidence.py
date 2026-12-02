@@ -42,7 +42,8 @@ def run_json(path: Path, issues: list[str], what: str) -> Any:
         return strict_loads(b"".join(regular_chunks(path, follow=False)).decode("utf-8"))
     except FileNotFoundError:
         return None
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RecursionError, MemoryError) as error:
+        # RecursionError/MemoryError: a deeply nested file; the set store.MANIFEST_ERRORS names.
         issues.append(f"{what} could not be read ({describe(error)})")
         return None
 
@@ -130,7 +131,7 @@ def run_calls(run_dir: Path, folder: str, issues: list[str]) -> list[dict[str, A
             continue
         try:
             call = strict_loads(line)
-        except ValueError:
+        except (ValueError, RecursionError, MemoryError):  # damaged or too deeply nested
             call = None
         if not isinstance(call, dict):
             issues.append(f"{folder}: live/calls.jsonl line {number} is not a call record")
