@@ -110,7 +110,7 @@ function FigiCheck({
     citations: [...check.flags, ...(check.failure === null ? [] : [check.failure])].map(cite),
   };
   return (
-    <span className="-my-1 inline-flex self-center">
+    <span className="-my-1.5 inline-flex self-center">
       <TraceButton
         label={name}
         status={{ state: "limitation", count: check.flags.length }}
