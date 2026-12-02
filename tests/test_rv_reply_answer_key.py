@@ -47,6 +47,7 @@ UNCLASSIFIED = {
     "l3": None,
     "subGroup": None,
     "source": "none",
+    "tab": None,
 }
 KESTREL_SECTOR = {
     "l1": "Communications",
@@ -55,6 +56,7 @@ KESTREL_SECTOR = {
     "subGroup": "Broadband",
     "source": "tab mapping",
     "reason": None,
+    "tab": "telecoms",  # the sheet title of Kestrel's matched rows (the book builder's sheet)
 }
 
 
