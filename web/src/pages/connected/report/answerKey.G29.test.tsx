@@ -14,35 +14,41 @@ function cashConversion() {
 
 describe("G-29 cash conversion first level", () => {
   it("G-29 FY24: the first level reads 500 ($m), named Reported (C-D3-3)", () => {
+    // C-S3-1, C-D3-3
     const text = cashConversion();
-    const region = screen.getByRole("region", { name: "Cash conversion" });
-    expect(text).toContain("$m");
+    const region = screen.getByRole("region", { name: "Cash conversion" }); // C-S3-1, C-D3-3
+    expect(text).toContain("$m"); // C-S3-1, C-D3-3
     const bar = [...region.querySelectorAll("rect[data-bar]")].find(
+      // C-S3-1, C-D3-3
       (node) => node.getAttribute("data-label") === "EBITDA (Reported)",
     );
-    expect(bar?.getAttribute("data-to")).toBe("500");
-    expect(text).not.toMatch(/EBITDA \(Adjusted\)\s*500/);
+    expect(bar?.getAttribute("data-to")).toBe("500"); // C-S3-1, C-D3-3
+    expect(text).not.toMatch(/EBITDA \(Adjusted\)\s*500/); // C-S3-1, C-D3-3
   });
 
   it("G-29 FY23: the first level reads 410 ($m), named Adjusted (C-D3-3)", () => {
+    // C-S3-1, C-D3-3
     const text = cashConversion();
-    const region = screen.getByRole("region", { name: "Cash conversion" });
-    expect(text).toContain("410 Adjusted");
-    expect(text).not.toContain("410 Reported");
+    const region = screen.getByRole("region", { name: "Cash conversion" }); // C-S3-1, C-D3-3
+    expect(text).toContain("410 Adjusted"); // C-S3-1, C-D3-3
+    expect(text).not.toContain("410 Reported"); // C-S3-1, C-D3-3
     const reported410 = [...region.querySelectorAll("rect[data-bar]")].filter(
+      // C-S3-1, C-D3-3
       (node) =>
         node.getAttribute("data-label") === "EBITDA (Reported)" &&
         node.getAttribute("data-to") === "410",
     );
-    expect(reported410).toHaveLength(0);
+    expect(reported410).toHaveLength(0); // C-S3-1, C-D3-3
   });
 
   it("G-29 table: one fixed first row 'EBITDA' with 410 Adjusted and 500 Reported (C-D3-3)", () => {
-    cashConversion();
-    const region = screen.getByRole("region", { name: "Cash conversion" });
-    fireEvent.click(within(region).getByRole("button", { name: /Table/ }));
-    const rows = within(within(region).getByRole("table")).getAllByRole("row");
+    // C-S3-1, C-D3-3
+    cashConversion(); // C-S3-1, C-D3-3
+    const region = screen.getByRole("region", { name: "Cash conversion" }); // C-S3-1, C-D3-3
+    fireEvent.click(within(region).getByRole("button", { name: /Table/ })); // C-S3-1, C-D3-3
+    const rows = within(within(region).getByRole("table")).getAllByRole("row"); // C-S3-1, C-D3-3
     expect(cellsOf(rows[1] as Element)).toEqual([
+      // C-S3-1, C-D3-3
       "EBITDA",
       "410 Adjusted",
       "500 Reported",
