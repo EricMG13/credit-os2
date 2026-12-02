@@ -15,6 +15,7 @@ const tableRow = (over: Partial<LibraryTableRow> = {}): LibraryTableRow => ({
   state: "Delivered",
   asOf: "2025-03-31",
   totalLev: null,
+  securedLev: null, // O-18 revised 2026-12-02
   netLev: null,
   intCover: null,
   rating: null,
@@ -58,7 +59,8 @@ describe("S5 key 3: library parts and columns", () => {
     expect(onToggle).toHaveBeenCalledTimes(1);
   });
 
-  it("2: ten columns in order, sortable except Open, numeric only for the figures", () => {
+  it("2: eleven columns in order, sortable except Open, numeric only for the figures", () => {
+    // O-18 revised 2026-12-02
     const columns = libraryColumns(makeRender().render);
     expect(columns.map((c) => c.header)).toEqual([
       "Issuer",
@@ -66,6 +68,7 @@ describe("S5 key 3: library parts and columns", () => {
       "Sector L2",
       "Report",
       "Total lev",
+      "Secured lev", // O-18 revised 2026-12-02
       "Net lev",
       "Int cover",
       "Rating",
@@ -78,6 +81,7 @@ describe("S5 key 3: library parts and columns", () => {
       "sectorL2",
       "report",
       "totalLev",
+      "securedLev", // O-18 revised 2026-12-02
       "netLev",
       "intCover",
       "rating",
@@ -89,6 +93,7 @@ describe("S5 key 3: library parts and columns", () => {
     expect(columns.filter((c) => c.sortable !== true).map((c) => c.header)).toEqual(["Open"]);
     expect(columns.filter((c) => c.numeric === true).map((c) => c.header)).toEqual([
       "Total lev",
+      "Secured lev", // O-18 revised 2026-12-02
       "Net lev",
       "Int cover",
     ]);
