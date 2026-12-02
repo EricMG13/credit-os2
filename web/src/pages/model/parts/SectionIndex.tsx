@@ -39,7 +39,7 @@ export function SectionIndex({ entries }: { entries: SectionEntry[] }) {
           className={cx(
             "flex items-center gap-2 border-l-[3px] px-4 py-3 text-left text-sm font-medium outline-focus focus-visible:outline-2 focus-visible:-outline-offset-2",
             active === entry.id
-              ? "border-action bg-surface-selected text-action"
+              ? "border-action bg-surface-selected text-pastel-blue-ink"
               : "border-transparent text-text-tertiary hover:text-text-primary",
           )}
         >

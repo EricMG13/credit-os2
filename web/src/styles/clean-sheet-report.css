@@ -54,7 +54,7 @@
     padding: 1px 8px;
     font-size: 13px;
     font-weight: 500;
-    color: var(--cs-ink-secondary);
+    color: var(--color-text-small-strong);
   }
 
   .cs-root .cs-cal-status[data-lane="Scheduled"] {
@@ -134,7 +134,7 @@
   padding: var(--cs-gap) var(--cs-gap-label);
   font-size: var(--text-caption);
   font-weight: 600;
-  color: var(--cs-ink-secondary);
+  color: var(--color-text-small-strong);
 }
 .cs-run-option {
   display: grid;
@@ -158,7 +158,7 @@
 .cs-run-choice-date,
 .cs-run-choice-state {
   font-size: var(--text-caption);
-  color: var(--cs-ink-secondary);
+  color: var(--color-text-small-strong);
 }
 .cs-run-choice-date {
   white-space: nowrap;

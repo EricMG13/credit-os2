@@ -169,7 +169,7 @@ function AnalysisCells({ row }: { row: GridRow }) {
   const { change, trend } = row;
   const colour =
     change?.sign === "positive"
-      ? "text-action"
+      ? "text-pastel-blue-ink"
       : change?.sign === "negative"
         ? "text-worse-mark"
         : "text-text-secondary";

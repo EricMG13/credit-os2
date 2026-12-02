@@ -103,7 +103,7 @@ export function ModelShell({
                 className={cx(
                   TAB,
                   tab.current
-                    ? "border-action text-action"
+                    ? "border-action text-pastel-blue-ink"
                     : "border-transparent text-text-tertiary",
                 )}
               >
@@ -121,7 +121,7 @@ export function ModelShell({
                   className={cx(
                     TAB,
                     key === current
-                      ? "border-action text-action"
+                      ? "border-action text-pastel-blue-ink"
                       : "border-transparent text-text-tertiary",
                   )}
                 >

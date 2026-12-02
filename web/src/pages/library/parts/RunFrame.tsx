@@ -86,8 +86,8 @@ export function RunTabLink({
         TAB,
         size,
         TEXT_LINK,
-        "text-text-tertiary hover:border-action hover:text-action",
-        current && "border-action text-action",
+        "text-text-tertiary hover:border-action hover:text-pastel-blue-ink",
+        current && "border-action text-pastel-blue-ink",
       )}
     >
       {label}

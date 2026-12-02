@@ -979,7 +979,7 @@ it("lays out the lender model with exact endpoints, credit marks and a separate 
     "text-worse-mark",
   );
   expect(scoped("Revenue YoY growth").getByRole("cell", { name: /\+450bps/u })).toHaveClass(
-    "text-action",
+    "text-pastel-blue-ink", // O-25,
   );
   const leverage = scoped("Net leverage (net debt / EBITDA)");
   expect(leverage.getByRole("cell", { name: "5.50x" })).toBeInTheDocument();

@@ -136,7 +136,7 @@ export function ModuleSteps({ steps, live }: { steps: ModuleStep[]; live: boolea
                   tabIndex={step.revealedFirst ? -1 : undefined}
                   className={cx(
                     "rounded-xs text-sm font-semibold focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus",
-                    step.state === "Running" ? "text-action" : "text-text-secondary",
+                    step.state === "Running" ? "text-pastel-blue-ink" : "text-text-secondary",
                   )}
                 >
                   {name}
