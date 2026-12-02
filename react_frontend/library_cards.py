@@ -6,13 +6,16 @@ import functools
 import re
 from collections.abc import Iterator
 from decimal import Decimal
-from typing import Any
+from collections.abc import Mapping
+from typing import Any, Literal
 
 from deploy_workflow.changes import custom_lead_order
 from deploy_workflow.credit_os.handoff_fields import reader_fields, report_fields
 from deploy_workflow.credit_os.source import structured
 from deploy_workflow.credit_os_catalogue import is_reported, mixes_dated_and_fiscal, period_order
+from deploy_workflow.bics_sectors import UNCLASSIFIED
 from react_frontend import coverage_typed
+from react_frontend.market import Snapshot
 
 _METHOD_NOTE = re.compile(
     r"^(?:Module status|Two method texts)\b|^Confidence is \d|qa_status|committee_status"
@@ -529,4 +532,48 @@ def calendar_payload(workspace: dict[str, Any], run_key: str) -> dict[str, Any]:
         },
         "outputs": {output["id"]: output for output in outputs},
         "handoffs": _tables_of(outputs, workspace.get("handoffs", {})),
+    }
+
+
+DeskStatus = Literal["not configured", "unreadable", "last good", "configured"]
+
+
+def library_desk(snapshot: Snapshot | None) -> DeskStatus:
+    """The desk's state: no snapshot is not configured; never read is unreadable (even when
+    stale); a stale book is the last good read."""
+    if snapshot is None:
+        return "not configured"
+    if snapshot.read_at is None:
+        return "unreadable"
+    return "last good" if snapshot.stale else "configured"
+
+
+def _library_entry(sector: Mapping[str, Any], rating: Mapping[str, str]) -> dict[str, Any]:
+    entry: dict[str, Any] = {}
+    level_one = sector["l1"]
+    entry["sectorL1"] = level_one
+    level_two = UNCLASSIFIED if level_one == UNCLASSIFIED else sector["l2"]
+    if level_two is not None:
+        entry["sectorL2"] = level_two
+    if sector["reason"] is not None:
+        entry["sectorReason"] = sector["reason"]
+    for key in ("indexRating", "ratingReason"):
+        if key in rating:
+            entry[key] = rating[key]
+    return entry
+
+
+def library_sectors(
+    desk: DeskStatus,
+    sectors: Mapping[str, Mapping[str, Any]],
+    ratings: Mapping[str, Mapping[str, str]],
+) -> dict[str, Any]:
+    """The Library's desk fields per issuer; none when the desk is not configured or unreadable."""
+    if desk in ("not configured", "unreadable"):
+        return {"desk": desk, "issuers": {}}
+    return {
+        "desk": desk,
+        "issuers": {
+            key: _library_entry(sector, ratings.get(key, {})) for key, sector in sectors.items()
+        },
     }
