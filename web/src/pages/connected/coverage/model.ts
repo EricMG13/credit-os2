@@ -594,6 +594,8 @@ export type Delta = {
   prior: Fact;
   /** The latest figure the change is from, as written. */
   current: Dec;
+  /** The earlier figure the change is from, read (a written leading "+" dropped), as `tone()` reads endpoints. */
+  before: Dec;
   unit: string;
   /** The figure the cell draws, exact: a money measure's growth, any other measure's change (R16-15). */
   rank: Rank;
@@ -653,6 +655,7 @@ export function deltaOf(
     trend: only.found,
     prior: only.prior,
     current: now.value,
+    before: only.before,
     unit: now.unit,
     rank,
     computedFrom: `computed from ${periodLabel(now.fact.period)} ${shownNow} and ${periodLabel(only.period)} ${shownPrior}`,
@@ -660,17 +663,29 @@ export function deltaOf(
 }
 
 const F_GROSS = "cp-1/coverage-data/gross-leverage";
-/** The `signal.ts` key of each Coverage field `tone()` rules on (C-D5-1); any other field has none. */
+/**
+ * The `signal.ts` key of each Coverage field whose direction `tone()` knows (C-D5-1, C-D5-2), module and typed
+ * ids alike; any other field has none and is grey.
+ */
 const TONE_KEY: Readonly<Record<string, string>> = {
-  [F_NET]: "net_leverage",
-  [F_COVER]: "interestCover",
+  "cp-1/leverage/total-debt-ebitda": "leverage",
   [F_GROSS]: "leverage",
+  "cp-1/leverage/net-debt-ebitda": "net_leverage",
+  [F_NET]: "net_leverage",
+  "cp-1/interest-cover/ebitda-cash-interest": "interestCover",
+  [F_COVER]: "interestCover",
+  "cp-1/liquidity/undrawn-committed-facilities": "undrawn",
+  [F_UNDRAWN]: "undrawn",
+  "cp-1/revenue-and-ebitda/revenue": "revenue",
+  "cp-1/coverage-data/revenue": "revenue",
+  "cp-1/revenue-and-ebitda/adjusted-ebitda": "adjusted_ebitda",
+  "cp-1/coverage-data/ebitda-adjusted": "adjusted_ebitda",
 };
 
 /** A Δ badge's tone for a field: `tone()` from `signal.ts` through the field's key, `none` (grey) where it has none. */
 export function deltaTone(field: string, delta: Delta): ReturnType<typeof tone> {
   const key = Object.hasOwn(TONE_KEY, field) ? (TONE_KEY[field] ?? "none") : "none";
-  return tone(key, delta.change, delta.current, delta.prior.text);
+  return tone(key, delta.change, delta.current, delta.before);
 }
 
 type Range = { min: string; max: string; unit?: string };
