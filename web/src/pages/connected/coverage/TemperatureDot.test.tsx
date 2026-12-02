@@ -4,7 +4,9 @@ import { TemperatureDot } from "./TemperatureDot";
 
 describe("TemperatureDot", () => {
   it("names the band, draws no text, and colours warm amber and hot red", () => {
-    const { container, rerender } = render(<TemperatureDot mark={{ level: "warm", band: "5.5x–7.0x warm band" }} />);
+    const { container, rerender } = render(
+      <TemperatureDot mark={{ level: "warm", band: "5.5x–7.0x warm band" }} />,
+    );
     const dot = screen.getByRole("button");
     expect(dot).toHaveAttribute("data-temperature", "warm");
     expect(dot).toHaveAttribute("data-band", "5.5x–7.0x warm band");
@@ -12,7 +14,10 @@ describe("TemperatureDot", () => {
     expect(dot.textContent).toBe("");
     expect(container.querySelector(".bg-pastel-amber-ink")).not.toBeNull();
     rerender(<TemperatureDot mark={{ level: "hot", band: "7.0x and above: hot band" }} />);
-    expect(screen.getByRole("button")).toHaveAttribute("aria-label", "hot: 7.0x and above: hot band");
+    expect(screen.getByRole("button")).toHaveAttribute(
+      "aria-label",
+      "hot: 7.0x and above: hot band",
+    );
     expect(container.querySelector(".bg-pastel-red-ink")).not.toBeNull();
   });
 
