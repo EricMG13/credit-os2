@@ -95,3 +95,35 @@ No baseline reds; nothing registered from the baseline. Note: the section tests 
   46 at 22:15Z: owned files, pyproject.toml and the gate config are identical between KIND_START and HEAD, and two validators
   and the controller each measured 45, so 46 was a recording error); jscpd 6 exact clones, 62 lines, 0.63% (threshold 3%);
   `quality_gate.py --checks imports` 0 findings.
+- Rounds (rounds.md): round 1 (Ledger reconciliation, Defects, Duplicated truth, Dead and unreachable) and round 2 (Complexity,
+  Boundaries). 6 candidates -> 5 valid root causes registered as 4 rows (R01-R04; the owned-only part of RB1 merged into
+  R01), 2 invalid (RD1 duplication 0.63% < 3% target and unifying `_rows` would change refusal text; RB1 private-name imports:
+  no project-tool measurement, not a contract target; its deploy_vii/pins parts would be cross-section). Counts: valid 5,
+  new rows 4, fixed 2.
+- FIX (all Low, run in parallel on disjoint files, each pin test committed before the product edit):
+  - P05-R03 cp3c `submission_issues` -> `_path_issues` (pin de62a5a79, fix 32d67d378). After: PLR0912 gone.
+  - P05-R04 cp3d `_observation_level` -> `_source_gate`/`_text_gate` (pin 1eea3b22a, fix a4ac89ef3). After: PLR0911 gone.
+  - mx-precise review (both accept): old/new harness over 1,000 generated inputs byte-identical (`cmp` exit 0); pins pass on
+    both trees; structure tests fail before and pass after; 522 consumer tests passed. Low notes only (Q-R04-1: two
+    multi-fault pin cases stop at quote-not-found, so the leading-zero-before-label order is not pinned by any test;
+    R03 test helper `_path(**extra)` ignores a mistyped keyword).
+  - P05-R02 cp4c `_fulcrum_and_totals`/`_allocation` split (pin a767a461f, fix 2c3695c0d): byte-identical on two scenarios
+    (cells and full result sha256 equal at both commits), probes exit 0, gate exit 0, 230 consumer tests passed. The size
+    rule then measured the kind diff from KIND_START at 2,037 lines (cap 800; the pin test alone was 1,196 lines), so both
+    commits were reverted (71ee76db9; tree equal to 32d67d378) and the kind is Blocked (PR size). The R02 brief did not
+    state the size cap or a test-length budget: a controller brief gap. No mx-adversary review ran because the change was
+    reverted. R01 (dead members) was not attempted.
+- After-measurements on 71ee76db9: ruff gate 43 findings (29 E501, 11 PLR0913, 2 PLR0915, 1 PLR0912; the two removed
+  findings are R03's PLR0912 and R04's PLR0911); jscpd unchanged (no clone touched); imports 0 findings. Kind diff from
+  KIND_START: 494 lines (cp3c 55, cp3d 40, tests 399).
+- REGRESS on 71ee76db9 (no agent active): `tests/test_cpos_launch.py` exit 0 (1140 passed, 1 skipped, 204.6 s); the other
+  section files + `tests/test_sweep_p05_*.py` + `tests/test_method_scripts_cp3d.py` exit 0 (266 passed);
+  `quality_gate.py --checks code --base BASE` 0 findings in 10 files; `--checks imports` 0 findings; `tests/test_repo_rules.py`
+  33 passed; all 48 probes run, every quality probe exit unchanged from the quality REGRESS (`regress-probes-refactoring.txt`).
+- CONFIRM round not run: the kind stopped on the size rule.
+- Kind stop state: **Blocked (PR size)**. Rows: R03, R04 fixed; R02 deferred (reverted, before = after); R01 deferred (not
+  attempted). Every row is final with before and after measurements.
+- Ledger lines:
+  - P05-R02 agent=mx-feature fix-rounds=1 gates-first-pass=y (reverted: PR size)
+  - P05-R03 agent=mx-feature fix-rounds=1 gates-first-pass=y
+  - P05-R04 agent=mx-feature fix-rounds=1 gates-first-pass=n
