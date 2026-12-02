@@ -29,16 +29,12 @@ function draw(sections: Section[], headings: string[]) {
   };
   const found = slotPassages(lead, headings);
   if (!found) throw new Error("no section");
-  const traces = Object.fromEntries(
-    entry.sections.flatMap(({ blocks }) =>
-      blocks.map((block) => [
-        traceKey(entry, block.line),
-        { title: "Sources", heading: "Sources", subtitle: "", statement: "", excerpt: null },
-      ]),
-    ),
-  ) as unknown as Record<string, never>;
+  // One held trace for each paragraph this test writes (its line is the section's line + 1).
+  const held = { title: "Sources", heading: "Sources", subtitle: "", statement: "", excerpt: null };
+  const traces: Record<string, unknown> = {};
+  for (const { line } of sections) traces[traceKey(entry, line + 1)] = held;
   render(
-    <RunContext.Provider value={{ traces, open: () => undefined }}>
+    <RunContext.Provider value={{ traces: traces as never, open: () => undefined }}>
       {found.content}
     </RunContext.Provider>,
   );
