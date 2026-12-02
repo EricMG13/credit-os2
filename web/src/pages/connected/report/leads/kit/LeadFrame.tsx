@@ -110,7 +110,7 @@ export function LeadFrame({ props, children }: { props: LeadProps; children: Rea
   return reason ? null : <Bento>{children}</Bento>;
 }
 
-const NUMERIC = /^[−-]?[\d,]+(?:\.\d+)?[x%]?$/;
+const NUMERIC = /^[−-]?[\d,]+(?:\.\d+)?[x%]?(?: (?:Reported|Adjusted|Covenant|PF|RR))?$/;
 
 export type TableViewData = {
   caption: string;

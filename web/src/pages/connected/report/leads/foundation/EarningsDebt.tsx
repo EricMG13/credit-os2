@@ -1,9 +1,5 @@
-import type { DeltaBadgeProps } from "@/components/kit/DeltaBadge";
-import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import { cx } from "@/utils/cx";
-import { changeText, tone } from "../../../signal";
 import { DeltaBadge } from "@/components/kit/DeltaBadge";
-import { changeBetween } from "../kit/changes";
 import { Slope } from "../../overview/marks";
 import { Figure, GapNote } from "../../overview/Tile";
 import { FigureTile, GapTile } from "../kit/LeadFrame";
@@ -24,6 +20,7 @@ import {
   barLayout,
   contiguous,
   dumbbellRows,
+  changeBadge,
   earningsReading,
   earningsTable,
   leverageGaps,
@@ -41,7 +38,6 @@ import {
   type EarningsAgainstDebt,
   type EarningsMeasure,
   type LeverageSeries,
-  type PeriodCell,
 } from "./foundationData";
 
 const LABEL = "Earnings and debt";
@@ -54,42 +50,6 @@ const TONE_KEY: Record<EarningsMeasure["key"], string> = {
   adjustedEbitda: "adjusted_ebitda",
   grossDebt: "gross_debt",
 };
-
-const MONEY_DRAWN = /^(?:\p{Sc}|[A-Z]{3})m$/u;
-
-/**
- * The kit badge for one series' change between the compared periods: the exact difference the
- * kit allows (one unit, periods a year apart, both figures numbers), as `changeText` writes it;
- * null when no change may be printed.
- */
-function changeBadge(
-  values: readonly PeriodCell[],
-  comparison: EarningsAgainstDebt["comparison"],
-  unit: string,
-  key: string,
-): DeltaBadgeProps | null {
-  if (!comparison) return null;
-  const cellAt = (label: string) => values.find((value) => value.label === label)?.cell ?? null;
-  const [prior, current] = [cellAt(comparison.from), cellAt(comparison.to)];
-  const change = changeBetween(
-    { period: comparison.from, cell: prior, unit },
-    { period: comparison.to, cell: current, unit },
-  );
-  if (change?.reading.kind !== "number" || change.sign === null) return null;
-  // The page's unit is drawn ("$m"); `changeText` reads a money change as growth by its money unit.
-  const text = changeText(change.text, MONEY_DRAWN.test(unit) ? "USD millions" : unit, {
-    priorPeriod: comparison.from,
-    currentPeriod: comparison.to,
-    priorValue: prior?.kind === "number" ? prior.text : null,
-  });
-  if (text === null) return null;
-  const endpoints = [current, prior].map((cell) => (cell?.kind === "number" ? cell.text : null));
-  return deltaBadgeProps({
-    text,
-    sign: change.sign,
-    tone: tone(key, change.text, endpoints[0], endpoints[1]),
-  });
-}
 
 /** Earnings are category 3 and gross debt category 4 (this tile keeps 1, 2 and 7 for better and worse). */
 const FILL = { primary: "fill-category-3", secondary: "fill-category-4" } as const;
