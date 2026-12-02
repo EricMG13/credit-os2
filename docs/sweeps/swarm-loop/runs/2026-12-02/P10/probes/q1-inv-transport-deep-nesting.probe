@@ -1,0 +1,34 @@
+"""F-02: a malformed request line (here: JSON nested far beyond the parser's depth) must get a
+refusal, not an unlogged internal_error. The catch-all `except Exception` in serve_json_lines
+answers {"status":"error","error_code":"internal_error"} and logs nothing. Offline."""
+import io, json, logging, sys, tempfile
+from pathlib import Path
+
+from deploy_vii.contracts import Run, Source, Span
+from deploy_vii.preparation import PreparedPack
+from deploy_workflow.financial_workflow import FinancialWorkflow, serve_json_lines
+
+manifest = json.loads((Path.cwd() / "cases/financial/manifest.json").read_text())
+sources = [Source(source_id=i["source_id"], name=i["name"], status="ready", sha256=i["sha256"],
+                  spans=tuple(Span(**p) for p in i["pages"]), extraction_status="complete",
+                  limitation=None) for i in manifest["sources"]]
+pack = PreparedPack(run=Run.model_validate_json(json.dumps(manifest["run"])), sources=tuple(sources))
+
+records = []
+class Grab(logging.Handler):
+    def emit(self, record): records.append(record)
+logging.getLogger().addHandler(Grab())
+logging.getLogger().setLevel(logging.DEBUG)
+
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = Path(tmp)
+    wf = FinancialWorkflow.create(tmp / "store", pack, model_directory=tmp / "model")
+    out = io.StringIO()
+    line = "[" * 100000 + "]" * 100000 + "\n"
+    serve_json_lines(wf, io.StringIO(line), out, destination=tmp / "r.json", participant="p")
+    reply = json.loads(out.getvalue())
+    print("reply:", reply, "| log records:", len(records))
+    print("expected: {'status': 'refused', 'error_code': 'bad_arguments'} (malformed input), "
+          "or at least a logged failure")
+    ok = reply == {"status": "refused", "error_code": "bad_arguments"} or bool(records)
+    sys.exit(0 if ok else 1)

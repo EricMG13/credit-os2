@@ -1,0 +1,36 @@
+"""F-02: a non-finite JSON number must be refused before any tool runs. `1e999` is a
+non-finite number written as a finite-looking literal; json.loads turns it into inf without
+calling parse_constant. Offline; temp dirs only."""
+import hashlib, io, json, sys, tempfile
+from pathlib import Path
+
+from deploy_vii.contracts import Run, Source, Span
+from deploy_vii.preparation import PreparedPack
+from deploy_workflow.financial_workflow import FinancialWorkflow, serve_json_lines
+
+root = Path.cwd()
+manifest = json.loads((root / "cases/financial/manifest.json").read_text())
+sources = []
+for item in manifest["sources"]:
+    spans = tuple(Span(**p) for p in item["pages"])
+    sources.append(Source(source_id=item["source_id"], name=item["name"], status="ready",
+                          sha256=item["sha256"], spans=spans, extraction_status="complete",
+                          limitation=None))
+pack = PreparedPack(run=Run.model_validate_json(json.dumps(manifest["run"])), sources=tuple(sources))
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = Path(tmp)
+    wf = FinancialWorkflow.create(tmp / "store", pack, model_directory=tmp / "model")
+    out = io.StringIO()
+    line = ('{"operation":"invoke","tool":"read_pages","arguments":'
+            '{"source_id":"identity","last_page":1,"first_page":1e999}}\n')
+    try:
+        serve_json_lines(wf, io.StringIO(line), out, destination=tmp / "r.json", participant="p")
+        crashed = None
+    except BaseException as e:  # noqa: BLE001 - probe reports it
+        crashed = f"{type(e).__name__}: {e}"
+    reply = out.getvalue()
+    print("reply:", reply.strip()[-200:], "| crashed:", crashed, "| calls recorded:", len(wf._calls))
+    ok = (not crashed and json.loads(reply) == {"status": "refused", "error_code": "bad_arguments"}
+          and not wf._calls)
+    print("expected: refused bad_arguments, crash none, calls 0")
+    sys.exit(0 if ok else 1)

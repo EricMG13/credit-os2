@@ -1,0 +1,25 @@
+"""code-only inconsistency: handoff_fields.PLAIN_AMOUNT claims to mirror the launcher's plain-number
+check (cpos_launch_tables.PLAIN_NUMBER) but accepts malformed thousands separators ("1,0", "12,34",
+"1,,2"), so reader_fields draws a bridge chart from cells the launcher refuses and reads "1,0" as
+10. Offline, pure functions."""
+import re, sys
+from deploy_workflow.credit_os import handoff_fields as h, source as s
+from deploy_workflow.owners.cpos_launch_tables import PLAIN_NUMBER
+
+samples = ["1,0", "12,34", "1,,2", "1,", "1,234", "-1,234.5", "10"]
+diff = [x for x in samples if bool(h.PLAIN_AMOUNT.fullmatch(x)) != bool(PLAIN_NUMBER.fullmatch(x))]
+print("strings the two checks disagree on:", diff)
+
+text = """# Run
+## Findings
+### Chart data: liquidity bridge
+| Step | Amount | Reporting unit | Basis and limitation |
+|---|---|---|---|
+| Opening | 1,0 | US$m | x |
+| Change | 2,0 | US$m | x |
+| Closing | 3,0 | US$m | x |
+"""
+fields = h.reader_fields(s.parse_source(text))
+print("charts drawn:", len(fields["charts"]), "| issue:", fields["issue"])
+print("expected: no chart (launcher refuses 1,0 as a number) and the table named in issue")
+sys.exit(0 if not diff and not fields["charts"] else 1)
