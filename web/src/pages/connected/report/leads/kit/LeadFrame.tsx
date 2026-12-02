@@ -60,6 +60,7 @@ export function GapWayOn() {
 export function GapTile({
   span,
   label,
+  regionLabel,
   kicker,
   className,
   children,
@@ -67,6 +68,8 @@ export function GapTile({
 }: {
   span: ComponentProps<typeof Tile>["span"];
   label: string;
+  /** The region's accessible name when it differs from `label`, e.g. "" inside a BentoCard of the same name (as FigureTile's). */
+  regionLabel?: string;
   /** The figure's subject, drawn as the tile's title. */
   kicker: string;
   className?: string;
@@ -84,7 +87,7 @@ export function GapTile({
   return (
     <Tile
       span={span}
-      label={label}
+      label={regionLabel ?? label}
       title={kicker}
       className={cx("cs-mod-card self-start", className)}
     >
