@@ -59,8 +59,8 @@ const at = (values: readonly PeriodCell[], label: string) =>
 
 /**
  * The change a lead may print for one measure: the exact difference between the comparison periods
- * (kit `changeBetween`: the same kind of period exactly one year apart, one unit, both figures
- * numbers), else null: the stated figures stand with their periods and no change.
+ * (kit `changeBetween`: the same kind of period exactly one year apart or two consecutive actual
+ * quarters, one unit, both figures numbers), else null: the stated figures stand with their periods and no change.
  */
 function printedChange(
   values: readonly PeriodCell[],
@@ -186,7 +186,7 @@ function readerUnit(unit: string) {
 
 /**
  * The kit badge for one series' change between the compared periods: the exact difference the
- * kit allows (one unit, periods a year apart, both figures numbers), as `changeText` writes it;
+ * kit allows (one unit, periods a year apart or consecutive actual quarters, both figures numbers), as `changeText` writes it;
  * null when no change may be printed.
  */
 export function changeBadge(
