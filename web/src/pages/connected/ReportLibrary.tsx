@@ -953,7 +953,7 @@ function unpublishedIssuer(loaded: Loaded | undefined) {
   return null;
 }
 
-function useReportTitle(issuer: string | null, page: string) {
+export function useReportTitle(issuer: string | null, page: string) {
   useEffect(() => {
     document.title = [page, issuer, "Credit OS"].filter(Boolean).join(" — ");
     return () => {
