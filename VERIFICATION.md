@@ -4,6 +4,21 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill L-S5a: Library table model and row windowing (not wired)
+
+`design/base` `9e1f0d004` → `2e178576a`, cherry-picked from `design/s5-library` `60342c58e`..`84e667450`
+(new folder `web/src/pages/connected/libraryTable/` only; tree equal to the session branch).
+Gates on `2e178576a`: `npm --prefix web run gates` 0; Fallow 3.51.0 dead-code 0; quality gate
+`--base 9e1f0d004` 0; `tests/test_repo_rules.py` 0; gitleaks over the landing 0; answer keys
+(`fixture300.ts`, `model.key.test.ts`, `useRowWindow.key.test.tsx`, `parts.key.test.tsx`)
+unedited since their commits. CI dispatched on `design/base`. Landed ahead of L-S1a (owner).
+
+- S5-T0 answer keys and fixture: agent=mx-feature fix-rounds=1 gates-first-pass=n/a model=sonnet/Sonnet 5.5 effort=medium/unverified wall=2m cost=subscription.
+- S5-T1 table model: agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/Sonnet 5.5 effort=medium/unverified wall=3m cost=subscription.
+- S5-T2 `useRowWindow`: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet/unverified effort=medium/unverified wall=8m cost=subscription.
+- S5-T3 columns and parts: agent=mx-feature fix-rounds=0 gates-first-pass=n model=sonnet/Sonnet 5.5 effort=medium/unverified wall=11m cost=subscription.
+- Not verified: browser behaviour (36 px rows, real scrolling; S5 Phase B); confidence-review, rewrite-tournament, sweep and Impeccable (run on `design/base` at the end); one Low open (run ids with spaces), fixed in `3c38ffd0c`, not yet landed.
+
 ## 2026-12-01 — Design grill S0 ledger (docs on `design/base`, before S1–S7)
 
 Docs only on `design/base` (`fa18b0081`, `e025093e0`, this commit); landing log
