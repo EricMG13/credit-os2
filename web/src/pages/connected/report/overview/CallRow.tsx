@@ -26,6 +26,7 @@ import { readerReason } from "./reason";
 import { useSvgScale } from "./svgScale";
 import { entryOf, type Passage, type PassageTable, type RowProps } from "./read";
 import { OverviewPassage } from "./OverviewPassage";
+import { LimitationsLink } from "./LimitsRow";
 import { Figure, GapNote, GapSentence, Tile } from "./Tile";
 
 function Source({
@@ -147,9 +148,7 @@ function RunFacts({ run, view }: Pick<RowProps, "run" | "view">) {
         </div>
       </dl>
       <nav aria-label="On this page" className="flex flex-wrap gap-x-5 text-small">
-        <TextLink className={LINK_CLASS} href="#overview/limitations">
-          What this run could not do
-        </TextLink>
+        <LimitationsLink run={run} view={view} />
         <TextLink className={LINK_CLASS} href="#overview/dates">
           Dates to watch
         </TextLink>

@@ -141,8 +141,7 @@ const ORDER = [
   "Downside scenarios",
   "Forward path",
   "Dates to watch",
-  "What this run could not do",
-];
+]; // G-8: "What this run could not do" is removed
 
 it("assembles the Overview from its tile rows in the mockup's order, under one hidden h2", async () => {
   open("#overview");
@@ -169,15 +168,7 @@ it("draws none of the interim Overview's blocks", async () => {
   expect(screen.queryByRole("region", { name: "Company" })).toBeNull();
 });
 
-it("keeps the limitations and dates anchors on their tiles", async () => {
-  open("#overview/limitations");
-  const limits = await screen.findByRole("heading", { name: "What this run could not do" });
-  expect(limits).toHaveAttribute("id", "overview-limitations");
-  // The heading can be found before the passive effect that focuses it has run.
-  await waitFor(() => {
-    expect(document.activeElement).toBe(limits);
-  });
-  cleanup();
+it("keeps the dates anchor on its tile", async () => {
   open("#overview/dates");
   const dates = await screen.findByRole("heading", { name: "Dates to watch" });
   expect(dates).toHaveAttribute("id", "overview-dates");

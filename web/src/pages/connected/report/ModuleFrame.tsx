@@ -1,4 +1,4 @@
-import { ArrowRight, ChevronDown } from "@untitledui/icons";
+import { ArrowRight } from "@untitledui/icons";
 import { Fragment, useContext, useEffect, useId, useState, type ReactNode } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { ProseTimeline } from "@/components/kit/ProseTimeline";
@@ -8,16 +8,15 @@ import { STATUS_SETS } from "@/components/status/sets";
 import { StatusShape } from "@/components/status/shapes";
 import type { ModuleState } from "@/pages/library/slice";
 import { RunContext } from "@/pages/library/parts/RunContext";
-import { TRACE_HOST, TraceControl } from "@/pages/library/parts/TraceControl";
-import { LocalTrace } from "@/pages/library/parts/TraceDrawer";
-import { localTrace } from "@/pages/library/parts/TraceParts";
+import { TRACE_HOST, TraceButton, TraceControl } from "@/pages/library/parts/TraceControl";
+import { TraceDrawer } from "@/pages/library/parts/TraceDrawer";
+import { localTrace, traceState } from "@/pages/library/parts/TraceParts";
 import { cx } from "@/utils/cx";
 import { FindingParagraph, PublishedTable, readFinding } from "../ReportContent";
 import {
   containsReference,
   eachClauseOnce,
   evidencePath,
-  readParagraph,
   readerText,
   type OutputEntry,
   type Section,
@@ -25,6 +24,7 @@ import {
 } from "../publishedReport";
 import { traceKey } from "../reportView";
 import { richParts } from "../richText";
+import type { GapReaderRow } from "./gapReader";
 import { labelText, readableWords } from "./overview/notes";
 import { GapNote, Tile } from "./overview/Tile";
 import { stageOf } from "./stageNumber";
@@ -88,28 +88,6 @@ function SlashCircle() {
       <StatusShape shape={STATUS_SETS["Module state"]["Not assessable"].shape} />
     </span>
   );
-}
-
-/** One paragraph exactly as written, or the way to read it in Evidence when it cites a source. */
-function Prose({
-  text,
-  href,
-  className,
-  pathway,
-}: {
-  text: string;
-  href: string;
-  className: string;
-  pathway?: string | null;
-}) {
-  const body = readParagraph(text).body;
-  if (containsReference(body))
-    return (
-      <Button href={href} color="link-gray" size="sm" iconTrailing={ArrowRight}>
-        Read this passage in Evidence
-      </Button>
-    );
-  return <p className={className}>{richParts(body, (words) => readerText(words, pathway))}</p>;
 }
 
 const hasLead = (block: TextBlock) => "lead" in readFinding(block.text);
@@ -527,26 +505,36 @@ function TitleRow({ module }: { module: FrameModule }) {
   );
 }
 
-function LimitationsCount({
-  notes,
-  evidenceHref,
-}: {
-  notes: WrittenLimitations;
-  evidenceHref?: string;
-}) {
-  const count = notes.items.length;
-  if (!count) return <p className="text-small text-text-secondary">0 limitations</p>;
+/**
+ * The module's source icon (§1.9.4): the state and count come from the gap reader's rows for this
+ * module, gaps (register gaps and unfilled slots) before limitations; the pane lists their reasons.
+ * With no row to open it draws nothing.
+ */
+function ModuleSourceIcon({ rows, moduleId }: { rows: readonly GapReaderRow[]; moduleId: string }) {
+  const [open, setOpen] = useState(false);
+  const gaps = rows.filter(({ kind }) => kind !== "limitation").map(({ reason }) => reason);
+  const limitations = rows.filter(({ kind }) => kind === "limitation").map(({ reason }) => reason);
+  if (!gaps.length && !limitations.length) return null;
+  const trace = localTrace("this module", { gaps, limitations });
   return (
     <div className="self-start">
-      <LocalTrace
-        trace={localTrace("Limitations of this module", {
-          limitations: notes.items,
-          basis: notes.basis,
-        })}
-        evidenceHref={evidenceHref}
-      >
-        {count} {count === 1 ? "limitation" : "limitations"}
-      </LocalTrace>
+      <TraceButton
+        label={trace.title}
+        status={traceState(trace)}
+        open={() => {
+          setOpen(true);
+        }}
+      />
+      {open && (
+        <TraceDrawer
+          trace={trace}
+          evidenceHref={`#evidence/missing/${moduleId}`}
+          isOpen
+          onClose={() => {
+            setOpen(false);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -569,6 +557,7 @@ export function ModuleHeader({
   hollow,
   pathway,
   limitations,
+  gapRows,
 }: {
   module: FrameModule;
   entry?: OutputEntry;
@@ -583,8 +572,10 @@ export function ModuleHeader({
   /** What the module says the issuer is (Business & governance only). */
   about?: ReactNode;
   confidence?: ReactNode;
-  /** Authored limitations for a fixed template. */
+  /** Set for a fixed template (its bottom line is a fixed slot). */
   limitations?: WrittenLimitations;
+  /** The gap reader's rows for this module (S3's `readGaps`, with its unfilled slots); the source icon counts them. */
+  gapRows?: readonly GapReaderRow[];
   /** The run's pathway, which names its modules. */
   pathway?: string | null;
 }) {
@@ -601,12 +592,7 @@ export function ModuleHeader({
           <TitleRow module={module} />
           {stage && <p className="text-small text-text-tertiary">{stage}</p>}
           {entry && basis && <BasisLine basis={basis} entry={entry} folder={folder} />}
-          {limitations && (
-            <LimitationsCount
-              notes={limitations}
-              evidenceHref={entry && evidencePath(folder, entry, limitations.firstLine)}
-            />
-          )}
+          {gapRows && <ModuleSourceIcon rows={gapRows} moduleId={module.id} />}
           {about}
         </div>
         {confidence && (
@@ -961,8 +947,9 @@ function ChartGapWell({
 }
 
 /**
- * The module's limitations as gap wells, as the module reports them, with any table the passage
- * holds drawn in place; then the figures it declared it could not draw.
+ * What the Limitations passage holds besides its limitation rows: any table it carries and the
+ * figures the module declared it could not draw. The rows themselves are not drawn here (G-8);
+ * Evidence > What's missing lists them and the header's source icon counts them.
  */
 export function ModuleLimitations({
   section,
@@ -973,7 +960,6 @@ export function ModuleLimitations({
   span,
   hollow,
   pathway,
-  summaryLimitation,
 }: {
   section?: Section;
   /** The Limitations passage when it holds no paragraph to read. */
@@ -984,77 +970,32 @@ export function ModuleLimitations({
   folder: string;
   span: 8 | 12;
   pathway?: string | null;
-  /** The module's summary limitation, drawn here when its Limitations passage holds no paragraph. */
-  summaryLimitation?: { text: string; line: number };
 }) {
-  const paragraphs = (section?.blocks ?? []).filter(
-    (block): block is TextBlock => block.type === "text" && readable(block),
-  );
   const tables = (section?.blocks ?? []).filter((block): block is Table => block.type === "table");
-  // The summary's limitation is drawn last unless a drawn paragraph already says the same.
-  const said = (words: string) => words.replace(/\s+/g, " ").trim().toLowerCase();
-  const summary =
-    summaryLimitation &&
-    !paragraphs.some(
-      ({ text }) =>
-        said(readParagraph(text).body) === said(readParagraph(summaryLimitation.text).body),
-    )
-      ? summaryLimitation
-      : undefined;
-  if (!paragraphs.length && !tables.length && !owed && !gaps.length && !hollow && !summary)
-    return null;
+  const written = (section?.blocks ?? []).some((block) => block.type === "text" && readable(block));
+  if (!tables.length && !gaps.length && !hollow && !(owed && !written)) return null;
   const title = "Limitations of this module";
-  const count = paragraphs.length + gaps.length + (summary ? 1 : 0);
   return (
     <Tile
       span={span}
       className="cs-mod-card self-start"
       label={title}
       title={<Anchor id={ANCHOR.limitations}>{title}</Anchor>}
-      kicker="As the module reports them"
     >
-      <details open className="cs-mod-limitations group/limits">
-        <summary className="flex min-h-8 cursor-pointer list-none items-center justify-between gap-2 rounded-ds-sm px-1 text-caption font-medium text-text-secondary outline-focus-ring hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 [&::-webkit-details-marker]:hidden">
-          <span>
-            {count > 0
-              ? `${String(count)} ${count === 1 ? "limitation recorded" : "limitations recorded"}`
-              : "Recorded limitations"}
-          </span>
-          <ChevronDown
-            aria-hidden="true"
-            className="size-4 flex-none text-text-tertiary transition-transform group-open/limits:rotate-180 motion-reduce:transition-none"
+      <div className="flex flex-col gap-3">
+        {hollow ? (
+          <HollowPassage
+            section={hollow}
+            title={title}
+            entry={entry}
+            folder={folder}
+            pathway={pathway}
           />
-        </summary>
-        <div className="mt-2 flex flex-col gap-3">
-          {hollow ? (
-            <HollowPassage
-              section={hollow}
-              title={title}
-              entry={entry}
-              folder={folder}
-              pathway={pathway}
-            />
-          ) : (
-            owed &&
-            !paragraphs.length &&
-            !tables.length &&
-            !summary && <GapNote>{MISSING_PASSAGE}</GapNote>
-          )}
+        ) : (
+          owed && !written && !tables.length && <GapNote>{MISSING_PASSAGE}</GapNote>
+        )}
+        {gaps.length > 0 && (
           <ul className="flex flex-col">
-            {paragraphs.map((block) => (
-              <GapWell
-                key={block.line}
-                trace={traceKey(entry, block.line)}
-                label="Show sources for this limitation"
-              >
-                <Prose
-                  text={block.text}
-                  href={evidencePath(folder, entry, block.line)}
-                  pathway={pathway}
-                  className="text-small text-text-primary"
-                />
-              </GapWell>
-            ))}
             {gaps.map((gap, at) => (
               <ChartGapWell
                 key={`gap-${String(at)}-${String(gap.line)}`}
@@ -1064,32 +1005,19 @@ export function ModuleLimitations({
                 pathway={pathway}
               />
             ))}
-            {summary && (
-              <GapWell
-                trace={traceKey(entry, summary.line)}
-                label="Show sources for this limitation"
-              >
-                <Prose
-                  text={summary.text}
-                  href={evidencePath(folder, entry, summary.line)}
-                  pathway={pathway}
-                  className="text-small text-text-primary"
-                />
-              </GapWell>
-            )}
           </ul>
-          {tables.map((table) => (
-            <PassageTable
-              key={table.line}
-              table={table}
-              title={title}
-              entry={entry}
-              folder={folder}
-              pathway={pathway}
-            />
-          ))}
-        </div>
-      </details>
+        )}
+        {tables.map((table) => (
+          <PassageTable
+            key={table.line}
+            table={table}
+            title={title}
+            entry={entry}
+            folder={folder}
+            pathway={pathway}
+          />
+        ))}
+      </div>
     </Tile>
   );
 }
