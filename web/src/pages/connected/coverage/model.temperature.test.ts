@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { temperatureMark } from "@/utils/creditColour";
-import { allColumns, bandPhrases, deltaOf, deltaTone, groupOf, rowsOf, temperature, temperatureOf, type Figure } from "./model";
+import { allColumns, bandPhrases, deltaOf, deltaTone, groupOf, rowsOf, temperatureOf, type Figure } from "./model";
 import { build, fact, NET, REVENUE } from "./replyFixture";
 
 const COVER = "cp-1/coverage-data/interest-cover";
@@ -82,11 +82,6 @@ describe("temperatureOf: G-3's bands, one decimal", () => {
       expect(ours?.level).toBe(kit?.level);
       expect(numbers(ours?.band ?? "")).toBe(numbers(kit?.band ?? ""));
     }
-  });
-
-  it("keeps `temperature` reading the level until GridView moves", () => {
-    expect(temperature(figure("7", "x"), "net leverage", defaults)).toBe("hot");
-    expect(temperature(figure("1", "x"), "net leverage", defaults)).toBe("none");
   });
 });
 
