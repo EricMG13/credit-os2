@@ -1004,6 +1004,7 @@ def test_npm_argv_and_exit_codes(monkeypatch, rc, doc, ok):
             "audit",
             "--omit=dev",
             "--offline=false",
+            "--package-lock=true",
             "--json",
         ]
     else:

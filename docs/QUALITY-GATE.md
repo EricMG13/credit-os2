@@ -90,9 +90,11 @@ cannot be read or a tool exits with a code it does not document. Rationale:
   `uv export --locked --all-extras --all-groups --no-emit-project`. pip-audit skips a requirement
   whose environment marker is false on the runner (the Windows-only `colorama` was never audited),
   so the gate strips each requirement's `; <marker>` first and keeps the hashes.
-- **npm audit** is `npm --prefix web audit --omit=dev --offline=false --json` over
-  `web/package-lock.json`; no `npm ci` is needed. `--offline=false` overrides `offline` set in the
-  environment or an `.npmrc`, under which npm sends no request and reports nothing.
+- **npm audit** is `npm --prefix web audit --omit=dev --offline=false --package-lock=true --json`
+  over `web/package-lock.json`; no `npm ci` is needed. `--offline=false` overrides `offline` set in
+  the environment or an `.npmrc`, under which npm sends no request and reports nothing;
+  `--package-lock=true` reads the lockfile even when an `.npmrc` or the environment sets
+  `package-lock=false`.
 
 Floors, so that an empty scan cannot pass (caos-databricks once had a bandit/interpreter
 mismatch that skipped every file and exited 0):
@@ -113,7 +115,8 @@ of findings accepted today, the loaded `tests`, and the `nosec` and `skipped_tes
 test-scoped `# nosec B101` respectively). A count above the baseline is a new finding. A count
 below it is stale and also fails, so the baseline only tightens. Regenerate with
 `uv run python tools/quality_gate.py --write-bandit-baseline`, which refuses to write while a
-target is unscanned or bandit reports an error. It records the test IDs bandit loads as it finds
+target is unscanned, bandit scans a file that is not a tracked target (a `FLOOR`), or bandit
+reports an error. It records the test IDs bandit loads as it finds
 them, so the loaded-tests floor cannot stop it: check the `tests` line of the diff, where a
 missing ID is a plugin that failed to load. The file must be exactly the regenerated text (no duplicate key, no hand layout), or
 the gate exits 2. A raised count is justified in the PR description, as a `noqa` is. Suppression
@@ -127,6 +130,8 @@ version (one small PR; there is no ignore list). A registry outage shows as exit
 
 Known limits:
 
+- `optional=false` in an `.npmrc` drops optional packages from what npm audits, as it drops them
+  from `npm ci` (documented, not closed).
 - pip-audit and npm audit trust the endpoints the local configuration names (`PIP_AUDIT_*`,
   the npm registry); a mirror that answers with nothing passes. pip-audit also reuses PyPI
   answers cached up to 900 s (`cache-control: max-age=900`).

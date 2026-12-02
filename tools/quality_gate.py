@@ -876,13 +876,27 @@ def npm_findings(report: dict[str, Any]) -> list[Finding]:
 
 
 def npm_report(root: Path) -> dict[str, Any]:
-    """``npm audit --omit=dev --offline=false --json`` over ``web/package-lock.json`` (no install
-    needed). ``--offline=false`` overrides offline from the environment or an ``.npmrc``, under
-    which npm makes no request and reports nothing."""
+    """``npm audit --omit=dev --offline=false --package-lock=true --json`` over
+    ``web/package-lock.json`` (no install needed). ``--offline=false`` overrides offline from the
+    environment or an ``.npmrc``, under which npm makes no request and reports nothing;
+    ``--package-lock=true`` makes npm read the lockfile even if an ``.npmrc`` or the environment
+    turns it off, else npm resolves a fresh tree from package.json ranges."""
     npm = shutil.which("npm")
     if npm is None:
         raise GateError("npm is not on PATH")
-    done = _run([npm, "--prefix", "web", "audit", "--omit=dev", "--offline=false", "--json"], root)
+    done = _run(
+        [
+            npm,
+            "--prefix",
+            "web",
+            "audit",
+            "--omit=dev",
+            "--offline=false",
+            "--package-lock=true",
+            "--json",
+        ],
+        root,
+    )
     if done.returncode not in (0, 1):
         raise GateError(f"npm audit failed (exit {done.returncode}): {done.stderr.strip()}")
     try:
@@ -941,7 +955,8 @@ def security_findings(root: Path, python: str) -> list[Finding]:
 
 
 def write_bandit_baseline(root: Path, python: str) -> list[Finding]:
-    """Write the baseline from a scan; an unscanned target or a bandit error writes nothing.
+    """Write the baseline from a scan; an unscanned target, a scanned file that is not a tracked
+    target, or a bandit error writes nothing.
     The loaded test IDs are recorded as found."""
     targets = bandit_targets(root)
     report = bandit_report(root, python, targets)
