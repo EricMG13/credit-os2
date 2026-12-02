@@ -1,0 +1,10 @@
+"""Boundaries: the symlink-or-junction test is written out 5 times in credit_os (store.linked, evidence x2, store x2)."""
+import re, subprocess, sys
+out = subprocess.run(["git", "grep", "-nE", r"is_symlink\(\) or [A-Za-z_.]*is_junction\(\)",
+                      "--", "src/deploy_workflow/credit_os"], capture_output=True, text=True, cwd=".").stdout
+# evidence.leaves_run spells it over two lines
+extra = subprocess.run(["git", "grep", "-n", "is_junction", "--", "src/deploy_workflow/credit_os/evidence.py"],
+                       capture_output=True, text=True).stdout.count("\n")
+sites = out.count("\n") + (1 if extra > 1 else 0)
+print(out, f"sites={sites}")
+sys.exit(1 if sites > 1 else 0)

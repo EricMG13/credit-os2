@@ -1,0 +1,17 @@
+"""Refactoring r2-cx: ruff-gate reports complexity codes (PLR0915) on compose_delta; exit 1 while it does."""
+import ast, json, subprocess, sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+FILE, FUNC, CODES = "src/deploy_workflow/earnings_workflow.py", "compose_delta", set("PLR0915".split())
+tree = ast.parse((ROOT / FILE).read_text())
+lines = [n.lineno for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == FUNC]
+out = subprocess.run(
+    ["uv", "run", "ruff", "check", "--config", "tools/ruff-gate.toml", "--output-format", "json", FILE],
+    cwd=ROOT, capture_output=True, text=True, timeout=250,
+).stdout
+hits = sorted(
+    {e["code"] for e in json.loads(out) if e["location"]["row"] in lines and e["code"] in CODES}
+)
+print(f"{FUNC}: {hits or 'clean'}")
+sys.exit(1 if hits else 0)

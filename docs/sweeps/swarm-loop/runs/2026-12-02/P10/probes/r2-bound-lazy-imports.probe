@@ -1,0 +1,11 @@
+"""Boundaries: financial_workflow imports from deploy_vii inside 4 functions, though deploy_vii cannot import deploy_workflow (no cycle)."""
+import ast, sys
+tree = ast.parse(open("src/deploy_workflow/financial_workflow.py").read())
+n = 0
+for fn in ast.walk(tree):
+    if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        for s in ast.walk(fn):
+            if isinstance(s, ast.ImportFrom) and (s.module or "").startswith("deploy_vii"):
+                n += 1; print(fn.name, s.lineno, s.module)
+print("local deploy_vii imports =", n)
+sys.exit(1 if n else 0)
