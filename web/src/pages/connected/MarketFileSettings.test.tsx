@@ -462,6 +462,19 @@ describe("K7-1 each section of the page draws from the status", () => {
       expect(words).toContain(`${String(count)} limitation${count === 1 ? "" : "s"}`);
     }
   });
+
+  it("makes each flag row's trace an inline toggle: aria-expanded, no aria-haspopup", async () => {
+    stubFetch(() => ({ body: FULL }));
+    render(<MarketFileSettings />);
+    await loaded();
+    const row = rowOf(screen.getAllByText("BBG000FLAG01")[0] as HTMLElement);
+    const trace = row.querySelector('[data-trace-state="limitation"]');
+    expect(trace).not.toBeNull();
+    expect(trace).not.toHaveAttribute("aria-haspopup");
+    expect(trace).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(trace as Element);
+    expect(trace).toHaveAttribute("aria-expanded", "true");
+  });
 });
 
 describe("K7-2 the tab mapping table", () => {
