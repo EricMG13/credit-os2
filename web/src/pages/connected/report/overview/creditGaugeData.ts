@@ -5,54 +5,60 @@ import { blocked, type OutputEntry } from "../../publishedReport";
 import type { GapReaderRow } from "../gapReader";
 import type { ReportView } from "../../reportView";
 import { changeSign, changeText, exactDifference, tone } from "../../signal";
-import { foundationGaugeGaps } from "../leads/foundation/Gauges";
+import { foundationGaugeGaps, foundationGaugeReading } from "../leads/foundation/Gauges";
+import { readCell } from "../leads/kit/numbers";
 import { figureSource } from "./figureData";
 import { basisNoteList } from "./notes";
-import { entryOf, readSeries, timeline, type Point } from "./read";
+import { entryOf, type Point } from "./read";
 import { headroomTests, type HeadroomTest } from "./stressData";
 
-const RATIOS = {
-  gross: ["leverage", /^Total debt \/ EBITDA$/, "Gross leverage", "leverage"],
-  net: ["leverage", /^Net debt \/ EBITDA$/, "Net leverage", "net_leverage"],
-  cover: ["interest cover", /^EBITDA \/ cash interest$/, "Interest cover", "coverage"],
+const DIRECTION = {
+  gross: "leverage",
+  net: "net_leverage",
+  cover: "coverage",
+  cash: "liquidity",
+  undrawn: "undrawn",
 } as const;
 
-const CASH = ["liquidity", /^Cash$/, "Cash", "liquidity"] as const;
-const UNDRAWN = [
-  "liquidity",
-  /^Undrawn committed facilities$/,
-  "Undrawn facilities",
-  "undrawn",
-] as const;
+const figureOf = (written: string) => {
+  const read = readCell(written);
+  return read.kind === "number" ? read.text : null;
+};
 
-type Descriptor = readonly [chart: string, heading: RegExp, label: string, direction: string];
-
-export function overviewCreditReading(
-  view: ReportView,
-  metric: keyof typeof RATIOS | "cash" | "undrawn",
-) {
-  const [chart, heading, label, direction]: Descriptor =
-    metric === "cash" ? CASH : metric === "undrawn" ? UNDRAWN : RATIOS[metric];
+/**
+ * One CP-1 credit figure as the module page reads it (`foundationGaugeReading`: typed Coverage
+ * data first, the chart table second), with the basis and pro forma of the source actually read.
+ */
+export function overviewCreditReading(view: ReportView, metric: keyof typeof DIRECTION) {
   const entry = entryOf(view, "CP-1");
   if (!entry || blocked(entry))
     return { entry, gap: "No financial foundation figures in this run." };
-  const found = readSeries(entry, chart, heading, label);
-  if ("reason" in found) return { entry, line: found.line, gap: found.reason };
-  const selected = timeline(found.series, entry);
-  if (!selected)
-    return { entry, line: found.series.line, gap: "The reported periods could not be ordered." };
-  const { latest, prior } = selected;
-  const { unit } = found.series;
+  const read = foundationGaugeReading(entry, metric);
+  const { latest, prior: before } = read;
+  if (!latest) return { entry, line: read.line, gap: read.reason };
+  const point = (at: typeof latest, figure: string | null): Point => ({
+    period: at.period,
+    cell: at.written,
+    figure,
+    accounting: false,
+    value: figure === null ? null : Number(figure),
+    basis: at.basis,
+    order: undefined,
+    line: at.line,
+  });
+  const { unit } = latest;
+  const now = point(latest, read.place);
+  const prior = before?.unit === unit ? point(before, figureOf(before.written)) : undefined;
   return {
     entry,
     line: latest.line,
     unit,
-    latest,
+    latest: now,
     prior,
-    gap: latest.figure === null ? latest.cell || "No value stated." : undefined,
-    change: yearChange(latest, prior, unit, direction),
+    gap: read.reason,
+    change: yearChange(now, prior, unit, DIRECTION[metric]),
     comparisonNote:
-      latest.figure !== null && prior && (latest.basis ?? "").trim() !== (prior.basis ?? "").trim()
+      now.figure !== null && prior && (now.basis ?? "").trim() !== (prior.basis ?? "").trim()
         ? "The written bases differ. No movement is drawn."
         : undefined,
   };
