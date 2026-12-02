@@ -78,6 +78,7 @@ from deploy_workflow.context import ContextRefused, context_facts
 from deploy_workflow.owners.blank import is_blank, one_per_page
 from deploy_workflow.owners.cp1a import OneStep, probe_one_step, submit_one_step
 from deploy_workflow.owners.cp1c import BASIS_QUALIFIERS as _BASIS_QUALIFIERS
+from deploy_workflow.owners.cp1c import BASIS_UNIT_CLAUSE as _BASIS_UNIT_CLAUSE
 from deploy_workflow.owners.period_basis import (
     DEFAULT_BASIS,
     PeriodBasis,
@@ -409,9 +410,8 @@ _SIGNED_AMOUNT = re.compile(
 _NUMERAL_RUN = re.compile(r"\.?[0-9]+(?:(?:\.|, ?)[0-9]+)*")
 _WHOLE_RUN = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 _TYPES = ("Saving", "Cost")
-# The bridge basis line's unit clause (cp1c `BASIS_UNIT_CLAUSE`): every bridge amount is read as
-# MILLIONS in the run's currency, so page:1 must state exactly that.
-_BASIS_UNIT_CLAUSE = "amounts in millions"
+# The bridge basis line's unit clause (cp1c `BASIS_UNIT_CLAUSE`, imported above): every bridge
+# amount is read as MILLIONS in the run's currency, so page:1 must state exactly that.
 _CURRENCY_CODE = re.compile(r"[A-Z]{3}")
 # The only later clauses (letter case folded): cp1c `BASIS_QUALIFIERS`, the one source.
 # Round 4 (k): an amount is the product `financial_contracts.Number` (-1e18 < x < 1e18, 28
