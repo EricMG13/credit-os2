@@ -4,6 +4,7 @@ import { displayNumber, fractionUnit } from "@/utils/displayNumber";
 import { moneyCode } from "@/utils/moneyNotation";
 import { periodLabel } from "@/utils/periodLabel";
 import { moduleName } from "../api";
+import type { DeltaBadgeProps } from "@/components/kit/DeltaBadge";
 import {
   factsOf,
   latestRun,
@@ -12,7 +13,7 @@ import {
   type Fact,
   type Issuer,
 } from "../coverageData";
-import { changeText, tone } from "../signal";
+import { changeSign, changeText, tone } from "../signal";
 import { dec, sum, marketGroup, marketTooltip, type Dec, type MarketPoint } from "./coverageMath";
 import { commonest, groupStats, type GroupEntry, type GroupStats } from "./cohort";
 import { changeTrend as trendOf, type Trend } from "./direction";
@@ -189,7 +190,7 @@ export function marketText(value: MarketValue, measure?: Measure): Dec | null {
 export const marketUnit = (measure: Measure): "bps" | "%" => (measure === "yield" ? "%" : "bps");
 
 /** A market value drawn under the display rules: `140bps`, `5.4%`; `–` where the file gave none. */
-export function marketDrawn(value: MarketValue, measure?: Measure): string {
+function marketDrawn(value: MarketValue, measure?: Measure): string {
   const text = marketText(value, measure);
   return text === null ? "–" : displayNumber(text, value.unit ?? "", "grid");
 }
@@ -468,15 +469,6 @@ export function temperatureOf(
     : { level, band: `${phrases.hot}: hot band` };
 }
 
-/** Warm, hot or none by the unrounded written figure; GridView's reader until B1b moves it to `temperatureOf`. */
-export function temperature(
-  cell: Figure | null,
-  fieldLabel: string,
-  market: Market | null | undefined,
-): "none" | "warm" | "hot" {
-  return temperatureOf(cell, fieldLabel, market)?.level ?? "none";
-}
-
 /** What a column draws for a row, and the value it sorts and takes statistics on. */
 export type Shown = {
   text: string;
@@ -639,7 +631,7 @@ export function deltaOf(
     priorPeriod: only.period,
     currentPeriod: now.fact.period,
     priorValue: only.before,
-    context: "grid",
+    context: "inline",
   });
   const change = readDecimal(only.found.change);
   const base = readDecimal(only.before);
@@ -686,6 +678,16 @@ const TONE_KEY: Readonly<Record<string, string>> = {
 export function deltaTone(field: string, delta: Delta): ReturnType<typeof tone> {
   const key = Object.hasOwn(TONE_KEY, field) ? (TONE_KEY[field] ?? "none") : "none";
   return tone(key, delta.change, delta.current, delta.before);
+}
+
+/** What `DeltaBadge` draws for a Δ column's cell (G-7): the `changeText` text, the arrow's sign, `tone()`'s tone, the sentence read aloud. */
+export function deltaBadgeProps(field: string, delta: Delta): DeltaBadgeProps {
+  const sign = changeSign(delta.change) ?? 0;
+  const badgeTone = deltaTone(field, delta);
+  const lead = sign === 1 ? "rose" : sign === -1 ? "fell" : "unchanged";
+  const amount = sign === 0 ? "" : ` ${delta.text.replace(/^[+–-]/u, "").replace(/ YoY$/u, "")}`;
+  const word = badgeTone === "better" || badgeTone === "worse" ? `, ${badgeTone}` : "";
+  return { text: delta.text, sign, tone: badgeTone, label: `${lead}${amount} year on year${word}` };
 }
 
 type Range = { min: string; max: string; unit?: string };
