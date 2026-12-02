@@ -98,11 +98,6 @@ afterEach(() => {
 
 // G-24: every card is on one page and the Trend card links each issuer too, so a row is asked of the grid.
 const gridRegion = () => within(screen.getByRole("region", { name: "Coverage grid" }));
-// G-24: a grid with nobody in it draws no region, so "no link in the grid" is asked of the region if it is there.
-const gridLinks = (name: string) => {
-  const grid = screen.queryByRole("region", { name: "Coverage grid" });
-  return grid ? within(grid).queryAllByRole("link", { name }) : [];
-};
 const rowOf = async (name: string) => {
   await screen.findByRole("region", { name: "Coverage grid" });
   return (await gridRegion().findByRole("link", { name })).closest("tr") as HTMLElement;
@@ -509,7 +504,7 @@ describe("L2: the page's states", () => {
     serve(d);
     render(<Coverage />);
     await rowOf("Issuer A");
-    // G-24: the rail's column chooser is gone; a field's label is drawn in the Trend card's Measure select.
+    // G-24: the chooser shows this field as 'Net lev' (columnLabel); the field's label is drawn in the Trend card's Measure select.
     const trend = within(await screen.findByRole("region", { name: "Trend" }));
     const options = [...(await trend.findByLabelText("Measure")).querySelectorAll("option")].map(
       (option) => option.textContent,
@@ -567,7 +562,8 @@ describe("R16-10: a range states its unit and saves it", () => {
     await closeChip();
     expect(gridRegion().getByRole("link", { name: "Issuer A" })).toBeTruthy();
     expect(gridRegion().getByRole("link", { name: "Issuer C" })).toBeTruthy();
-    expect(gridLinks("Issuer B")).toHaveLength(0);
+    // negative checks stay page-wide: an issuer filtered out must appear nowhere, Trend card included (G-24)
+    expect(screen.queryByRole("link", { name: "Issuer B" })).toBeNull();
   });
 
   it("saves the unit in the range record", async () => {
@@ -602,7 +598,10 @@ describe("L6: a bound that is not a number is said", () => {
     });
     expect(screen.getByText("not a number")).toBeTruthy();
     await closeChip();
-    expect(gridLinks("Issuer A")).toHaveLength(0);
+    // negative checks stay page-wide: an issuer filtered out must appear nowhere, Trend card included (G-24)
+    expect(screen.queryByRole("link", { name: "Issuer A" })).toBeNull();
+    // G-24: the filter leaves no issuer, so the empty-state sentence is shown.
+    expect(screen.getByText("No issuer in this group matches these filters.")).toBeTruthy();
   });
 });
 
@@ -703,7 +702,8 @@ describe("R17-18/19/31: report state and pathway filters, and a market range's r
     fireEvent.click(editor.getByRole("button", { name: "Delivered" }));
     await closeChip();
     expect(gridRegion().getByRole("link", { name: "Issuer A" })).toBeTruthy();
-    expect(gridLinks("Issuer B")).toHaveLength(0);
+    // negative checks stay page-wide: an issuer filtered out must appear nowhere, Trend card included (G-24)
+    expect(screen.queryByRole("link", { name: "Issuer B" })).toBeNull();
   });
 
   it("shows the pathway's title as the filter and filters on it", async () => {
@@ -715,7 +715,8 @@ describe("R17-18/19/31: report state and pathway filters, and a market range's r
       (await openChip("Pathway")).getByRole("button", { name: "Lite Credit Assessment" }),
     );
     await closeChip();
-    expect(gridLinks("Issuer A")).toHaveLength(0);
+    // negative checks stay page-wide: an issuer filtered out must appear nowhere, Trend card included (G-24)
+    expect(screen.queryByRole("link", { name: "Issuer A" })).toBeNull();
     expect(gridRegion().getByRole("link", { name: "Issuer B" })).toBeTruthy();
   });
 
