@@ -37,3 +37,39 @@ Gates: no product change in this kind, so no fix gates ran; baseline gates above
 Evidence gaps: no finder built a real `Execution` store for cp2a/cp2d/cp2e/cpl10/cpdr submits (probes patch internals); G3/G4 flips judged by reading; the cpdr.py:501 resume sibling of P03-Q-022 read only.
 Ledger lines: none (no fix).
 Plain summary: four rounds and seven lenses found 14 valid issues, all Low or Info. The Low rows are missing tests on CP-2A/2D/2E/L10 arithmetic, a pending-step resume guard missing in CP-2E, a cubic regex in page_unit and non-ASCII digits in a CP-2A pattern; Info rows are number-format and name-check inconsistencies. The loop hit the round cap, so under the contract none were fixed.
+
+## Refactoring kind
+
+KIND_START `8d6044fdc`. Before measurements: `refactoring-baseline.md` (jscpd 10 clones / 116 duplicated lines (1.11%) / 730 tokens; ruff gate 42 findings: E501 26, PLR0913 14, PLR0911 1, PLR0915 1; imports gate exit 0).
+
+Stop state: **Blocked (PR size)**. Round 4 returned 0 new valid findings after every lens had run, so the find loop ended. FIX then reached 784 of the 800-line ceiling after 7 rows; the 5 remaining Info rows each need more than the 16 lines left, so they were not attempted. No commit was reverted (none crossed 800). The confirm round was not run because the kind is Blocked.
+
+| Round | Lenses | Valid | New | Invalid | Duplicate | Cross-section |
+|---|---|---|---|---|---|---|
+| 1 | Ledger reconciliation, Defects, Duplicated truth, Dead and unreachable | 6 | 6 | 1 | 2 | 0 |
+| 2 | Complexity, Boundaries | 4 | 4 | 0 | 0 | 1 |
+| 3 | Ledger reconciliation, Defects, Duplicated truth, Dead and unreachable | 4 | 4 | 0 | 1 | 0 |
+| 4 | Complexity, Boundaries | 0 | 0 | 3 | 1 | 0 |
+
+Totals: valid 14, new 14, fixed 7. Rows 24 (P03-R-001..024).
+- Fixed (one commit each, each starting with a failing `tests/test_sweep_p03_*.py`): P03-R-001 `27eef415d` (600-char clip on two CP-2D issue lines), P03-R-006 `a979a051c` (five "USD" defaults to `DEFAULT_CURRENCY`), P03-R-009 `7944a6a7e` (23 never-used parameter defaults removed), P03-R-018 `67fa86b3e` (CP-2D horizon text from `HORIZON_BOUNDS`), P03-R-003 `8d4c59cce` (one settled-module builder), P03-R-004 `8b6eaee36` (one submit guard for CP-2A/2D/L10), P03-R-005 `03b41872c` (one "Context refused: " literal).
+- Open, not attempted (PR size): P03-R-011 (valuation_basis ruff findings, narrow), P03-R-012 (three E501 code lines), P03-R-016 (month arithmetic twice), P03-R-017 (`Decimal(1000000)` seven times), P03-R-019 (eight write-only fields).
+- Deferred: P03-R-013 (cp2d `_runway`/`compose_bridge` complexity), P03-R-014 (10 PLR0913 on the retired chain); cross-section P03-R-010 (private cross-module imports, deploy_vii and financial_workflow).
+- Decisions (owner): P03-R-002 (cp2e `_parsed` refusal wording has no oracle), P03-R-008 (cpdr dead dossier cluster: part of the Stage-c retired-chain decision), P03-R-015 (three "Period basis refused" prefixes; wording has no oracle).
+
+After measurements (branch tip `03b41872c`): jscpd 4 clones / 40 duplicated lines (0.38%) / 300 tokens (baseline 10 / 116 / 730); ruff gate 39 (E501 25, PLR0913 13, PLR0911 1, PLR0915 0; baseline 42); imports gate exit 0. Size from KIND_START: 784 lines.
+
+Gates (exit codes, branch tip `03b41872c`): section tests 0 (1287 passed, 1 skipped, 209 s); all `tests/test_sweep_p03_*.py` 0 (74 passed); `quality_gate.py --checks code --base 930f567` 0 (0 findings, 11 files); `--checks imports` 0; size check 0 (784); `git diff 930f567...HEAD -- docs/reuse .importlinter tests/known-failures.txt pyproject.toml uv.lock web/package-lock.json` empty. Regress: every fixed row's probe exits 0; open rows' probes exit 1 as expected; P03-R-007 (`r1dt-insufficient-category-literal`, invalid) exits 1 as recorded.
+Reviews: mx-precise on every fix (spec and quality PASS, no High or Medium); mx-adversary on P03-R-004 (ordering; 21-scenario differential against the parent on a real `Execution`, byte-identical, no High or Medium). Lows recorded, not fixed: stale `cp2a._submit_step` name in a `cp2g.py:3091` docstring (not owned); `settle_one_step` repeats part of `cp1a.submit_one_step` (reuse would change a refusal text); two submit-guard tests check a state the real store cannot produce and one asserts its own fixture; `test_constant_text_unchanged` reads an attribute that exists only after the fix.
+
+Ledger lines:
+- P03-R-001 agent=mx-feature fix-rounds=0 gates-first-pass=y
+- P03-R-006 agent=mx-feature fix-rounds=0 gates-first-pass=y
+- P03-R-009 agent=mx-feature fix-rounds=0 gates-first-pass=n
+- P03-R-018 agent=mx-feature fix-rounds=0 gates-first-pass=y
+- P03-R-003 agent=mx-feature fix-rounds=0 gates-first-pass=y
+- P03-R-004 agent=mx-feature fix-rounds=0 gates-first-pass=y
+- P03-R-005 agent=mx-feature fix-rounds=0 gates-first-pass=n
+
+Evidence gaps: no offline test drives the CP-2A, CP-2D or CP-L10 `submit` through a real `Execution` (the adversary's differential harness did, in scratch, with stand-in validators); the full fast suite runs once on the final tree (below); the R-005 refusal line was checked through the constant, not a refused-context run.
+Plain summary: the refactoring loop found 14 valid issues, all Low or Info, and fixed 7 of them. That removed 6 of 10 code clones and 3 of 42 ruff-gate findings, and put several duplicated texts and defaults in one place, without changing any output. The other 5 tidy-ups did not fit inside the 800-line PR limit.
