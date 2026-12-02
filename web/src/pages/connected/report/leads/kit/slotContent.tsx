@@ -2,7 +2,7 @@ import { FindingParagraph, findingBlocks, readFinding } from "../../../ReportCon
 import { evidencePath, type OutputEntry, type Section } from "../../../publishedReport";
 import { traceKey } from "../../../reportView";
 import { KEY_FINDINGS } from "../../moduleFrameModel";
-import { allLed, LeadFindings } from "../../ModuleFrame";
+import { LeadFindings } from "../../ModuleFrame";
 import { slotSections } from "../foundation/financialSlots";
 import { LaneTile, statedGap } from "../parts";
 import { eventsOf, leadHref } from "../read";
@@ -12,11 +12,13 @@ function SlotPassage({ lead, section }: { lead: LeadProps; section: Section }) {
   const { entry, run } = lead;
   const paragraphs = section.blocks.filter((block) => block.type === "text");
   // A legacy section gives all its paragraphs the same disclosure name. Open that section once.
+  // Key findings are one numbered list in written order (O-20, G-4 rulings 18 and 22): a paragraph
+  // with a lead behind its own "Read more", the rest in full, three open and the others folded.
+  const findings = section.heading.toLowerCase() === KEY_FINDINGS.toLowerCase();
   const grouped =
-    paragraphs.length > 1 && paragraphs.every(({ text }) => !("lead" in readFinding(text)));
-  // Key findings in which every paragraph carries a lead are drawn as the lead list (G-4); any
-  // other section is drawn as before, in written order.
-  const led = section.heading.toLowerCase() === KEY_FINDINGS.toLowerCase() && allLed(paragraphs);
+    !findings &&
+    paragraphs.length > 1 &&
+    paragraphs.every(({ text }) => !("lead" in readFinding(text)));
   const content = paragraphs.map((block) => (
     <FindingParagraph
       key={block.line}
@@ -36,7 +38,7 @@ function SlotPassage({ lead, section }: { lead: LeadProps; section: Section }) {
     </details>
   ) : (
     <>
-      {led ? (
+      {findings ? (
         <LeadFindings
           blocks={paragraphs}
           entry={entry}
