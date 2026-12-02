@@ -96,7 +96,8 @@ class Snapshot:
     checks: Mapping[str, FigiResult] = MappingProxyType({})  # OpenFIGI result per FIGI
     last_error: str | None = None  # the latest attempt's error text (path-free), else None
     bound: Mapping[str, BoundFigis] = MappingProxyType({})  # stored FIGIs per issuer key (O-14)
-    catalog_version: int = 0  # raised by every alias, mapping or binding edit (read-only)
+    # raised by set_mapping, set_aliases and clear_binding only; `_write_identifiers` does not
+    catalog_version: int = 0  # (read-only)
 
 
 def _band(key: str, value: object) -> tuple[float, float]:
@@ -290,7 +291,16 @@ def admin_reply(
         except MarketFileError as error:
             raise http_base.refuse(400, str(error)) from None
         # A cleared binding is shown cleared: this reply does not run the pass that rebinds it
-        # from the current names; the next GET does.
+        # from the current names; the next GET does. Reply contract for `clear_binding`:
+        # (a) `bindings` is the stored state just after the clear; the other sections
+        # (`unmatched`, `openfigi.flags[].issuer`, ...) show the current match, computed without
+        # the cleared issuer's stored FIGIs, which is the state the next GET stores. A cleared
+        # issuer that still matches by name is shown matched and owning its rows while `bindings`
+        # no longer lists it.
+        # (b) If the store holds a corrupt identifiers row of another given issuer, the clear and
+        # its version raise are committed but the reply's strict decode raises `DatabaseError`,
+        # so the client gets the fixed 500 text; a GET or any other action heals the row through
+        # the rewrite.
         rematch = not (isinstance(body, dict) and body.get("action") == "clear_binding")
         return http_base.Reply(200, desk.admin_status(identities(), rematch=rematch))
     return http_base.Reply(200, desk.admin_status(identities()))
