@@ -151,7 +151,7 @@ function Runs({ group }: { group: IssuerGroup }) {
             <time className="cs-num text-text-primary" dateTime={entry.date}>
               {asOfDate(entry.date)}
             </time>
-            <span className="text-text-secondary">{label}</span>
+            <span className="text-text-small-strong">{label}</span>
             {index === 0 && <Badge color="gray">Latest</Badge>}
             {group.entries.length > 1 && entry.id === group.newest.id && (
               <Badge color="brand">Default</Badge>
@@ -194,7 +194,7 @@ function NextEventDetail({
   const from = `From the report as of ${asOfDate(linked.date)}.`;
   if (next.status === "idle" || next.status === "loading")
     return (
-      <p role="status" className="text-small text-text-secondary">
+      <p role="status" className="text-small text-text-small-strong">
         Loading dates…
       </p>
     );
@@ -230,14 +230,14 @@ function NextEventDetail({
         <time dateTime={isoDay(event.date)} className="cs-num font-medium text-text-primary">
           {asOfDate(event.date)}
         </time>
-        <span className="text-text-secondary">{event.name}</span>
+        <span className="text-text-small-strong">{event.name}</span>
         <PublishedSource href={event.href} name={event.name} linkLabel={`Source for ${event.name}`}>
           View source
         </PublishedSource>
       </p>
-      {event.status && <p className="text-caption text-text-secondary">{event.status}</p>}
+      {event.status && <p className="text-caption text-text-small-strong">{event.status}</p>}
       {event.withinRecordedPeriod && (
-        <p className="text-caption text-text-secondary">{WITHIN_PERIOD}</p>
+        <p className="text-caption text-text-small-strong">{WITHIN_PERIOD}</p>
       )}
       {event.unplaced && (
         <p className="text-caption text-gap-text">
@@ -338,7 +338,7 @@ export function IssuerRow({
             </div>
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
               {(newest.ticker || newest.sector) && (
-                <p className="text-xs text-[var(--cs-ink-muted)]">
+                <p className="text-xs text-text-small-strong">
                   {newest.ticker}
                   {newest.ticker && newest.sector && " · "}
                   {newest.sector && sectorSlot !== undefined && (
@@ -353,9 +353,9 @@ export function IssuerRow({
                 </p>
               )}
               {newest.period && newest.period !== newest.date && (
-                <span className="text-xs text-[var(--cs-ink-muted)]">{`Period ${newest.period}`}</span>
+                <span className="text-xs text-text-small-strong">{`Period ${newest.period}`}</span>
               )}
-              <span className="text-xs text-[var(--cs-ink-secondary)]">
+              <span className="text-xs text-text-small-strong">
                 {group.state !== "Partial" && (
                   <>
                     <span>{pathway || "Pathway not recorded"}</span>
@@ -377,7 +377,7 @@ export function IssuerRow({
             {published && (
               <div className="cs-library-action">
                 {related.length > 0 && (
-                  <span>
+                  <span className="text-text-small-strong">
                     {isIssuerAssessment(published) ? "Standard assessment" : "Selected report"}
                   </span>
                 )}
@@ -444,7 +444,7 @@ export function IssuerRow({
                 setOpen((was) => !was);
                 setOpened(true);
               }}
-              className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-[var(--cs-radius-control)] border border-[var(--cs-border-control)] bg-[var(--cs-surface-muted)] px-2.5 text-xs font-medium whitespace-nowrap text-[var(--cs-ink-secondary)] transition-colors hover:border-[var(--cs-ink-secondary)] hover:bg-[var(--cs-surface-well)] hover:text-[var(--cs-ink)] max-[480px]:min-h-11"
+              className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-[var(--cs-radius-control)] border border-[var(--cs-border-control)] bg-[var(--cs-surface-muted)] px-2.5 text-xs font-medium whitespace-nowrap text-text-small-strong transition-colors hover:border-[var(--cs-ink-secondary)] hover:bg-[var(--cs-surface-well)] hover:text-[var(--cs-ink)] max-[480px]:min-h-11"
             >
               <span className="cs-num">
                 {runs}
@@ -467,26 +467,22 @@ export function IssuerRow({
               {figure(coverage, "Interest cover")}
               {figure(cash, "Liquidity (cash)")}
               <div className="cs-figure-cell">
-                <span className="text-xs font-medium text-[var(--cs-ink-secondary)]">
-                  Next event
-                </span>
+                <span className="text-xs font-medium text-text-small-strong">Next event</span>
                 <div className="flex min-w-0 flex-1 flex-col justify-between gap-1">
                   <div className="flex min-w-0 flex-col gap-0.5">
                     {(next.status === "idle" || next.status === "loading") && (
-                      <span className="text-xs text-[var(--cs-ink-muted)]">Checking dates…</span>
+                      <span className="text-xs text-text-small-strong">Checking dates…</span>
                     )}
                     {next.status === "unknown" && (
-                      <span className="text-xs text-[var(--cs-ink-secondary)]">
+                      <span className="text-xs text-text-small-strong">
                         Calendar dates unverified
                       </span>
                     )}
                     {next.status === "failed" && (
-                      <span className="text-xs text-[var(--cs-ink-secondary)]">
-                        Dates unavailable
-                      </span>
+                      <span className="text-xs text-text-small-strong">Dates unavailable</span>
                     )}
                     {next.status === "none" && (
-                      <span className="text-xs text-[var(--cs-ink-secondary)]">
+                      <span className="text-xs text-text-small-strong">
                         No upcoming date stated
                       </span>
                     )}
@@ -498,11 +494,11 @@ export function IssuerRow({
                         >
                           {asOfDate(next.event.date)}
                         </time>
-                        <span className="text-[var(--cs-ink-secondary)]">{next.event.name}</span>
+                        <span className="text-text-small-strong">{next.event.name}</span>
                       </p>
                     )}
                     {"event" in next && next.event.withinRecordedPeriod && (
-                      <span className="text-caption text-text-secondary">{WITHIN_PERIOD}</span>
+                      <span className="text-caption text-text-small-strong">{WITHIN_PERIOD}</span>
                     )}
                     {"event" in next && next.event.unplaced && (
                       <span className="text-caption text-gap-text">{UNPLACED}</span>

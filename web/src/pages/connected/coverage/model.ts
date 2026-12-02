@@ -2,6 +2,7 @@ import { compareDecimal, decimalText, readDecimal, tenTo } from "@/utils/decimal
 import { creditTemperature, type CreditBands } from "@/utils/creditColour";
 import { displayNumber, fractionUnit } from "@/utils/displayNumber";
 import { moneyCode } from "@/utils/moneyNotation";
+import { periodLabel } from "@/utils/periodLabel";
 import { moduleName } from "../api";
 import {
   factsOf,
@@ -596,7 +597,7 @@ export function deltaOf(
     prior: only.prior,
     unit: now.unit,
     rank,
-    computedFrom: `computed from ${now.fact.period} ${shownNow} and ${only.period} ${shownPrior}`,
+    computedFrom: `computed from ${periodLabel(now.fact.period)} ${shownNow} and ${periodLabel(only.period)} ${shownPrior}`,
   };
 }
 

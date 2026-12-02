@@ -555,6 +555,9 @@ it("renders primary and same-day collapsed related links with WCAG Label-in-Name
     "Open Deep · 31 Dec 2025 — Atlas Components, Deep credit assessment, 31 December 2025",
   );
 
+  expect(screen.getByText(/^(Standard assessment|Selected report)$/)).toHaveClass(
+    "text-text-small-strong",
+  );
   const relatedList = screen.getByRole("list", { name: "Other reports, Atlas Components" });
   const relatedLinks = within(relatedList).getAllByRole("link");
   expect(relatedLinks).toHaveLength(3);
@@ -613,6 +616,15 @@ it("uses 36px (size-9) desktop targets, single-badge Column 1 metadata, and open
     name: "Show sources for credit view, Acme (Full credit assessment, 31 March 2026)",
   });
   expect(creditTrace).toHaveClass("size-9");
+  // S1 check findings: the action colour is not text (contrast in Dark and Dim); small text is near-black.
+  for (const trace of [figureTraceBtn, creditTrace]) {
+    expect(trace).toHaveClass("hover:text-pastel-blue-ink");
+    expect(trace).not.toHaveClass("hover:text-action");
+  }
+  expect(toggle).toHaveClass("text-text-small-strong");
+  expect(screen.getByText("Next event")).toHaveClass("text-text-small-strong");
+  for (const grey of ["text-text-secondary", "text-[var(--cs-ink-secondary)]"])
+    expect(toggle).not.toHaveClass(grey);
   const findingP = screen.getByText("Leverage is moderate.");
   expect(findingP).not.toHaveClass("flex-1");
   expect(findingP.parentElement).toHaveClass("justify-start");

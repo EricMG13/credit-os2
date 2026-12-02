@@ -449,3 +449,12 @@ it("sums cash and undrawn facilities as computed liquidity; a missing figure or 
   expect((await liquidity("Issuer B"))?.textContent).toBe("–");
   expect((await liquidity("Issuer C"))?.textContent).toBe("–");
 });
+
+it("writes the market read month from a fixed three-letter list, so September is Sep", async () => {
+  const body = build([{ key: "a" }]);
+  serve({ ...body, market: { ...body.market, readAt: "2026-09-15T10:00:00Z" } } as Data);
+  render(<Coverage />);
+  const asOf = (await screen.findByText(/Market data as of/)).textContent;
+  expect(asOf).toContain("15 Sep 2026");
+  expect(asOf).not.toContain("Sept");
+});

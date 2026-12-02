@@ -736,6 +736,7 @@
   --cs-cash-surface: var(--cs-surface-muted);
   --cs-dir-better: var(--color-better-mark);
   --cs-dir-worse: var(--color-worse-mark);
+  --cs-edge-shade: color-mix(in srgb, var(--color-text-primary) 14%, transparent);
   --cs-ink: var(--color-text-primary);
   --cs-ink-muted: var(--color-text-tertiary);
   --cs-ink-secondary: var(--color-text-secondary);
