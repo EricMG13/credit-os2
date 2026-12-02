@@ -1,5 +1,5 @@
 // Trend card drawing (A4.1, A4.2). Expected values are hand-written from the batch rulings.
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { Coverage } from "../Coverage";
 import type { Coverage as Data } from "../coverageData";
 import { build, fact, NET } from "./replyFixture";
@@ -33,10 +33,14 @@ const series = (a: string, b: string, c: string) =>
     ],
   );
 
+const trendRegion = () => screen.findByRole("region", { name: "Trend" });
+
 async function chart() {
   render(<Coverage />);
-  fireEvent.click(await screen.findByRole("button", { name: "Trend" }));
-  const card = (await screen.findByRole("link", { name: "Issuer A" })).closest("li") as HTMLElement;
+  // G-24: no view buttons; the Trend card is on the page and its link is asked of that card (the grid holds one too).
+  const card = within(await trendRegion())
+    .getByRole("link", { name: "Issuer A" })
+    .closest("li") as HTMLElement;
   return card.querySelector("svg") as SVGSVGElement;
 }
 
@@ -79,7 +83,10 @@ describe("A4.2: a long card title is one line with the full name on hover", () =
   it("clamps the title link and keeps the full name in title", async () => {
     serve(series("1.00", "2.00", "3.00"));
     await chart();
-    const link = screen.getByRole("link", { name: "Issuer A" });
+    // G-24: asked of the Trend card.
+    const link = within(screen.getByRole("region", { name: "Trend" })).getByRole("link", {
+      name: "Issuer A",
+    });
     expect(link.className).not.toContain("truncate");
     const clamp = link.querySelector(".truncate") as HTMLElement;
     expect(clamp.tagName).toBe("SPAN");

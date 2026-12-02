@@ -19,24 +19,10 @@ function rules(selector: string): string {
   return found.join(";");
 }
 
-/** A rule's z-index, written as a declaration or as a Tailwind `z-N` utility in an @apply. */
-function zIndex(selector: string): number | null {
-  const body = rules(selector);
-  const found = /z-index:\s*(\d+)/u.exec(body) ?? /(?:^|\s)z-(\d+)(?:\s|;|$)/u.exec(body);
-  return found?.[1] === undefined ? null : Number(found[1]);
-}
-
+// §1.9.8: the kit pins the first column (GridView.answerKey K1-1/M3 asserts `sticky left-0` on the first
+// heading and each row's first cell). R16-17's test of `.cs-cov-name`'s pinned rules is deleted: rule
+// replaced by §1.9.8. "No scroll padding" stays (R16-43).
 describe("R16-17: the Issuer column is sticky", () => {
-  it("pins th and td at the left edge above scrolled cells, on a surface background", () => {
-    for (const selector of [".cs-cov-table thead th.cs-cov-name", ".cs-cov-table tbody td.cs-cov-name"]) {
-      const body = rules(selector);
-      expect(body).toMatch(/position:\s*sticky/u);
-      expect(body).toMatch(/left:\s*0/u);
-      expect(body).toMatch(/z-index/u);
-      expect(body).toMatch(/background/u);
-    }
-  });
-
   it("the scroll box has no scroll padding (R16-43: Chromium applies it to the pinned cells too)", () => {
     expect(rules(".cs-cov-table-wrap")).not.toMatch(/scroll-padding/u);
   });
@@ -45,7 +31,7 @@ describe("R16-17: the Issuer column is sticky", () => {
 describe("R16-24: figures, dates and agencies do not wrap", () => {
   it("cells do not wrap; only the issuer name may", () => {
     expect(rules(".cs-cov-table tbody td")).toMatch(/white-space:\s*nowrap/u);
-    expect(rules(".cs-cov-table tbody td.cs-cov-name")).toMatch(/white-space:\s*normal/u);
+    // §1.9.8: the `td.cs-cov-name` line is dropped: the kit pins the column and the name is one line in a 32 px row.
   });
 });
 
@@ -61,36 +47,17 @@ describe("R16-21 / L10: lines and dots", () => {
   });
 });
 
-describe("R16-31: the pinned Issuer header stacks between the other headers and the Columns list", () => {
-  // Hand key (ruling: "above the other sticky headers and below the Columns list and popovers", e.g. 11).
-  it("is above the other sticky headers (10) and below the chooser's list", () => {
-    const pinned = zIndex(".cs-cov-table thead th.cs-cov-name");
-    const others = zIndex(".cs-cov-table thead th");
-    const list = zIndex(".cs-cov-chooser ul");
-    expect(others).toBe(10);
-    expect(list).toBe(20);
-    expect(pinned).not.toBeNull();
-    expect(pinned).toBeGreaterThan(10);
-    expect(pinned).toBeLessThan(20);
-  });
-});
-
-describe("R16-32: the side column sticks below the app top bar", () => {
-  it("starts 16px below the bar and loses the bar and both gaps from its height", () => {
-    const body = rules(".cs-cov-panel");
-    expect(body).toMatch(/top:\s*calc\(var\(--cs-topbar-h\) \+ 16px\)/u);
-    expect(body).toMatch(/max-height:\s*calc\(100vh - var\(--cs-topbar-h\) - 32px\)/u);
-  });
-});
+// R16-31 (the pinned Issuer header's stacking) deleted: rule replaced by §1.9.8 (the kit pins the column).
+// R16-32 (the side column's sticky offset) deleted: rule retired by G-24 (the panel is a card, not a column).
 
 describe("R16-39 / R16-43: the scroll box is viewport-bounded so the header holds", () => {
   it("the box's max-height loses the top bar twice and a gap", () => {
-    expect(rules(".cs-cov-table-wrap")).toMatch(/max-height:\s*calc\(100vh - 2 \* var\(--cs-topbar-h\) - 16px\)/u);
+    expect(rules(".cs-cov-table-wrap")).toMatch(
+      /max-height:\s*calc\(100vh - 2 \* var\(--cs-topbar-h\) - 16px\)/u,
+    );
   });
 
-  it("the drawer below 1440 keeps a scroll inside it from chaining to the page", () => {
-    expect(rules('.cs-cov-body[data-panel="open"] .cs-cov-panel')).toMatch(/overscroll-behavior:\s*contain/u);
-  });
+  // R16-39's drawer line deleted: rule retired by G-24 (no drawer).
 });
 
 describe("U3b: Trend, grid and rail CSS", () => {
@@ -105,24 +72,7 @@ describe("U3b: Trend, grid and rail CSS", () => {
     expect(body).not.toMatch(/#[0-9a-f]{3,8}\b/iu);
   });
 
-  it("A4.9: the left rail is sticky and bounded to the viewport, scrolling inside itself", () => {
-    const body = rules(".cs-cov-rail");
-    expect(body).toMatch(/top:\s*calc\(var\(--cs-topbar-h\) \+ 16px\)/u);
-    expect(body).toMatch(/max-height:\s*calc\(100vh - 2 \* var\(--cs-topbar-h\) - 16px\)/u);
-    expect(body).toMatch(/overflow-y:\s*auto/u);
-    expect(body).toMatch(/sticky/u);
-    // overflow clips the 2px + 2px focus ring of an edge-touching control, so the rail keeps room for it.
-    expect(body).toMatch(/padding-inline:\s*4px/u);
-  });
-
-  it("M1: a rail select fits the rail's content width instead of overflowing it", () => {
-    const body = rules(".cs-cov-rail select");
-    expect(body).toMatch(/width:\s*100%/u);
-    expect(body).toMatch(/max-width:\s*100%/u);
-    expect(body).toMatch(/min-width:\s*0/u);
-    expect(rules(".cs-cov-rail")).not.toMatch(/overflow-x:\s*hidden/u);
-  });
-
+  // A4.9 (the left rail) and M1 (a rail select) deleted: rule retired by G-24 (no rail; filters are chips).
   it("L2: an end label carries a card-coloured halo so a line under it stays legible", () => {
     const body = rules(".cs-cov-tick-end");
     expect(body).toMatch(/paint-order:\s*stroke/u);
