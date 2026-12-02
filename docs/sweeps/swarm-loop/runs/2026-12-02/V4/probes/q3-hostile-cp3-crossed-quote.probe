@@ -1,0 +1,25 @@
+"""CP-3 context evidence offers a crossed bid/ask and an inverted talk range as market evidence.
+
+context.py (load_context) refuses "bid must not exceed ask" and "low must not exceed high"; CP-3
+re-reads the pinned context text itself (prepare never calls load_context) and applies only the
+number/date/kind rules, so a crossed quote becomes an `observed` row cited to the model.
+Expected (literal, from context.py's own rule text): no row that states bid 99.5 above ask 98.0,
+and no talk row 450-425 bps. Run: uv run python <this file>
+"""
+import json
+import sys
+
+sys.path.insert(0, "tests")
+import test_context_cites as t  # existing fixture helpers (read-only import)
+
+d = json.loads(t._BASE)
+d["quotes"][0].update(bid="99.5", ask="98.0")
+d["deal_terms"][0].update(talk_spread_bps_low="450", talk_spread_bps_high="425")
+ev = t._ev(json.dumps(d, indent=2))
+shown = [(r.kind, r.figures) for r in ev.rows]
+print("issues:", ev.issues, "\nrows:", shown)
+crossed = [s for s in shown if "bid 99.5, ask 98.0" in s[1] or "450-425" in s[1]]
+if crossed:
+    print("DEFECT: crossed/inverted market evidence offered:", crossed)
+    sys.exit(1)
+print("ok")

@@ -1,0 +1,35 @@
+"""CP-3 T3.4 ordering is spelled from facility NAMES only; two CP-1 facilities (distinct facility_id)
+that share a facility_name give an ordering such as 'Term Loan B > Term Loan B', so which
+facility is preferred is lost (the facility_id is on T3.1 only).
+Oracle: AGENTS.md 'Preserve ... source identities'; METHODOLOGY CP-3 'order only the issuer's own
+instruments' (F-V4-24/27 in features.csv); CP-1 T4.18 keys facilities by facility_id
+(CP-1_SCHEMA_REFERENCE.md L22), facility_name is not a key.
+Uses private _preference/_Composer because a public path needs a quoted third_party market source."""
+import sys
+from deploy_vii import cp3_relative_value as rv
+from deploy_vii.contracts import Fact, Module
+from datetime import date
+
+def t(row, field, text, period="FY2025"):
+    return Fact(fact_id=f"T4.18.{row}.{field}", label=field, table_id="T4.18", row_id=row, field=field, text=text, period=period)
+
+facts = (t("r1","facility_id","TLB-USD"), t("r1","facility_name","Term Loan B"),
+         t("r2","facility_id","TLB-EUR"), t("r2","facility_name","Term Loan B"))
+cp1 = Module(run_id="r1", issuer_id="acme", as_of=date(2026,6,30), module_id="CP-1", facts=facts)
+offered = rv.facilities(cp1)
+basis = rv.Basis(cp2_refs=(), quotes=())
+inst = lambda f: rv.Instrument(facility_id=f, fundamental_view="v", market_observation="none", basis=basis, limitation=None)
+sub = rv.RelativeValueSubmission(
+    instruments=(inst("TLB-USD"), inst("TLB-EUR")), market_evidence=(),
+    preference=rv.Preference(ordering=("TLB-EUR","TLB-USD"), rationale="r", basis=basis, confidence="Low", limitation=None),
+    risks=(), gaps=())
+out = rv._Composer({}, {}, rv._Evidence({}, {}, ()))
+cell = rv._preference(sub, offered, out)
+print("preference line:", cell.text)
+ordering = [f.text for f in out.facts if f.fact_id == "T3.4.preference.ordering"][0]
+print("T3.4 ordering cell:", repr(ordering))
+# expected: the two facilities remain distinguishable (TLB-EUR before TLB-USD): a facility_id
+# appears in the ordering text, or names are made unique.
+if "TLB-EUR" not in ordering and ordering.split(" > ")[0] == ordering.split(" > ")[1]:
+    print("FAIL: ordering names two different facilities identically")
+    sys.exit(1)
