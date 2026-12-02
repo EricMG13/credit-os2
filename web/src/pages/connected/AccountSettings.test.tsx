@@ -23,7 +23,26 @@ const market = {
   row_count: null,
   stale: false,
   history: [],
+  // The new status shape (phase-b-plan 3.4): the page now reads these lists, so the fixture holds them.
+  reader: "not started",
+  tabs: [],
+  header_changes: [],
+  mapping: [],
+  bics: { Communications: ["Telecommunications", "Media"] },
+  aliases: [],
   unmatched: [],
+  unmatched_borrowers: [],
+  sector_notes: [],
+  openfigi: {
+    enabled: false,
+    state: "idle",
+    last_run: null,
+    checked_read_at: null,
+    failures: [],
+    skipped: [],
+    flags: [],
+  },
+  bindings: [],
 };
 
 afterEach(() => {
@@ -195,7 +214,8 @@ it("saves the admin's read settings and renders retained status after a failed r
   vi.stubGlobal("fetch", fetch);
   render(<AccountSettings {...signedIn} signal={false} />);
   fireEvent.change(await screen.findByLabelText(/^Market file path/), {
-    target: { value: "/desk/market.csv" },
+    // Changed: the server now refuses .csv, so the typed path is an .xlsx book.
+    target: { value: "/desk/rv-book.xlsx" },
   });
   fireEvent.change(screen.getByLabelText("Read interval (minutes)"), { target: { value: "30" } });
   fireEvent.click(screen.getByRole("checkbox", { name: "Enable scheduled reads" }));
@@ -213,7 +233,7 @@ it("saves the admin's read settings and renders retained status after a failed r
   expect(init?.method).toBe("POST");
   expect(JSON.parse(typeof init?.body === "string" ? init.body : "")).toEqual({
     ...market.options,
-    path: "/desk/market.csv",
+    path: "/desk/rv-book.xlsx", // Changed with the typed path above.
     interval_minutes: 30,
     enabled: true,
     bands: { ...market.options.bands, leverage: [5.5, 7.25] },

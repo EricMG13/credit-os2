@@ -184,9 +184,10 @@ def check(
         elif len(set(sheets) & set(SIGNATURE)) >= SIGNATURE_LEAST:
             # The size limit applies to a portfolio workbook only: any other `.xlsx` is not ours
             # to report on, however large.
-            oversize = _read_sheets(raw)
-            if isinstance(oversize, Exception):
-                corrupt[name] = oversize
+            try:
+                require_size(raw)
+            except _XLSX_ERRORS as error:
+                corrupt[name] = error
             else:
                 templates[name] = raw
     # A file the reader failed on is reported from that error: the validator reads it through the

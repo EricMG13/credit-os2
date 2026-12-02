@@ -80,8 +80,9 @@ it("revenue: +7.1% YoY, better, up", () => {
   expectBadge("+7.1% YoY", "better", "up");
 });
 
-it("EBITDA (Reported): +25.0% YoY, grey, up", () => {
-  expectBadge("+25.0% YoY", "none", "up");
+it("EBITDA (Reported): +25.0% YoY, better, up", () => {
+  // C-D6-4
+  expectBadge("+25.0% YoY", "better", "up"); // C-D6-4
 });
 
 it("Adjusted EBITDA FY24 is not supplied: no badge in its row", () => {

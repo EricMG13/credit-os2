@@ -96,7 +96,8 @@ class Snapshot:
     checks: Mapping[str, FigiResult] = MappingProxyType({})  # OpenFIGI result per FIGI
     last_error: str | None = None  # the latest attempt's error text (path-free), else None
     bound: Mapping[str, BoundFigis] = MappingProxyType({})  # stored FIGIs per issuer key (O-14)
-    catalog_version: int = 0  # raised by every alias, mapping or binding edit (read-only)
+    # raised by set_mapping, set_aliases and clear_binding only; `_write_identifiers` does not
+    catalog_version: int = 0  # (read-only)
 
 
 def _band(key: str, value: object) -> tuple[float, float]:
@@ -256,6 +257,8 @@ def _act(desk: Desk, body: object, identities: Callable[[], Sequence[MarketIssue
     elif action == "check":
         _action_body(body, frozenset({"action"}))
         desk.start_check(identities())
+    elif action == "clear_binding":
+        desk.clear_binding(_action_body(body, frozenset({"action", "issuer"}))["issuer"])
     else:
         raise MarketFileError("Unknown market action.")
 
@@ -287,6 +290,19 @@ def admin_reply(
             raise http_base.refuse(409, str(error)) from None
         except MarketFileError as error:
             raise http_base.refuse(400, str(error)) from None
+        # A cleared binding is shown cleared: this reply does not run the pass that rebinds it
+        # from the current names; the next GET does. Reply contract for `clear_binding`:
+        # (a) `bindings` is the stored state just after the clear; the other sections
+        # (`unmatched`, `openfigi.flags[].issuer`, ...) show the current match, computed without
+        # the cleared issuer's stored FIGIs, which is the state the next GET stores. A cleared
+        # issuer that still matches by name is shown matched and owning its rows while `bindings`
+        # no longer lists it.
+        # (b) If the store holds a corrupt identifiers row of another given issuer, the clear and
+        # its version raise are committed but the reply's strict decode raises `DatabaseError`,
+        # so the client gets the fixed 500 text; a GET or any other action heals the row through
+        # the rewrite.
+        rematch = not (isinstance(body, dict) and body.get("action") == "clear_binding")
+        return http_base.Reply(200, desk.admin_status(identities(), rematch=rematch))
     return http_base.Reply(200, desk.admin_status(identities()))
 
 
@@ -1067,17 +1083,28 @@ def _identifier_rows(match: MatchResult) -> set[tuple[str, str, int, str | None,
     }
 
 
+def _held_tuple(row: Mapping[str, Any]) -> tuple[Any, ...]:
+    return (row["issuer"], row["tab"], row["line"], row["bloomberg"], row["figi"])
+
+
 def _held_identifiers(rows: Sequence[Mapping[str, Any]]) -> set[tuple[Any, ...]]:
-    return {(row["issuer"], row["tab"], row["line"], row["bloomberg"], row["figi"]) for row in rows}
+    return {_held_tuple(row) for row in rows}
+
+
+def _figis_by_issuer(pairs: Iterable[tuple[Any, Any]]) -> dict[str, set[str]]:
+    """Issuer key -> its distinct FIGIs, from (issuer, figi) pairs; a pair with no FIGI adds none
+    and an issuer with none is absent. A stored value that is not text is a DatabaseError."""
+    found: dict[str, set[str]] = {}
+    with _decoding("The stored identifiers"):
+        for issuer, figi in pairs:
+            if figi is not None:
+                found.setdefault(_stored_text(issuer), set()).add(_stored_text(figi))
+    return found
 
 
 def _stored_figis(rows: Sequence[Mapping[str, Any]]) -> dict[str, frozenset[str]]:
     """Issuer key -> the FIGIs stored for it (the `identifiers` table, O-14)."""
-    found: dict[str, set[str]] = {}
-    with _decoding("The stored identifiers"):
-        for row in rows:
-            if row["figi"] is not None:
-                found.setdefault(_stored_text(row["issuer"]), set()).add(_stored_text(row["figi"]))
+    found = _figis_by_issuer((row["issuer"], row["figi"]) for row in rows)
     return {key: frozenset(figis) for key, figis in found.items()}
 
 
@@ -1212,6 +1239,7 @@ class _Matched:
     match: MatchResult | None
     inputs: Mapping[str, tuple[str, ...]] = MappingProxyType({})
     kept: frozenset[tuple[Any, ...]] = frozenset()  # held rows of issuers left unmatched by sharing
+    written: bool = False  # `identifiers` was rewritten (or found equal) from `match`
 
 
 def _openfigi_status(matched: _Matched, running: bool, did_not_finish: bool) -> dict[str, object]:
@@ -1233,6 +1261,46 @@ def _openfigi_status(matched: _Matched, running: bool, did_not_finish: bool) -> 
         ],
         "flags": _figi_flags(held, snapshot, _owners(matched.match)),
     }
+
+
+def _held_rows(matched: _Matched) -> list[tuple[Any, ...]]:
+    """The (issuer, tab, line, bloomberg, figi) rows the store holds once this status is made:
+    the rewritten ones when the match was written, else the ones read in its transaction."""
+    stored, match = matched.stored, matched.match
+    if stored is None:
+        return []
+    if matched.written and match is not None:
+        return sorted(_identifier_rows(match) | matched.kept, key=lambda r: (r[0], r[1], r[2]))
+    return [_held_tuple(r) for r in stored.identifiers]
+
+
+def _bindings(matched: _Matched, issuers: Sequence[MarketIssuer]) -> list[dict[str, object]]:
+    """One entry per given issuer that holds at least one stored FIGI: its FIGIs (sorted,
+    distinct) and the book rows they sit on, in book order; by display name, then key. A stored
+    value that is not what it must be is a DatabaseError (strict decode)."""
+    book = matched.snapshot.book
+    order = {} if book is None else {found.tab: at for at, found in enumerate(book.tabs)}
+    names = {one.key: one.names[0] if one.names else "" for one in rv_issuers(issuers)}
+    held = _held_rows(matched)
+    figis = _figis_by_issuer((issuer, figi) for issuer, _tab, _line, _bloomberg, figi in held)
+    found: dict[str, list[tuple[str, int]]] = {}
+    with _decoding("The stored identifiers"):
+        for issuer, tab, line, _bloomberg, _figi in held:
+            key = _stored_text(issuer)
+            if key in names and key in figis:
+                found.setdefault(key, []).append((_stored_text(tab), _whole(line)))
+    return [
+        {
+            "issuer": key,
+            "name": names[key],
+            "figis": sorted(figis[key]),
+            "rows": [
+                {"tab": tab, "line": line}
+                for tab, line in sorted(found[key], key=lambda r: (order.get(r[0], len(order)), *r))
+            ],
+        }
+        for key in sorted(found, key=lambda k: (names[k], k))
+    ]
 
 
 def _computed_sections(
@@ -1434,7 +1502,9 @@ class Desk:
             )
         return True
 
-    def _matched(self, issuers: Sequence[MarketIssuer], *, history: bool) -> _Matched:
+    def _matched(
+        self, issuers: Sequence[MarketIssuer], *, history: bool, rematch: bool = True
+    ) -> _Matched:
         """Match with no lock held and, when issuers are given, rewrite `identifiers` from the
         match if nothing changed meanwhile: a few tries, then log and leave them as they were.
 
@@ -1465,14 +1535,19 @@ class Desk:
             }
             held_rows = _held_identifiers([r for r in kept if r["issuer"] in shared])
             matched = _Matched(stored, snapshot, match, inputs, frozenset(held_rows))
-            if not issuers or self._write_identifiers(matched):
+            if not issuers or not rematch:
                 return matched
+            if self._write_identifiers(matched):
+                return replace(matched, written=True)
         _LOGGER.warning("The RV identifiers were not rewritten: the store kept changing.")
         return matched
 
-    def admin_status(self, issuers: Sequence[MarketIssuer] = ()) -> dict[str, object]:
-        """The admin page's status. Given issuers, it also rewrites `identifiers` from the match."""
-        matched = self._matched(issuers, history=True)
+    def admin_status(
+        self, issuers: Sequence[MarketIssuer] = (), *, rematch: bool = True
+    ) -> dict[str, object]:
+        """The admin page's status. Given issuers, it also rewrites `identifiers` from the match,
+        unless `rematch` is false (the reply to a cleared binding: it shows what is stored)."""
+        matched = self._matched(issuers, history=True, rematch=rematch)
         worker = self._worker
         reader = "not started" if worker is None else "running" if worker.is_alive() else "stopped"
         status = _rv_admin_status(matched.stored, matched.snapshot, reader, self._reading_since)
@@ -1481,6 +1556,7 @@ class Desk:
         if matched.stored is not None:  # a check another desk on this store has marked running
             running = running or _check_active(matched.stored.state, self._clock())
         status.update(_computed_sections(matched, issuers, running, died))
+        status["bindings"] = _bindings(matched, issuers)
         return status
 
     def _begin_check(self, matched: _Matched) -> threading.Event:

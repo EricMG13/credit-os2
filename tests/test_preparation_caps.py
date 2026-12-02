@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from deploy_vii import preparation
-from deploy_vii.inputs import portfolio_export, rv_quotes
+from deploy_vii.inputs import portfolio, portfolio_export, rv_quotes
 from deploy_vii.preparation import SourceRequest, prepare_source, xlsx_content
 from deploy_workflow import rv_book
 from deploy_workflow.market_file import MarketFileError
@@ -190,7 +190,14 @@ def test_prepare_source_marks_the_source_unreadable(monkeypatch: pytest.MonkeyPa
 def test_rv_quotes_reports_an_issue_not_an_exception(monkeypatch: pytest.MonkeyPatch):
     report = rv_quotes.validate_rv_bytes("quotes.xlsx", over_cap(monkeypatch))
     assert report.issues
-    assert report.issues[0].problem.endswith("it is not a readable .xlsx file")
+    # C-S4-T9 (coordinator): the RV problem names the typed reason
+    assert report.issues[0].problem.endswith("it is over the cell limit (3 cells counted, limit 2)")
+
+
+def test_portfolio_validator_names_the_cell_limit_too(monkeypatch: pytest.MonkeyPatch):
+    # C-S4-T9 (coordinator): the portfolio problem names the typed reason
+    report = portfolio.validate_portfolio_bytes("book.xlsx", over_cap(monkeypatch))
+    assert report.issues[0].problem.endswith("it is over the cell limit (3 cells counted, limit 2)")
 
 
 def test_portfolio_export_book_raises_the_value_error_its_callers_handle(

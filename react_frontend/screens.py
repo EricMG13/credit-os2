@@ -80,11 +80,30 @@ TYPED_DIRECTION: Mapping[str, Mapping[str, str]] = {
     "cp-4": {"tightest test headroom": "higher"},
     "cp-2h": {"notches to next trigger": "higher"},
 }
+# The fields that carry the endpoint rule (spec 2026-11-30 section 1.9.2, "The direction rule"):
+# with an endpoint below zero they have no better or worse. The same ids as the
+# `endpointRule` rows of `web/src/pages/connected/directionRule.ts`: the three
+# multiples (total and net leverage, EBITDA / cash interest).
+ENDPOINT_RULE_FIELDS = frozenset(
+    {
+        "cp-1/leverage/total-debt-ebitda",
+        "cp-1/coverage-data/gross-leverage",
+        "cp-1/leverage/net-debt-ebitda",
+        "cp-1/coverage-data/net-leverage",
+        "cp-1/interest-cover/ebitda-cash-interest",
+        "cp-1/coverage-data/interest-cover",
+    }
+)
 _SLUG = re.compile(r"[^a-z0-9]+")
+# A bare base name ("net leverage") resolves in any module, so it carries the endpoint rule when
+# its slug is the tail of an endpoint-rule typed id, as `ruleOfField` (section 1.9.2).
+_ENDPOINT_BARE_SLUGS = frozenset(
+    f.split("/", 2)[2] for f in ENDPOINT_RULE_FIELDS if "/coverage-data/" in f
+)
 TENOR_3Y = "3 to 5 years"
 # S4 cut-over (P-7, amended C-S4-P7a/b/e): a baseline written while the market was the flat file
 # has no `feed` mark. A screen that reads the market keeps that baseline's levels and stories. An
-# issuer's first matched read is silent (`_first_matched`) only while it is in the store's
+# issuer's first matched read is silent (`_first_reads`) only while it is in the store's
 # `pending` (the publication at the cut-over) and not yet in its `matched` record (C-S4-P7e); a
 # feed-less baseline is silent for every matched issuer in `pending` (A1). Unknown is per input
 # (C-S4-P7d).
@@ -223,8 +242,11 @@ class _Reply:
         wanted = self.direction(field)
         if wanted is None:
             return None
-        if wanted == "lower" and (current < 0 or before < 0):
-            return None  # a negative multiple has no better or worse
+        bare = (
+            "/" not in field and _SLUG.sub("-", field.casefold()).strip("-") in _ENDPOINT_BARE_SLUGS
+        )
+        if (field in ENDPOINT_RULE_FIELDS or bare) and (current < 0 or before < 0):
+            return None  # a negative multiple or cover has no better or worse
         return "better" if (change < 0) == (wanted == "lower") else "worse"
 
 
@@ -441,9 +463,11 @@ def evaluate(  # noqa: PLR0913 - the store-wide market marks a market screen is 
     before = set(baseline["members"]) if baseline is not None else set()
     first_known: set[str] = set()
     if _needs_market(filters):
-        now_members = _market_members(now_members, names, baseline, reply, filters)
+        now_members = _market_members(now_members, names, baseline, reply, screen, news)
         if baseline is not None:
-            first_known = _first_matched(names, baseline, reply, marks)
+            first_known, state["left_pending"] = _first_reads(
+                names, baseline, reply, marks, before - now_members
+            )
         state["members"] = sorted(now_members)
         state["names"] = {k: names[k] for k in sorted(now_members)}
     if baseline is None:
@@ -508,34 +532,64 @@ def _matched(reply: Mapping[str, Any], names: Mapping[str, str] | set[str]) -> s
     return set(reply["market"].get("matched") or ()) & set(names)
 
 
-def _market_members(
+def _market_members(  # noqa: PLR0913 - the pass's reply, news and baseline decide who is held
     computed: set[str],
     names: Mapping[str, str],
     baseline: Mapping[str, Any] | None,
     reply: Mapping[str, Any],
-    filters: Mapping[str, Any],
+    screen: Mapping[str, Any],
+    news: Mapping[str, Any] | None,
 ) -> set[str]:
-    """The members of a screen that reads the market. An issuer whose inputs for this screen are
-    not known now (`_known_now`) keeps the baseline's membership of it: unknown is never out."""
+    """The members of a screen that reads the market. An issuer
+    whose inputs for this screen are not known now (`_known_now`) keeps the baseline's membership
+    of it only while it passes every filter whose input is known for it (C-S4-P7f): a known filter
+    that fails, such as a leverage range, takes it out with a normal "left". An unknown issuer
+    that was not a member stays out."""
+    filters = screen["filters"]
     known_now = _known_now(names, filters, reply)
     before = set(baseline["members"]) if baseline is not None else set()
-    held = {key for key in names if key not in known_now}
-    return {key for key in computed if key not in held} | (held & before)
+    held = {key for key in names if key not in known_now} & before
+    view = _Reply(reply, screen.get("periodGroup"))
+    market_issuers = (reply.get("market") or {}).get("issuers") or {}
+    kept = set()
+    for issuer in reply.get("issuers", []):
+        key = str(issuer["key"])
+        if key not in held:
+            continue
+        rating_known = (market_issuers.get(key) or {}).get("source") not in (None, "market")
+        known = {
+            **filters,
+            "tenor": [],
+            "ranges": {f: b for f, b in filters["ranges"].items() if f not in MARKET_MEASURES},
+            "rating": filters["rating"] if rating_known else None,
+        }
+        if _issuer_ok(view, issuer, known, news or {}):
+            kept.add(key)
+    return (computed & known_now) | kept
 
 
-def _first_matched(
+def _first_reads(
     names: Mapping[str, str],
     baseline: Mapping[str, Any],
     reply: Mapping[str, Any],
     marks: store_mod.MarketMarks | None,
-) -> set[str]:
-    """The issuers whose read is silent (C-S4-P7e)."""
+    left: set[str],
+) -> tuple[set[str], list[str]]:
+    """(the issuers whose first matched read is silent (C-S4-P7e), the screen's new
+    `left_pending`). `left` is every issuer that was a member and is not now. One that is still
+    pending and was not itself a silent first read is on the list (C-S4-P7f-M1b), told "left"
+    whatever the route (a failed known filter, a known run-start rating, leaving the
+    publication): its first matched read on this screen is diffed normally, and it leaves the
+    list then, or when it is no longer pending (a screen skipped on that pass). A baseline
+    written as `p7f_left` is read as `left_pending`; one with neither reads as empty."""
     if marks is None:
         raise TypeError("a market screen with a baseline is measured against the market marks")
     pending = marks.pending if marks.pending is not None else frozenset(names)
     if baseline.get("feed") == FEED:
         pending = pending - marks.matched
-    return _matched(reply, names) & pending
+    first = _matched(reply, names) & pending
+    told = set(baseline.get("left_pending", baseline.get("p7f_left", ())))
+    return first - told, sorted(((told | left) - first) & pending)
 
 
 def _unit_suffix(unit: str) -> str:

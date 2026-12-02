@@ -129,8 +129,9 @@ def _mapped(
     return agencies, unmapped, composite(mapped)
 
 
-def _is_error_half(text: str) -> bool:
-    """A Rating half that is empty or an error token by `rv_book.is_error`: not supplied."""
+def _is_error_text(text: str) -> bool:
+    """Trimmed Rating text (a whole cell or one half of it) that is empty or an error token by
+    `rv_book.is_error`: not supplied."""
     return not text or is_error(text)
 
 
@@ -146,7 +147,7 @@ def _row_ratings(cell: RvValue) -> list[tuple[str, str, str | None]]:
     return [
         (agency, half, None)
         for agency, half in zip(_RATING_AGENCIES, halves, strict=True)
-        if not _is_error_half(half)
+        if not _is_error_text(half)
     ]
 
 
@@ -189,10 +190,14 @@ def _text_of(row: RvRow, header: str) -> str:
 
 
 def _measure(row: RvRow, header: str, unit: str | None) -> dict[str, Any]:
-    """A figure as `{text}` or `{missing: true}`, with the unit when one is given."""
+    """A figure as `{text}` or `{missing: true}`, with the unit when one is given. Only a number
+    cell is a figure: text kept as written (an out-of-bound lexeme) or a date is sent missing; the
+    cell itself stays as written in `rv`."""
     cell = row.values.get(header)
     token = {"missing": True} if cell is None else value_token(cell)
-    found: dict[str, Any] = {"missing": True} if token.get("missing") else {"text": token["text"]}
+    found: dict[str, Any] = (
+        {"text": token["text"]} if token.get("kind") == "number" else {"missing": True}
+    )
     if unit:
         found["unit"] = unit
     return found
@@ -388,6 +393,52 @@ def _sectors(
         }
         for key, match in found.issuers.items()
     }
+
+
+RATINGS_DIFFER = "instruments rated differently"
+
+
+def _supplied_rating(row: RvRow) -> str | None:
+    """The trimmed Rating text a row supplies, else None. The reader (`rv_book._value`) always
+    reads a Rating cell as its shown text, so a typed number or date arrives as text and becomes
+    the `indexRating` as written. The non-text branch is defensive only, for an `RvValue` built in
+    code. A blank or all-spaces cell and an error token supply nothing."""
+    cell = row.values.get("Rating")
+    if cell is None or not isinstance(cell.value, str):
+        return None
+    text = cell.value.strip()
+    return None if _is_error_text(text) else text
+
+
+def issuer_index_ratings(
+    snapshot: Snapshot | None, identities: Sequence[MarketIssuer]
+) -> dict[str, dict[str, str]]:
+    """One entry per identity key, the keys of `issuer_sectors`, matched once per call with the same
+    rules as `issuer_sectors`: `{"indexRating": text}` when every matched row that supplies a
+    Rating text gives the same text (compared after trimming, case-sensitive; the first row's in
+    book order), `{"ratingReason": "instruments rated differently"}` when they differ, else `{}`
+    (no text, unmatched issuer, no desk, no book read). No composite and no scale mapping; nothing
+    is written."""
+    return _index_ratings(identities, None if snapshot is None else _match(snapshot, identities))
+
+
+def _index_ratings(
+    identities: Sequence[MarketIssuer], found: MatchResult | None
+) -> dict[str, dict[str, str]]:
+    """`issuer_index_ratings` over a match already made, the twin of `_sectors`. Each public
+    reader matches once per call; a caller that already holds a match can reuse it here."""
+    if found is None:
+        return {issuer.key: {} for issuer in rv_issuers(identities)}
+    return {key: _index_rating(match) for key, match in found.issuers.items()}
+
+
+def _index_rating(match: IssuerMatch) -> dict[str, str]:
+    texts = [text for row in match.rows if (text := _supplied_rating(row)) is not None]
+    if not texts:
+        return {}
+    if any(text != texts[0] for text in texts):
+        return {"ratingReason": RATINGS_DIFFER}
+    return {"indexRating": texts[0]}
 
 
 def _block(block: Block) -> dict[str, Any]:
