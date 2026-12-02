@@ -612,6 +612,7 @@ def test_a_check_that_dies_is_logged_with_its_traceback_shown_and_can_be_run_aga
     with caplog.at_level(logging.ERROR):
         desk.start_check(_issuers())
         status = _wait_idle(desk)
+    desk._check_thread.join(5)  # the hook runs when the thread ends, after the desk is idle
     assert "did not finish" in caplog.text
     assert "RuntimeError" in caplog.text
     assert status["openfigi"]["failures"] == ["check did not finish"]
@@ -785,22 +786,6 @@ def test_a_second_desk_on_the_same_store_cannot_start_a_second_check(
     assert other.admin_status(_issuers())["openfigi"]["state"] == "idle"
     other.start_check(_issuers())  # the marker is gone: a new check may start
     _wait_idle(other)
-
-
-def test_a_check_marker_older_than_six_hours_is_a_dead_checks_and_expires(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from react_frontend.market import CheckRunning
-
-    _transport(monkeypatch, _Fake())
-    desk, _ = _ready(tmp_path)
-    desk.set_openfigi(True)
-    _exec(tmp_path, "UPDATE state SET check_started = ?", (START - timedelta(hours=1)).isoformat())
-    with pytest.raises(CheckRunning):
-        desk.start_check(_issuers())
-    _exec(tmp_path, "UPDATE state SET check_started = ?", (START - timedelta(hours=7)).isoformat())
-    desk.start_check(_issuers())
-    _wait_idle(desk)
 
 
 def test_two_racing_starts_give_one_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1219,3 +1204,307 @@ def test_a_read_is_due_one_interval_after_the_attempt_that_started_last(tmp_path
     before = len(_query(tmp_path, "SELECT id FROM reads"))
     desk.refresh_due()
     assert len(_query(tmp_path, "SELECT id FROM reads")) == before + 1
+
+
+# --- Fix round 2 ------------------------------------------------------------------------------
+
+
+def _gated(calls: list[int], gates: dict[int, threading.Event], reached: dict[int, Any]) -> Any:
+    from deploy_workflow.openfigi_check import Reply
+
+    def post(body: bytes, headers: Mapping[str, str], **_: Any) -> Any:
+        figis = json.loads(body)
+        calls.append(1)
+        number = len(calls)
+        if number in reached:
+            reached[number].set()
+        if number in gates:
+            assert gates[number].wait(5)
+        items = [
+            {"data": [{"figi": j["idValue"], "name": "x", "marketSector": "Corp"}]} for j in figis
+        ]
+        return Reply(200, {}, json.dumps(items).encode())
+
+    return post
+
+
+def _gate_transport(monkeypatch: pytest.MonkeyPatch, numbers: tuple[int, ...]) -> Any:
+    from deploy_workflow import openfigi_check
+
+    gates = {n: threading.Event() for n in numbers}
+    reached = {n: threading.Event() for n in numbers}
+    monkeypatch.setattr(openfigi_check, "_post", _gated([], gates, reached))
+    monkeypatch.setattr(openfigi_check, "UNKEYED_SPACING", 0.0)
+    monkeypatch.delenv("OPENFIGI_API_KEY", raising=False)
+    return gates, reached
+
+
+# 1. The marker has a heartbeat: a dead check's marker expires after five minutes
+
+
+def test_a_marker_not_seen_for_five_minutes_is_a_dead_checks_and_a_new_check_may_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from react_frontend.market import CheckRunning
+
+    _transport(monkeypatch, _Fake())
+    desk, _ = _ready(tmp_path)
+    desk.set_openfigi(True)
+    seen = (START - timedelta(minutes=4)).isoformat()
+    _exec(tmp_path, "UPDATE state SET check_started = ?, check_seen = ?", seen, seen)
+    assert desk.admin_status(_issuers())["openfigi"]["state"] == "running"
+    with pytest.raises(CheckRunning):
+        desk.start_check(_issuers())
+    seen = (START - timedelta(minutes=6)).isoformat()
+    _exec(tmp_path, "UPDATE state SET check_seen = ?", seen)
+    assert desk.admin_status(_issuers())["openfigi"]["state"] == "idle"
+    with caplog.at_level(logging.WARNING):
+        desk.start_check(_issuers())
+    assert "expired" in caplog.text
+    _wait_idle(desk)
+
+
+def test_a_live_checks_heartbeat_keeps_a_second_desk_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from react_frontend.market import CheckRunning, RvDesk
+
+    gates, reached = _gate_transport(monkeypatch, (2,))
+    clock = Clock()
+    desk, _ = _ready(tmp_path, clock)
+    desk.set_openfigi(True)
+    desk.start_check(_issuers())
+    try:
+        assert reached[2].wait(5)  # the second batch's heartbeat has run, at 10:00
+        clock.now = START + timedelta(minutes=10)
+        gates[2].set()
+        for _ in range(500):  # the third batch's heartbeat stamps 10:10
+            if _query(tmp_path, "SELECT check_seen FROM state")[0][0] != START.isoformat():
+                break
+            threading.Event().wait(0.01)
+    finally:
+        gates[2].set()
+    _wait_idle(desk)
+    other = RvDesk(tmp_path / "root", Clock(START + timedelta(minutes=11)))
+    seen = (START + timedelta(minutes=10)).isoformat()
+    _exec(tmp_path, "UPDATE state SET check_started = ?, check_seen = ?", START.isoformat(), seen)
+    with pytest.raises(CheckRunning):  # started 11 minutes ago, but seen one minute ago
+        other.start_check(_issuers())
+
+
+def test_a_marker_stamped_at_the_start_is_stamped_again_by_each_batch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gates, reached = _gate_transport(monkeypatch, (2, 3))
+    clock = Clock()
+    desk, _ = _ready(tmp_path, clock)
+    desk.set_openfigi(True)
+    desk.start_check(_issuers())
+    try:
+        assert reached[2].wait(5)
+        started, seen = _query(tmp_path, "SELECT check_started, check_seen FROM state")[0]
+        assert started == START.isoformat()
+        assert seen == START.isoformat()
+        clock.now = START + timedelta(minutes=2)
+        gates[2].set()
+        assert reached[3].wait(5)  # the third batch's heartbeat has run, at 10:02
+        marks = _query(tmp_path, "SELECT check_started, check_seen FROM state")[0]
+        assert marks == (START.isoformat(), clock.now.isoformat())
+    finally:
+        gates[2].set()
+        gates[3].set()
+    _wait_idle(desk)
+
+
+# 6. N04, N10, N20
+
+
+def test_a_marker_retaken_after_expiry_is_not_cleared_by_the_old_owner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from react_frontend.market import RvDesk
+
+    gates, reached = _gate_transport(monkeypatch, (1, 2))
+    old, _ = _ready(tmp_path)
+    old.set_openfigi(True)
+    old.start_check(_issuers())
+    try:
+        assert reached[1].wait(5)
+        later = RvDesk(tmp_path / "root", Clock(START + timedelta(minutes=10)))
+        later.start_check(_issuers())  # the old marker is ten minutes unseen: taken over
+        assert reached[2].wait(5)
+        taken = _query(tmp_path, "SELECT check_started FROM state")[0][0]
+        assert taken == (START + timedelta(minutes=10)).isoformat()
+        old._end_check()  # the old owner finishes late
+        assert _query(tmp_path, "SELECT check_started FROM state")[0][0] == taken
+    finally:
+        for gate in gates.values():
+            gate.set()
+    _wait_idle(old)
+    later._check_thread.join(5)  # no thread outlives the patched transport
+
+
+def test_two_desks_reaching_the_marking_together_give_a_check_and_a_refusal_never_a_lock_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from react_frontend.market import CheckRunning
+
+    fake = _Fake(block_first=True)
+    _transport(monkeypatch, fake)
+    first, _ = _ready(tmp_path)
+    first.set_openfigi(True)
+    other = _second_desk(tmp_path)
+    barrier = threading.Barrier(2)
+    for desk in (first, other):
+        real = desk._begin_check
+
+        def begin(matched: Any, real: Any = real) -> Any:
+            barrier.wait(5)
+            return real(matched)
+
+        monkeypatch.setattr(desk, "_begin_check", begin)
+    outcomes: list[str] = []
+
+    def start(desk: Any) -> None:
+        try:
+            desk.start_check(_issuers())
+            outcomes.append("started")
+        except CheckRunning:
+            outcomes.append("running")
+        except Exception as error:  # noqa: BLE001 (recorded for the assertion)
+            outcomes.append(f"{type(error).__name__}: {error}")
+
+    threads = [threading.Thread(target=start, args=(d,), daemon=True) for d in (first, other)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(8)
+    fake.release.set()
+    assert sorted(outcomes) == ["running", "started"]
+    _wait_idle(first)
+
+
+def test_a_naming_edit_that_leaves_the_rows_alone_still_records_its_inputs(
+    tmp_path: Path,
+) -> None:
+    clock = Clock()
+    desk, book = _ready(tmp_path, clock)
+    desk.set_aliases(_alias())
+    assert desk.admin_status(_issuers())["unmatched"] == []
+    desk.set_aliases([*_alias(), {"name": NORTHBRIDGE, "borrower_name": "Ghost Holdings Ltd"}])
+    desk.admin_status(_issuers())
+    both = {(15, "Borrower Name"): "Renamed Inc", (16, "Borrower Name"): "Renamed Inc"}
+    renamed = build_rv_book(book.with_name("renamed.xlsx"), edits={"telecoms": both})
+    renamed.replace(book)
+    clock.now += timedelta(minutes=60)
+    desk.refresh_due()
+    assert desk.admin_status(_issuers())["unmatched"] == []  # still bound by the stored FIGIs
+
+
+# 2. A binding held by FIGI is not dropped while another issuer reaches the same rows
+
+
+def test_a_figi_binding_survives_a_second_issuer_reaching_its_rows_and_returns_when_it_leaves(
+    tmp_path: Path,
+) -> None:
+    from deploy_workflow.market_file import MarketIssuer
+
+    clock = Clock()
+    desk, book = _ready(tmp_path, clock)
+    desk.set_aliases(_alias())
+    desk.admin_status(_issuers())
+    both_rows = {
+        (15, "Borrower Name"): "Kestrel Ridge Holdco",
+        (16, "Borrower Name"): "Kestrel Ridge Holdco",
+    }
+    renamed = build_rv_book(book.with_name("renamed.xlsx"), edits={"telecoms": both_rows})
+    renamed.replace(book)
+    clock.now += timedelta(minutes=60)
+    desk.refresh_due()
+    both = (*_issuers(), MarketIssuer("id:holdco", "Kestrel Ridge Holdco"))
+    for _ in range(4):
+        status = desk.admin_status(both)
+        assert {(u["issuer"], u["reason"]) for u in status["unmatched"]} == {
+            (KEY, "matches two issuers"),
+            ("id:holdco", "matches two issuers"),
+        }
+        assert {row[0] for row in _identifiers(tmp_path)} == {KEY}
+    status = desk.admin_status(_issuers())  # the conflict is gone
+    assert status["unmatched"] == []
+    assert {row[0] for row in _identifiers(tmp_path)} == {KEY}
+    assert len(_identifiers(tmp_path)) == 2
+
+
+# 3. One FIGI written on two issuers' rows; 4. a key that is not valid text
+
+
+def test_one_figi_written_on_two_issuers_rows_leaves_both_unmatched_on_every_get(
+    tmp_path: Path,
+) -> None:
+    from deploy_workflow.market_file import MarketIssuer
+
+    desk, _ = _ready(tmp_path, edits={"telecoms": {(14, "FIGI"): "SYN01884PBNZ"}})
+    people = (
+        MarketIssuer("id:ridge", KESTREL),
+        MarketIssuer("id:point", "Kestrel Point Holdco LLC"),
+    )
+    seen = [
+        sorted((u["issuer"], u["reason"]) for u in desk.admin_status(people)["unmatched"])
+        for _ in range(4)
+    ]
+    assert seen[0] == [("id:point", "matches two issuers"), ("id:ridge", "matches two issuers")]
+    assert seen == [seen[0]] * 4
+    assert _identifiers(tmp_path) == []
+
+
+def test_an_issuer_key_that_will_not_encode_is_skipped_and_logged_not_raised(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from deploy_workflow.market_file import MarketIssuer
+
+    desk, _ = _ready(tmp_path)
+    desk.set_aliases(_alias())
+    with caplog.at_level(logging.WARNING):
+        status = desk.admin_status((MarketIssuer("id:\udc80", "Nobody"), *_issuers()))
+    assert status["unmatched"] == []
+    assert len(_identifiers(tmp_path)) == 2
+    assert "not valid text" in caplog.text
+    json.dumps(status)
+
+
+# 8. No SQL is built by formatting
+
+
+def test_the_catalog_writers_build_no_sql_by_formatting() -> None:
+    import inspect
+
+    from react_frontend import market
+
+    source = inspect.getsource(market.RvDesk._write_catalog)
+    assert 'f"' not in source
+    assert ".format(" not in source
+
+
+# 9. The snapshot carries the latest attempt's error
+
+
+def test_the_snapshot_carries_the_latest_attempts_error_beside_the_last_good_stamp(
+    tmp_path: Path,
+) -> None:
+    clock = Clock()
+    desk, book = _ready(tmp_path, clock)
+    assert desk.snapshot().last_error is None
+    good = desk.snapshot().read_at
+    held = book.read_bytes()
+    book.write_bytes(b"not a workbook")
+    clock.now += timedelta(minutes=60)
+    desk.refresh_due()
+    snapshot = desk.snapshot()
+    assert snapshot.read_at == good
+    assert snapshot.stale is True
+    assert snapshot.last_error == "RV book could not be parsed."
+    book.write_bytes(held)
+    clock.now += timedelta(minutes=60)
+    desk.refresh_due()
+    assert desk.snapshot().last_error is None
+    assert desk.snapshot().stale is False

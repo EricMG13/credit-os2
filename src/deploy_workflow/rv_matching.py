@@ -212,10 +212,13 @@ def _unmatched_borrowers(rows: Sequence[RvRow], matches: Sequence[IssuerMatch]) 
 
 def _unshared(matches: list[IssuerMatch]) -> list[IssuerMatch]:
     """Rows claimed by two given issuers, at whatever step, belong to neither: both say so."""
-    claimants: dict[int, set[str]] = defaultdict(set)
+    claimants: dict[object, set[str]] = defaultdict(set)
     for match in matches:
         for row in match.rows:
             claimants[id(row)].add(match.issuer)
+            written = _text(row, "FIGI")
+            if written is not None:
+                claimants[("figi", written)].add(match.issuer)  # one FIGI is one claim
     shared = {key for keys in claimants.values() if len(keys) > 1 for key in keys}
     return [_unmatched(m.issuer, TWO_RV_ISSUERS) if m.issuer in shared else m for m in matches]
 
