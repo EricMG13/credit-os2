@@ -120,15 +120,15 @@
   line-height: var(--cs-body-leading);
   color: var(--cs-ink);
 }
-/* Unlayered rules beat every Tailwind utility; in the components layer a kit class (h-9, py-1) wins. */
-@layer components {
-  :where(.cs-root .cs-main table:not(.report-export-paper *) tr) {
-    height: var(--cs-row-h);
-  }
-  :where(.cs-root .cs-main table:not(.report-export-paper *) :is(th, td)) {
-    padding-block: 0;
-    padding-inline: calc(var(--cs-column-gap) / 2);
-  }
+/* Unlayered house rhythm beats every Tailwind utility; only the DataTable rowHeight classes (h-10, h-9, h-8) and py-1 are exempt. */
+.cs-root .cs-main table:not(.report-export-paper *) tr:not(.h-10, .h-9, .h-8) {
+  height: var(--cs-row-h);
+}
+.cs-root .cs-main table:not(.report-export-paper *) :is(th, td) {
+  padding-inline: calc(var(--cs-column-gap) / 2);
+}
+.cs-root .cs-main table:not(.report-export-paper *) :is(th, td):not(.py-1) {
+  padding-block: 0;
 }
 .cs-root .cs-main table:not(.report-export-paper *) :is(td, th):is(.text-right, .tabular-nums) {
   text-align: end;
