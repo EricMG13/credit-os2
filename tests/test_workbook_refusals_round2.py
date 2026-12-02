@@ -114,6 +114,18 @@ def test_check_reports_an_oversize_workbook_as_over_the_size_limit(
     )
 
 
+def test_check_leaves_an_oversize_workbook_that_is_not_a_template_alone(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    raw = workbook(row_of(1), sheets=1)
+    monkeypatch.setattr(preparation, "MAX_BYTES", len(raw) - 1)
+    found = portfolio_workbook.check(
+        {"issuer.xlsx": raw}, pathway="portfolio_decision", declared=False, run_date=RUN
+    )
+    assert found.workbooks == ()
+    assert found.failing == 0
+
+
 def test_prepare_keeps_the_byte_limit_text(monkeypatch: pytest.MonkeyPatch):
     raw = workbook(row_of(1))
     monkeypatch.setattr(preparation, "MAX_BYTES", len(raw) - 1)
