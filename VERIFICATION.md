@@ -4,6 +4,31 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill L-S7a: G-29 cash bridge contract and flag, G-28 period kinds (not drawn)
+
+`design/base` `987f8f3b5` → `b316e8af8`. Cherry-picked `design/s7-module-data` `a4b185951`..`bdb6c068d`
+(13, tip `11813f783`); one conflict in `owners/cpos.py`'s imports, resolved keeping both sides. Files
+owned by S7 tree-equal to `bdb6c068d`; the three shared files (`cpos.py`, `cpos_launch.py`,
+`run_start/submissions.py`) carry the same change. Landing fix `3bcf3c8d8`: `tests/test_coverage_typed.py`
+(R15) followed S7's CP-1 proof (line pin 202→209; its gap case now supplies its own gap row, since
+S7 filled capex). S1's `ccc803366` was not landed (its proof path resolves to `docs/proof`).
+Gates: `npm --prefix web run gates` 0 (746 files, 11,388 tests; a first run during the Python suite
+failed one load-sensitive Settings test that passes alone); quality gate `--base 987f8f3b5` 0;
+`lint-imports` 5 kept; Fallow 0; gitleaks 0; the 95 Python files S7's files touch: 7,181 passed, 4
+failed, then all four files 210 passed after the fix (three were load-sensitive); answer keys edited
+after their commits only for typing and lint (no value). Docs in the same push: rulings D-2 to D-2d
+(`a2c70c106`..`b316e8af8`), `AGENTS.md` O-21 (`248a3dc7c`, owner), `.gitignore` (`8af648c4d`). CI run
+46789192275 dispatched.
+
+- S7-T0 answer keys: agent=mx-feature fix-rounds=0 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=15m cost=subscription.
+- S7-T1 CP-1 contract and bridge flag: agent=mx-feature fix-rounds=2 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/medium wall=62m cost=subscription.
+- S7-T2 `periodKinds`: agent=mx-feature fix-rounds=0 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=6m cost=subscription.
+- S7-T3 methodology record: agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=low/unverified wall=1m cost=subscription.
+- S7-T4 proof handoff rows: agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=low/unverified wall=16m cost=subscription.
+- Landing fixes (coverage test, `.gitignore`): agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/unverified effort=low/unverified cost=subscription.
+- Rulings D-2..D-2d (docs): agent=mx-architect fix-rounds=0 gates-first-pass=y model=fable/Fable 5.2 effort=high/unverified cost=subscription.
+- Not verified: no live model has read the new CP-1 instructions (no provider call); the reconciliation flag on a real launch; render with `--theme` (L-S1a not landed); browser and Impeccable (end of run).
+
 ## 2026-12-02 — Design grill L-S4a, L-S6a and S5's follow-ups (back end and models, not wired)
 
 `design/base` `2ca7eaa0b` → `8b239714e`. Cherry-picked: S5 `3c38ffd0c`, `8c8782921` (as `4f82f0f78`,
@@ -16,7 +41,7 @@ Gates: `npm --prefix web run gates` 0 (745 files, 11,372 tests); Fallow 3.51.0 d
 gate `--base 2ca7eaa0b` 0 after `07f5ecafc` (first run: that one finding), `--checks code` and
 `--checks imports` 0; `lint-imports` 5 kept, 0 broken; S4 tests and `test_repo_rules.py` 260 passed;
 gitleaks over `2ca7eaa0b..HEAD` 0; answer keys edited after their commits only for format, import
-order or S6's authorised import-path rename. CI dispatched on `design/base` (run 46783891170).
+order or S6's authorised import-path rename. CI on `design/base` (run 46783891170): all four checks green.
 
 - S4-T0 answer keys: agent=mx-feature fix-rounds=0 gates-first-pass=n/a model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=6m cost=subscription.
 - S4-T1 RV book reader: agent=mx-feature fix-rounds=2 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=17m cost=subscription.
@@ -921,19 +946,3 @@ focus and blur. The marker and row still receive their own activation callbacks.
 - Not verified: real Entra, browser navigation through Microsoft, live TLS rollout and native
   Windows (TODO item 15), all excluded by the owner. The browser proof used the integrated local
   provider. The full weekly suite and draft CI are separate from these local checks.
-
-## 2026-12-01 — Redo report header and pinned Changes
-
-- Main base `6e3d952d71914d8c3102d63231730f9fdf847eb1`. Tested local code revisions are switcher
-  `a5e7a321bc72b1bcd738d6e4c6235dd36c288b29`, trajectory `51ac446c428ab6196f9a1dc698c671948444f19c`
-  and header `8841e7d83102f82969ef67a9e9dcc72a9a332214` on stack base `d9b0be1c4`.
-- Six browser checks opened the current report’s pinned pair with the exact CP-8 verdict. Python
-  checks covered older and /4 packs, cross-pathway authorization and custom scope. N-54 records
-  131 Python and 573 web passes. N-55 records 96 Python and 217 web passes and twelve browser checks
-  on two synthetic publications for chronology, overflow, units, missing versus zero, and source focus.
-- N-57 records 263 web tests and 36 Chrome/Edge header views at 1024, 1280 and 1440 px across Overview,
-  Evidence and Deliverables. The Northbridge fixture shows `As of 31 Mar 2025`, TransDigm shows
-  `As of 30 Sep 2024`, and both raw responses retain their written dates. Print-format tests passed.
-- Confidence and rewrite review kept the checks at the scoped publication, reused the existing date
-  formatter and retained the prior design. Quality, lint, typecheck and build passed. Impeccable
-  source checks returned no findings, and assembled captures were reviewed. Metered spend was USD 0.
