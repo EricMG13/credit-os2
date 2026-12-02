@@ -2,7 +2,8 @@
 // phase-b-s2-plan.md section 6 K4 and the appended rulings (G-24, S6-Q2, O-32, C-D5-1 lead rulings).
 // The implementer does not edit, rename, skip or weaken it. Layout in pixels is K4-B's, in a browser.
 // Re-keyed at T4b / L-S4b1: item 3's "Market data as of" line (until the RV book line) and item 9's
-// nine default column ids (until the catalogue is re-keyed).
+// nine default column ids (until the catalogue is re-keyed). Re-keyed at T4b / L-S4b1 (items 1, 6, 10, 13:
+// Sector averages and Index statistics not drawn yet; K4-3 'Market data as of').
 import {
   act,
   cleanup,
@@ -256,7 +257,10 @@ describe("K4-8: a saved screen changes neither the layout nor the depth (brief)"
     },
     notify: { membership: false, levels: [], news: false },
   };
-  const headings = () => screen.getAllByRole("columnheader").map((head) => head.textContent);
+  const headings = () =>
+    within(screen.getByRole("region", { name: "Coverage grid" }))
+      .getAllByRole("columnheader")
+      .map((head) => head.textContent);
   const stressedChip = () => screen.findByRole("button", { name: "Stressed" });
 
   it("(a) pressing it leaves every card where it was, Compact, with the columns and the chip pressed", async () => {

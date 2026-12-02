@@ -2,8 +2,8 @@
 // written out here (no production code, no provider, no paid run).
 //
 //   as a fixture:   node docs/design/preview/check-render.cjs --widths 1440,1280,1024 --out <dir> \
-//                     --fixture web/scripts/coverage-many-issuers.cjs "/coverage"
-//   in a script:    const { reply } = require("./coverage-many-issuers.cjs"); reply(realReply)
+//                     --fixture docs/design/preview/coverage-fixture.cjs "/coverage"
+//   in a script:    const { reply } = require("./coverage-fixture.cjs"); reply(realReply)
 //
 // Built from the T5 probe's reply (ten issuers a..j named `Issuer <K> Holdings International
 // Limited`, six fields, FY2024 figure `(i + 1) * (j + 1) / 2`) with the four additions of
@@ -40,7 +40,8 @@ const LABELS = [
 const CASH = FIELDS[3];
 const DM = { a: "100", b: "300", c: "200", d: "400", e: "500" };
 
-const longName = (key) => `Issuer ${key.toUpperCase()} Holdings International Limited`;
+const longName = (key) =>
+  `Issuer ${key.toUpperCase()} Holdings International Limited`;
 const shortName = (key) => `Issuer ${key.toUpperCase()}`;
 const run = (key) => ({
   key: `${key}-run`,
@@ -97,7 +98,16 @@ function reply(real) {
     FIELDS.forEach((field, j) => {
       if (key === "j" && field === CASH) return; // change 1: no cash figure for j
       const unit = j < 2 || j === 5 ? "x" : "USD millions";
-      facts.push(fact(key, field, String(((i + 1) * (j + 1)) / 2), unit, "FY2024", GROUP));
+      facts.push(
+        fact(
+          key,
+          field,
+          String(((i + 1) * (j + 1)) / 2),
+          unit,
+          "FY2024",
+          GROUP,
+        ),
+      );
     }),
   );
   // change 2: a's earlier figures, in no period group
@@ -107,8 +117,18 @@ function reply(real) {
   return {
     ...real,
     issuers: [
-      ...KEYS.map((key) => ({ key, name: longName(key), sector: "Aerospace", runs: [run(key)] })),
-      ...left.map((key) => ({ key, name: shortName(key), sector: "Aerospace", runs: [run(key)] })),
+      ...KEYS.map((key) => ({
+        key,
+        name: longName(key),
+        sector: "Aerospace",
+        runs: [run(key)],
+      })),
+      ...left.map((key) => ({
+        key,
+        name: shortName(key),
+        sector: "Aerospace",
+        runs: [run(key)],
+      })),
     ],
     fields: FIELDS.map((id, j) => ({
       id,
@@ -138,9 +158,24 @@ function reply(real) {
       ],
       // change 4
       leftOut: [
-        { issuer: "y", name: "Issuer Y", period: null, reason: "end date not stated" },
-        { issuer: "z", name: "Issuer Z", period: null, reason: "end date not stated" },
-        { issuer: "k", name: "Issuer K", period: "FY2024", reason: "period kind not recognised" },
+        {
+          issuer: "y",
+          name: "Issuer Y",
+          period: null,
+          reason: "end date not stated",
+        },
+        {
+          issuer: "z",
+          name: "Issuer Z",
+          period: null,
+          reason: "end date not stated",
+        },
+        {
+          issuer: "k",
+          name: "Issuer K",
+          period: "FY2024",
+          reason: "period kind not recognised",
+        },
       ],
       opens: GROUP,
     },
