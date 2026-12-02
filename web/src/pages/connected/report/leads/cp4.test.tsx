@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import { markdownHandoff, tableLineOf } from "./lead.fixture";
+import { LegalLead } from "./cp4";
+import { leadProps, markdownHandoff, tableLineOf } from "./lead.fixture";
 import { legalPage } from "./legal.fixture";
 import { sectionsOf } from "./markdown.fixture";
 import { headerRegion, regionNamed } from "../regionQueries";
@@ -307,6 +308,57 @@ it("keeps the withheld headroom table accessible as written", () => {
     expect.stringContaining("#evidence/"),
   );
   expect(tile.getByRole("cell", { name: "0.8x" })).toBeInTheDocument();
+});
+
+// LOW 4: a "Capital structure" section the card did not draw as a table stays unclaimed.
+it("claims the Capital structure section only when its table was drawn", () => {
+  const made = synthetic();
+  const section = {
+    heading: "Capital structure",
+    level: 3,
+    line: 777,
+    blocks: [
+      {
+        type: "table" as const,
+        line: 778,
+        headers: ["Item", "Value"],
+        rows: [{ line: 779, cells: ["Observed", "1"] }],
+      },
+    ],
+  };
+  made.sections.push(section);
+  const read = () =>
+    LegalLead.slots?.find(({ id }) => id === "structure")?.read(leadProps(made))?.sectionLines;
+  expect(read()).toContain(section.line);
+  section.blocks = [];
+  expect(read()).not.toContain(section.line);
+});
+
+// M2: a map row with a stated gap is drawn as a dash with its reason, and the card is marked gap.
+it("draws a map row with a gap cell as a dash with its reason and marks the card gap", () => {
+  const made = synthetic();
+  const table = made.sections
+    .flatMap((section) => section.blocks)
+    .find((block) => block.type === "table" && block.headers.includes("Edge type"));
+  if (table?.type !== "table") throw new Error("no map table");
+  table.rows.push({
+    line: 900,
+    cells: ["Synthetic A", "link", "Payment rank", "Not supplied: lender not named", "p"],
+  });
+  render(legalPage(made));
+  const chain = within(regionNamed("Structure")).getByRole("list", { name: "Entity chain" });
+  const item = within(chain)
+    .getAllByRole("listitem")
+    .find(
+      (candidate) =>
+        candidate.textContent.includes("Payment rank") && candidate.textContent.includes("–"),
+    );
+  expect(item).toBeDefined();
+  expect(item?.textContent).toContain("Synthetic A");
+  expect(within(item as HTMLElement).getAllByRole("button").length).toBeGreaterThan(0);
+  expect(
+    LegalLead.slots?.find(({ id }) => id === "structure")?.read(leadProps(made))?.indicator,
+  ).toBe("gap");
 });
 
 // G-13 (replaces colour-signal-build R2/C6's swatches and legend): the Structure card draws each

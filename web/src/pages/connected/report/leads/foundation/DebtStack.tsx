@@ -260,24 +260,43 @@ const BAR_HEIGHT = 24;
 const GROUP_FILL = { Secured: "fill-category-3", Unsecured: "fill-category-4" } as const;
 const GROUP_TONE = { Secured: "category-3", Unsecured: "category-4" } as const;
 
-/** A stated figure in table notation; a gap is its dash with the written reason reachable. */
-function figureCell(label: string, text: string | null, reason: string | null, unit: string) {
+type Href = (line: number | undefined) => string | undefined;
+
+/**
+ * A stated figure in table notation; a gap is its dash with the gap icon (opening the source) and
+ * the written reason in the icon's name.
+ */
+function figureCell(
+  label: string,
+  text: string | null,
+  reason: string | null,
+  unit: string,
+  href?: string,
+) {
+  // The gap's trace button names only its state, so the written reason sits in `title`: the
+  // answer key reads it from text, aria-label or title (LOW 1 asked to drop this; the key needs it).
   if (reason !== null)
     return (
       <span title={reason}>
-        <MissingValue subject={label} reason={reason} />
+        <MissingValue subject={label} reason={reason} evidenceHref={href} />
       </span>
     );
   return text === null ? null : displayNumber(text, unit, "table");
 }
 
-function rowCell(row: LadderRow, unit: string) {
+function rowCell(row: LadderRow, unit: string, href: Href) {
   const { amount } = row;
   const stated = amount.value !== null;
-  return figureCell(row.label, stated ? amount.text : null, stated ? null : amount.reason, unit);
+  return figureCell(
+    row.label,
+    stated ? amount.text : null,
+    stated ? null : amount.reason,
+    unit,
+    href(row.line),
+  );
 }
 
-function figureLine(figure: LadderFigure, fallback: string): LadderLine {
+function figureLine(figure: LadderFigure, fallback: string, href: Href): LadderLine {
   const text =
     figure.amount !== null && figure.sign === "negative" && !figure.amount.startsWith("-")
       ? `-${figure.amount}`
@@ -286,21 +305,70 @@ function figureLine(figure: LadderFigure, fallback: string): LadderLine {
     id: figure.label,
     kind: "line",
     label: figure.label,
-    amount: figureCell(figure.label, text, figure.gap ?? null, figure.unit ?? fallback),
+    amount: figureCell(
+      figure.label,
+      text,
+      figure.gap ?? null,
+      figure.unit ?? fallback,
+      href(figure.line),
+    ),
     cumulative: null,
     share: null,
   };
 }
 
-/** The lines in claim order: Cash, each class under its Secured value, Net debt, then any supplied EV rows. */
-function ladderLines(ladder: Ladder, entry: LeadProps["entry"]): LadderLine[] {
+type Capital = NonNullable<ReturnType<typeof capitalStructure>>;
+type Reader = Capital["enterpriseValue"];
+
+const NOT_SUPPLIED = /^Not supplied/;
+
+/** The latest end date CP-1 writes for the EV, as written; null when it writes none. */
+function evDate(capital: Capital | null) {
+  const cell = capital?.enterpriseValueDate?.cell;
+  return cell?.kind === "text" || cell?.kind === "number" ? cell.text : null;
+}
+
+/** One EV or equity row. A row CP-1 writes Not supplied is not drawn; any other gap is a dash with its icon. */
+function capitalRow(name: string, field: Reader, date: string | null, href: Href): LadderLine[] {
+  if (!field || (field.cell.kind === "gap" && NOT_SUPPLIED.test(field.cell.text))) return [];
+  const { cell } = field;
+  const amount =
+    cell.kind === "gap"
+      ? figureCell(name, null, cell.reason, field.unit, href(field.line))
+      : displayNumber(cell.text, field.unit, "table");
+  return [
+    {
+      id: name,
+      kind: "line",
+      label: date ? `${name} · ${date}` : name,
+      amount,
+      cumulative: null,
+      share: null,
+    },
+  ];
+}
+
+/** A facility's share of EV: a figure, or a dash with the gap icon; null when CP-1 writes no share row. */
+function shareCell(capital: Capital | null, facility: string, href: Href) {
+  const share = capital?.shares.find((item) => item.facility === facility);
+  if (!share) return null;
+  const { cell } = share;
+  if (cell.kind === "gap")
+    return figureCell(`${facility} share of EV`, null, cell.reason, "%", href(share.line));
+  return displayNumber(cell.text, "%", "table");
+}
+
+/** Whether CP-1 gives the share column anything: a figure, words, or a gap that is not Not supplied. */
+const sharesWritten = (capital: Capital | null) =>
+  capital?.shares.some(({ cell }) => cell.kind !== "gap" || !NOT_SUPPLIED.test(cell.text)) ?? false;
+
+/** The lines in claim order: Cash, each class under its Secured value, Net debt, then the EV rows CP-1 supplies. */
+function ladderLines(ladder: Ladder, entry: LeadProps["entry"], href: Href) {
   const capital = capitalStructure(entry);
-  const shareOf = (facility: string) => {
-    const share = capital?.shares.find((item) => item.facility === facility);
-    return share?.cell.kind === "number" ? displayNumber(share.cell.text, "%", "table") : null;
-  };
+  const date = evDate(capital);
+  const withShares = sharesWritten(capital);
   const lines: LadderLine[] = [];
-  if (ladder.cash) lines.push(figureLine(ladder.cash, ladder.unit));
+  if (ladder.cash) lines.push(figureLine(ladder.cash, ladder.unit, href));
   for (const group of ladder.groups) {
     if (group.name) lines.push({ id: `group-${group.name}`, kind: "group", label: group.name });
     for (const row of group.rows) {
@@ -310,38 +378,26 @@ function ladderLines(ladder: Ladder, entry: LeadProps["entry"]): LadderLine[] {
         id: `row-${row.label}`,
         kind: "line",
         label: row.label,
-        amount: rowCell(row, ladder.unit),
+        amount: rowCell(row, ladder.unit, href),
         cumulative: lever
           ? figureCell(
               `${row.label} cumulative leverage`,
               stated ? lever.text : null,
               stated ? null : lever.reason,
               "x",
+              href(row.line),
             )
           : null,
-        share: shareOf(row.label),
+        share: withShares ? shareCell(capital, row.label, href) : null,
       });
     }
   }
-  if (ladder.netDebt) lines.push(figureLine(ladder.netDebt, ladder.unit));
-  const supplied = (name: string, field: NonNullable<typeof capital>["enterpriseValue"]) =>
-    field?.cell.kind === "number"
-      ? [
-          {
-            id: name,
-            kind: "line" as const,
-            label: `${name}${field.period ? ` · ${field.period}` : ""}`,
-            amount: displayNumber(field.cell.text, field.unit, "table"),
-            cumulative: null,
-            share: null,
-          },
-        ]
-      : [];
+  if (ladder.netDebt) lines.push(figureLine(ladder.netDebt, ladder.unit, href));
   lines.push(
-    ...supplied("Enterprise value", capital?.enterpriseValue ?? null),
-    ...supplied("Equity value", capital?.equityValue ?? null),
+    ...capitalRow("Enterprise value", capital?.enterpriseValue ?? null, date, href),
+    ...capitalRow("Equity value", capital?.equityValue ?? null, date, href),
   );
-  return lines;
+  return { lines, date, shares: withShares };
 }
 
 function LadderBar({ ladder }: { ladder: Ladder }) {
@@ -406,8 +462,9 @@ function LadderBar({ ladder }: { ladder: Ladder }) {
 export function CapitalLadder({ lead }: { lead: LeadProps }) {
   const ladder = capitalLadder(lead.view);
   if (!ladder) return null;
-  const lines = ladderLines(ladder, lead.entry);
-  const shared = lines.some((line) => line.kind === "line" && line.share !== null);
+  const href: Href = (line) =>
+    line === undefined ? undefined : evidencePath(lead.run.folder, lead.entry, line);
+  const { lines, date, shares } = ladderLines(ladder, lead.entry, href);
   const figure =
     (read: (line: Extract<LadderLine, { kind: "line" }>) => ReactNode) => (line: LadderLine) =>
       line.kind === "line" ? read(line) : null;
@@ -425,11 +482,11 @@ export function CapitalLadder({ lead }: { lead: LeadProps }) {
       numeric: true,
       cell: figure((line) => line.cumulative),
     },
-    ...(shared
+    ...(shares
       ? [
           {
             key: "share",
-            header: "Share of EV",
+            header: date ? `Share of EV · ${date}` : "Share of EV",
             numeric: true,
             cell: figure((line) => line.share),
           },
