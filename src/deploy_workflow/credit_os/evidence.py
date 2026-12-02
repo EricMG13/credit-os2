@@ -292,7 +292,8 @@ def attempt_records(paths: list[Path], run_folder: str, issues: list[str]) -> li
     distinct: dict[bytes, Path] = {}
     for path in paths:
         try:
-            distinct.setdefault(path.read_bytes(), path)
+            # Bounded and never blocks on a FIFO (source.regular_chunks); a link is refused.
+            distinct.setdefault(b"".join(regular_chunks(path, follow=False)), path)
         except OSError:
             distinct.setdefault(b"", path)  # unreadable: check_record names it in the issues
     return [r for path in distinct.values() if (r := check_record(path, run_folder, issues))]
