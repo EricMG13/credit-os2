@@ -21,7 +21,7 @@ from collections.abc import Mapping, Sequence
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from typing import Final, Literal, Self
+from typing import Final, Self
 from urllib.parse import quote, unquote
 
 from pydantic import model_validator
@@ -33,12 +33,12 @@ from deploy_vii.preparation import (
     UNREADABLE_XLSX,
     SourceRequest,
     prepare_source,
+    require_size,
+    xlsx_content,
 )
 
 SHEET = "rv_quotes"
-MEDIA_TYPE: Final[Literal["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"]] = (
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-)
+MEDIA_TYPE: Final = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 COLUMNS = (
     "provider",
     "as_of",
@@ -174,6 +174,22 @@ def validate_rv_quotes(path: Path) -> ValidationReport:
     return validate_rv_bytes(path.name, raw)
 
 
+def refusal_clause(raw: bytes) -> str | None:
+    """The typed refusal clause (`refusal_reason`) for a workbook `prepare_source` refused for a
+    limit, else None. Called only for a refusal `prepare_source` reported as a `ValueError`: the
+    same readers read the file again under the same budget and stop at the same limit."""
+    # Imported here: `portfolio_export` imports this module.
+    from deploy_vii.inputs.portfolio_export import refusal_reason
+
+    try:
+        require_size(raw)
+        xlsx_content(raw)
+    except ValueError as error:
+        clause = refusal_reason(error)
+        return f"it {clause}" if clause else None
+    return None
+
+
 def _prepared(file: str, raw: bytes) -> Source | Issue:
     """`prepare_source` on the workbook, or the issue when `prepare` would refuse it or it has no
     quote sheet."""
@@ -196,9 +212,12 @@ def _prepared(file: str, raw: bytes) -> Source | Issue:
         reason = source.limitation
         if reason is not None and reason.startswith(PREPARE_FAILED):
             # `prepare_source`'s own text names the exception class and its message (a member
-            # name): the log keeps it, the analyst gets a fixed sentence.
+            # name): the log keeps it, the analyst gets the typed clause (the cell limit with
+            # its counts, the size limit, ...) or, for a damaged or non-workbook file, a fixed
+            # sentence.
             _LOG.warning("rv quotes workbook %s: %s", file, reason)
-            reason = UNREADABLE_XLSX
+            typed = reason.startswith(f"{PREPARE_FAILED}ValueError)")
+            reason = (refusal_clause(raw) if typed else None) or UNREADABLE_XLSX
         problem = f"prepare cannot read this file as an OOXML workbook: {reason}"
         return issue("A1", problem, FIX["workbook"])
     sheets = [unquote(item.locator.removeprefix("sheet:")) for item in source.coverage]

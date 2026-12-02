@@ -91,8 +91,9 @@ def test_validate_input_portfolio_hides_the_class_of_a_refused_workbook(
     capsys: pytest.CaptureFixture[str],
     over_cap: bytes,  # noqa: F811
 ):
+    # C-S4-T9 (coordinator): the portfolio problem names the typed reason
     out = _validate_input("portfolio", tmp_path, over_cap, capsys)
-    assert FIXED in out
+    assert "it is over the cell limit (3 cells counted, limit 2)" in out
     assert "ValueError" not in out
     assert "Preparation failed" not in out
 

@@ -1,24 +1,35 @@
 """Matching RV book rows to the app's issuers (ruling G-22).
 
 An RV book issuer is a distinct Borrower Name. Per app issuer the first step that finds rows wins:
-(0) rows whose FIGI, compared as written, is one of the FIGIs stored for the issuer (ruling O-14;
-no fall-through to names once a stored FIGI is in the book), (1) rows whose Borrower Name equals
-one of the issuer's names, (2) rows whose Company equals one, (3) the issuer's aliases, read as
-the Borrower Name they stand for. Names are compared with `market_file._name` (strip and
-casefold); there is no fuzzy match. A row whose Borrower Name (steps 1 and 3) or Company (step 2)
-is not supplied never matches at that step.
+(0) a stored FIGI identifies the issuer's Borrower Name (ruling O-14, C-S4-H1): the rows whose FIGI,
+compared as written, is one of the issuer's stored FIGIs give one Borrower Name and the issuer
+matches every row of it, blank, `#N/A` and new-tranche FIGIs included, except a row whose FIGI is
+stored for another issuer; two Borrower Names, or one FIGI stored under two issuers, is "matches
+two issuers"; with no stored-FIGI row in the book the issuer goes through the name steps, as an
+unbound issuer does (no fall-through to names once a stored-FIGI row is read), (1) rows whose
+Borrower Name equals one of the issuer's names, (2) rows whose Company equals one, (3) the
+issuer's aliases, read as the Borrower Name they stand for. Names are compared with
+`market_file._name` (strip and casefold); there is no fuzzy match.
+One rule for every step (C-S4-H1a): the match is the full row set of the single Borrower Name the
+identifying rows carry, with the rows holding any FIGI written on them (each widened in turn), so a
+first read and a read with the FIGIs stored give one answer. When no identifying row has a Borrower
+Name the match starts as those rows plus the rows sharing their FIGIs; a sharing row that has a
+Borrower Name widens it to that whole name, and the widening repeats until nothing is added.
+Identifying rows carrying
+two Borrower Names are "matches two issuers". A row
+whose Borrower Name (steps 1 and 3) or Company (step 2) is not supplied never matches at that step.
 A match spanning two RV book issuers, two issuers holding one name, or rows that two given
 issuers both reach (at any step), is left unmatched and says why.
 Claims: a FIGI stored for a given issuer and written in the book is that issuer's claim whether
 or not the issuer matched this pass, so an issuer left unmatched still holds its FIGIs against a
 name match. A name, company or alias match is refused when the rows holding any FIGI written on
-its rows span two Borrower Names.
+its rows span two Borrower Names (the closure above).
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal
 
@@ -88,7 +99,12 @@ def _rows_for(
 ) -> list[RvRow]:
     """Rows under any of the names, each once, in the order the book gave them."""
     picked = {id(row): row for name in names for row in index.get(name, ())}
-    return sorted(picked.values(), key=lambda row: order[id(row)])
+    return _in_order(picked.values(), order)
+
+
+def _in_order(rows: Iterable[RvRow], order: Mapping[int, int]) -> list[RvRow]:
+    """The rows in the order the book gave them."""
+    return sorted(rows, key=lambda row: order[id(row)])
 
 
 def _borrower_key(row: RvRow) -> str | None:
@@ -144,42 +160,63 @@ class _Book:
         for alias in aliases:
             self.aliases[_name(alias.name)].add(_name(alias.borrower_name))
 
+    def whole_name(
+        self, carrying: Sequence[RvRow], key: str | None
+    ) -> tuple[list[RvRow], str | None]:
+        """The rows `carrying` identify, widened to every row of the one Borrower Name they carry
+        (blank, `#N/A` and new-tranche FIGIs included), less an added row whose FIGI is stored for
+        an issuer other than `key`; and, as a FIGI written on a row is read with every row that
+        holds it, those rows too, each added row widened in turn until nothing is added. That
+        closed set is what a later read, identifying the rows by their stored FIGIs, reaches
+        again. Carrying rows with no Borrower Name stay as they are (no name to widen to); two
+        Borrower Names are "matches two issuers"."""
+        picked = {id(row): row for row in carrying}
+        widened: set[str] = set()
+        while True:
+            names = {k for row in picked.values() if (k := _borrower_key(row)) is not None}
+            if len(names) > 1:
+                return _in_order(picked.values(), self.order), TWO_RV_ISSUERS
+            before = len(picked)
+            for name in names - widened:
+                widened.add(name)
+                for row in self.by_borrower[name]:
+                    written = _text(row, "FIGI")
+                    if written is None or self.figi_holders.get(written, {key}) <= {key}:
+                        picked[id(row)] = row
+            for row in list(picked.values()):
+                written = _text(row, "FIGI")
+                if written is not None:
+                    picked.update({id(held): held for held in self.by_figi[written]})
+            if len(picked) == before:
+                return _in_order(picked.values(), self.order), None
+
     def find_figi(self, key: str) -> tuple[list[RvRow], str | None] | None:
-        """Rows holding a FIGI stored for the issuer; the reason when it spans two issuers."""
+        """The issuer's Borrower Name as its stored FIGIs identify it (C-S4-H1): every row of
+        that name, blank, `#N/A` and new-tranche FIGIs included, less a row whose FIGI is stored
+        for another issuer. The reason when the FIGIs span two issuers or two Borrower Names.
+        When no row carrying a stored FIGI has a Borrower Name the match is exactly those rows."""
         figis = [f for f in self.stored.get(key, ()) if f in self.by_figi]
         if not figis:
             return None
-        picked = {id(row): row for f in figis for row in self.by_figi[f]}
-        rows = sorted(picked.values(), key=lambda row: self.order[id(row)])
+        carrying = {id(row): row for f in figis for row in self.by_figi[f]}
         if any(len(self.figi_holders[f]) > 1 for f in figis):
-            return rows, TWO_RV_ISSUERS
-        return rows, _spans(rows)
+            return _in_order(carrying.values(), self.order), TWO_RV_ISSUERS
+        return self.whole_name(list(carrying.values()), key)
 
-    def figi_spans(self, rows: Sequence[RvRow]) -> str | None:
-        """The reason when the rows holding any FIGI written on these rows span two Borrower
-        Names (a FIGI cell typed onto another borrower's row)."""
-        figis = {figi for row in rows if (figi := _text(row, "FIGI")) is not None}
-        return _spans([row for figi in figis for row in self.by_figi.get(figi, ())])
-
-    def find(self, names: set[str]) -> tuple[MatchedBy, list[RvRow], str | None] | None:
-        """The first step that finds rows: (step, rows, reason when it spans two issuers)."""
+    def find(self, key: str, names: set[str]) -> tuple[MatchedBy, list[RvRow], str | None] | None:
+        """The first step that finds rows: (step, rows, reason). The rows are the whole of the one
+        Borrower Name they carry (`whole_name`), so a stored FIGI later gives the same rows."""
         by_name = _rows_for(self.by_borrower, self.order, names)
         if by_name:
-            return "borrower name", by_name, _spans(by_name)
+            return "borrower name", *self.whole_name(by_name, key)
         by_company = _rows_for(self.by_company, self.order, names)
         if by_company:
-            return "company", by_company, _spans(by_company)
+            return "company", *self.whole_name(by_company, key)
         borrowers = {b for name in names for b in self.aliases.get(name, ())}
         by_alias = _rows_for(self.by_borrower, self.order, borrowers)
         if by_alias:
-            return "alias", by_alias, _spans(by_alias)
+            return "alias", *self.whole_name(by_alias, key)
         return None
-
-
-def _spans(rows: Sequence[RvRow]) -> str | None:
-    """Two supplied Borrower Names among the rows are two RV book issuers."""
-    keys = {_borrower_key(row) for row in rows} - {None}
-    return TWO_RV_ISSUERS if len(keys) > 1 else None
 
 
 def _shared_names(issuers: Sequence[RvIssuer]) -> set[str]:
@@ -201,11 +238,10 @@ def _match_one(issuer: RvIssuer, shared: set[str], book: _Book, mapping: TabMapp
     names = {_name(name) for name in issuer.names}
     if names & shared:
         return _unmatched(issuer.key, SHARED_NAME)
-    found = book.find(names)
+    found = book.find(issuer.key, names)
     if found is None:
         return _unmatched(issuer.key, NO_ROW)
     by, rows, reason = found
-    reason = reason or book.figi_spans(rows)
     if reason is not None:
         return _unmatched(issuer.key, reason)
     return _matched(issuer.key, by, rows, mapping)

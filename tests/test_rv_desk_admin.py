@@ -1928,3 +1928,70 @@ def test_a_clear_that_changes_no_content_still_overtakes_a_pass_by_the_version_a
     desk.admin_status(_issuers())
     assert len(passes) == 2  # the first pass was refused by the version, the second wrote
     assert len(_identifiers(tmp_path)) == 2
+
+
+@pytest.mark.parametrize(
+    "column, value", [("tab", "X'00'"), ("line", "'seventeen'"), ("figi", "CAST(7 AS BLOB)")]
+)
+def test_a_corrupt_identifier_row_makes_the_status_with_bindings_a_database_error(
+    tmp_path: Path, column: str, value: str
+) -> None:
+    desk, _ = _ready(tmp_path)
+    desk.set_aliases(_alias())
+    desk.admin_status(_issuers())
+    _exec(tmp_path, f"UPDATE identifiers SET {column} = {value} WHERE rowid = 1")
+    with pytest.raises(sqlite3.DatabaseError):
+        desk.admin_status(_issuers(), rematch=False)
+
+
+def test_a_status_without_rematch_shows_the_cleared_binding_and_writes_nothing(
+    tmp_path: Path,
+) -> None:
+    desk, _ = _ready(tmp_path)
+    desk.set_aliases(_alias())
+    assert [b["issuer"] for b in desk.admin_status(_issuers())["bindings"]] == [KEY]
+    desk.clear_binding(KEY)
+    for _ in range(2):  # repeated replies still do not rebind
+        assert desk.admin_status(_issuers(), rematch=False)["bindings"] == []
+        assert _identifiers(tmp_path) == []
+    assert [b["issuer"] for b in desk.admin_status(_issuers())["bindings"]] == [KEY]
+    assert len(_identifiers(tmp_path)) == 2
+
+
+# --- bindings: stored FIGIs only, book order, the path where nothing was written (L-S4b2 Lows) --
+
+
+def _rows_of(status: dict[str, Any]) -> list[tuple[str, int]]:
+    (binding,) = status["bindings"]
+    return [(row["tab"], row["line"]) for row in binding["rows"]]
+
+
+def test_an_issuer_matched_by_name_on_rows_with_blank_figis_is_not_a_binding(
+    tmp_path: Path,
+) -> None:
+    blank = {(15, "FIGI"): None, (16, "FIGI"): None}
+    desk, _ = _ready(tmp_path, edits={"telecoms": blank})
+    desk.set_aliases(_alias())
+    status = desk.admin_status(_issuers())
+    assert status["unmatched"] == []  # matched by name
+    assert [row[0] for row in _identifiers(tmp_path)] == [KEY, KEY]  # rows stored, no FIGI
+    assert status["bindings"] == []
+
+
+def test_the_rows_of_a_binding_follow_the_books_tab_order_across_tabs(tmp_path: Path) -> None:
+    both = {"software": {(0, "Borrower Name"): KESTREL}}
+    desk, _ = _ready(tmp_path, edits=both)
+    desk.set_aliases(_alias())
+    status = desk.admin_status(_issuers())
+    assert _rows_of(status) == [("software", 2), ("telecoms", 17), ("telecoms", 18)]
+
+
+def test_the_bindings_are_the_same_when_the_status_wrote_nothing(tmp_path: Path) -> None:
+    desk, _ = _ready(tmp_path)
+    desk.set_aliases(_alias())
+    written = desk.admin_status(_issuers())  # this one writes the match
+    before = _identifiers(tmp_path)
+    for again in (desk.admin_status(_issuers()), desk.admin_status(_issuers(), rematch=False)):
+        assert _identifiers(tmp_path) == before
+        assert again["bindings"] == written["bindings"]
+    assert written["bindings"][0]["figis"] != []

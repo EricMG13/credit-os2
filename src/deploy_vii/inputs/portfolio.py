@@ -37,6 +37,7 @@ from deploy_vii.inputs.rv_quotes import (
     cell_letters,
     echo,
     iso_date,
+    refusal_clause,
     sheet_cells,
 )
 from deploy_vii.preparation import (
@@ -691,7 +692,7 @@ def validate_portfolio_bytes(
         findings = Findings(file)
         findings.add(WORKBOOK_SHEET, "A1", problem, RULE_FIX["damaged"])
         return report(0, findings.issues)
-    return read(file, source, run_date)[0]
+    return read(file, source, run_date, raw)[0]
 
 
 def portfolio_facts(source: Source) -> PortfolioFacts:
@@ -709,7 +710,7 @@ def portfolio_facts(source: Source) -> PortfolioFacts:
 
 
 def read(
-    file: str, source: Source, run_date: date | None = None
+    file: str, source: Source, run_date: date | None = None, raw: bytes | None = None
 ) -> tuple[PortfolioReport, PortfolioFacts | None]:
     findings = Findings(file)
     if source.status != "ready" or source.extraction_status == "blocked" or not source.coverage:
@@ -719,7 +720,8 @@ def read(
             # `prepare_source`'s own text names the exception class and its message (a member
             # name, a path): the log keeps it, the analyst gets a fixed sentence.
             _LOG.warning("portfolio workbook %s: %s", file, reason)
-            reason = UNREADABLE_XLSX
+            typed = reason.startswith(f"{PREPARE_FAILED}ValueError)")
+            reason = (refusal_clause(raw) if typed and raw is not None else None) or UNREADABLE_XLSX
         problem = f"prepare cannot read this file as an OOXML workbook: {reason}"
         findings.add(WORKBOOK_SHEET, "A1", problem, RULE_FIX["workbook"])
         return report(0, findings.issues), None

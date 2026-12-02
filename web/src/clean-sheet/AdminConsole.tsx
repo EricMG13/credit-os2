@@ -37,9 +37,10 @@ function MarketFileShortcut() {
   return (
     <a
       href="/settings#market-file"
-      className="self-start rounded-ds-sm text-small font-semibold text-text-link hover:underline focus-visible:outline-2 focus-visible:outline-focus"
+      className="inline-flex min-h-8 items-center self-start rounded-ds-sm text-small font-semibold text-text-link hover:underline focus-visible:outline-2 focus-visible:outline-focus"
     >
-      Market file settings
+      {/* PROPOSED copy (plan §3.6): the owner may reword it. */}
+      RV book settings
     </a>
   );
 }
