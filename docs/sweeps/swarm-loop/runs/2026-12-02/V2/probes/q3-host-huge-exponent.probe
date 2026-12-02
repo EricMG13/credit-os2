@@ -1,0 +1,41 @@
+"""q3-host: a model payload with an out-of-range exponent crashes json_object/normalise.
+
+Oracle: the owned docstring of live.schema.json_object ("None for anything else ... Fail closed:
+normalise leaves it unchanged and Pydantic refuses it as ill-shaped"); AGENTS.md live/model
+success needs downstream consumption (a model response must never crash the step).
+Run: uv run python RUN/probes/q3-host-huge-exponent.probe
+"""
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "src"))
+from pydantic import BaseModel  # noqa: E402
+
+from deploy_vii.live.schema import json_object, normalise  # noqa: E402
+
+
+class M(BaseModel):
+    n: int = 0
+
+
+bad = []
+for text in ('{"a":1e99999999999999999999}', '{"a":1e-99999999999999999999}'):
+    for name, call in (("json_object", lambda t: json_object(t)), ("normalise", lambda t: normalise(M, t))):
+        try:
+            call(text)
+        except Exception as error:  # noqa: BLE001 - the probe reports any escape
+            bad.append(f"{name}({text}) raised {type(error).__name__}, want None / unchanged")
+# The entry a model payload takes: normalise runs before the journal is touched (store unused).
+from decimal import InvalidOperation  # noqa: E402
+
+from deploy_vii.live.submission import submit_model_payload  # noqa: E402
+
+try:
+    submit_model_payload(None, "t", "source_readiness", '{"a":1e99999999999999999999}')  # type: ignore[arg-type]
+except InvalidOperation:
+    bad.append("submit_model_payload escapes decimal.InvalidOperation before any journal write")
+except Exception:  # noqa: BLE001 - anything else means normalise was passed
+    pass
+if bad:
+    sys.exit("DEFECT: " + "; ".join(bad))

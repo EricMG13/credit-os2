@@ -1,0 +1,26 @@
+"""q3-inv: schema.json_object must fail closed (None) on any unsafe text; a number whose
+exponent overflows Decimal raises decimal.InvalidOperation instead.
+Oracle: docs/superpowers/specs + F22 (features.csv): 'anything unsafe returns None'; schema.py docstring
+'None for anything else ... Fail closed'. Offline."""
+import sys
+from deploy_vii.live.schema import json_object, normalise
+from deploy_vii.live.submission import STEPS
+
+bad = []
+for text in ('{"a":1e999999999999999999999}', '{"a":1e-999999999999999999999}'):
+    try:
+        got = json_object(text)
+    except Exception as error:  # noqa: BLE001 - the probe reports any escape
+        bad.append(f"json_object({text!r}) raised {type(error).__name__}")
+        continue
+    if got is not None:
+        bad.append(f"json_object({text!r}) returned {got!r}, not None")
+    try:
+        normalise(next(iter(STEPS.values())).schema, text)
+    except Exception as error:  # noqa: BLE001
+        bad.append(f"normalise(.., {text!r}) raised {type(error).__name__}")
+if bad:
+    print("DEFECT: json_object/normalise do not fail closed on an overflowing exponent:")
+    print("\n".join(bad))
+    sys.exit(1)
+print("ok")

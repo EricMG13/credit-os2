@@ -1,0 +1,20 @@
+"""q3-inv: frame.Cell is documented (frame.py module docstring and F33) as 'a Decimal or the reason
+it has none, never both'. Nothing enforces it. Oracle: features.csv F33 / tests.csv T292;
+AGENTS.md 'missing versus zero'. Offline."""
+import sys
+from decimal import Decimal
+from deploy_vii.model.frame import Cell
+
+accepted = []
+for args in ((Decimal("5"), "NOT_SOURCED"),):
+    try:
+        cell = Cell(*args)
+    except (ValueError, TypeError):
+        continue
+    accepted.append((args, cell))
+if accepted:
+    print("DEFECT: Cell accepts a contradictory state (value and reason both set):")
+    for args, cell in accepted:
+        print(f"  Cell{args!r} -> value={cell.value!r} reason={cell.reason!r}")
+    sys.exit(1)
+print("ok")
