@@ -1,0 +1,82 @@
+"""q2mut probe: period key, trailing window and quarter boundary behaviour
+
+Re-applies each hand mutation in a scratch copy under a temp dir (the repo is never touched) and
+runs the named tests there. Exits non-zero while any mutant SURVIVES (the tests still pass).
+Expected (oracle: docs/superpowers/specs/2026-11-25-chart-periods.md 'Structured periods'; docs/superpowers/specs/2026-11-30-redo-redesign.md notation (V5-F08, V5-F22, V5-F40)): every mutant is killed by a failing test.
+"""
+import pathlib, shutil, subprocess, sys, tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[7]
+TESTS = 'tests/test_balance_movement_quantity.py tests/test_cash_bridge.py tests/test_chart_series_review.py tests/test_facility_fx_undated.py tests/test_financial_adapter_pf.py tests/test_financial_reconciliation_pf.py tests/test_financial_series.py tests/test_period_order.py tests/test_period_reconciliation_pf.py tests/test_sparse_model_inputs.py tests/test_statement_extract_labels.py tests/test_statement_history_undated.py'.split()
+MUTANTS = [
+ [
+  "src/deploy_vii/period_order.py",
+  "day = None if end is None else (end.year, end.month, end.day)",
+  "day = None if end is None else (end.year, end.month, 31)",
+  "structured_period_key day replaced by 31 (key differs from the label's)"
+ ],
+ [
+  "src/deploy_vii/trailing_period.py",
+  ".days + 1",
+  "    .days",
+  "trailing window day count loses the +1 (364-371 day window shifts by one day)"
+ ],
+ [
+  "src/deploy_vii/trailing_period.py",
+  "LTM_DAYS[0] <= days <= LTM_DAYS[1]",
+  "LTM_DAYS[0] <= days < LTM_DAYS[1]",
+  "371-day window refused (upper bound exclusive)"
+ ],
+ [
+  "src/deploy_vii/trailing_period.py",
+  "found[\"end\"] != end or",
+  "False or",
+  "trailing statement accepted for any end date"
+ ],
+ [
+  "src/deploy_vii/financial_series.py",
+  "if any(start is not None and start <= prior for prior, start in zip(ends, starts[1:])):",
+  "if any(start is not None and start < prior for prior, start in zip(ends, starts[1:])):",
+  "a quarter starting on the previous quarter's end day accepted"
+ ],
+ [
+  "src/deploy_vii/financial_series.py",
+  "if start is not None and start > period.end:",
+  "if start is not None and start >= period.end:",
+  "a quarter whose stated start equals its end refused"
+ ]
+]
+
+def main() -> int:
+    work = pathlib.Path(tempfile.mkdtemp(prefix="v5-q2mut-"))
+    try:
+        for d in ("src", "tests"):
+            shutil.copytree(ROOT / d, work / d, ignore=shutil.ignore_patterns("__pycache__"))
+        for entry in ROOT.iterdir():  # everything else is read-only data: link it
+            if entry.name not in ("src", "tests", ".git", ".venv", "__pycache__"):
+                (work / entry.name).symlink_to(entry)
+        env = {**__import__("os").environ, "PYTHONPATH": str(work / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
+        cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-x", "-m",
+               "not live and not browser and not slow", *TESTS]
+        base = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=280)
+        print("unmutated baseline pytest exit", base.returncode)
+        if base.returncode:
+            print(base.stdout[-1500:])
+            return 2
+        survived = 0
+        for i, (rel, old, new, what) in enumerate(MUTANTS):
+            path = work / rel
+            original = path.read_text()
+            assert original.count(old) == 1, (rel, old)
+            path.write_text(original.replace(old, new))
+            run = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=280)
+            path.write_text(original)
+            status = "KILLED" if run.returncode else "SURVIVED"
+            print(f"mutant {i}: {what}\n  {rel}: {old!r} -> {new!r}\n  tests: {status} (pytest exit {run.returncode}) {run.stdout.strip().splitlines()[-1] if run.stdout.strip() else ''}")
+            survived += run.returncode == 0
+        print(f"survivors: {survived} of {len(MUTANTS)}; expected 0")
+        return 1 if survived else 0
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+sys.exit(main())
