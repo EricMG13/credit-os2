@@ -163,7 +163,9 @@ def test_a_hash_led_half_that_is_not_an_error_token_is_unmapped_not_dropped(tmp_
     reply = _kestrel(tmp_path, telecoms={(LINE_17, "Ratings"): "#Foo / B"})
     item = _line(reply, 17)
     assert item["composite"] == "B"
-    assert item["unmapped"] == [{"agency": "Moody's", "rating": "#Foo", "reason": "not on the scale"}]
+    assert item["unmapped"] == [
+        {"agency": "Moody's", "rating": "#Foo", "reason": "not on the scale"}
+    ]
     assert [a["agency"] for a in item["ratings"]] == ["Moody's", "S&P"]
 
 
