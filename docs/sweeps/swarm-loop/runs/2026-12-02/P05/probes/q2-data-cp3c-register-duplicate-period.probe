@@ -1,0 +1,45 @@
+"""CP-3C `_balance_date` reads the CP-1 T4.14 register without the shared register's refusals:
+two rows sharing the schedule period_id with different end dates are accepted (the last silently
+wins), where `period_basis.period_register` (the one reading of that register every other owner
+uses) refuses 'ambiguous_coordinate'. A balance date is picked by dict overwrite, not by rule.
+Oracle: code-only (internal inconsistency between two readers of the same register)."""
+import sys
+from datetime import date
+from decimal import Decimal
+
+from deploy_vii.contracts import Fact, Module
+from deploy_workflow.owners import cp3c
+from deploy_workflow.owners.period_basis import DEFAULT_BASIS as B, PeriodRefused, period_register
+
+M = "MILLIONS"
+SC = Decimal(1000000)
+
+
+def money(table, metric, row, amount):
+    return Fact(fact_id=f"f_{row}", label=f"{B.ltm_column} · {metric}", table_id=table, row_id=row,
+                field="value", amount=Decimal(amount), unit=M, scale=SC, period=B.ltm_period, currency="USD")
+
+
+def t(row, field, text, tbl="T4.14", period=None):
+    return Fact(fact_id=f"{tbl}_{row}_{field}".replace(".", "_"), label=f"{field}", table_id=tbl, row_id=row,
+                field=field, text=text, period=period)
+
+
+facts = [money("T4.10", m, f"m{i}", 10) for i, m in enumerate(cp3c.CP1_METRICS)]
+facts += [t("r1", "period_id", B.schedule_period), t("r1", "end_date", "2025-12-31"),
+          t("r2", "period_id", B.schedule_period), t("r2", "end_date", "2025-06-30")]
+mod = Module(run_id="r", issuer_id="i", as_of=date(2026, 1, 1), module_id="CP-1", facts=tuple(facts))
+try:
+    period_register(mod.facts)
+    shared = "accepted"
+except PeriodRefused as e:
+    shared = f"refused ({e})"
+try:
+    when, _ = cp3c._balance_date(mod, B.schedule_period)
+    own = f"accepted, balance date {when}"
+except ValueError as e:
+    own = f"refused ({e})"
+print("shared period_register:", shared)
+print("cp3c._balance_date:   ", own)
+# expected: cp3c refuses as the shared register does (never picks one of two end dates)
+sys.exit(1 if own.startswith("accepted") else 0)

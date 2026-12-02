@@ -1,0 +1,67 @@
+"""q2-test: cp4c.waterfall allocation has no direct test; mutants survive the importer tests.
+
+Expected from definitions (METHODOLOGY-REVIEW-selected: docs/reuse/selected-methods/skills/
+cp-4c-restructuring-fulcrum/references/REF_CP-4C_STEPS.md D 'Allocate residual value ... in the order
+supported' and QA 6 'Waterfalls roll without negative/unallocated unexplained value'; AGENTS.md
+'missing versus zero'). Hand-computed: EV 100; senior 60 (rank 0), two pari passu 30 + 30 (rank 1),
+junior 50 (rank 2). Senior paid 60 (recovery 1); rank 1 gets 40 of 60 (recovery 2/3, 20 each,
+shortfall 10 each); junior 0; residual 0; value break at the two rank-1 classes through 120.
+A missing enterprise value must leave every class missing, never 0.
+Exit 0 when the current code agrees (it does); the mutants listed in the report make it exit 1.
+"""
+
+import sys
+from decimal import Decimal as D
+
+from deploy_workflow.owners import cp4c as c
+
+V = lambda x: c.Val(D(x))  # noqa: E731
+classes = [
+    c.ClassClaim("s", "Senior", 0, V(60)),
+    c.ClassClaim("a", "A", 1, V(30)),
+    c.ClassClaim("b", "B", 1, V(30)),
+    c.ClassClaim("j", "Junior", 2, V(50)),
+]
+w = c.waterfall(classes=classes, enterprise_value=V(100))
+bad = []
+
+
+def chk(name, got, want):
+    if got != want:
+        bad.append(f"{name}: got {got!r} want {want!r}")
+
+
+chk("senior dist", w.classes["s"].distribution.amount, D(60))
+chk("senior rec", w.classes["s"].recovery.amount, D(1))
+chk("a dist", w.classes["a"].distribution.amount, D(20))
+chk("b dist", w.classes["b"].distribution.amount, D(20))
+chk("a short", w.classes["a"].shortfall.amount, D(10))
+rec = w.classes["a"].recovery.amount
+chk("a rec ~2/3", rec is not None and abs(rec - D(2) / D(3)) < D("1e-27"), True)
+chk("junior dist", w.classes["j"].distribution.amount, D(0))
+chk("junior avail", w.classes["j"].available.amount, D(0))
+chk("residual", w.residual.amount, D(0))
+chk("break", w.value_break, ("a", "b"))
+chk("break_through", w.break_through, D(120))
+chk("total", w.total_claims.amount, D(170))
+# EV above all claims: residual to equity, no break among classes
+w2 = c.waterfall(classes=classes, enterprise_value=V(500))
+chk("surplus residual", w2.residual.amount, D(330))
+chk("surplus break", w2.value_break, (c.EQUITY,))
+# EV exactly equal to rank total: not impaired (paid == group)
+w3 = c.waterfall(classes=classes[:1], enterprise_value=V(60))
+chk("exact cover break", w3.value_break, (c.EQUITY,))
+# Missing EV: every class missing, never 0
+w4 = c.waterfall(classes=classes, enterprise_value=c.Val(None, "no EV"))
+for k, a in w4.classes.items():
+    chk(f"missing EV {k}", a.distribution.amount, None)
+# Zero EV is a valid zero, not missing, and is allowed (EV >= 0)
+w5 = c.waterfall(classes=classes[:1], enterprise_value=V(0))
+chk("zero EV dist", w5.classes["s"].distribution.amount, D(0))
+# Rank order is by number, not input order
+w6 = c.waterfall(classes=list(reversed(classes)), enterprise_value=V(100))
+chk("reversed input", w6.classes["s"].distribution.amount, D(60))
+for b in bad:
+    print("FAIL", b)
+print("waterfall:", "defects" if bad else "agrees with hand-computed oracle (no test pins it)")
+sys.exit(1 if bad else 0)

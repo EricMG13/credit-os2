@@ -1,0 +1,78 @@
+"""q2-test: cp3d.compose (market-implied derivation) has no direct test; mutants survive.
+
+Expected values hand-derived (math module, independent of production code) from the Method steps in
+METHODOLOGY-REVIEW-selected: docs/reuse/selected-methods/skills/cp-3d-market-implied-risk/references/
+REF_CP-3D_STEPS.md (break-even default calculations disclose recovery, horizon; label observable rate
+effects) and the code's own documented convention (code-only for the 365-day year and simple margin).
+Case: quotation 2026-06-30, maturity 2027-06-30 (365 days, years 1.00), bid 98 offer 99, margin 350 bp
+with zero amortisation, recovery 40%, reference level 4.00%.
+  mid 98.5; mid discount (100-98.5)/1*100 = 150 bp; discount margin 350+150 = 500 bp;
+  intensity 500/(1-0.4) = 833.3 bp; PD = 1-exp(-0.0833333...) = 0.0800 (4 dp); yield 0.04+0.05 = 0.0900.
+A second case with a 731-day tenor fixes the 365 divisor; a third with dm exactly 0 is not_applicable;
+a fourth without zero amortisation or without recovery leaves the default missing, never 0.
+Exit 0 when current code agrees (it does).
+"""
+
+import math
+import sys
+from datetime import date
+from decimal import Decimal as D
+
+from deploy_workflow.owners import cp3d as c
+
+bad = []
+
+
+def chk(name, got, want):
+    if got != want:
+        bad.append(f"{name}: got {got!r} want {want!r}")
+
+
+def inp(**kw):
+    base = dict(bid=D(98), offer=D(99), talk=None, quotation_date=date(2026, 6, 30),
+                maturity=date(2027, 6, 30), margin_bp=D(350), amortisation_zero=True,
+                recovery=D("0.4"), reference_rate_level=D("0.04"))
+    base.update(kw)
+    return c.MarketInputs(**base)
+
+
+s = c.compose(inputs=inp()).stored()
+pd = 1 - math.exp(-(500 / 0.6) / 10000)
+chk("mid", s["mid"], "0.985")
+chk("width", s["width"], "0.01")
+chk("days", s["days"], "365")
+chk("disc_mid", s["disc_mid"], "150.0")
+chk("dm_mid", s["dm_mid"], "500.0")
+chk("lam_mid", s["lam_mid"], "833.3")
+chk("pd_mid", s["pd_mid"], format(round(pd, 4), ".4f"))
+chk("yield_mid", s["yield_mid"], "0.0900")
+chk("disc_bid", s["disc_bid"], "200.0")
+chk("disc_offer", s["disc_offer"], "100.0")
+t = c.compose(inputs=inp(talk=D("97.5"))).stored()
+chk("talk_less_mid", t["talk_less_mid_pts"], "-0.01")
+# 731 days: years = 731/365 = 2.0027..., shown 2.00; discount at mid = 1.5/(731/365)*100 bp
+y = c.compose(inputs=inp(maturity=date(2028, 6, 30))).stored()
+chk("days731", y["days"], "731")
+chk("disc_mid_731", y["disc_mid"], format(round(1.5 / (731 / 365) * 100, 1), ".1f"))
+# dm exactly 0 (margin 350, discount -350: price 103.5 at 1 year) -> not applicable, not 0 / not known
+z = c.compose(inputs=inp(bid=D("103.5"), offer=D("103.5"))).stored()
+chk("dm zero", z["dm_mid"], "0.0")
+chk("dm zero state", z["pd_state_mid"], "not_applicable")
+chk("dm zero pd", z["pd_mid"], None)
+# negative discount margin also not applicable
+n = c.compose(inputs=inp(bid=D(104), offer=D(104))).stored()
+chk("dm neg state", n["pd_state_mid"], "not_applicable")
+# no zero-amortisation citation: no margin, so dm/default missing (never 0)
+m = c.compose(inputs=inp(amortisation_zero=None)).stored()
+chk("no amort dm", m["dm_mid"], None)
+chk("no amort state", m["pd_state_mid"], "missing")
+r = c.compose(inputs=inp(recovery=None)).stored()
+chk("no recovery state", r["pd_state_mid"], "missing")
+chk("no recovery dm kept", r["dm_mid"], "500.0")
+# rounding is half up at the stored place: 0.05 bp-level case via dm 0.25 -> 0.3
+h = c.compose(inputs=inp(margin_bp=D("-149.75"))).stored()
+chk("half up", h["dm_mid"], "0.3")
+for b in bad:
+    print("FAIL", b)
+print("compose:", "defects" if bad else "agrees with hand-computed expectations (no test pins it)")
+sys.exit(1 if bad else 0)

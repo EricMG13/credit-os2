@@ -1,0 +1,28 @@
+"""CP-4C `Cp4Head._rows` builds `field -> fact` with `rows.setdefault(row_id, {})[field] = fact`, so
+two CP-4 facts at one coordinate (table, row, field) are resolved by dict overwrite (the later
+silently wins); the CP-1 reader in the same module (`_rows`) and CP-3C's refuse that case
+('duplicate CP-1 coordinate'). `Cp4Head.terms` then selects the consent/mapping row from whichever
+fact survived, so the CP-4 terms CP-4C composes on depend on fact order.
+Oracle: code-only (internal inconsistency between two readers of the same shape of table)."""
+import sys
+
+from deploy_vii.contracts import Fact
+from deploy_workflow.owners import cp4c
+
+
+def f(fid, text):
+    return Fact(fact_id=fid, label="facility", table_id="T4C.11", row_id="r1", field="facility", text=text)
+
+
+first = cp4c.Cp4Head("accepted", (f("a", "Term Loan B"), f("b", "Revolver")))
+second = cp4c.Cp4Head("accepted", (f("b", "Revolver"), f("a", "Term Loan B")))
+try:
+    one = first._rows("T4C.11")[0]["facility"].text
+    two = second._rows("T4C.11")[0]["facility"].text
+    out = f"accepted; fact order picks {one!r} vs {two!r}"
+    bad = True
+except ValueError as e:
+    out, bad = f"refused: {e}", False
+print(out)
+# expected: two facts at one coordinate are refused, as for CP-1
+sys.exit(1 if bad else 0)

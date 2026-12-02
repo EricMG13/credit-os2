@@ -1,0 +1,23 @@
+"""CP-3D `Derived.stored()` quantises with `Decimal.quantize`, which keeps the sign of a small
+negative: a price just above par (100.0001) stores the discount as the text '-0.0' (a signed zero),
+and the margin/yield rows that follow it do the same. A non-zero figure that rounds to zero must stay
+distinct from a written zero (docs/rulings/2026-11-30-redo-review.md A-2: 'A figure that is not zero
+and rounds to zero is drawn <0.1% ... so a written zero stays distinct'); '-0.0' is neither a
+distinct form nor a plain zero, and `Decimal('-0.0') == Decimal('0.0')` hides the sign from any equality
+check. Oracle: docs/rulings/2026-11-30-redo-review.md A-2 (display rule; the stored text is what
+the handoff carries) - the minimum claim is that no stored text is a signed zero."""
+import sys
+from datetime import date
+from decimal import Decimal
+
+from deploy_workflow.owners import cp3d
+
+inputs = cp3d.MarketInputs(
+    bid=Decimal("100.0001"), offer=Decimal("100.0001"), talk=None,
+    quotation_date=date(2025, 1, 1), maturity=date(2030, 1, 1), margin_bp=Decimal("0"),
+    amortisation_zero=True, recovery=Decimal("0.4"), reference_rate_level=Decimal("0.04"))
+stored = cp3d.compose(inputs=inputs).stored()
+signed_zero = {k: v for k, v in stored.items() if v is not None and v.startswith("-") and Decimal(v) == 0}
+print("signed-zero stored values:", signed_zero)
+# expected: none (a zero is written as an unsigned zero)
+sys.exit(1 if signed_zero else 0)

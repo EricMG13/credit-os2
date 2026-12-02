@@ -1,0 +1,33 @@
+"""CP-4C `_quarter_period` selects the T4.18 period by the LATEST T4.14 end date (lexical max of
+text), not by the run's period basis; CP-3C reads the same T4.18 at `basis.schedule_period`. A
+register that also lists a later quarter makes CP-4C read the secured facility at a period other
+than the run's (and report 'no secured facility' though the run period has exactly one).
+Also two T4.14 rows sharing one period_id are not refused (shared `period_register` refuses).
+Oracle: code-only (CP-3C vs CP-4C read the same CP-1 table at different periods)."""
+import sys
+from datetime import date
+
+from deploy_vii.contracts import Fact, Module
+from deploy_workflow.owners import cp3c, cp4c
+from deploy_workflow.owners.period_basis import DEFAULT_BASIS as B
+
+
+def t(tbl, row, field, text, period=None):
+    return Fact(fact_id=f"{tbl}_{row}_{field}".replace(".", "_"), label=field, table_id=tbl,
+                row_id=row, field=field, text=text, period=period)
+
+
+facts = [
+    t("T4.14", "p1", "period_id", B.schedule_period), t("T4.14", "p1", "period_type", "QUARTER"),
+    t("T4.14", "p1", "end_date", "2025-12-31"),
+    t("T4.14", "p2", "period_id", "q1-2026"), t("T4.14", "p2", "period_type", "QUARTER"),
+    t("T4.14", "p2", "end_date", "2026-03-31"),
+    t("T4.18", "f1", "period_id", B.schedule_period), t("T4.18", "f1", "facility_id", "TLB"),
+    t("T4.18", "f1", "secured_status", "SECURED"), t("T4.18", "f1", "seniority", "SENIOR"),
+]
+mod = Module(run_id="r", issuer_id="i", as_of=date(2026, 1, 1), module_id="CP-1", facts=tuple(facts))
+head = cp4c.cp1_of(mod, "accepted")
+print("run period:", B.schedule_period, "| cp3c ends:", cp3c._balance_date(mod, B.schedule_period)[0])
+print("cp4c facility:", repr(head.facility_id), "| issue:", head.facility_issue)
+# expected: the secured facility of the run's period (TLB at q4-2025) is found
+sys.exit(1 if head.facility_issue else 0)

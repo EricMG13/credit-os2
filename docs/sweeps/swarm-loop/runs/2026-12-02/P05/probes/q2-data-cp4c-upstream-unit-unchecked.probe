@@ -1,0 +1,27 @@
+"""CP-4C reads CP-1 total debt (`_debt_claim`) and CP-2G EBITDA (`_valuation`) amounts without
+checking the fact's unit, scale or currency, then stamps them as the run's currency in millions
+(`_Book.num`: currency=run currency, scale=1e6). CP-3C holds the same CP-1 facts to unit MILLIONS /
+scale 1e6 and to one currency (`_cp1_fact`, `check_currency`). A total debt stated in another currency
+or in thousands is therefore composed as a USD-millions claim, silently, and a secured class's claim
+and every recovery built on it are wrong by the unit.
+Oracle: AGENTS.md ('Preserve exact amounts, ... quantity family, currency'); docs/rulings/
+2026-11-16-reporting-currency-from-sources.md ('Every money table of every module ... reads' the run's
+currency; a facility in another currency counts at the reporting-currency amount, never its own)."""
+import sys
+from decimal import Decimal
+
+from deploy_vii.contracts import Fact
+from deploy_workflow.owners import cp4c
+from deploy_workflow.owners.period_basis import DEFAULT_BASIS as B
+
+debt = Fact(fact_id="d", label="debt", amount=Decimal("5000"), unit="THOUSANDS", scale=Decimal(1000),
+            currency="EUR", period=B.ltm_period)
+try:
+    claim = cp4c._debt_claim(debt, B)
+    out = f"accepted as amount {claim.amount} (run currency {B.currency}, millions)"
+    bad = claim.amount is not None
+except ValueError as e:
+    out, bad = f"refused: {e}", False
+print("EUR thousands total debt ->", out)
+# expected: a known amount whose unit/currency is not the run's millions is refused (or converted)
+sys.exit(1 if bad else 0)

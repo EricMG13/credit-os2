@@ -1,0 +1,103 @@
+"""q2-test: cp3c.compose_refinancing and months_from have no direct test; mutants survive.
+
+Oracle: code-only for the formulas (the lease "Method" file is not in the repo; the formulas are the
+docstrings of cp3c._amortised/_resources/_repriced/_ratio and AGENTS.md 'missing versus zero'), the
+numbers below are hand-computed independent of the code.
+Case: cash 100 + undrawn revolver 50 - minimum cash 30 = base 120; run-rate flow 24/yr; adj. EBITDA 80;
+cash interest paid 10; step-up 50 bp.
+ F1 principal 100, amort 10/yr, 12 months, SECURED SENIOR, inside horizon:
+    balloon 90, resources 120+24-10-0=134, applied 90, cover 1.0000
+ F2 principal 300, amort 0, 24 months, UNSECURED SENIOR, outside horizon:
+    balloon 300, resources 120+48-10-90=68, applied 68, need 232, cover 0.2267
+ totals: principal 400, payable 390, applied 158, need 232, after horizon 300,
+ payable/EBITDA 4.875, need/EBITDA 2.9, added interest 390*50/10000=1.95, pro forma 11.95,
+ cover 8.0, pro forma cover 80/11.95=6.6946, junior claims 400, shares 0.25 / 0.75.
+months_from: 31 Dec 2025 -> 30 Jun 2026 is 6; 31 Jan -> 28 Feb is 1; same day 0; 31 Jan -> 30 Mar is 1.
+Missing stays missing: a missing cash operand makes base a Gap, not 0.
+Exit 0 when current code agrees (it does).
+"""
+
+import sys
+from datetime import date
+from decimal import Decimal as D
+
+from deploy_workflow.owners import cp3c as c
+
+bad = []
+
+
+def chk(name, got, want):
+    if got != want:
+        bad.append(f"{name}: got {got!r} want {want!r}")
+
+
+chk("m 31Dec-30Jun", c.months_from(date(2025, 12, 31), date(2026, 6, 30)), 6)
+chk("m 31Jan-28Feb", c.months_from(date(2026, 1, 31), date(2026, 2, 28)), 1)
+chk("m same day", c.months_from(date(2026, 1, 15), date(2026, 1, 15)), 0)
+chk("m 31Jan-30Mar", c.months_from(date(2026, 1, 31), date(2026, 3, 30)), 1)
+chk("m 15Jan-14Feb", c.months_from(date(2026, 1, 15), date(2026, 2, 14)), 0)
+
+K = {k: "known" for k in ("cash", "undrawn_revolver", "run_rate_annual", "minimum_cash",
+                          "adjusted_ebitda", "cash_interest_paid")}
+
+
+def facs():
+    return (
+        c.FacilityOperand("F1", D(100), date(2027, 6, 30), 12, True, D(10), "SECURED", "SENIOR"),
+        c.FacilityOperand("F2", D(300), date(2028, 6, 30), 24, False, D(0), "UNSECURED", "SENIOR"),
+    )
+
+
+def ops(**kw):
+    base = dict(cash=D(100), undrawn_revolver=D(50), run_rate_annual=D(24), minimum_cash=D(30),
+                adjusted_ebitda=D(80), cash_interest_paid=D(10), facilities=facs(), statuses=K)
+    base.update(kw)
+    return c.Operands(**base)
+
+
+r = c.compose_refinancing(operands=ops(), step_up_bps=50)
+chk("base", r.base_resources, D(120))
+m1, m2 = r.maturities
+chk("F1 payable", m1.principal_payable, D(90))
+chk("F1 resources", m1.resources, D(134))
+chk("F1 applied", m1.applied, D(90))
+chk("F1 cover", m1.cover, D("1.0000"))
+chk("F2 resources", m2.resources, D(68))
+chk("F2 applied", m2.applied, D(68))
+chk("F2 need", m2.need, D(232))
+chk("F2 cover", m2.cover, D("0.2267"))
+chk("total principal", r.total_principal, D(400))
+chk("payable", r.total_principal_payable, D(390))
+chk("applied", r.total_applied, D(158))
+chk("need", r.total_need, D(232))
+chk("after horizon", r.principal_after_horizon, D(300))
+chk("payable/ebitda", r.payable_over_ebitda, D("4.8750"))
+chk("need/ebitda", r.need_over_ebitda, D("2.9000"))
+chk("added interest", r.added_interest, D("1.95"))
+chk("pro forma", r.pro_forma_interest, D("11.95"))
+chk("cover", r.interest_cover, D("8.0000"))
+chk("pf cover", r.pro_forma_interest_cover, D("6.6946"))
+chk("junior", r.junior_claims, D(400))
+chk("shares", [x.share for x in r.creditors], [D("0.2500"), D("0.7500")])
+chk("claims ahead", [x.claims_at_or_ahead for x in r.creditors], [D(100), D(400)])
+chk("nearest", r.nearest_maturity, date(2027, 6, 30))
+# a missing cash is a Gap, never 0, and it propagates to the totals that need it
+g = c.compose_refinancing(operands=ops(cash=None), step_up_bps=50)
+chk("missing cash base is Gap", isinstance(g.base_resources, c.Gap), True)
+chk("missing cash need is Gap", isinstance(g.total_need, c.Gap), True)
+chk("missing cash leaves payable", g.total_principal_payable, D(390))
+# unassessed step-up is a Gap, never 0 bps
+u = c.compose_refinancing(operands=ops(), step_up_bps=None)
+chk("no step-up added", isinstance(u.added_interest, c.Gap), True)
+# zero interest paid and a positive-sign paid: not meaningful, not a cover
+z = c.compose_refinancing(operands=ops(cash_interest_paid=D(0)), step_up_bps=50)
+chk("zero interest cover not a number", isinstance(z.interest_cover, c.Gap), True)
+neg = c.compose_refinancing(operands=ops(cash_interest_paid=D(-5)), step_up_bps=50)
+chk("negative paid pro forma gap", isinstance(neg.pro_forma_interest, c.Gap), True)
+# EBITDA exactly 0: ratios over it are not meaningful
+e = c.compose_refinancing(operands=ops(adjusted_ebitda=D(0)), step_up_bps=50)
+chk("zero ebitda ratio gap", isinstance(e.payable_over_ebitda, c.Gap), True)
+for b in bad:
+    print("FAIL", b)
+print("cp3c compose:", "defects" if bad else "agrees with hand-computed expectations (no test pins it)")
+sys.exit(1 if bad else 0)
