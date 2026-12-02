@@ -1,0 +1,32 @@
+"""CP-3C's figure-free guard is `\\d` (decimal digits only); CP-3D's is `str.isnumeric()`. Numeric
+characters outside Nd (fractions, superscripts, Roman-numeral glyphs) are refused by CP-3D but
+carry a figure into CP-3C analyst text."""
+import json
+import sys
+from datetime import date
+
+from deploy_workflow.owners.cp3c import KINDS, _parsed, submission_issues
+from deploy_workflow.owners.cp3d import MarketContext, _Issues
+
+def cp3c_refuses(text):
+    path = lambda k: dict(kind=k, feasibility="Medium", category="Analyst Interpretation",
+                          text="ok", credit_implication="ok", basis_refs=["f1"], limitation=None)
+    doc = dict(repricing=dict(bps=5, rationale=text), repricing_absence=None,
+               paths=[path(k) for k in KINDS])
+    s, shape = _parsed(json.dumps(doc))
+    assert s is not None, shape
+    return any("figure" in i for i in submission_issues(submission=s, offered={"f1": "x"}))
+
+ctx = MarketContext(pages={}, names={}, third_party=frozenset(), published={},
+                    run_as_of=date(2026, 1, 1), context_quote_rows={})
+def cp3d_refuses(text):
+    o = _Issues(ctx); o.digit_free("t", text); return bool(o.items)
+
+bad = 0
+for text in ["margin up ½ point", "step-up of ²", "level Ⅷ tranche"]:
+    a, b = cp3c_refuses(text), cp3d_refuses(text)
+    print(f"{text!r}: cp3c refused={a} cp3d refused={b}")
+    bad += (b and not a)
+assert cp3c_refuses("step 12 up") and cp3d_refuses("step 12 up")
+print(f"expected both modules to refuse the same numeric text; {bad} cp3c gaps")
+sys.exit(1 if bad else 0)

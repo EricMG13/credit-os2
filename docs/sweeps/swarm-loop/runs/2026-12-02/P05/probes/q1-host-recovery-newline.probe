@@ -1,0 +1,25 @@
+"""CP-3D recovery.percent_text '50\\n' is accepted: the numeral regex ends in `$`, which matches
+before a trailing newline, so a malformed numeral passes the validator as a value."""
+import sys
+from datetime import date
+
+from deploy_workflow.owners.cp3d import (
+    MarketContext, MarketImpliedSubmission, Instrument, QuoteRef, Terms, MaturityTerm, MarginTerm,
+    AmortisationTerm, ReferenceRate, Recovery, Summary, Absence, submission_issues,
+)
+
+ctx = MarketContext(pages={}, names={}, third_party=frozenset(), published={},
+                    run_as_of=date(2026, 1, 1), context_quote_rows={})
+q = QuoteRef(source_id="s1", locator="p1", quote="x")
+absent = Absence(reason="none stated", follow_up="ask")
+def issues(pt):
+    sub = MarketImpliedSubmission(
+        instrument=Instrument(name="n", quote=q), observations=(), market_absence=absent,
+        terms=Terms(maturity=MaturityTerm(absence=absent), margin=MarginTerm(absence=absent),
+                    amortisation=AmortisationTerm(absence=absent),
+                    reference_rate=ReferenceRate(name="r", quote=q, absence=absent)),
+        recovery=Recovery(percent_text=pt, rationale="judgement"), summary=Summary(text="s"))
+    return [i for i in submission_issues(submission=sub, context=ctx) if i.startswith("recovery")]
+clean, dirty = issues("50"), issues("50\n")
+print(f"expected a recovery refusal for '50\\n' (a numeral has no trailing newline); actual {dirty}; control '50' {clean}")
+sys.exit(0 if dirty else 1)

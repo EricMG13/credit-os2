@@ -1,0 +1,25 @@
+import sys
+from deploy_workflow.owners import cp3c, cp4c
+
+cases = [
+    "headroom is sufficient",
+    "headroom is\nsufficient",
+    "headroom  is sufficient",
+    "The issuer will  refinance the notes",
+    "The issuer will\trefinance the notes",
+    "refinancing is\ncertain",
+    "the borrower will\ndefault",
+]
+bad = []
+for t in cases:
+    hits = [i for i in cp3c.prohibited_conclusions("p", t) if "prohibited conclusion" in i]
+    print(repr(t), "->", len(hits))
+    if not hits:
+        bad.append(t)
+for t in ["recovery is assured", "recovery is\nassured", "recovery  is assured"]:
+    n = len(cp4c.guard_issues("p", t))
+    print("cp4c", repr(t), "->", n)
+    if not n:
+        bad.append("cp4c:" + t)
+print("unflagged:", len(bad), "of", len(cases) + 3, "(expected: every variant flagged like the single-space one)")
+sys.exit(1 if bad else 0)

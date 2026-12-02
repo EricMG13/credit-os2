@@ -1,0 +1,29 @@
+"""CP-4C: a cited balance-sheet cell with more than 38 significant digits passes the claim
+validator (`_source_row_issues` returns no issue), then the waterfall raises a bare ValueError, so
+the submission is neither refused with an issue line nor composed."""
+import sys
+from decimal import Decimal
+
+from deploy_vii.business_context import Quote
+from deploy_workflow.owners import cp4c
+from deploy_workflow.owners.period_basis import DEFAULT_BASIS
+
+col = DEFAULT_BASIS.bs_column
+big = "1234567890" * 4  # 40 significant digits (millions)
+page = ("X\nIFRS; USD; amounts in millions.\nBALANCE SHEET\n"
+        f"Period end  Opening 2024-12-31  {col}\nTrade payables  17000  {big}")
+claim = cp4c.ClaimClass(class_id="c02", name="Trade", kind="unsecured_trade", rank="2",
+    amount_source="source_row", amount_quote=Quote(source_id="financial", locator="page:4", quote="Trade payables"),
+    period_column=col, support=(), rationale="r", category="Documentary Fact", limitation=None)
+issues = cp4c._source_row_issues(0, claim, {("financial", "page:4"): page}, DEFAULT_BASIS)
+print("claim validator issues:", issues)
+amount = cp4c._row_amount(page, "Trade payables", col)
+try:
+    cp4c.waterfall(classes=[cp4c.ClassClaim("c02", "Trade", 2, cp4c.Val(amount))],
+                   enterprise_value=cp4c.Val(Decimal(500)))
+    crashed = None
+except Exception as e:  # probe: report the exception type
+    crashed = f"{type(e).__name__}: {str(e)[:90]}"
+print("waterfall:", crashed)
+# expected: the validator refuses the cell with an issue line, so the waterfall is never reached
+sys.exit(1 if (not issues and crashed) else 0)

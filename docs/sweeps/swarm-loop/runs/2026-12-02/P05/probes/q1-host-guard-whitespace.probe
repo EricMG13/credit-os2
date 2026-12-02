@@ -1,0 +1,28 @@
+"""CP-3C prohibited_conclusions and CP-4C guard_issues match multi-word phrases with a literal
+single space (re.escape), so a doubled space, newline, tab or NBSP inside the phrase passes."""
+import sys
+
+from deploy_workflow.owners.cp3c import prohibited_conclusions
+from deploy_workflow.owners.cp4c import guard_issues
+
+CONTROLS = [
+    ("cp3c", prohibited_conclusions, "the borrower will default"),
+    ("cp4c", guard_issues, "a probability weighted outcome"),
+]
+VARIANTS = [
+    ("cp3c", prohibited_conclusions, "the borrower will\ndefault"),
+    ("cp3c", prohibited_conclusions, "the borrower will  default"),
+    ("cp3c", prohibited_conclusions, "the borrower will\u00a0default"),
+    ("cp3c", prohibited_conclusions, "refinancing is\nassured"),
+    ("cp4c", guard_issues, "a probability\nweighted outcome"),
+    ("cp4c", guard_issues, "an expected\u00a0value of the claim"),
+]
+for mod, fn, text in CONTROLS:
+    assert fn("x", text), f"control not refused: {mod} {text!r}"
+bad = 0
+for mod, fn, text in VARIANTS:
+    caught = bool(fn("x", text))
+    print(f"{mod} {text!r}: refused={caught}")
+    bad += not caught
+print(f"expected all {len(VARIANTS)} whitespace variants refused; {bad} slipped through")
+sys.exit(1 if bad else 0)
