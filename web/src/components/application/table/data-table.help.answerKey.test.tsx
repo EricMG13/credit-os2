@@ -50,6 +50,9 @@ it("shows the help as a tooltip when the heading is hovered", async () => {
   draw([nameColumn, levColumn]);
   const header = screen.getByRole("columnheader", { name: "Net leverage" });
   await act(async () => {
+    // Controller amendment: a browser sends pointermove before pointerenter, which sets
+    // react-aria's pointer modality; without it no react-aria hover opens in jsdom.
+    fireEvent.pointerMove(header, { pointerType: "mouse" });
     fireEvent.pointerEnter(header, { pointerType: "mouse" });
     fireEvent.mouseEnter(header);
     fireEvent.mouseMove(header);
