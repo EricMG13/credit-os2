@@ -264,7 +264,7 @@ describe("R16-16: a Δ is computed from two figures, which it names", () => {
       fact("a", REVENUE, "120", "US$m", "FY2024"),
     ]);
     const shown = shownIn(data, must(rowsFor(data)[0]), columnOf(data, `delta:${REVENUE}`));
-    expect(shown.computedFrom).toBe("computed from FY2024 $120m and FY2023 $100m");
+    expect(shown.computedFrom).toBe("computed from FY24 $120m and FY23 $100m");
   });
 
   it("names the figures a multiple's change used", () => {
@@ -273,7 +273,7 @@ describe("R16-16: a Δ is computed from two figures, which it names", () => {
       fact("a", NET, "4.50", "x", "FY2024"),
     ]);
     const shown = shownIn(data, must(rowsFor(data)[0]), columnOf(data, `delta:${NET}`));
-    expect(shown.computedFrom).toBe("computed from FY2024 4.50x and FY2023 5.00x");
+    expect(shown.computedFrom).toBe("computed from FY24 4.50x and FY23 5.00x");
   });
 
   it("names nothing where there is no Δ", () => {

@@ -908,7 +908,7 @@ describe("R16-15/16: a Δ cell is computed from named figures and its column sor
     const cell = cellsOf(row)[
       headers.findIndex((item) => item.startsWith("Δ Net lev YoY"))
     ] as HTMLElement;
-    const words = "computed from FY2024 4.50x and FY2023 5.00x";
+    const words = "computed from FY24 4.50x and FY23 5.00x";
     expect(cell.querySelector("[title]")?.getAttribute("title")).toContain(words);
     expect(cell.textContent).toContain(words);
     expect(within(cell).getByText(/^c$/, { selector: "sup" })).toBeTruthy();
