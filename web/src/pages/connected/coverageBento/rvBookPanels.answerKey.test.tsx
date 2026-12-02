@@ -8,9 +8,9 @@
 // (web/src/utils/displayNumber.ts:36-54) from the CSV cell the fixture block copies:
 //   tests/fixtures/market-data/index-statistics.csv:2-5, telecoms-ratings-average.csv:2-10.
 // Units are RV_UNITS (3.3): "YTM"/"Mid YTM" are %, "3Y DM"/"Mid 3Y DM" are bps; % keeps one place and bps
-// none (displayNumber.ts:9-13), a negative is in parentheses (S6-Q28), a grouped thousand has a comma.
+// none (displayNumber.ts:13-18), a negative is in parentheses (S6-Q28), a grouped thousand has a comma.
 // Not keyed: the Maturity cell's notation (3.6 does not say how a card draws a date token), the
-// trace button and the default block (page-level, Coverage.bento K4-14).
+// trace button and the default block (page-level, Coverage.bento K4-15).
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { IndexStatisticsPanel, SectorAveragesPanel } from "./RvBookPanelViews";
 import type { RvBlock } from "../coverage/rvReply";
@@ -255,7 +255,7 @@ describe("Index statistics: tokens in, DataTable out", () => {
       expect(container.textContent).not.toContain("index-statistics");
       const [table] = tablesNamed("Index statistics");
       if (!table) throw new Error("no table");
-      // C3-Q6: the file's mark is one per card (K4-14 counts it on the page), never beside a value.
+      // C3-Q6: the file's mark is one per card (K4-15 counts it on the page), never beside a value.
       expect(table.querySelectorAll(`[title="${STALE_TITLE}"]`)).toHaveLength(0);
       unmount();
     }
@@ -328,7 +328,7 @@ describe("Sector averages: tokens in, DataTable out, one block shown", () => {
     expect(cellAt(table, "Ba2", "Δ 1M")).toBe("(0.31)");
     expect(cellAt(table, "Ba2", "Mid YTM")).toBe("6.1%");
     expect(cellAt(table, "Ba2", "Mid 3Y DM")).toBe("209bps");
-    // Rounded for display as the grid does (displayNumber.ts:9-13): 240.67 -> 241bps; 6.72 -> 6.7%.
+    // Rounded for display as the grid does (displayNumber.ts:13-18): 240.67 -> 241bps; 6.72 -> 6.7%.
     expect(cellAt(table, "Ba3", "Mid 3Y DM")).toBe("241bps");
     expect(cellAt(table, "B1", "Mid YTM")).toBe("6.7%");
     expect(cellAt(table, "B2", "# Issuers")).toBe("11");
@@ -429,7 +429,7 @@ describe("Sector averages: tokens in, DataTable out, one block shown", () => {
     });
   });
 
-  it("no mark beside a cell, stale or not (C3-Q6: the file's mark is one per card, counted at K4-14)", () => {
+  it("no mark beside a cell, stale or not (C3-Q6: the file's mark is one per card, counted at K4-15)", () => {
     for (const stale of [false, true]) {
       const block = { ...UNMAPPED, stale };
       const { unmount } = draw({ blocks: [block], chosen: block.id });
