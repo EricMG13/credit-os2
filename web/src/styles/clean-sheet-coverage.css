@@ -19,6 +19,7 @@
   .cs-cov-select,
   .cs-cov-field select {
     @apply min-h-8 rounded-ds-sm border border-border-control bg-surface-card px-2 text-small text-text-primary placeholder:text-text-tertiary;
+    max-width: 100%;
   }
 
   .cs-cov-save button {
@@ -41,7 +42,7 @@
   }
 
   .cs-cov-field {
-    @apply flex flex-col gap-1 text-caption text-text-small-strong;
+    @apply flex min-w-0 flex-col gap-1 text-caption text-text-small-strong;
   }
 
   .cs-cov-chooser {

@@ -105,3 +105,12 @@ describe("S6-B7 H2: the Trend multiples fit a narrow card", () => {
     );
   });
 });
+
+describe("S6-B7 M2: a field's select never outgrows a narrow side card", () => {
+  it("the field may shrink and its select is at most the field's width", () => {
+    // Pinned rail at 1024 px leaves a 206 px side-card body; the select's own width (223 px) made the card's
+    // unnamed content scroller scroll sideways (check-render "scroll box not focusable or not named").
+    expect(rules(".cs-cov-field")).toMatch(/min-w-0|min-width:\s*0/u);
+    expect(rules(".cs-cov-field select")).toMatch(/max-width:\s*100%/u);
+  });
+});
