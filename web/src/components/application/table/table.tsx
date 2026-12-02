@@ -113,7 +113,7 @@ const TableHead = ({ className, label, numeric, help, children, ...props }: Tabl
           ? undefined
           : (columnProps) => (
               <Tooltip title={help}>
-                // Known dev warning: react-aria's `Focusable` warns about a columnheader; accepted.
+                {/* Known dev warning: react-aria's `Focusable` warns about a columnheader; accepted. */}
                 <AriaFocusable>
                   <th
                     {...(columnProps as ComponentPropsWithRef<"th">)}
