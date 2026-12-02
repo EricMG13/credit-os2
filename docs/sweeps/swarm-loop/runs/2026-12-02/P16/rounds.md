@@ -8,3 +8,7 @@
 | quality | 4 | Data and ordering, Operations, Test strength | 11 (q4ops 1, q4data 3, q4test 7 Info probes) | 4 root causes (H2, H3, H4, H5 partial) | 5 rows (Q23-Q27) | 2 q4test parts (six-issuers, category format char: killed by existing tests) | 0 | 0 | 1 (Q23) | 2026-12-02T21:27:13Z | 2026-12-02T22:09Z | 3 mx-feature finders, 1 mx-precise validator |
 
 Quality find loop stopped at the round cap (round 4 still produced new valid rows). Per contract: fix and regress the validated High and Medium only (Q11, Q22), then report the kind Blocked (round cap).
+| refactoring | 1 | Ledger reconciliation, Defects, Duplicated truth, Dead and unreachable | 4 (r1ledger 0, r1defect 2, r1dup 1, r1dead 1) | 2 (Q30, Q31) + 1 cross-section found by validator (Q29) | 5 rows (Q28-Q32) | 0 | 0 | 1 (Q29) | 2 (Q28, Q32) | 2026-12-02T22:26:07Z | 2026-12-02T22:45Z | 4 mx-feature finders, 1 mx-precise validator |
+| refactoring | 2 | Complexity, Boundaries (only lenses not run in round 1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2026-12-02T22:38Z | 2026-12-02T22:41Z | 2 mx-feature finders (no validator: nothing returned) |
+
+Refactoring find loop broke after round 2: new = 0 and every lens has run. Measurements: ruff-gate on OWNED all pass (max-complexity 15); jscpd threshold 3: 0 clones (min-tokens 30/min-lines 4: 10 boilerplate clones, 57 lines); lint-imports 5 contracts kept; quality_gate imports 0.
