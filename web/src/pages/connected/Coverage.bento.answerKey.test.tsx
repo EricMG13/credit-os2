@@ -22,6 +22,8 @@ configure({ asyncUtilTimeout: 4000 });
 
 // replyFixture.ts:5 (not exported)
 const COVER = "cp-1/coverage-data/interest-cover";
+const GROSS = "cp-1/coverage-data/gross-leverage"; // plan §3.1
+const SECURED = "cp-1/coverage-data/secured-leverage"; // plan §3.1
 
 const NEVER = /\b(score|weight|cheap|rich|attractive|improving|deteriorating|recommendation)s?\b/i;
 const TEMPERATURE_WORD = /\b(warm|hot)\b/i;
@@ -280,7 +282,7 @@ describe("K4-8: a saved screen changes neither the layout nor the depth (brief)"
     for (const group of screen.getAllByRole("radiogroup", { name: / depth$/ })) {
       expect(within(group).getByRole("radio", { name: "Compact" })).toBeChecked();
     }
-    expect(headings()).toEqual(["Issuer", "Index rtg", "3Y DM"]);
+    expect(headings()).toEqual(["Issuer", "Composite rating", "3Y DM"]);
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Stressed" })).toHaveAttribute(
         "aria-pressed",
@@ -301,7 +303,7 @@ describe("K4-8: a saved screen changes neither the layout nor the depth (brief)"
 });
 
 describe("K4-9: saving writes the view the service still requires (S6-Q19)", () => {
-  it("posts view grid, the group and the nine default columns", async () => {
+  it("posts view grid, the group and the thirteen default columns (plan §3.1)", async () => {
     const { posts } = await page();
     fireEvent.change(screen.getByRole("textbox", { name: "Name for this screen" }), {
       target: { value: "Mine" },
@@ -313,16 +315,20 @@ describe("K4-9: saving writes the view the service still requires (S6-Q19)", () 
     const saved = posts[0]?.body as { view: string; periodGroup: string | null; columns: string[] };
     expect(saved.view).toBe("grid");
     expect(saved.periodGroup).toBe("FY/2024-Q3");
-    // model.ts:305-315 (re-keyed at T4b / L-S4b1)
+    // plan §3.1 DEFAULT_COLUMNS, in order (re-keyed at C1a)
     expect(saved.columns).toEqual([
       "issuer",
-      "rating",
       "sector",
+      "rating",
       "mkt:dm",
       `fact:${NET}`,
-      `fact:${COVER}`,
-      "liquidity",
       `delta:${NET}`,
+      `fact:${GROSS}`,
+      `delta:${GROSS}`,
+      `fact:${SECURED}`,
+      `delta:${SECURED}`,
+      `fact:${COVER}`,
+      `delta:${COVER}`,
       "news",
     ]);
   });
