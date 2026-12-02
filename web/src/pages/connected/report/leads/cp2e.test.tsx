@@ -241,7 +241,7 @@ it("draws the rate-shock grid first when the handoff carries it, its two steps a
   expect(regionNamed("Hedge terms")).toBeVisible(); // G-6
 });
 
-it("gives the module's own FX limitation as the foreign-share gap", () => {
+it("draws no foreign-currency share card for the module's own FX limitation", () => {
   const made = entry(
     "CP-2E",
     [],
@@ -283,8 +283,8 @@ it("gives the module's own FX limitation as the foreign-share gap", () => {
     ],
   );
   render(macroPage(made));
-  const share = regionNamed(TITLES[4]); // G-6
-  expect(within(share).getByText("Currency split by entity was not disclosed.")).toBeVisible();
+  // G-5, G-14: no figure written, so no card; the limitation travels by the unfilled-slot path.
+  expect(screen.queryByRole("region", { name: TITLES[4] })).toBeNull(); // G-5, G-14
   // G-6: the rate sensitivity slot read nothing, so it draws no card.
   expect(screen.queryByRole("region", { name: "Rate sensitivity" })).toBeNull(); // G-6
 });
@@ -450,7 +450,7 @@ it("draws no foreign share card when no share or limitation was supplied", () =>
 
 // Verbatim from the replayed TDG handoff's Gaps table (four columns, no FX register label); the
 // hedge register is a minimal stand-in only so that the page has a register to draw.
-it("gives the module's own gap about currency as the foreign-share gap, found by its words", () => {
+it("draws no foreign-currency share card for the module's own currency gap, found by its words", () => {
   const made = entry(
     "CP-2E",
     [],
@@ -526,29 +526,17 @@ it("gives the module's own gap about currency as the foreign-share gap, found by
     ],
   );
   render(macroPage(made));
-  const share = regionNamed(TITLES[4]); // G-6
-  expect(
-    within(share).getByText(
-      "Invoicing currency of foreign-customer sales, cost currency split and cash by jurisdiction not stated",
-    ),
-  ).toBeVisible();
-  expect(share.textContent).not.toContain("could not read");
+  expect(screen.queryByRole("region", { name: TITLES[4] })).toBeNull(); // G-5, G-14
 });
 
 // The whole replayed TDG CP-2E handoff, verbatim (fixtures/cp2e_tdg_replay.md).
-it("shows the replayed handoff's own currency gap as the foreign share", () => {
+it("draws no foreign-currency share card for the replayed handoff's own currency gap", () => {
   const whole = fixtureEntry(
     "CP-2E",
     path.resolve(import.meta.dirname, "fixtures", "cp2e_tdg_replay.md"),
   );
   render(macroPage(whole));
-  const share = regionNamed(TITLES[4]); // G-6
-  expect(
-    within(share).getByText(
-      "Invoicing currency of foreign-customer sales, cost currency split and cash by jurisdiction not stated",
-    ),
-  ).toBeVisible();
-  expect(share.textContent).not.toContain("could not read");
+  expect(screen.queryByRole("region", { name: TITLES[4] })).toBeNull(); // G-5, G-14
 });
 
 it("keeps repeated basis-point shocks as dated cases with exact row traces", () => {
