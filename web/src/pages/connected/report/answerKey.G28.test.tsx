@@ -65,9 +65,10 @@ describe.each([
   ["Financial foundation", "CP-1"],
   ["Earnings changes", "CP-1B"],
 ] as const)("G-28 change badges on %s", (title, id) => {
-  waitsForS2(id)("G-28 change badges read YoY", () => {
-    // L-S2b
+  it("G-28 change badges read YoY", () => {
     renderModulePage(id, title, northbridge(id));
-    expect(screen.getAllByText("YoY").length).toBeGreaterThan(0);
+    // A change badge names its comparator after the change ("+0.80x YoY"); C-S3-6 removed the
+    // free-standing caption, so the key matches the badge text, not a lone "YoY" element.
+    expect(screen.getAllByText(/\sYoY$/).length).toBeGreaterThan(0);
   });
 });
