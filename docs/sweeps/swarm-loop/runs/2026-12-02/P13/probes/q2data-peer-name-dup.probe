@@ -1,0 +1,51 @@
+"""q2data: the CP-DR review (peers.peer_issues, run by research_issues) accepts a peer pack in which
+two TDR.4 candidates share one name. peers.peer_sheet then returns PackUnusable ("TDR.4: two peers
+share one name") and CP-1C raises PeerPackRefused for the whole pack (owners/cp1c.py:2815). The owner's
+fence check (owners/cpdr.py _research_texts) covers pipes and line breaks only, so nothing tells the
+model to rename a peer at the CP-DR step where the duplicate is written. Offline, pure. Exit non-zero
+while the defect exists. Oracle: code-only (the sheet's own refusal is the inconsistency)."""
+import hashlib
+import sys
+from datetime import date
+
+from deploy_vii.contracts import Citation, Module, Source, Span
+from deploy_workflow.research.contracts import Anchor, EvidenceItem, ResearchBrief, ResearchQuestion
+from deploy_workflow.research.peers import (
+    CandidatePeer, PackUnusable, PeerPack, _sheet, compose_peer_tables, peer_issues,
+)
+
+text = "Alpha Co and Beta Co are listed peers."
+sha = hashlib.sha256(text.encode()).hexdigest()
+source = Source(source_id="ev-1", name="ev-1", status="ready", sha256=sha, media_type="text/plain",
+                spans=(Span(locator="line:1", text=text),))
+item = EvidenceItem(item_id="ev-1", origin="supplied", sha256=sha, locator="a.txt",
+                    published=date(2024, 1, 1), family="Outlet")
+h = "a" * 64
+brief = ResearchBrief.build(
+    issuer_id="iss", run_id="r1", as_of=date(2024, 9, 30), cutoff=date(2024, 9, 30),
+    questions=[ResearchQuestion(question_id="q0", text="a question", kind="custom",
+                                receivers=("CP-1C", "CP-2"))],
+    anchor=Anchor(cp0_sha256=h, cp1_sha256=h), peer_pack=True)
+
+
+def cite(quote):
+    return Citation(source_id="ev-1", source_sha256=sha, locator="line:1", quote=quote)
+
+
+pack = PeerPack(
+    candidates=(
+        CandidatePeer(peer_id="alpha", name="Same Corp", basis_note="listed peer", citation=cite("Alpha Co")),
+        CandidatePeer(peer_id="beta", name="Same Corp", basis_note="listed peer", citation=cite("Beta Co")),
+    ),
+    observations=(), figures=())
+review = [str(i) for i in peer_issues(pack, brief, [item], [source])]
+composed = compose_peer_tables(pack, {"ev-1": item}, date(2024, 9, 30))
+basis = type("Basis", (), {"currency": "USD"})()  # _sheet reads only .currency before the refusal
+try:
+    sheet = _sheet(Module.model_construct(facts=composed.facts), basis, None)
+    outcome = "usable"
+except Exception as error:  # peers._Unusable (internal): peer_sheet turns it into PackUnusable
+    outcome = f"PackUnusable: {error}"
+print("actual: review issues =", review, "; sheet =", outcome)
+print("expected: review reports the repeated peer name (so the model can repair it) whenever the sheet refuses it")
+sys.exit(1 if (not review and outcome != "usable") else 0)

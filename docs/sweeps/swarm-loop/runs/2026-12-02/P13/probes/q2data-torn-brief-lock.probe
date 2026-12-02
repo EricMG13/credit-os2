@@ -1,0 +1,46 @@
+"""q2data: write_locked_brief is not atomic. A write cut off part-way (disk full, kill) leaves a torn
+research/brief.json; the file then exists, so a retry is refused ("already locked") and the owner's
+_lock path (owners/cpdr.py) reads it as a hash mismatch: the run cannot continue. Compare plan.py
+_write_json_atomic (temp file + os.replace). Offline, pure, one temp dir. Exit non-zero while the
+defect exists. Feature F05 (brief lock), tests T038-T041 area; oracle: code-only."""
+import sys
+import tempfile
+from datetime import date
+from pathlib import Path
+from unittest import mock
+
+from deploy_workflow.research.brief import TailoredQuestion, lock_brief, load_locked_brief
+from deploy_workflow.research.contracts import Anchor, BriefInvalid
+from deploy_workflow.research.steps import DEFAULT_QUESTIONS
+
+h = "a" * 64
+anchor = Anchor(cp0_sha256=h, cp1_sha256=h)
+tailored = [TailoredQuestion(q, f"Default question {q}", k) for q, k in DEFAULT_QUESTIONS]
+path = Path(tempfile.mkdtemp()) / "research" / "brief.json"
+kwargs = dict(issuer_id="iss", run_id="r1", as_of=date(2024, 9, 30), cutoff=date(2024, 9, 30),
+              context_questions=[], tailored=tailored, anchor=anchor, path=path)
+
+real = Path.write_text
+
+
+def torn(self, data, *args, **kw):  # the process dies after half the bytes reached the file
+    real(self, data[: len(data) // 2], *args, **kw)
+    raise OSError("simulated: write cut off")
+
+
+with mock.patch.object(Path, "write_text", torn):
+    try:
+        lock_brief(**kwargs)
+    except OSError as error:
+        print("first lock interrupted:", error)
+
+leftover = path.exists()
+retry = "ok"
+try:
+    brief = lock_brief(**kwargs)
+    load_locked_brief(path, brief.brief_sha256)
+except BriefInvalid as error:
+    retry = f"BriefInvalid: {error}"
+print("actual: torn brief.json left on disk =", leftover, "; retry after interruption =", retry)
+print("expected: no half-written brief.json after an interrupted write (absent or complete); retry = ok")
+sys.exit(1 if (leftover or retry != "ok") else 0)
