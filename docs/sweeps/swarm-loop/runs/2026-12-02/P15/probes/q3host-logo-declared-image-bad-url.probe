@@ -1,0 +1,78 @@
+# --- P15 offline preamble (paste verbatim at the top of every .probe) ---
+import os, socket, sys, tempfile
+from pathlib import Path
+REPO = Path(__file__).resolve().parents[7]  # RUN/probes -> repo root
+sys.path[:0] = [str(REPO / "tests"), str(REPO / "src")]
+for _k in [k for k in os.environ if "TOKEN" in k or "KEY" in k or k.startswith("COPILOT") or k == "CREDIT_OS_SIGNAL_AI"]:
+    del os.environ[_k]
+_TMP = Path(tempfile.mkdtemp(prefix="p15probe-"))
+os.environ["HOME"] = str(_TMP / "home")
+_LOOP = {"127.0.0.1", "::1", "localhost", "0.0.0.0", "::", "", None}
+_real_gai, _real_conn = socket.getaddrinfo, socket.socket.connect
+def _guard_violation(what):
+    sys.stderr.write(f"PROBE-GUARD: {what}\n"); os._exit(99)  # 99 = probe defect, never a finding
+def _gai(host, *a, **k):
+    if host not in _LOOP:
+        try: _real_gai(host, None, flags=socket.AI_NUMERICHOST)
+        except Exception: _guard_violation(f"lookup {host!r}")
+    return _real_gai(host, *a, **k)
+def _conn(self, addr, *a, **k):
+    if isinstance(addr, tuple) and addr[0] not in _LOOP: _guard_violation(f"connect {addr[0]!r}")
+    return _real_conn(self, addr, *a, **k)
+socket.getaddrinfo, socket.socket.connect = _gai, _conn
+from deploy_workflow.model import copilot_adapter as _ca
+_built = _ca.CopilotAdapter.__init__
+def _adapter_guard(self, *a, **k):
+    f = k.get("client_factory")
+    if f is None or f is _ca.real_client: _guard_violation("live Copilot adapter built")
+    _built(self, *a, **k)
+_ca.CopilotAdapter.__init__ = _adapter_guard
+# use tests/signal_ai_fakes.py (FakeModel, ENV, write_ruling) for any AI call; all stores under _TMP
+# --- end preamble ---
+
+# Finding: a feed that declares a malformed image address (https://[::1) makes logos.fetch_one raise
+# ValueError from address() (outside its try), so the pass aborts, nothing is recorded for that
+# source (it stays "never tried", first in the due order) and every later source is starved.
+from datetime import UTC, datetime
+from signal_ai_fakes import ENV  # noqa: F401  (tests/ on path; no AI call is made here)
+from deploy_workflow.signal import feeds, logos, store
+from deploy_workflow.signal.fetch import Fetched
+
+_root = _TMP / "store"
+_root.mkdir()
+db = store.open_db(_root)
+NOW = datetime(2026, 12, 2, 8, 0, tzinfo=UTC)
+bad = store.propose_source(db, "Bad feed", "news", "https://bad.example/feed", "Mara L")
+good = store.propose_source(db, "Good feed", "news", "https://good.example/feed", "Mara L")
+store.set_source_state(db, bad, "approved")
+store.set_source_state(db, good, "approved")
+# the declared image reaches the store exactly as ingest does it: feeds.parse, then note_declared
+rss = (b"<rss version='2.0'><channel><title>t</title><image><url>https://[::1</url></image>"
+       b"</channel></rss>")
+declared = feeds.parse(rss).image
+assert declared == "https://[::1", declared
+logos.note_declared(db, bad, declared)
+
+PNG = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + (16).to_bytes(4, "big") + (16).to_bytes(4, "big")
+       + b"\x08\x06\x00\x00\x00" + b"\x00" * 30)
+asked = []
+def fake(url):
+    asked.append(url)
+    return Fetched(PNG, None, None)
+
+problems = []
+try:
+    out = logos.run_due(db, NOW, fake)
+except Exception as error:  # the defect: the whole pass raises
+    out = None
+    problems.append(f"run_due raised {type(error).__name__}: {error}")
+held = logos.delivered_bytes(db, good)
+if held is None:
+    problems.append("the good source got no logo (starved by the bad one); asked=" + repr(asked))
+row = db.execute("SELECT fetched_at, note FROM source_logos WHERE source_id=?", (bad,)).fetchone()
+if row is None or row["fetched_at"] is None:
+    problems.append("nothing recorded for the bad source: it is retried every tick, never 'a day after a failure'")
+print("expected: the bad source gets a failure note (retry after a day) and the good source's logo is fetched; no exception")
+print("actual:", problems or "as expected")
+db.close()
+sys.exit(1 if problems else 0)

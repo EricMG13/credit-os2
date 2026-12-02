@@ -1,0 +1,59 @@
+# --- P15 offline preamble (paste verbatim at the top of every .probe) ---
+import os, socket, sys, tempfile
+from pathlib import Path
+REPO = Path(__file__).resolve().parents[7]  # RUN/probes -> repo root
+sys.path[:0] = [str(REPO / "tests"), str(REPO / "src")]
+for _k in [k for k in os.environ if "TOKEN" in k or "KEY" in k or k.startswith("COPILOT") or k == "CREDIT_OS_SIGNAL_AI"]:
+    del os.environ[_k]
+_TMP = Path(tempfile.mkdtemp(prefix="p15probe-"))
+os.environ["HOME"] = str(_TMP / "home")
+_LOOP = {"127.0.0.1", "::1", "localhost", "0.0.0.0", "::", "", None}
+_real_gai, _real_conn = socket.getaddrinfo, socket.socket.connect
+def _guard_violation(what):
+    sys.stderr.write(f"PROBE-GUARD: {what}\n"); os._exit(99)  # 99 = probe defect, never a finding
+def _gai(host, *a, **k):
+    if host not in _LOOP:
+        try: _real_gai(host, None, flags=socket.AI_NUMERICHOST)
+        except Exception: _guard_violation(f"lookup {host!r}")
+    return _real_gai(host, *a, **k)
+def _conn(self, addr, *a, **k):
+    if isinstance(addr, tuple) and addr[0] not in _LOOP: _guard_violation(f"connect {addr[0]!r}")
+    return _real_conn(self, addr, *a, **k)
+socket.getaddrinfo, socket.socket.connect = _gai, _conn
+from deploy_workflow.model import copilot_adapter as _ca
+_built = _ca.CopilotAdapter.__init__
+def _adapter_guard(self, *a, **k):
+    f = k.get("client_factory")
+    if f is None or f is _ca.real_client: _guard_violation("live Copilot adapter built")
+    _built(self, *a, **k)
+_ca.CopilotAdapter.__init__ = _adapter_guard
+# use tests/signal_ai_fakes.py (FakeModel, ENV, write_ruling) for any AI call; all stores under _TMP
+# --- end preamble ---
+# Finder q3exec / P15: GET /api/logos/<id> answers an unknown source with one fixed body, except
+# when the id has 19+ digits (routing.ID is 1 to 18 digits), which gets the generic body.
+# Oracle: docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md "## 11. Source logos"
+# (per feature F-047): unknown source is 404 {'error': 'no logo for this source'} "with the same body each time".
+sys.path[:0] = [str(REPO)]
+from signal_app import Live
+from deploy_workflow.signal import store
+
+root = _TMP / "root"
+root.mkdir()
+store.open_db(root).close()
+svc = Live(root, signed_in=True)
+try:
+    cookie = "credit_os_session=" + svc.create_account_session("Tobias O", "reader")[1]
+    want = {"error": "no logo for this source"}
+    bad = []
+    for ident in ("5", "999999999999999999", "1000000000000000000", "9223372036854775807"):
+        for tail in ("", "/image"):
+            status, _, body = svc.call("GET", f"/api/logos/{ident}{tail}", cookie=cookie)
+            if (status, body) != (404, want):
+                bad.append((ident + tail, status, body))
+finally:
+    svc.close()
+for item in bad:
+    print("id", item[0], "expected (404,", want, ") actual", item[1:])
+print("DEFECT PRESENT" if bad else "OK")
+sys.stdout.flush()
+os._exit(1 if bad else 0)
