@@ -32,7 +32,14 @@ function data(facts: Fact[], keys: string[]): Coverage {
     columns: [],
     issuers: keys.map(issuer),
     fields: [
-      { id: FIELD, module: "CP-1", group: "Leverage", label: "Net debt / EBITDA", kind: "number", series: "period" },
+      {
+        id: FIELD,
+        module: "CP-1",
+        group: "Leverage",
+        label: "Net debt / EBITDA",
+        kind: "number",
+        series: "period",
+      },
     ],
     facts,
   };
@@ -213,7 +220,11 @@ describe("cohort unit and heading are chosen together", () => {
 
   it("two figures at one period and heading are more than one, in cohort and series", () => {
     const d = data(
-      [fact("a", "FY2025", "5"), fact("a", "FY2025", "50", { unit: "k" }), fact("b", "FY2025", "6")],
+      [
+        fact("a", "FY2025", "5"),
+        fact("a", "FY2025", "50", { unit: "k" }),
+        fact("b", "FY2025", "6"),
+      ],
       ["a", "b"],
     );
     const result = cohort(d, d.issuers, FIELD, "FY2025");
@@ -294,7 +305,11 @@ describe("groupStats follows rule 2 (R15-18)", () => {
     heading,
   });
   it("revenues in US$m, GBPm and EURm give no statistic", () => {
-    const g = groupStats([rev("a", "6585", "US$m"), rev("b", "5000", "GBPm"), rev("c", "7940", "EURm")]);
+    const g = groupStats([
+      rev("a", "6585", "US$m"),
+      rev("b", "5000", "GBPm"),
+      rev("c", "7940", "EURm"),
+    ]);
     expect(g.stats).toBeNull();
     expect(g.out.map((o) => o.reason)).toEqual(["other unit", "other unit"]);
   });
@@ -305,12 +320,25 @@ describe("groupStats follows rule 2 (R15-18)", () => {
       rev("c", "300", "US$m"),
       rev("d", "5000", "GBPm"),
     ]);
-    expect(g.stats).toEqual({ count: 3, min: "100", q1: "100", median: "200", q3: "300", max: "300" });
+    expect(g.stats).toEqual({
+      count: 3,
+      min: "100",
+      q1: "100",
+      median: "200",
+      q3: "300",
+      max: "300",
+    });
     expect(g.out).toEqual([{ issuer: "d", reason: "other unit" }]);
     expect(g.left).toEqual(["d"]);
   });
   it("leaves out an issuer with two figures, both of them", () => {
-    const g = groupStats([rev("a", "4", "x"), rev("a", "4", "x"), rev("b", "9", "x"), rev("c", "7", "x"), rev("d", "8", "x")]);
+    const g = groupStats([
+      rev("a", "4", "x"),
+      rev("a", "4", "x"),
+      rev("b", "9", "x"),
+      rev("c", "7", "x"),
+      rev("d", "8", "x"),
+    ]);
     expect(g.out).toEqual([{ issuer: "a", reason: "more than one figure" }]);
     expect(g.members.map((m) => m.issuer)).toEqual(["b", "c", "d"]);
   });

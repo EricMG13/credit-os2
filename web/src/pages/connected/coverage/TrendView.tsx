@@ -1,6 +1,10 @@
 import { useState } from "react";
 import { displayNumber } from "@/utils/displayNumber";
 import { periodLabel } from "@/utils/periodLabel";
+import { periodKinds } from "@/utils/periodKinds";
+import type { PanelDepth } from "../coverageBento/layoutModel";
+import { figureTrace } from "./figureTrace";
+import { FigureSources } from "./FigureSources";
 import { fieldUnits, trend, type Fact } from "../coverageData";
 import { dec } from "./coverageMath";
 import { scrollClear } from "./scrollClear";
@@ -16,12 +20,41 @@ const BELOW = 16;
 const ABOVE = -8;
 
 const draw = (fact: Fact | null, unit: string) =>
-  fact === null || fact.gap || dec(fact.text) === null ? "–" : displayNumber(fact.text, unit, "inline");
+  fact === null || fact.gap || dec(fact.text) === null
+    ? "–"
+    : displayNumber(fact.text, unit, "inline");
+
+/** The period's kind, or null where its label states none: a line is never drawn across a change of kind (C-O4r). */
+const kindOf = (period: string | null) => periodKinds([{ label: period ?? "" }])[0] ?? null;
+
+/** Runs of consecutive points of one period kind; a point of no kind stands alone. */
+function runsOf<T extends { fact: Fact }>(have: readonly T[]): T[][] {
+  const runs: T[][] = [];
+  let kind: string | null = null;
+  for (const item of have) {
+    const own = kindOf(item.fact.period);
+    const last = runs[runs.length - 1];
+    if (last && own !== null && own === kind) last.push(item);
+    else runs.push([item]);
+    kind = own;
+  }
+  return runs;
+}
 
 /** Small multiples: one measure over each issuer's reported periods, every panel on one scale. */
-export function TrendView({ data, rows }: { data: Reply; rows: readonly Row[] }) {
+export function TrendView({
+  data,
+  rows,
+  depth = "compact",
+}: {
+  data: Reply;
+  rows: readonly Row[];
+  depth?: PanelDepth;
+}) {
   const fields = dataFields(data).filter((item) => item.kind === "number");
-  const [field, setField] = useState(fields.find((item) => item.id === F_NET)?.id ?? fields[0]?.id ?? "");
+  const [field, setField] = useState(
+    fields.find((item) => item.id === F_NET)?.id ?? fields[0]?.id ?? "",
+  );
   const [pick, setPick] = useState<string | null>(null);
   const issuers = rows.map((row) => row.issuer);
   const units = fieldUnits(data, issuers, field);
@@ -31,15 +64,61 @@ export function TrendView({ data, rows }: { data: Reply; rows: readonly Row[] })
     item.points.flatMap((fact) => (fact && fact.at !== null && !fact.gap ? [fact.at] : [])),
   );
   const [lo, hi] = [Math.min(...values), Math.max(...values)];
-  const y = (value: number) => H - PAD.bottom - ((value - lo) / (hi - lo || 1)) * (H - PAD.top - PAD.bottom);
+  const y = (value: number) =>
+    H - PAD.bottom - ((value - lo) / (hi - lo || 1)) * (H - PAD.top - PAD.bottom);
   const x = (index: number) =>
-    PAD.left + (drawn.periods.length < 2 ? 0.5 : index / (drawn.periods.length - 1)) * (W - PAD.left - PAD.right);
+    PAD.left +
+    (drawn.periods.length < 2 ? 0.5 : index / (drawn.periods.length - 1)) *
+      (W - PAD.left - PAD.right);
   const names = fieldNames(data);
   const label = names.get(field) ?? "";
+  const plotted = drawn.series.flatMap((item) =>
+    item.points.flatMap((fact) => (fact && fact.at !== null && !fact.gap ? [fact] : [])),
+  );
+  const trace = figureTrace("Trend", plotted, [], {
+    names: { field: (id) => names.get(id) ?? id },
+  });
+
+  const tableBox = (
+    <div
+      className="cs-cov-table-wrap mt-2"
+      role="region"
+      aria-label="Trend table"
+      // The box scrolls sideways: it is named and reachable from the keyboard (DESIGN.md render check).
+      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+      tabIndex={0}
+      onFocus={scrollClear}
+    >
+      <table className="cs-cov-table">
+        <thead>
+          <tr>
+            <th scope="col">Issuer</th>
+            {drawn.periods.map((period) => (
+              <th key={period} scope="col" className="text-right">
+                {periodLabel(period)}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {drawn.series.map((item) => (
+            <tr key={item.run.key}>
+              <th scope="row">{item.name}</th>
+              {item.points.map((fact, index) => (
+                <td key={drawn.periods[index]} className="text-right tabular-nums">
+                  {draw(fact, unit)}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 
   return (
-    <section aria-label="Trend" className="flex flex-col gap-4">
-      <div className="cs-cov-card flex flex-wrap items-end gap-4">
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-end gap-4">
         <label className="cs-cov-field">
           <span>Measure</span>
           <select
@@ -74,13 +153,17 @@ export function TrendView({ data, rows }: { data: Reply; rows: readonly Row[] })
           </label>
         )}
         {!drawn.ordered && (
-          <p className="text-small text-text-secondary">
-            These periods could not be put in time order; they are drawn as written, with no connecting line.
+          <p className="text-small text-text-small-strong">
+            These periods could not be put in time order; they are drawn as written, with no
+            connecting line.
           </p>
         )}
+        {plotted.length > 0 && <FigureSources trace={trace} />}
       </div>
       {drawn.series.length === 0 ? (
-        <p className="cs-cov-card text-text-secondary">No issuer in this group states {label} for a period.</p>
+        <p className="text-text-small-strong">
+          No issuer in this group states {label} for a period.
+        </p>
       ) : (
         <ul className="cs-cov-multiples">
           {drawn.series.map((item) => {
@@ -92,7 +175,10 @@ export function TrendView({ data, rows }: { data: Reply; rows: readonly Row[] })
             // One name for the card's figures, whether drawn as text or as a chart.
             const summary = `${item.name}, ${label}, ${have.map(({ fact }) => `${periodLabel(fact.period ?? "")} ${draw(fact, unit)}`).join(", ")}`;
             return (
-              <li key={item.run.key} className="cs-cov-card flex flex-col gap-1">
+              <li
+                key={item.run.key}
+                className="flex flex-col gap-1 rounded-lg border border-border-hairline p-3"
+              >
                 <a
                   href={`/report/${encodeURIComponent(item.run.folder)}`}
                   title={item.name}
@@ -101,7 +187,9 @@ export function TrendView({ data, rows }: { data: Reply; rows: readonly Row[] })
                   <span className="block min-w-0 truncate">{item.name}</span>
                 </a>
                 {have.length === 0 ? (
-                  <p className="text-small text-text-secondary">No single figure for any period.</p>
+                  <p className="text-small text-text-small-strong">
+                    No single figure for any period.
+                  </p>
                 ) : have.length < 3 ? (
                   // R16-36 / DESIGN.md: fewer than three marks is a figure, not a chart. Compact period and figure, none clipped;
                   // the figures keep the one accessible name the chart gives.
@@ -109,23 +197,52 @@ export function TrendView({ data, rows }: { data: Reply; rows: readonly Row[] })
                     <dl className="m-0 flex flex-col gap-1 text-small">
                       {have.map(({ fact }) => (
                         <div key={fact.line} className="flex items-baseline justify-between gap-3">
-                          <dt className="text-text-secondary">{periodLabel(fact.period ?? "")}</dt>
+                          <dt className="text-text-small-strong">
+                            {periodLabel(fact.period ?? "")}
+                          </dt>
                           <dd className="m-0 font-medium tabular-nums">{draw(fact, unit)}</dd>
                         </div>
                       ))}
                     </dl>
                   </div>
                 ) : (
-                  <svg width={W} height={H} viewBox={`0 0 ${String(W)} ${String(H)}`} role="img" aria-label={summary}>
-                    <line x1={PAD.left} x2={W - PAD.right} y1={H - PAD.bottom} y2={H - PAD.bottom} className="cs-cov-grid" />
-                    {drawn.ordered && have.length > 1 && (
-                      <polyline
-                        className="cs-cov-trend"
-                        points={have.map(({ fact, index }) => `${String(x(index))},${String(y(fact.at ?? 0))}`).join(" ")}
-                      />
-                    )}
+                  <svg
+                    width={W}
+                    height={H}
+                    viewBox={`0 0 ${String(W)} ${String(H)}`}
+                    role="img"
+                    aria-label={summary}
+                  >
+                    <line
+                      x1={PAD.left}
+                      x2={W - PAD.right}
+                      y1={H - PAD.bottom}
+                      y2={H - PAD.bottom}
+                      className="cs-cov-grid"
+                    />
+                    {drawn.ordered &&
+                      runsOf(have)
+                        .filter((run) => run.length > 1)
+                        .map((run) => (
+                          <polyline
+                            key={run[0]?.fact.period}
+                            className="cs-cov-trend"
+                            points={run
+                              .map(
+                                ({ fact, index }) =>
+                                  `${String(x(index))},${String(y(fact.at ?? 0))}`,
+                              )
+                              .join(" ")}
+                          />
+                        ))}
                     {have.map(({ fact, index }) => (
-                      <circle key={fact.line} cx={x(index)} cy={y(fact.at ?? 0)} r={3.5} className="cs-cov-dot" />
+                      <circle
+                        key={fact.line}
+                        cx={x(index)}
+                        cy={y(fact.at ?? 0)}
+                        r={3.5}
+                        className="cs-cov-dot"
+                      />
                     ))}
                     {[first, last].map((end, at) => {
                       if (!end || (at !== 0 && end === first)) return null;
@@ -161,45 +278,17 @@ export function TrendView({ data, rows }: { data: Reply; rows: readonly Row[] })
           })}
         </ul>
       )}
-      {drawn.series.length > 0 && (
-        <details className="text-small">
-          <summary className="inline-flex min-h-8 cursor-pointer items-center text-text-link">Table view</summary>
-          <div
-            className="cs-cov-table-wrap mt-2"
-            role="region"
-            aria-label="Trend table"
-            // The box scrolls sideways: it is named and reachable from the keyboard (DESIGN.md render check).
-            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
-            tabIndex={0}
-            onFocus={scrollClear}
-          >
-            <table className="cs-cov-table">
-              <thead>
-                <tr>
-                  <th scope="col">Issuer</th>
-                  {drawn.periods.map((period) => (
-                    <th key={period} scope="col" className="text-right">
-                      {periodLabel(period)}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {drawn.series.map((item) => (
-                  <tr key={item.run.key}>
-                    <th scope="row">{item.name}</th>
-                    {item.points.map((fact, index) => (
-                      <td key={drawn.periods[index]} className="text-right tabular-nums">
-                        {draw(fact, unit)}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </details>
-      )}
-    </section>
+      {drawn.series.length > 0 &&
+        (depth === "detailed" ? (
+          tableBox
+        ) : (
+          <details className="text-small">
+            <summary className="inline-flex min-h-8 cursor-pointer items-center text-text-link">
+              Table view
+            </summary>
+            {tableBox}
+          </details>
+        ))}
+    </div>
   );
 }
