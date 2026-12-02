@@ -64,6 +64,7 @@ from deploy_workflow.context import ContextRefused, RunContext, context_facts
 from deploy_workflow.context_periods import quarters_ending_at, resolve
 from deploy_workflow.owners.blank import is_blank, one_per_page
 from deploy_workflow.owners.cp1a import probe_one_step
+from deploy_workflow.owners.cp2a import settled_module
 from deploy_workflow.owners.period_basis import (
     DEFAULT_CURRENCY,
     CurrencyBasis,
@@ -1519,19 +1520,7 @@ def screen_report(
 
 def cpl10_module(report: ScreenReport, *, inputs: tuple[Input, ...], attempt: int) -> Module:
     """The candidate: the report's body bound to `inputs` plus the submission digest (the tail)."""
-    run = report.run
-    return Module(
-        run_id=run.run_id,
-        issuer_id=run.issuer_id,
-        as_of=run.as_of,
-        module_id=MODULE_ID,
-        inputs=(*inputs, Input(input_id=SUBMISSION_INPUT, sha256=report.submission_sha256)),
-        facts=report.facts,
-        tables=report.tables,
-        claims=report.claims,
-        limitations=report.limitations,
-        attempt=attempt,
-    )
+    return settled_module(MODULE_ID, SUBMISSION_INPUT, report, inputs=inputs, attempt=attempt)
 
 
 def _validate_step(store: Execution, pack: PreparedPack, attempt: Attempt) -> StepValidation:

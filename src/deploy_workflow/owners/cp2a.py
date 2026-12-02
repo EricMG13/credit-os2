@@ -23,7 +23,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Context, Decimal, Inexact, InvalidOperation, Overflow, localcontext
 from fractions import Fraction
-from typing import Literal, get_args
+from typing import Literal, Protocol, get_args
 
 from pydantic import Field, ValidationError
 
@@ -1713,22 +1713,53 @@ def _report(pack: PreparedPack, submission: DownsideSubmission, inputs: Inputs) 
     )
 
 
-def cp2a_module(report: DownsideReport, *, inputs: Sequence[Input], attempt: int) -> Module:
-    """The CP-2A candidate: the report's tables and claims bound to `inputs`, then the
-    submission's content hash (the owner-only settled tail, protocol §2 `SCHEMAS`)."""
+class SettledReport(Protocol):
+    """What a one-step module's retained report offers `settled_module`."""
+
+    @property
+    def run(self) -> Run: ...
+    @property
+    def submission_sha256(self) -> str: ...
+    @property
+    def facts(self) -> tuple[Fact, ...]: ...
+    @property
+    def tables(self) -> tuple[ReportTable, ...]: ...
+    @property
+    def claims(self) -> tuple[Claim, ...]: ...
+    @property
+    def limitations(self) -> tuple[str, ...]: ...
+
+
+def settled_module(
+    module_id: str,
+    submission_input: str,
+    report: SettledReport,
+    *,
+    inputs: Sequence[Input],
+    attempt: int,
+) -> Module:
+    """The candidate of a one-step module (CP-2A, CP-2D, CP-2E, CP-L10): the report's records
+    bound to `inputs`, then the submission's content hash as the owner-only settled tail
+    (protocol §2 `SCHEMAS`)."""
     run = report.run
     return Module(
         run_id=run.run_id,
         issuer_id=run.issuer_id,
         as_of=run.as_of,
-        module_id=MODULE_ID,
-        inputs=(*inputs, Input(input_id=SUBMISSION_INPUT, sha256=report.submission_sha256)),
+        module_id=module_id,
+        inputs=(*inputs, Input(input_id=submission_input, sha256=report.submission_sha256)),
         facts=report.facts,
         tables=report.tables,
         claims=report.claims,
         limitations=report.limitations,
         attempt=attempt,
     )
+
+
+def cp2a_module(report: DownsideReport, *, inputs: Sequence[Input], attempt: int) -> Module:
+    """The CP-2A candidate: the report's tables and claims bound to `inputs`, then the
+    submission's content hash."""
+    return settled_module(MODULE_ID, SUBMISSION_INPUT, report, inputs=inputs, attempt=attempt)
 
 
 def _parsed(payload: str) -> tuple[DownsideSubmission | None, tuple[str, ...]]:

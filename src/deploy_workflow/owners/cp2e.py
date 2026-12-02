@@ -53,6 +53,7 @@ from deploy_vii.report_view import fact_spelling, figure_unit
 from deploy_workflow.context import ContextRefused, context_facts
 from deploy_workflow.owners.blank import is_blank
 from deploy_workflow.owners.cp1a import probe_one_step
+from deploy_workflow.owners.cp2a import settled_module
 from deploy_workflow.owners.page_unit import page_unit_issue
 from deploy_workflow.owners.period_basis import DEFAULT_CURRENCY
 from deploy_workflow.owners.pins import pin_issues, pinned_line, pins_of
@@ -2080,19 +2081,7 @@ def macro_fx(*, pack: PreparedPack, submission: MacroFxSubmission) -> MacroFxRep
 
 def cp2e_module(*, report: MacroFxReport, inputs: Sequence[Input], attempt: int) -> Module:
     """The CP-2E candidate: the report's records bound to `inputs` and the submission tail."""
-    run = report.run
-    return Module(
-        run_id=run.run_id,
-        issuer_id=run.issuer_id,
-        as_of=run.as_of,
-        module_id=MODULE_ID,
-        inputs=(*inputs, Input(input_id=SUBMISSION_INPUT, sha256=report.submission_sha256)),
-        facts=report.facts,
-        tables=report.tables,
-        claims=report.claims,
-        limitations=report.limitations,
-        attempt=attempt,
-    )
+    return settled_module(MODULE_ID, SUBMISSION_INPUT, report, inputs=inputs, attempt=attempt)
 
 
 # --- the journal seams ------------------------------------------------------------------------------
