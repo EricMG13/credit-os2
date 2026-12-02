@@ -1,0 +1,28 @@
+"""cp2h `_THRESHOLD` accepts any number of digits. A 45-digit percent threshold parses, then
+`_Test.headroom` raises decimal.InvalidOperation (uncaught, from CONTEXT.quantize); a 45-digit
+multiple threshold gives a silently rounded headroom (1E+45) instead of the exact difference.
+Exit 1 while either holds."""
+import sys
+from decimal import Decimal as D, InvalidOperation
+from types import SimpleNamespace as NS
+from deploy_workflow.owners import cp2h as h
+
+R, S, T = h.REGISTER_HEADER, h.SCALE_HEADER, h.TERMS_HEADER
+def pages(line):
+    return ["Published January 5, 2025.\n" + R + "\nAlder Ratings  Senior  A  Stable  2025-01-01\nBrook Credit  Senior  BBB  Stable  2025-01-01",
+            S + "\n1  A  A\n2  BBB  BBB", "Published January 5, 2025.\n" + T + "\n" + line]
+big, bad = "9" * 45, []
+for name, line in (("percent", f"Alder Ratings  Downgrade  Free cash flow to total debt  Below  {big}.0%"),
+                   ("multiple", f"Alder Ratings  Downgrade  Total debt to EBITDA  Above  {big}.00x")):
+    term = h.parse_ratings(pages(line)).triggers[0]
+    test = h._Test("t01", term, h.METRICS[term.metric])
+    try:
+        got, _ = test.headroom(NS(amount=D("0.1")))
+        exact = term.threshold - D("0.1") if term.comparison == "Above" else None
+        print(name, "headroom", got, "exact", exact)
+        if exact is not None and got != exact:
+            bad.append(name)
+    except InvalidOperation as e:
+        print(name, "InvalidOperation escaped")
+        bad.append(name)
+sys.exit(1 if bad else 0)

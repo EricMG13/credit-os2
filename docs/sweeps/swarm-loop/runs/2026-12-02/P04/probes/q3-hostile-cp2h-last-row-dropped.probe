@@ -1,0 +1,12 @@
+"""cp2h `_block`: a last row whose fields are separated by tabs (or single spaces) is one field, so it
+ends the block with no breach and the row is silently dropped: a rated agency vanishes from the
+register and a trigger term vanishes from page 3, with no SourceIssue and no gap. Exit 1 while dropped."""
+import sys
+from deploy_workflow.owners import cp2h as h
+
+R, S, T = h.REGISTER_HEADER, h.SCALE_HEADER, h.TERMS_HEADER
+reg = "Alder Ratings  Senior  A  Stable  2025-01-01\nBrook Credit\tSenior\tBBB\tStable\t2025-01-01"
+terms = "Alder Ratings  Downgrade  Total debt to EBITDA  Above  5.00x\nAlder Ratings\tUpgrade\tTotal debt to EBITDA\tBelow\t3.00x"
+src = h.parse_ratings(["Published January 5, 2025.\n" + R + "\n" + reg, S + "\n1  A  A\n2  BBB  BBB", "Published January 5, 2025.\n" + T + "\n" + terms])
+print("register agencies:", [r.agency for r in src.register], "| trigger directions:", [t.direction for t in src.triggers])
+sys.exit(1 if len(src.register) < 2 or len(src.triggers) < 2 else 0)

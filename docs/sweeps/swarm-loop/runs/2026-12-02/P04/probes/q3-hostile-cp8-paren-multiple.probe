@@ -1,0 +1,14 @@
+"""cp8 `_labelled`/`_token_once`/`_on_page`: the code treats "(N)x" as an accounting negative and
+refuses it, but "(N.NNx)" (parenthesis closing after the x) reads as the positive figure, so
+"interest cover (2.10x)" is accepted as +2.10x. Exit 1 while the two spellings disagree."""
+import sys
+from deploy_workflow.owners import cp8
+
+def accepted(metric, value, quote):
+    n = cp8._norm(quote)
+    return cp8._token_once(value, n) and cp8._on_page(value, quote, quote) and cp8._labelled(metric, value, n)
+
+a = accepted("interest_cover", "2.10", "interest cover (2.10)x")
+b = accepted("interest_cover", "2.10", "interest cover (2.10x)")
+print("(2.10)x accepted:", a, "| (2.10x) accepted:", b)
+sys.exit(1 if (not a and b) else 0)

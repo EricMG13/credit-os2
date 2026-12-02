@@ -1,0 +1,27 @@
+"""cp8 `_only_date` is vacuously true when the quote holds no date it can see: an as_of_text that
+occurs only inside a longer token ("June 1, 20265", "XJune 1, 2026") passes the default-statement
+check "is the only date in the quote". Exit 1 while accepted, 0 once refused."""
+import sys
+from datetime import date
+from deploy_workflow.owners import cp8
+
+AT = "June 1, 2026"
+bad = {"year digit": "Issuer defaulted on June 1, 20265", "letter prefix": "Issuer default XJune 1, 2026"}
+accepted = []
+for name, quote in bad.items():
+    in_quote = AT in quote
+    only = cp8._only_date(AT, cp8._norm(quote))
+    valid_dates = [m.group(0) for m in cp8._DATE_IN_QUOTE.finditer(cp8._norm(quote))]
+    print(f"{name}: as_of in quote={in_quote}, _only_date={only}, dates the quote states={valid_dates}")
+    if in_quote and only and not valid_dates:
+        accepted.append(name)
+
+# through the real _default rule, with the citation step stubbed to accept
+chk = object.__new__(cp8._Checker)
+chk.found, chk.decision_date, chk.authority = [], date(2026, 1, 1), {}
+chk._cite = lambda *a, **k: []
+chk._default(cp8.DefaultStatement(as_of_text=AT, quote=cp8.QuoteRef(source_id="update", locator="page:1", quote=bad["year digit"])))
+print("_default issues:", chk.found)
+if not chk.found:
+    accepted.append("_default")
+sys.exit(1 if accepted else 0)

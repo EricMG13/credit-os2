@@ -1,0 +1,42 @@
+"""CP-2G T2H.5/T2H.6 publish net leverage and accessible liquidity for a forecast year whose
+closing cash is negative; docs/rulings/2026-11-13-negative-cash-not-calculable.md (4: every case
+and pathway) says those are published missing. cpos_forecast._published applies it; the owner
+tables CP-2H reads do not."""
+import sys
+from decimal import Decimal as D
+from types import SimpleNamespace
+
+from deploy_workflow.owners import cp2g
+from deploy_workflow.owners.period_basis import DEFAULT_BASIS
+
+V = lambda x: cp2g.Val(D(x))  # noqa: E731
+ops = cp2g.Operands(
+    revenue=V(1000), ebitda=V(300), interest=V(40), taxes=V(20), wc=V(10), capex=V(30),
+    fcf=V(200), debt=V(1000), cash=V(50), undrawn=V(100),
+)
+t = lambda a, b, c: (D(a), D(b), D(c))  # noqa: E731
+drivers = cp2g.Drivers(
+    revenue_growth=t("0.02", "0.02", "0.02"), ebitda_margin=t("0.3", "0.3", "0.3"),
+    capex_pct_revenue=t("0.03", "0.03", "0.03"), tax_wc_pct_revenue=t("0.03", "0.03", "0.03"),
+    interest_rate=t("0.04", "0.04", "0.04"), dividends=t(500, 500, 500), debt_repayment=t(0, 0, 0),
+)
+path = {c: cp2g.forecast(operands=ops, drivers=drivers, shock=None) for c in cp2g.CASES}
+y = path["base"].years
+print("closing cash", [str(v.closing_cash.amount) for v in y])
+b = cp2g._Book(DEFAULT_BASIS)
+run = SimpleNamespace(
+    ops=ops, basis=DEFAULT_BASIS, tl0=cp2g._ratio(ops.debt, ops.ebitda, cp2g.NC_EBITDA),
+    a25_fcf=V(200), path=path, min_liq=D(100), scenario=None,
+)
+cp2g._t2h6(b, run)
+for t_, yr in enumerate(y):
+    cp2g._t2h5_row(b, run, 'base', t_, yr)
+bad = []
+for k, year in zip(("b26", "b27", "b28"), y):
+    if year.closing_cash.amount is not None and year.closing_cash.amount < 0:
+        for tbl, field in (("T2H.6", "net_leverage"), ("T2H.6", "liquidity_headroom"), ("T2H.5", "accessible_liquidity")):
+            f = b.by_id[f"{tbl}.{k}.{field}"].fact
+            print(k, field, f.status, f.amount)
+            if f.status == "known":
+                bad.append((k, field))
+sys.exit(1 if bad else 0)
