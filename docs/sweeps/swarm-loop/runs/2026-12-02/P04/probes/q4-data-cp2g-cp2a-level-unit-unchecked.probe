@@ -1,22 +1,132 @@
 """CP-2G reads a mapped CP-2A definition-break level (T2B.6.<row>.level) without checking its unit,
 scale or currency, then relabels it with the unit its own kind implies (an FCF level of 100 MULTIPLE
 becomes 100 MILLIONS and is tested). The unmapped-test path (cp2g.py:2118) does check the unit.
-Needs the fixture builders in /tmp/q3 (fx2g.py). Exit 1 while the mismatch is accepted."""
-import sys, json
-sys.path.insert(0, "/tmp/q3")
-from decimal import Decimal as D
-import fx2g
+Self-contained (real Execution store, synthetic pack). Exit 1 while the mismatch is accepted."""
+import datetime
+import hashlib
+import json
+import sys
+import tempfile
+from decimal import Decimal as D, localcontext
+from pathlib import Path
+
+from deploy_vii.contracts import Citation, Fact, Module, Run, Source, Span
+from deploy_vii.execution import Execution
+from deploy_vii.preparation import PreparedPack
+from deploy_vii.readiness import ReadinessReview, build_readiness, live_consumers
 from deploy_workflow.owners import cp2g
 
-orig = fx2g.cp2a_facts
-def patched():
-    return [f.model_copy(update=dict(amount=D("100"), unit="MULTIPLE", scale=D(1), currency=None))
-            if f.fact_id == "T2B.6.b01.level" else f for f in orig()]
-fx2g.cp2a_facts = patched
-store, pack = fx2g.build(["CP-1", "CP-2A", "CP-2G"])
-fx2g.settle_cp0(store, pack); fx2g.settle_upstream(store)
+LTM = "LTM Q4 25 (2025-01-01 to 2025-12-31)"
+BASE = "LTM Q4 25: 2025-01-01 to 2025-12-31"
+TXT = "Issuer annual report. Revenue 1000. Agency note placeholder."
+
+
+def build(mods):
+    root = Path(tempfile.mkdtemp())
+    run = Run(run_id="q4-cp2g", issuer_id="northbridge-synthetic", issuer_name="Northbridge Synthetic Group",
+              as_of=datetime.date.fromisoformat("2026-01-10"), case_kind="synthetic", requested_modules=tuple(mods))
+    src = Source(source_id="annual", name="Annual", status="ready", sha256=hashlib.sha256(TXT.encode()).hexdigest(),
+                 spans=(Span(locator="page:1", text=TXT),), extraction_status="complete")
+    pack = PreparedPack(run=run, sources=(src,))
+    return Execution.create(root / "store", pack), pack
+
+
+def settle_cp0(store, pack):
+    s = pack.sources[0]
+    c = Citation(source_id=s.source_id, source_sha256=s.sha256, locator="page:1", quote=s.spans[0].text.split(".")[0] + ".")
+    sources = [dict(source_id=s.source_id, document_family="Doc", authority="issuer", entity=pack.run.issuer_name,
+                    period="2025", version_relationship="v", fidelity="verified", citations=[c.model_dump()], limitations=[])]
+    consumers = [dict(module_id=m, readiness="READY", evidence_demand="d", source_ids=[s.source_id], rationale="r",
+                      citations=[c.model_dump()], limitations=[]) for m in live_consumers(pack)]
+    review = ReadinessReview.model_validate_json(json.dumps(dict(
+        pack_sha256=pack.content_hash(), objective="o", reporting_period="FY2025", issuer_confirmed=True,
+        sources=sources, consumers=consumers, gaps=[],
+        analysis=[dict(claim_id="a", text="Sources located.", citations=[c.model_dump()])])))
+    a = store.begin("CP-0")
+    store.finish(a.ticket_id, build_readiness(pack, review, attempt=a.number).model_dump_json(), lambda m: ())
+
+
+def settle_raw(store, module_id, facts):
+    a = store.begin(module_id)
+    run = store.read().run
+    m = Module(run_id=run.run_id, issuer_id=run.issuer_id, as_of=run.as_of, module_id=module_id,
+               inputs=a.inputs, facts=tuple(facts), limitations=(), attempt=a.number)
+    store.finish(a.ticket_id, m.model_dump_json(), lambda s: ())
+
+
+def mfact(metric, amount, unit="MILLIONS"):
+    scale = D(1000000) if unit == "MILLIONS" else D(1)
+    return Fact(fact_id=f"T4.10.ltm.{metric}", label=f"{LTM} · {metric}", table_id="T4.10", row_id="ltm", field=metric,
+                amount=D(amount), unit=unit, currency="USD" if unit == "MILLIONS" else None, scale=scale,
+                period=BASE, status="known")
+
+
+CP1 = dict(revenue="1000", ebitda="200", cash_interest="-50", cash_taxes="-30", working_capital_change="-10",
+           capex="-40", fcf="70", total_debt="800", cash_closing="100", undrawn_rcf="150")
+
+
+def cp1_facts():
+    out = [mfact(k, x) for k, x in CP1.items()]
+    out += [mfact("ebitda_margin", "0.2", "PERCENT"), mfact("capex_to_revenue", "0.04", "PERCENT"),
+            mfact("total_leverage_reported", "4", "MULTIPLE"), mfact("net_leverage_reported", "3.5", "MULTIPLE"),
+            mfact("interest_coverage_reported", "4", "MULTIPLE"), mfact("fcf_to_debt", "0.0875", "PERCENT")]
+    return out
+
+
+def t2b(table, row, field, label, **kw):
+    return Fact(fact_id=f"{table}.{row}.{field}", label=label, table_id=table, row_id=row, field=field, **kw)
+
+
+def cp2a_facts():
+    f = []
+    for row, name, dec, inc in (("s01", "Mild", "0.1", "0.1"), ("s02", "Severe", "0.3", "0.25")):
+        f.append(t2b("T2B.1", row, "name", "Name", text=name))
+        f.append(t2b("T2B.1", row, "ebitda_decline", "EBITDA decline", amount=D(dec), unit="PERCENT", period=BASE))
+        f.append(t2b("T2B.1", row, "interest_increase", "Interest increase", amount=D(inc), unit="PERCENT", period=BASE))
+    with localcontext() as c:
+        c.prec = 38
+        d3 = (D(6) * 200 - 800) / (D(6) * 200)
+    for row, origin, test, lvl, lunit, dec, formula in (
+        ("b01", "Definition", "Free cash flow at or below zero", "0", "MILLIONS", D("0.35"), "Free cash flow / EBITDA"),
+        ("b02", "Definition", "EBITDA no longer covers cash interest", "1", "MULTIPLE", D("0.75"), "(EBITDA - level x cash interest) / EBITDA"),
+        ("b03", "Analyst watch", "Total leverage above the watch level", "6", "MULTIPLE", d3, "(level x EBITDA - total debt) / (level x EBITDA)"),
+    ):
+        f.append(t2b("T2B.6", row, "origin", "Origin", text=origin))
+        f.append(t2b("T2B.6", row, "test", "Test", text=test))
+        if row == "b01":  # the defect input: an FCF level that is not USD millions
+            f.append(t2b("T2B.6", row, "level", "Level", amount=D("100"), unit="MULTIPLE", period=BASE, scale=D(1)))
+        else:
+            f.append(t2b("T2B.6", row, "level", "Level", amount=D(lvl), unit=lunit, period=BASE,
+                         scale=D(1000000) if lunit == "MILLIONS" else D(1), currency="USD" if lunit == "MILLIONS" else None))
+        f.append(t2b("T2B.6", row, "required_decline", "Required decline", amount=dec, unit="PERCENT", period=BASE, formula=formula))
+        f.append(t2b("T2B.6", row, "outcome", "Outcome", text="Reached"))
+    return f
+
+
+def drv(values):
+    return dict(values=list(values), category="Analyst Interpretation", rationale="The analyst holds this path", limitation=None)
+
+
+def submission():
+    return dict(
+        base_drivers=dict(
+            revenue_growth=drv(["0.05"] * 3), ebitda_margin=drv(["0.2"] * 3), capex_pct_revenue=drv(["0.04"] * 3),
+            tax_wc_pct_revenue=drv(["0.04"] * 3), interest_rate=drv(["0.0625"] * 3), dividends=drv(["0"] * 3),
+            debt_repayment=drv(["50"] * 3)),
+        downside=dict(scenario="s02", rationale="The severe scenario defines the downside", limitation=None),
+        break_metrics=[dict(break_id="b03", metric="total_leverage")],
+        minimum_liquidity=dict(amount="100", rationale="Floor set by the analyst"),
+        assessment=dict(rationale="The credit has headroom in the base case", category="Analyst Interpretation",
+                        confidence="Medium", limitation=None),
+        gaps=[])
+
+
+store, pack = build(["CP-1", "CP-2A", "CP-2G"])
+settle_cp0(store, pack)
+settle_raw(store, "CP-1", cp1_facts())
+settle_raw(store, "CP-2A", cp2a_facts())
 a = store.begin("CP-2G")
-r = cp2g.submit(store, a.ticket_id, "forward_credit_model", json.dumps(fx2g.submission()), None)
+r = cp2g.submit(store, a.ticket_id, "forward_credit_model", json.dumps(submission()), None)
 print("status", r.journal.status, r.journal.issues)
 m = store.head_module([h for h in store.read().heads if h.module_id == "CP-2G"][0])
 f = {x.fact_id: x for x in m.facts}
