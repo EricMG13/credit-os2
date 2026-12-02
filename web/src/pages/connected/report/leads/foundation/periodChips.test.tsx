@@ -1,6 +1,6 @@
 // G-28 on Financial foundation: the chips offer the kinds the run holds, and the cards that follow
 // them (Cash conversion, Capital structure) read the periods of the selected kind only.
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { renderModulePage } from "../../answerKey.fixture";
 import { ltmCp1 } from "../fixtures/mutations";
@@ -11,23 +11,25 @@ afterEach(cleanup);
 
 const kindChips = () => screen.queryAllByRole("radio", { name: /^(FY|LTM|Quarter)$/ });
 
-it("a run holding FY and LTM offers both chips, FY selected, and reads YoY", () => {
+it("a run holding FY and LTM offers both chips, FY selected, with no caption of its own", () => {
   renderModulePage("CP-1", "Financial foundation", ltmCp1());
   expect(kindChips().map((chip) => chip.textContent)).toEqual(["FY", "LTM"]);
   expect(kindChips()[0]).toHaveAttribute("aria-checked", "true");
-  expect(screen.getAllByText("YoY").length).toBeGreaterThan(0);
+  // §1.9.2: the comparator reaches the change badges only, never a caption of its own.
+  expect(screen.queryByText(/Changes compare/)).toBeNull();
 });
 
-it("choosing LTM selects it and the cards follow: the FY ladder gives way to the empty rule", () => {
+it("choosing LTM selects it and a card with no LTM figures is not drawn at all (§1.9.6)", () => {
   renderModulePage("CP-1", "Financial foundation", ltmCp1());
-  const card = () => document.getElementById("module-slot-cash-conversion");
-  expect(card()?.textContent).not.toMatch(/no last-twelve-months figures/);
+  expect(screen.getByRole("region", { name: "Cash conversion" })).toBeVisible();
   fireEvent.click(kindChips()[1] as HTMLElement);
   expect(kindChips()[1]).toHaveAttribute("aria-checked", "true");
   expect(kindChips()[0]).toHaveAttribute("aria-checked", "false");
-  expect(
-    within(card() as HTMLElement).getByText(/states no last-twelve-months figures/),
-  ).toBeVisible();
+  // No region, no card element, no placeholder words.
+  expect(screen.queryByRole("region", { name: "Cash conversion" })).toBeNull();
+  expect(document.getElementById("module-slot-cash-conversion")).toBeNull();
+  expect(document.body.textContent).not.toMatch(/states no .* figures/);
+  expect(screen.queryByText(/Cash conversion/)).toBeNull();
 });
 
 it("the view of one kind keeps the periods of that kind and no other", () => {
