@@ -51,3 +51,4 @@ A landing a session waits for has landed when its row is here. The SHA is the ti
 | L-S4b1-T8 | `407c2d31b` | 2026-12-02 | S4 T8 rounds 1–4 plus the coordinator's owner-approved rounds 5, 6 and the set fix: one 768 MiB decoded budget per upload, 150,000 cells counted exactly before the parse, duplicate worksheet targets refused before decompression, path-free invalid-UTF-8 refusal. |
 | T20 | `9eb0e1d1c` | 2026-12-02 | Coordinator landing fix (S6-Q39): a check-render fixture may set a `/connected/*` response status, so a designed 404 can be answered in a render check; test first. |
 | D-7 | `956031c8d` | 2026-12-02 | Docs: plan §4 L-S4b1 split (a landed, b next: T6, T5b), L-S4b1-T8 landed, L-S5c, L-S6c1/L-S6c2, T15 row; §5 Phase C owners (PC-Q3, PC-Q5). |
+| T20b | `74bac9558` | 2026-12-02 | Coordinator landing fix: check-render launches through test-browser.cjs (CI's Chrome), and T20's spawned tests assert the exit code; test first. |
