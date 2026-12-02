@@ -1,0 +1,34 @@
+"""q3ho: cp2a scenario-name uniqueness/reserved-row checks are exact-string; invisible or
+compatibility variants of the reserved 'Base (no stress)' row or of a sibling name pass."""
+import sys
+from deploy_workflow.owners import cp2a
+
+def mk(name):
+    return cp2a.Scenario(name=name, ebitda_decline="0.1", interest_increase="0.1",
+                         category="Moderate" if False else cp2a.get_args(cp2a.Category)[0],
+                         rationale="Rationale text", limitation=None)
+
+class Inp:  # only the attributes _scenario_issues reads
+    names = ()
+    def __init__(self, scs):
+        self.submission = type("S", (), {"scenarios": tuple(scs)})()
+
+cases = {
+ "zero-width in reserved": ["Base (no stress)​"],
+ "NBSP in reserved": ["Base (no stress)"],
+ "fullwidth reserved": ["Ｂase (no stress)"],
+ "dup with zero-width": ["Stress A", "Stress​ A"],
+ "dup with trailing space": ["Stress A", "Stress A "],
+ "dup NFC/NFD": ["Café stress", "Café stress"],
+ "dup case": ["Stress A", "stress a"],
+}
+bad = 0
+for label, names in cases.items():
+    try:
+        issues = cp2a._scenario_issues(Inp([mk(n) for n in names]), {})
+    except Exception as e:
+        print(label, "EXC", repr(e)); bad += 1; continue
+    flagged = any("reserved" in i or "duplicate" in i or "control" in i for i in issues)
+    print(f"{label!r}: flagged={flagged} {issues[:2]}")
+    bad += not flagged
+sys.exit(1 if bad else 0)

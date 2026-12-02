@@ -1,0 +1,13 @@
+"""page_unit_issue on a page stating both millions and thousands names 'millions' among the units
+it says are 'not millions' (code-only: self-contradicting analyst-facing refusal, cp4c/cp2e journey)."""
+import sys
+
+from deploy_workflow.owners.page_unit import page_unit_issue
+
+page = "€ in millions\n$ in thousands"
+msg = page_unit_issue(page, "p1", "EUR")
+print(msg)
+bad = msg is not None and "millions, thousands, not millions" in msg
+if bad:
+    print("DEFECT: refusal lists 'millions' among units that are 'not millions'")
+    sys.exit(1)
