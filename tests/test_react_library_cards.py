@@ -372,3 +372,28 @@ def test_index_carries_secured_leverage_from_the_cp1_handoff_and_none_without_it
     del snapshot["workspace"]["runs"]["case-key"]["modules"]["CP-1"]
     path.write_text(f"window.CREDIT_OS_DATA={json.dumps(snapshot)};", encoding="utf-8")
     assert "securedLeverage" not in _library_index(layout).body["workspace"]["runs"]["case-key"]
+
+
+@pytest.mark.parametrize(
+    ("damage", "reason"),
+    [("parse", "CP-1 output could not be read"), ("handoff", "CP-1 handoff missing")],
+)
+def test_unreadable_cp1_is_a_secured_leverage_gap_not_none(
+    tmp_path: Any, damage: str, reason: str
+) -> None:
+    layout = publication(tmp_path, [("CP-1", "Leverage view.")])
+    path = layout.engine / "library" / "data.js"
+    snapshot = json.loads(path.read_text(encoding="utf-8").split("=", 1)[1].rstrip(";"))
+    workspace = snapshot["workspace"]
+    if damage == "parse":
+        workspace["outputs"]["case/CP-1.md"]["parseError"] = "bad"
+    else:
+        workspace["handoffs"].clear()
+    path.write_text(f"window.CREDIT_OS_DATA={json.dumps(snapshot)};", encoding="utf-8")
+    run = _library_index(layout).body["workspace"]["runs"]["case-key"]
+    assert run["securedLeverage"] == {
+        "key": "secured_leverage",
+        "period": None,
+        "unit": None,
+        "gap": reason,
+    }
