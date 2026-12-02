@@ -343,6 +343,15 @@ class ExtraGap(Contract):
     follow_up: str
 
 
+_GAP_FIELDS: tuple[str, ...] = (  # the ExtraGap text fields, in T7.8 column order
+    "gap",
+    "missing_item",
+    "why_it_matters",
+    "impact_on_output",
+    "follow_up",
+)
+
+
 class Synthesis(Contract):
     text: str
 
@@ -603,14 +612,8 @@ class _Checker:
         self._attributions(compared)
         self._lessons(compared)
         for i, gap in enumerate(self.sub.extra_gaps):
-            for field, text in (
-                ("gap", gap.gap),
-                ("missing_item", gap.missing_item),
-                ("why_it_matters", gap.why_it_matters),
-                ("impact_on_output", gap.impact_on_output),
-                ("follow_up", gap.follow_up),
-            ):
-                self._text(f"extra_gaps[{i}].{field}", text)
+            for field in _GAP_FIELDS:
+                self._text(f"extra_gaps[{i}].{field}", getattr(gap, field))
         self._text("synthesis.text", self.sub.synthesis.text)
         return tuple(self.found)
 
@@ -1981,18 +1984,12 @@ class _Composer:
 
     # T7.8
 
-    def _gap_row(
+    def _gap_row(  # noqa: PLR0913 -- one T7.8 row: the five text cells
         self, row_id: str, label: str, item: str, why: str, impact: str, follow_up: str
     ) -> None:
         cells = self.cells
         cells.row("T7.8", row_id, label)
-        for field, text in (
-            ("gap", label),
-            ("missing_item", item),
-            ("why_it_matters", why),
-            ("impact_on_output", impact),
-            ("follow_up", follow_up),
-        ):
+        for field, text in zip(_GAP_FIELDS, (label, item, why, impact, follow_up), strict=True):
             cells.text(field, text)
 
     def _not_compared(self, metric: str) -> None:
@@ -2116,14 +2113,8 @@ class _Composer:
         )
         for i, gap in enumerate(self.sub.extra_gaps, 1):
             self.cells.row("T7.8", f"extra_{i:02d}", gap.gap)
-            for field, text in (
-                ("gap", gap.gap),
-                ("missing_item", gap.missing_item),
-                ("why_it_matters", gap.why_it_matters),
-                ("impact_on_output", gap.impact_on_output),
-                ("follow_up", gap.follow_up),
-            ):
-                self.cells.text(field, text, value_class="analyst_judgment")
+            for field in _GAP_FIELDS:
+                self.cells.text(field, getattr(gap, field), value_class="analyst_judgment")
 
     # claims and the what-changed rails table
 
