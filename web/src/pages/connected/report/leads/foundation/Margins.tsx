@@ -29,7 +29,8 @@ function percent(written: string) {
 
 /**
  * The margins table's latest two reported periods. With a period `kind` (G-28) those are the
- * columns of that kind; with none, the annual ones.
+ * latest form's columns of that kind (FY, not a bare year), except for Quarter, which keeps every
+ * column of the kind; with none, the annual ones.
  */
 export function readMargins({ entry }: Pick<LeadProps, "entry">, kind: PeriodKind | null = null) {
   const matches = allTables(entry).filter(({ heading }) => HEADINGS.includes(heading));

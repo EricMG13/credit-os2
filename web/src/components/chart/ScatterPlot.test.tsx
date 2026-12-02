@@ -107,6 +107,7 @@ describe("ScatterPlot chart side", () => {
     // The text and its one tspan: a single drawn title.
     expect(copies.filter((el) => el.tagName === "tspan")).toHaveLength(1);
     const text = container.querySelector("svg text.recharts-label[transform^='rotate']");
+    expect(text?.textContent).toBe("EBITDA margin");
     expect(text?.getAttribute("font-size")).toBe("13");
     expect(text?.getAttribute("transform")).not.toMatch(/scale/);
     expect(text?.closest("g[transform]")).toBeNull();
