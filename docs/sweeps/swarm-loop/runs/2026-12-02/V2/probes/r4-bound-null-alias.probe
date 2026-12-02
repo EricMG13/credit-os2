@@ -1,0 +1,15 @@
+"""Fails while the relaxed schema embeds the module-level _NULL dict object itself."""
+import sys
+from pydantic import BaseModel
+from deploy_vii.live import schema
+class M(BaseModel):
+    xs: list[int] | None = None
+out = schema.relax(schema.strict_copy(M))
+def walk(n):
+    if isinstance(n, dict):
+        yield n
+        for v in n.values(): yield from walk(v)
+    elif isinstance(n, list):
+        for v in n: yield from walk(v)
+if any(d is schema._NULL for d in walk(out)):
+    print("relaxed schema aliases schema._NULL (shared mutable dict)"); sys.exit(1)

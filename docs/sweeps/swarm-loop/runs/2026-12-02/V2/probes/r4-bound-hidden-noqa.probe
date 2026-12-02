@@ -1,0 +1,13 @@
+"""Fails while build / submit_model_payload hide complexity findings behind a noqa."""
+import subprocess, sys, re
+CHECKS = {"src/deploy_vii/live/prompts.py": ("build", "C901|PLR0912"),
+          "src/deploy_vii/live/submission.py": ("submit_model_payload", "PLR0911")}
+bad = []
+for path, (name, codes) in CHECKS.items():
+    out = subprocess.run(["uv", "run", "ruff", "check", "--config", "tools/ruff-gate.toml", "--ignore-noqa",
+                          "--output-format", "concise", path], capture_output=True, text=True, timeout=120).stdout
+    for line in out.splitlines():
+        if re.search(rf"\b({codes})\b", line) and f"`{name}`" in line or (name == "submit_model_payload" and "PLR0911" in line and "submission.py:1032" in line) or (name == "build" and re.search(r"prompts.py:1206.*(PLR0912)", line)):
+            bad.append(line)
+if bad:
+    print("complexity hidden by noqa:\n" + "\n".join(sorted(set(bad)))); sys.exit(1)

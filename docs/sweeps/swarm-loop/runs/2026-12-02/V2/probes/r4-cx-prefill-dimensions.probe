@@ -1,0 +1,12 @@
+import subprocess, sys
+FILE, NAMES = "src/deploy_vii/live/submission.py", "_dimensions".split(",")
+out = subprocess.run(
+    ["uv", "run", "ruff", "check", "--isolated", "--select", "C901,PLR0912,PLR0915", "--config", "lint.mccabe.max-complexity=10",
+     "--config", "lint.pylint.max-branches=10", "--config", "lint.pylint.max-statements=40", "--output-format", "concise", FILE],
+    capture_output=True, text=True, timeout=120,
+).stdout.splitlines()
+hits = [l for l in out if any(f"`{n}`" in l or n == "*" for n in NAMES) and ("C901" in l or "PLR0912" in l)]
+if hits:
+    print("over-complex function(s) still present:", *hits, sep="\n  ")
+    sys.exit(1)
+print("ok")
