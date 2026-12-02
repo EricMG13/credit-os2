@@ -3,8 +3,9 @@ import { parsePeriod } from "@/utils/periodOrder";
 import { difference, readCell, type Reading } from "./numbers";
 
 // The one change a lead may print (ruling i and review L2, 2026-11-25): the exact difference of one
-// stated measure between two periods of the same kind exactly one year apart, on one unit; or the
-// change the handoff itself states, as written. Every other pair of figures is drawn as two stated
+// stated measure between two periods of the same kind exactly one year apart, or between two
+// consecutive actual quarters (QoQ, C-S2-OI1), on one unit; or the change the handoff itself
+// states, as written. Every other pair of figures is drawn as two stated
 // figures with their periods and no change.
 
 type PeriodKind = "annual" | "other";
@@ -90,16 +91,24 @@ function quarterIndex(label: string) {
     : null;
 }
 
+/**
+ * True when `current` is the actual quarter right after `prior` (Q4 2024 → Q1 2025 included), both
+ * written in one form: both calendar (`2024-Q3`) or both fiscal (`Q3 2024`, `3Q24`).
+ */
+export function consecutiveQuarters(prior: string, current: string) {
+  const [a, b] = [writtenPeriodName(prior), writtenPeriodName(current)];
+  const previous = quarterIndex(a);
+  const next = quarterIndex(b);
+  const calendar = /^\d{4}-Q[1-4]$/i;
+  return previous !== null && next === previous + 1 && calendar.test(a) === calendar.test(b);
+}
+
 /** A comparison label reads the written periods, never their compact display strings. */
 export function changePeriodLabel(prior: string, current?: string | null) {
   const a = writtenPeriodName(prior);
   const b = writtenPeriodName(current ?? "");
   if (yearApart(a, b)) return "YoY";
-  const previous = quarterIndex(a);
-  const next = quarterIndex(b);
-  const calendar = /^\d{4}-Q[1-4]$/i;
-  if (previous !== null && next === previous + 1 && calendar.test(a) === calendar.test(b))
-    return "QoQ";
+  if (consecutiveQuarters(a, b)) return "QoQ";
   return `vs ${periodLabel(prior)}`;
 }
 
@@ -126,6 +135,9 @@ const sideText = (cell: ChangeSide["cell"]) =>
         ? cell.text
         : null;
 
+const labelOf = (period: ChangePeriod | string) =>
+  typeof period === "string" ? period : period.label;
+
 const unitKey = (unit: string | null | undefined) => (unit ?? "").trim().toLowerCase();
 
 /** The sign a stated change is written with (`+665`, `−0.22x`, `(10)`), or null. */
@@ -141,8 +153,9 @@ function statedSign(reading: Reading): Change["sign"] {
  * The change between two stated figures, or null. A change the handoff states (`stated`, a
  * non-empty cell) is returned as written whatever the periods. Otherwise the exact difference,
  * only when both cells are plain numbers on one unit and the periods are of one kind exactly one
- * year apart (`yearApart`): never across kinds (Q1 2024 → FY2025, FY2024 → LTM Mar-2025), never
- * over two years (FY2022 → FY2024), never between units.
+ * year apart (`yearApart`) or two consecutive actual quarters (`consecutiveQuarters`, Q4 → Q1
+ * across a year end included): never across kinds (Q1 2024 → FY2025, FY2024 → LTM Mar-2025), never
+ * over a gap (FY2022 → FY2024, Q1 → Q3), never between units.
  */
 export function changeBetween(
   prior: ChangeSide,
@@ -154,7 +167,8 @@ export function changeBetween(
     const reading = readCell(written);
     return { text: written, stated: true, sign: statedSign(reading), reading };
   }
-  if (!yearApart(prior.period, current.period)) return null;
+  const [before, after] = [labelOf(prior.period), labelOf(current.period)];
+  if (!yearApart(prior.period, current.period) && !consecutiveQuarters(before, after)) return null;
   if (unitKey(prior.unit) !== unitKey(current.unit)) return null;
   const [from, to] = [sideText(prior.cell), sideText(current.cell)];
   const exact = from === null || to === null ? null : difference(to, from);

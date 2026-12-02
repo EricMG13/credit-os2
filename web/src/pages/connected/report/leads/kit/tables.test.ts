@@ -350,7 +350,8 @@ describe("unionPeriods and comparisonOf", () => {
   it("compares only periods exactly one year apart", () => {
     expect(comparisonOf([p("FY2022"), p("FY2024")])).toBeNull();
     expect(comparisonOf([p("FY23"), p("FY24")])).toEqual({ from: "FY23", to: "FY24" });
-    expect(comparisonOf([p("Q1 2024"), p("Q2 2025"), p("Q1 2025")])).toBeNull();
+    // C-S2-OI1: Q1 2025 → Q2 2025 is now a QoQ pair; Q1 2024 → Q3 2025 is neither a year nor a quarter apart.
+    expect(comparisonOf([p("Q1 2024"), p("Q3 2025")])).toBeNull();
   });
   it("compares reported periods only: never to or from a pro forma or a forecast", () => {
     expect(comparisonOf([p("Q1 2026E"), p("Q1 2025"), p("Q1 2024")])).toEqual({
