@@ -4,6 +4,25 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill L-S1f: the hover-expanded rail overlays the page; only the pinned rail pushes it (`df1dffc38`)
+
+`design/base` `ef7a4c53a` → `df1dffc38`. S1 (C-S6-B7-M1): keys `e2f63856e` (`NavigationRail.overlay.answerKey.test.tsx`,
+`railOverlay.test.cjs`) in their own commit, fix `5a5b44f0e` (`.cs-rail-content` overlays at 240 px above the page and top
+bar while the 56 px slot stays; the stored "Pin navigation" state alone widens the slot; `nav.cs-rail` gains
+`data-pinned`), key amendment `d7e5c77f5` (review Medium: the acceptance probe measures `.cs-rail-content` and checks main
+does not move; no assertion removed). S1's `3196a56da` (check-render through `launchBrowser()`) was already on base as
+T20b: only a comment conflicted, base kept, the pick skipped. Landed files equal S1's `21d411f45` except that comment. S1's
+live proof: main moved on hover in 30/30 loads before, 0/30 after; the click hit its link 30/30. Gates: `npm --prefix web
+run gates` 0 (867 files, 12,242 tests, 10 todo; `test:scripts` includes `railOverlay` at 1440/1280/1024); `audit`,
+`unused`, `duplication`, `build`, `test:scripts`, `test:file:gates` 0; `proof:connected` 0 (Chrome and Edge); quality gate
+`--base ef7a4c53a` 0; Fallow 0; gitleaks 0; repo rules 0; `compare_1_9` 0; render check (`/library`, Overview, CP-1,
+Forecast, Evidence; 1440/1280/1024 `--stress`) light 0, dark 0, dim 0; `s1-acceptance.cjs --landing all` 1: 17 pass, item 6
+fails (the "Debt maturities" tile spans its row, an L-S1b key) because L-S3b's G-6 draws it as a 6/12 chart card (524 of
+1,064 px); L-S1f does not touch it; it joins O-19 (card sizes, owner).
+
+- S1-T14: agent=mx-feature fix-rounds=0 gates-first-pass=n (the duplicate launcher fix). S1-T15: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
+- Not verified: the account-menu-open overlay in a browser (same `data-expanded` path as hover); Impeccable on the overlay (end of run); CI until written.
+
 ## 2026-12-02 — Design grill L-S2e: S2's Lows, C-S2-Q5 help descriptions and C-S5-RH row heights (`21debe23b`)
 
 `design/base` `1a626f20b` → `21debe23b`. S2 (8, picked in S2's order): `0e484d8b` (an empty Tile label draws no
@@ -68,7 +87,8 @@ element G-31 removed; every figure assertion kept. Gates on `05e113444`: `npm --
 - S3-U agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=15m cost=subscription
 - S3-gates agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=23m cost=subscription
 - T21: agent=mx-feature fix-rounds=0 gates-first-pass=y.
-- Not verified: S3's Lows and open items (OI-1, OI-3 to the end batch); O-19 card sizes (owner); focus on arrival at the Evidence chart tables (the app has none); 768 and 390 px (desktop only); CI until written.
+- CI: `checks.yml` run 46902440975 on `1a626f20b`: success.
+- Not verified: S3's open items OI-1 and OI-3 (moved to L-S2f); O-19 card sizes (owner); focus on arrival at the Evidence chart tables (the app has none); 768 and 390 px (desktop only).
 
 ## 2026-12-02 — Design grill T20b: check-render launches CI's browser; its spawned tests assert the exit code (`74bac9558`)
 
@@ -910,29 +930,6 @@ Owner: "Yes, land as one batch". Reviews ran on Opus (`opus55-reviewer`) in plac
 - Base `7ec20130b`. Eleven local browser journeys exercised first-visit registration guidance, account-menu promotion from Reader to Analyst, Analyst summary and spending cap, local Admin access to Signal Accounts, unsigned workspace settings, and Help in both app shells. A synthetic preview issuer supported opening its source drawer, Evidence page and Deliverables. No paid run or office tenant was used.
 - Presentation fidelity was checked in Chrome 158 at desktop and phone widths, using the actual routes, account endpoint and Signal controls. Review corrected an approval message that promised to enable a separately blocked Submit, qualified the notification instructions for signed-in profiles and reduced wrapping in the narrow header. Direct and trailing-slash routes, refresh, keyboard navigation and unavailable preview links are covered.
 - Focused frontend and HTTP tests, TypeScript, changed-file ESLint and Prettier, and the Python changed-code gate passed. The access-help coordinator ledger retains candidate-specific proof, browser captures and review disposition.
-
-## 2026-11-30 — Local backlog reconciliation on `7ec20130b`
-
-- Rechecked the two failing weekly-suite files from `71e13372`. A clean archive of `7ec20130b` passed all 58 focused cases on Ubuntu 24.04 x86-64 under emulation with Python 3.13.15, uv 0.12.5 and locked dev/work-pc dependencies. This covers standing portfolios and the two audit-manifest failures.
-- Five GBP/CHF synthetic issuer cases passed in Chrome against the clean build of the same revision. Checks covered amounts, missing exchange rates, limitations and evidence placement. The office proxy, hosted Signal log, Sector RV refresh, reader hold, Copilot adapter and pricing regressions passed 334 focused cases.
-- The local historical Sector RV fixture, README and tests matched the retained RV-01 copies byte for byte. Both replay tests passed. RV-11 keeps those files local. Licensed workbook refresh, real tenant access and paid runs remain deployment checks.
-
-## 2026-11-30 — Connected launcher UX and submission eligibility
-
-- Scope: D-01, branch `codex/launcher-ux`, base `7ec20130b`. Connected Documents, Purpose, review, synthetic registration and launch-guide caps. Desktop 1440 × 900 and mobile 390 × 844 in macOS Chrome 158.0.8127.88.
-- Fidelity: character-by-character analyst names retain their space. Issuer fields precede the keyboard-operated optional portfolios disclosure. Comparison status is visible when folded and a refused comparison field can take focus inside it. Offline preparation, limit decisions and approval work with an empty seat catalogue. The review identifies the outstanding paid service requirement and explains preflight and draft loss.
-- Public and private reviews distinguish Copilot model input from external research. Removing the research module retains the model disclosure. A fixture seat reached the USD 30 confirmation and Cancel returned to the review with zero paid submit requests.
-- No-cost Chrome journeys use fresh local Northbridge proof roots. Lite remains reviewable and leaves the run registry empty. Full and the documented Structural priority Custom case reach finished Activity and the published report using canned model replies. Server checks on sealed inputs cover direct submission as well as the browser controls.
-- The render review identified an ambiguous compact cap beside no-cost Submit. The compact synthetic summary now labels that figure as the paid-run cap. Purpose cards keep the module count and eligibility as separate labels. The launcher scope has targeted name, portfolio, seat, disclosure and synthetic admission tests. The changed-code quality gate passed. Exact tested candidate, browser evidence and independent critique disposition are recorded with the PR and coordinator run `launcher-ux-1130`. Verification uses offline or synthetic cases and includes no paid provider execution.
-
-## 2026-11-30 — Desktop polish for the synthetic demo on port 8777
-
-Browser evidence covers the working tree of `feat/clean-sheet-all-screens`, based on `2947dde308cfe5031249837906d3d6723f73207c`. The served source fingerprint was `a00d2607fe545eacba359b6ac9aeefa4bfae50301a934120cc5537c97d4cd7aa`. All 32 served JS and CSS files matched the build manifest.
-
-- Chrome rendered 46 demo routes and states at 1024, 1280 and 1440 px. All 138 had headings and fit the viewport. The Patterns grid previously extended to 1502 px at 1024. The corrected grid accommodates its chart at each desktop width. Coverage filter disclosure accepted Enter, retained the sector selection when collapsed and returned focusable controls when reopened.
-- Rendered review covered the shared header, issuer report, Coverage summaries, Signal composer and sign-in/operations surfaces. The disclosure brings Monitor figures into the first viewport. The selected view, date, units, limitations and evidence controls remain legible.
-- The separate local demo adapter now serves the synthetic intake template, distinct running and capped records, and issuer-specific report inputs. The Atlas deep report showed 3.55x for FY2025 and Tessaly showed 3.40x for Q3 2026. Other catalogue fixtures retained their own periods and values. An unknown report or run ID returned 404. Browser checks covered intake display and run status, without submitting an analysis.
-- Frontend build, targeted ESLint, Prettier and 79 focused tests passed. The default Python gate reported 12 findings in pre-existing branch changes compared with origin/main. The check against this worktree's base found zero Python changes in scope. The demo adapter lives outside the repository.
 
 ## 2026-12-01 — Redo report header and pinned Changes
 
