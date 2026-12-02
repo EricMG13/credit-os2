@@ -1,0 +1,50 @@
+"""cp1c.parse_peer_source accepts a Basis line that also states another scale or currency.
+
+Oracle: AGENTS.md 'Preserve values, periods, units' + cp1c._basis docstring (a Basis line that
+could state another currency or scale is refused, S05-A06) + the sister parser cp1d.parse_bridge
+(F22: 'a second currency or scale clause later on the line' -> not found).
+"""
+import sys
+from decimal import Decimal
+
+from deploy_vii.contracts import Source, Span
+from deploy_workflow.owners import cp1c, cp1d
+
+HEADER = cp1c.P1_HEADER
+ROWS = [
+    "Issuer Co  2025-09-30  200.0  50.0  150.0  10.0  30.0",
+    "Peer A  2025-09-30  100.0  20.0  80.0  5.0  10.0",
+]
+CASES = [
+    "Basis: USD; amounts in millions; amounts in thousands",
+    "Basis: USD; amounts in thousands; USD; amounts in millions",
+    "Basis: EUR; amounts in thousands; USD; amounts in millions",
+]
+
+
+def peers(basis: str) -> Source:
+    text = "\n".join([basis, HEADER, *ROWS])
+    return Source(
+        source_id="peers", name="peers", status="ready", sha256="a" * 64,
+        spans=(Span(locator="page:1", text=text),),
+    )
+
+
+bad = 0
+for basis in CASES:
+    try:
+        sheet = cp1c.parse_peer_source(peers(basis), issuer_name="Issuer Co")
+        verdict = f"ACCEPTED as {sheet.currency} {sheet.unit} (scale {sheet.scale})"
+        bad += 1
+    except cp1c.PeerTableError as error:
+        verdict = f"refused: {error}"
+    print(f"{basis!r}\n  actual: {verdict}\n  expected: refused: Peer table not found")
+
+# the sister parser refuses the equivalent line
+b = cp1d.DEFAULT_BASIS
+page = "\n".join([
+    b.bridge_basis_line + "; USD; amounts in millions; amounts in thousands", "",
+    "Item  Type  Status  Amount", "Rent  Saving  Stated  5",
+])
+print("cp1d.parse_bridge on the same two-scale line ->", cp1d.parse_bridge([page]))
+sys.exit(1 if bad else 0)

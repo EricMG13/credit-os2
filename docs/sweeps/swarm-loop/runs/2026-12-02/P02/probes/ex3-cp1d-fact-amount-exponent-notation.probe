@@ -1,0 +1,39 @@
+from decimal import Decimal as D
+from deploy_vii.contracts import Source, Span
+from deploy_workflow.owners import cp1d
+from deploy_workflow.owners.cp1d import *
+import sys
+b=cp1d.DEFAULT_BASIS
+def src(rows, tot="40.0", mg="540.0"):
+    t="\n".join(l for l in [b.bridge_basis_line+"; USD; amounts in millions",cp1d._HEADER,*rows,
+      f"Total proposed adjustments  {tot}" if tot else "",f"Management financing-case EBITDA  {mg}" if mg else ""] if l)
+    return Source(source_id="bridge",name="b",status="ready",sha256="b"*64,spans=(Span(locator="page:1",text=t),))
+def ops(ae="500",e="400",cfo="300",d="2000",nd="1800",tl="5",nl="4.5"):
+    def f(n,u,a,i): return Cp1Figure(f"f{i}",n,n,u,"ltm",None if a is None else D(a),"source","USD" if u=="MILLIONS" else None)
+    return Cp1Operands(f("adjusted_ebitda_ltm","MILLIONS",ae,1),f("ebitda_ltm","MILLIONS",e,2),f("cfo_ltm","MILLIONS",cfo,3),f("total_debt_ltm","MILLIONS",d,4),f("net_debt_ltm","MILLIONS",nd,5),f("total_leverage_adjusted","MULTIPLE",tl,6),f("net_leverage_adjusted","MULTIPLE",nl,7))
+def A(label,ach="Supported",rec="Not applicable",frac=None,ev=True):
+    return Assessment(addback=label,achievability=ach,recurrence=rec,accepted_fraction=frac,accepted_basis=None,category="Analyst Interpretation",rationale="Reasoned judgement on the item.",evidence=(Citation(source_id="bridge",source_sha256="b"*64,locator="page:1",quote="Run-rate savings  Saving"),) if ev else (),limitation=None)
+def sub(*a,conf="Medium"):
+    return EarningsQualitySubmission(assessments=tuple(a),overall=Overall(rationale="Overall view.",category="Analyst Interpretation",confidence=conf,limitation=None,evidence=()),gaps=())
+def run(rows,s,**kw):
+    tot=kw.pop("tot","40.0"); mg=kw.pop("mg","540.0")
+    r=cp1d.compute(EarningsQualityInputs(sources=(src(rows,tot,mg),),cp1=ops(**kw),submission=s))
+    return r
+def show(r):
+    for f in r.facts:
+        if f.table_id in("T1D.3","T1D.4","T1D.5","T1D.6") or f.field in("accepted",):
+            print(f.fact_id,f.status,f.amount,f.text or "")
+rows=["Run-rate savings  Saving  Claimed  30.0","Integration cost  Cost  Claimed  10.0"]
+
+rows = ["Run-rate savings  Saving  Claimed  30.0", "Integration cost  Cost  Claimed  10.0"]
+two = sub(A("Run-rate savings"), A("Integration cost", "Partly supported", "Non-recurring", frac="0.5"))
+
+# cp1d.exact_text (answer key T257): "no 'E' in the text" -- exact decimals are canonical plain text.
+# The retained module Fact (CellFact.to_fact) bypasses it: debt 2000 / management EBITDA 40.0 serialises as 5E+1.
+r = run(rows, two, ae="0", e="0")
+f = next(x for x in r.facts if x.fact_id == "T1D.6.management.total_leverage")
+js = f.to_fact().model_dump_json()
+import json
+amount = json.loads(js)["amount"]
+print("retained Fact amount actual", repr(amount), "| expected plain decimal text '50' (exact_text(Decimal('5E+1')) ==", repr(exact_text(f.amount)) + ")")
+sys.exit(1 if "E" in amount.upper() else 0)
