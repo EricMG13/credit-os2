@@ -1,0 +1,47 @@
+"""debt_non_cash reads a total that leaves out a foreign facility but carries no note.
+
+Oracle: model/debt.py module docstring ("each total it would have entered, with the
+roll-forward line it reads, is noted 'excludes facility in another currency'") and
+docs/rulings/2026-11-16-reporting-currency-from-sources.md (a foreign facility is never
+silently a partial total). debt_opening, total_debt and debt_closing carry the note;
+debt_non_cash (total - opening - raised) shows only 'residual'.
+Run: uv run python RUN/probes/q4-ops-debt-noncash-foreign-note.probe
+"""
+import sys
+from decimal import Decimal as D
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[7] / "src"))
+from deploy_vii.model import debt, history  # noqa: E402
+from deploy_vii.model.debt import EXCLUDES_FOREIGN  # noqa: E402
+from deploy_vii.model.frame import SourceRef  # noqa: E402
+from deploy_vii.model.registers import AccountRow, Cp1Registers, FacilityRow, PeriodRow  # noqa: E402
+
+src = SourceRef("s", "page:1", "1 [C1]")
+
+
+def period(pid, fy, start, end, days):
+    return PeriodRow(pid, fy, None, "FY", start, end, days, "USD", "MILLIONS", ())
+
+
+def fac(fid, pid, cur, v):
+    return FacilityRow(fid, fid, pid, "TERM LOAN", cur, D(v), None, None, "SECURED", "SENIOR",
+                       "NOT_LEASE", None, "", "FIXED", "NONE", None, None, None, None, src)
+
+
+periods = (period("FY23", "FY2023", "2023-01-01", "2023-12-31", 365),
+           period("FY24", "FY2024", "2024-01-01", "2024-12-31", 366))
+facs = (fac("A", "FY23", "USD", 100), fac("A", "FY24", "USD", 120),
+        fac("B", "FY23", "EUR", 50), fac("B", "FY24", "EUR", 60))
+accts = (AccountRow("net_debt_issue_repay", "FY24", D(10), "VERIFIED", src),)
+regs = Cp1Registers(periods, accts, (), (), (), facs, (), "USD", "MILLIONS")
+cols = history.historical_columns(regs)
+frame = debt.debt_frame(regs, cols, history.account_frame(regs, cols))
+cells = frame["FY:FY24"]
+noted = {k: EXCLUDES_FOREIGN in (cells[k].note or "")
+         for k in ("total_debt", "debt_opening", "debt_closing", "debt_non_cash")}
+if not all(noted.values()):
+    print(f"DEFECT: foreign facility excluded but not noted on {[k for k, v in noted.items() if not v]}; "
+          f"debt_non_cash={cells['debt_non_cash'].value} note={cells['debt_non_cash'].note!r}")
+    sys.exit(1)
+print("ok: every figure read from the excluded stack is noted")

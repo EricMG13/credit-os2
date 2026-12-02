@@ -3,6 +3,7 @@
 | kind | round | lenses | returned | valid | new | invalid | duplicate | cross-section | needs-decision | start UTC | end UTC | agents |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | quality | 1 | Execute, Inventory, Journeys, Hostile input and permissions | 8 | 1 | 1 | 1 (V2-Q03) | 3 | 1 (V2-Q02b, split) | 3 (V2-Q02, V2-Q04, V2-Q05) | 20:47 | 20:58 | 4 mx-feature finders + 1 mx-precise validator (+1 mx-precise answer-key review) |
+| quality | 2 | Data and ordering, Operations, Test strength (3: no other lens was eligible without a consecutive repeat) | 14 | 10 | 10 | 4 (V2-Q10, V2-Q14, V2-Q15, V2-Q17) | 0 | 0 | 0 | 20:55 | 21:30 | 3 mx-feature finders + 1 mx-precise validator |
 
 ## Answer-key review (mx-precise, read-only, 2026-12-02 ~20:55Z)
 
