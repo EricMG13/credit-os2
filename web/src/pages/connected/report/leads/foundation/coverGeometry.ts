@@ -1,3 +1,5 @@
+import type { DeltaBadgeProps } from "@/components/kit/DeltaBadge";
+import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import type { TableViewData } from "../kit/LeadFrame";
 import { gapSlotHeight, LINE, niceAxis, signedText, SIZE, textWidth, wrap } from "../kit/marks";
 import type { LegendEntry } from "../kit/marks/Legend";
@@ -200,26 +202,26 @@ export function coverLayout(cover: InterestCover, width: number): CoverLayout {
   };
 }
 
-const TONE_WORD = { better: "better", worse: "worse", flat: "no change", none: null } as const;
+/** The one change as the kit gives it: the periods compared, and the badge's props (null where the written change has no readable direction). */
+export type CoverChange = { period: string; text: string; badge: DeltaBadgeProps | null };
 
 /**
- * The one change line, or null: "FY2023 to FY2024: +0.58x, up, better" — the change exactly as the
- * kit gives it, the direction in words, the better/worse word only from signal.ts.
+ * The one change, or null: "FY2023 to FY2024" and the change exactly as the kit gives it, drawn by
+ * `DeltaBadge`; its better/worse tone only from signal.ts. No direction words in the text (G-7).
  */
-export function coverChange(cover: InterestCover): string | null {
+export function coverChange(cover: InterestCover): CoverChange | null {
   const { change, comparison } = cover;
   if (!change || !comparison) return null;
   const value = change.reading.kind === "number" ? change.reading.value : 0;
-  const signed = change.stated
+  const text = change.stated
     ? change.text
     : coverText(signedText(group(change.text), value), cover.unit);
-  const direction =
-    change.sign === 1 ? "up" : change.sign === -1 ? "down" : change.sign === 0 ? "unchanged" : null;
-  const word = TONE_WORD[cover.tone];
-  const words = [direction, word === "no change" && direction === "unchanged" ? null : word].filter(
-    Boolean,
-  );
-  return `${comparison.from} to ${comparison.to}: ${[signed, ...words].join(", ")}`;
+  return {
+    period: `${comparison.from} to ${comparison.to}`,
+    text,
+    badge:
+      change.sign === null ? null : deltaBadgeProps({ text, sign: change.sign, tone: cover.tone }),
+  };
 }
 
 /** The notes under the strip: the periods the period order could not place, then the module's own. */
@@ -237,8 +239,9 @@ export function coverReading(cover: InterestCover) {
     return `${label} ${mark.text}`;
   });
   const change = coverChange(cover);
+  const changeWords = change && `${change.period}: ${change.badge?.label ?? change.text}`;
   const order = cover.ordered ? "by period" : "by period, those not placed in time order last";
-  return `${cover.label}, ${cover.unit}, ${order}: ${parts.join(", ")}.${change ? ` ${change}.` : ""} Axis from 0.`;
+  return `${cover.label}, ${cover.unit}, ${order}: ${parts.join(", ")}.${changeWords ? ` ${changeWords}.` : ""} Axis from 0.`;
 }
 
 /** The table view: each period, its figure as written, and the module's basis words. */
