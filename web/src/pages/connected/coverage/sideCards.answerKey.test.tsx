@@ -1,0 +1,446 @@
+// S6 Phase B, key K2 (B2a, B2b): the three side-card bodies, the readers and `figureTrace`.
+// Written by hand from phase-b-s2-plan.md section 6 K2 items 7-13 and the appended rulings: H2 (one
+// TraceButton per figure card), H3 (`figureTrace`), M6 (C-O4r: peers for an issuer with no net
+// leverage, a trend that breaks where the period kind changes), S6-Q28 (panels write a negative with
+// a dash). The implementer does not edit, rename, skip or weaken it.
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
+import { ScatterView } from "./ScatterView";
+import { SidePanel } from "./SidePanel";
+import { TrendView } from "./TrendView";
+import { figureTrace } from "./figureTrace";
+import { scatterHasFigures, trendHasFigures } from "./panelReaders";
+import { groupOf, rowsOf, type Reply } from "./model";
+import { build, fact, instrument, NET, type Options } from "./replyFixture";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const NEVER = /\b(score|weight|cheap|rich|attractive|improving|deteriorating|recommendation)s?\b/i;
+const TEMPERATURE_WORD = /\b(warm|hot)\b/i;
+const SHA = "c".repeat(64); // replyFixture.ts:7
+/** H2: the default `labelWithState` name of a trace button (TraceControl.tsx:128-131). */
+const SOURCES = /^Sources · \d+ (reference|gap|limitation|note)s?$/;
+
+const noWords = (container: HTMLElement) => {
+  expect(container.textContent).not.toMatch(NEVER);
+  expect(container.textContent).not.toMatch(TEMPERATURE_WORD);
+};
+
+function rowsFor(data: Reply) {
+  const group = groupOf(data.periodGroups, null);
+  if (!group) throw new Error("the fixture holds no period group");
+  return { group, rows: rowsOf(data, group) };
+}
+
+/** The trace buttons of a figure card, as [name, aria-description]. */
+const traceButtons = () =>
+  screen
+    .queryAllByRole("button", { name: SOURCES })
+    .map((button) => ({ button, title: button.getAttribute("aria-description") }));
+
+// K2-7 reply: Coverage.page.test.tsx:275-276 (R2 0.81, the point 100bps below).
+const SCATTER_KEYS = ["p1", "p2", "p3", "p4", "p5"];
+const DM = ["100", "300", "200", "400", "500"];
+const scatterData = (unitOfP5 = "x"): Reply =>
+  build(
+    SCATTER_KEYS,
+    SCATTER_KEYS.map((key, at) => fact(key, NET, String(at + 1), key === "p5" ? unitOfP5 : "x")),
+    {
+      instruments: SCATTER_KEYS.map((key, at) => instrument(key, at + 1, { dm: { text: DM[at] ?? "", unit: "bps" } })),
+    },
+  );
+const PARALLEL = "5 issuers across 2 measures: Net lev, 3Y DM. The table view lists every figure."; // ParallelCoordinates.tsx:126-128
+
+describe("K2-7: the scatter body, with its depth", () => {
+  it("compact draws the plot and no parallel-coordinates figure", () => {
+    const data = scatterData();
+    render(<ScatterView data={data} rows={rowsFor(data).rows} depth="compact" />);
+    expect(screen.queryByRole("img", { name: /^5 issuers across/ })).toBeNull();
+    expect(screen.queryByRole("img", { name: "net leverage against 3Y DM" })).not.toBeNull();
+  });
+
+  it("detailed adds one parallel-coordinates figure named by its measures", () => {
+    const data = scatterData();
+    render(<ScatterView data={data} rows={rowsFor(data).rows} depth="detailed" />);
+    expect(screen.getAllByRole("img", { name: /^5 issuers across/ })).toHaveLength(1);
+    expect(screen.getByRole("img", { name: PARALLEL })).toBeTruthy();
+    // Measures side by side is the figure's title (plan 3.4).
+    expect(screen.getByRole("heading", { name: "Measures side by side" })).toBeTruthy();
+  });
+
+  it.each(["compact", "detailed"] as const)("%s: the fitted line is labelled computed with R2 0.81 and the point 100bps below", (depth) => {
+    const data = scatterData();
+    render(<ScatterView data={data} rows={rowsFor(data).rows} depth={depth} />);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Fitted line" }));
+    const label = screen.getByText(/fitted line, computed/).parentElement?.textContent ?? "";
+    expect(label).toContain("R² 0.81");
+    expect(label).toContain("5 issuers");
+    expect(screen.getByLabelText(/Issuer P3 ·.*100bps below line/)).toBeTruthy();
+  });
+
+  it("is a body: no card frame of R16 and no region named Scatter", () => {
+    const data = scatterData();
+    const { container } = render(<ScatterView data={data} rows={rowsFor(data).rows} depth="detailed" />);
+    expect(container.querySelector(".cs-cov-card")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Scatter" })).toBeNull();
+    noWords(container);
+  });
+
+  it("the selected issuer's line is the one drawn on top (selected = its key)", () => {
+    const data = scatterData();
+    const { container } = render(<ScatterView data={data} rows={rowsFor(data).rows} depth="detailed" selected="p2" />);
+    const paths = [...container.querySelectorAll("path[data-issuer]")];
+    expect(paths).toHaveLength(5);
+    expect(paths[paths.length - 1]?.getAttribute("data-issuer")).toBe("p2");
+  });
+});
+
+describe("K2-8: a figure in another unit is not plotted on the parallel axes (R16-8)", () => {
+  it("p5's net leverage in % is a dash in the figure's table; the figure still names 5 issuers", () => {
+    const data = scatterData("%");
+    render(<ScatterView data={data} rows={rowsFor(data).rows} depth="detailed" />);
+    expect(screen.getByRole("img", { name: PARALLEL })).toBeTruthy();
+    const figure = screen.getByRole("figure", { name: "Measures side by side" });
+    fireEvent.click(within(figure).getByRole("button", { name: "Table" }));
+    const table = within(figure).getByRole("table");
+    const row = within(table)
+      .getAllByRole("row")
+      .find((item) => within(item).queryByRole("rowheader", { name: "Issuer P5" }) !== null);
+    if (!row) throw new Error("no row for Issuer P5");
+    const cells = within(row).getAllByRole("cell");
+    expect(table.querySelectorAll("th[scope='col'], [role='columnheader']")[1]?.textContent).toBe("Net lev");
+    expect(cells[0]).toHaveTextContent(/^–$/);
+    // Its 3Y DM is written.
+    expect(cells[1]).toHaveTextContent("500bps");
+  });
+});
+
+describe("K2-9: the readers the page's empty rule uses", () => {
+  it("scatterHasFigures needs a figure and a 3-to-5-year instrument with a market figure", () => {
+    const without = build(["a", "b"], [fact("a", NET, "4.00", "x")]);
+    expect(scatterHasFigures(without, rowsFor(without).rows)).toBe(false);
+    expect(trendHasFigures(without, rowsFor(without).rows)).toBe(true);
+    const withDm = build(["a", "b"], [fact("a", NET, "4.00", "x")], {
+      instruments: [instrument("a", 1, { dm: { text: "100", unit: "bps" } })],
+    });
+    expect(scatterHasFigures(withDm, rowsFor(withDm).rows)).toBe(true);
+  });
+
+  it("an instrument with no figure, or none at 3 to 5 years, is not a market figure", () => {
+    const noFigure = build(["a"], [fact("a", NET, "4.00", "x")], { instruments: [instrument("a", 1)] });
+    expect(scatterHasFigures(noFigure, rowsFor(noFigure).rows)).toBe(false);
+    const longDated = build(["a"], [fact("a", NET, "4.00", "x")], {
+      instruments: [instrument("a", 1, { tenor: "over 5 years", dm: { text: "100", unit: "bps" } })],
+    });
+    expect(scatterHasFigures(longDated, rowsFor(longDated).rows)).toBe(false);
+  });
+
+  it("trendHasFigures is false with no fact", () => {
+    const empty = build(["a"], []);
+    expect(trendHasFigures(empty, rowsFor(empty).rows)).toBe(false);
+  });
+
+  it("trendHasFigures is false where the only fact is a gap", () => {
+    const gap = { ...fact("a", NET, "–", "x"), gap: true, at: null, reason: "not disclosed" };
+    const data = build(["a"], [gap]);
+    expect(trendHasFigures(data, rowsFor(data).rows)).toBe(false);
+  });
+});
+
+describe("K2-10: Quartiles and peers", () => {
+  const one = () => build(["a"], [fact("a", NET, "2.25", "x")]);
+  const panel = (data: Reply, depth: "compact" | "detailed", onClose = vi.fn()) => {
+    const { group, rows } = rowsFor(data);
+    const row = rows[0];
+    if (!row) throw new Error("no row");
+    return render(<SidePanel data={data} group={group} rows={rows} row={row} onClose={onClose} depth={depth} />);
+  };
+
+  it("compact: heading, the fewer-than-three words, the two sections, the report link and Close", () => {
+    const { container } = panel(one(), "compact");
+    const heading = screen.getByRole("heading", { level: 3, name: "Issuer A" });
+    expect(within(heading).getByRole("link")).toHaveAttribute("href", "/report/a-folder");
+    expect(container.textContent).toContain("Fewer than three issuers have a figure; no quartiles.");
+    expect(container.querySelector(".cs-cov-quartile")).toBeNull();
+    expect(screen.getByRole("region", { name: "Figures against the group" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Nearest peers" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open report" })).toHaveAttribute("href", "/report/a-folder");
+    expect(screen.getByRole("button", { name: "Close panel" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Ratings" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Latest stories" })).toBeNull();
+    noWords(container);
+  });
+
+  it("detailed: Ratings and Latest stories as well", () => {
+    panel(one(), "detailed");
+    expect(screen.getByRole("region", { name: "Ratings" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Latest stories" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Figures against the group" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Nearest peers" })).toBeTruthy();
+  });
+
+  it("S6-Q28: the panel writes a negative figure with a dash, not in parentheses", () => {
+    panel(build(["a"], [fact("a", NET, "-0.40", "x")]), "compact");
+    const section = screen.getByRole("region", { name: "Figures against the group" });
+    expect(section.textContent).toContain("–0.40x");
+    expect(section.textContent).not.toContain("(0.40x)");
+  });
+
+  it("M6 (C-O4r): peers are listed for an issuer with no net leverage, and its own value reads not written", () => {
+    const peers: NonNullable<Options["peers"]> = {
+      "FY/2024-Q3": {
+        a: {
+          computed: true,
+          fewer: false,
+          netLeverage: null,
+          peers: [
+            { issuer: "b", name: "Issuer B", named: false, netLeverage: null },
+            { issuer: "c", name: "Issuer C", named: false, netLeverage: null },
+          ],
+        },
+      },
+    };
+    panel(build(["a", "b", "c"], [], { peers }), "compact");
+    const section = screen.getByRole("region", { name: "Nearest peers" });
+    const items = within(section).getAllByRole("listitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      expect.stringContaining("Issuer B"),
+      expect.stringContaining("Issuer C"),
+    ]);
+    expect(section.textContent).toMatch(/\bnot written\b/);
+    expect(section.textContent).not.toContain("no net leverage stated");
+    expect(section.textContent).not.toContain("No peers to name");
+  });
+});
+
+describe("K2-11: no drawer at any width (G-24)", () => {
+  const stubWidth = (narrow: boolean) => {
+    // The query the retired drawer used (R16, SidePanel.tsx: "(max-width: 1439px)").
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: narrow && query.includes("1439"),
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+  };
+
+  function Page({ onClose }: { onClose: () => void }) {
+    const data = build(["a"], [fact("a", NET, "2.25", "x")]);
+    const { group, rows } = rowsFor(data);
+    const [open, setOpen] = useState(true);
+    const row = rows[0];
+    if (!row) throw new Error("no row");
+    return (
+      <>
+        <button type="button" data-open-panel="a">
+          opener
+        </button>
+        {open && (
+          <SidePanel
+            data={data}
+            group={group}
+            rows={rows}
+            row={row}
+            depth="compact"
+            onClose={() => {
+              onClose();
+              setOpen(false);
+            }}
+          />
+        )}
+      </>
+    );
+  }
+
+  describe.each([
+    ["below 1440", true],
+    ["at 1440 and above", false],
+  ])("%s", (_name, narrow) => {
+    it("has no dialog, no backdrop and nothing inert; Escape closes nothing", () => {
+      stubWidth(narrow);
+      const onClose = vi.fn();
+      const { container } = render(<Page onClose={onClose} />);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.querySelector(".cs-cov-backdrop")).toBeNull();
+      expect(document.querySelector("[inert]")).toBeNull();
+      expect(document.querySelector("[aria-modal]")).toBeNull();
+      fireEvent.keyDown(document, { key: "Escape" });
+      fireEvent.keyDown(document.body, { key: "Escape" });
+      expect(onClose).not.toHaveBeenCalled();
+      expect(screen.getByRole("heading", { level: 3, name: "Issuer A" })).toBeTruthy();
+      noWords(container);
+    });
+
+    it("focus is on the heading on mount; Close calls onClose once and returns focus to the opener", () => {
+      stubWidth(narrow);
+      const onClose = vi.fn();
+      render(<Page onClose={onClose} />);
+      expect(document.activeElement).toBe(screen.getByRole("heading", { level: 3, name: "Issuer A" }));
+      act(() => {
+        fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
+      });
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("heading", { name: "Issuer A" })).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "opener" }));
+    });
+  });
+});
+
+describe("K2-12: the trend body", () => {
+  const series = () =>
+    build(
+      ["a"],
+      [
+        fact("a", NET, "5.00", "x", "FY2022", null),
+        fact("a", NET, "4.50", "x", "FY2023", null),
+        fact("a", NET, "4.00", "x"),
+      ],
+    );
+
+  it("compact holds the Trend table inside a Table view disclosure", () => {
+    const data = series();
+    const { container } = render(<TrendView data={data} rows={rowsFor(data).rows} depth="compact" />);
+    const region = screen.getByRole("region", { name: "Trend table", hidden: true });
+    const details = region.closest("details");
+    expect(details).not.toBeNull();
+    expect(details?.querySelector("summary")?.textContent).toBe("Table view");
+    expect(container.querySelector(".cs-cov-card")).toBeNull();
+    noWords(container);
+  });
+
+  it("detailed holds the Trend table open, in no disclosure", () => {
+    const data = series();
+    render(<TrendView data={data} rows={rowsFor(data).rows} depth="detailed" />);
+    const region = screen.getByRole("region", { name: "Trend table" });
+    expect(region.closest("details")).toBeNull();
+  });
+
+  it("M6 (C-O4r): a line breaks where the period kind changes and never joins kinds", () => {
+    // Two fiscal years, then two last-twelve-month periods: kinds FY then LTM (periodKinds.ts).
+    const data = build(
+      ["a"],
+      [
+        fact("a", NET, "5.00", "x", "FY2022", null),
+        fact("a", NET, "4.50", "x", "FY2023", null),
+        fact("a", NET, "4.20", "x", "LTM Sep-24", null),
+        fact("a", NET, "4.00", "x", "LTM Dec-24"),
+      ],
+    );
+    const { container } = render(<TrendView data={data} rows={rowsFor(data).rows} depth="compact" />);
+    expect(container.querySelectorAll("svg circle")).toHaveLength(4);
+    const lines = [...container.querySelectorAll("svg polyline")];
+    // One line over the two fiscal years and one over the two LTM periods; none across the change of kind.
+    expect(lines).toHaveLength(2);
+    for (const line of lines) {
+      const points = (line.getAttribute("points") ?? "").trim().split(/\s+/);
+      expect(points).toHaveLength(2);
+    }
+    const [first, second] = lines.map((line) => (line.getAttribute("points") ?? "").trim().split(/\s+/));
+    const x = (point: string | undefined) => Number((point ?? "").split(",")[0]);
+    expect(x(first?.[1])).toBeLessThan(x(second?.[0]));
+  });
+
+  it("one kind keeps one line", () => {
+    const data = series();
+    const { container } = render(<TrendView data={data} rows={rowsFor(data).rows} depth="compact" />);
+    expect(container.querySelectorAll("svg polyline")).toHaveLength(1);
+  });
+});
+
+describe("H2: one trace button per figure card, named by its state and described by the figure's title", () => {
+  // The titles are the cards' own (layoutModel.ts:6, :10) and the figure's (plan 3.4).
+  it("the scatter card holds one for the scatter; detailed also one for the parallel figure", () => {
+    const data = scatterData();
+    const { rerender } = render(<ScatterView data={data} rows={rowsFor(data).rows} depth="compact" />);
+    expect(traceButtons().map((item) => item.title)).toEqual(["Scatter against DM"]);
+    rerender(<ScatterView data={data} rows={rowsFor(data).rows} depth="detailed" />);
+    expect(traceButtons().map((item) => item.title)).toEqual(["Scatter against DM", "Measures side by side"]);
+    for (const { button } of traceButtons()) {
+      // Every plotted issuer's figure and its market figure: at least one reference per issuer.
+      const count = Number(/\d+/.exec(button.getAttribute("aria-label") ?? "")?.[0]);
+      expect(count).toBeGreaterThanOrEqual(5);
+      expect(button).toHaveAttribute("data-trace-state", "source");
+    }
+  });
+
+  it("the trend card holds one, with a reference per plotted figure", () => {
+    const data = build(
+      ["a"],
+      [
+        fact("a", NET, "5.00", "x", "FY2022", null),
+        fact("a", NET, "4.50", "x", "FY2023", null),
+        fact("a", NET, "4.00", "x"),
+      ],
+    );
+    render(<TrendView data={data} rows={rowsFor(data).rows} depth="compact" />);
+    const [only, ...rest] = traceButtons();
+    expect(rest).toHaveLength(0);
+    expect(only?.title).toBe("Trend");
+    expect(only?.button).toHaveAccessibleName("Sources · 3 references");
+  });
+
+  it("pressing it opens the trace drawer", async () => {
+    const data = build(
+      ["a"],
+      [fact("a", NET, "5.00", "x", "FY2022", null), fact("a", NET, "4.00", "x")],
+    );
+    render(<TrendView data={data} rows={rowsFor(data).rows} depth="compact" />);
+    const [only] = traceButtons();
+    if (!only) throw new Error("no trace button");
+    fireEvent.click(only.button);
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+  });
+});
+
+describe("H3: figureTrace cites what a figure plots, nothing more, nothing invented", () => {
+  const written = fact("p1", NET, "3.20", "x"); // output "o", sha "c" x 64, line 1 (replyFixture.ts:21-22)
+  const gap = { ...fact("p2", NET, "–", "x", "FY2023"), gap: true, at: null, reason: "not disclosed" };
+  const dm = instrument("p1", 1, { dm: { text: "100", unit: "bps" } });
+
+  it("cites a written figure with its file, quote and hash as written", () => {
+    const trace = figureTrace("Scatter against DM", [written], []);
+    expect(trace.citations).toEqual([
+      {
+        label: expect.stringMatching(/p1.*FY2024|FY2024.*p1/) as string,
+        file: "o",
+        pages: null,
+        quote: "3.20",
+        reason: null,
+        sha256: SHA,
+      },
+    ]);
+    expect(JSON.stringify([trace.title, trace.heading])).toContain("Scatter against DM");
+    expect(trace.evidenceItem).toBe("");
+    expect(trace.sourceLinks ?? []).toEqual([]);
+  });
+
+  it("a gap cites its stated reason, and no figure", () => {
+    const trace = figureTrace("Trend", [gap], []);
+    expect(trace.citations).toHaveLength(1);
+    expect(trace.citations?.[0]).toMatchObject({ file: "o", reason: "not disclosed", sha256: SHA });
+    expect(trace.citations?.[0]?.label).toMatch(/p2/);
+    expect(trace.citations?.[0]?.label).toContain("FY2023");
+  });
+
+  it("a market point cites the instrument, the value as written, and the market file with no hash", () => {
+    const trace = figureTrace("Scatter against DM", [], [dm]);
+    expect(trace.citations).toHaveLength(1);
+    const [citation] = trace.citations ?? [];
+    expect(citation).toMatchObject({ file: "market data", pages: null, quote: "100", sha256: null });
+    expect(citation?.label).toContain("p1 1");
+    expect(citation?.reason).toMatch(/^market read/);
+  });
+
+  it("one citation per figure and per market point, in the order given", () => {
+    const trace = figureTrace("Scatter against DM", [written, gap], [dm]);
+    expect(trace.citations).toHaveLength(3);
+    expect(trace.citations?.map((item) => item.file)).toEqual(["o", "o", "market data"]);
+  });
+
+  it("with nothing plotted it cites nothing (missing stays missing)", () => {
+    expect(figureTrace("Trend", [], []).citations).toEqual([]);
+  });
+});
