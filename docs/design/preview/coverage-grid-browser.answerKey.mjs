@@ -343,8 +343,32 @@ async function checkWidth(browser, width) {
               "2b",
               `B's Δ 1M cell does not read "–": "${b.deltaText}"`,
             );
-          if (!b.deltaText.includes("Not supplied in the RV book."))
-            fail(width, "2b", `B's Δ 1M cell has no reason: "${b.deltaText}"`);
+          // 3.5 rule 2: the reason is in the trace drawer, not in the cell's text. Open the cell's
+          // trace control, read the dialog, close it with Escape so later checks see the page as before.
+          const cellB = box
+            .getByRole("row")
+            .filter({
+              has: page.getByRole("link", { name: /^Issuer B Holdings/ }),
+            })
+            .locator(":scope > *")
+            .nth(r.delta);
+          const control = cellB.getByRole("button");
+          if ((await control.count()) < 1)
+            fail(width, "2b", `B's Δ 1M cell has no trace control`);
+          else {
+            await control.first().click();
+            const dialog = page.getByRole("dialog");
+            await dialog.waitFor();
+            const said = (await dialog.textContent()) ?? "";
+            if (!said.includes("Not supplied in the RV book."))
+              fail(
+                width,
+                "2b",
+                `B's Δ 1M trace drawer has no reason: "${said.slice(0, 160)}"`,
+              );
+            await page.keyboard.press("Escape");
+            await dialog.waitFor({ state: "detached" });
+          }
           if (!near(b.height, 32) || b.deltaHeight > b.height + 0.5)
             fail(
               width,

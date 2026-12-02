@@ -854,7 +854,7 @@ async function item6(browser) {
   await atWidths(browser, LIVE_B, "6", async (page, box, width) => {
     if (fault) return fail(width, "6", `tenor window: ${fault}`);
     await shown(page, width, "6");
-    const { at } = await rowCells(box, width, "6");
+    const { row, at } = await rowCells(box, width, "6");
     expectCell(
       width,
       "6",
@@ -874,7 +874,32 @@ async function item6(browser) {
         `3Y DM reads "${dm}", not 418bps, no median mark, with "${NO_CURRENCY}"`,
       );
     expectCell(width, "6", at("YTM").replace(/\s.*$/u, ""), "7.8%", "YTM"); // telecoms.csv:8
-    expectDash(width, "6", at("Δ 1M"), "Δ 1M", NOT_SUPPLIED); // line 8 writes #N/A N/A
+    expectDash(width, "6", at("Δ 1M"), "Δ 1M"); // line 8 writes #N/A N/A
+    // 3.5 rule 2: the reason is in the trace drawer, not in the cell's text.
+    const deltaAt = row.cells.findIndex((c) => c.heading === "Δ 1M");
+    const control = box
+      .getByRole("row")
+      .filter({ hasNot: page.getByRole("columnheader") })
+      .first()
+      .locator(":scope > *")
+      .nth(deltaAt)
+      .getByRole("button");
+    if (deltaAt < 0 || (await control.count()) < 1)
+      fail(width, "6", "Δ 1M has no trace control");
+    else {
+      await control.first().click();
+      const dialog = page.getByRole("dialog");
+      await dialog.waitFor();
+      const said = (await dialog.textContent()) ?? "";
+      if (!said.includes(NOT_SUPPLIED))
+        fail(
+          width,
+          "6",
+          `Δ 1M trace drawer does not carry its reason "${NOT_SUPPLIED}": "${said.slice(0, 160)}"`,
+        );
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "detached" });
+    }
     expectCell(width, "6", at("L3"), "Wireless", "L3");
     expectCell(width, "6", at("Sub-Group"), "Towers", "Sub-Group");
     expectComposite(width, "6", at("Composite rating"), "B"); // "B2 / B" gives B
