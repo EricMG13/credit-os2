@@ -94,7 +94,8 @@ def test_no_coverage_data_section_is_none() -> None:
     assert secured_leverage([]) is None
 
 
-def test_table_not_in_its_shape_is_none() -> None:
+# K5c amendment 2026-12-02 (T5a-1 review): an unreadable table is an explicit gap, not None.
+def test_table_not_in_its_shape_is_an_explicit_gap() -> None:
     wrong_headers = [
         {
             "heading": COVERAGE_HEADING,
@@ -108,9 +109,19 @@ def test_table_not_in_its_shape_is_none() -> None:
             ],
         }
     ]
-    assert secured_leverage(wrong_headers) is None
+    assert secured_leverage(wrong_headers) == {
+        "key": "secured_leverage",
+        "period": None,
+        "unit": None,
+        "gap": "the Coverage data table is not in its shape",
+    }
     short_row = _sections({"cells": ["secured leverage", "FY2024", "3.50"], "line": 5})
-    assert secured_leverage(short_row) is None
+    assert secured_leverage(short_row) == {
+        "key": "secured_leverage",
+        "period": None,
+        "unit": None,
+        "gap": "line 5 is not in its shape",
+    }
 
 
 def test_no_secured_leverage_row_is_none() -> None:
@@ -149,4 +160,74 @@ def test_prior_gap_with_supplied_current_has_no_prior_and_no_change() -> None:
         "value": "3.50",
         "unit": "x",
         "period": "FY2024",
+    }
+
+
+# K5c amendment 2026-12-02 (T5a-1 review): current is the latest reported period, never a forecast.
+def test_forecast_period_is_not_current() -> None:
+    sections = _sections(
+        _row("secured leverage", "FY2023", "4.10", 10),
+        _row("secured leverage", "FY2024", "3.50", 20),
+        _row("secured leverage", "FY2025E", "3.00", 30),
+    )
+    assert secured_leverage(sections) == {
+        "key": "secured_leverage",
+        "value": "3.50",
+        "unit": "x",
+        "period": "FY2024",
+        "prior": {"value": "4.10", "period": "FY2023"},
+        "change": "-0.60",
+    }
+
+
+# K5c amendment 2026-12-02 (T5a-1 review): no arithmetic across units; no prior drawn.
+def test_prior_in_a_different_unit_is_not_drawn() -> None:
+    sections = _sections(
+        _row("secured leverage", "FY2023", "4.10", 10, unit="%"),
+        _row("secured leverage", "FY2024", "3.50", 20, unit="x"),
+    )
+    assert secured_leverage(sections) == {
+        "key": "secured_leverage",
+        "value": "3.50",
+        "unit": "x",
+        "period": "FY2024",
+    }
+
+
+# K5c amendment 2026-12-02 (T5a-1 review): a figure that cannot be placed is an explicit gap.
+def test_unplaceable_period_is_an_explicit_gap() -> None:
+    sections = _sections(
+        _row("secured leverage", "FY2024", "3.50", 20),
+        _row("secured leverage", "soon", "3.00", 30),
+    )
+    assert secured_leverage(sections) == {
+        "key": "secured_leverage",
+        "period": None,
+        "unit": "x",
+        "gap": "periods cannot be ordered: soon",
+    }
+
+
+# K5c amendment 2026-12-02 (T5a-1 review): two rows for one period is an explicit gap.
+def test_duplicate_period_is_an_explicit_gap() -> None:
+    sections = _sections(
+        _row("secured leverage", "FY2024", "3.50", 20),
+        _row("secured leverage", "FY2024", "3.40", 30),
+    )
+    assert secured_leverage(sections) == {
+        "key": "secured_leverage",
+        "period": None,
+        "unit": "x",
+        "gap": "two rows for FY2024",
+    }
+
+
+# K5c amendment 2026-12-02 (T5a-1 review): only forecast rows leave no reported period.
+def test_no_reported_period_is_an_explicit_gap() -> None:
+    sections = _sections(_row("secured leverage", "FY2025E", "3.00", 30))
+    assert secured_leverage(sections) == {
+        "key": "secured_leverage",
+        "period": None,
+        "unit": "x",
+        "gap": "no reported period",
     }
