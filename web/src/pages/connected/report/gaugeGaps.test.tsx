@@ -158,7 +158,7 @@ const UNORDERED = "The reported periods could not be ordered.";
 const CASH_GAP = "Not supplied: not stated in northbridge-filing.txt page 4 [E3]";
 
 /** The unordered periods hide Total leverage, Net leverage, Interest cover and Cash (and no
- * Undrawn facilities column exists): each is a gap row; the strip's reason is the reader's own. */
+ * Undrawn facilities column exists): each is a gap row; the reason is the module page reader's own. */
 describe("a gauge with no figure keeps its gap reason", () => {
   it(
     "draws no gauge, and Evidence > What's missing lists the reason under the module",
@@ -193,7 +193,7 @@ describe("a gauge with no figure keeps its gap reason", () => {
   );
 
   it(
-    "keeps the written Liquidity gap with its file name and row in What's missing",
+    "keeps the written Cash gap with its file name and row in What's missing",
     READER,
     async () => {
       open("evidence/missing", { cash: CASH_GAP });
@@ -205,14 +205,14 @@ describe("a gauge with no figure keeps its gap reason", () => {
   );
 
   it(
-    "counts the written Liquidity gap on the module header and lists it in the pane",
+    "counts the written Cash gap on the module header and lists it in the pane",
     READER,
     async () => {
       open("modules/CP-1", { cash: CASH_GAP });
       const header = within(
         await screen.findByRole("region", { name: "Financial foundation" }, READER),
       );
-      // The Liquidity figure is not drawn; the Undrawn facilities chart is not in the fixture.
+      // The Cash figure is not drawn; the Undrawn facilities chart is not in the fixture.
       fireEvent.click(header.getByRole("button", { name: "Sources · 2 gaps" }));
       expect(within(screen.getByRole("dialog")).getByText(`Cash: ${CASH_GAP}`)).toBeVisible();
     },
@@ -227,7 +227,9 @@ describe("a gauge with no figure keeps its gap reason", () => {
     const pane = within(screen.getByRole("dialog"));
     expect(pane.getByText(`Cash: ${CASH_GAP}`)).toBeVisible();
     expect(pane.getByText("Undrawn facilities: not in this run")).toBeVisible();
-    expect(screen.getByRole("dialog")).not.toHaveTextContent(/Source table row|Handoff line/);
+    expect(screen.getByRole("dialog")).not.toHaveTextContent(/Source table row|Handoff line/i);
+    expect(pane.queryByRole("link", { name: /Open handoff line|Show sources for/i })).toBeNull();
+    expect(pane.queryByRole("button", { name: /Open handoff line|Show sources for/i })).toBeNull();
   });
 
   it(
