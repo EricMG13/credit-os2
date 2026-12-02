@@ -91,7 +91,7 @@ describe("interest cover: the accepted CP-1, two periods", () => {
       "rose 0.58x, better",
     );
     expect(svg?.getAttribute("aria-label")).toBe(
-      "EBITDA / cash interest, x, by period: FY2023 2.71x, FY2024 3.29x. FY2023 to FY2024: rose 0.58x, better. Axis from 0.",
+      "EBITDA / cash interest, x, by period: FY2023 2.71x, FY2024 3.29x. FY2023 to FY2024: rose 0.58x, better. Axis from 0.", // G-7
     );
   });
 
@@ -223,7 +223,7 @@ describe("interest cover: other handoffs and mutations", () => {
       ["FY2024", "current"],
     ]);
     expect(tile.querySelectorAll('[data-part="link"]')).toHaveLength(2);
-    expect(parts(tile, "change")).toEqual(["FY2023 to FY2024: +0.58x"]);
+    expect(parts(tile, "change")).toEqual(["FY2023 to FY2024: +0.58x"]); // G-7
   });
 
   it("two years apart: both figures, no change and no better/worse word", () => {
@@ -287,14 +287,14 @@ describe("interest cover: other handoffs and mutations", () => {
     ]);
     // One line, FY2023 to FY2024: none runs to the period that is not placed.
     expect(tile.querySelectorAll('[data-part="link"]')).toHaveLength(1);
-    expect(parts(tile, "change")).toEqual(["FY2023 to FY2024: +0.58x"]);
+    expect(parts(tile, "change")).toEqual(["FY2023 to FY2024: +0.58x"]); // G-7
     // G-8: the note is read once from the source control, not under the figure.
     expect(sourcesText(tile).split("Not placed in time order, shown last: Current.")).toHaveLength(
       2,
     );
     expect(svg?.getAttribute("aria-label")).toBe(
       "EBITDA / cash interest, x, by period, those not placed in time order last: " +
-        "FY2023 2.71x, FY2024 3.29x, Current 3.10x. FY2023 to FY2024: rose 0.58x, better. " +
+        "FY2023 2.71x, FY2024 3.29x, Current 3.10x. FY2023 to FY2024: rose 0.58x, better. " + // G-7
         "Axis from 0.",
     );
   });
@@ -341,7 +341,7 @@ describe("interest cover: other handoffs and mutations", () => {
       ["FY2024", "current", 3.29],
       ["FY2025E", "prior", 3.9],
     ]);
-    expect(parts(tile, "change")).toEqual(["FY2023 to FY2024: +0.58x"]);
+    expect(parts(tile, "change")).toEqual(["FY2023 to FY2024: +0.58x"]); // G-7
   });
 
   it("without the table, or all gaps: the one gap tile, the module's own reason when it states one", () => {

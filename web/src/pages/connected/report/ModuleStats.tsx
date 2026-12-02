@@ -10,7 +10,7 @@ import {
   type OutputEntry,
 } from "../publishedReport";
 import { headlineSources, stated, type HeadlineSource } from "../reportView";
-import { changeText, movedColour } from "../signal";
+import { changeSign, changeText, tone } from "../signal";
 import { GapNote } from "./overview/Tile";
 import { PublishedSource } from "./PublishedTrace";
 
@@ -71,11 +71,9 @@ function stat(
     return { label: name, value: null, gap: gapWords(source), trace: trace(name, source) };
   const prior = figure.prior?.value.trim() ? figure.prior : undefined;
   // The change is one badge (G-7): `changeText` and the owner's tone table on the figures as written.
-  const moved =
-    prior && figure.change != null
-      ? movedColour(key, figure.change, figure.value, prior.value)
-      : null;
-  const delta = figure.change != null ? changeText(figure.change, figure.unit) : null;
+  const compared = prior && figure.change != null ? { prior, change: figure.change } : null;
+  const delta = compared ? changeText(compared.change, figure.unit) : null;
+  const sign = compared ? changeSign(compared.change) : null;
   const basis = basisLine(figure);
   return {
     label: name,
@@ -86,14 +84,18 @@ function stat(
     mark: (
       <span className="flex flex-wrap items-center justify-between gap-2">
         {basis && <span className="text-caption text-text-tertiary">{basis}</span>}
-        {moved && delta !== null && (
+        {compared && delta !== null && sign !== null && (
           <DeltaBadge
             {...deltaBadgeProps({
               text: delta,
-              sign: moved.direction === "up" ? 1 : moved.direction === "down" ? -1 : 0,
-              tone: moved.tone,
+              sign,
+              tone: tone(key, compared.change, figure.value, compared.prior.value),
             })}
           />
+        )}
+        {/* A change whose sign cannot be read is drawn as written, with no arrow, tone or direction. */}
+        {delta !== null && sign === null && (
+          <span className="text-caption text-text-secondary tabular-nums">{delta}</span>
         )}
       </span>
     ),

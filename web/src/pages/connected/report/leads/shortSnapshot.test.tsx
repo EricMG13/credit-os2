@@ -355,6 +355,9 @@ describe("ShortSnapshotLead", () => {
     expect(cell("Liquidity, FY24")?.querySelector('[data-part="change"]')).toHaveTextContent(
       /^\+14\.3% YoY$/, // G-7
     );
+    expect(
+      cell("Liquidity, FY24")?.querySelector('[data-part="change"] [role=img]'),
+    ).toHaveAccessibleName("rose 14.3% year on year, better"); // G-7, C-S3-5
     expect(within(tile).getByRole("heading", { level: 3 })).toHaveTextContent(/^Key figures$/);
   });
 

@@ -49,7 +49,7 @@ it("draws the year comparator as a badge named with its tone on a tile that has 
       </ul>
     </RunContext.Provider>,
   );
-  // G-7: each change is one DeltaBadge; the tone is its tint and its name, no drawn word or shape.
+  // G-7, C-S3-5: each change is one DeltaBadge; the tone is its tint and its name, no drawn word or shape.
   const change = screen.getByRole("img", { name: "rose 0.20x compared with FY23, worse" }); // §1.1–1.2 display; current period is unstated.
   expect(change).toHaveAttribute("data-tone", "worse");
   expect(change.textContent).toBe("+0.20x vs FY23");

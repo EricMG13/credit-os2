@@ -4,7 +4,7 @@ import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import { displayNumber } from "@/utils/displayNumber";
 import { periodLabel } from "@/utils/periodLabel";
 import type { Table } from "../../publishedReport";
-import { tone } from "../../signal";
+import { changeSign, tone } from "../../signal";
 import { readBusinessMix, revenueMovement } from "./businessMix";
 import { LeadFigure, LeadGap, Trace } from "./parts";
 import { sourceOf, writtenTable } from "./written";
@@ -31,13 +31,20 @@ function MixGap({ children }: { children: string }) {
 
 /** A revenue growth as the kit badge: its text as written, its tone from the owner's revenue direction. */
 function GrowthBadge({ change }: { change: NonNullable<ReturnType<typeof revenueMovement>> }) {
+  // Sign and tone come from the written difference, not from the float growth.
+  const sign = changeSign(change.difference);
+  if (sign === null) return <span className="tabular-nums">{change.text}</span>;
+  const plain = change.text.replace(/^≈/u, "");
+  const props = deltaBadgeProps({
+    text: plain,
+    sign,
+    tone: tone("revenue", change.difference),
+  });
   return (
     <DeltaBadge
-      {...deltaBadgeProps({
-        text: change.text,
-        sign: Math.sign(change.growth) as -1 | 0 | 1,
-        tone: tone("revenue", String(change.growth)),
-      })}
+      {...props}
+      text={change.text}
+      label={change.approximate ? `approximately ${props.label}` : props.label}
     />
   );
 }
