@@ -167,7 +167,7 @@ export function collectGaps(entries: OutputEntry[], module?: string): GapItem[] 
 }
 
 /** One gap, limitation or unfilled slot as the reader returns it; the extra fields are not frozen. */
-export interface GapRow extends GapReaderRow {
+interface GapRow extends GapReaderRow {
   /** The handoff holding the row; null for an unfilled slot the caller supplied. */
   entry: OutputEntry | null;
   /** The handoff line of the row (a register gap's row; a limitation's paragraph). */
