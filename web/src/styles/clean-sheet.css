@@ -120,12 +120,15 @@
   line-height: var(--cs-body-leading);
   color: var(--cs-ink);
 }
-.cs-root .cs-main table:not(.report-export-paper *) tr {
-  height: var(--cs-row-h);
-}
-.cs-root .cs-main table:not(.report-export-paper *) :is(th, td) {
-  padding-block: 0;
-  padding-inline: calc(var(--cs-column-gap) / 2);
+/* Unlayered rules beat every Tailwind utility; in the components layer a kit class (h-9, py-1) wins. */
+@layer components {
+  :where(.cs-root .cs-main table:not(.report-export-paper *) tr) {
+    height: var(--cs-row-h);
+  }
+  :where(.cs-root .cs-main table:not(.report-export-paper *) :is(th, td)) {
+    padding-block: 0;
+    padding-inline: calc(var(--cs-column-gap) / 2);
+  }
 }
 .cs-root .cs-main table:not(.report-export-paper *) :is(td, th):is(.text-right, .tabular-nums) {
   text-align: end;

@@ -151,8 +151,10 @@ function measure(minTarget) {
   for (const el of document.querySelectorAll(controls)) {
     if (!shown(el) || el.closest("p, li > span, td > span") !== null) continue;
     // react-aria's HiddenSelect (web/node_modules/react-aria/dist/private/select/HiddenSelect.mjs)
-    // renders a native <select> in an aria-hidden container clipped to 1 px with tabIndex -1: neither
-    // a pointer nor a keyboard target. Skip only that combination (aria-hidden AND untabbable).
+    // renders a native <select> in an aria-hidden container clipped to 1 px with its select at
+    // tabIndex -1: neither a pointer nor a keyboard target. The condition below does not test the
+    // clip, only aria-hidden AND tabIndex < 0, so a visible, clickable aria-hidden tabIndex -1
+    // control would also be skipped (rare).
     if (el.closest('[aria-hidden="true"]') !== null && el.tabIndex < 0)
       continue;
     // A control a pointer cannot reach is no touch target (target size is about pointers).
