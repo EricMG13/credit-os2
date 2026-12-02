@@ -18,6 +18,11 @@ const DEPTHS: readonly { value: PanelDepth; label: string }[] = [
 const BUTTON =
   "inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-ds-xs text-text-small-strong outline-focus-ring hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2";
 
+const TITLES = Object.fromEntries(COVERAGE_PANELS.map((item) => [item.id, item.title])) as Record<
+  PanelId,
+  string
+>;
+
 /**
  * The frame of one side card (plan 3.4, S6-Q1): its title, its own Expand / Collapse button and the
  * Compact / Detailed chips, all driven by `layoutModel`. Focus (S6-Q2): a card that becomes the
@@ -37,7 +42,7 @@ export function PanelCard({
   rows?: number;
   children: ReactNode;
 }): ReactElement {
-  const title = COVERAGE_PANELS.find((item) => item.id === panel)?.title ?? panel;
+  const title = TITLES[panel];
   const expanded = layout.expanded === panel;
   const heading = useRef<HTMLHeadingElement>(null);
   const button = useRef<HTMLButtonElement>(null);

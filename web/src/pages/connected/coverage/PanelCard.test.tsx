@@ -1,7 +1,12 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useReducer } from "react";
 import { BentoGrid } from "@/components/kit/Bento";
-import { initialLayout, layoutOrder, layoutReducer, type LayoutState } from "../coverageBento/layoutModel";
+import {
+  initialLayout,
+  layoutOrder,
+  layoutReducer,
+  type LayoutState,
+} from "../coverageBento/layoutModel";
 import { PanelCard } from "./PanelCard";
 
 afterEach(cleanup);
@@ -45,8 +50,13 @@ describe("PanelCard", () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole("button", { name: "Expand Trend" }));
     fireEvent.click(screen.getByRole("button", { name: "Expand Quartiles and peers" }));
-    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: "Quartiles and peers" }));
-    expect(screen.getByRole("button", { name: "Expand Trend" })).toHaveAttribute("aria-expanded", "false");
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { level: 2, name: "Quartiles and peers" }),
+    );
+    expect(screen.getByRole("button", { name: "Expand Trend" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
   });
 
   it("an expanded card re-ordered by layoutOrder still hands focus back to its own button on Collapse", () => {
@@ -56,7 +66,9 @@ describe("PanelCard", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Expand Trend" }));
     // Collapse is not repeated focus: expanding the other card afterwards moves focus to its heading.
     fireEvent.click(screen.getByRole("button", { name: "Expand Quartiles and peers" }));
-    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: "Quartiles and peers" }));
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { level: 2, name: "Quartiles and peers" }),
+    );
   });
 
   it("the depth chips keep their own value per card", () => {
