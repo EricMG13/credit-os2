@@ -202,4 +202,23 @@ describe("GridView", () => {
       expect(inside, `column ${id} does not wrap`).toHaveClass("whitespace-nowrap");
     });
   });
+
+  it("draws the dash for a text fact whose written value is empty (missing is never blank)", () => {
+    const note = "cp-1/coverage-data/note";
+    const data = build(["a"], [fact("a", note, "", "")], {
+      extraFields: [
+        {
+          id: note,
+          module: "CP-1",
+          group: "Coverage data",
+          label: "note",
+          kind: "text",
+          series: "period",
+        },
+      ],
+    });
+    draw(data, ["issuer", `fact:${note}`]);
+    const row = screen.getByRole("link", { name: "Issuer A" }).closest("tr") as HTMLElement;
+    expect(row.children[1]?.textContent.trim()).toMatch(/^–/);
+  });
 });
