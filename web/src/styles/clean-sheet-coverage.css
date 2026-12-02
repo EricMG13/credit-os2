@@ -115,6 +115,7 @@
   .cs-cov-rail {
     @apply sticky flex flex-col gap-4 text-small;
     overflow-y: auto;
+    padding-inline: 4px;
     top: calc(var(--cs-topbar-h) + 16px);
     max-height: calc(100vh - 2 * var(--cs-topbar-h) - 16px);
   }

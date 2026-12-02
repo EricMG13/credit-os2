@@ -73,7 +73,11 @@ describe("A4.2: a long card title is one line with the full name on hover", () =
     serve(series("1.00", "2.00", "3.00"));
     await chart();
     const link = screen.getByRole("link", { name: "Issuer A" });
-    expect(link.className).toContain("truncate");
+    expect(link.className).not.toContain("truncate");
+    const clamp = link.querySelector(".truncate") as HTMLElement;
+    expect(clamp.tagName).toBe("SPAN");
+    expect(clamp.textContent).toBe("Issuer A");
+    expect(clamp.className).not.toMatch(/\b(inline-)?flex\b/u);
     expect(link.getAttribute("title")).toBe("Issuer A");
   });
 });

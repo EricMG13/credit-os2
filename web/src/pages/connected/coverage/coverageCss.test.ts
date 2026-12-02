@@ -111,6 +111,8 @@ describe("U3b: Trend, grid and rail CSS", () => {
     expect(body).toMatch(/max-height:\s*calc\(100vh - 2 \* var\(--cs-topbar-h\) - 16px\)/u);
     expect(body).toMatch(/overflow-y:\s*auto/u);
     expect(body).toMatch(/sticky/u);
+    // overflow clips the 2px + 2px focus ring of an edge-touching control, so the rail keeps room for it.
+    expect(body).toMatch(/padding-inline:\s*4px/u);
   });
 
   it("D10.c: the search input's placeholder uses the tertiary text colour", () => {

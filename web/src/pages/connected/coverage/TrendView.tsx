@@ -96,9 +96,9 @@ export function TrendView({ data, rows }: { data: Reply; rows: readonly Row[] })
                 <a
                   href={`/report/${encodeURIComponent(item.run.folder)}`}
                   title={item.name}
-                  className="inline-flex min-h-8 items-center truncate font-medium text-text-link hover:underline"
+                  className="inline-flex min-h-8 items-center font-medium text-text-link hover:underline"
                 >
-                  {item.name}
+                  <span className="block min-w-0 truncate">{item.name}</span>
                 </a>
                 {have.length === 0 ? (
                   <p className="text-small text-text-secondary">No single figure for any period.</p>
