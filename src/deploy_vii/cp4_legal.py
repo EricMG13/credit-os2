@@ -440,7 +440,7 @@ _UNIT_OF: Mapping[str, frozenset[str]] = {
 # "a cushion of") and a compliance status ("is in compliance", "has breached") are refused.
 # Finite verbs only (confidence review): "must remain in compliance" and "subject to the issuer
 # being in compliance" are obligations and conditions a clause sets, not a status.
-_STATUS = r"(?:is|was|are|were|remains|remained|stays|stayed|been)"
+_STATUS = r"(?:(?:is|was|are|were|remains|remained|stays|stayed|been)(?: not|n't)?)"
 _ROOM = r"(?:headroom|cushion)"
 _SIZE = (
     r"(?:ample|sufficient|insufficient|limited|tight|comfortable|significant|substantial|"
@@ -458,7 +458,7 @@ _PYTHON_OWNED = tuple(
         rf"(?<![A-Za-z]){_SIZE} (?:covenant )?{_ROOM}(?![A-Za-z])",
         rf"(?<![A-Za-z]){_ROOM} (?:of|{_STATUS})(?![A-Za-z])",
         rf"(?<![A-Za-z]){_STATUS} (?:in compliance|compliant|in breach|non-?compliant)(?![A-Za-z])",
-        r"(?<![A-Za-z])(?:has|have|had) (?:complied|breached)(?![A-Za-z])",
+        r"(?<![A-Za-z])(?:has|have|had)(?: not|n't)? (?:complied|breached)(?![A-Za-z])",
     )
 )
 
