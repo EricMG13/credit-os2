@@ -4,16 +4,15 @@ from __future__ import annotations
 
 import functools
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from decimal import Decimal
-from collections.abc import Mapping
 from typing import Any, Literal
 
+from deploy_workflow.bics_sectors import UNCLASSIFIED
 from deploy_workflow.changes import custom_lead_order
 from deploy_workflow.credit_os.handoff_fields import reader_fields, report_fields
 from deploy_workflow.credit_os.source import structured
 from deploy_workflow.credit_os_catalogue import is_reported, mixes_dated_and_fiscal, period_order
-from deploy_workflow.bics_sectors import UNCLASSIFIED
 from react_frontend import coverage_typed
 from react_frontend.market import Snapshot
 

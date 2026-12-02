@@ -195,8 +195,23 @@ describe("libraryColumns cells", () => {
   });
 
   it("draws no stale mark where the value is missing", () => {
-    const { columns } = setup();
+    const gap = vi.fn<NonNullable<LibraryCellRender["gap"]>>(() => <span>gap</span>);
+    const columns = libraryColumns({
+      delta: () => null,
+      state: () => null,
+      expand: () => null,
+      open: () => null,
+      gap,
+    });
     const cell = columns.find((c) => c.key === "sectorL2")?.cell;
-    expect(cell?.(issuerRow({ ...full, sectorL2: null, stale: true }))).toBeNull();
+    const row = {
+      ...full,
+      sectorL2: null,
+      stale: true,
+      gaps: [{ field: "sectorL2", reason: "no RV book row" }],
+    };
+    const { container } = render(<>{cell?.(issuerRow(row)) as never}</>);
+    expect(container.textContent).toBe("gap");
+    expect(container.querySelectorAll('[title="Last good read of the RV book"]')).toHaveLength(0);
   });
 });
