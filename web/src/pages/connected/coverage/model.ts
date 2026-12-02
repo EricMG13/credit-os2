@@ -117,7 +117,11 @@ export function instrumentsOf(market: Market | null | undefined, issuer: string)
 const sizeOf = (item: MarketInstrument): Dec | null =>
   item.size.missing || item.size.text === undefined ? null : dec(item.size.text);
 
-/** More senior first; the larger size next; the earlier file row last (R15-6 order). */
+/**
+ * More senior first; the larger size next; the earlier book row last (3.11). The last step is the order the
+ * caller passes (`instrumentsOf` keeps `market.instruments`' book order) and `Array.sort` is stable, so no
+ * `line` is read: `line` is a number inside one tab, not an order across tabs.
+ */
 function bySenior(a: MarketInstrument, b: MarketInstrument) {
   const rank = seniorityRank(seniorityOf(a)) - seniorityRank(seniorityOf(b));
   if (rank !== 0) return rank;
@@ -129,7 +133,7 @@ function bySenior(a: MarketInstrument, b: MarketInstrument) {
     );
     if (bigger !== 0) return bigger;
   } else if (x !== null || y !== null) return x !== null ? -1 : 1;
-  return a.line - b.line;
+  return 0;
 }
 
 export const TENOR_3Y = "3 to 5 years";
@@ -217,6 +221,9 @@ function marketDrawn(value: MarketValue, measure?: Measure): string {
   return text === null ? "–" : displayNumber(text, value.unit ?? "", "grid");
 }
 
+/** Issuer, tab and line together: `line` alone repeats across tabs (3.11). */
+const pointKey = (item: MarketInstrument) => `${item.issuer}#${item.tab}#${String(item.line)}`;
+
 /** The instrument's distance from its market group's median over the given instruments. */
 function marketPosition(
   instruments: readonly MarketInstrument[],
@@ -225,7 +232,7 @@ function marketPosition(
 ): { text: string; sign: -1 | 0 | 1 } | null {
   if (target.tenor === null) return null;
   const point = (item: MarketInstrument): MarketPoint => ({
-    key: `${item.issuer}#${String(item.line)}`,
+    key: pointKey(item),
     seniority: seniorityOf(item),
     tenor: item.tenor ?? "",
     bucket: item.compositeBucket,
