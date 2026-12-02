@@ -1,0 +1,38 @@
+"""changes.__all__ and handoff_delivery.__all__ against the names other modules import from them.
+
+Exits non-zero while a name imported from the module (src/, react_frontend/, tests/ excluded
+when private) is neither in its __all__ nor underscore-private. Read-only AST scan.
+"""
+
+import ast
+import pathlib
+import subprocess
+import sys
+
+root = pathlib.Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip())
+targets = {"changes": "deploy_workflow.changes", "handoff_delivery": "deploy_workflow.handoff_delivery"}
+exported: dict[str, set[str]] = {}
+for short in targets:
+    tree = ast.parse((root / f"src/deploy_workflow/{short}.py").read_text())
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "__all__" for t in node.targets):
+            exported[short] = {e.value for e in node.value.elts}
+missing: dict[str, set[str]] = {s: set() for s in targets}
+for base in ("src", "react_frontend", "tests"):
+    for path in (root / base).rglob("*.py"):
+        try:
+            tree = ast.parse(path.read_text())
+        except (SyntaxError, UnicodeDecodeError):
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                for short, full in targets.items():
+                    if node.module == full:
+                        for alias in node.names:
+                            if not alias.name.startswith("_") and alias.name not in exported[short]:
+                                missing[short].add(alias.name)
+for short, names in missing.items():
+    print(f"{short}: __all__ lists {len(exported[short])}; imported elsewhere but not listed: {len(names)}")
+    print("  ", sorted(names))
+print("expected: 0 names missing (every public name another module imports is in __all__)")
+sys.exit(1 if any(missing.values()) else 0)
