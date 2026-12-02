@@ -30,6 +30,7 @@ private/
 /web/node_modules/
 /web/dist/
 /web/coverage/
+/web/.vitest-reports/
 /proof-artifacts/
 /delivery/
 .claude/settings.local.json

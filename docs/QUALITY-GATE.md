@@ -186,9 +186,11 @@ npm --prefix web test
   synthetic end-to-end run (`proof/test_launcher.py`). The Signal backend's tests
   (`tests/test_signal_*.py`) run there with the web dependencies installed (`npm --prefix web ci`),
   because each snapshot they build is read by the real React reader; under `CI=true` a missing
-  reader fails the test instead of skipping it. A `web` job runs the connected
-  application's gates from `web/package.json`: lint, format, types, unused code, duplication,
-  the component tests, the build and the script tests. The pinned Fallow check verifies that
+  reader fails the test instead of skipping it. The connected
+  application's gates from `web/package.json` run in `web-checks` (lint, format, types, unused code,
+  duplication, the build, the script tests, the browser proof) and in four parallel `web-tests`
+  shards (the component tests). The `web` job, "connected application (lint, types, tests, build)",
+  passes only when all of them did and the merged coverage meets the threshold. The pinned Fallow check verifies that
   the Coverage source is in its file list before running `dead-code --root web`.
   Its configuration keeps type exports used in their declaring file and accounts for `jscpd`'s
   direct invocation via `web/scripts/duplication.mjs`. `npm audit --omit=dev` runs in the
