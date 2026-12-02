@@ -32,12 +32,14 @@ const headingOf = (id: string) => {
 };
 
 describe("S6-C2 credit columns (3.1, PC-Q18, G-24)", () => {
-  it("the thirteen defaults, in order; liquidity is out but still choosable", () => {
+  it("the fifteen defaults, in order; liquidity is out but still choosable", () => {
     expect(DEFAULT_COLUMNS).toEqual([
       "issuer",
-      "sector",
+      "rv:bics",
       "rating",
       "mkt:dm",
+      "rv:delta-1m",
+      "mkt:yield",
       `fact:${F_NET}`,
       `delta:${F_NET}`,
       `fact:${F_GROSS}`,

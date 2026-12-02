@@ -696,7 +696,7 @@ export function shownIn(data: Reply, row: Row, column: Column): Shown {
       text:
         value !== null && !size.unit && statesCurrency(currency) ? `${drawn} ${currency}` : drawn,
       value,
-      unit: currency ?? "",
+      unit: statesCurrency(currency) ? currency : "",
     };
   }
   if (column.field) {
