@@ -1,6 +1,9 @@
-"""S4 T5b (P-7): screens at the RV book cut-over. A screen that reads the market has its baseline
-reset once, with no notification and one log line; the 3Y instrument is picked in book order when
-two tabs hold the same line. Expected values are written by hand."""
+"""S4 T5b (P-7, amended C-S4-P7a/b): screens at the RV book cut-over. A market screen's old
+baseline keeps its level crossings and stories; its membership is reset per issuer (the first known
+read of an issuer is silent), with one log line written after the new baseline is stored; the 3Y
+instrument is picked in book order when two tabs hold the same line. The full per-issuer rule is
+in `test_screens_cutover_answer_key.py`; this file covers the unit level. Expected values are
+written by hand."""
 
 from __future__ import annotations
 
@@ -70,7 +73,7 @@ def _reset_lines(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
     return [r for r in caplog.records if RESET_LINE in r.getMessage()]
 
 
-def test_a_market_screens_old_baseline_is_reset_once_with_no_notification_and_one_log_line(
+def test_a_market_screens_old_membership_is_reset_once_with_no_notification_and_one_log_line(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     screen = _screen(rating={"basis": "composite", "values": ["BB"]})
@@ -123,9 +126,10 @@ def _instrument(tab: str, line: int, tenor: str, size: str) -> dict[str, Any]:
 
 
 def test_the_3y_instrument_ties_break_on_book_order_not_on_the_line_alone() -> None:
-    # Two tabs hold a line 5 of the same size, seniority and bucket; the reply sends book order,
-    # so the first one sent (tab "telecoms") is the earlier row.
-    first = _instrument("telecoms", 5, screens.TENOR_3Y, "1000")
+    # Two tabs hold an instrument of the same size, seniority and bucket. Book order and line
+    # order differ: telecoms line 9 comes first in the book, software line 5 has the lower line.
+    # A tie-break on `line` would pick the software one; the reply sends book order and wins.
+    first = _instrument("telecoms", 9, screens.TENOR_3Y, "1000")
     second = _instrument("software", 5, screens.TENOR_3Y, "1000")
     view = screens._Reply(_reply([], market={**_market(), "instruments": [first, second]}), None)
     assert view.three_year("a") == first
@@ -144,3 +148,80 @@ def test_the_3y_instrument_takes_the_most_senior_then_the_larger_size() -> None:
     view = screens._Reply(_reply([], market={**_market(), "instruments": rows}), None)
     assert view.three_year("a") == rows[2]
     assert view.three_year("zzz") is None
+
+
+def _levels_screen() -> dict[str, Any]:
+    return {
+        **_screen(rating={"basis": "composite", "values": ["BB"]}),
+        "notify": {
+            "membership": True,
+            "levels": [{"field": LEV, "op": "below", "level": "4.0"}],
+            "news": False,
+        },
+    }
+
+
+def _figures_reply(figure: str, *in_screen: str, matched: list[str] | None = None) -> dict[str, Any]:
+    facts = [_fact(LEV, key, figure) for key in ("a", "b", "c")]
+    market = _market(*in_screen)
+    if matched is not None:
+        market["matched"] = matched
+    return _reply(facts, market=market)
+
+
+def test_the_cut_over_keeps_the_old_levels_so_a_crossing_still_tells(tmp_path: Path) -> None:
+    # P7a: the old baseline's figure was 4.5; the first read after the cut-over has 3.5.
+    store = _new_store(tmp_path, _levels_screen())
+    assert screens.evaluate_all(store, _figures_reply("4.5", "a"), {}, NOW) == 0
+    _as_written_before_the_cut_over(store, tmp_path)
+    assert screens.evaluate_all(store, _figures_reply("3.5", "a"), {}, NOW) == 1
+    assert [(n["kind"], n["message"]) for n in store.notifications(1)] == [
+        ("level", "net leverage 3.5, crossed below 4.0")
+    ]  # issuer a only (the member); no "entered" or "left"
+
+
+def test_the_baseline_records_the_issuers_known_and_an_unmatched_one_is_held(
+    tmp_path: Path,
+) -> None:
+    store = _new_store(tmp_path, _screen(rating={"basis": "composite", "values": ["BB"]}))
+    assert screens.evaluate_all(store, _market_reply_matched(["a"], "a", "b"), {}, NOW) == 0
+    (item,) = store.to_evaluate()
+    assert item["baseline"]["known"] == ["a"]
+    assert item["baseline"]["members"] == ["a"]  # b is rated BB but unmatched: held out
+    assert screens.evaluate_all(store, _market_reply_matched(["a", "b"], "a", "b"), {}, NOW) == 0
+    (item,) = store.to_evaluate()
+    assert item["baseline"]["known"] == ["a", "b"]  # b's first known read: silent
+    assert item["baseline"]["members"] == ["a", "b"]
+    assert screens.evaluate_all(store, _market_reply_matched(["a", "b"], "a"), {}, NOW) == 1
+    assert [n["message"] for n in store.notifications(1)] == ["B left S"]
+
+
+def _market_reply_matched(matched: list[str], *in_screen: str) -> dict[str, Any]:
+    return _figures_reply("3.0", *in_screen, matched=matched)
+
+
+def test_the_reset_line_is_logged_after_the_write_commits_and_only_then(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = _new_store(tmp_path, _screen(rating={"basis": "composite", "values": ["BB"]}))
+    screens.evaluate_all(store, _market_reply("a"), {}, NOW)
+    _as_written_before_the_cut_over(store, tmp_path)
+    caplog.set_level(logging.INFO)
+    real = store.record_evaluation
+
+    monkeypatch.setattr(store, "record_evaluation", lambda *args, **kwargs: False)  # a lost write
+    screens.evaluate_all(store, _market_reply("a", "b"), {}, NOW)
+    assert _reset_lines(caplog) == []
+    assert _feeds(store) == [None]
+
+    def failing(*args: Any, **kwargs: Any) -> bool:
+        raise sqlite3.OperationalError("disk full")
+
+    monkeypatch.setattr(store, "record_evaluation", failing)  # a failed write
+    screens.evaluate_all(store, _market_reply("a", "b"), {}, NOW)
+    assert _reset_lines(caplog) == []
+
+    monkeypatch.setattr(store, "record_evaluation", real)
+    screens.evaluate_all(store, _market_reply("a", "b"), {}, NOW)
+    assert len(_reset_lines(caplog)) == 1
+    assert _feeds(store) == [screens.FEED]

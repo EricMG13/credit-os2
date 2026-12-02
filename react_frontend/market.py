@@ -96,6 +96,7 @@ class Snapshot:
     checks: Mapping[str, FigiResult] = MappingProxyType({})  # OpenFIGI result per FIGI
     last_error: str | None = None  # the latest attempt's error text (path-free), else None
     bound: Mapping[str, BoundFigis] = MappingProxyType({})  # stored FIGIs per issuer key (O-14)
+    catalog_version: int = 0  # raised by every alias, mapping or binding edit (read-only)
 
 
 def _band(key: str, value: object) -> tuple[float, float]:
@@ -776,6 +777,7 @@ def _snapshot(stored: _Stored, now: datetime) -> Snapshot:
             checks=MappingProxyType({result.figi: result for result in checks}),
             last_error=_optional_text(stored.last["error"]) if stored.last else None,
             bound=_bound_of(stored.identifiers, stored.inputs),
+            catalog_version=int(stored.state["catalog_version"]),
         )
 
 

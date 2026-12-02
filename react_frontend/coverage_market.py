@@ -367,7 +367,13 @@ def issuer_sectors(
     out of the result (logged by `rv_issuers`)."""
     if snapshot is None:
         return {issuer.key: _unclassified(MARKET_OFF) for issuer in rv_issuers(identities)}
-    found = _match(snapshot, identities)
+    return _sectors(identities, _match(snapshot, identities))
+
+
+def _sectors(
+    identities: Sequence[MarketIssuer], found: MatchResult | None
+) -> dict[str, dict[str, Any]]:
+    """`issuer_sectors` over a match already made (`market_reply` matches once per reply)."""
     if found is None:
         return {issuer.key: _unclassified(NO_BOOK_READ) for issuer in rv_issuers(identities)}
     return {
@@ -499,7 +505,14 @@ def market_reply(
         "readAt": snapshot.read_at,
         "stale": snapshot.stale,
         "lastError": snapshot.last_error,
-        "sectors": issuer_sectors(snapshot, identities),
+        "sectors": _sectors(identities, found),
+        # The issuers the book matched: their market inputs are known (P-7, screens' per-issuer
+        # reset); an issuer not listed is unmatched, which is unknown, not out.
+        "matched": sorted(
+            key
+            for key, match in (found.issuers if found else {}).items()
+            if match.matched_by is not None
+        ),
         "tabs": _tabs(snapshot),
         "sectorAverages": _averages(snapshot),
         "indexStatistics": _statistics(snapshot),
