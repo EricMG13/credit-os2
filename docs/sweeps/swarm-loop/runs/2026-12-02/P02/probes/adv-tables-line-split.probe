@@ -1,0 +1,35 @@
+"""Q-19 probe: cpos_forecast._tables numbers lines with splitlines(), reader_passages with "\\n"."""
+import sys
+from pathlib import Path
+
+root = Path.cwd()
+sys.path[:0] = [str(root / "src"), str(root / "tests")]
+
+from test_cpos_periods import CP1  # noqa: E402
+
+from deploy_workflow.owners import cpos_forecast  # noqa: E402
+
+
+def has_leak(ff: str) -> bool:
+    cp1 = (
+        "## Findings\n\n" + ff
+        + "### Bottom line\n\nText.\n\n| Reported label | FY2024 |\n| --- | --- |\n"
+        "| Net revenue | 999 |\n### Other\n\nOne.\nTwo.\nThree.\n"
+        + "\n### Tables\n\n" + CP1
+    )
+    tables = cpos_forecast._tables(cp1)
+    return any(
+        len(row) > 1 and row[0].strip() == "Net revenue" and row[1].strip() == "999"
+        for table in tables
+        for row in table
+    )
+
+
+base = has_leak("")
+defect = has_leak("a\x0cb\x0cc\x0cd\n")
+print(f"FF='' : reader-passage table read as CP-1 table: {base}")
+print(f"FF=form feeds: reader-passage table read as CP-1 table: {defect}")
+if base:
+    print("PRECONDITION FAILED: leak without form feeds")
+    sys.exit(2)
+sys.exit(1 if defect else 0)
