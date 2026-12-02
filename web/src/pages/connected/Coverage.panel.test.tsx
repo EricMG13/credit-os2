@@ -96,8 +96,17 @@ afterEach(() => {
   window.history.replaceState(null, "", "/coverage");
 });
 
-const rowOf = async (name: string) =>
-  (await screen.findByRole("link", { name })).closest("tr") as HTMLElement;
+// G-24: every card is on one page and the Trend card links each issuer too, so a row is asked of the grid.
+const gridRegion = () => within(screen.getByRole("region", { name: "Coverage grid" }));
+// G-24: a grid with nobody in it draws no region, so "no link in the grid" is asked of the region if it is there.
+const gridLinks = (name: string) => {
+  const grid = screen.queryByRole("region", { name: "Coverage grid" });
+  return grid ? within(grid).queryAllByRole("link", { name }) : [];
+};
+const rowOf = async (name: string) => {
+  await screen.findByRole("region", { name: "Coverage grid" });
+  return (await gridRegion().findByRole("link", { name })).closest("tr") as HTMLElement;
+};
 // §1.9.8: the row's children in column order (the DataTable's `tr` children).
 const cellsOf = (row: HTMLElement) => [...row.children] as HTMLElement[];
 const rating = (
@@ -492,16 +501,21 @@ describe("L2: the page's states", () => {
   });
 
   it("draws a module code in a field's label as the module's name", async () => {
-    const d = build(["a"], []);
+    // G-24: the Trend card draws only a field the data holds, so the issuer states the field.
+    const d = build(["a"], [fact("a", NET, "4.00", "x")]);
     d.fields = d.fields.map((item) =>
       item.id === NET ? { ...item, label: "net leverage per CP-2" } : item,
     );
     serve(d);
     render(<Coverage />);
     await rowOf("Issuer A");
-    fireEvent.click(screen.getByText("Columns"));
+    // G-24: the rail's column chooser is gone; a field's label is drawn in the Trend card's Measure select.
+    const trend = within(await screen.findByRole("region", { name: "Trend" }));
+    const options = [...(await trend.findByLabelText("Measure")).querySelectorAll("option")].map(
+      (option) => option.textContent,
+    );
+    expect(options).toContain("net leverage per Fundamental credit");
     expect(document.body.textContent).not.toMatch(/CP-\d/);
-    expect(document.body.textContent).toContain("net leverage per Fundamental credit");
   });
 });
 
@@ -521,7 +535,7 @@ describe("L4: scatter tick labels are drawn from exact decimals", () => {
       ),
     );
     render(<Coverage />);
-    await screen.findByRole("link", { name: "Issuer P0" });
+    await rowOf("Issuer P0");
     // G-24: the scatter card is on the page; its ticks are asked of that card.
     const scatter = await screen.findByRole("region", { name: "Scatter against DM" });
     const ticks = [...scatter.querySelectorAll("text.cs-cov-tick")].map((node) => node.textContent);
@@ -551,9 +565,9 @@ describe("R16-10: a range states its unit and saves it", () => {
       target: { value: "500" },
     });
     await closeChip();
-    expect(screen.getByRole("link", { name: "Issuer A" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Issuer C" })).toBeTruthy();
-    expect(screen.queryByRole("link", { name: "Issuer B" })).toBeNull();
+    expect(gridRegion().getByRole("link", { name: "Issuer A" })).toBeTruthy();
+    expect(gridRegion().getByRole("link", { name: "Issuer C" })).toBeTruthy();
+    expect(gridLinks("Issuer B")).toHaveLength(0);
   });
 
   it("saves the unit in the range record", async () => {
@@ -588,7 +602,7 @@ describe("L6: a bound that is not a number is said", () => {
     });
     expect(screen.getByText("not a number")).toBeTruthy();
     await closeChip();
-    expect(screen.queryByRole("link", { name: "Issuer A" })).toBeNull();
+    expect(gridLinks("Issuer A")).toHaveLength(0);
   });
 });
 
@@ -688,8 +702,8 @@ describe("R17-18/19/31: report state and pathway filters, and a market range's r
     }
     fireEvent.click(editor.getByRole("button", { name: "Delivered" }));
     await closeChip();
-    expect(screen.getByRole("link", { name: "Issuer A" })).toBeTruthy();
-    expect(screen.queryByRole("link", { name: "Issuer B" })).toBeNull();
+    expect(gridRegion().getByRole("link", { name: "Issuer A" })).toBeTruthy();
+    expect(gridLinks("Issuer B")).toHaveLength(0);
   });
 
   it("shows the pathway's title as the filter and filters on it", async () => {
@@ -701,8 +715,8 @@ describe("R17-18/19/31: report state and pathway filters, and a market range's r
       (await openChip("Pathway")).getByRole("button", { name: "Lite Credit Assessment" }),
     );
     await closeChip();
-    expect(screen.queryByRole("link", { name: "Issuer A" })).toBeNull();
-    expect(screen.getByRole("link", { name: "Issuer B" })).toBeTruthy();
+    expect(gridLinks("Issuer A")).toHaveLength(0);
+    expect(gridRegion().getByRole("link", { name: "Issuer B" })).toBeTruthy();
   });
 
   it("saves the pathway's id, not its title", async () => {
