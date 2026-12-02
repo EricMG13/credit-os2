@@ -1,3 +1,4 @@
+import { basisTag } from "@/utils/basisTag";
 import type { TableViewData } from "../kit/LeadFrame";
 import {
   waterfallAxis,
@@ -60,7 +61,8 @@ function levelLabel(step: LadderStep, period: string) {
  */
 function withBasis(step: LadderStep, period: string, text: string, label: string) {
   const basis = basisAt(step, period);
-  return basis === null || label === `EBITDA (${basis})` ? text : `${text} ${basis}`;
+  const word = basisTag(basis);
+  return word === null || label === `EBITDA (${word})` ? text : `${text} ${word}`;
 }
 
 type Side = { value: number; text: string } | { gap: string };
@@ -272,7 +274,8 @@ function levelRow(data: CashLadder, step: LadderStep): string[] {
     ...data.periods.map(({ label }) => {
       const basis = basisAt(step, label);
       const text = cellText(step, cellAt(step, label));
-      return mixed && basis !== null ? `${text} ${basis}` : text;
+      const word = basisTag(basis);
+      return mixed && word !== null ? `${text} ${word}` : text;
     }),
     KIND.level,
   ];

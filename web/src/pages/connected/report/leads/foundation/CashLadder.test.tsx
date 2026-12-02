@@ -553,7 +553,7 @@ describe("cash ladder: other real handoffs and mutations", () => {
       "Level",
     ]);
     expect(rows.filter(([step]) => step?.startsWith("EBITDA"))).toHaveLength(1); // C-D3-3
-    expect(rows[1]?.some((cell) => cell?.includes("–"))).toBe(false); // C-D3-3
+    expect(rows[1]?.some((cell) => cell.includes("–"))).toBe(false); // C-D3-3
     // Each period's first level names its own basis.
     const firstLabel = (period: string) =>
       tile.querySelector(`[data-ladder="${period}"] rect[data-bar]`)?.getAttribute("data-label");
