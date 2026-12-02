@@ -424,6 +424,11 @@ class Refusal(StrEnum):
     UNPARSABLE = "unparsable"
 
 
+# What an analyst is told of a workbook the reader failed on for no reason a `Refusal` names: no
+# exception class, text or archive member name.
+UNREADABLE_XLSX = "it is not a readable .xlsx file"
+
+
 class WorkbookRefused(ValueError):
     """A workbook refused for a limit or an unreadable part. A `ValueError`, so every handler of
     that keeps working; `reason` says which refusal, and a cell refusal keeps its `counted` and
