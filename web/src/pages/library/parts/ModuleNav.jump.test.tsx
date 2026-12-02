@@ -99,6 +99,38 @@ it("G-31 draws the gap and limitation glyphs at one size", () => {
   expect(limitation?.getAttribute("class")).toContain("size-4");
 });
 
+it("O-25 draws no signature-blue class anywhere in either navigator", () => {
+  Element.prototype.scrollIntoView = vi.fn();
+  const { container } = render(
+    <>
+      <StageNav
+        modules={modules}
+        current="CP-1"
+        hrefFor={(id) => `#modules/${id}`}
+        sections={sections}
+      />
+      <ModuleNav
+        issuer="issuer"
+        run="run"
+        sections={[{ key: "bottom-line", label: "Bottom line", icon: "bottom-line" }]}
+        active="bottom-line"
+        onSection={vi.fn()}
+        modules={[{ id: "business", name: "Business profile", state: "Delivered" }]}
+        current="business"
+      />
+      {sections.map(({ id }) => (
+        <div key={id} id={id} tabIndex={-1} />
+      ))}
+    </>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Sources · gap" }));
+  const tokens = [...container.querySelectorAll("*")].flatMap((node) =>
+    (node.getAttribute("class") ?? "").split(/\s+/),
+  );
+  expect(tokens.filter((token) => /^(border|bg|text)-action$/.test(token))).toEqual([]);
+  expect(tokens).toContain("border-pastel-blue-ink");
+});
+
 it("G-31 leaves the Module page's navigator as it was", () => {
   const onSection = vi.fn();
   render(
