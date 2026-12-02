@@ -14,8 +14,10 @@
 //            cell or control of the row is taller.                         FAILS today (no Secured lev).
 // Items 4 onward (S6-C5c; the composite rating, the RV book) are section 8.2 and run only against a
 // LIVE viewer that has a desk (set LIVE_ORIGIN; see "Live set-up" below): the synthetic service has no
-// desk, so its Composite rating cell reads NR (plan fact 15). Without LIVE_ORIGIN the key prints
-// "NOT EXERCISED: items 4-9" and runs items 1-3a only.
+// desk, so its Composite rating cell reads NR (plan fact 15). If any of LIVE_ORIGIN, LIVE_FRESH_ORIGIN,
+// RV_WORKBOOK_A or RV_WORKBOOK_B is missing, the key runs items 1-3a, prints "NOT EXERCISED: items 4-9"
+// naming the missing variables, and exits 2 (a key that was not exercised never reports success).
+// Exception: KNB_PART1_ONLY=1 asks for items 1-3a only; the exit code is then decided by items 1-3a.
 //   item 4   workbook read, no alias, no mapping (viewer A).
 //   item 5   alias Kestrel Ridge Finco Inc, "telecoms" mapped (viewer A).
 //   item 6   a new empty root; alias Cortaar Holdco LLC first, the same mapping (viewer B).
@@ -1126,6 +1128,7 @@ const browser = await chromium.launch(
     ? { executablePath: process.env.CHROMIUM_PATH }
     : {},
 );
+let notExercised = false;
 try {
   for (const width of WIDTHS) {
     try {
@@ -1134,11 +1137,19 @@ try {
       fail(width, "setup", `page did not reach the grid: ${short(error)}`);
     }
   }
-  if (LIVE_A && LIVE_B && BOOK_A && BOOK_B) await liveItems(browser);
-  else
-    console.error(
-      "NOT EXERCISED: items 4-9 (set LIVE_ORIGIN, LIVE_FRESH_ORIGIN, RV_WORKBOOK_A and RV_WORKBOOK_B)",
-    );
+  const missing = [
+    ["LIVE_ORIGIN", LIVE_A],
+    ["LIVE_FRESH_ORIGIN", LIVE_B],
+    ["RV_WORKBOOK_A", BOOK_A],
+    ["RV_WORKBOOK_B", BOOK_B],
+  ]
+    .filter(([, v]) => !v)
+    .map(([k]) => k);
+  if (missing.length === 0) await liveItems(browser);
+  else if (process.env.KNB_PART1_ONLY !== "1") {
+    notExercised = true;
+    console.error(`NOT EXERCISED: items 4-9 (missing ${missing.join(", ")})`);
+  }
 } finally {
   await browser.close();
 }
@@ -1148,4 +1159,4 @@ console.error(
     ? "coverage-northbridge-browser: all items passed"
     : `coverage-northbridge-browser: ${String(failures.length)} failure(s)`,
 );
-process.exit(failures.length === 0 ? 0 : 1);
+process.exit(failures.length > 0 ? 1 : notExercised ? 2 : 0);
