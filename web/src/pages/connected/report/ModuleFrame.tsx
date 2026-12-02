@@ -1,6 +1,7 @@
 import { ArrowRight, ChevronDown } from "@untitledui/icons";
-import { Fragment, useContext, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useContext, useEffect, useId, useState, type ReactNode } from "react";
 import { Button } from "@/components/base/buttons/button";
+import { ProseTimeline } from "@/components/kit/ProseTimeline";
 import { MissingValue } from "@/components/gap/MissingValue";
 import { StatusBadge } from "@/components/status/StatusBadge";
 import { STATUS_SETS } from "@/components/status/sets";
@@ -110,6 +111,98 @@ function Prose({
   return <p className={className}>{richParts(body, (words) => readerText(words, pathway))}</p>;
 }
 
+const hasLead = (block: TextBlock) => "lead" in readFinding(block.text);
+
+/**
+ * The paragraphs that carry a `Lead:` line (G-4): their leads as an always-open numbered list,
+ * each with its source icon, and "Read more" opening the full paragraphs in place. A paragraph
+ * with no lead is never drawn here (ruling 2026-12-01-lead-less-prose).
+ */
+export function LeadFindings({
+  blocks,
+  entry,
+  folder,
+  pathway,
+  heading,
+}: {
+  blocks: readonly TextBlock[];
+  entry: OutputEntry;
+  folder: string;
+  pathway?: string | null;
+  heading: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  const rows = blocks.flatMap((block) => {
+    const finding = readFinding(block.text);
+    return "lead" in finding ? [{ block, lead: finding.lead }] : [];
+  });
+  if (!rows.length) return null;
+  return (
+    <div className="grid min-w-0 gap-3">
+      <ol className="m-0 flex list-none flex-col gap-2 p-0" aria-label={`${heading}, leads`}>
+        {rows.map(({ block, lead }, at) => (
+          <li
+            key={block.line}
+            className={`${TRACE_HOST} flex items-start gap-3 rounded-ds-sm border border-border-hairline bg-surface-card px-3 py-2`}
+          >
+            <span className="font-mono text-small font-medium text-text-link tabular-nums">
+              {String(at + 1)}.
+            </span>
+            <span className="reading-copy min-w-0 flex-1 text-body font-medium text-text-primary">
+              {containsReference(lead) ? (
+                <Button
+                  href={evidencePath(folder, entry, block.line)}
+                  color="link-gray"
+                  size="sm"
+                  iconTrailing={ArrowRight}
+                >
+                  Read this passage in Evidence
+                </Button>
+              ) : (
+                readerText(lead, pathway)
+              )}
+            </span>
+            <HeldTrace
+              trace={traceKey(entry, block.line)}
+              label={`Show sources for ${heading.toLowerCase()}`}
+            />
+          </li>
+        ))}
+      </ol>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={listId}
+        onClick={() => {
+          setOpen((was) => !was);
+        }}
+        className="min-h-8 w-fit cursor-pointer rounded-ds-xs text-small font-medium text-text-link focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+      >
+        Read more
+      </button>
+      <div id={listId} hidden={!open}>
+        {open && (
+          <ProseTimeline
+            label={`${heading}, full text`}
+            items={rows.map(({ block }) => ({
+              key: String(block.line),
+              content: (
+                <FindingParagraph
+                  block={block}
+                  trace={traceKey(entry, block.line)}
+                  href={evidencePath(folder, entry, block.line)}
+                  pathway={pathway}
+                />
+              ),
+            }))}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
 function BottomLineText({
   source,
   entry,
@@ -128,6 +221,25 @@ function BottomLineText({
       : { type: "text" as const, line, end: line, text: source.text };
   const run = useContext(RunContext);
   const trace = traceKey(entry, line);
+  const led = hasLead(original)
+    ? [original, ...(source.kind === "passage" ? source.rest.filter(hasLead) : [])]
+    : null;
+  if (led)
+    return (
+      <div
+        id={ANCHOR.bottomLine}
+        tabIndex={-1}
+        className="cs-mod-bottom-line grid min-w-0 gap-2 scroll-mt-4 rounded-ds-xs outline-focus-ring focus-visible:outline-2"
+      >
+        <LeadFindings
+          blocks={led}
+          entry={entry}
+          folder={folder}
+          pathway={pathway}
+          heading="Bottom line"
+        />
+      </div>
+    );
   return (
     <div
       id={ANCHOR.bottomLine}
@@ -184,9 +296,12 @@ function Continuation({
   pathway?: string | null;
 }) {
   const wide = useWideScreen(768);
+  // A lead-led Bottom line draws its later lead paragraphs in its own list (G-4).
+  const joined = source.kind === "passage" && hasLead(source.block);
+  const rest = source.kind === "passage" && joined ? source.rest.filter((b) => !hasLead(b)) : [];
   const paragraphs =
     source.kind === "passage"
-      ? source.rest.map((block) => (
+      ? (joined ? rest : source.rest).map((block) => (
           <FindingParagraph
             key={block.line}
             block={block}
@@ -197,7 +312,7 @@ function Continuation({
           />
         ))
       : null;
-  if (source.kind !== "passage" || !source.rest.length) return null;
+  if (source.kind !== "passage" || !(joined ? rest : source.rest).length) return null;
   const place = "order-4 flex min-w-0 flex-col gap-3 lg:col-span-2 lg:row-start-3";
   if (wide) return <div className={place}>{paragraphs}</div>;
   return (
@@ -609,30 +724,41 @@ function KeyFindings({
     (block): block is TextBlock => block.type === "text" && readable(block),
   );
   const tables = section.blocks.filter((block): block is Table => block.type === "table");
+  const led = paragraphs.filter(hasLead);
+  const plain = paragraphs.filter((block) => !hasLead(block));
   return (
     <>
-      <ol className="flex flex-col">
-        {paragraphs.map((block, at) => (
-          <li
-            key={block.line}
-            className="grid grid-cols-[2rem_minmax(0,1fr)] gap-3 border-t border-border-hairline py-3 first:border-t-0 first:pt-0"
-          >
-            <span
-              aria-hidden="true"
-              className="pt-0.5 font-mono text-small font-medium text-text-link tabular-nums"
+      <LeadFindings
+        blocks={led}
+        entry={entry}
+        folder={folder}
+        pathway={pathway}
+        heading={KEY_FINDINGS}
+      />
+      {(plain.length > 0 || led.length === 0) && (
+        <ol className="flex flex-col">
+          {plain.map((block, at) => (
+            <li
+              key={block.line}
+              className="grid grid-cols-[2rem_minmax(0,1fr)] gap-3 border-t border-border-hairline py-3 first:border-t-0 first:pt-0"
             >
-              {String(at + 1).padStart(2, "0")}
-            </span>
-            <Paragraph
-              block={block}
-              entry={entry}
-              folder={folder}
-              pathway={pathway}
-              heading={KEY_FINDINGS}
-            />
-          </li>
-        ))}
-      </ol>
+              <span
+                aria-hidden="true"
+                className="pt-0.5 font-mono text-small font-medium text-text-link tabular-nums"
+              >
+                {String(at + 1).padStart(2, "0")}
+              </span>
+              <Paragraph
+                block={block}
+                entry={entry}
+                folder={folder}
+                pathway={pathway}
+                heading={KEY_FINDINGS}
+              />
+            </li>
+          ))}
+        </ol>
+      )}
       {tables.map((block) => (
         <PassageTable
           key={block.line}
