@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 import re
 import xml.etree.ElementTree as ET
 import zlib
@@ -41,6 +42,8 @@ from deploy_vii.contracts import Span
 from deploy_vii.inputs.csv_text import CsvDecodeError, decode_csv_text
 from deploy_vii.inputs.rv_quotes import Issue, ValidationReport, sheet_cells
 from deploy_vii.preparation import xlsx_content
+
+_LOG = logging.getLogger(__name__)
 
 EXACT = Context(prec=2000, Emax=9999, Emin=-9999)
 HUNDRED = Decimal(100)
@@ -536,10 +539,50 @@ def _cell(span: Span, date1904: bool, cached: bool) -> Cell:
     )
 
 
+_CELL_REFUSAL = re.compile(
+    r"^Workbook cell count exceeds extraction limit: ([\d,]+ cells counted, limit [\d,]+)$"
+)
+
+
+def refusal_reason(error: BaseException) -> str | None:
+    """What a workbook upload was refused for, as a clause to follow its subject ("it ..." or "the
+    workbook ..."): the cell limit (with its count), the size budget or invalid UTF-8, from the
+    `ValueError`s `deploy_vii.preparation` raises; None for any other error. A fixed sentence per
+    reason: no path, file content or exception text reaches it."""
+    text = str(error) if isinstance(error, ValueError) else ""
+    if counted := _CELL_REFUSAL.match(text):
+        return f"is over the cell limit ({counted.group(1)})"
+    if text == "Workbook exceeds the extraction memory limit":
+        return "is over the size budget"
+    if text == "Workbook part is not UTF-8":
+        return "holds invalid UTF-8"
+    return None
+
+
+def workbook_refusal(raw: bytes) -> str | None:
+    """`refusal_reason` of the error reading `raw` as a workbook gives, else None (it reads, or
+    it fails for no reason `refusal_reason` names). Within a `reading`, no second parse."""
+    try:
+        book(raw)
+    except _WORKBOOK_ERRORS as error:
+        return refusal_reason(error)
+    return None
+
+
 def workbook_sheets(raw: bytes) -> tuple[str, ...]:
+    """The sheet names of `raw`, or () when the workbook reader refuses it (the documented
+    fail-open: `_WORKBOOK_ERRORS` are the reader's own refusals, and a caller reports an empty
+    result as "not a workbook"). The refusal is logged at WARNING with its class; the message
+    holds no path or file content, the traceback goes to the log only. Any other error is a bug
+    and propagates."""
     try:
         return tuple(book(raw).sheets)
-    except Exception:  # noqa: BLE001 - any reader failure: not a workbook here
+    except _WORKBOOK_ERRORS as error:
+        _LOG.warning(
+            "portfolio export: the workbook is read as having no sheets: %s",
+            type(error).__name__,
+            exc_info=True,
+        )
         return ()
 
 

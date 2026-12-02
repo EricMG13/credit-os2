@@ -1718,6 +1718,8 @@ def test_a_windows_1252_pack_stores_the_borrower_as_written():
 def test_a_csv_that_is_neither_utf_8_nor_windows_1252_is_a_damaged_file():
     files = synth.pack_files()
     files[synth.PACK_HOLDINGS] += b"\nBad,\x81\n"  # 0x81 is undefined in Windows-1252
-    with pytest.raises(rp.PortfolioFileError, match="damaged") as error:
+    # S4 T9: the refusal now names the file and the reason instead of "damaged".
+    with pytest.raises(rp.PortfolioFileError, match="neither UTF-8 nor Windows-1252") as error:
         rp.read_clo_pack(files, stored_at=AT)
+    assert str(error.value).startswith(f"{synth.PACK_HOLDINGS} cannot be read as a CSV file: ")
     assert isinstance(error.value.__cause__, CsvDecodeError)
