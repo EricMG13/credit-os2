@@ -19,7 +19,7 @@ const ROWS = {
 } as const;
 
 /** The 12-column bento grid; with a label it is a named region. */
-export function Bento({ density = "module", label, children }: BentoProps): ReactElement {
+export function BentoGrid({ density = "module", label, children }: BentoProps): ReactElement {
   const className = cx(GRID, ROWS[density]);
   if (label) {
     return (
