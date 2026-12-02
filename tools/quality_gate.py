@@ -850,19 +850,22 @@ def npm_lock_count(root: Path) -> int:
 
 
 def npm_findings(report: dict[str, Any]) -> list[Finding]:
-    """One finding per vulnerable production package, or ``FLOOR`` when none was audited or the
-    audit's count (which includes the root project) is not the lockfile's plus one."""
+    """One finding per vulnerable production package, or ``FLOOR`` when the lockfile holds no
+    non-dev package or npm's non-dev count (total minus dev; neither counts the root) is not the
+    lockfile's."""
     if "error" in report:
         raise GateError(f"npm audit error: {report['error']}")
     metadata = report.get("metadata", {})
     if not isinstance(metadata, dict):
         raise GateError("npm audit metadata is not an object")
-    prod = metadata.get("dependencies", {}).get("prod", 0)
+    deps = metadata.get("dependencies", {})
+    total, dev = deps.get("total"), deps.get("dev")
+    covered = total - dev if isinstance(total, int) and isinstance(dev, int) else None
     _require_keys(report, "npm audit", "lockfilePackages")
     locked = report["lockfilePackages"]
-    if locked == 0 or not isinstance(prod, int) or prod - 1 != locked:
-        message = f"audit counted {prod} production packages (root included), lockfile has {locked}"
-        return [Finding("npm-audit", NPM_LOCK, 0, "FLOOR", message)]
+    if locked == 0 or covered != locked:
+        message = f"audit covers {covered} non-dev packages ({total} total, {dev} dev)"
+        return [Finding("npm-audit", NPM_LOCK, 0, "FLOOR", f"{message}; lockfile has {locked}")]
     _require_keys(report, "npm audit", "vulnerabilities")
     return [
         Finding(
@@ -873,11 +876,13 @@ def npm_findings(report: dict[str, Any]) -> list[Finding]:
 
 
 def npm_report(root: Path) -> dict[str, Any]:
-    """``npm audit --omit=dev --json`` over ``web/package-lock.json`` (no install needed)."""
+    """``npm audit --omit=dev --offline=false --json`` over ``web/package-lock.json`` (no install
+    needed). ``--offline=false`` overrides offline from the environment or an ``.npmrc``, under
+    which npm makes no request and reports nothing."""
     npm = shutil.which("npm")
     if npm is None:
         raise GateError("npm is not on PATH")
-    done = _run([npm, "--prefix", "web", "audit", "--omit=dev", "--json"], root)
+    done = _run([npm, "--prefix", "web", "audit", "--omit=dev", "--offline=false", "--json"], root)
     if done.returncode not in (0, 1):
         raise GateError(f"npm audit failed (exit {done.returncode}): {done.stderr.strip()}")
     try:
@@ -936,7 +941,8 @@ def security_findings(root: Path, python: str) -> list[Finding]:
 
 
 def write_bandit_baseline(root: Path, python: str) -> list[Finding]:
-    """Write the baseline from a scan; a scan that fails its floor writes nothing."""
+    """Write the baseline from a scan; an unscanned target or a bandit error writes nothing.
+    The loaded test IDs are recorded as found."""
     targets = bandit_targets(root)
     report = bandit_report(root, python, targets)
     baseline = bandit_baseline(report, report["tests"])

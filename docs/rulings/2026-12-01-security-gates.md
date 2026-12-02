@@ -43,7 +43,7 @@ npm. The completion command in AGENTS.md therefore works offline as before. Its 
 specified in the Security section of `docs/QUALITY-GATE.md`. Besides the scanned-set and
 audited-set floors it holds three more: bandit's loaded test IDs equal the baseline's `tests`
 list; the packaged runtime's `PINS` are a subset of the export; the npm lockfile's non-dev
-count equals npm's `prod` minus the root. Any bandit stderr is exit 2, `-P` keeps the working
+count equals npm's `total` minus `dev`, and npm audit runs with `--offline=false`. Any bandit stderr is exit 2, `-P` keeps the working
 directory off the tools' import path, and the baseline file must equal its regenerated text.
 
 Known limits: the audits trust the endpoints local configuration names, pip-audit caches

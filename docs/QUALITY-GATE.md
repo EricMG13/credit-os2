@@ -90,8 +90,9 @@ cannot be read or a tool exits with a code it does not document. Rationale:
   `uv export --locked --all-extras --all-groups --no-emit-project`. pip-audit skips a requirement
   whose environment marker is false on the runner (the Windows-only `colorama` was never audited),
   so the gate strips each requirement's `; <marker>` first and keeps the hashes.
-- **npm audit** is `npm --prefix web audit --omit=dev --json` over `web/package-lock.json`; no
-  `npm ci` is needed.
+- **npm audit** is `npm --prefix web audit --omit=dev --offline=false --json` over
+  `web/package-lock.json`; no `npm ci` is needed. `--offline=false` overrides `offline` set in the
+  environment or an `.npmrc`, under which npm sends no request and reports nothing.
 
 Floors, so that an empty scan cannot pass (caos-databricks once had a bandit/interpreter
 mismatch that skipped every file and exited 0):
@@ -104,15 +105,17 @@ mismatch that skipped every file and exited 0):
   never imported; missing or unreadable is exit 2) is in the export, so the packaged runtime's
   wheels are audited; a stale pin is a `FLOOR` finding;
 - npm audits at least one production dependency: the lockfile's non-root, non-`dev` entries
-  (`web/package-lock.json`) number at least 1 and equal npm's `prod` count minus 1 (npm counts the
-  root project), else `FLOOR`.
+  (`web/package-lock.json`) number at least 1 and equal npm's `total` minus its `dev` count (neither counts the root; npm's
+  `prod` leaves out optional and peer packages, which `--omit=dev` still audits), else `FLOOR`.
 
 Count baseline and ratchet: `tools/bandit-baseline.json` holds, per file and test id, the number
 of findings accepted today, the loaded `tests`, and the `nosec` and `skipped_tests` totals (a blanket `# nosec` and a
 test-scoped `# nosec B101` respectively). A count above the baseline is a new finding. A count
 below it is stale and also fails, so the baseline only tightens. Regenerate with
-`uv run python tools/quality_gate.py --write-bandit-baseline`, which refuses to write while the
-floor fails. The file must be exactly the regenerated text (no duplicate key, no hand layout), or
+`uv run python tools/quality_gate.py --write-bandit-baseline`, which refuses to write while a
+target is unscanned or bandit reports an error. It records the test IDs bandit loads as it finds
+them, so the loaded-tests floor cannot stop it: check the `tests` line of the diff, where a
+missing ID is a plugin that failed to load. The file must be exactly the regenerated text (no duplicate key, no hand layout), or
 the gate exits 2. A raised count is justified in the PR description, as a `noqa` is. Suppression
 totals may only fall.
 

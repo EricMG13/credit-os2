@@ -773,21 +773,38 @@ def test_markers_are_stripped_and_pins_read():
     assert pins == {("colorama", "0.4.6"), ("plain", "1.0"), ("typing-extensions", "4.16.0")}
 
 
-def prod(count, locked=LOCKED):
-    return {**NPM_OK, "metadata": {"dependencies": {"prod": count}}, "lockfilePackages": locked}
+def audited(locked, **deps):
+    return {**NPM_OK, "metadata": {"dependencies": deps}, "lockfilePackages": locked}
 
 
 @pytest.mark.parametrize(
     ("doc", "expected", "words"),
     [
         (NPM_OK, [], ()),
-        (prod(0), [(*NPM_ROW, "FLOOR")], ()),
+        (audited(LOCKED, prod=1, dev=599, total=599), [(*NPM_ROW, "FLOOR")], ("0 non-dev",)),
         ({**NO_PROD, "lockfilePackages": LOCKED}, [(*NPM_ROW, "FLOOR")], ()),
         (NPM_HIGH, [(*NPM_ROW, "high")], ("lodash", "<4.17.21")),
-        (prod(1, 0), [(*NPM_ROW, "FLOOR")], ("lockfile",)),  # root-only or all-dev lockfile
-        (prod(61, 59), [(*NPM_ROW, "FLOOR")], ("61", "59")),  # audit and lockfile disagree
+        (audited(0, prod=1, dev=0, total=0), [(*NPM_ROW, "FLOOR")], ("has 0",)),
+        (audited(0, prod=1, dev=1, total=1), [(*NPM_ROW, "FLOOR")], ("has 0",)),
+        (audited(1, prod=1, dev=1, total=1), [(*NPM_ROW, "FLOOR")], ("0 non-dev",)),
+        (audited(59, prod=61, dev=539, total=599), [(*NPM_ROW, "FLOOR")], ("60", "59")),
+        (audited(3, prod=2, dev=0, optional=2, total=3), [], ()),
+        (audited(5, prod=5, dev=0, peer=1, total=5), [], ()),
+        (audited(15, prod=15, dev=0, optional=1, total=15), [], ()),
     ],
-    ids=["clean", "no-prod", "no-metadata", "high", "root-or-all-dev", "mismatch"],
+    ids=[
+        "clean",
+        "no-prod",
+        "no-metadata",
+        "high",
+        "root-only",
+        "all-dev",
+        "out-of-sync",
+        "mismatch",
+        "optional",
+        "peer",
+        "transitive-optional",
+    ],
 )
 def test_npm_findings(doc, expected, words):
     found = quality_gate.npm_findings(doc)
@@ -799,7 +816,7 @@ def test_npm_findings(doc, expected, words):
     "call",
     [
         lambda: quality_gate.npm_findings(
-            {"metadata": {"dependencies": {"prod": 2}}, "lockfilePackages": 1}
+            {"metadata": {"dependencies": {"total": 3, "dev": 2}}, "lockfilePackages": 1}
         ),
         lambda: quality_gate.npm_findings({"metadata": [], "vulnerabilities": {}}),
         lambda: quality_gate.npm_findings({"metadata": NPM_AUDIT["metadata"]}),
@@ -980,7 +997,15 @@ def test_npm_argv_and_exit_codes(monkeypatch, rc, doc, ok):
             **NPM_AUDIT,
             "lockfilePackages": quality_gate.npm_lock_count(REPO),
         }
-        assert tools.argvs[0] == ["/bin/npm", "--prefix", "web", "audit", "--omit=dev", "--json"]
+        assert tools.argvs[0] == [
+            "/bin/npm",
+            "--prefix",
+            "web",
+            "audit",
+            "--omit=dev",
+            "--offline=false",
+            "--json",
+        ]
     else:
         with pytest.raises(quality_gate.GateError):
             quality_gate.npm_report(REPO)
@@ -1049,7 +1074,7 @@ def test_security_findings_run_every_tool_and_keep_every_finding(monkeypatch, tm
     (repo / BANDIT_JSON).write_text(quality_gate.render_baseline(BASELINE), encoding="utf-8")
     (repo / "web/package-lock.json").write_text(json.dumps(LOCK_JSON), encoding="utf-8")
     _runtime(repo, 'PINS = {"pypdf": "6.21.2", "stale": "9"}\n')
-    npm = {**NPM_HIGH, "metadata": {"dependencies": {"prod": 3}}}
+    npm = {**NPM_HIGH, "metadata": {"dependencies": {"total": 3, "dev": 1}}}
     new = bandit_doc([*BASE_RESULTS, ("src/a.py", "B608", 20)])
     tools = Tools(
         monkeypatch,
