@@ -1,0 +1,61 @@
+"""q2-test: F-04 / T-028, T-030 (MAX_INVOKES=64): the 64th pack-tool call is allowed, the 65th is refused
+not_permitted and records nothing. No test in OWN or IMPORTER sets makes 65 invokes, so the off-by-one
+mutant `>= MAX_INVOKES` -> `> MAX_INVOKES` survives (1076 passed). The mutant is run in memory (source
+text replace + exec in a fresh module); the probe exits 1 while no test under tests/ asserts the boundary."""
+import re
+import sys
+import tempfile
+import types
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "tests"))
+import deploy_workflow.financial_workflow as REAL
+from test_financial_workflow import make_pack
+
+SRC = Path(REAL.__file__).read_text()
+
+
+def load(old, new):
+    assert old in SRC, old
+    mod = types.ModuleType("deploy_workflow.financial_workflow_mut")
+    mod.__package__ = "deploy_workflow"
+    mod.__file__ = REAL.__file__
+    sys.modules[mod.__name__] = mod
+    exec(compile(SRC.replace(old, new, 1), REAL.__file__, "exec"), mod.__dict__)
+    return mod
+
+
+def boundary(M):
+    with tempfile.TemporaryDirectory() as t:
+        wf = M.FinancialWorkflow.create(Path(t) / "store", make_pack(), model_directory=Path(t) / "model")
+        args = {"source_id": "identity", "first_page": 1, "last_page": 1}
+        for _ in range(64):
+            wf.invoke("read_pages", args)
+        try:
+            wf.invoke("read_pages", args)
+            refused = False
+        except ValueError as exc:
+            refused = "not_permitted" in str(exc)
+        return refused, len(wf._calls)
+
+
+real = boundary(REAL)
+print("unmutated (65th refused, calls kept):", real, "expected (True, 64)")
+mutant = boundary(load("self._limits[key] >= MAX_INVOKES", "self._limits[key] > MAX_INVOKES"))
+print("mutant `>` MAX_INVOKES   :", mutant, "(a 65th call recorded = detectable by the probe)")
+bad = []
+if real != (True, 64):
+    bad.append("unmutated-code-wrong")
+if mutant == (True, 64):
+    bad.append("probe-cannot-see-mutant")
+own = (ROOT / "tests" / "test_financial_workflow.py").read_text()
+refs = [n for n in ("range(65)", "MAX_INVOKES", "range(17)", "MAX_CALLS") if n in own]
+# tests/model/test_loop.py::test_a_resumed_step_keeps_its_used_counts... reaches 65 only through the
+# loop's own CallLimit, which hid this mutant in the mutation run (1076 passed).
+print("OWN test_financial_workflow.py asserts the 64/65 boundary via:", refs)
+if not refs:
+    bad.append("GAP: nothing under tests/ asserts the 65th invoke refused; mutant survives 1076 own+importer tests")
+print("FAIL" if bad else "PASS", bad)
+sys.exit(1 if bad else 0)

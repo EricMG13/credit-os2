@@ -1,0 +1,51 @@
+"""q2-test: handoff_fields.STATED_GAP must demand a reason (`Not supplied: <reason>`, docs/rulings/
+2026-11-11-module-presets-and-changes.md:206, 2026-11-13-appendix-and-routing-scope.md:69; AGENTS.md missing
+stays an explicit gap). Mutant `Not supplied:\\s*\\S` -> `Not supplied` (a reasonless gap passes the
+numeric-cell check) survived all 1076 OWN+IMPORTER tests. Run in memory: source text replace + exec.
+The probe exits 1 while no test under tests/ feeds a reasonless gap to the cell checks."""
+import re
+import sys
+import types
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "src"))
+import deploy_workflow.credit_os.handoff_fields as REAL
+
+SRC = Path(REAL.__file__).read_text()
+
+
+def load(old, new):
+    assert old in SRC, old
+    mod = types.ModuleType("deploy_workflow.credit_os.handoff_fields_mut")
+    mod.__package__ = "deploy_workflow.credit_os"
+    mod.__file__ = REAL.__file__
+    sys.modules[mod.__name__] = mod
+    exec(compile(SRC.replace(old, new, 1), REAL.__file__, "exec"), mod.__dict__)
+    return mod
+
+
+def verdicts(M):
+    cell = lambda c: M._row_cell_ok(c, 0, (0,), {})
+    return {
+        "reasoned gap accepted": cell("Not supplied: no covenant package"),
+        "bare 'Not supplied' refused": not cell("Not supplied"),
+        "'Not supplied:' with no reason refused": not cell("Not supplied:"),
+        "'Not supplied:   ' blank reason refused": not cell("Not supplied:   "),
+    }
+
+
+real = verdicts(REAL)
+print("unmutated:", real)
+mut = verdicts(load('STATED_GAP = re.compile(r"Not supplied:\\s*\\S")', 'STATED_GAP = re.compile(r"Not supplied")'))
+print("mutant   :", mut)
+bad = [k for k, v in real.items() if not v]
+if all(mut.values()):
+    bad.append("probe-cannot-see-mutant")
+tests = [p.name for p in (ROOT / "tests").rglob("*.py")
+         if re.search(r"""["']Not supplied:?\\s*["']""", p.read_text(errors="ignore"))]
+print("tests with a reasonless gap string (candidate coverage):", tests)
+if not tests:
+    bad.append("GAP: no test feeds a reasonless 'Not supplied' to the checks; mutant survives 1076 tests")
+print("FAIL" if bad else "PASS", bad)
+sys.exit(1 if bad else 0)

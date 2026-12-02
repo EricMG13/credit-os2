@@ -1,0 +1,128 @@
+"""q2-test: no test exercises earnings delta arithmetic (F-17, T-145/T-147). Mutants of build_earnings_delta_in
+are run in memory; the probe exits 1 while no test under tests/ references the module."""
+import sys
+from decimal import Decimal as D
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "src"))
+from deploy_vii.contracts import Fact, ModuleView
+import importlib.util, types, re
+from deploy_workflow import earnings as REAL
+SRC = Path(REAL.__file__).read_text()
+
+
+def load(old=None, new=None):
+    text = SRC
+    if old is not None:
+        assert old in text, old
+        text = text.replace(old, new, 1)
+    mod = types.ModuleType("deploy_workflow.earnings_mut")
+    mod.__package__ = "deploy_workflow"
+    mod.__file__ = REAL.__file__
+    sys.modules[mod.__name__] = mod
+    exec(compile(text, REAL.__file__, "exec"), mod.__dict__)
+    return mod
+
+
+E = REAL
+
+SCOPE = "IFRS · consolidated group"
+PERIODS = {"FY2023": ("2023-01-01", "2023-12-31"), "FY2024": ("2024-01-01", "2024-12-31")}
+MEAS = E._MEASURES
+_n = [0]
+
+
+def fid():
+    _n[0] += 1
+    return f"f{_n[0]}"
+
+
+def period_rows():
+    out = []
+    for pid, (s, e) in PERIODS.items():
+        vals = {"period_id": pid, "period_type": "FY", "fiscal_year": pid[2:], "start_date": s,
+                "end_date": e, "currency": "USD", "unit": "MILLIONS", "accounting_basis": "IFRS",
+                "entity_perimeter": "consolidated group"}
+        for f in E._PERIOD_FIELDS:
+            if f == "fiscal_quarter":
+                out.append(Fact(fact_id=fid(), label=f, table_id="T4.14", row_id=pid, field=f,
+                                status="not_applicable", limitation="n/a", period=pid, basis=SCOPE))
+            else:
+                out.append(Fact(fact_id=fid(), label=f, table_id="T4.14", row_id=pid, field=f,
+                                text=vals[f], period=pid, basis=SCOPE))
+    return out
+
+
+def module(values):
+    facts = period_rows()
+    # fiscal_quarter is in _PERIOD_FIELDS; the loop above covers it
+    for m in MEAS:
+        facts.append(Fact(fact_id=fid(), label=m, table_id="T4.10", row_id=m, field="field_1",
+                          text=m, period="FY2024", basis=SCOPE))
+        for pid, (s, e) in PERIODS.items():
+            unit, cur, scale = E._dimensions(m, "USD")
+            amount = values.get((m, pid), D(1))
+            col = E._basis(E._duration_period({
+                "period_type": Fact(fact_id=fid(), label="x", text="FY"),
+                "period_id": Fact(fact_id=fid(), label="x", text=pid),
+                "start_date": Fact(fact_id=fid(), label="x", text=s),
+                "end_date": Fact(fact_id=fid(), label="x", text=e)}))
+            facts.append(Fact(fact_id=fid(), label=m, table_id="T4.10", row_id=m, field=col,
+                              amount=amount, unit=unit, currency=cur, scale=scale,
+                              period=f"{pid}: {s} to {e}", basis=SCOPE))
+    return ModuleView(module_id="CP-1", title="t", aliases=(), status="accepted",
+                      artifact_sha256="a" * 64, facts=tuple(facts))
+
+
+
+
+def checks(M):
+    """Hand-computed expectations. Percent: 0.25 -> 0.30 is +5 percentage points. Growth on a zero or
+    negative base is missing, never a figure (earnings.py comment; AGENTS.md missing versus zero)."""
+    global E
+    E = M
+    out = {}
+    def pt(measure, a, b):
+        r = M.build_earnings_delta_in(module({(measure, "FY2023"): D(a), (measure, "FY2024"): D(b)}),
+                                      "FY2023", "FY2024", "USD")
+        return next(x for x in r.points if x.measure_id == measure)
+    p = pt("revenue", "1000", "1100")
+    out["delta-sign"] = p.delta == D(100) and p.growth == D("0.1")
+    p = pt("ebitda_margin", "0.25", "0.30")
+    out["percent-x100"] = p.delta == D("5.00")
+    p = pt("revenue", "0", "5")
+    out["zero-base"] = p.growth is None and p.growth_status == "missing" and "ZERO_DENOMINATOR" in (p.reason or "")
+    p = pt("revenue", "-10", "-5")
+    out["negative-base"] = p.growth is None and p.growth_status == "missing" and p.delta == D(5)
+    return out
+
+
+MUT = {
+    "delta-sign": ("delta = current_amount - prior_amount", "delta = prior_amount - current_amount"),
+    "percent-x100": ("delta = Decimal(100) * delta", "delta = Decimal(10) * delta"),
+    "zero-base": ("if prior_amount == 0:", "if prior_amount == 1:"),
+    "negative-base": ("elif prior_amount < 0:", "elif prior_amount < -10**9:"),
+}
+base = checks(REAL)
+print("unmutated:", base)
+bad = [k for k, v in base.items() if not v]
+caught = {}
+for name, (o, n) in MUT.items():
+    try:
+        res = checks(load(o, n))
+    except ValueError as exc:  # a crashing mutant is also detectable
+        res = {name: False}
+        print("  (mutant raised", exc, ")")
+    caught[name] = not res[name]
+    print(f"mutant {name}: probe assertion {'FAILS (mutant detectable)' if not res[name] else 'passes (not detectable)'}")
+    if res[name]:
+        bad.append("probe-cannot-see-" + name)
+root = ROOT / "tests"
+refs = [p.name for p in root.rglob("*.py") if re.search(r"build_earnings_delta|EarningsDelta|deploy_workflow\.earnings\b|import earnings\b", p.read_text(errors="ignore"))
+        and p.name != "test_repo_rules.py"]
+print("test files that reference the earnings delta code:", refs)
+if not refs:
+    bad.append("GAP: no test under tests/ exercises earnings delta arithmetic; all 4 mutants survive the OWN+IMPORTER set (1076 passed)")
+print("FAIL" if bad else "PASS", bad)
+sys.exit(1 if bad else 0)
