@@ -38,6 +38,8 @@ UNSPANNED = "components do not span the period"
 # (`financial_adapter`): its decimal places are the rate's, not the issuer's.
 CONVERTED = "facility-normalization"
 ABSENT = Cell(None, "NOT_SOURCED")  # no row, or a key the frame has no cell for
+# A cell with no row (zero in a sum that may skip it), as against a row without a figure.
+NO_ROW = frozenset({"NOT_SOURCED", "NOT_APPLICABLE"})
 
 
 def half_unit(amounts: Iterable[Decimal]) -> Decimal:

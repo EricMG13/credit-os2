@@ -80,6 +80,7 @@ from deploy_vii.model._cells import (
     ABSENT,
     CONTEXT,
     DIFFERS,
+    NO_ROW,
     SIGN_NORMALISED,
     UNSPANNED,
     beyond_rounding,
@@ -200,7 +201,6 @@ _Entry = tuple[str, _Kind, str, Cell]
 
 
 SPARSE_ACCOUNTS = frozenset({"lease_payments_in_financing", "interest_paid_in_financing"})
-_SPARSE_ZERO = frozenset({"NOT_SOURCED", "NOT_APPLICABLE"})
 
 
 def _account_kind(metric_id: str) -> _Kind:
@@ -321,7 +321,7 @@ def _sum(series: _Series, parts: Iterable[tuple[Cell, int]]) -> Cell:
     if not cells:
         return ABSENT
     missing = [cell for cell, _ in cells if cell.value is None]
-    ignored = _SPARSE_ZERO if series.kind == "sparse" else frozenset({"NOT_SOURCED"})
+    ignored = NO_ROW if series.kind == "sparse" else frozenset({"NOT_SOURCED"})
     unstated = next((c for c in missing if c.reason not in ignored), None)
     if unstated is not None:
         return Cell(None, "COMPONENT_MISSING", note=unstated.note, arithmetic=arithmetic)
@@ -399,14 +399,14 @@ def _resolved(series: _Series, register: _Register, period_id: str | None) -> Ce
     if own.value is not None:
         differs = tiled and parts.value is not None and beyond_rounding(own.value, parts.value)
         cell = replace(own, note=join_notes(own.note, _FROM_PARTS if differs else None))
-    elif own.reason not in _SPARSE_ZERO:
+    elif own.reason not in NO_ROW:
         cell = own
     elif tiled:
         cell = own if own.reason == "NOT_APPLICABLE" and parts.reason == "NOT_SOURCED" else parts
     elif parts.value is None:
         cell = (
             own
-            if own.reason == "NOT_APPLICABLE" and parts.reason in _SPARSE_ZERO
+            if own.reason == "NOT_APPLICABLE" and parts.reason in NO_ROW
             else (ABSENT if parts.reason == "NOT_APPLICABLE" else parts)
         )
     else:
@@ -498,7 +498,7 @@ def _step(
         cell = _part(series, register, period, part)
         if cell == _UNSPANNED_PARTS:
             unspanned = unspanned or (last, cell)
-        elif cell.reason not in _SPARSE_ZERO:
+        elif cell.reason not in NO_ROW:
             return last, cell
         elif _dated(part) != _dated(period):
             nothing = (last, cell)
@@ -572,7 +572,7 @@ def _read(key: str, series: _Series, register: _Register, spec: _Spec) -> Cell:
     only kept beside the reason)."""
     found = _READERS[series.kind](series, register, spec)
     ltm_only = key.startswith("addback:") and spec.column.kind == "LTM"
-    if ltm_only and found.reason in _SPARSE_ZERO and found.stated is not None:
+    if ltm_only and found.reason in NO_ROW and found.stated is not None:
         return _reported(series, spec.stated)
     return found
 
