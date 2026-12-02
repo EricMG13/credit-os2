@@ -1,0 +1,40 @@
+"""Operations probe: model_interface._Tables.row() re-scans every earlier row of the table to
+refuse a duplicate row identity, so adding n rows costs n*(n-1)/2 comparisons.
+Expected (hand-written): a duplicate-identity guard on a keyed register is linear in rows added
+(at most about 2*n element visits for n rows; a set/dict lookup). Oracle: code-only (cost bound
+named in AGENTS.md, 'bounds retries/cost'); this is a scaling defect, not a wrong figure.
+Evidence in the field: a profile of tests.test_financial_workflow.promoted_case (6 periods,
+440 statement lines) shows 22.7M genexpr iterations at model_interface.py:250 (3.1 s own time,
+11.0 s cumulative in row()) for 20,376 rows.
+Offline, synthetic, 1,000 rows."""
+import sys
+
+sys.path.insert(0, "tests")
+import test_statement_history_undated as t
+
+from deploy_vii.model_interface import _Tables
+
+_pack, review = t._review()
+book = review.books[0]
+tables = _Tables(book)
+TABLE = "T4.14"
+columns = tables.schemas[TABLE][2]
+
+
+class Counting(list):
+    visits = 0
+
+    def __iter__(self):
+        for item in list.__iter__(self):
+            Counting.visits += 1
+            yield item
+
+
+tables.rows[TABLE] = Counting()
+N = 1000
+for i in range(N):
+    tables.row(TABLE, (f"synthetic-{i}",), "p", {c: None for c in columns})
+expected_max = 2 * N
+print(f"rows added: {N}; row-list element visits by the duplicate guard: {Counting.visits}")
+print(f"expected: <= {expected_max} (linear); n*(n-1)/2 would be {N * (N - 1) // 2}")
+sys.exit(1 if Counting.visits > expected_max else 0)

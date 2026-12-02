@@ -1,0 +1,25 @@
+"""Operations probe: assess_model_readiness blocks a requested quarter list that holds an unknown
+or duplicated construction id, but the finding names neither the id nor the reason which one.
+Expected (hand-written): the BLOCK finding for an unknown requested id names that id (in its
+explanation or references) so an operator can correct the request; the sibling findings
+(`Unknown financial book: <id>`, `Duplicate or unknown period component: <id>`,
+`Unknown audit explanation period: <id>`) all name the failing item. Oracle: code-only
+(operator-facing message consistency, no figure is wrong).
+Offline, Northbridge synthetic case from tests."""
+import sys
+
+sys.path.insert(0, "tests")
+import test_statement_history_undated as t
+
+from deploy_vii.model_readiness import assess_model_readiness
+
+pack, review = t._review()
+BAD = "period:does-not-exist-0001"
+report = assess_model_readiness(pack, review, "consolidated", quarter_ids=(BAD,))
+findings = [f for f in report.readiness.findings if f.code == "quarter_selection"]
+print("status:", report.readiness.status)
+for f in findings:
+    print("finding:", f.code, f.severity, "| explanation:", f.explanation, "| references:", f.references)
+named = any(BAD in f.explanation or BAD in f.references for f in findings)
+print(f"finding names the offending id {BAD!r}: {named} (expected True)")
+sys.exit(0 if named else 1)

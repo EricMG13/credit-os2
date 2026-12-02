@@ -1,0 +1,96 @@
+"""q4mut probe B: liquidity_series, restructuring_series, expense_composition, downstream_readiness
+
+Re-applies each hand mutation in a scratch copy under a temp dir (the repo is never touched) and runs the existing non-slow tests that exercise the module. Exits non-zero while any mutant SURVIVES.
+Expected (oracle: AGENTS.md 'Preserve exact amounts, missing versus zero'; docs/rulings/*): every mutant is killed by a failing test.
+"""
+import pathlib, shutil, subprocess, sys, tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[7]
+TESTS = 'tests/test_chart_series_review.py tests/test_financial_series.py tests/test_financial_adapter_pf.py tests/test_statement_lines.py tests/test_sparse_model_inputs.py tests/test_pdf_headers_and_compose.py tests/test_financial_workflow.py'.split()
+SLOW = 'tests/test_financial_workflow.py::test_a_missing_basis_date_reads_null_never_python_none_in_the_calculation_register'
+MUTANTS = [
+ [
+  "src/deploy_vii/liquidity_series.py",
+  "    if fact.status != \"known\":\n        return None",
+  "    if fact.status != \"known\":\n        return Decimal(0)",
+  "an unsettled liquidity-chart fact read as zero instead of a gap"
+ ],
+ [
+  "src/deploy_vii/liquidity_series.py",
+  "    if any(point.value is not None for point in points):\n        return kind, None",
+  "    if all(point.value is not None for point in points):\n        return kind, None",
+  "a chart with one gap point drawn as the n/a frame"
+ ],
+ [
+  "src/deploy_vii/restructuring_series.py",
+  "    if len(found) > 1:\n        raise ValueError(\"CP-4C amounts state more than one currency\")",
+  "    if len(found) > 2:\n        raise ValueError(\"CP-4C amounts state more than one currency\")",
+  "two currencies in the CP-4C amounts accepted"
+ ],
+ [
+  "src/deploy_vii/restructuring_series.py",
+  "        if _need(facts, fact_id).status != \"not_applicable\":",
+  "        if False:",
+  "equity recovery that is not n.m. accepted"
+ ],
+ [
+  "src/deploy_vii/expense_composition.py",
+  "if key in {\"sga\", \"amortization\"} and value < 0:",
+  "if key in {\"sga\", \"amortization\"} and value <= 0:",
+  "a reported zero amortization refused (known zero treated as missing)"
+ ],
+ [
+  "src/deploy_vii/expense_composition.py",
+  "return expense if reconciled.value == 0 else None",
+  "return expense",
+  "opex bridge returned although gross profit less expenses does not equal EBIT"
+ ],
+ [
+  "src/deploy_vii/downstream_readiness.py",
+  "if blocking or missing or unassessed or incomplete",
+  "if blocking or missing or incomplete",
+  "a consumer with an unassessed gap reads ready"
+ ],
+ [
+  "src/deploy_vii/downstream_readiness.py",
+  "relevance.get(g.gap_id) != \"not_relevant\"",
+  "relevance.get(g.gap_id) == \"not_relevant\"",
+  "a BLOCK gap assessed relevant no longer blocks the consumer"
+ ]
+]
+
+def main() -> int:
+    work = pathlib.Path(tempfile.mkdtemp(prefix="v5-q2mut-"))
+    try:
+        for d in ("src", "tests"):
+            shutil.copytree(ROOT / d, work / d, ignore=shutil.ignore_patterns("__pycache__"))
+        for entry in ROOT.iterdir():  # everything else is read-only data: link it
+            if entry.name not in ("src", "tests", ".git", ".venv", "__pycache__"):
+                (work / entry.name).symlink_to(entry)
+        env = {**__import__("os").environ, "PYTHONPATH": str(work / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
+        cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-x", "--deselect", SLOW, "-m",
+               "not live and not browser and not slow", *TESTS]
+        base = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=280)
+        print("unmutated baseline pytest exit", base.returncode)
+        if base.returncode:
+            print(base.stdout[-1500:])
+            return 2
+        survived = 0
+        for i, (rel, old, new, what) in enumerate(MUTANTS):
+            path = work / rel
+            original = path.read_text()
+            assert original.count(old) == 1, (rel, old)
+            path.write_text(original.replace(old, new))
+            run = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=280)
+            if run.returncode == 0:  # fast pass survived: rerun with the one slow test
+                run = subprocess.run([sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', SLOW], cwd=work, env=env, capture_output=True, text=True, timeout=280)
+            path.write_text(original)
+            status = "KILLED" if run.returncode else "SURVIVED"
+            print(f"mutant {i}: {what}\n  {rel}: {old!r} -> {new!r}\n  tests: {status} (pytest exit {run.returncode}) {run.stdout.strip().splitlines()[-1] if run.stdout.strip() else ''}")
+            survived += run.returncode == 0
+        print(f"survivors: {survived} of {len(MUTANTS)}; expected 0")
+        return 1 if survived else 0
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+sys.exit(main())
