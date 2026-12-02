@@ -118,7 +118,9 @@ it("uses the written executive question and answer even when there is no locked 
   expect(questions.getAllByRole("link", { name: /^Source for/ })).toHaveLength(1);
   expect(questions.queryByText(/annual\.txt/)).toBeNull();
   const downside = within(screen.getByRole("region", { name: NAMES[1] }));
-  fireEvent.click(downside.getByText("Traffic shock lifts leverage"));
+  // C-S2-I (O-20 extended): a paragraph with a Lead line shows the lead; Read more opens the body.
+  expect(downside.getByText("Traffic shock lifts leverage")).toBeVisible();
+  fireEvent.click(downside.getByRole("button", { name: "Read more" }));
   expect(downside.getByText("A traffic shock would lift leverage.")).toBeVisible();
 });
 
@@ -140,11 +142,11 @@ it("keeps an older written synthesis and its catalyst gap in their fixed places"
   );
   assertOrder();
   const questions = within(screen.getByRole("region", { name: NAMES[0] }));
-  fireEvent.click(questions.getByText("Research synthesis"));
+  // C-S2-I (O-20 extended): a lead-less paragraph is drawn in full, not behind a summary.
   expect(questions.getByText(/The count was not reported/)).toBeVisible();
   expect(questions.getByText("The result remains partial.")).toBeVisible();
   const catalysts = within(screen.getByRole("region", { name: NAMES[2] }));
-  fireEvent.click(catalysts.getByText("Events: Research catalysts"));
+  // C-S2-I (O-20 extended): a lead-less paragraph is drawn in full, not behind a summary.
   expect(
     catalysts.getByText("Not supplied: no dated research catalyst established."),
   ).toBeVisible();
