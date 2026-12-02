@@ -131,3 +131,25 @@ No baseline reds; nothing registered from the baseline. Note: the section tests 
 ## Optimization
 
 - KIND_START e6a3ce768 (final refactored tree; earlier baselines void). Row budget: 4 rows left under the 40 cap.
+- Round 1 ran all four lenses in sequence (one finder measuring at a time, nothing else running): 0 candidates above the
+  floor, so the loop broke (every lens run, 0 new). No validator ran because there was no reproducer to rerun; no row was
+  registered, no fix made, no guard test needed.
+  - Test critical path (o1-crit): the five section files took 202 s (1339 passed, 1 skipped); the 25 slowest tests
+    (1.7-3.4 s) are all in `tests/test_cpos_launch.py`. cProfile of two of the slowest shows owned-code tottime and cumtime
+    of 0: time sits in `redact._spans`, fsync, regex compile, pydantic and `method_specs` (outside OWNED). Best possible
+    owned gain is under the 15% threshold.
+  - Deterministic work counts (o1-work): below the floor: cp4c `_header` re-split (158 calls for 109 row checks, about 1.2 ms
+    of a 1.84 s test; Impact 1, Risk 5, score 0.4); repeated `content_hash()` in the cp3c/cp3d report builders (not reached
+    in-process; Confidence 1); `_parsed` double validation on the error path only. Large re.compile/re.sub counts come from
+    shared helpers outside OWNED.
+  - Offline latency (o1-lat): `cp4c.compute` median 5.0-5.3 ms (IQR 0.15-0.32 ms), `cp4c.content_issues` 0.69-0.74 ms,
+    `cp3c.compute` 2.95 ms (IQR 0.50 ms) on minimal fixtures. A scratch trial skipping `model_copy` in `cp4c` `_Book.cells`
+    (byte-identical output) gave 4.99 vs 4.76 ms then 4.99 vs 5.21 ms: no reproducible gain; lane not pursued.
+  - Memory (o1-mem, tracemalloc): `cp4c.compute` retains about 464 KB (peak about 878 KB), 311 KiB of it from the
+    `model_copy` at `_Book.cells`; this is the result's own cells, not a leak, and avoiding it needs a frozen-model change
+    (Risk 5, Confidence 1, below floor). `cp3c.compute` retains 44.5-48.8 KB; `cp4c.context_block` 5.4 KB. No unbounded
+    cache in any owned module.
+- Kind stop state: **Clean** (every lens run, 0 new valid, no open High/Medium, no accepted row). Evidence gaps: cp3d and
+  cp3/cp4/cp5/cp6 entry points, and every `view`/`view_body`/`report` path, were not timed or heap-measured (no in-process
+  fixture built); measurements used minimal synthetic fixtures, not a production-size issuer pack.
+- Ledger lines: none (no optimization fix).
