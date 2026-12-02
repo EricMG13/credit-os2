@@ -1,0 +1,19 @@
+import os, sys, tempfile, json, sqlite3, subprocess
+from pathlib import Path
+ROOT = os.getcwd()
+sys.path.insert(0, ROOT)
+from tests.test_dev_observe import make_event, seed_worker_ledger, approved_policy
+
+tmp = Path(tempfile.mkdtemp()); db = tmp / "l.sqlite"; ev = tmp / "ev"; ev.mkdir()
+approved_policy(db)
+e = make_event(ev, task="t1", event_id="e1")
+seed_worker_ledger(db, e)
+f = tmp / "events.jsonl"
+f.write_text(e.model_dump_json() + "\n{bad json\n")
+p = subprocess.run([sys.executable, str(Path(ROOT) / "tools" / "dev_observe.py"), "--db", str(db), "record", str(f), "--evidence-root", str(ev)], capture_output=True, text=True, cwd=ROOT)
+print("exit", p.returncode, p.stderr[:120])
+n = sqlite3.connect(db).execute("select count(*) from dev_observations where event_id='e1'").fetchone()[0]
+print("rows stored from the rejected file:", n)
+if p.returncode == 2 and n:
+    print("DEFECT: file rejected at line 2 but line 1 was already ingested (not atomic)")
+    sys.exit(1)

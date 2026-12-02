@@ -1,0 +1,24 @@
+import json, os, subprocess, sys, tempfile, time
+ROOT = os.getcwd()
+sys.path.insert(0, ROOT)
+LEDGER = os.path.join(ROOT, "tools", "dev_ledger.py")
+TMP = tempfile.mkdtemp()
+DB = os.path.join(TMP, "l.sqlite")
+
+
+def led(*args, db=DB):
+    p = subprocess.run([sys.executable, LEDGER, "--db", db, *map(str, args)], capture_output=True, text=True, cwd=ROOT)
+    return p.returncode, p.stdout.strip(), p.stderr.strip()
+
+
+def fail(msg):
+    print("DEFECT:", msg)
+    sys.exit(1)
+
+
+led("start", "r1", "s", "p", 1000, 2)
+led("launch", "r1", "a1", 1, 400, "s", "p")
+r = led("reconcile", "r1", "a1", 250, "verified usage")
+print(r)
+if r[0] != 0:
+    fail("reconcile cannot settle an interrupted (still active) attempt at verified usage 250 and release the rest: " + r[2])

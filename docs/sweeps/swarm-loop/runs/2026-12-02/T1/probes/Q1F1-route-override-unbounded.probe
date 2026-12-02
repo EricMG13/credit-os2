@@ -1,0 +1,18 @@
+import os, sys, tempfile, json, subprocess
+from pathlib import Path
+ROOT = os.getcwd()
+sys.path.insert(0, ROOT)
+from tests.test_dev_route import COHORT
+
+tmp = Path(tempfile.mkdtemp()); reg = tmp / "reg.sqlite"
+cj = tmp / "c.json"; cj.write_text(json.dumps(COHORT))
+bad = []
+for i, route in enumerate(({"model": "fable", "effort": "low"}, {"model": "gpt-6-luna", "effort": "turbo-unbounded"}, {"model": "astra", "effort": "xhigh"})):
+    rj = tmp / f"r{i}.json"; rj.write_text(json.dumps(route))
+    p = subprocess.run([sys.executable, str(Path(ROOT) / "tools" / "dev_route.py"), "override", "--registry", str(reg), "--cohort", str(cj), "--route", str(rj), "--decision-id", f"o{i}", "--reason", "x"], capture_output=True, text=True, cwd=ROOT)
+    print(route, "-> exit", p.returncode)
+    if p.returncode == 0:
+        bad.append(route)
+if bad:
+    print("DEFECT: owner override accepted routes outside the approved Astra-medium / Fable-high bounds:", bad)
+    sys.exit(1)

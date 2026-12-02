@@ -1,0 +1,17 @@
+import os, sys, tempfile, json, subprocess
+from pathlib import Path
+ROOT = os.getcwd()
+sys.path.insert(0, ROOT)
+import tests.test_dev_route as T
+
+tmp = Path(tempfile.mkdtemp())
+rec = T.pilot(); rec["canary"] = []
+tp, mf, ev = T.evidence_bundle(tmp / "b", rec)
+def ap():
+    p = subprocess.run([sys.executable, str(Path(ROOT) / "tools" / "dev_route.py"), "apply", str(tp), "--manifest", str(mf), "--evidence-root", str(ev), "--registry", str(tmp / "reg.sqlite"), "--decision-id", "p1"], capture_output=True, text=True, cwd=ROOT)
+    return p.returncode, p.stdout.strip(), p.stderr.strip()[:100]
+a, b = ap(), ap()
+print(a, b, sep="\n")
+if a[0] == 0 and b[0] != 0:
+    print("DEFECT: re-applying the same trial under the same decision id is refused, not idempotent")
+    sys.exit(1)

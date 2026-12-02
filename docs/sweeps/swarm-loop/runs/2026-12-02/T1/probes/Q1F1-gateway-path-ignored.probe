@@ -1,0 +1,23 @@
+import os, sys, tempfile, threading, socket, http.client, time
+ROOT = os.getcwd()
+sys.path.insert(0, ROOT)
+from tools import dev_meter_gateway as gw
+
+TMP = tempfile.mkdtemp()
+s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+os.environ.update(
+    CREDIT_OS2_METERED_DB=os.path.join(TMP, "l.sqlite"), CREDIT_OS2_METERED_RUN="r",
+    CREDIT_OS2_METERED_ATTEMPT="a", CREDIT_OS2_METERED_KEY="k", CREDIT_OS2_METERED_WORKER_TOKEN="T",
+)
+threading.Thread(target=gw.serve, args=(port,), daemon=True).start()
+time.sleep(1)
+out = {}
+for path in ("/responses", "/not-the-responses-path", "/v1/anything"):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    c.request("POST", path, body=b'{"model":"m","input":"x"}', headers={"Authorization": "Bearer T"})
+    r = c.getresponse(); out[path] = (r.status, r.read()[:80])
+    print(path, out[path])
+# /responses is admitted by the metered path; any other path must not reach the same handler
+if out["/not-the-responses-path"][0] == out["/responses"][0] and out["/not-the-responses-path"][1] == out["/responses"][1]:
+    print("DEFECT: POST to an arbitrary path is served by the /responses admission path")
+    sys.exit(1)

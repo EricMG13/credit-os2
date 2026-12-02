@@ -1,0 +1,22 @@
+import json, os, subprocess, sys, tempfile, time
+ROOT = os.getcwd()
+sys.path.insert(0, ROOT)
+LEDGER = os.path.join(ROOT, "tools", "dev_ledger.py")
+TMP = tempfile.mkdtemp()
+DB = os.path.join(TMP, "l.sqlite")
+
+
+def led(*args, db=DB):
+    p = subprocess.run([sys.executable, LEDGER, "--db", db, *map(str, args)], capture_output=True, text=True, cwd=ROOT)
+    return p.returncode, p.stdout.strip(), p.stderr.strip()
+
+
+def fail(msg):
+    print("DEFECT:", msg)
+    sys.exit(1)
+
+
+r = led("start", "ry", "/nonexistent/spec.md", "/nonexistent/plan.md", 1, 1)
+print(r)
+if r[0] == 0:
+    fail("start accepted spec and plan paths that do not exist")

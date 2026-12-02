@@ -1,0 +1,16 @@
+import os, sys, tempfile, argparse
+from pathlib import Path
+ROOT = os.getcwd()
+sys.path.insert(0, ROOT)
+from tools.dev_ledger import connect, start_run
+from tools.dev_meter import settle_attempt
+
+db = connect(Path(tempfile.mkdtemp()) / "l.sqlite")
+start_run(db, argparse.Namespace(run="r", spec="s", plan="p", cap=100, workers=1))
+try:
+    settle_attempt(db, "r", "nope")
+except ValueError as e:
+    print("ValueError", e); sys.exit(0)
+except BaseException as e:
+    print("DEFECT: unknown attempt raises", type(e).__name__, e); sys.exit(1)
+print("DEFECT: unknown attempt settled without error"); sys.exit(1)

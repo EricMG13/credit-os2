@@ -1,0 +1,22 @@
+import os, sys, tempfile, json, subprocess
+from pathlib import Path
+ROOT = os.getcwd()
+sys.path.insert(0, ROOT)
+from tests.test_dev_route import COHORT
+
+tmp = Path(tempfile.mkdtemp()); reg = tmp / "reg.sqlite"
+cj = tmp / "c.json"; cj.write_text(json.dumps(COHORT))
+def rt(*a):
+    p = subprocess.run([sys.executable, str(Path(ROOT) / "tools" / "dev_route.py"), *map(str, a)], capture_output=True, text=True, cwd=ROOT)
+    return p.returncode, p.stdout.strip()
+for i, route in enumerate(({"model": "gpt-6-luna", "effort": "low"}, {"model": "gpt-6-luna", "effort": "high"})):
+    rj = tmp / f"r{i}.json"; rj.write_text(json.dumps(route))
+    assert rt("override", "--registry", reg, "--cohort", cj, "--route", rj, "--decision-id", f"o{i}", "--reason", "x")[0] == 0
+rt("rollback", "--registry", reg, "--cohort", cj, "--decision-id", "r1", "--reason", "back")
+after1 = json.loads(rt("resolve", "--registry", reg, "--cohort", cj)[1])["route"]
+rt("rollback", "--registry", reg, "--cohort", cj, "--decision-id", "r2", "--reason", "back")
+after2 = json.loads(rt("resolve", "--registry", reg, "--cohort", cj)[1])["route"]
+print("after rollback 1:", after1, "after rollback 2:", after2)
+if after2 != after1:
+    print("DEFECT: a second rollback re-applies the route the first rollback removed instead of refusing or no-oping")
+    sys.exit(1)

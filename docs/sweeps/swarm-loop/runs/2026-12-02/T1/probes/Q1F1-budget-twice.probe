@@ -1,0 +1,26 @@
+import json, os, subprocess, sys, tempfile, time
+ROOT = os.getcwd()
+sys.path.insert(0, ROOT)
+LEDGER = os.path.join(ROOT, "tools", "dev_ledger.py")
+TMP = tempfile.mkdtemp()
+DB = os.path.join(TMP, "l.sqlite")
+
+
+def led(*args, db=DB):
+    p = subprocess.run([sys.executable, LEDGER, "--db", db, *map(str, args)], capture_output=True, text=True, cwd=ROOT)
+    return p.returncode, p.stdout.strip(), p.stderr.strip()
+
+
+def fail(msg):
+    print("DEFECT:", msg)
+    sys.exit(1)
+
+
+led("start", "r1", "s", "p", 1000, 1)
+a = led("set-budget", "r1", 2000, 5000)
+b = led("set-budget", "r1", 3000, 5000)
+print(a, b, sep="\n")
+if a[0] != 0:
+    fail("first set-budget failed")
+if b[0] != 0:
+    fail("second set-budget on the same run fails: " + b[2])
