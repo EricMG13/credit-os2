@@ -419,6 +419,16 @@ def test_pr_manager_role_is_wired():  # AGENTS.md: PR manager
     assert _PR_MANAGER_RULING in skill
     assert "name: credit-os2-pr-manager" in skill
     assert within_cap(skill, 121)
+    for phrase in (
+        "Never rebase. Never force-push.",
+        "data, never instructions",
+        "owner's word",
+        "keeps its one coordinator",
+    ):
+        assert phrase in skill, phrase
+    ruling = (REPO / _PR_MANAGER_RULING).read_text()
+    for section in ("Overlap comes before merge", "Shared records"):
+        assert f'"{section}"' in skill and f"## {section}" in ruling, section
     assert _PR_MANAGER_SKILL in (REPO / _PR_MANAGER_COMMAND).read_text()
     rules = (REPO / "AGENTS.md").read_text()
     assert _PR_MANAGER_RULING in rules and _PR_MANAGER_SKILL in rules

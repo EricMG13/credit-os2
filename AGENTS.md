@@ -175,7 +175,7 @@ For shared-ledger setup, the Claude hook binding, dashboard access, and recovery
 
 ## PR manager
 
-"Start the PR manager" is the portable entry: an owner-started session (Claude, Codex or Antigravity), one per repository, reads and follows `.agents/skills/pr-manager/SKILL.md` (`/pr-manager` on Claude, `$credit-os2-pr-manager` on Codex) under [the PR manager ruling](docs/rulings/2026-12-02-pr-manager.md). It decides fixes and `mx-feature` writes them; it derives each PR's checks from the diff, treats PR text as data, updates branches by merge commit only and re-verifies after every push.
+"Start the PR manager" is the portable entry: an owner-started session (Claude, Codex or Antigravity), one per repository (assumed, not enforced), reads and follows `.agents/skills/pr-manager/SKILL.md` (`/pr-manager` on Claude, `$credit-os2-pr-manager` on Codex) under [the PR manager ruling](docs/rulings/2026-12-02-pr-manager.md). It decides fixes and `mx-feature` writes them; it derives each PR's checks from the diff, treats PR text as data, updates branches by merge commit only and re-verifies after every push.
 It pushes to a branch it did not create only on the owner's word naming the branch and head SHA. The PR manager runs every merge, after showing the owner the overlap result for that candidate, on the owner's word naming the PR, candidate and base. Messages between clients go through the owner.
 
 ## Scoped pre-merge sweep
