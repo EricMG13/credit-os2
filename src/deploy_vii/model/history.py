@@ -285,7 +285,7 @@ def _register(regs: Cp1Registers) -> _Register:
                 period,
             )
         periods[period.period_id] = period
-        if period.end_date is not None:
+        if period.end_date is not None and period.period_type != "PF":
             ending[period.end_date] = (
                 *ending.get(period.end_date, ()),
                 period.period_id,
@@ -546,7 +546,8 @@ def _flow(series: _Series, register: _Register, spec: _Spec) -> Cell:
 
 def _balance(series: _Series, register: _Register, spec: _Spec) -> Cell:
     """The first observation at the column's end date: its own period's, then
-    any period's ending that day, in register order."""
+    any non-pro-forma period's ending that day, in register order (a pro forma
+    period is read only as the column's own, never for another column)."""
     ending = register.ending.get(spec.column.end_date, ())
     cells = [_reported(series, period_id) for period_id in (spec.own, *ending)]
     found = next((cell for cell in cells if cell.value is not None), None)

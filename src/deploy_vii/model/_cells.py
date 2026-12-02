@@ -117,5 +117,10 @@ def opening_date(column: Column) -> str | None:
 
 def periods_at(regs: Cp1Registers, own: str | None, day: str | None) -> list[str | None]:
     """Where a balance at `day` is read: `own` first, then every period
-    ending that day, in register order. None, no period, matches no row."""
-    return [own, *(p.period_id for p in regs.periods if day and p.end_date == day)]
+    ending that day that is not pro forma, in register order (a pro forma
+    period is read only as `own`, never for another column). None, no period,
+    matches no row."""
+    return [
+        own,
+        *(p.period_id for p in regs.periods if day and p.end_date == day and p.period_type != "PF"),
+    ]
