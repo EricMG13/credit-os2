@@ -35,4 +35,24 @@ describe("parts", () => {
     expect(deliverables[0]).toHaveAccessibleDescription("Run A");
     expect(deliverables[1]).toHaveAccessibleDescription("Run B");
   });
+
+  it("RunsPart keeps each label id a single token when run ids contain whitespace", () => {
+    render(
+      <RunsPart
+        runs={[
+          { id: "run a", label: "Run A", changesHref: "/ca", deliverablesHref: "/da" },
+          { id: "run b", label: "Run B", changesHref: "/cb", deliverablesHref: "/db" },
+        ]}
+      />,
+    );
+    const changes = screen.getAllByRole("link", { name: "Changes" });
+    const deliverables = screen.getAllByRole("link", { name: "Deliverables" });
+    expect(changes[0]).toHaveAccessibleDescription("Run A");
+    expect(changes[1]).toHaveAccessibleDescription("Run B");
+    expect(deliverables[0]).toHaveAccessibleDescription("Run A");
+    expect(deliverables[1]).toHaveAccessibleDescription("Run B");
+    for (const name of ["Run A", "Run B"]) {
+      expect(screen.getByText(name).id).toMatch(/^\S+$/);
+    }
+  });
 });
