@@ -1,0 +1,44 @@
+# --- P15 offline preamble (paste verbatim at the top of every .probe) ---
+import os, socket, sys, tempfile
+from pathlib import Path
+REPO = Path(__file__).resolve().parents[7]  # RUN/probes -> repo root
+sys.path[:0] = [str(REPO / "tests"), str(REPO / "src")]
+for _k in [k for k in os.environ if "TOKEN" in k or "KEY" in k or k.startswith("COPILOT") or k == "CREDIT_OS_SIGNAL_AI"]:
+    del os.environ[_k]
+_TMP = Path(tempfile.mkdtemp(prefix="p15probe-"))
+os.environ["HOME"] = str(_TMP / "home")
+_LOOP = {"127.0.0.1", "::1", "localhost", "0.0.0.0", "::", "", None}
+_real_gai, _real_conn = socket.getaddrinfo, socket.socket.connect
+def _guard_violation(what):
+    sys.stderr.write(f"PROBE-GUARD: {what}\n"); os._exit(99)  # 99 = probe defect, never a finding
+def _gai(host, *a, **k):
+    if host not in _LOOP:
+        try: _real_gai(host, None, flags=socket.AI_NUMERICHOST)
+        except Exception: _guard_violation(f"lookup {host!r}")
+    return _real_gai(host, *a, **k)
+def _conn(self, addr, *a, **k):
+    if isinstance(addr, tuple) and addr[0] not in _LOOP: _guard_violation(f"connect {addr[0]!r}")
+    return _real_conn(self, addr, *a, **k)
+socket.getaddrinfo, socket.socket.connect = _gai, _conn
+from deploy_workflow.model import copilot_adapter as _ca
+_built = _ca.CopilotAdapter.__init__
+def _adapter_guard(self, *a, **k):
+    f = k.get("client_factory")
+    if f is None or f is _ca.real_client: _guard_violation("live Copilot adapter built")
+    _built(self, *a, **k)
+_ca.CopilotAdapter.__init__ = _adapter_guard
+# use tests/signal_ai_fakes.py (FakeModel, ENV, write_ruling) for any AI call; all stores under _TMP
+# --- end preamble ---
+import ast
+SIG = REPO / "src" / "deploy_workflow" / "signal"
+OWNED = "ai_call ai_digest ai_gate ai_labels ai_ledger ai_pass ai_price ai_run ai_tags ai_tries ai_view api_issuers api_logos cli cli_ai cli_clean cli_issuers cli_logos digests digestview filings issuer_ai issuer_view issuers logos market".split()
+hits = []
+for m in OWNED:
+    p = SIG / f"{m}.py"
+    if not p.exists(): sys.stderr.write(f"missing {p}\n"); sys.exit(99)
+    for n in ast.walk(ast.parse(p.read_text())):
+        if isinstance(n, ast.ImportFrom) and n.module and n.module.startswith("deploy_workflow.signal."):
+            hits += [f"{m}: {a.name} from {n.module}" for a in n.names if a.name.startswith("_")]
+print(f"before: {len(hits)} private-name imports across owned modules (target 0)")
+for h in hits: print("  ", h)
+sys.exit(1 if hits else 0)

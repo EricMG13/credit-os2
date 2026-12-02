@@ -26,4 +26,26 @@ The container runs as root; no section test skipped at baseline.
 
 ## Kinds
 
-(filled in per kind)
+Row-cap reading: the brief lists "40 register rows" under "ROUND, per kind"; this controller reads it as 40 rows per kind (quality used 36). If the coordinator reads it as a section total, quality alone used 36 of 40.
+
+### Quality — Blocked (round cap)
+
+- Stop state: **Blocked (round cap)**. Round 4 (the last allowed) still produced 4 new valid findings, so only the validated High and Medium rows were fixed and regressed, as the brief requires. No confirm round ran.
+- Answer key: `features.csv` (66 features) and `tests.csv` (598 cases), built by mx-feature, checked by mx-precise (20 corrections) before commit 14a748f21; frozen since. Unmapped entry points: 0 (every CLI verb of `cli.main` in the owned files and all 7 HTTP routes map to a feature; none excluded).
+- Rounds: 4 (lenses: R1 Execute, Inventory, Journeys, Hostile input; R2 Data and ordering, Operations, Test strength; R3 the R1 lenses; R4 the R2 lenses, each capped at 2 findings for the row budget). Agents: 14 mx-feature finders, 4 mx-precise validators, 1 mx-feature answer-key builder, 1 mx-precise answer-key check.
+- Counts: finder findings returned 39; register rows 36 (Q-001..Q-036); valid 27; new valid per round 6 / 11 / 6 / 4; invalid 0; duplicate 3 (merged into rows); cross-section 2 (Q-001 docs, Q-007 P16); needs-decision 7 (Q-011, Q-021, Q-022, Q-023, Q-026, Q-027, Q-031).
+- By severity (valid, open or fixed): Medium 2 (Q-002, Q-029, both fixed); Low 18; Info 7. High 0.
+- Fixed: 2 (Q-002 f6fdd2f11, Q-029 bf7842c6c). Open (Low/Info, not fixed under the round cap): Q-003, Q-004, Q-005, Q-006, Q-008, Q-009, Q-010, Q-012, Q-013, Q-014..Q-020, Q-024, Q-025, Q-028, Q-030, Q-032, Q-033..Q-036.
+- Regression after fixes (tree bf7842c6c): every probe rerun once: Q-002 and Q-029 probes exit 0; all 38 other quality probes still exit 1 (open rows); none exit 99. Own tests + `tests/test_sweep_p15_*` 249 passed (exit 0); importer tests 1303 passed (exit 0); `--checks code --base 930f567` 0 findings (exit 0); `--checks imports` 0 findings (exit 0). Kind diff (excluding RUN, locks): 118 lines (limit 800).
+- Cross-section: Q-001 (README `## Signal` lists retired `users`, omits `import`; docs owner); Q-007 (`store.remove_source --with-stories` leaves `market_series.posted`; P16).
+- Decisions for the owner:
+  - Q-011: start-up and `signal ai pass` recovery expire a hold after 31 min (CALL_BOUND) though `docs/rulings/2026-11-25-signal-ai-pass.md` says "more than an hour" — amend the ruling to name the start-up rule, or move start-up expiry to STALE_AFTER.
+  - Q-021: does spec ## 8's `""` (none / takes it off) apply to issuer aliases, or only `[]`?
+  - Q-022: is a refused or failed logo fetch an "error" (exit 2) for `signal logos refresh`?
+  - Q-023, Q-027: wording of `signal logos status` (state that logos are on; say a paused source's icon is not delivered); `tests/test_signal_logos.py:435-442` pins the current output.
+  - Q-026: is an issuer's filing source a "matching rule" whose edit clears issuer-AI verdicts?
+  - Q-031: should CLI ids and hours accept only ASCII digits?
+- Ledger lines:
+  - `Q-002 agent=mx-feature fix-rounds=1 gates-first-pass=y`
+  - `Q-029 agent=mx-feature fix-rounds=1 gates-first-pass=n` (the fixer's first gate run flagged E501/I001/format in its own new lines; fixed before handing back)
+- Evidence gaps: no real browser or Impeccable check (no fixed row changes a display; Q-029 changes only a stored failure note shown by the CLI); no live or paid call; races simulated in one process; permission behaviour not shown (root container).
