@@ -1,0 +1,68 @@
+# --- P15 offline preamble (paste verbatim at the top of every .probe) ---
+import os, socket, sys, tempfile
+from pathlib import Path
+REPO = Path(__file__).resolve().parents[7]  # RUN/probes -> repo root
+sys.path[:0] = [str(REPO / "tests"), str(REPO / "src")]
+for _k in [k for k in os.environ if "TOKEN" in k or "KEY" in k or k.startswith("COPILOT") or k == "CREDIT_OS_SIGNAL_AI"]:
+    del os.environ[_k]
+_TMP = Path(tempfile.mkdtemp(prefix="p15probe-"))
+os.environ["HOME"] = str(_TMP / "home")
+_LOOP = {"127.0.0.1", "::1", "localhost", "0.0.0.0", "::", "", None}
+_real_gai, _real_conn = socket.getaddrinfo, socket.socket.connect
+def _guard_violation(what):
+    sys.stderr.write(f"PROBE-GUARD: {what}\n"); os._exit(99)  # 99 = probe defect, never a finding
+def _gai(host, *a, **k):
+    if host not in _LOOP:
+        try: _real_gai(host, None, flags=socket.AI_NUMERICHOST)
+        except Exception: _guard_violation(f"lookup {host!r}")
+    return _real_gai(host, *a, **k)
+def _conn(self, addr, *a, **k):
+    if isinstance(addr, tuple) and addr[0] not in _LOOP: _guard_violation(f"connect {addr[0]!r}")
+    return _real_conn(self, addr, *a, **k)
+socket.getaddrinfo, socket.socket.connect = _gai, _conn
+from deploy_workflow.model import copilot_adapter as _ca
+_built = _ca.CopilotAdapter.__init__
+def _adapter_guard(self, *a, **k):
+    f = k.get("client_factory")
+    if f is None or f is _ca.real_client: _guard_violation("live Copilot adapter built")
+    _built(self, *a, **k)
+_ca.CopilotAdapter.__init__ = _adapter_guard
+# use tests/signal_ai_fakes.py (FakeModel, ENV, write_ruling) for any AI call; all stores under _TMP
+# --- end preamble ---
+# Same root cause, settle variant: the paid call cannot be settled (SettlementFault); the claim
+# lapses after CALL_BOUND and the same stories are paid for again, no attempt ever counted.
+import sqlite3
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from signal_ai_fakes import FakeModel, guard, label, labels_reply, ok
+from deploy_workflow.signal import ai_call, ai_pass, ai_ledger, ai_tries, store
+from deploy_workflow.signal.feeds import Entry
+
+NOW = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
+db = store.open_db(_TMP / "root")
+src = store.propose_source(db, "Wire", "news", "https://wire.example/f", "x")
+store.set_source_state(db, src, "approved")
+for n in range(3):
+    when = NOW - timedelta(minutes=5 + n)
+    store.add_story(db, src, Entry(f"Story {n}", f"https://wire.example/{n}", when, "S."), when)
+ai_ledger.set_cap(db, Decimal(15), NOW)
+ids = [r[0] for r in db.execute("SELECT id FROM stories ORDER BY id")]
+model = FakeModel(answer=lambda r: ok(labels_reply([label(n) for n in ids])))
+
+def cannot_settle(*a, **k):
+    raise sqlite3.IntegrityError("simulated ledger write failure")
+ai_ledger.settle = cannot_settle
+
+at = NOW
+for i in range(2):  # 0 and 32 min: the second is past CALL_BOUND but inside the one-hour stale limit
+    try:
+        ai_pass.run(db, model, guard(_TMP / "g", at), at)
+    except ai_call.SettlementFault:
+        pass
+    at += timedelta(minutes=32)
+paid = len(model.requests)
+open_holds = db.execute("SELECT COUNT(*) FROM ai_usage WHERE status='open'").fetchone()[0]
+attempts = [r[0] for r in db.execute("SELECT attempts FROM story_ai_tries ORDER BY story_id")]
+print("expected: one paid call for the 3 stories while the first call's hold is still open (1 hour)")
+print(f"actual: {paid} paid calls, {open_holds} holds open at once, attempts per story {attempts}")
+sys.exit(1 if paid > 1 else 0)
