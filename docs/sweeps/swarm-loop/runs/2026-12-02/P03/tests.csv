@@ -1,0 +1,298 @@
+id,feature_id,category,scenario,expected,oracle_source,status
+F01-T1,F01,happy,is_blank('') and is_blank('   \n\t') are True; is_blank('Revenue grew') is False,Blank for empty/whitespace; not blank for real text,AGENTS.md (voice standard),untested
+F01-T2,F01,error,is_blank(None),Documented behaviour only: either True (missing) or a clear TypeError; never a silent False that keeps a missing value as content,code-only,untested
+F01-T3,F01,boundary,"A text of only U+200B, U+00A0, U+FEFF; a single character '0'; a single '.'",Invisible-only text is blank; '0' and '.' are visible content so not blank (zero is not missing),"AGENTS.md (Preserve exact amounts, missing versus zero, quantity family, currency, dates)",untested
+F01-T4,F01,invalid input,"is_blank(12), is_blank(b'  ')",Non-text input does not crash with an unrelated error and does not report a number as blank,code-only,untested
+F01-T5,F01,permission,n/a,"N/A: pure in-process function; it reads no file, account or role, so no permission decision exists.",,N/A
+F01-T6,F01,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F01-T7,F01,interrupted or repeated,Call twice on the same string,Same answer both times (pure),code-only,untested
+F01-T8,F01,performance,n/a,"N/A: bounded input, no loop over run size; no performance contract in any oracle.",,N/A
+F01-T9,F01,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F02-T1,F02,happy,"Citations [(s1,p1,'a'),(s1,p2,'b'),(s1,p1,'c')]","Result is [(s1,p1,'a'),(s1,p2,'b')] in input order",code-only,untested
+F02-T2,F02,error,A citation with empty locator,"Not silently dropped or merged with a located page: it is its own (source,'') key",code-only,untested
+F02-T3,F02,boundary,Same locator 'page:4' under sources 'financial' and 'market'; empty sequence,Two entries kept (different sources); empty input gives (),code-only,untested
+F02-T4,F02,invalid input,A sequence containing a non-Citation object,Raises a clear AttributeError/TypeError; it never fabricates a citation,code-only,untested
+F02-T5,F02,permission,n/a,"N/A: pure in-process function; it reads no file, account or role, so no permission decision exists.",,N/A
+F02-T6,F02,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F02-T7,F02,interrupted or repeated,Run the function twice over the same sequence,Identical output; input sequence not mutated,code-only,untested
+F02-T8,F02,performance,"1,000 citations over 50 distinct pages (loop bound 1,000)",Returns 50 citations in well under a second; linear in input,code-only,untested
+F02-T9,F02,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F03-T1,F03,happy,Bound heads for CP-2 with known facts,"sha256 equals hashlib.sha256 of the returned body bytes; body is compact JSON (no spaces after separators), non-ASCII kept unescaped",code-only,untested
+F03-T2,F03,error,module_context returns None,WorkflowError('identity_mismatch') is raised; no partial body returned,code-only,untested
+F03-T3,F03,boundary,"Context holding a Decimal-like string, a non-ASCII issuer name and an empty list",Values keep exact text; non-ASCII not escaped; empty list stays [],"AGENTS.md (Preserve exact amounts, missing versus zero, quantity family, currency, dates)",untested
+F03-T4,F03,invalid input,Context containing NaN/Infinity,Raises (allow_nan=False) rather than emitting invalid JSON,code-only,untested
+F03-T5,F03,permission,n/a,"N/A: pure in-process function; it reads no file, account or role, so no permission decision exists.",,N/A
+F03-T6,F03,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F03-T7,F03,interrupted or repeated,Call view twice on an unchanged store,Same hash and body both times,code-only,untested
+F03-T8,F03,performance,n/a,"N/A: bounded input, no loop over run size; no performance contract in any oracle.",,N/A
+F03-T9,F03,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F04-T1,F04,happy,Probe a valid stored CP-2 attempt,Returns None (accepted) and the rebuilt module equals the stored one,code-only,untested
+F04-T2,F04,error,Probe an attempt whose step JSON fails CreditSynthesisReport validation,A validation error surfaces; the attempt is not accepted,code-only,untested
+F04-T3,F04,boundary,Attempt number 1 vs a later number,Module candidate carries the attempt number it was given,code-only,untested
+F04-T4,F04,invalid input,Output that is not JSON,"Refused with a shape error, no crash",code-only,untested
+F04-T5,F04,permission,n/a,"N/A: pure in-process function; it reads no file, account or role, so no permission decision exists.",,N/A
+F04-T6,F04,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F04-T7,F04,interrupted or repeated,Probe the same attempt twice,Same verdict each time; store unchanged,code-only,untested
+F04-T8,F04,performance,n/a,"N/A: bounded input, no loop over run size; no performance contract in any oracle.",,N/A
+F04-T9,F04,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F05-T1,F05,happy,"Declared bridge, pack has source 'bridge'",(),code-only,untested
+F05-T2,F05,error,"Declared prior_case, pack lacks it and no gap names it",One issue starting 'attachments.prior_case: source 'prior_case' is declared but not in the pack',docs/rulings/2026-11-15-full-assessment-portfolio-workbook.md,untested
+F05-T3,F05,boundary,Gap text 'the bridge was not seen' (bare word) vs gap text naming 'bridge' in quotes,Bare word does not satisfy; quoted id does (S02-A01 rule),code-only,untested
+F05-T4,F05,invalid input,Stored text that is not a readiness review,No issue from this gate (the step validator refuses the shape); no crash,code-only,untested
+F05-T5,F05,permission,Context file unreadable or refused,"Issue prefixed 'Context refused: ' returned, review not accepted",code-only,untested
+F05-T6,F05,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F05-T7,F05,interrupted or repeated,"Run precheck at submit, again at replay on the same record",Identical issue tuples (gate is replayable),code-only,untested
+F05-T8,F05,performance,n/a,"N/A: bounded input, no loop over run size; no performance contract in any oracle.",,N/A
+F05-T9,F05,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F06-T1,F06,happy,legal_documents 'none',(),docs/rulings/2026-11-10-short-live-test.md,untested
+F06-T2,F06,error,"legal_documents 'executed', no executed or filed source assessed, no gap",Issue 'attachments.legal_documents: 'executed' documents are declared but no source is assessed executed or filed; add a source gap naming legal_documents',docs/rulings/2026-11-10-short-live-test.md,untested
+F06-T3,F06,boundary,Gap text 'legal_documents_extra' vs 'legal_documents',Only the whole token clears the issue,code-only,untested
+F06-T4,F06,invalid input,legal_documents value outside none/draft/executed,"Context refused, not silently treated as none",code-only,untested
+F06-T5,F06,permission,n/a,"N/A: pure in-process function; it reads no file, account or role, so no permission decision exists.",,N/A
+F06-T6,F06,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F06-T7,F06,interrupted or repeated,n/a,N/A: pure deterministic function; a repeat is the same call and no partial state exists.,,N/A
+F06-T8,F06,performance,n/a,"N/A: bounded input, no loop over run size; no performance contract in any oracle.",,N/A
+F06-T9,F06,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F07-T1,F07,happy,"Page 'EUR m' on a EUR book, locator page:4",None,"AGENTS.md (Preserve exact amounts, missing versus zero, quantity family, currency, dates)",untested
+F07-T2,F07,error,Page headed 'EUR in thousands',"'page:4 states amounts in thousands, not millions'","AGENTS.md (Preserve exact amounts, missing versus zero, quantity family, currency, dates)",untested
+F07-T3,F07,boundary,"'EUR mm', 'USDmn', 'EUR M' spellings; 'million' singular",mm/mn/M spellings state no millions and are refused; singular 'million' accepted,code-only,untested
+F07-T4,F07,invalid input,Empty page text; page that mentions both 'millions' and 'thousands',Empty page: 'does not state the unit'; mixed page: names both scales and is refused,"AGENTS.md (Preserve exact amounts, missing versus zero, quantity family, currency, dates)",untested
+F07-T5,F07,permission,n/a,"N/A: pure in-process function; it reads no file, account or role, so no permission decision exists.",,N/A
+F07-T6,F07,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F07-T7,F07,interrupted or repeated,Same page twice,Same result (pure),code-only,untested
+F07-T8,F07,performance,"Page text of 1,000 lines of unit-like prose",Returns without catastrophic regex backtracking (seconds at most),code-only,untested
+F07-T9,F07,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F08-T1,F08,happy,"Page 'US$ millions', currency USD",None,docs/rulings/2026-11-16-reporting-currency-from-sources.md,untested
+F08-T2,F08,error,"Page 'GBP millions', currency USD",Refusal naming GBP and telling the analyst to restate the unit in USD,docs/rulings/2026-11-16-reporting-currency-from-sources.md,untested
+F08-T3,F08,boundary,'$ millions' on a CAD book; 'C$ millions' on a USD book; 'kroner' alone vs 'Swiss francs' on a CHF book,CAD book accepts '$'; USD book refuses 'C$'; 'kroner' alone names none; 'Swiss francs' names CHF,docs/rulings/2026-11-16-reporting-currency-from-sources.md,untested
+F08-T4,F08,invalid input,Currency argument 'usd' lower case or '' ,"Does not silently accept a mismatched code; documented refusal or failure, never None for a wrong-currency page",code-only,untested
+F08-T5,F08,permission,n/a,"N/A: pure in-process function; it reads no file, account or role, so no permission decision exists.",,N/A
+F08-T6,F08,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F08-T7,F08,interrupted or repeated,"Same page, two currencies in sequence",Each call independent; no cached state across currencies,code-only,untested
+F08-T8,F08,performance,n/a,"N/A: bounded input, no loop over run size; no performance contract in any oracle.",,N/A
+F08-T9,F08,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F09-T1,F09,happy,Context fy-2025 with matching T4.14 FY and Q4 rows,PeriodBasis for FY2025 with correct dates and Q4 id,docs/rulings/2026-11-16-reporting-currency-from-sources.md,untested
+F09-T2,F09,error,Q4 row ends a day before the FY row,"PeriodRefused 'Q4 2025 ends <date>, not at the fiscal year end <date>'",docs/rulings/2026-11-16-reporting-currency-from-sources.md,untested
+F09-T3,F09,boundary,current_period 'q4-2025' and 'fy-2025' give the same basis; context None gives DEFAULT_BASIS,Equal bases; DEFAULT_BASIS returned unchanged,code-only,untested
+F09-T4,F09,invalid input,current_period 'h1-2025' or 'FY25' or '',PeriodRefused naming run.current_period; no fallback to 2025,code-only,untested
+F09-T5,F09,permission,n/a,"N/A: pure in-process function; it reads no file, account or role, so no permission decision exists.",,N/A
+F09-T6,F09,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F09-T7,F09,interrupted or repeated,Call twice with same facts,Equal PeriodBasis values,code-only,untested
+F09-T8,F09,performance,n/a,"N/A: bounded input, no loop over run size; no performance contract in any oracle.",,N/A
+F09-T9,F09,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F10-T1,F10,happy,"Blank current_period, reporting_currency USD",DEFAULT_BASIS (2025 labels),code-only,untested
+F10-T2,F10,error,"Blank current_period, reporting_currency EUR",PeriodRefused 'a non-USD run needs an fy or q4 base',code-only,untested
+F10-T3,F10,boundary,"Blank current_period, reporting_currency unset (None or '')","Behaviour consistent with RC ruling that the value is optional: must not label 2026 figures as 2025; a refusal or an explicit documented default, not a crash",docs/rulings/2026-11-16-reporting-currency-from-sources.md,untested
+F10-T4,F10,invalid input,reporting_currency 'usd' lower case,Does not silently equal 'USD' without being documented; compare to code behaviour and report any inconsistency,code-only,untested
+F10-T5,F10,permission,n/a,"N/A: pure in-process function; it reads no file, account or role, so no permission decision exists.",,N/A
+F10-T6,F10,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F10-T7,F10,interrupted or repeated,Call twice,Equal results,code-only,untested
+F10-T8,F10,performance,n/a,"N/A: bounded input, no loop over run size; no performance contract in any oracle.",,N/A
+F10-T9,F10,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F11-T1,F11,happy,"Context EUR, CP-1 T4.14 currency EUR millions",CurrencyBasis EUR with money unit EURm,docs/rulings/2026-11-16-reporting-currency-from-sources.md,untested
+F11-T2,F11,error,"Context USD, CP-1 T4.14 currency EUR",PeriodRefused naming the mismatch,docs/rulings/2026-11-16-reporting-currency-from-sources.md,untested
+F11-T3,F11,boundary,"Context with no reporting_currency, CP-1 EUR",Per ruling the CP-1 currency governs and an older/absent context value is not read: no refusal (code may refuse: probe),docs/rulings/2026-11-16-reporting-currency-from-sources.md,untested
+F11-T4,F11,invalid input,T4.14 row with a unit that is not millions,PeriodRefused from the unit check,"AGENTS.md (Preserve exact amounts, missing versus zero, quantity family, currency, dates)",untested
+F11-T5,F11,permission,n/a,"N/A: pure in-process function; it reads no file, account or role, so no permission decision exists.",,N/A
+F11-T6,F11,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F11-T7,F11,interrupted or repeated,run_currency then currency_basis on the same inputs,Same CurrencyBasis for a non-blank base,code-only,untested
+F11-T8,F11,performance,n/a,"N/A: bounded input, no loop over run size; no performance contract in any oracle.",,N/A
+F11-T9,F11,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F12-T1,F12,happy,"FY 2025-01-01..2025-12-31 (365 days), Q4 2025-10-01..2025-12-31",Accepted,"AGENTS.md (Preserve exact amounts, missing versus zero, quantity family, currency, dates)",untested
+F12-T2,F12,error,"FY start 2025-12-31, end 2025-01-01",PeriodRefused 'starts after it ends',"AGENTS.md (Preserve exact amounts, missing versus zero, quantity family, currency, dates)",untested
+F12-T3,F12,boundary,FY of 364 days and 371 days accepted; 363 and 372 days refused,Exact window 364..371 inclusive,code-only,untested
+F12-T4,F12,invalid input,start_date text '2025-13-40' or status 'missing',PeriodRefused 'no valid start_date'; missing is never treated as a date,"AGENTS.md (Preserve exact amounts, missing versus zero, quantity family, currency, dates)",untested
+F12-T5,F12,permission,n/a,"N/A: pure in-process function; it reads no file, account or role, so no permission decision exists.",,N/A
+F12-T6,F12,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F12-T7,F12,interrupted or repeated,Validate the same register twice,Same verdict,code-only,untested
+F12-T8,F12,performance,n/a,"N/A: bounded input, no loop over run size; no performance contract in any oracle.",,N/A
+F12-T9,F12,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F13-T1,F13,happy,"E=1000, I=200, F=300, D=5000, C=500, s=0.25, k=0",EBITDA 750; FCF 50; total leverage 6.6667; net leverage 6.0; coverage 3.75; FCF/debt 0.01,"AGENTS.md (Preserve exact amounts, missing versus zero, quantity family, currency, dates)",untested
+F13-T2,F13,error,Base EBITDA missing,ValueError (invalid submission) not a zero result,docs/rulings/2026-11-13-negative-cash-not-calculable.md,untested
+F13-T3,F13,boundary,s=1 (EBITDA wiped out) and s=0,s=0 reproduces base ratios exactly; s=1 gives leverage 'Not calculable: ... zero or negative' not infinity or 0,docs/rulings/2026-11-13-negative-cash-not-calculable.md,untested
+F13-T4,F13,invalid input,increase k>0 with interest missing,FCF 'Not calculable' with the no-interest reason; never treated as interest 0,docs/rulings/2026-11-13-negative-cash-not-calculable.md,untested
+F13-T5,F13,permission,n/a,"N/A: pure in-process function; it reads no file, account or role, so no permission decision exists.",,N/A
+F13-T6,F13,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F13-T7,F13,interrupted or repeated,Same inputs twice,"Identical exact Decimal results (200-digit context, Inexact trapped)",code-only,untested
+F13-T8,F13,performance,"1,000 stress calls over a grid of declines",Completes quickly; no Inexact trap raised for valid 4-decimal declines,code-only,untested
+F13-T9,F13,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F14-T1,F14,happy,'LTM Q4 25: USD m',ltm,code-only,untested
+F14-T2,F14,error,'H1 25: ...',ValueError 'Unknown CP-1 base period kind',code-only,untested
+F14-T3,F14,boundary,'Q4 25' vs 'Q5 25' vs 'FY99',Q4 quarter; Q5 refused; FY99 fy,code-only,untested
+F14-T4,F14,invalid input,'' and 'fy25' lower case,"ValueError (fails closed, no guess)",code-only,untested
+F14-T5,F14,permission,n/a,"N/A: pure in-process function; it reads no file, account or role, so no permission decision exists.",,N/A
+F14-T6,F14,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F14-T7,F14,interrupted or repeated,Same label twice,Same kind,code-only,untested
+F14-T8,F14,performance,n/a,"N/A: bounded input, no loop over run size; no performance contract in any oracle.",,N/A
+F14-T9,F14,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F15-T1,F15,happy,"Net leverage threshold 7.0x, base 6.0x, E=1000, D-C=6000",Break at EBITDA decline of 14.2857% (6000/7000 -> 1-6000/7000),code-only,untested
+F15-T2,F15,error,Net debt zero or negative,"'Net debt is not positive, so no EBITDA decline raises net leverage'",code-only,untested
+F15-T3,F15,boundary,Threshold exactly equal to base ratio,'Already reached at base' (not a decline of 0%),code-only,untested
+F15-T4,F15,invalid input,Threshold level missing for a requested metric,'Not calculable' with a reason; no default level is substituted,docs/reuse/selected-methods/skills/cp-2a-downside-pathway/SKILL.md,untested
+F15-T5,F15,permission,n/a,"N/A: pure in-process function; it reads no file, account or role, so no permission decision exists.",,N/A
+F15-T6,F15,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F15-T7,F15,interrupted or repeated,Rank the same points twice,Same order (stable),code-only,untested
+F15-T8,F15,performance,n/a,"N/A: bounded input, no loop over run size; no performance contract in any oracle.",,N/A
+F15-T9,F15,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F16-T1,F16,happy,"decline '0.25', increase '0.30', name 'Severe'",Accepted,docs/rulings/2026-11-13-downside-follows-forward-model.md,untested
+F16-T2,F16,error,decline '1.5',Refused by DECLINE_PATTERN,docs/rulings/2026-11-13-downside-follows-forward-model.md,untested
+F16-T3,F16,boundary,"decline '0', '1', '1.0000', '0.0001', '0.00005'","0,1,1.0000,0.0001 accepted; 0.00005 refused",docs/rulings/2026-11-13-downside-follows-forward-model.md,untested
+F16-T4,F16,invalid input,"Scenario name 'Case 2', 'Base (no stress)', 'bad\nname'","Each refused with NAME_RULE, RESERVED_BASE or CONTROL_RULE text",code-only,untested
+F16-T5,F16,permission,n/a,"N/A: pure in-process function; it reads no file, account or role, so no permission decision exists.",,N/A
+F16-T6,F16,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F16-T7,F16,interrupted or repeated,Validate same submission twice,Same issue list,code-only,untested
+F16-T8,F16,performance,n/a,"N/A: bounded input, no loop over run size; no performance contract in any oracle.",,N/A
+F16-T9,F16,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F17-T1,F17,happy,"horizon 12, minimum cash 100, three sections",Accepted,docs/reuse/selected-methods/skills/cp-2d-liquidity-cash-flow-bridge/SKILL.md,untested
+F17-T2,F17,error,both minimum_cash and minimum_cash_absence,"Issue 'give minimum_cash or minimum_cash_absence, not both'",code-only,untested
+F17-T3,F17,boundary,"horizon_months 0, 1, 60, 61",1 and 60 accepted; 0 and 61 refused 'horizon_months must be between 1 and 60',code-only,untested
+F17-T4,F17,invalid input,negative minimum cash; text containing '12.5','minimum_cash.amount must not be negative'; 'text must not contain a figure',"AGENTS.md (Preserve exact amounts, missing versus zero, quantity family, currency, dates)",untested
+F17-T5,F17,permission,n/a,"N/A: pure in-process function; it reads no file, account or role, so no permission decision exists.",,N/A
+F17-T6,F17,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F17-T7,F17,interrupted or repeated,Validate twice,Same issues,code-only,untested
+F17-T8,F17,performance,n/a,"N/A: bounded input, no loop over run size; no performance contract in any oracle.",,N/A
+F17-T9,F17,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F18-T1,F18,happy,"Cash 500, revolver commitment 400, drawn 100, burn 50/month, minimum cash 100",Undrawn 300; available liquidity 800; runway reflects 700 over the monthly burn (14 months),docs/reuse/selected-methods/skills/cp-2d-liquidity-cash-flow-bridge/SKILL.md,untested
+F18-T2,F18,error,Revolver commitment not in the CP-1 register,'Not calculable: revolver undisclosed' for available liquidity and runway; not zero,"AGENTS.md (Preserve exact amounts, missing versus zero, quantity family, currency, dates)",untested
+F18-T3,F18,boundary,Total debt zero; total debt negative; closing cash negative,'Not meaningful: total debt is zero (ZERO_OR_NEGATIVE_DENOMINATOR)'; negative-debt wording; negative cash: net debt/leverage/liquidity 'Not calculable: cash is negative before funding',docs/rulings/2026-11-13-negative-cash-not-calculable.md,untested
+F18-T4,F18,invalid input,Minimum cash absent and no absence reason,Runway 'Not calculable: minimum cash not assessed',code-only,untested
+F18-T5,F18,permission,n/a,"N/A: pure in-process function; it reads no file, account or role, so no permission decision exists.",,N/A
+F18-T6,F18,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F18-T7,F18,interrupted or repeated,Compute twice with same operands,Same tables and claims,code-only,untested
+F18-T8,F18,performance,n/a,"N/A: bounded input, no loop over run size; no performance contract in any oracle.",,N/A
+F18-T9,F18,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F19-T1,F19,happy,"Two USD facilities maturing in month 6 and 18, horizon 12",Only the month-6 facility inside the wall; its principal summed exactly,METHODOLOGY-REVIEW.md,untested
+F19-T2,F19,error,Facility with no maturity_date,'Not calculable: facility <id> maturity date is not stated'; the wall total not published as complete,"AGENTS.md (Preserve exact amounts, missing versus zero, quantity family, currency, dates)",untested
+F19-T3,F19,boundary,"add_months(2024-01-31,1) and add_months(2024-02-29,12); maturity exactly on horizon end",2024-02-29; 2025-02-28; on-horizon maturity counted inside,code-only,untested
+F19-T4,F19,invalid input,Facility currency 'EUR' on a USD book with a reporting-currency amount stated,Counts at the stated reporting-currency amount (RC ruling); code text 'no FX conversion is applied' and refusal conflict with the ruling and must be probed,docs/rulings/2026-11-16-reporting-currency-from-sources.md,untested
+F19-T5,F19,permission,n/a,"N/A: pure in-process function; it reads no file, account or role, so no permission decision exists.",,N/A
+F19-T6,F19,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F19-T7,F19,interrupted or repeated,Compute wall twice,Same ordered facilities and totals,code-only,untested
+F19-T8,F19,performance,n/a,"N/A: bounded input, no loop over run size; no performance contract in any oracle.",,N/A
+F19-T9,F19,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F20-T1,F20,happy,"All operands known, minimum cash assessed",A funding-gap figure with its operands shown,docs/rulings/2026-11-13-negative-cash-not-calculable.md,untested
+F20-T2,F20,error,Minimum cash not assessed,'The funding gap is not calculated: the minimum cash has not been assessed.',code-only,untested
+F20-T3,F20,boundary,Closing cash exactly 0 and -0.01,0 is calculable; -0.01 makes dependent net debt/leverage/liquidity Not calculable while cash itself remains published,docs/rulings/2026-11-13-negative-cash-not-calculable.md,untested
+F20-T4,F20,invalid input,Operand status 'conflicting' vs 'missing',Named differently in the reason; neither treated as zero,"AGENTS.md (Preserve exact amounts, missing versus zero, quantity family, currency, dates)",untested
+F20-T5,F20,permission,n/a,"N/A: pure in-process function; it reads no file, account or role, so no permission decision exists.",,N/A
+F20-T6,F20,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F20-T7,F20,interrupted or repeated,Recompute after resume with the same pin,Same output,code-only,untested
+F20-T8,F20,performance,n/a,"N/A: bounded input, no loop over run size; no performance contract in any oracle.",,N/A
+F20-T9,F20,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F21-T1,F21,happy,"One +100bp rate shock, one 10 percent FX shock, hedge ratio 62.5",Accepted; hedge ratio shown '62.5%',tests/test_owner_display_precision.py:: (submitted digits kept),untested
+F21-T2,F21,error,Citation from source 'market',Refused: only 'financial' may be cited,code-only,untested
+F21-T3,F21,boundary,"Shock 1 bp and 1000 bp accepted; 0 and 1001 refused; 4th shock refused; FX 50 percent accepted, 51 refused",Exact bounds,code-only,untested
+F21-T4,F21,invalid input,Hedge ratio '100.001' and '-5',Refused by number pattern,code-only,untested
+F21-T5,F21,permission,n/a,"N/A: pure in-process function; it reads no file, account or role, so no permission decision exists.",,N/A
+F21-T6,F21,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F21-T7,F21,interrupted or repeated,Parse the same submission twice,Equal inputs,code-only,untested
+F21-T8,F21,performance,n/a,"N/A: bounded input, no loop over run size; no performance contract in any oracle.",,N/A
+F21-T9,F21,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F22-T1,F22,happy,"Floating debt 1000, fixed 500, +100bp, unhedged",Extra annual interest = 1000 x 0.01 = 10 exactly,code-only,untested
+F22-T2,F22,error,Facility rate terms not stated,Value is missing with reason 'the facility rate terms are not stated'; not 0,"AGENTS.md (Preserve exact amounts, missing versus zero, quantity family, currency, dates)",untested
+F22-T3,F22,boundary,Hedge ratio 100 percent; floor exactly at shocked rate,"Hedged share leaves zero FX exposure; floor binding caps the change, floor may bind note when reference rate unknown",METHODOLOGY-REVIEW.md,untested
+F22-T4,F22,invalid input,Negative shock bp,"Refused at submission, never reaching the derivation",code-only,untested
+F22-T5,F22,permission,n/a,"N/A: pure in-process function; it reads no file, account or role, so no permission decision exists.",,N/A
+F22-T6,F22,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F22-T7,F22,interrupted or repeated,Derive twice with same operands,Equal Sensitivity,code-only,untested
+F22-T8,F22,performance,n/a,"N/A: bounded input, no loop over run size; no performance contract in any oracle.",,N/A
+F22-T9,F22,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F23-T1,F23,happy,Pack with base 'fy-2025',Periods for FY2025 and its prior year,code-only,untested
+F23-T2,F23,error,Base 'ltm-2025',PeriodRefused,code-only,untested
+F23-T3,F23,boundary,Year 1999 / 2100,Accepted if a 4-digit year; no off-by-one in prior year,code-only,untested
+F23-T4,F23,invalid input,Base '25',PeriodRefused; no guess,code-only,untested
+F23-T5,F23,permission,n/a,"N/A: pure in-process function; it reads no file, account or role, so no permission decision exists.",,N/A
+F23-T6,F23,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F23-T7,F23,interrupted or repeated,Call twice,Equal,code-only,untested
+F23-T8,F23,performance,n/a,"N/A: bounded input, no loop over run size; no performance contract in any oracle.",,N/A
+F23-T9,F23,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F24-T1,F24,happy,"start 100, close 110",Material (exactly 10 percent boundary included); change 10; pct 0.1,code-only,untested
+F24-T2,F24,error,"start None, close 50","Not assessed, evidence Missing, change None (missing is not zero)","AGENTS.md (Preserve exact amounts, missing versus zero, quantity family, currency, dates)",untested
+F24-T3,F24,boundary,100->105; 100->104.99; 100->110; 100->109.99,Watch; Stable; Material; Watch,code-only,untested
+F24-T4,F24,invalid input,"start -100, close -90","Percent signed by |a|: +10 percent, Material",code-only,untested
+F24-T5,F24,permission,n/a,"N/A: pure in-process function; it reads no file, account or role, so no permission decision exists.",,N/A
+F24-T6,F24,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F24-T7,F24,interrupted or repeated,Same pair twice,Equal TopicScreen,code-only,untested
+F24-T8,F24,performance,Fractions of 38-digit values,Exact arithmetic with no Inexact trap for the change subtraction,"AGENTS.md (Preserve exact amounts, missing versus zero, quantity family, currency, dates)",untested
+F24-T9,F24,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F25-T1,F25,happy,"Six topics once each, context period q4-2025",Accepted; four quarters in chronological order,docs/reuse/selected-methods/skills/cp-l10-financial-change-screen/SKILL.md,untested
+F25-T2,F25,error,Context period fy-2025,ContextPeriodNotQuarter (UpstreamError),code-only,untested
+F25-T3,F25,boundary,Exactly the six topics vs five vs seven,Only six accepted,docs/reuse/selected-methods/skills/cp-l10-financial-change-screen/SKILL.md,untested
+F25-T4,F25,invalid input,Top-level JSON array,'(root): not a JSON object within the payload bounds',code-only,untested
+F25-T5,F25,permission,n/a,"N/A: pure in-process function; it reads no file, account or role, so no permission decision exists.",,N/A
+F25-T6,F25,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F25-T7,F25,interrupted or repeated,Validate twice,Same issues,code-only,untested
+F25-T8,F25,performance,n/a,"N/A: bounded input, no loop over run size; no performance contract in any oracle.",,N/A
+F25-T9,F25,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F26-T1,F26,happy,"Topics rated Stable, Material, Watch","Order Material, Watch, Stable",docs/reuse/selected-methods/skills/cp-l10-financial-change-screen/SKILL.md,untested
+F26-T2,F26,error,Topic with Missing evidence,"Ranked as Not assessed above Stable, never dropped",code-only,untested
+F26-T3,F26,boundary,Equal absolute percentages,Deterministic tie order (topic list order),code-only,untested
+F26-T4,F26,invalid input,Unknown topic id,"Refused, not ranked",code-only,untested
+F26-T5,F26,permission,n/a,"N/A: pure in-process function; it reads no file, account or role, so no permission decision exists.",,N/A
+F26-T6,F26,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F26-T7,F26,interrupted or repeated,Rank twice,Same order,code-only,untested
+F26-T8,F26,performance,n/a,"N/A: bounded input, no loop over run size; no performance contract in any oracle.",,N/A
+F26-T9,F26,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F27-T1,F27,happy,Valid brief step,brief.json written and sha256 recorded; later research step proceeds,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md,untested
+F27-T2,F27,error,Research step with no brief.json,'brief is not locked: research/brief.json is missing',code-only,untested
+F27-T3,F27,boundary,Brief with 4 and 6 planned questions; 3 and 7,4..6 accepted per WM-4; outside refused,docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md (WM-4: 4-6 questions),untested
+F27-T4,F27,invalid input,brief.json not an object,'(root): payload is not a JSON object the journal can store',code-only,untested
+F27-T5,F27,permission,research directory unwritable,"Clear error, no partial brief (container runs as root: file-permission cases are platform-only)",code-only,untested
+F27-T6,F27,concurrency,Two attempts submit a brief at once,Run-folder lock admits one writer; the second refused 'held by another run',docs/rulings/2026-11-15-journal-chain-retired.md,untested
+F27-T7,F27,interrupted or repeated,"Crash between brief accept and lock, then resume",Rebuild/probe restores a consistent lock; no double lock,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md,untested
+F27-T8,F27,performance,n/a,"N/A: bounded input, no loop over run size; no performance contract in any oracle.",,N/A
+F27-T9,F27,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F28-T1,F28,happy,Research claims each with a fetched page and verbatim quote,Accepted,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md,untested
+F28-T2,F28,error,Claim citing a search snippet not fetched,Refused (fetch-before-cite),docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md,untested
+F28-T3,F28,boundary,"Quote differing by one character; page at exactly 5,000,000 bytes and 5,000,001","Altered quote refused; 5,000,001 byte page refused, not truncated",docs/rulings/2026-11-13-cpdr-web-lookup.md,untested
+F28-T4,F28,invalid input,Research JSON with wrong schema,"Refused with schema issues, no crash",code-only,untested
+F28-T5,F28,permission,Outgoing query carrying an uploaded filename,Pre-flight leak blocker refuses before network (offline probe only),docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md,untested
+F28-T6,F28,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F28-T7,F28,interrupted or repeated,Resubmit identical research after a refusal,Same verdict; attempts counted,code-only,untested
+F28-T8,F28,performance,n/a,"N/A: bounded input, no loop over run size; no performance contract in any oracle.",,N/A
+F28-T9,F28,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F29-T1,F29,happy,Retained evidence plus dossier.md,Items returned with locators; dossier digest matches file,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md,untested
+F29-T2,F29,error,dossier.md missing,"Explicit gap, not an empty dossier passed as content","AGENTS.md (Preserve exact amounts, missing versus zero, quantity family, currency, dates)",untested
+F29-T3,F29,boundary,Zero evidence items,"Empty tuple, dossier states no evidence; not fabricated",code-only,untested
+F29-T4,F29,invalid input,Evidence record with bad hash,Item rejected and listed in the refused items,code-only,untested
+F29-T5,F29,permission,Evidence file unreadable,Item refused with reason; platform-only under root,code-only,untested
+F29-T6,F29,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F29-T7,F29,interrupted or repeated,Rebuild after probe twice,Same items and digests,code-only,untested
+F29-T8,F29,performance,n/a,"N/A: bounded input, no loop over run size; no performance contract in any oracle.",,N/A
+F29-T9,F29,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F30-T1,F30,happy,"Peer EV 1000, EBITDA 100, dated 3 months before as_of",Included; multiple 10,code-only,untested
+F30-T2,F30,error,EV negative,'Excluded: enterprise value is negative'; multiple None,"AGENTS.md (Preserve exact amounts, missing versus zero, quantity family, currency, dates)",untested
+F30-T3,F30,boundary,"Deal dated exactly 36 months back vs one day earlier; window_start(2025-03-31,1)",Exactly at start included; one day earlier excluded with '(36-month limit)'; 2025-02-28,code-only,untested
+F30-T4,F30,invalid input,EV NaN or Infinity; no date,"'Excluded: enterprise value or EBITDA is not a finite number'; 'Excluded: no deal date, the window cannot be checked'","AGENTS.md (Preserve exact amounts, missing versus zero, quantity family, currency, dates)",untested
+F30-T5,F30,permission,n/a,"N/A: pure in-process function; it reads no file, account or role, so no permission decision exists.",,N/A
+F30-T6,F30,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F30-T7,F30,interrupted or repeated,Admit the same records twice,Equal admissions,code-only,untested
+F30-T8,F30,performance,n/a,"N/A: bounded input, no loop over run size; no performance contract in any oracle.",,N/A
+F30-T9,F30,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F31-T1,F31,happy,"Multiples 8, 10, 12","n_admitted 3, min 8, median 10, max 12",code-only,untested
+F31-T2,F31,error,All records excluded,"median None, outliers None; no zeros","AGENTS.md (Preserve exact amounts, missing versus zero, quantity family, currency, dates)",untested
+F31-T3,F31,boundary,"Four values 8,10,12,14",Median per CP-1C peer_median (11),code-only,untested
+F31-T4,F31,invalid input,Admission list containing an included record with multiple None,Not counted,code-only,untested
+F31-T5,F31,permission,n/a,"N/A: pure in-process function; it reads no file, account or role, so no permission decision exists.",,N/A
+F31-T6,F31,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F31-T7,F31,interrupted or repeated,Compute twice,Equal SetStats,code-only,untested
+F31-T8,F31,performance,n/a,"N/A: bounded input, no loop over run size; no performance contract in any oracle.",,N/A
+F31-T9,F31,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+F32-T1,F32,happy,"requested public_comps with three admitted peers 8,10,12 and EBITDA 100",Multiple 10; implied EV 1000,docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md,untested
+F32-T2,F32,error,Unknown basis 'median',ValueError 'Unknown valuation basis',code-only,untested
+F32-T3,F32,boundary,Exactly the minimum admitted peers vs one fewer,Minimum selects; one fewer 'Insufficient Information',METHODOLOGY-REVIEW.md,untested
+F32-T4,F32,invalid input,EBITDA zero or negative,Implied EV None with 'CP-1 LTM adjusted EBITDA is not a known positive amount',"AGENTS.md (Preserve exact amounts, missing versus zero, quantity family, currency, dates)",untested
+F32-T5,F32,permission,n/a,"N/A: pure in-process function; it reads no file, account or role, so no permission decision exists.",,N/A
+F32-T6,F32,concurrency,n/a,N/A: stateless pure function over immutable inputs; no shared state or ordering to interleave.,,N/A
+F32-T7,F32,interrupted or repeated,Select twice,Equal Selection,code-only,untested
+F32-T8,F32,performance,n/a,"N/A: bounded input, no loop over run size; no performance contract in any oracle.",,N/A
+F32-T9,F32,accessibility,n/a,N/A: no rendered output; the module returns data or text and draws nothing.,,N/A
+E01-T1,E01,happy,n/a,Excluded: no independent behaviour; the helper only formats the F05 issue text.,,excluded
+E01-T2,E01,error,n/a,Excluded: no independent behaviour; the helper only formats the F05 issue text.,,excluded
+E01-T3,E01,boundary,n/a,Excluded: no independent behaviour; the helper only formats the F05 issue text.,,excluded
+E01-T4,E01,invalid input,n/a,Excluded: no independent behaviour; the helper only formats the F05 issue text.,,excluded
+E01-T5,E01,permission,n/a,Excluded: no independent behaviour; the helper only formats the F05 issue text.,,excluded
+E01-T6,E01,concurrency,n/a,Excluded: no independent behaviour; the helper only formats the F05 issue text.,,excluded
+E01-T7,E01,interrupted or repeated,n/a,Excluded: no independent behaviour; the helper only formats the F05 issue text.,,excluded
+E01-T8,E01,performance,n/a,Excluded: no independent behaviour; the helper only formats the F05 issue text.,,excluded
+E01-T9,E01,accessibility,n/a,Excluded: no independent behaviour; the helper only formats the F05 issue text.,,excluded
