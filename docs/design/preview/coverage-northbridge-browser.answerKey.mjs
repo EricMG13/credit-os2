@@ -12,8 +12,30 @@
 //            each expandable card expanded and Detailed (spec 6.5; G-3).
 //   item 3a  Grid, row 1, default columns: the row is 32 px high with its Secured lev gap cell, and no
 //            cell or control of the row is taller.                         FAILS today (no Secured lev).
-// Items 4 onward (the composite rating, the RV book) are section 8.2 and not here: the synthetic
-// service has no desk, so its Composite rating cell reads NR (plan fact 15).
+// Items 4 onward (S6-C5c; the composite rating, the RV book) are section 8.2 and run only against a
+// LIVE viewer that has a desk (set LIVE_ORIGIN; see "Live set-up" below): the synthetic service has no
+// desk, so its Composite rating cell reads NR (plan fact 15). Without LIVE_ORIGIN the key prints
+// "NOT EXERCISED: items 4-9" and runs items 1-3a only.
+//   item 4   workbook read, no alias, no mapping (viewer A).
+//   item 5   alias Kestrel Ridge Finco Inc, "telecoms" mapped (viewer A).
+//   item 6   a new empty root; alias Cortaar Holdco LLC first, the same mapping (viewer B).
+//   item 7   a last good read: the workbook overwritten with bytes that are no workbook, then the
+//            settings posted off and on (viewer A; RV_WORKBOOK_A is overwritten).
+//   item 8   synthetic service (no desk) and viewer B before its book is set: "Sector not known".
+//   item 9   widths and expand (viewer A, state of item 5).
+//   `readAt` gate: the served read time and the "telecoms" tab's read time are asserted first (8.2).
+//
+// Live set-up (8.2; PC-Q14): publish the synthetic run on an EMPTY root as above, stop proof.serve, then for
+// each viewer (A on the published root, B on a copy of the published root made BEFORE any book is set),
+//   python -m react_frontend --root <root> --port <p> --local-user <name> --accounts-dir <abs dir>
+// with NO provider key in its environment (env -i PATH=... PYTHONPATH=src:.), the accounts dir outside
+// the root and chmod 700. Build S4's test workbook once per viewer into a scratch directory outside the
+// repo (tests/rv_book_workbook.build_rv_book; one file per viewer, never a hard link). Then
+//   LIVE_ORIGIN=http://127.0.0.1:<A> LIVE_FRESH_ORIGIN=http://127.0.0.1:<B> \
+//   RV_WORKBOOK_A=<abs xlsx> RV_WORKBOOK_B=<abs xlsx> PREVIEW_ORIGIN=<synthetic> node <this file>
+// The key sets the book, the alias and the mapping itself, by JSON POST to /connected/admin/market
+// with an Origin header (react_frontend/market.py ADMIN_PATH; tests/test_market_admin_http_answer_key.py:12-15).
+// It never opens /start.
 //
 // Run (from the repo root; no provider, no paid run). The run needs a published synthetic run, so the
 // root is EMPTY at the start and the run is published once through the app (the root must be new, empty,
@@ -28,6 +50,7 @@
 // Exit 0: every item passed at 1440, 1280 and 1024 x 900. Exit 1: one `FAIL` line per failure. Every
 // failure is recorded and printed, never swallowed. Only roles, table structure and the words the plan
 // names are used.
+import http from "node:http";
 import { createRequire } from "node:module";
 
 const { chromium } = createRequire(
@@ -64,6 +87,7 @@ const failures = [];
 const fail = (width, id, message) => {
   failures.push(`FAIL ${String(width)}px item ${id}: ${message}`);
 };
+const near = (a, b, tol = 1) => Math.abs(a - b) <= tol;
 const short = (error) =>
   error instanceof Error ? error.message.split("\n")[0] : String(error);
 
@@ -386,6 +410,732 @@ async function checkWidth(browser, width) {
   }
 }
 
+// ===================================================================================================
+// Items 4 to 9 (S6-C5c; phase-c-plan.md section 8.2): a LIVE viewer with a desk and S4's test workbook.
+// ===================================================================================================
+const LIVE_A = process.env.LIVE_ORIGIN;
+const LIVE_B = process.env.LIVE_FRESH_ORIGIN;
+const BOOK_A = process.env.RV_WORKBOOK_A;
+const BOOK_B = process.env.RV_WORKBOOK_B;
+const BANDS = {
+  // react_frontend/market.py:57-65 (DEFAULT_BANDS)
+  leverage: [5.5, 7.0],
+  cover: [2.5, 2.0],
+  fcf_debt: [5.0, 0.0],
+  liquidity: [1.5, 1.0],
+  covenant_headroom: [15.0, 5.0],
+};
+const MAPPING = [
+  { tab: "telecoms", l1: "Communications", l2: "Telecommunications" },
+];
+const GAP = 16;
+// 3.5 and tests/.../columnChooser.answerKey.test.ts:14-28: the fifteen default headings in order.
+const HEADINGS_15 = [
+  "Issuer",
+  "L1/L2",
+  "Composite rating",
+  "3Y DM",
+  "Δ 1M",
+  "YTM",
+  "Net lev",
+  "Δ Net lev YoY",
+  "Total lev",
+  "Δ Total lev YoY",
+  "Secured lev",
+  "Δ Secured lev YoY",
+  "Int cover",
+  "Δ Int cover YoY",
+  "News",
+];
+const NO_CURRENCY =
+  "The RV book states no currency for this instrument, so it joins no market group."; // 3.10 point 3
+const NO_3Y = "No 3–5 year instrument for this issuer."; // 8.2 item 5 (C-S4-3)
+const NOT_SUPPLIED = "Not supplied in the RV book."; // 3.5
+const STALE_TITLE = "Last good read of the RV book"; // 3.8 rule 2
+const TAB_TITLES_NOT_DRAWN =
+  /\b(chemicals|healthcare|telecoms|it-services)(?![-\w])/iu; // L2: instrument tabs are never named
+const MON = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+
+/** 3.3 `readTimeText`, written here from its rule: time alone on the read's UTC day; else day, month. */
+function readTimeText(readAt, now) {
+  const d = new Date(readAt);
+  const two = (n) => String(n).padStart(2, "0");
+  const time = `${two(d.getUTCHours())}:${two(d.getUTCMinutes())} UTC`;
+  const sameYear = d.getUTCFullYear() === now.getUTCFullYear();
+  const sameDay =
+    sameYear &&
+    d.getUTCMonth() === now.getUTCMonth() &&
+    d.getUTCDate() === now.getUTCDate();
+  if (sameDay) return time;
+  const day = `${String(d.getUTCDate())} ${MON[d.getUTCMonth()]}`;
+  return sameYear
+    ? `${day}, ${time}`
+    : `${day} ${String(d.getUTCFullYear())}, ${time}`;
+}
+
+/** A JSON request from loopback with the Origin header the admin routes check (http_base.py:361-383). */
+function request(origin, method, path, body) {
+  const url = new URL(path, origin);
+  return new Promise((resolve, reject) => {
+    const payload = body === undefined ? null : JSON.stringify(body);
+    const req = http.request(
+      url,
+      {
+        method,
+        headers: {
+          Origin: origin,
+          ...(payload
+            ? {
+                "Content-Type": "application/json",
+                "Content-Length": Buffer.byteLength(payload),
+              }
+            : {}),
+        },
+      },
+      (res) => {
+        let text = "";
+        res.on("data", (c) => {
+          text += c;
+        });
+        res.on("end", () => {
+          let json = null;
+          try {
+            json = text ? JSON.parse(text) : null;
+          } catch {
+            /* a non-JSON body is reported with its status below */
+          }
+          resolve({ status: res.statusCode, json, text });
+        });
+      },
+    );
+    req.on("error", reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+async function admin(origin, body) {
+  const r = await request(origin, "POST", "/connected/admin/market", body);
+  if (r.status !== 200)
+    throw new Error(
+      `POST /connected/admin/market answered ${String(r.status)}: ${r.text.slice(0, 160)}`,
+    );
+}
+const settings = (path, enabled = true) => ({
+  path,
+  interval_minutes: 60,
+  enabled,
+  bands: BANDS,
+});
+
+/** The served Coverage reply, read as the set-up's wait condition and for the window gate only. */
+async function served(origin) {
+  const r = await request(origin, "GET", "/connected/coverage");
+  if (r.status !== 200 || !r.json)
+    throw new Error(`GET /connected/coverage answered ${String(r.status)}`);
+  return r.json;
+}
+
+async function waitUntil(origin, label, test, ms = 40000) {
+  const end = Date.now() + ms;
+  let last = null;
+  while (Date.now() < end) {
+    last = await served(origin);
+    if (test(last)) return last;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error(`timed out after ${String(ms)} ms waiting for ${label}`);
+}
+
+/** 8.2: items 5 and 6 hold only while the telecoms tab's read time is in this window (fact 27). */
+function windowFault(reply) {
+  const m = reply.market;
+  const tab = m?.tabs?.find((t) => t.tab === "telecoms");
+  if (!m || m.readAt === null || !tab)
+    return `no read of the "telecoms" tab (readAt ${String(m?.readAt)})`;
+  const at = Date.parse(tab.readAt);
+  if (
+    !(at >= Date.parse("2025-11-16T00:00:00Z")) ||
+    !(at <= Date.parse("2027-11-15T23:59:59Z"))
+  )
+    return `the telecoms tab's readAt ${String(tab.readAt)} is outside 2025-11-16 .. 2027-11-15`;
+  if (tab.stale !== false) return "the telecoms tab is stale";
+  return null;
+}
+
+/** Runs `body(page, box, width)` at each width on a fresh page of `origin`. */
+async function atWidths(browser, origin, id, body) {
+  for (const width of WIDTHS) {
+    const context = await browser.newContext({
+      viewport: { width, height: 900 },
+      deviceScaleFactor: 1,
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(6000);
+    try {
+      await item(width, id, async () => {
+        await page.goto(`${origin}/coverage`);
+        await page
+          .getByRole("heading", { name: "Coverage", exact: true })
+          .waitFor();
+        const box = page.getByRole("region", { name: "Coverage grid" });
+        await box.waitFor({ timeout: 10000 });
+        await body(page, box, width);
+      });
+    } finally {
+      await context.close();
+    }
+  }
+}
+
+const textOf = (locator) =>
+  locator.evaluate((e) => (e.textContent ?? "").replace(/\s+/gu, " ").trim());
+const card = (page, name) => page.locator(`section[aria-label="${name}"]`);
+
+/** Turn on the L3 and Sub-Group columns through the "Columns" chooser (3.5: "where shown"). */
+async function showColumns(page, names) {
+  const chooser = page.locator("details", {
+    has: page.locator("summary", { hasText: /^Columns$/u }),
+  });
+  const missing = [];
+  for (const name of names) {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      if (await chooser.evaluate((d) => d.open)) break;
+      await chooser.locator("summary").click();
+      await page.waitForTimeout(100);
+    }
+    const box = chooser
+      .locator("label")
+      .filter({ hasText: new RegExp(`^\\s*${name}\\b`, "u") })
+      .locator("input[type=checkbox]");
+    if ((await box.count()) === 0) missing.push(name);
+    else if (!(await box.first().isChecked()))
+      await box.first().check({ timeout: 4000 });
+  }
+  return missing;
+}
+
+/** Cell texts of the first body row by heading; a heading that is not there is a recorded failure. */
+/** Show the L3 and Sub-Group columns (3.5: "where shown"); a column the chooser lacks is a failure. */
+async function shown(page, width, id) {
+  const missing = await showColumns(page, ["L3", "Sub-Group"]);
+  if (missing.length > 0)
+    fail(
+      width,
+      id,
+      `the Columns chooser has no entry for: ${missing.join(", ")}`,
+    );
+}
+
+async function rowCells(box, width, id) {
+  const row = await readRow(box);
+  return {
+    row,
+    at: (heading) => {
+      const found = row.cells.find((c) => c.heading === heading);
+      if (!found) {
+        fail(width, id, `no column heading "${heading}" in the grid`);
+        return "";
+      }
+      return found.text;
+    },
+  };
+}
+
+function expectCell(width, id, actual, wanted, label) {
+  if (actual !== wanted)
+    fail(width, id, `${label} reads "${actual}", not "${wanted}"`);
+}
+
+/** A dash cell: starts with the dash and draws no figure (never a number with a unit). */
+function expectDash(width, id, text, label, reason) {
+  if (!text.startsWith("–"))
+    fail(width, id, `${label} reads "${text}", not a dash`);
+  if (/\d\s?(bps|%)/u.test(text))
+    fail(width, id, `${label} draws a figure: "${text}"`);
+  if (reason !== undefined && !text.includes(reason))
+    fail(
+      width,
+      id,
+      `${label} does not carry its reason "${reason}": "${text}"`,
+    );
+}
+
+/** The composite cell: the symbol, then the computed mark (3.5; GridView draws "c" + hidden "computed"). */
+function expectComposite(width, id, text, symbol) {
+  const bare = text.replace(/\s*c computed$/u, "");
+  if (bare !== symbol || !/computed$/u.test(text))
+    fail(width, id, `Composite rating reads "${text}", not ${symbol} computed`);
+}
+
+const BUCKETS = ["Ba2", "Ba3", "B1", "B2", "B3", "Caa1", "Caa2", "Caa3", "WR"];
+
+/** First-column texts of the body rows of a card's table. */
+const firstColumn = (locator) =>
+  locator.evaluate((e) => {
+    const rows = [...e.querySelectorAll('tr, [role="row"]')].filter(
+      (r) => !r.querySelector('th, [role="columnheader"]'),
+    );
+    return rows.map((r) => (r.children[0]?.textContent ?? "").trim());
+  });
+
+/** Item 4's strip and card checks, shared where a state asserts the same RV cards. */
+async function checkReadLine(page, width, id, readAt) {
+  const strip = await textOf(card(page, "Screens and filters"));
+  const wanted = `RV book · read ${readTimeText(readAt, new Date())}`;
+  if (!strip.includes(wanted))
+    fail(
+      width,
+      id,
+      `the strip does not read "${wanted}": "${strip.slice(0, 200)}"`,
+    );
+  if (/with no end date/iu.test(strip))
+    fail(
+      width,
+      id,
+      `the strip counts issuers with no end date: "${strip.slice(0, 200)}"`,
+    );
+}
+
+async function checkIndexCard(page, width, id) {
+  if ((await card(page, "Index statistics").count()) === 0)
+    return fail(width, id, 'no "Index statistics" card is drawn');
+  const names = await firstColumn(card(page, "Index statistics"));
+  const suffixes = ["Ba", "Ba/B", "B", "Caa"];
+  if (names.length !== 4)
+    fail(
+      width,
+      id,
+      `Index statistics has ${String(names.length)} rows, not 4: [${names.join(" | ")}]`,
+    );
+  suffixes.forEach((suffix, at) => {
+    if (!(names[at] ?? "").endsWith(`: ${suffix}`))
+      fail(
+        width,
+        id,
+        `Index statistics row ${String(at + 1)} is "${String(names[at])}", not ending ": ${suffix}"`,
+      );
+  });
+}
+
+async function checkAverageCard(page, width, id) {
+  if ((await card(page, "Sector averages").count()) === 0)
+    return fail(width, id, 'no "Sector averages" card is drawn');
+  const el = card(page, "Sector averages");
+  const buckets = await firstColumn(el);
+  if (JSON.stringify(buckets) !== JSON.stringify(BUCKETS))
+    fail(
+      width,
+      id,
+      `Sector averages rows are [${buckets.join(" | ")}], not [${BUCKETS.join(" | ")}]`,
+    );
+  const text = await textOf(el);
+  if (!text.includes("entertainment-ratings-average"))
+    fail(
+      width,
+      id,
+      `Sector averages does not name its block by its tab title "entertainment-ratings-average": "${text.slice(0, 160)}"`,
+    );
+}
+
+async function noTabTitles(page, width, id) {
+  const text = await page.locator("body").evaluate((b) => b.textContent ?? "");
+  const found = TAB_TITLES_NOT_DRAWN.exec(text);
+  if (found) fail(width, id, `the page draws the tab title "${found[0]}"`);
+}
+
+// ---- item 4
+async function item4(browser) {
+  await admin(LIVE_A, settings(BOOK_A));
+  const reply = await waitUntil(
+    LIVE_A,
+    "market.readAt (item 4)",
+    (r) => r.market?.readAt != null,
+  );
+  const runSector = reply.issuers[0]?.sector ?? null;
+  await atWidths(browser, LIVE_A, "4", async (page, box, width) => {
+    await checkReadLine(page, width, "4", reply.market.readAt);
+    await shown(page, width, "4");
+    const { row, at } = await rowCells(box, width, "4");
+    for (const h of HEADINGS_15)
+      if (!row.headings.includes(h))
+        fail(
+          width,
+          "4",
+          `no default heading "${h}" (headings: ${row.headings.join(" | ")})`,
+        );
+    expectCell(width, "4", at("L1/L2"), "Unclassified", "L1/L2");
+    // Not held, so L3 reads the run's own sector (3.4; K-RV item 2: "Run sector: <sector>", and with no
+    // run sector l3 is null). The published synthetic run states NO sector (served issuers[0].sector is
+    // null), so here the L3 cell is a dash and never "Run sector" (reported as a plan gap).
+    if (runSector === null) {
+      const l3 = at("L3");
+      if (!l3.startsWith("–") || l3.includes("Run sector"))
+        fail(
+          width,
+          "4",
+          `L3 reads "${l3}"; the run has no sector, so a dash was expected`,
+        );
+    } else expectCell(width, "4", at("L3"), `Run sector: ${runSector}`, "L3");
+    expectDash(width, "4", at("3Y DM"), "3Y DM");
+    expectDash(width, "4", at("Δ 1M"), "Δ 1M");
+    expectDash(width, "4", at("YTM"), "YTM");
+    expectComposite(width, "4", at("Composite rating"), "B+");
+    await checkIndexCard(page, width, "4");
+    await checkAverageCard(page, width, "4");
+    await noTabTitles(page, width, "4");
+  });
+}
+
+// ---- item 5
+async function item5(browser) {
+  await admin(LIVE_A, {
+    action: "aliases",
+    aliases: [{ name: NAME, borrower_name: "Kestrel Ridge Finco Inc" }],
+  });
+  await admin(LIVE_A, { action: "mapping", mapping: MAPPING });
+  const reply = await waitUntil(
+    LIVE_A,
+    "a matched issuer (item 5)",
+    (r) => (r.market?.matched ?? []).length > 0,
+  );
+  const fault = windowFault(reply);
+  await atWidths(browser, LIVE_A, "5", async (page, box, width) => {
+    if (fault) return fail(width, "5", `tenor window: ${fault}`);
+    await shown(page, width, "5");
+    const { at } = await rowCells(box, width, "5");
+    expectCell(
+      width,
+      "5",
+      at("L1/L2"),
+      "Communications · Telecommunications",
+      "L1/L2",
+    );
+    expectCell(width, "5", at("L3"), "Cable", "L3");
+    expectCell(width, "5", at("Sub-Group"), "Broadband", "Sub-Group");
+    // lines 17 and 18 mature 07-Nov-27 and 28-Jan-33: neither is in "3 to 5 years" (C-S4-3)
+    expectDash(width, "5", at("3Y DM"), "3Y DM", NO_3Y);
+    expectDash(width, "5", at("YTM"), "YTM", NO_3Y);
+    // "Ba3 / BB-" gives BB- (K6b :91-92, :115-120)
+    expectComposite(width, "5", at("Composite rating"), "BB-");
+  });
+  return reply;
+}
+
+// ---- item 6 (viewer B, a new root, alias before any other alias)
+async function item6(browser) {
+  await admin(LIVE_B, settings(BOOK_B));
+  await admin(LIVE_B, {
+    action: "aliases",
+    aliases: [{ name: NAME, borrower_name: "Cortaar Holdco LLC" }],
+  });
+  await admin(LIVE_B, { action: "mapping", mapping: MAPPING });
+  const reply = await waitUntil(
+    LIVE_B,
+    "a matched issuer (item 6)",
+    (r) => (r.market?.matched ?? []).length > 0,
+  );
+  const fault = windowFault(reply);
+  await atWidths(browser, LIVE_B, "6", async (page, box, width) => {
+    if (fault) return fail(width, "6", `tenor window: ${fault}`);
+    await shown(page, width, "6");
+    const { at } = await rowCells(box, width, "6");
+    expectCell(
+      width,
+      "6",
+      at("L1/L2"),
+      "Communications · Telecommunications",
+      "L1/L2",
+    );
+    const dm = at("3Y DM");
+    if (
+      !dm.startsWith("418bps") ||
+      !dm.includes(NO_CURRENCY) ||
+      /[▲▼●]/u.test(dm)
+    )
+      fail(
+        width,
+        "6",
+        `3Y DM reads "${dm}", not 418bps, no median mark, with "${NO_CURRENCY}"`,
+      );
+    expectCell(width, "6", at("YTM").replace(/\s.*$/u, ""), "7.8%", "YTM"); // telecoms.csv:8
+    expectDash(width, "6", at("Δ 1M"), "Δ 1M", NOT_SUPPLIED); // line 8 writes #N/A N/A
+    expectCell(width, "6", at("L3"), "Wireless", "L3");
+    expectCell(width, "6", at("Sub-Group"), "Towers", "Sub-Group");
+    expectComposite(width, "6", at("Composite rating"), "B"); // "B2 / B" gives B
+  });
+}
+
+// ---- item 9 (viewer A, the state of item 5)
+const SCREEN = {
+  name: "Stressed",
+  shared: false,
+  view: "trend",
+  columns: ["rating", "mkt:dm"],
+  sort: null,
+  filters: {
+    rating: null,
+    sector: [],
+    tenor: [],
+    ranges: {},
+    trend: null,
+    pathway: [],
+    state: [],
+    news7d: false,
+  },
+  notify: { membership: false, levels: [], news: false },
+};
+async function item9(browser) {
+  const made = await request(LIVE_A, "POST", "/connected/screens", SCREEN);
+  if (made.status !== 200)
+    throw new Error(
+      `POST /connected/screens answered ${String(made.status)}: ${made.text.slice(0, 120)}`,
+    );
+  try {
+    await atWidths(browser, LIVE_A, "9", async (page, _box, width) => {
+      const cards = async () =>
+        page
+          .getByRole("region", { name: "Coverage", exact: true })
+          .evaluate((region) => {
+            const W = region.clientWidth;
+            return {
+              W,
+              c: (W - 11 * 16) / 12,
+              cards: [...region.children]
+                .filter((e) => e.tagName === "SECTION")
+                .map((e) => ({
+                  name: e.getAttribute("aria-label") ?? "",
+                  width: e.getBoundingClientRect().width,
+                })),
+            };
+          });
+      const wide = async (label) => {
+        const s = await cards();
+        const eight = 8 * s.c + 7 * GAP;
+        const four = 4 * s.c + 3 * GAP;
+        const issuers = s.cards.find((x) => x.name === "Issuers");
+        if (!issuers || !near(issuers.width, eight))
+          fail(
+            width,
+            "9",
+            `${label}: Issuers is ${String(issuers?.width)} wide, not 8c+112 = ${String(eight)}`,
+          );
+        for (const name of [
+          "Scatter against DM",
+          "Sector averages",
+          "Index statistics",
+          "Trend",
+        ]) {
+          const one = s.cards.find((x) => x.name === name);
+          if (!one || !near(one.width, four))
+            fail(
+              width,
+              "9",
+              `${label}: "${name}" is ${String(one?.width)} wide, not 4c+48 = ${String(four)}`,
+            );
+        }
+        return s;
+      };
+      await wide("at rest");
+      const scroll = await page.evaluate(() => ({
+        s: document.documentElement.scrollWidth,
+        w: window.innerWidth,
+      }));
+      if (scroll.s > scroll.w)
+        fail(
+          width,
+          "9",
+          `the page scrolls sideways (${String(scroll.s)} > ${String(scroll.w)})`,
+        );
+      await page
+        .getByRole("button", { name: "Expand Index statistics", exact: true })
+        .click();
+      await page.waitForTimeout(300);
+      let s = await cards();
+      const big = s.cards.find((x) => x.name === "Index statistics");
+      if (!big || !near(big.width, s.W))
+        fail(
+          width,
+          "9",
+          `expanded Index statistics is ${String(big?.width)} wide, not W ${String(s.W)}`,
+        );
+      await page.reload();
+      await page
+        .getByRole("region", { name: "Coverage", exact: true })
+        .waitFor();
+      await wide("after reload");
+      // a saved screen neither expands a card nor changes a depth (G-6)
+      await page.getByRole("button", { name: "Stressed", exact: true }).click();
+      await page.waitForTimeout(300);
+      await wide("after the saved screen");
+      await page
+        .getByRole("button", { name: "Expand Index statistics", exact: true })
+        .click();
+      await page
+        .getByRole("group", { name: "Trend depth" })
+        .or(page.getByRole("radiogroup", { name: "Trend depth" }))
+        .getByRole("radio", { name: "Detailed" })
+        .click();
+      await page.getByRole("button", { name: "Stressed", exact: true }).click();
+      await page.waitForTimeout(300);
+      s = await cards();
+      const kept = s.cards.find((x) => x.name === "Index statistics");
+      if (!kept || !near(kept.width, s.W))
+        fail(
+          width,
+          "9",
+          "pressing the saved screen collapsed Index statistics",
+        );
+      const detailed = await page
+        .locator('[aria-label="Trend depth"]')
+        .getByRole("radio", { name: "Detailed" })
+        .isChecked();
+      if (!detailed)
+        fail(
+          width,
+          "9",
+          "pressing the saved screen changed Trend's depth from Detailed",
+        );
+    });
+  } finally {
+    const id = made.json?.id;
+    if (id) await request(LIVE_A, "DELETE", `/connected/screens/${String(id)}`);
+  }
+}
+
+// ---- item 7 (viewer A): a last good read
+async function item7(browser, before) {
+  const { writeFileSync } = await import("node:fs");
+  writeFileSync(BOOK_A, "these bytes are no workbook\n");
+  await admin(LIVE_A, settings(BOOK_A, false));
+  await admin(LIVE_A, settings(BOOK_A, true)); // turning it on requests a read (mk:1322, :1335)
+  const reply = await waitUntil(
+    LIVE_A,
+    "market.stale and market.lastError (item 7)",
+    (r) => r.market?.stale === true && r.market?.lastError,
+  );
+  if (reply.market.readAt !== before.market.readAt)
+    return fail(
+      0,
+      "7",
+      `the served readAt moved from ${before.market.readAt} to ${String(reply.market.readAt)}: a failed read must keep the last good read`,
+    );
+  await atWidths(browser, LIVE_A, "7", async (page, box, width) => {
+    await checkReadLine(page, width, "7", reply.market.readAt);
+    const marks = (el) => el.locator(`[title="${STALE_TITLE}"]`).count();
+    const strip = card(page, "Screens and filters");
+    // C3-Q6 as ruled: the file is stale: one mark on the strip, one on each card that draws an RV value, none beside a value
+    if ((await marks(strip)) !== 1)
+      fail(
+        width,
+        "7",
+        `the strip holds ${String(await marks(strip))} stale mark(s), not 1`,
+      );
+    for (const name of ["Issuers", "Sector averages", "Index statistics"])
+      if ((await marks(card(page, name))) !== 1)
+        fail(
+          width,
+          "7",
+          `"${name}" holds ${String(await marks(card(page, name)))} stale mark(s), not 1`,
+        );
+    const beside = await box.evaluate(
+      (e, title) =>
+        [...e.querySelectorAll("tbody td, [role=gridcell]")].filter((c) =>
+          c.querySelector(`[title="${title}"]`),
+        ).length,
+      STALE_TITLE,
+    );
+    if (beside !== 0)
+      fail(
+        width,
+        "7",
+        `${String(beside)} grid cell(s) carry a stale mark beside a value`,
+      );
+    const body = await page
+      .locator("body")
+      .evaluate((b) => b.textContent ?? "");
+    if (/Sector not known/u.test(body) || /are not known/u.test(body))
+      fail(width, "7", "a stale desk draws 'not known'");
+    if (
+      (await card(page, "Screens and filters")
+        .locator('[role="status"]')
+        .count()) !== 0
+    )
+      fail(width, "7", "a status notice is drawn in the strip");
+    const { at } = await rowCells(box, width, "7");
+    expectCell(
+      width,
+      "7",
+      at("L1/L2"),
+      "Communications · Telecommunications",
+      "L1/L2",
+    );
+    await checkIndexCard(page, width, "7");
+  });
+}
+
+// ---- item 8: no desk, and a desk that has not read
+async function notKnown(page, width, id, why) {
+  const strip = card(page, "Screens and filters");
+  const notices = await strip
+    .locator('[role="status"]')
+    .evaluateAll((all) =>
+      all.map((n) => (n.textContent ?? "").replace(/\s+/gu, " ").trim()),
+    );
+  const wanted = `Sector, DM and YTM are not known: ${why}.`;
+  if (notices.length !== 1 || notices[0] !== wanted)
+    fail(
+      width,
+      id,
+      `the strip's status notices are [${notices.join(" | ")}], not exactly ["${wanted}"]`,
+    );
+  for (const name of ["Sector averages", "Index statistics"])
+    if ((await card(page, name).count()) !== 0)
+      fail(width, id, `"${name}" is drawn though the desk is not known`);
+  const row = await readRow(
+    page.getByRole("region", { name: "Coverage grid" }),
+  );
+  expectCell(width, id, cellOf(row, "L1/L2").text, "Sector not known", "L1/L2");
+  const text = await textOf(strip);
+  if (text.includes("RV book · read"))
+    fail(width, id, "the strip draws a read line though nothing was read");
+}
+async function item8(browser) {
+  await atWidths(browser, ORIGIN, "8 (synthetic)", (page, _box, width) =>
+    notKnown(page, width, "8 (synthetic)", "the RV book is not set up"),
+  );
+  await atWidths(
+    browser,
+    LIVE_B,
+    "8 (live, before the book)",
+    (page, _box, width) =>
+      notKnown(
+        page,
+        width,
+        "8 (live, before the book)",
+        "the RV book has not been read",
+      ),
+  );
+}
+
+async function liveItems(browser) {
+  const steps = [
+    ["8", () => item8(browser)],
+    ["4", () => item4(browser)],
+    ["5", () => item5(browser)],
+    ["9", () => item9(browser)],
+    ["7", async () => item7(browser, await served(LIVE_A))],
+    ["6", () => item6(browser)],
+  ];
+  for (const [id, run] of steps) {
+    try {
+      await run();
+    } catch (error) {
+      fail(0, id, `set-up failed: ${short(error)}`);
+    }
+  }
+}
+
 // CHROMIUM_PATH: optional, for a machine whose installed browser build differs from the pinned playwright.
 const browser = await chromium.launch(
   process.env.CHROMIUM_PATH
@@ -400,6 +1150,11 @@ try {
       fail(width, "setup", `page did not reach the grid: ${short(error)}`);
     }
   }
+  if (LIVE_A && LIVE_B && BOOK_A && BOOK_B) await liveItems(browser);
+  else
+    console.error(
+      "NOT EXERCISED: items 4-9 (set LIVE_ORIGIN, LIVE_FRESH_ORIGIN, RV_WORKBOOK_A and RV_WORKBOOK_B)",
+    );
 } finally {
   await browser.close();
 }
