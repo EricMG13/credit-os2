@@ -1,0 +1,51 @@
+"""q3jour: the review requires a none_found contrary entry to state its limitation, and compose keeps
+it on the TDR.3 contrary fact, but the dossier (the text CP-1C and CP-2 read) shows only
+"none found in <items>": the limitation text appears nowhere in it (dossier._limitations lists only
+non-known facts and the 'answer' field). Same for the limitation of an answered question and of a
+cited contrary entry. Offline, pure. Exit non-zero while the defect exists.
+Oracle: AGENTS.md#Final Workflow (preserve ... limitations across that boundary; delivery drops none)."""
+import hashlib
+import sys
+from datetime import date
+
+from deploy_vii.contracts import Citation, Source, Span
+from deploy_workflow.research.contracts import Anchor, EvidenceItem, ResearchBrief, ResearchQuestion
+from deploy_workflow.research.review import (
+    Answer, Claim, NoneFound, ResearchSubmission, answer_counts, claim_states, research_issues,
+)
+from deploy_workflow.research.tables import compose, dossier_input
+from deploy_workflow.research.dossier import render_dossier
+
+text = "Alpha Co reported steady demand."
+sha = hashlib.sha256(text.encode()).hexdigest()
+source = Source(source_id="ev-1", name="ev-1", status="ready", sha256=sha, media_type="text/plain",
+                spans=(Span(locator="line:1", text=text),))
+item = EvidenceItem(item_id="ev-1", origin="supplied", sha256=sha, locator="a.txt",
+                    published=date(2024, 1, 1), family="Outlet")
+h = "a" * 64
+brief = ResearchBrief.build(
+    issuer_id="iss", run_id="r1", as_of=date(2024, 9, 30), cutoff=date(2024, 9, 30),
+    questions=[ResearchQuestion(question_id="q0", text="a question", kind="custom",
+                                receivers=("CP-1C", "CP-2"))],
+    anchor=Anchor(cp0_sha256=h, cp1_sha256=h), peer_pack=False)
+ANS_LIMIT = "the claim rests on one outlet only"
+LIMIT = "only the single supplied outlet was searched, no regulator filing"
+cite = Citation(source_id="ev-1", source_sha256=sha, locator="line:1", quote="steady demand")
+answer = Answer(
+    question_id="q0", answer_state="answered",
+    claims=(Claim(claim_id="c0", text="Demand is steady", citations=(cite,), independent_items=()),),
+    contrary=(NoneFound(kind="none_found", searched=("ev-1",), limitation=LIMIT),),
+    uncertainty="Moderate", limitation=ANS_LIMIT)
+sub = ResearchSubmission(run_id="r1", answers=(answer,))
+issues = research_issues(submission=sub, brief=brief, evidence=[item], sources=[source])
+assert not issues, [str(i) for i in issues]
+states = claim_states(sub, brief)
+composed = compose(brief, sub, [item], answer_counts(sub), states, "2024-09-30")
+rendered = render_dossier(dossier_input(composed, brief, states, [item], [], "b" * 64, brief.brief_sha256))
+in_fact = any(f.limitation == LIMIT for f in composed.facts)
+in_dossier = LIMIT in rendered.markdown
+ans_shown = ANS_LIMIT in rendered.markdown
+print(f"actual: answered-question limitation in the dossier = {ans_shown}; in Composed.limitations = {any(ANS_LIMIT in l for l in composed.limitations)}")
+print(f"actual: limitation on the TDR.3 contrary fact = {in_fact}; in the dossier = {in_dossier}")
+print("expected: the none_found limitation the review demands is shown in the dossier (True)")
+sys.exit(0 if (in_dossier and ans_shown) else 1)
