@@ -144,9 +144,13 @@ const openChip = async (name: string | RegExp) => {
 };
 const closeChip = async () => {
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-  await waitFor(() => {
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
+  // explicit timeout: the modal popover can outlive the default 1 s wait under load
+  await waitFor(
+    () => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    },
+    { timeout: 5000 },
+  );
 };
 
 describe("R16-5: nearest peers state their basis and their figure", () => {

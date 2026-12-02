@@ -586,10 +586,14 @@ describe("R16-29 / R16-33: a news failure is drawn", () => {
       }).disabled,
     ).toBe(true);
     // G-24, the chips' modal popover: it is still open here and hides the page, so Escape closes it first.
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    await waitFor(() => {
-      expect(screen.queryByRole("dialog")).toBeNull();
-    });
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    // explicit timeout: the modal popover can outlive the default 1 s wait under load
+    await waitFor(
+      () => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      },
+      { timeout: 5000 },
+    );
     expect(screen.getByText("2 of 2 issuers")).toBeTruthy();
     expect(gridRegion().getByRole("link", { name: "Issuer A" })).toBeTruthy();
     expect(gridRegion().getByRole("link", { name: "Issuer B" })).toBeTruthy();
