@@ -475,6 +475,17 @@ describe("K7-1 each section of the page draws from the status", () => {
     fireEvent.click(trace as Element);
     expect(trace).toHaveAttribute("aria-expanded", "true");
   });
+
+  it("holds the flag row at 32 px: the trace sits in a -my-1.5 self-center box (measured 40 px without, 32 with)", async () => {
+    stubFetch(() => ({ body: FULL }));
+    render(<MarketFileSettings />);
+    await loaded();
+    const row = rowOf(screen.getAllByText("BBG000FLAG01")[0] as HTMLElement);
+    const box = row.querySelector('[data-trace-state="limitation"]')?.parentElement;
+    expect(box?.className.split(/\s+/u)).toEqual(
+      expect.arrayContaining(["-my-1.5", "self-center"]),
+    );
+  });
 });
 
 describe("K7-2 the tab mapping table", () => {

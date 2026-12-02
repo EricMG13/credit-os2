@@ -598,16 +598,18 @@ function flagColumns(
       key: "trace",
       header: "Detail",
       cell: (row) => (
-        <TraceButton
-          label={`${opened.has(row.flag.figi) ? "Hide" : "Show"} detail for ${row.flag.figi}`}
-          status={{ state: "limitation", count: row.flag.flags.length }}
-          labelWithState={false}
-          opens="inline"
-          expanded={opened.has(row.flag.figi)}
-          open={() => {
-            toggle(row.flag.figi);
-          }}
-        />
+        <span className="-my-1.5 inline-flex self-center">
+          <TraceButton
+            label={`${opened.has(row.flag.figi) ? "Hide" : "Show"} detail for ${row.flag.figi}`}
+            status={{ state: "limitation", count: row.flag.flags.length }}
+            labelWithState={false}
+            opens="inline"
+            expanded={opened.has(row.flag.figi)}
+            open={() => {
+              toggle(row.flag.figi);
+            }}
+          />
+        </span>
       ),
     },
   ];
