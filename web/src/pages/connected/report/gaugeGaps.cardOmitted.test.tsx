@@ -16,7 +16,7 @@ const empty: OutputEntry = {
 };
 const FIGURES = ["Total leverage", "Net leverage", "Interest cover", "Cash", "Undrawn facilities"];
 
-it("lists each gauge figure's gap once and no Credit gauges row for an empty CP-1", () => {
+it("Evidence lists each gauge figure's gap once for an empty CP-1 (the Evidence de-duplication only)", () => {
   render(<EvidenceGaps run={{ folder: "case" } as unknown as PublishedRun} entries={[empty]} />);
   const missing = screen.getByRole("region", { name: "Figures not drawn" });
   for (const label of FIGURES)
@@ -25,6 +25,27 @@ it("lists each gauge figure's gap once and no Credit gauges row for an empty CP-
   expect(screen.queryByText(/^Credit gauges: /)).toBeNull();
   // The other five slots stay listed.
   expect(screen.getByText(/^Margins and KPIs: not in this run$/)).toBeVisible();
+});
+
+it("draws no Credit gauges region for an empty CP-1 module page", () => {
+  const entry = empty;
+  const { run, snapshot } = leadProps(entry);
+  render(
+    <Modules
+      run={run}
+      snapshot={{ ...snapshot, chips: {} }}
+      module="CP-1"
+      view={{
+        ...({} as never),
+        entries: [entry],
+        modules: [
+          { id: "CP-1", name: "Financial foundation", state: "Delivered", outputs: [entry] },
+        ],
+      }}
+    />,
+  );
+  expect(screen.getByRole("region", { name: "Financial foundation" })).toBeVisible();
+  expect(screen.queryByRole("region", { name: "Credit gauges" })).toBeNull();
 });
 
 it("still draws the Credit gauges card when a gauge figure is collected", () => {
