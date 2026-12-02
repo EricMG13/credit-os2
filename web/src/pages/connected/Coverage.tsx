@@ -236,6 +236,8 @@ function Dashboard({ data: served }: { data: Reply }) {
   const deskRead = desk.kind === "read";
   // The file's last read failed: every value is the last good read (3.4 rule 1).
   const fileStale = desk.kind === "read" && desk.stale;
+  // C3-Q6: the Issuers card's one mark is drawn only when a chosen column reads the RV book.
+  const drawsRv = columnIds.some((id) => id.startsWith("rv:") || id.startsWith("mkt:"));
   const averageBlocks = sectorAverageBlocks(data);
   const indexBlocks = indexStatisticsBlocks(data);
   const drawn = {
@@ -384,6 +386,10 @@ function Dashboard({ data: served }: { data: Reply }) {
     <BentoCard key="grid" size="table" span={8} title="Issuers" rows={cardRows.grid}>
       <div ref={measure("grid")} className="flex h-full min-h-0 flex-col gap-3">
         <div className="flex flex-wrap items-center gap-4">
+          <h2 className="flex items-center gap-2 font-display text-h3">
+            Issuers
+            {fileStale && drawsRv && <StaleMark />}
+          </h2>
           <details className="cs-cov-chooser">
             <summary>Columns</summary>
             <ul>
@@ -406,7 +412,6 @@ function Dashboard({ data: served }: { data: Reply }) {
             </ul>
           </details>
           <span className="ml-auto flex items-center gap-2 text-small text-text-small-strong">
-            {fileStale && <StaleMark />}
             {ordered.length} of {inGroup.length} issuers
           </span>
         </div>

@@ -125,6 +125,49 @@ describe("the read line and the desk states", () => {
     expect(notices()).toHaveLength(0);
   });
 
+  it("last good read, no RV column chosen: no mark on the Issuers card; with one, exactly one", async () => {
+    await page(withRv({ stale: true, lastError: "x" }));
+    const grid = card("Issuers");
+    const chosen = () =>
+      within(grid)
+        .getAllByRole("checkbox")
+        .filter((box) => (box as HTMLInputElement).checked);
+    for (const box of chosen()) fireEvent.click(box);
+    expect(within(grid).queryAllByRole("checkbox").length).toBeGreaterThan(0);
+    expect(marks(card("Issuers"))).toBe(0);
+    const target = within(grid).getByRole("checkbox", { name: /Margin/ });
+    fireEvent.click(target);
+    expect(marks(card("Issuers"))).toBe(1);
+    expect(marks(screen.getByRole("region", { name: "Coverage grid" }))).toBe(0);
+  });
+
+  it("a kept tab only: no mark on the strip or the Issuers card", async () => {
+    const body = withRv({
+      tabs: [
+        {
+          tab: "book",
+          readAt: "2026-11-20T09:00:00Z",
+          stale: true,
+          headers: {},
+          sector: { l1: "Communications", l2: "Telecommunications" },
+        },
+      ],
+    });
+    await page(body);
+    expect(marks(card("Screens and filters"))).toBe(0);
+    // rows of the kept tab carry their own marks in the grid (C3-Q6); the card itself carries none
+    const grid = screen.getByRole("region", { name: "Coverage grid" });
+    expect(marks(card("Issuers")) - marks(grid)).toBe(0);
+  });
+
+  it("last good read with the side panel open: strip 1 + Issuers 1 + each RV card 1 + panel 1", async () => {
+    await page(withRv({ stale: true, lastError: "x" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open Issuer P3 panel" }));
+    const panelCard = card("Quartiles and peers");
+    expect(marks(panelCard)).toBe(1);
+    expect(marks(document.body)).toBe(1 + 1 + 2 + 1);
+  });
+
   it.each([
     ["no market block", { ...withRv({}), market: null }, "the RV book is not set up"],
     ["never read", withRv({ readAt: null }), "the RV book has not been read"],
