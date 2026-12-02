@@ -1,0 +1,400 @@
+id,feature_id,risk,scenario,expected,oracle_source,status
+T001,F01,happy,"as-of 2024-09-30, context cutoff 2024-06-30",2024-06-30,docs/rulings/2026-11-13-cpdr-web-lookup.md#The cutoff rule,not-run
+T002,F01,happy,"as-of 2024-09-30, empty context cutoff",2024-09-30,docs/rulings/2026-11-13-cpdr-web-lookup.md#The cutoff rule,not-run
+T003,F01,boundary,context cutoff equals as-of; and context cutoff later than as-of,as-of date in both cases,docs/rulings/2026-11-13-cpdr-web-lookup.md#The cutoff rule,not-run
+T004,F01,invalid input,context cutoff text 'not-a-date',"fails visibly (ValueError or named error), never a silent default",code-only,not-run
+T005,F01,error,single pure function; invalid input row covers the failure,,,N/A
+T006,F01,permission,no access control,,,N/A
+T007,F01,concurrency,"pure function, no shared state",,,N/A
+T008,F01,interrupted or repeated,pure function; same inputs give same output,,,N/A
+T009,F01,performance,constant time,,,N/A
+T010,F01,accessibility,no user interface; research package is backend only,,,N/A
+T011,F02,happy,manifest of two dated supplied files before cutoff,two accepted items ev-1 and ev-2 in manifest order,METHODOLOGY-REVIEW.md#New research and valuation content (item 4: LOCAL/supplied evidence and user URL intake); docs/rulings/2026-11-13-cpdr-web-lookup.md#The cutoff rule,not-run
+T012,F02,error,item published one day after cutoff,"refused with cutoff reason, no ev id, listed in rejected.json",METHODOLOGY-REVIEW.md#New research and valuation content (item 4: LOCAL/supplied evidence and user URL intake); docs/rulings/2026-11-13-cpdr-web-lookup.md#The cutoff rule,not-run
+T013,F02,boundary,item published exactly on cutoff date; empty manifest items list,on-cutoff item accepted; empty list gives zero items without crash,METHODOLOGY-REVIEW.md#New research and valuation content (item 4: LOCAL/supplied evidence and user URL intake); docs/rulings/2026-11-13-cpdr-web-lookup.md#The cutoff rule,not-run
+T014,F02,invalid input,manifest path with NUL or newline; path traversal '../x',"refused item or IntakeError, nothing read outside base dir",code-only,not-run
+T015,F02,permission,locator resolves through a symlink outside the base folder,"refused, file outside the base directory is not read",code-only,not-run
+T016,F02,interrupted or repeated,intake run twice on same manifest with same today,identical accepted ids and rejected bytes,code-only,not-run
+T017,F02,performance,item over MAX_ITEM_BYTES,"refused as too large, not truncated",code-only,not-run
+T018,F02,concurrency,pure over files; no shared mutable state,,,N/A
+T019,F02,accessibility,no user interface; research package is backend only,,,N/A
+T020,F03,happy,refuse_reserved('annual-report'),no error,code-only,not-run
+T021,F03,error,"refuse_reserved('EV-7'), 'peers', 'cp-dr-dossier'",ReservedSourceId (a ResearchError),code-only,not-run
+T022,F03,boundary,id 'ev' without dash and 'ev-' with no digits,"'ev' passes, 'ev-' refused by prefix",code-only,not-run
+T023,F03,invalid input,empty string id,"explicit behaviour, no crash",code-only,not-run
+T024,F03,permission,no access control,,,N/A
+T025,F03,concurrency,pure,,,N/A
+T026,F03,interrupted or repeated,pure and idempotent,,,N/A
+T027,F03,performance,constant time,,,N/A
+T028,F03,accessibility,no user interface; research package is backend only,,,N/A
+T029,F04,happy,both anchors settled with same issuer and as-of,no refusal; anchors returned,docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md#Run-linked brief; docs/rulings/2026-11-25-layer-1-in-all-assessment-pathways.md#Peers,not-run
+T030,F04,error,CP-1 head blocked or unrun,"CpDrNotAnchored naming CP-1, not a generic upstream error",docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md#Run-linked brief; docs/rulings/2026-11-25-layer-1-in-all-assessment-pathways.md#Peers,not-run
+T031,F04,boundary,as-of differs by one day between CP-0 and CP-1,refused as mismatch,docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md#Run-linked brief; docs/rulings/2026-11-25-layer-1-in-all-assessment-pathways.md#Peers,not-run
+T032,F04,invalid input,anchor head with empty hash,refused with named reason,code-only,not-run
+T033,F04,interrupted or repeated,check_anchors called twice on the same heads,"same result, no state change",code-only,not-run
+T034,F04,permission,no access control,,,N/A
+T035,F04,concurrency,pure function over two heads,,,N/A
+T036,F04,performance,constant time,,,N/A
+T037,F04,accessibility,no user interface; research package is backend only,,,N/A
+T038,F05,happy,3 context questions plus 2 tailored,"5 questions, context questions first, hash recorded",docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md#Run-linked brief; docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md#Invocation and research output,not-run
+T039,F05,error,load_locked_brief with a brief file whose bytes were altered,BriefInvalid or hash mismatch; not accepted,docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md#Run-linked brief; docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md#Invocation and research output,not-run
+T040,F05,boundary,"0, 1, 32 and 33 questions",0 refused; 1 and 32 accepted; 33 cut from the tail or refused as stated by the rule,code-only,not-run
+T041,F05,invalid input,question with empty text or duplicate question_id,BriefInvalid,docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md#Run-linked brief; docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md#Invocation and research output,not-run
+T042,F05,interrupted or repeated,lock_brief twice on same inputs; rebuild_brief after crash,identical bytes and hash; locked brief not rewritten differently,docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md#Run-linked brief; docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md#Invocation and research output,not-run
+T043,F05,permission,brief.json path outside the run research folder,refused,code-only,not-run
+T044,F05,concurrency,single writer by design (owner core); no overlap exercised offline,,,N/A
+T045,F05,performance,at most 32 questions,,,N/A
+T046,F05,accessibility,no user interface; research package is backend only,,,N/A
+T047,F06,happy,BriefSubmission with six defaults in order plus two tailored,no issues,docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md#Invocation and research output; docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#4.3 Security & Data-Integrity Invariants (fetch-before-cite),not-run
+T048,F06,error,default question missing or repeated,brief_issues names it,code-only,not-run
+T049,F06,boundary,tailored list empty; tailored list making total exceed 32,empty accepted; excess refused or cut per rule,code-only,not-run
+T050,F06,invalid input,question text containing a banned word or figure,named issue,code-only,not-run
+T051,F06,interrupted or repeated,unread_issues re-run after the page is read,issue disappears; no stale state,docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md#Invocation and research output; docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#4.3 Security & Data-Integrity Invariants (fetch-before-cite),not-run
+T052,F06,permission,no access control,,,N/A
+T053,F06,concurrency,store-free pure functions,,,N/A
+T054,F06,performance,small inputs,,,N/A
+T055,F06,accessibility,no user interface; research package is backend only,,,N/A
+T056,F07,happy,"answered question with two independent families, contrary evidence and uncertainty",no ReviewIssue,docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md#Invocation and research output (TDR.3 rules); PRODUCT.md#CP-DR Deep research,not-run
+T057,F07,error,answered claim citing two items of the same family,issue: not independent; state not ANSWERED,docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md#Invocation and research output (TDR.3 rules); PRODUCT.md#CP-DR Deep research,not-run
+T058,F07,error,citation to an unknown evidence id or an id of another question,refused,docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md#Invocation and research output (TDR.3 rules); PRODUCT.md#CP-DR Deep research,not-run
+T059,F07,boundary,exactly one primary source and no second family,answered allowed (primary evidence),docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md#Invocation and research output (TDR.3 rules); PRODUCT.md#CP-DR Deep research,not-run
+T060,F07,invalid input,answer text holding a figure or banned word,issue raised,code-only,not-run
+T061,F07,invalid input,not_found without limitation,issue raised; state missing,docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md#Invocation and research output (TDR.3 rules); PRODUCT.md#CP-DR Deep research,not-run
+T062,F07,interrupted or repeated,research_issues run twice on same submission,identical issues,docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md#Invocation and research output (TDR.3 rules); PRODUCT.md#CP-DR Deep research,not-run
+T063,F07,permission,no access control,,,N/A
+T064,F07,concurrency,pure,,,N/A
+T065,F07,performance,bounded by 32 questions,,,N/A
+T066,F07,accessibility,no user interface; research package is backend only,,,N/A
+T067,F08,happy,3 of 3 answered,"coverage 100, Complete",docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md#Invocation and research output,not-run
+T068,F08,boundary,1 of 8 answered,coverage 13 (12.5 rounds half up),docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md#Invocation and research output,not-run
+T069,F08,boundary,2 of 3 answered,"coverage 67, Complete with Gaps",docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md#Invocation and research output,not-run
+T070,F08,error,0 answered of N,"coverage 0, Complete with Gaps, not Complete",docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md#Invocation and research output,not-run
+T071,F08,invalid input,locked question count 0,"explicit result, no ZeroDivisionError",code-only,not-run
+T072,F08,interrupted or repeated,recount after removing no questions,same numbers; no question dropped,docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md#Invocation and research output,not-run
+T073,F08,permission,no access control,,,N/A
+T074,F08,concurrency,pure,,,N/A
+T075,F08,performance,bounded by 32 questions,,,N/A
+T076,F08,accessibility,no user interface; research package is backend only,,,N/A
+T077,F09,happy,"3 locked questions, all reviewed","TDR.1 3 rows in brief order; TDR.3 3 rows, one status each",docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md#Invocation and research output,not-run
+T078,F09,error,submission lacking an answer for a locked question,"TablesInvalid or UNRESOLVED row, question not dropped",docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md#Invocation and research output,not-run
+T079,F09,boundary,1 question brief,single-row tables valid,docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md#Invocation and research output,not-run
+T080,F09,invalid input,source date 'Sept 2024',refused or normalised only to ISO per rule,code-only,not-run
+T081,F09,interrupted or repeated,compose twice on same inputs,byte-identical output,docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md#Invocation and research output,not-run
+T082,F09,permission,no access control,,,N/A
+T083,F09,concurrency,pure,,,N/A
+T084,F09,performance,bounded by 32 questions,,,N/A
+T085,F09,accessibility,no user interface; research package is backend only,,,N/A
+T086,F10,happy,head with 2 questions and 3 evidence items,"dossier markdown with questions, coverage and evidence; block id cp-dr-dossier",PRODUCT.md#CP-DR Deep research; METHODOLOGY-REVIEW.md#New research and valuation content,not-run
+T087,F10,error,head hash differs from brief's research-brief input,"DossierMismatch, nothing rendered",PRODUCT.md#CP-DR Deep research; METHODOLOGY-REVIEW.md#New research and valuation content,not-run
+T088,F10,boundary,no evidence items,"valid dossier stating no evidence, not an error",code-only,not-run
+T089,F10,invalid input,cell text containing | or newline,escaped so one cell stays one cell,code-only,not-run
+T090,F10,interrupted or repeated,render twice,"byte-identical, one trailing LF",PRODUCT.md#CP-DR Deep research; METHODOLOGY-REVIEW.md#New research and valuation content,not-run
+T091,F10,permission,rejected item text,never present in the dossier body or prompt,PRODUCT.md#CP-DR Deep research; METHODOLOGY-REVIEW.md#New research and valuation content,not-run
+T092,F10,concurrency,pure,,,N/A
+T093,F10,performance,bounded input,,,N/A
+T094,F10,accessibility,no user interface; research package is backend only,,,N/A
+T095,F11,happy,write_evidence then research_retrieved for two ids,each id maps to its recorded UTC second,AGENTS.md#Final Workflow (preserve dates and source identities); code-only for the exact record layout,not-run
+T096,F11,error,corrupt evidence.json,"EvidenceRecordInvalid, no guessed time",code-only,not-run
+T097,F11,boundary,id not in record,"absent or explicit error, not a made-up time",code-only,not-run
+T098,F11,interrupted or repeated,read after process restart,same retrieval time as first write,AGENTS.md#Final Workflow (preserve dates and source identities); code-only for the exact record layout,not-run
+T099,F11,interrupted or repeated,write_evidence a second time,does not overwrite recorded time,code-only,not-run
+T100,F11,invalid input,hash file with wrong length digest,rejected,code-only,not-run
+T101,F11,permission,folder outside the execution directory,not read,code-only,not-run
+T102,F11,concurrency,single writer at staging,,,N/A
+T103,F11,performance,small file,,,N/A
+T104,F11,accessibility,no user interface; research package is backend only,,,N/A
+T105,F12,happy,"peer figure with quote '1,234.5', unit, currency, period_end before cutoff",amount 1234.5 read from quote; fact written,"docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#PR 2 (TDR.6 verbatim quote, dated <= cutoff, retained locator); docs/rulings/2026-11-13-cpdr-web-lookup.md#The rules (A12, A13)",not-run
+T106,F12,error,figure carrying an 'amount' field,shape refusal,"docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#PR 2 (TDR.6 verbatim quote, dated <= cutoff, retained locator); docs/rulings/2026-11-13-cpdr-web-lookup.md#The rules (A12, A13)",not-run
+T107,F12,error,quote not a whole figure of the cited span,"review issue, figure refused","docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#PR 2 (TDR.6 verbatim quote, dated <= cutoff, retained locator); docs/rulings/2026-11-13-cpdr-web-lookup.md#The rules (A12, A13)",not-run
+T108,F12,boundary,period_end exactly on the cutoff; period_end one day after,on-cutoff passes; after refused as later event,"docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#PR 2 (TDR.6 verbatim quote, dated <= cutoff, retained locator); docs/rulings/2026-11-13-cpdr-web-lookup.md#The rules (A12, A13)",not-run
+T109,F12,invalid input,unknown operand; field named inclusion or comparability,refused,"docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#PR 2 (TDR.6 verbatim quote, dated <= cutoff, retained locator); docs/rulings/2026-11-13-cpdr-web-lookup.md#The rules (A12, A13)",not-run
+T110,F12,interrupted or repeated,compose_peer_tables twice,identical tables and fact ids,"docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#PR 2 (TDR.6 verbatim quote, dated <= cutoff, retained locator); docs/rulings/2026-11-13-cpdr-web-lookup.md#The rules (A12, A13)",not-run
+T111,F12,permission,no access control,,,N/A
+T112,F12,concurrency,pure,,,N/A
+T113,F12,performance,bounded pack size; none stated by an oracle,,,N/A
+T114,F12,accessibility,no user interface; research package is backend only,,,N/A
+T115,F13,happy,"span states 'USD millions, year ended 2024-09-30' and figure says the same",accepted,"AGENTS.md#Final Workflow (preserve exact amounts, quantity family, currency, dates)",not-run
+T116,F13,error,"figure currency EUR, span says USD","review issue, refused","AGENTS.md#Final Workflow (preserve exact amounts, quantity family, currency, dates)",not-run
+T117,F13,boundary,span states two currencies,refused as ambiguous,"AGENTS.md#Final Workflow (preserve exact amounts, quantity family, currency, dates)",not-run
+T118,F13,invalid input,currency code 'XXX9' or 'usd ' not in ISO_4217,refused,"AGENTS.md#Final Workflow (preserve exact amounts, quantity family, currency, dates)",not-run
+T119,F13,interrupted or repeated,stated() called twice,same properties,"AGENTS.md#Final Workflow (preserve exact amounts, quantity family, currency, dates)",not-run
+T120,F13,permission,no access control,,,N/A
+T121,F13,concurrency,pure,,,N/A
+T122,F13,performance,constant per span,,,N/A
+T123,F13,accessibility,no user interface; research package is backend only,,,N/A
+T124,F14,happy,brief with peer_pack true and two admitted peers with figures,pack facts and tables composed,docs/rulings/2026-11-25-layer-1-in-all-assessment-pathways.md#Peers (and CP-1C needs peers),not-run
+T125,F14,error,submission with peers but peer_pack false,refused: pack not requested,docs/rulings/2026-11-25-layer-1-in-all-assessment-pathways.md#Peers (and CP-1C needs peers),not-run
+T126,F14,error,pack with every figure refused,"PackUnusable, with the handoff stating no usable peers",docs/rulings/2026-11-25-layer-1-in-all-assessment-pathways.md#Peers (and CP-1C needs peers),not-run
+T127,F14,boundary,one peer with zero figures,NotAdmitted or listed without figures per rule,code-only,not-run
+T128,F14,invalid input,peer id duplicated or empty,refused,docs/rulings/2026-11-25-layer-1-in-all-assessment-pathways.md#Peers (and CP-1C needs peers),not-run
+T129,F14,interrupted or repeated,peer_sheet built twice,identical,docs/rulings/2026-11-25-layer-1-in-all-assessment-pathways.md#Peers (and CP-1C needs peers),not-run
+T130,F14,permission,no access control,,,N/A
+T131,F14,concurrency,pure,,,N/A
+T132,F14,performance,bounded pack,,,N/A
+T133,F14,accessibility,no user interface; research package is backend only,,,N/A
+T134,F15,happy,plan of 5 questions with a bear-case question,"valid, saved and loadable",docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#WM-4; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 4),not-run
+T135,F15,boundary,"3, 4, 6 and 7 questions",3 and 7 refused; 4 and 6 accepted,docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#WM-4; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 4),not-run
+T136,F15,error,plan with no bear-case question,refused,docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#WM-4; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 4),not-run
+T137,F15,error,require_peers true and no peer question,refused,docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#WM-4; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 4),not-run
+T138,F15,invalid input,duplicate question text; empty question,refused,docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#WM-4; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 4),not-run
+T139,F15,interrupted or repeated,save_research_plan interrupted (temp file left) then load_research_plan,"previous plan or None, never a partial plan",docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#WM-4; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 4),not-run
+T140,F15,permission,plan file path outside the attempt directory,not written,code-only,not-run
+T141,F15,concurrency,covered by DepthTracker row,,,N/A
+T142,F15,performance,bounded to 6 questions,,,N/A
+T143,F15,accessibility,no user interface; research package is backend only,,,N/A
+T144,F16,happy,"all planned questions read, one bear-case query",check_handoff returns no issues,docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#WM-4 and #PR 1b; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 4),not-run
+T145,F16,error,a question with no read and no gap,one issue naming it; pushback marked used,docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#WM-4 and #PR 1b; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 4),not-run
+T146,F16,error,no bear-case query recorded,issue raised,docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#WM-4 and #PR 1b; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 4),not-run
+T147,F16,boundary,second premature handoff after pushback used,accepted (refuse once only),docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#WM-4 and #PR 1b; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 4),not-run
+T148,F16,boundary,"question covered only by 'searched, none found' in Gaps",covered,docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#WM-4 and #PR 1b; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 4),not-run
+T149,F16,invalid input,read id cited only in a code fence or HTML comment,not counted as evidence,docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#WM-4 and #PR 1b; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 4),not-run
+T150,F16,interrupted or repeated,load tracker from folder after process restart,"same searches, reads and pushback flag",docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#WM-4 and #PR 1b; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 4),not-run
+T151,F16,concurrency,"two trackers write state near-simultaneously (offline, sequential interleave)","last full state is valid JSON, no torn file",code-only,not-run
+T152,F16,permission,no access control,,,N/A
+T153,F16,performance,bounded by 16 searches,,,N/A
+T154,F16,accessibility,no user interface; research package is backend only,,,N/A
+T155,F17,happy,www.sec.gov and query1.finance.yahoo.com,"allowed, tier1_primary",docs/rulings/2026-11-13-cpdr-web-lookup.md#The allowlist; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2),not-run
+T156,F17,error,"yahoo.com, news.yahoo.com, nasdaq.com, ise.ie",not tier-1; yahoo family refused,docs/rulings/2026-11-13-cpdr-web-lookup.md#The allowlist; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2),not-run
+T157,F17,boundary,'notsec.gov' and 'sec.gov.evil.com',not allowed as listed hosts,docs/rulings/2026-11-13-cpdr-web-lookup.md#The allowlist; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2),not-run
+T158,F17,boundary,'finance.yahoo.com.' trailing dot,treated as finance.yahoo.com,docs/rulings/2026-11-13-cpdr-web-lookup.md#The allowlist; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2),not-run
+T159,F17,invalid input,empty host; host with port or IP,not allowed,docs/rulings/2026-11-13-cpdr-web-lookup.md#The allowlist; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2),not-run
+T160,F17,interrupted or repeated,load_domains twice,same set,docs/rulings/2026-11-13-cpdr-web-lookup.md#The allowlist; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2),not-run
+T161,F17,permission,no access control,,,N/A
+T162,F17,concurrency,read-only data,,,N/A
+T163,F17,performance,constant per lookup,,,N/A
+T164,F17,accessibility,no user interface; research package is backend only,,,N/A
+T165,F18,happy,"fetch of an allowed page, no deny match",fetched,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#WM-3,not-run
+T166,F18,error,direct fetch of reddit.com or accounts.google.com,Refused before any connection,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#WM-3,not-run
+T167,F18,error,allowed host redirecting to consent.yahoo.com,refused at the hop; nothing retained,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#WM-3,not-run
+T168,F18,boundary,subdomain of a denied domain,refused,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#WM-3,not-run
+T169,F18,invalid input,denylist file with wrong version or malformed json,"explicit error, not an empty denylist",code-only,not-run
+T170,F18,interrupted or repeated,same denied URL fetched twice,"refused both times, no budget spent",docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#WM-3,not-run
+T171,F18,permission,no access control,,,N/A
+T172,F18,concurrency,read-only data,,,N/A
+T173,F18,performance,constant per lookup,,,N/A
+T174,F18,accessibility,no user interface; research package is backend only,,,N/A
+T175,F19,happy,"https URL on 443 within 2,000 chars, no redirect","fetched, FetchRecord ok",docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits; docs/rulings/2026-11-13-cpdr-web-lookup.md#The rules (A4),not-run
+T176,F19,error,http URL; port 8443; user:pass@host,refused with a reason; no body,docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits; docs/rulings/2026-11-13-cpdr-web-lookup.md#The rules (A4),not-run
+T177,F19,boundary,"URL of 2,000 and of 2,001 characters","2,000 passes, 2,001 refused",docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits; docs/rulings/2026-11-13-cpdr-web-lookup.md#The rules (A4),not-run
+T178,F19,boundary,exactly 3 redirects and 4 redirects,"3 followed, 4 refused",docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits; docs/rulings/2026-11-13-cpdr-web-lookup.md#The rules (A4),not-run
+T179,F19,error,redirect hop to a non-allowed host or to http,refused at the hop,docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits; docs/rulings/2026-11-13-cpdr-web-lookup.md#The rules (A4),not-run
+T180,F19,invalid input,URL with control characters or spaces,refused,docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits; docs/rulings/2026-11-13-cpdr-web-lookup.md#The rules (A4),not-run
+T181,F19,interrupted or repeated,same URL fetched twice,"second served from retention, no second network call",docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits; docs/rulings/2026-11-13-cpdr-web-lookup.md#The rules (A4),not-run
+T182,F19,permission,no access control,,,N/A
+T183,F19,concurrency,see budget row,,,N/A
+T184,F19,performance,covered by size and time limits row,,,N/A
+T185,F19,accessibility,no user interface; research package is backend only,,,N/A
+T186,F20,happy,"host resolving to a public address, fake connector",connection made to the checked address,docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2),not-run
+T187,F20,error,"host resolving to 127.0.0.1, 10.1.2.3, 169.254.169.254, ::1, ::ffff:10.0.0.1","refused, connector never called",docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2),not-run
+T188,F20,boundary,host with one public and one private address,refused (every address checked),docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2),not-run
+T189,F20,invalid input,host that fails to resolve,"refused with a reason, no connection",docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2),not-run
+T190,F20,interrupted or repeated,resolver answer changes after the check,connection still goes to the checked address (no second lookup),docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2),not-run
+T191,F20,permission,signal.fetch reuse of ConnectionTarget with fake connector,same refusals apply to the Signal feed fetch,docs/rulings/2026-11-25-signal-fetches-in-app-process.md#What is allowed,not-run
+T192,F20,concurrency,no shared state; each connection is closed after one request,,,N/A
+T193,F20,performance,covered by limits row,,,N/A
+T194,F20,accessibility,no user interface; research package is backend only,,,N/A
+T195,F21,happy,10 small pages fetched,"10 retained, budget shows 10 pages",docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits,not-run
+T196,F21,boundary,"body of 5,000,000 and 5,000,001 bytes","first retained, second refused with nothing retained",docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits,not-run
+T197,F21,boundary,40th page and 41st page,"40th retained, 41st refused",docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits,not-run
+T198,F21,boundary,"cumulative bytes reaching 40,000,000 then one more byte",next fetch refused,docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits,not-run
+T199,F21,interrupted or repeated,new WebLookup over same run folder after 40 pages,budget still spent; retained URL still served,docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits,not-run
+T200,F21,error,server that stalls beyond 30 s total (fake clock),"fetch fails with a time refusal, nothing retained",docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits,not-run
+T201,F21,concurrency,two lookups racing for the last page slot (sequential fake interleave),at most 40 distinct urls in index,code-only,not-run
+T202,F21,performance,"1,000 repeated fetches of one retained URL","one page charged, no growth of index beyond rule",docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits,not-run
+T203,F21,permission,no access control,,,N/A
+T204,F21,accessibility,no user interface; research package is backend only,,,N/A
+T205,F22,happy,text/html page,retained; status and sha256 recorded,docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2),not-run
+T206,F22,error,image/png or application/zip,"refused, nothing retained",docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2),not-run
+T207,F22,boundary,"text of 2,000,000 and 2,000,001 characters",second cut with visible cut line,docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2),not-run
+T208,F22,invalid input,missing or malformed Content-Type,refused or sniffed per rule; no crash,code-only,not-run
+T209,F22,happy,application/pdf valid small file,text retained via subprocess extractor,docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2),not-run
+T210,F22,interrupted or repeated,same page fetched twice,retained once,docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2),not-run
+T211,F22,permission,no access control,,,N/A
+T212,F22,concurrency,see budget row,,,N/A
+T213,F22,performance,see budget row,,,N/A
+T214,F22,accessibility,no user interface; research package is backend only,,,N/A
+T215,F23,happy,URL returned by a fake web_search then fetch_page,fetched,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#4.3 Security & Data-Integrity Invariants,not-run
+T216,F23,error,made-up URL never discovered and not on any list,Refused with a provenance reason,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#4.3 Security & Data-Integrity Invariants,not-run
+T217,F23,boundary,declared case host with subdomain,allowed as web_host,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#4.3 Security & Data-Integrity Invariants,not-run
+T218,F23,invalid input,RunScope with web_hosts holding invalid host,rejected via bare_host_problem,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#4.3 Security & Data-Integrity Invariants,not-run
+T219,F23,interrupted or repeated,fetch same discovered URL after restart,still discovered/served from retained index,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#4.3 Security & Data-Integrity Invariants,not-run
+T220,F23,permission,discovered_urls from another run folder,not honoured,code-only,not-run
+T221,F23,concurrency,single model loop per run,,,N/A
+T222,F23,performance,covered by budget row,,,N/A
+T223,F23,accessibility,no user interface; research package is backend only,,,N/A
+T224,F24,happy,'ir.example.com' and 'xn--bcher-kva.example',None (valid),docs/rulings/2026-11-13-cpdr-web-lookup.md#The allowlist (last paragraph),not-run
+T225,F24,invalid input,"'https://x.com', 'x.com/a', 'x.com:443', '*.x.com', '127.0.0.1', 'localhost', 'a.b1'",one plain sentence each,docs/rulings/2026-11-13-cpdr-web-lookup.md#The allowlist (last paragraph),not-run
+T226,F24,boundary,two-label host 'x.co'; one-label 'localhost','x.co' valid; 'localhost' refused,docs/rulings/2026-11-13-cpdr-web-lookup.md#The allowlist (last paragraph),not-run
+T227,F24,invalid input,empty string and whitespace,refused with a sentence,docs/rulings/2026-11-13-cpdr-web-lookup.md#The allowlist (last paragraph),not-run
+T228,F24,interrupted or repeated,same value twice,same answer,docs/rulings/2026-11-13-cpdr-web-lookup.md#The allowlist (last paragraph),not-run
+T229,F24,error,invalid input rows are the error path,,,N/A
+T230,F24,permission,no access control,,,N/A
+T231,F24,concurrency,pure,,,N/A
+T232,F24,performance,constant time,,,N/A
+T233,F24,accessibility,no user interface; research package is backend only,,,N/A
+T234,F25,happy,valid contact set; sec.gov fetch with fake connection,request carries the contact as User-Agent,docs/rulings/2026-11-13-cpdr-web-lookup.md#The SEC User-Agent rule,not-run
+T235,F25,error,variable unset; blank; non-ASCII,sec.gov request refused with message naming DEPLOY_WORKFLOW_SEC_USER_AGENT,docs/rulings/2026-11-13-cpdr-web-lookup.md#The SEC User-Agent rule,not-run
+T236,F25,boundary,requests at exactly 0.2 s and 0.19 s apart (fake clock),0.19 s waits to 0.2 s,docs/rulings/2026-11-13-cpdr-web-lookup.md#The SEC User-Agent rule,not-run
+T237,F25,permission,finance.yahoo.com request with contact set,"carries default User-Agent, never the contact",docs/rulings/2026-11-13-cpdr-web-lookup.md#The SEC User-Agent rule,not-run
+T238,F25,permission,contact value after a run,"absent from index, events and handoff",docs/rulings/2026-11-13-cpdr-web-lookup.md#The SEC User-Agent rule,not-run
+T239,F25,interrupted or repeated,redirect hops on sec.gov,each paced,docs/rulings/2026-11-13-cpdr-web-lookup.md#The SEC User-Agent rule,not-run
+T240,F25,invalid input,host 'sec.gov.evil.com',is_sec_host false,docs/rulings/2026-11-13-cpdr-web-lookup.md#The SEC User-Agent rule,not-run
+T241,F25,concurrency,single loop; pacing clock injected,,,N/A
+T242,F25,performance,pacing covered by boundary row,,,N/A
+T243,F25,accessibility,no user interface; research package is backend only,,,N/A
+T244,F26,happy,filing list with 5 filings before cutoff,"5 listed, none marked later",docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits; docs/rulings/2026-11-13-cpdr-web-lookup.md#The cutoff rule,not-run
+T245,F26,boundary,21 matches and 20 matches,capped at 20,docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits; docs/rulings/2026-11-13-cpdr-web-lookup.md#The cutoff rule,not-run
+T246,F26,boundary,filing dated on the cutoff and one day after,on-cutoff usable; next day marked later event,docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits; docs/rulings/2026-11-13-cpdr-web-lookup.md#The cutoff rule,not-run
+T247,F26,error,SEC responds 404 or malformed JSON,one-line ERROR of at most 300 chars,docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits; docs/rulings/2026-11-13-cpdr-web-lookup.md#The cutoff rule,not-run
+T248,F26,invalid input,concept name with illegal characters,refused before request,docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits; docs/rulings/2026-11-13-cpdr-web-lookup.md#The cutoff rule,not-run
+T249,F26,interrupted or repeated,same filing list requested twice,one page charged; same text,docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits; docs/rulings/2026-11-13-cpdr-web-lookup.md#The cutoff rule,not-run
+T250,F26,boundary,200 and 201 character field,201 cut to 200,docs/rulings/2026-11-13-cpdr-web-lookup.md#Limits; docs/rulings/2026-11-13-cpdr-web-lookup.md#The cutoff rule,not-run
+T251,F26,permission,covered by SEC User-Agent row,,,N/A
+T252,F26,concurrency,covered by pacing row,,,N/A
+T253,F26,performance,covered by limits rows,,,N/A
+T254,F26,accessibility,no user interface; research package is backend only,,,N/A
+T255,F27,happy,page with meta datePublished before cutoff,"usable, source named",docs/rulings/2026-11-13-cpdr-web-lookup.md#The cutoff rule,not-run
+T256,F27,error,page published before cutoff but dateModified after,later-event,docs/rulings/2026-11-13-cpdr-web-lookup.md#The cutoff rule,not-run
+T257,F27,boundary,stated date equal to cutoff; one day after,usable; later-event,docs/rulings/2026-11-13-cpdr-web-lookup.md#The cutoff rule,not-run
+T258,F27,boundary,no recognised date,undated,docs/rulings/2026-11-13-cpdr-web-lookup.md#The cutoff rule,not-run
+T259,F27,invalid input,malformed date string '2024-13-45',"treated as undated, not a crash",docs/rulings/2026-11-13-cpdr-web-lookup.md#The cutoff rule,not-run
+T260,F27,permission,Last-Modified header after cutoff and no stated date,"undated, header recorded as a source only",docs/rulings/2026-11-13-cpdr-web-lookup.md#The cutoff rule,not-run
+T261,F27,interrupted or repeated,same page re-read,same status,docs/rulings/2026-11-13-cpdr-web-lookup.md#The cutoff rule,not-run
+T262,F27,concurrency,pure over retained bytes,,,N/A
+T263,F27,performance,"page text capped by the 2,000,000 limit",,,N/A
+T264,F27,accessibility,no user interface; research package is backend only,,,N/A
+T265,F28,happy,document retained after its filing list,status from filing date,docs/rulings/2026-11-13-cpdr-web-lookup.md#The cutoff rule,not-run
+T266,F28,interrupted or repeated,"document retained before list, then address fetched again","one new index row, no network, no second body file, page budget unchanged",docs/rulings/2026-11-13-cpdr-web-lookup.md#The cutoff rule,not-run
+T267,F28,error,document whose accession no list dates,dated as any page,docs/rulings/2026-11-13-cpdr-web-lookup.md#The cutoff rule,not-run
+T268,F28,boundary,path naming two accessions with different filing dates,latest date used,docs/rulings/2026-11-13-cpdr-web-lookup.md#The cutoff rule,not-run
+T269,F28,invalid input,accession with percent-encoding,decoded before matching,docs/rulings/2026-11-13-cpdr-web-lookup.md#The cutoff rule,not-run
+T270,F28,permission,body states earlier date than filing date after cutoff,later-event (filing date wins),docs/rulings/2026-11-13-cpdr-web-lookup.md#The cutoff rule,not-run
+T271,F28,concurrency,single loop,,,N/A
+T272,F28,performance,budget row covers,,,N/A
+T273,F28,accessibility,no user interface; research package is backend only,,,N/A
+T274,F29,happy,index of 3 rows,3 Retained rows; ids web-<12 hex of sha256>,docs/rulings/2026-11-13-cpdr-web-lookup.md#What was built; docs/rulings/2026-11-13-cpdr-web-lookup.md#A resumed run; docs/rulings/2026-11-13-cpdr-web-lookup.md#The citation form,not-run
+T275,F29,error,unreadable or corrupt index,"one plain issue, no path leaked, when handoff names any web source",docs/rulings/2026-11-13-cpdr-web-lookup.md#What was built; docs/rulings/2026-11-13-cpdr-web-lookup.md#A resumed run; docs/rulings/2026-11-13-cpdr-web-lookup.md#The citation form,not-run
+T276,F29,boundary,no index file,"empty KnownPages, no issue",docs/rulings/2026-11-13-cpdr-web-lookup.md#What was built; docs/rulings/2026-11-13-cpdr-web-lookup.md#A resumed run; docs/rulings/2026-11-13-cpdr-web-lookup.md#The citation form,not-run
+T277,F29,interrupted or repeated,known_pages after process restart,same result,docs/rulings/2026-11-13-cpdr-web-lookup.md#What was built; docs/rulings/2026-11-13-cpdr-web-lookup.md#A resumed run; docs/rulings/2026-11-13-cpdr-web-lookup.md#The citation form,not-run
+T278,F29,invalid input,index row with missing sha256,"skipped or flagged, no crash",code-only,not-run
+T279,F29,permission,index row url holding a secret query value,not echoed in issue text,code-only,not-run
+T280,F29,concurrency,index appended while being read (sequential fake),complete lines only are read,code-only,not-run
+T281,F29,performance,bounded by 40 pages,,,N/A
+T282,F29,accessibility,no user interface; research package is backend only,,,N/A
+T283,F30,happy,handoff citing one usable page with its Sources row,no issues,"docs/rulings/2026-11-13-cpdr-web-lookup.md#Acceptance checks on CP-DR's handoff (A1-A9, The citation form)",not-run
+T284,F30,error,cites web-0123456789ab not retained,issue naming it (A3),"docs/rulings/2026-11-13-cpdr-web-lookup.md#Acceptance checks on CP-DR's handoff (A1-A9, The citation form)",not-run
+T285,F30,error,later-event page row lacking 'Later event'; undated row lacking 'Undated' and Gaps id,issues A7 and A8,"docs/rulings/2026-11-13-cpdr-web-lookup.md#Acceptance checks on CP-DR's handoff (A1-A9, The citation form)",not-run
+T286,F30,boundary,"URL equal after normalising host case, :443, fragment, one trailing slash",names the page; http never equals https,"docs/rulings/2026-11-13-cpdr-web-lookup.md#Acceptance checks on CP-DR's handoff (A1-A9, The citation form)",not-run
+T287,F30,invalid input,handoff containing U+2028,exactly one issue (A1),"docs/rulings/2026-11-13-cpdr-web-lookup.md#Acceptance checks on CP-DR's handoff (A1-A9, The citation form)",not-run
+T288,F30,boundary,hosted search on and unretained URL in Sources,no URL issue (A4 skipped),"docs/rulings/2026-11-13-cpdr-web-lookup.md#Acceptance checks on CP-DR's handoff (A1-A9, The citation form)",not-run
+T289,F30,interrupted or repeated,same handoff checked twice,identical issue list,"docs/rulings/2026-11-13-cpdr-web-lookup.md#Acceptance checks on CP-DR's handoff (A1-A9, The citation form)",not-run
+T290,F30,permission,URL with user name or password,refused,"docs/rulings/2026-11-13-cpdr-web-lookup.md#Acceptance checks on CP-DR's handoff (A1-A9, The citation form)",not-run
+T291,F30,concurrency,checks run on same KnownPages from two calls,"same output, no mutation",code-only,not-run
+T292,F30,performance,handoff size bounded by caller,,,N/A
+T293,F30,accessibility,no user interface; research package is backend only,,,N/A
+T294,F31,happy,paragraph quoting 20 characters found in its named page,no issue,"docs/rulings/2026-11-13-cpdr-web-lookup.md#The rules (A10, A11)",not-run
+T295,F31,error,quote not present in the named page,issue naming the quote,"docs/rulings/2026-11-13-cpdr-web-lookup.md#The rules (A10, A11)",not-run
+T296,F31,boundary,span of 11 and of 12 characters,11 ignored; 12 checked,"docs/rulings/2026-11-13-cpdr-web-lookup.md#The rules (A10, A11)",not-run
+T297,F31,boundary,"5"" inch mark; '24 abbreviation",open no span,"docs/rulings/2026-11-13-cpdr-web-lookup.md#The rules (A10, A11)",not-run
+T298,F31,invalid input,unbalanced quote mark,no crash; no false span,"docs/rulings/2026-11-13-cpdr-web-lookup.md#The rules (A10, A11)",not-run
+T299,F31,interrupted or repeated,check run twice,same issues,"docs/rulings/2026-11-13-cpdr-web-lookup.md#The rules (A10, A11)",not-run
+T300,F31,permission,no access control,,,N/A
+T301,F31,concurrency,pure,,,N/A
+T302,F31,performance,linear in handoff size; none stated,,,N/A
+T303,F31,accessibility,no user interface; research package is backend only,,,N/A
+T304,F32,happy,TDR.6 row ACME.revenue quote and amount on a usable page,no issue,"docs/rulings/2026-11-13-cpdr-web-lookup.md#The rules (A12, A13)",not-run
+T305,F32,error,row citing a later-event page,issue (A13 ii),"docs/rulings/2026-11-13-cpdr-web-lookup.md#The rules (A12, A13)",not-run
+T306,F32,error,"amount '1,234' not inside quote",issue (A13 iv),"docs/rulings/2026-11-13-cpdr-web-lookup.md#The rules (A12, A13)",not-run
+T307,F32,boundary,"evidence_id cell 'e1;e2,e3 e4'",all four tokens resolved one hop,"docs/rulings/2026-11-13-cpdr-web-lookup.md#The rules (A12, A13)",not-run
+T308,F32,invalid input,quote cell empty with pages present,issue (A13 iii),"docs/rulings/2026-11-13-cpdr-web-lookup.md#The rules (A12, A13)",not-run
+T309,F32,interrupted or repeated,same table checked twice,same issues,"docs/rulings/2026-11-13-cpdr-web-lookup.md#The rules (A12, A13)",not-run
+T310,F32,permission,no access control,,,N/A
+T311,F32,concurrency,pure,,,N/A
+T312,F32,performance,none stated,,,N/A
+T313,F32,accessibility,no user interface; research package is backend only,,,N/A
+T314,F33,happy,plain page text,frame wraps text with the data notice,docs/rulings/2026-11-13-cpdr-web-lookup.md#Fetched text is data,not-run
+T315,F33,error,page text with '>>>' and an instruction,"delimiter neutralised, frame end not forged",docs/rulings/2026-11-13-cpdr-web-lookup.md#Fetched text is data,not-run
+T316,F33,boundary,delimiter straddling the cut boundary,neutralised before cut,docs/rulings/2026-11-13-cpdr-web-lookup.md#Fetched text is data,not-run
+T317,F33,invalid input,non-string or empty text,"empty frame, no crash",code-only,not-run
+T318,F33,interrupted or repeated,web_frame twice on same page,identical output,docs/rulings/2026-11-13-cpdr-web-lookup.md#Fetched text is data,not-run
+T319,F33,permission,no access control,,,N/A
+T320,F33,concurrency,pure,,,N/A
+T321,F33,performance,"text capped at 2,000,000",,,N/A
+T322,F33,accessibility,no user interface; research package is backend only,,,N/A
+T323,F34,happy,unset and 'tavily' and ' BRAVE ',brave; tavily; brave,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 1),not-run
+T324,F34,error,'google',Refused naming supported providers,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 1),not-run
+T325,F34,boundary,empty and whitespace-only value,default brave,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 1),not-run
+T326,F34,invalid input,value with control characters,Refused,code-only,not-run
+T327,F34,interrupted or repeated,same env twice,same answer,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 1),not-run
+T328,F34,permission,covered by key row,,,N/A
+T329,F34,concurrency,pure,,,N/A
+T330,F34,performance,constant time,,,N/A
+T331,F34,accessibility,no user interface; research package is backend only,,,N/A
+T332,F35,happy,'abc123' with surrounding spaces,'abc123',docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 1); AGENTS.md#Final Workflow (No credential files),not-run
+T333,F35,error,unset or whitespace only,None,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 1); AGENTS.md#Final Workflow (No credential files),not-run
+T334,F35,invalid input,non-ASCII or control characters in key,None,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 1); AGENTS.md#Final Workflow (No credential files),not-run
+T335,F35,boundary,single character key,returned (non-empty printable),code-only,not-run
+T336,F35,permission,"key present in env, then search events and errors","key text never appears in output, logs or errors",docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 1); AGENTS.md#Final Workflow (No credential files),not-run
+T337,F35,interrupted or repeated,same env twice,same value,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 1); AGENTS.md#Final Workflow (No credential files),not-run
+T338,F35,concurrency,pure,,,N/A
+T339,F35,performance,constant time,,,N/A
+T340,F35,accessibility,no user interface; research package is backend only,,,N/A
+T341,F36,happy,fake Brave answer with two https hits,"two SearchHits, URLs discovered in scope",docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 1); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#WM-2 and #PR 1a,not-run
+T342,F36,error,key unset,"search_api_unconfigured message, no network call",docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 1); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#WM-2 and #PR 1a,not-run
+T343,F36,error,provider returns 500 or malformed JSON,"failure reported as a tool error, nothing fabricated",docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 1); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#WM-2 and #PR 1a,not-run
+T344,F36,boundary,16th and 17th search,16th runs; 17th refused,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 1); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#WM-2 and #PR 1a,not-run
+T345,F36,invalid input,hit with http:// or javascript: URL,dropped,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 1); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#WM-2 and #PR 1a,not-run
+T346,F36,permission,key in request and in any returned or logged text,key never echoed,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 1); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#WM-2 and #PR 1a,not-run
+T347,F36,interrupted or repeated,same query twice,counts as two searches,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 1); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#WM-2 and #PR 1a,not-run
+T348,F36,concurrency,two searches in sequence on a shared count,count consistent,code-only,not-run
+T349,F36,boundary,hit dated after cutoff,tagged as later event,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 1); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#WM-2 and #PR 1a,not-run
+T350,F36,performance,covered by search cap row,,,N/A
+T351,F36,accessibility,no user interface; research package is backend only,,,N/A
+T352,F37,happy,two hits,"framed list with title, url, date tag",docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#4.3 Security & Data-Integrity Invariants; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2),not-run
+T353,F37,error,outcome with an error,"frame states the error, no hits",docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#4.3 Security & Data-Integrity Invariants; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2),not-run
+T354,F37,boundary,zero hits,explicit 'no results' frame,docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#4.3 Security & Data-Integrity Invariants; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2),not-run
+T355,F37,invalid input,snippet containing delimiters,neutralised,docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#4.3 Security & Data-Integrity Invariants; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2),not-run
+T356,F37,interrupted or repeated,format twice,identical,docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#4.3 Security & Data-Integrity Invariants; docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2),not-run
+T357,F37,permission,no access control,,,N/A
+T358,F37,concurrency,pure,,,N/A
+T359,F37,performance,snippet length capped,,,N/A
+T360,F37,accessibility,no user interface; research package is backend only,,,N/A
+T361,F38,happy,fake efts answer with two filings,two results with filing dates,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 1),not-run
+T362,F38,error,contact unset,refused naming the variable,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 1),not-run
+T363,F38,error,HTTP 429 or 500,one-line error,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 1),not-run
+T364,F38,boundary,filing dated after cutoff,marked later event,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 1),not-run
+T365,F38,invalid input,empty query,refused,code-only,not-run
+T366,F38,interrupted or repeated,same query twice,same results,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 1),not-run
+T367,F38,permission,covered by SEC User-Agent row,,,N/A
+T368,F38,concurrency,covered by pacing,,,N/A
+T369,F38,performance,result cap 20,,,N/A
+T370,F38,accessibility,no user interface; research package is backend only,,,N/A
+T371,F39,happy,fake callback returning two stories before cutoff,"two SignalSearchResults, links discovered",docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 1); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#4.1 .importlinter Layer Compliance,not-run
+T372,F39,error,callback absent,explicit unavailable result,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 1); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#4.1 .importlinter Layer Compliance,not-run
+T373,F39,error,callback raises,"reported as a tool error, not swallowed silently",docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 1); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#4.1 .importlinter Layer Compliance,not-run
+T374,F39,boundary,story published after cutoff,excluded or marked per rule,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 1); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#4.1 .importlinter Layer Compliance,not-run
+T375,F39,permission,story record carrying private thread or account fields,only public metadata returned,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 1); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#4.1 .importlinter Layer Compliance,not-run
+T376,F39,permission,import of deploy_workflow.signal by research modules,none (import-linter contract),docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 1); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#4.1 .importlinter Layer Compliance,not-run
+T377,F39,interrupted or repeated,same query twice,same results,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 1); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#4.1 .importlinter Layer Compliance,not-run
+T378,F39,performance,scan bound MAX_SIGNAL_SCAN 500,never scans more than 500,code-only,not-run
+T379,F39,concurrency,read-only callback,,,N/A
+T380,F39,accessibility,no user interface; research package is backend only,,,N/A
+T381,F40,happy,small valid PDF,text returned with page count,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#4.3,not-run
+T382,F40,error,corrupt and encrypted PDFs,pdf_unreadable,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#4.3,not-run
+T383,F40,error,worker that hangs (test with short timeout),"pdf_timeout, parent unaffected",docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#4.3,not-run
+T384,F40,boundary,"150 and 151 pages; 5,000,000 and 5,000,001 bytes",limit inclusive; one over refused,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#4.3,not-run
+T385,F40,error,decompression bomb fixture of under 1 MB,pdf_memory_limit or bounded refusal; parent memory not exhausted,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#4.3,not-run
+T386,F40,permission,importing deploy_workflow.research.pdf_extract in parent,does not import pypdf at module import,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#4.3,not-run
+T387,F40,interrupted or repeated,same PDF twice,same text and same hash,docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#4.3,not-run
+T388,F40,performance,output over MAX_OUTPUT_BYTES,"truncated/refused per rule; text capped at 2,000,000 chars",docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md#Owner decisions (2026-11-29) (item 2); docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#4.3,not-run
+T389,F40,concurrency,each call is its own subprocess,,,N/A
+T390,F40,accessibility,no user interface; research package is backend only,,,N/A
+T391,F41,happy,"on Windows, apply_job_limits sets limits",not runnable on this Linux container; runs only with a fake ctypes layer if one exists,code-only,not-run
+T392,F41,error,job object creation fails,fails closed (no extraction without limits),code-only,not-run
+T393,F41,boundary,no numeric boundary stated by an oracle,,,N/A
+T394,F41,invalid input,no caller input,,,N/A
+T395,F41,permission,no access control,,,N/A
+T396,F41,concurrency,per-process,,,N/A
+T397,F41,interrupted or repeated,per-process,,,N/A
+T398,F41,performance,no oracle value,,,N/A
+T399,F41,accessibility,no user interface; research package is backend only,,,N/A
