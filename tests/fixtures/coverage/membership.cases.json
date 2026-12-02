@@ -1383,6 +1383,538 @@
         "a",
         "b"
       ]
+    },
+    {
+      "name": "c-trend-cp1-negative-cover-is-not-better",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "id": "cp-1/coverage-data/interest-cover",
+            "module": "CP-1",
+            "group": "Coverage data",
+            "label": "interest cover",
+            "kind": "number",
+            "series": "period",
+            "typed": true
+          }
+        ],
+        "facts": [
+          {
+            "field": "cp-1/coverage-data/interest-cover",
+            "issuer": "a",
+            "run": "ra",
+            "period": "FY2023",
+            "row": null,
+            "text": "-0.70",
+            "at": -0.7,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2023-Q4"
+          },
+          {
+            "field": "cp-1/coverage-data/interest-cover",
+            "issuer": "a",
+            "run": "ra",
+            "period": "FY2024",
+            "row": null,
+            "text": "-0.20",
+            "at": -0.2,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2024-Q4"
+          }
+        ],
+        "periodGroups": {
+          "groups": [
+            {
+              "id": "FY/2024-Q4",
+              "members": [
+                {
+                  "issuer": "a",
+                  "period": "FY2024"
+                }
+              ]
+            },
+            {
+              "id": "FY/2023-Q4",
+              "members": [
+                {
+                  "issuer": "a",
+                  "period": "FY2023"
+                }
+              ]
+            }
+          ],
+          "opens": "FY/2024-Q4"
+        }
+      },
+      "periodGroup": "FY/2024-Q4",
+      "filters": {
+        "trend": {
+          "field": "cp-1/coverage-data/interest-cover",
+          "span": "YoY",
+          "word": "better"
+        }
+      },
+      "members": []
+    },
+    {
+      "name": "c-trend-cp1-negative-cover-is-not-worse",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "id": "cp-1/coverage-data/interest-cover",
+            "module": "CP-1",
+            "group": "Coverage data",
+            "label": "interest cover",
+            "kind": "number",
+            "series": "period",
+            "typed": true
+          }
+        ],
+        "facts": [
+          {
+            "field": "cp-1/coverage-data/interest-cover",
+            "issuer": "a",
+            "run": "ra",
+            "period": "FY2023",
+            "row": null,
+            "text": "-0.50",
+            "at": -0.5,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2023-Q4"
+          },
+          {
+            "field": "cp-1/coverage-data/interest-cover",
+            "issuer": "a",
+            "run": "ra",
+            "period": "FY2024",
+            "row": null,
+            "text": "-1.00",
+            "at": -1.0,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2024-Q4"
+          }
+        ],
+        "periodGroups": {
+          "groups": [
+            {
+              "id": "FY/2024-Q4",
+              "members": [
+                {
+                  "issuer": "a",
+                  "period": "FY2024"
+                }
+              ]
+            },
+            {
+              "id": "FY/2023-Q4",
+              "members": [
+                {
+                  "issuer": "a",
+                  "period": "FY2023"
+                }
+              ]
+            }
+          ],
+          "opens": "FY/2024-Q4"
+        }
+      },
+      "periodGroup": "FY/2024-Q4",
+      "filters": {
+        "trend": {
+          "field": "cp-1/coverage-data/interest-cover",
+          "span": "YoY",
+          "word": "worse"
+        }
+      },
+      "members": []
+    },
+    {
+      "name": "c-trend-cp1-cover-from-negative-is-not-better",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "id": "cp-1/interest-cover/ebitda-cash-interest",
+            "module": "CP-1",
+            "group": "Interest cover",
+            "label": "EBITDA / cash interest",
+            "kind": "number",
+            "series": "period",
+            "typed": false
+          }
+        ],
+        "facts": [
+          {
+            "field": "cp-1/interest-cover/ebitda-cash-interest",
+            "issuer": "a",
+            "run": "ra",
+            "period": "FY2023",
+            "row": null,
+            "text": "-0.50",
+            "at": -0.5,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2023-Q4"
+          },
+          {
+            "field": "cp-1/interest-cover/ebitda-cash-interest",
+            "issuer": "a",
+            "run": "ra",
+            "period": "FY2024",
+            "row": null,
+            "text": "2.00",
+            "at": 2.0,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2024-Q4"
+          }
+        ],
+        "periodGroups": {
+          "groups": [
+            {
+              "id": "FY/2024-Q4",
+              "members": [
+                {
+                  "issuer": "a",
+                  "period": "FY2024"
+                }
+              ]
+            },
+            {
+              "id": "FY/2023-Q4",
+              "members": [
+                {
+                  "issuer": "a",
+                  "period": "FY2023"
+                }
+              ]
+            }
+          ],
+          "opens": "FY/2024-Q4"
+        }
+      },
+      "periodGroup": "FY/2024-Q4",
+      "filters": {
+        "trend": {
+          "field": "cp-1/interest-cover/ebitda-cash-interest",
+          "span": "YoY",
+          "word": "better"
+        }
+      },
+      "members": []
+    },
+    {
+      "name": "c-trend-cp1-cover-to-negative-is-not-worse",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "id": "cp-1/interest-cover/ebitda-cash-interest",
+            "module": "CP-1",
+            "group": "Interest cover",
+            "label": "EBITDA / cash interest",
+            "kind": "number",
+            "series": "period",
+            "typed": false
+          }
+        ],
+        "facts": [
+          {
+            "field": "cp-1/interest-cover/ebitda-cash-interest",
+            "issuer": "a",
+            "run": "ra",
+            "period": "FY2023",
+            "row": null,
+            "text": "2.00",
+            "at": 2.0,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2023-Q4"
+          },
+          {
+            "field": "cp-1/interest-cover/ebitda-cash-interest",
+            "issuer": "a",
+            "run": "ra",
+            "period": "FY2024",
+            "row": null,
+            "text": "-0.50",
+            "at": -0.5,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2024-Q4"
+          }
+        ],
+        "periodGroups": {
+          "groups": [
+            {
+              "id": "FY/2024-Q4",
+              "members": [
+                {
+                  "issuer": "a",
+                  "period": "FY2024"
+                }
+              ]
+            },
+            {
+              "id": "FY/2023-Q4",
+              "members": [
+                {
+                  "issuer": "a",
+                  "period": "FY2023"
+                }
+              ]
+            }
+          ],
+          "opens": "FY/2024-Q4"
+        }
+      },
+      "periodGroup": "FY/2024-Q4",
+      "filters": {
+        "trend": {
+          "field": "cp-1/interest-cover/ebitda-cash-interest",
+          "span": "YoY",
+          "word": "worse"
+        }
+      },
+      "members": []
+    },
+    {
+      "name": "c-trend-cp1-cover-from-zero-is-better",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "id": "cp-1/coverage-data/interest-cover",
+            "module": "CP-1",
+            "group": "Coverage data",
+            "label": "interest cover",
+            "kind": "number",
+            "series": "period",
+            "typed": true
+          }
+        ],
+        "facts": [
+          {
+            "field": "cp-1/coverage-data/interest-cover",
+            "issuer": "a",
+            "run": "ra",
+            "period": "FY2023",
+            "row": null,
+            "text": "0.00",
+            "at": 0.0,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2023-Q4"
+          },
+          {
+            "field": "cp-1/coverage-data/interest-cover",
+            "issuer": "a",
+            "run": "ra",
+            "period": "FY2024",
+            "row": null,
+            "text": "0.50",
+            "at": 0.5,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2024-Q4"
+          }
+        ],
+        "periodGroups": {
+          "groups": [
+            {
+              "id": "FY/2024-Q4",
+              "members": [
+                {
+                  "issuer": "a",
+                  "period": "FY2024"
+                }
+              ]
+            },
+            {
+              "id": "FY/2023-Q4",
+              "members": [
+                {
+                  "issuer": "a",
+                  "period": "FY2023"
+                }
+              ]
+            }
+          ],
+          "opens": "FY/2024-Q4"
+        }
+      },
+      "periodGroup": "FY/2024-Q4",
+      "filters": {
+        "trend": {
+          "field": "cp-1/coverage-data/interest-cover",
+          "span": "YoY",
+          "word": "better"
+        }
+      },
+      "members": [
+        "a"
+      ]
+    },
+    {
+      "name": "c-trend-cp1-negative-ebitda-rising-is-better",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "id": "cp-1/revenue-and-ebitda/adjusted-ebitda",
+            "module": "CP-1",
+            "group": "Revenue and EBITDA",
+            "label": "adjusted EBITDA",
+            "kind": "number",
+            "series": "period",
+            "typed": false
+          }
+        ],
+        "facts": [
+          {
+            "field": "cp-1/revenue-and-ebitda/adjusted-ebitda",
+            "issuer": "a",
+            "run": "ra",
+            "period": "FY2023",
+            "row": null,
+            "text": "-50",
+            "at": -50.0,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2023-Q4"
+          },
+          {
+            "field": "cp-1/revenue-and-ebitda/adjusted-ebitda",
+            "issuer": "a",
+            "run": "ra",
+            "period": "FY2024",
+            "row": null,
+            "text": "-20",
+            "at": -20.0,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2024-Q4"
+          }
+        ],
+        "periodGroups": {
+          "groups": [
+            {
+              "id": "FY/2024-Q4",
+              "members": [
+                {
+                  "issuer": "a",
+                  "period": "FY2024"
+                }
+              ]
+            },
+            {
+              "id": "FY/2023-Q4",
+              "members": [
+                {
+                  "issuer": "a",
+                  "period": "FY2023"
+                }
+              ]
+            }
+          ],
+          "opens": "FY/2024-Q4"
+        }
+      },
+      "periodGroup": "FY/2024-Q4",
+      "filters": {
+        "trend": {
+          "field": "cp-1/revenue-and-ebitda/adjusted-ebitda",
+          "span": "YoY",
+          "word": "better"
+        }
+      },
+      "members": [
+        "a"
+      ]
     }
   ]
 }
