@@ -1,4 +1,4 @@
-"""Structural guards for the P15 refactoring batch (R-001, R-006, R-007, R-008)."""
+"""Structural guards for the P15 refactoring batch (R-001, R-006, R-008)."""
 
 from __future__ import annotations
 

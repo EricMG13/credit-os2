@@ -1250,12 +1250,11 @@ def _run_one(
         results.held.append(digest_id)
         return
     except Exception as error:
-        database = isinstance(error, sqlite3.OperationalError)
-        if isinstance(error, sqlite3.OperationalError) and _passing(error):
-            log.exception("digest %s could not run now (database busy or locked)", digest_id)
-            results.left_due.append(digest_id)
-            return
-        if database:
+        if isinstance(error, sqlite3.OperationalError):
+            if _passing(error):
+                log.exception("digest %s could not run now (database busy or locked)", digest_id)
+                results.left_due.append(digest_id)
+                return
             log.exception("digest %s failed (a lasting database fault)", digest_id)
         else:
             log.exception("digest %s failed", digest_id)
