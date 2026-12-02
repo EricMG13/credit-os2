@@ -94,7 +94,7 @@ def test_refusal_leaves_no_open_transaction(tmp_path: Path, args: tuple[object, 
 
 
 def test_budget_changed_back_and_forth_applies_each_change(tmp_path: Path) -> None:
-    """Docstring: the run cap is set exactly; A, then B, then A again ends at A."""
+    """set_deadline "Set (or replace)"; a change unequal to state applies; A, B, A ends A."""
     db = tmp_path / "l.sqlite"
     assert call(db, "start", "r1", "s", "p", 1000, 1).returncode == 0
     for cap in (2000, 3000, 2000):
