@@ -193,3 +193,11 @@ it("allows the filter bar to wrap at 1024px and keeps clean-sheet CSS tokens ref
   expect(css).toContain("var(--color-scale-better-2)");
   expect(css).toContain("var(--color-scale-worse-2)");
 });
+
+it("draws the Colour key summary as a 32px target in near-black small text", async () => {
+  serve([entry("a", "Alpha", "Food", BETTER_LEVERAGE)], ["a"]);
+  render(<ConnectedApp path="/" mode="synthetic" />);
+  const summary = (await screen.findByText("Colour key")).closest("summary");
+  expect(summary).toHaveClass("inline-flex", "min-h-8", "items-center", "text-text-small-strong");
+  expect(summary).not.toHaveClass("text-[var(--cs-ink-secondary)]");
+});
