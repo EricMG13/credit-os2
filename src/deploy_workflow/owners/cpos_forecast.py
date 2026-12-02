@@ -848,17 +848,22 @@ def _check_flow_period(inputs: ForecastInputs, cp1_text: str, source: str) -> No
 
 
 def parse(
-    source_text: str,
-    cp1_text: str,
-    source: str = "CP-2G",
-    *,
-    require_lines: bool = False,
-    tables: list[list[list[str]]] | None = None,
+    source_text: str, cp1_text: str, source: str = "CP-2G", *, require_lines: bool = False
 ) -> ForecastInputs:
     """The validated inputs block; ValueError names the first thing wrong with it. `source` is
     the module that wrote the block: CP-2G, or CP-1 for a layer-1 forecast (base operands and
-    run-rate drivers only: no shock and no cases). `tables` is `_tables(cp1_text)` when the caller
-    has parsed it already."""
+    run-rate drivers only: no shock and no cases)."""
+    return _parse(source_text, cp1_text, source, require_lines, None)
+
+
+def _parse(
+    source_text: str,
+    cp1_text: str,
+    source: str,
+    require_lines: bool,
+    tables: list[list[list[str]]] | None,
+) -> ForecastInputs:
+    """`parse`, with `tables` = `_tables(cp1_text)` when `model_files` has parsed it already."""
     if source not in SOURCES:
         raise ValueError(f"{source}: is not a forecast source")
     inputs, stated = _stated_block(source_text, source, require_lines)
@@ -1286,7 +1291,7 @@ def model_files(
     cp1_text = cp1.decode("utf-8")
     # Parsed once when the history will read it too (`parse` and `history` share the one parse).
     tables = _tables(cp1_text) if history else None
-    inputs = parse(handoff.decode("utf-8"), cp1_text, source, tables=tables)
+    inputs = _parse(handoff.decode("utf-8"), cp1_text, source, False, tables)
     currency = inputs.currency or _cp1_currency(cp1.decode("utf-8")) or UNSTATED_CURRENCY
     operands, results, plan = _computed(inputs)
     facilities = inputs.facilities

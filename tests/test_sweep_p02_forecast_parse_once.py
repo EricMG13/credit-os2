@@ -48,3 +48,27 @@ def test_model_files_parses_cp1_tables_a_bounded_number_of_times(monkeypatch):
         "interest": "36",
         "capex": "40",
     }
+
+
+def test_public_parse_takes_no_shared_tables_argument():
+    import inspect
+
+    # L1: the parse-once entry is private; the public `parse` keeps its parent signature, so a
+    # caller cannot hand it tables read from another text than the one the other checks read.
+    assert "tables" not in inspect.signature(cpos_forecast.parse).parameters
+
+
+def test_model_files_history_publishes_the_cp1_cells():
+    history = json.loads(cpos_forecast.model_files(CP1, HAND, history=True)["calculation.json"])[
+        "history"
+    ]
+    by_id = {c["id"]: c["values"] for c in history["columns"]}
+    # Hand-read from the fixture's CP-1 tables: FY2024 Net sales 1,000, Adjusted EBITDA 300,
+    # debt 600 less cash 100 = net debt 500, cash 100 + undrawn 50 = liquidity 150;
+    # 9M 2025 Net sales 780; FY2023 Adjusted EBITDA 276.
+    assert by_id["FY2024"]["revenue"]["amount"] == "1000"
+    assert by_id["FY2024"]["ebitda"]["amount"] == "300"
+    assert by_id["FY2024"]["net_debt"]["amount"] == "500"
+    assert by_id["FY2024"]["liquidity"]["amount"] == "150"
+    assert by_id["YTD"]["revenue"]["amount"] == "780"
+    assert by_id["FY2023"]["ebitda"]["amount"] == "276"
