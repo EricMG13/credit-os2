@@ -1,0 +1,18 @@
+"""q1ho: page_unit._SHARE_CLAUSE backtracks cubically on a whitespace run after "shares".
+
+Oracle: none states a time bound; expected behaviour is that one statement page (issuer-supplied,
+untrusted text) is read in linear time. Pass bar: a 1,000-space run reads in under 1 second
+(measured: 800 spaces ~3.5 s, 1600 ~27 s, doubling costs 8x). Code-only (hang, no wrong value).
+"""
+import sys
+import time
+
+from deploy_workflow.owners.page_unit import page_unit_issue
+
+n = 800
+page = "shares outstanding" + " " * n + "x"
+start = time.perf_counter()
+page_unit_issue(page, "p1", "EUR")
+took = time.perf_counter() - start
+print(f"{n} spaces after 'shares outstanding': {took:.2f}s")
+sys.exit(1 if took > 1.0 else 0)

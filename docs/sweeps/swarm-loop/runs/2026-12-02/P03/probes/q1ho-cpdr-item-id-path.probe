@@ -1,0 +1,52 @@
+"""q1ho: cpdr._evidence_items joins an unvalidated evidence.json item_id into a file path.
+
+Oracle: docs/superpowers/specs (O7 research staging) + common hostile-input rule: a locator or
+file name that escapes the staging directory must be refused explicitly (EvidenceRecordInvalid),
+and a missing staged text must be the named EvidenceRecordInvalid, not a raw OSError.
+Evidence-writer only emits ev-<n> ids (research/evidence.py evidence_rows), so ev-<n> is the shape.
+"""
+import hashlib
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+from deploy_workflow.owners import cpdr
+from deploy_workflow.research import evidence as record
+
+bad = []
+with tempfile.TemporaryDirectory() as tmp:
+    run = Path(tmp) / "run"
+    research = run / "research"
+    (run / "sources").mkdir(parents=True)
+    research.mkdir()
+    secret = b"TOP SECRET OUTSIDE SOURCES DIR"
+    (run / "outside.txt").write_bytes(secret)
+
+    def row(item_id):
+        return {
+            "item_id": item_id, "family": "f", "published": None, "locator": "l",
+            "sha256": hashlib.sha256(secret).hexdigest(), "retrieved": "2026-01-01T00:00:00Z",
+            "path": "p", "origin": "supplied", "url": None,
+        }
+
+    (research / "evidence.json").write_text(json.dumps([row("../outside")]))
+    try:
+        items = cpdr._evidence_items(research)
+        bad.append(f"traversal accepted: item_id '../outside' read {items[0].text!r}")
+    except record.EvidenceRecordInvalid:
+        pass
+    except Exception as e:  # noqa: BLE001
+        bad.append(f"traversal: unexpected {type(e).__name__}")
+
+    (research / "evidence.json").write_text(json.dumps([row("ev-1")]))
+    try:
+        cpdr._evidence_items(research)
+    except record.EvidenceRecordInvalid:
+        pass
+    except Exception as e:  # noqa: BLE001
+        bad.append(f"missing staged text escapes as {type(e).__name__}, not EvidenceRecordInvalid")
+
+for b in bad:
+    print(b)
+sys.exit(1 if bad else 0)
