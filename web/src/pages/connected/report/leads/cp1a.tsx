@@ -1,6 +1,5 @@
-import { FindingParagraph, findingBlocks } from "../../ReportContent";
-import { classifySections, evidencePath, type Section } from "../../publishedReport";
-import { traceKey } from "../../reportView";
+import { findingBlocks } from "../../ReportContent";
+import { classifySections, type Section } from "../../publishedReport";
 import { FixedSlot } from "../ModuleProse";
 import { Bento } from "../overview/Tile";
 import { BusinessCapitalTimeline } from "./BusinessCapitalTimeline";
@@ -11,7 +10,8 @@ import { businessMixTable } from "./businessMix";
 import { businessStructure } from "./businessStructureData";
 import { withDraws } from "./draws";
 import { slotSections } from "./foundation/financialSlots";
-import { drawsNothing, eventsOf, leadHref, mapOf, readerCell } from "./read";
+import { WrittenSections } from "./parts";
+import { drawsNothing, eventsOf, leadHref, mapOf } from "./read";
 import type { LeadProps, ModuleSlot } from "./types";
 
 function writtenSections(lead: LeadProps, sections: Section[]) {
@@ -29,23 +29,7 @@ function writtenSections(lead: LeadProps, sections: Section[]) {
         : [],
     ),
     content: (
-      <div className="grid min-w-0 gap-4">
-        {written.map(({ heading, line, prose }) => (
-          <section key={line} className="grid min-w-0 gap-2">
-            <h4 className="text-small font-medium text-text-primary">{readerCell(heading)}</h4>
-            {prose.map((block) => (
-              <FindingParagraph
-                key={block.line}
-                block={block}
-                trace={traceKey(entry, block.line)}
-                href={evidencePath(run.folder, entry, block.line)}
-                pathway={run.pathway}
-                disclosure={readerCell(heading)}
-              />
-            ))}
-          </section>
-        ))}
-      </div>
+      <WrittenSections entry={entry} run={run} written={written} className="grid min-w-0 gap-4" />
     ),
   };
 }

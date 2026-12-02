@@ -2,52 +2,10 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { OutputEntry, Section } from "../publishedReport";
 import { tone } from "../signal";
 import { MacroSensitivity, macroView } from "./MacroSensitivity";
-
-function table(heading: string, headers: string[], rows: string[][], line: number): Section {
-  return {
-    heading,
-    level: 3,
-    line,
-    blocks: [
-      {
-        type: "table",
-        line: line + 1,
-        headers,
-        rows: rows.map((cells, i) => ({ line: line + 3 + i, cells })),
-      },
-    ],
-  };
-}
+import { rateLadderEntry, table } from "./fixtures/rateLadder";
 
 function dataset(currency: string, net: string): OutputEntry {
-  return {
-    output: { module: "CP-2E", id: "test", label: "Rates", sha256: "hash", href: "rates.md" },
-    selected: true,
-    sections: [
-      table(
-        "Sourced operands",
-        ["Operand", "Value", "Basis"],
-        [["Reporting currency", currency, "Filing p.1"]],
-        1,
-      ),
-      table(
-        "Interest rate shock",
-        [
-          "Shock",
-          "Rate shock",
-          "Added annual interest before hedges",
-          "Added annual interest after hedges",
-          "Cash interest after the shock",
-          "Interest coverage after the shock",
-          "Change in interest coverage",
-          "Free cash flow after the shock",
-          "Added interest as share of EBITDA",
-        ],
-        [["Reference rate up, first shock", "100", "USD 8.00m", net, "", "", "", "", ""]],
-        10,
-      ),
-    ],
-  };
+  return rateLadderEntry(currency, [["Reference rate up, first shock", "100", "USD 8.00m", net]]);
 }
 
 // Review 3, P9: fewer than three steps is a figure, not a chart: the stated figures in words.

@@ -6,12 +6,12 @@ import type {
   PublishedRun,
   Section,
   Snapshot,
-  Table,
 } from "../publishedReport";
 import type { ReportView } from "../reportView";
 import type { LeadProps } from "./leads/types";
 import { placeProse } from "./ModuleProse";
 import { Modules } from "./Modules";
+import { section, table, text } from "./fixtures/blocks";
 
 // Cases from the coordinator's review of the module frame (2026-11-24); each names its item.
 
@@ -23,25 +23,6 @@ vi.mock("./leads", () => ({ leadFor: () => lead.current }));
 afterEach(cleanup);
 beforeEach(() => {
   lead.current = undefined;
-});
-
-const table = (line: number, headers: string[], rows: string[][]): Table => ({
-  type: "table",
-  line,
-  headers,
-  rows: rows.map((cells, at) => ({ line: line + 2 + at, cells })),
-});
-const text = (line: number, value: string) => ({
-  type: "text" as const,
-  line,
-  end: line,
-  text: value,
-});
-const section = (heading: string, level: number, line: number, blocks: Section["blocks"] = []) => ({
-  heading,
-  level,
-  line,
-  blocks,
 });
 
 function page(

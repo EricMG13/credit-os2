@@ -8,11 +8,15 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { FindingParagraph } from "../../ReportContent";
+import { evidencePath } from "../../publishedReport";
+import { traceKey } from "../../reportView";
 import { ChartTable, type TableRowData } from "@/components/chart/ChartTable";
 import { Missing } from "@/components/gap/Missing";
 import { Segmented } from "@/components/kit/Segmented";
 import { cx } from "@/utils/cx";
 import { EventAxis } from "../../visuals/EventAxis";
+import type { LeadProps } from "./types";
 import { PublishedSource } from "../PublishedTrace";
 import { GapNote, Tile, Well } from "../overview/Tile";
 import { FigureTile as KitFigureTile, GapTile as KitGapTile, GapWayOn } from "./kit/LeadFrame";
@@ -26,6 +30,7 @@ import {
   type MapRead,
   type Paragraph,
   type UnplacedEvent,
+  readerCell,
 } from "./read";
 
 type Span = Parameters<typeof Tile>[0]["span"];
@@ -1279,5 +1284,42 @@ export function MapTile({
       }
       table={edgeTable(map.edges, href)}
     />
+  );
+}
+
+/** Written sections as headed groups of finding paragraphs, each with its trace control. */
+export function WrittenSections({
+  entry,
+  run,
+  written,
+  className,
+}: {
+  entry: LeadProps["entry"];
+  run: LeadProps["run"];
+  written: readonly {
+    heading: string;
+    line: number;
+    prose: readonly Parameters<typeof FindingParagraph>[0]["block"][];
+  }[];
+  className: string;
+}) {
+  return (
+    <div className={className}>
+      {written.map(({ heading, line, prose }) => (
+        <section key={line} className="grid min-w-0 gap-2">
+          <h4 className="text-small font-medium text-text-primary">{readerCell(heading)}</h4>
+          {prose.map((block) => (
+            <FindingParagraph
+              key={block.line}
+              block={block}
+              trace={traceKey(entry, block.line)}
+              href={evidencePath(run.folder, entry, block.line)}
+              pathway={run.pathway}
+              disclosure={readerCell(heading)}
+            />
+          ))}
+        </section>
+      ))}
+    </div>
   );
 }

@@ -1,14 +1,13 @@
 import { breakPointView, BreakPointsTile } from "../BreakPoints";
 import { downsideView, DownsideTile } from "../Downside";
 import { downsideReferences } from "../downsideReferences";
-import { FindingParagraph, findingBlocks } from "../../ReportContent";
-import { evidencePath, type OutputEntry } from "../../publishedReport";
-import { traceKey } from "../../reportView";
+import { findingBlocks } from "../../ReportContent";
+import type { OutputEntry } from "../../publishedReport";
 import { edgeMap } from "../../visuals/EdgeMap";
 import { Bento } from "../overview/Tile";
 import { withDraws } from "./draws";
-import { edgeTable, LeadFigure, LeadGap, Trace } from "./parts";
-import { drawsNothing, leadHref, mapOf, readerCell, type MapRead } from "./read";
+import { edgeTable, LeadFigure, LeadGap, Trace, WrittenSections } from "./parts";
+import { drawsNothing, leadHref, mapOf, type MapRead } from "./read";
 import { slotSections } from "./foundation/financialSlots";
 import type { LeadProps, ModuleSlot } from "./types";
 
@@ -150,25 +149,7 @@ function findingsSlot(props: LeadProps) {
   if (!sections.length) return null;
   return {
     sectionLines: sections.map(({ line }) => line),
-    content: (
-      <div className="grid gap-4">
-        {sections.map(({ line, heading, prose }) => (
-          <section key={line} className="grid min-w-0 gap-2">
-            <h4 className="text-small font-medium text-text-primary">{readerCell(heading)}</h4>
-            {prose.map((block) => (
-              <FindingParagraph
-                key={block.line}
-                block={block}
-                trace={traceKey(entry, block.line)}
-                href={evidencePath(run.folder, entry, block.line)}
-                pathway={run.pathway}
-                disclosure={readerCell(heading)}
-              />
-            ))}
-          </section>
-        ))}
-      </div>
-    ),
+    content: <WrittenSections entry={entry} run={run} written={sections} className="grid gap-4" />,
   };
 }
 

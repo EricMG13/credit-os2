@@ -5,6 +5,7 @@ import { Modules } from "../../Modules";
 import { entry, section, table } from "../../overview/rows.fixture";
 import { cp1Entry, leadProps } from "../fixtures/load";
 import { headerRegion, regionNamed } from "../../regionQueries";
+import { foundationSlots } from "./template";
 
 afterEach(cleanup);
 
@@ -172,4 +173,8 @@ it("the findings slot draws Key findings as S2's numbered lead list (ruling 17)"
   expect(slot).not.toBeNull();
   const list = within(slot as HTMLElement).getByRole("list", { name: /Key findings, leads/ });
   expect(within(list).getByText("1.")).toBeInTheDocument();
+});
+
+it("S3-T4: the four gauge tiles span the row (G-6)", () => {
+  expect(foundationSlots.find(({ id }) => id === "gauges")?.size).toBe("table");
 });
