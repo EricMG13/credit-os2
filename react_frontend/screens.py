@@ -82,11 +82,12 @@ TYPED_DIRECTION: Mapping[str, Mapping[str, str]] = {
 }
 _SLUG = re.compile(r"[^a-z0-9]+")
 TENOR_3Y = "3 to 5 years"
-# S4 cut-over (P-7, amended C-S4-P7a/b): a baseline written while the market was the flat file has
-# no `feed` mark and no `known` list. A screen that reads the market keeps that baseline's levels
-# and stories; its membership is reset per issuer, each issuer's first known read being its own
-# silent baseline (`_market_members`), but only for the issuers listed at the cut-over or at the
-# screen's first baseline (`pending`, C-S4-P7c); unknown is per input (C-S4-P7d).
+# S4 cut-over (P-7, amended C-S4-P7a/b/e): a baseline written while the market was the flat file
+# has no `feed` mark. A screen that reads the market keeps that baseline's levels and stories. An
+# issuer's first matched read is silent (`_first_matched`) only while it is in the store's
+# `pending` (the publication at the cut-over) and not yet in its `matched` record (C-S4-P7e); a
+# feed-less baseline is silent for every matched issuer in `pending` (A1). Unknown is per input
+# (C-S4-P7d).
 FEED = "rv-book"
 _SENIORITY = ("1l", "2l", "secured", "unsecured")
 LIQUIDITY = "liquidity"
@@ -401,12 +402,13 @@ def _new_stories(
     ]
 
 
-def evaluate(
+def evaluate(  # noqa: PLR0913 - the store-wide market marks a market screen is measured against
     screen: Mapping[str, Any],
     reply: Mapping[str, Any],
     news: Mapping[str, Any] | None,
     baseline: Mapping[str, Any] | None,
     now: datetime | None = None,
+    marks: store_mod.MarketMarks | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, str]]] | None:
     """(new baseline, notifications) for one screen, or None when its inputs are not available
     (a market-dependent screen with no market read, a news-dependent one with no Signal): nothing
@@ -439,13 +441,11 @@ def evaluate(
     before = set(baseline["members"]) if baseline is not None else set()
     first_known: set[str] = set()
     if _needs_market(filters):
-        now_members, first_known, known, pending = _market_members(
-            now_members, names, baseline, reply, filters
-        )
+        now_members = _market_members(now_members, names, baseline, reply, filters)
+        if baseline is not None:
+            first_known = _first_matched(names, baseline, reply, marks)
         state["members"] = sorted(now_members)
         state["names"] = {k: names[k] for k in sorted(now_members)}
-        state["known"] = sorted(known)
-        state["pending"] = sorted(pending)
     if baseline is None:
         return state, []
     notes: list[dict[str, str]] = []
@@ -490,7 +490,7 @@ def _known_now(
     filter, so an issuer's membership is known when every filter the screen applies has a known
     input for it; otherwise it is unknown and keeps its last known membership."""
     market = reply.get("market") or {}
-    matched = set(market.get("matched") or ()) & set(names)
+    matched = _matched(reply, names)
     issuers = market.get("issuers") or {}
     market_only = bool(filters["tenor"] or set(filters["ranges"]) & set(MARKET_MEASURES))
     if market_only or not filters["rating"]:
@@ -500,41 +500,42 @@ def _known_now(
     }
 
 
+def _matched(reply: Mapping[str, Any], names: Mapping[str, str] | set[str]) -> set[str]:
+    """The listed issuers this reply's market read has matched; nobody without a read or without
+    a `matched` list (C-S4-T5b-F)."""
+    if _no_market(reply):
+        return set()
+    return set(reply["market"].get("matched") or ()) & set(names)
+
+
 def _market_members(
     computed: set[str],
     names: Mapping[str, str],
     baseline: Mapping[str, Any] | None,
     reply: Mapping[str, Any],
     filters: Mapping[str, Any],
-) -> tuple[set[str], set[str], set[str], set[str]]:
-    """(members, first known, known, pending) for a screen that reads the market (P-7, amended).
-
-    An issuer is known once its inputs for this screen are known (`_known_now`). Membership is
-    reset per issuer, only for the issuers in the publication at the cut-over (C-S4-P7c): the
-    cut-over pass is the first pass on a baseline without the `feed` mark (a screen's very first
-    baseline is the same case), which records every issuer then listed as `pending`.
-    An issuer's first known read while pending is its baseline
-    and tells nothing (`first known`, its members taken as computed) and consumes its `pending`
-    entry. An issuer not pending is diffed normally, so a key change tells "left" for the old key
-    and "entered" for the new, and a brand-new issuer "entered". A baseline with the `feed` mark
-    but no `pending` (fix round 1 wrote none) reads as an empty set: its cut-over already ran, so
-    no further silent first reads. An issuer not known now keeps the baseline's membership of it,
-    so unknown is never out. `known` keeps every issuer ever known, also while it is absent from
-    the publication (M3), so its return is not a first read. A baseline without the `feed` mark
-    reads as nobody known yet, whatever else it holds. `known` and `pending` are what the next
-    baseline records."""
+) -> set[str]:
+    """The members of a screen that reads the market. An issuer whose inputs for this screen are
+    not known now (`_known_now`) keeps the baseline's membership of it: unknown is never out."""
     known_now = _known_now(names, filters, reply)
     before = set(baseline["members"]) if baseline is not None else set()
-    earlier: set[str] = set()
-    pending: set[str] = set()
-    if baseline is not None and baseline.get("feed") == FEED:
-        earlier = set(baseline.get("known", ()))
-        pending = set(baseline.get("pending", ()))
-    else:
-        pending = set(names)  # the cut-over pass, or the screen's first: the publication now
     held = {key for key in names if key not in known_now}
-    members = {key for key in computed if key not in held} | (held & before)
-    return members, known_now & pending, earlier | known_now, pending - known_now
+    return {key for key in computed if key not in held} | (held & before)
+
+
+def _first_matched(
+    names: Mapping[str, str],
+    baseline: Mapping[str, Any],
+    reply: Mapping[str, Any],
+    marks: store_mod.MarketMarks | None,
+) -> set[str]:
+    """The issuers whose read is silent (C-S4-P7e)."""
+    if marks is None:
+        raise TypeError("a market screen with a baseline is measured against the market marks")
+    pending = marks.pending if marks.pending is not None else frozenset(names)
+    if baseline.get("feed") == FEED:
+        pending = pending - marks.matched
+    return _matched(reply, names) & pending
 
 
 def _unit_suffix(unit: str) -> str:
@@ -610,7 +611,12 @@ def _evaluate_pass(  # noqa: PLR0913 - one shared pass, its streaks and its two 
     `only_new` passes alike."""
     if reply is None:
         return 0, False
-    listed = store.to_evaluate()
+    listed, marks = store.evaluation_inputs()
+    names = {str(i["key"]) for i in reply.get("issuers", [])}
+    adds = store_mod.MarketMarks(
+        frozenset(names) if marks.pending is None and not _no_market(reply) else None,
+        frozenset(_matched(reply, names)),
+    )
     told = {} if skipped is None else skipped  # each screen's last logged skip reason
     listed_ids = {item["screen"]["id"] for item in listed}
     for gone in set(streaks) - listed_ids:
@@ -625,13 +631,13 @@ def _evaluate_pass(  # noqa: PLR0913 - one shared pass, its streaks and its two 
         screen_id = item["screen"]["id"]
         streak = streaks.setdefault(screen_id, FailureStreak(_LOGGER))
         try:
-            found = evaluate(item["screen"], reply, news, item["baseline"], now)
+            found = evaluate(item["screen"], reply, news, item["baseline"], now, marks)
             if found is None:
                 _log_skip(screen_id, item["screen"], reply, news, told)
             else:
                 told.pop(screen_id, None)
                 state, notes = found
-                if store.record_evaluation(screen_id, item["revision"], state, notes, now):
+                if store.record_evaluation(screen_id, item["revision"], state, notes, now, adds):
                     stored += len(notes)
                     _log_cut_over(screen_id, item["screen"], item["baseline"])
                 streak.succeeded(f"Screen {screen_id} evaluated again")

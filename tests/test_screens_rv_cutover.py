@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 from test_screens_membership import _fact, _reply, _screen
 
-from deploy_workflow.accounts.screens import Store
+from deploy_workflow.accounts.screens import MarketMarks, Store
 from react_frontend import screens
 
 NOW = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
@@ -58,13 +58,20 @@ def _new_store(tmp_path: Path, screen: dict[str, Any]) -> Store:
 
 
 def _as_written_before_the_cut_over(store: Store, tmp_path: Path) -> None:
-    """Rewrite the stored baselines without the `feed` mark, as the flat-file build wrote them."""
+    """Rewrite the store as the flat-file build left it: baselines without the `feed` mark and no
+    store-wide market marks (C-S4-P7e)."""
     with closing(sqlite3.connect(tmp_path / "screens.db")) as db, db:
         for screen_id, state in db.execute("SELECT screen_id, state FROM baselines").fetchall():
             old = {k: v for k, v in json.loads(state).items() if k != "feed"}
             db.execute(
                 "UPDATE baselines SET state = ? WHERE screen_id = ?", (json.dumps(old), screen_id)
             )
+        db.execute("DELETE FROM market_cut_over")
+        db.execute("DELETE FROM market_matched")
+
+
+def _marks(store: Store) -> MarketMarks:
+    return store.evaluation_inputs()[1]
 
 
 def _feeds(store: Store) -> list[object]:
@@ -184,17 +191,18 @@ def test_the_cut_over_keeps_the_old_levels_so_a_crossing_still_tells(tmp_path: P
     ]  # issuer a only (the member); no "entered" or "left"
 
 
-def test_the_baseline_records_the_issuers_known_and_an_unmatched_one_is_held(
+def test_the_store_records_the_issuers_matched_and_an_unmatched_one_is_held(
     tmp_path: Path,
 ) -> None:
     store = _new_store(tmp_path, _screen(rating={"basis": "composite", "values": ["BB"]}))
     assert screens.evaluate_all(store, _market_reply_matched(["a"], "a", "b"), {}, NOW) == 0
     (item,) = store.to_evaluate()
-    assert item["baseline"]["known"] == ["a"]
+    assert _marks(store).matched == {"a"}
+    assert "known" not in item["baseline"]
     assert item["baseline"]["members"] == ["a"]  # b is rated BB but unmatched: held out
     assert screens.evaluate_all(store, _market_reply_matched(["a", "b"], "a", "b"), {}, NOW) == 0
     (item,) = store.to_evaluate()
-    assert item["baseline"]["known"] == ["a", "b"]  # b's first known read: silent
+    assert _marks(store).matched == {"a", "b"}  # b's first matched read: silent
     assert item["baseline"]["members"] == ["a", "b"]
     assert screens.evaluate_all(store, _market_reply_matched(["a", "b"], "a"), {}, NOW) == 1
     assert [n["message"] for n in store.notifications(1)] == ["B left S"]
@@ -248,7 +256,7 @@ def test_a_reply_with_no_matched_list_knows_nobody_so_membership_is_kept(
     assert store.notifications(1) == []
     (item,) = store.to_evaluate()
     assert item["baseline"]["members"] == ["a", "b"]
-    assert item["baseline"]["known"] == ["a", "b"]
+    assert _marks(store).matched == {"a", "b"}
 
 
 # ---- fix round 2: C-S4-P7c (who gets a silent first read), M3 (known keeps), C-S4-P7d (per input)
@@ -294,12 +302,13 @@ RUN_START = "entered at run start"
 def test_an_issuer_that_leaves_the_publication_and_returns_is_told_entered_then_left_once(
     tmp_path: Path,
 ) -> None:
-    # M3: `known` keeps an issuer absent from the publication, so its return is no first read.
+    # M3: the store-wide matched record (C-S4-P7e) keeps an issuer absent from the publication, so
+    # its return is no first read.
     store = _new_store(tmp_path, _screen(rating=BB_SCREEN))
     both = {"a": "BB", "b": "BB"}
     assert screens.evaluate_all(store, _read(["a", "b"], ["a", "b"], both), {}, NOW) == 0
     assert screens.evaluate_all(store, _read(["a"], ["a"], both), {}, NOW) == 1  # b left
-    assert _baseline(store)["known"] == ["a", "b"]
+    assert _marks(store).matched == {"a", "b"}
     assert screens.evaluate_all(store, _read(["a", "b"], ["a", "b"], both), {}, NOW) == 1
     worse = {"a": "BB", "b": "B"}
     assert screens.evaluate_all(store, _read(["a", "b"], ["a", "b"], worse), {}, NOW) == 1
@@ -315,7 +324,7 @@ def test_a_key_change_after_the_cut_over_tells_left_for_the_old_key_and_entered_
     screens.evaluate_all(store, _read(["a", "b"], ["a", "b"], both), {}, NOW)
     _as_written_before_the_cut_over(store, tmp_path)
     assert screens.evaluate_all(store, _read(["a", "b"], ["a", "b"], both), {}, NOW) == 0
-    assert _baseline(store)["pending"] == []  # both took their silent read
+    assert _marks(store) == MarketMarks(frozenset({"a", "b"}), frozenset({"a", "b"}))
     assert screens.evaluate_all(store, _read(["a", "b2"], ["a", "b2"], both), {}, NOW) == 2
     assert _told(store) == ["B left S", "B2 entered S"]
 
@@ -336,34 +345,41 @@ def test_pending_is_the_publications_issuers_at_the_cut_over_and_a_first_read_co
     screens.evaluate_all(store, _read(["a"], ["a"], rated), {}, NOW)
     _as_written_before_the_cut_over(store, tmp_path)
     assert screens.evaluate_all(store, _read(["a", "b"], ["a"], rated), {}, NOW) == 0
-    assert _baseline(store)["pending"] == ["b"]  # b is unmatched: its silent read is still due
+    assert _marks(store) == MarketMarks(frozenset({"a", "b"}), frozenset({"a"}))  # b: still due
     assert screens.evaluate_all(store, _read(["a", "b"], ["a", "b"], rated), {}, NOW) == 0
-    assert _baseline(store)["pending"] == []  # its first known read, silent, consumed it
+    assert _marks(store).matched == {"a", "b"}  # its first matched read, silent, consumed it
     assert _baseline(store)["members"] == ["a", "b"]
     rated["b"] = "B"
     assert screens.evaluate_all(store, _read(["a", "b"], ["a", "b"], rated), {}, NOW) == 1
     assert _told(store) == ["B left S"]
 
 
-def test_a_baseline_from_fix_round_1_has_no_pending_and_gives_no_further_silent_reads(
-    tmp_path: Path,
+@pytest.mark.parametrize("shape", ["fix round 1", "fix round 2"])
+def test_a_baseline_from_fix_rounds_1_or_2_takes_the_stores_cut_over_at_its_first_market_read(
+    tmp_path: Path, shape: str
 ) -> None:
-    # Migration: the `feed` mark and `known` but no `pending` means the cut-over already ran, so
-    # a missing `pending` is the empty set; a first matched read of a new issuer is told.
+    # Migration (C-S4-P7e): the per-screen `known` and `pending` lists are not read; a store with
+    # no market marks takes its cut-over at its first pass with a market read.
     store = _new_store(tmp_path, _screen(rating=BB_SCREEN))
     rated = {"a": "BB", "b": "BB"}
     screens.evaluate_all(store, _read(["a", "b"], ["a"], rated), {}, NOW)
     with closing(sqlite3.connect(tmp_path / "screens.db")) as db, db:
         for screen_id, state in db.execute("SELECT screen_id, state FROM baselines").fetchall():
-            old = {k: v for k, v in json.loads(state).items() if k != "pending"}
-            assert old["feed"] == screens.FEED
-            assert old["known"] == ["a"]
+            old = {**json.loads(state), "known": ["a"]}
+            if shape == "fix round 2":
+                old["pending"] = ["b"]
             db.execute(
                 "UPDATE baselines SET state = ? WHERE screen_id = ?", (json.dumps(old), screen_id)
             )
+        db.execute("DELETE FROM market_cut_over")
+        db.execute("DELETE FROM market_matched")
+    assert screens.evaluate_all(store, _read(["a", "b"], ["a", "b"], rated), {}, NOW) == 0
+    assert _told(store) == []
+    assert _baseline(store)["members"] == ["a", "b"]
+    assert "known" not in _baseline(store) and "pending" not in _baseline(store)
+    rated["b"] = "B"
     assert screens.evaluate_all(store, _read(["a", "b"], ["a", "b"], rated), {}, NOW) == 1
-    assert _told(store) == ["B entered S"]
-    assert _baseline(store)["pending"] == []
+    assert _told(store) == ["B left S"]
 
 
 def test_an_unmatched_issuer_with_a_run_start_rating_is_known_on_a_rating_screen(
@@ -377,7 +393,7 @@ def test_an_unmatched_issuer_with_a_run_start_rating_is_known_on_a_rating_screen
     assert screens.evaluate_all(store, first, {}, NOW) == 0
     assert _baseline(store)["members"] == ["c"]
     assert screens.members(screen, first, {}) == {"c"}  # the page's member list agrees
-    assert _baseline(store)["known"] == ["c"]
+    assert "c" not in _marks(store).matched  # known through its run-start rating, not matched
     assert screens.evaluate_all(store, _read(["c"], [], {"c": "BB"}, source=start), {}, NOW) == 1
     assert _told(store) == ["C left S"]
 
@@ -399,7 +415,7 @@ def test_a_screen_with_a_rating_and_a_tenor_filter_needs_every_input_to_be_known
     other = _screen(rating=B_SCREEN, tenor=["under 3 years"])
     fresh = _new_store(tmp_path / "f", other)
     assert screens.evaluate_all(fresh, start, {}, NOW) == 0
-    assert _baseline(fresh)["known"] == []  # a run-start rating alone does not make it known
+    assert _baseline(fresh)["members"] == []  # a run-start rating alone does not make it known
 
 
 # ---- fix round 3: C-S4-P7e (two store-wide records; A1 for a feed-less baseline)
