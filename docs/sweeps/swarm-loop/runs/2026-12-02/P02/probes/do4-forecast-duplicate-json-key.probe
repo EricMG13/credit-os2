@@ -1,0 +1,49 @@
+"""A repeated JSON key in the forecast inputs block (no forecast_lines) is accepted and the LAST one
+silently wins, so the same set of key/value pairs gives different forecasts by key order.
+cpos_forecast._unique_forecast_keys refuses a repeat only when forecast_lines is stated
+(_stated_block: `if document.get("forecast_lines") is not None`). Expected (internal consistency
+with that refusal; AGENTS.md 'Preserve values ... source identities'): a repeated key is refused
+whatever else the block states, or at least both orders give the same output."""
+import json
+import sys
+
+from deploy_workflow.owners.cpos_forecast import model_files
+
+BASE = dict(revenue="1000", ebitda="300", interest="36", taxes="20", wc="10", capex="40",
+            fcf="194", debt="600", cash="100", undrawn="50")
+PATHS = {"revenue_growth": ["0.05", "0.04", "0.03"], "ebitda_margin": ["0.30", "0.31", "0.32"],
+         "capex_pct_revenue": ["0.04"] * 3, "tax_wc_pct_revenue": ["0.10"] * 3,
+         "interest_rate": ["0.06"] * 3, "dividends": ["20"] * 3, "debt_repayment": ["50"] * 3}
+CP1 = " ".join(BASE.values()) + " 0.20 0.50 0.10"
+
+
+def block(shock_text: str) -> bytes:
+    inputs = {
+        "schema_version": "cpos-forecast-inputs/1",
+        "base": {k: {"amount": v, "reason": None} for k, v in BASE.items()},
+        "base_drivers": {n: {"values": v, "category": "Analyst Interpretation",
+                             "rationale": "Synthetic.", "limitation": None} for n, v in PATHS.items()},
+        "downside_shock": "SHOCK",
+        "years": [{"year": 2025 + i, "start": f"{2025 + i}-04-01", "end": f"{2026 + i}-03-31"} for i in range(3)],
+        "scope_limits": ["Synthetic."],
+    }
+    text = json.dumps(inputs).replace('"SHOCK"', shock_text)
+    return f"### Forecast inputs (machine-readable)\n\n```json\n{text}\n```\n".encode()
+
+
+def run(shock_text: str):
+    try:
+        files = model_files(CP1.encode(), block(shock_text))
+    except ValueError as error:
+        return "refused: " + str(error)[:120]
+    out = json.loads(files["forecast_exact.json"])
+    return out["downside_shock"], out["outputs"]["DOWNSIDE"]["years"][0]["ebitda"]["amount"]
+
+
+a = run('{"ebitda_decline":"0.20","ebitda_decline":"0.50","rate_increase":"0.10"}')
+b = run('{"ebitda_decline":"0.50","ebitda_decline":"0.20","rate_increase":"0.10"}')
+print("order A:", a)
+print("order B:", b)
+if a != b or not str(a).startswith("refused"):
+    print("DEFECT: repeated key accepted; result depends on key order (expected: refusal)")
+    sys.exit(1)

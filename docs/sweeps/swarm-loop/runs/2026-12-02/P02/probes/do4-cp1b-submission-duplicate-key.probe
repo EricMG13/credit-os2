@@ -1,0 +1,21 @@
+"""CP-1B reads model text through json_object (json.loads), where a repeated key silently keeps the
+LAST value: the same pairs of keys give a different period pair by order, and the retained payload
+(what the model wrote, hashed by Execution.payload) contradicts the submission acted on.
+cpos_forecast refuses a repeated JSON key (_unique_forecast_keys) and deploy_vii/context.py uses
+_no_duplicates, so this path is internally inconsistent. Expected: a payload that repeats a key is
+refused (shape issue), never accepted with a hidden winner."""
+import sys
+
+from deploy_workflow.owners import cp1b
+
+TAIL = ('"comparison_assessment":"flat_sequential","driver_assessment":"not_supplied",'
+        '"guidance_assessment":"not_supplied"')
+a = cp1b._parsed('{"prior_period_id":"q3-2025","prior_period_id":"fy-2024",'
+                 '"current_period_id":"q4-2025",' + TAIL + "}")
+b = cp1b._parsed('{"prior_period_id":"fy-2024","prior_period_id":"q3-2025",'
+                 '"current_period_id":"q4-2025",' + TAIL + "}")
+for name, (sub, issues) in (("A", a), ("B", b)):
+    print(name, "prior =", None if sub is None else sub.prior_period_id, "issues =", issues)
+if a[0] is not None or b[0] is not None:
+    print("DEFECT: repeated key accepted; the winner depends on key order (expected: refused)")
+    sys.exit(1)
