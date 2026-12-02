@@ -1,6 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReportLibrary } from "../LibraryIndex";
+import type { IssuerGroup } from "../libraryRows/group";
+import { openName } from "./openName";
 
 const pad = (n: number) => String(n).padStart(3, "0");
 
@@ -196,7 +198,203 @@ describe("a figure cell", () => {
     render(<ReportLibrary />);
     const row = within(await screen.findByRole("row", { name: /Issuer 001/ }));
     fireEvent.click(row.getByRole("button", { name: "Issuer 001 Secured lev: gap" }));
-    expect(screen.getByRole("status")).toHaveTextContent("Not supplied: debt stack gives");
+    expect(screen.getByRole("dialog")).toHaveTextContent("Not supplied: debt stack gives");
     expect(row.getAllByText("stale").length).toBeGreaterThan(0);
+  });
+});
+
+// Fix round 1 (mx-precise review of S5-T6b).
+describe("fix round 1", () => {
+  const runOf = (folder: string, key: string, pathway: string, extra: object = {}) => ({
+    folder,
+    issuerKey: key,
+    pathway,
+    publicationVerified: true,
+    publishedAt: "2025-04-01T00:00:00Z",
+    ...extra,
+  });
+  const entryOf = (id: string, name: string, title: string, date: string, extra: object = {}) => ({
+    id,
+    name,
+    issuer: name.toUpperCase(),
+    title,
+    date,
+    sector: "",
+    period: "FY24",
+    metrics: {},
+    ...extra,
+  });
+  /** Alpha has a Full run (2025-06-30) and a newer-by-publication Lite run (2025-03-31); Beta only a Full. */
+  const two = () => ({
+    catalogue: {
+      real: [
+        entryOf("alpha-full", "Alpha", "Full credit assessment", "2025-06-30", { ticker: "ALP" }),
+        entryOf("alpha-lite", "Alpha", "Lite credit assessment", "2025-03-31", {
+          ticker: "ALPL",
+          metrics: { net_leverage: { value: "3.00", unit: "x", period: "FY24" } },
+        }),
+        entryOf("beta-full", "Beta", "Full credit assessment", "2025-06-30"),
+      ],
+    },
+    workspace: {
+      runs: {
+        a1: runOf("alpha-full", "alpha", "credit_snapshot"),
+        a2: runOf("alpha-lite", "alpha", "lite_credit_assessment"),
+        b1: runOf("beta-full", "beta", "credit_snapshot"),
+      },
+    },
+  });
+
+  it("H1: View in Coverage carries the bare issuer key", async () => {
+    serve(two());
+    render(<ReportLibrary />);
+    const row = within(await screen.findByRole("row", { name: /Alpha/ }));
+    expect(row.getByRole("link", { name: "View in Coverage" })).toHaveAttribute(
+      "href",
+      "/coverage?issuer=alpha",
+    );
+  });
+
+  it("M1: a figure cell's source control is the TraceButton", async () => {
+    serve(two());
+    window.history.replaceState(null, "", "/?pathway=Lite+credit+assessment");
+    render(<ReportLibrary />);
+    const row = within(await screen.findByRole("row", { name: /Alpha/ }));
+    expect(row.getByRole("button", { name: "Show sources for Net lev, Alpha" })).toHaveAttribute(
+      "data-trace-state",
+      "source",
+    );
+  });
+
+  it("M2: a Secured lev value draws a note control saying the source line is not carried", async () => {
+    const body = two();
+    (body.workspace.runs.a1 as Record<string, unknown>).securedLeverage = {
+      key: "secured_leverage",
+      period: "FY24",
+      unit: "x",
+      value: "1.5",
+    };
+    serve(body);
+    render(<ReportLibrary />);
+    const row = within(await screen.findByRole("row", { name: /Alpha/ }));
+    const note = row.getByRole("button", { name: "Show sources for Secured lev, Alpha" });
+    expect(note).toHaveAttribute("data-trace-state", "note");
+    fireEvent.click(note);
+    expect(screen.getByText("Source line not carried yet")).toBeVisible();
+  });
+
+  it("M3: search matches the drawn run's as-of date, ISO and long, and any run's ticker", async () => {
+    serve(two());
+    render(<ReportLibrary />);
+    const search = await screen.findByRole("searchbox", { name: "Search the library" });
+    const names = () => screen.queryAllByRole("rowheader").map((cell) => cell.textContent);
+    fireEvent.change(search, { target: { value: "2025-06-30" } });
+    expect(names().filter((text) => /Alpha|Beta/.test(text))).toHaveLength(2);
+    fireEvent.change(search, { target: { value: "30 June 2025" } });
+    expect(names().filter((text) => /Alpha|Beta/.test(text))).toHaveLength(2);
+    fireEvent.change(search, { target: { value: "ALPL" } });
+    expect(names().filter((text) => /Alpha/.test(text))).toHaveLength(1);
+    expect(names().filter((text) => /Beta/.test(text))).toHaveLength(0);
+  });
+
+  it("M4: a pathway filter draws each issuer's newest run of that pathway and drops issuers with none", async () => {
+    window.history.replaceState(null, "", "/?pathway=Lite+credit+assessment");
+    serve(two());
+    render(<ReportLibrary />);
+    const alpha = within(await screen.findByRole("row", { name: /Alpha/ }));
+    expect(alpha.getByText(/Lite credit assessment/)).toBeVisible();
+    expect(alpha.getByRole("link", { name: /^Open Alpha/ })).toHaveAttribute(
+      "href",
+      "/report/alpha-lite",
+    );
+    expect(screen.queryByRole("rowheader", { name: /Beta/ })).toBeNull();
+    // The options come from every run, so the other pathway is still offered.
+    fireEvent.click(screen.getByRole("button", { name: /Pathway/ }));
+    expect(await screen.findByRole("option", { name: "Full credit assessment" })).toBeVisible();
+  });
+
+  it("M5: no upcoming event reads None stated; an unreadable Calendar is a dash with a note", async () => {
+    serve(two());
+    render(<ReportLibrary />);
+    const row = within(await screen.findByRole("row", { name: /Alpha/ }));
+    // No calendar payload in this reply: unknown.
+    expect(row.queryByText("None stated")).toBeNull();
+    fireEvent.click(row.getByRole("button", { name: /Alpha next event/ }));
+    expect(screen.getByText(/Calendar could not read the event rows/)).toBeVisible();
+  });
+
+  it("L4: the expand control is a 32 px target", async () => {
+    serve(two());
+    render(<ReportLibrary />);
+    expect(await screen.findByRole("button", { name: "Show runs of Alpha" })).toHaveClass("size-8");
+  });
+
+  it("L5: a gap note says it is expanded, closes on Escape and on a press outside", async () => {
+    const body = two();
+    (body.workspace.runs.a1 as Record<string, unknown>).securedLeverage = {
+      key: "secured_leverage",
+      period: "FY24",
+      unit: "x",
+      gap: "Not supplied",
+    };
+    serve(body);
+    render(<ReportLibrary />);
+    const row = within(await screen.findByRole("row", { name: /Alpha/ }));
+    const button = row.getByRole("button", { name: "Alpha Secured lev: gap" });
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(button);
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Not supplied")).toBeVisible();
+    fireEvent.keyDown(button, { key: "Escape" });
+    expect(screen.queryByText("Not supplied")).toBeNull();
+    fireEvent.click(button);
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByText("Not supplied")).toBeNull();
+  });
+
+  it("L6: Open names the run it opens when that is not the drawn one", () => {
+    const run = (id: string, title: string, date: string) => ({
+      id,
+      name: "Alpha",
+      issuer: "ALPHA",
+      title,
+      date,
+      sector: "",
+      period: "FY24",
+      metrics: {},
+    });
+    const drawn = run("alpha-lite", "Lite credit assessment", "2025-03-31");
+    const opened = run("alpha-full", "Full credit assessment", "2025-06-30");
+    const group = {
+      newest: drawn,
+      linked: opened,
+      runsById: new Map([["alpha-full", { folder: "alpha-full", pathway: "credit_snapshot" }]]),
+    } as unknown as IssuerGroup;
+    expect(openName("Alpha", group)).toBe("Open Alpha, Full credit assessment, 30 June 2025");
+    expect(openName("Alpha", { ...group, linked: drawn })).toBe("Open Alpha");
+  });
+
+  it("L7: the box refits when a bar above it changes height", async () => {
+    let observed: (() => void) | undefined;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: () => void) {
+          observed = callback;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    serve(two());
+    render(<ReportLibrary />);
+    const box = await screen.findByRole("region", { name: "Library" });
+    const before = box.style.height;
+    const top = vi.spyOn(box, "getBoundingClientRect").mockReturnValue({ top: 100 } as DOMRect);
+    act(() => {
+      observed?.();
+    });
+    expect(top).toHaveBeenCalled();
+    expect(box.style.height).not.toBe(before);
   });
 });

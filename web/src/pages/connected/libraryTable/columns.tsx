@@ -19,6 +19,8 @@ export type LibraryCellRender = {
   trace?: (figure: FigureCell, row: LibraryTableRow) => ReactNode;
   /** A gap the reply states for `field` (e.g. "securedLev"), drawn in the cell of a missing value. */
   gap?: (row: LibraryTableRow, field: string, reason: string) => ReactNode;
+  /** The `–` of a Next event the Calendar could not read, with the note saying so. */
+  unreadable?: (row: LibraryTableRow) => ReactNode;
 };
 
 type IssuerDisplay = Extract<LibraryDisplayRow, { kind: "issuer" }>;
@@ -77,6 +79,12 @@ function figureCell(
   });
 }
 
+/** A row with no next event: "None stated" when the Calendar read none, else the note saying it could not read. */
+function nextEventWords(render: LibraryCellRender, row: LibraryTableRow): ReactNode {
+  if (row.nextEventState === "none") return "None stated";
+  return render.unreadable?.(row) ?? null;
+}
+
 /**
  * The eleven library columns in G-19's order. O-18 revised (lead coordinator, 2026-12-02): the
  * Senior lev column is drawn, headed "Secured lev", reading Financial foundation's "secured leverage".
@@ -87,6 +95,7 @@ export function libraryColumns(render: LibraryCellRender): DataTableColumn<Libra
       key: "issuer",
       header: "Issuer",
       sortable: true,
+      pinned: true,
       cell: issuerCell((display) => (
         <span className="inline-flex items-center gap-2 whitespace-nowrap">
           {render.expand(display)}
@@ -163,14 +172,16 @@ export function libraryColumns(render: LibraryCellRender): DataTableColumn<Libra
       header: "Next event",
       sortable: true,
       cell: issuerCell(({ row }) =>
-        row.nextEvent ? (
+        !row.nextEvent ? (
+          nextEventWords(render, row)
+        ) : (
           <span className="inline-flex items-center gap-2 whitespace-nowrap">
             <span>{asOfDate(row.nextEvent.date)}</span>
             <span title={row.nextEvent.label} className="max-w-[12rem] truncate">
               {row.nextEvent.label}
             </span>
           </span>
-        ) : null,
+        ),
       ),
     },
     {

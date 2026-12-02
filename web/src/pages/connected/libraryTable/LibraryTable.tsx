@@ -10,7 +10,8 @@ import { useScopedSnapshots } from "../libraryRows/rowSnapshot";
 import { changeSign, changeText, tone } from "../signal";
 import { libraryColumns, type LibraryCellRender } from "./columns";
 import { FigureTrace } from "./FigureTrace";
-import { GapMark } from "./GapMark";
+import { openName } from "./openName";
+import { NoteMark } from "./NoteMark";
 import { useGridKeys } from "./gridKeys";
 import { FIRST_MEASURE, readMeasured, sameMeasure, type Measured } from "./measure";
 import {
@@ -103,6 +104,9 @@ function groupFor(context: RenderContext, row: LibraryTableRow): IssuerGroup {
   return group;
 }
 
+/** The key `/coverage?issuer=` reads: the run's issuer key, else its folder (Q11); the group key without its prefix. */
+const bareKey = (groupKey: string) => groupKey.replace(/^(?:issuer|folder):/u, "");
+
 function OpenLinks({ row, group }: { row: LibraryTableRow; group: IssuerGroup }) {
   const linked = group.linked;
   return (
@@ -110,13 +114,15 @@ function OpenLinks({ row, group }: { row: LibraryTableRow; group: IssuerGroup })
       {linked && (
         <a
           href={reportPath(linked.id)}
-          aria-label={`Open ${row.issuer}`}
+          aria-label={openName(row.issuer, group)}
           className={textLinkClass()}
         >
           <span data-text>Open</span>
         </a>
       )}
-      <TextLink href={`/coverage?issuer=${encodeURIComponent(row.id)}`}>View in Coverage</TextLink>
+      <TextLink href={`/coverage?issuer=${encodeURIComponent(bareKey(row.id))}`}>
+        View in Coverage
+      </TextLink>
     </span>
   );
 }
@@ -136,23 +142,44 @@ function cellRender(
         onClick={() => {
           context.toggleRow(display.row.id);
         }}
-        className="size-6 cursor-pointer rounded-ds-xs text-text-tertiary outline-focus-ring focus-visible:outline-2"
+        className="size-8 cursor-pointer rounded-ds-xs text-text-tertiary outline-focus-ring focus-visible:outline-2"
       >
         <span aria-hidden="true">{display.expanded ? "▾" : "▸"}</span>
       </button>
     ),
     open: (row) => <OpenLinks row={row} group={groupFor(context, row)} />,
-    trace: (figure, row) => (
-      <FigureTrace
-        catalogue={groupFor(context, row).newest}
-        load={load}
-        metricKey={figure.key}
-        name={FIGURE_NAMES[figure.key] ?? figure.key}
-        issuer={row.issuer}
+    trace: (figure, row) =>
+      figure.key === "secured_leverage" ? (
+        // The reply carries no source line for Secured lev yet (O-19, proposed words).
+        <NoteMark
+          state="note"
+          label={`Show sources for Secured lev, ${row.issuer}`}
+          text="Source line not carried yet"
+        />
+      ) : (
+        <FigureTrace
+          catalogue={groupFor(context, row).newest}
+          load={load}
+          metricKey={figure.key}
+          name={FIGURE_NAMES[figure.key] ?? figure.key}
+          issuer={row.issuer}
+        />
+      ),
+    gap: (row, field, reason) => (
+      <NoteMark
+        state="gap"
+        dash
+        label={`${row.issuer} ${GAP_FIELDS[field] ?? field}: gap`}
+        text={reason}
       />
     ),
-    gap: (row, field, reason) => (
-      <GapMark name={`${row.issuer} ${GAP_FIELDS[field] ?? field}`} reason={reason} />
+    unreadable: (row) => (
+      <NoteMark
+        state="note"
+        dash
+        label={`${row.issuer} next event: not read`}
+        text="The Calendar could not read the event rows."
+      />
     ),
   };
 }
@@ -274,8 +301,17 @@ export function LibraryTable({
     };
     fit();
     window.addEventListener("resize", fit);
+    // Anything drawn above the box (the notice, the filter bar as it wraps) moves its top.
+    const resizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
+    for (
+      let above = box.current?.previousElementSibling;
+      above;
+      above = above.previousElementSibling
+    )
+      resizes?.observe(above);
     return () => {
       window.removeEventListener("resize", fit);
+      resizes?.disconnect();
     };
   }, []);
 
@@ -315,7 +351,10 @@ export function LibraryTable({
       aria-label="Library"
       // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
       tabIndex={0}
-      style={{ height: boxHeight }}
+      style={{
+        height: boxHeight,
+        ...(measured.pinned > 0 ? { scrollPaddingLeft: measured.pinned } : {}),
+      }}
       // Scroll anchoring would move scrollTop when the spacers change; the window owns it.
       // The clean sheet sets every table row to its density height (`.cs-main table tr`); an issuer row is 36 px (§1.4).
       className="overflow-auto outline-focus-ring focus-visible:outline-2 [&_tr.group]:h-9! [overflow-anchor:none]"

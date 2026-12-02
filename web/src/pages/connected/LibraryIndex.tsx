@@ -7,7 +7,7 @@ import { CleanEmptyState, CleanErrorState } from "../../clean-sheet/Limitations"
 import { useCanStart } from "./startAction";
 import { getLibraryIndex } from "./publishedReport";
 import { isUnreachable } from "./useResource";
-import { groupIssuers } from "./libraryRows/group";
+import { groupIssuers, libraryChoices } from "./libraryRows/group";
 import { filtersFromAddress, writeFiltersToAddress } from "./libraryTable/address";
 import { libraryDesk, libraryTableRows, type LibraryReply } from "./libraryTable/adapter";
 import { LibraryFilterBar } from "./libraryTable/LibraryFilterBar";
@@ -19,6 +19,7 @@ import {
   type LibraryFilters,
 } from "./libraryTable/model";
 import { libraryQuickItems } from "./libraryTable/quickItems";
+import { withSearchText } from "./libraryTable/searchText";
 
 /** How reading the library failed: the request never arrived, or the service could not give it. */
 type Problem = "unreachable" | "failed";
@@ -131,10 +132,30 @@ function LibraryBody({ index }: { index: LibraryReply }) {
   }, [filters]);
 
   const groups = useMemo(() => groupIssuers(index), [index]);
-  const groupOf = useMemo(() => new Map(groups.map((group) => [group.key, group])), [groups]);
+  // A chosen pathway changes which run draws for each issuer, so the groups and rows follow it;
+  // the other filters' choices, and the pathway options, come from every run.
+  const pathway = filters.pathway ?? "all";
+  const drawnGroups = useMemo(
+    () => (pathway === "all" ? groups : groupIssuers(index, pathway)),
+    [index, groups, pathway],
+  );
+  const groupOf = useMemo(
+    () => new Map(drawnGroups.map((group) => [group.key, group])),
+    [drawnGroups],
+  );
   const allRows = useMemo(() => libraryTableRows(index), [index]);
-  const choices = useMemo(() => libraryFilterChoices(allRows), [allRows]);
-  const rows = useMemo(() => filterLibraryRows(allRows, filters), [allRows, filters]);
+  const drawnRows = useMemo(
+    () => withSearchText(pathway === "all" ? allRows : libraryTableRows(index, pathway), groupOf),
+    [index, allRows, pathway, groupOf],
+  );
+  const choices = useMemo(
+    () => ({ ...libraryFilterChoices(allRows), pathway: libraryChoices(index).pathways }),
+    [allRows, index],
+  );
+  const rows = useMemo(
+    () => filterLibraryRows(drawnRows, { ...filters, pathway: null }),
+    [drawnRows, filters],
+  );
   useRegisterQuickItems(useMemo(() => libraryQuickItems(groups), [groups]));
 
   const hasFilters = JSON.stringify(filters) !== JSON.stringify(NO_LIBRARY_FILTERS);

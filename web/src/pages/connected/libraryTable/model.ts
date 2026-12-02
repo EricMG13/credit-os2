@@ -58,6 +58,8 @@ export type LibraryTableRow = {
   stale?: boolean;
   /** Fields the reply holds no figure for, with the reason it wrote. */
   gaps?: { field: string; reason: string }[];
+  /** More text the search reads: the drawn run's as-of date as written and in the long form, every run's ticker. */
+  searchText?: readonly string[];
 };
 
 export type LibrarySortColumn =
@@ -237,7 +239,15 @@ export function sortLibraryRows(
 
 function matchesQuery(row: LibraryTableRow, query: string): boolean {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const haystack = [row.issuer, row.sectorL1, row.sectorL2, row.pathway, row.period, row.rating]
+  const haystack = [
+    row.issuer,
+    row.sectorL1,
+    row.sectorL2,
+    row.pathway,
+    row.period,
+    row.rating,
+    ...(row.searchText ?? []),
+  ]
     .filter((field): field is string => field !== null)
     .map((field) => field.toLowerCase());
   return words.every((word) => haystack.some((field) => field.includes(word)));

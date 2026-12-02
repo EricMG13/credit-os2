@@ -1,4 +1,5 @@
-import type { ReactElement } from "react";
+import { useRef, type ReactElement } from "react";
+import { TraceButton } from "@/pages/library/parts/TraceControl";
 import type { CatalogueRun } from "../publishedReport";
 import { useFigureTrace } from "../libraryRows/figureTrace";
 import type { LoadSnapshot } from "../libraryRows/rowSnapshot";
@@ -20,10 +21,18 @@ export function FigureTrace({
   name: string;
   issuer: string;
 }): ReactElement {
-  const { button, notes } = useFigureTrace(catalogue, load);
+  const { request, triggerRef, notes } = useFigureTrace(catalogue, load);
+  const host = useRef<HTMLSpanElement>(null);
   return (
-    <span className="relative -my-1 flex">
-      {button(metricKey, name, issuer)}
+    <span ref={host} className="relative flex">
+      <TraceButton
+        label={`Show sources for ${name}, ${issuer}`}
+        labelWithState={false}
+        open={() => {
+          triggerRef.current = host.current?.querySelector("button") ?? null;
+          void request(metricKey, name);
+        }}
+      />
       <span className="absolute top-full right-0 z-10 w-72 rounded-ds-sm bg-surface-card shadow-lg empty:hidden">
         {notes}
       </span>
