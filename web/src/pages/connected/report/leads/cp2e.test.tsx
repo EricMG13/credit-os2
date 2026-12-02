@@ -142,7 +142,7 @@ it("draws hedged against unhedged floating-rate debt as one bar of the two state
     /Hedged floating-rate debt USD 3,400 million.*Unhedged floating-rate debt USD 5,789 million/,
   );
   expect(within(figure).getByText("$3,400m")).toBeInTheDocument();
-  expect(within(figure).getByText("$5,789m")).toBeInTheDocument();
+  expect(within(figure).getByText(/^\$5,789m/)).toBeInTheDocument(); // G-14: the written share follows it
   const hedged = figure.querySelector('[data-segment="hedged"]');
   // 3,400 of 9,189, worked by hand: 37.0008% of the bar.
   expect(parseFloat((hedged as HTMLElement).style.width)).toBeCloseTo(37.0008, 3);
@@ -179,15 +179,13 @@ it("states the foreign-share gap, lists the hedge terms without sources and the 
   // Ruling vii: no note on what a run would need.
   expect(screen.queryByText(/supplied at run start/)).toBeNull();
   const terms = regionNamed("Hedge terms"); // G-6
-  // The terms sit behind a closed disclosure, in a named scroll region the keyboard can reach.
-  const disclosure = terms.querySelector("details");
-  expect(disclosure).not.toHaveAttribute("open");
-  fireEvent.click(within(terms).getByText("Show the hedge terms"));
-  const region = within(terms).getByRole("region", { name: "Hedge terms table" });
-  expect(region).toHaveAttribute("tabindex", "0");
+  // G-14 (O-11): the terms are always open as a table, no disclosure to press.
+  expect(terms.querySelector("details")).toBeNull(); // G-14
   expect(
-    within(region).getAllByRole("cell", { name: "Three-month SOFR floor 2.00%; ceiling 3.50%" }),
-  ).toHaveLength(2);
+    within(within(terms).getByRole("grid", { name: "Hedge terms" })).getAllByRole("gridcell", {
+      name: "Three-month SOFR floor 2.00%; ceiling 3.50%",
+    }),
+  ).toHaveLength(2); // G-14
   expect(within(terms).queryByText(/tdg-20240930/)).toBeNull();
   // The hedge dates take their own row, after the hedged split.
   const lane = regionNamed("Hedge dates"); // G-6
@@ -208,9 +206,8 @@ it("states the foreign-share gap, lists the hedge terms without sources and the 
 it("reads the hedge register by id where the canonical title does not match (h4)", () => {
   render(macroPage(h4()));
   const terms = regionNamed("Hedge terms"); // G-6
-  fireEvent.click(within(terms).getByText("Show the hedge terms"));
   expect(
-    within(terms).getByRole("cell", { name: "Three-month Term SOFR cap 1.25%" }),
+    within(terms).getByRole("gridcell", { name: "Three-month Term SOFR cap 1.25%" }), // G-14: always open
   ).toBeVisible();
 });
 
@@ -218,9 +215,8 @@ it("draws the rate-shock grid first when the handoff carries it, its two steps a
   render(macroPage(proof()));
   const tile = regionNamed("Rate sensitivity"); // G-6
   expect(tile.className).toMatch(/lg:col-span-12/);
-  // Review 3, P9: two steps are a figure in words, not a two-bar chart.
-  expect(within(tile).queryByRole("img")).toBeNull();
-  const figure = within(tile).getByRole("list", { name: "Added annual interest by rate shock" });
+  // G-14: grouped bars per shock, before and after hedges, the change as a badge.
+  const figure = within(tile).getByRole("list", { name: /^Added annual interest by rate shock/ });
   const [first, second] = within(figure).getAllByRole("listitem");
   if (!first || !second) throw new Error("rate steps missing");
   expect(within(first).getByText("+100 bp")).toBeVisible();
@@ -230,18 +226,18 @@ it("draws the rate-shock grid first when the handoff carries it, its two steps a
   expect(within(second).getByText("+200 bp")).toBeVisible();
   expect(within(second).getByText("$16m")).toBeVisible();
   expect(within(tile).getByRole("heading")).toHaveTextContent(/^Rate sensitivity$/);
-  expect(within(second).getByText("–")).toHaveAttribute("aria-label", "Value not available");
+  expect(within(second).queryByRole("img")).toBeNull(); // G-14: no badge without an after figure
   expect(within(second).getByRole("link", { name: "Source for +200 bp" })).toHaveAttribute(
     "href",
     expect.stringContaining("#evidence/"),
   );
-  expect(within(figure).queryByText("No hedge sensitivity retained")).toBeNull();
+  expect(within(second).getByText("No hedge sensitivity retained")).toBeVisible(); // G-14
   expectOrder(["All-in cover", "Foreign-currency share", "Macro and hedging view"]); // G-6
   // proof T2F.4 writes "USD 300m" / "USD 500m": read as written, one bar of the two.
   const hedge = regionNamed(TITLES[1]); // G-6
   const bar = within(hedge).getByRole("img");
   expect(within(bar).getByText("$300m")).toBeInTheDocument();
-  expect(within(bar).getByText("$500m")).toBeInTheDocument();
+  expect(within(bar).getByText(/^\$500m/)).toBeInTheDocument(); // G-14: · 62.5% follows
   expect(regionNamed("Hedge terms")).toBeVisible(); // G-6
 });
 

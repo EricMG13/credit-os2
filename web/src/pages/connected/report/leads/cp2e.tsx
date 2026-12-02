@@ -15,7 +15,10 @@ import {
   retainedRate,
   RateLadderTile,
   RetainedCoverTile,
+  WrittenFigureTile,
 } from "../MacroSensitivity";
+import type { Cell } from "../overview/figureData";
+import { allInCover, currencyShare, hedgeSplit, hedgeTerms } from "./rateShockData";
 import { Key } from "../overview/figureParts";
 import { Figure } from "../overview/Tile";
 import { withDraws } from "./draws";
@@ -223,7 +226,16 @@ function sensitivityTable(entry: OutputEntry) {
 const HEDGED = "Hedged and unhedged floating-rate debt";
 
 /** T2F.4's hedged and unhedged floating-rate debt: one bar of the two stated amounts. */
-function HedgedTile({ table, href }: { table: Table; href: Href }) {
+function HedgedTile({
+  table,
+  unhedgedShare,
+  href,
+}: {
+  table: Table;
+  /** The share the handoff writes for unhedged debt ("62.50%"), or null; no hedged share is drawn. */
+  unhedgedShare: Cell | null;
+  href: Href;
+}) {
   const metric = uniqueColumnOf(table, "Metric");
   const amount = uniqueColumnOf(table, "Amount");
   const row = (name: string) => {
@@ -273,6 +285,9 @@ function HedgedTile({ table, href }: { table: Table; href: Href }) {
         table={writtenTable(sourceOf(table), href)}
       />
     );
+  const written =
+    unhedgedShare === null ? null : /^(\d+(?:\.\d+)?)%$/.exec(unhedgedShare.text.trim());
+  const shareText = written?.[1] ? displayNumber(written[1], "%") : null;
   const rows = [
     hedged,
     unhedged,
@@ -319,6 +334,7 @@ function HedgedTile({ table, href }: { table: Table; href: Href }) {
               <span className="text-small text-text-secondary">Unhedged</span>
               <span className="text-small text-text-primary tabular-nums">
                 {compactMoney(unhedged.value)}
+                {shareText && ` · ${shareText}`}
               </span>
             </span>
           </div>
@@ -381,7 +397,15 @@ const slots: readonly ModuleSlot[] = [
     read: (lead) => {
       const table = registerTable(lead.entry, "T2F.4", ["Metric", "Amount"]);
       return table?.rows.length
-        ? sourcedTile(lead, [table.line], <HedgedTile table={table} href={leadHref(lead)} />)
+        ? sourcedTile(
+            lead,
+            [table.line],
+            <HedgedTile
+              table={table}
+              unhedgedShare={hedgeSplit(lead.entry)?.unhedgedShare ?? null}
+              href={leadHref(lead)}
+            />,
+          )
         : null;
     },
   },
@@ -394,11 +418,24 @@ const slots: readonly ModuleSlot[] = [
       const value = macroShockTable(lead.entry, "rate")?.rows.length
         ? null
         : retainedRate(lead.entry);
-      return value
+      if (value)
+        return sourcedTile(
+          lead,
+          [],
+          <RetainedCoverTile retained={value} href={leadHref(lead)} span={12} />,
+        );
+      // G-14: a card only when the handoff writes the figure; otherwise the unfilled-slot path.
+      const written = allInCover(lead.entry);
+      return written
         ? sourcedTile(
             lead,
             [],
-            <RetainedCoverTile retained={value} href={leadHref(lead)} span={12} />,
+            <WrittenFigureTile
+              title="All-in cover"
+              figure={written}
+              href={leadHref(lead)}
+              span={12}
+            />,
           )
         : null;
     },
@@ -430,6 +467,20 @@ const slots: readonly ModuleSlot[] = [
     title: "Foreign-currency share",
     label: "Currency share",
     read: (lead) => {
+      // G-14: a figure card only when the handoff writes the figure. Without one, the module's own
+      // limitation on foreign currency stays as the gap card; with neither, the unfilled-slot path.
+      const written = currencyShare(lead.entry);
+      if (written)
+        return sourcedTile(
+          lead,
+          [],
+          <WrittenFigureTile
+            title="Foreign-currency share"
+            figure={written}
+            href={leadHref(lead)}
+            span={12}
+          />,
+        );
       const gap = foreignGap(lead.entry);
       return gap
         ? {
@@ -455,7 +506,13 @@ const slots: readonly ModuleSlot[] = [
         ? sourcedTile(
             lead,
             [hedges?.line, fxExposure?.line],
-            <HedgeTermsTile hedges={hedges} exposures={fxExposure} href={leadHref(lead)} />,
+            <HedgeTermsTile
+              hedges={hedges}
+              terms={hedgeTerms(lead.entry)}
+              currency={macroCurrency(lead.entry)}
+              exposures={fxExposure}
+              href={leadHref(lead)}
+            />,
           )
         : null;
     },
