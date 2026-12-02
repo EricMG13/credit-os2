@@ -45,10 +45,10 @@ export function readMargins({ entry }: Pick<LeadProps, "entry">, kind: PeriodKin
       ? period.kind === "annual" && isReported(period.label)
       : periodKinds([{ label: period.label }])[0] === kind && isReported(period.label),
   );
-  // The annual view keeps one form (FY, not a bare year); a chosen kind keeps every column of it.
+  // One form (FY, not a bare year) except for quarters, which keep every column of the kind.
   const form = annual.at(-1)?.period.form;
   const columns = (
-    kind === null ? annual.filter(({ period }) => period.form === form) : annual
+    kind === "Quarter" ? annual : annual.filter(({ period }) => period.form === form)
   ).slice(-2);
   if (!columns.length) return null;
   const periods = columns.map(({ period }) => period.cell ?? period.label);

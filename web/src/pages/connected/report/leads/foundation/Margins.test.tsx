@@ -155,13 +155,12 @@ it("FY and LTM stay year on year, one kind each", () => {
   expect(ltm?.rows[0]?.exact).toBeNull();
 });
 
-it("S3-T9b: a chosen FY keeps one period form, as the annual view does", () => {
+it("S3-T9b: a chosen FY keeps the latest period form only, as the annual view does", () => {
   const input = withMargins(
     [...KPI, "FY2023", "FY2024", "CY2024"],
     [["Margin", "Gross margin", "40.00%", "60.00%", "61.00%"]],
   );
   const fy = readMargins({ entry: input }, "FY");
-  const forms = new Set(fy?.periods.map((label) => label.slice(0, 2)));
-  expect(forms.size).toBe(1);
-  expect(fy?.periods).toHaveLength(2);
+  // The latest column is CY2024, so its form is the one kept: FY2023 and FY2024 are not set beside it.
+  expect(fy?.periods).toEqual(["CY2024"]);
 });
