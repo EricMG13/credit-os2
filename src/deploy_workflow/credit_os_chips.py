@@ -592,9 +592,10 @@ def source_bytes(path: Path) -> tuple[bytes | None, str | None, str | None]:
     # Imported here: library_index imports this module at load.
     from deploy_workflow import library_index
     from deploy_workflow.credit_os.source import UnreadableFile, regular_chunks
+    from deploy_workflow.credit_os.store import linked
 
     try:
-        if path.parent.is_symlink():  # A linked folder resolves every name outside the run.
+        if linked(path.parent):  # A linked folder resolves every name outside the run.
             raise UnreadableFile("a link")
         raw = b"".join(regular_chunks(path, follow=False, limit=library_index.MAX_FILE_BYTES))
     except FileNotFoundError:

@@ -86,3 +86,22 @@ def test_size_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path.write_bytes(b"x" * 16)
     assert source_bytes(path)[0] == b"x" * 16
     assert credit_os_chips.source_bytes is source_bytes
+
+
+def test_junction_folder_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows junction semantics: the OS follows it, is_symlink() is False, is_junction() True."""
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "a.md").write_bytes(b"OUTSIDE-SECRET")
+    run = tmp_path / "run"
+    run.mkdir()
+    junction = run / "source-text"
+    junction.symlink_to(outside, target_is_directory=True)
+    real_is_symlink = Path.is_symlink
+    monkeypatch.setattr(
+        Path, "is_symlink", lambda self: False if self == junction else real_is_symlink(self)
+    )
+    monkeypatch.setattr(Path, "is_junction", lambda self: self == junction, raising=False)
+    result = source_bytes(junction / "a.md")
+    assert result == (None, None, "source text unreadable: a link")
+    assert b"OUTSIDE-SECRET" not in repr(result).encode()
