@@ -1,0 +1,20 @@
+"""credit_os_catalogue.cells keeps the backslash of an escaped pipe; the delivery's table_cells
+(handoff_delivery) drops it, so one table cell reads two ways across the owned files."""
+import sys
+
+from deploy_workflow.credit_os_catalogue import handoff_metrics
+from deploy_workflow.handoff_delivery import table_cells
+
+BASIS = "Net of cash \\| gross of leases"
+row = f"| FY2025 | 4.2 | x | {BASIS} |"
+text = (
+    "### Chart data: leverage\n\n"
+    "| Period | Total debt / EBITDA | Reporting unit | Basis and limitation |\n"
+    "|---|---|---|---|\n" + row + "\n"
+)
+delivered = table_cells(1, row)[3]
+metrics = handoff_metrics("h", {"path": "p", "sha256": "0" * 64}, text, {}, [])
+got = metrics["leverage"]["basis"]
+print("delivery reads basis :", repr(delivered))
+print("catalogue reads basis:", repr(got))
+sys.exit(0 if got == delivered else 1)

@@ -1,0 +1,25 @@
+"""credit_os_catalogue.summary_fields (library run summary; the inbox card's `_lead` calls it "the
+bottom line the library's Overview leads with") disagrees with the ruling's lead rule and with
+changes.lead_module's exclusions.
+
+Oracle: docs/rulings/2026-11-11-reader-and-issuer-report.md decision 6 and H5 item 1: the lead is
+CP-6's Bottom line when CP-6 ran and is assessable, else CP-2, else (earnings_update) CP-1B."""
+import sys
+
+from deploy_workflow.credit_os_catalogue import summary_fields
+
+
+def module(code):
+    return {"id": code, "summary": {"bottom_line": f"{code} says", "limitation": f"{code} limit"}}
+
+
+failed = False
+cases = {
+    "CP-2 and CP-6 both ran": (["CP-0", "CP-1", "CP-2", "CP-6"], "CP-6 says"),
+    "earnings update, no CP-2/CP-6": (["CP-0", "CP-1", "CP-1B", "CP-DR", "CP-5"], "CP-1B says"),
+}
+for label, (codes, expected) in cases.items():
+    got = summary_fields({"modules": [module(c) for c in codes]})[0]
+    print(f"{label}: actual {got!r} expected {expected!r}")
+    failed |= got != expected
+sys.exit(1 if failed else 0)

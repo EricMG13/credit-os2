@@ -1,0 +1,34 @@
+"""A deeply nested requests/<module>/<fp>/<n>.method-checks.json ends the whole publication.
+
+Expected: an unreadable script-check record is named in issues and the build goes on (the existing
+test `test_an_unreadable_script_check_record_is_named_and_does_not_stop_the_build` states this for
+non-JSON text). Actual at defect: RecursionError escapes credit_os.evidence.run_json (strict_loads)
+through update_library.update_library. The file is not hash-pinned by any delivery record.
+"""
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "src")]
+from library_fixtures import make_run, method  # noqa: E402
+
+import deploy_workflow.library_index as li  # noqa: E402
+from deploy_workflow import update_library  # noqa: E402
+
+li.current_method = lambda: method()
+ws = Path(tempfile.mkdtemp(prefix="qf-host-checks-"))
+run = make_run(ws, "run-a")
+folder = run / "requests" / "CP-1" / ("f" * 64)
+folder.mkdir(parents=True, exist_ok=True)
+(folder / "1.method-checks.json").write_text("[" * 100_000 + "]" * 100_000, encoding="utf-8")
+try:
+    listed = [r["id"] for r in update_library.update_library(ws).runs]
+    outcome = f"published, listed {listed}"
+    ok = listed == ["run-a"]
+except BaseException as error:
+    outcome = f"{type(error).__name__} escaped update_library.update_library"
+    ok = False
+print("expected: published, run-a listed, the record named in issues")
+print("actual:  ", outcome)
+sys.exit(0 if ok else 1)
