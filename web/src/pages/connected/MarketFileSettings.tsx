@@ -282,11 +282,20 @@ function Tabs({ status }: { status: Status }) {
 }
 
 /** One row per tab the reader read, filled from the stored mapping; a stored tab not read stays. */
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** A tab title as the backend compares it: trimmed and case-folded. */
+const fold = (tab: string) => tab.trim().toLowerCase();
+
 function mappingRows(status: Status): Mapping[] {
-  const stored = new Map(status.mapping.map((row) => [row.tab, row]));
+  const stored = new Map(status.mapping.map((row) => [fold(row.tab), row]));
   const read = status.tabs.map((item) => item.tab);
-  const rows = read.map((tab) => stored.get(tab) ?? { tab, l1: "", l2: "" });
-  return [...rows, ...status.mapping.filter((row) => !read.includes(row.tab))];
+  const readFolded = new Set(read.map(fold));
+  const rows = read.map((tab) => {
+    const found = stored.get(fold(tab));
+    return found ? { ...found, tab } : { tab, l1: "", l2: "" };
+  });
+  return [...rows, ...status.mapping.filter((row) => !readFolded.has(fold(row.tab)))];
 }
 
 function MappingTable({
@@ -297,7 +306,7 @@ function MappingTable({
 }: {
   status: Status;
   mapping: Mapping[];
-  setMapping: (mapping: Mapping[]) => void;
+  setMapping: Dispatch<SetStateAction<Mapping[]>>;
   sync: Sync;
 }) {
   const { pending, message, error, run } = useAdminAction(sync);
@@ -327,26 +336,40 @@ function MappingTable({
       key: "l2",
       header: "L2 group",
       cell: (row) => (
-        <SelectMenu
-          label={`${row.tab} L2`}
-          labelHidden
-          options={
-            row.l1
-              ? (status.bics[row.l1] ?? []).map((name) => ({ value: name, label: name }))
-              : // SelectMenu draws nothing without options; PROPOSED copy (C-S4-T7-M1).
-                [{ value: "", label: "Choose an L1 sector first" }]
-          }
-          disabled={!row.l1}
-          value={row.l2 || null}
-          onChange={(value) => {
-            change(row.tab, { l2: value });
-          }}
-        />
+        <div className="flex items-center gap-2">
+          <SelectMenu
+            label={`${row.tab} L2`}
+            labelHidden
+            options={
+              row.l1
+                ? (status.bics[row.l1] ?? []).map((name) => ({ value: name, label: name }))
+                : // SelectMenu draws nothing without options, so the disabled control keeps one.
+                  [{ value: "", label: "Choose an L1 sector first" }]
+            }
+            disabled={!row.l1}
+            value={row.l2 || null}
+            onChange={(value) => {
+              change(row.tab, { l2: value });
+            }}
+          />
+          {!row.l1 && (
+            // The kit select has no placeholder prop and shows "Select" when disabled and empty.
+            // PROPOSED copy (C-S4-T7-M1): not yet ruled by the owner.
+            <span className="text-small text-text-secondary">Choose an L1 sector first</span>
+          )}
+        </div>
       ),
     },
   ];
-  const done = mapping.filter((row) => row.l1 !== "" && row.l2 !== "");
-  const incomplete = mapping.filter((row) => row.l1 === "" || row.l2 === "");
+  const complete = (row: Mapping) => row.l1 !== "" && row.l2 !== "";
+  const storedFor = (tab: string) => status.mapping.find((row) => fold(row.tab) === fold(tab));
+  // The backend replaces the whole mapping, so an incomplete row keeps its stored pair.
+  const done = mapping.flatMap((row) => {
+    const use = complete(row) ? row : storedFor(row.tab);
+    return use ? [use] : [];
+  });
+  const kept = mapping.filter((row) => !complete(row) && storedFor(row.tab));
+  const unsaved = mapping.filter((row) => !complete(row) && !storedFor(row.tab));
   return (
     <div className="grid gap-2">
       <h3 className={HEADING}>Tab sector mapping</h3>
@@ -368,17 +391,26 @@ function MappingTable({
               postJson({ action: "mapping", mapping: done }),
               "Tab sector mapping saved.",
             ).then((updated) => {
-              if (updated) setMapping(mappingRows(updated));
+              // Rows edited while the save was pending are kept, as `sync.apply` keeps them.
+              if (updated)
+                setMapping((rows) => (same(rows, mapping) ? mappingRows(updated) : rows));
             });
           }}
         >
           {pending === "mapping" ? "Saving…" : "Save mapping"}
         </Button>
-        {incomplete.length > 0 && (
+        {kept.length > 0 && (
+          <span className="text-small text-text-secondary">
+            {/* PROPOSED copy (C-S4-T7-M1): not yet ruled by the owner. */}
+            Keeps its saved sector until both an L1 sector and an L2 group are chosen:{" "}
+            {kept.map((row) => row.tab).join(", ")}.
+          </span>
+        )}
+        {unsaved.length > 0 && (
           <span className="text-small text-text-secondary">
             {/* PROPOSED copy (C-S4-T7-M1): not yet ruled by the owner. */}
             Not saved until both an L1 sector and an L2 group are chosen:{" "}
-            {incomplete.map((row) => row.tab).join(", ")}.
+            {unsaved.map((row) => row.tab).join(", ")}.
           </span>
         )}
         <Feedback message={message} error={error} />
@@ -397,7 +429,7 @@ function AliasEditor({
 }: {
   status: Status;
   aliases: Alias[];
-  setAliases: (aliases: Alias[]) => void;
+  setAliases: Dispatch<SetStateAction<Alias[]>>;
   sync: Sync;
 }) {
   const { pending, message, error, run } = useAdminAction(sync);
@@ -411,29 +443,36 @@ function AliasEditor({
       {aliases.length > 0 && (
         <ul className="grid gap-2">
           {aliases.map((row, index) => (
-            <li key={index} className="flex flex-wrap items-center gap-3">
-              <input
-                className={`${FIELD} flex-1`}
-                aria-label={`Issuer name, alias ${String(index + 1)}`}
-                type="text"
-                autoComplete="off"
-                spellCheck={false}
-                value={row.name}
-                onChange={(event) => {
-                  change(index, { name: event.currentTarget.value });
-                }}
-              />
-              <input
-                className={`${FIELD} flex-1`}
-                aria-label={`Borrower name, alias ${String(index + 1)}`}
-                type="text"
-                autoComplete="off"
-                spellCheck={false}
-                value={row.borrower_name}
-                onChange={(event) => {
-                  change(index, { borrower_name: event.currentTarget.value });
-                }}
-              />
+            <li key={index} className="flex flex-wrap items-end gap-3">
+              {/* Visible labels; the inputs keep their indexed accessible names. */}
+              <label className={`${LABEL} flex-1`}>
+                Issuer name
+                <input
+                  className={FIELD}
+                  aria-label={`Issuer name, alias ${String(index + 1)}`}
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={row.name}
+                  onChange={(event) => {
+                    change(index, { name: event.currentTarget.value });
+                  }}
+                />
+              </label>
+              <label className={`${LABEL} flex-1`}>
+                Borrower name in the RV book
+                <input
+                  className={FIELD}
+                  aria-label={`Borrower name, alias ${String(index + 1)}`}
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={row.borrower_name}
+                  onChange={(event) => {
+                    change(index, { borrower_name: event.currentTarget.value });
+                  }}
+                />
+              </label>
               <Button
                 type="button"
                 size="sm"
@@ -471,7 +510,8 @@ function AliasEditor({
                 postJson({ action: "aliases", aliases }),
                 "Name aliases saved.",
               ).then((updated) => {
-                if (updated) setAliases(updated.aliases);
+                // Rows edited while the save was pending are kept, as `sync.apply` keeps them.
+                if (updated) setAliases((rows) => (same(rows, aliases) ? updated.aliases : rows));
               });
             }}
           >
@@ -878,8 +918,6 @@ function SettingsForm({ status, sync }: { status: Status; sync: Sync }) {
     </form>
   );
 }
-
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 function MarketForm({ initial }: { initial: Status }) {
   const [status, setStatus] = useState(initial);
