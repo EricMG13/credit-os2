@@ -1,0 +1,13 @@
+"""CP-2H phrase_issues: core rating-call/probability phrases bypassed by double space, NBSP, ZWSP."""
+import sys
+from deploy_workflow.owners import cp2h
+
+bad = []
+for t in ["the issuer will  be downgraded", "the issuer will\nbe downgraded",
+          "the issuer will be down​graded", "we rate it", "expected value", "shadow​rating"]:
+    n = len(cp2h.phrase_issues("p", t))
+    print(repr(t), n)
+    if n == 0:
+        bad.append(t)
+print("accepted prohibited:", len(bad))
+sys.exit(1 if bad else 0)

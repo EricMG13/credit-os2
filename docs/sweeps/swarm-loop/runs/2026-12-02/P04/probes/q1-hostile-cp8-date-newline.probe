@@ -1,0 +1,7 @@
+"""CP-8 parse_date: `$` lets a trailing newline through, while a trailing space is refused."""
+import sys
+from deploy_workflow.owners import cp8
+
+a, b = cp8.parse_date("March 5, 2024 "), cp8.parse_date("March 5, 2024\n")
+print("space:", a, "newline:", b)
+sys.exit(1 if b is not None else 0)

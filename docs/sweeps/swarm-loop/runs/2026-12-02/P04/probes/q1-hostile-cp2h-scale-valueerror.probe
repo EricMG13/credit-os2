@@ -1,0 +1,18 @@
+"""CP-2H parse_ratings promises SourceIssue for every breach; a 5000-digit scale position raises bare ValueError."""
+import sys
+from deploy_workflow.owners import cp2h
+
+m = next(iter(cp2h.METRICS))
+pages = [
+    f"{cp2h.REGISTER_HEADER}\nAlder Ratings  Senior notes  BB  Stable  2025-03-01",
+    f"{cp2h.SCALE_HEADER}\n1  BB  Ba2\n" + "9" * 5000 + "  B  B1",
+    f"{cp2h.TERMS_HEADER}\nAlder Ratings  Downgrade  {m}  Above  4.50x",
+]
+try:
+    cp2h.parse_ratings(pages)
+    print("parsed")
+except cp2h.SourceIssue as e:
+    print("SourceIssue (ok):", e)
+except Exception as e:
+    print("ESCAPED", type(e).__name__, str(e)[:80])
+    sys.exit(1)

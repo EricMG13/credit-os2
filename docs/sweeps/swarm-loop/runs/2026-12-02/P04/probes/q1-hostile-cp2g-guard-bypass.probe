@@ -1,0 +1,12 @@
+"""CP-2G _guard_issues: probability-weighting phrases and CP-1A kinds bypassed by Cf / spacing."""
+import sys
+from deploy_workflow.owners import cp2g
+
+bad = []
+for t in ["recom​mend over​weight", "probability​-weighted", "probability  weighted", "expected value"]:
+    r = cp2g._guard_issues("p", t)
+    print(repr(t), r)
+    if not r:
+        bad.append(t)
+print("accepted prohibited:", len(bad))
+sys.exit(1 if bad else 0)

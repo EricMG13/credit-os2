@@ -1,0 +1,5 @@
+import sys
+from deploy_workflow.owners import cp2g
+out = {len(h): cp2g.first_result(h) for h in ([], [False], [False, False])}
+print(out)
+sys.exit(1 if any(v.startswith("Not reached") for v in out.values()) else 0)

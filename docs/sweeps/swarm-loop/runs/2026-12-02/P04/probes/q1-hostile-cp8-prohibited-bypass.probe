@@ -1,0 +1,15 @@
+"""CP-8 _text: prohibited-conclusion guard is bypassed by whitespace variants and Cf characters."""
+import sys
+from deploy_workflow.owners import cp8
+
+c = object.__new__(cp8._Checker)
+bad = []
+for t in ["We should have sold", "We should  have sold", "We should\nhave sold",
+          "We should have sold", "recom­mend it", "recom​mend it", "over​weight"]:
+    c.found = []
+    c._text("x", t)
+    print(repr(t), c.found)
+    if not c.found:
+        bad.append(t)
+print("accepted prohibited:", len(bad))
+sys.exit(1 if bad else 0)

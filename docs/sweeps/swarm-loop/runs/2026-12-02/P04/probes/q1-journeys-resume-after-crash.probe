@@ -1,0 +1,64 @@
+"""Resume after a crash between a valid retained step and `finish`.
+
+`cp1a.submit_one_step` documents the contract: the same payload again finds the retained valid
+step and settles it. cp2g implements it; cp8.submit and cp2h.submit pass the payload to
+`Execution.submit_step` again, which refuses ("Submit the next module step in order").
+Exit 1 while cp8 or cp2h cannot resume.
+"""
+import sys, tempfile
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, "tests"); sys.path.insert(0, ".")
+import importlib
+from deploy_vii import execution as ex
+from deploy_vii.execution import Attempt, Execution, StepValidation, Input
+from deploy_workflow.owners import cp8, cp2h, cp2g
+
+fw = importlib.import_module("tests.test_financial_workflow")
+
+
+results = {}
+for core in (cp2g, cp2h, cp8):
+    with tempfile.TemporaryDirectory() as tmp:
+        store = Execution.create(Path(tmp) / "s", fw.make_pack(False))
+        snap = store.read()
+        inputs = (Input(input_id="prepared-pack", sha256=snap.pack_sha256),)
+        store._write(snap.model_copy(update={"attempts": (Attempt(ticket_id="t1", module_id=core.MODULE_ID, inputs=inputs, number=0),)}))
+        ok = StepValidation(output='{"x":1}')
+        norm = (lambda m, p: (p, ())) if core is not cp8 else None
+        class Crash(Exception): ...
+        def boom(*a, **k): raise Crash()
+        patches = [
+            mock.patch.object(ex, "current_inputs", lambda s, m: inputs),
+            mock.patch.object(core, "_validate_step", lambda s, p, a: ok),
+            mock.patch.object(core, "_candidate", lambda o, a: mock.Mock(model_dump_json=lambda: "{}")),
+        ]
+        if core is cp8:
+            patches.append(mock.patch.object(core.live_schema, "normalise", lambda m, p: (p, ())))
+        else:
+            patches.append(mock.patch.object(core, "normalise", lambda m, p: (p, ())))
+        for p in patches: p.start()
+        try:
+            payload = '{"a":1}'
+            first_store_finish = mock.patch.object(Execution, "finish", boom)
+            first_store_finish.start()
+            try:
+                core.submit(store, "t1", core.STEP_ID, payload, None)
+            except Crash:
+                pass
+            first_store_finish.stop()
+            done = []
+            def fin(self, ticket, *a, **k):
+                done.append(ticket); return "finished"
+            with mock.patch.object(Execution, "finish", fin):
+                try:
+                    core.submit(store, "t1", core.STEP_ID, payload, None)
+                    results[core.__name__] = "resumed" if done else "no finish"
+                except ValueError as e:
+                    results[core.__name__] = f"REFUSED: {e}"
+        finally:
+            for p in reversed(patches): p.stop()
+print(results)
+bad = [k for k, v in results.items() if v != "resumed"]
+sys.exit(1 if bad else 0)

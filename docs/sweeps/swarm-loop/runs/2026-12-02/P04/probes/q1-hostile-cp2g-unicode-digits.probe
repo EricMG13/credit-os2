@@ -1,0 +1,15 @@
+"""CP-2G number grammars use \\d: non-ASCII digits pass the schema and parse as a different-looking string."""
+import sys
+from pydantic import TypeAdapter, ValidationError
+from deploy_workflow.owners import cp2g
+
+bad = []
+for name, ann in (("growth", cp2g.Growth), ("share", cp2g.Share)):
+    for v in ("0.٥", "0.٥٥"):
+        try:
+            TypeAdapter(ann).validate_python(v)
+            print(name, repr(v), "ACCEPTED")
+            bad.append((name, v))
+        except ValidationError:
+            print(name, repr(v), "rejected")
+sys.exit(1 if bad else 0)

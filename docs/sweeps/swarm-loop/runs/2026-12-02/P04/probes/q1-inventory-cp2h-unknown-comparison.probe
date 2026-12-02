@@ -1,0 +1,12 @@
+import sys
+from decimal import Decimal
+from deploy_workflow.owners import cp2h
+refused = 0
+for fn, kw in ((cp2h.is_reached, {}), (cp2h.headroom, {"unit_class": "multiple"})):
+    try:
+        r = fn(comparison="Equal", metric=Decimal(2), threshold=Decimal(1), **kw)
+        print(fn.__name__, "accepted unknown comparison ->", r)
+    except ValueError as e:
+        refused += 1
+        print(fn.__name__, "refused", e)
+sys.exit(0 if refused == 2 else 1)
