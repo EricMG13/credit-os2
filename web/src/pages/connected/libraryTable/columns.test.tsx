@@ -71,6 +71,13 @@ describe("libraryColumns cells", () => {
     expect(open).toHaveBeenCalledWith(full);
   });
 
+  it("draws the Report cell without an empty period", () => {
+    const { columns } = setup();
+    const report = columns.find((c) => c.key === "report");
+    const out = text(report?.cell(issuerRow({ ...full, period: "" })));
+    expect(out).toBe("Full credit assessmentS");
+  });
+
   it("returns null for missing values and for runs rows", () => {
     const { columns } = setup();
     const bare = issuerRow({
