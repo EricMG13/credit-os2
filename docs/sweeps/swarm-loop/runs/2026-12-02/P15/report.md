@@ -107,3 +107,34 @@ Row-cap reading: the brief lists "40 register rows" under "ROUND, per kind"; thi
 - Unmeasured lead: o1lat's profile attributes about 17% of ingest (all stories matching) to `issuers.every()` reloading and decoding every issuer once per story (issuers.py:441). Nobody measured it as a candidate, so it stays unmeasured.
 - Evidence gaps: the HTTP handlers in `api_issuers` and `api_logos`, `digests run-due`, `market post` and `logos refresh` were not measured for latency; no browser measurement; one host only, with visible run-to-run drift.
 - Ledger lines: none (no optimization change).
+
+## Final tree (`2814041bf`; product code as at `cde5391bd`)
+
+| Check | Command | Exit | Result |
+|---|---|---|---|
+| Own + `tests/test_sweep_p15_*` | `timeout 300 uv run pytest -q -p no:cacheprovider -m "not live and not browser and not slow" <own> tests/test_sweep_p15_*.py` | 0 | 268 passed |
+| Importer tests | same markers, importer list | 0 | 1303 passed |
+| Code gate | `uv run python tools/quality_gate.py --checks code --base 930f567…` | 0 | 0 findings in 14 changed files, 647 lines in scope |
+| Import gate | `uv run python tools/quality_gate.py --checks imports` | 0 | 0 findings |
+| Security gate | `uv run python tools/quality_gate.py --checks security --base 930f567…` | 0 | 0 findings |
+| Repo rules | `timeout 300 uv run pytest -q -p no:cacheprovider tests/test_repo_rules.py` | 0 | 33 passed |
+| Fast suite, 6 shards | `PYTEST_SHARD_INDEX=0..5 PYTEST_SHARD_TOTAL=6 uv run pytest -q -p no:cacheprovider -m "not live and not browser and not slow" <known failures deselected> tests proof/test_launcher.py` (timeout 1500 per shard) | 0,1,1,0,1,1 | 15,988 passed, 14 skipped, 4 failed: shard 0 2606, shard 1 2680 + 1 failed, shard 2 2697 + 1 failed, shard 3 2613, shard 4 2628 + 1 failed, shard 5 2764 + 1 failed |
+| Protected paths | `git diff 930f567…HEAD -- docs/reuse .importlinter tests/known-failures.txt pyproject.toml uv.lock web/package-lock.json` | — | empty (0 lines) |
+| gitleaks | `bash tools/gitleaks_tracked.sh` | 127 | not available: `gitleaks` is not installed in this container; installing it would need a network fetch |
+| Probe regression | every RUN probe, `uv run python <probe>` | — | quality: Q-002 and Q-029 exit 0, the other 38 exit 1; refactoring: 9 fixed probes exit 0, 4 deferred exit 1; none exit 99 |
+
+The 4 fast-suite failures are platform-only (this container). None of them is a P15 file, and the branch diff touches no module they import:
+- `tests/test_update_library.py::test_update_library_preserves_prior_refusal_when_staging_cleanup_fails` and `::test_remove_folder_handles_symlinks_files_and_propagates_errors` expect a permission refusal. The container runs as root (uid 0), so the refusal never happens.
+- `tests/test_http_base.py::test_ipv6_uncompressed_bind_accepts_canonical_host_header` and `::test_ipv6_server_serves_requests_and_keeps_class_address_family_af_inet` fail with `OSError: [Errno 97] Address family not supported by protocol`, because the container has no IPv6.
+
+All four also fail when run from a worktree of the base `930f567`. That run used the main checkout's environment; the branch diff touches neither module, so the result stands.
+
+## Summary
+
+- **Quality — Blocked (round cap).** 27 valid findings in 4 rounds. 2 Medium fixed (Q-002 market year-1 isolation, Q-029 malformed logo address isolation). 18 Low and 7 Info open; 2 cross-section; 7 owner decisions.
+- **Refactoring — Clean.** 11 valid rows in 4 rounds. 7 fixed (R-001, R-004, R-006, R-008, R-009, R-010, R-011); 3 deferred cross-section to P16 (R-002, R-003, R-005); 1 deferred because its fix needs an edit of a read-only importer test (R-007). jscpd clones in owned files fell from 1 to 0, and ruff-gate findings from 2 to 0.
+- **Optimization — Clean, no accepted change.** 2 candidates measured in 1 round, 0 valid. O-001's statement count fell 94% with no time gain. O-002's peak heap fell 24% but its retained heap only 14.4%, under the 15% threshold.
+- Branch diff against the base: 9 owned product files and 5 new `tests/test_sweep_p15_*` files, plus RUN records. No dependency, ruling, `VERIFICATION.md`, answer-key or protected-path change. No live or paid call was made.
+- Wall-clock: start 2026-12-02T20:36:36Z, final records about 23:30Z (about 3 h of the 8 h limit). Register rows: quality 36, refactoring 11, optimization 2.
+
+Not verified: confidence-review, rewrite-tournament, `/sweep refactoring discover changed-update`, the mx-architect pre-merge review, `/code-review` and `/security-review` (coordinator steps at PR time; not run in this cloud section session); gitleaks (not installed); real-browser and Impeccable checks (no fixed row changes a display); live or paid model calls (forbidden); permission behaviour (root container) and IPv6 paths; race scenarios are simulated in one process; the latency of the HTTP handlers, `digests run-due`, `market post` and `logos refresh`; the cost of `issuers.every()` reloading every issuer once per story; the R-002, R-003 and R-005 fixes (P16) and the R-007 fix (read-only importer test); the GitHub reuse search (fixes inside existing code; `gh search` porcelain unavailable).
