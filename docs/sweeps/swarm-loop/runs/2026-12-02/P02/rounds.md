@@ -38,3 +38,9 @@ count toward the fix-round limit). Round cap reached, so no fifth FIND round re-
 
 REGRESS at b162e0d8d (after the R-01 completion): section + sweep + credit snapshot 1052 passed; importers/extended 941 passed;
 test_cpos_launch 1140 passed, 1 skipped; gate code 0; lint-imports 5 kept 0 broken. Refactoring kind: Clean.
+
+## Optimization (on the final refactored tree 45e8ede7f; one finder measuring at a time)
+
+| kind | round | lens | result | start UTC | end UTC | agents |
+|---|---|---|---|---|---|---|
+| optimization | 1 | Test critical path (`ot`) | no candidate: owned code 0.39 s of 86.65 s profiled (0.45%) in the two slowest launch tests; a 15% suite gain (~39 s) is out of reach from owned files. Baselines (single runs): own+importers 1172 passed 20.60 s; test_cpos_launch 1140 passed 1 skipped 258.9 s. Non-owned hot spots noted for their sections: model/redact.py `_spans` 7.4% self, handoff_delivery `hide_comments` 7.9 s cum, test helper `usd_only_examples` 4.75 s, fsync 3.25 s | 22:49Z | 22:56Z | 1 mx-feature finder |
