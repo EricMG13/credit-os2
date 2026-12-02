@@ -1,5 +1,5 @@
 // A unit outside the ruled symbol table, or a change with no printable percentage, draws no badge:
-// the table's change cell then holds the written change alone (§1.2: no direction or tone word).
+// the table's change cell then holds the exact difference of the two stated figures alone (§1.2: no direction or tone word).
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { OutputEntry } from "../../../publishedReport";
@@ -44,7 +44,7 @@ function everything(tile: HTMLElement) {
 }
 
 describe("the change with no badge is written without a word", () => {
-  it("an unlisted unit (R$m): the written change alone, in the table and the card", () => {
+  it("an unlisted unit (R$m): the exact difference alone, in the table and the card", () => {
     const tile = tileOf(inUnit(cp1Entry(), "R$m"));
     const cells = changeCells(tile);
     // Revenue 6,585 -> 7,940 and gross debt 19,750 -> 24,880, written by hand from the handoff.
@@ -56,7 +56,7 @@ describe("the change with no badge is written without a word", () => {
     expect(text).not.toMatch(/\b(?:up|down|better|worse|rose|fell)\b/i);
   });
 
-  it("a listed unit with a negative prior (no printable %): the written change, no word", () => {
+  it("a listed unit with a negative prior (no printable %): the exact difference, no word", () => {
     const entry = setCell(cp1Entry(), "Chart data: revenue and EBITDA", 0, "Revenue", "-50");
     const tile = tileOf(entry);
     const cells = changeCells(tile);

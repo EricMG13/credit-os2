@@ -578,7 +578,7 @@ function tableOf(data: EarningsAgainstDebt) {
     ...table,
     rows: table.rows.map((row, at) => [
       ...row.slice(0, -1),
-      // No badge (an unlisted unit, or no printable %): the change as written, no word, or "Not stated".
+      // No badge (an unlisted unit, or no printable %): the exact difference of the two stated figures, signed, no word, or "Not stated".
       badges[at]?.text.replace(PERIOD_TAG, "") ?? written[at] ?? "Not stated",
     ]),
   };

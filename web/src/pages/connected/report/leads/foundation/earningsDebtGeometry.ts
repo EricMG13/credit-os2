@@ -87,7 +87,7 @@ export const pairNamed = (data: EarningsAgainstDebt) =>
 /** The stated change with its sign: "+1,355", "−6,585", "0". */
 const signedChangeText = (change: string) => signedText(group(change), Number(change));
 
-/** A series' printed change exactly as written, signed, with no direction or tone word; null if none. */
+/** A series' change as the exact difference of its two stated figures, signed, no direction or tone word; null if none. */
 export function writtenChange(
   values: readonly PeriodCell[],
   comparison: EarningsAgainstDebt["comparison"],
