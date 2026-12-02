@@ -65,14 +65,17 @@ type SignalLibraryValue = {
 
 const SignalLibraryContext = createContext<SignalLibraryValue | null>(null);
 
-function normalizeKey(raw: string): string {
-  return raw
-    .normalize("NFKD")
-    .replace(/\p{Mark}/gu, "")
-    .trim()
+/** A name as the Signal store reads it (`tokens()` in src/deploy_workflow/signal/issuers.py): NFD
+ * with only nonspacing marks (Mn) dropped, lower case, words of letters, digits and private-use
+ * characters, one space between words. No compatibility folding: two names the store keeps apart
+ * (full-width "2" and "2", "ﬁ" and "fi") stay apart here, so one never takes the other's card. */
+export function normalizeKey(raw: string): string {
+  const words = raw
+    .normalize("NFD")
+    .replace(/\p{Mn}/gu, "")
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim();
+    .match(/[\p{L}\p{N}\p{Co}]+/gu);
+  return words === null ? "" : words.join(" ");
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
