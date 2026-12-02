@@ -634,7 +634,7 @@ def test_an_issuer_with_no_sector_mapping_still_names_its_tab(tmp_path: Path) ->
     from react_frontend.coverage_market import issuer_sectors
 
     desk, _ = _desk(tmp_path, Clock())
-    found = issuer_sectors(_snapshot(desk, mapped=False), _identities())["id:kestrel"]
+    found = issuer_sectors(_snapshot(desk, mapped=False, alias=False), _identities())["id:kestrel"]
     assert (found["source"], found["tab"]) == ("none", "telecoms")  # rows found, no sector
 
 
