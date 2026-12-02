@@ -24,6 +24,7 @@ import { CompactGap, GapCell, LeadFigure, statedGap, Trace } from "./parts";
 import { slotSections } from "./foundation/financialSlots";
 import { datedSlot, slotPassages } from "./kit/slotContent";
 import { displayNumber } from "@/utils/displayNumber";
+import { readCell } from "./kit/numbers";
 import {
   uniqueColumnOf,
   leadHref,
@@ -337,6 +338,9 @@ function HedgedTile({ table, href }: { table: Table; href: Href }) {
   );
 }
 
+const hasSupplied = (table: ReturnType<typeof macroTerms>["hedges"]) =>
+  Boolean(table?.rows.some(({ cells }) => cells.some((cell) => readCell(cell).kind !== "gap")));
+
 function sourcedTile(
   lead: LeadProps,
   lines: readonly (number | undefined)[],
@@ -368,9 +372,10 @@ function rateSlot(lead: LeadProps) {
 }
 
 const slots: readonly ModuleSlot[] = [
-  { id: "rate-sensitivity", title: LADDER, label: "Rates", read: rateSlot },
+  { id: "rate-sensitivity", size: "chart", title: LADDER, label: "Rates", read: rateSlot },
   {
     id: "floating-rate-debt",
+    size: "list",
     title: HEDGED,
     label: "Floating-rate debt",
     read: (lead) => {
@@ -382,6 +387,7 @@ const slots: readonly ModuleSlot[] = [
   },
   {
     id: "all-in-cover",
+    size: "metric",
     title: "All-in cover",
     label: "All-in cover",
     read: (lead) => {
@@ -399,6 +405,7 @@ const slots: readonly ModuleSlot[] = [
   },
   {
     id: "currency-strengthening",
+    size: "chart",
     title: "Foreign-currency strengthening",
     label: "Currency shocks",
     read: (lead) => {
@@ -419,6 +426,7 @@ const slots: readonly ModuleSlot[] = [
   },
   {
     id: "currency-share",
+    size: "chart",
     title: "Foreign-currency share",
     label: "Currency share",
     read: (lead) => {
@@ -437,11 +445,13 @@ const slots: readonly ModuleSlot[] = [
   },
   {
     id: "hedge-terms",
+    size: "table",
     title: "Hedge terms",
     label: "Hedge terms",
     read: (lead) => {
       const { hedges, fxExposure } = macroTerms(lead.entry);
-      return hedges?.rows.length || fxExposure?.rows.length
+      // G-6: a table whose every cell is a stated "Not supplied" holds nothing to draw.
+      return hasSupplied(hedges) || hasSupplied(fxExposure)
         ? sourcedTile(
             lead,
             [hedges?.line, fxExposure?.line],
@@ -452,12 +462,14 @@ const slots: readonly ModuleSlot[] = [
   },
   {
     id: "hedge-dates",
+    size: "list",
     title: "Hedge dates",
     label: "Hedge dates",
     read: (lead) => datedSlot(lead, "Hedges", "Hedge dates"),
   },
   {
     id: "macro-and-hedging-view",
+    size: "prose",
     title: "Macro and hedging view",
     label: "Macro and hedging view",
     read: (lead) =>
@@ -469,6 +481,7 @@ const slots: readonly ModuleSlot[] = [
   },
   {
     id: "macro-findings",
+    size: "prose",
     title: "Findings",
     label: "Findings",
     read: (lead) =>

@@ -8,6 +8,7 @@ import { PublishedTraceProvider } from "../PublishedTrace";
 import { entry, table } from "../overview/rows.fixture";
 import { bottomLine, EVENT_HEADERS, leadProps, tableSection } from "./lead.fixture";
 import { fixtureEntry, retained } from "./markdown.fixture";
+import { regionNamed } from "../regionQueries";
 
 afterEach(cleanup);
 
@@ -41,12 +42,17 @@ function macroPage(entry: OutputEntry) {
   );
 }
 
-function expectOrder() {
-  const labels = screen
-    .getAllByRole("region")
-    .map((node) => node.getAttribute("aria-label"))
-    .filter((label) => label !== null && TITLES.includes(label));
-  expect(labels).toEqual(TITLES);
+// G-6: a slot that read nothing draws no card, so each test names the slots it expects absent.
+function expectOrder(absent: readonly string[] = []) {
+  const labels = [
+    ...new Set(
+      screen
+        .getAllByRole("region")
+        .map((node) => node.getAttribute("aria-label"))
+        .filter((label) => label !== null && TITLES.includes(label)),
+    ),
+  ];
+  expect(labels).toEqual(TITLES.filter((name) => !absent.includes(name))); // G-6
 }
 
 /** A retained handoff with its `Events: Hedges` table published as the store publishes it. */
@@ -65,7 +71,7 @@ const proof = () => fixtureEntry("CP-2E", retained("..", "..", "proof", "handoff
 
 it("heads the rate sensitivity with the first amount and holds row qualifications off the card (h3)", () => {
   render(macroPage(h3()));
-  const tile = screen.getByRole("region", { name: "Rate sensitivity" });
+  const tile = regionNamed("Rate sensitivity"); // G-6
   expect(tile.className).toMatch(/lg:col-span-12/);
   expect(within(tile).getByRole("heading")).toHaveTextContent(/^Rate sensitivity$/);
   // Fewer than three placed steps: a figure in words, never a bar.
@@ -104,7 +110,7 @@ it("heads the rate sensitivity with the first amount and holds row qualification
 
 it("heads h4 with its closing-portfolio cell in full and links each written case", () => {
   render(macroPage(h4()));
-  const ladder = screen.getByRole("region", { name: "Rate sensitivity" });
+  const ladder = regionNamed("Rate sensitivity"); // G-6
   const rows = within(within(ladder).getByRole("list", { name: "Rate sensitivity" })).getAllByRole(
     "listitem",
   );
@@ -130,7 +136,7 @@ it("heads h4 with its closing-portfolio cell in full and links each written case
 
 it("draws hedged against unhedged floating-rate debt as one bar of the two stated amounts (h3)", () => {
   render(macroPage(h3()));
-  const tile = screen.getByRole("region", { name: TITLES[1] });
+  const tile = regionNamed(TITLES[1]); // G-6
   const figure = within(tile).getByRole("img");
   expect(figure).toHaveAccessibleName(
     /Hedged floating-rate debt USD 3,400 million.*Unhedged floating-rate debt USD 5,789 million/,
@@ -151,7 +157,7 @@ it("draws hedged against unhedged floating-rate debt as one bar of the two state
 
 it("keeps h4's compound gross cell and unread impact cells as text, never a number", () => {
   render(macroPage(h4()));
-  const hedge = screen.getByRole("region", { name: TITLES[1] });
+  const hedge = regionNamed(TITLES[1]); // G-6
   const figure = within(hedge).getByRole("img");
   expect(within(figure).getByText("$3,400m")).toBeInTheDocument();
   expect(within(hedge).queryByText(/9,189/)).toBeNull();
@@ -162,17 +168,17 @@ it("keeps h4's compound gross cell and unread impact cells as text, never a numb
     }),
   ).toBeVisible();
   // Two amounts in one cell are never placed as a bar.
-  const ladder = screen.getByRole("region", { name: "Rate sensitivity" });
+  const ladder = regionNamed("Rate sensitivity"); // G-6
   expect(ladder.querySelectorAll("[data-bar]")).toHaveLength(0);
 });
 
 it("states the foreign-share gap, lists the hedge terms without sources and the hedge dates", () => {
   render(macroPage(h3()));
-  const share = screen.getByRole("region", { name: TITLES[4] });
-  expect(within(share).getByText("Value not available")).toBeVisible();
+  // G-6: the foreign-share slot read nothing, so it draws no card.
+  expect(screen.queryByRole("region", { name: TITLES[4] })).toBeNull(); // G-6
   // Ruling vii: no note on what a run would need.
-  expect(share.textContent).not.toMatch(/supplied at run start/);
-  const terms = screen.getByRole("region", { name: "Hedge terms" });
+  expect(screen.queryByText(/supplied at run start/)).toBeNull();
+  const terms = regionNamed("Hedge terms"); // G-6
   // The terms sit behind a closed disclosure, in a named scroll region the keyboard can reach.
   const disclosure = terms.querySelector("details");
   expect(disclosure).not.toHaveAttribute("open");
@@ -184,9 +190,10 @@ it("states the foreign-share gap, lists the hedge terms without sources and the 
   ).toHaveLength(2);
   expect(within(terms).queryByText(/tdg-20240930/)).toBeNull();
   // The hedge dates take their own row, after the hedged split.
-  const lane = screen.getByRole("region", { name: "Hedge dates" });
+  const lane = regionNamed("Hedge dates"); // G-6
   expect(lane).toHaveClass("lg:col-span-12");
-  expect(screen.getByRole("region", { name: TITLES[1] }).compareDocumentPosition(lane)).toBe(
+  expect(regionNamed(TITLES[1]).compareDocumentPosition(lane)).toBe(
+    // G-6
     Node.DOCUMENT_POSITION_FOLLOWING,
   );
   const dates = screen.getByRole("list", { name: "Hedge dates" });
@@ -200,7 +207,7 @@ it("states the foreign-share gap, lists the hedge terms without sources and the 
 
 it("reads the hedge register by id where the canonical title does not match (h4)", () => {
   render(macroPage(h4()));
-  const terms = screen.getByRole("region", { name: "Hedge terms" });
+  const terms = regionNamed("Hedge terms"); // G-6
   fireEvent.click(within(terms).getByText("Show the hedge terms"));
   expect(
     within(terms).getByRole("cell", { name: "Three-month Term SOFR cap 1.25%" }),
@@ -209,7 +216,7 @@ it("reads the hedge register by id where the canonical title does not match (h4)
 
 it("draws the rate-shock grid first when the handoff carries it, its two steps as stated figures", () => {
   render(macroPage(proof()));
-  const tile = screen.getByRole("region", { name: "Rate sensitivity" });
+  const tile = regionNamed("Rate sensitivity"); // G-6
   expect(tile.className).toMatch(/lg:col-span-12/);
   // Review 3, P9: two steps are a figure in words, not a two-bar chart.
   expect(within(tile).queryByRole("img")).toBeNull();
@@ -229,13 +236,13 @@ it("draws the rate-shock grid first when the handoff carries it, its two steps a
     expect.stringContaining("#evidence/"),
   );
   expect(within(figure).queryByText("No hedge sensitivity retained")).toBeNull();
-  expectOrder();
+  expectOrder(["All-in cover", "Foreign-currency share", "Macro and hedging view"]); // G-6
   // proof T2F.4 writes "USD 300m" / "USD 500m": read as written, one bar of the two.
-  const hedge = screen.getByRole("region", { name: TITLES[1] });
+  const hedge = regionNamed(TITLES[1]); // G-6
   const bar = within(hedge).getByRole("img");
   expect(within(bar).getByText("$300m")).toBeInTheDocument();
   expect(within(bar).getByText("$500m")).toBeInTheDocument();
-  expect(screen.getByRole("region", { name: "Hedge terms" })).toBeVisible();
+  expect(regionNamed("Hedge terms")).toBeVisible(); // G-6
 });
 
 it("gives the module's own FX limitation as the foreign-share gap", () => {
@@ -280,21 +287,17 @@ it("gives the module's own FX limitation as the foreign-share gap", () => {
     ],
   );
   render(macroPage(made));
-  const share = screen.getByRole("region", { name: TITLES[4] });
+  const share = regionNamed(TITLES[4]); // G-6
   expect(within(share).getByText("Currency split by entity was not disclosed.")).toBeVisible();
-  const ladder = screen.getByRole("region", { name: "Rate sensitivity" });
-  expect(within(ladder).getByText("Value not available")).toBeVisible();
+  // G-6: the rate sensitivity slot read nothing, so it draws no card.
+  expect(screen.queryByRole("region", { name: "Rate sensitivity" })).toBeNull(); // G-6
 });
 
-it("keeps the gap slots in their fixed order for a blocked module", () => {
+it("draws no slot card for a blocked module", () => {
   const stopped = entry("CP-2E", [], bottomLine("Not assessable: no debt schedule was supplied."));
   render(macroPage(stopped));
-  expectOrder();
-  for (const name of TITLES.slice(0, -1)) {
-    expect(
-      within(screen.getByRole("region", { name })).getByText("Value not available"),
-    ).toBeVisible();
-  }
+  expectOrder(TITLES.slice(0, -1)); // G-6
+  for (const name of TITLES.slice(0, -1)) expect(screen.queryByRole("region", { name })).toBeNull(); // G-6
 });
 
 it("places a bar only for a cash impact that states one amount; a range or a qualified one is listed as written", () => {
@@ -322,7 +325,7 @@ it("places a bar only for a cash impact that states one amount; a range or a qua
     ],
   );
   render(macroPage(made));
-  const tile = screen.getByRole("region", { name: "Rate sensitivity" });
+  const tile = regionNamed("Rate sensitivity"); // G-6
   // One step states one amount: no ladder, and no row is promoted for parsing.
   expect(within(tile).queryByRole("img")).toBeNull();
   expect(tile.querySelectorAll("[data-bar]")).toHaveLength(0);
@@ -371,7 +374,7 @@ it("draws three or more stated steps as a ladder on one axis", () => {
     ],
   );
   render(macroPage(made));
-  const tile = screen.getByRole("region", { name: "Rate sensitivity" });
+  const tile = regionNamed("Rate sensitivity"); // G-6
   expect(within(tile).getByRole("img")).toHaveAccessibleName(
     // D-18 / spec 1.2: drawn money is compact; the bars keep the written cells for the checks.
     "Rate sensitivity: +100 bp SOFR: $8m; +200 bp SOFR: $16m; +300 bp SOFR: $24m.",
@@ -400,7 +403,7 @@ it("keeps an unassigned chart gap and its written row under Records", () => {
   ];
   render(macroPage(made));
   expect(screen.queryByRole("region", { name: "Hedge coverage" })).toBeNull();
-  const records = within(screen.getByRole("region", { name: "Statements and records" }));
+  const records = within(regionNamed("Statements and records")); // G-6
   fireEvent.click(records.getByRole("button", { name: "Show records" }));
   fireEvent.click(records.getByRole("button", { name: /^Chart tables/ }));
   fireEvent.click(records.getByRole("button", { name: "Hedge coverage" }));
@@ -430,7 +433,7 @@ it("heads the tile with the first row that states a result, a stated gap before 
     ],
   );
   render(macroPage(made));
-  const tile = screen.getByRole("region", { name: "Rate sensitivity" });
+  const tile = regionNamed("Rate sensitivity"); // G-6
   const [first, second] = within(
     within(tile).getByRole("list", { name: "Rate sensitivity" }),
   ).getAllByRole("listitem");
@@ -443,10 +446,10 @@ it("heads the tile with the first row that states a result, a stated gap before 
   expect(tile.textContent).not.toMatch(/Not calculable:/);
 });
 
-it("keeps the foreign share slot with a gap when no share or limitation was supplied", () => {
+it("draws no foreign share card when no share or limitation was supplied", () => {
   render(macroPage(proof()));
-  const share = within(screen.getByRole("region", { name: TITLES[4] }));
-  expect(share.getByText("Value not available")).toBeVisible();
+  // G-6: the foreign-share slot read nothing, so it draws no card.
+  expect(screen.queryByRole("region", { name: TITLES[4] })).toBeNull(); // G-6
 });
 
 // Verbatim from the replayed TDG handoff's Gaps table (four columns, no FX register label); the
@@ -527,7 +530,7 @@ it("gives the module's own gap about currency as the foreign-share gap, found by
     ],
   );
   render(macroPage(made));
-  const share = screen.getByRole("region", { name: TITLES[4] });
+  const share = regionNamed(TITLES[4]); // G-6
   expect(
     within(share).getByText(
       "Invoicing currency of foreign-customer sales, cost currency split and cash by jurisdiction not stated",
@@ -543,7 +546,7 @@ it("shows the replayed handoff's own currency gap as the foreign share", () => {
     path.resolve(import.meta.dirname, "fixtures", "cp2e_tdg_replay.md"),
   );
   render(macroPage(whole));
-  const share = screen.getByRole("region", { name: TITLES[4] });
+  const share = regionNamed(TITLES[4]); // G-6
   expect(
     within(share).getByText(
       "Invoicing currency of foreign-customer sales, cost currency split and cash by jurisdiction not stated",
@@ -572,7 +575,7 @@ it("keeps repeated basis-point shocks as dated cases with exact row traces", () 
     ],
   );
   render(macroPage(made));
-  const rate = within(screen.getByRole("region", { name: TITLES[0] }));
+  const rate = within(regionNamed(TITLES[0])); // G-6
   expect(rate.queryByRole("img")).toBeNull();
   expect(rate.getByText("$92m")).toBeVisible();
   expect(
@@ -600,7 +603,7 @@ it("holds a floating-rate split whose exact stated gross amount conflicts", () =
     ],
   );
   render(macroPage(made));
-  const debt = within(screen.getByRole("region", { name: TITLES[1] }));
+  const debt = within(regionNamed(TITLES[1])); // G-6
   expect(debt.queryByRole("img")).toBeNull();
   expect(debt.getByText(/do not reconcile/)).toBeVisible();
   fireEvent.click(debt.getByRole("button", { name: "Table" }));
@@ -622,7 +625,7 @@ it("keeps a hedge with an unplaced date, together with its trace", () => {
     ],
   );
   render(macroPage(made));
-  const dates = within(screen.getByRole("region", { name: "Hedge dates" }));
+  const dates = within(regionNamed("Hedge dates")); // G-6
   expect(dates.getByText("Hedge expiry")).toBeVisible();
   expect(dates.getByRole("list", { name: /rows not placed/ })).toHaveTextContent("Unplaced expiry");
   expect(dates.getByRole("link", { name: "Source for Unplaced expiry" })).toHaveAttribute(
@@ -651,7 +654,7 @@ it("retains rate rows with different cash measurement periods as written", () =>
     ],
   );
   render(macroPage(made));
-  const rate = within(screen.getByRole("region", { name: TITLES[0] }));
+  const rate = within(regionNamed(TITLES[0])); // G-6
   expect(rate.queryByRole("img")).toBeNull();
   expect(rate.getByText("a month")).toBeVisible();
   expect(rate.getByText("$60m a year")).toBeVisible();
@@ -662,7 +665,7 @@ it("retains rate rows with different cash measurement periods as written", () =>
 // words, and the table view and the pane keep the written cell.
 it("rounds a ratio written at calculation precision on the card and keeps the written cell", () => {
   render(macroPage(h3()));
-  const tile = screen.getByRole("region", { name: "Rate sensitivity" });
+  const tile = regionNamed("Rate sensitivity"); // G-6
   const list = within(tile).getByRole("list", { name: "Rate sensitivity" });
   expect(list).toHaveTextContent("interest burden 3.1% of historical FCF");
   expect(list).not.toHaveTextContent("3.0792553");
@@ -712,7 +715,7 @@ it("keeps every written rate step in the pane of a ladder that draws them rounde
       {macroPage(made)}
     </PublishedTraceProvider>,
   );
-  const tile = screen.getByRole("region", { name: "Rate sensitivity" });
+  const tile = regionNamed("Rate sensitivity"); // G-6
   expect(tile).toHaveTextContent("$17m");
   expect(tile).not.toHaveTextContent("16.80");
   fireEvent.click(within(tile).getByRole("button", { name: "Show sources for Rate sensitivity" }));

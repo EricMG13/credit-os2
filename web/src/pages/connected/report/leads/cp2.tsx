@@ -1013,9 +1013,16 @@ function Transmission({
 }
 
 const creditSlots: readonly ModuleSlot[] = [
-  { id: "ranked-findings", title: RANKED, label: "Ranked findings", read: rankedSlot },
+  {
+    id: "ranked-findings",
+    size: "list",
+    title: RANKED,
+    label: "Ranked findings",
+    read: rankedSlot,
+  },
   {
     id: "transmission",
+    size: "chart",
     title: TRANSMISSION,
     label: "Transmission",
     read: (lead) => {
@@ -1029,8 +1036,8 @@ const creditSlots: readonly ModuleSlot[] = [
       };
     },
   },
-  { id: "outlook", title: OUTLOOK, label: OUTLOOK, read: outlookSlot },
-  { id: "findings", title: "Findings", label: "Findings", read: findingsSlot },
+  { id: "outlook", size: "prose", title: OUTLOOK, label: OUTLOOK, read: outlookSlot },
+  { id: "findings", size: "prose", title: "Findings", label: "Findings", read: findingsSlot },
 ];
 
 CreditLead.slots = creditSlots.map((slot) => ({

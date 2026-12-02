@@ -117,28 +117,38 @@ function legalMap(lead: LeadProps, name: string, title: string): ModuleSlotConte
 }
 
 const SLOTS: readonly ModuleSlot[] = [
-  { id: "covenants", label: "Tests", title: TITLE, read: headroom },
-  { id: "baskets", label: "Baskets", title: "Baskets and capacity", read: covenantBaskets },
+  { id: "covenants", size: "table", label: "Tests", title: TITLE, read: headroom },
+  {
+    id: "baskets",
+    size: "table",
+    label: "Baskets",
+    title: "Baskets and capacity",
+    read: covenantBaskets,
+  },
   {
     id: "entities",
+    size: "chart",
     label: "Entities",
     title: "Legal entities",
     read: (lead) => legalMap(lead, "legal entities", "Legal entities"),
   },
   {
     id: "intercreditor",
+    size: "chart",
     label: "Intercreditor",
     title: "Intercreditor",
     read: (lead) => legalMap(lead, "intercreditor", "Intercreditor"),
   },
   {
     id: "legal-dates",
+    size: "list",
     label: "Dates",
     title: "Legal dates",
     read: (lead) => datedSlot(lead, "Legal", "Legal dates"),
   },
   {
     id: "findings",
+    size: "prose",
     label: "Findings",
     title: "Findings",
     read: (lead) =>

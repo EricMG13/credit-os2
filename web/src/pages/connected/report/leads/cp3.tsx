@@ -111,10 +111,17 @@ function instruments(lead: LeadProps): ModuleSlotContent {
 }
 
 const SLOTS: readonly ModuleSlot[] = [
-  { id: "comparables", label: COMPARABLES, title: COMPARABLES, read: comparisons },
-  { id: "instrument-matrix", label: "Instruments", title: MATRIX, read: instruments },
+  { id: "comparables", size: "table", label: COMPARABLES, title: COMPARABLES, read: comparisons },
+  {
+    id: "instrument-matrix",
+    size: "table",
+    label: "Instruments",
+    title: MATRIX,
+    read: instruments,
+  },
   {
     id: "findings",
+    size: "prose",
     label: "Findings",
     title: "Findings",
     read: (lead) =>

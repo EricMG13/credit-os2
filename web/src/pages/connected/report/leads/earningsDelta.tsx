@@ -560,9 +560,10 @@ function resultsSlot(lead: LeadProps) {
 }
 
 const deltaSlots: readonly ModuleSlot[] = [
-  { id: "results", title: RESULTS, label: RESULTS, read: resultsSlot },
+  { id: "results", size: "table", title: RESULTS, label: RESULTS, read: resultsSlot },
   {
     id: "variance-bridge",
+    size: "chart",
     title: BRIDGE,
     label: BRIDGE,
     read: (lead) => {

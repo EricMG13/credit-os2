@@ -807,6 +807,8 @@ export function ReportEvidence(props: EvidenceProps) {
             run={run}
             entries={entries}
             module={module}
+            snapshot={snapshot}
+            view={props.view}
           />
         )}
         {tab === "audit" && (

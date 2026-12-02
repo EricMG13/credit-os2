@@ -9,6 +9,7 @@ import {
   type Snapshot,
 } from "../publishedReport";
 import { ReportEvidence } from "./Evidence";
+import { regionNamed } from "./regionQueries";
 
 const emptyEvidence = {
   sources: [],
@@ -169,7 +170,8 @@ it("draws recorded forecast inputs without the Markdown code fence, values exact
     },
   ]);
   const { container } = renderEvidence([entry], `out~${"a".repeat(64)}-93`);
-  const pre = within(screen.getByRole("region", { name: /handoff$/ })).getByText(json, {
+  const pre = within(regionNamed(/handoff$/)).getByText(json, {
+    // G-6
     selector: "pre",
   });
   expect(pre.textContent).toBe(json);
@@ -201,7 +203,9 @@ it("sorts severities in order, one with no written word among the Minor rows", (
   ]);
   renderEvidence([entry], "gaps");
   const table = screen.getByRole("table", { name: "Recorded gaps" });
-  const order = [...table.querySelectorAll('th[scope="row"]')].map((cell) => cell.textContent);
+  const order = [...table.querySelectorAll('th[scope="row"]')]
+    .map((cell) => cell.textContent)
+    .filter((text) => !/not in this run/.test(text)); // G-6: unfilled slots are listed too
   expect(order).toEqual([
     "High one",
     "High two",

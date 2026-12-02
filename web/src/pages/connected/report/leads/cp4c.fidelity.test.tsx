@@ -1,8 +1,9 @@
 // Synthetic CP-4C handoffs. The retained TDG fixture's placeholder gaps have separate tests.
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { entry, section, table } from "../overview/rows.fixture";
 import { recoveryPage } from "./recovery.fixture";
+import { regionNamed } from "../regionQueries";
 
 const base = "Value allocation — base case";
 const downside = "Value allocation — downside case";
@@ -54,7 +55,7 @@ it.each([true, false])(
   "lets the reader switch distinct stated scenario gaps, with chartGaps metadata %s",
   (publishedAsGap) => {
     render(recoveryPage(scenarios(publishedAsGap)));
-    const tile = within(screen.getByRole("region", { name: "Value allocation" }));
+    const tile = within(regionNamed("Value allocation")); // G-6
     expect(
       tile.getAllByText(/base valuation was withheld pending the appraisal/i).length,
     ).toBeGreaterThan(0);
@@ -76,7 +77,7 @@ it.each([true, false])(
       { title: downside, line: 4, gap: "Scenario not published" },
     ]);
     render(recoveryPage(output));
-    const tile = within(screen.getByRole("region", { name: "Value allocation" }));
+    const tile = within(regionNamed("Value allocation")); // G-6
     expect(tile.getByText("Downside case")).toBeVisible();
     expect(tile.getAllByText("Scenario not published").length).toBeGreaterThan(0);
     expect(tile.queryByRole("group", { name: "Scenario" })).toBeNull();

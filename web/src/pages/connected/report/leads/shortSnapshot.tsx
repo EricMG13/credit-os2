@@ -307,10 +307,23 @@ export const CreditScreeningLead: Lead = (props) => (
 CreditScreeningLead.draws = [];
 
 const SLOTS: readonly ModuleSlot[] = [
-  { id: "key-figures", title: "Key figures", label: "Key figures", read: keyFiguresSlot },
-  { id: "change-screen", title: "Change screen", label: "Change screen", read: changeScreenSlot },
+  {
+    id: "key-figures",
+    size: "metric",
+    title: "Key figures",
+    label: "Key figures",
+    read: keyFiguresSlot,
+  },
+  {
+    id: "change-screen",
+    size: "table",
+    title: "Change screen",
+    label: "Change screen",
+    read: changeScreenSlot,
+  },
   {
     id: "findings",
+    size: "prose",
     title: "Findings",
     label: "Findings",
     read: (lead) =>

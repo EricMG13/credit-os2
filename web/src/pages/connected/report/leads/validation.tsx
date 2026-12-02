@@ -705,11 +705,24 @@ function supportMapSlot(lead: LeadProps): ModuleSlotContent | null {
 }
 
 const SLOTS: readonly ModuleSlot[] = [
-  { id: "clearance", label: "Clearance", title: "Clearance", read: clearanceSlot },
-  { id: "remediation", label: REMEDIATION, title: REMEDIATION, read: remediationSlot },
-  { id: "support-map", label: "Support map", title: MAP_TITLE, read: supportMapSlot },
+  { id: "clearance", size: "list", label: "Clearance", title: "Clearance", read: clearanceSlot },
+  {
+    id: "remediation",
+    size: "table",
+    label: REMEDIATION,
+    title: REMEDIATION,
+    read: remediationSlot,
+  },
+  {
+    id: "support-map",
+    size: "chart",
+    label: "Support map",
+    title: MAP_TITLE,
+    read: supportMapSlot,
+  },
   {
     id: "findings",
+    size: "prose",
     label: "Findings",
     title: "Findings",
     read: (lead) =>

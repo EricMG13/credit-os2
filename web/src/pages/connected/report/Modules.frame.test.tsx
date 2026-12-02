@@ -4,6 +4,7 @@ import type { OutputEntry, PublishedRun, Section, Snapshot, Table } from "../pub
 import type { ReportView } from "../reportView";
 import type { LeadProps, ModuleSlot } from "./leads/types";
 import { Modules } from "./Modules";
+import { headerRegion, regionNamed } from "./regionQueries";
 
 const lead = vi.hoisted(() => ({
   current: undefined as undefined | ((props: LeadProps) => unknown),
@@ -95,8 +96,8 @@ it("draws the frame in reading order: header, findings beside the counter, limit
   page(written, { charts: [{ table: 21, title: "Leverage", kind: "line" }] });
   const order = [
     screen.getByRole("heading", { level: 2, name: "Fundamental credit" }),
-    screen.getByRole("region", { name: "Key findings" }),
-    screen.getByRole("region", { name: "Contrary evidence and what would change the view" }),
+    regionNamed("Key findings"), // G-6
+    regionNamed("Contrary evidence and what would change the view"), // G-6
     // G-8: the limitation rows are not drawn on the page.
     screen.getByRole("heading", { name: "Statements and records" }),
     screen.getByRole("link", { name: "Next module: Committee decision" }),
@@ -108,7 +109,7 @@ it("draws the frame in reading order: header, findings beside the counter, limit
   for (const [at, item] of order.entries())
     if (at)
       expect(order[at - 1]?.compareDocumentPosition(item)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-  const header = screen.getByRole("region", { name: "Fundamental credit" });
+  const header = headerRegion("Fundamental credit"); // G-6
   expect(within(header).getByText("The credit is sound but thin.")).toBeVisible();
   expect(within(header).getByText("The credit is sound but thin.")).toBeVisible();
   expect(within(header).getByText("Cover is the risk.")).toBeVisible();
@@ -117,7 +118,7 @@ it("draws the frame in reading order: header, findings beside the counter, limit
 
 it("numbers the key findings and puts contrary evidence on the counter surface", () => {
   page(written);
-  const findings = screen.getByRole("region", { name: "Key findings" });
+  const findings = regionNamed("Key findings"); // G-6
   const items = within(findings).getAllByRole("listitem");
   const bodies = ["Cover is 3.1x.", "Liquidity lasts to 2028."];
   items.forEach((item, index) => {
@@ -128,7 +129,7 @@ it("numbers the key findings and puts contrary evidence on the counter surface",
     expect(content.getByText(bodies[index] ?? "")).toBeVisible();
     expect(content.queryByText("Key findings", { selector: "summary" })).toBeNull();
   });
-  expect(screen.getByRole("region", { name: /^Contrary evidence/ })).toHaveClass("bg-info-fill");
+  expect(regionNamed(/^Contrary evidence/)).toHaveClass("bg-info-fill"); // G-6
 });
 
 it("draws no generic chart card: a chart's table is reachable in the records region instead", () => {
@@ -152,11 +153,12 @@ it("draws the module's lead directly under the header with the lead's props", ()
     <section aria-label="Lead">{entry.output.id}</section>
   ));
   page(written);
-  const header = screen.getByRole("region", { name: "Fundamental credit" });
-  const drawn = screen.getByRole("region", { name: "Lead" });
+  const header = headerRegion("Fundamental credit"); // G-6
+  const drawn = regionNamed("Lead"); // G-6
   expect(drawn).toHaveTextContent("r/CP-2.md");
   expect(header.compareDocumentPosition(drawn)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-  expect(drawn.compareDocumentPosition(screen.getByRole("region", { name: "Key findings" }))).toBe(
+  expect(drawn.compareDocumentPosition(regionNamed("Key findings"))).toBe(
+    // G-6
     Node.DOCUMENT_POSITION_FOLLOWING,
   );
   const [props] = vi.mocked(lead.current).mock.calls[0] ?? [];
@@ -167,8 +169,8 @@ it("draws the module's lead directly under the header with the lead's props", ()
 
 it("draws nothing in the lead's place when a module has neither a lead nor typed figures", () => {
   const { container } = page(written);
-  const header = screen.getByRole("region", { name: "Fundamental credit" });
-  expect(header.nextElementSibling).toBe(screen.getByRole("region", { name: "Key findings" }));
+  const header = headerRegion("Fundamental credit"); // G-6
+  expect(header.nextElementSibling).toBe(regionNamed("Key findings")); // G-6
   expect(container.querySelectorAll("[aria-label='Lead']")).toHaveLength(0);
 });
 
@@ -183,7 +185,7 @@ it("draws a blocked module as not assessable with the reason as written", () => 
     {},
     "Not assessable",
   );
-  const header = screen.getByRole("region", { name: "Fundamental credit" });
+  const header = headerRegion("Fundamental credit"); // G-6
   expect(header).toHaveClass("border-dashed");
   expect(within(header).getByText("Not assessable")).toBeVisible();
   expect(
@@ -207,9 +209,9 @@ it("draws the gap of each owed passage in place and lists a declared chart gap a
   );
   for (const name of ["Key findings", "Contrary evidence and what would change the view"])
     expect(
-      within(screen.getByRole("region", { name })).getByText(/The module wrote no such passage/),
+      within(regionNamed(name)).getByText(/The module wrote no such passage/), // G-6
     ).toBeVisible();
-  const limits = screen.getByRole("region", { name: "Limitations of this module" });
+  const limits = regionNamed("Limitations of this module"); // G-6
   expect(within(limits).getByText("interest cover: not drawn")).toBeVisible();
   expect(within(limits).getByText("Not supplied: cash interest is not stated")).toBeVisible();
   expect(within(limits).getByText(/The module wrote no such passage/)).toBeVisible();
@@ -230,7 +232,7 @@ it.each([
   ["holds only a table", [table(3, ["Metric", "FY2024"], [["Cover", "3.1x"]])]],
 ])("says what is true when the Bottom line passage %s, and keeps what it holds", (_, blocks) => {
   page([section("Findings", 2, 1), section("Bottom line", 3, 2, blocks)]);
-  const header = screen.getByRole("region", { name: "Fundamental credit" });
+  const header = headerRegion("Fundamental credit"); // G-6
   expect(within(header).getByText("This passage holds no text.")).toBeVisible();
   expect(within(header).queryByText(/no such passage/)).toBeNull();
   const block = blocks[0];
@@ -274,7 +276,7 @@ it("draws a rowless table in a passage as its stated gap, not an empty tile", ()
     section("Bottom line", 3, 2, [text(3, "Thin.")]),
     section("Key findings", 3, 4, [table(5, ["Metric", "FY2024"], [])]),
   ]);
-  const findings = screen.getByRole("region", { name: "Key findings" });
+  const findings = regionNamed("Key findings"); // G-6
   expect(within(findings).getByText("This table has no rows.")).toBeVisible();
 });
 
@@ -290,8 +292,9 @@ it("counts no limitation for a paragraph that holds only its Basis line", () => 
   expect(screen.queryByRole("region", { name: "Limitations of this module" })).toBeNull();
   expect(screen.queryByText("One period only.")).toBeNull();
   expect(
-    within(screen.getByRole("region", { name: "Fundamental credit" })).getByRole("button", {
-      name: "Sources · 1 limitation",
+    within(headerRegion("Fundamental credit")).getByRole("button", {
+      // G-6
+      name: /^Sources · 1 limitation/,
     }),
   ).toBeVisible();
 });
@@ -302,6 +305,7 @@ it("keeps a declared module's slots in order across handoff shapes and lists unu
       id: "leverage",
       label: "Leverage",
       title: "Net leverage",
+      size: "metric", // G-6
       read({ entry }) {
         const selected = entry.sections.find(({ heading }) =>
           ["Metric table", "Legacy leverage"].includes(heading),
@@ -316,6 +320,7 @@ it("keeps a declared module's slots in order across handoff shapes and lists unu
       id: "outlook",
       label: "Outlook",
       title: "Outlook by horizon",
+      size: "prose", // G-6
       read: () => null,
     },
   ];
@@ -325,10 +330,10 @@ it("keeps a declared module's slots in order across handoff shapes and lists unu
     return nav.getAllByRole("button").map((button) => button.querySelector("span")?.textContent);
   };
   const first = page(written);
-  const header = screen.getByRole("region", { name: "Fundamental credit" });
-  // G-8: the header counts its own reader rows (no unfilled slots until the page passes them).
-  const limitation = within(header).getByRole("button", { name: "Sources · 1 limitation" });
-  expect(limitation).toHaveAttribute("data-trace-state", "limitation");
+  const header = headerRegion("Fundamental credit"); // G-6
+  // G-6: the header counts the unfilled slot beside its reader rows; a gap outranks a limitation.
+  const limitation = within(header).getByRole("button", { name: /^Sources · 1 gap$/ }); // G-6
+  expect(limitation).toHaveAttribute("data-trace-state", "gap"); // G-6
   fireEvent.click(limitation);
   const pane = within(screen.getByRole("dialog"));
   expect(pane.getByText("Only one period was supplied.")).toBeVisible();
@@ -338,15 +343,12 @@ it("keeps a declared module's slots in order across handoff shapes and lists unu
     "#evidence/missing/CP-2",
   );
   fireEvent.click(pane.getByRole("button", { name: "Close" }));
-  expect(screen.getByRole("region", { name: "Net leverage" })).toHaveTextContent("4.2x");
-  expect(screen.getByRole("region", { name: "Outlook by horizon" })).toHaveTextContent("–");
-  const outlook = screen.getByRole("button", { name: "Outlook · gap" });
-  fireEvent.click(outlook);
-  expect(outlook).toHaveAttribute("aria-current", "location");
-  expect(screen.getByRole("region", { name: "Outlook by horizon" })).toHaveFocus();
-  const gap = within(screen.getByRole("region", { name: "Outlook by horizon" }));
-  fireEvent.click(gap.getByRole("button", { name: /1 gap/ }));
-  expect(within(screen.getByRole("dialog")).getByText("not in this run")).toBeVisible();
+  expect(regionNamed("Net leverage")).toHaveTextContent("4.2x"); // G-6
+  // G-6: the unfilled slot draws no card; the navigator still lists it as a gap and the header counts it.
+  expect(screen.queryByRole("region", { name: "Outlook by horizon" })).toBeNull(); // G-6
+  expect(screen.getByRole("button", { name: "Outlook · gap" })).toBeVisible(); // G-6
+  fireEvent.click(within(header).getByRole("button", { name: /^Sources · 1 gap$/ })); // G-6
+  expect(within(screen.getByRole("dialog")).getByText("Outlook: not in this run")).toBeVisible(); // G-6
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
   fireEvent.click(screen.getByRole("button", { name: "Show records" }));
   expect(screen.getByRole("link", { name: "Key findings" })).toHaveAttribute(
@@ -364,7 +366,7 @@ it("keeps a declared module's slots in order across handoff shapes and lists unu
     section("Historical footnote", 3, 51, [text(52, "Only audited periods are included.")]),
   ]);
   expect(assertOrder()).toEqual(["Bottom line", "Leverage", "Outlook", "Records"]);
-  expect(screen.getByRole("region", { name: "Net leverage" })).toHaveTextContent("5x");
+  expect(regionNamed("Net leverage")).toHaveTextContent("5x"); // G-6
   expect(screen.getByRole("button", { name: "Bottom line · gap" })).toBeVisible();
   // G-8: no limitation row and no gap row, so no count is drawn (nothing collected is not "0").
   expect(screen.queryByText("0 limitations")).toBeNull();
@@ -390,7 +392,7 @@ it("counts the written limitations once in the header icon and lists them in its
     ]),
   ]);
 
-  const header = within(screen.getByRole("region", { name: "Fundamental credit" }));
+  const header = within(headerRegion("Fundamental credit")); // G-6
   expect(header.queryByText("Only one period was supplied.")).toBeNull();
   fireEvent.click(header.getByRole("button", { name: "Sources · 2 limitations" }));
 
