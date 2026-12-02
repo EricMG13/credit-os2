@@ -26,11 +26,6 @@ from deploy_workflow.bics_sectors import BICS, admin_notes, check_tab_mapping
 from deploy_workflow.market_file import (
     MarketFileError,
     MarketIssuer,
-    REQUIRED_COLUMNS,
-    MarketRow,
-    match_market_rows,
-    read_market_file,
-    validate_path,
     validate_rv_book_path,
 )
 from deploy_workflow.openfigi_check import CheckOptions, CheckResult, FigiEntry, FigiResult
@@ -48,7 +43,7 @@ from deploy_workflow.signal import store as signal_store
 _LOGGER = logging.getLogger(__name__)
 
 ADMIN_PATH = "/connected/admin/market"
-_MAX_SETTINGS_BYTES = 8192
+_MAX_BODY_BYTES = 1_048_576  # P-13: an admin action's body (an alias list can be long)
 
 DEFAULT_BANDS: Mapping[str, tuple[float, float]] = MappingProxyType(
     {
@@ -59,22 +54,6 @@ DEFAULT_BANDS: Mapping[str, tuple[float, float]] = MappingProxyType(
         "covenant_headroom": (15.0, 5.0),
     }
 )
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS options (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS reads (
-    id INTEGER PRIMARY KEY,
-    read_at TEXT NOT NULL,
-    path TEXT NOT NULL,
-    row_count INTEGER,
-    error TEXT
-);
-CREATE TABLE IF NOT EXISTS retained (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    path TEXT NOT NULL,
-    read_at TEXT NOT NULL,
-    rows_json TEXT NOT NULL
-);
-"""
 
 
 @dataclass(frozen=True)
@@ -96,12 +75,11 @@ class BoundFigis:
 
 @dataclass(frozen=True)
 class Snapshot:
-    """What the desk holds. `rows` is the old flat file's (removed at the cut-over); the other
-    fields are the RV desk's, passed by keyword. `repr` never holds the workbook's path."""
+    """What the desk holds: the stored RV book and what is matched against it. `repr` never holds
+    the workbook's path."""
 
     read_at: str | None  # the stored book's read time; None before any successful read
     stale: bool  # file level (invariant I6)
-    rows: tuple[MarketRow, ...] = ()
     _: KW_ONLY
     book: RvBookRead | None = None  # the stored book: last good rows per tab
     mapping: Mapping[str, tuple[str, str]] = MappingProxyType({})  # tab title -> (L1, L2)
@@ -166,179 +144,6 @@ def _read_options(db: sqlite3.Connection) -> Options:
         raise MarketStoreCorrupt("The stored market options are malformed.") from error
 
 
-def _stored_rows(rows_json: str) -> tuple[MarketRow, ...]:
-    entries = json.loads(rows_json)
-    if not isinstance(entries, list):
-        raise TypeError("the stored rows are not a list")
-    rows: list[MarketRow] = []
-    for position, entry in enumerate(entries):
-        if not isinstance(entry, dict) or type(entry.get("line")) is not int:
-            raise ValueError(f"stored row {position} has no integer line")
-        values = entry.get("values")
-        if (
-            not isinstance(values, dict)
-            or not all(isinstance(k, str) and isinstance(v, str) for k, v in values.items())
-            or not REQUIRED_COLUMNS <= values.keys()
-        ):
-            raise ValueError(f"stored row {position} has no complete string values")
-        rows.append(MarketRow(entry["line"], MappingProxyType(values)))
-    return tuple(rows)
-
-
-def _retained(
-    db: sqlite3.Connection, options: Options, previous: sqlite3.Row | None, now: datetime
-) -> Snapshot:
-    found = db.execute("SELECT path, read_at, rows_json FROM retained WHERE id = 1").fetchone()
-    if found is None:
-        return Snapshot(None, False)
-    try:
-        read_at = datetime.fromisoformat(found["read_at"])
-        if read_at.tzinfo is None:
-            raise ValueError("the stored read time has no time zone")
-        rows = _stored_rows(found["rows_json"])
-    except (ValueError, TypeError) as error:
-        raise MarketStoreCorrupt("The stored market read is malformed.") from error
-    expired = now >= read_at + timedelta(minutes=options.interval_minutes)
-    stale = expired or found["path"] != options.path or bool(previous and previous["error"])
-    return Snapshot(found["read_at"], stale, rows)
-
-
-def _last_read(db: sqlite3.Connection) -> sqlite3.Row | None:
-    return cast(
-        "sqlite3.Row | None",
-        db.execute(
-            "SELECT read_at, path, row_count, error FROM reads ORDER BY id DESC LIMIT 1"
-        ).fetchone(),
-    )
-
-
-def _store_result(db: sqlite3.Connection, path: str, at: str) -> None:
-    try:
-        rows = read_market_file(path)
-    except MarketFileError as error:
-        db.execute(
-            "INSERT INTO reads (read_at, path, error) VALUES (?, ?, ?)", (at, path, str(error))
-        )
-    else:
-        payload = json.dumps([{"line": row.line, "values": dict(row.values)} for row in rows])
-        db.execute(
-            "INSERT OR REPLACE INTO retained (id, path, read_at, rows_json) VALUES (1, ?, ?, ?)",
-            (path, at, payload),
-        )
-        db.execute(
-            "INSERT INTO reads (read_at, path, row_count) VALUES (?, ?, ?)", (at, path, len(rows))
-        )
-
-
-class Desk:
-    """One worker per live application. Failures keep the last committed instrument table."""
-
-    def __init__(
-        self, root: Path, clock: Callable[[], datetime] = lambda: datetime.now(UTC)
-    ) -> None:
-        self._store = root / "_engine" / "market.sqlite"
-        self._clock = clock
-        self._lock = threading.Lock()
-        self._wake = threading.Event()
-        self._stopped = threading.Event()
-        self._worker: threading.Thread | None = None
-        self._refresh_now = False
-
-    def _connect(self) -> sqlite3.Connection:
-        self._store.parent.mkdir(parents=True, exist_ok=True)
-        db = sqlite3.connect(self._store)
-        try:
-            db.row_factory = sqlite3.Row
-            db.executescript(_SCHEMA)
-        except BaseException:
-            db.close()
-            raise
-        return db
-
-    def configure(self, options: Options) -> None:
-        with self._lock:
-            with closing(self._connect()) as db, db:
-                before = _read_options(db)
-                changed = before.path != options.path
-                enabling = options.enabled and not before.enabled
-                if options.path and (changed or enabling):
-                    validate_path(options.path)
-                db.execute(
-                    "INSERT OR REPLACE INTO options (id, value) VALUES (1, ?)",
-                    (json.dumps(asdict(options)),),
-                )
-            self._refresh_now |= options.enabled and (changed or enabling)
-        self._wake.set()
-
-    def snapshot(self) -> Snapshot:
-        with self._lock:
-            if not self._store.exists():
-                return Snapshot(None, False)
-            with closing(self._connect()) as db:
-                return _retained(db, _read_options(db), _last_read(db), self._clock())
-
-    def bands(self) -> dict[str, tuple[float, float]]:
-        """The admin's current temperature bands; the defaults before any option is saved."""
-        with self._lock:
-            if not self._store.exists():
-                return dict(DEFAULT_BANDS)
-            with closing(self._connect()) as db:
-                return dict(_read_options(db).bands)
-
-    def admin_status(self, issuers: Sequence[MarketIssuer] = ()) -> dict[str, object]:
-        with self._lock:
-            if not self._store.exists():
-                return _admin_status(Options(), Snapshot(None, False), [], issuers)
-            with closing(self._connect()) as db:
-                options = _read_options(db)
-                snapshot = _retained(db, options, _last_read(db), self._clock())
-                reads = [
-                    dict(row)
-                    for row in db.execute(
-                        "SELECT read_at, row_count, error FROM reads ORDER BY id DESC"
-                    )
-                ]
-        return _admin_status(options, snapshot, reads, issuers)
-
-    def refresh_due(self) -> None:
-        with self._lock:
-            if not self._store.exists():
-                return
-            with closing(self._connect()) as db, db:
-                options = _read_options(db)
-                if not options.enabled:
-                    return
-                now = self._clock()
-                previous = _last_read(db)
-                if previous and previous["path"] == options.path and not self._refresh_now:
-                    due = datetime.fromisoformat(previous["read_at"]) + timedelta(
-                        minutes=options.interval_minutes
-                    )
-                    if now < due:
-                        return
-                _store_result(db, options.path, now.isoformat())
-            self._refresh_now = False
-
-    def _run(self) -> None:
-        while not self._stopped.is_set():
-            self._wake.clear()
-            try:
-                self.refresh_due()
-            except (OSError, sqlite3.Error):
-                _LOGGER.warning("Market reader could not update its local state.")
-            self._wake.wait(10)
-
-    def start(self) -> None:
-        self._worker = threading.Thread(target=self._run, daemon=True, name="market-file-reader")
-        self._worker.start()
-
-    def close(self) -> None:
-        self._stopped.set()
-        self._wake.set()
-        if self._worker is not None:
-            self._worker.join(timeout=1)
-
-
 @contextmanager
 def running_desk(root: Path, *, live: bool) -> Iterator[Desk | None]:
     if not live:
@@ -350,33 +155,6 @@ def running_desk(root: Path, *, live: bool) -> Iterator[Desk | None]:
         yield desk
     finally:
         desk.close()
-
-
-def _admin_status(
-    options: Options,
-    snapshot: Snapshot,
-    reads: list[dict[str, object]],
-    issuers: Sequence[MarketIssuer],
-) -> dict[str, object]:
-    return {
-        "options": asdict(options),
-        "last_read": snapshot.read_at,
-        "last_error": reads[0]["error"] if reads else None,
-        "row_count": len(snapshot.rows) if snapshot.read_at else None,
-        "stale": snapshot.stale,
-        "history": reads,
-        "unmatched": [
-            {
-                "line": item.row.line,
-                "issuer": item.row.values["issuer"],
-                "ticker": item.row.values.get("ticker", ""),
-                "cik": item.row.values.get("cik", ""),
-                "instrument": item.row.values["instrument"],
-            }
-            for item in match_market_rows(snapshot.rows, issuers)
-            if item.issuer is None
-        ],
-    }
 
 
 def _text(value: object) -> str:
@@ -447,6 +225,31 @@ def _signal_identity(
     )
 
 
+def _action_body(body: object, keys: frozenset[str]) -> dict[str, Any]:
+    if not isinstance(body, dict) or body.keys() != keys:
+        raise MarketFileError("Send exactly the keys of one market action.")
+    return body
+
+
+def _act(desk: Desk, body: object, identities: Callable[[], Sequence[MarketIssuer]]) -> None:
+    """Run the one admin action a POST body names (section 3.4); a refusal is a MarketFileError."""
+    if not (isinstance(body, dict) and "action" in body):
+        desk.configure(parse_options(body))  # today's four-key settings body
+        return
+    action = body["action"]
+    if action == "mapping":
+        desk.set_mapping(_action_body(body, frozenset({"action", "mapping"}))["mapping"])
+    elif action == "aliases":
+        desk.set_aliases(_action_body(body, frozenset({"action", "aliases"}))["aliases"])
+    elif action == "openfigi":
+        desk.set_openfigi(_action_body(body, frozenset({"action", "enabled"}))["enabled"])
+    elif action == "check":
+        _action_body(body, frozenset({"action"}))
+        desk.start_check(identities())
+    else:
+        raise MarketFileError("Unknown market action.")
+
+
 def admin_reply(
     handler: http_base.Handler,
     url: SplitResult,
@@ -467,8 +270,11 @@ def admin_reply(
     if handler.command not in {"GET", "POST"}:
         raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "GET, POST"})
     if handler.command == "POST":
+        body = handler.json_body(_MAX_BODY_BYTES)
         try:
-            desk.configure(parse_options(handler.json_body(_MAX_SETTINGS_BYTES)))
+            _act(desk, body, identities)
+        except CheckRunning as error:
+            raise http_base.refuse(409, str(error)) from None
         except MarketFileError as error:
             raise http_base.refuse(400, str(error)) from None
     return http_base.Reply(200, desk.admin_status(identities()))
@@ -476,7 +282,7 @@ def admin_reply(
 
 # --- The RV desk: store version 2, the read protocol, `configure` ------------------------------
 # One owner per rule (phase-b-plan P-9): `rv_issuers` and `tab_stale` are defined here and used by
-# the reply serialisers. `RvDesk` is not constructed by anything until the cut-over.
+# the reply serialisers. `Desk` is the desk (`RvDesk` is its other name, for the answer keys).
 # Every commit that rewrites the stored book raises `state.book_version`; a desk caches its decoded
 # book by (book_path, book_read_at, book_version), read in the same transaction as the rest.
 
@@ -1220,6 +1026,11 @@ def _figi_names(held: Sequence[_FigiRow]) -> dict[str, tuple[str, ...]]:
     return {figi: tuple(sorted(found)) for figi, found in names.items()}
 
 
+def figi_borrower_names(rows: Sequence[RvRow]) -> dict[str, tuple[str, ...]]:
+    """Each stored FIGI's distinct Borrower Names, sorted: what `figi_current` compares."""
+    return _figi_names(_figi_rows(rows))
+
+
 def _owners(match: MatchResult | None) -> dict[tuple[str, int], str]:
     """(tab, line) -> the app issuer key whose match holds that row."""
     if match is None:
@@ -1432,7 +1243,7 @@ def _computed_sections(
     }
 
 
-class RvDesk:
+class Desk:
     """One worker per live application. The stored book is the last good rows of each RV book tab
     (invariants I1 to I12 of the Phase B plan: the lock is held only around sqlite work, a read
     commits only for the settings it started with, last good never crosses files)."""
@@ -2016,3 +1827,6 @@ class RvDesk:
         for thread in (self._worker, checking):
             if thread is not None:
                 thread.join(timeout=1)
+
+
+RvDesk = Desk  # the answer keys import the desk under this name; one class, two names
