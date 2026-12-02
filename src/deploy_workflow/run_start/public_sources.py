@@ -41,11 +41,13 @@ import io
 import json
 import logging
 import re
+import os
+import shutil
 import socket
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
@@ -70,6 +72,7 @@ __all__ = [
     "filings_of",
     "kept_for_run",
     "listed",
+    "record",
     "search",
     "status",
 ]
@@ -674,7 +677,7 @@ def _open_submission(layout: Layout, sid: str) -> Path:
 
 def fetch_into(desk: Desk, layout: Layout, sid: str, ask: Ask) -> dict[str, Any]:
     """Fetch one document of a listed filing into the submission; its stored name and origin."""
-    folder = _open_submission(layout, sid)
+    _open_submission(layout, sid)
     ten = _ten(ask.cik)
     filing = _filed_by(desk, ten, _accession(ask.accession), ask.as_of)
     row = next((item for item in _index(desk, ten, filing) if item.document == ask.document), None)
@@ -702,65 +705,203 @@ def fetch_into(desk: Desk, layout: Layout, sid: str, ask: Ask) -> dict[str, Any]
         document_type=row.type,
         fetched_at=desk.wiring.now().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     )
-    _record(layout, sid, folder, origin)
+    record(layout, sid, origin)
     return {"name": stored, "origin": origin.shown()}
 
 
-def _read_manifest(folder: Path) -> list[Origin]:
+def _read_manifest(folder: Path) -> list[public_origin.Record]:
     return public_origin.read_file(folder / MANIFEST)
 
 
-def _record(layout: Layout, sid: str, folder: Path, origin: Origin) -> None:
-    """Add ``origin`` to the submission's records (one per stored name). A record that cannot be
-    written takes its file with it, so no fetched file is held without its origin."""
-    with _MANIFEST_LOCK:
-        kept = [held for held in _read_manifest(folder) if held.name != origin.name]
+def _typed(record: public_origin.Record) -> bool:
+    """Every ``Written`` field a string (its answers a tuple of ``Answer`` of strings)."""
+    if not isinstance(record, public_origin.Written):
+        return True
+    texts = (record.name, record.sha256, record.provider, record.as_of, record.fetched_at)
+    return (
+        all(isinstance(text, str) for text in (*texts, record.title))
+        and isinstance(record.answers, tuple)
+        and all(
+            isinstance(a, public_origin.Answer)
+            and all(isinstance(text, str) for text in (a.url, a.sha256, a.fetched_at))
+            for a in record.answers
+        )
+    )
+
+
+def _checked(record: public_origin.Record, answers: Mapping[str, bytes]) -> None:
+    """``ValueError`` unless ``record`` reads back as itself and ``answers`` are exactly the bytes
+    of the answers it lists, each under its own SHA-256."""
+    if not _typed(record):
+        raise ValueError(f"{record.name!r} has a field of the wrong type")
+    if public_origin.loads(public_origin.dumps([record])) != [record]:
+        raise ValueError(f"{record.name} is not a well-formed record")
+    listed_shas = (
+        {a.sha256 for a in record.answers} if isinstance(record, public_origin.Written) else set()
+    )
+    if set(answers) != listed_shas:
+        raise ValueError(f"the answers kept for {record.name} are not the ones it lists")
+    if any(hashlib.sha256(body).hexdigest() != sha for sha, body in answers.items()):
+        raise ValueError(f"an answer of {record.name} is not the SHA-256 it is kept under")
+
+
+def _drop_failed(files: Path, record: public_origin.Record, wrote: Sequence[str]) -> None:
+    """Take a failed record's stored file (from ``files``, the folder the file was added to, open
+    or sealed) and the answers this call wrote that no other held record lists out of the
+    submission. Never raises: what cannot be removed is logged."""
+    name = record.name
+    parts = name.split("/") if isinstance(name, str) else []
+    if parts and all(part not in ("", ".", "..") for part in parts):
+        target = files.joinpath(*parts)
         try:
-            public_origin.write_atomic(folder / MANIFEST, public_origin.dumps([*kept, origin]))
+            if target.is_file() and not target.is_symlink():
+                target.unlink()
+                for parent in target.parents:  # no empty folder is left where a file was
+                    if parent == files or any(parent.iterdir()):
+                        break
+                    parent.rmdir()
         except OSError as error:
-            log.warning("public filings: the origin of %s could not be recorded (%s)", sid, error)
-            submissions.remove_file(layout, sid, origin.name)
+            log.warning("public sources: %s was not removed: %s", name, error)
+    others = {
+        a.sha256
+        for held in _read_manifest(files.parent)
+        if held.name != name and isinstance(held, public_origin.Written)
+        for a in held.answers
+    }
+    for sha in set(wrote) - others:
+        try:
+            (public_origin.submission_answers(files) / sha).unlink(missing_ok=True)
+        except OSError as error:
+            log.warning("public sources: an answer of %s was not removed: %s", name, error)
+
+
+def record(
+    layout: Layout,
+    sid: str,
+    record: public_origin.Record,
+    answers: Mapping[str, bytes] | None = None,
+) -> None:
+    """Add ``record`` to the submission's records (one per stored name), with the bytes of its
+    answers (by SHA-256, exactly the ones it lists, each verified) kept beside them. Whatever
+    cannot be written, or does not check, is a ``Refused`` that takes the file (open or sealed,
+    wherever it was added) and the answers written by this call with it, so no fetched file is
+    held without its origin."""
+    files = submissions.files_folder(layout, sid)
+    folder = files.parent
+    wrote: list[str] = []
+    with _MANIFEST_LOCK:
+        try:
+            _checked(record, answers or {})
+            for sha256, body in (answers or {}).items():
+                wrote.append(sha256)
+                public_origin.write_atomic(
+                    public_origin.plain_folder(folder / public_origin.SUBMISSION_ANSWERS) / sha256,
+                    body,
+                )
+            kept = [held for held in _read_manifest(folder) if held.name != record.name]
+            public_origin.write_atomic(folder / MANIFEST, public_origin.dumps([*kept, record]))
+        except (ValueError, OSError) as error:
+            log.warning("public sources: the record of %s could not be kept (%s)", sid, error)
+            _drop_failed(files, record, wrote)
             raise Refused(
-                "The filing was fetched but its origin could not be kept; try again."
+                "The file was fetched but its origin could not be kept; try again."
             ) from None
 
 
 def listed(layout: Layout, sid: str) -> list[dict[str, str]]:
-    """The fetched files the submission still holds as fetched, each with its stored name."""
-    held = public_origin.submission_records(submissions.files_folder(layout, sid))
+    """The fetched SEC files the submission still holds as fetched, each with its stored name."""
+    held = public_origin.sec_only(
+        public_origin.submission_records(submissions.files_folder(layout, sid))
+    )
     return [{"name": origin.name, **origin.shown()} for origin in held]
 
 
-def carried(layout: Layout, sid: str, run_id: str) -> None:
-    """After a carry, the earlier run's origins for the files now held with the same bytes."""
-    earlier = public_origin.read_run(layout.engine, run_id)
-    if not earlier:
-        return
+def carried(layout: Layout, sid: str, run_id: str, put: Collection[str] = ()) -> list[str]:
+    """After a carry, the earlier run's records for the files now held with the same bytes, and
+    the answers of its written records. The records file is written only when its records change.
+    A written file the carry ``put`` in the draft whose record is not carried (its answers or bytes
+    are not held) is removed again and logged, so a written file never sits in a draft without its
+    record; the names removed are returned."""
     files = submissions.files_folder(layout, sid)
-    held = public_origin.still_held(earlier, files)
+    earlier = public_origin.read_run(layout.engine, run_id)
+    held = public_origin.file_held(earlier, files)
     with _MANIFEST_LOCK:
-        names = {origin.name for origin in held}
-        kept = [origin for origin in _read_manifest(files.parent) if origin.name not in names]
-        if held:
-            public_origin.write_atomic(files.parent / MANIFEST, public_origin.dumps([*kept, *held]))
+        copied = [r for r in held if _carry_answers(layout, files, run_id, r)]
+        if copied:
+            names = {origin.name for origin in copied}
+            current = _read_manifest(files.parent)
+            merged = public_origin.dumps([*(o for o in current if o.name not in names), *copied])
+            if merged != public_origin.dumps(current):
+                public_origin.write_atomic(files.parent / MANIFEST, merged)
+    carried_names = {origin.name for origin in copied}
+    dropped = [
+        w.name
+        for w in public_origin.read_file(public_origin.run_file(layout.engine, run_id))
+        if isinstance(w, public_origin.Written) and w.name in put and w.name not in carried_names
+    ]
+    for name in dropped:
+        log.warning(
+            "public sources: %s is not carried from run %s: its record is not held", name, run_id
+        )
+        submissions.remove_file(layout, sid, name)
+    return dropped
+
+
+def _carry_answers(layout: Layout, files: Path, run_id: str, held: public_origin.Record) -> bool:
+    """Copy a written record's answers from the earlier run into the submission; False (logged)
+    when one cannot be, and the record is then not carried."""
+    try:
+        public_origin.copy_answers(
+            held,
+            public_origin.answers_folder(layout.engine, run_id),
+            public_origin.submission_answers(files),
+        )
+    except OSError as error:
+        log.warning("public sources: %s is not carried from run %s: %s", held.name, run_id, error)
+        return False
+    return True
 
 
 @contextmanager
-def kept_for_run(layout: Layout, run_id: str, sealed: Path) -> Iterator[None]:
-    """Keep the origins of the sealed files that still hold the fetched bytes for a new run,
-    then run the body (which saves the run's record); if the body fails they are removed again.
-    Nothing is written when no fetched file is among them."""
-    held = public_origin.still_held(_read_manifest(sealed.parent), sealed)
+def kept_for_run(layout: Layout, run_id: str, sealed: Path, as_of: str) -> Iterator[None]:
+    """Keep the records of the sealed files that still hold the fetched bytes for a new run, and
+    each written record's answers (verified) under the run's answers folder; then run the body
+    (which saves the run's record). If anything fails the run's records and answers are removed
+    again, and only those: ``OSError`` up front when the run already has either. Nothing is
+    written when no record is held. The records read here are checked against ``as_of`` (filed
+    after it, written for another date, answers missing) before anything is written: a carry may
+    have landed since Submit's earlier check, and ``Refused`` is raised as that check does, so no
+    written record reaches the keeping without its answers."""
+    records = _read_manifest(sealed.parent)
+    submissions.refuse_filed_after_as_of(sealed, as_of, records)
+    submissions.refuse_written_for_other_as_of(sealed, as_of, records)
+    submissions.refuse_written_answers_missing(sealed, records)
+    answers = public_origin.submission_answers(sealed)
+    held = public_origin.still_held(records, sealed, answers)
     if not held:
         yield
         return
     path = public_origin.run_file(layout.engine, run_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    public_origin.write_atomic(path, public_origin.dumps(held))
+    kept = public_origin.answers_folder(layout.engine, run_id)
+    for folder in (path.parent, kept.parent):
+        if folder.is_symlink():
+            raise OSError(f"the kept-records folder is a link: {folder}")
+    if os.path.lexists(path) or os.path.lexists(kept.parent):  # never touch what is not ours
+        raise OSError(f"run {run_id} already has kept records")
     try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for record in held:
+            public_origin.copy_answers(record, answers, kept)
+        public_origin.write_atomic(path, public_origin.dumps(held))
         yield
-    except BaseException:
+    except BaseException:  # removes only what this call created (both were absent above)
         path.unlink(missing_ok=True)
+        try:
+            shutil.rmtree(kept.parent)
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            log.warning("public sources: run %s's answers were not removed: %s", run_id, error)
         raise
 
 

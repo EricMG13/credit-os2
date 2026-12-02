@@ -337,21 +337,41 @@ def run_script_checks(
 
 def fetched_origins(
     engine: Path, folder: str, supplied: dict[str, Any]
-) -> dict[str, dict[str, str]]:
+) -> dict[str, dict[str, Any]]:
     """Where each file the start page fetched for the run came from, by the name the run pins it
     under (``public_origin.pinned_name``). Only a file whose bytes in the run's drop folder are
     still those fetched has an origin (``public_origin.read_run``). A file pinned under its own
     name must also be pinned with the fetched hash; a converted HTML filing is pinned with its
-    text's hash, so its drop bytes are what is checked."""
-    found: dict[str, dict[str, str]] = {}
+    text's hash, so its drop bytes are what is checked. A file Credit OS wrote from publishers'
+    answers (``public_origin.Written``) is Markdown, pinned under its stored name, and is drawn
+    with ``kind`` ``written`` and its answers."""
+    found: dict[str, dict[str, Any]] = {}
     for origin in public_origin.read_run(engine, folder):
-        name = public_origin.pinned_name(origin)
+        if isinstance(origin, public_origin.Written):
+            name = origin.name
+        else:
+            name = public_origin.pinned_name(origin)
         pin = supplied.get(name)
         if not isinstance(pin, dict):
             continue
         if name == origin.name and pin.get("sha256") != origin.sha256:
             continue
-        found[name] = origin.shown()
+        found[name] = (
+            {
+                "kind": public_origin.KIND_WRITTEN,
+                "sha256": origin.sha256,
+                "provider": origin.provider,
+                "asOf": origin.as_of,
+                "title": origin.title,
+                "fetchedAt": origin.fetched_at,
+                "answers": [
+                    {"url": a.url, "sha256": a.sha256, "fetchedAt": a.fetched_at}
+                    for a in origin.answers
+                ],
+            }
+            if isinstance(origin, public_origin.Written)
+            else origin.shown()
+        )
     return found
 
 

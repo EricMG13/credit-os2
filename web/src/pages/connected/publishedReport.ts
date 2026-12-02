@@ -1,7 +1,7 @@
 import type { NumberContext } from "@/utils/displayNumber";
 import { periodLabel } from "@/utils/periodLabel";
 import { LIBRARY_ADDRESS, requestAhead, snapshotAddress } from "./ahead";
-import { moduleCodeName, pathwayName, RequestError, type PublicOrigin } from "./api";
+import { moduleCodeName, pathwayName, RequestError, type SourceOrigin } from "./api";
 import { asOfDate } from "./runFigures";
 import { changeSign, changeText } from "./signal";
 import { withUnit } from "./moneyUnits";
@@ -95,8 +95,8 @@ type Source = {
   documentDate: string | null;
   readBy: string[];
   sha256: string | null;
-  /** Where a file fetched from the SEC at run start came from; absent or null otherwise. */
-  origin?: PublicOrigin | null;
+  /** Where a file fetched at run start or written from publishers' answers came from; absent or null otherwise. */
+  origin?: SourceOrigin | null;
 };
 type Chip = {
   quote_found?: boolean | null;
