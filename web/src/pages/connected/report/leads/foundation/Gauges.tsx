@@ -179,7 +179,10 @@ const BY_KEY = {
 /**
  * One credit gauge figure as the module page reads it (typed Coverage data first, the chart table
  * second): the points of the source actually read, the figure it draws (null when none) and, when
- * none, the reason. Overview's strip reads through this, so the two pages cannot disagree.
+ * none, the reason. Overview's strip reads through this same reader for the same period, while the
+ * module page filters by its period chip (FY by default). On a handoff with several period kinds,
+ * Overview shows the latest written figure of any kind and the module page shows the chosen kind's,
+ * each tile naming its period.
  */
 export function foundationGaugeReading(entry: OutputEntry, key: keyof typeof BY_KEY) {
   const field = BY_KEY[key];
