@@ -2121,3 +2121,75 @@ def test_a_resume_keeps_the_fetched_files_origins_and_a_rollback_removes_them(
     resumed = scheduler.resume(old.id, p["digest"], submitted_by="Alex M")
     assert [o.name for o in public_origin.read_run(lay.engine, resumed.id)] == [name]
     assert [o.name for o in public_origin.read_run(lay.engine, old.id)] == [name]
+
+
+def _kept_written(lay: Any, run_id: str, *, keep_answers: bool = True) -> tuple[str, bytes]:
+    """A kept written record for one of the run's drop files, with one answer (a fixture CSV);
+    returns the file's name and the record bytes."""
+    from deploy_workflow import public_origin
+
+    market = Path(__file__).parent / "fixtures" / "market-sources"
+    drop = lay.drops / run_id
+    name = min(p.name for p in drop.iterdir() if p.is_file() and p.name != "context.json")
+    body = (drop / name).read_bytes()  # a drop file stands in for the written file (same bytes)
+    answers = {
+        hashlib.sha256(p.read_bytes()).hexdigest(): p.read_bytes()
+        for p in (market / "nyfed-sofr-2026-11-17_2026-12-01.csv",)
+    }
+    ((sha, csv),) = answers.items()
+    written = public_origin.Written(
+        name=name,
+        sha256=hashlib.sha256(body).hexdigest(),
+        provider=public_origin.PROVIDER_RATES,
+        as_of="2026-12-01",
+        answers=(
+            public_origin.Answer(
+                "https://markets.newyorkfed.org/api/rates/secured/sofr/search.csv?startDate=2026-11-17",
+                sha,
+                "2026-12-02T04:00:00Z",
+            ),
+        ),
+        fetched_at="2026-12-02T04:00:00Z",
+        title="Reference rates for a run as of 2026-12-01",
+    )
+    kept = public_origin.run_file(lay.engine, run_id)
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    kept.write_bytes(public_origin.dumps([written]))
+    if keep_answers:
+        folder = public_origin.answers_folder(lay.engine, run_id)
+        folder.mkdir(parents=True)
+        (folder / sha).write_bytes(csv)
+    return name, kept.read_bytes()
+
+
+def test_a_resume_copies_a_written_record_byte_for_byte_with_its_answers(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from deploy_workflow import public_origin
+
+    scheduler, old = _make_stopped_run(root, tmp_path, monkeypatch, fail_on="CP-2")
+    lay = layout(root)
+    name, record = _kept_written(lay, old.id)
+    p = scheduler.issue_resume_preview(old.id)
+    resumed = scheduler.resume(old.id, p["digest"], submitted_by="Alex M")
+    assert public_origin.run_file(lay.engine, resumed.id).read_bytes() == record
+    assert [r.name for r in public_origin.read_run(lay.engine, resumed.id)] == [name]
+    assert [f.name for f in public_origin.answers_folder(lay.engine, resumed.id).iterdir()] == [
+        f.name for f in public_origin.answers_folder(lay.engine, old.id).iterdir()
+    ]
+
+
+def test_a_resume_is_refused_and_rolled_back_when_an_earlier_answer_is_gone(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from deploy_workflow import public_origin
+
+    scheduler, old = _make_stopped_run(root, tmp_path, monkeypatch, fail_on="CP-2")
+    lay = layout(root)
+    _kept_written(lay, old.id, keep_answers=False)
+    p = scheduler.issue_resume_preview(old.id)
+    with pytest.raises(OSError, match="missing or changed"):
+        scheduler.resume(old.id, p["digest"], submitted_by="Alex M")
+    assert sorted(f.name for f in (lay.engine / public_origin.FOLDER).iterdir()) == [
+        f"{old.id}.json"
+    ]

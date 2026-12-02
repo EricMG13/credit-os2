@@ -954,12 +954,50 @@ def refuse_filed_after_as_of(files: Path, as_of: str) -> None:
     """``Refused`` when a file fetched from the SEC was filed after the run's as-of date: one
     fetched under a later date, before the analyst moved the date earlier (ruling
     2026-11-30-public-filings-at-run-start, rule 5: such a filing is not offered)."""
-    later = [o for o in public_origin.submission_records(files) if o.filed > as_of]
+    later = [
+        o
+        for o in public_origin.sec_only(public_origin.submission_records(files))
+        if o.filed > as_of
+    ]
     if later:
         named = "; ".join(f"{o.name} (filed {o.filed})" for o in later)
         raise Refused(
             f"Filed after the as-of date {as_of}: {named}. Remove "
             f"{'it' if len(later) == 1 else 'them'}, or set a later as-of date."
+        )
+
+
+def _written_files(files: Path, *, answers: bool) -> list[public_origin.Written]:
+    return [
+        r
+        for r in public_origin.submission_records(files, answers=answers)
+        if isinstance(r, public_origin.Written)
+    ]
+
+
+def refuse_written_for_other_as_of(files: Path, as_of: str) -> None:
+    """``Refused`` when a file written from publishers' answers was written for another as-of
+    date than the draft's (earlier or later): its rates or records are not the run date's."""
+    other = [w for w in _written_files(files, answers=False) if w.as_of != as_of]
+    if other:
+        named = "; ".join(f"{w.name} (as of {w.as_of})" for w in other)
+        one = len(other) == 1
+        raise Refused(
+            f"Written for another as-of date: {named}. Remove {'it' if one else 'them'} and add "
+            f"{'it' if one else 'them'} again for {as_of}."
+        )
+
+
+def refuse_written_answers_missing(files: Path) -> None:
+    """``Refused`` when a written file's kept answers are not all held (its bytes cannot be traced
+    to what the publishers answered)."""
+    held = {w.name for w in _written_files(files, answers=True)}
+    lost = [w.name for w in _written_files(files, answers=False) if w.name not in held]
+    if lost:
+        one = len(lost) == 1
+        raise Refused(
+            f"Kept answers missing: {'; '.join(lost)}. Remove {'it' if one else 'them'} and add "
+            f"{'it' if one else 'them'} again."
         )
 
 
@@ -1420,6 +1458,8 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
                 refuse_deactivated(run.run.pathway)
                 refuse_filed_elsewhere(layout, answers)
                 refuse_filed_after_as_of(files, run.run.as_of)
+                refuse_written_for_other_as_of(files, run.run.as_of)
+                refuse_written_answers_missing(files)
                 custom = run.run.pathway == CUSTOM
                 # A custom run's cap is the launcher's own computed one, shown after `prepare`.
                 cap: Decimal | None = None if custom else PATHWAY_CAP_USD[run.run.pathway]
@@ -2582,6 +2622,7 @@ def cleanup_staged_resume(layout: Layout, new_id: str, *, include_ref: bool = Tr
     _require_run_id(new_id)
     targets = [layout.drops / new_id, layout.runs / new_id]
     targets.append(public_origin.run_file(layout.engine, new_id))
+    targets.append(layout.engine / public_origin.FOLDER / new_id)
     if include_ref:
         targets.append(layout.engine / "reference_portfolios" / "runs" / new_id)
     for target in targets:

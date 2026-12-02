@@ -344,7 +344,7 @@ def fetched_origins(
     name must also be pinned with the fetched hash; a converted HTML filing is pinned with its
     text's hash, so its drop bytes are what is checked."""
     found: dict[str, dict[str, str]] = {}
-    for origin in public_origin.read_run(engine, folder):
+    for origin in public_origin.sec_only(public_origin.read_run(engine, folder)):
         name = public_origin.pinned_name(origin)
         pin = supplied.get(name)
         if not isinstance(pin, dict):
