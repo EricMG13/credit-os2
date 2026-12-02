@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { useState } from "react";
 import { FilterChips } from "./FilterChips";
 import { BUCKETS, groupOf, NO_FILTERS, rowsOf, type Filters } from "./model";
-import { build, fact, NET } from "./replyFixture";
+import { build, fact, NET, REVENUE } from "./replyFixture";
 
 afterEach(cleanup);
 
@@ -45,9 +45,10 @@ it("a range with both bounds says both, and removal drops that key only", () => 
   expect(Object.keys(seen.filters.ranges)).toEqual(["dm"]);
 });
 
-it("a pathway chosen but no longer offered is still named and removable", () => {
+it("a pathway chosen but no longer offered is shown as not in this data, never by its id, and is removable", () => {
   const seen = draw({ ...NO_FILTERS, pathways: ["gone"] });
-  expect(screen.getByRole("button", { name: "Pathway: gone" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Pathway: not in this data" })).toBeTruthy();
+  expect(screen.queryByText(/gone/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Remove filter Pathway" }));
   expect(seen.filters.pathways).toEqual([]);
 });
@@ -88,4 +89,42 @@ it("changing the rating basis clears chosen ratings", async () => {
   fireEvent.click(await screen.findByRole("option", { name: "S&P" }));
   expect(seen.filters.ratingBasis).toBe("sp");
   expect(seen.filters.ratings).toEqual([]);
+});
+
+it("S-L1: a range key outside the six kinds still has a chip named by its field, and removal drops only that key", () => {
+  const seen = draw({ ...NO_FILTERS, ranges: { [REVENUE]: { min: "1", max: "" }, dm: { min: "1", max: "" } } });
+  expect(screen.getByRole("button", { name: /^revenue: from 1/ })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Remove filter revenue" }));
+  expect(Object.keys(seen.filters.ranges)).toEqual(["dm"]);
+});
+
+it("S-L2: a rating filter on an agency basis names the basis; composite does not", () => {
+  draw({ ...NO_FILTERS, ratings: ["BB"], ratingBasis: "moodys" });
+  expect(screen.getByRole("button", { name: "Rating: BB (Moody's)" })).toBeTruthy();
+  cleanup();
+  draw({ ...NO_FILTERS, ratings: ["BB"] });
+  expect(screen.getByRole("button", { name: "Rating: BB" })).toBeTruthy();
+});
+
+it("Q-L1a: a trend on a field this data lacks shows no raw id", () => {
+  draw({ ...NO_FILTERS, trend: { field: "zz/unknown-field", span: "YoY", word: "worse" } });
+  expect(screen.getByRole("button", { name: /^Trend: / }).textContent).not.toContain("zz/unknown-field");
+});
+
+it("Q-L1b: a saved trend field outside the numeric options is an option and shows as chosen", async () => {
+  const text = { id: "cp-1/coverage-data/covenant-notes", module: "CP-1", group: "Coverage data", label: "covenant notes", kind: "text" as const, series: "period" as const };
+  const withText = build(["a"], [fact("a", NET, "6.53", "x")], { extraFields: [text] });
+  const group = groupOf(withText.periodGroups, null);
+  if (!group) throw new Error("no group");
+  const filters: Filters = { ...NO_FILTERS, trend: { field: text.id, span: "YoY", word: "worse" } };
+  render(<FilterChips data={withText} rows={rowsOf(withText, group)} filters={filters} onChange={() => undefined} options={OPTIONS} />);
+  const box = await open(/^Trend:/);
+  expect(box.getByRole("button", { name: /Trend measure/ }).textContent).toContain("covenant notes");
+});
+
+it("Q-L2: a symbol unit sits against its figure; a word unit has a space", () => {
+  draw({ ...NO_FILTERS, ranges: { [NET]: { min: "2", max: "5" }, [REVENUE]: { min: "5", max: "", unit: "%" }, dm: { min: "1", max: "9" } } });
+  expect(screen.getByRole("button", { name: "Net leverage: 2 to 5x" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^revenue: from 5%$/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "3Y DM: 1 to 9 bps" })).toBeTruthy();
 });
