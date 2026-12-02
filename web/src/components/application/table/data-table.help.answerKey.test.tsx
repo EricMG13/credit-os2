@@ -13,6 +13,9 @@ const rows: Row[] = [
   { id: "b", name: "Issuer B", lev: null },
 ];
 const HELP = "Net debt over EBITDA, as the module writes it.";
+// Controller amendment (C-S2-Q5): a sortable helped heading keeps react-aria's own description
+// ("sortable column", en-US) first, then one space, then the help; a non-sortable one is the help only.
+const SORTABLE_HELP = `sortable column ${HELP}`;
 const nameColumn: HelpColumn = { key: "name", header: "Issuer", cell: (r: Row) => r.name };
 const levColumn: HelpColumn = {
   key: "lev",
@@ -39,7 +42,7 @@ function draw(columns: readonly HelpColumn[], onSortChange = vi.fn()) {
 it("describes a sortable heading by its help, keeps its name, and has no inner control", () => {
   draw([nameColumn, levColumn]);
   const header = screen.getByRole("columnheader", { name: "Net leverage" });
-  expect(header).toHaveAccessibleDescription(HELP);
+  expect(header).toHaveAccessibleDescription(SORTABLE_HELP);
   const inner = Array.from(header.querySelectorAll("button, a[href], input, [tabindex]")).filter(
     (el) => el !== header,
   );
@@ -82,7 +85,7 @@ it("leaves a heading without help with no description and no aria-describedby", 
 it("keeps a numeric heading end-aligned and its name exact when it has help", () => {
   draw([nameColumn, { ...levColumn, numeric: true }]);
   const header = screen.getByRole("columnheader", { name: "Net leverage" });
-  expect(header).toHaveAccessibleDescription(HELP);
+  expect(header).toHaveAccessibleDescription(SORTABLE_HELP);
   expect(header.querySelector(".justify-end")).not.toBeNull();
 });
 

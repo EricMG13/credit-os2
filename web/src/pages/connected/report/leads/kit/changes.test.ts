@@ -39,7 +39,8 @@ describe("changeBetween: one kind of period, exactly one year apart", () => {
     ["FY2024", "LTM Mar-2025", "4.88", "5.10"],
     ["FY2022", "FY2024", "2646", "7940"],
     ["FY2025", "FY2024", "7940", "6585"],
-    ["Q1 2025", "Q2 2025", "1920", "2005"],
+    // C-S2-OI1: Q1 → Q2 is now a QoQ change; the refused pair is two quarters apart.
+    ["Q1 2025", "Q3 2025", "1920", "2005"],
     ["LTM Mar-2024", "LTM Jun-2025", "5.0", "5.1"],
     ["FY2024", "CY2025", "1", "2"],
     ["Current", "FY2025", "1", "2"],
