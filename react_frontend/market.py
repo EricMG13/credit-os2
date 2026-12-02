@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import sqlite3
+import stat
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
-from dataclasses import KW_ONLY, asdict, dataclass, field
+from dataclasses import KW_ONLY, asdict, dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from math import isfinite
@@ -458,10 +460,24 @@ def admin_reply(
 # --- The RV desk: store version 2, the read protocol, `configure` ------------------------------
 # One owner per rule (phase-b-plan P-9): `rv_issuers` and `tab_stale` are defined here and used by
 # the reply serialisers. `RvDesk` is not constructed by anything until the cut-over.
+# Every commit that rewrites the stored book raises `state.book_version`; a desk caches its decoded
+# book by (book_path, book_read_at, book_version), read in the same transaction as the rest.
 
 _STORE_VERSION = 2
 _CONFIGURE_TRIES = 3
-_DECODE_ERRORS = (ValueError, KeyError, TypeError, IndexError, AttributeError, InvalidOperation)
+_COMMIT_TRIES = 3
+_MAX_NUMBER_TEXT = 40
+_MAX_EXPONENT = 999  # the reader never keeps a number above 3 exponent digits
+_DECODE_ERRORS = (
+    ValueError,
+    KeyError,
+    TypeError,
+    IndexError,
+    AttributeError,
+    InvalidOperation,
+    RecursionError,
+    OverflowError,
+)
 _STORE_TABLES = (
     """CREATE TABLE IF NOT EXISTS options (
         id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL)""",
@@ -471,7 +487,8 @@ _STORE_TABLES = (
     """CREATE TABLE IF NOT EXISTS state (
         id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL,
         read_requested INTEGER NOT NULL, openfigi INTEGER NOT NULL DEFAULT 0,
-        book_path TEXT, book_read_at TEXT, catalog_version INTEGER NOT NULL DEFAULT 0)""",
+        book_path TEXT, book_read_at TEXT, catalog_version INTEGER NOT NULL DEFAULT 0,
+        book_version INTEGER NOT NULL DEFAULT 0)""",
     """CREATE TABLE IF NOT EXISTS tabs (
         position INTEGER PRIMARY KEY, tab TEXT NOT NULL UNIQUE, result TEXT NOT NULL,
         kept INTEGER NOT NULL, rows_read_at TEXT, headers_json TEXT NOT NULL,
@@ -500,6 +517,17 @@ class _BookUndecodable(sqlite3.DatabaseError):
 
 
 @contextmanager
+def _decoding(what: str) -> Iterator[None]:
+    """Any stored value that cannot be decoded is raised as a sqlite3.DatabaseError (§3.1)."""
+    try:
+        yield
+    except _BookUndecodable:
+        raise
+    except _DECODE_ERRORS:
+        raise _BookUndecodable(f"{what} could not be decoded.") from None
+
+
+@contextmanager
 def _transaction(db: sqlite3.Connection, begin: str = "BEGIN") -> Iterator[None]:
     db.execute(begin)
     try:
@@ -508,6 +536,28 @@ def _transaction(db: sqlite3.Connection, begin: str = "BEGIN") -> Iterator[None]
         db.execute("ROLLBACK")
         raise
     db.execute("COMMIT")
+
+
+@functools.cache
+def _expected_columns() -> dict[str, tuple[tuple[str, str], ...]]:
+    """Each version 2 table's (column, type) list, from a scratch database."""
+    with closing(sqlite3.connect(":memory:")) as scratch:
+        for statement in _STORE_TABLES:
+            scratch.execute(statement)
+        names = [row[0] for row in scratch.execute("SELECT name FROM sqlite_master")]
+        return {
+            name: tuple((row[1], row[2]) for row in scratch.execute(f'PRAGMA table_info("{name}")'))
+            for name in names
+            if not name.startswith("sqlite_")
+        }
+
+
+def _check_existing_tables(db: sqlite3.Connection) -> None:
+    """A table already there under a version 2 name must have its columns (no silent adoption)."""
+    for name, expected in _expected_columns().items():
+        found = tuple((row[1], row[2]) for row in db.execute(f'PRAGMA table_info("{name}")'))
+        if found and found != expected:
+            raise sqlite3.DatabaseError("The market store has a table of another shape.")
 
 
 def _migrate(db: sqlite3.Connection) -> None:
@@ -521,6 +571,7 @@ def _migrate(db: sqlite3.Connection) -> None:
             return
         if version != 0:
             raise sqlite3.DatabaseError("The market store is of a newer version.")
+        _check_existing_tables(db)
         old = db.execute("SELECT 1 FROM sqlite_master WHERE name = 'options'").fetchone()
         for statement in _STORE_TABLES:
             db.execute(statement)
@@ -545,17 +596,46 @@ def _encode_value(item: RvValue) -> list[str]:
     return found if item.token is None else [*found, item.token]
 
 
-def _decode_value(item: list[str]) -> RvValue:
+def _operand(item: list[Any], place: int) -> str:
+    value = item[place]
+    if type(value) is not str:
+        raise ValueError("a stored operand is not text")
+    return value
+
+
+def _stored_number(text: str) -> Decimal:
+    if len(text) > _MAX_NUMBER_TEXT:
+        raise ValueError("a stored number is longer than any the reader keeps")
+    number = Decimal(text)
+    if not number.is_finite():
+        raise ValueError("a stored number is not finite")
+    if abs(number.adjusted()) > _MAX_EXPONENT:
+        raise ValueError("a stored number is out of range")
+    return number
+
+
+def _decode_value(item: list[Any]) -> RvValue:
+    """Strict: operands and tokens are text, numbers finite and short, dates `YYYY-MM-DD`."""
+    if type(item) is not list or not item or type(item[0]) is not str:
+        raise ValueError("a stored value is not a list")
     kind = item[0]
     if kind == "x":
-        return RvValue(None, item[1] if len(item) > 1 else None)
-    token = item[2] if len(item) > 2 else None
+        if len(item) > 2:
+            raise ValueError("a stored value has too many parts")
+        return RvValue(None, _operand(item, 1) if len(item) > 1 else None)
+    if len(item) not in {2, 3}:
+        raise ValueError("a stored value has the wrong number of parts")
+    token = _operand(item, 2) if len(item) == 3 else None
+    text = _operand(item, 1)
     if kind == "n":
-        return RvValue(Decimal(item[1]), token)
+        return RvValue(_stored_number(text), token)
     if kind == "d":
-        return RvValue(date.fromisoformat(item[1]), token)
+        day = date.fromisoformat(text)
+        if day.isoformat() != text:
+            raise ValueError("a stored date is not YYYY-MM-DD")
+        return RvValue(day, token)
     if kind == "s":
-        return RvValue(item[1], token)
+        return RvValue(text, token)
     raise ValueError("unknown stored value kind")
 
 
@@ -628,12 +708,10 @@ def _decode_book(state: Mapping[str, Any], tabs: Sequence[Mapping[str, Any]]) ->
     """The stored book; None before any read. Raises _BookUndecodable for a damaged value."""
     if state["book_read_at"] is None:
         return None
-    try:
+    with _decoding("The stored RV book"):
         return RvBookRead(
             datetime.fromisoformat(state["book_read_at"]), tuple(_decode_tab(row) for row in tabs)
         )
-    except _DECODE_ERRORS:
-        raise _BookUndecodable("The stored RV book could not be decoded.") from None
 
 
 def figi_result_json(result: FigiResult) -> str:
@@ -665,33 +743,49 @@ def figi_result_from_json(text: str) -> FigiResult:
 
 @dataclass(frozen=True)
 class _Stored:
-    """Every table a status or a snapshot needs, read in one transaction (invariant I7)."""
+    """Every table a status or a snapshot needs, read in one transaction (invariant I7). `tabs` is
+    None when the desk's cached decoded book has this state's key (then `book` holds it)."""
 
     options: Options
     state: dict[str, Any]
     last: dict[str, Any] | None  # the latest attempt, whatever its path
     reads: tuple[dict[str, Any], ...]  # every attempt, newest first (only when asked)
-    tabs: tuple[dict[str, Any], ...]
+    tabs: tuple[dict[str, Any], ...] | None
     mapping: tuple[dict[str, Any], ...]
     aliases: tuple[dict[str, Any], ...]
     checks: tuple[str, ...]
+    book: RvBookRead | None = None
 
 
 def _all(db: sqlite3.Connection, sql: str) -> tuple[dict[str, Any], ...]:
     return tuple(dict(row) for row in db.execute(sql))
 
 
-def _load(db: sqlite3.Connection, *, history: bool) -> _Stored:
-    with _transaction(db):
+def _state(db: sqlite3.Connection) -> dict[str, Any]:
+    row = db.execute("SELECT * FROM state WHERE id = 1").fetchone()
+    if row is None:
+        raise ValueError("the store has no state row")
+    return dict(row)
+
+
+def _book_key(state: Mapping[str, Any]) -> tuple[object, object, object]:
+    return state["book_path"], state["book_read_at"], state["book_version"]
+
+
+def _load(db: sqlite3.Connection, *, history: bool, cached: object) -> _Stored:
+    with _transaction(db), _decoding("The market store"):
         last = db.execute("SELECT * FROM reads ORDER BY id DESC LIMIT 1").fetchone()
+        state = _state(db)
         return _Stored(
             _read_options(db),
-            dict(db.execute("SELECT * FROM state WHERE id = 1").fetchone()),
+            state,
             None if last is None else dict(last),
             _all(db, "SELECT read_at, row_count, error FROM reads ORDER BY id DESC")
             if history
             else (),
-            _all(db, "SELECT * FROM tabs ORDER BY position"),
+            None
+            if _book_key(state) == cached
+            else _all(db, "SELECT * FROM tabs ORDER BY position"),
             _all(db, "SELECT tab, l1, l2 FROM mapping ORDER BY position"),
             _all(db, "SELECT name, borrower_name FROM aliases ORDER BY position"),
             tuple(row[0] for row in db.execute("SELECT result_json FROM figi_checks")),
@@ -699,34 +793,32 @@ def _load(db: sqlite3.Connection, *, history: bool) -> _Stored:
 
 
 def _file_stale(stored: _Stored, now: datetime) -> bool:
+    """I6, and a book stamped later than the clock (a clock set back) is stale."""
     read_at = stored.state["book_read_at"]
     if read_at is None:
         return False
-    interval = timedelta(minutes=stored.options.interval_minutes)
-    expired = now >= datetime.fromisoformat(read_at) + interval
+    start = datetime.fromisoformat(read_at)
+    expired = start > now or now >= start + timedelta(minutes=stored.options.interval_minutes)
     failed = bool(stored.last and stored.last["error"])
     return expired or failed or stored.state["book_path"] != stored.options.path
 
 
 def _snapshot(stored: _Stored, now: datetime) -> Snapshot:
     """Decode what was read; any undecodable value is raised as a sqlite3.DatabaseError."""
-    try:
+    with _decoding("A stored market value"):
         stale = _file_stale(stored, now)
         checks = [figi_result_from_json(text) for text in stored.checks]
+        book = stored.book if stored.tabs is None else _decode_book(stored.state, stored.tabs)
         return Snapshot(
             stored.state["book_read_at"],
             stale,
-            book=_decode_book(stored.state, stored.tabs),
+            book=book,
             mapping=MappingProxyType(
                 {row["tab"]: (row["l1"], row["l2"]) for row in stored.mapping}
             ),
             aliases=tuple(Alias(row["name"], row["borrower_name"]) for row in stored.aliases),
             checks=MappingProxyType({result.figi: result for result in checks}),
         )
-    except _BookUndecodable:
-        raise
-    except _DECODE_ERRORS:
-        raise _BookUndecodable("A stored market value could not be decoded.") from None
 
 
 def rv_issuers(identities: Sequence[MarketIssuer]) -> tuple[RvIssuer, ...]:
@@ -761,7 +853,12 @@ def _tab_sector(snapshot: Snapshot, title: str) -> dict[str, str] | None:
     return None
 
 
-def _rv_admin_status(stored: _Stored | None, snapshot: Snapshot, reader: str) -> dict[str, object]:
+def _rv_admin_status(
+    stored: _Stored | None, snapshot: Snapshot, reader: str, in_flight_since: datetime | None
+) -> dict[str, object]:
+    """The status of what is stored. The sections that need matching or the OpenFIGI check
+    (`unmatched`, `unmatched_borrowers`, `sector_notes`, `openfigi`) are not drawn here: the admin
+    actions add them computed, and no empty value stands in for them."""
     options = Options() if stored is None else stored.options
     reads = [] if stored is None else [dict(row) for row in stored.reads]
     book = snapshot.book
@@ -774,6 +871,7 @@ def _rv_admin_status(stored: _Stored | None, snapshot: Snapshot, reader: str) ->
         "stale": snapshot.stale,
         "history": reads,
         "reader": reader,
+        "in_flight_since": None if in_flight_since is None else in_flight_since.isoformat(),
         "tabs": [
             {
                 "tab": tab.tab,
@@ -788,23 +886,31 @@ def _rv_admin_status(stored: _Stored | None, snapshot: Snapshot, reader: str) ->
         ],
         "header_changes": [] if book is None else list(book.header_changes()),
         "bics": {l1: list(groups) for l1, groups in BICS.items()},
-        # Filled by the admin actions (T5a2): the mapping and alias lists, the match results and
-        # the OpenFIGI section, in the form they have before any action.
-        "mapping": [],
-        "aliases": [],
-        "unmatched": [],
-        "unmatched_borrowers": [],
-        "sector_notes": [],
-        "openfigi": {
-            "enabled": bool(stored and stored.state["openfigi"]),
-            "state": "idle",
-            "last_run": None,
-            "checked_read_at": None,
-            "failures": [],
-            "skipped": [],
-            "flags": [],
-        },
+        "mapping": [{"tab": tab, "l1": l1, "l2": l2} for tab, (l1, l2) in snapshot.mapping.items()],
+        "aliases": [
+            {"name": alias.name, "borrower_name": alias.borrower_name} for alias in snapshot.aliases
+        ],
     }
+
+
+def _refuse_links(store: Path) -> None:
+    """The store directory and file are ours: neither may be a link."""
+    for item in (store.parent, store):
+        try:
+            linked = stat.S_ISLNK(item.lstat().st_mode)
+        except FileNotFoundError:
+            continue
+        if linked:
+            raise sqlite3.DatabaseError("The market store path cannot use links.")
+
+
+def _due(now: datetime, interval: timedelta, requested: bool, stamps: Sequence[str | None]) -> bool:
+    """A read is due when asked for, when the path has none, when the latest attempt (or the
+    stored book) is stamped later than the clock, or one interval after the latest attempt."""
+    if requested or stamps[0] is None:
+        return True
+    times = [datetime.fromisoformat(stamp) for stamp in stamps if stamp is not None]
+    return any(stamp > now for stamp in times) or now >= times[0] + interval
 
 
 class RvDesk:
@@ -821,9 +927,12 @@ class RvDesk:
         self._wake = threading.Event()
         self._stopped = threading.Event()
         self._worker: threading.Thread | None = None
-        self._reading = False  # a read is in flight in this desk (I5)
+        self._reading_since: datetime | None = None  # a read is in flight in this desk (I5)
+        self._failed: tuple[int, datetime] | None = None  # (revision, time) of a failed commit
+        self._cache: tuple[object, RvBookRead | None] = (None, None)  # (book key, decoded book)
 
     def _connect(self) -> sqlite3.Connection:
+        _refuse_links(self._store)
         self._store.parent.mkdir(parents=True, exist_ok=True)
         db = sqlite3.connect(self._store, isolation_level=None)
         try:
@@ -835,11 +944,19 @@ class RvDesk:
         return db
 
     def _stored(self, *, history: bool) -> _Stored | None:
+        cache = self._cache
         with self._lock:
             if not self._store.exists():
                 return None
             with closing(self._connect()) as db:
-                return _load(db, history=history)
+                stored = _load(db, history=history, cached=cache[0])
+        return replace(stored, book=cache[1])
+
+    def _snapshot_of(self, stored: _Stored) -> Snapshot:
+        snapshot = _snapshot(stored, self._clock())
+        if stored.tabs is not None:
+            self._cache = (_book_key(stored.state), snapshot.book)
+        return snapshot
 
     def _settings(self) -> tuple[Options, int]:
         """The saved options and revision; a store not yet made reads as its starting state."""
@@ -851,9 +968,10 @@ class RvDesk:
         changed = before.path != options.path
         enabling = options.enabled and not before.enabled
         with self._lock, closing(self._connect()) as db, _transaction(db, "BEGIN IMMEDIATE"):
-            state = db.execute("SELECT revision, read_requested FROM state").fetchone()
-            if (_read_options(db), state["revision"]) != (before, revision):
-                return False
+            with _decoding("The market store"):
+                state = _state(db)
+                if (_read_options(db), state["revision"]) != (before, revision):
+                    return False
             db.execute(
                 "INSERT OR REPLACE INTO options (id, value) VALUES (1, ?)",
                 (json.dumps(asdict(options)),),
@@ -881,7 +999,7 @@ class RvDesk:
 
     def snapshot(self) -> Snapshot:
         stored = self._stored(history=False)
-        return Snapshot(None, False) if stored is None else _snapshot(stored, self._clock())
+        return Snapshot(None, False) if stored is None else self._snapshot_of(stored)
 
     def bands(self) -> dict[str, tuple[float, float]]:
         """The admin's current temperature bands; the defaults before any option is saved."""
@@ -889,38 +1007,44 @@ class RvDesk:
         return dict(DEFAULT_BANDS) if stored is None else dict(stored.options.bands)
 
     def admin_status(self, issuers: Sequence[MarketIssuer] = ()) -> dict[str, object]:
-        """The admin page's status. `issuers` feeds the matching sections (filled by T5a2)."""
+        """The admin page's status. `issuers` feeds the matching sections (added by T5a2)."""
         del issuers
         stored = self._stored(history=True)
-        snapshot = Snapshot(None, False) if stored is None else _snapshot(stored, self._clock())
+        snapshot = Snapshot(None, False) if stored is None else self._snapshot_of(stored)
         worker = self._worker
         reader = "not started" if worker is None else "running" if worker.is_alive() else "stopped"
-        return _rv_admin_status(stored, snapshot, reader)
+        return _rv_admin_status(stored, snapshot, reader, self._reading_since)
 
     def _begin_read(self) -> tuple[str, int, datetime] | None:
         """Step 1: the path, revision and time of a read that is due, marked in flight."""
         with self._lock:
-            if self._reading or not self._store.exists():
+            if self._reading_since is not None or not self._store.exists():
                 return None
-            with closing(self._connect()) as db, _transaction(db):
+            with closing(self._connect()) as db, _transaction(db), _decoding("The market store"):
                 options = _read_options(db)
-                state = db.execute("SELECT revision, read_requested FROM state").fetchone()
+                state = _state(db)
                 now = self._clock()
                 last = db.execute(
                     "SELECT read_at FROM reads WHERE path = ? ORDER BY id DESC LIMIT 1",
                     (options.path,),
                 ).fetchone()
-            if not options.enabled:
-                return None
-            interval = timedelta(minutes=options.interval_minutes)
-            due = (
-                state["read_requested"]
-                or last is None
-                or now >= datetime.fromisoformat(last["read_at"]) + interval
+                interval = timedelta(minutes=options.interval_minutes)
+                stored_at = state["book_read_at"] if state["book_path"] == options.path else None
+                due = _due(
+                    now,
+                    interval,
+                    bool(state["read_requested"]),
+                    [None if last is None else last["read_at"], stored_at],
+                )
+            failed = self._failed
+            waiting = (
+                failed is not None
+                and failed[0] == state["revision"]
+                and failed[1] <= now < failed[1] + interval
             )
-            if not due:
+            if not options.enabled or not due or waiting:
                 return None
-            self._reading = True
+            self._reading_since = now
             return options.path, state["revision"], now
 
     def _read_book(self, path: str, at: datetime) -> RvBookRead | str:
@@ -938,40 +1062,77 @@ class RvDesk:
             _LOGGER.exception("RV book read raised %s.", type(error).__name__)
             return f"RV book could not be read: {type(error).__name__}."
 
-    def _previous(self, db: sqlite3.Connection, path: str) -> RvBookRead | None:
-        """The stored book when it is of this path (I4); None when it cannot be decoded (P-13)."""
-        state = dict(db.execute("SELECT * FROM state WHERE id = 1").fetchone())
-        if state["book_path"] != path:
-            return None
+    def _previous(self, path: str) -> tuple[object, RvBookRead | None]:
+        """The stored book's key, and the book itself when it is of this path (I4). The rows are
+        fetched under the lock and decoded after it; a book that cannot be decoded, however
+        damaged or deep, is None with a logged warning (P-13)."""
+        cache = self._cache
+        with self._lock, closing(self._connect()) as db, _transaction(db), _decoding("The store"):
+            state = _state(db)
+            key = _book_key(state)
+            fetch = state["book_path"] == path and state["book_read_at"] is not None
+            tabs = (
+                _all(db, "SELECT * FROM tabs ORDER BY position")
+                if fetch and key != cache[0]
+                else ()
+            )
+        if not fetch:
+            return key, None
+        if key == cache[0]:
+            return key, cache[1]
         try:
-            return _decode_book(state, _all(db, "SELECT * FROM tabs ORDER BY position"))
+            book = _decode_book(state, tabs)
         except _BookUndecodable:
             _LOGGER.warning("The stored RV book could not be decoded; it is not carried forward.")
-            return None
+            return key, None
+        self._cache = (key, book)
+        return key, book
 
     def _commit_read(
-        self, path: str, revision: int, at: datetime, outcome: RvBookRead | str
-    ) -> None:
-        """Step 3: one transaction, only for the settings the read started with (I2)."""
+        self,
+        path: str,
+        revision: int,
+        at: datetime,
+        outcome: RvBookRead | str,
+        prepared: tuple[object, list[tuple[object, ...]]] | None,
+    ) -> bool:
+        """Step 3: one transaction, only for the settings the read started with (I2). False when
+        the stored book changed since `prepared` was made (the caller prepares again)."""
         with self._lock, closing(self._connect()) as db, _transaction(db, "BEGIN IMMEDIATE"):
-            if db.execute("SELECT revision FROM state").fetchone()[0] != revision:
-                _LOGGER.info("An RV book read was superseded by a settings change; not stored.")
-                return
-            if isinstance(outcome, str):
-                self._insert_read(db, at, path, None, outcome)
+            with _decoding("The market store"):
+                state = _state(db)
+                if state["revision"] != revision:
+                    _LOGGER.info("An RV book read was superseded by a settings change; not stored.")
+                    return True
+                if prepared is not None and _book_key(state) != prepared[0]:
+                    return False
+                newer = (
+                    prepared is not None
+                    and state["book_path"] == path
+                    and datetime.fromisoformat(state["book_read_at"]) > at
+                )
+            if prepared is None:
+                self._insert_read(db, at, path, None, str(outcome))
             else:
-                merged = merge_last_good(self._previous(db, path), outcome)
-                db.execute("DELETE FROM tabs")
-                db.executemany(
-                    "INSERT INTO tabs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    [_tab_values(place, tab) for place, tab in enumerate(merged.tabs)],
-                )
-                db.execute(
-                    "UPDATE state SET book_path = ?, book_read_at = ? WHERE id = 1",
-                    (path, at.isoformat()),
-                )
-                self._insert_read(db, at, path, len(outcome.rows()), None)
+                self._insert_read(db, at, path, len(cast("RvBookRead", outcome).rows()), None)
+                if newer:
+                    _LOGGER.info("An RV book read was older than the stored book; not stored.")
+                else:
+                    self._replace_book(db, path, at, prepared[1])
             db.execute("UPDATE state SET read_requested = 0 WHERE id = 1")
+        return True
+
+    @staticmethod
+    def _replace_book(
+        db: sqlite3.Connection, path: str, at: datetime, values: list[tuple[object, ...]]
+    ) -> None:
+        db.execute("DELETE FROM tabs")
+        db.executemany("INSERT INTO tabs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", values)
+        db.execute(
+            "UPDATE state SET book_path = ?, book_read_at = ?, book_version = book_version + 1"
+            " WHERE id = 1",
+            (path, at.isoformat()),
+        )
 
     @staticmethod
     def _insert_read(
@@ -982,24 +1143,50 @@ class RvDesk:
             (at.isoformat(), path, count, error),
         )
 
+    def _store_outcome(
+        self, path: str, revision: int, at: datetime, outcome: RvBookRead | str
+    ) -> None:
+        """Merge with the last good rows and encode with no lock held, then commit."""
+        if isinstance(outcome, str):
+            self._commit_read(path, revision, at, outcome, None)
+            return
+        for _ in range(_COMMIT_TRIES):
+            key, previous = self._previous(path)
+            merged = merge_last_good(previous, outcome)
+            values = [_tab_values(place, tab) for place, tab in enumerate(merged.tabs)]
+            if self._commit_read(path, revision, at, outcome, (key, values)):
+                return
+        _LOGGER.warning("An RV book read was not stored: the stored book kept changing.")
+
     def refresh_due(self) -> None:
         started = self._begin_read()
         if started is None:
             return
         path, revision, at = started
         try:
-            self._commit_read(path, revision, at, self._read_book(path, at))
+            self._store_outcome(path, revision, at, self._read_book(path, at))
+            self._failed = None
+        except Exception as error:
+            # Not swallowed: logged with the class, remembered so the next read waits one
+            # interval, and raised to the worker loop.
+            _LOGGER.warning("RV book commit failed: %s.", type(error).__name__, exc_info=True)
+            self._failed = (revision, at)
+            raise
         finally:
             with self._lock:
-                self._reading = False
+                self._reading_since = None
 
     def _run(self) -> None:
         while not self._stopped.is_set():
             self._wake.clear()
             try:
                 self.refresh_due()
-            except (OSError, sqlite3.Error):
-                _LOGGER.warning("Market reader could not update its local state.")
+            except (OSError, sqlite3.Error) as error:
+                _LOGGER.warning(
+                    "Market reader could not update its local state: %s.",
+                    type(error).__name__,
+                    exc_info=True,
+                )
             self._wake.wait(10)
 
     def start(self) -> None:

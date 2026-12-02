@@ -90,6 +90,10 @@ def validate_path(value: str | Path) -> Path:
 
 def validate_rv_book_path(value: str | Path) -> Path:
     """Apply validate_path's checks; the RV book must also be an .xlsx workbook."""
+    try:
+        str(value).encode("utf-8")  # the path is stored and logged as text
+    except UnicodeEncodeError:
+        raise MarketFileError("Market file path could not be read.") from None
     suffix = Path(value).suffix
     if not suffix.isascii() or suffix.lower() != ".xlsx":
         raise MarketFileError("Use an XLSX workbook as the RV book.")
