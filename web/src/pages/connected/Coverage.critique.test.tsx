@@ -592,7 +592,9 @@ describe("R16-29 / R16-33: a news failure is drawn", () => {
     ).toBe(true);
     // G-24, the chips' modal popover: it is still open here and hides the page, so Escape closes it first.
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
     expect(screen.getByText("2 of 2 issuers")).toBeTruthy();
     expect(gridRegion().getByRole("link", { name: "Issuer A" })).toBeTruthy();
     expect(gridRegion().getByRole("link", { name: "Issuer B" })).toBeTruthy();
