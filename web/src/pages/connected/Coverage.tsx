@@ -260,12 +260,10 @@ function Dashboard({ data: served }: { data: Reply }) {
     trend: group !== null && trendHasFigures(data, ordered),
   };
   // A card that stops being drawn while expanded gives the layout back.
+  const gone = layout.expanded !== null && !(drawn as Record<string, boolean>)[layout.expanded];
   useEffect(() => {
-    const now = layout.expanded;
-    if (now !== null && !(now in drawn && drawn[now as keyof typeof drawn])) {
-      dispatch({ type: "collapse" });
-    }
-  });
+    if (gone) dispatch({ type: "collapse" });
+  }, [gone]);
 
   const strip = (
     <BentoCard key="strip" size="table" span={12} title="Screens and filters" rows={cardRows.strip}>
