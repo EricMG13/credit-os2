@@ -107,3 +107,23 @@ test("a browser that hangs fails the check after the timeout, with the reason", 
   assert.equal(out.status, 1);
   assert.match(`${out.stdout}${out.stderr}`, /did not finish within 500 ms/);
 });
+
+test("drive-synthetic-run: finds Playwright from web/ and reports a missing browser through launchBrowser", () => {
+  const drive = path.join(
+    scripts,
+    "..",
+    "..",
+    "docs",
+    "design",
+    "preview",
+    "drive-synthetic-run.cjs",
+  );
+  const env = { ...process.env, CHROME_PATH: path.join(emptyPath, "no-browser"), PATH: emptyPath };
+  delete env["NODE_PATH"];
+  delete env["CHROMIUM_PATH"];
+  const out = spawnSync(process.execPath, [drive], { env, encoding: "utf8" });
+  const text = `${out.stdout}${out.stderr}`;
+  assert.equal(out.status, 1);
+  assert.doesNotMatch(text, /Cannot find module/);
+  assert.match(text, /no browser could be launched/);
+});
