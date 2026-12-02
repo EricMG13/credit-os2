@@ -28,21 +28,28 @@ describe("connected account controls", () => {
   });
 
   it("shows the actual account from /auth/me only when sign-in is enabled", async () => {
+    // The signed-in bell reads its unread count (R17-32): those two routes answer 404 here, as a
+    // service with no saved screens and no runs would, and are counted apart from /auth/me.
+    const pathOf = (input: RequestInfo | URL) =>
+      typeof input === "string" ? input : input instanceof URL ? input.pathname : input.url;
     const fetchMock = vi.fn((input: RequestInfo | URL): Promise<Response> => {
-      expect(
-        typeof input === "string" ? input : input instanceof URL ? input.pathname : input.url,
-      ).toBe("/auth/me");
+      if (["/connected/notifications", "/connected/activity"].includes(pathOf(input)))
+        return Promise.resolve(new Response(null, { status: 404 }));
+      expect(pathOf(input)).toBe("/auth/me");
       return Promise.resolve(
         Response.json({
           account: { id: 743811, display_name: "Ada L", profile_type: "reader" },
         }),
       );
     });
+    const meReads = () =>
+      fetchMock.mock.calls.filter(([input]) => pathOf(input) === "/auth/me").length;
     vi.stubGlobal("fetch", fetchMock);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
     render(<ConnectedApp path="/missing" search="" mode="live" signIn />);
     // One role check at mount; the account popover loads a fresh profile on first open.
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(meReads()).toBe(1);
     });
     fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
     const accountButton = await screen.findByRole("button", { name: "Ada L · Reader" });
@@ -52,7 +59,7 @@ describe("connected account controls", () => {
     expect(screen.getByText("Ada L")).toBeInTheDocument();
     expect(screen.getByText("Reader profile")).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent("743811");
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(meReads()).toBe(2);
   });
 });
 

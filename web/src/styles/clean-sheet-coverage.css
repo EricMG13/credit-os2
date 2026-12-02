@@ -1,4 +1,4 @@
-/* --- Clean-Sheet Coverage & Terminal Workbench (PR-B5) --- */
+/* --- Clean-Sheet Coverage (redo R16): grid, scatter, trend, filter rail and side panel --- */
 
 @layer components {
   .cs-cov-card {
@@ -6,36 +6,180 @@
     padding: var(--cs-pad-card);
   }
 
-  .cs-cov-kpi-grid {
-    @apply grid sm:grid-cols-2 lg:grid-cols-4;
-    gap: var(--cs-gap-card);
+  .cs-cov-page {
+    @apply flex min-w-0 flex-col;
+    gap: 16px;
   }
 
-  .cs-cov-kpi {
-    @apply flex flex-col rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] shadow-[var(--cs-shadow-card)];
-    gap: var(--cs-gap-label);
-    padding: var(--cs-pad-card);
+  .cs-cov-top {
+    @apply flex flex-wrap items-center justify-between;
+    gap: 12px 24px;
   }
 
-  .cs-cov-kpi-label {
-    @apply text-caption font-medium text-[var(--cs-ink-muted)];
+  .cs-cov-screens {
+    @apply flex min-w-0 flex-wrap items-center gap-2;
   }
 
-  .cs-cov-kpi-value {
-    @apply font-body text-[22px] leading-tight font-semibold text-[var(--cs-ink)];
-    font-variant-numeric: tabular-nums lining-nums;
+  .cs-cov-save {
+    @apply flex items-center gap-2;
   }
 
-  .cs-cov-kpi-sub {
-    @apply text-caption text-[var(--cs-ink-secondary)];
+  .cs-cov-save input,
+  .cs-cov-search input,
+  .cs-cov-range input,
+  .cs-cov-select,
+  .cs-cov-field select {
+    @apply min-h-8 rounded-ds-sm border border-border-control bg-surface-card px-2 text-small text-text-primary placeholder:text-text-tertiary;
   }
 
-  .cs-cov-strip {
-    @apply flex flex-wrap items-center gap-x-4 gap-y-3 rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] px-4 py-3 shadow-[var(--cs-shadow-card)];
+  .cs-cov-save button {
+    @apply min-h-8 rounded-ds-sm border border-[var(--cs-accent-edge)] bg-[var(--cs-accent-soft)] px-3 text-small font-medium text-[var(--cs-accent)] disabled:opacity-50;
+  }
+
+  .cs-cov-search {
+    @apply flex items-center gap-2 text-text-tertiary;
+  }
+
+  .cs-cov-asof {
+    @apply flex items-center gap-3 text-small text-text-secondary;
+  }
+
+  .cs-cov-stale {
+    @apply inline-flex items-center gap-1 rounded-[var(--cs-radius-chip)] border px-2 py-0.5 text-caption font-medium;
+    border-color: var(--color-warning-edge);
+    background: var(--color-warning-fill);
+    color: var(--color-warning-text);
+  }
+
+  .cs-cov-controls {
+    @apply flex flex-wrap items-end gap-4;
+  }
+
+  .cs-cov-field {
+    @apply flex flex-col gap-1 text-caption text-text-secondary;
+  }
+
+  .cs-cov-chooser {
+    @apply relative text-small;
+  }
+
+  .cs-cov-chooser summary {
+    @apply min-h-8 cursor-pointer rounded-ds-sm border border-border-control bg-surface-card px-3 py-1.5 font-medium;
+  }
+
+  .cs-cov-chooser ul {
+    @apply absolute z-20 mt-1 max-h-80 w-64 overflow-y-auto rounded-ds-sm border border-border-control bg-surface-card p-2 shadow-2;
+  }
+
+  .cs-cov-chooser li label {
+    @apply flex min-h-8 items-center gap-2;
+  }
+
+  .cs-cov-body {
+    @apply grid items-start;
+    gap: 24px;
+    grid-template-columns: 248px minmax(0, 1fr);
+  }
+
+  .cs-cov-body[data-panel="open"] {
+    grid-template-columns: 248px minmax(0, 1fr) 340px;
+  }
+
+  /* Below 1440 the panel is a drawer over the grid, not a third column that narrows it (R16-7). */
+  @media (max-width: 1439px) {
+    .cs-cov-body[data-panel="open"] {
+      grid-template-columns: 248px minmax(0, 1fr);
+    }
+    .cs-cov-body[data-panel="open"] .cs-cov-panel {
+      @apply fixed top-20 right-4 bottom-4 z-[31] w-[340px] overflow-y-auto shadow-2;
+      overscroll-behavior: contain;
+    }
+  }
+
+  @media (max-width: 1279px) {
+    .cs-cov-body,
+    .cs-cov-body[data-panel="open"] {
+      grid-template-columns: 208px minmax(0, 1fr);
+    }
+  }
+
+  /* The modal drawer's backdrop (R16-14): dims the page, drawn before the panel so the panel is above it. */
+  .cs-cov-backdrop {
+    @apply fixed inset-0 z-[31] bg-overlay/36 backdrop-blur-[2px];
+  }
+
+  /*
+   * A4.9: sticky and bounded like the grid box, so it never runs past the grid. Its controls are all focusable,
+   * and the browser scrolls a focused one into view, so the keyboard reaches the part below the fold.
+   */
+  .cs-cov-rail {
+    @apply sticky flex flex-col gap-4 text-small;
+    overflow-y: auto;
+    padding-inline: 4px;
+    top: calc(var(--cs-topbar-h) + 16px);
+    max-height: calc(100vh - 2 * var(--cs-topbar-h) - 16px);
+  }
+
+  /* A control never runs past the rail's content width: the rail's overflow would clip its chevron and focus ring. */
+  .cs-cov-rail select {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .cs-cov-rail-group {
+    @apply flex flex-col gap-2;
+  }
+
+  .cs-cov-rail-group legend {
+    @apply mb-1 text-caption font-semibold text-text-secondary;
+  }
+
+  .cs-cov-range {
+    @apply grid items-center gap-1.5;
+    grid-template-columns: minmax(0, 1fr) 64px 64px;
+  }
+
+  .cs-cov-range span {
+    @apply text-caption text-text-secondary;
+    grid-column: 1 / -1;
+  }
+
+  .cs-cov-range input {
+    grid-column: auto;
   }
 
   .cs-cov-table-wrap {
-    @apply min-w-0 overflow-x-auto rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] shadow-[var(--cs-shadow-card)];
+    @apply relative min-w-0 overflow-x-auto rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] shadow-[var(--cs-shadow-card)];
+    /*
+     * R16-39: bounded to the viewport (the side column's pattern, minus the bar twice so the page's own bar and
+     * the box's gap clear), so the box scrolls down and the sticky header holds. No scroll-padding (R16-43):
+     * Chromium applies it to the sticky cells too; scrollClear clears the header and pinned column itself.
+     */
+    max-height: calc(100vh - 2 * var(--cs-topbar-h) - 16px);
+    /* A4.4: an edge shade where more columns are cut off. The cover gradients scroll with the content ("local") and
+       hide the fixed shades ("scroll") once the box is scrolled to that edge; no script. */
+    background-image:
+      linear-gradient(to right, var(--cs-surface), var(--cs-surface)),
+      linear-gradient(to left, var(--cs-surface), var(--cs-surface)),
+      linear-gradient(to right, var(--cs-edge-shade), transparent),
+      linear-gradient(to left, var(--cs-edge-shade), transparent);
+    background-position:
+      left center,
+      right center,
+      left center,
+      right center;
+    background-repeat: no-repeat;
+    background-size:
+      24px 100%,
+      24px 100%,
+      16px 100%,
+      16px 100%;
+    background-attachment: local, local, scroll, scroll;
+  }
+
+  .cs-cov-table-wrap:focus-visible {
+    @apply outline-2 outline-offset-2 outline-focus-ring;
   }
 
   .cs-cov-table {
@@ -43,116 +187,224 @@
   }
 
   .cs-cov-table thead th {
-    @apply sticky top-0 z-10 border-b border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-3 py-2.5 text-caption font-semibold text-[var(--cs-ink-secondary)];
+    @apply sticky top-0 z-10 border-b border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-3 py-1 text-caption font-semibold text-[var(--cs-ink-secondary)];
   }
 
   .cs-cov-table tbody tr {
     @apply border-t border-[var(--cs-border)] transition-colors duration-100 hover:bg-[var(--cs-surface-muted)];
+    height: 40px;
   }
 
   .cs-cov-table tbody td,
   .cs-cov-table tbody th {
-    @apply px-3 py-2.5 align-top;
+    @apply px-3 py-1.5 align-middle;
+    font-variant-numeric: tabular-nums lining-nums;
+    /* Figures, changes, dates and agency marks never wrap (R16-24); only the issuer's name may. */
+    white-space: nowrap;
   }
 
-  .cs-cov-badge {
-    @apply inline-flex items-center gap-1 rounded-[var(--cs-radius-chip)] border px-2 py-0.5 text-caption font-medium whitespace-nowrap;
+  .cs-cov-sort {
+    @apply inline-flex min-h-8 min-w-8 cursor-pointer items-center font-semibold whitespace-nowrap;
   }
 
-  .cs-cov-badge-computed {
+  .cs-cov-open {
+    @apply inline-flex size-8 shrink-0 items-center justify-center rounded-ds-sm text-text-secondary hover:bg-surface-selected;
+  }
+
+  .cs-cov-warm {
+    background: var(--color-warning-fill);
+  }
+
+  .cs-cov-hot {
+    background: var(--color-error-fill);
+  }
+
+  .cs-cov-temp,
+  .cs-cov-flag,
+  .cs-cov-computed {
+    @apply rounded-[var(--cs-radius-chip)] border px-1.5 text-caption font-medium whitespace-nowrap;
+  }
+
+  .cs-cov-temp {
+    border-color: var(--color-warning-edge);
+    color: var(--color-warning-text);
+  }
+
+  td.cs-cov-hot .cs-cov-temp {
+    border-color: var(--color-error-edge);
+    color: var(--color-error-text);
+  }
+
+  .cs-cov-flag {
+    @apply border-[var(--cs-border)] text-[var(--cs-ink-secondary)];
+  }
+
+  .cs-cov-computed {
     @apply border-[var(--cs-accent-edge)] bg-[var(--cs-accent-soft)] text-[var(--cs-accent)];
   }
 
-  .cs-cov-badge-neutral {
-    @apply border-[var(--cs-border)] bg-[var(--cs-surface-well)] text-[var(--cs-ink-secondary)];
+  .cs-cov-watch {
+    @apply rounded-[var(--cs-radius-chip)] border px-1 text-caption font-medium whitespace-nowrap;
+    border-color: var(--color-warning-edge);
+    color: var(--color-warning-text);
   }
 
-  .cs-cov-badge-warning {
-    @apply border-[var(--color-warning-edge)] bg-[var(--color-warning-fill)] text-[var(--color-warning-text)];
+  .cs-cov-bound-problem {
+    @apply text-caption;
+    grid-column: 1 / -1;
+    color: var(--color-error-text);
   }
 
-  .cs-cov-badge-breach {
-    @apply border-[var(--color-error-edge)] bg-[var(--color-error-fill)] text-[var(--color-error-text)];
+  .cs-cov-position {
+    @apply text-caption text-text-tertiary;
   }
 
-  .cs-cov-cash {
-    background-color: var(--cs-cash-surface);
-    color: var(--cs-cash-ink);
+  /* The key: one item per mark, laid side by side; no paragraph (R16-20). */
+  .cs-cov-legend {
+    @apply mt-3 flex flex-wrap items-center text-caption text-text-secondary;
+    gap: 6px 20px;
   }
 
-  .cs-cov-input {
-    @apply min-h-[var(--cs-control-h)] w-full rounded-[var(--cs-radius-control)] border border-[var(--cs-border-control)] bg-[var(--cs-surface)] px-3 py-1.5 text-small text-[var(--cs-ink)] placeholder:text-[var(--cs-ink-muted)];
+  .cs-cov-legend li {
+    @apply inline-flex items-center gap-1.5;
   }
 
-  .cs-cov-bar-svg {
-    @apply block h-2.5 w-full overflow-hidden rounded-[var(--cs-radius-pill)] bg-[var(--cs-surface-well)];
+  .cs-cov-legend .cs-cov-warm,
+  .cs-cov-legend .cs-cov-hot {
+    @apply rounded-[var(--cs-radius-chip)] px-1.5;
+  }
+
+  .cs-cov-grid {
+    stroke: var(--cs-border);
+    stroke-width: 1;
+  }
+
+  .cs-cov-tick {
+    font-size: 11.5px;
+    fill: var(--cs-ink-secondary);
+  }
+
+  /* An end label may sit over the baseline grid line: a card-coloured halo lets the line pass under it. */
+  .cs-cov-tick-end {
+    stroke: var(--cs-surface);
+    stroke-width: 3px;
+    stroke-linejoin: round;
+    paint-order: stroke;
+  }
+
+  .cs-cov-axis {
+    font-size: 12px;
+    fill: var(--cs-ink-secondary);
+  }
+
+  .cs-cov-fit {
+    stroke: var(--cs-accent);
+    stroke-width: 2;
+    stroke-dasharray: 6 4;
+    fill: none;
+  }
+
+  .cs-cov-dot {
+    fill: var(--cs-accent);
+    stroke: var(--cs-surface);
+    stroke-width: 1.5;
+    outline: none;
+  }
+
+  /* A reported measure over its periods is a solid line; only the computed fitted line is dashed (R16-21). */
+  .cs-cov-trend {
+    stroke: var(--cs-accent);
+    stroke-width: 2;
+    fill: none;
+  }
+
+  .cs-cov-dot:focus-visible {
+    stroke: var(--cs-ink);
+    stroke-width: 2.5;
+  }
+
+  .cs-cov-quartile {
+    fill: var(--cs-accent-soft);
+    stroke: var(--cs-accent-edge);
+  }
+
+  .cs-cov-median {
+    stroke: var(--cs-accent);
+    stroke-width: 2;
+  }
+
+  .cs-cov-multiples {
+    @apply grid;
+    gap: 16px;
+    grid-template-columns: repeat(auto-fill, 300px);
+  }
+
+  /* A4.3: the text-only card takes the height of its text, not of the taller chart beside it. */
+  .cs-cov-multiples > li:has(dl) {
+    align-self: start;
+  }
+
+  /* R16-32: as the third column it sticks below the app's top bar (z 30), so its heading and Close are never under it. */
+  .cs-cov-panel {
+    @apply sticky overflow-y-auto;
+    top: calc(var(--cs-topbar-h) + 16px);
+    max-height: calc(100vh - var(--cs-topbar-h) - 32px);
   }
 }
 
-@layer utilities {
-  .cs-root .cs-cov-card .cs-cov-kpi,
-  .cs-root .cs-cov-card .cs-cov-subcard,
-  .cs-root .cs-cov-card .cs-cov-table-wrap,
-  .cs-root .cs-cov-card details.group.rounded-ds-md,
-  .cs-root .cs-cov-card div.rounded-ds-md,
-  .cs-root .cs-cov-card div[class*="rounded-[var(--cs-radius-control)]"] {
-    border: 0;
-    box-shadow: none;
+@layer components {
+  .cs-cov-table tbody td.cs-cov-clip {
+    @apply max-w-[180px] overflow-hidden text-ellipsis whitespace-nowrap;
   }
 
-  .cs-root .cs-cov-card .cs-cov-kpi,
-  .cs-root .cs-cov-card .cs-cov-subcard,
-  .cs-root .cs-cov-card details.group.rounded-ds-md,
-  .cs-root .cs-cov-card div.rounded-ds-md {
-    background-color: var(--cs-surface-muted);
-  }
-}
-
-.cs-cov-filter-toggle {
-  display: none;
-}
-
-@media (min-width: 1024px) {
-  .cs-cov-kpi-grid {
-    gap: 0;
-    border-block: 1px solid var(--cs-border);
+  /*
+   * R16-17: the Issuer column is pinned at the left edge, above the cells that scroll under it, on the card's
+   * surface (hover and selection tint it as they tint the row). scrollClear reads its width from the header.
+   */
+  .cs-cov-table thead th.cs-cov-name,
+  .cs-cov-table tbody td.cs-cov-name {
+    position: sticky;
+    left: 0;
+    width: 208px;
+    min-width: 208px;
+    max-width: 208px;
     background: var(--cs-surface);
+    box-shadow: inset -1px 0 0 var(--cs-border);
   }
-  .cs-cov-kpi-grid > .cs-cov-kpi {
-    padding: var(--cs-pad-card);
-    border: 0;
-    border-radius: 0;
-    box-shadow: none;
-  }
-  .cs-cov-kpi-grid > .cs-cov-kpi + .cs-cov-kpi {
-    border-inline-start: 1px solid var(--cs-border);
-  }
-  .cs-cov-filter-toggle {
-    display: flex;
-    min-height: var(--cs-row-h);
-    padding: 0 var(--cs-pad-card);
-    border-bottom: 1px solid var(--cs-border);
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--cs-gap-label);
-    color: var(--cs-accent);
-    cursor: pointer;
-    font-size: 14px;
-    font-weight: 600;
-  }
-  .cs-cov-filter-toggle[aria-expanded="false"] + .cs-cov-filter-fields {
-    display: none;
-  }
-}
 
-@media (min-width: 1024px) and (max-width: 1199px) {
-  .cs-cov-table[aria-label="Monitor"] td > span.flex {
-    flex-direction: column;
-    align-items: flex-start;
-    min-width: 0;
+  /* R16-31: above the other sticky headers (10), below the Columns list and its popovers (20). */
+  .cs-cov-table thead th.cs-cov-name {
+    z-index: 11;
+    background: var(--cs-surface-muted);
   }
-  .cs-cov-table[aria-label="Monitor"] td svg {
-    width: 28px;
-    flex-shrink: 0;
+
+  .cs-cov-table tbody td.cs-cov-name {
+    @apply leading-tight;
+    z-index: 1;
+    display: table-cell;
+    white-space: normal;
+  }
+
+  .cs-cov-table tbody tr:hover td.cs-cov-name {
+    background: var(--cs-surface-muted);
+  }
+
+  .cs-cov-table tbody tr[data-selected] td.cs-cov-name {
+    @apply bg-surface-selected;
+  }
+
+  .cs-cov-name a {
+    @apply inline-flex min-h-8 items-center;
+  }
+
+  .cs-cov-clamp {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+
+  .cs-cov-c {
+    @apply ml-0.5 rounded-[var(--cs-radius-chip)] border border-[var(--cs-accent-edge)] bg-[var(--cs-accent-soft)] px-1 text-caption font-semibold leading-none text-[var(--cs-accent)];
   }
 }

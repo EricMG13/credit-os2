@@ -587,7 +587,8 @@ def test_prior_pinning_preserved_and_missing_prior_fails_closed(
     assert second.status == "failed"
 
     preview = scheduler.issue_resume_preview(second.id)
-    assert preview["prior_choice"] == prior_rec.id
+    assert preview["prior_choice"].startswith("history:")
+    assert preview["prior_history"][-1]["id"] == prior_rec.id
     assert preview["prior"] == {
         "id": prior_rec.id,
         "as_of": second.as_of,
@@ -604,7 +605,7 @@ def test_prior_pinning_preserved_and_missing_prior_fails_closed(
     assert Decimal(preview["estimated_remaining"]) == cp8_est
 
     resumed = scheduler.resume(second.id, preview["digest"], submitted_by="Alex M")
-    assert resumed.prior == prior_rec.id
+    assert resumed.prior == preview["prior_choice"]
     argv = runs.command(
         layout(root),
         resumed,
@@ -612,7 +613,7 @@ def test_prior_pinning_preserved_and_missing_prior_fails_closed(
         launcher=(sys.executable, launcher),
         ruling=scheduler.settings.ruling,
     )
-    assert "--prior" in argv and argv[argv.index("--prior") + 1] == prior_rec.id
+    assert argv[argv.index("--approved-history") + 1] == preview["prior_choice"]
 
     calls_log.unlink()
     monkeypatch.setenv("RESUME_TEST_PLAN", json.dumps({"calls_log": str(calls_log)}))
@@ -1054,7 +1055,8 @@ def test_prior_disappearance_between_resume_and_launch_fails_with_zero_calls(
     assert stopped.status == "failed"
 
     preview = scheduler.issue_resume_preview(stopped.id)
-    assert preview["prior_choice"] == prior_rec.id
+    assert preview["prior_choice"].startswith("history:")
+    assert preview["prior_history"][-1]["id"] == prior_rec.id
     resumed = scheduler.resume(stopped.id, preview["digest"], submitted_by="Alex M")
 
     # Prior run disappears while resumed run is queued

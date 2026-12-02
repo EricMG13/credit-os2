@@ -721,6 +721,29 @@ CP8_BLOCK = (
     "for a handoff. The files `changes.json` and `prior/<module>.md` are listed in `## "
     "Sources` and are never named in a Basis line.\n\n"
 )
+CP8_TRAJECTORY_BLOCK = (
+    "For the longitudinal pack, add `### Cross-run trajectory & summary` under `## Findings`, "
+    "not inside Key findings. "
+    "Cover every row of run_history, including this run, in the supplied order. Write one "
+    "paragraph per run on the credit view and implications within that pathway; these "
+    "paragraphs carry no `Lead:` line. Follow each "
+    "paragraph with exactly `Basis: Cross-run trajectory (<as_of>, <pathway>)` using the "
+    "pack's date and pathway. For a repeated pair, append `, entry <n> of <total>` in order. "
+    "Quantify a series observation in its own sentence as `<observed label>: <value cell>` using "
+    "the exact value, unit and period notation as the issuer register, including Not stated. "
+    "A series direction may be stated as `<observed label> rose`, `fell` or `was unchanged` only "
+    "across adjacent comparable observations in advancing periods. Use `Confidence: <confidence>` "
+    "or `Scorecard average: <exact scorecard_avg>` for those assessments. "
+    "Outside dated paragraphs, a sentence or register prose cell that opens `<name> is <figure>` "
+    "(also `:`, `was`, `stood at`, `rose by`, `fell by`) must give the pack's value, unit and "
+    "period or its difference; `[Current ]<name> rose`, `fell` or `was unchanged` must match a "
+    "printable pack difference. Cite a historical figure only under that run's one dated Basis. "
+    "For a numerical statement from the bottom line, copy its sentence exactly. Do not derive "
+    "a new historical difference. State differences of pathway scope in the analysis register "
+    "as Unresolved when a module ran in only one of two different pathways. "
+    "The immediate-delta registers still compare only the last prior with the current run.\n\n"
+)
+
 BRIDGE_RULES = (
     " Each row is one step: the first row is the opening amount and the last row is the closing "
     "amount; the rows between are the signed changes the method states (a negative number for an "

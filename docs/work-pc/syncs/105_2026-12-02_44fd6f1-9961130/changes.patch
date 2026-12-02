@@ -1,0 +1,210 @@
+diff --git a/.github/workflows/checks.yml b/.github/workflows/checks.yml
+index 602d0896..ef2fad2f 100644
+--- a/.github/workflows/checks.yml
++++ b/.github/workflows/checks.yml
+@@ -9,10 +9,10 @@ jobs:
+     name: changed code passes ruff, format, complexity and mypy
+     runs-on: ubuntu-latest
+     steps:
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+         with:
+           fetch-depth: 0
+-      - uses: astral-sh/setup-uv@v5
++      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+         with:
+           version: "0.12.5"
+       - run: uv sync --locked --group dev --extra work-pc
+@@ -31,14 +31,14 @@ jobs:
+       matrix:
+         shard: [0, 1, 2, 3, 4, 5]
+     steps:
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+         with:
+           fetch-depth: 0
+-      - uses: astral-sh/setup-uv@v5
++      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+         with:
+           version: "0.12.5"
+       - run: uv sync --locked --group dev --extra work-pc
+-      - uses: actions/setup-node@v4
++      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+         with:
+           node-version: 24
+           cache: npm
+@@ -73,7 +73,7 @@ jobs:
+     runs-on: ubuntu-latest
+     timeout-minutes: 45
+     steps:
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+         with:
+           fetch-depth: 0
+       - name: identify changes that can affect the rendered application
+@@ -87,7 +87,7 @@ jobs:
+           if [[ -z "$BASE" ]] || ! git diff --quiet "$BASE" HEAD -- tools/dev_dashboard.py tools/dev_dashboard tools/dev_ledger.py web/scripts/dev-dashboard-proof.mjs .github/workflows/checks.yml; then
+             echo "dashboard=true" >> "$GITHUB_OUTPUT"
+           fi
+-      - uses: actions/setup-node@v4
++      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+         with:
+           node-version: 24
+           cache: npm
+@@ -111,7 +111,7 @@ jobs:
+       - run: npm --prefix web run build
+       - run: npm --prefix web run test:scripts
+ 
+-      - uses: astral-sh/setup-uv@v5
++      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+         if: steps.browser.outputs.connected == 'true' || steps.browser.outputs.dashboard == 'true'
+         with:
+           version: "0.12.5"
+@@ -132,7 +132,7 @@ jobs:
+           CREDIT_OS2_DASHBOARD_PROOF=proof-artifacts/dev-dashboard node web/scripts/dev-dashboard-proof.mjs
+       - name: retain synthetic browser results
+         if: always() && (steps.browser.outputs.connected == 'true' || steps.browser.outputs.dashboard == 'true')
+-        uses: actions/upload-artifact@v4
++        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+         with:
+           name: connected-browser-proof-${{ github.sha }}
+           path: |
+@@ -147,7 +147,7 @@ jobs:
+     runs-on: ubuntu-latest
+     timeout-minutes: 10
+     steps:
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+         with:
+           fetch-depth: 0
+       - name: install gitleaks 8.30.1 (pinned, checksum verified)
+diff --git a/.github/workflows/weekly-tests.yml b/.github/workflows/weekly-tests.yml
+index b924833b..ee3e0720 100644
+--- a/.github/workflows/weekly-tests.yml
++++ b/.github/workflows/weekly-tests.yml
+@@ -11,14 +11,14 @@ jobs:
+     runs-on: ubuntu-latest
+     timeout-minutes: 300
+     steps:
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+         with:
+           fetch-depth: 0
+-      - uses: astral-sh/setup-uv@v5
++      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+         with:
+           version: "0.12.5"
+       - run: uv sync --locked --group dev --extra work-pc
+-      - uses: actions/setup-node@v4
++      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+         with:
+           node-version: 24
+           cache: npm
+diff --git a/.github/workflows/work-pc-pack.yml b/.github/workflows/work-pc-pack.yml
+index 16500da7..d138cd5c 100644
+--- a/.github/workflows/work-pc-pack.yml
++++ b/.github/workflows/work-pc-pack.yml
+@@ -23,11 +23,11 @@ jobs:
+     runs-on: ubuntu-latest
+     timeout-minutes: 10
+     steps:
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+         with:
+           ref: main # the latest main, so a queued run sees the previous run's pack
+           fetch-depth: 0
+-      - uses: actions/setup-python@v5
++      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+         with:
+           python-version: "3.13"
+       - name: write the pack
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 129c0c5d..85607b76 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,12 +4,19 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-01 — Workflow actions pinned to commit SHAs (`claude/jovial-lamarr-13c634`)
++
++Config and test only; no provider ran; USD 0. Every `uses:` in `.github/workflows/*.yml` (15 lines in three files) now names the commit its major tag pointed to on 2026-12-01, with the exact release as a trailing comment (checkout v4.4.0, setup-uv v5.4.2, setup-node v4.4.0, upload-artifact v4.6.2, setup-python v5.6.0), because tags can be force-pushed (the March 2026 `trivy-action` compromise). `tests/test_repo_rules.py::test_workflow_actions_are_pinned_to_a_commit` failed first with 15 offenders, then passed; `tests/test_repo_rules.py` 32 passed and `quality_gate.py --checks code` exit 0. Review: `mx-feature` config review PASS (`H=0/M=0`; SHAs re-resolved with `gh api`). The security gates (bandit, pip-audit, npm audit) follow in a stacked PR.
++
++- T1 SHA pins and repo-rules guard: agent=mx-scaffold fix-rounds=0 gates-first-pass=n (first `--checks code` run flagged `ruff format` on the new test).
++- Not verified: Actions running the pinned SHAs (this PR's checks are the evidence); actions pinned transitively inside these actions; flow-style or quoted `uses:` values; that each version comment names the release of its SHA (checked by hand for these five, not by the rule).
++
+ ## 2026-12-02 — CI fast tests as six shards (PR #314)
+ 
+ Fast tests run as six crc32(nodeid) shards plus the aggregate "fast tests and page logic" check: 5m20s, against 16–23 min before. 15605 tests = 15601 + 4 new shard tests, with none skipped, moved or deleted. Exposed and fixed a test-isolation leak in tests/test_react_coverage.py. The newest-run key now follows R15-10 (PR manager's ruling after an independent review found an earlier attempt key-fitted).
+ 
+ - ci-fast-tests shards (checks.yml, tests/conftest.py, tests/test_ci_shards.py, QUALITY-GATE.md): agent=mx-feature fix-rounds=1 gates-first-pass=n (inner-pytest re-sharding found in CI; fixed by popping the shard variables).
+-- test_react_coverage isolation and R15-10 key: agent=mx-feature fix-rounds=1 gates-first-pass=n.
++- test_react_coverage isolation and R15-10 key: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+ 
+ ## 2026-12-02 — Redo batch: dead Coverage data exports (`claude/batch-dead-exports`)
+ 
+diff --git a/tests/test_repo_rules.py b/tests/test_repo_rules.py
+index b7d08606..796d749c 100644
+--- a/tests/test_repo_rules.py
++++ b/tests/test_repo_rules.py
+@@ -348,3 +348,60 @@ def test_tracked_raises_without_git(monkeypatch):
+ def test_tracked_raises_outside_a_checkout(tmp_path):
+     with pytest.raises(RuntimeError):
+         tracked(cwd=tmp_path)
++
++
++_USES = re.compile(r"^\s*(?:-\s+)?uses:\s*(?P<ref>\S+)(?P<rest>.*)$")
++_PINNED_REF = re.compile(r"[\w.-]+/[\w.-]+(?:/[^@\s]+)?@[0-9a-f]{40}")
++_VERSION_COMMENT = re.compile(r"\s+#\s*v\d+\.\d+\.\d+\s*")
++_DOCKER_DIGEST = re.compile(r"docker://[^@\s]+@sha256:[0-9a-f]{64}")
++
++
++def unpinned_uses(text: str) -> list[str]:
++    """`uses:` lines of workflow text that are not pinned to a full 40-hex commit SHA with a
++    `# vX.Y.Z` comment. Local actions (`./...`) and digest-pinned containers are exempt."""
++    bad = []
++    for line in text.splitlines():
++        match = _USES.match(line)
++        if match is None or match["ref"].startswith("./"):
++            continue
++        if _DOCKER_DIGEST.fullmatch(match["ref"]):
++            continue
++        if not (_PINNED_REF.fullmatch(match["ref"]) and _VERSION_COMMENT.fullmatch(match["rest"])):
++            bad.append(line.strip())
++    return bad
++
++
++_SHA = "11d5960a326750d5838078e36cf38b85af677262"
++_UPLOAD_SHA = "ea165f8d65b6e75b540449e92b4886f43607fa02"
++
++
++@pytest.mark.parametrize(
++    ("line", "accepted"),
++    [
++        (f"      - uses: actions/checkout@{_SHA} # v4.4.0", True),
++        (f"        uses: actions/upload-artifact@{_UPLOAD_SHA} # v4.6.2", True),
++        (f"      - uses: github/codeql-action/init@{_SHA} # v3.28.0", True),
++        ("      - uses: ./.github/actions/local", True),
++        ("      - uses: docker://alpine@sha256:" + "a" * 64, True),
++        ("      # - uses: actions/checkout@v4", True),
++        ("      - uses: actions/checkout@v4", False),
++        (f"      - uses: actions/checkout@{_SHA}", False),
++        ("      - uses: actions/checkout@11d5960a # v4.4.0", False),
++        (f"      - uses: actions/checkout@{_SHA} # v4", False),
++        (f"      - uses: actions/checkout@{_SHA.upper()} # v4.4.0", False),
++        ("      - uses: docker://alpine:3", False),
++    ],
++)
++def test_unpinned_uses_rule(line, accepted):
++    assert (unpinned_uses(line) == []) is accepted
++
++
++def test_workflow_actions_are_pinned_to_a_commit():
++    seen = 0
++    offenders = []
++    for path in tracked(".github/workflows/*.yml", ".github/workflows/*.yaml"):
++        text = (REPO / path).read_text(encoding="utf-8")
++        seen += sum(1 for line in text.splitlines() if _USES.match(line))
++        offenders += [f"{path}: {line}" for line in unpinned_uses(text)]
++    assert seen
++    assert offenders == []

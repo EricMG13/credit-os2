@@ -63,16 +63,26 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
-from typing import Any
+from typing import Any, NamedTuple
 
-from deploy_workflow.changes import decimal, number
+from deploy_vii.period_order import PeriodClass, parse_period
+from deploy_workflow.changes import (
+    CHART_MEASURES,
+    FISCAL_YEAR_PERIOD,
+    decimal,
+    number,
+    same_period,
+)
+from deploy_workflow.credit_os_catalogue import definition_key, period_order
 from deploy_workflow.credit_os_chips import (
     BASIS_COMPARISON,
     BASIS_EARLIER_RUN,
     module_names,
 )
+from deploy_workflow.method_scripts import currency_of, scale_of
 
 ISSUER = "What changed: the issuer"
 ANALYSIS = "What changed: the analysis"
@@ -729,16 +739,23 @@ def _unrecorded_issues(code: str, cause: str) -> list[str]:
     ]
 
 
+def _scope_issues(pack: Mapping[str, Any], code: str, cause: str) -> list[str]:
+    prior, current = pack.get("prior") or {}, pack.get("current") or {}
+    if pack.get("schema") == "cpos-changes/4" and prior.get("pathway") != current.get("pathway"):
+        if cause == "Unresolved":
+            return []
+        return [f"Analysis register, {code}: the pathway scope differs; write Unresolved."]
+    if prior.get("selection") == "preset" == current.get("selection"):
+        return _preset_issues(code, cause)
+    if "selection" in prior and prior["selection"] is None and current.get("selection") == "preset":
+        return _unrecorded_issues(code, cause)
+    return []
+
+
 def _analysis_issues(rows: list[list[str]], pack: Mapping[str, Any]) -> list[str]:
     issues = []
     ran = {m["module"]: (m["ran_prior"], m["ran_current"]) for m in pack["modules"]}
     seen = {code: len(found) for code, found in _rows_by_module(rows).items() if code in ran}
-    prior, current = pack.get("prior") or {}, pack.get("current") or {}
-    # An absent `selection` key is a pack of the earlier shape; a null is a run that predates it.
-    both_preset = prior.get("selection") == "preset" == current.get("selection")
-    unrecorded = (
-        "selection" in prior and prior["selection"] is None and current.get("selection") == "preset"
-    )
     for module, status, cause, _why in rows:
         code = _module_code(module)
         if code is None or code not in ran:
@@ -765,10 +782,7 @@ def _analysis_issues(rows: list[list[str]], pack: Mapping[str, Any]) -> list[str
                 "is `New` or `Not run this time`."
             )
         if status in ("New", "Not run this time"):
-            if both_preset:
-                issues += _preset_issues(code, cause)
-            elif unrecorded:
-                issues += _unrecorded_issues(code, cause)
+            issues += _scope_issues(pack, code, cause)
         if cause not in (*CAUSES, "None"):
             issues.append(f"Analysis register, {code}: Cause {cause!r} is not one of {CAUSES}.")
         elif cause == "Presentation" and status != "Unchanged":
@@ -894,6 +908,495 @@ def _outside_ref_issues(lines: list[str], pack: Mapping[str, Any]) -> list[str]:
     ]
 
 
+TRAJECTORY = "Cross-run trajectory & summary"
+
+
+def _trajectory_basis(row: Mapping[str, Any]) -> str:
+    return f"Cross-run trajectory ({row['as_of']}, {row['pathway']})"
+
+
+def _prose_paragraphs(lines: Sequence[str]) -> list[tuple[list[int], list[str]]]:
+    """Keep each prose paragraph with its own following Basis, including wrapped text."""
+    paragraphs: list[tuple[list[int], list[str]]] = []
+    indices: list[int] = []
+    section = ""
+    separated = False
+    for i, raw in enumerate((*lines, "# End")):
+        line = raw.strip()
+        if not line:
+            separated = True
+            continue
+        if line.startswith("Basis: "):
+            items = line.removeprefix("Basis: ").removesuffix(".").split("; ")
+            if indices:
+                paragraphs.append((indices, items))
+            indices = []
+            continue
+        prose = not _HEADING.match(line) and not line.startswith("|")
+        if indices and (separated or not prose):
+            paragraphs.append((indices, []))
+            indices = []
+        if line.startswith("## "):
+            section = line[3:].strip()
+        if prose and section not in NOT_PASSAGES:
+            indices.append(i)
+        separated = False
+    return paragraphs
+
+
+_RUN_SCOPE = re.compile(r"(?i)^(?:the )?(current|earlier|previous|prior) (?:run['’]s )?")
+_LIST_MARKER = re.compile(r"^(?:[-*+]|\d{1,2}[.)])\s+")
+_VALUE_JOINS = (": ", " is ", " was ", " stood at ")
+_CHANGE_JOINS = (" rose by ", " fell by ", " increased by ", " decreased by ")
+_DIRECTION_FORMS = ("rose", "fell", "was unchanged")
+_RUN_WORD = {"prior": "earlier", "current": "current"}
+
+
+def _slashed(text: str) -> str:
+    """`Total debt/EBITDA` and `Total debt / EBITDA` are one name."""
+    return re.sub(r"\s*/\s*", "/", text)
+
+
+def _measure_names(measure: Mapping[str, Any]) -> set[str]:
+    """What a sentence may call a pack measure or series: its label or its key in words."""
+    names = (measure["label"], measure["key"].replace("_", " "))
+    return {_slashed(name).casefold() for name in names}
+
+
+class _Named(NamedTuple):
+    """What the pack holds under one name: each immediate run's cells, and each difference size
+    with its unit."""
+
+    cells: dict[str, list[Mapping[str, Any]]]
+    changes: dict[Decimal, str]
+
+
+def _named_cells(pack: Mapping[str, Any]) -> dict[str, _Named]:
+    found: dict[str, _Named] = {}
+    for record in (*pack["measures"], *pack["measure_series"]):
+        if "points" in record:
+            cells = dict(zip(("prior", "current"), record["points"][-2:], strict=True))
+        else:
+            cells = {side: record[side] for side in _RUN_WORD if record[side]}
+        change = _signed(record.get("difference"))
+        for name in _measure_names(record):
+            held = found.setdefault(name, _Named({side: [] for side in _RUN_WORD}, {}))
+            for side, cell in cells.items():
+                held.cells[side].append(cell)
+            if change is not None:
+                held.changes[abs(change)] = record["unit"] or ""
+    return found
+
+
+def _known_sizes(pack: Mapping[str, Any]) -> frozenset[Decimal]:
+    """Every size the pack ties to a measure: values of both runs, history points, differences."""
+    points = (point for series in pack["measure_series"] for point in series["points"])
+    history = {abs(decimal(p["value"])) for p in points if p.get("value") is not None}
+    return frozenset({abs(value) for value in _pack_values(pack)} | history)
+
+
+def _bare_directions(pack: Mapping[str, Any], withheld: frozenset[str]) -> set[str]:
+    """`<name> rose`, `fell` or `was unchanged`, as the sign of each pack difference this handoff
+    does not withhold."""
+    statements: set[str] = set()
+    for m in pack["measures"]:
+        change = _signed(m["difference"])
+        if change is None or m["key"] in withheld:
+            continue
+        word = "rose" if change > 0 else "fell" if change < 0 else "was unchanged"
+        statements.update(f"{name} {word}" for name in _measure_names(m))
+    return statements
+
+
+class _Facts(NamedTuple):
+    """The pack's names, sizes and supported figure-free directions, read once per handoff."""
+
+    named: Mapping[str, _Named]
+    sizes: frozenset[Decimal]
+    directions: set[str]
+    supported: set[str]
+
+
+def _facts(pack: Mapping[str, Any], withheld: frozenset[str]) -> _Facts:
+    directions = {
+        f"{name} {word}"
+        for measure in pack["measures"]
+        for name in _measure_names(measure)
+        for word in _DIRECTION_FORMS
+    }
+    return _Facts(
+        _named_cells(pack), _known_sizes(pack), directions, _bare_directions(pack, withheld)
+    )
+
+
+def _unit_text(unit: str | None) -> str:
+    return "" if not unit else unit if unit in ("x", "%") else f" {unit}"
+
+
+class _Written(NamedTuple):
+    """The currency written before a figure (empty: none) and the text after the figure."""
+
+    currency: str
+    after: str
+
+
+def _written(rest: str, first: Figure) -> _Written | None:
+    """How `first` opens `rest`: nothing but a sign, a bracket and at most one currency before its
+    digits (None: other text stands there)."""
+    lead = rest[: first.start]
+    found = re.search(_CURR_TOKEN, lead)
+    currency = found[0] if found else ""
+    if lead.replace(currency, "", 1).strip(" -−("):
+        return None
+    after = rest[first.end :]
+    return _Written(currency, after.replace(")", "", 1) if currency and "(" in lead else after)
+
+
+def _after_unit(written: _Written, unit: str | None) -> str | None:
+    """The text after the unit, when what is written around the figure is `unit`: after a currency,
+    that currency and its scale (a bare `$` is USD); else the unit's own text."""
+    if not written.currency:
+        text = _slashed(_unit_text(unit))
+        return written.after[len(text) :] if written.after.startswith(text) else None
+    scale = _CURR_SCALE_AFTER.match(written.after)
+    currency = "USD" if written.currency == "$" else currency_of(written.currency)
+    if (
+        not unit
+        or not scale
+        or (currency, scale_of(scale[0])) != (currency_of(unit), scale_of(unit))
+    ):
+        return None
+    return written.after[scale.end() :]
+
+
+def _cell_matches(first: Figure, written: _Written, cell: Mapping[str, Any]) -> bool:
+    """`first` is this cell's signed value and unit, and a following bracket is its period."""
+    if cell.get("value") is None or first.signed != decimal(cell["value"]):
+        return False
+    rest = _after_unit(written, cell.get("unit"))
+    if rest is None:
+        return False
+    if not rest.lstrip().startswith("("):
+        return True
+    period = cell.get("period")
+    return period is not None and rest.startswith(_slashed(f" ({period})"))
+
+
+def _contradicted_direction(text: str, facts: _Facts) -> str | None:
+    """The exact form `[Current ]<name> rose`, `fell` or `was unchanged` that the pack difference's
+    sign contradicts, or whose difference is withheld. No other wording is judged."""
+    claim = _slashed(text).casefold().removeprefix("current ")
+    if claim not in facts.directions or claim in facts.supported:
+        return None
+    return (
+        f"`{text}` is not the direction of a difference the comparison pack gives and this "
+        "handoff does not withhold."
+    )
+
+
+def _wrong_figure(text: str, facts: _Facts) -> str | None:
+    """A sentence that opens `[Current |Earlier ]<name><join><figure>`, the figure a size the pack
+    ties to a measure, gives that name's value of a run it may mean (sign, unit and any bracketed
+    period) or its difference with its unit. Any other sentence is left to the passage checks."""
+    scope = _RUN_SCOPE.match(text)
+    sides: tuple[str, ...] = tuple(_RUN_WORD)
+    if scope:
+        sides = ("current",) if scope[1].lower() == "current" else ("prior",)
+    claim = _slashed(text[scope.end() :] if scope else text)
+    for name, held in facts.named.items():
+        for join in (*_VALUE_JOINS, *_CHANGE_JOINS):
+            if not claim.casefold().startswith(name + join):
+                continue
+            rest = claim[len(name) + len(join) :]
+            figures = _figures(rest)
+            if not figures or figures[0].size not in facts.sizes:
+                return None
+            first = figures[0]
+            written = _written(rest, first)
+            if written is None:
+                return None
+            if join in _VALUE_JOINS and any(
+                _cell_matches(first, written, cell) for side in sides for cell in held.cells[side]
+            ):
+                return None
+            unit = held.changes.get(first.size)
+            if unit is not None and not first.minus and _after_unit(written, unit) is not None:
+                return None
+            runs = " or ".join(f"{_RUN_WORD[side]} run" for side in sides)
+            return (
+                f"`{text}` gives {name} a figure that is neither its {runs} value, unit and "
+                "period in the comparison pack nor its difference."
+            )
+    return None
+
+
+def _statement(sentence: str) -> str:
+    return _plain(_LIST_MARKER.sub("", sentence.strip())).removesuffix(".")
+
+
+def _observation_issue(sentence: str, facts: _Facts) -> str | None:
+    text = _statement(sentence)
+    return _contradicted_direction(text, facts) or _wrong_figure(text, facts)
+
+
+def _register_claims(
+    tables: Mapping[str, tuple[list[str], list[list[str]]]], facts: _Facts
+) -> list[str]:
+    """The observation check in the last (prose) cell of every register row."""
+    issues = []
+    for _, rows in tables.values():
+        for row in rows:
+            prose = re.sub(r"^(?:Same definition|Not comparable):\s*", "", _plain(row[-1]))
+            issues += [x for s in _sentences(prose) if (x := _observation_issue(s, facts))]
+    return issues
+
+
+def _list_items(lines: Sequence[str]) -> list[str]:
+    """Each list item, and the lead-in, as one text with its wrapped lines."""
+    items: list[str] = []
+    for line in (raw.strip() for raw in lines):
+        if items and not _LIST_MARKER.match(line):
+            items[-1] += f" {line}"
+        else:
+            items.append(line)
+    return items
+
+
+def _scoped_passages(
+    lines: list[str],
+    pack: Mapping[str, Any],
+    tables: Mapping[str, tuple[list[str], list[list[str]]]],
+    facts: _Facts,
+) -> tuple[list[str], list[str]]:
+    """A dated paragraph is checked against its run alone and leaves the general checks (historical
+    figures are evidence nowhere else); every other sentence keeps them, plus the observation
+    check."""
+    rows = pack["run_history"]
+    by_basis = {basis: i for i, basis in enumerate(_trajectory_citations(rows))}
+    ordinary = lines.copy()
+    issues = _register_claims(tables, facts)
+    for indices, items in _prose_paragraphs(lines):
+        selected = [by_basis[item] for item in items if item in by_basis]
+        if not selected:
+            sentences = (
+                s for item in _list_items([lines[i] for i in indices]) for s in _sentences(item)
+            )
+            issues += [x for s in sentences if (x := _observation_issue(s, facts))]
+            continue
+        paragraph = " ".join(lines[i].strip() for i in indices)
+        if len(selected) > 1:
+            issues.append("Give each historical paragraph one dated run Basis.")
+        issues += _trajectory_paragraph([paragraph], rows[selected[0]], pack, selected[0], facts)
+        for i in indices:
+            ordinary[i] = ""
+    return issues, ordinary
+
+
+def _trajectory_sections(lines: Sequence[str]) -> tuple[list[str], list[str]]:
+    """The longitudinal paragraphs have their own run-specific evidence checks."""
+    trajectory: list[str] = []
+    other: list[str] = []
+    inside = False
+    in_findings = False
+    for line in lines:
+        if line.startswith("## "):
+            in_findings = line.strip() == "## Findings"
+        if _HEADING.match(line):
+            inside = in_findings and line.strip() == f"### {TRAJECTORY}"
+        (trajectory if inside else other).append(line)
+    return trajectory, other
+
+
+def _trajectory_citations(rows: Sequence[Mapping[str, Any]]) -> list[str]:
+    scopes = [_trajectory_basis(row) for row in rows]
+    repeated = Counter(scopes)
+    seen: Counter[str] = Counter()
+    items: list[str] = []
+    for scope in scopes:
+        seen[scope] += 1
+        suffix = f", entry {seen[scope]} of {repeated[scope]}" if repeated[scope] > 1 else ""
+        items.append(scope + suffix)
+    return items
+
+
+# The balances: stated at a date, so periods of different length still compare. Every other label
+# (flows and the ratios built on them, and any label not listed) needs periods that
+# `_equal_length` accepts.
+_STOCK_LABELS = frozenset(
+    column.casefold()
+    for key, _, column in CHART_MEASURES
+    if key in ("cash", "undrawn", "gross_debt", "net_debt")
+)
+
+
+def _flow_length(period: str) -> str | None:
+    """The length an actual, pro forma or forecast period's written form states: a fiscal year
+    (with or without its date), or an explicit year, half or quarter. None where it states none:
+    a bare date, a month label (`9M` and `3M` both read as one) or any year-to-date label.
+    `_equal_length` decides LTM and year-to-date periods by their class instead."""
+    if FISCAL_YEAR_PERIOD.fullmatch(period.strip()):
+        return "year"
+    parsed = parse_period(period)
+    if parsed is None or parsed.period_class is PeriodClass.YTD:
+        return None
+    return None if parsed.span in ("date", "month") else parsed.span
+
+
+def _equal_length(first: str, second: str) -> bool:
+    """Whether two periods of one class are known to be of one length; False where either has no
+    readable end. The class decides: an LTM period is twelve months however its end is written.
+    Year-to-date periods match when they state the same span, other than a bare year, and end on
+    the same month and day (the year may differ). Otherwise both written forms must state one
+    length (`_flow_length`), and two dated fiscal years must end on the same month and day: a
+    moved year-end makes a transition year."""
+    a, b = parse_period(first), parse_period(second)
+    if a is None or b is None or a.end is None or b.end is None:
+        return False
+    if a.period_class is PeriodClass.LTM:
+        return True
+    if a.period_class is PeriodClass.YTD:
+        return a.span != "year" and (a.span, a.end[1:]) == (b.span, b.end[1:])
+    years = [FISCAL_YEAR_PERIOD.fullmatch(period.strip()) for period in (first, second)]
+    month_days = {year[2][5:] for year in years if year and year[2]}
+    if len(month_days) > 1:
+        return False
+    length = _flow_length(first)
+    return length is not None and length == _flow_length(second)
+
+
+def _observed_trend(previous: Mapping[str, Any], point: Mapping[str, Any]) -> str | None:
+    """Read direction only across distinct periods of the same stated quantity and definition
+    (definitions compared as the pack compares them, `definition_key`). Two periods ending in
+    one calendar month, or that `same_period` reads as one, support none; a series that is not a
+    balance also needs periods of equal length (`_equal_length`)."""
+    if not all(previous.get(k) == point.get(k) and point.get(k) for k in ("unit", "label")):
+        return None
+    definitions = (previous.get("definition"), point.get("definition"))
+    if not all(definitions) or definition_key(definitions[0]) != definition_key(definitions[1]):
+        return None
+    periods = (previous.get("period") or "", point.get("period") or "")
+    earlier, later = (period_order(period) for period in periods)
+    if earlier is None or later is None or earlier[0] != later[0] or earlier[1:4] >= later[1:4]:
+        return None
+    unmatched = point["label"].casefold() not in _STOCK_LABELS and not _equal_length(*periods)
+    # One period restated, or one month end written two ways, is no movement.
+    if same_period(*periods) or earlier[1:3] == later[1:3] or unmatched:
+        return None
+    if previous.get("value") is None or point.get("value") is None:
+        return None
+    before, now = decimal(previous["value"]), decimal(point["value"])
+    return "rose" if now > before else "fell" if now < before else "was unchanged"
+
+
+def _trajectory_observations(pack: Mapping[str, Any], index: int) -> tuple[set[str], set[str]]:
+    statements: set[str] = set()
+    labels: set[str] = set()
+    for series in pack["measure_series"]:
+        point = series["points"][index]
+        label = point.get("label") or series["label"]
+        labels.update((label.casefold(), series["label"].casefold()))
+        statements.add(f"{label}: {_value_cell(point)}")
+        if index and (trend := _observed_trend(series["points"][index - 1], point)):
+            statements.add(f"{label} {trend}")
+    return statements, labels
+
+
+# A figure written in words: in a dated paragraph it must not replace an observation.
+_AMOUNT_LEAD = (
+    r"(?:\d[\d,.]*|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve"
+    r"|twenty|thirty|forty|fifty|hundred|several|few|half"
+    r"|(?:hundreds|tens|thousands|many|multi|(?:single|double|triple)-digit)(?:\s+of)?"
+    r"|(?-i:[A-Z]{3}|US\$|[$€£]))"
+)
+# A unit word is a figure only beside a digit, number word or currency code ("USD 3 billion",
+# "5 percent"); bare "millions of customers" is prose.
+_WORDED_AMOUNT = re.compile(
+    r"\b(?:zero|nil|double[ds]?|doubling|tripled?|halved|twice)\b(?!-)"
+    rf"|(?<![\w]){_AMOUNT_LEAD}[\s-]*(?:millions?|billions?|trillions?|percent)\b",
+    re.IGNORECASE,
+)
+
+
+def _metric_claim(statement: str, labels: set[str]) -> bool:
+    lower = statement.casefold()
+    if any(lower.startswith(f"{label}:") for label in labels) or _WORDED_AMOUNT.search(statement):
+        return True
+    direction = _DIRECTION.search(statement) or re.search(r"\b(?:unchanged|flat|steady)\b", lower)
+    return bool(direction and any(re.search(rf"\b{re.escape(label)}\b", lower) for label in labels))
+
+
+def _sentences(text: str) -> list[str]:
+    """Split at a sentence end, also one closed by bold marks (`**We view ... elevated.**`)."""
+    return re.split(r"(?:(?<=[.!?])|(?<=[.!?]\*\*))\s+", text)
+
+
+def _trajectory_paragraph(
+    lines: list[str], row: Mapping[str, Any], pack: Mapping[str, Any], index: int, facts: _Facts
+) -> list[str]:
+    where = _trajectory_basis(row)
+    if not lines:
+        return [f"{where}: the dated paragraph is missing."]
+    observations, labels = _trajectory_observations(pack, index)
+    labels.update(("confidence", "scorecard average"))
+    observations.update(
+        f"{label}: {row.get(key) or 'Not stated'}"
+        for label, key in (("Confidence", "confidence"), ("Scorecard average", "scorecard_avg"))
+    )
+    quoted = str(row.get("bottom_line") or "")
+    quotations = set(_sentences(quoted))
+    # A `Lead:` line the model wrote anyway is checked as an ordinary sentence of the paragraph.
+    # A terse Lead may drop the colon of a recorded observation (`Net debt 127.50 ...`).
+    lead = lines[0].removeprefix("Lead:").lstrip() if lines[0].startswith("Lead:") else lines[0]
+    if lead != lines[0]:
+        lead = next((o for o in observations if o.replace(": ", " ", 1) == lead.rstrip(".")), lead)
+    if lead != lines[0] and not lead.endswith((".", "!", "?")):
+        lead += "."  # the Lead line is a sentence of its own, not the start of the next one
+    body = [lead, *lines[1:]]
+    sentences = _sentences(" ".join(body))
+    issues = []
+    for sentence in sentences:
+        statement = sentence.rstrip(".")
+        if statement in observations or sentence in quotations:
+            continue
+        if _contradicted_direction(_statement(sentence), facts) or _metric_claim(statement, labels):
+            issues.append(
+                f"{where}: the observation or direction differs from this run’s recorded evidence."
+            )
+        elif _figures(sentence):
+            issues.append(
+                f"{where}: a historical figure is outside this run's recorded observations."
+            )
+    return issues
+
+
+def _trajectory_issues(lines: list[str], pack: Mapping[str, Any], facts: _Facts) -> list[str]:
+    if [line.strip() for line in lines].count(f"### {TRAJECTORY}") != 1:
+        return [f"`### {TRAJECTORY}` must appear exactly once."]
+    rows = pack["run_history"]
+    citations = _trajectory_citations(rows)
+    index = 0
+    paragraph: list[str] = []
+    issues: list[str] = []
+    for raw in lines[1:]:
+        line = raw.strip()
+        if line.startswith("Basis: "):
+            if index >= len(rows):
+                return [*issues, "The trajectory contains more runs than the comparison pack."]
+            expected = citations[index]
+            if line.removeprefix("Basis: ").removesuffix(".") != expected:
+                issues.append(f"Trajectory paragraph {index + 1} needs Basis: {expected}.")
+            issues.extend(_trajectory_paragraph(paragraph, rows[index], pack, index, facts))
+            index += 1
+            paragraph = []
+        elif line:
+            paragraph.append(line)
+    if paragraph or index != len(rows):
+        issues.append(
+            "The trajectory must cover every run in chronological order with a dated Basis."
+        )
+    return issues
+
+
 def _evidence(pack: Mapping[str, Any]) -> frozenset[Decimal]:
     """The sizes the pack itself holds: every value, and the figures of its definition texts."""
     sizes = {abs(v) for v in _pack_values(pack)}
@@ -902,6 +1405,9 @@ def _evidence(pack: Mapping[str, Any]) -> frozenset[Decimal]:
             for key in ("definition", "definition_written"):
                 text = (measure[side] or {}).get(key)
                 sizes |= {f.size for f in _figures(text)} if isinstance(text, str) else set()
+    for series in pack.get("measure_series", ()):
+        points = series["points"][-2:]  # the immediate pair; older points are not evidence
+        sizes |= {abs(decimal(p["value"])) for p in points if p.get("value") is not None}
     return frozenset(sizes)
 
 
@@ -1183,7 +1689,12 @@ def _basis_issues(lines: Sequence[str], pack: Mapping[str, Any]) -> list[str]:
         for item in line.strip().removeprefix("Basis: ").removesuffix(".").split("; ")
     )
     pathway = str(pack.get("current", {}).get("pathway", ""))
-    return [issue for item in items if (issue := _basis_item_issue(item, ran, pathway))]
+    history = set(_trajectory_citations(pack.get("run_history", [])))
+    return [
+        issue
+        for item in items
+        if item not in history and (issue := _basis_item_issue(item, ran, pathway))
+    ]
 
 
 def _held_sizes(texts: Sequence[str]) -> frozenset[Decimal]:
@@ -1198,7 +1709,11 @@ def _held_sizes(texts: Sequence[str]) -> frozenset[Decimal]:
     return frozenset(found)
 
 
-def cp8_issues(text: str, pack: Mapping[str, Any], held: Sequence[str] = ()) -> tuple[str, ...]:
+def cp8_issues(
+    text: str,
+    pack: Mapping[str, Any],
+    held: Sequence[str] = (),
+) -> tuple[str, ...]:
     """Every failure of the CP-8 handoff `text` against its comparison pack (none: accepted).
     `held` is the texts CP-8 was sent beside the pack: this run's handoffs and the earlier run's."""
     lines = text.replace("\r\n", "\n").split("\n")
@@ -1226,8 +1741,16 @@ def cp8_issues(text: str, pack: Mapping[str, Any], held: Sequence[str] = ()) -> 
         for key, found in _rows_by_measure(issuer, pack).items()
         if any(_says(row, NOT_COMPARABLE) for row in found)
     )
-    issues += _basis_issues(lines, pack)
     issues += _outside_ref_issues(lines, pack)
+    if pack.get("schema") == "cpos-changes/4":
+        facts = _facts(pack, _withheld(pack, said_nc))
+        trajectory, lines = _trajectory_sections(lines)
+        issues.extend(_trajectory_issues(trajectory, pack, facts))
+        scoped_issues, lines = _scoped_passages(lines, pack, tables, facts)
+        issues.extend(scoped_issues)
+        if f"### {TRAJECTORY}" in (line.strip() for line in lines):
+            issues.append("The cross-run trajectory belongs in Findings.")
+    issues += _basis_issues(lines, pack)
     issues += _passage_issues(lines, pack, said_nc, sizes)
     return tuple(dict.fromkeys(issues))
 

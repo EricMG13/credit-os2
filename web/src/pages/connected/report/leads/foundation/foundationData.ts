@@ -1621,21 +1621,6 @@ function readStack(entry: OutputEntry): DebtStack | string {
   };
 }
 
-/**
- * Whether the periods tile is drawn: when the figures state three or more periods, a period that
- * is not a fiscal or calendar year, or a table whose periods cannot be read. Two annual periods
- * (or one) are named in the first tile's head instead.
- */
-export function showPeriodsTile(entry: OutputEntry): boolean {
-  const periods = statedPeriods(entry);
-  return (
-    periods.labels.length >= 3 ||
-    periods.gaps.length > 0 ||
-    periods.kind === "other" ||
-    !periods.ordered
-  );
-}
-
 // ---------------------------------------------------------------------------------------------
 // The readers, and why a figure is not drawn
 // ---------------------------------------------------------------------------------------------

@@ -79,8 +79,24 @@ const real = () =>
     ],
   );
 
-it("draws no value for a measure with no stated unit and a bare fraction, keeping its text as written", () => {
+// The measure is headed "FCF / debt, fraction": the handoff declares its unit, the same way the
+// Downside page reads it (isFractionMeasure), so the cell is drawn, not "Stated, not drawn".
+// Expected values are the handoff's own cells in `real()` above (lines 152-165 of this file).
+it("draws a bare number under a measure the handoff declares a fraction, as the Downside page does", () => {
   const panel = downsidePanels(real())?.panels.find((item) => item.measure.startsWith("FCF"));
+  expect(panel?.cells.map((cell) => cell.value)).toEqual([
+    0.075562700964630225080385852090032154341, 0.043706101286173633440514469453376205788,
+    -0.0034760610932475884244372990353697749196,
+  ]);
+  expect(panel?.cells.map((cell) => cell.reason)).toEqual([null, null, null]);
+});
+
+it("draws no value for a measure with no stated unit and a bare number, keeping its text", () => {
+  const view = real();
+  const results = view.sections[1]?.blocks[0];
+  if (results?.type !== "table") throw new Error("fixture shape");
+  results.headers[4] = "FCF / debt";
+  const panel = downsidePanels(view)?.panels.find((item) => item.measure.startsWith("FCF"));
   expect(panel?.cells.map((cell) => cell.value)).toEqual([null, null, null]);
   expect(panel?.cells.map((cell) => cell.text)).toEqual([
     "0.075562700964630225080385852090032154341",

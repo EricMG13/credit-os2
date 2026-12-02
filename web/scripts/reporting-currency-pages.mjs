@@ -7,7 +7,7 @@ function isOptionalMissingResource(url) {
   );
 }
 
-const { chrome, routes, ready } = JSON.parse(readFileSync(0, "utf8"));
+const { chrome, routes, ready, opens = {} } = JSON.parse(readFileSync(0, "utf8"));
 const browser = await chromium.launch({ executablePath: chrome, headless: true });
 try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -30,6 +30,13 @@ try {
     await page.goto(address);
     await page.locator(ready).waitFor({ timeout: 10_000 });
     pages[name] = await page.content();
+    // A trace control opened by its label: the drawer it shows is read as `<name> drawer`.
+    if (opens[name]) {
+      const control = page.locator(`button[aria-label*="${opens[name]}"]`).first();
+      await control.click();
+      await page.locator('[role="dialog"]').waitFor({ timeout: 10_000 });
+      pages[`${name} drawer`] = await page.locator('[role="dialog"]').first().innerHTML();
+    }
     if (errors.length) throw new Error(`${name}: ${errors.join("\n")}`);
     await page.close();
   }

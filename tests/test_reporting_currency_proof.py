@@ -177,12 +177,15 @@ def plain(dom: str) -> str:
     return " ".join(html.unescape(stripped).split())
 
 
-def read_pages(base: str, routes: dict[str, str], ready: str) -> dict[str, str]:
+def read_pages(
+    base: str, routes: dict[str, str], ready: str, opens: dict[str, str] | None = None
+) -> dict[str, str]:
     """Read every route with one Chrome process and wait for the run to render."""
     request = {
         "chrome": chrome(),
         "routes": {name: base + route for name, route in routes.items()},
         "ready": ready,
+        "opens": opens or {},
     }
     captured = subprocess.run(
         ["node", str(ROOT / "web/scripts/reporting-currency-pages.mjs")],
@@ -235,7 +238,7 @@ def _react_pages(workspace: Path, service: Path, trace: str) -> dict[str, str]:
             )
             inbox_runs.save(server.scheduler.layout, record)
             base = f"http://127.0.0.1:{server.server_address[1]}/report/{RUN}"
-            return read_pages(base, routes, "#report-title")
+            return read_pages(base, routes, "#report-title", {"CP-3C": "Show sources for FY2027"})
         finally:
             server.shutdown()
             worker.join()
@@ -301,11 +304,12 @@ def gbp_no_rate(provider, tmp_path_factory, capsys) -> Built:
 # show a dollar sign.
 SHOWN = {
     "GBP": {
-        "overview": (
-            "Revenue £2,250m Better FY2024 Synthetic. from £2,100m in FY2023 (+£150m)",
-            "Cash £275m FY2024 Synthetic. from £300m in FY2023 (-£25m)",
-        ),
-        "net debt": "Earnings against debt and leverage · £m",
+        "overview": ("Liquidity £275m –8.3% YoY FY24 · Undrawn £400m",),
+        "net debt": "Earnings against debt and leverage, £m, FY2023 → FY2024",
+        "revenue": "Earnings against debt and leverage, £m, FY2023 → FY2024 Measure FY2023 FY2024 "
+        "Change, FY2023 → FY2024 Revenue 2,100 2,250 +150, up, better",
+        "cash": "Cash £275m FY24",
+        "symbol": "£",
         "records": "Unit: £m Metric FY2023 FY2024 Sources "
         "Total liquidity at period end 1100 1250 "
         "Free cash flow (operating cash flow less capex), twelve months 80 95.5 "
@@ -317,11 +321,12 @@ SHOWN = {
         "forecast unit": "£m",
     },
     "CHF": {
-        "overview": (
-            "Revenue CHF 2,250m Better FY2024 Synthetic. from CHF 2,100m in FY2023 (+CHF 150m)",
-            "Cash CHF 275m FY2024 Synthetic. from CHF 300m in FY2023 (-CHF 25m)",
-        ),
-        "net debt": "Earnings against debt and leverage · CHFm",
+        "overview": ("Liquidity CHF 275m –8.3% YoY FY24 · Undrawn CHF 400m",),
+        "net debt": "Earnings against debt and leverage, CHFm, FY2023 → FY2024",
+        "revenue": "Earnings against debt and leverage, CHFm, FY2023 → FY2024 Measure FY2023 "
+        "FY2024 Change, FY2023 → FY2024 Revenue 2,100 2,250 +150, up, better",
+        "cash": "Cash CHF 275m FY24",
+        "symbol": "CHF ",
         "records": "Unit: CHFm Metric FY2023 FY2024 Sources "
         "Total liquidity at period end 1100 1250 "
         "Free cash flow (operating cash flow less capex), twelve months 80 95.5 "
@@ -333,19 +338,24 @@ SHOWN = {
         "forecast unit": "CHFm",
     },
 }
-# The Financial foundation figure that carries net debt, in every currency: net, cash, gross debt.
-NET_DEBT = "FY2024 Net 1,125 · cash 275 · gross debt 1,400"
+# The Financial foundation's debt figures in every currency. The one-line "Net 1,125 · cash 275 ·
+# gross debt 1,400" figure is gone with the redesign: gross debt is its chart row (1,500 down to
+# 1,400, -100), cash is the Cash gauge and net debt 1,125 (= 1,400 - 275) is on the CP-1 records
+# page (SHOWN "records").
+NET_DEBT = "Gross debt −100 down, better 1,400 1,500"
 # The forecast the model's inputs state, worked by hand (LTM FY2025 base plus FY2026E–FY2028E:
 # revenue 1,000 growing 5%, 4%, 3%; margin 30%, 31%, 32%; interest 700 x 6% on the term loan plus
 # 700 x 6% on the remainder = 84 a year; taxes and working capital 10% and capex 4% of revenue;
 # distributions 20; no scheduled repayment).
 # The grid opens on LTM FY2025 plus FY2026E–FY2028E totals; interest is under All rows.
+# The Forecast grid draws money compact (spec 2026-11-30-redo-redesign.md section 1.2, D-18), so
+# each row is the figures in `{c}<n>m` (`{c}` is the currency mark); the figures are unchanged.
 FORECAST_ROWS = (
-    "Model cash from operations 234 126 145 163",
-    "Cash proxy (not issuer free cash flow) 194 84 102 118",
-    "Closing cash 100 164 246 344",
-    "Closing debt 1,400 1,400 1,400 1,400",
-    "Accessible liquidity 150 214 296 394",
+    "Model cash from operations {c}234m {c}126m {c}145m {c}163m",
+    "Cash proxy (not issuer free cash flow) {c}194m {c}84m {c}102m {c}118m",
+    "Closing cash {c}100m {c}164m {c}246m {c}344m",
+    "Closing debt {c}1,400m {c}1,400m {c}1,400m {c}1,400m",
+    "Accessible liquidity {c}150m {c}214m {c}296m {c}394m",
 )
 OWNER_ROWS = {  # each module's money tables, as the canned answers write them
     "CP-2D.md": (
@@ -364,8 +374,10 @@ OWNER_ROWS = {  # each module's money tables, as the canned answers write them
 OWNER_PAGES = {  # each lead's figure, as written; the unit is checked beside it
     "CP-2D": "Opening accessible liquidity 900 Free cash flow 120 Debt repayment -450 "
     "Closing accessible liquidity 570",
-    "CP-3C": "FY2026 500 300 FY2027 1,250 Committed resources, FY2027 Not supplied "
-    "No commitment is stated",
+    # Redesign (spec 2026-11-30-redo-redesign.md): the chart draws money compact ({c} is the
+    # currency mark) and the gap as the `–` mark; its reason sits in the trace drawer (checked
+    # below as `CP-3C drawer`), not in page text.
+    "CP-3C": "FY26 {c}500m {c}300m FY27 {c}1,250m FY27 Committed resources – Value not available",
     "CP-4C": "Enterprise value 2,000 Restructuring costs -100 Senior secured distribution -1,080 "
     "Unsecured distribution -120 Value not distributed 700",
 }
@@ -405,14 +417,24 @@ def run_in(code: str, built: Built) -> None:
     ]
     pages = built.pages
     assert all(figure in pages["Overview"] for figure in shown["overview"])
+    # The Overview's Revenue and Cash tiles gave way to the Credit gauges strip (spec §Overview):
+    # Cash FY2024 275 is its Liquidity gauge (-8.3% = 275 / 300 - 1); Revenue 2,100 to 2,250 is
+    # drawn on Modules and CP-1 in the run's unit.
     for name in ("Modules", "CP-1"):
+        assert shown["revenue"] in pages[name], name
+        assert shown["cash"] in pages[name], name
         assert shown["net debt"] in pages[name] and NET_DEBT in pages[name], name
     assert shown["records"] in pages["CP-1 records"]
     assert shown["principal"] in pages["CP-1 principal"]
     for module, text in OWNER_PAGES.items():
-        assert text in pages[module] and shown["drawn unit"] in pages[module], module
+        assert text.format(c=shown["symbol"]) in pages[module], module
+        assert shown["drawn unit"] in pages[module], module
+    # The gap's reason and its period are in that row's trace drawer, opened by its control.
+    assert "FY2027 · Committed resources Not supplied: no commitment is stated" in plain(
+        pages["CP-3C drawer"]
+    )
     assert f"Units {shown['drawn unit']}" in pages["Forecast"]
-    assert all(row in pages["Forecast"] for row in FORECAST_ROWS)
+    assert all(row.format(c=shown["symbol"]) in pages["Forecast"] for row in FORECAST_ROWS)
     assert f"Cash proxy, Base case · {shown['forecast unit']} 118 FY2028E" in pages["Forecast"]
     # Net leverage at FY2028E as drawn: base (1,400 - 344) / 359.92 = 2.93x; downside, closing
     # cash 116.21 after three years of 20 distributions, (1,400 - 116.21) / 287.94 = 4.46x.
@@ -468,15 +490,30 @@ def test_p3_delivery_and_the_library_carry_and_draw_the_not_calculable_total_the
     )
     assert not re.search(r"\b1,?300\b", calc_without_ltm_net_debt)
     partial = r"(?:£\s?|GBP )(?:0|1,300|700|600)m\b"
-    assert not any(re.search(partial, t) for t in gbp_no_rate.pages.values())
+    # The Forecast and CP-2G pages draw money in compact form (docs/superpowers/specs/
+    # 2026-11-30-redo-redesign.md section 1.2, D-18), so these labelled rows now match `partial`
+    # though none is the contractual-principal total: Debt repayment and the change in closing
+    # debt is `£0m` (FY2028E 1400 less FY2026E 1400), the LTM net debt is 1,400 less 100 cash =
+    # 1,300, and the cash bridge's Debt repayment is `£0m`. Only these exact rows are exempt;
+    # every other text on every page is still scanned.
+    compact_rows = (
+        (
+            "Computed · FY2028E 1400 less FY2026E 1400. £0m Net debt (all modelled cash deducted) "
+            "£1,300m £1,236m £1,154m £1,056m"
+        ),
+        "Debt repayment £0m Closing cash £344m",
+    )
+
+    def without_compact_rows(text):
+        for compact_row in compact_rows:
+            text = text.replace(compact_row, "")
+        return text
+
+    assert not any(re.search(partial, without_compact_rows(t)) for t in gbp_no_rate.pages.values())
     # The pages print bare figures too; a bare 1,300 outside Forecast's LTM net-debt row would be
     # the partial contractual-principal total.
     for name, text in gbp_no_rate.pages.items():
-        checked = (
-            text.replace("Net debt (all modelled cash deducted) 1,300 1,236 1,154 1,056", "")
-            if name == "Forecast"
-            else text
-        )
+        checked = without_compact_rows(text) if name == "Forecast" else text
         assert not re.search(r"\b1,?300\b", checked), name
     assert SHOWN["GBP"]["principal"] in gbp.pages["CP-1 principal"]  # with the rate: calculated
 
@@ -495,6 +532,10 @@ def test_p4_the_rate_locator_is_drawn_only_on_evidence(gbp):
 ALLOWED = (
     (r"Provider cap USD 15", "the cap text (the spend and the cap stay in USD)"),
     (r"0\.80 (?:GBP|CHF)/USD", "the Dollar notes' `FX Rate` cell"),
+    (
+        r"(?<=Ranking Senior Currency )USD(?= Reporting Currency Amount 100 FX Rate)",
+        "its `Currency` cell as the library's Trace page draws it (flattened text, not a table)",
+    ),
     (r"(?<=\| )USD(?= \| 100 \|)", "the Dollar notes' `Currency` cell (table text)"),
     (r'(?<=")USD(?=", "100", )', "its `Currency` cell (library data)"),
     (r"(?<=Senior )USD(?= 100 )", "the Dollar notes' `Currency` cell (page text)"),

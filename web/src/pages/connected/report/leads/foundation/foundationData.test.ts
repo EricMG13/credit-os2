@@ -38,7 +38,6 @@ import {
   NO_ADJUSTMENT,
   netDebtView,
   segmentView,
-  showPeriodsTile,
   statedPeriods,
   type PeriodCell,
 } from "./foundationData";
@@ -1193,17 +1192,6 @@ describe("debtStack: the facilities in the module's ranking order, as written", 
   });
 });
 
-describe("showPeriodsTile", () => {
-  it("is false for two annual periods or one, true for three, another kind or a period gap", () => {
-    expect(showPeriodsTile(accepted)).toBe(false);
-    expect(showPeriodsTile(relative)).toBe(false);
-    expect(showPeriodsTile(distressed)).toBe(false);
-    expect(showPeriodsTile(threePeriodCp1())).toBe(true);
-    expect(showPeriodsTile(ltmCp1())).toBe(true);
-    expect(showPeriodsTile(addRow(accepted, COVER, ["FY2024", "3.3", "x", "-"]))).toBe(true);
-  });
-});
-
 // ------------------------------------------------------------------------------------------------
 
 type View = NonNullable<ReturnType<typeof segmentView>>;
@@ -1469,7 +1457,6 @@ describe("a pro forma period beside the reported ones: placed after them, never 
       { from: "FY2023", to: "FY2024" },
       [],
     ]);
-    expect(showPeriodsTile(leverage)).toBe(true);
   });
   it("a gap reason ends with one full stop", () => {
     expect(figureGap(withRows(accepted, "Chart data: leverage", []), "earnings")).toBeNull();

@@ -1,0 +1,1388 @@
+{
+  "about": "Shared answer key for saved-screen membership (R17-24). Each case: a reply fragment (the /connected/coverage fields the rules read), the screen's filters, and the issuer keys that must be members. Expected keys are written by hand from the rulings (R17-18..23), never computed. Run by tests/test_screens_membership_cases.py over screens.members now, and by a vitest over the page's filterRows when R16 merges R17.",
+  "cases": [
+    {
+      "name": "a-state-delivered-keeps-A-drops-B",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "pathwayTitle": "Credit Snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "b",
+            "name": "B",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "rb",
+                "pathway": "lite_credit_assessment",
+                "pathwayTitle": "Lite Credit Assessment",
+                "state": "Partial"
+              }
+            ]
+          }
+        ],
+        "fields": [],
+        "facts": [],
+        "periodGroups": {
+          "groups": [],
+          "opens": null
+        }
+      },
+      "filters": {
+        "state": [
+          "Delivered"
+        ]
+      },
+      "members": [
+        "a"
+      ]
+    },
+    {
+      "name": "b-pathway-id-keeps-A-drops-B",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "pathwayTitle": "Credit Snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "b",
+            "name": "B",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "rb",
+                "pathway": "lite_credit_assessment",
+                "pathwayTitle": "Lite Credit Assessment",
+                "state": "Partial"
+              }
+            ]
+          }
+        ],
+        "fields": [],
+        "facts": [],
+        "periodGroups": {
+          "groups": [],
+          "opens": null
+        }
+      },
+      "filters": {
+        "pathway": [
+          "credit_snapshot"
+        ]
+      },
+      "members": [
+        "a"
+      ]
+    },
+    {
+      "name": "c-trend-cp2a-interest-cover-has-no-direction",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "id": "cp-2a/coverage-data/interest-cover",
+            "module": "CP-2A",
+            "group": "Coverage data",
+            "label": "interest cover",
+            "kind": "number",
+            "series": "period",
+            "typed": true
+          }
+        ],
+        "facts": [
+          {
+            "field": "cp-2a/coverage-data/interest-cover",
+            "issuer": "a",
+            "run": "ra",
+            "period": "FY2023",
+            "row": null,
+            "text": "2.0",
+            "at": 2.0,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2023-Q4"
+          },
+          {
+            "field": "cp-2a/coverage-data/interest-cover",
+            "issuer": "a",
+            "run": "ra",
+            "period": "FY2024",
+            "row": null,
+            "text": "2.5",
+            "at": 2.5,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2024-Q4"
+          }
+        ],
+        "periodGroups": {
+          "groups": [
+            {
+              "id": "FY/2024-Q4",
+              "members": [
+                {
+                  "issuer": "a",
+                  "period": "FY2024"
+                }
+              ]
+            },
+            {
+              "id": "FY/2023-Q4",
+              "members": [
+                {
+                  "issuer": "a",
+                  "period": "FY2023"
+                }
+              ]
+            }
+          ],
+          "opens": "FY/2024-Q4"
+        }
+      },
+      "periodGroup": "FY/2024-Q4",
+      "filters": {
+        "trend": {
+          "field": "cp-2a/coverage-data/interest-cover",
+          "span": "YoY",
+          "word": "better"
+        }
+      },
+      "members": []
+    },
+    {
+      "name": "c-trend-cp1-interest-cover-higher-is-better",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "id": "cp-1/coverage-data/interest-cover",
+            "module": "CP-1",
+            "group": "Coverage data",
+            "label": "interest cover",
+            "kind": "number",
+            "series": "period",
+            "typed": true
+          }
+        ],
+        "facts": [
+          {
+            "field": "cp-1/coverage-data/interest-cover",
+            "issuer": "a",
+            "run": "ra",
+            "period": "FY2023",
+            "row": null,
+            "text": "2.0",
+            "at": 2.0,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2023-Q4"
+          },
+          {
+            "field": "cp-1/coverage-data/interest-cover",
+            "issuer": "a",
+            "run": "ra",
+            "period": "FY2024",
+            "row": null,
+            "text": "2.5",
+            "at": 2.5,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2024-Q4"
+          }
+        ],
+        "periodGroups": {
+          "groups": [
+            {
+              "id": "FY/2024-Q4",
+              "members": [
+                {
+                  "issuer": "a",
+                  "period": "FY2024"
+                }
+              ]
+            },
+            {
+              "id": "FY/2023-Q4",
+              "members": [
+                {
+                  "issuer": "a",
+                  "period": "FY2023"
+                }
+              ]
+            }
+          ],
+          "opens": "FY/2024-Q4"
+        }
+      },
+      "periodGroup": "FY/2024-Q4",
+      "filters": {
+        "trend": {
+          "field": "cp-1/coverage-data/interest-cover",
+          "span": "YoY",
+          "word": "better"
+        }
+      },
+      "members": [
+        "a"
+      ]
+    },
+    {
+      "name": "d-moodys-b2-on-watch-keeps-the-symbol",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [],
+        "facts": [],
+        "periodGroups": {
+          "groups": [],
+          "opens": null
+        },
+        "market": {
+          "readAt": "2026-12-01T09:00:00+00:00",
+          "instruments": [],
+          "issuers": {
+            "a": {
+              "composite": "B",
+              "bucket": "B",
+              "agencies": [
+                {
+                  "agency": "Moody's",
+                  "rating": "B2 *-",
+                  "date": null,
+                  "watch": "*-"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "filters": {
+        "rating": {
+          "basis": "moodys",
+          "values": [
+            "B2"
+          ]
+        }
+      },
+      "members": [
+        "a"
+      ]
+    },
+    {
+      "name": "e-liquidity-min-100-cash-plus-undrawn-same-unit",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "b",
+            "name": "B",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "rb",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "c",
+            "name": "C",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "rc",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "id": "cp-1/coverage-data/cash",
+            "module": "CP-1",
+            "group": "Coverage data",
+            "label": "cash",
+            "kind": "number",
+            "series": "period",
+            "typed": true
+          },
+          {
+            "id": "cp-1/coverage-data/undrawn-committed-facilities",
+            "module": "CP-1",
+            "group": "Coverage data",
+            "label": "undrawn committed facilities",
+            "kind": "number",
+            "series": "period",
+            "typed": true
+          }
+        ],
+        "facts": [
+          {
+            "field": "cp-1/coverage-data/cash",
+            "issuer": "a",
+            "run": "ra",
+            "period": "FY2024",
+            "row": null,
+            "text": "60",
+            "at": 60,
+            "gap": false,
+            "unit": "USD millions",
+            "group": "FY/2024-Q4"
+          },
+          {
+            "field": "cp-1/coverage-data/undrawn-committed-facilities",
+            "issuer": "a",
+            "run": "ra",
+            "period": "FY2024",
+            "row": null,
+            "text": "50",
+            "at": 50,
+            "gap": false,
+            "unit": "USD millions",
+            "group": "FY/2024-Q4"
+          },
+          {
+            "field": "cp-1/coverage-data/cash",
+            "issuer": "b",
+            "run": "rb",
+            "period": "FY2024",
+            "row": null,
+            "text": "60",
+            "at": 60,
+            "gap": false,
+            "unit": "USD millions",
+            "group": "FY/2024-Q4"
+          },
+          {
+            "field": "cp-1/coverage-data/cash",
+            "issuer": "c",
+            "run": "rc",
+            "period": "FY2024",
+            "row": null,
+            "text": "60",
+            "at": 60,
+            "gap": false,
+            "unit": "USD millions",
+            "group": "FY/2024-Q4"
+          },
+          {
+            "field": "cp-1/coverage-data/undrawn-committed-facilities",
+            "issuer": "c",
+            "run": "rc",
+            "period": "FY2024",
+            "row": null,
+            "text": "50",
+            "at": 50,
+            "gap": false,
+            "unit": "EUR millions",
+            "group": "FY/2024-Q4"
+          }
+        ],
+        "periodGroups": {
+          "groups": [
+            {
+              "id": "FY/2024-Q4",
+              "members": [
+                {
+                  "issuer": "a",
+                  "period": "FY2024"
+                },
+                {
+                  "issuer": "b",
+                  "period": "FY2024"
+                },
+                {
+                  "issuer": "c",
+                  "period": "FY2024"
+                }
+              ]
+            }
+          ],
+          "opens": "FY/2024-Q4"
+        }
+      },
+      "periodGroup": "FY/2024-Q4",
+      "filters": {
+        "ranges": {
+          "liquidity": {
+            "min": "100",
+            "max": null
+          }
+        }
+      },
+      "members": [
+        "a"
+      ]
+    },
+    {
+      "name": "f-dm-max-300-reads-the-3y-instrument",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "b",
+            "name": "B",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "rb",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [],
+        "facts": [],
+        "periodGroups": {
+          "groups": [],
+          "opens": null
+        },
+        "market": {
+          "readAt": "2026-12-01T09:00:00+00:00",
+          "issuers": {},
+          "instruments": [
+            {
+              "issuer": "a",
+              "line": 2,
+              "instrument": "A 2029",
+              "seniority": "1L",
+              "seniorityGroup": "1L",
+              "tenor": "3 to 5 years",
+              "price": {
+                "missing": true
+              },
+              "size": {
+                "text": "500"
+              },
+              "dm": {
+                "text": "250",
+                "unit": "bps"
+              },
+              "spread": {
+                "missing": true,
+                "unit": "bps"
+              },
+              "yield": {
+                "missing": true,
+                "unit": "%"
+              }
+            },
+            {
+              "issuer": "b",
+              "line": 3,
+              "instrument": "B 2033",
+              "seniority": "1L",
+              "seniorityGroup": "1L",
+              "tenor": "over 5 years",
+              "price": {
+                "missing": true
+              },
+              "size": {
+                "text": "500"
+              },
+              "dm": {
+                "text": "250",
+                "unit": "bps"
+              },
+              "spread": {
+                "missing": true,
+                "unit": "bps"
+              },
+              "yield": {
+                "missing": true,
+                "unit": "%"
+              }
+            }
+          ]
+        }
+      },
+      "filters": {
+        "ranges": {
+          "dm": {
+            "min": null,
+            "max": "300"
+          }
+        }
+      },
+      "members": [
+        "a"
+      ]
+    },
+    {
+      "name": "g-no-ratings-entry-is-NR-composite",
+      "reply": {
+        "issuers": [
+          {
+            "key": "x",
+            "name": "X",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "rx",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "y",
+            "name": "Y",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ry",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [],
+        "facts": [],
+        "periodGroups": {
+          "groups": [],
+          "opens": null
+        },
+        "market": {
+          "readAt": "2026-12-01T09:00:00+00:00",
+          "instruments": [],
+          "issuers": {
+            "y": {
+              "composite": "B",
+              "bucket": "B",
+              "agencies": [
+                {
+                  "agency": "Moody's",
+                  "rating": "B2",
+                  "date": null
+                }
+              ]
+            }
+          }
+        }
+      },
+      "filters": {
+        "rating": {
+          "basis": "composite",
+          "values": [
+            "NR"
+          ]
+        }
+      },
+      "members": [
+        "x"
+      ]
+    },
+    {
+      "name": "g-no-ratings-entry-is-NR-moodys",
+      "reply": {
+        "issuers": [
+          {
+            "key": "x",
+            "name": "X",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "rx",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "y",
+            "name": "Y",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ry",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [],
+        "facts": [],
+        "periodGroups": {
+          "groups": [],
+          "opens": null
+        },
+        "market": {
+          "readAt": "2026-12-01T09:00:00+00:00",
+          "instruments": [],
+          "issuers": {
+            "y": {
+              "composite": "B",
+              "bucket": "B",
+              "agencies": [
+                {
+                  "agency": "Moody's",
+                  "rating": "B2",
+                  "date": null
+                }
+              ]
+            }
+          }
+        }
+      },
+      "filters": {
+        "rating": {
+          "basis": "moodys",
+          "values": [
+            "NR"
+          ]
+        }
+      },
+      "members": [
+        "x"
+      ]
+    },
+    {
+      "name": "h-range-unit-US$m-keeps-US$m-600-drops-JPYm-600",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "b",
+            "name": "B",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "rb",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "id": "cp-1/coverage-data/revenue",
+            "module": "CP-1",
+            "group": "Coverage data",
+            "label": "revenue",
+            "kind": "number",
+            "series": "period",
+            "typed": true
+          }
+        ],
+        "facts": [
+          {
+            "field": "cp-1/coverage-data/revenue",
+            "issuer": "a",
+            "run": "ra",
+            "period": "FY2024",
+            "row": null,
+            "text": "600",
+            "at": 600.0,
+            "gap": false,
+            "unit": "US$m",
+            "group": "FY/2024-Q4"
+          },
+          {
+            "field": "cp-1/coverage-data/revenue",
+            "issuer": "b",
+            "run": "rb",
+            "period": "FY2024",
+            "row": null,
+            "text": "600",
+            "at": 600.0,
+            "gap": false,
+            "unit": "JPYm",
+            "group": "FY/2024-Q4"
+          }
+        ],
+        "periodGroups": {
+          "groups": [
+            {
+              "id": "FY/2024-Q4",
+              "members": [
+                {
+                  "issuer": "a",
+                  "period": "FY2024"
+                },
+                {
+                  "issuer": "b",
+                  "period": "FY2024"
+                }
+              ]
+            }
+          ],
+          "opens": "FY/2024-Q4"
+        }
+      },
+      "filters": {
+        "ranges": {
+          "cp-1/coverage-data/revenue": {
+            "min": "500",
+            "max": null,
+            "unit": "US$m"
+          }
+        }
+      },
+      "periodGroup": "FY/2024-Q4",
+      "members": [
+        "a"
+      ]
+    },
+    {
+      "name": "h-range-without-unit-keeps-both-units",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "b",
+            "name": "B",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "rb",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "id": "cp-1/coverage-data/revenue",
+            "module": "CP-1",
+            "group": "Coverage data",
+            "label": "revenue",
+            "kind": "number",
+            "series": "period",
+            "typed": true
+          }
+        ],
+        "facts": [
+          {
+            "field": "cp-1/coverage-data/revenue",
+            "issuer": "a",
+            "run": "ra",
+            "period": "FY2024",
+            "row": null,
+            "text": "600",
+            "at": 600.0,
+            "gap": false,
+            "unit": "US$m",
+            "group": "FY/2024-Q4"
+          },
+          {
+            "field": "cp-1/coverage-data/revenue",
+            "issuer": "b",
+            "run": "rb",
+            "period": "FY2024",
+            "row": null,
+            "text": "600",
+            "at": 600.0,
+            "gap": false,
+            "unit": "JPYm",
+            "group": "FY/2024-Q4"
+          }
+        ],
+        "periodGroups": {
+          "groups": [
+            {
+              "id": "FY/2024-Q4",
+              "members": [
+                {
+                  "issuer": "a",
+                  "period": "FY2024"
+                },
+                {
+                  "issuer": "b",
+                  "period": "FY2024"
+                }
+              ]
+            }
+          ],
+          "opens": "FY/2024-Q4"
+        }
+      },
+      "filters": {
+        "ranges": {
+          "cp-1/coverage-data/revenue": {
+            "min": "500",
+            "max": null
+          }
+        }
+      },
+      "periodGroup": "FY/2024-Q4",
+      "members": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "name": "i-duplicate-FY2023-prior-is-no-trend",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "b",
+            "name": "B",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "rb",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "id": "cp-1/coverage-data/interest-cover",
+            "module": "CP-1",
+            "group": "Coverage data",
+            "label": "interest cover",
+            "kind": "number",
+            "series": "period",
+            "typed": true
+          }
+        ],
+        "facts": [
+          {
+            "field": "cp-1/coverage-data/interest-cover",
+            "issuer": "a",
+            "run": "ra",
+            "period": "FY2023",
+            "row": null,
+            "text": "2.0",
+            "at": 2.0,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2023-Q4"
+          },
+          {
+            "field": "cp-1/coverage-data/interest-cover",
+            "issuer": "a",
+            "run": "ra",
+            "period": "FY2024",
+            "row": null,
+            "text": "2.5",
+            "at": 2.5,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2024-Q4"
+          },
+          {
+            "field": "cp-1/coverage-data/interest-cover",
+            "issuer": "b",
+            "run": "rb",
+            "period": "FY2023",
+            "row": null,
+            "text": "2.0",
+            "at": 2.0,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2023-Q4"
+          },
+          {
+            "field": "cp-1/coverage-data/interest-cover",
+            "issuer": "b",
+            "run": "rb",
+            "period": "FY2024",
+            "row": null,
+            "text": "2.5",
+            "at": 2.5,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2024-Q4"
+          },
+          {
+            "field": "cp-1/coverage-data/interest-cover",
+            "issuer": "a",
+            "run": "ra2",
+            "period": "FY2023",
+            "row": null,
+            "text": "2.0",
+            "at": 2.0,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2023-Q4"
+          }
+        ],
+        "periodGroups": {
+          "groups": [
+            {
+              "id": "FY/2024-Q4",
+              "members": [
+                {
+                  "issuer": "a",
+                  "period": "FY2024"
+                },
+                {
+                  "issuer": "b",
+                  "period": "FY2024"
+                }
+              ]
+            },
+            {
+              "id": "FY/2023-Q4",
+              "members": [
+                {
+                  "issuer": "a",
+                  "period": "FY2023"
+                },
+                {
+                  "issuer": "b",
+                  "period": "FY2023"
+                }
+              ]
+            }
+          ],
+          "opens": "FY/2024-Q4"
+        }
+      },
+      "filters": {
+        "trend": {
+          "field": "cp-1/coverage-data/interest-cover",
+          "span": "YoY",
+          "word": "better"
+        }
+      },
+      "periodGroup": "FY/2024-Q4",
+      "members": [
+        "b"
+      ]
+    },
+    {
+      "name": "j-prior-in-another-unit-is-no-trend",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "b",
+            "name": "B",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "rb",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "id": "cp-1/coverage-data/interest-cover",
+            "module": "CP-1",
+            "group": "Coverage data",
+            "label": "interest cover",
+            "kind": "number",
+            "series": "period",
+            "typed": true
+          }
+        ],
+        "facts": [
+          {
+            "field": "cp-1/coverage-data/interest-cover",
+            "issuer": "a",
+            "run": "ra",
+            "period": "FY2023",
+            "row": null,
+            "text": "100",
+            "at": 100.0,
+            "gap": false,
+            "unit": "EURm",
+            "group": "FY/2023-Q4"
+          },
+          {
+            "field": "cp-1/coverage-data/interest-cover",
+            "issuer": "a",
+            "run": "ra",
+            "period": "FY2024",
+            "row": null,
+            "text": "120",
+            "at": 120.0,
+            "gap": false,
+            "unit": "US$m",
+            "group": "FY/2024-Q4"
+          },
+          {
+            "field": "cp-1/coverage-data/interest-cover",
+            "issuer": "b",
+            "run": "rb",
+            "period": "FY2023",
+            "row": null,
+            "text": "100",
+            "at": 100.0,
+            "gap": false,
+            "unit": "US$m",
+            "group": "FY/2023-Q4"
+          },
+          {
+            "field": "cp-1/coverage-data/interest-cover",
+            "issuer": "b",
+            "run": "rb",
+            "period": "FY2024",
+            "row": null,
+            "text": "120",
+            "at": 120.0,
+            "gap": false,
+            "unit": "US$m",
+            "group": "FY/2024-Q4"
+          }
+        ],
+        "periodGroups": {
+          "groups": [
+            {
+              "id": "FY/2024-Q4",
+              "members": [
+                {
+                  "issuer": "a",
+                  "period": "FY2024"
+                },
+                {
+                  "issuer": "b",
+                  "period": "FY2024"
+                }
+              ]
+            },
+            {
+              "id": "FY/2023-Q4",
+              "members": [
+                {
+                  "issuer": "a",
+                  "period": "FY2023"
+                },
+                {
+                  "issuer": "b",
+                  "period": "FY2023"
+                }
+              ]
+            }
+          ],
+          "opens": "FY/2024-Q4"
+        }
+      },
+      "filters": {
+        "trend": {
+          "field": "cp-1/coverage-data/interest-cover",
+          "span": "YoY",
+          "word": "better"
+        }
+      },
+      "periodGroup": "FY/2024-Q4",
+      "members": [
+        "b"
+      ]
+    },
+    {
+      "name": "k-leading-plus-is-the-same-figure",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "b",
+            "name": "B",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "rb",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "c",
+            "name": "C",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "rc",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "d",
+            "name": "D",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "rd",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "e",
+            "name": "E",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "re",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "id": "cp-1/coverage-data/net-leverage",
+            "module": "CP-1",
+            "group": "Coverage data",
+            "label": "net leverage",
+            "kind": "number",
+            "series": "period",
+            "typed": true
+          }
+        ],
+        "facts": [
+          {
+            "field": "cp-1/coverage-data/net-leverage",
+            "issuer": "a",
+            "run": "ra",
+            "period": "FY2024",
+            "row": null,
+            "text": "+3.5",
+            "at": 3.5,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2024-Q4"
+          },
+          {
+            "field": "cp-1/coverage-data/net-leverage",
+            "issuer": "b",
+            "run": "rb",
+            "period": "FY2024",
+            "row": null,
+            "text": "3.5",
+            "at": 3.5,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2024-Q4"
+          },
+          {
+            "field": "cp-1/coverage-data/net-leverage",
+            "issuer": "c",
+            "run": "rc",
+            "period": "FY2024",
+            "row": null,
+            "text": "+-3.5",
+            "at": null,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2024-Q4"
+          },
+          {
+            "field": "cp-1/coverage-data/net-leverage",
+            "issuer": "d",
+            "run": "rd",
+            "period": "FY2024",
+            "row": null,
+            "text": "++3.5",
+            "at": null,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2024-Q4"
+          },
+          {
+            "field": "cp-1/coverage-data/net-leverage",
+            "issuer": "e",
+            "run": "re",
+            "period": "FY2024",
+            "row": null,
+            "text": "+5.0",
+            "at": 5.0,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2024-Q4"
+          }
+        ],
+        "periodGroups": {
+          "groups": [
+            {
+              "id": "FY/2024-Q4",
+              "members": [
+                {
+                  "issuer": "a",
+                  "period": "FY2024"
+                },
+                {
+                  "issuer": "b",
+                  "period": "FY2024"
+                },
+                {
+                  "issuer": "c",
+                  "period": "FY2024"
+                },
+                {
+                  "issuer": "d",
+                  "period": "FY2024"
+                },
+                {
+                  "issuer": "e",
+                  "period": "FY2024"
+                }
+              ]
+            }
+          ],
+          "opens": "FY/2024-Q4"
+        }
+      },
+      "filters": {
+        "ranges": {
+          "cp-1/coverage-data/net-leverage": {
+            "min": "3",
+            "max": "4",
+            "unit": "x"
+          }
+        }
+      },
+      "periodGroup": "FY/2024-Q4",
+      "members": [
+        "a",
+        "b"
+      ]
+    }
+  ]
+}

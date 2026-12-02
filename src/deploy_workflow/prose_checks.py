@@ -134,6 +134,9 @@ def _findings_sections(text: str) -> list[_Section] | None:
 
 # Sections whose body is data for a drawing, a calendar or a calculation, not sentence text.
 DATA_SECTION_PREFIXES = ("chart data:", "map:", "events:", "forecast inputs", "confidence inputs")
+# CP-8's dated trajectory quotes each earlier run's own lead conclusion under a dated `Basis:`
+# line; `changes_check` checks it paragraph by paragraph, so it carries no `Lead:` line of its own.
+TRAJECTORY_SECTION = "cross-run trajectory & summary"
 
 
 def _shown_sentence_lines(text: str) -> list[_Line]:
@@ -1958,6 +1961,7 @@ def lead_issues(module: str, text: str) -> tuple[str, ...]:
         for section in sections
         if not (
             section.title.casefold().startswith(DATA_SECTION_PREFIXES)
+            or section.title.casefold() == TRAJECTORY_SECTION
             or _is_gap_register(section.title)
         )
         for paragraph in _lead_paragraphs(section.body)

@@ -1,0 +1,897 @@
+import { compareDecimal, decimalText, readDecimal, tenTo } from "@/utils/decimalText";
+import { creditTemperature, type CreditBands } from "@/utils/creditColour";
+import { displayNumber, fractionUnit } from "@/utils/displayNumber";
+import { moneyCode } from "@/utils/moneyNotation";
+import { periodLabel } from "@/utils/periodLabel";
+import { moduleName } from "../api";
+import {
+  factsOf,
+  latestRun,
+  type Coverage,
+  type Field,
+  type Fact,
+  type Issuer,
+} from "../coverageData";
+import { changeText } from "../signal";
+import { dec, sum, marketGroup, marketTooltip, type Dec, type MarketPoint } from "./coverageMath";
+import { commonest, groupStats, type GroupEntry, type GroupStats } from "./cohort";
+import { changeTrend as trendOf, type Trend } from "./direction";
+
+/** The reply's own parts, read off `Coverage` (coverageData.ts holds them unexported). */
+export type Market = NonNullable<Coverage["market"]>;
+export type MarketInstrument = Market["instruments"][number];
+export type MarketValue = MarketInstrument["dm"];
+export type IssuerRating = Market["issuers"][string];
+export type PeriodGroups = NonNullable<Coverage["periodGroups"]>;
+export type PeriodGroup = PeriodGroups["groups"][number];
+export type Peers = NonNullable<Coverage["peers"]>;
+type PeerEntry = Peers[string][string]["peers"][number];
+type TypedState = NonNullable<Issuer["typed"]>[string];
+export type Reply = Coverage & {
+  /** Set when the desk cannot give market data; readers see only this text. */
+  marketError?: string | null;
+};
+/** Seniority as the market groups it (`seniorityGroup`), else as written. */
+const seniorityOf = (item: MarketInstrument & { seniorityGroup?: string }) =>
+  item.seniorityGroup ?? item.seniority;
+
+const DATA_GROUP = "Coverage data";
+export const F_NET = "cp-1/coverage-data/net-leverage";
+export const F_COVER = "cp-1/coverage-data/interest-cover";
+const F_CASH = "cp-1/coverage-data/cash";
+const F_UNDRAWN = "cp-1/coverage-data/undrawn-committed-facilities";
+export const LIQUIDITY = "liquidity";
+
+export type Row = {
+  issuer: Issuer;
+  member: PeriodGroup["members"][number];
+  /** The newest run's facts that joined this period group, by field id. */
+  facts: ReadonlyMap<string, readonly Fact[]>;
+};
+
+/** The period group a reader is looking at, or null when the reply holds none. */
+export function groupOf(groups: PeriodGroups | undefined, id: string | null): PeriodGroup | null {
+  const list = groups?.groups ?? [];
+  return list.find((item) => item.id === id) ?? list.find((item) => item.id === groups?.opens) ?? null;
+}
+
+/** One row per issuer of the group; an issuer outside it has no row and is not mentioned. */
+export function rowsOf(data: Coverage, group: PeriodGroup): Row[] {
+  const byKey = new Map(data.issuers.map((issuer) => [issuer.key, issuer]));
+  const seen = new Set<string>();
+  const rows: Row[] = [];
+  for (const member of group.members) {
+    const issuer = byKey.get(member.issuer);
+    if (!issuer || seen.has(issuer.key)) continue;
+    seen.add(issuer.key);
+    const run = latestRun(issuer);
+    const facts = new Map<string, Fact[]>();
+    for (const fact of run ? factsOf(data, run.key) : []) {
+      if (fact.group !== group.id) continue;
+      facts.set(fact.field, [...(facts.get(fact.field) ?? []), fact]);
+    }
+    rows.push({ issuer, member, facts });
+  }
+  return rows;
+}
+
+export type Figure = { fact: Fact; value: Dec | null; unit: string; heading: string };
+
+/** The one fact a row holds for a field in the group; two facts (or none) give no cell. */
+export function cellOf(row: Row, field: string, label: string): Figure | null {
+  const found = row.facts.get(field) ?? [];
+  const fact = found.length === 1 ? found[0] : undefined;
+  if (!fact) return null;
+  const value = fact.gap || fact.at === null ? null : dec(fact.text);
+  return { fact, value, unit: fact.unit ?? "", heading: fact.heading ?? label };
+}
+
+/** The numeric Coverage data fields (typed), in the reply's order. */
+export function dataFields(data: Coverage): Field[] {
+  return data.fields.filter((item) => item.group === DATA_GROUP && item.series !== "row");
+}
+
+const RANK = ["1l", "2l", "secured", "unsecured"];
+const seniorityRank = (text: string) => {
+  const at = RANK.indexOf(text.trim().toLowerCase());
+  return at < 0 ? RANK.length : at;
+};
+
+export function instrumentsOf(market: Market | null | undefined, issuer: string) {
+  return (market?.instruments ?? []).filter((item) => item.issuer === issuer);
+}
+
+const sizeOf = (item: MarketInstrument): Dec | null =>
+  item.size.missing || item.size.text === undefined ? null : dec(item.size.text);
+
+/** More senior first; the larger size next; the earlier file row last (R15-6 order). */
+function bySenior(a: MarketInstrument, b: MarketInstrument) {
+  const rank = seniorityRank(seniorityOf(a)) - seniorityRank(seniorityOf(b));
+  if (rank !== 0) return rank;
+  const [x, y] = [sizeOf(a), sizeOf(b)];
+  if (x !== null && y !== null) {
+    const bigger = compareDecimal(readDecimal(y) ?? { n: 0n, places: 0 }, readDecimal(x) ?? { n: 0n, places: 0 });
+    if (bigger !== 0) return bigger;
+  } else if (x !== null || y !== null) return x !== null ? -1 : 1;
+  return a.line - b.line;
+}
+
+export const TENOR_3Y = "3 to 5 years";
+
+/**
+ * R16-1: the issuer's "3Y" instrument: its most senior seniority (over every matched instrument),
+ * then that seniority's instrument in the `3 to 5 years` bucket (larger size, then earlier row).
+ * None, where the issuer has no such instrument.
+ */
+export function threeYear(instruments: readonly MarketInstrument[]): MarketInstrument | null {
+  const top = [...instruments].sort(bySenior)[0];
+  if (!top) return null;
+  const same = instruments.filter(
+    (item) => seniorityRank(seniorityOf(item)) === seniorityRank(seniorityOf(top)) && item.tenor === TENOR_3Y,
+  );
+  return same.sort(bySenior)[0] ?? null;
+}
+
+/**
+ * R16-35, R16-40: why a 3Y DM carries no mark against a market group, in the words the grid's cell and the panel
+ * share. `own` is every instrument the issuer holds, `held` its 3Y instrument, `place` its position over the group
+ * (null where there is none to draw). Null where a mark is drawn, so nothing is explained that is not missing.
+ */
+function dmReason(
+  own: readonly MarketInstrument[],
+  held: MarketInstrument | null,
+  place: { text: string } | null,
+): string | null {
+  if (!held) {
+    const top = [...own].sort(bySenior)[0];
+    return top && own.some((item) => item.tenor === TENOR_3Y)
+      ? `No 3–5 year instrument at its most senior seniority (${seniorityOf(top)}).`
+      : "No 3–5 year instrument for this issuer.";
+  }
+  if (marketText(held.dm, "dm") === null) return "The market file gives no DM for this instrument.";
+  return place ? null : "No market group of three to compare with.";
+}
+
+function noMarketRead(data: Reply): string | null {
+  if (data.marketError) return data.marketError;
+  if (!data.market) return "Market data is not set up.";
+  if (data.market.readAt === null) return "Market file not read yet.";
+  return null;
+}
+
+/** R16-38: the issuer's 3Y DM mark over every matched instrument in the reply (spec §6.5), never the rows, filters or search shown. R16-41: no reason is claimed where no market was read. */
+export function dmMark(data: Reply, issuer: string) {
+  const unread = noMarketRead(data);
+  if (unread !== null || !data.market) return { held: null, place: null, why: unread };
+  const own = instrumentsOf(data.market, issuer);
+  const held = threeYear(own);
+  const place = held ? marketPosition(data.market.instruments, held, "dm") : null;
+  return { held, place, why: dmReason(own, held, place) };
+}
+
+export type Measure = "dm" | "spread" | "yield";
+export const MEASURES: readonly { id: Measure; label: string }[] = [
+  { id: "dm", label: "3Y DM" },
+  { id: "spread", label: "3Y spread" },
+  { id: "yield", label: "3Y yield" },
+];
+
+/**
+ * A market value as exact decimal text; null if missing or not a plain figure. One trailing percent
+ * sign is accepted for yield only (R15-17): a DM or spread written with `%` is not read as bps.
+ */
+export function marketText(value: MarketValue, measure?: Measure): Dec | null {
+  if (value.missing || value.text === undefined) return null;
+  const text = value.text.trim();
+  return dec(measure === "yield" && text.endsWith("%") ? text.slice(0, -1) : text);
+}
+
+export const marketUnit = (measure: Measure): "bps" | "%" => (measure === "yield" ? "%" : "bps");
+
+/** A market value drawn under the display rules: `140bps`, `5.4%`; `–` where the file gave none. */
+export function marketDrawn(value: MarketValue, measure?: Measure): string {
+  const text = marketText(value, measure);
+  return text === null ? "–" : displayNumber(text, value.unit ?? "", "grid");
+}
+
+/** The instrument's distance from its market group's median over the given instruments. */
+function marketPosition(
+  instruments: readonly MarketInstrument[],
+  target: MarketInstrument,
+  measure: Measure,
+): { text: string; sign: -1 | 0 | 1 } | null {
+  if (target.tenor === null) return null;
+  const point = (item: MarketInstrument): MarketPoint => ({
+    key: `${item.issuer}#${String(item.line)}`,
+    seniority: seniorityOf(item),
+    tenor: item.tenor ?? "",
+    bucket: item.compositeBucket,
+    currency: item.currency,
+    measure,
+    value: marketText(item[measure], measure),
+  });
+  const group = marketGroup(instruments.map(point), point(target), marketUnit(measure));
+  const member = group?.members.find((item) => item.key === point(target).key);
+  if (!group || !member) return null;
+  const text = marketTooltip(
+    member.distance,
+    group.count,
+    seniorityOf(target),
+    target.tenor,
+    target.compositeBucket,
+    marketUnit(measure),
+  );
+  return { text, sign: member.distance.startsWith("-") ? -1 : member.distance === "0" ? 0 : 1 };
+}
+
+const AGENCY = {
+  moodys: /^moody/i,
+  sp: /^(?:s&p|sp|standard)/i,
+  fitch: /^fitch/i,
+} as const;
+export type RatingBasis = "composite" | keyof typeof AGENCY;
+
+export const ratingOf = (data: Reply, issuer: string): IssuerRating | undefined =>
+  data.market?.issuers[issuer];
+
+/** The market file's `entered at run start` label for a rating the run's context supplied (R15-6). */
+export const RUN_START = "entered at run start";
+
+/** One agency's rating as written: the symbol, its watch mark (R15-27) kept apart, and its date as written. */
+export type AgencyRating = { agency: string; symbol: string; watch: string | null; date: string | null };
+
+/** The symbol of a rating as written: the watch mark, which `watch` records separately, removed. */
+function agencyRating(item: IssuerRating["agencies"][number]): AgencyRating {
+  const written = item.rating.trim();
+  const watch = item.watch ?? null;
+  const symbol = watch !== null && written.endsWith(watch) ? written.slice(0, -watch.length).trim() : written;
+  return { agency: item.agency, symbol, watch, date: item.date };
+}
+
+/** Every agency rating the issuer holds, as written, in the reply's order. */
+export const agenciesOf = (rating: IssuerRating | undefined): AgencyRating[] => (rating?.agencies ?? []).map(agencyRating);
+
+/** The rating one agency wrote, or null. */
+export function agencyOf(rating: IssuerRating | undefined, basis: keyof typeof AGENCY): AgencyRating | null {
+  return agenciesOf(rating).find((item) => AGENCY[basis].test(item.agency)) ?? null;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+
+/** A date drawn as `30 Sep 2024` where it is written as `2024-09-30`; any other writing stays as written. */
+export function dateText(written: string): string {
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(written.trim());
+  const month = iso ? Number(iso[2]) : 0;
+  const day = iso ? Number(iso[3]) : 0;
+  return iso && month >= 1 && month <= 12 && day >= 1 && day <= 31
+    ? `${String(day)} ${MONTHS[month - 1] ?? ""} ${iso[1] ?? ""}`
+    : written.trim();
+}
+
+/** The rating as one agency wrote it, or null; for `composite` the computed composite (`NR` if none). */
+function ratingValue(rating: IssuerRating | undefined, basis: RatingBasis): string | null {
+  if (basis === "composite") return rating?.composite ?? "NR";
+  const found = agencyOf(rating, basis);
+  if (!found) return null;
+  return found.watch === null ? found.symbol : `${found.symbol} ${found.watch}`;
+}
+
+/** The S&P / Fitch scale, strongest first (the service's `COMBINED_SCALE`): a composite's place on it. */
+const RATING_SCALE = [
+  ...["AAA", "AA+", "AA", "AA-", "A+", "A", "A-", "BBB+", "BBB", "BBB-", "BB+", "BB", "BB-"],
+  ...["B+", "B", "B-", "CCC+", "CCC", "CCC-", "CC", "C", "SD", "D"],
+] as const;
+
+/** The five composite buckets (A-6), as the reply writes them. */
+export const BUCKETS: readonly string[] = ["BBB and above", "BB", "B", "CCC and below", "NR"];
+
+/** What a rating filter compares: the composite's bucket, or one agency's rating without its watch mark (`NR` if none). */
+export function ratingFilterValue(rating: IssuerRating | undefined, basis: RatingBasis): string {
+  return basis === "composite" ? (rating?.bucket ?? "NR") : (agencyOf(rating, basis)?.symbol ?? "NR");
+}
+
+export type Column = {
+  id: string;
+  label: string;
+  numeric: boolean;
+  /** The Coverage data field a column reads, if any. */
+  field?: string;
+  fieldLabel?: string;
+  measure?: Measure;
+  delta?: string;
+  agency?: keyof typeof AGENCY;
+};
+
+export const DEFAULT_COLUMNS = [
+  "issuer",
+  "rating",
+  "sector",
+  "mkt:dm",
+  `fact:${F_NET}`,
+  `fact:${F_COVER}`,
+  LIQUIDITY,
+  `delta:${F_NET}`,
+  "news",
+] as const;
+
+/**
+ * What a reader is shown for each Coverage data field: its label, with the module's name added where
+ * two fields share one label (L8), so a reported and a stressed figure are told apart.
+ */
+export function fieldNames(data: Coverage): ReadonlyMap<string, string> {
+  const fields = dataFields(data);
+  const shared = new Set(fields.map((item) => item.label).filter((label, at, all) => all.indexOf(label) !== at));
+  return new Map(
+    fields.map((item) => [item.id, shared.has(item.label) ? `${item.label} (${moduleName(item.module)})` : item.label]),
+  );
+}
+
+/** Every column the chooser offers: fixed ones, each agency, the market fields, every Coverage data field. */
+export function allColumns(data: Coverage): Column[] {
+  const fields = dataFields(data);
+  const names = fieldNames(data);
+  const nameOf = (id: string, fallback: string) => names.get(id) ?? fallback;
+  const columns: Column[] = [
+    { id: "issuer", label: "Issuer", numeric: false },
+    { id: "rating", label: "Index rtg", numeric: false },
+    { id: "agency:moodys", label: "Moody's", numeric: false, agency: "moodys" },
+    { id: "agency:sp", label: "S&P", numeric: false, agency: "sp" },
+    { id: "agency:fitch", label: "Fitch", numeric: false, agency: "fitch" },
+    { id: "sector", label: "Sector", numeric: false },
+    { id: LIQUIDITY, label: "Liquidity", numeric: true },
+    ...MEASURES.map(
+      (item): Column => ({ id: `mkt:${item.id}`, label: item.label, numeric: true, measure: item.id }),
+    ),
+    { id: "mkt:price", label: "3Y price", numeric: true },
+    { id: "mkt:size", label: "3Y size", numeric: true },
+    ...fields.map(
+      (item): Column => ({
+        id: `fact:${item.id}`,
+        label: nameOf(item.id, item.label),
+        numeric: item.kind === "number",
+        field: item.id,
+        fieldLabel: item.label,
+      }),
+    ),
+    ...fields
+      .filter((item) => item.kind === "number")
+      .map(
+        (item): Column => ({
+          id: `delta:${item.id}`,
+          label: `Δ ${nameOf(item.id, item.label)} YoY`,
+          numeric: true,
+          delta: item.id,
+          fieldLabel: item.label,
+        }),
+      ),
+    { id: "news", label: "News", numeric: true },
+  ];
+  return columns;
+}
+
+export const columnLabel = (column: Column) => {
+  if (column.id === `fact:${F_NET}`) return "Net lev";
+  if (column.id === `fact:${F_COVER}`) return "Int cover";
+  if (column.id === `delta:${F_NET}`) return "Δ Net lev YoY";
+  return column.label;
+};
+
+const METRIC = {
+  "net leverage": "netLeverage",
+  "gross leverage": "grossLeverage",
+  "interest cover": "interestCover",
+  "FCF / debt": "fcfDebt",
+} as const;
+
+/** The admin's bands, as `creditTemperature` reads them; the defaults where the reply has none. */
+function creditBands(market: Market | null | undefined): CreditBands | undefined {
+  const bands = market?.bands;
+  if (!bands) return undefined;
+  const pair = (key: string, risk: "higher" | "lower") => {
+    const [warm, hot] = Object.hasOwn(bands, key) ? (bands[key] ?? []) : [];
+    return warm === undefined || hot === undefined
+      ? undefined
+      : { risk, warm: String(warm), hot: String(hot) };
+  };
+  const leverage = pair("leverage", "higher");
+  const cover = pair("cover", "lower");
+  const fcf = pair("fcf_debt", "lower");
+  return {
+    ...(leverage ? { grossLeverage: leverage, netLeverage: leverage } : {}),
+    ...(cover ? { interestCover: cover } : {}),
+    ...(fcf ? { fcfDebt: fcf } : {}),
+  };
+}
+
+/** Warm, hot or none by the unrounded written figure; a figure in another unit or no band is none. */
+export function temperature(
+  cell: Figure | null,
+  fieldLabel: string,
+  market: Market | null | undefined,
+): "none" | "warm" | "hot" {
+  if (!cell || cell.value === null || !Object.hasOwn(METRIC, fieldLabel)) return "none";
+  const metric = METRIC[fieldLabel as keyof typeof METRIC];
+  const unit = cell.unit.trim().toLowerCase();
+  let value: string = cell.value;
+  if (metric === "fcfDebt") {
+    const read = readDecimal(value);
+    if (!read) return "none";
+    if (unit === "fraction") value = decimalText(read.n, read.places - 2);
+    else if (unit !== "%") return "none";
+  } else if (unit !== "x") return "none";
+  return creditTemperature(metric, value, creditBands(market));
+}
+
+/** What a column draws for a row, and the value it sorts and takes statistics on. */
+export type Shown = {
+  text: string;
+  value: Dec | null;
+  cell?: Figure | null;
+  unit?: string;
+  computedFrom?: string;
+  /** What a column sorts on where that is not `value` read as a decimal: a money Δ is its exact growth. */
+  rank?: Rank;
+  /** The change a Δ column draws, read once. */
+  delta?: Delta;
+};
+
+/** An exact fraction `n / d` with `d` positive: a figure to order by. */
+type Rank = { n: bigint; d: bigint };
+const rankOf = (value: { n: bigint; places: number }): Rank => ({ n: value.n, d: tenTo(value.places) });
+const compareRank = (a: Rank, b: Rank): number => {
+  const [x, y] = [a.n * b.d, b.n * a.d];
+  return x < y ? -1 : x > y ? 1 : 0;
+};
+
+export function shownIn(data: Reply, row: Row, column: Column): Shown {
+  const key = row.issuer.key;
+  const rating = ratingOf(data, key);
+  switch (column.id) {
+    case "issuer":
+      return { text: row.issuer.name, value: null };
+    case "sector":
+      return { text: row.issuer.sector ?? "–", value: null };
+    case "rating":
+      return { text: ratingValue(rating, "composite") ?? "NR", value: null };
+    case LIQUIDITY: {
+      const found = liquidityOf(row);
+      if (!found) return { text: "–", value: null };
+      const draw = (item: Figure) => displayNumber(item.value ?? "", item.unit, "grid");
+      return {
+        text: displayNumber(found.value, found.unit, "grid"),
+        value: found.value,
+        unit: found.unit,
+        computedFrom: `cash ${draw(found.cash)} + undrawn committed facilities ${draw(found.undrawn)}, computed`,
+      };
+    }
+    case "news": {
+      const entry = data.news && Object.hasOwn(data.news, key) ? data.news[key] : undefined;
+      return entry
+        ? { text: String(entry.count7d), value: String(entry.count7d) }
+        : { text: "–", value: null };
+    }
+    default:
+  }
+  if (column.agency) return { text: ratingValue(rating, column.agency) ?? "–", value: null };
+  if (column.id.startsWith("mkt:")) {
+    const instrument = threeYear(instrumentsOf(data.market, key));
+    const part = column.id.slice(4);
+    if (!instrument) return { text: "–", value: null };
+    if (column.measure) {
+      return {
+        text: marketDrawn(instrument[column.measure], column.measure),
+        value: marketText(instrument[column.measure], column.measure),
+      };
+    }
+    if (part === "price") return { text: marketDrawn(instrument.price), value: marketText(instrument.price) };
+    // R16-10 / B4: a size is an amount in the instrument's currency; the cell names it, the sort keeps one currency together.
+    const { size, currency } = instrument;
+    const value = marketText(size);
+    const drawn = marketDrawn(size);
+    return { text: value !== null && !size.unit && currency ? `${drawn} ${currency}` : drawn, value, unit: currency };
+  }
+  if (column.field) {
+    const cell = cellOf(row, column.field, column.fieldLabel ?? "");
+    if (!cell) return { text: "–", value: null, cell };
+    if (column.numeric) {
+      return {
+        text: cell.value === null ? "–" : displayNumber(cell.value, cell.unit, "grid"),
+        value: cell.value,
+        cell,
+      };
+    }
+    return { text: cell.fact.gap ? "–" : cell.fact.text, value: null, cell };
+  }
+  if (column.delta) {
+    const found = deltaOf(row, data, column.delta, column.fieldLabel ?? "", "YoY");
+    if (!found) return { text: "–", value: null };
+    return {
+      text: found.text,
+      value: found.change,
+      unit: found.unit,
+      rank: found.rank,
+      computedFrom: found.computedFrom,
+      delta: found,
+    };
+  }
+  return { text: "–", value: null };
+}
+
+type Liquidity = { value: Dec; unit: string; cash: Figure; undrawn: Figure };
+
+/**
+ * R16-4: liquidity is CP-1 cash plus undrawn committed facilities for the group's period, summed
+ * exactly (coverage-analytics rule 4); null where either is missing or the two units differ.
+ */
+function liquidityOf(row: Row): Liquidity | null {
+  const cash = cellOf(row, F_CASH, "cash");
+  const undrawn = cellOf(row, F_UNDRAWN, "undrawn committed facilities");
+  if (!cash || !undrawn || cash.value === null || undrawn.value === null) return null;
+  if (cash.unit !== undrawn.unit) return null;
+  const total = sum([cash.value, undrawn.value]);
+  return total === null ? null : { value: total, unit: cash.unit, cash, undrawn };
+}
+
+export type Delta = {
+  text: string;
+  change: Dec;
+  trend: Trend;
+  prior: Fact;
+  unit: string;
+  /** The figure the cell draws, exact: a money measure's growth, any other measure's change (R16-15). */
+  rank: Rank;
+  /** The two figures the change was computed from, drawn as the page draws figures (R16-16). */
+  computedFrom: string;
+};
+
+/**
+ * One field in the group against the same field a year (`YoY`) or a quarter (`QoQ`) earlier, decided
+ * from the written period labels; the direction table words it. Null where no such earlier figure.
+ */
+export function deltaOf(
+  row: Row,
+  data: Coverage,
+  field: string,
+  fieldLabel: string,
+  span: "YoY" | "QoQ",
+): Delta | null {
+  const now = cellOf(row, field, fieldLabel);
+  const run = latestRun(row.issuer);
+  if (!now || now.value === null || !run || now.fact.period === null) return null;
+  const earlier: { prior: Fact; period: string; before: Dec; found: Trend }[] = [];
+  // Every figure the issuer holds for the field (the reply carries each issuer's newest run only), so
+  // two for one period are seen as the duplicate they are (R17-28), as the service reads them.
+  for (const prior of data.facts.filter((item) => item.issuer === row.issuer.key && item.field === field)) {
+    if (prior.gap || prior.at === null || prior.period === null) continue;
+    if ((prior.unit ?? "") !== now.unit) continue;
+    const before = dec(prior.text);
+    if (before === null) continue;
+    const found = trendOf(
+      field,
+      { value: now.value, period: now.fact.period },
+      { value: before, period: prior.period },
+    );
+    if (found?.apart === (span === "YoY" ? "year" : "quarter")) earlier.push({ prior, period: prior.period, before, found });
+  }
+  // A period stated twice has no one figure to change from (rule 2): no change is drawn.
+  const [only] = earlier;
+  if (earlier.length !== 1 || !only) return null;
+  const text = changeText(only.found.change, now.unit, {
+    priorPeriod: only.period,
+    currentPeriod: now.fact.period,
+    priorValue: only.before,
+    context: "grid",
+  });
+  const change = readDecimal(only.found.change);
+  const base = readDecimal(only.before);
+  if (text === null || !change || !base) return null;
+  // Growth is the change over the stated prior, as `changeText` draws it for money; its base is positive, as drawn.
+  const rank: Rank = moneyCode(now.unit)
+    ? { n: change.n * tenTo(base.places), d: base.n * tenTo(change.places) }
+    : rankOf(change);
+  const [shownNow, shownPrior] = [displayNumber(now.value, now.unit), displayNumber(only.prior.text, now.unit)];
+  return {
+    text,
+    change: only.found.change,
+    trend: only.found,
+    prior: only.prior,
+    unit: now.unit,
+    rank,
+    computedFrom: `computed from ${periodLabel(now.fact.period)} ${shownNow} and ${periodLabel(only.period)} ${shownPrior}`,
+  };
+}
+
+type Range = { min: string; max: string; unit?: string };
+
+export type Filters = {
+  query: string;
+  ratingBasis: RatingBasis;
+  ratings: readonly string[];
+  sectors: readonly string[];
+  tenors: readonly string[];
+  /**
+   * Keyed by `dm`, `spread`, `yield`, `liquidity` or a Coverage data field id; decimal text as typed.
+   * `unit` is the unit the bounds are in (R16-10); without one, a figure in any unit (R17-27).
+   */
+  ranges: Readonly<Record<string, Range>>;
+  trend: { field: string; span: "YoY" | "QoQ"; word: "better" | "worse" | "no change" } | null;
+  pathways: readonly string[];
+  states: readonly string[];
+  news7d: boolean;
+};
+
+export const NO_FILTERS: Filters = {
+  query: "",
+  ratingBasis: "composite",
+  ratings: [],
+  sectors: [],
+  tenors: [],
+  ranges: {},
+  trend: null,
+  pathways: [],
+  states: [],
+  news7d: false,
+};
+
+/** The Library's report-state words a run carries (R17-18), in the order the rail offers them. */
+export const REPORT_STATES = ["Delivered", "Partial", "Test preview"] as const;
+
+/** The pathways the rows' newest runs follow: the id a screen saves (R17-19) and the title drawn. */
+export function pathwaysOf(rows: readonly Row[]): { id: string; title: string }[] {
+  const found = new Map<string, string>();
+  for (const { issuer } of rows) {
+    const run = latestRun(issuer);
+    if (run?.pathway) found.set(run.pathway, run.pathwayTitle ?? run.pathway);
+  }
+  return [...found].map(([id, title]) => ({ id, title })).sort((a, b) => a.title.localeCompare(b.title));
+}
+
+/** Why a typed bound cannot be applied, or null where it is empty or a plain number (L6). */
+export const boundProblem = (text: string): "not a number" | null =>
+  text.trim() === "" || dec(text.trim()) !== null ? null : "not a number";
+
+const isMarketKey = (key: string): key is Measure => key === "dm" || key === "spread" || key === "yield";
+
+/**
+ * Whether a figure is in a range. A bound the page cannot read admits nobody (it is said beside the
+ * box, never dropped); no figure, or a figure in another unit than the range's own unit (when it has one, R17-27), is not in a range.
+ */
+function inRange(source: { value: Dec | null; unit: string }, range: Range | undefined): boolean {
+  if (!range) return true;
+  if (boundProblem(range.min) !== null || boundProblem(range.max) !== null) return false;
+  const [min, max] = [dec(range.min.trim()), dec(range.max.trim())];
+  if (min === null && max === null) return true;
+  if (source.value === null || (range.unit !== undefined && source.unit !== range.unit)) return false;
+  const v = readDecimal(source.value);
+  if (!v) return false;
+  const [lo, hi] = [min === null ? null : readDecimal(min), max === null ? null : readDecimal(max)];
+  return (!lo || compareDecimal(v, lo) >= 0) && (!hi || compareDecimal(v, hi) <= 0);
+}
+
+const rangeSource = (data: Reply, row: Row, key: string): { value: Dec | null; unit: string } => {
+  if (isMarketKey(key)) {
+    const held = threeYear(instrumentsOf(data.market, row.issuer.key));
+    return { value: held ? marketText(held[key], key) : null, unit: marketUnit(key) };
+  }
+  if (key === LIQUIDITY) {
+    const found = liquidityOf(row);
+    return { value: found?.value ?? null, unit: found?.unit ?? "" };
+  }
+  const label = data.fields.find((item) => item.id === key)?.label ?? key;
+  const cell = cellOf(row, key, label);
+  return { value: cell?.value ?? null, unit: cell?.unit ?? "" };
+};
+
+/** The column a range key reads, for the group's statistics; null for a market measure. */
+function rangeColumn(data: Coverage, key: string): Column | null {
+  if (isMarketKey(key)) return null;
+  return allColumns(data).find((item) => item.id === (key === LIQUIDITY ? LIQUIDITY : `fact:${key}`)) ?? null;
+}
+
+/** The unit a range key's figures are in across the group: the cohort's (rule 2); `bps` or `%` for a market measure. */
+export function rangeUnit(data: Coverage, rows: readonly Row[], key: string): string {
+  if (isMarketKey(key)) return marketUnit(key);
+  const column = rangeColumn(data, key);
+  return column ? (columnStats(rows, column)?.unit ?? "") : "";
+}
+
+/** A unit a saved range records: a money or percent unit, where mixing two would be a different scale. */
+export const savedRangeUnit = (unit: string): string | undefined =>
+  moneyCode(unit) !== undefined || fractionUnit(unit) || /^(?:%|percent|percentage)$/i.test(unit) ? unit : undefined;
+
+function inFilters(data: Reply, row: Row, filters: Filters): boolean {
+  const { issuer } = row;
+  const run = latestRun(issuer);
+  const wanted = filters.query.trim().toLowerCase();
+  if (wanted) {
+    const texts = [issuer.name, issuer.sector ?? "", ...(issuer.aliases ?? [])];
+    if (!texts.some((text) => text.toLowerCase().includes(wanted))) return false;
+  }
+  if (filters.ratings.length > 0) {
+    const value = ratingFilterValue(ratingOf(data, issuer.key), filters.ratingBasis);
+    if (!filters.ratings.includes(value)) return false;
+  }
+  if (filters.sectors.length > 0 && !filters.sectors.includes(issuer.sector ?? "")) return false;
+  if (filters.tenors.length > 0) {
+    const held = instrumentsOf(data.market, issuer.key);
+    if (!held.some((item) => item.tenor !== null && filters.tenors.includes(item.tenor))) return false;
+  }
+  for (const [key, range] of Object.entries(filters.ranges)) {
+    if (!inRange(rangeSource(data, row, key), range)) return false;
+  }
+  if (filters.trend) {
+    const { field, span, word } = filters.trend;
+    const label = data.fields.find((item) => item.id === field)?.label ?? field;
+    const found = deltaOf(row, data, field, label, span);
+    if (!found || found.trend.word !== word) return false;
+  }
+  // R17-19: a pathway is its id; R17-18: a report state is the Library's word the server wrote on the run.
+  if (filters.pathways.length > 0 && !filters.pathways.includes(run?.pathway ?? "")) return false;
+  if (filters.states.length > 0 && !filters.states.includes(run?.state ?? "")) return false;
+  // R16-29: with the news store unreadable the filter is not applied (the rail says so), not every issuer dropped.
+  if (filters.news7d && !data.newsError) {
+    const entry = data.news && Object.hasOwn(data.news, issuer.key) ? data.news[issuer.key] : undefined;
+    if (!entry || entry.count7d < 1) return false;
+  }
+  return true;
+}
+
+/** The rows meeting every filter; a range with no unit reads a figure in any unit (R17-27). */
+export function filterRows(data: Reply, rows: readonly Row[], filters: Filters): Row[] {
+  return rows.filter((row) => inFilters(data, row, filters));
+}
+
+/** The group's statistics for a column, with the unit and heading its members share (rule 2). */
+export type ColumnStats = GroupStats & { unit: string; heading: string };
+
+/**
+ * Statistics over one numeric column of the filtered group (rule 2): only the cohort's members count,
+ * all in one unit and heading, which are named; fewer than three members give no `stats`.
+ */
+export function columnStats(rows: readonly Row[], column: Column): ColumnStats | null {
+  let entries: GroupEntry[];
+  if (column.id === LIQUIDITY) {
+    entries = rows.map((row) => {
+      const found = liquidityOf(row);
+      return { issuer: row.issuer.key, value: found?.value ?? null, unit: found?.unit ?? "", heading: "liquidity" };
+    });
+  } else if (column.field && column.numeric) {
+    entries = rows.map((row) => {
+      const cell = cellOf(row, column.field ?? "", column.fieldLabel ?? "");
+      return { issuer: row.issuer.key, value: cell?.value ?? null, unit: cell?.unit ?? "", heading: cell?.heading ?? "" };
+    });
+  } else return null;
+  const found = groupStats(entries);
+  const first = entries.find((entry) => entry.issuer === found.members[0]?.issuer);
+  return { ...found, unit: first?.unit ?? "", heading: first?.heading ?? "" };
+}
+
+export type Peer = { computed: boolean; fewer: boolean; netLeverage: string | null; peers: readonly PeerEntry[] };
+
+export function peersOf(peers: Peers | undefined, group: string, issuer: string): Peer | null {
+  const inGroup = peers && Object.hasOwn(peers, group) ? peers[group] : undefined;
+  return inGroup && Object.hasOwn(inGroup, issuer) ? (inGroup[issuer] ?? null) : null;
+}
+
+/** Why a peer is listed (R16-5), judged from the reply's own sectors and A-6 rating buckets. */
+export type PeerWhy =
+  | "named peer"
+  | "same sector and rating bucket"
+  | "same sector"
+  | "same rating bucket"
+  | "closest net leverage"
+  | "same period group";
+
+const sectorStated = (sector: string | null | undefined): sector is string =>
+  sector !== null && sector !== undefined && !["", "unclassified"].includes(sector.trim().toLowerCase());
+
+/**
+ * `statesNet`: the issuer states a net leverage in the group. The service orders by net leverage only then
+ * (R16-28), so without one a peer sharing nothing else is listed for the group alone.
+ */
+export function peerWhy(data: Reply, issuer: Issuer, peer: Peer["peers"][number], statesNet: boolean): PeerWhy {
+  if (peer.named) return "named peer";
+  const other = data.issuers.find((item) => item.key === peer.issuer);
+  const sector = sectorStated(issuer.sector) && issuer.sector === other?.sector;
+  const bucket = ratingOf(data, issuer.key)?.bucket;
+  const bucketed = bucket !== undefined && bucket !== "NR" && bucket === ratingOf(data, peer.issuer)?.bucket;
+  if (sector && bucketed) return "same sector and rating bucket";
+  if (sector) return "same sector";
+  if (bucketed) return "same rating bucket";
+  return statesNet ? "closest net leverage" : "same period group";
+}
+
+/** The unit an issuer's net leverage is written in for the group; "" where it has no stated figure. */
+export const netLeverageUnit = (rows: readonly Row[], issuer: string): string => {
+  const row = rows.find((item) => item.issuer.key === issuer);
+  return (row && cellOf(row, F_NET, "net leverage")?.unit) || "";
+};
+
+/** Why an issuer's module has no typed table, as the reply states it (`not in this run`, `not in pathway`). */
+const typedState = (issuer: Issuer, module: string): TypedState | undefined =>
+  issuer.typed && Object.hasOwn(issuer.typed, module) ? issuer.typed[module] : undefined;
+
+const NO_FIGURE = "no figure in this period group";
+
+/**
+ * R16-19 / L-c: the one reason a figure is missing, on the grid and the panel. A gap the table wrote
+ * gives its stated reason. Where the issuer states the field in any period group of its newest run, it is
+ * only missing from this one; the typed-state words (`not in this run`, `not in pathway`, `unreadable`,
+ * with the reason the reply gives) only where it states the field in none.
+ */
+export function missingWhy(data: Reply, row: Row, field: string): string {
+  const cell = cellOf(row, field, "");
+  if (cell?.fact.gap && cell.fact.reason) return cell.fact.reason;
+  const run = latestRun(row.issuer);
+  const stated = run ? factsOf(data, run.key, field).some((item) => !item.gap && item.at !== null) : false;
+  if (stated) return NO_FIGURE;
+  const module = data.fields.find((item) => item.id === field)?.module ?? "";
+  const typed = typedState(row.issuer, module);
+  if (!typed || typed.state === "typed") return NO_FIGURE;
+  return typed.reason ? `${typed.state}: ${typed.reason}` : typed.state;
+}
+
+/** A composite's place on the rating scale, strongest first; -1 for `NR` or a symbol not on it. */
+const ratingPlace = (composite: string) => RATING_SCALE.findIndex((item) => item === composite);
+
+/** Moody's scale, strongest first; the other agencies write the S&P / Fitch scale. */
+const MOODYS_SCALE = [
+  ...["Aaa", "Aa1", "Aa2", "Aa3", "A1", "A2", "A3", "Baa1", "Baa2", "Baa3"],
+  ...["Ba1", "Ba2", "Ba3", "B1", "B2", "B3", "Caa1", "Caa2", "Caa3", "Ca", "C"],
+] as const;
+
+/** An agency symbol's place on that agency's scale; -1 for `NR` or a symbol not on it. */
+const agencyPlace = (basis: keyof typeof AGENCY, symbol: string) =>
+  (basis === "moodys" ? (MOODYS_SCALE as readonly string[]) : (RATING_SCALE as readonly string[])).indexOf(symbol);
+
+/** Orders one agency's symbols on its scale, strongest first; a symbol not on it after those that are, by text. */
+export const agencyOrder = (basis: keyof typeof AGENCY) => (a: string, b: string) => {
+  const [x, y] = [agencyPlace(basis, a), agencyPlace(basis, b)];
+  return x < 0 || y < 0 ? Number(x < 0) - Number(y < 0) || a.localeCompare(b) : x - y;
+};
+
+/**
+ * Sort rows by a column: figures in the group's unit by value, then each other unit grouped by unit;
+ * ratings on the rating scale; words by text. A row with none is always last (R16-10, L5). A Δ column
+ * orders on the figure it draws (R16-15), a size within its currency, an agency on its own scale.
+ */
+export function sortRows(
+  data: Reply,
+  rows: readonly Row[],
+  column: Column,
+  dir: "asc" | "desc",
+): Row[] {
+  const sign = dir === "asc" ? 1 : -1;
+  // One key per row, read once: the sort compares keys, it does not redraw cells.
+  const keyed = rows.map((row) => {
+    const shown = shownIn(data, row, column);
+    const unit = shown.unit ?? shown.cell?.unit ?? "";
+    const symbol = column.agency ? (agencyOf(ratingOf(data, row.issuer.key), column.agency)?.symbol ?? null) : null;
+    const place = column.agency && symbol !== null ? agencyPlace(column.agency, symbol) : column.id === "rating" ? ratingPlace(shown.text) : -1;
+    const read = column.numeric && shown.value !== null ? readDecimal(shown.value) : null;
+    const rank = shown.rank ?? (read ? rankOf(read) : null);
+    const missing = column.id === "rating" ? place < 0 : column.agency ? symbol === null : column.numeric ? rank === null : shown.text === "–";
+    return { row, text: shown.text, unit, place, rank, missing };
+  });
+  type Key = (typeof keyed)[number];
+  // The unit the group's figures are in (rule 2); a column with no statistics takes its commonest unit.
+  const source: Column = column.delta
+    ? { id: `fact:${column.delta}`, label: column.label, numeric: true, field: column.delta, fieldLabel: column.fieldLabel }
+    : column;
+  const valued = keyed.filter((item) => item.rank !== null).map((item) => item.unit);
+  const home = columnStats(rows, source)?.unit ?? commonest(valued) ?? "";
+  const byUnit = (a: Key, b: Key) =>
+    a.unit === b.unit ? 0 : a.unit === home ? -1 : b.unit === home ? 1 : a.unit.localeCompare(b.unit);
+  return keyed
+    .sort((a, b) => {
+      if (a.missing || b.missing) return Number(a.missing) - Number(b.missing);
+      if (column.id === "rating") return sign * (a.place - b.place);
+      if (column.agency) {
+        if (a.place < 0 || b.place < 0) return Number(a.place < 0) - Number(b.place < 0) || a.text.localeCompare(b.text);
+        return sign * (a.place - b.place);
+      }
+      if (!column.numeric) return sign * a.text.localeCompare(b.text);
+      return byUnit(a, b) || (a.rank && b.rank ? sign * compareRank(a.rank, b.rank) : 0);
+    })
+    .map((item) => item.row);
+}

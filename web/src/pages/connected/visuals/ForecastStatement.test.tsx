@@ -1181,3 +1181,179 @@ it("draws the lender grid's compared year in compact notation", () => {
   expect(yearButtons().map((button) => button.textContent)).toEqual(["FY26E", "FY27E"]);
   expect(screen.getByRole("table", { name: "Forecast grid" })).not.toHaveTextContent("FY2026E");
 });
+
+// Owner ruling 2026-12-01: the grid opens on the written lines only when a forecast-year cell of a
+// written row has a written value; the LTM column and the calculated ratio rows do not count.
+function openingModel(writtenCells: Record<string, unknown>[], runId = "run-a") {
+  const cols = [{ label: "FY2027E", group: "Base case", start: "2026-07-01", end: "2027-06-30" }];
+  const ltm = { label: "LTM FY2026", group: "Last twelve months" };
+  return {
+    runId,
+    cashflow: {
+      units: "GBP millions",
+      columns: [ltm, ...cols],
+      rows: [
+        {
+          id: "calc_revenue",
+          label: "Revenue",
+          band: "Revenue",
+          kind: "money",
+          total: true,
+          cells: ["90", "100"].map(value),
+        },
+        {
+          label: "Net leverage (net debt / EBITDA)",
+          band: "Credit metrics",
+          kind: "multiple",
+          cells: ["2.5", "5.75"].map(value),
+        },
+      ],
+      written: {
+        units: "GBP millions",
+        columns: cols,
+        rows: [
+          {
+            id: "revenue",
+            label: "Revenue",
+            band: "Profit and loss",
+            kind: "money",
+            total: true,
+            cells: writtenCells,
+          },
+        ],
+      },
+    },
+  };
+}
+const pressed = (name: string) => screen.getByRole("button", { name }).getAttribute("aria-pressed");
+const openingStatement = (m: ReturnType<typeof openingModel>) => (
+  <ForecastStatement model={m} caseMode="one" selectedRawGroup="Base case" />
+);
+
+it("opens on the calculated model when no forecast-year cell was written", () => {
+  render(openingStatement(openingModel([gap("Not written.")])));
+  expect(pressed("Calculated model")).toBe("true");
+  expect(pressed("Written forecast")).toBe("false");
+});
+
+it("opens on the written forecast when one forecast-year cell was written", () => {
+  render(openingStatement(openingModel([value("101")])));
+  expect(pressed("Written forecast")).toBe("true");
+  expect(pressed("Calculated model")).toBe("false");
+});
+
+it("keeps the analyst's view on a re-render and chooses again when the run changes", () => {
+  const empty = (runId: string) => openingModel([gap("Not written.")], runId);
+  const full = (runId: string) => openingModel([value("101")], runId);
+  const shown = render(openingStatement(empty("run-a")));
+  fireEvent.click(screen.getByRole("button", { name: "Written forecast" }));
+  shown.rerender(openingStatement(empty("run-a")));
+  expect(pressed("Written forecast")).toBe("true");
+
+  // A run with written values: the opening view is Written, not the analyst's earlier pick.
+  shown.rerender(openingStatement(full("run-b")));
+  expect(pressed("Written forecast")).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "Calculated model" }));
+  shown.rerender(openingStatement(full("run-b")));
+  expect(pressed("Calculated model")).toBe("true");
+
+  // Back to a run with none: Calculated, whichever view the analyst left.
+  shown.rerender(openingStatement(empty("run-c")));
+  expect(pressed("Calculated model")).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "Written forecast" }));
+  shown.rerender(openingStatement(full("run-d")));
+  expect(pressed("Written forecast")).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "Calculated model" }));
+  shown.rerender(openingStatement(full("run-e")));
+  expect(pressed("Written forecast")).toBe("true");
+});
+
+// Case change: the opening view is chosen again, including on return to an earlier case.
+const noValue = () => ({ status: "na", exact: null, display: "n.a.", reason: "Not written." });
+function twoCaseModel() {
+  const cols = [
+    { label: "FY2027E", group: "Base case", start: "2026-07-01", end: "2027-06-30" },
+    { label: "FY2027E", group: "Downside case", start: "2026-07-01", end: "2027-06-30" },
+  ];
+  return {
+    runId: "run-a",
+    cashflow: {
+      units: "GBP millions",
+      columns: cols,
+      rows: [
+        {
+          label: "Revenue",
+          band: "Revenue",
+          kind: "money",
+          total: true,
+          cells: ["100", "80"].map(value),
+        },
+      ],
+      written: {
+        units: "GBP millions",
+        columns: cols,
+        rows: [
+          {
+            id: "revenue",
+            label: "Revenue",
+            band: "Profit and loss",
+            kind: "money",
+            total: true,
+            cells: [value("101"), noValue()],
+          },
+        ],
+      },
+    },
+  };
+}
+const twoCases = twoCaseModel();
+const caseView = (selectedCase: string, selectedRawGroup: string) => (
+  <ForecastStatement
+    model={twoCases}
+    caseMode="one"
+    selectedCase={selectedCase}
+    selectedRawGroup={selectedRawGroup}
+  />
+);
+
+it("a change of selectedRawGroup drops the analyst's pick", () => {
+  const shown = render(caseView("Base", "Base case"));
+  expect(pressed("Written forecast")).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "Calculated model" }));
+  shown.rerender(caseView("Base", "Base case"));
+  expect(pressed("Calculated model")).toBe("true");
+  shown.rerender(caseView("Base", "Downside case"));
+  // Owner 2026-12-02: Downside wrote nothing, so it opens on Calculated though Base wrote lines.
+  expect(pressed("Calculated model")).toBe("true");
+});
+
+it("a change of selectedCase alone drops the analyst's pick", () => {
+  const shown = render(caseView("Base", "Base case"));
+  fireEvent.click(screen.getByRole("button", { name: "Calculated model" }));
+  shown.rerender(caseView("Base renamed", "Base case"));
+  expect(pressed("Written forecast")).toBe("true");
+});
+
+it("returning to an earlier case chooses the opening view again (A -> B -> A)", () => {
+  const shown = render(caseView("Base", "Base case"));
+  fireEvent.click(screen.getByRole("button", { name: "Calculated model" }));
+  shown.rerender(caseView("Downside", "Downside case"));
+  expect(pressed("Calculated model")).toBe("true");
+  shown.rerender(caseView("Base", "Base case"));
+  // Ruling: the case changed, so the default is recomputed; the stale pick must not return.
+  expect(pressed("Written forecast")).toBe("true");
+});
+
+it("opens a single shown case on its own written lines only", () => {
+  render(caseView("Base", "Base case"));
+  expect(pressed("Written forecast")).toBe("true");
+  cleanup();
+  render(caseView("Downside", "Downside case"));
+  expect(pressed("Calculated model")).toBe("true");
+  expect(pressed("Written forecast")).toBe("false");
+});
+
+it("opens all shown cases on Written when any case wrote a value", () => {
+  render(<ForecastStatement model={twoCases} caseMode="all" />);
+  expect(pressed("Written forecast")).toBe("true");
+});

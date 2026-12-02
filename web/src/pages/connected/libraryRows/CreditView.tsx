@@ -27,7 +27,7 @@ type CardFinding = { body: string; href: string; token: string; moduleId?: strin
 
 /** The trace control as the row's figures draw it: one icon, the same everywhere. */
 const TRACE_BUTTON =
-  "flex size-9 min-h-9 min-w-9 flex-none cursor-pointer items-center justify-center rounded-ds-sm border border-transparent text-text-tertiary outline-focus-ring hover:border-border-control hover:bg-action-subtle hover:text-action focus-visible:outline-2 focus-visible:outline-offset-2 max-[480px]:size-11";
+  "flex size-9 min-h-9 min-w-9 flex-none cursor-pointer items-center justify-center rounded-ds-sm border border-transparent text-text-tertiary outline-focus-ring hover:border-border-control hover:bg-action-subtle hover:text-pastel-blue-ink focus-visible:outline-2 focus-visible:outline-offset-2 max-[480px]:size-11";
 
 async function resolveCreditViewTrace(
   run: LibraryRun,
@@ -293,7 +293,7 @@ export function CreditView({
   load: LoadSnapshot;
 }) {
   const unavailable = showUnavailableFinding ? (
-    <p className="text-small text-text-secondary">
+    <p className="text-small text-text-small-strong">
       A verified finding is unavailable for this report.
     </p>
   ) : null;

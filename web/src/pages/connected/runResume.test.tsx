@@ -154,6 +154,46 @@ describe("RunProgress fault-tolerant resume", () => {
     expect(within(alert).getByRole("link", { name: "Use this run’s inputs" })).toBeVisible();
   });
 
+  it.each([
+    [
+      { prior_history: [{ id: "a", as_of: "2024-12-31", pathway: "credit_snapshot" }] },
+      "Compared with 1 earlier run",
+    ],
+    [
+      {
+        prior_history: [
+          { id: "a", as_of: "2024-09-30", pathway: "credit_snapshot" },
+          { id: "b", as_of: "2024-12-31", pathway: "credit_snapshot" },
+        ],
+        overflow_count: 0,
+      },
+      "Compared with 2 earlier runs",
+    ],
+    [
+      {
+        prior_history: [
+          { id: "a", as_of: "2024-09-30", pathway: "credit_snapshot" },
+          { id: "b", as_of: "2024-12-31", pathway: "credit_snapshot" },
+        ],
+        overflow_count: 3,
+      },
+      "Compared with 2 earlier runs; 3 older outside the window",
+    ],
+    [{}, null],
+  ])("states the compared history in the resume preview: %o", async (fields, line) => {
+    stubRoutes((url) => {
+      if (url === `/connected/activity/${RUN_ID}`) return Response.json(makeRun());
+      if (url === `/api/runs/${RUN_ID}/resume`) return Response.json(makePreview(fields));
+      throw new Error(`Unexpected fetch ${url}`);
+    });
+    render(<RunProgress id={RUN_ID} mode="live" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Resume stopped run" }));
+    const dialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
+    expect(await within(dialog).findByText("Fresh spending cap")).toBeVisible();
+    if (line === null) expect(within(dialog).queryByText(/Compared with/)).toBeNull();
+    else expect(within(dialog).getByText(line, { exact: true })).toBeVisible();
+  });
+
   it("opens preview modal with reader module names (zero CP- codes), validates analyst name, and posts exact X-Shown-Cap", async () => {
     const onNavigate = vi.fn();
     let postHeaders: Headers | undefined;

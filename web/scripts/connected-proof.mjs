@@ -186,7 +186,12 @@ async function checkRunBundle(page) {
       .map((url) => url.pathname),
   );
   assert.ok(scripts.some((name) => name.includes("/StartRun-")));
-  assert.ok(scripts.every((name) => name.startsWith("/connected-assets/")));
+  assert.ok(
+    scripts.every(
+      (name) => name.startsWith("/connected-assets/") || name === "/assets/theme-init.js",
+    ),
+  );
+  assert.ok(scripts.includes("/assets/theme-init.js"), "the before-paint theme script loads");
   assert.ok(!scripts.some((name) => /\/(ReportLibrary|LibraryIndex|RunProgress)-/u.test(name)));
 }
 
@@ -305,7 +310,7 @@ async function checkCompanyBand(report, channel) {
   const facts = report.getByRole("list", { name: "Run facts", exact: true });
   const chip = facts.getByRole("listitem").filter({ hasText: /^Moody's B1 · Negative$/u });
   await chip.waitFor();
-  assert.equal(await chip.getAttribute("title"), "Entered at run start, as of 2025-02-28");
+  assert.equal(await chip.getAttribute("title"), "Entered at run start, as of 28 Feb 2025");
   await facts.getByText("Ratings entered at run start", { exact: true }).waitFor();
   await facts.screenshot({ path: path.join(artifacts, `${channel}-company-band.png`) });
 }
@@ -1518,13 +1523,21 @@ async function checkForecastEvidence(report, artifacts, channel, page) {
   assert.equal(await firstYear(), "$315m");
   const cases = report.getByRole("group", { name: "Case", exact: true });
   await cases.getByRole("button", { name: "Downside shock", exact: true }).click();
+  // A new case drops the analyst's model-basis pick; choose the calculated model again.
+  const calculated = () =>
+    basis.getByRole("button", { name: "Calculated model", exact: true }).click();
+  await calculated();
   await cases.getByRole("button", { name: "Downside shock", exact: true, pressed: true }).waitFor();
   await ebitdaRow.getByRole("cell", { name: "$252m", exact: true }).waitFor();
   assert.equal(await firstYear(), "$252m");
   assert.equal(await ebitdaRow.getByRole("cell", { name: "$315m", exact: true }).count(), 0);
   await cases.getByRole("button", { name: "Base case", exact: true }).click();
+  // A new case drops the analyst's model-basis pick; choose the calculated model again.
+  await calculated();
   await ebitdaRow.getByRole("cell", { name: "$315m", exact: true }).waitFor();
   await cases.getByRole("button", { name: "All", exact: true }).click();
+  // A new case drops the analyst's model-basis pick; choose the calculated model again.
+  await calculated();
   await report
     .getByRole("group", { name: "Grid columns", exact: true })
     .getByRole("button", { name: "Compare one year", exact: true })
@@ -1537,6 +1550,8 @@ async function checkForecastEvidence(report, artifacts, channel, page) {
   await ebitdaRow.getByRole("cell", { name: "$315m", exact: true }).waitFor();
   await ebitdaRow.getByRole("cell", { name: "$252m", exact: true }).waitFor();
   await cases.getByRole("button", { name: "Base case", exact: true }).click();
+  // A new case drops the analyst's model-basis pick; choose the calculated model again.
+  await calculated();
 }
 
 const periodHeads = (heads) =>
@@ -2194,6 +2209,34 @@ async function checkBrowserRun(context, service, workspace, channel, brand) {
   };
 }
 
+/**
+ * The current Coverage page once a run is published: the View group offers Grid, Scatter and Trend, the
+ * grid shows an issuer row, and opening a row's panel shows that issuer's heading.
+ */
+export async function checkCoverageDashboard(page) {
+  const views = await page
+    .getByRole("group", { name: "View", exact: true })
+    .getByRole("button")
+    .allTextContents();
+  assert.deepEqual(
+    views,
+    ["Grid", "Scatter", "Trend"],
+    "the View group offers Grid, Scatter and Trend",
+  );
+  const rows = await page.locator("table.cs-cov-table tbody tr").count();
+  assert.ok(rows >= 1, "the grid shows at least one issuer row");
+  const opener = page.locator("[data-open-panel]").first();
+  const label = await opener.getAttribute("aria-label");
+  const panel = /^Open (.+) panel$/u.exec(label ?? "")?.[1];
+  assert.ok(panel, `a row's open button names its issuer (${String(label)})`);
+  await opener.click();
+  await page
+    .locator("aside.cs-cov-panel")
+    .getByRole("heading", { level: 2, name: panel })
+    .waitFor();
+  return { views, rows, panel };
+}
+
 async function checkCoveragePage(page, endpoint, channel) {
   const loaded = response(page, /\/connected\/coverage$/u, "GET");
   await page.goto(new URL("/coverage", endpoint).href);
@@ -2214,22 +2257,16 @@ async function checkCoveragePage(page, endpoint, channel) {
   const outcome = {
     issuers: data?.issuers?.length ?? 0,
     current_views: [],
-    monitor_tab: false,
     source_manifest: manifest,
   };
   if (outcome.issuers === 0) {
     await page.getByText("No published runs yet", { exact: true }).waitFor();
     outcome.state = "empty";
   } else {
-    const view = page.getByRole("group", { name: "View", exact: true });
-    await view.getByRole("button", { name: "Modules", exact: true }).click();
-    outcome.current_views = await view.getByRole("button").allTextContents();
-    outcome.monitor_tab = outcome.current_views.includes("Monitor");
-    await page.getByRole("heading", { name: "What each module delivered, by issuer" }).waitFor();
-    await page
-      .getByRole("status")
-      .getByText(new RegExp(`of ${outcome.issuers} issuers shown`, "u"))
-      .waitFor();
+    const { views, rows, panel } = await checkCoverageDashboard(page);
+    outcome.current_views = views;
+    outcome.grid_rows = rows;
+    outcome.panel_heading = panel;
     outcome.state = "dashboard";
   }
   await page.screenshot({ path: path.join(artifacts, `${channel}-coverage.png`), fullPage: true });

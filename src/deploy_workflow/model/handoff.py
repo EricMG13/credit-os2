@@ -2794,7 +2794,14 @@ class HandoffExecutor:
         # Copilot sessions disable background compaction and autonomous continuations.
         # The hold covers this exchange, including the runtime's possible output and reasoning.
         reserved = search_hold + handoff_reservation_usd(
-            self.adapter.config_id, len(raw_request), request.max_output_tokens
+            self.adapter.config_id,
+            len(raw_request)
+            + (
+                len(task.sources[task.first_turn_source])
+                if index == 0 and task.first_turn_source
+                else 0
+            ),
+            request.max_output_tokens,
         )
         call_id = f"call-{uuid4().hex}"
         self._hold(task, call_id, reserved)

@@ -2,6 +2,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { OutputEntry, PublishedRun } from "../publishedReport";
 import { collectGaps, GapCounts, GapSummary, EvidenceGaps } from "./EvidenceGaps";
+import { readGaps, registerGapRows } from "./gapReader";
 
 afterEach(cleanup);
 
@@ -56,7 +57,7 @@ it("collects every gap row the handoffs wrote and filters by module", () => {
 });
 
 it("counts every gap, one with no written severity as Minor", () => {
-  render(<GapCounts items={collectGaps(entries)} />);
+  render(<GapCounts items={registerGapRows(readGaps(entries))} />); // G-16: was items={collectGaps(entries)}
   const strip = within(screen.getByLabelText("Gaps by severity"));
   for (const [severity, count] of [
     ["Critical", 1],

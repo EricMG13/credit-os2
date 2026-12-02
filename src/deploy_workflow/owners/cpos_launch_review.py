@@ -37,6 +37,11 @@ def _review_lines(directory: Path) -> tuple[str, ...]:
         if event.get("written_after_compaction") is True:
             before = event.get("compaction_tokens_before")
             lines.append(review_line(module, before if isinstance(before, int) else None))
+    lines += [
+        f"Review: {module} cash conversion bridge: {text} Check it against the sources."
+        for module, event in accepted.items()
+        for text in _bridge_texts(event)
+    ]
     multiple = dict.fromkeys(
         str(e.get("module")) for e in events if e.get("event") == "compaction_multiple"
     )
@@ -46,6 +51,11 @@ def _review_lines(directory: Path) -> tuple[str, ...]:
         for module in multiple
     ]
     return (*lines, *_dropped_value_lines(events))
+
+
+def _bridge_texts(event: Mapping[str, Any]) -> list[str]:
+    texts = event.get("cash_bridge")
+    return [t for t in texts if isinstance(t, str)] if isinstance(texts, list) else []
 
 
 def _dropped_value_lines(events: Sequence[Mapping[str, Any]]) -> list[str]:

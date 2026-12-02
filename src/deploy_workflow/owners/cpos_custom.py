@@ -152,7 +152,8 @@ def estimate(
     ``compared`` is whether the launcher plans CP-8 (an earlier run is listed); ``high`` names the
     modules sent at high effort (a module takes the high figure, else the medium one). CP-5 is
     scaled by the handoffs it reads and CP-8 likewise, from the registry's fan-in; each figure is
-    rounded to the cent (half up) before the sum. ``hold`` is the launcher's own figure."""
+    rounded to the cent (half up) before the sum. The launcher includes the projected serialized
+    comparison pack in the largest first-call hold whenever it selects a longitudinal history."""
     planned = (*completion.modules, *(("CP-8",) if compared else ()))
     fan_in = dependencies(planned)
     rows = []

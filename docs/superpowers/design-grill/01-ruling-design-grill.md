@@ -1,4 +1,12 @@
 Written by mx-architect (Fable 5.2, high), 2026-12-01, revising the Opus 5.5 fallback draft.
+Revised on 2026-12-02 by mx-architect (Fable 5.2): O-4 and O-8 ruled, the S3 M1 ruling under
+G-16, and "Rulings after S0".
+Revised again on 2026-12-02 by mx-architect (Fable 5.2): the coordinator rulings of
+2026-12-02 (C-O*, C-P*, C-S4-*, C-S2-*), made under the owner's `/goal`, and the same day
+their revision after a contradiction check (C-O9, C-O18, C-O25, C-S2-13, C-S2-18, C-P2 and
+C-S4-6 revised; C-O21 and C-P4 withdrawn), the owner's ruling of that day on O-21 and the
+final PR's 800-line cap, and the coordinator's rulings C-R1 to C-R16 on what the check left
+and C-S7-1 to C-S7-5 on S7's Phase B.
 
 # Design grill: tiles, changes, caveats, bento layouts, RV book market data, Library, Coverage and the Thesis composer
 
@@ -260,7 +268,12 @@ base. The relay's guess ("typed severity field against written words") does not 
 what the source shows. Evidence: `fix/use the space card is big but empty.png`; evidence run
 CP-5 lines 111–125. Amends: spec §3.2 item 2, §5 Trust, D-44. Acceptance: on a CP-5 holding the
 evidence run's "Gaps register", the Clearance card counts Material 1 and Minor 1, and Trust
-lists both gaps. Disagreeing written counts are O-6.
+lists both gaps. Disagreeing written counts are O-6. Ruling on S3's open Medium, M1 (owner,
+2026-12-02, card answer "(a) One-line regex fix"): because O-6 keeps a module-written count off
+the page, the Clearance card cuts count clauses ("Critical Issues: 1.") out of the decision
+sentence it draws as its caption, and the clause end took a decimal point for a full stop, so
+"Minor: 2.5x covenant headroom." would have drawn as "5x covenant headroom.". The clause end
+ignores a "." followed by a digit. It is fixed test-first, as one commit appended to L-S3a.
 
 **G-17 Clearance card.** Two cells: the status as a status badge (21st.dev arihantcodes) on the
 left; Critical, Material and Minor counts as pastel chips on the right, each opening its gaps in
@@ -407,38 +420,64 @@ Acceptance: none yet; a spec is a stage output.
 
 ## Open / waiting on owner
 
-- **O-1 BICS confirmation of the RV-book tab mapping.** A draft mapping is in
+No item below is still open, except the two Thesis-composer questions filed under O-8, which
+stay with the owner for the work-PC phase. On 2026-12-02 the lead coordinator ruled on the
+items the owner had not answered, under the owner's `/goal` of that day, typed in the lead
+coordinator's session: "act as coordinator, manage sub-sessions and apply your
+recommendations to all questions and issues to plan completion." Each such ruling is the
+coordinator's recommendation applied as the ruling, and carries a C-number. An owner ruling
+(a G-item, `AGENTS.md`, a dated `docs/rulings/` file, or the global gate rules) wins over a
+coordinator ruling. After a contradiction check the same day, seven of the rulings were
+revised to follow the owner's rulings and two were withdrawn (C-O21 and C-P4); the owner then
+ruled on both (O-21 below; the final PR's cap under "Rulings after S0"). The text below is
+the text as it stands after that. Each item keeps its question as the record of what was
+asked. Still with the owner: the two O-8 questions, merges to `main`, credentials, paid runs
+and the work-PC stages, which need the owner's work PC (they include O-3's test and O-28's
+columns).
+
+- **O-1 Ruled (coordinator, 2026-12-02, under the owner's /goal; C-O1): the RV-book tab mapping ships
+  empty.** The admin-edited mapping table (`AGENTS.md`) is the source. It ships empty (S4's
+  `TabMapping`) and the Admin fills it on S4's admin page (T7). Until a tab is mapped, its
+  issuers' L1 and L2 read "Unclassified". No mapping is invented in code. When the owner adds
+  the BDP columns (O-28), those win for L1 and L2. The question was the BICS confirmation of
+  the RV-book tab mapping: a draft mapping is in
   `briefs/S4-market-data.md` for confirmation. Several tabs are ambiguous (Healthcare IT, Life
   Sciences, Energy, Industrials, the truncated "Comm…" tab), and the screenshot may not show
   every tab.
 - **O-2 Closed.** `design/base` exists on GitHub at `cb32b513d` and holds redo batch tip
   `9e5ee278e` (local and GitHub agree; it is the head of open PR 298). The standing rule is in
   G-1.
-- **O-3 Work-PC Outlook test.** Whether classic Outlook (and new Outlook) opens the `.eml` as an
+- **O-3 Ruled (coordinator, 2026-12-02, under the owner's /goal; C-O3): the Outlook `.eml` test stays
+  the work-PC stage test.** The owner runs it on the work PC (`briefs/WP-work-pc.md`). The
+  question was whether classic Outlook (and new Outlook) opens the `.eml` as an
   editable unsent draft with attachments and recipients.
 
 Found while writing (owner to decide):
 
-- **O-4 R15–R18 and the Wave 4 coverage session.** `claude/redo-r15-coverage-service`
-  (`c3b2a09f4`), `claude/redo-r16-coverage-page` (`f88d44a18`; it holds R15, R17 and R17b),
-  `claude/redo-r17-screens` (`220e66019`), `claude/redo-r17b` (`d8183f8b7`) and
-  `claude/redo-r18-library-shelf` (`aac6904e6`) are local only: not on GitHub and not in
-  `design/base`. All five fork from `96c21c0bc` and were 140 commits behind `design/base` when
-  read. The owner has lifted the hold on the Wave 4 coverage session (coordinator's relay,
-  2026-12-01). That session finishes R16 (the Coverage page) on its present layout, closes the
-  R16 critique and pre-merge findings listed in the relay's addendum, and fixes R15's Fallow
-  failure (duplicate `trend` export, `direction.ts` against `coverageData.ts`). It opens no PR
-  until the integration batch lands. S4, S5 and S6 are follow-on work to R16. Under the owner's
-  later ruling they start with the other sessions, but only on files R16 does not change; the
-  work that touches R16's files waits until Wave 4 reports R16 done (`03-plan.md` §4, §5). S6
-  starts from R16's final layout and changes it to G-24's bento; it checks that each finding is
-  closed and does not fix them again. Owner to confirm: the branch
-  or commit that is "R16 done"; how R15, R16 and R17 reach `design/base`; and what happens to
-  R18 (its shelf layout is replaced by G-19, but it also changes
-  `react_frontend/library_cards.py`). The Wave 4 session left owner items open: the period-group
-  labels R15 writes ("Q · Q3-26"; 25 groups, 17 with two issuers or fewer), a trend that joins
-  different period kinds, two notations for a negative ("–180bps" and "(0.40x)"), and the peers
-  `coverage_peers` lists for an issuer with no net leverage (D-14).
+- **O-4 Ruled (owner, 2026-12-01): R16 lands through `main`; R18 is dropped.** R16 (card
+  answer "Merge PR 308 to main"): PR 308 (`claude/redo-r16-coverage-page`, which holds R15, R17
+  and R17b) was merged to `main` as `c3c1c967d`. The lead coordinator then merged `origin/main`
+  into `design/base` with a merge commit, `e4e01d467`, logged as L-R16 (2026-12-02). The list
+  of files closed until R16 landed is lifted and they pass to their Phase B owners (`03-plan.md`
+  §5). R18 (card answer "Drop R18; S5 takes what it needs"): R18 is not landed and its PR 309
+  is closed. S5 may re-make any back-end piece it needs from it (for example
+  `react_frontend/library_cards.py`) in Phase B, under its own review. S6 starts from R16's
+  layout as landed and changes it to G-24's bento; it checks that each R16 finding is closed
+  and does not fix them again. The question was that `claude/redo-r15-coverage-service`,
+  `claude/redo-r16-coverage-page`, `claude/redo-r17-screens`, `claude/redo-r17b` and
+  `claude/redo-r18-library-shelf` were local only, not on GitHub and not in `design/base`, all
+  forked from `96c21c0bc` and 140 commits behind `design/base`, while the Wave 4 coverage
+  session finished R16 on its present layout. The ruling does not answer the owner items the
+  Wave 4 session left open: the period-group labels R15 writes ("Q · Q3-26"; 25 groups, 17 with
+  two issuers or fewer), a trend that joins different period kinds, two notations for a negative
+  ("–180bps" and "(0.40x)"), and the peers `coverage_peers` lists for an issuer with no net
+  leverage (D-14). Relayed by the lead coordinator from the owner's card answers.
+  Those four leftovers are ruled (coordinator, 2026-12-02, under the owner's /goal; C-O4r).
+  Period-group labels: R15's labels are kept. A trend line breaks where the period kind
+  changes (FY, LTM, Quarter; `periodKinds`) and never joins kinds (S6, Phase B). Negatives:
+  one display notation, the frozen `displayNumber`, with the written form kept in the trace
+  drawer. Peers for an issuer with no net leverage: the peers are listed, and the issuer's own
+  value takes the empty rule, "not written".
 - **O-5 Ruled (owner, 2026-12-01): option (b).** The evidence run's CP-5 "Clearance verdict"
   and "Gaps register" sections are added to `proof/handoffs/CP-5.md`, so the tracked run
   reproduces G-16 and G-17. The question was that the evidence run is in `/private/tmp`; option
@@ -446,62 +485,130 @@ Found while writing (owner to decide):
 - **O-6 Ruled (owner, 2026-12-01): Evidence › Audit only.** The page shows only the count from
   the gaps list (G-16); a module's written count that disagrees is kept in Evidence › Audit and
   is not shown on the page or in the pane.
-- **O-7 Scope limit.** Spec §3.2 has four severities; G-17 names three chips. Owner to decide
+- **O-7 Ruled (coordinator, 2026-12-02, under the owner's /goal; C-O7): Scope limit gets a chip.** The
+  Clearance card has a fourth chip, "Scope limit", grey. All four chips are always drawn, a
+  zero drawn as 0. The question was: spec §3.2 has four severities; G-17 names three chips.
+  Owner to decide
   whether Scope limit gets a chip.
-- **O-8 Recommendation words.** CP-3 writes "Neutral" and "Requires More Work"; G-12's scale has
-  no "Neutral". Owner to decide the mapping (for example Neutral → MW, word kept). The
-  2026-11-25 ruling names the ends of the scale "Strong OW" and "Strong UW"; G-12 says "OW" and
-  "UW". Owner to decide which words are drawn. Also whether the Thesis composer offers the
-  proposed recommendation of the 2026-11-25 ruling (R5, R6) as a suggestion, and whether G-25
-  replaces that ruling's R1 (Deliverables shows no contents), R2 (thesis left blank in the
-  workbook), R3 (the Credit Snapshot PDF dropped) and R5 (the analyst confirms in the workbook).
-- **O-9 Structure card.** Which "evidence support map" G-13 means (the build's only support map
+- **O-8 Ruled (owner, 2026-12-02): the recommendation words.** Card answer "Yes, as S2 built
+  it": "Strong OW" and "OW" are green, "Strong UW" and "UW" are red, and "Neutral" is an
+  outline chip that keeps its word (no fill; `recommendationRole` returns `null` for it, spec
+  §1.9.5). G-12's other chips are as written. The question was that CP-3 writes "Neutral" and
+  "Requires More Work" while G-12's scale has no "Neutral", and that the 2026-11-25 ruling names
+  the ends of the scale "Strong OW" and "Strong UW" where G-12 says "OW" and "UW". The answer
+  covers the chips only. Two questions filed here are not answered by it and stay with the
+  owner for the work-PC phase, with O-21: whether the Thesis composer offers the proposed
+  recommendation of the 2026-11-25 ruling (R5, R6) as a suggestion, and whether G-25 replaces
+  that ruling's R1 (Deliverables shows no contents), R2 (thesis left blank in the workbook), R3
+  (the Credit Snapshot PDF dropped) and R5 (the analyst confirms in the workbook). Relayed by
+  the lead coordinator from the owner's card answer.
+- **O-9 Ruled (coordinator, 2026-12-02, under the owner's /goal; C-O9, revised the same day): the
+  Structure card.** Financial foundation (CP-1) writes EV, equity and % of EV, each with the
+  basis the module states (book or market value), as G-29 and `02` §3.2 item 3 ask. S7 adds
+  the three fields to the CP-1 contract in L-S7b. No `AGENTS.md` exception is made: the page
+  computes nothing. The Structure card does not draw Evidence validation's support map
+  (`AGENTS.md`: text written for another module is drawn nowhere); it carries one link to that
+  module's "Map: support and contradiction". Until the fields are written, the EV slots take
+  the empty rule (§1.9.6). Completed by C-R2 (coordinator, 2026-12-02): the Structure card
+  draws only Legal & covenants' own written figures; EV, equity and % of EV are drawn on
+  Financial foundation's page, where CP-1 writes them, and the card carries one link to them.
+  Completed again by C-R10: the whole ladder is drawn on Financial foundation's page, and the
+  card draws CP-4's own items with two links. For a capital-structure row written Not
+  supplied, C-S7-5 replaces "the empty rule until written": the row is not drawn. The first
+  form of C-O9, replaced: the card drew that support map
+  and S7 added no EV or equity field. The question was which
+  "evidence support map" G-13 means (the build's only support map
   is Evidence validation's "Map: support and contradiction"; Legal & covenants draws "Legal
   entities" and "Intercreditor" only), which module writes EV and equity (book or market value),
   and whether the module writes % of EV or the page may compute it under a new `AGENTS.md`
   exception.
-- **O-10 Direction table.** G-7 colours better and worse by `DESIGN.md`'s direction table, which
+- **O-10 Ruled (coordinator, 2026-12-02, under the owner's /goal; C-O10): the direction table gains two
+  rows.** "EBITDA margin: higher is better" and "added interest: lower is better" are added
+  to `DESIGN.md`'s direction table (S1, L-S1b). The question was: G-7 colours better and worse
+  by `DESIGN.md`'s direction table, which
   lists neither margins nor added interest from a rate shock. Unlisted measures stay grey. Owner
   to decide whether to add "EBITDA margin: higher" and "added interest: lower".
-- **O-11 Hedge terms.** Whether the always-open table adds a Notional column (the module writes
+- **O-11 Ruled (coordinator, 2026-12-02, under the owner's /goal; C-O11): hedge terms.** The always-open
+  table adds the module-written Notional column. The question was whether the always-open
+  table adds a Notional column (the module writes
   one).
 - **O-12 Closed.** The repo copies were refreshed in `e76462640`, which `design/base` holds:
   `mx-architect` Fable at high, `mx-advisor` Opus at high, and the project `CLAUDE.md` says the
   same. The coordinator still runs the drift check in the project `CLAUDE.md` before the first
   cloud session.
-- **O-13 Peer-layout tabs.** `tests/fixtures/market-data/schema.json` records a second RV-book
+- **O-13 Ruled (coordinator, 2026-12-02, under the owner's /goal; C-O13): peer-layout tabs.** As S4 built:
+  a peer-layout tab reads "peer layout: not read", and all 25 issuer-layout headers are
+  required (C-R11). The question was:
+  `tests/fixtures/market-data/schema.json` records a second RV-book
   layout ("peers": no Borrower Name, Sub-Sector or FIGI). G-21 names only the issuer layout.
-- **O-14 Later reads.** G-22 stores Bloomberg ID and FIGI "for later reads". Owner to confirm that
+- **O-14 Ruled (coordinator, 2026-12-02, under the owner's /goal; C-O14): later reads.** Matching uses a
+  stored FIGI first, then Borrower Name, Company, alias. S4 builds the FIGI-first step in
+  Phase B (its matching module). The question was: G-22 stores Bloomberg ID and FIGI "for
+  later reads". Owner to confirm that
   later reads match the stored FIGI first, then Borrower Name, Company, alias.
-- **O-15 OpenFIGI limits.** The relay's "5/min unkeyed, 20/min keyed" match, from memory, the
+- **O-15 Ruled (coordinator, 2026-12-02, under the owner's /goal; C-O15): OpenFIGI limits; closed.** As S4
+  built from the declared docs. The question was: the relay's "5/min unkeyed, 20/min keyed"
+  match, from memory, the
   search and filter endpoints; checking a FIGI uses the mapping endpoint, which has different
   limits. The controller fetches current docs before S4.
-- **O-16 The per-run RV refresh.** `src/deploy_workflow/sector_rv_refresh.py` orchestrates a
+- **O-16 Ruled (coordinator, 2026-12-02, under the owner's /goal; C-O16): the per-run RV refresh.** G-21
+  covers Coverage's read only; `sector_rv_refresh.py` is unchanged. The question was:
+  `src/deploy_workflow/sector_rv_refresh.py` orchestrates a
   work-PC refresh command per run. G-21 says the app never triggers a refresh. Owner to decide
   whether G-21 retires that adapter or covers only Coverage's read.
-- **O-17 Evidence with no ruling.** `boring/Screenshot 2026-12-01 at 11.48.04.png` (covenant
+- **O-17 Ruled (coordinator, 2026-12-02, under the owner's /goal; C-O17): evidence with no ruling;
+  closed.** No change beyond G-18. The question was:
+  `boring/Screenshot 2026-12-01 at 11.48.04.png` (covenant
   headroom ladders) and `boring/Screenshot 2026-12-01 at 12.02.02.png` (Overview module grid)
   are filed as "boring" but no ruling names them, apart from G-18's grey squares and
   "Synthetic." text.
-- **O-18 Library columns.** Which field "Senior lev" reads (Financial foundation writes
+- **O-18 Ruled (coordinator, 2026-12-02, under the owner's /goal; C-O18, revised the same day): Library
+  and Coverage columns.** G-19's and G-24's "Senior lev" column is drawn in Library and
+  Coverage. It reads Financial foundation's "secured leverage" and is headed with the measure
+  the module wrote ("Secured lev"), so the label keeps the written measure. "Rating" is
+  unchanged: in Library, the index rating as written. The first form of C-O18, replaced: the
+  column was not drawn. The question was which field "Senior lev"
+  reads (Financial foundation writes
   "secured leverage"), and whether "Rating" is the computed composite or the index rating.
-- **O-19 Proposed sizes and words.** `02-spec-amendments.md` gives proposed px values and a few
+- **O-19 Ruled (coordinator, 2026-12-02, under the owner's /goal; C-O19): proposed sizes and words,
+  approved as built.** Approved: S1's theme values (they meet the §1.9.1 contrast floors),
+  S2's and S6's proposed words, and S5's proposed sort, search and group rules. All stay open
+  to change at the end-of-run Impeccable critique. Added: S1 raises the Dark and Dim chart
+  series to at least 3:1 against `surface-card` (WCAG 1.4.11; series 1, 2, 5 and Other fail in
+  Dim), Light unchanged, in L-S1b. The question was: `02-spec-amendments.md` gives proposed px
+  values and a few
   proposed words where the rulings are silent (bento cell, badge, chips, shadow, rank short
   forms, the hot-band tooltip, the hedge-benefit badge). Owner to approve them on the S1 and S3
   mock-ups.
-- **O-20 Lead-less call.** G-4 shows a lead-less paragraph's first sentence with "Read more".
+- **O-20 Ruled (coordinator, 2026-12-02, under the owner's /goal; C-O20): the lead-less prose ruling
+  holds.** A lead-less Bottom line or Key finding is drawn in full and never truncated
+  (`docs/rulings/2026-12-01-lead-less-prose.md`). G-4's "Read more" applies only to a
+  paragraph with a `Lead:` line. The question was: G-4 shows a lead-less paragraph's first
+  sentence with "Read more".
   `docs/rulings/2026-12-01-lead-less-prose.md` (same day) draws the Overview call and a module's
   lead-less opening Bottom line open in full, and says module prose is never truncated; batch tip
   `9e5ee278e` built that. Owner to decide which holds for a lead-less Bottom line and Key
   finding. Until then S2 leaves the built lead-less behaviour alone and applies G-4 only to
   paragraphs that carry a `Lead:` line.
-- **O-21 `AGENTS.md` and the Thesis composer.** `AGENTS.md` says the Deliverables page is "tiles
+- **O-21 Ruled (owner, 2026-12-02): the `AGENTS.md` wording is approved.** The owner's words,
+  relayed by the lead coordinator: "approve O-21 wording and exempt the final PR". Change 2
+  below is applied to `AGENTS.md` as `248a3dc7c`: the Deliverables page is tiles and the
+  Thesis composer, with the analyst's own thesis text and a preview of the Credit Snapshot
+  filled from the run, and the Thesis export is the Credit Snapshot workbook, not a second
+  workbook. Change 3: the one-workbook bullet stands and no PDF file is approved (R3 stands; a
+  PDF is the purpose report opened in the print dialog). The two Thesis-composer questions
+  filed under O-8 stay open for the work-PC phase. The coordinator's own ruling of that day,
+  C-O21 (no `AGENTS.md` change, the composer on its own page), was withdrawn before the owner
+  ruled. The question was: `AGENTS.md` says the
+  Deliverables page is "tiles
   only" and "shows no contents of the files", allows exactly one generated workbook (the Credit
   Snapshot, enforced by `tests/test_repo_rules.py`) and the 2026-11-25 ruling dropped its PDF.
   G-25 shows a preview on the Deliverables tab and exports Excel and PDF. Owner to approve the
   `AGENTS.md` wording below and to confirm that the Thesis export is the Credit Snapshot workbook
   changed, not a second workbook.
-- **O-22 The run's own sector.** Library and Coverage read a sector from each run's catalogue
+- **O-22 Ruled (coordinator, 2026-12-02, under the owner's /goal; C-O22): an issuer the RV book does not
+  hold.** L1 and L2 read "Unclassified"; L3 is the run's own catalogue sector, labelled as
+  the run's. The question was: Library and Coverage read a sector from each run's catalogue
   today (the notes call it "more of level 3"). G-20 sets L1 and L2 from BICS and L3 from the RV
   book Sub-Sector. Owner to decide what is shown for an issuer the RV book does not hold: only
   "Unclassified", or the run's own sector as L3.
@@ -517,19 +624,35 @@ Found while writing (owner to decide):
   landing on `design/base` once its diff read, answer-key check, ownership and drift checks pass
   and its gates exit 0, then reports it. No separate word is needed for a landing. Merging
   `design/base` into `main` still needs the owner's word.
-- **O-25 Signature blue.** G-27 keeps saturated blue for primary actions only. Links, the focus
+- **O-25 Ruled (coordinator, 2026-12-02, under the owner's /goal; C-O25, revised the same day): signature
+  blue.** G-27 (owner) holds: saturated `action` blue is only on primary actions. Links, the
+  focus ring, the current-tab underline and positive figures use `pastel-blue-ink` (`02`
+  §1.5). S1 checks that the focus ring keeps at least 3:1 against every ground in each theme.
+  The first form of C-O25, replaced: links and the focus ring kept saturated blue. The
+  question was: G-27 keeps saturated blue for primary actions only. Links, the focus
   ring, the current-tab underline and positive figures in models and Forecast use the same blue
   today. Owner to decide on the S1 mock-up which of them move to a pastel ink.
-- **O-26 Codex sandbox and approval setting.** Raised in the owner's session; with the owner. No
+- **O-26 Ruled (coordinator, 2026-12-02, under the owner's /goal; C-O26): Codex sandbox and approval
+  setting; closed.** No change to the setting. The question was raised in the owner's
+  session and was with the owner. No
   brief depends on it.
-- **O-27 OpenCode `ultrafast`.** Raised in the owner's session; with the owner. No brief depends
+- **O-27 Ruled (coordinator, 2026-12-02, under the owner's /goal; C-O27): OpenCode `ultrafast`;
+  closed.** No change to the setting. The question was raised in the owner's session and was
+  with the owner. No brief depends
   on it.
-- **O-28 The two BDP columns.** The owner adds `BICS_LEVEL_1_SECTOR_NAME` and
+- **O-28 Ruled (coordinator, 2026-12-02, under the owner's /goal; C-O28): the two BDP columns,
+  unchanged.** They stay the owner's work-PC stage 0 action; until then L1 and L2 come from
+  the admin table (C-O1). As written before the ruling: the owner adds
+  `BICS_LEVEL_1_SECTOR_NAME` and
   `BICS_LEVEL_2_INDUSTRY_GROUP_NAME` to the RV book on the work PC as pasted values
   (`briefs/WP-work-pc.md` stage 0). Until then L1 and L2 come from the tab mapping (O-1).
-- **O-29 Virtualised rows.** G-19 asks for virtualised rows. `web/package.json` has no windowing
+- **O-29 Ruled (coordinator, 2026-12-02, under the owner's /goal; C-O29): virtualised rows; closed.**
+  In-house windowing (S5's `useRowWindow`, landed). The question was: G-19 asks for
+  virtualised rows. `web/package.json` has no windowing
   package. Owner to decide: in-house windowing, or a package with a decision record.
-- **O-30 "Δ DM 1M".** G-24's grid lists "Δ DM 1M". The RV book's Δ columns (Δ1D to ΔYTD) are
+- **O-30 Ruled (coordinator, 2026-12-02, under the owner's /goal; C-O30): "Δ DM 1M".** The book's Δ 1M is
+  drawn as written under the book's own header; no DM history is kept. The question was:
+  G-24's grid lists "Δ DM 1M". The RV book's Δ columns (Δ1D to ΔYTD) are
   price changes in the synthetic sheets written from the owner's screenshots, and the application
   keeps no history of DM. Owner to decide: draw the book's Δ 1M as written, under the book's own
   header, or keep a history of reads so a DM change can be drawn. Until ruled, S6 draws the
@@ -551,6 +674,185 @@ Found while writing (owner to decide):
   ruling. The count's words are **proposed** in spec §6.4 (O-19). Relayed by the lead
   coordinator from the owner's card answer.
 
+## Rulings after S0 (2026-12-01 and 2026-12-02)
+
+The three items below are copied from the lead coordinator's record of the owner's card
+answers, except the last of them, which was relayed. The coordinator's own rulings of
+2026-12-02 follow them under their own heading. O-4 and O-8 are recorded in the list above and the S3 M1 ruling under G-16.
+
+- **The kit grid's export name (G-6; owner, 2026-12-02).** Card answer "Rename the new one
+  BentoGrid". The kit grid is exported as `BentoGrid`. The `Bento` that
+  `report/overview/Tile.tsx` already exports stays until its last importer moves to the kit
+  (spec §1.9.7).
+- **S4's inherited Medium (owner, 2026-12-02).** Card answer "S4 fixes it in Phase B". S4's
+  `mx-adversary` review found that the repository's workbook parser (`xlsx_content` in
+  `src/deploy_vii/preparation.py`, which is not one of S4's files) caps expanded bytes but not
+  cell count or string length. S4 adds a cell-count cap and a string-length cap in Phase B,
+  test-first, under `mx-adversary` review; the file is S4's for that change (`03-plan.md` §5).
+  The test sets a low cap and does not reproduce the memory growth (`03-plan.md` §7).
+- **PR 298's deferred items (relayed by the PR manager, 2026-12-01; not seen as the owner's
+  words).** The Forecast grid's default view: "Calculated if no written", ruling
+  `docs/rulings/2026-12-01-forecast-grid-default-view.md`, fixed by the PR manager in
+  `visuals/ForecastStatement.tsx`. When this was written (2026-12-02) that ruling file and the
+  fix were in open PR 312 (`claude/deferred-298-fixes`) and not yet on `main` or `design/base`.
+  The net leverage chart's dropped labels: "Leave to the redesign", routed to S3
+  (`visuals/ForecastPath.tsx`, `report/overview/chartText.ts`). The back end's `_PAST_RATING`
+  reading only the first word: no defect. The table is `03-plan.md` §2a.
+
+### Coordinator rulings of 2026-12-02 (under the owner's /goal)
+
+Each is the lead coordinator's recommendation applied as the ruling, under the owner's `/goal`
+quoted at the top of "Open / waiting on owner". The O-item rulings (C-O1 to C-O30, C-O4r) are
+in that list. An owner ruling wins over a coordinator ruling: C-P2, C-S2-13, C-S2-18 and
+C-S4-6 below are as revised after the contradiction check of the same day, and C-P4 is now
+the owner's ruling. Where a ruling names an answer-key correction, the corrected values are copied
+from the tracked proof or fixture, not from production code.
+
+Plan items (`03-plan.md` §2a, §6, §11):
+
+- **C-P1 S7's reconciliation.** The 0.5-of-the-unit tolerance is approved. The check stays
+  flag-only (no rejection, no feedback) for this redo.
+- **C-P2 (revised, then completed by C-S7-3) G-28's quarterly and LTM columns for CP-1B and
+  CP-2G.** G-28 and G-29 (owner) stand. CP-1B: S7, in L-S7b, extends the T4.4 check
+  (`src/deploy_workflow/method_scripts_cp1b.py`) to accept quarterly and LTM columns,
+  test-first. CP-2G: `_check_flow_period` (`src/deploy_workflow/owners/cpos_forecast.py`) is
+  unchanged. It already takes an LTM base and quarter-end balances, and a quarter flow is
+  never a twelve-month base. CP-2G gets one instruction sentence (flows sit on the
+  fiscal-year column; balances may sit at a quarter end), and its chips offer FY. An LTM flow
+  base is unreachable, because CP-1 never heads a statement column with LTM (G-29). Both
+  files passed to S7 for Phase B (`03-plan.md` §5). The first form, replaced: the columns were
+  out of this redo. The second form, replaced: `_check_flow_period` was to be extended.
+- **C-P3 The notation remainder (`03-plan.md` §2a).** A session that edits a file in Phase B
+  applies spec §1.1 and §1.2 there through the frozen helpers; the rest of the unowned files
+  go to the end batch.
+- **C-P4 The final PR and the 800-line cap: ruled by the owner (2026-12-02).** The final PR is
+  exempt from the 800-line cap, and its body records the exemption. The owner's words, relayed
+  by the lead coordinator: "approve O-21 wording and exempt the final PR". The coordinator's
+  own ruling to the same effect had been withdrawn, because an exemption loosens a global
+  gate, which only the owner may do.
+- **C-P5 Figma.** Not used: the connector is not connected. Design runs on `DESIGN.md`, the
+  owner's screenshots, the Impeccable critique and the browser checks.
+
+S4 Phase B (S4's report, "rulings needed"):
+
+- **C-S4-1 (B-L1).** `tests/test_coverage_market.py`, `tests/test_coverage_service.py` and
+  `tests/test_r17b_news_join.py` pass to S4 for T5b only. Each changed expectation is marked
+  G-21 or G-22 and its reason is in the report.
+- **C-S4-2 (B-L2).** The RV-row to instrument-key mapping is approved as built. `price`,
+  `spread` and `currency` are not supplied: gaps, nothing computed.
+- **C-S4-3 (B-L3).** S6's acceptance example is corrected (a coordinator-ruled key correction,
+  its reason recorded): Kestrel Ridge's 3Y DM and YTM read "–" for a 2026 read, as R16-1
+  draws, and a second example uses an instrument in the "3 to 5 years" bucket at the
+  fixture's read date, its values copied from the fixture by S6's controller (not the
+  implementer); S6's reviewer checks them against the fixture.
+- **C-S4-4 (B-L4).** `react_frontend/__init__.py` passes to S5 in Phase B for the one change
+  that passes the desk into `library_cards.py`, after L-S4b1 lands.
+- **C-S4-5 (B-L5).** `web/src/pages/connected/AccountSettings.test.tsx` passes to S4 for T7,
+  changed expectations marked.
+- **C-S4-6 (B-L6; completed).** L-S4b splits. L-S4b1, the back end (T5a, T6, T5b, T8), waits
+  for L-R16 and L-S4a (both landed). L-S4b2, the admin page (T7), waits for L-S4b1, L-S1a and
+  L-S2a: T7 edits the mapping the back end stores. Whatever waited for "L-S4b" for the reply
+  fields (S5, S6) waits for L-S4b1.
+- **C-S4-7 (B-O1).** The rating cell is read by position, Moody's then S&P: approved.
+- **C-S4-8 (B-O2).** S4 adds a word table for the RV book's Ranking words (each word the book
+  writes to a seniority group of R15-26), in code with a test. An unknown word stays "other"
+  and is shown as written.
+- **C-S4-9 (B-O3).** Mid 3Y DM in bps and Mid YTM in %: approved. The column headers name the
+  units.
+- **C-S4-10 (B-O4).** Margin is not mapped to spread and no price is computed: approved.
+
+S2's report items:
+
+- **C-S2-2.** Table density on unowned pages (spec §1.7.6): accepted.
+- **C-S2-3.** The `Segmented` restyle reaching Coverage: accepted (Coverage is no longer
+  frozen).
+- **C-S2-4.** `parts/ModuleNav.tsx`'s glyph and blue: S3 fixes them in L-S3b.
+  `libraryRows/*`: S5, Phase B. `PublishedTrace.tsx` and `visuals/EventLane.tsx`: the end
+  batch, under C-O25.
+- **C-S2-13 (revised) T6's forecast tiles.** G-15's comparison is kept: a forecast tile
+  compares with the last actual period the module writes and names it ("vs FY2025"; "vs
+  LTM" where a module writes LTM). The tiles show the last forecast period written (FY2027E
+  on the tracked proof); nothing is invented. The T6 tile key is corrected (a
+  coordinator-ruled key correction): its values are copied by S2's controller (not the
+  implementer) from `proof/handoffs/CP-2G.md`, and S2's reviewer checks them against that
+  file. The Margins Δ gap on the tracked CP-1 stays a gap.
+- **C-S2-16.** T6 owns `overview/OverviewCreditGauges.tsx` and T7 owns
+  `overview/LimitsRow.tsx`, if `03-plan.md` §5 names no other owner for them (it names S2).
+- **C-S2-17.** S3 applies T8's findings pattern to `leads/foundation/template.tsx` in L-S3b.
+- **C-S2-18 (revised).** Every key finding is drawn in full; none is hidden behind a
+  disclosure (the lead-less prose ruling: module prose is never truncated). The first form,
+  replaced: the findings after the third sat behind "Show N more findings".
+- **C-S2-19.** `.gitignore`: `/web/node_modules/` becomes `/web/node_modules`, which also
+  matches a symlink. A coordinator dispatch.
+- **C-S2-21.** S1 removes the dead `cs-report-nav` rules in L-S1b; S3 removes `Forecast.tsx`'s
+  second case control in L-S3b.
+- **C-S2-22.** T8: a section's paragraphs keep the module's written order (no lead-first
+  reordering). Every paragraph has one trace control, the source icon (`AGENTS.md`, "one
+  trace control per paragraph"), not a separate "Read this passage in Evidence" link.
+
+Lows: S7's open Lows, the §1.5 colour row (D-1b) and every other Low wait for the end batch.
+
+Rulings on the contradictions left after the revision (coordinator, 2026-12-02, under the
+owner's `/goal` as restated that day):
+
+- **C-R1 (G-13 and `AGENTS.md`).** `AGENTS.md` is project law and wins over a design ruling:
+  the Structure card links to Evidence validation's map and draws none. Closed.
+- **C-R2 (another module's figures on Legal & covenants).** The Structure card draws only
+  Legal & covenants' own written figures. EV, equity and % of EV are drawn on Financial
+  foundation's page, where CP-1 writes them; the card carries one link to them. No
+  `AGENTS.md` exception.
+- **C-R3 (C-S2-18 and G-4).** As scoped: G-4's "Read more" works per paragraph with a
+  `Lead:` line; C-S2-18 only says no finding is hidden when there are more than three. Closed.
+- **C-R4 (the Light hex).** Accepted: G-27 is met by token; Dark and Dim differ. Closed.
+- **C-R5 (Senior lev).** The house's senior leverage measure is secured leverage (senior
+  secured debt over EBITDA). The column reads it and is headed with the written name, so the
+  label does not claim more than the module wrote. Closed.
+- **C-R6 (G-25's "Excel and PDF").** The owner's later O-21 answer governs: Excel export only;
+  a PDF is the purpose report in the print dialog. G-25's text is read that way. Closed.
+- **C-R7 (the applied `AGENTS.md` wording).** Accepted as applied; the section below shows
+  both wordings. Closed.
+- **C-R8 (`02` and the spec on O-11, O-13, O-22 and O-19's markers).** Synced.
+- **C-R9 (the briefs).** Briefs stay unedited while sessions run. The landing log's D-2 row
+  tells every session that this record's rulings supersede its brief, and each session got
+  its rulings by message.
+- **C-R10 (the Structure card's ladder).** CP-4 (Legal & covenants) writes no class ladder;
+  the debt stack and its cumulative leverage are CP-1's "Chart data: debt stack".
+  `AGENTS.md` wins over G-13's ladder as over its map: the ladder (Cash, Secured, Unsecured,
+  Subordinated, Net debt, cumulative leverage, Equity, EV, % of EV) is drawn on Financial
+  foundation's page. The Structure card draws CP-4's own items (legal entities,
+  intercreditor, its capital-structure section) and carries one link to the ladder and one
+  to Evidence validation's map.
+- **C-R11 (O-13's headers).** All 25 issuer-layout headers are required, as S4 built and
+  reported. Closed.
+- **C-R12 (O-11's Notional column).** Its placement is S3's fixed-layout choice; it follows
+  the module's column order. Closed.
+- **C-R13 (O-19's markers on sizes).** O-19 covers sizes as well as words. The "proposed"
+  markers left outside §1.9 are removed in the end-batch docs pass, which records the final
+  built values after the Impeccable critique; until then the built value is the rule.
+- **C-R14 (one debt-stack drawing).** Financial foundation draws one debt-stack drawing: the
+  ladder replaces the earlier debt stack item (both read CP-1's "Chart data: debt stack").
+- **C-R15 (CP-4's capital-structure section).** It is drawn on the Structure card as its
+  written table: fixed layout, nothing added. The end-batch docs pass records it.
+- **C-R16 (C-S7-5 and §1.9.6 item 4).** §1.9.6 item 4 governs a missing cell in a row that is
+  drawn ("–" with the gap icon). C-S7-5 governs a whole capital-structure row whose figures
+  are all Not supplied: the row is omitted. No §1.9 edit.
+
+S7 Phase B refinements (coordinator, 2026-12-02):
+
+- **C-S7-1.** `enterprise value date` is added. EV and equity are written only as a source
+  states them. Each class's share of EV may be worked out by CP-1 (module analysis) from a
+  stated EV and the facility amount, both named in Basis. One set, at the latest End date.
+- **C-S7-2.** The corrected `_t44` is gated by the CP-1B pin `Period columns contract G28 v1`.
+- **C-S7-3.** CP-2G: one instruction sentence only (flows on the fiscal-year column; balances
+  may sit at a quarter end); chips FY; an LTM flow base is unreachable (CP-1 never heads a
+  statement column with LTM). It completes C-P2.
+- **C-S7-4.** `INSTRUCTION_BUDGET` may rise for pathways carrying CP-1, CP-1B and CP-2G,
+  provided no pathway's per-run estimate exceeds its `AGENTS.md` cap. S7 reports each estimate
+  against its cap; otherwise it stops.
+- **C-S7-5.** The proof CP-1's capital-structure rows are all Not supplied (D6). A
+  capital-structure row written Not supplied is not drawn (G-13); this replaces C-O9's
+  "empty rule until written" for those rows. The gap stays in the trace and in Evidence.
+
 ## The `AGENTS.md` change this needs (for the owner to approve)
 
 Three changes. The wording is the recording session's. `AGENTS.md` is 194 lines and
@@ -564,17 +866,24 @@ Three changes. The wording is the recording session's. `AGENTS.md` is 194 lines 
    (`03-plan.md` §6 step 4); `grep -n 'RV book workbook as saved' AGENTS.md` shows whether it
    is in. The same clause of `AGENTS.md` also carries the period-group, composite-rating and
    fitted-line permissions, which change 1 neither names nor removes.
-2. The reader bullet says the Deliverables page "is tiles only (a file download, or a purpose
+2. The reader bullet said the Deliverables page "is tiles only (a file download, or a purpose
    report opened in the print dialog) and shows no contents of the files". Proposed replacement:
    "is tiles and the Thesis composer: the analyst's own thesis text and a preview of the Credit
    Snapshot filled from the run; other files are downloads and their contents are not shown".
-   The completion bullet's "(tiles only, no contents shown)" changes to match.
-3. The Excel bullet allows "exactly one generated workbook", the Credit Snapshot. It stands if
-   the Thesis export is that workbook (O-21). A PDF export of it needs the owner's word, because
-   R3 of the 2026-11-25 ruling dropped the Credit Snapshot PDF.
+   The completion bullet's "(tiles only, no contents shown)" changes to match. **Approved
+   (owner, 2026-12-02; O-21)** and applied by the lead coordinator as `248a3dc7c`, worded: "tiles
+   (a file download, or a purpose report opened in the print dialog) and the Thesis composer:
+   the analyst's own thesis text and a preview of the Credit Snapshot filled from the run;
+   other files' contents are not shown. The Thesis export is the Credit Snapshot workbook, not
+   a second workbook." The print-dialog clause was kept so that no existing permission is
+   lost. The completion bullet reads "(tiles and the Thesis composer; no other file's contents
+   shown)".
+3. The Excel bullet allows "exactly one generated workbook", the Credit Snapshot. **It stands
+   (owner, 2026-12-02; O-21):** the Thesis export is that workbook. No PDF file is approved: R3
+   of the 2026-11-25 ruling stands, and a PDF is the purpose report opened in the print dialog.
 
-Change 1 is approved (item 1). Changes 2 and 3 are not approved and are not applied; they
-wait for the work-PC phase.
+Changes 1 and 2 are approved and in `AGENTS.md`. Change 3 needed no edit. The applied wording
+of change 2 differs from the proposed wording as item 2 shows.
 
 ## Evidence scope
 
@@ -591,4 +900,25 @@ S7 pages were fetched on 2026-12-01, `declared-inputs-21st.md`; none showed sour
 props; the gauge page returned 404 and the work-PC pages were not fetched) and the licences
 shown there as "unknown" or "no-license"; whether
 the tracked Northbridge run shows each acceptance value as written (no browser was run); the
-order in which the owner made G-4 and the lead-less prose ruling.
+order in which the owner made G-4 and the lead-less prose ruling. For the revision of
+2026-12-02: the owner's card answers (O-4, O-8, the grid's export name, S3 M1, S4's inherited
+Medium) were copied from the lead coordinator's record and not seen; the choices on PR 298's
+deferred items were relayed by the PR manager; `docs/rulings/2026-12-01-forecast-grid-default-view.md`
+is on neither `main` (`d6a990e25`) nor `design/base` (it is in open PR 312); S3's regex fix and
+S4's caps were not read or run. For the coordinator rulings of 2026-12-02: the owner's `/goal`
+was copied from the lead coordinator's rulings file and not seen in the owner's session; the
+rulings are recorded as given and none was tested; S4's, S2's and S7's reports, the builds the
+rulings call "as built" (`TabMapping`, `useRowWindow`, the peer-layout text, the instrument-key
+mapping), the contrast figures behind C-O19 and the corrected key values of C-S4-3 and C-S2-13
+were not read or run; that Financial foundation's "secured leverage" is the measure G-19 and
+G-24 call "Senior lev"; the focus ring's 3:1 in any theme (S1's check, not run); the two
+period checks C-P2 names (the functions were found by name, not read); the briefs still
+carry the text these rulings change. For the owner's ruling on O-21 and the 800-line cap: the
+owner's words were relayed by the lead coordinator and not seen; `AGENTS.md` was read at
+`248a3dc7c` and holds the wording quoted. For C-R1 to C-R9: the restated `/goal` was not seen;
+which capital-structure figures Legal & covenants itself writes; that secured leverage is
+the house's senior leverage measure (C-R5, as given); the landing log's D-2 row and the
+messages to sessions (C-R9) were not read. For C-R10 to C-R13: CP-4's and CP-1's handoffs and
+S4's report were not read; the rulings are recorded as given. For C-R14, C-R15 and C-S7-1 to
+C-S7-5: S7's report, `_check_flow_period`, `_t44`, the CP-1B pin, `INSTRUCTION_BUDGET` and the
+per-run estimates against their caps were not read or run.

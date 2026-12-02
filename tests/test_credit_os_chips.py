@@ -28,6 +28,7 @@ from deploy_workflow.credit_os.store import workspace_store
 from deploy_workflow.credit_os_catalogue import catalogue
 from deploy_workflow.credit_os_chips import (
     chips,
+    basis_locators,
     chips_for_output,
     inventory,
     inventory_alternates,
@@ -1184,3 +1185,37 @@ def test_a_row_citing_only_not_supplied_says_so_once_and_keeps_it_beside_nothing
     real = ("Not supplied: x", f"{TDG_10K}, page 71")
     kept = chips_for_output(run, "x/CP-0.md", "CP-0", real_table(["a", "b"], real), inv)
     assert [c["kind"] for c in kept["x/CP-0.md:4"]] == ["issuer_page"]
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        "Cross-run trajectory (2024-09-30, earnings_update)",
+        "Cross-run trajectory (2024-12-31, credit_snapshot), entry 2 of 2",
+    ],
+)
+def test_cp8_dated_trajectory_basis_is_recognised(item):
+    assert basis_locators(f"Basis: {item}.", {}, "CP-8") == []
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        "Cross-run trajectory (2024-13-45, credit_snapshot)",
+        "Cross-run trajectory (2024-12-31)",
+        "Cross-run trajectory (2024-12-31, Credit Snapshot)",
+        "Cross-run trajectory (2024-12-31, credit_snapshot), entry 3 of 2",
+        "Cross-run trajectory (2024-12-31, credit_snapshot), entry 0 of 2",
+        "Cross-run trajectory (2024-12-31, credit_snapshot), entry x",
+        "Cross-run trajectory something",
+    ],
+)
+def test_cp8_malformed_trajectory_basis_stays_a_gap(item):
+    (got,) = basis_locators(f"Basis: {item}.", {}, "CP-8")
+    assert got["kind"] == "gap" and got["label"] == "Basis item not recognised"
+
+
+def test_a_dated_trajectory_item_is_not_recognised_outside_cp8():
+    line = "Basis: Cross-run trajectory (2024-12-31, credit_snapshot)."
+    (got,) = basis_locators(line, {}, "CP-2D")
+    assert got["label"] == "Basis item not recognised"

@@ -408,10 +408,11 @@ def test_the_summary_says_whether_cp8_will_run_and_against_which_earlier_run(lay
         "pathway": "covenant_refinancing",
     }
     assert second["digest"] == submissions.bound(
-        digest(layout, sid, answers_for(tmp_path)), "prior-1"
+        digest(layout, sid, answers_for(tmp_path)), second["prior_choice"]
     )
     assert second["digest"] != first["digest"]
-    assert submissions.issued_prior(layout, sid) == "prior-1"
+    assert second["prior_choice"].startswith("history:")
+    assert submissions.issued_prior(layout, sid) == second["prior_choice"]
     assert submissions.issued(layout, sid) == second["digest"]
     assert sorted(p.name for p in (layout.engine / "runs").iterdir()) == ["prior-1"]
 

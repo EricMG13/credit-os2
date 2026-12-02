@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConnectedApp } from "../pages/connected/ConnectedApp";
 import { AdminConsole } from "./AdminConsole";
@@ -106,17 +106,20 @@ describe("LandingPage", () => {
 });
 
 describe("NotificationsBell", () => {
-  it("stays hidden in read-only mode and loads /connected/activity only on open", async () => {
+  it("stays hidden in read-only mode and reads /connected/activity on mount, then lists it on open", async () => {
     const { container } = render(<NotificationsBell readOnly signal />);
     expect(container).toBeEmptyDOMElement();
 
     const fetchMock = stubRoutes({
       "/connected/activity": () => Response.json(SAMPLE_ACTIVITY),
     });
-    render(<NotificationsBell readOnly={false} signal />);
-    expect(fetchMock).not.toHaveBeenCalled();
+    render(<NotificationsBell readOnly={false} signal watch />);
+    // R17-32: the closed bell reads the unread count on mount, so it is not read on open alone.
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith("/connected/activity", expect.anything());
+    });
 
-    fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
     const dialog = await screen.findByRole("dialog", { name: "Notifications" });
     expect(await within(dialog).findByRole("link", { name: "Northbridge Holdco" })).toHaveAttribute(
       "href",
@@ -151,6 +154,127 @@ describe("NotificationsBell", () => {
     expect(saved).toBeTruthy();
     expect(Number.isNaN(Date.parse(saved ?? ""))).toBe(false);
     expect(within(dialog).queryByLabelText("Unread")).toBeNull();
+  });
+});
+
+const SCREEN_NOTES = {
+  unread: 1,
+  notifications: [
+    {
+      id: 7,
+      screenId: "s1",
+      screenName: "Leverage watch",
+      kind: "left",
+      issuer: "northbridge",
+      issuerName: "Northbridge Holdco",
+      message: "Northbridge Holdco left Leverage watch",
+      at: "2026-11-28T09:55:00Z",
+      read: false,
+    },
+    {
+      id: 6,
+      screenId: "s1",
+      screenName: "Leverage watch",
+      kind: "level",
+      issuer: "harbour",
+      issuerName: "Harbour Midco",
+      message: "interest cover 1.95x, crossed below 2.00x",
+      at: "2026-11-27T09:55:00Z",
+      read: true,
+    },
+  ],
+};
+
+describe("NotificationsBell screen notifications", () => {
+  it("lists the account's screen notifications and marks them read on the server", async () => {
+    const posted: unknown[] = [];
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = typeof input === "string" ? input : input instanceof URL ? input.pathname : "";
+      if (path === "/connected/activity") return Promise.resolve(Response.json(SAMPLE_ACTIVITY));
+      if (path === "/connected/notifications") return Promise.resolve(Response.json(SCREEN_NOTES));
+      if (path === "/connected/notifications/read") {
+        posted.push(JSON.parse(typeof init?.body === "string" ? init.body : "null"));
+        return Promise.resolve(Response.json({ marked: 1 }));
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<NotificationsBell readOnly={false} signal={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    const dialog = await screen.findByRole("dialog", { name: "Notifications" });
+    const section = await within(dialog).findByRole("region", { name: "Screen notifications" });
+    expect(within(section).getByText("Northbridge Holdco left Leverage watch")).toBeVisible();
+    // R17-36: a level crossing names the issuer, the figure and the level; each links to Coverage.
+    expect(
+      within(section).getByRole("link", {
+        name: "Harbour Midco: interest cover 1.95x, crossed below 2.00x",
+      }),
+    ).toHaveAttribute("href", "/coverage?issuer=harbour");
+    expect(
+      within(section).getByRole("link", { name: "Northbridge Holdco left Leverage watch" }),
+    ).toHaveAttribute("href", "/coverage?issuer=northbridge");
+    // R17-36: the meta line is the time only, with no kind word and no screen name repeated.
+    const first = within(section).getByRole("link", { name: /Northbridge Holdco left/ });
+    expect(first.closest("li")).toHaveTextContent(
+      "Northbridge Holdco left Leverage watch28 Nov 2026, 09:55 UTC",
+    );
+    // One of the two is unread on the server.
+    expect(within(section).getAllByLabelText("Unread")).toHaveLength(1);
+    // Run activity is still there beside it.
+    expect(within(dialog).getByRole("link", { name: "Northbridge Holdco" })).toBeVisible();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Mark all read" }));
+    await waitFor(() => {
+      expect(within(section).queryByLabelText("Unread")).toBeNull();
+    });
+    // Only the notification the list showed unread (id 7) is posted, never {all: true}.
+    expect(posted).toEqual([{ ids: [7] }]);
+  });
+
+  it("moves the run read marker only when run activity loaded", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    window.localStorage.removeItem("credit-os:notifications-read-at");
+    stubRoutes({
+      "/connected/activity": () => Response.json({ error: "boom" }, { status: 500 }),
+      "/connected/notifications": () => Response.json(SCREEN_NOTES),
+      "/connected/notifications/read": () => Response.json({ marked: 1 }),
+    });
+    render(<NotificationsBell readOnly={false} signal={false} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Notifications" });
+    const section = await within(dialog).findByRole("region", { name: "Screen notifications" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Mark all read" }));
+    await waitFor(() => {
+      expect(within(section).queryByLabelText("Unread")).toBeNull();
+    });
+    expect(window.localStorage.getItem("credit-os:notifications-read-at")).toBeNull();
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it("says so when the notifications cannot be read, and hides the list when signed out", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    stubRoutes({
+      "/connected/activity": () => Response.json(SAMPLE_ACTIVITY),
+      "/connected/notifications": () => Response.json({ error: "boom" }, { status: 500 }),
+    });
+    render(<NotificationsBell readOnly={false} signal={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    const dialog = await screen.findByRole("dialog", { name: "Notifications" });
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Could not load screen notifications.",
+    );
+    expect(warn).toHaveBeenCalled();
+    cleanup();
+    stubRoutes({
+      "/connected/activity": () => Response.json(SAMPLE_ACTIVITY),
+      "/connected/notifications": () => Response.json({ error: "Sign in first." }, { status: 401 }),
+    });
+    render(<NotificationsBell readOnly={false} signal={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    const second = await screen.findByRole("dialog", { name: "Notifications" });
+    await within(second).findByRole("link", { name: "Northbridge Holdco" });
+    expect(within(second).queryByRole("alert")).toBeNull();
+    expect(within(second).queryByRole("region", { name: "Screen notifications" })).toBeNull();
   });
 });
 

@@ -715,7 +715,7 @@ def test_an_approval_that_named_no_earlier_run_is_a_first_run_whatever_is_listed
     )
     assert first.prior is None
     assert "CP-8" not in first.ordered
-    assert first.plan.changes_note == f"changes: {FIRST_RUN}"
+    assert first.plan.changes_note == "changes: not compared: comparison disabled"
 
 
 def test_a_named_run_that_is_no_longer_available_goes_without_cp8_and_says_so(tmp_path):
@@ -760,7 +760,7 @@ def test_the_launcher_takes_the_prior_flag_and_runs_as_it_names(tmp_path, capsys
         return capsys.readouterr().out
 
     assert "CP-8 compares with the credit_snapshot run as of 2024-09-30" in launch("a", "older")
-    assert f"Changes:  {FIRST_RUN}" in launch("b", "none")
+    assert "Changes:  not compared: comparison disabled" in launch("b", "none")
 
 
 def test_the_selection_is_recorded_for_a_run_and_left_out_of_an_older_manifest(tmp_path):
@@ -2051,6 +2051,14 @@ def cp8_answer(context: dict) -> str:
         "Lead: Leverage fell from 4.20x to 2.80x",
         "Leverage fell from 4.20x to 2.80x because a new period was reported.",
         "",
+        "### Cross-run trajectory & summary",
+        "",
+        "Credit metrics constrained creditors' flexibility.",
+        f"Basis: Cross-run trajectory (2024-12-31, {context['run']['pathway']})",
+        "",
+        "The newer figures improve the credit view.",
+        f"Basis: Cross-run trajectory ({AS_OF}, {context['run']['pathway']})",
+        "",
         "### Contrary evidence and what would change the view",
         "",
         "Lead: Weaker cash would change the view",
@@ -2164,7 +2172,18 @@ def run_with_prior(tmp_path: Path) -> tuple[Path, Path, list[str]]:
 @pytest.mark.usefixtures("provider")
 def test_a_run_with_a_prior_run_gives_cp8_alone_the_earlier_handoffs_and_delivers_the_pack(
     tmp_path,
+    monkeypatch,
 ):
+    from deploy_workflow.model import handoff as live
+
+    charged_sizes = []
+    reserve = live.handoff_reservation_usd
+
+    def priced(config, size, output):
+        charged_sizes.append(size)
+        return reserve(config, size, output)
+
+    monkeypatch.setattr(live, "handoff_reservation_usd", priced)
     workspace, out, argv = run_with_prior(tmp_path)
     assert main(argv) == 0
     assert tuple(c[0] for c in provider.calls) == (*SNAPSHOT_MODULES, "CP-8")
@@ -2187,6 +2206,17 @@ def test_a_run_with_a_prior_run_gives_cp8_alone_the_earlier_handoffs_and_deliver
         (receipt.parent / "changes.json").read_bytes()
     )
     assert (out / "inputs" / sha((receipt.parent / "changes.json").read_bytes())).is_file()
+    first_requests = (out / "live/modules").glob("*/0.request.json")
+    cp8_first = next(
+        p
+        for p in first_requests
+        if b'"CP-8"' in p.read_bytes().replace(b'\\"', b'"')
+        and b"Cross-run trajectory & summary" in p.read_bytes()
+    )
+    assert (
+        len(cp8_first.read_bytes()) + len((receipt.parent / "changes.json").read_bytes())
+        in charged_sizes
+    )
     found = measures_of(pack)
     assert (found["leverage"]["difference"], found["net_leverage"]["difference"]) == (
         "-1.40",
@@ -2309,13 +2339,13 @@ def test_a_pack_that_cannot_be_built_delivers_without_cp8(tmp_path, capsys, monk
     """The pack builder is made to fail as it does on a handoff text it cannot read."""
     _, out, argv = run_with_prior(tmp_path)
 
-    def builder(prior, as_of, pathway, selection):
+    def builder(prior, run, selection, pins, overflow):
         def build(sources, handoffs):
             raise ValueError("a handoff is not readable")
 
         return build
 
-    monkeypatch.setattr("deploy_workflow.owners.cpos.pack_builder", builder)
+    monkeypatch.setattr("deploy_workflow.owners.cpos.comparison_builder", builder)
     assert main(argv) == 0
     assert "CP-8" not in {c[0] for c in provider.calls}
     completed = json.loads(next(out.glob("completed-*.json")).read_text())

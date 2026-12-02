@@ -16,7 +16,9 @@ Where its remaining prose disagrees with this file, this file wins.
 `docs/rulings/2026-11-30-redo-review.md` replaces the lines of this file listed in its table
 "What it replaces", and
 `docs/superpowers/specs/2026-11-30-redo-redesign.md` is the design in force for what it covers.
-Until each screen is rebuilt under the plan, the lines below describe what is built. In short:
+Until each screen is rebuilt under the plan, the lines below describe what is built, except the
+Shell line and the depth rule in the Shape line under "Tokens": both are rules, not all built
+yet. In short:
 
 - **Shell:** a left panel that collapses and a slim top bar, not one top bar of areas.
 - **Form:** a donut is allowed for the parts of one whole in one period; the "Not: Pie or donut"
@@ -25,14 +27,20 @@ Until each screen is rebuilt under the plan, the lines below describe what is bu
   display; changes read `YoY`, `QoQ`, `bps`. The written value is in the trace drawer.
 - **Gaps and basis:** a missing value is `–`; explanation, limitation and basis are in the source
   pane, signalled by the icon's four states, not inline.
-- **Colour:** blue and red for qualitative opposites and, in models and Forecast, for the sign
-  of a figure; green and red for a number that moved elsewhere; a warm and a hot tint for credit
-  metrics; red on the source icon for a gap.
+- **Colour:** blue and red for qualitative opposites; in models and Forecast a positive figure is
+  `pastel-blue-ink` and a negative figure red (O-25 revised, owner via lead coordinator, 2026-12-02); green and red for a number that moved elsewhere; a warm and a hot dot beside the
+  figure (G-3), never a tint; red on the source icon for a gap.
 - **Type and spacing:** figures in the text face with tabular numerals, not Geist Mono; the
   spacing standard of the specification's §1.4.
 - **Motion:** one draw-in when a figure first appears, none under reduced motion, beside the
   live-run motion below.
 - **Layout:** each module page has fixed slots whatever its handoff holds.
+
+The design grill (owner, 2026-12-01) amends that ruling and that specification:
+`docs/superpowers/design-grill/01-ruling-design-grill.md` (G-1 to G-31), with the specification's
+text changes in `docs/superpowers/design-grill/02-spec-amendments.md`. In this file it changes
+"Component sources" (G-2), "Tokens" (G-27 themes and pastel set; G-18 small text), and the
+Figures, Shape and Shell lines under "Tokens" (G-10, G-27, G-18).
 
 ## What carries over
 
@@ -143,11 +151,78 @@ satisfy the content security policy.
 | Overview composition | React Bits Pro bento grid; shadcnblocks bento |
 | Module and run pipeline | React Bits Pro pipeline |
 | Dates and run history | shadcnblocks timeline |
+| The components named in the owner's design notes (G-2; owner, 2026-12-01) | 21st.dev, limited to the 43 pages listed under "21st.dev pages" below: re-style to tokens, read the licence, decision record for any new package |
+
+### 21st.dev pages (G-2)
+
+G-2 of `docs/superpowers/design-grill/01-ruling-design-grill.md` adds 21st.dev to the sources,
+limited to the components named in the owner's design notes. The notes are not in the
+repository. The table is the union of their two committed copies, each URL once: the Pages table
+of `docs/superpowers/design-grill/declared-inputs-21st.md` (fetched 2026-12-01; the licence is
+the one the page showed) and the list in `docs/superpowers/design-grill/briefs/WP-work-pc.md`
+(work-PC pages, not fetched; licence not read). No other 21st.dev page is a source.
+
+- Each component is re-styled to the tokens of this file; its licence is read before use; a new
+  package needs a decision record.
+- `@base-ui/react` and every other dependency a page lists is not added.
+- The "For" column is the coordinator's reading for the fetched pages and the brief's grouping
+  for the work-PC pages; each session's brief stays the authority for where a component is used. The
+  rules of use are in those two files: no 21st.dev code is copied; a page whose licence shows
+  "unknown" or "no-license", or could not be read, is used for its look only, and the PR body
+  names the URL and the licence as shown; a work-PC page is read live and its licence checked
+  before use.
+
+| URL | For | Licence as shown |
+|---|---|---|
+| `https://21st.dev/@aadixc0de/components/keyboard-shortcuts` | S1 search (G-31) | mit |
+| `https://21st.dev/@amankaushik481/components/treemap-chart` | S6 later chart | MIT |
+| `https://21st.dev/@andrewlu0/components/filters` | S6 filters (G-24) | mit |
+| `https://21st.dev/@anubra266/components/tabs-component` | S2 page tabs (G-10) | unknown |
+| `https://21st.dev/@arihantcodes_1f7b8c4d/components/status-badge` | S3 status badge (G-17) | unknown |
+| `https://21st.dev/@balick/components/segmented-control` | S2 card toggle (G-10) | MIT |
+| `https://21st.dev/@designali-in/components/gauge/gauge` | S2 gauge (G-9) | not available (the page returned 404) |
+| `https://21st.dev/@educalvolpz/components/ai-tool-call` | S2 findings icon (G-4) | mit |
+| `https://21st.dev/@ephraimduncan/components/stats-cards-with-links` | S2 metric tile (G-15) | unknown |
+| `https://21st.dev/@hero_ui/components/heroui-table` | S2 table shape (G-11, G-31) | mit |
+| `https://21st.dev/@jolbol1/components/select` | S2 select (G-31) | mit |
+| `https://21st.dev/@nyxbui/components/timeline` | S2 timeline (G-31) | mit |
+| `https://21st.dev/@paceui/components/tanstack-charts-bump-ranking` | reference only | no-license |
+| `https://21st.dev/@paceui/components/tanstack-charts-force-directed-network` | S6 later chart | MIT |
+| `https://21st.dev/@paceui/components/tanstack-charts-parallel-coordinates` | S6 chart (G-24) | no-license |
+| `https://21st.dev/@paceui/components/tanstack-charts-pinned-nested-chart-tooltip` | S6 tooltip (G-24) | no-license |
+| `https://21st.dev/@ravikatiyar162/components/stats-widget` | reference | unknown |
+| `https://21st.dev/@ruixen.ui/components/flexi-filter-table` | S5 filters | unknown |
+| `https://21st.dev/@sean0205/components/navigation-menu` | S3 jump menu (G-31) | mit |
+| `https://21st.dev/@sean0205/components/statistics-card-2` | reference | mit |
+| `https://21st.dev/@sean0205/components/toggle-group-1/size` | S2 period/case chips (G-10, G-28) | mit |
+| `https://21st.dev/@serafimcloud/components/badge-delta` | S2 delta badge (G-7) | mit |
+| `https://21st.dev/@shadcnspace/components/apple-dock` | S2 source icon look (G-31) | unknown |
+| `https://21st.dev/@shadcnspace/components/statistics-02` | reference | MIT |
+| `https://21st.dev/@starc007/components/bump-chart` | reference | MIT |
+| `https://21st.dev/@wensity/components/data-table` | reference | mit |
+| `https://21st.dev/community/icons?icon=1912e0b9-9315-4d45-ac87-c1f564069654` | S2 diamond icon (G-8, G-18) | per set, not shown for this icon |
+| `https://21st.dev/@vamsiy78/components/animated-beam` | Work PC: landing and login (the module pipeline) | not read |
+| `https://21st.dev/@abushaidislam7/components/animated-beam-integration` | Work PC: landing and login | not read |
+| `https://21st.dev/@wrapcoders/components/data-connector-showcase` | Work PC: landing and login | not read |
+| `https://21st.dev/@designali-in/components/gradient-wave` | Work PC: landing and login | not read |
+| `https://21st.dev/@carolinaraulino/components/grid-pulse` | Work PC: landing and login | not read |
+| `https://21st.dev/@ravikatiyar162/components/floating-icons-hero-section` | Work PC: landing and login | not read |
+| `https://21st.dev/@clevision/components/provably` | Work PC: landing and login | not read |
+| `https://21st.dev/@jatin-yadav05/components/premium-verification-widget` | Work PC: landing and login (a how-it-works intro) | not read |
+| `https://21st.dev/@preetsuthar17/components/messaging-people-list` | Work PC: Signal | not read |
+| `https://21st.dev/@kokonutd/components/use-tags` | Work PC: Signal | not read |
+| `https://21st.dev/@ephraimduncan/components/onboarding-05` | Work PC: Signal | not read |
+| `https://21st.dev/@clevision/components/shadcn-studio-timeline-component-05` | Work PC: Signal | not read |
+| `https://21st.dev/@sean0205/components/c-input-group-32` | Work PC: Signal | not read |
+| `https://21st.dev/@serafimcloud/components/alert-badge` | Work PC: Signal | not read |
+| `https://21st.dev/community/bookmarks/components?preview=%2F%40wrapcoders%2Fcomponents%2Fcreator-community-arc` | Work PC: Signal | not read |
+| `https://21st.dev/@isaiahbjork/components/spark-table` | Work PC: marked "unclear" by the owner; used only if the stage 5 spec names a place for it | not read |
 
 ## Direction (owner, 2026-11-24)
 
 "B for overview and overall look and card shape and layout, but not in dark. C for modules and
-forecast + colours." Of the three candidates (A · Brief, B · Signal, C · Desk):
+forecast + colours." ("but not in dark" is amended by G-27: the app has Light, Dark and Dim
+themes; see "Tokens".) Of the three candidates (A · Brief, B · Signal, C · Desk):
 
 - **Look, shell, card shape, layout: B, in a light theme.** Top-bar shell with a centred command
   field; a 12-column bento where tile area encodes importance and each tile states one fact
@@ -197,29 +272,48 @@ tests parse them.
 | Undrawn committed facilities, committed resources | higher |
 | Revenue, adjusted EBITDA | higher |
 | Covenant and trigger headroom | higher |
+| EBITDA margin (O-10, owner via lead coordinator, 2026-12-02) | higher |
+| Added interest from a rate shock (O-10, owner via lead coordinator, 2026-12-02) | lower |
 | Cash (owner, 2026-11-27, answering the colour session's question card: "Keep cash neutral", holding the 2026-11-16 rule that cash carries no judgement); debt maturing; yield; any measure not listed; a negative multiple | no direction: never coloured better or worse |
 
 ## Tokens
 
-Light theme only. Implemented in `web/src/styles/theme.css` under the existing token names, so
-every screen takes the new values. The per-token register that tests parse is
-`docs/design/design-system.md` (tables only; its prose describes the previous design and is
-superseded by this file).
+Three themes (G-27; owner, 2026-12-01): Light, Dark and Dim. Dim is a warm mid-grey ground with
+off-white text and muted pastels. The default follows the system (`prefers-color-scheme` gives
+Light or Dark; Dim is chosen only by the user). The switch is in the account menu (System,
+Light, Dark, Dim). The choice is kept per browser in `localStorage` under `credit-os:theme`
+(`system`, `light`, `dark` or `dim`; absent means `system`) and is applied as
+`data-theme="light|dark|dim"` on `<html>` before the page first draws
+(`web/public/assets/theme-init.js`). The printable report paper stays Light in every theme.
 
-| Role | Token | Value |
+Implemented in `web/src/styles/theme.css` under the existing token names, so every screen takes
+the values of the theme in force: Light in `@theme`, Dark and Dim in `:root[data-theme="dark"]`
+and `:root[data-theme="dim"]`. The per-token register that tests parse is
+`docs/design/design-system.md` (tables only; its prose describes the previous design and is
+superseded by this file). Its "Theme values" table holds the Light, Dark and Dim value of every
+themed token; the tables below give the Light values only. Every Dark and Dim value, every
+pastel value, the depth values under "Shape", the bento sizes and the Light values of
+`text-tertiary`, `text-small-strong` and `text-disabled` are **approved** (O-19, 2026-12-02), as
+built. Dark and Dim chart series are raised to at least 3:1 against `surface-card` (WCAG 1.4.11);
+Light is unchanged. The values live in the register's "Theme values" table.
+
+| Role | Token | Light value |
 |---|---|---|
 | Page ground | `surface-canvas` | `#FAFAFA` |
 | Tile surface | `surface-card` | `#FFFFFF` |
 | Well, inset surface | `surface-subtle` | `#F4F4F5` |
 | Selected, accent tint | `surface-selected`, `action-subtle` | `#EFF6FF` |
 | Inverse | `surface-inverse` | `#0A0A0A` |
+| Raised card | `surface-raised` | `#FFFFFF`: equal to the tile surface in Light, one step lighter than it in Dark and Dim |
 | Hairline | `border-subtle`, `border-hairline` | `#E4E4E7` |
 | Strong divider | `border-container` | `#D4D4D8` |
 | Control edge | `border-control` | `#71717A` |
 | Ink | `text-primary` | `#0A0A0A` |
 | Secondary text | `text-secondary` | `#52525B` |
-| Label text | `text-tertiary` | `#6B6B74` |
-| Disabled, connector | `text-disabled`, `connector` | `#A1A1AA` |
+| Label text | `text-tertiary` | `#27272A` |
+| Small text, 14 px and under, not disabled | `text-small-strong` | `#27272A` |
+| Disabled | `text-disabled` | `#686872` |
+| Connector | `connector` | `#A1A1AA` |
 | Accent, link, focus | `action`, `text-link`, `focus` | blue `#1D4ED8` |
 | Accent hover, pressed | `action-hover`, `action-pressed` | `#1E40AF`, `#1E3A8A` |
 | Accent tint edge | `action-subtle-hover` | `#DBEAFE` |
@@ -230,6 +324,31 @@ Blue scale (`brand-50` to `brand-950`): `#EFF6FF`, `#DBEAFE`, `#BFDBFE`, `#93C5F
 `#3B82F6`, `#2563EB`, `#1D4ED8`, `#1E40AF`, `#1E3A8A`, `#172554`. The accent, link and focus
 colour is step 700, hover 800, pressed 900, the tint 50. Owner, 2026-11-25: accent changed from
 teal to blue; no step was adjusted from the starting scale.
+
+**Pastel set** (G-27; specification §1.8, names and roles frozen in §1.9.1). One set across the
+three themes, nine roles, each a fill and an ink: `pastel-<role>-fill` and `pastel-<role>-ink`.
+The values per theme are in the register's "Theme values" table.
+
+| Role | Means | Never means |
+|---|---|---|
+| `green` | better; OW; Attractive; High confidence; Passed | a category |
+| `green-soft` | modest OW | — |
+| `grey` | no direction; MW; Fair; a source-only icon; a Minor count | — |
+| `red-soft` | modest UW | — |
+| `red` | worse; UW; Expensive; hot; a gap; Low or "Needs work" confidence; Blocked; a Critical count | — |
+| `amber` | warm; a limitation or adjustment; "Requires more work"; Unclear; Medium confidence; Restricted; a Material count | — |
+| `blue` | the supporting side of a qualitative pair; a basis note; a positive signed figure in models and Forecast; links, the focus ring and the current-tab underline (O-25 revised) | a primary action |
+| `violet`, `teal` | categories only (structure links, chart categories); approved (O-19, 2026-12-02) | better or worse |
+
+- Five existing names are aliases, so old call sites follow the themes: `trace-gap` and
+  `worse-mark` are `pastel-red-ink`, `trace-limitation` is `pastel-amber-ink`, `trace-note` is
+  `pastel-blue-ink`, `better-mark` is `pastel-green-ink`. New code uses the pastel names.
+- Every ink on its own fill, and every ink and text token on `surface-card`, `surface-raised`
+  and `surface-subtle`, holds 4.5:1 in all three themes (`web/src/styles/theme.test.ts`).
+- Signature blue (`action`, `#1D4ED8` in every theme) is for primary actions only (O-25 revised,
+  owner via lead coordinator, 2026-12-02). Links, the focus ring, the current-tab underline and
+  positive figures in models and Forecast use `pastel-blue-ink`; the focus ring keeps at least 3:1
+  against every ground in each theme.
 
 | Status | Text | Fill | Edge | Mark | Used for |
 |---|---|---|---|---|---|
@@ -268,8 +387,10 @@ Decisions the blue accent forced (2026-11-25):
   "change those greens to blue too"): the HTML Model, the Signal page and the Teams card
   positives use the same blue as the app. Chart series 5 is long-dashed (12 4).
 
-Label text is `#6B6B74`, not the mockups' `#71717A`, to hold 4.5:1
-on the well surface. Tooltip supporting text is `#D4D4D8`.
+Small text (14 px and under) is near-black (G-18; specification §1.4): it uses `text-primary` or
+`text-small-strong`, unless it is disabled, and nothing is drawn below 12 px. `text-tertiary`
+(labels, captions, column headers) has the value of `text-small-strong` in each theme, so
+existing call sites follow. Tooltip supporting text is `#D4D4D8`.
 
 - Delivered status uses blue. Where the approved direction table establishes better or worse,
   show the direction glyph and word with green `#15803D` for better or red-orange `#C2410C` for worse. Signal colour never
@@ -290,7 +411,9 @@ on the well surface. Tooltip supporting text is `#D4D4D8`.
   size (owner, 2026-11-25).
 - **Figures:** every figure head reads title, Figure | Table switch, trace control last; a tile's
   caption sits under its title, never above it. A page longer than three screens names its parts
-  once under its title (owner, 2026-11-25).
+  once under its title (owner, 2026-11-25). The Figure | Table switch takes the segmented style
+  (G-10; specification §1.7.4): 32 px tall, radius 8 px, the track `surface-subtle`, the current
+  segment `surface-card` with a hairline, no dot.
 - **Money units** (owner, 2026-11-26; `docs/rulings/2026-11-26-money-unit-symbols.md`): a money
   unit is drawn as the currency's en-US symbol, `$m`, `£m`, `€m`, `CA$m`, `¥m`, or its code where
   it has none (`CHFm`); a figure reads `$1,250m`, `CHF 300m` (a figure the page keeps as written
@@ -298,11 +421,23 @@ on the well surface. Tooltip supporting text is `#D4D4D8`.
   `USD millions` / `US$m`. Module prose ("All amounts USD millions unless stated"), Evidence and the
   trace drawer keep the written unit; the Model page keeps `US$m`.
 - **Shape:** 12-column grid, 16 px gap. Radius: tile 20 (`radius-lg`), 12 (`radius-md`), wells and
-  controls 8 (`radius-sm`), chips 6 (`radius-xs`). One-pixel hairlines. Cards carry no shadow
-  (`shadow-1` is empty); floating menus and tooltips use `shadow-2`.
-- **Shell:** one top bar — symbol, product name, areas — over the page. The current area has the
-  blue accent tint and an underline. Start run is the one primary action, in the top bar on every
-  screen except Run start and a read-only preview (owner, 2026-11-25).
+  controls 8 (`radius-sm`), chips 6 (`radius-xs`). One-pixel hairlines. Depth follows the theme
+  (G-27; specification §1.8; values approved, O-19, 2026-12-02). Light: a card carries the hairline and
+  a soft two-layer shadow, `shadow-card`
+  (`0 1px 2px rgb(0 0 0 / 0.04), 0 4px 12px rgb(0 0 0 / 0.05)`); a clickable card lifts 1 px on
+  hover with `shadow-card-hover`, and does not lift under reduced motion. Dark and Dim: no card
+  carries a shadow; a raised card uses `surface-raised`, one step lighter than `surface-card`.
+  Floating menus and tooltips use `shadow-2`. Buttons carry no shadow (G-18).
+- **Shell** (specification §2; G-18): a left panel and a slim top bar. The panel is a 56 px rail
+  with the logo symbol at its top (icon only), then icons for Coverage, Library, Signal, Runs, in
+  that order. It opens to 240 px on hover or keyboard focus, showing "Credit OS" beside the logo
+  and labels beside the icons, and can be pinned (kept per browser). At its foot: Account &
+  settings, Help, the account menu (theme: System, Light, Dark, Dim; display density; sign out)
+  and, for an admin, Admin. The current area has the blue accent tint. The top bar holds search
+  (`⌘K`), Start run and Notifications with an unread count, and no area links. Start run is the
+  one primary action, in the top bar on every screen except Run start and a read-only preview
+  (owner, 2026-11-25). The panel is one landmark, each item reachable by Tab, its open state
+  announced; the skip link still reaches the content.
 - **Motion** (owner, 2026-11-25): Motion is for live run state only: a slow dash along the path
   into a running module (and along delivered edges on a finished report), and a pulse on the
   Running mark. Under reduced motion nothing moves: the path is a solid accent line, the running

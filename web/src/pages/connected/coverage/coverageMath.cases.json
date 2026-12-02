@@ -35,7 +35,7 @@
     },
     {
       "text": "+3",
-      "expect": null
+      "expect": "3"
     },
     {
       "text": "n.m.",
@@ -249,6 +249,855 @@
       "value": "6.3",
       "of": "nine figures, middle left out of both halves",
       "expect": 3
+    }
+  ],
+  "fit": [
+    {
+      "name": "brief key: five points in bps",
+      "yUnit": "bps",
+      "points": [
+        {
+          "key": "p1",
+          "x": "1",
+          "y": "100"
+        },
+        {
+          "key": "p2",
+          "x": "2",
+          "y": "300"
+        },
+        {
+          "key": "p3",
+          "x": "3",
+          "y": "200"
+        },
+        {
+          "key": "p4",
+          "x": "4",
+          "y": "400"
+        },
+        {
+          "key": "p5",
+          "x": "5",
+          "y": "500"
+        }
+      ],
+      "expect": {
+        "count": 5,
+        "slope": "90",
+        "intercept": "30",
+        "slopeExact": "90",
+        "interceptExact": "30",
+        "r2": "0.81",
+        "distances": [
+          {
+            "key": "p1",
+            "distance": "-20",
+            "words": "20bps below line"
+          },
+          {
+            "key": "p2",
+            "distance": "90",
+            "words": "90bps above line"
+          },
+          {
+            "key": "p3",
+            "distance": "-100",
+            "words": "100bps below line"
+          },
+          {
+            "key": "p4",
+            "distance": "10",
+            "words": "10bps above line"
+          },
+          {
+            "key": "p5",
+            "distance": "20",
+            "words": "20bps above line"
+          }
+        ]
+      }
+    },
+    {
+      "name": "y in percent gives distances times 100",
+      "yUnit": "percent",
+      "points": [
+        {
+          "key": "p1",
+          "x": "1",
+          "y": "1"
+        },
+        {
+          "key": "p2",
+          "x": "2",
+          "y": "3"
+        },
+        {
+          "key": "p3",
+          "x": "3",
+          "y": "2"
+        },
+        {
+          "key": "p4",
+          "x": "4",
+          "y": "4"
+        },
+        {
+          "key": "p5",
+          "x": "5",
+          "y": "5"
+        }
+      ],
+      "expect": {
+        "count": 5,
+        "slope": "0.9",
+        "intercept": "0.3",
+        "slopeExact": "9/10",
+        "interceptExact": "3/10",
+        "r2": "0.81",
+        "distances": [
+          {
+            "key": "p1",
+            "distance": "-20",
+            "words": "20bps below line"
+          },
+          {
+            "key": "p2",
+            "distance": "90",
+            "words": "90bps above line"
+          },
+          {
+            "key": "p3",
+            "distance": "-100",
+            "words": "100bps below line"
+          },
+          {
+            "key": "p4",
+            "distance": "10",
+            "words": "10bps above line"
+          },
+          {
+            "key": "p5",
+            "distance": "20",
+            "words": "20bps above line"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a perfect line sits on the line",
+      "yUnit": "bps",
+      "points": [
+        {
+          "key": "p1",
+          "x": "1",
+          "y": "10"
+        },
+        {
+          "key": "p2",
+          "x": "2",
+          "y": "20"
+        },
+        {
+          "key": "p3",
+          "x": "3",
+          "y": "30"
+        },
+        {
+          "key": "p4",
+          "x": "4",
+          "y": "40"
+        },
+        {
+          "key": "p5",
+          "x": "5",
+          "y": "50"
+        }
+      ],
+      "expect": {
+        "count": 5,
+        "slope": "10",
+        "intercept": "0",
+        "slopeExact": "10",
+        "interceptExact": "0",
+        "r2": "1",
+        "distances": [
+          {
+            "key": "p1",
+            "distance": "0",
+            "words": "on the line"
+          },
+          {
+            "key": "p2",
+            "distance": "0",
+            "words": "on the line"
+          },
+          {
+            "key": "p3",
+            "distance": "0",
+            "words": "on the line"
+          },
+          {
+            "key": "p4",
+            "distance": "0",
+            "words": "on the line"
+          },
+          {
+            "key": "p5",
+            "distance": "0",
+            "words": "on the line"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the first four points alone give no line",
+      "yUnit": "bps",
+      "points": [
+        {
+          "key": "p1",
+          "x": "1",
+          "y": "100"
+        },
+        {
+          "key": "p2",
+          "x": "2",
+          "y": "300"
+        },
+        {
+          "key": "p3",
+          "x": "3",
+          "y": "200"
+        },
+        {
+          "key": "p4",
+          "x": "4",
+          "y": "400"
+        }
+      ],
+      "expect": null
+    },
+    {
+      "name": "every x the same gives no line",
+      "yUnit": "bps",
+      "points": [
+        {
+          "key": "p0",
+          "x": "2",
+          "y": "0"
+        },
+        {
+          "key": "p1",
+          "x": "2",
+          "y": "1"
+        },
+        {
+          "key": "p2",
+          "x": "2",
+          "y": "2"
+        },
+        {
+          "key": "p3",
+          "x": "2",
+          "y": "3"
+        },
+        {
+          "key": "p4",
+          "x": "2",
+          "y": "4"
+        }
+      ],
+      "expect": null
+    },
+    {
+      "name": "a point that is not a figure gives no line",
+      "yUnit": "bps",
+      "points": [
+        {
+          "key": "p1",
+          "x": "1",
+          "y": "100"
+        },
+        {
+          "key": "p2",
+          "x": "2",
+          "y": "300"
+        },
+        {
+          "key": "p3",
+          "x": "3",
+          "y": "200"
+        },
+        {
+          "key": "p4",
+          "x": "4",
+          "y": "400"
+        },
+        {
+          "key": "p5",
+          "x": "5",
+          "y": "n.m."
+        }
+      ],
+      "expect": null
+    }
+  ],
+  "marketGroup": [
+    {
+      "name": "brief key: three 1L USD 3-5y B rows; EUR, BB and unmatched-value rows are outside",
+      "points": [
+        {
+          "key": "a",
+          "seniority": "1L",
+          "tenor": "3 to 5 years",
+          "bucket": "B",
+          "currency": "USD",
+          "measure": "DM",
+          "value": "140"
+        },
+        {
+          "key": "b",
+          "seniority": "1L",
+          "tenor": "3 to 5 years",
+          "bucket": "B",
+          "currency": "USD",
+          "measure": "DM",
+          "value": "180"
+        },
+        {
+          "key": "c",
+          "seniority": "1L",
+          "tenor": "3 to 5 years",
+          "bucket": "B",
+          "currency": "USD",
+          "measure": "DM",
+          "value": "202"
+        },
+        {
+          "key": "eur",
+          "seniority": "1L",
+          "tenor": "3 to 5 years",
+          "bucket": "B",
+          "currency": "EUR",
+          "measure": "DM",
+          "value": "95"
+        },
+        {
+          "key": "bb",
+          "seniority": "1L",
+          "tenor": "3 to 5 years",
+          "bucket": "BB",
+          "currency": "USD",
+          "measure": "DM",
+          "value": "300"
+        },
+        {
+          "key": "none",
+          "seniority": "1L",
+          "tenor": "3 to 5 years",
+          "bucket": "B",
+          "currency": "USD",
+          "measure": "DM",
+          "value": null
+        },
+        {
+          "key": "short",
+          "seniority": "1L",
+          "tenor": "over 5 years",
+          "bucket": "B",
+          "currency": "USD",
+          "measure": "DM",
+          "value": "250"
+        }
+      ],
+      "target": {
+        "seniority": "1L",
+        "tenor": "3 to 5 years",
+        "bucket": "B",
+        "currency": "USD",
+        "measure": "DM"
+      },
+      "expect": {
+        "count": 3,
+        "median": "180",
+        "members": [
+          {
+            "key": "a",
+            "value": "140",
+            "distance": "-40"
+          },
+          {
+            "key": "b",
+            "value": "180",
+            "distance": "0"
+          },
+          {
+            "key": "c",
+            "value": "202",
+            "distance": "22"
+          }
+        ]
+      }
+    },
+    {
+      "name": "two instruments is no group",
+      "points": [
+        {
+          "key": "a",
+          "seniority": "1L",
+          "tenor": "3 to 5 years",
+          "bucket": "B",
+          "currency": "USD",
+          "measure": "DM",
+          "value": "140"
+        },
+        {
+          "key": "b",
+          "seniority": "1L",
+          "tenor": "3 to 5 years",
+          "bucket": "B",
+          "currency": "USD",
+          "measure": "DM",
+          "value": "180"
+        },
+        {
+          "key": "c",
+          "seniority": "1L",
+          "tenor": "3 to 5 years",
+          "bucket": "B",
+          "currency": "USD",
+          "measure": "DM",
+          "value": null
+        }
+      ],
+      "target": {
+        "seniority": "1L",
+        "tenor": "3 to 5 years",
+        "bucket": "B",
+        "currency": "USD",
+        "measure": "DM"
+      },
+      "expect": null
+    },
+    {
+      "name": "four instruments: median is the exact mean of the middle two",
+      "points": [
+        {
+          "key": "a",
+          "seniority": "1L",
+          "tenor": "3 to 5 years",
+          "bucket": "B",
+          "currency": "USD",
+          "measure": "DM",
+          "value": "100"
+        },
+        {
+          "key": "b",
+          "seniority": "1L",
+          "tenor": "3 to 5 years",
+          "bucket": "B",
+          "currency": "USD",
+          "measure": "DM",
+          "value": "151"
+        },
+        {
+          "key": "c",
+          "seniority": "1L",
+          "tenor": "3 to 5 years",
+          "bucket": "B",
+          "currency": "USD",
+          "measure": "DM",
+          "value": "200"
+        },
+        {
+          "key": "d",
+          "seniority": "1L",
+          "tenor": "3 to 5 years",
+          "bucket": "B",
+          "currency": "USD",
+          "measure": "DM",
+          "value": "201"
+        }
+      ],
+      "target": {
+        "seniority": "1L",
+        "tenor": "3 to 5 years",
+        "bucket": "B",
+        "currency": "USD",
+        "measure": "DM"
+      },
+      "expect": {
+        "count": 4,
+        "median": "175.5",
+        "members": [
+          {
+            "key": "a",
+            "value": "100",
+            "distance": "-75.5"
+          },
+          {
+            "key": "b",
+            "value": "151",
+            "distance": "-24.5"
+          },
+          {
+            "key": "c",
+            "value": "200",
+            "distance": "24.5"
+          },
+          {
+            "key": "d",
+            "value": "201",
+            "distance": "25.5"
+          }
+        ]
+      }
+    },
+    {
+      "name": "R15-26: 1st Lien and 1L rows with seniorityGroup 1L form one group; a row with no group falls back to its written seniority",
+      "points": [
+        {
+          "key": "a",
+          "seniority": "1st Lien",
+          "seniorityGroup": "1L",
+          "tenor": "3 to 5 years",
+          "bucket": "B",
+          "currency": "USD",
+          "measure": "DM",
+          "value": "140"
+        },
+        {
+          "key": "b",
+          "seniority": "1L",
+          "seniorityGroup": "1L",
+          "tenor": "3 to 5 years",
+          "bucket": "B",
+          "currency": "USD",
+          "measure": "DM",
+          "value": "180"
+        },
+        {
+          "key": "c",
+          "seniority": "First Lien Term Loan",
+          "seniorityGroup": "1L",
+          "tenor": "3 to 5 years",
+          "bucket": "B",
+          "currency": "USD",
+          "measure": "DM",
+          "value": "202"
+        },
+        {
+          "key": "d",
+          "seniority": "1L",
+          "tenor": "3 to 5 years",
+          "bucket": "B",
+          "currency": "USD",
+          "measure": "DM",
+          "value": "900"
+        },
+        {
+          "key": "e",
+          "seniority": "Senior",
+          "seniorityGroup": "unsecured",
+          "tenor": "3 to 5 years",
+          "bucket": "B",
+          "currency": "USD",
+          "measure": "DM",
+          "value": "500"
+        }
+      ],
+      "target": {
+        "seniority": "1st Lien",
+        "seniorityGroup": "1L",
+        "tenor": "3 to 5 years",
+        "bucket": "B",
+        "currency": "USD",
+        "measure": "DM"
+      },
+      "expect": {
+        "count": 4,
+        "median": "191",
+        "members": [
+          {
+            "key": "a",
+            "value": "140",
+            "distance": "-51"
+          },
+          {
+            "key": "b",
+            "value": "180",
+            "distance": "-11"
+          },
+          {
+            "key": "c",
+            "value": "202",
+            "distance": "11"
+          },
+          {
+            "key": "d",
+            "value": "900",
+            "distance": "709"
+          }
+        ]
+      }
+    }
+  ],
+  "tooltip": [
+    {
+      "distance": "62",
+      "count": 7,
+      "seniority": "1L",
+      "tenor": "3 to 5 years",
+      "bucket": "B",
+      "expect": "+62bps vs median of 7 (1L · 3–5y · B), computed"
+    },
+    {
+      "distance": "-40",
+      "count": 3,
+      "seniority": "1L",
+      "tenor": "3 to 5 years",
+      "bucket": "B",
+      "expect": "–40bps vs median of 3 (1L · 3–5y · B), computed"
+    },
+    {
+      "distance": "0",
+      "count": 3,
+      "seniority": "2L",
+      "tenor": "over 5 years",
+      "bucket": "BB",
+      "expect": "0bps vs median of 3 (2L · >5y · BB), computed"
+    },
+    {
+      "distance": "24.5",
+      "count": 4,
+      "seniority": "1L",
+      "tenor": "under 3 years",
+      "bucket": "B",
+      "expect": "+25bps vs median of 4 (1L · <3y · B), computed"
+    },
+    {
+      "distance": "-24.5",
+      "count": 4,
+      "seniority": "1L",
+      "tenor": "under 3 years",
+      "bucket": "B",
+      "expect": "–25bps vs median of 4 (1L · <3y · B), computed"
+    },
+    {
+      "distance": "62",
+      "count": 4,
+      "seniority": "1st Lien",
+      "seniorityGroup": "1L",
+      "tenor": "3 to 5 years",
+      "bucket": "B",
+      "expect": "+62bps vs median of 4 (1L · 3–5y · B), computed"
+    }
+  ],
+  "trend": [
+    {
+      "name": "net leverage down a year apart is better",
+      "field": "net leverage",
+      "current": {
+        "value": "4.0",
+        "period": "FY2024"
+      },
+      "earlier": {
+        "value": "4.4",
+        "period": "FY2023"
+      },
+      "expect": {
+        "apart": "year",
+        "change": "-0.4",
+        "word": "better"
+      }
+    },
+    {
+      "name": "net leverage up a quarter apart is worse",
+      "field": "net leverage",
+      "current": {
+        "value": "4.4",
+        "period": "Q3 2024"
+      },
+      "earlier": {
+        "value": "4.0",
+        "period": "Q2 2024"
+      },
+      "expect": {
+        "apart": "quarter",
+        "change": "0.4",
+        "word": "worse"
+      }
+    },
+    {
+      "name": "revenue down is worse (higher is better)",
+      "field": "revenue",
+      "current": {
+        "value": "90",
+        "period": "FY2024"
+      },
+      "earlier": {
+        "value": "100",
+        "period": "FY2023"
+      },
+      "expect": {
+        "apart": "year",
+        "change": "-10",
+        "word": "worse"
+      }
+    },
+    {
+      "name": "no change",
+      "field": "interest cover",
+      "current": {
+        "value": "3.1",
+        "period": "Q4 2024"
+      },
+      "earlier": {
+        "value": "3.10",
+        "period": "Q3 2024"
+      },
+      "expect": {
+        "apart": "quarter",
+        "change": "0",
+        "word": "no change"
+      }
+    },
+    {
+      "name": "cash has no direction: up",
+      "field": "cash",
+      "current": {
+        "value": "700",
+        "period": "FY2024"
+      },
+      "earlier": {
+        "value": "637",
+        "period": "FY2023"
+      },
+      "expect": {
+        "apart": "year",
+        "change": "63",
+        "word": "up"
+      }
+    },
+    {
+      "name": "cash has no direction: down",
+      "field": "cash",
+      "current": {
+        "value": "600",
+        "period": "FY2024"
+      },
+      "earlier": {
+        "value": "637",
+        "period": "FY2023"
+      },
+      "expect": {
+        "apart": "year",
+        "change": "-37",
+        "word": "down"
+      }
+    },
+    {
+      "name": "a negative multiple is not judged",
+      "field": "net leverage",
+      "current": {
+        "value": "-1.2",
+        "period": "FY2024"
+      },
+      "earlier": {
+        "value": "-0.8",
+        "period": "FY2023"
+      },
+      "expect": {
+        "apart": "year",
+        "change": "-0.4",
+        "word": "down"
+      }
+    },
+    {
+      "name": "a half-year against a year is not compared",
+      "field": "net leverage",
+      "current": {
+        "value": "4.0",
+        "period": "FY2024"
+      },
+      "earlier": {
+        "value": "4.4",
+        "period": "H1 2024"
+      },
+      "expect": null
+    },
+    {
+      "name": "a period with no year is not compared",
+      "field": "net leverage",
+      "current": {
+        "value": "4.0",
+        "period": "Q4"
+      },
+      "earlier": {
+        "value": "4.4",
+        "period": "FY2023"
+      },
+      "expect": null
+    },
+    {
+      "name": "FY2023 to FY2024 is a year apart whatever the end dates (52/53-week)",
+      "field": "net leverage",
+      "current": {
+        "value": "3.0",
+        "period": "FY2024"
+      },
+      "earlier": {
+        "value": "3.5",
+        "period": "FY2023"
+      },
+      "expect": {
+        "apart": "year",
+        "change": "-0.5",
+        "word": "better"
+      }
+    },
+    {
+      "name": "FY2024 against LTM Sep-24 is not compared",
+      "field": "revenue",
+      "current": {
+        "value": "110",
+        "period": "LTM Sep-24"
+      },
+      "earlier": {
+        "value": "100",
+        "period": "FY2024"
+      },
+      "expect": null
+    },
+    {
+      "name": "LTM Jun-24 to LTM Sep-24 is not compared (changePeriodLabel gives no QoQ)",
+      "field": "revenue",
+      "current": {
+        "value": "110",
+        "period": "LTM Sep-24"
+      },
+      "earlier": {
+        "value": "100",
+        "period": "LTM Jun-24"
+      },
+      "expect": null
+    },
+    {
+      "name": "LTM Sep-23 to LTM Sep-24 is a year apart",
+      "field": "revenue",
+      "current": {
+        "value": "110",
+        "period": "LTM Sep-24"
+      },
+      "earlier": {
+        "value": "100",
+        "period": "LTM Sep-23"
+      },
+      "expect": {
+        "apart": "year",
+        "change": "10",
+        "word": "better"
+      }
     }
   ]
 }

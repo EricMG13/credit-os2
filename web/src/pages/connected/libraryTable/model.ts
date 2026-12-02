@@ -1,0 +1,307 @@
+import { compareDecimal, readDecimal } from "@/utils/decimalText";
+
+/** One figure of a row, as the reply writes it. `value` is decimal text; never a number. */
+export type FigureCell = {
+  /** The catalogue metric key, for `tone` (e.g. "leverage", "net_leverage", "coverage"). */
+  key: string;
+  value: string;
+  unit: string;
+  period: string;
+  /** The same figure one year earlier; absent when the run holds none. */
+  prior?: { value: string; period: string };
+  /** `current - prior` as the reply wrote it; absent when there is no prior. */
+  change?: string;
+};
+
+export type LibraryRunEntry = {
+  id: string;
+  /** ISO 8601 date or date-time; the expanded row lists runs newest first by it. */
+  date: string;
+  pathway: string;
+  period: string;
+};
+
+export type LibraryTableRow = {
+  id: string;
+  issuer: string;
+  /** BICS Sector; "Unclassified" when the RV book does not hold the issuer (O-22 default). */
+  sectorL1: string;
+  /** BICS Industry Group; null when not held (drawn `–`). */
+  sectorL2: string | null;
+  pathway: string;
+  period: string;
+  state: string;
+  /** ISO date of the drawn report's as-of; the Report column sorts by it. */
+  asOf: string;
+  totalLev: FigureCell | null;
+  /** Financial foundation's "secured leverage"; drawn under the header "Secured lev" (O-18 revised). */
+  securedLev: FigureCell | null;
+  netLev: FigureCell | null;
+  intCover: FigureCell | null;
+  rating: string | null;
+  nextEvent: { date: string; label: string } | null;
+  runs: readonly LibraryRunEntry[];
+};
+
+export type LibrarySortColumn =
+  | "issuer"
+  | "sectorL1"
+  | "sectorL2"
+  | "report"
+  | "totalLev"
+  | "securedLev"
+  | "netLev"
+  | "intCover"
+  | "rating"
+  | "nextEvent";
+
+/** Same shape as §1.9.8 `DataTableSort`. */
+export type LibrarySort = { column: LibrarySortColumn; direction: "ascending" | "descending" };
+
+export type LibraryFilters = {
+  query: string;
+  sectorL1: string | null;
+  sectorL2: string | null;
+  pathway: string | null;
+  rating: string | null;
+  period: string | null;
+};
+
+export const NO_LIBRARY_FILTERS: LibraryFilters = {
+  query: "",
+  sectorL1: null,
+  sectorL2: null,
+  pathway: null,
+  rating: null,
+  period: null,
+};
+
+export type LibraryGroup = { l1: string; count: number; rows: readonly LibraryTableRow[] };
+
+export type LibraryDisplayRow =
+  | { kind: "group"; id: string; l1: string; count: number; collapsed: boolean }
+  | { kind: "issuer"; id: string; row: LibraryTableRow; expanded: boolean }
+  | { kind: "runs"; id: string; row: LibraryTableRow; runs: readonly LibraryRunEntry[] };
+
+const UNCLASSIFIED = "Unclassified";
+const collator = new Intl.Collator("en", { sensitivity: "base", numeric: true });
+const compareText = (a: string, b: string) => collator.compare(a, b);
+const compareIso = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * The letter scale of `signal/ai_labels.py` SCALES, each rank also carrying its Moody's grade
+ * (Aaa=AAA ... Caa3=CCC-, Ca=CC, C=C); SD and RD share one rank, D follows. Matching is exact on
+ * the trimmed, case-sensitive grade.
+ */
+const RATING_SCALE = [
+  ["AAA", "Aaa"],
+  ["AA+", "Aa1"],
+  ["AA", "Aa2"],
+  ["AA-", "Aa3"],
+  ["A+", "A1"],
+  ["A", "A2"],
+  ["A-", "A3"],
+  ["BBB+", "Baa1"],
+  ["BBB", "Baa2"],
+  ["BBB-", "Baa3"],
+  ["BB+", "Ba1"],
+  ["BB", "Ba2"],
+  ["BB-", "Ba3"],
+  ["B+", "B1"],
+  ["B", "B2"],
+  ["B-", "B3"],
+  ["CCC+", "Caa1"],
+  ["CCC", "Caa2"],
+  ["CCC-", "Caa3"],
+  ["CC", "Ca"],
+  ["C"],
+  ["SD", "RD"],
+  ["D"],
+];
+const RATING_RANK = new Map(
+  RATING_SCALE.flatMap((labels, rank) => labels.map((label) => [label, rank] as const)),
+);
+
+type Comparator = (a: LibraryTableRow, b: LibraryTableRow) => number;
+
+/** A comparator over present values, wrapped so a missing value sorts last in both directions. */
+function withMissingLast<T>(
+  pick: (row: LibraryTableRow) => T | null,
+  compare: (a: T, b: T) => number,
+  sign: 1 | -1,
+): Comparator {
+  return (a, b) => {
+    const [x, y] = [pick(a), pick(b)];
+    if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;
+    return sign * compare(x, y);
+  };
+}
+
+const figureOf = (figure: FigureCell | null) => (figure ? readDecimal(figure.value) : null);
+
+type Decimal = NonNullable<ReturnType<typeof readDecimal>>;
+
+function figureComparator(pick: (row: LibraryTableRow) => FigureCell | null, sign: 1 | -1) {
+  return withMissingLast<Decimal>((row) => figureOf(pick(row)), compareDecimal, sign);
+}
+
+/**
+ * Rank of an index rating as written (O-18: the RV book's "Moody's / S&P" text, e.g.
+ * "Caa1 / CCC+"). The text is split on "/", parts trimmed; the rank is the worse (later) rank of
+ * the recognised parts, or undefined (off-scale) when none is recognised. Display is unchanged.
+ */
+function ratingRankOf(text: string): number | undefined {
+  const ranks = text
+    .split("/")
+    .map((part) => RATING_RANK.get(part.trim()))
+    .filter((rank): rank is number => rank !== undefined);
+  return ranks.length === 0 ? undefined : Math.max(...ranks);
+}
+
+function ratingComparator(sign: 1 | -1): Comparator {
+  return withMissingLast<string>(
+    (row) => row.rating,
+    (a, b) => {
+      const [x, y] = [ratingRankOf(a), ratingRankOf(b)];
+      if (x !== undefined && y !== undefined) return sign * (x - y);
+      if (x !== undefined || y !== undefined) return x === undefined ? 1 : -1;
+      return compareText(a, b);
+    },
+    1,
+  );
+}
+
+function reportComparator(sign: 1 | -1): Comparator {
+  return withMissingLast<LibraryTableRow>(
+    (row) => row,
+    (a, b) =>
+      sign *
+      (compareIso(a.asOf, b.asOf) ||
+        compareText(a.pathway, b.pathway) ||
+        compareText(a.period, b.period)),
+    1,
+  );
+}
+
+function comparatorFor({ column, direction }: LibrarySort): Comparator {
+  const sign = direction === "ascending" ? 1 : -1;
+  switch (column) {
+    case "issuer":
+      return withMissingLast((row) => row.issuer, compareText, sign);
+    case "sectorL1":
+      return withMissingLast((row) => row.sectorL1, compareText, sign);
+    case "sectorL2":
+      return withMissingLast((row) => row.sectorL2, compareText, sign);
+    case "report":
+      return reportComparator(sign);
+    case "totalLev":
+      return figureComparator((row) => row.totalLev, sign);
+    case "securedLev":
+      return figureComparator((row) => row.securedLev, sign);
+    case "netLev":
+      return figureComparator((row) => row.netLev, sign);
+    case "intCover":
+      return figureComparator((row) => row.intCover, sign);
+    case "rating":
+      return ratingComparator(sign);
+    case "nextEvent":
+      return withMissingLast((row) => row.nextEvent?.date ?? null, compareIso, sign);
+  }
+}
+
+/** Stable (Array.prototype.sort is stable); descending negates the comparator, so ties keep input order. */
+export function sortLibraryRows(
+  rows: readonly LibraryTableRow[],
+  sort: LibrarySort | null,
+): LibraryTableRow[] {
+  const copy = [...rows];
+  return sort ? copy.sort(comparatorFor(sort)) : copy;
+}
+
+function matchesQuery(row: LibraryTableRow, query: string): boolean {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const haystack = [row.issuer, row.sectorL1, row.sectorL2, row.pathway, row.period, row.rating]
+    .filter((field): field is string => field !== null)
+    .map((field) => field.toLowerCase());
+  return words.every((word) => haystack.some((field) => field.includes(word)));
+}
+
+const isEqualOrUnset = (filter: string | null, value: string | null) =>
+  filter === null || filter === value;
+
+export function filterLibraryRows(
+  rows: readonly LibraryTableRow[],
+  filters: LibraryFilters,
+): LibraryTableRow[] {
+  return rows.filter(
+    (row) =>
+      isEqualOrUnset(filters.sectorL1, row.sectorL1) &&
+      isEqualOrUnset(filters.sectorL2, row.sectorL2) &&
+      isEqualOrUnset(filters.pathway, row.pathway) &&
+      isEqualOrUnset(filters.rating, row.rating) &&
+      isEqualOrUnset(filters.period, row.period) &&
+      matchesQuery(row, filters.query),
+  );
+}
+
+/** Collator order with "Unclassified" last. */
+const compareSector = (a: string, b: string) =>
+  Number(a === UNCLASSIFIED) - Number(b === UNCLASSIFIED) || compareText(a, b);
+
+export function groupLibraryRows(rows: readonly LibraryTableRow[]): LibraryGroup[] {
+  const byL1 = new Map<string, LibraryTableRow[]>();
+  for (const row of rows) {
+    const held = byL1.get(row.sectorL1);
+    if (held) held.push(row);
+    else byL1.set(row.sectorL1, [row]);
+  }
+  return [...byL1.entries()]
+    .sort(([a], [b]) => compareSector(a, b))
+    .map(([l1, held]) => ({ l1, count: held.length, rows: held }));
+}
+
+export function runsNewestFirst(row: LibraryTableRow): LibraryRunEntry[] {
+  return [...row.runs].sort((a, b) => compareIso(b.date, a.date));
+}
+
+function issuerRows(row: LibraryTableRow, expanded: boolean): LibraryDisplayRow[] {
+  const issuer: LibraryDisplayRow = { kind: "issuer", id: `issuer:${row.id}`, row, expanded };
+  if (!expanded) return [issuer];
+  return [issuer, { kind: "runs", id: `runs:${row.id}`, row, runs: runsNewestFirst(row) }];
+}
+
+export function libraryDisplayRows(
+  groups: readonly LibraryGroup[],
+  open: { collapsed: ReadonlySet<string>; expanded: ReadonlySet<string> },
+): LibraryDisplayRow[] {
+  return groups.flatMap((group): LibraryDisplayRow[] => {
+    const collapsed = open.collapsed.has(group.l1);
+    const head: LibraryDisplayRow = {
+      kind: "group",
+      id: `group:${group.l1}`,
+      l1: group.l1,
+      count: group.count,
+      collapsed,
+    };
+    if (collapsed) return [head];
+    return [head, ...group.rows.flatMap((row) => issuerRows(row, open.expanded.has(row.id)))];
+  });
+}
+
+function distinct(values: readonly (string | null)[], compare = compareText): string[] {
+  const present = values.filter((value): value is string => value !== null && value !== "");
+  return [...new Set(present)].sort(compare);
+}
+
+export function libraryFilterChoices(rows: readonly LibraryTableRow[]) {
+  return {
+    sectorL1: distinct(
+      rows.map((row) => row.sectorL1),
+      compareSector,
+    ),
+    sectorL2: distinct(rows.map((row) => row.sectorL2)),
+    pathway: distinct(rows.map((row) => row.pathway)),
+    rating: distinct(rows.map((row) => row.rating)),
+    period: distinct(rows.map((row) => row.period)),
+  };
+}

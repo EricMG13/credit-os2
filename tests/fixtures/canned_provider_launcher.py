@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import sys
 import tempfile
+from collections import Counter
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -110,6 +111,25 @@ def cp8_answer(context: dict, out: Path) -> str:
         *("", "## Calculations", "", "None.", "", "## Gaps", "", "None.", "", "## Next module"),
         *("", "None.", ""),
     ]
+    if history := pack.get("run_history"):
+        paragraphs = ["### Cross-run trajectory & summary", ""]
+        scopes = [f"Cross-run trajectory ({row['as_of']}, {row['pathway']})" for row in history]
+        counts = Counter(scopes)
+        seen: Counter[str] = Counter()
+        for scope, row in zip(scopes, history, strict=True):
+            seen[scope] += 1
+            basis = (
+                f"{scope}, entry {seen[scope]} of {counts[scope]}" if counts[scope] > 1 else scope
+            )
+            paragraphs.extend(
+                (
+                    row["bottom_line"] or "This pathway supplies no lead conclusion.",
+                    f"Basis: {basis}",
+                    "",
+                )
+            )
+        at = lines.index("### Contrary evidence and what would change the view")
+        lines[at:at] = paragraphs
     return "\n".join(lines)
 
 

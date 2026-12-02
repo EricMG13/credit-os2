@@ -1,0 +1,470 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 91317402..70a699f0 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,14 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-02 — Deferred #298 findings fixed on main (`claude/deferred-298-fixes`)
++
++Owner: "fix earlier PRs". The lead coordinator's overlap ruling left the limitation Lead lines, the empty Refinancing grid, notes under charts, Overview tiles and Downside notation, and Overview FCF / debt to design-grill S1–S3. The owner left the net leverage label thinning to the redesign. `_PAST_RATING` was closed as no defect: `register_table` already strips `*` and backticks, and the rest of the difference is ruled (2026-12-01 three-state rule). Ruling: `docs/rulings/2026-12-01-forecast-grid-default-view.md`. Frozen helpers untouched.
++
++- T1 Forecast grid opens on the calculated model when nothing was written; the pick is dropped on a case or run change: agent=mx-feature fix-rounds=1 gates-first-pass=y (mx-precise M1, stale pick on A→B→A; re-review PASS).
++- T4 Calendar unplaced dates, funding-gap horizon and figure, rating as-of tooltip in §1.1/§1.2 notation (written 120.5 kept in the trace drawer, probe exit 0): agent=mx-feature fix-rounds=0 gates-first-pass=y.
++- #306 GBP currency-proof browser tests follow compact money and the redesign layout (CP-3C gap reason asserted in its trace drawer; bite checks fail as expected): agent=mx-feature fix-rounds=0 gates-first-pass=y. This line is owed from #306's merge (4b3f0e9f1).
++
+ ## 2026-12-01 — Redo R16 Coverage page ledger (`claude/redo-r16-coverage-page`)
+ 
+ Synthetic and offline on R17 `5379378fc` (main merged); no issuer provider ran; USD 0. One PR for the slice although it is over the 800-line cap (owner, 2026-12-01: "One"). Reviews ran on Opus in place of Fable (owner, 2026-11-26). Merge after R17. Fix rounds are counted per review stage; R16 had two stages of three rounds each, both third rounds run from an mx-autonomous root-cause plan (raised to the owner).
+diff --git a/docs/rulings/2026-12-01-forecast-grid-default-view.md b/docs/rulings/2026-12-01-forecast-grid-default-view.md
+new file mode 100644
+index 00000000..0559d55d
+--- /dev/null
++++ b/docs/rulings/2026-12-01-forecast-grid-default-view.md
+@@ -0,0 +1,28 @@
++# The Forecast grid opens on the calculated model when nothing was written
++
++by: user
++date: 2026-12-01
++
++A decision record for the Forecast page's model grid, which has a "Model basis" toggle with two
++choices, "Written forecast" and "Calculated model". The record changes presentation only: no
++handoff, prompt, method, check, stored value or Python output changes, and no provider is called.
++
++The owner chose "Calculated if no written" for the deferred finding in PR #298: the grid opened on
++"Written forecast" even for a run whose module wrote no forecast lines, so nearly every cell read
++n.a.
++
++## What is decided
++
++- The grid opens on "Written forecast" when at least one cell in a forecast-year column of a
++  written row has a written value for the case being shown. When one case is shown, only that
++  case's columns count. When all cases are shown, a written value in any case counts. (Owner,
++  2026-12-02: "Yes, per case", answering the pre-merge review's Low.)
++- It opens on "Calculated model" when no such cell does. The reported LTM column and the
++  calculated credit-ratio rows do not count, because the grid adds them whatever the module wrote.
++- Both choices stay in the toggle, and the analyst's choice is kept until the case or the run
++  changes. When the case or the run changes, the grid chooses its opening view again under these
++  rules.
++
++The ruling in `docs/rulings/2026-11-30-redo-review.md` and the redesign spec are otherwise
++unchanged. The connected proof's retained run has written lines, so it still opens on
++"Written forecast".
+diff --git a/web/scripts/connected-proof.mjs b/web/scripts/connected-proof.mjs
+index ee307a38..79dcd49d 100644
+--- a/web/scripts/connected-proof.mjs
++++ b/web/scripts/connected-proof.mjs
+@@ -305,7 +305,7 @@ async function checkCompanyBand(report, channel) {
+   const facts = report.getByRole("list", { name: "Run facts", exact: true });
+   const chip = facts.getByRole("listitem").filter({ hasText: /^Moody's B1 · Negative$/u });
+   await chip.waitFor();
+-  assert.equal(await chip.getAttribute("title"), "Entered at run start, as of 2025-02-28");
++  assert.equal(await chip.getAttribute("title"), "Entered at run start, as of 28 Feb 2025");
+   await facts.getByText("Ratings entered at run start", { exact: true }).waitFor();
+   await facts.screenshot({ path: path.join(artifacts, `${channel}-company-band.png`) });
+ }
+@@ -1518,13 +1518,21 @@ async function checkForecastEvidence(report, artifacts, channel, page) {
+   assert.equal(await firstYear(), "$315m");
+   const cases = report.getByRole("group", { name: "Case", exact: true });
+   await cases.getByRole("button", { name: "Downside shock", exact: true }).click();
++  // A new case drops the analyst's model-basis pick; choose the calculated model again.
++  const calculated = () =>
++    basis.getByRole("button", { name: "Calculated model", exact: true }).click();
++  await calculated();
+   await cases.getByRole("button", { name: "Downside shock", exact: true, pressed: true }).waitFor();
+   await ebitdaRow.getByRole("cell", { name: "$252m", exact: true }).waitFor();
+   assert.equal(await firstYear(), "$252m");
+   assert.equal(await ebitdaRow.getByRole("cell", { name: "$315m", exact: true }).count(), 0);
+   await cases.getByRole("button", { name: "Base case", exact: true }).click();
++  // A new case drops the analyst's model-basis pick; choose the calculated model again.
++  await calculated();
+   await ebitdaRow.getByRole("cell", { name: "$315m", exact: true }).waitFor();
+   await cases.getByRole("button", { name: "All", exact: true }).click();
++  // A new case drops the analyst's model-basis pick; choose the calculated model again.
++  await calculated();
+   await report
+     .getByRole("group", { name: "Grid columns", exact: true })
+     .getByRole("button", { name: "Compare one year", exact: true })
+@@ -1537,6 +1545,8 @@ async function checkForecastEvidence(report, artifacts, channel, page) {
+   await ebitdaRow.getByRole("cell", { name: "$315m", exact: true }).waitFor();
+   await ebitdaRow.getByRole("cell", { name: "$252m", exact: true }).waitFor();
+   await cases.getByRole("button", { name: "Base case", exact: true }).click();
++  // A new case drops the analyst's model-basis pick; choose the calculated model again.
++  await calculated();
+ }
+ 
+ const periodHeads = (heads) =>
+diff --git a/web/src/pages/connected/ReportLibrary.identity.test.tsx b/web/src/pages/connected/ReportLibrary.identity.test.tsx
+index 5512f623..eca93a3d 100644
+--- a/web/src/pages/connected/ReportLibrary.identity.test.tsx
++++ b/web/src/pages/connected/ReportLibrary.identity.test.tsx
+@@ -141,8 +141,8 @@ it("draws each rating as a chip in the run facts, in order, with facility beside
+     "Moody's B1 · Stable",
+     "S&P facility B+ · Positive",
+   ]);
+-  expect(chips[0]).toHaveAttribute("title", "Entered at run start, as of 2026-09-30");
+-  expect(chips[1]).toHaveAttribute("title", "Entered at run start, as of 2026-08-15");
++  expect(chips[0]).toHaveAttribute("title", "Entered at run start, as of 30 Sep 2026");
++  expect(chips[1]).toHaveAttribute("title", "Entered at run start, as of 15 Aug 2026");
+   expect(chips[0]).toBeVisible();
+   expect(within(el).queryByText("Ratings not entered for this run")).toBeNull();
+ });
+diff --git a/web/src/pages/connected/report/Calendar.bad-date.test.tsx b/web/src/pages/connected/report/Calendar.bad-date.test.tsx
+index 16c97353..9cbf767d 100644
+--- a/web/src/pages/connected/report/Calendar.bad-date.test.tsx
++++ b/web/src/pages/connected/report/Calendar.bad-date.test.tsx
+@@ -57,7 +57,7 @@ it("plots the valid events and lists an event whose date cannot be placed with i
+   const row = within(unplaced.getByRole("row", { name: /Impossible date/ }));
+   expect(row.getByText("2025-02-30")).toBeInTheDocument();
+   expect(row.getByText("day")).toBeInTheDocument();
+-  expect(row.getByText("2024-11-07")).toBeInTheDocument();
++  expect(row.getByText("7 Nov 2024")).toBeInTheDocument();
+   expect(row.getByText("Scheduled — matures")).toBeInTheDocument();
+   expect(row.getByRole("link", { name: "Source for Impossible date · Liquidity" })).toHaveAttribute(
+     "href",
+@@ -79,7 +79,7 @@ it("lists every event when no date can be placed and does not claim none were pu
+   expect(unplaced.getByText("Impossible date")).toBeInTheDocument();
+   expect(unplaced.getByText("Coupon")).toBeInTheDocument();
+   expect(unplaced.getByText("Pending")).toBeInTheDocument();
+-  expect(unplaced.getByText("2025-07-31")).toBeInTheDocument();
++  expect(unplaced.getByText("31 Jul 2025")).toBeInTheDocument();
+   expect(unplaced.getByText("Not recorded")).toBeInTheDocument();
+ });
+ 
+diff --git a/web/src/pages/connected/report/Calendar.tsx b/web/src/pages/connected/report/Calendar.tsx
+index 10cdefca..a60901e4 100644
+--- a/web/src/pages/connected/report/Calendar.tsx
++++ b/web/src/pages/connected/report/Calendar.tsx
+@@ -487,7 +487,13 @@ function UnplacedTable({ owner, events }: { owner: string; events: UnplacedEvent
+           const name = unreadable ? UNREADABLE_ROW : shown(cells[3]);
+           const values = unreadable
+             ? ["", "", "", "", ""]
+-            : [0, 1, 2, 4, 6].map((at) => shown(cells[at]));
++            : [0, 1, 2, 4, 6].map((at) => {
++                const written = shown(cells[at]);
++                // The recorded and published dates are drawn as the placed rows draw them.
++                return (at === 0 || at === 2) && cells[at]?.trim()
++                  ? eventDateLabel(written)
++                  : written;
++              });
+           return (
+             <KitTable.Row id={id}>
+               <KitTable.Cell>{name}</KitTable.Cell>
+diff --git a/web/src/pages/connected/report/ForecastBreaks.test.tsx b/web/src/pages/connected/report/ForecastBreaks.test.tsx
+index 9a07350d..a15e0e1a 100644
+--- a/web/src/pages/connected/report/ForecastBreaks.test.tsx
++++ b/web/src/pages/connected/report/ForecastBreaks.test.tsx
+@@ -229,9 +229,9 @@ function breaks(entries: OutputEntry[], cells = [value("212"), value("295"), val
+ it("states the liquidity module's funding gap as that module's figure, with horizon, unit and trace", () => {
+   breaks([liquidity]);
+   const part = within(screen.getByRole("region", { name: "Funding gap" }));
+-  expect(part.getByText("120.5")).toBeInTheDocument();
++  expect(part.getByText("$121m")).toBeInTheDocument();
+   // Named by the module and the row's own label, never the page's own wording.
+-  expect(part.getByText("Liquidity: Funding gap · 2026-03-31 · $m")).toBeInTheDocument();
++  expect(part.getByText("Liquidity: Funding gap · 31 Mar 2026 · $m")).toBeInTheDocument();
+   expect(part.queryByText(/horizon end/)).toBeNull();
+   expect(part.getByRole("link", { name: "Source for Liquidity's Funding gap" })).toHaveAttribute(
+     "href",
+@@ -569,7 +569,7 @@ it("draws the refinancing module's stated zero as 0 and no bare dash as its hori
+   expect(part.getByText("Refinancing & LME: Funding gap · Years: 1 · $m")).toBeInTheDocument();
+   expect(part.queryByText(/ · — · /)).toBeNull();
+   const amount = part.getByText("Amount").closest("div");
+-  expect(amount).toHaveTextContent("Amount0");
++  expect(amount).toHaveTextContent("Amount$0m");
+ });
+ 
+ it("draws negative liquidity downward from y(0), zero at height 0, gap slots, offAxis after a break, and scrolls wide series", () => {
+diff --git a/web/src/pages/connected/report/ForecastBreaks.tsx b/web/src/pages/connected/report/ForecastBreaks.tsx
+index f48f67ac..1d478990 100644
+--- a/web/src/pages/connected/report/ForecastBreaks.tsx
++++ b/web/src/pages/connected/report/ForecastBreaks.tsx
+@@ -134,7 +134,7 @@ function FundingGapPart({ view, folder }: { view: ReportView; folder: string })
+                     {figure.text === NOT_STATED_IN_ROW ? (
+                       <ForecastGapChip>{figure.text}</ForecastGapChip>
+                     ) : (
+-                      <Figure className="text-h4">{figure.text}</Figure>
++                      <Figure className="text-h4">{displayNumber(figure.text, gap.unit)}</Figure>
+                     )}
+                   </dd>
+                 </div>
+diff --git a/web/src/pages/connected/report/IdentityBand.tsx b/web/src/pages/connected/report/IdentityBand.tsx
+index 080f7216..a07349cf 100644
+--- a/web/src/pages/connected/report/IdentityBand.tsx
++++ b/web/src/pages/connected/report/IdentityBand.tsx
+@@ -1,3 +1,4 @@
++import { periodLabel } from "@/utils/periodLabel";
+ import { Button } from "@/components/base/buttons/button";
+ import {
+   blocked,
+@@ -102,7 +103,9 @@ export function RatingChip({ rating, className }: { rating: CatalogueRating; cla
+   return (
+     <li
+       title={
+-        rating.date.trim() ? `Entered at run start, as of ${rating.date}` : "Entered at run start"
++        rating.date.trim()
++          ? `Entered at run start, as of ${periodLabel(rating.date.trim(), { kind: "as-of" })}`
++          : "Entered at run start"
+       }
+       className={className}
+     >
+diff --git a/web/src/pages/connected/report/forecastData.ts b/web/src/pages/connected/report/forecastData.ts
+index d8963c1b..66fb1139 100644
+--- a/web/src/pages/connected/report/forecastData.ts
++++ b/web/src/pages/connected/report/forecastData.ts
+@@ -1,6 +1,7 @@
+ import { moduleName } from "../api";
+ import { forecastCaseNames, gridOf, type Grid } from "../visuals/LegacyForecast";
+ import { orderPeriods } from "@/utils/periodOrder";
++import { periodLabel } from "@/utils/periodLabel";
+ import {
+   analyzeScenarioPeriods,
+   fiscalYear,
+@@ -533,7 +534,7 @@ export const NOT_STATED_IN_ROW = "Not stated in the row";
+ export function gapContext(gap: FundingGap) {
+   return [
+     `${gap.name}: ${gap.label}`,
+-    gap.horizon ?? "horizon not stated",
++    gap.horizon ? periodLabel(gap.horizon, { kind: "event" }) : "horizon not stated",
+     gap.unit === null ? (gap.unitInFigure ? null : "unit not stated") : unitLabel(gap.unit),
+   ]
+     .filter(Boolean)
+diff --git a/web/src/pages/connected/visuals/ForecastStatement.test.tsx b/web/src/pages/connected/visuals/ForecastStatement.test.tsx
+index ed3a3bad..2a16c7c8 100644
+--- a/web/src/pages/connected/visuals/ForecastStatement.test.tsx
++++ b/web/src/pages/connected/visuals/ForecastStatement.test.tsx
+@@ -1181,3 +1181,179 @@ it("draws the lender grid's compared year in compact notation", () => {
+   expect(yearButtons().map((button) => button.textContent)).toEqual(["FY26E", "FY27E"]);
+   expect(screen.getByRole("table", { name: "Forecast grid" })).not.toHaveTextContent("FY2026E");
+ });
++
++// Owner ruling 2026-12-01: the grid opens on the written lines only when a forecast-year cell of a
++// written row has a written value; the LTM column and the calculated ratio rows do not count.
++function openingModel(writtenCells: Record<string, unknown>[], runId = "run-a") {
++  const cols = [{ label: "FY2027E", group: "Base case", start: "2026-07-01", end: "2027-06-30" }];
++  const ltm = { label: "LTM FY2026", group: "Last twelve months" };
++  return {
++    runId,
++    cashflow: {
++      units: "GBP millions",
++      columns: [ltm, ...cols],
++      rows: [
++        {
++          id: "calc_revenue",
++          label: "Revenue",
++          band: "Revenue",
++          kind: "money",
++          total: true,
++          cells: ["90", "100"].map(value),
++        },
++        {
++          label: "Net leverage (net debt / EBITDA)",
++          band: "Credit metrics",
++          kind: "multiple",
++          cells: ["2.5", "5.75"].map(value),
++        },
++      ],
++      written: {
++        units: "GBP millions",
++        columns: cols,
++        rows: [
++          {
++            id: "revenue",
++            label: "Revenue",
++            band: "Profit and loss",
++            kind: "money",
++            total: true,
++            cells: writtenCells,
++          },
++        ],
++      },
++    },
++  };
++}
++const pressed = (name: string) => screen.getByRole("button", { name }).getAttribute("aria-pressed");
++const openingStatement = (m: ReturnType<typeof openingModel>) => (
++  <ForecastStatement model={m} caseMode="one" selectedRawGroup="Base case" />
++);
++
++it("opens on the calculated model when no forecast-year cell was written", () => {
++  render(openingStatement(openingModel([gap("Not written.")])));
++  expect(pressed("Calculated model")).toBe("true");
++  expect(pressed("Written forecast")).toBe("false");
++});
++
++it("opens on the written forecast when one forecast-year cell was written", () => {
++  render(openingStatement(openingModel([value("101")])));
++  expect(pressed("Written forecast")).toBe("true");
++  expect(pressed("Calculated model")).toBe("false");
++});
++
++it("keeps the analyst's view on a re-render and chooses again when the run changes", () => {
++  const empty = (runId: string) => openingModel([gap("Not written.")], runId);
++  const full = (runId: string) => openingModel([value("101")], runId);
++  const shown = render(openingStatement(empty("run-a")));
++  fireEvent.click(screen.getByRole("button", { name: "Written forecast" }));
++  shown.rerender(openingStatement(empty("run-a")));
++  expect(pressed("Written forecast")).toBe("true");
++
++  // A run with written values: the opening view is Written, not the analyst's earlier pick.
++  shown.rerender(openingStatement(full("run-b")));
++  expect(pressed("Written forecast")).toBe("true");
++  fireEvent.click(screen.getByRole("button", { name: "Calculated model" }));
++  shown.rerender(openingStatement(full("run-b")));
++  expect(pressed("Calculated model")).toBe("true");
++
++  // Back to a run with none: Calculated, whichever view the analyst left.
++  shown.rerender(openingStatement(empty("run-c")));
++  expect(pressed("Calculated model")).toBe("true");
++  fireEvent.click(screen.getByRole("button", { name: "Written forecast" }));
++  shown.rerender(openingStatement(full("run-d")));
++  expect(pressed("Written forecast")).toBe("true");
++  fireEvent.click(screen.getByRole("button", { name: "Calculated model" }));
++  shown.rerender(openingStatement(full("run-e")));
++  expect(pressed("Written forecast")).toBe("true");
++});
++
++// Case change: the opening view is chosen again, including on return to an earlier case.
++const noValue = () => ({ status: "na", exact: null, display: "n.a.", reason: "Not written." });
++function twoCaseModel() {
++  const cols = [
++    { label: "FY2027E", group: "Base case", start: "2026-07-01", end: "2027-06-30" },
++    { label: "FY2027E", group: "Downside case", start: "2026-07-01", end: "2027-06-30" },
++  ];
++  return {
++    runId: "run-a",
++    cashflow: {
++      units: "GBP millions",
++      columns: cols,
++      rows: [
++        {
++          label: "Revenue",
++          band: "Revenue",
++          kind: "money",
++          total: true,
++          cells: ["100", "80"].map(value),
++        },
++      ],
++      written: {
++        units: "GBP millions",
++        columns: cols,
++        rows: [
++          {
++            id: "revenue",
++            label: "Revenue",
++            band: "Profit and loss",
++            kind: "money",
++            total: true,
++            cells: [value("101"), noValue()],
++          },
++        ],
++      },
++    },
++  };
++}
++const twoCases = twoCaseModel();
++const caseView = (selectedCase: string, selectedRawGroup: string) => (
++  <ForecastStatement
++    model={twoCases}
++    caseMode="one"
++    selectedCase={selectedCase}
++    selectedRawGroup={selectedRawGroup}
++  />
++);
++
++it("a change of selectedRawGroup drops the analyst's pick", () => {
++  const shown = render(caseView("Base", "Base case"));
++  expect(pressed("Written forecast")).toBe("true");
++  fireEvent.click(screen.getByRole("button", { name: "Calculated model" }));
++  shown.rerender(caseView("Base", "Base case"));
++  expect(pressed("Calculated model")).toBe("true");
++  shown.rerender(caseView("Base", "Downside case"));
++  // Owner 2026-12-02: Downside wrote nothing, so it opens on Calculated though Base wrote lines.
++  expect(pressed("Calculated model")).toBe("true");
++});
++
++it("a change of selectedCase alone drops the analyst's pick", () => {
++  const shown = render(caseView("Base", "Base case"));
++  fireEvent.click(screen.getByRole("button", { name: "Calculated model" }));
++  shown.rerender(caseView("Base renamed", "Base case"));
++  expect(pressed("Written forecast")).toBe("true");
++});
++
++it("returning to an earlier case chooses the opening view again (A -> B -> A)", () => {
++  const shown = render(caseView("Base", "Base case"));
++  fireEvent.click(screen.getByRole("button", { name: "Calculated model" }));
++  shown.rerender(caseView("Downside", "Downside case"));
++  expect(pressed("Calculated model")).toBe("true");
++  shown.rerender(caseView("Base", "Base case"));
++  // Ruling: the case changed, so the default is recomputed; the stale pick must not return.
++  expect(pressed("Written forecast")).toBe("true");
++});
++
++it("opens a single shown case on its own written lines only", () => {
++  render(caseView("Base", "Base case"));
++  expect(pressed("Written forecast")).toBe("true");
++  cleanup();
++  render(caseView("Downside", "Downside case"));
++  expect(pressed("Calculated model")).toBe("true");
++  expect(pressed("Written forecast")).toBe("false");
++});
++
++it("opens all shown cases on Written when any case wrote a value", () => {
++  render(<ForecastStatement model={twoCases} caseMode="all" />);
++  expect(pressed("Written forecast")).toBe("true");
++});
+diff --git a/web/src/pages/connected/visuals/ForecastStatement.tsx b/web/src/pages/connected/visuals/ForecastStatement.tsx
+index 0724b078..54167e62 100644
+--- a/web/src/pages/connected/visuals/ForecastStatement.tsx
++++ b/web/src/pages/connected/visuals/ForecastStatement.tsx
+@@ -638,6 +638,8 @@ function StatementView({
+   );
+ }
+ 
++const isWrittenValue = (cell: unknown) => record(cell).status === "value";
++
+ export function ForecastStatement({
+   model,
+   selectedCase,
+@@ -658,7 +660,7 @@ export function ForecastStatement({
+   selectedRawGroup?: string;
+   source?: ForecastSource;
+ }) {
+-  const [basis, setBasis] = useState("written");
++  const [pick, setPick] = useState<{ key: string; basis: string } | null>(null);
+   const cashflow = record(record(model).cashflow);
+   const main = gridOf(cashflow);
+   const other = gridOf(cashflow.other);
+@@ -670,6 +672,31 @@ export function ForecastStatement({
+     candidate.columns.some(({ group }) => group === selectedRawGroup);
+   const published = caseMode === undefined ? null : writtenForecastOf(cashflow.written);
+   const units = word(cashflow.units) || reportingUnits || "";
++  // The grid opens on the written lines only when a forecast-year cell of a written row has a
++  // value; the reported column and the calculated ratios are added whatever the module wrote.
++  // The analyst's pick holds until the case or the run (its id or its written lines) changes.
++  const viewKey = JSON.stringify([
++    selectedCase,
++    selectedRawGroup,
++    caseMode,
++    record(model).runId,
++    cashflow.written,
++  ]);
++  // One shown case counts only its own written columns, matched as the grid matches a case.
++  const counted = (index: number) =>
++    caseMode !== "one" ||
++    selectedRawGroup === undefined ||
++    published?.columns[index]?.group === selectedRawGroup;
++  const hasWritten =
++    published?.rows.some(({ cells }) =>
++      cells.some((cell, index) => counted(index) && isWrittenValue(cell)),
++    ) ?? false;
++  // A pick made under another case or run is dropped for good, so returning there reopens afresh.
++  if (pick && pick.key !== viewKey) setPick(null);
++  const basis = pick?.key === viewKey ? pick.basis : hasWritten ? "written" : "calculated";
++  const setBasis = (next: string) => {
++    setPick({ key: viewKey, basis: next });
++  };
+   const written = published !== null && basis === "written";
+   const mainGrid = written ? lenderGridOf(published, main, other, units) : (grid ?? main);
+   const showMain = matches(mainGrid);

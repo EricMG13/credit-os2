@@ -87,6 +87,21 @@ def validate_path(value: str | Path) -> Path:
     return path
 
 
+def validate_rv_book_path(value: str | Path) -> Path:
+    """Apply validate_path's checks; the RV book must also be an .xlsx workbook."""
+    path = validate_path(value)
+    suffix = path.suffix
+    if not suffix.isascii() or suffix.lower() != ".xlsx":
+        raise MarketFileError("Use an XLSX workbook as the RV book.")
+    try:
+        links = path.lstat().st_nlink
+    except OSError:
+        raise MarketFileError("Market file path could not be read.") from None
+    if links != 1:
+        raise MarketFileError("Market file paths cannot use links.")
+    return path
+
+
 def _open_direct(path: Path) -> int:
     if os.open not in os.supports_dir_fd or not flags("O_NOFOLLOW"):
         return regular_open(path, _READ_FLAGS)

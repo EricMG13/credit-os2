@@ -10,14 +10,16 @@
   --color-surface-subtle: #f4f4f5;
   --color-surface-selected: #eff6ff;
   --color-surface-inverse: #0a0a0a;
+  --color-surface-raised: #ffffff;
 
   /* Text */
   --color-text-primary: #0a0a0a;
   --color-text-secondary: #52525b;
-  --color-text-tertiary: #6b6b74;
-  --color-text-disabled: #a1a1aa;
+  --color-text-tertiary: #27272a;
+  --color-text-small-strong: #27272a;
+  --color-text-disabled: #686872;
   --color-text-on-action: #ffffff;
-  --color-text-link: #1d4ed8;
+  --color-text-link: var(--color-pastel-blue-ink);
 
   /* Action, hover and focus */
   --color-action: #1d4ed8;
@@ -26,7 +28,7 @@
   --color-action-subtle: #eff6ff;
   --color-action-subtle-hover: #dbeafe;
   --color-action-disabled: #e4e4e7;
-  --color-focus: #1d4ed8;
+  --color-focus: var(--color-pastel-blue-ink);
   --color-focus-inverse: #93c5fd;
 
   /* Border */
@@ -59,10 +61,31 @@
   /* Gap */
   --color-gap-text: #52525b;
 
-  /* Trace icons */
-  --color-trace-gap: var(--color-error-mark);
-  --color-trace-limitation: #b45309;
-  --color-trace-note: var(--color-action);
+  /* Trace icons: aliases of the pastel inks (the names stay; new code uses the pastel names) */
+  --color-trace-gap: var(--color-pastel-red-ink);
+  --color-trace-limitation: var(--color-pastel-amber-ink);
+  --color-trace-note: var(--color-pastel-blue-ink);
+
+  /* Pastel roles (S1, proposed): a fill and an ink each, one set across the three themes.
+     Light values here; Dark and Dim in the blocks below. */
+  --color-pastel-green-fill: #f0fdf4;
+  --color-pastel-green-ink: #15803d;
+  --color-pastel-green-soft-fill: #f7fee7;
+  --color-pastel-green-soft-ink: #4d7c0f;
+  --color-pastel-grey-fill: #e9eef4;
+  --color-pastel-grey-ink: #475569;
+  --color-pastel-red-soft-fill: #fff1f2;
+  --color-pastel-red-soft-ink: #be123c;
+  --color-pastel-red-fill: #fef2f2;
+  --color-pastel-red-ink: #c2410c;
+  --color-pastel-amber-fill: #fff7ed;
+  --color-pastel-amber-ink: #b45309;
+  --color-pastel-blue-fill: #eff6ff;
+  --color-pastel-blue-ink: #1d4ed8;
+  --color-pastel-violet-fill: #f5f3ff;
+  --color-pastel-violet-ink: #6d28d9;
+  --color-pastel-teal-fill: #f0fdfa;
+  --color-pastel-teal-ink: #0f766e;
 
   /* Chart palette: six series in a fixed order, then Other */
   --color-chart-1: #1d4ed8;
@@ -108,8 +131,8 @@
   --color-category-6: #be123c;
   --color-category-7: #15803d;
   --color-category-8: #475569;
-  --color-better-mark: #15803d;
-  --color-worse-mark: #c2410c;
+  --color-better-mark: var(--color-pastel-green-ink);
+  --color-worse-mark: var(--color-pastel-red-ink);
   --color-cap-band-1: #15803d;
   --color-cap-band-2: #777c22;
   --color-cap-band-3: #d97706;
@@ -144,6 +167,10 @@
   /* Elevation */
   --shadow-1: 0 0 0 0 rgba(10, 10, 10, 0);
   --shadow-2: 0 8px 24px rgba(10, 10, 10, 0.08), 0 1px 2px rgba(10, 10, 10, 0.04);
+  /* Card depth by theme: Tailwind copies an @theme shadow into the shadow-* utility when it builds, so
+     these point at the internal properties below, which each theme sets. */
+  --shadow-card: var(--depth-card);
+  --shadow-card-hover: var(--depth-card-hover);
 
   /* Type scale */
   --text-display: 44px;
@@ -268,7 +295,7 @@
   /* Tabs: unselected text, the selected and hovered text and line, the track line, the focus ring */
   --text-color-quaternary: var(--color-text-tertiary);
   --text-color-brand-secondary: var(--color-text-link);
-  --border-color-fg-brand-primary_alt: var(--color-action);
+  --border-color-fg-brand-primary_alt: var(--color-pastel-blue-ink);
   --background-color-border-secondary: var(--color-border-hairline);
   --outline-color-focus-ring: var(--color-focus);
 
@@ -285,14 +312,14 @@
   --ring-color-secondary_alt: var(--color-border-container);
   --text-color-placeholder: var(--color-text-tertiary);
   --text-color-error-primary: var(--color-error-text);
-  --text-color-brand-tertiary: var(--color-action);
-  --text-color-fg-brand-primary: var(--color-action);
+  --text-color-brand-tertiary: var(--color-text-link);
+  --text-color-fg-brand-primary: var(--color-text-link);
 
   /* File upload: the drop zone's link button and the retry link, the row's icon box and divider */
   --text-color-brand-secondary_hover: var(--color-action-hover);
-  --text-color-fg-brand-secondary_alt: var(--color-action);
+  --text-color-fg-brand-secondary_alt: var(--color-text-link);
   --text-color-fg-brand-secondary_hover: var(--color-action-hover);
-  --text-decoration-color-fg-brand-secondary_alt: var(--color-action);
+  --text-decoration-color-fg-brand-secondary_alt: var(--color-text-link);
   --text-color-error-primary_hover: var(--color-bg-error-solid_hover);
   --text-color-fg-error-secondary: var(--color-error-mark);
   --text-color-fg-error-primary: var(--color-error-text);
@@ -324,6 +351,458 @@
   --shadow-skeuomorphic:
     0px 0px 0px 1px rgb(10 10 10 / 0.18) inset, 0px -2px 0px 0px rgb(10 10 10 / 0.05) inset;
   --shadow-xs-skeuomorphic: var(--shadow-skeuomorphic), var(--shadow-xs);
+}
+
+/* Tailwind builds an @theme variable into the stylesheet only when a utility uses it. The pastel,
+   raised-surface, small-text and card-shadow tokens are the contract other sessions build against
+   (section 1.9.1), so each one's utility is generated here and its variable is always on :root. */
+@source inline("{bg-pastel-{green,green-soft,grey,red-soft,red,amber,blue,violet,teal}-fill,text-pastel-{green,green-soft,grey,red-soft,red,amber,blue,violet,teal}-ink,bg-surface-raised,text-text-small-strong,shadow-card,shadow-card-hover}");
+
+/* Light theme properties that are not theme tokens: they must stay plain custom properties on :root
+   (an @theme value is dropped from the build unless a utility uses it). */
+:root {
+  color-scheme: light;
+  --depth-card: 0 1px 2px rgb(0 0 0 / 0.04), 0 4px 12px rgb(0 0 0 / 0.05);
+  --depth-card-hover: 0 1px 2px rgb(0 0 0 / 0.06), 0 6px 16px rgb(0 0 0 / 0.08);
+  --bento-gap: 16px;
+  --bento-row: 136px;
+  --bento-row-terminal: 32px;
+}
+
+/* Dark and Dim (S1, proposed). Selected by the data-theme attribute on <html> only; the theme switch
+   resolves "system" in script, so no prefers-color-scheme rule sets a colour here. Each block names
+   every colour token that draws a ground or text across pages. Chart series, category and cap-band
+   colours and the brand scale keep their Light values. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-surface-canvas: #0b0b0d;
+  --color-surface-card: #141417;
+  --color-surface-subtle: #202026;
+  --color-surface-selected: #14213d;
+  --color-surface-raised: #1b1b20;
+  --color-surface-inverse: #2a2a31;
+  --color-text-primary: #f4f4f5;
+  --color-text-secondary: #b8b8c2;
+  --color-text-tertiary: #e4e4e7;
+  --color-text-small-strong: #e4e4e7;
+  --color-text-disabled: #8c8c97;
+  --color-text-on-action: #ffffff;
+  --color-text-link: var(--color-pastel-blue-ink);
+  --color-action: #1d4ed8;
+  --color-action-hover: #2563eb;
+  --color-action-pressed: #1e40af;
+  --color-action-subtle: #172554;
+  --color-action-subtle-hover: #1e3a8a;
+  --color-action-disabled: #2a2a31;
+  --color-focus: var(--color-pastel-blue-ink);
+  --color-focus-inverse: #93c5fd;
+  /* Chart series: 3:1 or more on the card (WCAG 1.4.11); hue families as in Light */
+  --color-chart-1: #9cbbff;
+  --color-chart-2: #8341cf;
+  --color-chart-3: #8e8e94;
+  --color-chart-4: #f36d1f;
+  --color-chart-5: #9677dd;
+  --color-chart-6: #68a9f7;
+  --color-chart-other: #808088;
+  --color-border-subtle: #2a2a31;
+  --color-border-hairline: #2a2a31;
+  --color-border-control: #8c8c97;
+  --color-border-container: #3a3a43;
+  --color-connector: #5c5c66;
+  --color-border-gap: #9b9ba6;
+  --color-border-strong: #f4f4f5;
+  --color-success-text: #93c5fd;
+  --color-success-fill: #15233f;
+  --color-success-edge: #1e3a8a;
+  --color-success-mark: #60a5fa;
+  --color-warning-text: #fdba74;
+  --color-warning-fill: #2b1a0b;
+  --color-warning-edge: #7c2d12;
+  --color-warning-mark: #fb923c;
+  --color-error-text: #fca5a5;
+  --color-error-fill: #2f1214;
+  --color-error-edge: #7f1d1d;
+  --color-error-mark: #f87171;
+  --color-info-text: #cbd5e1;
+  --color-info-fill: #1e2430;
+  --color-info-edge: #334155;
+  --color-info-mark: #94a3b8;
+  --color-gap-text: #c9c9d3;
+  --color-bg-error-solid_hover: #991b1b;
+  --color-bg-error-solid: #b91c1c;
+  --color-tooltip-supporting-text: #d4d4d8;
+  --color-pastel-green-fill: #11291a;
+  --color-pastel-green-ink: #6ee7a0;
+  --color-pastel-green-soft-fill: #1c2711;
+  --color-pastel-green-soft-ink: #bef264;
+  --color-pastel-grey-fill: #26282f;
+  --color-pastel-grey-ink: #b9c0cc;
+  --color-pastel-red-soft-fill: #2e1520;
+  --color-pastel-red-soft-ink: #fda4af;
+  --color-pastel-red-fill: #2f1612;
+  --color-pastel-red-ink: #ff9a85;
+  --color-pastel-amber-fill: #2b2009;
+  --color-pastel-amber-ink: #fbbf24;
+  --color-pastel-blue-fill: #15233f;
+  --color-pastel-blue-ink: #8db4ff;
+  --color-pastel-violet-fill: #241b3f;
+  --color-pastel-violet-ink: #c4b5fd;
+  --color-pastel-teal-fill: #102a28;
+  --color-pastel-teal-ink: #5eead4;
+  --color-scale-position-1: #141417;
+  --color-scale-position-2: #172554;
+  --color-scale-position-3: #1e3a8a;
+  --color-scale-position-4: #1d4ed8;
+  --color-scale-better-1: #14301e;
+  --color-scale-better-2: #166534;
+  --color-scale-better-3: #15803d;
+  --color-scale-worse-1: #3a1f0a;
+  --color-scale-worse-2: #7c2d12;
+  --color-scale-worse-3: #9a3412;
+  --color-scale-neutral-1: #26262b;
+  --color-scale-neutral-2: #34343b;
+  --color-scale-neutral-3: #45454d;
+  --color-scale-diverging-1: #1e3a8a;
+  --color-scale-diverging-2: #7c2d12;
+  --color-scale-amount-1: #3a2f0a;
+  --color-scale-amount-2: #5c4a0b;
+  --color-scale-amount-3: #854d0e;
+  --color-scale-amount-4: #975a06;
+  --color-scale-amount-5: #b45309;
+  --depth-card: none;
+  --depth-card-hover: none;
+  --shadow-card: none;
+  --shadow-card-hover: none;
+  /* Brand text roles follow the link blue (proposed): action draws below 4.5:1 as text here. */
+  --text-color-utility-brand-700: var(--color-text-link);
+  --text-color-utility-brand-500: var(--color-text-link);
+  --text-color-featured-icon-light-fg-brand: var(--color-text-link);
+  --text-color-brand-secondary_hover: var(--color-text-primary);
+  --text-color-fg-brand-secondary_hover: var(--color-text-primary);
+}
+
+:root[data-theme="dim"] {
+  color-scheme: dark;
+  --color-surface-canvas: #34322f;
+  --color-surface-card: #403d39;
+  --color-surface-subtle: #48453f;
+  --color-surface-selected: #3a4358;
+  --color-surface-raised: #4a4742;
+  --color-surface-inverse: #24221f;
+  --color-text-primary: #f6f3ed;
+  --color-text-secondary: #d6d2c8;
+  --color-text-tertiary: #ebe7de;
+  --color-text-small-strong: #ebe7de;
+  --color-text-disabled: #c2bcb1;
+  --color-text-on-action: #ffffff;
+  --color-text-link: var(--color-pastel-blue-ink);
+  --color-action: #1d4ed8;
+  --color-action-hover: #2563eb;
+  --color-action-pressed: #1e40af;
+  --color-action-subtle: #2e3b5c;
+  --color-action-subtle-hover: #3c4d78;
+  --color-action-disabled: #57534e;
+  --color-focus: var(--color-pastel-blue-ink);
+  --color-focus-inverse: #93c5fd;
+  /* Chart series: 3:1 or more on the card (WCAG 1.4.11); hue families as in Light */
+  --color-chart-1: #d1dfff;
+  --color-chart-2: #a372dc;
+  --color-chart-3: #aeaeb3;
+  --color-chart-4: #f79e6a;
+  --color-chart-5: #b49fe7;
+  --color-chart-6: #8fbff9;
+  --color-chart-other: #9d9da3;
+  --color-border-subtle: #57534e;
+  --color-border-hairline: #57534e;
+  --color-border-control: #a8a399;
+  --color-border-container: #67625b;
+  --color-connector: #7d776e;
+  --color-border-gap: #b0aaa0;
+  --color-border-strong: #f6f3ed;
+  --color-success-text: #b3caff;
+  --color-success-fill: #37455f;
+  --color-success-edge: #4f628a;
+  --color-success-mark: #93b4f5;
+  --color-warning-text: #fbd2a4;
+  --color-warning-fill: #554625;
+  --color-warning-edge: #7a5a2c;
+  --color-warning-mark: #f9a86a;
+  --color-error-text: #fcc0bd;
+  --color-error-fill: #57383a;
+  --color-error-edge: #7c4f4c;
+  --color-error-mark: #f59a95;
+  --color-info-text: #d8dde6;
+  --color-info-fill: #40454f;
+  --color-info-edge: #5d6571;
+  --color-info-mark: #b0bac8;
+  --color-gap-text: #d6d2c8;
+  --color-bg-error-solid_hover: #991b1b;
+  --color-bg-error-solid: #b91c1c;
+  --color-tooltip-supporting-text: #d4d4d8;
+  --color-pastel-green-fill: #3a4a3b;
+  --color-pastel-green-ink: #b5e6b8;
+  --color-pastel-green-soft-fill: #444a33;
+  --color-pastel-green-soft-ink: #d3e79a;
+  --color-pastel-grey-fill: #4a4c50;
+  --color-pastel-grey-ink: #d0d4db;
+  --color-pastel-red-soft-fill: #554046;
+  --color-pastel-red-soft-ink: #fbc0c8;
+  --color-pastel-red-fill: #574037;
+  --color-pastel-red-ink: #fcc0aa;
+  --color-pastel-amber-fill: #554625;
+  --color-pastel-amber-ink: #f6d27a;
+  --color-pastel-blue-fill: #37455f;
+  --color-pastel-blue-ink: #b3caff;
+  --color-pastel-violet-fill: #473f5f;
+  --color-pastel-violet-ink: #d9cffc;
+  --color-pastel-teal-fill: #37504b;
+  --color-pastel-teal-ink: #a8ebe0;
+  --color-scale-position-1: #403d39;
+  --color-scale-position-2: #3a4358;
+  --color-scale-position-3: #44527a;
+  --color-scale-position-4: #4f62a0;
+  --color-scale-better-1: #3f5640;
+  --color-scale-better-2: #476a49;
+  --color-scale-better-3: #4d7350;
+  --color-scale-worse-1: #5e4a36;
+  --color-scale-worse-2: #6c5238;
+  --color-scale-worse-3: #7f5d38;
+  --color-scale-neutral-1: #4c4a46;
+  --color-scale-neutral-2: #58554f;
+  --color-scale-neutral-3: #66625b;
+  --color-scale-diverging-1: #44527a;
+  --color-scale-diverging-2: #77573a;
+  --color-scale-amount-1: #5e5430;
+  --color-scale-amount-2: #6e6130;
+  --color-scale-amount-3: #7e6d2c;
+  --color-scale-amount-4: #8a6a20;
+  --color-scale-amount-5: #7c5a18;
+  --depth-card: none;
+  --depth-card-hover: none;
+  --shadow-card: none;
+  --shadow-card-hover: none;
+  /* Brand text roles follow the link blue (proposed): action draws below 4.5:1 as text here. */
+  --text-color-utility-brand-700: var(--color-text-link);
+  --text-color-utility-brand-500: var(--color-text-link);
+  --text-color-featured-icon-light-fg-brand: var(--color-text-link);
+  --text-color-brand-secondary_hover: var(--color-text-primary);
+  --text-color-fg-brand-secondary_hover: var(--color-text-primary);
+}
+
+/* The printable report paper stays Light in every theme: reportExport.css pins six tokens itself;
+   this block gives every other token the dark blocks set, and every token declared from them, its Light
+   declaration, so the chains settle again on the paper. theme.test.ts keeps the list complete. */
+:root[data-theme="dark"] .report-export-paper,
+:root[data-theme="dim"] .report-export-paper {
+  color-scheme: light;
+  --background-color-border-primary: var(--color-border-primary);
+  --background-color-border-secondary: var(--color-border-hairline);
+  --background-color-brand-secondary: var(--color-action-subtle);
+  --background-color-brand-solid: var(--color-bg-brand-solid);
+  --background-color-brand-solid_hover: var(--color-bg-brand-solid_hover);
+  --background-color-error-secondary: var(--color-error-fill);
+  --background-color-error-solid: var(--color-bg-error-solid);
+  --background-color-error-solid_hover: var(--color-bg-error-solid_hover);
+  --background-color-overlay: var(--color-surface-inverse);
+  --background-color-primary: var(--color-bg-primary);
+  --background-color-primary-solid: var(--color-bg-primary-solid);
+  --background-color-primary_hover: var(--color-bg-primary_hover);
+  --background-color-secondary: var(--color-surface-subtle);
+  --background-color-success-secondary: var(--color-success-fill);
+  --background-color-tertiary: var(--color-surface-subtle);
+  --background-color-utility-brand-50: var(--color-action-subtle);
+  --background-color-utility-green-50: var(--color-success-fill);
+  --background-color-utility-neutral-50: var(--color-surface-subtle);
+  --background-color-utility-red-50: var(--color-error-fill);
+  --background-color-utility-sky-50: var(--color-info-fill);
+  --background-color-utility-yellow-50: var(--color-warning-fill);
+  --background-color-warning-secondary: var(--color-warning-fill);
+  --border-color-container: var(--color-border-container);
+  --border-color-fg-brand-primary_alt: var(--color-pastel-blue-ink);
+  --border-color-secondary: var(--color-border-hairline);
+  --color-action: #1d4ed8;
+  --color-action-disabled: #e4e4e7;
+  --color-action-hover: #1e40af;
+  --color-action-pressed: #1e3a8a;
+  --color-action-subtle: #eff6ff;
+  --color-action-subtle-hover: #dbeafe;
+  --color-better-mark: var(--color-pastel-green-ink);
+  --color-bg-brand-solid: var(--color-action);
+  --color-bg-brand-solid_hover: var(--color-action-hover);
+  --color-bg-error-solid: var(--color-error-text);
+  --color-bg-error-solid_hover: #7f1d1d;
+  --color-bg-primary: var(--color-surface-card);
+  --color-bg-primary-solid: var(--color-surface-inverse);
+  --color-bg-primary_hover: var(--color-surface-subtle);
+  --color-border-brand: var(--color-focus);
+  --color-border-container: #d4d4d8;
+  --color-border-control: #71717a;
+  --color-border-gap: #8e8e96;
+  --color-border-primary: var(--color-border-control);
+  --color-border-strong: #0a0a0a;
+  --color-border-subtle: #e4e4e7;
+  --color-chart-1: #1d4ed8;
+  --color-chart-2: #341b55;
+  --color-chart-3: #8e8e96;
+  --color-chart-4: #ea580c;
+  --color-chart-5: #6d4bb5;
+  --color-chart-6: #4f93f7;
+  --color-chart-other: #71717a;
+  --color-waterfall-down: var(--color-chart-4);
+  --color-waterfall-total: var(--color-chart-2);
+  --color-waterfall-up: var(--color-chart-1);
+  --color-connector: #a1a1aa;
+  --color-error-edge: #fecaca;
+  --color-error-fill: #fef2f2;
+  --color-error-mark: #dc2626;
+  --color-error-text: #991b1b;
+  --color-fg-quaternary: var(--color-text-tertiary);
+  --color-fg-quaternary_hover: var(--color-text-secondary);
+  --color-focus: var(--color-pastel-blue-ink);
+  --color-focus-inverse: #93c5fd;
+  --color-gap-text: #52525b;
+  --color-info-edge: #cbd5e1;
+  --color-info-fill: #e9eef4;
+  --color-info-mark: #475569;
+  --color-info-text: #334155;
+  --color-pastel-amber-fill: #fff7ed;
+  --color-pastel-amber-ink: #b45309;
+  --color-pastel-blue-fill: #eff6ff;
+  --color-pastel-blue-ink: #1d4ed8;
+  --color-pastel-green-fill: #f0fdf4;
+  --color-pastel-green-ink: #15803d;
+  --color-pastel-green-soft-fill: #f7fee7;
+  --color-pastel-green-soft-ink: #4d7c0f;
+  --color-pastel-grey-fill: #e9eef4;
+  --color-pastel-grey-ink: #475569;
+  --color-pastel-red-fill: #fef2f2;
+  --color-pastel-red-ink: #c2410c;
+  --color-pastel-red-soft-fill: #fff1f2;
+  --color-pastel-red-soft-ink: #be123c;
+  --color-pastel-teal-fill: #f0fdfa;
+  --color-pastel-teal-ink: #0f766e;
+  --color-pastel-violet-fill: #f5f3ff;
+  --color-pastel-violet-ink: #6d28d9;
+  --color-scale-amount-1: #fef3c7;
+  --color-scale-amount-2: #fde68a;
+  --color-scale-amount-3: #fcd34d;
+  --color-scale-amount-4: #f59e0b;
+  --color-scale-amount-5: #d97706;
+  --color-scale-better-1: #dcfce7;
+  --color-scale-better-2: #bbf7d0;
+  --color-scale-better-3: #86efac;
+  --color-scale-diverging-1: #dbeafe;
+  --color-scale-diverging-2: #ffedd5;
+  --color-scale-neutral-1: #f4f4f5;
+  --color-scale-neutral-2: #e4e4e7;
+  --color-scale-neutral-3: #d4d4d8;
+  --color-scale-position-1: #ffffff;
+  --color-scale-position-2: #eff6ff;
+  --color-scale-position-3: #dbeafe;
+  --color-scale-position-4: #bfdbfe;
+  --color-scale-worse-1: #ffedd5;
+  --color-scale-worse-2: #fed7aa;
+  --color-scale-worse-3: #fdba74;
+  --color-success-edge: #bfdbfe;
+  --color-success-fill: #eff6ff;
+  --color-success-mark: #1d4ed8;
+  --color-success-text: #1e40af;
+  --color-surface-canvas: #fafafa;
+  --color-surface-inverse: #0a0a0a;
+  --color-surface-raised: #ffffff;
+  --color-surface-selected: #eff6ff;
+  --color-text-disabled: #686872;
+  --color-text-link: var(--color-pastel-blue-ink);
+  --color-text-on-action: #ffffff;
+  --color-text-secondary_hover: var(--color-text-primary);
+  --color-text-small-strong: #27272a;
+  --color-text-tertiary_hover: var(--color-text-secondary);
+  --color-tooltip-supporting-text: #d4d4d8;
+  --color-trace-gap: var(--color-pastel-red-ink);
+  --color-trace-limitation: var(--color-pastel-amber-ink);
+  --color-trace-note: var(--color-pastel-blue-ink);
+  --color-warning-edge: #fed7aa;
+  --color-warning-fill: #fff7ed;
+  --color-warning-mark: #ea580c;
+  --color-warning-text: #9a3412;
+  --color-worse-mark: var(--color-pastel-red-ink);
+  --cs-accent: var(--color-pastel-blue-ink);
+  --cs-accent-soft: var(--color-action-subtle);
+  --cs-border: var(--color-border-subtle);
+  --cs-border-control: var(--color-border-control);
+  --cs-border-strong: var(--color-border-container);
+  --cs-canvas: var(--color-surface-canvas);
+  --cs-cash-ink: var(--cs-ink);
+  --cs-cash-surface: var(--cs-surface-muted);
+  --cs-dir-better: var(--color-better-mark);
+  --cs-dir-worse: var(--color-worse-mark);
+  --cs-edge-shade: color-mix(in srgb, var(--color-text-primary) 14%, transparent);
+  --cs-ink: var(--color-text-primary);
+  --cs-ink-muted: var(--color-text-tertiary);
+  --cs-ink-secondary: var(--color-text-secondary);
+  --cs-shadow-card: var(--shadow-card);
+  --cs-st-delivered: var(--color-action);
+  --cs-surface: var(--color-surface-card);
+  --cs-surface-muted: var(--color-surface-subtle);
+  --cs-surface-well: var(--color-surface-subtle);
+  --depth-card: 0 1px 2px rgb(0 0 0 / 0.04), 0 4px 12px rgb(0 0 0 / 0.05);
+  --depth-card-hover: 0 1px 2px rgb(0 0 0 / 0.06), 0 6px 16px rgb(0 0 0 / 0.08);
+  --outline-color-brand: var(--color-border-brand);
+  --outline-color-error: var(--color-focus);
+  --outline-color-focus-ring: var(--color-focus);
+  --ring-color-brand: var(--color-focus);
+  --ring-color-error: var(--color-error-mark);
+  --ring-color-error_subtle: var(--color-error-mark);
+  --ring-color-focus-ring: var(--color-focus);
+  --ring-color-primary: var(--color-border-primary);
+  --ring-color-secondary: var(--color-border-subtle);
+  --ring-color-secondary_alt: var(--color-border-container);
+  --ring-color-utility-brand-200: var(--color-action-subtle-hover);
+  --ring-color-utility-green-200: var(--color-success-edge);
+  --ring-color-utility-neutral-200: var(--color-border-container);
+  --ring-color-utility-red-200: var(--color-error-edge);
+  --ring-color-utility-sky-200: var(--color-info-edge);
+  --ring-color-utility-yellow-200: var(--color-warning-edge);
+  --shadow-card: var(--depth-card);
+  --shadow-card-hover: var(--depth-card-hover);
+  --text-color-brand-secondary: var(--color-text-link);
+  --text-color-brand-secondary_hover: var(--color-action-hover);
+  --text-color-brand-tertiary: var(--color-text-link);
+  --text-color-error-primary: var(--color-error-text);
+  --text-color-error-primary_hover: var(--color-bg-error-solid_hover);
+  --text-color-featured-icon-light-fg-brand: var(--color-action);
+  --text-color-featured-icon-light-fg-error: var(--color-error-mark);
+  --text-color-featured-icon-light-fg-gray: var(--color-text-tertiary);
+  --text-color-featured-icon-light-fg-success: var(--color-success-mark);
+  --text-color-featured-icon-light-fg-warning: var(--color-warning-mark);
+  --text-color-fg-brand-primary: var(--color-text-link);
+  --text-color-fg-brand-secondary_alt: var(--color-text-link);
+  --text-color-fg-brand-secondary_hover: var(--color-action-hover);
+  --text-color-fg-error-primary: var(--color-error-text);
+  --text-color-fg-error-secondary: var(--color-error-mark);
+  --text-color-fg-quaternary: var(--color-fg-quaternary);
+  --text-color-fg-quaternary_hover: var(--color-fg-quaternary_hover);
+  --text-color-placeholder: var(--color-text-tertiary);
+  --text-color-primary: var(--color-text-primary);
+  --text-color-quaternary: var(--color-text-tertiary);
+  --text-color-secondary: var(--color-text-secondary);
+  --text-color-secondary_hover: var(--color-text-secondary_hover);
+  --text-color-tertiary: var(--color-text-tertiary);
+  --text-color-tertiary_hover: var(--color-text-tertiary_hover);
+  --text-color-tooltip-supporting-text: var(--color-tooltip-supporting-text);
+  --text-color-utility-brand-500: var(--color-action);
+  --text-color-utility-brand-700: var(--color-action);
+  --text-color-utility-green-500: var(--color-success-mark);
+  --text-color-utility-green-700: var(--color-success-text);
+  --text-color-utility-neutral-500: var(--color-text-tertiary);
+  --text-color-utility-neutral-700: var(--color-text-secondary);
+  --text-color-utility-red-500: var(--color-error-mark);
+  --text-color-utility-red-700: var(--color-error-text);
+  --text-color-utility-sky-500: var(--color-info-mark);
+  --text-color-utility-sky-700: var(--color-info-text);
+  --text-color-utility-yellow-500: var(--color-warning-mark);
+  --text-color-utility-yellow-700: var(--color-warning-text);
+  --text-decoration-color-fg-brand-secondary_alt: var(--color-text-link);
 }
 
 @utility reading-copy {

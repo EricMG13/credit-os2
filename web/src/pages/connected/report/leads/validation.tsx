@@ -3,6 +3,7 @@ import { moduleName } from "../../api";
 import { GapPattern } from "../overview/figureParts";
 import { PublishedSource } from "../PublishedTrace";
 import { Tile } from "../overview/Tile";
+import { gapCounts, readGaps, wroteGapSource } from "../gapReader";
 import { slotSections } from "./foundation/financialSlots";
 import { FigureTile, GapTile } from "./kit/LeadFrame";
 import { GapChip } from "./kit/marks/GapSlot";
@@ -20,7 +21,6 @@ import {
   moduleIntegrity,
   SUPPORT_MAP,
   saidText,
-  writtenCounts,
   type Issue,
   type Issues,
   type Said,
@@ -293,7 +293,7 @@ type ClearanceRow = {
 };
 
 const CLEARANCE_TABLE = "Clearance status, issues and module integrity";
-const countSource = (severity: string) => `the recorded ${severity.toLowerCase()} count`;
+const COUNTED = ["Critical", "Material", "Minor"] as const;
 
 /** The severity, kind and written subject, with the register row's source. */
 const issueRows = (found: Issues): ClearanceRow[] =>
@@ -353,9 +353,12 @@ function clearanceSlot(props: LeadProps): ModuleSlotContent {
   const found = issues(entry);
   const notes = registerNotes(found);
   const integrity = moduleIntegrity(entry);
-  // The replay's decision sentence already states the counts. Other formats can state them in
-  // Confidence inputs even when the status is unavailable.
-  const counts = verdict?.decisionSentence ? [] : writtenCounts(entry);
+  // The counts are the gap reader's rows by severity. A module that wrote no gap source has no
+  // count (missing is not zero); a count the module wrote is never drawn.
+  const read = wroteGapSource(entry) ? gapCounts(readGaps([entry])) : null;
+  const counts = read
+    ? COUNTED.map((severity) => ({ severity, value: String(read[severity]) }))
+    : [];
   const href = leadHref(props);
   const statusReason = gap?.reason ?? CLEARANCE_UNREAD;
   const details = [
@@ -390,12 +393,7 @@ function clearanceSlot(props: LeadProps): ModuleSlotContent {
           },
         ]
       : []),
-    ...counts.map(({ severity, value, line }) => ({
-      label: severity,
-      value,
-      line,
-      source: countSource(severity),
-    })),
+    ...counts.map(({ severity, value }) => ({ label: severity, value })),
     ...issueRows(found),
     ...(integrity?.map(({ name, result, line }) => ({ label: name, value: result, line })) ?? []),
   ];
@@ -433,11 +431,10 @@ function clearanceSlot(props: LeadProps): ModuleSlotContent {
         )}
         {counts.length > 0 && (
           <dl className="flex flex-wrap gap-x-6 gap-y-2">
-            {counts.map(({ severity, value, line }) => (
+            {counts.map(({ severity, value }) => (
               <div key={severity} className="flex items-center gap-2">
                 <dt className="text-small text-text-secondary">{severity}</dt>
                 <dd className="text-small font-medium text-text-primary tabular-nums">{value}</dd>
-                <Trace href={href(line)} name={countSource(severity)} />
               </div>
             ))}
           </dl>

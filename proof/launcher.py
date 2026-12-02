@@ -200,9 +200,9 @@ def run_engine(argv: list[str]) -> int:
     if args.out is None or not args.no_library or not args.live:
         raise ValueError("synthetic proof requires a scheduler output and library ownership")
     submitted_context = load_context(args.context.read_bytes())
-    digest = verify_case(
-        args.sources, args.context, submitted_context, args.modules or (), args.prior
-    )
+    # The scheduler names the reviewed comparison; a first run's is `--approved-history none`.
+    choice = args.approved_history or args.prior
+    digest = verify_case(args.sources, args.context, submitted_context, args.modules or (), choice)
     gated = no_legal_documents(submitted_context)
     source_digests = {FILING.name: digest}
     for fixture in (PORTFOLIO, AGREEMENT, RECOVERY_NOTICE):

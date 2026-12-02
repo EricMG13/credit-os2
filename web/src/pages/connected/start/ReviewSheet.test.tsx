@@ -224,3 +224,36 @@ describe("the files fetched from the SEC", () => {
     expect(screen.queryByText("Fetched from the SEC")).toBeNull();
   });
 });
+
+const EARLIER = { id: "run-a", as_of: "2025-09-30", pathway: "credit_snapshot" };
+const history = (count: number) =>
+  Array.from({ length: count }, (_, index) => ({ ...EARLIER, id: `run-${String(index)}` }));
+
+describe("ReviewSheet comparison history", () => {
+  it.each([
+    [1, 0, "Compared with 1 earlier run"],
+    [3, 0, "Compared with 3 earlier runs"],
+    [25, 1, "Compared with 25 earlier runs; 1 older outside the window"],
+    [25, 4, "Compared with 25 earlier runs; 4 older outside the window"],
+  ])("says %i compared and %i older in one line", (count, overflow, line) => {
+    renderSheet({
+      answers,
+      summary: {
+        ...summary,
+        prior: EARLIER,
+        prior_history: history(count),
+        overflow_count: overflow,
+      },
+    });
+    const context = screen.getByRole("group", { name: "Context" });
+    expect(within(context).getByText(line, { exact: true })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["the service sends neither field", {}],
+    ["no earlier run is compared", { prior_history: [], overflow_count: 0 }],
+  ])("draws no history line when %s", (_, fields) => {
+    renderSheet({ answers, summary: { ...summary, prior: EARLIER, ...fields } });
+    expect(screen.queryByText(/earlier runs?\b.*|Earlier runs compared/)).toBeNull();
+  });
+});

@@ -229,9 +229,9 @@ function breaks(entries: OutputEntry[], cells = [value("212"), value("295"), val
 it("states the liquidity module's funding gap as that module's figure, with horizon, unit and trace", () => {
   breaks([liquidity]);
   const part = within(screen.getByRole("region", { name: "Funding gap" }));
-  expect(part.getByText("120.5")).toBeInTheDocument();
+  expect(part.getByText("$121m")).toBeInTheDocument();
   // Named by the module and the row's own label, never the page's own wording.
-  expect(part.getByText("Liquidity: Funding gap · 2026-03-31 · $m")).toBeInTheDocument();
+  expect(part.getByText("Liquidity: Funding gap · 31 Mar 2026 · $m")).toBeInTheDocument();
   expect(part.queryByText(/horizon end/)).toBeNull();
   expect(part.getByRole("link", { name: "Source for Liquidity's Funding gap" })).toHaveAttribute(
     "href",
@@ -569,7 +569,7 @@ it("draws the refinancing module's stated zero as 0 and no bare dash as its hori
   expect(part.getByText("Refinancing & LME: Funding gap · Years: 1 · $m")).toBeInTheDocument();
   expect(part.queryByText(/ · — · /)).toBeNull();
   const amount = part.getByText("Amount").closest("div");
-  expect(amount).toHaveTextContent("Amount0");
+  expect(amount).toHaveTextContent("Amount$0m");
 });
 
 it("draws negative liquidity downward from y(0), zero at height 0, gap slots, offAxis after a break, and scrolls wide series", () => {

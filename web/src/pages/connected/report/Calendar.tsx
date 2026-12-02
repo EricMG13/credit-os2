@@ -487,7 +487,13 @@ function UnplacedTable({ owner, events }: { owner: string; events: UnplacedEvent
           const name = unreadable ? UNREADABLE_ROW : shown(cells[3]);
           const values = unreadable
             ? ["", "", "", "", ""]
-            : [0, 1, 2, 4, 6].map((at) => shown(cells[at]));
+            : [0, 1, 2, 4, 6].map((at) => {
+                const written = shown(cells[at]);
+                // The recorded and published dates are drawn as the placed rows draw them.
+                return (at === 0 || at === 2) && cells[at]?.trim()
+                  ? eventDateLabel(written)
+                  : written;
+              });
           return (
             <KitTable.Row id={id}>
               <KitTable.Cell>{name}</KitTable.Cell>

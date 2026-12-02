@@ -101,7 +101,7 @@ describe("a library with a report", () => {
     expect(await screen.findByRole("heading", { name: "Alpha Foods" })).toBeVisible();
     expect(screen.getByRole("group", { name: "Sector" })).toBeVisible();
     expect(screen.getByRole("group", { name: "Pathway" })).toBeVisible();
-    expect(screen.getByRole("group", { name: "State" })).toBeVisible();
+    expect(screen.queryByRole("group", { name: "State" })).toBeNull(); // G-18
     expect(screen.getByRole("searchbox", { name: "Search issuers" })).toBeVisible();
     expect(screen.queryByRole("radio")).toBeNull();
     expect(screen.queryByRole("heading", { name: "No reports yet" })).toBeNull();
@@ -109,7 +109,7 @@ describe("a library with a report", () => {
     expect(
       screen.getAllByText(/The Library shows a committee decision only with a recorded clearance/),
     ).toHaveLength(1);
-    expect(screen.getByText("1 issuer · 1 published")).toBeVisible();
+    expect(screen.queryByText("1 issuer · 1 published")).toBeNull(); // G-18
   });
 
   it("keeps an unavailable saved filter explicit and clears back to an unfiltered library", async () => {
@@ -118,7 +118,7 @@ describe("a library with a report", () => {
     open();
 
     const clear = await screen.findByRole("button", { name: "Clear filters" });
-    expect(screen.getByText("0 of 1 issuer match")).toBeVisible();
+    expect(screen.queryByText("0 of 1 issuer match")).toBeNull(); // G-18
     expect(screen.getByRole("combobox", { name: "Sector" })).toHaveValue("Mining");
     expect(
       screen.getByRole<HTMLOptionElement>("option", { name: "Mining (unavailable)" }).selected,
@@ -170,7 +170,7 @@ describe("a library with a report", () => {
 
 describe("a library address", () => {
   it("clearing the filters leaves the address's other parameters alone", async () => {
-    window.history.replaceState(null, "", "/?sector=Mining&state=Delivered&ref=mail");
+    window.history.replaceState(null, "", "/?sector=Mining&ref=mail"); // G-18
     serve(ok(FILLED));
     open();
     fireEvent.click(await screen.findByRole("button", { name: "Clear filters" }));

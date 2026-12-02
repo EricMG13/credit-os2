@@ -1,6 +1,7 @@
 import { moduleName } from "../api";
 import { forecastCaseNames, gridOf, type Grid } from "../visuals/LegacyForecast";
 import { orderPeriods } from "@/utils/periodOrder";
+import { periodLabel } from "@/utils/periodLabel";
 import {
   analyzeScenarioPeriods,
   fiscalYear,
@@ -533,7 +534,7 @@ export const NOT_STATED_IN_ROW = "Not stated in the row";
 export function gapContext(gap: FundingGap) {
   return [
     `${gap.name}: ${gap.label}`,
-    gap.horizon ?? "horizon not stated",
+    gap.horizon ? periodLabel(gap.horizon, { kind: "event" }) : "horizon not stated",
     gap.unit === null ? (gap.unitInFigure ? null : "unit not stated") : unitLabel(gap.unit),
   ]
     .filter(Boolean)

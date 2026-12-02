@@ -53,7 +53,7 @@ from deploy_workflow.changes import (
     PriorRun,
     describe,
     describe_run,
-    find_prior,
+    find_viable_priors,
     prior_sources,
     workspace_of,
 )
@@ -130,6 +130,7 @@ from deploy_workflow.model.turn import MODEL_EFFORTS, dump_json
 from deploy_workflow.owners import (
     cp2g,
     cpos_custom,
+    cpos_history,
     cpos_forecast,
     cpos_launch_methods,
     cpos_periods,
@@ -177,6 +178,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     CP3_MODE_LABELS,
     CP6A_BLOCK,
     CP8_BLOCK,
+    CP8_TRAJECTORY_BLOCK,
     CPDR_PRIVATE_PEERS_BLOCK,
     CPDR_TWO_PASS_BLOCK,
     CURRENCY_RULE,
@@ -212,6 +214,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
 )
 from deploy_workflow.owners.cpos_launch_review import _charge_notes, _print_review, _review_lines
 from deploy_workflow.owners.cpos_launch_tables import (
+    CASH_BRIDGE_PIN,
     CHART_BLOCKS,
     CHART_TABLES,
     CURRENCY_CODES,
@@ -1303,11 +1306,12 @@ def _cp8_hold(  # noqa: PLR0913 - the sizes of CP-8's first request
     instructions: int,
     ordered: Sequence[str],
     earlier: Mapping[str, bytes],
-    held: HandoffPlan | None,
+    frozen: bool,
+    pack_bytes: int,
 ) -> Decimal:
     """Price CP-8's estimated first request using the live loop's reservation rule.
     A call that does not fit leaves CP-8 out of a new run and refuses a resumed one."""
-    size = _cp8_request_bytes(instructions, ordered, earlier)
+    size = _cp8_request_bytes(instructions, ordered, earlier, pack_bytes)
     words = (
         f"CP-8's first request (about {size:,} request bytes, estimated from the earlier run's "
         "handoff sizes because this run's are not written yet)"
@@ -1320,7 +1324,7 @@ def _cp8_hold(  # noqa: PLR0913 - the sizes of CP-8's first request
         if hold <= cap:
             return hold
         problem = f"{words} would hold up to USD {hold:.2f}, over the cap USD {cap}"
-    if held is not None:
+    if frozen:
         raise LaunchRefused(f"--cap: {problem}")
     raise _Cp8DoesNotFit(f"changes: not compared: {problem}; the run is planned without CP-8")
 
@@ -1336,9 +1340,10 @@ def _earlier_run(  # noqa: PLR0913 - the identity of the run and the approved ch
     pathway: str,
     as_of: str,
     choice: str | None = None,
+    approved: cpos_history.EarlierInputs | None = None,
     planned: Sequence[str] | None = None,
     phase_selection: Mapping[str, tuple[str, ...]] | None = None,
-) -> tuple[PriorRun | None, str | None, dict[str, bytes]]:
+) -> cpos_history.EarlierInputs:
     """The earlier run CP-8 compares with, the line recorded about it, and the pinned copies of its
     handoffs to write (source name -> bytes).
 
@@ -1353,21 +1358,22 @@ def _earlier_run(  # noqa: PLR0913 - the identity of the run and the approved ch
     are read back from the folder and checked against their pins. A manifest this launcher cannot
     read is not resumed here: the request built below then differs from it and is refused."""
     if held is not None:
-        copies = {}
-        for name in () if held.prior is None else prior_sources(held.prior):
-            raw = (directory / held.sources[name].path).read_bytes()
-            if _sha(raw) != held.sources[name].sha256:
-                raise LaunchRefused(f"--out {directory}: the pinned earlier handoff {name} changed")
-            copies[name] = raw
-        return held.prior, held.changes_note, copies
+        try:
+            return cpos_history.from_plan(directory, held)
+        except ValueError as exc:
+            raise LaunchRefused(str(exc)) from exc
+    if approved is not None or choice == NO_PRIOR:
+        return approved or cpos_history.EarlierInputs(
+            note="changes: not compared: comparison disabled"
+        )
     if (directory / "workflow.json").is_file():
-        return None, None, {}
+        return cpos_history.EarlierInputs()
     if workspace is None:
-        return None, "changes: not compared: the run folder is not inside a runs folder", {}
-    if choice == NO_PRIOR:
-        return None, describe(None), {}
+        return cpos_history.EarlierInputs(
+            note="changes: not compared: the run folder is not inside a runs folder"
+        )
     skipped: list[str] = []
-    found = find_prior(
+    found, overflow = find_viable_priors(
         workspace,
         folder=directory.name,
         issuer_id=issuer_id,
@@ -1381,15 +1387,56 @@ def _earlier_run(  # noqa: PLR0913 - the identity of the run and the approved ch
         phase_selection=phase_selection,
     )
     why = f" (not used: {'; '.join(skipped)})" if skipped else ""
-    if found is None:
+    if not found:
         head = f"changes: not compared: {UNAVAILABLE}" if choice is not None else describe(None)
-        return None, head + why, {}
-    prior, handoffs = found
-    return (
-        prior,
-        describe(prior) + why,
-        {f"{PRIOR_PREFIX}{m}.md": raw for m, raw in handoffs.items()},
+        return cpos_history.EarlierInputs(note=head + why)
+    note = describe(found[-1][0])
+    if len(found) > 1:
+        note += f"; trajectory covers {len(found)} earlier runs"
+    if overflow:
+        note += f"; {overflow} older eligible runs outside the window"
+    return cpos_history.selected(found, overflow, note + why)
+
+
+def _projected_pack_bytes(  # noqa: PLR0913 - what the pack is built from
+    history: cpos_history.EarlierInputs,
+    prior: PriorRun,
+    run: Run,
+    selection: str | None,
+    ordered: Sequence[str],
+    frozen: bool,
+) -> int:
+    """The size of the pack CP-8 will be sent, projected with the immediate prior's handoffs in
+    place of this run's, which are not written yet. A pack that cannot be built is refused like a
+    CP-8 that does not fit: left out of a new run with the reason in its note, refused when the
+    plan is frozen."""
+    projected = {
+        m: history.handoffs[f"{PRIOR_PREFIX}{m}.md"]
+        for m in ordered
+        if f"{PRIOR_PREFIX}{m}.md" in history.handoffs
+    }
+    build = cpos_history.comparison_builder(
+        prior, run, selection, history.runs, history.overflow_count
     )
+    try:
+        return len(build(history.handoffs, projected))
+    except (ValueError, ArithmeticError) as error:
+        problem = f"the comparison pack could not be built ({error})"
+        log.warning("CP-8 is not planned: %s", problem)
+        if frozen:
+            raise LaunchRefused(f"changes: {problem}") from error
+        raise _Cp8DoesNotFit(
+            f"changes: not compared: {problem}; the run is planned without CP-8"
+        ) from error
+
+
+def _comparison_instructions(history: cpos_history.EarlierInputs) -> str:
+    if history.prior is None:
+        return ""
+    block = CP8_BLOCK.format(prior=describe_run(history.prior))
+    if history.runs:
+        return block.replace("same issuer and pathway", "same issuer") + CP8_TRAJECTORY_BLOCK
+    return block
 
 
 def _complete_custom(config: str, requested: Sequence[str]) -> cpos_custom.Completion:
@@ -1473,7 +1520,8 @@ def _custom_resume_advice(
 
 
 class _Cp8DoesNotFit(Exception):
-    """CP-8's first request would hold more than the cap; ``prepare`` plans the run without it."""
+    """CP-8 cannot be planned (its first request would hold more than the cap, or its pack cannot
+    be built); ``prepare`` plans the run without it."""
 
     def __init__(self, note: str) -> None:
         super().__init__(note)
@@ -1481,7 +1529,7 @@ class _Cp8DoesNotFit(Exception):
 
 
 def _cp8_request_bytes(
-    instructions: int, ordered: Sequence[str], earlier: Mapping[str, bytes]
+    instructions: int, ordered: Sequence[str], earlier: Mapping[str, bytes], pack_bytes: int
 ) -> int:
     """An estimate of the bytes of CP-8's first request.
 
@@ -1495,7 +1543,7 @@ def _cp8_request_bytes(
     }
     mean = sum(sizes.values()) // len(sizes) if sizes else 0
     inlined = sum(sizes.get(f"{PRIOR_PREFIX}{m}.md", mean) for m in ordered if m != "CP-8")
-    return instructions + inlined + REQUEST_ALLOWANCE
+    return instructions + inlined + REQUEST_ALLOWANCE + pack_bytes
 
 
 def _with_test_scope(
@@ -1526,6 +1574,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     web_search: bool = False,
     workspace: Path | None = None,
     prior: str | None = None,
+    approved_history: str | None = None,
     test_adaptations: Sequence[str] = (),
     reading_notes: Path | None = None,
     high_modules: Sequence[str] = (),
@@ -1541,8 +1590,8 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
 
     ``workspace`` is where earlier runs are looked for (``<workspace>/runs``): by default the folder
     holding the ``runs`` folder the run folder is in. When the library lists an earlier run of the
-    same issuer and pathway (`deploy_workflow.changes.find_prior`), CP-8 is planned last and that
-    run's handoffs are pinned for it alone; a run folder that already holds a manifest keeps the
+    same issuer and case kind, CP-8 is planned last. It receives the frozen history and raw
+    handoffs from the immediate prior alone; a run folder that already holds a manifest keeps the
     pins that manifest records.
 
     ``web_search`` is whether the run's ruling lists ``web-search``: the research module's calls
@@ -1564,6 +1613,14 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     rv_cache: list[srv.SectorRvCheck] = []
     resolved = _target_directory(context, sources, out, config)
     directory = resolved[-1]
+    approved = None
+    if approved_history is not None:
+        history_workspace = workspace or workspace_of(directory)
+        if prior is not None or history_workspace is None:
+            raise LaunchRefused("A reviewed comparison needs its workspace and one history choice.")
+        approved = cpos_history.load_approved(
+            history_workspace, approved_history, _sha(resolved[2])
+        )
 
     def attempt(left_out: str | None, write_stack: contextlib.ExitStack | None) -> Prepared:
         return _prepare(
@@ -1574,6 +1631,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
             web_search=web_search,
             workspace=workspace,
             choice=prior,
+            approved=approved,
             left_out=left_out,
             test_adaptations=tuple(test_adaptations),
             reading_notes=reading_notes,
@@ -1688,6 +1746,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     web_search: bool,
     workspace: Path | None,
     choice: str | None,
+    approved: cpos_history.EarlierInputs | None,
     left_out: str | None,
     test_adaptations: tuple[str, ...],
     reading_notes: Path | None = None,
@@ -1713,12 +1772,12 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     phase_selection = {} if completion is None else completion.phases
     if "CP-8" in requested:
         raise LaunchRefused(
-            "--modules: CP-8 is planned automatically when an earlier run of this issuer and "
-            "pathway is listed; it cannot be selected"
+            "--modules: CP-8 is planned automatically when an eligible earlier run is listed; "
+            "it cannot be selected"
         )
     run_id = f"{settings.identity.issuer_id}-{settings.run.as_of}-{settings.run.pathway}-{config}"
     held = _held_manifest(directory)
-    prior, note, earlier = _earlier_run(
+    history = _earlier_run(
         directory,
         workspace if workspace is not None else workspace_of(directory),
         held,
@@ -1728,11 +1787,13 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         pathway=settings.run.pathway,
         as_of=settings.run.as_of,
         choice=choice,
+        approved=approved,
         planned=requested,
         phase_selection=phase_selection,
     )
     if left_out is not None:
-        prior, note, earlier = None, left_out, {}
+        history = cpos_history.EarlierInputs(note=left_out)
+    prior, note, earlier = history.prior, history.note, history.handoffs
     # How the modules were chosen decides whether a later run may compare with this one; a run
     # folder that holds a manifest keeps what it records (an older one records nothing).
     preset = set(PATHWAY_MODULES[settings.run.pathway]) - {"CP-8"}
@@ -1844,7 +1905,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         ),
         (
             "CP-8",
-            CP8_BLOCK.format(prior=describe_run(prior)) if prior is not None else "",
+            _comparison_instructions(history),
             prior is not None,
         ),
     ):
@@ -1881,6 +1942,20 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         effort="high" if "CP-0" in high else CONFIGS[config].effort,
     )
     hold = max(later_hold, first_hold)
+    frozen = held is not None or approved is not None
+    if prior is not None and history.runs:
+        # The pack is part of CP-8's first request. Its hold joins the largest one here, before a
+        # custom run's cap is computed from it, so the ceiling it is compared with is the pathway's.
+        cp8_hold = _cp8_hold(
+            config,
+            Decimal(PATHWAY_CAP_USD["custom"]) if custom else _provider_cap(cap, None),
+            len(texts["CP-8"]),
+            ordered,
+            earlier,
+            frozen,
+            _projected_pack_bytes(history, prior, run, selection, ordered, frozen),
+        )
+        hold = max(hold, cp8_hold)
     estimate = _custom_estimate(
         completion,
         compared=prior is not None,
@@ -1913,6 +1988,8 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         layout=layout,
         publish_forecast=forecast,
         prior=prior,
+        prior_runs=history.runs,
+        overflow_count=history.overflow_count,
         changes_note=note,
         selection=selection,
         test_adaptations=test_adaptations,
@@ -1926,10 +2003,18 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     if request.provider_cap_usd < hold:
         raise LaunchRefused(f"--cap {cap}: one {config} call holds up to USD {hold:.2f}")
     estimate_hold = hold
-    if prior is not None:
+    if prior is not None and not history.runs:  # a pair: held to the cap the run records
         hold = max(
             hold,
-            _cp8_hold(config, request.provider_cap_usd, len(texts["CP-8"]), ordered, earlier, held),
+            _cp8_hold(
+                config,
+                request.provider_cap_usd,
+                len(texts["CP-8"]),
+                ordered,
+                earlier,
+                frozen,
+                0,
+            ),
         )
     raw = request.model_dump_json(indent=2).encode()
     manifest = directory / "workflow.json"
@@ -2161,7 +2246,12 @@ def _method_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
         issues += gap_severity_issues(task.module_id, text)
     if f"\n\n{coverage_pin(task.module_id)}.".encode() in instructions:
         source = text if task.module_id == "CP-1" else task.handoffs.get("CP-1", b"").decode()
-        issues += coverage_issues(task.module_id, text, money=money_unit(source))
+        issues += coverage_issues(
+            task.module_id,
+            text,
+            money=money_unit(source),
+            cash_bridge=f"\n\n{CASH_BRIDGE_PIN}.".encode() in instructions,
+        )
     if f"\n\n{SPLIT_CELLS_PIN}.".encode() in instructions:
         issues += split_cell_issues(task.module_id, text, as_of=task.run.as_of.isoformat())
     if task.module_id == "CP-3D" and f"\n\n{MARKET_YIELD_PIN}.".encode() in instructions:
@@ -2809,9 +2899,10 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--prior",
-        help="the earlier run to compare with: its run folder name, or `none` for a first run "
-        "(the run start service passes what the approval named; default: search)",
+        help="compare with this earlier run folder only, or `none` to skip the comparison "
+        "(default: search every eligible earlier run)",
     )
+    parser.add_argument("--approved-history", help="content address of the reviewed comparison set")
     parser.add_argument(
         "--web-lookup",
         choices=("default", "on", "off"),
@@ -3005,6 +3096,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
             modules=args.modules,
             web_search=web_search_run(args.config, args.ruling),
             prior=args.prior,
+            approved_history=args.approved_history,
             test_adaptations=adaptations,
             reading_notes=args.reading_notes,
             high_modules=BALANCED_HIGH_MODULES if args.balanced else tuple(args.high_modules),

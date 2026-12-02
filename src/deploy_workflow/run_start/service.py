@@ -51,16 +51,21 @@ failure is 500 ``{"error": "the service failed; see its log"}`` (its cause goes 
     ``submitted_by`` is the analyst's name: a first name, a space, then one or two capital initials
     ("Eric G", "Eric MG"); anything else, an empty name included, is refused with the form to use.
     200 ``{"error": "", "digest", "modules", "items", "documents", "ignored", "omitted",
-    "omitted_titles", "model", "effort", "changes", "lookup", "web_lookup", "prior"}``, the
-    launcher's own
+    "omitted_titles", "model", "effort", "changes", "lookup", "web_lookup", "prior",
+    "prior_choice", "prior_history", "overflow_count"}``, the launcher's own
     forecast and the digest to approve (``omitted_titles`` is the reader-facing title of each
-    id in ``omitted``, same order; ``changes`` says whether CP-8 will run, and against which
-    earlier run: its pathway and as-of date; ``lookup`` is the launcher's own Lookup line and,
-    when present, its SEC line, as the run Submit starts will have them; ``web_lookup`` is
+    id in ``omitted``, same order; ``changes`` says whether CP-8 will run, against which
+    immediate earlier run (its pathway and as-of date), and how many the trajectory covers;
+    ``lookup`` is the launcher's own Lookup line and, when present, its SEC line, as the run
+    Submit starts will have them; ``web_lookup`` is
     whether the research module will have the lookup tools in that run; ``prior`` is
-    ``{"id", "as_of", "pathway"}`` of that run or null for a first run, and is part of the
-    digest: the launcher is started with that run, ``--prior <id>`` or ``--prior none``; the
-    modules list holds CP-8 when it will);
+    ``{"id", "as_of", "pathway"}`` of the immediate earlier run or null when CP-8 compares with
+    none; ``prior_history`` lists every earlier run compared, oldest first, each in that shape,
+    and ``overflow_count`` the older eligible runs outside the window of 25; ``prior_choice``
+    (``history:<sha256>`` of the stored comparison, or ``none`` for a first run) is part of the
+    digest: the launcher is started with it as ``--approved-history <prior_choice>`` (a run
+    approved before it names a folder, ``--prior <id>``); the modules list holds CP-8 when it
+    will);
     or 200 ``{"error": "<sentence>"}`` with no digest when the answers or files are refused
     (Claude Opus without an Anthropic key on the service included). Only the latest digest
     issued is accepted.

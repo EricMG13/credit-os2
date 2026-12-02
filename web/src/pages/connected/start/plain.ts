@@ -4,6 +4,7 @@ import {
   serviceText,
   type DocumentRecord,
   type ReferencePortfolio,
+  type Summary,
 } from "../api";
 import { ASSUMPTIONS_TITLE, PINS } from "./assumptions";
 import { ROW_SPECS, type RowField, type RowKind } from "./rows";
@@ -207,6 +208,17 @@ export function lookupSentence(line: string) {
 export function comparisonCaveat(changes: string) {
   const flags = /^[^(]*\([^;)]*; ([^)]*)\)/.exec(changes)?.[1];
   return flags ? ` (${flags})` : "";
+}
+
+/** How many earlier runs are compared, in one line; "" when the service names none. */
+export function comparisonHistoryLine({
+  prior_history,
+  overflow_count,
+}: Pick<Summary, "prior_history" | "overflow_count">) {
+  const compared = prior_history?.length ?? 0;
+  if (!compared) return "";
+  const line = `Compared with ${String(compared)} earlier ${compared === 1 ? "run" : "runs"}`;
+  return overflow_count ? `${line}; ${String(overflow_count)} older outside the window` : line;
 }
 
 const ISSUER_CASE = "Issuer and case date";

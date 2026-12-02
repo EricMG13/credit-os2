@@ -120,14 +120,19 @@ def _snapshot() -> dict[str, Any]:
     ]
     handoffs = {
         "1" * 64: [
-            {"heading": "Chart data: leverage", "level": 3, "line": 19, "blocks": [LEVERAGE]}
+            {
+                "heading": "Chart data: leverage",
+                "level": 3,
+                "line": 19,
+                "blocks": [copy.deepcopy(LEVERAGE)],
+            }
         ],
         "3" * 64: [
             {
                 "heading": "Chart data: covenant headroom",
                 "level": 3,
                 "line": 29,
-                "blocks": [HEADROOM],
+                "blocks": [copy.deepcopy(HEADROOM)],
             }
         ],
     }
@@ -550,7 +555,12 @@ def test_coverage_extracts_facts_only_for_each_issuers_newest_run(
         cp2 = _output("CP-2", key, f"2{key}".ljust(64, "0"), summary=SUMMARY)
         outputs.extend((cp1, cp2))
         handoffs[cp1["sha256"]] = [
-            {"heading": "Chart data: leverage", "level": 3, "line": 19, "blocks": [LEVERAGE]}
+            {
+                "heading": "Chart data: leverage",
+                "level": 3,
+                "line": 19,
+                "blocks": [copy.deepcopy(LEVERAGE)],
+            }
         ]
         handoffs[cp2["sha256"]] = []
         runs_map[key] = {
@@ -602,20 +612,29 @@ def test_coverage_extracts_facts_only_for_each_issuers_newest_run(
             assert run["cells"]["CP-1"] == {"state": "assessed", "gaps": 1}
             assert run["cells"]["CP-2"] == {"state": "assessed", "gaps": 0}
 
+    # R15-10: an older-run chart fact under the reported heading is also read into its typed
+    # coverage-data field (mappedFrom names the chart field). A leaked, mutated LEVERAGE
+    # fixture had hidden that mapping from this key, so it lists the mapped fields and facts.
     assert [f["id"] for f in page["fields"]] == [
         "cp-1/leverage/total-debt-ebitda",
         "cp-1/leverage/net-debt-ebitda",
+        "cp-1/coverage-data/gross-leverage",
+        "cp-1/coverage-data/net-leverage",
         "cp-2/reader-summary/bottomline",
         "cp-2/reader-summary/confidence",
         "cp-2/reader-summary/limitation",
         "cp-2/reader-summary/finding",
     ]
-    assert len(page["facts"]) == 16
+    assert len(page["facts"]) == 24
     assert [(f["issuer"], f["run"], f["field"], f["text"]) for f in page["facts"]] == [
         ("alpha", "a-2026", "cp-1/leverage/total-debt-ebitda", "5.1"),
         ("alpha", "a-2026", "cp-1/leverage/net-debt-ebitda", "4.6"),
         ("alpha", "a-2026", "cp-1/leverage/total-debt-ebitda", "4.8"),
         ("alpha", "a-2026", "cp-1/leverage/net-debt-ebitda", "Not supplied: cash not stated"),
+        ("alpha", "a-2026", "cp-1/coverage-data/gross-leverage", "5.1"),
+        ("alpha", "a-2026", "cp-1/coverage-data/net-leverage", "4.6"),
+        ("alpha", "a-2026", "cp-1/coverage-data/gross-leverage", "4.8"),
+        ("alpha", "a-2026", "cp-1/coverage-data/net-leverage", "Not supplied: cash not stated"),
         ("alpha", "a-2026", "cp-2/reader-summary/bottomline", "Leverage is falling."),
         ("alpha", "a-2026", "cp-2/reader-summary/confidence", "Medium"),
         ("alpha", "a-2026", "cp-2/reader-summary/limitation", "One year of data."),
@@ -624,11 +643,17 @@ def test_coverage_extracts_facts_only_for_each_issuers_newest_run(
         ("beta", "b-2026", "cp-1/leverage/net-debt-ebitda", "4.6"),
         ("beta", "b-2026", "cp-1/leverage/total-debt-ebitda", "4.8"),
         ("beta", "b-2026", "cp-1/leverage/net-debt-ebitda", "Not supplied: cash not stated"),
+        ("beta", "b-2026", "cp-1/coverage-data/gross-leverage", "5.1"),
+        ("beta", "b-2026", "cp-1/coverage-data/net-leverage", "4.6"),
+        ("beta", "b-2026", "cp-1/coverage-data/gross-leverage", "4.8"),
+        ("beta", "b-2026", "cp-1/coverage-data/net-leverage", "Not supplied: cash not stated"),
         ("beta", "b-2026", "cp-2/reader-summary/bottomline", "Leverage is falling."),
         ("beta", "b-2026", "cp-2/reader-summary/confidence", "Medium"),
         ("beta", "b-2026", "cp-2/reader-summary/limitation", "One year of data."),
         ("beta", "b-2026", "cp-2/reader-summary/finding", "Cash covers 2026."),
     ]
+    mapped = [f for f in page["facts"] if f["field"] == "cp-1/coverage-data/net-leverage"]
+    assert [f["mappedFrom"] for f in mapped] == ["cp-1/leverage/net-debt-ebitda"] * 4
     assert calls == [
         ("CP-1", "a-2026"),
         ("CP-2", "a-2026"),
@@ -829,3 +854,35 @@ def test_stated_gaps_distinguishes_substantive_gaps_from_no_gap_placeholders(
     assert page is not None
     alpha = page["issuers"][0]["runs"][0]
     assert alpha["cells"]["CP-2"] == {"state": "assessed", "gaps": expected_gaps}
+
+
+def test_a_leading_lead_field_line_is_not_part_of_the_drawn_passage() -> None:
+    """Main's Python readers leave a `Lead:` field line out of a paragraph (prose_checks
+    `without_lead_lines`); the Coverage bottom line and findings read the same paragraph."""
+    snapshot = _snapshot()
+    cp2 = snapshot["workspace"]["outputs"]["a1/CP-2.md"]
+    del cp2["summary"]  # a current handoff states its call in Findings, not the Reader summary
+    snapshot["workspace"]["handoffs"][cp2["sha256"]] = [
+        {"heading": "Findings", "level": 2, "line": 1, "blocks": []},
+        {
+            "heading": "Bottom line",
+            "level": 3,
+            "line": 2,
+            "blocks": [
+                {
+                    "type": "text",
+                    "line": 3,
+                    "end": 5,
+                    "text": (
+                        "Lead: Leverage is falling\nNet leverage fell to 4.8x.\n"
+                        "Basis: CP-2 table 1."
+                    ),
+                }
+            ],
+        },
+    ]
+    page = coverage.coverage(snapshot)
+    assert page is not None
+    key = "cp-2/reader-summary/bottomline"
+    texts = [f["text"] for f in page["facts"] if f["field"] == key]
+    assert texts == ["Net leverage fell to 4.8x."]

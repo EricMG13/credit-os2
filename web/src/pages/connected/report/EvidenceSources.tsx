@@ -238,15 +238,11 @@ function citationsOf(cited: Cited, source: SourceRow) {
 
 function UsedBy({
   source,
-  modules,
   group,
-  pathway,
   largest,
 }: {
   source: SourceRow;
-  modules: string[];
   group: string;
-  pathway?: string | null;
   /** The most modules reading any shown file: the chip's shade is this file's count against it. */
   largest: number;
 }) {
@@ -256,26 +252,19 @@ function UsedBy({
         {group === "Supplied, not used" ? "Not read by any module" : "Use not recorded"}
       </GapText>
     );
-  const all = modules.length > 0 && modules.every((id) => source.readBy.includes(id));
   return (
-    <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
-      <span
-        data-part="used-by-count"
-        style={{ backgroundColor: step(source.readBy.length / largest, AMOUNT) }}
-        className="inline-flex min-w-6 justify-center rounded-ds-xs border border-scale-amount-edge px-1.5 font-mono text-small text-text-primary tabular-nums"
-      >
-        {source.readBy.length}
-      </span>
-      {all && source.readBy.length === modules.length
-        ? `Read by all ${String(modules.length)} modules`
-        : `Read by ${source.readBy.map((id) => moduleName(id, pathway)).join(" · ")}`}
+    <span
+      data-part="used-by-count"
+      style={{ backgroundColor: step(source.readBy.length / largest, AMOUNT) }}
+      className="inline-flex min-w-6 justify-center rounded-ds-xs border border-scale-amount-edge px-1.5 font-mono text-small text-text-primary tabular-nums"
+    >
+      {source.readBy.length}
     </span>
   );
 }
 
 function SourceTable({
   group,
-  modules,
   cited,
   scope,
   pathway,
@@ -285,7 +274,6 @@ function SourceTable({
   largest,
 }: {
   group: SourceGroup;
-  modules: string[];
   cited: Cited;
   scope?: string;
   pathway?: string | null;
@@ -445,13 +433,7 @@ function SourceTable({
                       data-label={headings[4]}
                       className={`${STACK.cell} text-text-secondary`}
                     >
-                      <UsedBy
-                        source={source}
-                        modules={modules}
-                        group={group.label}
-                        pathway={pathway}
-                        largest={largest}
-                      />
+                      <UsedBy source={source} group={group.label} largest={largest} />
                     </td>
                     <td
                       role="cell"
@@ -552,7 +534,6 @@ function FetchedOrigin({ origin, name }: { origin: PublicOrigin; name: string })
 export function EvidenceSources({
   sourceGroups,
   module,
-  modules,
   entries,
   snapshot,
   folder,
@@ -561,7 +542,8 @@ export function EvidenceSources({
 }: {
   sourceGroups: SourceGroup[];
   module?: string;
-  modules: string[];
+  /** Not read here since Used by became the count alone; Evidence.tsx (not in this task) still passes it. */
+  modules?: string[];
   entries: OutputEntry[];
   snapshot: Snapshot;
   folder: string;
@@ -632,7 +614,6 @@ export function EvidenceSources({
             <SourceTable
               key={group.label}
               group={group}
-              modules={modules}
               cited={cited}
               scope={module}
               pathway={pathway}

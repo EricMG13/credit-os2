@@ -44,15 +44,10 @@ describe("the composition", () => {
     expect(spans()).toEqual(["12", "12", "7", "5", "6", "6", "6", "6", "12"]);
   });
 
-  it("adds the periods tile beside the wall only for three periods (or another kind, or a gap)", () => {
-    render(<FoundationLead {...leadProps(threePeriodCp1())} />);
-    expect(regions().slice(-2)).toEqual(["Debt maturities", "Periods"]);
-    expect(spans()).toEqual(["12", "12", "7", "5", "6", "6", "6", "6", "6", "6"]);
-  });
-
   it("keeps every tile as tall as its content, never stretched to the tile beside it", () => {
     render(<FoundationLead {...leadProps(threePeriodCp1())} />);
-    for (const name of ["Interest cover", "Debt stack", "Debt maturities", "Periods"]) {
+    expect(spans().at(-1)).toBe("12");
+    for (const name of ["Interest cover", "Debt stack", "Debt maturities"]) {
       const tile = screen.getByRole("region", { name });
       const wrapper = tile.parentElement?.className ?? "";
       expect(wrapper, name).toMatch(/\bcontents\b/);
@@ -195,7 +190,7 @@ describe("every published chart of Financial foundation is drawn by the lead", (
       expect(descriptorTitles(entry)).toEqual(expected);
       render(<FoundationLead {...leadProps(entry)} />);
       // Nothing is left to the stated-rows fallback: every chart is in one of the lead's own tiles.
-      expect(regions()).toHaveLength(name === "three-period mutation" ? 10 : 9);
+      expect(regions()).toHaveLength(9);
       for (const title of expected) {
         const drawn = DRAWN_BY[title];
         expect(drawn, title).toBeDefined();
@@ -300,13 +295,6 @@ describe("a pro forma period beside the reported ones, and a period that cannot 
     expect(said(earnings)).toMatch(/Gross debt[^;]*\+5,130 up, worse \(FY2023 → FY2024\)/);
   });
 
-  it("the periods tile lists the pro forma period apart and says nothing of the order", () => {
-    render(<FoundationLead {...leadProps(proFormaLeverage())} />);
-    const tile = screen.getByRole("region", { name: "Periods" });
-    expect(tile.textContent).toContain("Figures show FY2023, FY2024 and FY2024 pro forma.");
-    expect(tile.textContent).not.toMatch(/time order|because Periods/);
-  });
-
   it("a leverage row for a period that cannot be placed: drawn last, no line to it, named once per tile", () => {
     render(<FoundationLead {...leadProps(unplacedLeverage())} />);
     const tile = screen.getByRole("region", { name: "Earnings and debt" });
@@ -334,7 +322,6 @@ describe("a pro forma period beside the reported ones, and a period that cannot 
     // FY2023 and FY2024 are joined; "Current" is not joined to them.
     expect(net.querySelectorAll("[data-join]")).toHaveLength(1);
     expect(count(net.textContent, UNPLACED)).toBe(1);
-    expect(count(screen.getByRole("region", { name: "Periods" }).textContent, UNPLACED)).toBe(1);
   });
 
   it("no text or aria-label of the lead has a doubled full stop, on any fixture or mutation", () => {

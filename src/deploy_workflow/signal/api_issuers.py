@@ -16,7 +16,10 @@ alias or CIK another issuer has, or the limit reached. The reader reads the snap
 `aliases` is a list of text; `cik` and `libraryKey` are text or null. On create, an absent key, null
 or "" is none. On edit, `name` is required and an ABSENT key keeps the stored value (a page that
 never sent `cik` cannot take it off, so it cannot pause an approved filing source by accident); an
-explicit null (or "", or `[]` for `aliases`) takes it off.
+explicit null (or "", or `[]` for `aliases`) takes it off. Only the owner (the account Admin)
+sets, changes or clears `libraryKey` (D-17): a writer's key that differs from the stored one (none
+on create) is a 403 and nothing is written; the same or an absent key proceeds and the stored one
+stays.
 """
 
 from __future__ import annotations
@@ -57,10 +60,22 @@ def _number(req: Req) -> int:
     return int(req.groups[0])
 
 
+def _admin_only_link(req: Req, form: issuers.Form, stored: str | None) -> None:
+    """403 unless the Library link is untouched or the asker is the owner (the account Admin):
+    the link is Admin-only (D-17), so a writer's different key is refused before anything is
+    written. `stored` is the issuer's current key (None on create)."""
+    if req.person.role == "owner":
+        return
+    if issuers.clean(form).library_key != stored:
+        raise refuse(403, "only an admin can link an issuer")
+
+
 def _new(req: Req) -> Reply:
     by = _writer(req, "add an issuer")
     try:
-        made = issuers.add_issuer(req.db, _form(req.body()), by)
+        form = _form(req.body())
+        _admin_only_link(req, form, None)
+        made = issuers.add_issuer(req.db, form, by)
     except store.StoreError as error:
         raise _fail(error) from None
     return Reply(200, {"id": str(made)})
@@ -70,8 +85,15 @@ def _edit(req: Req) -> Reply:
     by = _writer(req, "change an issuer")
     body = req.body()
     form = _form(body)
+    keep = _kept(body)
     try:
-        issuers.edit_issuer(req.db, _number(req), form, by, keep=_kept(body))
+        if req.person.role != "owner":
+            # A writer never writes the key: it is checked unchanged, then kept as stored, so an
+            # Admin's link set between the check and the write is not overwritten.
+            if "library_key" not in keep:
+                _admin_only_link(req, form, issuers.get(req.db, _number(req)).library_key)
+            keep = keep | {"library_key"}
+        issuers.edit_issuer(req.db, _number(req), form, by, keep=keep)
     except store.StoreError as error:
         raise _fail(error) from None
     return Reply(200, {"id": str(_number(req))})

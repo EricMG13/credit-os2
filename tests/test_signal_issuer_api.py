@@ -79,7 +79,7 @@ def test_every_issuer_route_needs_a_display_name(svc, method, path, body):
 
 @pytest.mark.parametrize(("method", "path", "body"), WRITES, ids=IDS)
 def test_a_write_from_another_origin_is_refused_and_changes_nothing(svc, root, method, path, body):
-    svc.call("POST", "/api/issuers", body=ACME, cookie=cookie(WRITER))
+    svc.call("POST", "/api/issuers", body=ACME, cookie=cookie(OWNER))
     before = rows(root, "SELECT * FROM issuers") + rows(root, "SELECT * FROM issuer_follows")
     for origin in ("http://evil.example", "http://127.0.0.1:1", None):
         status, _, _ = svc.call(method, path, body=body, cookie=cookie(WRITER), origin=origin)
@@ -109,13 +109,13 @@ def test_a_reader_is_refused_before_the_id_is_looked_up(svc, root):
 
 
 def test_a_writer_and_the_owner_keep_issuers_and_a_reader_follows(svc, root):
-    status, _, reply = svc.call("POST", "/api/issuers", body=ACME, cookie=cookie(WRITER))
+    status, _, reply = svc.call("POST", "/api/issuers", body=ACME, cookie=cookie(OWNER))
     assert (status, reply) == (200, {"id": "1"})
     assert rows(root, "SELECT id, name, aliases, cik, library_key, created_by FROM issuers") == [
-        (1, "Acme Corp", '["ACME"]', "0000320193", "id:acme", WRITER)
+        (1, "Acme Corp", '["ACME"]', "0000320193", "id:acme", OWNER)
     ]
     assert rows(root, "SELECT name, kind, state, proposed_by FROM sources") == [
-        ("Acme Corp filings (SEC)", "filing", "proposed", WRITER)
+        ("Acme Corp filings (SEC)", "filing", "proposed", OWNER)
     ]
     edited = {"name": "Acme Holdings", "aliases": [], "cik": None, "libraryKey": None}
     status, _, reply = svc.call("POST", "/api/issuers/1/edit", body=edited, cookie=cookie(OWNER))
@@ -165,7 +165,7 @@ def test_an_issuer_that_is_not_accepted_says_why_and_stores_nothing(svc, root, b
 
 
 def test_a_taken_phrase_or_cik_and_the_limit_are_conflicts(svc):
-    svc.call("POST", "/api/issuers", body=ACME, cookie=cookie(WRITER))
+    svc.call("POST", "/api/issuers", body=ACME, cookie=cookie(OWNER))
     for body, words in (
         ({"name": "acme corp"}, "'acme corp' is already the name or an alias"),
         ({"name": "Other", "cik": "0000320193"}, "the CIK 0000320193 is already"),
@@ -198,14 +198,15 @@ def test_hostile_text_is_stored_and_returned_as_plain_data(svc):
         "aliases": ["'; DROP TABLE issuers; --"],
         "libraryKey": "javascript:alert(1)",
     }
-    assert svc.call("POST", "/api/issuers", body=hostile, cookie=cookie(WRITER))[0] == 200
+    assert svc.call("POST", "/api/issuers", body=hostile, cookie=cookie(OWNER))[0] == 200
     held = snapshot(svc, READER, "?format=2")["settings"]["issuers"][0]
     assert held["name"] == hostile["name"] and held["aliases"] == hostile["aliases"]
     assert held["libraryKey"] == "javascript:alert(1)"  # text: the page decides what a link is
 
 
-def test_format_one_carries_no_issuer_data(svc):
-    svc.call("POST", "/api/issuers", body=ACME, cookie=cookie(WRITER))
+def test_format_one_carries_no_issuer_data(svc, root):
+    assert svc.call("POST", "/api/issuers", body=ACME, cookie=cookie(OWNER))[0] == 200
+    assert rows(root, "SELECT name FROM issuers") == [("Acme Corp",)]
     svc.call("POST", "/api/issuers/1/follow", cookie=cookie(READER))
     plain = snapshot(svc, READER)
     assert "issuers" not in plain["channels"] and "issuers" not in plain["feed"]
@@ -223,7 +224,7 @@ def test_a_format_or_issuer_focus_that_is_not_accepted_is_400(svc):
 
 def test_an_edit_keeps_every_field_its_body_leaves_out_and_null_takes_one_off(svc, root):
     """Review finding 7: an edit from a page that never sent `cik` paused an approved feed."""
-    assert svc.call("POST", "/api/issuers", body=ACME, cookie=cookie(WRITER))[0] == 200
+    assert svc.call("POST", "/api/issuers", body=ACME, cookie=cookie(OWNER))[0] == 200
     db = store.open_db(root)
     store.set_source_state(db, 1, "approved")
     db.close()
@@ -238,7 +239,7 @@ def test_an_edit_keeps_every_field_its_body_leaves_out_and_null_takes_one_off(sv
         ("Acme Holdings filings (SEC)", "approved")
     ]
     off = {"name": "Acme Holdings", "aliases": [], "libraryKey": None}
-    assert svc.call("POST", "/api/issuers/1/edit", body=off, cookie=cookie(WRITER))[0] == 200
+    assert svc.call("POST", "/api/issuers/1/edit", body=off, cookie=cookie(OWNER))[0] == 200
     assert rows(root, "SELECT aliases, cik, library_key FROM issuers") == [
         ("[]", "0000320193", None)
     ]
@@ -248,3 +249,40 @@ def test_an_edit_keeps_every_field_its_body_leaves_out_and_null_takes_one_off(sv
     assert rows(root, "SELECT state FROM sources") == [("paused",)]  # it was approved
     no_name = svc.call("POST", "/api/issuers/1/edit", body={"cik": None}, cookie=cookie(WRITER))
     assert no_name[0] == 400
+
+
+def test_only_the_owner_sets_changes_or_clears_the_library_link(svc, root):
+    """R17-29: the Library link is Admin-only (D-17); a writer's different key is 403, nothing
+    written, while an unchanged or omitted key proceeds."""
+    link = {"name": "Acme Corp", "libraryKey": "id:acme"}
+    refused = svc.call("POST", "/api/issuers", body=link, cookie=cookie(WRITER))
+    assert refused[0] == 403 and refused[2] == {"error": "only an admin can link an issuer"}
+    assert rows(root, "SELECT COUNT(*) FROM issuers") == [(0,)]
+    # A writer's create without a key (omitted, null or "") is fine.
+    for body in (
+        {"name": "Alpha"},
+        {"name": "Beta", "libraryKey": None},
+        {"name": "Gamma", "libraryKey": ""},
+    ):
+        assert svc.call("POST", "/api/issuers", body=body, cookie=cookie(WRITER))[0] == 200
+    assert rows(root, "SELECT COUNT(*) FROM issuers") == [(3,)]
+    assert svc.call("POST", "/api/issuers", body=link, cookie=cookie(OWNER))[0] == 200  # id 4
+    before = rows(root, "SELECT * FROM issuers")
+    for key in ("id:other", None, ""):  # change, clear
+        body = {"name": "Acme Corp", "libraryKey": key}
+        status, _, reply = svc.call("POST", "/api/issuers/4/edit", body=body, cookie=cookie(WRITER))
+        assert (status, reply) == (403, {"error": "only an admin can link an issuer"})
+    set_one = {"name": "Alpha", "libraryKey": "id:other"}  # set on an unlinked issuer
+    assert svc.call("POST", "/api/issuers/1/edit", body=set_one, cookie=cookie(WRITER))[0] == 403
+    assert rows(root, "SELECT * FROM issuers") == before
+    same = {"name": "Acme Renamed", "libraryKey": "id:acme"}
+    assert svc.call("POST", "/api/issuers/4/edit", body=same, cookie=cookie(WRITER))[0] == 200
+    omitted = {"name": "Acme Again"}
+    assert svc.call("POST", "/api/issuers/4/edit", body=omitted, cookie=cookie(WRITER))[0] == 200
+    assert rows(root, "SELECT name, library_key FROM issuers WHERE id=4") == [
+        ("Acme Again", "id:acme")
+    ]
+    off = {"name": "Acme Again", "libraryKey": None}
+    assert svc.call("POST", "/api/issuers/4/edit", body=off, cookie=cookie(OWNER))[0] == 200
+    assert rows(root, "SELECT library_key FROM issuers WHERE id=4") == [(None,)]
+    assert svc.call("POST", "/api/issuers/9/edit", body=link, cookie=cookie(WRITER))[0] == 404

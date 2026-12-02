@@ -911,6 +911,7 @@ def test_cp8_runs_last_and_alone_at_width_two(tmp_path):
             at_cp8.update(flying=set(flying), accepted=accepted)
         context = {
             "module_id": task.module_id,
+            "run": {"pathway": task.run.pathway},  # cp8_answer scopes its trajectory by it
             "sources": {n: hashlib.sha256(raw).hexdigest() for n, raw in task.sources.items()},
             "handoffs": {
                 m: {"sha256": hashlib.sha256(raw).hexdigest(), "markdown": raw.decode()}

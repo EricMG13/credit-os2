@@ -113,6 +113,11 @@ it("draws the recorded-period qualifier in the closed row beside a quarter-dated
   expect(
     within(row).getByText("Timing falls within the recorded period; the exact date is unresolved."),
   ).toBeVisible();
+  // Small text is near-black (§1.4), never a secondary grey.
+  expect(within(row).getByText("Quarter-end test")).toHaveClass("text-text-small-strong");
+  expect(
+    within(row).getByText("Timing falls within the recorded period; the exact date is unresolved."),
+  ).toHaveClass("text-text-small-strong");
 });
 
 it("draws the unplaced qualifier in the closed row beside the event it does find", async () => {

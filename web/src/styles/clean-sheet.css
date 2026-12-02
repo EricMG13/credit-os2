@@ -11,11 +11,11 @@
   --cs-border: var(--color-border-subtle);
   --cs-border-control: var(--color-border-control);
   --cs-border-strong: var(--color-border-container);
-  --cs-accent: var(--color-action);
-  --cs-accent-hover: var(--color-action-hover);
+  --cs-accent: var(--color-pastel-blue-ink);
   --cs-accent-soft: var(--color-action-subtle);
   --cs-accent-edge: var(--color-brand-200);
-  --cs-shadow-card: var(--shadow-1);
+  --cs-shadow-card: var(--shadow-card);
+  --cs-edge-shade: color-mix(in srgb, var(--color-text-primary) 14%, transparent);
   --cs-shadow-float: var(--shadow-2);
   --cs-radius-card: var(--radius-ds-md);
   --cs-radius-control: var(--radius-ds-sm);
@@ -206,14 +206,11 @@
   min-width: 0;
   flex-direction: column;
 }
-.cs-brand {
-  @apply inline-flex min-h-8 shrink-0 items-center gap-2 rounded-ds-sm text-small font-semibold whitespace-nowrap no-underline;
-}
 .cs-topbar .cs-search {
   @apply min-w-32 justify-start;
   margin-inline: auto;
 }
-.cs-search kbd {
+.cs-search .cs-keycaps {
   margin-inline-start: auto;
 }
 .cs-rail {
@@ -265,6 +262,14 @@
 .cs-rail[data-expanded="false"] .cs-rail-label {
   display: none;
 }
+.cs-rail-logo {
+  @apply cursor-default font-semibold text-text-primary hover:bg-transparent;
+}
+/* The symbol is a near-black <img> and cannot take currentColor; invert it on the dark grounds. */
+:root[data-theme="dark"] .cs-rail-logo img,
+:root[data-theme="dim"] .cs-rail-logo img {
+  filter: invert(1);
+}
 .cs-account-popover,
 .cs-run-popover {
   @apply rounded-ds-md border border-border-subtle bg-surface-card text-text-primary shadow-2;
@@ -294,10 +299,25 @@
   display: none;
 }
 .cs-kbd {
-  @apply inline-flex items-center rounded-[var(--cs-radius-chip)] border border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-1.5 py-px font-mono text-xs font-medium text-[var(--cs-ink-secondary)];
+  @apply inline-flex min-w-5 items-center justify-center rounded-[var(--radius-ds-xs)] border border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-1.5 py-px font-mono text-xs font-medium text-[var(--color-text-small-strong)];
+}
+.cs-keycaps {
+  @apply inline-flex shrink-0 items-center gap-1;
+}
+.cs-palette-heading {
+  @apply px-3 pt-3 pb-1 text-xs font-semibold tracking-wide text-[var(--color-text-small-strong)] uppercase;
+}
+.cs-palette-detail {
+  @apply text-xs font-normal text-[var(--color-text-small-strong)];
+}
+.cs-palette-footer {
+  @apply flex items-center gap-4 border-t border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-3.5 py-2 text-xs text-[var(--color-text-small-strong)];
+}
+.cs-palette-hint {
+  @apply inline-flex items-center gap-1.5;
 }
 .cs-primary-cta {
-  @apply inline-flex min-h-[var(--cs-control-h)] min-w-8 items-center justify-center rounded-[var(--cs-radius-control)] border border-transparent bg-[var(--cs-accent)] px-3.5 text-[13px] font-semibold whitespace-nowrap text-[var(--cs-ink-inverse)] no-underline transition-[background-color,border-color,color] duration-150 hover:bg-[var(--cs-accent-hover)];
+  @apply inline-flex min-h-[var(--cs-control-h)] min-w-8 items-center justify-center rounded-[var(--cs-radius-control)] border border-transparent bg-[var(--color-action)] px-3.5 text-[13px] font-semibold whitespace-nowrap text-[var(--cs-ink-inverse)] no-underline transition-[background-color,border-color,color] duration-150 hover:bg-[var(--color-action-hover)];
 }
 .cs-dialog {
   margin: 72px auto auto;
@@ -327,9 +347,6 @@
 .cs-palette-option.is-active,
 .cs-palette-option:hover {
   @apply bg-[var(--cs-accent-soft)] text-[var(--cs-accent)];
-}
-.cs-palette-group {
-  @apply shrink-0 rounded-[var(--cs-radius-chip)] border border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-2 py-0.5 text-xs font-medium text-[var(--cs-ink-muted)];
 }
 /* --- S01 Library Bento Roster (PR-B1) --- */
 .cs-filter-bar {
@@ -439,16 +456,15 @@
   background-color: var(--color-scale-worse-2);
 }
 .cs-report-link {
-  @apply inline-flex min-h-9 items-center rounded-[var(--cs-radius-control)] border border-transparent bg-[var(--cs-accent)] px-3 py-1.5 text-[13px] font-semibold whitespace-nowrap text-[var(--cs-ink-inverse)] no-underline transition-[background-color,border-color,color] duration-150 hover:bg-[var(--cs-accent-hover)] hover:no-underline max-[480px]:min-h-11;
+  @apply inline-flex min-h-9 items-center rounded-[var(--cs-radius-control)] border border-transparent bg-[var(--color-action)] px-3 py-1.5 text-[13px] font-semibold whitespace-nowrap text-[var(--cs-ink-inverse)] no-underline transition-[background-color,border-color,color] duration-150 hover:bg-[var(--color-action-hover)] hover:no-underline max-[480px]:min-h-11;
 }
 :where([data-density="compact"]) .cs-filter-bar {
   padding: 6px;
 }
 
-/* Desktop work surfaces use rules for grouping and reserve elevation for overlays. */
+/* Desktop work surfaces: the card shadow follows the theme (Light draws it, Dark and Dim do not). */
 @media (min-width: 1024px) {
   .cs-root {
-    --cs-shadow-card: none;
     --cs-radius-card: 12px;
   }
   .cs-util-btn:not([aria-pressed="true"]) {
