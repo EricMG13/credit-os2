@@ -1,0 +1,10 @@
+"""Probe r1-dead-catalog-pin-keys: catalog.json keys read only after `config.get("path") == output_id`
+(store.py) or via `compare`. Exit 1 while no entry carries `path` yet entries carry the pin-only keys."""
+import json, pathlib, sys
+cat = json.loads(pathlib.Path("src/deploy_workflow/credit_os/catalog.json").read_text())
+live = {"firstHeading", "path", "compare"}
+with_path = [m for m, c in cat.items() if "path" in c or "compare" in c]
+dead = {m: sorted(set(c) - live) for m, c in cat.items() if set(c) - live}
+nkeys = sum(len(v) for v in dead.values())
+print(f"entries={len(cat)} entries with path/compare={len(with_path)} entries with pin-only keys={len(dead)} dead top-level keys={nkeys}")
+sys.exit(1 if not with_path and dead else 0)

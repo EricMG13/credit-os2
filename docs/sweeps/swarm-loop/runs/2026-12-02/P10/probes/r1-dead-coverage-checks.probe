@@ -1,0 +1,11 @@
+"""Probe r1-dead-coverage-checks: _COVERAGE_CHECKS and the int index of _column_failure's tuple.
+Exit 1 while _COVERAGE_CHECKS is defined and no code reads it (only a docstring names it)."""
+import ast, pathlib, sys
+src = pathlib.Path("src/deploy_workflow/financial_workflow.py").read_text()
+tree = ast.parse(src)
+loads = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "_COVERAGE_CHECKS" and isinstance(n.ctx, ast.Load)]
+defined = any(isinstance(n, ast.Assign) and any(getattr(t, "id", "") == "_COVERAGE_CHECKS" for t in n.targets) for n in tree.body)
+# the first tuple element returned by _column_failure: any read of failure[0] / failed[..][0]?
+reads_index = "failed[0][0]" in src or "[0] for failure in failed" in src
+print(f"_COVERAGE_CHECKS defined={defined} Name loads={len(loads)} index-read={reads_index}")
+sys.exit(1 if defined and not loads else 0)

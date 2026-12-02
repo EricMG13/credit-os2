@@ -1,0 +1,18 @@
+"""Probe r1-dead-build-earnings-delta: earnings.build_earnings_delta has no caller (code, tests, tools, web, cases, proof).
+Exit 1 while the def exists with zero callers."""
+import ast, pathlib, subprocess, sys
+files = subprocess.run(["git", "ls-files", "*.py"], capture_output=True, text=True).stdout.split()
+callers = 0
+defined = False
+for f in files:
+    try: t = ast.parse(pathlib.Path(f).read_text())
+    except Exception: continue
+    for n in ast.walk(t):
+        if isinstance(n, ast.FunctionDef) and n.name == "build_earnings_delta" and f.endswith("deploy_workflow/earnings.py"): defined = True
+        elif isinstance(n, ast.Name) and n.id == "build_earnings_delta": callers += 1
+        elif isinstance(n, ast.Attribute) and n.attr == "build_earnings_delta": callers += 1
+        elif isinstance(n, ast.alias) and n.name == "build_earnings_delta": callers += 1
+        elif isinstance(n, ast.Constant) and n.value == "build_earnings_delta": callers += 1
+pinned = pathlib.Path("tests/test_earnings.py").exists()
+print(f"defined={defined} references={callers} docstring-cited test file tests/test_earnings.py exists={pinned}")
+sys.exit(1 if defined and callers == 0 else 0)
