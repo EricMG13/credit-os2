@@ -43,6 +43,7 @@ def _unit(text: str, unit: str, rows: int | None = None) -> str:
 def test_the_period_sentence_keeps_ltm_out_of_statement_headers_only():  # M1
     text = cpos_launch.coverage_instructions("CP-1")
     assert "only in the Period table" not in text
+    assert "only in the `FY2024`, `Q1 2025`, `H1 2025` or `9M 2025` forms" in text
     assert "do not head a statement column with an LTM period" in text
     assert "an LTM period included, in the Period table and in Coverage data" in text
 
@@ -51,8 +52,8 @@ def test_the_free_cash_flow_flag_names_its_own_basis():  # M2
     (flag,) = cash_bridge_flags(one({**A, "fcf": "186"}))
     assert "Adjusted EBITDA" not in flag.text
     assert flag.text == (
-        "FY2024: Free Cash Flow is written as 186 but Net Cash from Operating Activities and "
-        "Capital Expenditures as written give 185."
+        "FY2024: Free Cash Flow is written as 186 USD millions but Net Cash from Operating "
+        "Activities and Capital Expenditures as written give 185 US$m."
     )
 
 
@@ -94,8 +95,15 @@ def test_a_thousands_bridge_that_does_not_follow_is_flagged_in_millions():  # W1
     thousands = _unit(one(_in_thousands(C)), "USD thousands")
     (flag,) = cash_bridge_flags(thousands)
     assert flag.text == (
-        "FY2024: Net Cash from Operating Activities is written as 300 but Adjusted EBITDA and "
-        "the written steps give 275."
+        "FY2024: Net Cash from Operating Activities is written as 300,000 USD thousands "
+        "(300 US$m) but Adjusted EBITDA and the written steps give 275 US$m."
+    )
+    assert "300,000" in flag.text and "USD thousands" in flag.text
+    assert (flag.written_cell, flag.unit, f"{flag.written:f}", f"{flag.computed:f}") == (
+        "300,000",
+        "USD thousands",
+        "300",
+        "275",
     )
 
 
@@ -234,3 +242,38 @@ def test_a_resumed_run_carries_the_recorded_cash_bridge_flag(launch):  # W2
     assert wanted
     assert [line for line in _review_lines(resumed) if "cash conversion" in line] == wanted
     sub._read_staged_handoff(resumed / "requests", "CP-1")  # the staged folder is accepted
+
+
+def _digest_of(bridge_sha: str) -> str:
+    from deploy_workflow.run_start import submissions
+
+    accepted = ("CP-1", "fp", "a" * 64, "b" * 64, "c" * 64, "", "d" * 64, bridge_sha)
+    return submissions._resume_digest(
+        submissions._ResumeDigestInput(
+            "run-1",
+            "e" * 64,
+            (("a.pdf", "f" * 64),),
+            ("CP-1", "CP-2"),
+            30,
+            "m",
+            "high",
+            "cfg",
+            "none",
+            "20",
+            "2025-01-01",
+            (accepted,),
+            (("w", "1" * 64),),
+            (("r.json", "2" * 64),),
+            (("prior/x", "3" * 64),),
+        )
+    )
+
+
+def test_a_staged_folder_without_a_note_hashes_as_before_the_change():  # W2, G-29
+    # Computed once by origin/design/base's _resume_digest over the same inputs, 7 fields each.
+    assert _digest_of("") == "aa5158b44864924a6ad996e3bda3c8de6452572772c8b3785082378062750907"
+
+
+def test_a_planted_note_changes_the_resume_digest():  # W2, G-29
+    assert _digest_of("9" * 64) != _digest_of("")
+    assert _digest_of("9" * 64) != _digest_of("8" * 64)

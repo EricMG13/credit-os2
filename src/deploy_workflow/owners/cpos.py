@@ -409,9 +409,9 @@ CASH_BRIDGE_NOTE = ".cash-bridge.json"  # beside ``<attempt>.response.md``: a to
 def _retain_cash_bridge(task: HandoffTask, response: bytes, note: Path) -> None:
     """Keep, beside a CP-1 response just produced under the G-29 cash conversion contract, each
     cash flow total that is not the sum of its written steps (``cash_bridge_flags``). Fail-open by
-    the owner's interim rule (S7 brief T1): a flag is recorded and logged, never a rejection, and
-    never enters feedback. A response read on resume, a retained replay and a CP-8 prior do not
-    come here."""
+    the coordinator's interim rule (S7 brief T1): a flag is recorded and logged, never a
+    rejection, and never enters feedback. A response read on resume, a retained replay and a CP-8
+    prior do not come here."""
     pinned = (
         f"\n\n{CASH_BRIDGE_PIN}.".encode() in task.instructions.partition(METHOD_MARK.encode())[0]
     )
@@ -425,9 +425,9 @@ def _retain_cash_bridge(task: HandoffTask, response: bytes, note: Path) -> None:
     try:
         _write_cash_bridge_note(text, note)
     except Exception:  # the S7 T1 documented fail-open, logged below
-        # The one fail-open of this flag (owner's interim rule, S7 brief T1): the record is an
-        # aid, so a fault in it must not lose the paid response that is put next. It is logged
-        # with its traceback and the module goes on without a note.
+        # The one fail-open of this flag (coordinator's interim rule, S7 brief T1): the record is
+        # an aid, so a fault in it must not lose the paid response that is put next. It is
+        # logged with its traceback and the module goes on without a note.
         log.exception("CP-1 cash bridge check failed; no note is kept for this response")
 
 
@@ -444,6 +444,8 @@ def _write_cash_bridge_note(text: str, note: Path) -> None:
                 "total": f.total,
                 "computed": f"{f.computed:f}",
                 "written": f"{f.written:f}",
+                "written_cell": f.written_cell,
+                "unit": f.unit,
                 "text": f.text,
             }
             for f in flags
