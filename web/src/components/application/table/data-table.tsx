@@ -5,7 +5,7 @@ import type {
   ReactElement,
   ReactNode,
 } from "react";
-import { isValidElement, useLayoutEffect, useRef, useState } from "react";
+import { isValidElement, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SortDescriptor } from "react-aria-components";
 import { cx } from "@/utils/cx";
 import { Table } from "./table";
@@ -181,6 +181,15 @@ export function DataTable<Row>({
 }: DataTableProps<Row>): ReactElement | null {
   const box = useRef<HTMLDivElement>(null);
   const [padding, setPadding] = useState(0);
+  const frame = useRef<number | null>(null);
+
+  // A pending focus correction is dropped when the table goes away.
+  useEffect(
+    () => () => {
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+    },
+    [],
+  );
 
   // Keeps a focused cell from sitting under the pinned column (§1.9.8). react-aria draws the
   // headings after this component's first layout, so the width is read again whenever the box's
@@ -278,7 +287,17 @@ export function DataTable<Row>({
   const onFocus = (event: FocusEvent<HTMLElement>) => {
     const root = event.currentTarget;
     const scroller = stickyHeader ? sidewaysScroller(root.parentElement) : root;
-    clearPinnedColumn(root, event.target, scroller);
+    const target = event.target;
+    clearPinnedColumn(root, target, scroller);
+    // react-aria scrolls the cell into view after the focus event, which can slide it under the
+    // pinned column again; check once more next frame if the target still holds focus.
+    if (frame.current !== null) cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null;
+      if (document.activeElement === target) {
+        clearPinnedColumn(root, target, scroller);
+      }
+    });
   };
 
   // The caller owns the scroll box with `stickyHeader`: focus moves it, no padding is set here.
