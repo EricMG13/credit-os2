@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -956,10 +957,15 @@ function unpublishedIssuer(loaded: Loaded | undefined) {
 export function useReportTitle(issuer: string | null, page: string) {
   useEffect(() => {
     document.title = [page, issuer, "Credit OS"].filter(Boolean).join(" — ");
-    return () => {
-      document.title = "Credit OS";
-    };
   }, [issuer, page]);
+  // The reset runs in a layout cleanup, before the next page's title write (the shell's layout
+  // effect or another report page's passive write), so it never overwrites it.
+  useLayoutEffect(
+    () => () => {
+      document.title = "Credit OS";
+    },
+    [issuer, page],
+  );
 }
 
 type ReportExports = ReturnType<typeof reportExports>;

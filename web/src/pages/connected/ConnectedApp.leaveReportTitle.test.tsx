@@ -3,8 +3,10 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ConnectedApp, preloadPage } from "./ConnectedApp";
+import type * as ReportLibraryModule from "./ReportLibrary";
+type ReportLibraryModule = typeof ReportLibraryModule;
 vi.mock("./ReportLibrary", async () => {
-  const actual = await vi.importActual<typeof import("./ReportLibrary")>("./ReportLibrary");
+  const actual = await vi.importActual<ReportLibraryModule>("./ReportLibrary");
   return {
     ReportReader({ id }: { id: string }) {
       actual.useReportTitle(id, "Forecast");
@@ -36,9 +38,18 @@ async function go(path: string) {
   });
   return document.title;
 }
-it("issuer change", async () =>
-  expect(await go("/report/beta")).toBe("Forecast — beta — Credit OS"));
-it("library", async () => expect(await go("/")).toBe("Library — Credit OS"));
-it("help", async () => expect(await go("/help")).toBe("Help — Credit OS"));
-it("missing", async () => expect(await go("/nope/x")).toBe("Page not found — Credit OS"));
-it("landing", async () => expect(await go("/landing")).toBe("Platform overview — Credit OS"));
+it("issuer change", async () => {
+  expect(await go("/report/beta")).toBe("Forecast — beta — Credit OS");
+});
+it("library", async () => {
+  expect(await go("/")).toBe("Library — Credit OS");
+});
+it("help", async () => {
+  expect(await go("/help")).toBe("Help — Credit OS");
+});
+it("missing", async () => {
+  expect(await go("/nope/x")).toBe("Page not found — Credit OS");
+});
+it("landing", async () => {
+  expect(await go("/landing")).toBe("Platform overview — Credit OS");
+});
