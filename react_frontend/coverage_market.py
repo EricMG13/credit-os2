@@ -189,10 +189,14 @@ def _text_of(row: RvRow, header: str) -> str:
 
 
 def _measure(row: RvRow, header: str, unit: str | None) -> dict[str, Any]:
-    """A figure as `{text}` or `{missing: true}`, with the unit when one is given."""
+    """A figure as `{text}` or `{missing: true}`, with the unit when one is given. Only a number
+    cell is a figure: text kept as written (an out-of-bound lexeme) or a date is sent missing; the
+    cell itself stays as written in `rv`."""
     cell = row.values.get(header)
     token = {"missing": True} if cell is None else value_token(cell)
-    found: dict[str, Any] = {"missing": True} if token.get("missing") else {"text": token["text"]}
+    found: dict[str, Any] = (
+        {"text": token["text"]} if token.get("kind") == "number" else {"missing": True}
+    )
     if unit:
         found["unit"] = unit
     return found
