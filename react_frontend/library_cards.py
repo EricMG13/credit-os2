@@ -621,6 +621,8 @@ def library_rv(
     try:
         identities = market_desk.issuer_identities(publication, signal_root)
     except _STORE_ERRORS as error:
+        # The market snapshot was read on this call, so that store's streak recovers here.
+        market.succeeded("Library: the market store is readable again")
         signal.failed(error, "Library: the Signal store could not be read for issuer identities")
         return library_sectors("unreadable", {}, {})
     signal.succeeded("Library: the Signal store is readable again")
