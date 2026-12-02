@@ -1,0 +1,66 @@
+"""regress-V5-Q09 probe: original q2mut-missing-vs-zero with tests/test_sweep_v5_missing_vs_zero.py appended
+
+Carries ONLY mutants 1, 2, 4 of the original; mutant 3 (facility_fx) is owned by V5-Q14
+
+Re-applies each hand mutation in a scratch copy under a temp dir (the repo is never touched) and
+runs the named tests there. Exits non-zero while any mutant SURVIVES (the tests still pass).
+Expected (oracle: AGENTS.md 'Preserve exact amounts, missing versus zero' (features V5-F12, V5-F21, V5-F40)): every mutant is killed by a failing test.
+"""
+import pathlib, shutil, subprocess, sys, tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[7]
+TESTS = 'tests/test_balance_movement_quantity.py tests/test_cash_bridge.py tests/test_chart_series_review.py tests/test_facility_fx_undated.py tests/test_financial_adapter_pf.py tests/test_financial_reconciliation_pf.py tests/test_financial_series.py tests/test_period_order.py tests/test_period_reconciliation_pf.py tests/test_sparse_model_inputs.py tests/test_statement_extract_labels.py tests/test_statement_history_undated.py tests/test_sweep_v5_missing_vs_zero.py'.split()
+MUTANTS = [
+ [
+  "src/deploy_vii/statement_extract.py",
+  "    if raw in _NILS:\n        return None",
+  "    if raw in _NILS:\n        return Decimal(0)",
+  "a nil dash value read as Decimal(0) instead of None"
+ ],
+ [
+  "src/deploy_vii/financial_series.py",
+  "if fact.amount is None or not fact.amount.is_finite():",
+  "if False:",
+  "a known chart fact with no amount accepted"
+ ],
+ [
+  "src/deploy_vii/financial_series.py",
+  "elif fact.amount is not None or not fact.limitation:",
+  "elif False:",
+  "a chart gap fact that carries an amount accepted"
+ ]
+]
+
+def main() -> int:
+    work = pathlib.Path(tempfile.mkdtemp(prefix="v5-q2mut-"))
+    try:
+        for d in ("src", "tests"):
+            shutil.copytree(ROOT / d, work / d, ignore=shutil.ignore_patterns("__pycache__"))
+        for entry in ROOT.iterdir():  # everything else is read-only data: link it
+            if entry.name not in ("src", "tests", ".git", ".venv", "__pycache__"):
+                (work / entry.name).symlink_to(entry)
+        env = {**__import__("os").environ, "PYTHONPATH": str(work / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
+        cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-x", "-m",
+               "not live and not browser and not slow", *TESTS]
+        base = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=280)
+        print("unmutated baseline pytest exit", base.returncode)
+        if base.returncode:
+            print(base.stdout[-1500:])
+            return 2
+        survived = 0
+        for i, (rel, old, new, what) in enumerate(MUTANTS):
+            path = work / rel
+            original = path.read_text()
+            assert original.count(old) == 1, (rel, old)
+            path.write_text(original.replace(old, new))
+            run = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=280)
+            path.write_text(original)
+            status = "KILLED" if run.returncode else "SURVIVED"
+            print(f"mutant {i}: {what}\n  {rel}: {old!r} -> {new!r}\n  tests: {status} (pytest exit {run.returncode}) {run.stdout.strip().splitlines()[-1] if run.stdout.strip() else ''}")
+            survived += run.returncode == 0
+        print(f"survivors: {survived} of {len(MUTANTS)}; expected 0")
+        return 1 if survived else 0
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+sys.exit(main())
