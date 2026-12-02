@@ -98,7 +98,7 @@ afterEach(() => {
 
 const rowOf = async (name: string) =>
   (await screen.findByRole("link", { name })).closest("tr") as HTMLElement;
-// §1.9.8: a row's cells in column order (the DataTable's `tr` children).
+// §1.9.8: the row's children in column order (the DataTable's `tr` children).
 const cellsOf = (row: HTMLElement) => [...row.children] as HTMLElement[];
 const rating = (
   composite: string,
@@ -781,10 +781,16 @@ describe("R16-11: the panel takes focus and gives it back", () => {
     render(<Coverage />);
     fireEvent.click(await screen.findByRole("button", { name: "Open Issuer A panel" }));
     const panel = await screen.findByRole("region", { name: "Quartiles and peers" });
+    // G-24, K2-10 (S-M1): the card names Issuer A.
+    const heading = await within(panel).findByRole("heading", { level: 3, name: "Issuer A" });
     // R16-23 (critique M6): opening the column moves focus to its heading; it was left on the row's button.
-    expect(document.activeElement).toBe(within(panel).getByRole("heading", { level: 3 }));
+    expect(document.activeElement).toBe(heading);
     fireEvent.keyDown(document.body, { key: "Escape" });
-    expect(screen.getByRole("region", { name: "Quartiles and peers" })).toBeTruthy();
+    // G-24, K2-10 (S-M1): after Escape the card still names Issuer A.
+    within(screen.getByRole("region", { name: "Quartiles and peers" })).getByRole("heading", {
+      level: 3,
+      name: "Issuer A",
+    });
   });
 });
 
@@ -829,6 +835,8 @@ describe("R16-14: the panel leaves the page reachable; at 1440 and over it is a 
     const { container } = render(<Coverage />);
     fireEvent.click(await screen.findByRole("button", { name: "Open Issuer A panel" }));
     const panel = await screen.findByRole("region", { name: "Quartiles and peers" });
+    // G-24, K2-10 (S-M1): the side column is Issuer A's card.
+    await within(panel).findByRole("heading", { level: 3, name: "Issuer A" });
     expect(panel.getAttribute("role")).toBeNull();
     expect(panel.getAttribute("aria-modal")).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -842,6 +850,8 @@ describe("R16-14 (third round): the panel hands focus on in a browser", () => {
     const result = render(<Coverage />);
     fireEvent.click(await screen.findByRole("button", { name: "Open Issuer A panel" }));
     const panel = await screen.findByRole("region", { name: "Quartiles and peers" });
+    // G-24, K2-10 (S-M1): the card names Issuer A.
+    await within(panel).findByRole("heading", { level: 3, name: "Issuer A" });
     return { ...result, panel };
   };
   const opener = () => screen.getByRole("button", { name: "Open Issuer A panel" });
@@ -872,7 +882,9 @@ describe("R16-14 (third round): the panel hands focus on in a browser", () => {
     serve(build(["a", "b"], []));
     render(<Coverage />);
     fireEvent.click(await screen.findByRole("button", { name: "Open Issuer A panel" }));
-    await screen.findByRole("region", { name: "Quartiles and peers" });
+    // G-24, K2-10 (S-M1): the card names Issuer A.
+    const panel = await screen.findByRole("region", { name: "Quartiles and peers" });
+    await within(panel).findByRole("heading", { level: 3, name: "Issuer A" });
     expect(document.querySelector(".cs-cov-backdrop")).toBeNull();
   });
 
@@ -882,10 +894,15 @@ describe("R16-14 (third round): the panel hands focus on in a browser", () => {
     focusIgnoresInert();
     render(<Coverage />);
     fireEvent.click(await screen.findByRole("button", { name: "Open Issuer A panel" }));
-    await screen.findByRole("region", { name: "Quartiles and peers" });
+    // G-24, K2-10 (S-M1): the card names Issuer A, before and after Escape and Cmd+K.
+    const panel = await screen.findByRole("region", { name: "Quartiles and peers" });
+    await within(panel).findByRole("heading", { level: 3, name: "Issuer A" });
     fireEvent.keyDown(document.body, { key: "Escape" });
     fireEvent.keyDown(document.body, { key: "k", metaKey: true });
-    expect(screen.getByRole("region", { name: "Quartiles and peers" })).toBeTruthy();
+    within(screen.getByRole("region", { name: "Quartiles and peers" })).getByRole("heading", {
+      level: 3,
+      name: "Issuer A",
+    });
     fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
     expect(screen.queryByRole("region", { name: "Quartiles and peers" })).toBeNull();
     expect(document.activeElement).toBe(opener());

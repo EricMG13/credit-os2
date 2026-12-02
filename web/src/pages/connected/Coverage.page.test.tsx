@@ -209,7 +209,7 @@ afterEach(() => {
 
 const rowOf = async (name: string) =>
   (await screen.findByRole("link", { name })).closest("tr") as HTMLElement;
-// §1.9.8: a row's cells in column order (the DataTable's `tr` children), found by heading index.
+// §1.9.8: the row's children in column order (the DataTable's `tr` children).
 const cellsOf = (row: HTMLElement) => [...row.children] as HTMLElement[];
 
 it("draws the composite as BB with computed, and each agency as written", async () => {
@@ -495,6 +495,10 @@ it("sums cash and undrawn facilities as computed liquidity; a missing figure or 
   for (const name of ["Issuer B", "Issuer C"]) {
     const gap = (await liquidity(name)) as HTMLElement;
     expect(gap.textContent).toContain("–");
+    // Q-L1 (T5-L2): the dash is the aria-hidden mark, no money symbol, and one source control.
+    expect(gap.querySelector('[aria-hidden="true"]')?.textContent).toBe("–");
+    expect(gap.textContent).not.toContain("$");
+    expect(within(gap).getAllByRole("button")).toHaveLength(1);
     expect(within(gap).getByRole("button", { name: "Sources · 1 gap" })).toBeTruthy();
   }
 });

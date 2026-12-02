@@ -160,8 +160,9 @@ test(
     );
 
     const outcome = await checkCoverageDashboard(page);
-    // G-24: there is no "View" group; the outcome is the rows and the opened panel (plan §5.6).
+    // G-24: there is no "View" group; the outcome is the rows and the opened panel (plan §5.5).
     assert.equal(outcome.views, undefined);
+    assert.equal(main.querySelector('[role="group"][aria-label="View"]'), null);
     assert.equal(outcome.rows, 2);
     assert.equal(outcome.panel, "Issuer A");
     assert.deepEqual(pageErrors, []);
