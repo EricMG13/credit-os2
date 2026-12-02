@@ -22,7 +22,8 @@ Reviews (S5): mx-precise on the keys, T5d-b, T5d-d and T5d-e (one Medium, fixed 
 
 - S5-T5d-a: agent=mx-feature fix-rounds=0 gates-first-pass=n. S5-T5d-b: agent=mx-feature fix-rounds=0 gates-first-pass=n. S5-T5d-d: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. S5-T5d-e: agent=mx-feature fix-rounds=1 gates-first-pass=n.
 - Lows to the end batch: one failure streak covers both stores; the placeholder-sector rule is a copy of `coverage/model.ts` `sectorStated`; `CatalogueRun.sector` typed required.
-- Not verified: a stale desk served end to end on this Mac (a re-read takes the 15-minute minimum interval; S5 checked it on an intercepted real reply); `/connected/library` latency (the reply now reads the desk per request); Impeccable, confidence-review, rewrite-tournament and sweep (end of run); CI until written.
+- Not verified: a stale desk served end to end on this Mac (a re-read takes the 15-minute minimum interval; S5 checked it on an intercepted real reply); `/connected/library` latency (the reply now reads the desk per request); Impeccable, confidence-review, rewrite-tournament and sweep (end of run).
+- CI: run 46980396963 on `9d38345f5`, all 16 jobs success.
 
 ## 2026-12-02 — Design grill: `origin/main` merge (#319 to #334) into `design/base` (`c43771500`)
 
