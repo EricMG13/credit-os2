@@ -1,0 +1,54 @@
+"""q1jour: a CFS closing cash that is not opening cash plus net change still reads `ready`.
+
+Journey: tracked case cases/financial/manifest.json -> test helpers submit the financial review
+-> retained submission -> assess_model_readiness. The printed CFS Q2 2025 closing cash is
+edited 17.50 -> 17.60 (opening 16.25 + net change 1.25 = 17.50; balance sheet cash 17.50).
+Expected values are written by hand from the case, not computed by the code under test.
+Offline, no provider; about one minute.
+"""
+
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT)]
+import test_financial_workflow as T  # noqa: E402
+
+from deploy_vii.cp1_workflow import FinancialSubmission  # noqa: E402
+from deploy_vii.execution import Execution  # noqa: E402
+from deploy_vii.financial_contracts import FinancialReview  # noqa: E402
+from deploy_vii.live.submission import PREFILLED, known_bindings, prefill  # noqa: E402
+from deploy_vii.model_readiness import assess_model_readiness  # noqa: E402
+
+
+def clean_review(root: Path):
+    workflow, pack = T.before_financials(root)
+    T.financial_reads(workflow)
+    assert workflow.submit_review(json.dumps(T.financials(pack)))["status"] == "valid"
+    store = Execution(root / "store")
+    attempt = next(a for a in store.read().attempts if a.module_id == "CP-1")
+    payload = store.payload(attempt.steps[1].payload_sha256)
+    known = known_bindings(store, attempt.ticket_id, "financials")
+    filled = prefill(FinancialSubmission, payload, known, PREFILLED["financials"])
+    return pack, FinancialSubmission.model_validate_json(filled.payload).financial
+
+
+pack, review = clean_review(Path(tempfile.mkdtemp()))
+base = assess_model_readiness(pack, review, "consolidated").readiness.status
+document = json.loads(review.model_dump_json())
+for line in document["books"][0]["statement_lines"]:
+    if (line["statement"], line["item_id"], line["period_id"]) == ("CFS", "closing_cash", "q2-2025"):
+        assert line["value"]["amount"] == "17.50", line["value"]["amount"]
+        line["value"]["amount"] = "17.60"
+edited = FinancialReview.model_validate_json(json.dumps(document))
+report = assess_model_readiness(pack, edited, "consolidated").readiness
+print("clean case status:", base, "(expected ready)")
+print(
+    "expected: not ready (CFS closing 17.60 != opening 16.25 + change 1.25) "
+    "(oracle: docs/rulings/2026-11-13-cp1-deploy-v-method-and-acceptance-check.md, "
+    "'opening plus change to closing')"
+)
+print("actual status:", report.status, "findings:", [f.code for f in report.findings])
+sys.exit(1 if report.status == "ready" and base == "ready" else 0)
