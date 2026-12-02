@@ -169,6 +169,188 @@ def test_two_desks_opening_one_old_store_migrate_it_once(tmp_path: Path) -> None
         assert db.execute("SELECT revision, read_requested FROM state").fetchall() == [(1, 1)]
 
 
+# Each shape this store had at version 2, oldest first: the extra reads / state columns it carried
+# and whether it had the name_inputs table (hand-built, independent of the production tables).
+_OLD_SHAPES = {
+    "first": ("", "", False),
+    "book_version": ("", ", book_version INTEGER NOT NULL DEFAULT 0", False),
+    "attempt_seq": (
+        ", seq INTEGER NOT NULL DEFAULT 0",
+        ", book_version INTEGER NOT NULL DEFAULT 0, attempt_seq INTEGER NOT NULL DEFAULT 0",
+        False,
+    ),
+    "check_started": (
+        ", seq INTEGER NOT NULL DEFAULT 0",
+        (
+            ", book_version INTEGER NOT NULL DEFAULT 0, attempt_seq INTEGER NOT NULL DEFAULT 0,"
+            " book_seq INTEGER NOT NULL DEFAULT 0, check_started TEXT"
+        ),
+        True,
+    ),
+}
+_TAB_COLUMNS = (
+    "position INTEGER PRIMARY KEY, tab TEXT NOT NULL UNIQUE, result TEXT NOT NULL,"
+    " kept INTEGER NOT NULL, rows_read_at TEXT, headers_json TEXT NOT NULL,"
+    " rows_json TEXT NOT NULL, averages_json TEXT NOT NULL, index_json TEXT NOT NULL,"
+    " notes_json TEXT NOT NULL"
+)
+
+
+def _old_store(root: Path, shape: str, *, seq: int = 7) -> None:
+    """A version 2 store as an earlier commit left it, holding one read and a state row."""
+    reads_more, state_more, inputs = _OLD_SHAPES[shape]
+    _store(root).parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(_store(root)) as db:
+        db.execute(
+            "CREATE TABLE options (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL)"
+        )
+        db.execute(
+            "CREATE TABLE reads (id INTEGER PRIMARY KEY, read_at TEXT NOT NULL, path TEXT NOT NULL,"
+            f" row_count INTEGER, error TEXT{reads_more})"
+        )
+        db.execute(
+            "CREATE TABLE state (id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL,"
+            " read_requested INTEGER NOT NULL, openfigi INTEGER NOT NULL DEFAULT 0,"
+            " book_path TEXT, book_read_at TEXT, catalog_version INTEGER NOT NULL DEFAULT 0"
+            f"{state_more})"
+        )
+        db.execute(f"CREATE TABLE tabs ({_TAB_COLUMNS})")
+        db.execute(
+            "CREATE TABLE mapping (position INTEGER PRIMARY KEY, tab TEXT NOT NULL,"
+            " folded TEXT NOT NULL UNIQUE, l1 TEXT NOT NULL, l2 TEXT NOT NULL)"
+        )
+        db.execute(
+            "CREATE TABLE aliases (position INTEGER PRIMARY KEY, name TEXT NOT NULL,"
+            " borrower_name TEXT NOT NULL, name_key TEXT NOT NULL, borrower_key TEXT NOT NULL,"
+            " UNIQUE (name_key, borrower_key))"
+        )
+        db.execute(
+            "CREATE TABLE identifiers (issuer TEXT NOT NULL, tab TEXT NOT NULL,"
+            " line INTEGER NOT NULL, bloomberg TEXT, figi TEXT, stored_at TEXT NOT NULL,"
+            " PRIMARY KEY (issuer, tab, line))"
+        )
+        if inputs:
+            db.execute(
+                "CREATE TABLE name_inputs (issuer TEXT PRIMARY KEY, inputs_json TEXT NOT NULL)"
+            )
+        db.execute("CREATE TABLE figi_checks (figi TEXT PRIMARY KEY, result_json TEXT NOT NULL)")
+        db.execute(
+            "CREATE TABLE check_runs (id INTEGER PRIMARY KEY CHECK (id = 1),"
+            " ran_at TEXT NOT NULL, book_read_at TEXT, failures_json TEXT NOT NULL)"
+        )
+        db.execute("INSERT INTO state (id, revision, read_requested) VALUES (1, 2, 0)")
+        db.execute(
+            "INSERT INTO reads (id, read_at, path, row_count, error) VALUES (1, ?, ?, 3, NULL)",
+            (START.isoformat(), "/old/book.xlsx"),
+        )
+        if reads_more:
+            db.execute("UPDATE reads SET seq = ?", (seq,))
+        db.execute("PRAGMA user_version = 2")
+
+
+def _columns(root: Path) -> dict[str, list[str]]:
+    with sqlite3.connect(_store(root)) as db:
+        names = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        return {n: [c[1] for c in db.execute(f'PRAGMA table_info("{n}")')] for n in names}
+
+
+@pytest.mark.parametrize("shape", list(_OLD_SHAPES))
+def test_an_older_version_2_store_is_brought_up_to_shape_and_keeps_its_data(
+    tmp_path: Path, shape: str
+) -> None:
+    from deploy_workflow.market_file import MarketIssuer
+
+    root = tmp_path / "root"
+    _old_store(root, shape)
+    book = build_rv_book(tmp_path / "book.xlsx")
+    desk = _desk(root)
+    desk.configure(_options(book))
+    desk.refresh_due()
+    assert desk.snapshot().book is not None
+    status = desk.admin_status((MarketIssuer("id:kestrel", "Kestrel Ridge Holdco"),))
+    assert status["history"]
+    _desk(tmp_path / "fresh").configure(_options(book))
+    assert _columns(root) == _columns(tmp_path / "fresh")
+    with sqlite3.connect(_store(root)) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (2,)
+        first = db.execute("SELECT path, row_count, seq FROM reads WHERE id = 1").fetchone()
+        assert first == ("/old/book.xlsx", 3, 7 if _OLD_SHAPES[shape][0] else 1)
+        assert db.execute("SELECT COUNT(*) FROM reads").fetchone()[0] >= 2
+        assert db.execute("SELECT issuer FROM name_inputs").fetchall() == [("id:kestrel",)]
+        assert db.execute("SELECT check_started, check_seen FROM state").fetchone() == (None, None)
+
+
+@pytest.mark.parametrize("shape", ["first", "book_version"])
+def test_the_repair_starts_the_attempt_sequence_after_the_stored_reads(
+    tmp_path: Path, shape: str
+) -> None:
+    root = tmp_path / "root"
+    _old_store(root, shape)
+    _desk(root).snapshot()
+    with sqlite3.connect(_store(root)) as db:
+        state = db.execute("SELECT attempt_seq, book_seq, book_version FROM state").fetchone()
+        assert state == (1, 0, 0)
+        assert db.execute("SELECT seq FROM reads WHERE id = 1").fetchone() == (1,)
+
+
+def test_an_up_to_date_store_is_opened_without_a_write_lock(tmp_path: Path) -> None:
+    from react_frontend.market import _migrate
+
+    root = tmp_path / "root"
+    _desk(root).configure(_options(build_rv_book(tmp_path / "book.xlsx")))
+    holder = sqlite3.connect(_store(root), isolation_level=None)
+    holder.execute("BEGIN IMMEDIATE")  # another writer holds the lock
+    try:
+        reader = sqlite3.connect(_store(root), isolation_level=None, timeout=0.1)
+        try:
+            _migrate(reader)  # raises "database is locked" if it tries to write
+        finally:
+            reader.close()
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+
+
+def test_two_desks_opening_one_older_version_2_store_repair_it_once(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    _old_store(root, "first")
+    start = threading.Barrier(4, timeout=5)
+    failures: list[BaseException] = []
+
+    def open_store() -> None:
+        try:
+            desk = _desk(root)
+            start.wait()
+            desk.snapshot()
+        except BaseException as error:  # noqa: BLE001 (handed to the test thread)
+            failures.append(error)
+
+    threads = [threading.Thread(target=open_store, daemon=True) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    assert not any(thread.is_alive() for thread in threads)
+    assert failures == []
+    with sqlite3.connect(_store(root)) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (2,)
+        assert db.execute("SELECT id, seq FROM reads").fetchall() == [(1, 1)]
+        assert db.execute("SELECT attempt_seq FROM state").fetchone() == (1,)
+
+
+def test_a_version_2_table_that_is_not_a_leading_run_of_its_columns_is_refused(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "root"
+    _old_store(root, "first")
+    with sqlite3.connect(_store(root)) as db:
+        db.execute("ALTER TABLE state RENAME COLUMN catalog_version TO other_counter")
+    with pytest.raises(sqlite3.DatabaseError, match="another shape"):
+        _desk(root).snapshot()
+    assert "other_counter" in _columns(root)["state"]
+    assert "book_version" not in _columns(root)["state"]
+
+
 # --- The stored book ---------------------------------------------------------------------------
 
 

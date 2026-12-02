@@ -550,46 +550,81 @@ def _transaction(db: sqlite3.Connection, begin: str = "BEGIN") -> Iterator[None]
 
 
 @functools.cache
-def _expected_columns() -> dict[str, tuple[tuple[str, str], ...]]:
-    """Each version 2 table's (column, type) list, from a scratch database."""
+def _expected_info() -> dict[str, tuple[tuple[Any, ...], ...]]:
+    """Each version 2 table's PRAGMA table_info rows, from a scratch database."""
     with closing(sqlite3.connect(":memory:")) as scratch:
         for statement in _STORE_TABLES:
             scratch.execute(statement)
         names = [row[0] for row in scratch.execute("SELECT name FROM sqlite_master")]
         return {
-            name: tuple((row[1], row[2]) for row in scratch.execute(f'PRAGMA table_info("{name}")'))
+            name: tuple(scratch.execute(f'PRAGMA table_info("{name}")').fetchall())
             for name in names
             if not name.startswith("sqlite_")
         }
 
 
-def _check_existing_tables(db: sqlite3.Connection) -> None:
-    """A table already there under a version 2 name must have its columns (no silent adoption)."""
-    for name, expected in _expected_columns().items():
-        found = tuple((row[1], row[2]) for row in db.execute(f'PRAGMA table_info("{name}")'))
-        legacy = name == "reads" and found == expected[:-1]  # before the attempt sequence
-        if found and found != expected and not legacy:
+def _expected_columns() -> dict[str, tuple[tuple[str, str], ...]]:
+    """Each version 2 table's (column, type) list."""
+    return {
+        name: tuple((row[1], row[2]) for row in rows) for name, rows in _expected_info().items()
+    }
+
+
+def _found_columns(db: sqlite3.Connection, name: str) -> tuple[tuple[str, str], ...]:
+    return tuple((row[1], row[2]) for row in db.execute(f'PRAGMA table_info("{name}")'))
+
+
+def _shape_current(db: sqlite3.Connection) -> bool:
+    """Every version 2 table is there with exactly its columns (reads only, no write lock)."""
+    return all(_found_columns(db, name) == want for name, want in _expected_columns().items())
+
+
+def _bring_to_shape(db: sqlite3.Connection) -> None:
+    """Inside a write transaction: create the missing tables and add the columns an older shape
+    lacks. A table already there must hold a leading run of its columns (the older shapes of
+    this store grew only at the end); any other table is refused (no silent adoption)."""
+    expected = _expected_columns()
+    before = {name: _found_columns(db, name) for name in expected}
+    for name, found in before.items():
+        if found != expected[name][: len(found)]:
             raise sqlite3.DatabaseError("The market store has a table of another shape.")
+    for statement in _STORE_TABLES:
+        db.execute(statement)
+    added: set[tuple[str, str]] = set()
+    for name, found in before.items():
+        if not found:
+            continue
+        for _cid, column, kind, notnull, default, _pk in _expected_info()[name][len(found) :]:
+            clause = (" NOT NULL" if notnull else "") + (
+                "" if default is None else f" DEFAULT {default}"
+            )
+            db.execute(f'ALTER TABLE "{name}" ADD COLUMN "{column}" {kind}{clause}')
+            added.add((name, column))
+    # the old attempts keep the order they had; the next attempt follows the last of them.
+    # book_version and book_seq keep their default 0: a desk's cache starts empty, and a stored
+    # book then never counts as newer than a read in flight. check_started / check_seen stay
+    # NULL (no check running).
+    if ("reads", "seq") in added:
+        db.execute("UPDATE reads SET seq = id")
+    if ("state", "attempt_seq") in added:
+        db.execute("UPDATE state SET attempt_seq = (SELECT COALESCE(MAX(seq), 0) FROM reads)")
 
 
 def _migrate(db: sqlite3.Connection) -> None:
-    """Bring a store to version 2. The version is read again inside BEGIN IMMEDIATE, so two desks
-    opening one old store migrate it once; no `executescript` (it would end the transaction)."""
-    if db.execute("PRAGMA user_version").fetchone()[0] == _STORE_VERSION:
+    """Bring a store to version 2. The version and shape are read again inside BEGIN IMMEDIATE, so
+    two desks opening one old store migrate or repair it once; a current store takes no write
+    lock; no `executescript` (it would end the transaction)."""
+    if db.execute("PRAGMA user_version").fetchone()[0] == _STORE_VERSION and _shape_current(db):
         return
     with _transaction(db, "BEGIN IMMEDIATE"):
         version = db.execute("PRAGMA user_version").fetchone()[0]
         if version == _STORE_VERSION:
+            _bring_to_shape(db)  # a version 2 store of an older shape (the version stays 2)
             return
         if version != 0:
             raise sqlite3.DatabaseError("The market store is of a newer version.")
-        _check_existing_tables(db)
         old = db.execute("SELECT 1 FROM sqlite_master WHERE name = 'options'").fetchone()
-        for statement in _STORE_TABLES:
-            db.execute(statement)
-        if not any(row[1] == "seq" for row in db.execute('PRAGMA table_info("reads")')):
-            db.execute("ALTER TABLE reads ADD COLUMN seq INTEGER NOT NULL DEFAULT 0")
-            db.execute("UPDATE reads SET seq = id")  # the old attempts keep the order they had
+        _bring_to_shape(db)
         db.execute("DROP TABLE IF EXISTS retained")  # flat rows cannot be drawn as RV rows (G-21)
         db.execute(
             "INSERT OR IGNORE INTO state (id, revision, read_requested, attempt_seq)"
