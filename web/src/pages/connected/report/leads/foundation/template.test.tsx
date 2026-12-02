@@ -134,3 +134,31 @@ it("uses the typed observation and carries its missing reason without substituti
   // G-15: a figure the run does not supply draws no tile (MetricTile value null); never a zero.
   expect(gauges.queryByText("Net leverage")).toBeNull();
 });
+
+it("the findings slot draws Key findings as S2's numbered lead list (ruling 17)", () => {
+  const written = entry(
+    "CP-1",
+    [],
+    [
+      { heading: "Findings", level: 2, line: 1, blocks: [] },
+      {
+        heading: "Key findings",
+        level: 3,
+        line: 40,
+        blocks: [
+          {
+            type: "text",
+            line: 41,
+            end: 42,
+            text: "Lead: Debt is high\nBorrowing outstrips EBITDA.",
+          },
+        ],
+      },
+    ],
+  );
+  render(foundation(written));
+  const slot = document.getElementById("module-slot-findings");
+  expect(slot).not.toBeNull();
+  const list = within(slot as HTMLElement).getByRole("list", { name: /Key findings, leads/ });
+  expect(within(list).getByText("1.")).toBeInTheDocument();
+});

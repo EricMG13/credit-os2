@@ -5,7 +5,6 @@ import { readableTitle } from "../../moduleRecordsModel";
 import { figureSource } from "../../overview/figureData";
 import { KEY_FINDINGS } from "../../moduleFrameModel";
 import { LeadFindings } from "../../ModuleFrame";
-import { PeriodControl } from "../../PeriodControl";
 import type { BentoSize } from "@/components/kit/Bento";
 import type { LeadProps, ModuleSlot } from "../types";
 import { tableUnder } from "../kit/tables";
@@ -16,8 +15,9 @@ import { EarningsDebtTile } from "./EarningsDebt";
 import { foundationGauges } from "./Gauges";
 import { MarginTile, readMargins } from "./Margins";
 import { MaturityTile } from "./Maturity";
-import { cashLadder, debtStack, earningsAgainstDebt, statedPeriods } from "./foundationData";
+import { cashLadder, debtStack, earningsAgainstDebt } from "./foundationData";
 import { slotSections } from "./financialSlots";
+import { followingKind, FoundationPeriods } from "./periodKind";
 
 const slotCaption = (id: string, title: string, size: BentoSize) => ({
   id,
@@ -107,10 +107,7 @@ export const foundationSlots: readonly ModuleSlot[] = [
         ...gauges,
         content: (
           <>
-            <PeriodControl
-              periods={statedPeriods(lead.entry).labels.map((label) => ({ label }))}
-              comparator
-            />
+            <FoundationPeriods lead={lead} />
             {gauges.content}
           </>
         ),
@@ -148,7 +145,7 @@ export const foundationSlots: readonly ModuleSlot[] = [
   },
   {
     ...slotCaption("cash-conversion", "Cash conversion", "list"),
-    read: (lead) => {
+    read: followingKind((lead) => {
       const data = cashLadder(lead.entry);
       return data
         ? {
@@ -160,11 +157,11 @@ export const foundationSlots: readonly ModuleSlot[] = [
             content: <CashLadderTile lead={lead} />,
           }
         : null;
-    },
+    }),
   },
   {
     ...slotCaption("debt-stack", "Capital structure", "chart"),
-    read: (lead) => {
+    read: followingKind((lead) => {
       const data = debtStack(lead.entry);
       return data && capitalLadder(lead.view)
         ? {
@@ -172,7 +169,7 @@ export const foundationSlots: readonly ModuleSlot[] = [
             content: <CapitalLadder lead={lead} />,
           }
         : null;
-    },
+    }),
   },
   {
     ...slotCaption("maturities", "Debt maturities", "chart"),
