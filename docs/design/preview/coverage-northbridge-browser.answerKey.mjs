@@ -961,20 +961,20 @@ async function item9(browser) {
             "9",
             `${label}: Issuers is ${String(issuers?.width)} wide, not 8c+112 = ${String(eight)}`,
           );
-        for (const name of [
-          "Scatter against DM",
-          "Sector averages",
-          "Index statistics",
-          "Trend",
-        ]) {
-          const one = s.cards.find((x) => x.name === name);
-          if (!one || !near(one.width, four))
+        // G-5 (no figure, no card; `scatterHasFigures`, web/src/pages/connected/coverage/panelReaders.ts):
+        // item 5's state has no 3Y instrument, so "Scatter against DM" is left out. Every side card
+        // drawn must be 4 wide, so Scatter is still checked whenever it is drawn.
+        const sides = s.cards.filter((x) => x.name !== "Issuers");
+        for (const name of ["Sector averages", "Index statistics", "Trend"])
+          if (!sides.some((x) => x.name === name))
+            fail(width, "9", `${label}: "${name}" is not drawn`);
+        for (const one of sides)
+          if (!near(one.width, four))
             fail(
               width,
               "9",
-              `${label}: "${name}" is ${String(one?.width)} wide, not 4c+48 = ${String(four)}`,
+              `${label}: "${one.name}" is ${String(one.width)} wide, not 4c+48 = ${String(four)}`,
             );
-        }
         return s;
       };
       await wide("at rest");
