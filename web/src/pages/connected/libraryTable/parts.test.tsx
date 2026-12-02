@@ -2,6 +2,22 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { GroupHeader, RunsPart } from "./parts";
 
+function twoRuns(idA: string, idB: string) {
+  return [
+    { id: idA, label: "Run A", changesHref: "/ca", deliverablesHref: "/da" },
+    { id: idB, label: "Run B", changesHref: "/cb", deliverablesHref: "/db" },
+  ];
+}
+
+function expectLinksDescribedByRunLabels() {
+  const changes = screen.getAllByRole("link", { name: "Changes" });
+  const deliverables = screen.getAllByRole("link", { name: "Deliverables" });
+  expect(changes[0]).toHaveAccessibleDescription("Run A");
+  expect(changes[1]).toHaveAccessibleDescription("Run B");
+  expect(deliverables[0]).toHaveAccessibleDescription("Run A");
+  expect(deliverables[1]).toHaveAccessibleDescription("Run B");
+}
+
 describe("parts", () => {
   it("GroupHeader expanded state and toggle", () => {
     const onToggle = vi.fn();
@@ -14,43 +30,20 @@ describe("parts", () => {
   });
 
   it("RunsPart lists every run with its own links", () => {
-    render(
-      <RunsPart
-        runs={[
-          { id: "a", label: "Run A", changesHref: "/ca", deliverablesHref: "/da" },
-          { id: "b", label: "Run B", changesHref: "/cb", deliverablesHref: "/db" },
-        ]}
-      />,
-    );
+    render(<RunsPart runs={twoRuns("a", "b")} />);
     expect(screen.getByText("Run A")).toBeInTheDocument();
     expect(screen.getByText("Run B")).toBeInTheDocument();
     const hrefs = screen.getAllByRole("link").map((l) => l.getAttribute("href"));
     expect(hrefs).toEqual(["/ca", "/da", "/cb", "/db"]);
     const changes = screen.getAllByRole("link", { name: "Changes" });
-    const deliverables = screen.getAllByRole("link", { name: "Deliverables" });
     expect(changes.map((l) => l.getAttribute("href"))).toEqual(["/ca", "/cb"]);
     expect(changes).toHaveLength(2);
-    expect(changes[0]).toHaveAccessibleDescription("Run A");
-    expect(changes[1]).toHaveAccessibleDescription("Run B");
-    expect(deliverables[0]).toHaveAccessibleDescription("Run A");
-    expect(deliverables[1]).toHaveAccessibleDescription("Run B");
+    expectLinksDescribedByRunLabels();
   });
 
   it("RunsPart keeps each label id a single token when run ids contain whitespace", () => {
-    render(
-      <RunsPart
-        runs={[
-          { id: "run a", label: "Run A", changesHref: "/ca", deliverablesHref: "/da" },
-          { id: "run b", label: "Run B", changesHref: "/cb", deliverablesHref: "/db" },
-        ]}
-      />,
-    );
-    const changes = screen.getAllByRole("link", { name: "Changes" });
-    const deliverables = screen.getAllByRole("link", { name: "Deliverables" });
-    expect(changes[0]).toHaveAccessibleDescription("Run A");
-    expect(changes[1]).toHaveAccessibleDescription("Run B");
-    expect(deliverables[0]).toHaveAccessibleDescription("Run A");
-    expect(deliverables[1]).toHaveAccessibleDescription("Run B");
+    render(<RunsPart runs={twoRuns("run a", "run b")} />);
+    expectLinksDescribedByRunLabels();
     for (const name of ["Run A", "Run B"]) {
       expect(screen.getByText(name).id).toMatch(/^\S+$/);
     }
