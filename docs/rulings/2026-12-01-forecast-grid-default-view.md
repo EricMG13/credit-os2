@@ -14,7 +14,9 @@ n.a.
 ## What is decided
 
 - The grid opens on "Written forecast" when at least one cell in a forecast-year column of a
-  written row has a written value.
+  written row has a written value for the case being shown. When one case is shown, only that
+  case's columns count. When all cases are shown, a written value in any case counts. (Owner,
+  2026-12-02: "Yes, per case", answering the pre-merge review's Low.)
 - It opens on "Calculated model" when no such cell does. The reported LTM column and the
   calculated credit-ratio rows do not count, because the grid adds them whatever the module wrote.
 - Both choices stay in the toggle, and the analyst's choice is kept until the case or the run

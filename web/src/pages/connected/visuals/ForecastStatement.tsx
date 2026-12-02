@@ -682,7 +682,15 @@ export function ForecastStatement({
     record(model).runId,
     cashflow.written,
   ]);
-  const hasWritten = published?.rows.some(({ cells }) => cells.some(isWrittenValue)) ?? false;
+  // One shown case counts only its own written columns, matched as the grid matches a case.
+  const counted = (index: number) =>
+    caseMode !== "one" ||
+    selectedRawGroup === undefined ||
+    published?.columns[index]?.group === selectedRawGroup;
+  const hasWritten =
+    published?.rows.some(({ cells }) =>
+      cells.some((cell, index) => counted(index) && isWrittenValue(cell)),
+    ) ?? false;
   // A pick made under another case or run is dropped for good, so returning there reopens afresh.
   if (pick && pick.key !== viewKey) setPick(null);
   const basis = pick?.key === viewKey ? pick.basis : hasWritten ? "written" : "calculated";

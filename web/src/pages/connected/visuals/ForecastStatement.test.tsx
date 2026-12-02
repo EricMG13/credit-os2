@@ -1323,7 +1323,8 @@ it("a change of selectedRawGroup drops the analyst's pick", () => {
   shown.rerender(caseView("Base", "Base case"));
   expect(pressed("Calculated model")).toBe("true");
   shown.rerender(caseView("Base", "Downside case"));
-  expect(pressed("Written forecast")).toBe("true");
+  // Owner 2026-12-02: Downside wrote nothing, so it opens on Calculated though Base wrote lines.
+  expect(pressed("Calculated model")).toBe("true");
 });
 
 it("a change of selectedCase alone drops the analyst's pick", () => {
@@ -1337,8 +1338,22 @@ it("returning to an earlier case chooses the opening view again (A -> B -> A)", 
   const shown = render(caseView("Base", "Base case"));
   fireEvent.click(screen.getByRole("button", { name: "Calculated model" }));
   shown.rerender(caseView("Downside", "Downside case"));
-  expect(pressed("Written forecast")).toBe("true");
+  expect(pressed("Calculated model")).toBe("true");
   shown.rerender(caseView("Base", "Base case"));
   // Ruling: the case changed, so the default is recomputed; the stale pick must not return.
+  expect(pressed("Written forecast")).toBe("true");
+});
+
+it("opens a single shown case on its own written lines only", () => {
+  render(caseView("Base", "Base case"));
+  expect(pressed("Written forecast")).toBe("true");
+  cleanup();
+  render(caseView("Downside", "Downside case"));
+  expect(pressed("Calculated model")).toBe("true");
+  expect(pressed("Written forecast")).toBe("false");
+});
+
+it("opens all shown cases on Written when any case wrote a value", () => {
+  render(<ForecastStatement model={twoCases} caseMode="all" />);
   expect(pressed("Written forecast")).toBe("true");
 });
