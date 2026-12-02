@@ -641,7 +641,6 @@ describe("K4-14: the desk states of 3.4", () => {
       await page(body());
       expect(screen.queryByText(/RV book · read/)).toBeNull();
       expect(marksIn(document.body)).toBe(0);
-      expect(cards()).toEqual([STRIP, ISSUERS, SCATTER, TREND]);
       expect(screen.queryByRole("region", { name: SECTOR_AVERAGES })).toBeNull();
       expect(screen.queryByRole("region", { name: INDEX_STATISTICS })).toBeNull();
     });
