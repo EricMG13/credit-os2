@@ -461,7 +461,7 @@ function SectionList({
               <span
                 aria-hidden="true"
                 data-jump-mark
-                className="absolute inset-y-1 -left-px w-0.5 rounded-full bg-action"
+                className="absolute inset-y-1 -left-px w-0.5 rounded-full bg-pastel-blue-ink"
               />
             )}
             <button
@@ -480,7 +480,7 @@ function SectionList({
             >
               <span className="min-w-0 flex-1">{section.label}</span>
               {section.indicator === "gap" && (
-                <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0 text-trace-gap" />
+                <AlertTriangle aria-hidden="true" className="size-4 shrink-0 text-trace-gap" />
               )}
               {section.indicator === "limitation" && (
                 <DiamondGlyph
