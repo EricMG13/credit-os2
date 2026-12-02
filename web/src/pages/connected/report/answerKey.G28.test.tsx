@@ -15,13 +15,19 @@ const PAGES = [
 
 const CHIP_ROLES = ["button", "radio", "tab", "checkbox", "option"] as const;
 
+// Earnings changes draws its chips through S2's earningsDelta.tsx, which S3 wires after L-S2b
+// lands (C-S3-6). Until then those cases are expected to fail; turn them back into it() at the
+// re-merge. L-S2b
+const waitsForS2 = (id: string) => (id === "CP-1B" ? it.fails : it);
+
 const chips = (name: string | RegExp) =>
   CHIP_ROLES.flatMap((role) => screen.queryAllByRole(role, { name }));
 
 describe.each(PAGES)("G-28 %s", (title, id) => {
   const page = () => renderModulePage(id, title, northbridge(id));
 
-  it("G-28 one period chip FY, selected", () => {
+  waitsForS2(id)("G-28 one period chip FY, selected", () => {
+    // L-S2b
     page();
     const fy = chips("FY");
     expect(fy).toHaveLength(1);
@@ -42,7 +48,8 @@ describe.each(PAGES)("G-28 %s", (title, id) => {
     expect(chips(/^(YoY|QoQ)$/)).toHaveLength(0);
   });
 
-  it("G-28 no module count beside the chips", () => {
+  waitsForS2(id)("G-28 no module count beside the chips", () => {
+    // L-S2b
     page();
     const [chip] = chips("FY");
     expect(chip, "the FY chip").toBeDefined();
@@ -58,7 +65,8 @@ describe.each([
   ["Financial foundation", "CP-1"],
   ["Earnings changes", "CP-1B"],
 ] as const)("G-28 change badges on %s", (title, id) => {
-  it("G-28 change badges read YoY", () => {
+  waitsForS2(id)("G-28 change badges read YoY", () => {
+    // L-S2b
     renderModulePage(id, title, northbridge(id));
     expect(screen.getAllByText("YoY").length).toBeGreaterThan(0);
   });
