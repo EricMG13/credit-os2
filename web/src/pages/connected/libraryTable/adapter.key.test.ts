@@ -32,6 +32,8 @@ type SecuredLeverage = {
   unit: string | null;
   gap?: string;
   value?: string;
+  line?: number;
+  source?: { output: string; sha256: string };
 };
 type KeyRun = LibraryRun & { calendar: CalendarPayload; securedLeverage?: SecuredLeverage };
 type RvIssuer = {
@@ -372,6 +374,57 @@ describe("libraryTableRows (K6a)", () => {
     const [entry] = index.catalogue.real;
     if (entry) entry.issuer = "NORTHBRIDGE-SYNTHETIC-GROUP";
     expect(libraryTableRows(index)).toEqual([EXPECTED]);
+  });
+
+  // K6a amendment 2026-12-02 (Secured lev source, T5c): the reply's line and source pass through.
+  it("8. a Secured lev gap with a line and source carries both on its gaps entry", () => {
+    const index = build([FULL]);
+    const [run] = Object.values(index.workspace.runs);
+    if (run) {
+      run.securedLeverage = { ...SECURED, line: 210, source: { output: "cp1", sha256: "s1" } };
+    }
+    expect(libraryTableRows(index)).toEqual([
+      {
+        ...EXPECTED,
+        gaps: [
+          {
+            field: "securedLev",
+            reason: GAP,
+            line: 210,
+            source: { output: "cp1", sha256: "s1" },
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("9. a supplied Secured lev value carries its line and source on the figure", () => {
+    const index = build([FULL]);
+    const [run] = Object.values(index.workspace.runs);
+    if (run) {
+      run.securedLeverage = {
+        key: "secured_leverage",
+        value: "3.50",
+        unit: "x",
+        period: "FY2024",
+        line: 20,
+        source: { output: "cp1", sha256: "s1" },
+      };
+    }
+    expect(libraryTableRows(index)).toEqual([
+      {
+        ...EXPECTED,
+        gaps: undefined,
+        securedLev: {
+          key: "secured_leverage",
+          value: "3.50",
+          unit: "x",
+          period: "FY2024",
+          line: 20,
+          source: { output: "cp1", sha256: "s1" },
+        },
+      },
+    ]);
   });
 
   it("6. a run whose calendar has only a Historical row has no next event, state none", () => {
