@@ -797,9 +797,13 @@ with:
 
 > Period chips (§1.7.7); tiles; Margins and KPIs table (`Metric | FY23 | FY24 | Δ YoY`, the last
 > column a delta badge, no bar); earnings and debt (dumbbell; its right column the delta badge);
-> cash conversion waterfall (§3.2 item 4); debt stack; maturities. No Periods card. Enterprise value, equity value and each class's share of EV are drawn here, where the module
-> writes them, each with the basis the module states (book or market value); until they are
-> written, their slots take the empty rule (§1.9.6) (O-9, ruled).
+> cash conversion waterfall (§3.2 item 4); debt stack; maturities. No Periods card. The capital structure ladder
+> (G-13) is drawn here: a stacked bar and a table `Class | Amount | Cum. lev | % EV`, rows Cash
+> (drawn negative), Secured, Unsecured, Subordinated, Net debt, Equity, EV. It reads the module's
+> debt stack and the EV, equity and % of EV the module writes, each with the basis the module
+> states (book or market value). Amounts and cumulative leverage are drawn as written; the page
+> does not reconcile them and computes nothing. Until EV, equity and % of EV are written, their
+> slots take the empty rule (§1.9.6) (O-9, ruled).
 
 **Earnings changes.** Prepend "Period chips (§1.7.7);" and replace "Results table with YoY" with
 "Results table with a delta badge column".
@@ -816,15 +820,14 @@ Forecast; it is under Evidence › Audit."
 > guarantors, top to bottom, entities as text (no white boxes), each link a pastel, labelled
 > connector (Ownership, Guarantee, Payment rank; three distinct pastel roles, each with its
 > word; **proposed** `pastel-blue`, `pastel-violet` and `pastel-teal`, none of which means better
-> or worse). Right: the capital structure ladder, a stacked bar and a table `Class | Amount | Cum.
-> lev`, rows Cash (drawn negative), Secured, Unsecured, Subordinated, Net debt. The card draws
-> only the figures Legal & covenants itself writes, as written; the page does not reconcile
-> them. EV, Equity and `% EV` are not drawn on this card: Financial foundation writes them and
-> they are drawn on Financial foundation's page, and the card carries one link to them
-> there. The card does not draw Evidence validation's support map either; it carries one link
-> to that module's "Map: support and contradiction" (`AGENTS.md`: text written for another
-> module is drawn nowhere). Delivery adds no analysis: the page computes nothing, and no
-> `AGENTS.md` exception is made (O-9, ruled).
+> or worse). The card draws Legal & covenants' own items, as written: the legal entities, the
+> intercreditor terms and the module's capital-structure section. It draws no class ladder:
+> Legal & covenants writes none, and the debt stack and its cumulative leverage are Financial
+> foundation's ("Chart data: debt stack"). The ladder is drawn on Financial foundation's page.
+> The card carries two links: one to the ladder there, and one to Evidence validation's "Map:
+> support and contradiction", whose map it does not draw (`AGENTS.md`: text written for
+> another module is drawn nowhere; it wins over G-13's ladder as over its map). Delivery adds
+> no analysis: the page computes nothing, and no `AGENTS.md` exception is made (O-9, ruled).
 
 **Rates, FX & hedging** (new line, replacing it in "Their present leads on the fixed template"):
 
@@ -887,8 +890,8 @@ Replace item 2 with: "2. The RV book (§6.2), labelled "RV book" with its read t
 > 1W, 1M, 3M, 6M, 1YR, YTD). The headers are: Company, Borrower Name, Core Business Description,
 > Sub-Sector, Sub-Group, Public/Private, Bloomberg, FIGI, Loan Type, Ranking, Rating, Size,
 > Margin, Maturity, Bid, Ask, Δ1D, Δ1W, Δ1M, Δ3M, Δ6M, Δ1YR, ΔYTD, Mid YTM, Mid 3Y DM, and the
-> optional `BICS_LEVEL_1_SECTOR_NAME` and `BICS_LEVEL_2_INDUSTRY_GROUP_NAME`. Which of them are
-> required is as S4 built. A tab in the second ("peers") layout is not read; it reads "peer
+> optional `BICS_LEVEL_1_SECTOR_NAME` and `BICS_LEVEL_2_INDUSTRY_GROUP_NAME`. All 25
+> issuer-layout headers are required; the two BICS columns are optional. A tab in the second ("peers") layout is not read; it reads "peer
 > layout: not read" (O-13, ruled).
 >
 > `#N/A N/A`, `#N/A Field Not Applicable`, `#NAME?` and any other error token are not supplied,
@@ -1228,16 +1231,17 @@ text; §1.9 is not changed):
   the approval in place of the hold. The rest of the composer and distribution text is as
   written. The two O-8 questions stay with the owner. The coordinator's C-O21 was withdrawn
   before the owner ruled.
-- **§4 Legal & covenants, Structure card, and §4 Financial foundation (C-R2).** The Structure
-  card draws only the figures Legal & covenants writes: the ladder's table loses its `% EV`
-  column and its Equity and EV rows, and the card carries one link to those figures on
-  Financial foundation's page. Financial foundation's paragraph gains them: EV, equity and
-  each class's share of EV, each with its stated basis, under the empty rule until written.
-  §3.2 item 3 is unchanged (Financial foundation writes them).
+- **§4 Legal & covenants, Structure card, and §4 Financial foundation (C-R2, C-R10).** The
+  Structure card draws Legal & covenants' own items (legal entities, intercreditor terms, its
+  capital-structure section) and no class ladder, and carries two links: one to the ladder on
+  Financial foundation's page and one to Evidence validation's map. The whole ladder (Cash,
+  Secured, Unsecured, Subordinated, Net debt, cumulative leverage, Equity, EV, % of EV) is
+  in Financial foundation's paragraph, read from that module's debt stack and the EV, equity
+  and % of EV it writes. §3.2 item 3 is unchanged.
 - **§4 Rates, FX & hedging (O-11).** The hedge terms table adds the module-written Notional
-  column. Its place among the columns is not ruled.
+  column. Its place is S3's fixed-layout choice and follows the module's column order (C-R12).
 - **§6.2 headers (O-13).** A tab in the peers layout is not read and reads "peer layout: not
-  read"; which headers are required is as S4 built.
+  read"; all 25 issuer-layout headers are required (C-R11).
 - **§6.2 sectors (O-22).** An issuer the RV book does not hold: L1 and L2 "Unclassified", L3
   the run's own catalogue sector, labelled as the run's.
 - **Markers dropped under O-19** (S1's theme values and S6's words, approved as built): §1.4's
@@ -1249,6 +1253,9 @@ text; §1.9 is not changed):
   `pastel-red-ink` for a negative figure, §1.7.1's dot, §1.7.2's badge size, §1.7.3's stroke,
   §1.7.5's chip height, §1.7.7's chips, §4's structure-link roles, rank short forms,
   hedge-benefit text and Clearance roles, and every marker inside §1.9, which is not edited.
+  C-R13 (coordinator, 2026-12-02): O-19 covers sizes as well as words. These markers are
+  left in place and removed in the end-batch docs pass, which records the final built values
+  after the Impeccable critique; until then the built value is the rule.
 
 Not verified: 21st.dev component source code and props (the S1 to S7 pages were fetched on
 2026-12-01, `declared-inputs-21st.md`; none showed source code or props; the gauge page
@@ -1277,4 +1284,7 @@ relayed by the lead coordinator and not seen; `AGENTS.md` was read at `248a3dc7c
 the O-11, O-13, O-22 and O-19 sync: which capital-structure figures Legal & covenants itself
 writes was not read from its handoff or method; S4's build (the required headers, the
 peer-layout text) and S1's values were not read; which markers O-19 covers is this writer's
-reading of the ruling's three named groups.
+reading of the ruling's three named groups. For C-R10 and C-R11: CP-4's and CP-1's handoffs
+("Chart data: debt stack", the capital-structure section) and S4's report of the 25 required
+headers were not read; the count of 25 matches the headers listed in §6.2 less the two BICS
+columns.

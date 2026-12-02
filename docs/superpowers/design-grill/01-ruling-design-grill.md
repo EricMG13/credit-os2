@@ -5,7 +5,7 @@ Revised again on 2026-12-02 by mx-architect (Fable 5.2): the coordinator rulings
 2026-12-02 (C-O*, C-P*, C-S4-*, C-S2-*), made under the owner's `/goal`, and the same day
 their revision after a contradiction check (C-O9, C-O18, C-O25, C-S2-13, C-S2-18, C-P2 and
 C-S4-6 revised; C-O21 and C-P4 withdrawn), the owner's ruling of that day on O-21 and the
-final PR's 800-line cap, and the coordinator's rulings C-R1 to C-R9 on what the check left.
+final PR's 800-line cap, and the coordinator's rulings C-R1 to C-R13 on what the check left.
 
 # Design grill: tiles, changes, caveats, bento layouts, RV book market data, Library, Coverage and the Thesis composer
 
@@ -511,7 +511,8 @@ Found while writing (owner to decide):
   the empty rule (§1.9.6). Completed by C-R2 (coordinator, 2026-12-02): the Structure card
   draws only Legal & covenants' own written figures; EV, equity and % of EV are drawn on
   Financial foundation's page, where CP-1 writes them, and the card carries one link to them.
-  The first form of C-O9, replaced: the card drew that support map
+  Completed again by C-R10: the whole ladder is drawn on Financial foundation's page, and the
+  card draws CP-4's own items with two links. The first form of C-O9, replaced: the card drew that support map
   and S7 added no EV or equity field. The question was which
   "evidence support map" G-13 means (the build's only support map
   is Evidence validation's "Map: support and contradiction"; Legal & covenants draws "Legal
@@ -533,7 +534,8 @@ Found while writing (owner to decide):
   same. The coordinator still runs the drift check in the project `CLAUDE.md` before the first
   cloud session.
 - **O-13 Ruled (coordinator, 2026-12-02, under the owner's /goal; C-O13): peer-layout tabs.** As S4 built:
-  a peer-layout tab reads "peer layout: not read". The question was:
+  a peer-layout tab reads "peer layout: not read", and all 25 issuer-layout headers are
+  required (C-R11). The question was:
   `tests/fixtures/market-data/schema.json` records a second RV-book
   layout ("peers": no Borrower Name, Sub-Sector or FIGI). G-21 names only the issuer layout.
 - **O-14 Ruled (coordinator, 2026-12-02, under the owner's /goal; C-O14): later reads.** Matching uses a
@@ -806,6 +808,20 @@ owner's `/goal` as restated that day):
 - **C-R9 (the briefs).** Briefs stay unedited while sessions run. The landing log's D-2 row
   tells every session that this record's rulings supersede its brief, and each session got
   its rulings by message.
+- **C-R10 (the Structure card's ladder).** CP-4 (Legal & covenants) writes no class ladder;
+  the debt stack and its cumulative leverage are CP-1's "Chart data: debt stack".
+  `AGENTS.md` wins over G-13's ladder as over its map: the ladder (Cash, Secured, Unsecured,
+  Subordinated, Net debt, cumulative leverage, Equity, EV, % of EV) is drawn on Financial
+  foundation's page. The Structure card draws CP-4's own items (legal entities,
+  intercreditor, its capital-structure section) and carries one link to the ladder and one
+  to Evidence validation's map.
+- **C-R11 (O-13's headers).** All 25 issuer-layout headers are required, as S4 built and
+  reported. Closed.
+- **C-R12 (O-11's Notional column).** Its placement is S3's fixed-layout choice; it follows
+  the module's column order. Closed.
+- **C-R13 (O-19's markers on sizes).** O-19 covers sizes as well as words. The "proposed"
+  markers left outside §1.9 are removed in the end-batch docs pass, which records the final
+  built values after the Impeccable critique; until then the built value is the rule.
 
 ## The `AGENTS.md` change this needs (for the owner to approve)
 
@@ -872,4 +888,5 @@ owner's words were relayed by the lead coordinator and not seen; `AGENTS.md` was
 `248a3dc7c` and holds the wording quoted. For C-R1 to C-R9: the restated `/goal` was not seen;
 which capital-structure figures Legal & covenants itself writes; that secured leverage is
 the house's senior leverage measure (C-R5, as given); the landing log's D-2 row and the
-messages to sessions (C-R9) were not read.
+messages to sessions (C-R9) were not read. For C-R10 to C-R13: CP-4's and CP-1's handoffs and
+S4's report were not read; the rulings are recorded as given.

@@ -922,9 +922,13 @@ downside (amounts by §1.2: `–$5m`); forward path; dates to watch; one link "N
 FY24 | Δ YoY`, margins only, the last column a delta badge, no bar); earnings and debt (dumbbell;
 its right column the delta badge); cash conversion waterfall (§3.2 item 4: it starts from
 Adjusted EBITDA, or from Reported EBITDA, labelled as such, in a year with no Adjusted EBITDA);
-debt stack; maturities. No Periods card. Enterprise value, equity value and each class's share of EV are drawn here, where the module
-writes them, each with the basis the module states (book or market value); until they are
-written, their slots take the empty rule (§1.9.6) (O-9, ruled).
+debt stack; maturities. No Periods card. The capital structure ladder
+(G-13) is drawn here: a stacked bar and a table `Class | Amount | Cum. lev | % EV`, rows Cash
+(drawn negative), Secured, Unsecured, Subordinated, Net debt, Equity, EV. It reads the module's
+debt stack and the EV, equity and % of EV the module writes, each with the basis the module
+states (book or market value). Amounts and cumulative leverage are drawn as written; the page
+does not reconcile them and computes nothing. Until EV, equity and % of EV are written, their
+slots take the empty rule (§1.9.6) (O-9, ruled).
 
 **Earnings changes.** Period chips (§1.7.7); Results table with a delta badge column; bridge
 waterfall. **Earnings quality.** Leverage
@@ -973,15 +977,14 @@ Intercreditor maps the page draws today. Left: the entity chain, holdings → bo
 guarantors, top to bottom, entities as text (no white boxes), each link a pastel, labelled
 connector (Ownership, Guarantee, Payment rank; three distinct pastel roles, each with its
 word; **proposed** `pastel-blue`, `pastel-violet` and `pastel-teal`, none of which means better
-or worse). Right: the capital structure ladder, a stacked bar and a table `Class | Amount | Cum.
-lev`, rows Cash (drawn negative), Secured, Unsecured, Subordinated, Net debt. The card draws
-only the figures Legal & covenants itself writes, as written; the page does not reconcile
-them. EV, Equity and `% EV` are not drawn on this card: Financial foundation writes them and
-they are drawn on Financial foundation's page, and the card carries one link to them
-there. The card does not draw Evidence validation's support map either; it carries one link
-to that module's "Map: support and contradiction" (`AGENTS.md`: text written for another
-module is drawn nowhere). Delivery adds no analysis: the page computes nothing, and no
-`AGENTS.md` exception is made (O-9, ruled).
+or worse). The card draws Legal & covenants' own items, as written: the legal entities, the
+intercreditor terms and the module's capital-structure section. It draws no class ladder:
+Legal & covenants writes none, and the debt stack and its cumulative leverage are Financial
+foundation's ("Chart data: debt stack"). The ladder is drawn on Financial foundation's page.
+The card carries two links: one to the ladder there, and one to Evidence validation's "Map:
+support and contradiction", whose map it does not draw (`AGENTS.md`: text written for
+another module is drawn nowhere; it wins over G-13's ladder as over its map). Delivery adds
+no analysis: the page computes nothing, and no `AGENTS.md` exception is made (O-9, ruled).
 
 **Refinancing & LME.** Need by year (maturities against committed resources);
 paths grid (Feasibility across, Likelihood up, chips blue to red from consensual to coercive,
@@ -1066,8 +1069,8 @@ case-insensitively after spaces are collapsed, and these forms are one header: `
 1W, 1M, 3M, 6M, 1YR, YTD). The headers are: Company, Borrower Name, Core Business Description,
 Sub-Sector, Sub-Group, Public/Private, Bloomberg, FIGI, Loan Type, Ranking, Rating, Size,
 Margin, Maturity, Bid, Ask, Δ1D, Δ1W, Δ1M, Δ3M, Δ6M, Δ1YR, ΔYTD, Mid YTM, Mid 3Y DM, and the
-optional `BICS_LEVEL_1_SECTOR_NAME` and `BICS_LEVEL_2_INDUSTRY_GROUP_NAME`. Which of them are
-required is as S4 built. A tab in the second ("peers") layout is not read; it reads "peer
+optional `BICS_LEVEL_1_SECTOR_NAME` and `BICS_LEVEL_2_INDUSTRY_GROUP_NAME`. All 25
+issuer-layout headers are required; the two BICS columns are optional. A tab in the second ("peers") layout is not read; it reads "peer
 layout: not read" (O-13, ruled).
 
 `#N/A N/A`, `#N/A Field Not Applicable`, `#NAME?` and any other error token are not supplied,
