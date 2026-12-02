@@ -3,10 +3,11 @@ import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import { periodLabel } from "@/utils/periodLabel";
 import { moneyCode } from "@/utils/moneyNotation";
 import { displayNumber } from "@/utils/displayNumber";
-import { evidencePath } from "../../publishedReport";
+import { evidencePath, type OutputEntry } from "../../publishedReport";
 import { changeText, exactDifference } from "../../signal";
 import { PublishedSource } from "../PublishedTrace";
 import { financialTable, slotSections } from "./foundation/financialSlots";
+import { PagePeriods, followingKind } from "./foundation/periodKind";
 import { tableUnder } from "./kit/tables";
 import { GapNote } from "../overview/Tile";
 import {
@@ -559,61 +560,91 @@ function resultsSlot(lead: LeadProps) {
   );
 }
 
+/** The periods the results state: the written table's two columns, else each pair's own. */
+function resultPeriods(entry: OutputEntry): readonly string[] {
+  const table = tableUnder(entry, "Headline results");
+  const [, prior, current] = table?.headers ?? [];
+  if (prior && current) return [prior, current];
+  const results = earningsResults(entry);
+  if (results.kind !== "ready") return [];
+  return [
+    ...results.groups.flatMap(({ drawn }) => drawn),
+    ...results.unstated.map(({ pair }) => pair),
+  ].flatMap(({ priorPeriod, currentPeriod }) =>
+    [priorPeriod, currentPeriod].flatMap((label) => (label ? [label] : [])),
+  );
+}
+
 const deltaSlots: readonly ModuleSlot[] = [
-  { id: "results", size: "table", title: RESULTS, label: RESULTS, read: resultsSlot },
+  {
+    id: "results",
+    size: "table",
+    title: RESULTS,
+    label: RESULTS,
+    // G-28: the page's one period control sits in its first card; the cards follow its kind.
+    read: followingKind(
+      resultsSlot,
+      (lead) => <PagePeriods lead={lead} labels={resultPeriods} />,
+      resultPeriods,
+    ),
+  },
   {
     id: "variance-bridge",
     size: "chart",
     title: BRIDGE,
     label: BRIDGE,
-    read: (lead) => {
-      const items = bridges(lead.entry);
-      if (!items.length) return null;
-      const reconciled = items.filter((item) => item.kind === "bridge");
-      return {
-        sectionLines: slotSections(
-          lead.entry,
-          reconciled.map(({ line }) => line),
-        ),
-        indicator: reconciled.length ? undefined : "gap",
-        content: (
-          <div className="grid gap-6">
-            {items.map((bridge) =>
-              bridge.kind === "bridge" ? (
-                <div key={bridge.line} className="grid min-w-0 gap-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <h4 className="text-small font-medium">{bridge.title}</h4>
+    read: followingKind(
+      (lead) => {
+        const items = bridges(lead.entry);
+        if (!items.length) return null;
+        const reconciled = items.filter((item) => item.kind === "bridge");
+        return {
+          sectionLines: slotSections(
+            lead.entry,
+            reconciled.map(({ line }) => line),
+          ),
+          indicator: reconciled.length ? undefined : "gap",
+          content: (
+            <div className="grid gap-6">
+              {items.map((bridge) =>
+                bridge.kind === "bridge" ? (
+                  <div key={bridge.line} className="grid min-w-0 gap-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <h4 className="text-small font-medium">{bridge.title}</h4>
+                      <PublishedSource
+                        href={evidencePath(lead.run.folder, lead.entry, bridge.line)}
+                        name={bridge.title}
+                      >
+                        Source
+                      </PublishedSource>
+                    </div>
+                    <BridgeFigure bridge={bridge} />
+                  </div>
+                ) : (
+                  <div key={bridge.line} className="flex items-start justify-between gap-2">
+                    <span>–</span>
                     <PublishedSource
                       href={evidencePath(lead.run.folder, lead.entry, bridge.line)}
                       name={bridge.title}
+                      context={{
+                        heading: bridge.title,
+                        statement: "",
+                        details: [],
+                        notes: { gaps: [bridge.message] },
+                      }}
                     >
                       Source
                     </PublishedSource>
                   </div>
-                  <BridgeFigure bridge={bridge} />
-                </div>
-              ) : (
-                <div key={bridge.line} className="flex items-start justify-between gap-2">
-                  <span>–</span>
-                  <PublishedSource
-                    href={evidencePath(lead.run.folder, lead.entry, bridge.line)}
-                    name={bridge.title}
-                    context={{
-                      heading: bridge.title,
-                      statement: "",
-                      details: [],
-                      notes: { gaps: [bridge.message] },
-                    }}
-                  >
-                    Source
-                  </PublishedSource>
-                </div>
-              ),
-            )}
-          </div>
-        ),
-      };
-    },
+                ),
+              )}
+            </div>
+          ),
+        };
+      },
+      undefined,
+      resultPeriods,
+    ),
   },
 ];
 
