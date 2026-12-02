@@ -1,0 +1,16 @@
+"""Exits non-zero while the named owned-file symbols have no reader anywhere (src, tests, tools, proof)."""
+import pathlib, re, sys
+root = pathlib.Path(".")
+files = [p for d in ("src", "tests", "tools", "proof") if (root / d).is_dir() for p in (root / d).rglob("*.py")]
+text = {p: p.read_text(errors="ignore") for p in files}
+# (symbol, regex that would count as a READ, i.e. attribute access or call, not a definition/keyword-arg construction)
+checks = {
+    "terms_refs": r"\.terms_refs\b",
+    "base_resources": r"\.base_resources\b",
+    "total_principal": r"\.total_principal\b(?!_)",
+    "waterfalls": r"\.waterfalls\b",
+    "enterprise_values": r"\.enterprise_values\b",
+}
+dead = [k for k, rx in checks.items() if not any(re.search(rx, t) for t in text.values())]
+print("no reader:", dead)
+sys.exit(1 if dead else 0)
