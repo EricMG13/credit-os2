@@ -152,7 +152,7 @@ export function SidePanel({ data, group, rows, row, onClose, depth = "compact" }
   const stories = news?.stories.slice(0, 3) ?? [];
 
   return (
-    <div ref={body} className="flex flex-col gap-5">
+    <aside ref={body} aria-label={`${issuer.name} panel`} className="flex flex-col gap-5">
       <header className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h3 ref={heading} tabIndex={-1} className="font-display text-h3 wrap-anywhere focus:outline-none">
@@ -296,6 +296,6 @@ export function SidePanel({ data, group, rows, row, onClose, depth = "compact" }
           Open report
         </Button>
       )}
-    </div>
+    </aside>
   );
 }
