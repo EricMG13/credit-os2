@@ -2,7 +2,16 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { GridView, type Sort } from "./GridView";
 import { allColumns, deltaTone, deltaOf, groupOf, rowsOf, type Column, type Reply } from "./model";
 import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
-import { build, CASH, fact, NET, REVENUE } from "./replyFixture";
+import {
+  build,
+  CASH,
+  CORTAAR_RV,
+  fact,
+  instrument,
+  NET,
+  REVENUE,
+  sectorEntry,
+} from "./replyFixture";
 
 afterEach(cleanup);
 
@@ -231,5 +240,27 @@ describe("a missing liquidity cell fits a 32 px row", () => {
     expect(
       within(gap as HTMLElement).getByRole("button", { name: /Sources · 1 gap/u }),
     ).toBeTruthy();
+  });
+});
+
+describe("the OpenFIGI control fits a 32 px row (3.5 rule 6, D1)", () => {
+  it("its box cancels the cell padding and is centred, not baseline-aligned, in the 3Y DM span", () => {
+    draw(
+      build(["a"], [], {
+        instruments: [
+          instrument("a", 1, {
+            rv: CORTAAR_RV,
+            dm: { text: "418", unit: "bps" },
+            figi: { flags: ["name differs"], failure: null },
+          }),
+        ],
+        rv: { sectors: { a: sectorEntry() } },
+      }),
+      ["issuer", "mkt:dm"],
+    );
+    const box = screen.getByRole("button", { name: "Sources · 1 limitation" })
+      .parentElement as HTMLElement;
+    expect(box.className.split(/\s+/u)).toEqual(expect.arrayContaining(["-my-1", "self-center"]));
+    expect(box.parentElement?.className.split(/\s+/u)).toContain("items-baseline");
   });
 });
