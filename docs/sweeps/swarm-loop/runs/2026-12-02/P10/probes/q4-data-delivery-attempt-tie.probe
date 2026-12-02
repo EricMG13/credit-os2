@@ -1,0 +1,35 @@
+"""q4-data: two deliveries of one run each hold CP-1-attempt-1.md with different bytes. The library
+labels both "Attempt 1 of 2" (the non-attempt branch of output_label adds "delivery <id>" for the
+same collision; the attempt branch does not) and default_output picks one by folder-name order
+(random delivery ids), though its docstring says unnumbered/ambiguous variants pick none.
+Offline, tmp dir, synthetic handoffs."""
+import sys, tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "src"))
+from deploy_workflow.credit_os import store as s
+
+with tempfile.TemporaryDirectory() as t:
+    root = Path(t)
+    run = root / "runs" / "r1"
+    for d, txt in (("aaaa1111-x", "# CP-1\n\nfirst\n"), ("bbbb2222-y", "# CP-1\n\nsecond\n")):
+        p = run / "deliveries" / d
+        p.mkdir(parents=True)
+        (p / "CP-1-attempt-1.md").write_text(txt)
+    shown = {"r1": ("r1", "Issuer", "Title", "Label", "Sector", "Period")}
+    runs, outputs, _, _, _ = s.collect_runs(
+        root, shown, {}, lambda f, n, d: f"/{f}/{n}", s.Handoffs(strict=False)
+    )
+    labels = {o["id"]: o["label"] for o in outputs.values()}
+    default = runs["r1"]["modules"]["CP-1"]["default"]
+    print("labels:", labels)
+    print("default:", default)
+    bad = []
+    if len(set(labels.values())) != len(labels):
+        bad.append("two different handoffs carry the same label")
+    if default is not None:
+        bad.append("an ambiguous tie of attempt 1 picked a default by folder-name order")
+    print("expected: distinguishable labels and no default for an unresolvable tie")
+    print("FAIL" if bad else "PASS", bad)
+    sys.exit(1 if bad else 0)

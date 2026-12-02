@@ -1,0 +1,29 @@
+"""Probe q4-ops-history-limits-message: calculation.json is present, valid JSON, but its history
+scope limits list holds 201 items (cap 200, HISTORY_LIMIT_COUNT). Every other size cap in the
+Forecast reader (history columns, fiscal years, forecast years, table rows) answers with a
+("limit", "<file> exceeds the cash flow model's limits (<what>, <found> > <limit>)") message
+that names what was too large. This one is answered as ("file", "calculation.json"), which the
+store draws as "calculation.json is missing or unreadable": false for a file that is present and
+readable, and it hides the cause from the analyst. Expected: kind "limit" naming the limit.
+Oracle: F-32 (read_cashflow kinds file/limit/layout: a size breach is a limit) and the
+function docstring cashflow.py:1846-1849. Offline, synthetic input, no patching."""
+import json, sys
+sys.path.insert(0, "tests")
+from deploy_workflow.credit_os import store
+
+import importlib.util
+spec = importlib.util.spec_from_file_location("tcs", "tests/test_credit_os_store.py")
+tcs = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tcs)
+
+def files_with_limits(count):
+    hist = {**tcs.HISTORY, "limits": [f"limit {i}" for i in range(count)]}
+    calc = json.dumps({"annual_periods": [], "values": {}, "history": hist}).encode()
+    return {**tcs.FILES, "calculation.json": calc}
+
+ok = store.read_cashflow(files_with_limits(200), None)
+assert ok[1] is None, ok[1]
+got = store.read_cashflow(files_with_limits(201), None)
+print("OBSERVED :", got[1])
+print("EXPECTED : ('limit', 'calculation.json exceeds the cash flow model's limits (history limits, 201 > 200)')")
+sys.exit(0 if got[1] and got[1][0] == "limit" else 1)

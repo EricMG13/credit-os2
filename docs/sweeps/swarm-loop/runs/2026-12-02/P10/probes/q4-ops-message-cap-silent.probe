@@ -1,0 +1,25 @@
+"""Probe q4-ops-message-cap-silent: the bounded JSON-lines transport serves at most MAX_MESSAGES
+(128) requests. The 129th request is not served, but it is also not answered: the loop ends and
+main() returns exit 0, so the client sees end-of-stream with no refusal and no reason, while the
+same transport answers every other refused request with one JSON reply naming an error_code
+(F-02: "Each request gets exactly one JSON reply ... the 129th message is not served"; AGENTS.md:
+no failure hidden). Expected: the 129th request line receives one reply refused with an error_code
+(not served, and named), so replies == requests. Observed: 128 replies for 129 requests.
+Offline; uses the real serve_json_lines on an unknown-operation request (answered not_permitted
+before any workflow state is read); the workflow object is allocated without a store because that
+path never touches it."""
+import io, json, sys, tempfile
+from pathlib import Path
+from deploy_workflow import financial_workflow as fw
+
+workflow = object.__new__(fw.FinancialWorkflow)
+workflow._calls, workflow._submissions, workflow._reads = [], [], []
+requests = fw.MAX_MESSAGES + 1
+reader = io.StringIO("".join(json.dumps({"operation": "bogus"}) + "\n" for _ in range(requests)))
+writer = io.StringIO()
+with tempfile.TemporaryDirectory() as t:
+    fw.serve_json_lines(workflow, reader, writer, destination=Path(t) / "r.json", participant="p")
+replies = [json.loads(line) for line in writer.getvalue().splitlines()]
+print("OBSERVED : requests", requests, "replies", len(replies), "last", replies[-1])
+print("EXPECTED : replies == requests; the 129th reply is a refusal with an error_code")
+sys.exit(0 if len(replies) == requests and replies[-1].get("error_code") else 1)
