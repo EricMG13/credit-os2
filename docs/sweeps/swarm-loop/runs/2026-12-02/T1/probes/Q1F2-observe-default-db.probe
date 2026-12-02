@@ -1,0 +1,20 @@
+"""dev_observe with no --db must use the shared primary-checkout ledger from a linked worktree."""
+import subprocess, sys, tempfile
+from pathlib import Path
+
+ROOT = Path.cwd().resolve()
+script = ROOT / "tools" / "dev_observe.py"
+with tempfile.TemporaryDirectory() as t:
+    t = Path(t)
+    primary, wt = t / "primary", t / "wt"
+    git = lambda *a, cwd=primary: subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True)
+    primary.mkdir()
+    git("init", "-q")
+    git("-c", "user.name=a", "-c", "user.email=a@b.c", "commit", "-q", "--allow-empty", "-m", "x")
+    git("worktree", "add", "-q", str(wt))
+    subprocess.run([sys.executable, "-I", str(script), "assess", str(t / "none.json"),
+                    "--evidence-root", str(t / "ev")], cwd=wt, capture_output=True)
+    shared = primary / ".superpowers" / "dev.sqlite"
+    local = wt / ".superpowers" / "dev.sqlite"
+    print("shared ledger opened:", shared.exists(), "| worktree-local ledger created:", local.exists())
+    sys.exit(0 if shared.exists() and not local.exists() else 1)

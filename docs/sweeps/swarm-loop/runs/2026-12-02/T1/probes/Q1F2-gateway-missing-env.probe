@@ -1,0 +1,10 @@
+"""dev_meter_gateway without the launcher environment should fail like its sibling tools: JSON error, exit 2, no traceback."""
+import os, subprocess, sys
+from pathlib import Path
+
+root = Path.cwd().resolve()
+env = {k: v for k, v in os.environ.items() if not k.startswith("CREDIT_OS2_METERED")}
+p = subprocess.run([sys.executable, "-I", str(root / "tools" / "dev_meter_gateway.py")],
+                   cwd=root, env=env, capture_output=True, text=True, timeout=30)
+print("exit:", p.returncode, "| traceback:", "Traceback" in p.stderr, "| last line:", p.stderr.strip().splitlines()[-1])
+sys.exit(0 if p.returncode == 2 and "Traceback" not in p.stderr else 1)

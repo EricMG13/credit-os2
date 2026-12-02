@@ -1,0 +1,19 @@
+"""dev_meter_gateway --port 0 (the default) must tell the launcher which port it bound."""
+import os, re, subprocess, sys, tempfile, threading, time
+from pathlib import Path
+
+root = Path.cwd().resolve()
+with tempfile.TemporaryDirectory() as t:
+    env = {**os.environ, "CREDIT_OS2_METERED_DB": str(Path(t) / "dev.sqlite"),
+           "CREDIT_OS2_METERED_RUN": "r", "CREDIT_OS2_METERED_ATTEMPT": "a",
+           "CREDIT_OS2_METERED_KEY": "placeholder-not-a-key"}
+    p = subprocess.Popen([sys.executable, "-I", str(root / "tools" / "dev_meter_gateway.py")],
+                         cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    out = []
+    th = threading.Thread(target=lambda: out.append((p.stdout.readline(), p.stderr.read())), daemon=True)
+    th.start(); th.join(5)
+    alive = p.poll() is None
+    p.kill(); p.wait()
+    line = out[0][0] if out else ""
+    print("alive:", alive, "| first stdout line:", repr(line))
+    sys.exit(0 if re.search(r"127\.0\.0\.1:\d+|\b\d{4,5}\b", line) else 1)
