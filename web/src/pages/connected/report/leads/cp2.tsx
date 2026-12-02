@@ -932,16 +932,27 @@ function findingsSlot(lead: LeadProps) {
       heading,
     ),
   );
-  const findings = sections.flatMap(({ blocks, heading }) =>
-    blocks.flatMap((block) => (block.type === "text" ? [{ block, heading }] : [])),
-  );
+  const findings = sections.flatMap(({ blocks, heading, line }) => {
+    const prose = blocks.filter((block) => block.type === "text");
+    return prose.length ? [{ heading, line, prose }] : [];
+  });
   if (!findings.length) return null;
   return {
     sectionLines: sections.map(({ line }) => line),
     content: (
-      <div className="grid gap-2">
-        {findings.map(({ block, heading }) => (
-          <CreditPassage key={block.line} lead={lead} block={block} heading={heading} />
+      <div className="grid gap-4">
+        {findings.map(({ heading, line, prose }) => (
+          <section key={line} className="grid min-w-0 gap-2">
+            <h4 className="text-small font-medium text-text-primary">{readerCell(heading)}</h4>
+            {prose.map((block) => (
+              <CreditPassage
+                key={block.line}
+                lead={lead}
+                block={block}
+                heading={readerCell(heading)}
+              />
+            ))}
+          </section>
         ))}
       </div>
     ),

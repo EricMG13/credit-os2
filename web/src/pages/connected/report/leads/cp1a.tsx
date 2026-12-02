@@ -11,15 +11,16 @@ import { businessMixTable } from "./businessMix";
 import { businessStructure } from "./businessStructureData";
 import { withDraws } from "./draws";
 import { slotSections } from "./foundation/financialSlots";
-import { drawsNothing, eventsOf, leadHref, mapOf } from "./read";
+import { drawsNothing, eventsOf, leadHref, mapOf, readerCell } from "./read";
 import type { LeadProps, ModuleSlot } from "./types";
 
 function writtenSections(lead: LeadProps, sections: Section[]) {
   const { entry, run } = lead;
-  const paragraphs = sections.flatMap(({ blocks, heading }) =>
-    blocks.flatMap((block) => (block.type === "text" ? [{ block, heading }] : [])),
-  );
-  if (!paragraphs.length) return null;
+  const written = sections.flatMap(({ blocks, heading, line }) => {
+    const prose = blocks.filter((block) => block.type === "text");
+    return prose.length ? [{ heading, line, prose }] : [];
+  });
+  if (!written.length) return null;
   return {
     sectionLines: entry.sections.flatMap(({ line, blocks }) =>
       sections.some((section) => section.line === line) &&
@@ -28,16 +29,21 @@ function writtenSections(lead: LeadProps, sections: Section[]) {
         : [],
     ),
     content: (
-      <div className="grid min-w-0 gap-2">
-        {paragraphs.map(({ block, heading }) => (
-          <FindingParagraph
-            key={block.line}
-            block={block}
-            trace={traceKey(entry, block.line)}
-            href={evidencePath(run.folder, entry, block.line)}
-            pathway={run.pathway}
-            disclosure={heading}
-          />
+      <div className="grid min-w-0 gap-4">
+        {written.map(({ heading, line, prose }) => (
+          <section key={line} className="grid min-w-0 gap-2">
+            <h4 className="text-small font-medium text-text-primary">{readerCell(heading)}</h4>
+            {prose.map((block) => (
+              <FindingParagraph
+                key={block.line}
+                block={block}
+                trace={traceKey(entry, block.line)}
+                href={evidencePath(run.folder, entry, block.line)}
+                pathway={run.pathway}
+                disclosure={readerCell(heading)}
+              />
+            ))}
+          </section>
         ))}
       </div>
     ),

@@ -7,7 +7,7 @@ import { forecastMeasure } from "../forecastData";
 import { forwardPath, NET_LEVERAGE, unbased } from "../overview/stressData";
 import { withDraws } from "./draws";
 import { slotSections } from "./foundation/financialSlots";
-import { drawsNothing } from "./read";
+import { drawsNothing, readerCell } from "./read";
 import type { LeadProps, ModuleSlot } from "./types";
 
 type Path = NonNullable<ReturnType<typeof forwardPath>>;
@@ -71,26 +71,32 @@ function findings({ entry, run }: LeadProps) {
       heading,
     ),
   );
-  const paragraphs = sections.flatMap(({ blocks, heading }) =>
-    blocks.flatMap((block) => (block.type === "text" ? [{ block, heading }] : [])),
-  );
-  if (!paragraphs.length) return null;
+  const written = sections.flatMap(({ blocks, heading, line }) => {
+    const prose = blocks.filter((block) => block.type === "text");
+    return prose.length ? [{ heading, line, prose }] : [];
+  });
+  if (!written.length) return null;
   return {
     sectionLines: slotSections(
       entry,
-      paragraphs.map(({ block }) => block.line),
+      written.flatMap(({ prose }) => prose.map((block) => block.line)),
     ),
     content: (
-      <div className="grid gap-2">
-        {paragraphs.map(({ block, heading }) => (
-          <FindingParagraph
-            key={block.line}
-            block={block}
-            trace={traceKey(entry, block.line)}
-            href={evidencePath(run.folder, entry, block.line)}
-            pathway={run.pathway}
-            disclosure={heading}
-          />
+      <div className="grid gap-4">
+        {written.map(({ heading, line, prose }) => (
+          <section key={line} className="grid min-w-0 gap-2">
+            <h4 className="text-small font-medium text-text-primary">{readerCell(heading)}</h4>
+            {prose.map((block) => (
+              <FindingParagraph
+                key={block.line}
+                block={block}
+                trace={traceKey(entry, block.line)}
+                href={evidencePath(run.folder, entry, block.line)}
+                pathway={run.pathway}
+                disclosure={readerCell(heading)}
+              />
+            ))}
+          </section>
         ))}
       </div>
     ),

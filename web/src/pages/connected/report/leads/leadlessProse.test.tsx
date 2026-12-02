@@ -22,14 +22,14 @@ function page(module: string, name: string, markdown: string) {
   );
 }
 
-function expectDrawnInFull(text: string, heading: string) {
+function expectDrawnInFull(text: string, heading: string, headed = true) {
   const paragraph = screen.getByText(text);
   expect(paragraph).toBeVisible();
   expect(paragraph.closest("details")).toBeNull();
   expect(screen.queryByRole("button", { name: heading })).toBeNull();
   expect(screen.queryByText(heading, { selector: "summary" })).toBeNull();
   // The section heading stays drawn, as a plain heading above its paragraphs.
-  expect(screen.getByRole("heading", { name: heading })).toBeVisible();
+  if (headed) expect(screen.getByRole("heading", { name: heading })).toBeVisible();
 }
 
 const FOUND = "## Findings\n\n### Bottom line\n\nA synthetic bottom line.\n\n";
@@ -72,15 +72,26 @@ it("CP-2A: a lead-less paragraph is drawn in full", () => {
   expectDrawnInFull("A longer outage would deepen the shortfall.", "Against the view");
 });
 
-it("CP-2: a lead-less paragraph is drawn in full", () => {
+it("CP-2: a lead-less paragraph is drawn in full under its section heading", () => {
+  page(
+    "CP-2",
+    "Fundamental credit",
+    `${FOUND}### Against the view\n\nA funding gap would weaken the credit.\n`,
+  );
+  expectDrawnInFull("A funding gap would weaken the credit.", "Against the view");
+});
+
+it("CP-2: a lead-less outlook paragraph is drawn in full", () => {
   page(
     "CP-2",
     "Fundamental credit",
     `${FOUND}### Outlook and qualitative downside\n\nOver the next 12 months to 24 months, funding matters.\n`,
   );
+  // The outlook slot places paragraphs by horizon card, so no section heading is drawn there.
   expectDrawnInFull(
     "Over the next 12 months to 24 months, funding matters.",
     "Outlook and qualitative downside",
+    false,
   );
 });
 
