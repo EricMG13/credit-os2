@@ -374,3 +374,54 @@ def test_well_formed_references_are_read():
 def test_a_worksheet_part_referenced_twice_is_refused():
     with pytest.raises(ValueError, match="more than once"):
         xlsx_content(workbook("<row r='1'/>", sheets=2, same_part=True))
+
+
+# --- review round 2 ----------------------------------------------------------------------------
+
+
+def test_attributes_are_counted_before_a_part_is_parsed(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(preparation, "MAX_ATTRIBUTES", 40)
+    parsed: list[str] = []
+    real = preparation.ET.fromstring
+    monkeypatch.setattr(preparation.ET, "fromstring", lambda t: parsed.append(t) or real(t))
+    many = "<row r='1' " + " ".join(f"a{n}='v'" for n in range(60)) + "/>"
+    with pytest.raises(ValueError, match="structure exceeds"):
+        xlsx_content(workbook(many))
+    assert all("<row" not in text for text in parsed)
+
+
+def test_attributes_within_the_cap_are_read(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(preparation, "MAX_ATTRIBUTES", 40)
+    assert len(xlsx_content(workbook(row_of(3))).spans) == 3
+
+
+def test_a_zip_member_name_over_255_characters_is_refused():
+    def book(member: str) -> bytes:
+        buffer = BytesIO(workbook("<row r='1'/>"))
+        with zipfile.ZipFile(buffer, "a") as parts:
+            parts.writestr(member, "<x/>")
+        return buffer.getvalue()
+
+    xlsx_content(book("xl/" + "a" * 252))
+    with pytest.raises(ValueError, match="member name"):
+        xlsx_content(book("xl/comments/" + "a" * 250 + ".xml"))
+
+
+def test_formula_text_is_charged_to_the_text_budget(monkeypatch: pytest.MonkeyPatch):
+    cells = "".join(f"<c r='{c}1'><f>1</f><v>1</v></c>" for c in "ABCD")
+    raw = workbook(f"<row r='1'>{cells}</row>")
+    # each cell's label is 26 characters; its serialized formula (with the namespace) is ~90
+    monkeypatch.setattr(preparation, "MAX_TEXT_CHARS", 150)
+    with pytest.raises(ValueError, match="text exceeds"):
+        xlsx_content(raw)
+    monkeypatch.setattr(preparation, "MAX_TEXT_CHARS", 1000)
+    assert len(xlsx_content(raw).spans) == 4
+
+
+def test_a_number_format_id_naming_no_format_is_capped():
+    def styles(number_id: str) -> str:
+        return f"<cellXfs><xf numFmtId='{number_id}'/></cellXfs>"
+
+    assert xlsx_content(workbook("<row r='1'/>", styles=styles("14"))).spans == ()
+    with pytest.raises(ValueError, match="255"):
+        xlsx_content(workbook("<row r='1'/>", styles=styles("9" * 300)))

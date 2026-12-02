@@ -36,13 +36,17 @@ from deploy_vii.pdf_text import (
 MAX_BYTES = 50 * 1024 * 1024
 MAX_EXPANDED_BYTES = 200 * 1024 * 1024
 # Worksheet limits for `xlsx_content`. Cells: the largest workbook the repo parses holds 63,000
-# (tests/test_rv_book.py); 650,000 is just over 10 times that and keeps the parse under 2 GB.
+# (tests/test_rv_book.py); 650,000 is just over 10 times that.
 MAX_CELLS = 650_000
 MAX_CELL_CHARS = 32_767  # Excel's own limit on one cell's text
 MAX_TEXT_CHARS = 50_000_000  # all cells' text together: a shared string reused by many cells
 # `<` characters over every part, counted before a part is parsed. A stored cell has 4 to 8, so
 # this holds the cap's worth of cells with room for rows, strings and styles.
 MAX_ELEMENTS = 8 * MAX_CELLS
+# `=` characters over every part, counted the same way: one per attribute or namespace
+# declaration (a cell has at most 3), and an attribute costs about as much memory as an element.
+MAX_ATTRIBUTES = 4 * MAX_CELLS
+MAX_MEMBER_NAME = 255  # a ZIP member name is quoted into every comment locator
 MAX_SHEET_NAME = 31  # Excel's own limit; the name is copied into every cell's locator
 MAX_LABEL_CHARS = 255  # a number format code or a comment author, copied into every use
 MAX_COLUMNS = 16_384  # Excel's column count: `<col>` elements per sheet
@@ -378,11 +382,13 @@ class _Budget:
         self.cells = 0
         self.characters = 0
         self.elements = 0
+        self.attributes = 0
 
     def part(self, text: str) -> None:
         """Count a part's elements from its text, before it is parsed."""
         self.elements += text.count("<")
-        if self.elements > MAX_ELEMENTS:
+        self.attributes += text.count("=")
+        if self.elements > MAX_ELEMENTS or self.attributes > MAX_ATTRIBUTES:
             raise ValueError("Workbook structure exceeds extraction limit")
 
     def cell(self, characters: int) -> None:
@@ -499,6 +505,8 @@ def xlsx_content(raw: bytes) -> Extraction:  # noqa: C901, PLR0912, PLR0915 - pr
         infos = archive.infolist()
         if len({info.filename for info in infos}) != len(infos):
             raise ValueError("Duplicate ZIP members")
+        if any(len(info.filename) > MAX_MEMBER_NAME for info in infos):
+            raise ValueError("Workbook member name exceeds the 255 character limit")
         if sum(info.file_size for info in infos) > MAX_EXPANDED_BYTES:
             raise ValueError("Expanded workbook exceeds extraction limit")
         budget = _Budget()
@@ -517,7 +525,9 @@ def xlsx_content(raw: bytes) -> Extraction:  # noqa: C901, PLR0912, PLR0915 - pr
                 for item in style.findall("s:numFmts/s:numFmt", NS)
             }
             styles = [
-                formats.get(item.get("numFmtId", "0"), "builtin:" + item.get("numFmtId", "0"))
+                _label(
+                    formats.get(item.get("numFmtId", "0"), "builtin:" + item.get("numFmtId", "0"))
+                )
                 for item in style.findall("s:cellXfs/s:xf", NS)
             ]
         spans: list[Span] = []
@@ -599,7 +609,7 @@ def xlsx_content(raw: bytes) -> Extraction:  # noqa: C901, PLR0912, PLR0915 - pr
                         )
                         cache_label = stored if stored is not None else "[absent]"
                         text = f"Formula: {formula_label}\nStored cache: {cache_label}"
-                    budget.cell(len(text))
+                    budget.cell(len(text) + len(formula or ""))
                     style_index = int(cell.get("s", "0"))
                     if style_index < 0 or (styles and style_index >= len(styles)):
                         raise ValueError("Invalid cell style index")
