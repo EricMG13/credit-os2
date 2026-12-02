@@ -70,6 +70,7 @@ from deploy_workflow.handoff_delivery import (
     verify_files,
 )
 from deploy_workflow.library_index import Refused, completion_records, delivery_folder
+from deploy_workflow.method_scripts_cp1b import period_columns_pinned
 from deploy_workflow.method_specs import METHOD_MARK
 from deploy_workflow.model.budget import BudgetExhausted, OverrunStop, RunStopped
 from deploy_workflow.model.configs import CONFIGS, ModelConfig
@@ -283,12 +284,15 @@ def _retain_method_checks(path: Path, task: HandoffTask, response: bytes) -> Non
     """Beside an attempt's review, every check the module's method scripts made on its response
     (agreed, disagreed or not checked, with the reason), for the library's Evidence page; nothing
     for a module without one. Kept like a review: a recheck that differs is kept beside it."""
+    pinned = period_columns_pinned(task.instructions)
     if task.module_id in task.run.phase_selection:
         record = method_scripts_completeness.scoped_record(
-            task.module_id, response, task.handoffs, task.run.phase_selection
+            task.module_id, response, task.handoffs, task.run.phase_selection, fy_pairs=pinned
         )
     else:
-        record = method_scripts.record(task.module_id, response, task.handoffs, task.run.pathway)
+        record = method_scripts.record(
+            task.module_id, response, task.handoffs, task.run.pathway, fy_pairs=pinned
+        )
     if record is not None:
         _retain_review(path, json.dumps(record, sort_keys=True, indent=2).encode())
 

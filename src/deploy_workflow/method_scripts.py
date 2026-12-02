@@ -1150,13 +1150,15 @@ def record(
     raw: bytes,
     upstream: Mapping[str, bytes] | None = None,
     pathway: str | None = None,
+    *,
+    fy_pairs: bool = False,
 ) -> dict[str, Any] | None:
     """Every check's outcome for one response, for the run's files; None when no check applies to
-    the module (in ``pathway``)."""
+    the module (in ``pathway``). ``fy_pairs`` as in ``run``: the instructions carried the pin."""
     try:
         text = raw.decode("utf-8")
         outcomes = (
-            *run(module, text, upstream_texts(upstream or {})),
+            *run(module, text, upstream_texts(upstream or {}), fy_pairs=fy_pairs),
             *shared(module, text, pathway),
         )
     except UnicodeDecodeError:

@@ -57,6 +57,7 @@ from deploy_workflow.method_scripts import (
     scale_of,
     share,
 )
+from deploy_workflow.method_specs import METHOD_MARK
 from deploy_workflow.prose_checks import ISO_4217
 
 CREDIT_METRICS = ARCHIVE + "skills/cp-1-canonical-data-foundation/scripts/credit_metrics.py"
@@ -88,8 +89,19 @@ _PERIOD = re.compile(
     r"^(?:fy|cy|ltm|ytd|[hq][1-4]|[1-4][hq]|\d{1,2}m)?\s*(?:fy)?\s*'?(?:19|20)?\d{2}[a-z]?$"
 )
 _YEAR = re.compile(r"^(?P<pre>.*?)(?P<year>(?:19|20)\d{2}|\d{2})(?P<post>[a-z]?)$")
+# Header kinds that name a fiscal year under the pin: `FY2024`, a bare `2024`, a `CY2024`.
+_FISCAL_KINDS = frozenset({"fy", "cy", ""})
 # The period columns contract (G-28): its sentence in `CP1B_NOTE` is the pin the launcher reads.
 PERIOD_COLUMNS_PIN = "Period columns contract G28 v1"
+
+
+def period_columns_pinned(instructions: bytes) -> bool:
+    """Whether the instructions before METHOD_MARK carry the period columns pin (G-28): only an
+    answer written to them is held to the fiscal-year pair."""
+    head = instructions.partition(METHOD_MARK.encode())[0]
+    return f"\n\n{PERIOD_COLUMNS_PIN}.".encode() in head
+
+
 # Sent to CP-1B (owner, 2026-11-16: fix all): the check reads only these two cell shapes.
 CP1B_NOTE = (
     "Python checks T4.6 after you answer: write `Prior/Current` as two plain figures in the "
@@ -432,7 +444,7 @@ def _t44(text: str, tables: types.ModuleType, *, fy_pairs: bool = False) -> list
     pairs = _year_pairs(table[0], periods, labels, fy_pairs=fy_pairs)
     if not pairs:
         return "T4.4 has no period column one year before its latest"
-    fiscal = [p for p in pairs if _kind(table[0][p[0]]) == "fy"] if fy_pairs else []
+    fiscal = [p for p in pairs if _kind(table[0][p[0]]) in _FISCAL_KINDS] if fy_pairs else []
     if fiscal:  # G-28: the fiscal-year pair is the YoY column whatever else pairs
         pairs = fiscal
     elif len({_kind(table[0][i]) for i, _ in pairs}) > 1:  # `Q3 2024` and `9M 2024` both pair
