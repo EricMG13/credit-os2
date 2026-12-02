@@ -105,10 +105,15 @@ def test_refusal_leaves_no_open_transaction(db: sqlite3.Connection, tmp_path: Pa
 def test_recover_lists_attempt_with_unaccounted_request_as_awaiting(
     db: sqlite3.Connection,
 ) -> None:
-    """Spec: interrupted calls retain a reservation; recover never settles them at 0."""
-    reserve(db, "R", "a", "failed-upstream", max_cost=1000)
+    """Spec: expired or interrupted calls retain a conservative reservation until reconciled."""
+    db.execute("INSERT INTO dispatch_policies VALUES('R', '{\"unmetered\": true}')")
+    db.execute("UPDATE attempts SET state='settled', settled=900 WHERE id='a'")
+    db.execute("INSERT INTO events VALUES('R','observed:b','worker-result','{\"returncode\":0}',0)")
+    args = argparse.Namespace(run="R", id="b", expected_revision=1, reserve=0, spec="s", plan="p")
+    ledger.launch_run(db, args)
+    reserve(db, "R", "b", "z", max_cost=0)
     out = io.StringIO()
     with redirect_stdout(out):
         ledger.recover_run(db, argparse.Namespace(run="R"))
-    assert '"awaiting_terminal_evidence": ["a"]' in out.getvalue()
-    assert db.execute("SELECT state FROM attempts WHERE id='a'").fetchone()[0] == "active"
+    assert out.getvalue().strip() == '{"awaiting_terminal_evidence": ["b"], "settled": []}'
+    assert db.execute("SELECT state FROM attempts WHERE id='b'").fetchone()[0] == "active"
