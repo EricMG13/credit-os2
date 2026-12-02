@@ -5,6 +5,8 @@ Revised again on 2026-12-02 by mx-architect (Opus 5.5, xhigh: Fable's fallback w
 capacity is limited until 2026-12-02 07:00): §1.9.8's additive `rowCount` and
 `rowIndex(row)` (S5 Q12), with the spec edited identically; then the cash conversion
 waterfall's first row (C-D3-3) in §4 Financial foundation, here and in the spec.
+Revised again on 2026-12-02 by mx-architect (Opus 5.5, xhigh), docs pass D-5: §1.9.8's
+additive `help` (S6-Q11) and §6.3's panel selector (S6-Q12), here and in the spec; C-D5-1.
 
 # Spec amendments: `2026-11-30-redo-redesign.md` revision 2
 
@@ -573,6 +575,8 @@ export interface DataTableColumn<Row> {
   key: string;
   /** The heading text. */
   header: string;
+  /** Optional (S6 Q11): help for the heading, drawn as a tooltip and as its accessible description. */
+  help?: string;
   /** "end" right-aligns the heading and its cells. Default "start"; `numeric` implies "end". */
   align?: "start" | "end";
   /** A figure column: tabular numerals, right-aligned (§1.4). */
@@ -672,6 +676,10 @@ export function SelectMenu<T extends string>(props: SelectMenuProps<T>): ReactEl
   `/goal`): `rowCount` and `rowIndex(row)` are optional. `DataTable` draws `rowCount` as the
   table's `aria-rowcount` and `rowIndex(row)` as each row's `aria-rowindex`, as the caller
   gives them; it computes neither. A caller that passes neither is unchanged.
+- Header help (additive amendment, S6 Q11; coordinator, 2026-12-02, under the owner's
+  `/goal`): `help` is optional. `DataTable` draws it as a tooltip trigger on the heading and
+  as the heading's accessible description; the heading stays the sort control. A column
+  without `help` is unchanged. Built by S2 in L-S2b; Coverage's header legend (§6.3) uses it.
 - Dependants: S3, S4 (the admin page), S5, S6, WP.
 
 ### 1.9.9 Gap reader rows (owner: S3; landing L-S3a; G-16, G-5, G-8)
@@ -1138,9 +1146,10 @@ Restored (rev 1 rules that no G-ruling amends):
 - **§6.3, side.** "a scatter of any numeric field against DM, spread or yield (DM first), points
   labelled on hover, the fitted line (§6.5) off by default; RV-book sector averages; index
   stats; the selected issuer's panel (its figures against the group's quartiles, nearest peers
-  by D-14, the latest three Signal stories, "Open report"). Selecting a row fills that panel;
-  the issuer's name opens its report." and "Trend is a panel: small multiples of one measure
-  over the issuers' reported periods."
+  by D-14, the latest three Signal stories, "Open report"). The "Open <issuer> panel" button
+  in the pinned Issuer cell selects the issuer and fills that panel (pressed while selected; no
+  row tint; S6-Q12); the issuer's name opens its report." and "Trend is a panel: small
+  multiples of one measure over the issuers' reported periods."
 - **§7.** "Next event (date and short label)"; "A row expands to its runs (all pathways
   together), with Changes and Deliverables links."; and, at the end, "A preview notice is drawn
   once at the top." A preview still exists: `LibraryIndex.tsx` on `design/base` draws the
@@ -1241,7 +1250,7 @@ and the spec holds the same text):
 Coordinator rulings of 2026-12-02 applied (the lead coordinator's rulings under the owner's
 `/goal` of that day, as revised the same day after a contradiction check; text in
 `01-ruling-design-grill.md`; the blocks above are edited in place and the spec holds the same
-text; §1.9 is not changed):
+text; §1.9 is not changed, except §1.9.8's additive `help`, S6-Q11 below):
 
 - **§1.2 Changes, §1.7.1 and §4 Forward credit model and Forecast (C-S2-13).** A forecast year
   is compared with the last actual period the module writes and the badge names it (`vs
@@ -1312,6 +1321,17 @@ text; §1.9 is not changed):
   sentence after "No Periods card.", here and in the spec: one fixed "EBITDA" row in every
   run, the basis as a word tag on each figure when bases differ, `–` only for a gap. It
   supersedes S3-T15's table drawing (`01`). §1.9 is not changed.
+- **§1.9.8 (S6-Q11; additive, listed with C-D3-1 for the owner).** `DataTableColumn` gains
+  the optional `help`: `DataTable` draws it as a tooltip trigger on the heading and as the
+  heading's accessible description; the heading stays the sort control; a column without
+  `help` is unchanged. Built by S2 in L-S2b. Here and in the spec, identically (D-5).
+- **§6.3 Side (S6-Q12).** The side text's row-selection sentence is replaced: the
+  "Open <issuer> panel" button in the pinned Issuer cell selects the issuer and fills that
+  panel (pressed while selected; no row tint); the issuer's name opens its report. The line
+  under "Restored" above gives the text now in the spec.
+- **C-D5-1 (S6-Q14 revised).** No spec text changes: Coverage's delta badge takes its tone
+  from `signal.ts`'s `tone(key, change, current, prior)` through a column-to-key lookup and
+  its text from `changeText`, as §1.9.2 says. §1.9.2 is unchanged.
 
 End-batch docs pass D-4, with the rulings on its points C-D4-1 to C-D4-3 (2026-12-02; the
 blocks above are edited in place and the spec holds the same text; §1.9 is not changed):
