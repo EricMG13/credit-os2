@@ -44,8 +44,12 @@ const panelOf = async (issuer: string) => {
   return card;
 };
 // S6-Q15: Ratings, Latest stories and the Signal link sit behind the card's Detailed depth.
-const detailed = (card: ReturnType<typeof within>) => {
-  fireEvent.click(card.getByRole("radio", { name: "Detailed" }));
+const detailed = () => {
+  fireEvent.click(
+    within(screen.getByRole("region", { name: "Quartiles and peers" })).getByRole("radio", {
+      name: "Detailed",
+    }),
+  );
 };
 // G-24, chips: a filter control is reached by pressing its chip (focused first, as a keyboard user does).
 const openChip = async (name: string | RegExp) => {
@@ -434,7 +438,7 @@ describe("R16-26: the Signal channel link leaves Coverage for Signal", () => {
     render(<Coverage />);
     const panel = await panelOf("Issuer A");
     // S6-Q15: the Signal link is behind Detailed.
-    detailed(panel);
+    detailed();
     expect(panel.getByRole("link", { name: "Open the Signal channel" }).getAttribute("href")).toBe(
       "/signal#/signal/main/issuer/7",
     );
@@ -517,7 +521,7 @@ describe("R16-29 / R16-33: a news failure is drawn", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open Issuer A panel" }));
     const panel = await panelOf("Issuer A");
     // S6-Q15: Latest stories is behind Detailed.
-    detailed(panel);
+    detailed();
     expect(
       within(panel.getByRole("region", { name: "Latest stories" })).getByText("news unavailable"),
     ).toBeTruthy();

@@ -122,8 +122,12 @@ const openPanel = async (name: string) => {
   return card;
 };
 // S6-Q15: Ratings and Latest stories sit behind the card's Detailed depth.
-const detailed = (card: ReturnType<typeof within>) => {
-  fireEvent.click(card.getByRole("radio", { name: "Detailed" }));
+const detailed = () => {
+  fireEvent.click(
+    within(screen.getByRole("region", { name: "Quartiles and peers" })).getByRole("radio", {
+      name: "Detailed",
+    }),
+  );
 };
 // G-24, chips: a filter control is reached by pressing its chip (focused first, as a keyboard user does).
 const openChip = async (name: string | RegExp) => {
@@ -305,7 +309,7 @@ describe("R16-6: each agency rating is drawn as written with its date", () => {
     );
     const panel = await openPanel("a");
     // S6-Q15: Ratings is behind Detailed.
-    detailed(panel);
+    detailed();
     const ratings = panel.getByRole("region", { name: "Ratings" }).textContent;
     expect(ratings).toContain("B1");
     expect(ratings).toContain("28 Feb 2025");
@@ -316,7 +320,7 @@ describe("R16-6: each agency rating is drawn as written with its date", () => {
     serve(withAgencies([{ agency: "S&P", rating: "BB-", date: "2024-03-15" }]));
     const panel = await openPanel("a");
     // S6-Q15: Ratings is behind Detailed.
-    detailed(panel);
+    detailed();
     expect(panel.getByRole("region", { name: "Ratings" }).textContent).toContain("15 Mar 2024");
   });
 });

@@ -97,7 +97,7 @@ function locator(nodes, window) {
 }
 
 test(
-  "the Coverage proof drives the current page: Grid, Scatter, Trend, a row, its panel",
+  "the Coverage proof drives the current page: the grid rows, a row, its panel",
   { timeout: 20000 },
   async (t) => {
     const web = path.resolve(import.meta.dirname, "..");
@@ -153,12 +153,15 @@ test(
     root = createRoot(main);
     await act(async () => root.render(createElement(Coverage)));
     const page = locator(() => [main], window);
-    await waitFor(() => assert.ok(main.querySelector("table.cs-cov-table tbody tr")), {
-      container: window.document,
-    });
+    // G-24 (§3.1): the grid is the DataTable inside the region "Coverage grid".
+    await waitFor(
+      () => assert.ok(main.querySelector('[role="region"][aria-label="Coverage grid"] tbody tr')),
+      { container: window.document },
+    );
 
     const outcome = await checkCoverageDashboard(page);
-    assert.deepEqual(outcome.views, ["Grid", "Scatter", "Trend"]);
+    // G-24: there is no "View" group; the outcome is the rows and the opened panel (plan §5.6).
+    assert.equal(outcome.views, undefined);
     assert.equal(outcome.rows, 2);
     assert.equal(outcome.panel, "Issuer A");
     assert.deepEqual(pageErrors, []);
