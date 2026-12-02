@@ -240,9 +240,9 @@ describe("interest cover: other handoffs and mutations", () => {
 
   it("a fall is worse; a stated zero is a value at zero; words are written in place", () => {
     const fall = setCell(cp1Entry(), COVER, 1, RATIO, "2.40");
-    const { tile } = draw(fall);
-    expect(parts(tile, "change")).toEqual(["FY2023 to FY2024: −0.31x"]); // G-7
-    expect(tile.querySelector('[data-part="change"] [role=img]')).toHaveAccessibleName(
+    const { tile: fallTile } = draw(fall);
+    expect(parts(fallTile, "change")).toEqual(["FY2023 to FY2024: −0.31x"]); // G-7
+    expect(fallTile.querySelector('[data-part="change"] [role=img]')).toHaveAccessibleName(
       "fell 0.31x, worse",
     );
     cleanup();

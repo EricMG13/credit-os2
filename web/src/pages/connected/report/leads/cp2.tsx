@@ -7,7 +7,6 @@ import { evidencePath, type OutputEntry } from "../../publishedReport";
 import { edgeMap } from "../../visuals/EdgeMap";
 import { namedTable, traceKey } from "../../reportView";
 import { figureSource, moduleSource } from "../overview/figureData";
-import { DeltaBar } from "../overview/marks";
 import { figureShown, lastTwo, periodSeries, type Point, type Series } from "../overview/read";
 import { Bento, Figure, Tile } from "../overview/Tile";
 import { Bullets, leadTests } from "./bullet";
@@ -423,7 +422,7 @@ function seriesCaption(point: Point, unit: string) {
 
 /**
  * One measure of the Financial foundation: its latest figure by period with its period, basis cell
- * and owner in words. "from <prior>" and the before-to-after mark only for the period a year earlier
+ * and owner in words. "from <prior>" and no change or bar, only for the period a year earlier
  * by the handoff's period table, on the same basis; otherwise no comparison. When the periods cannot
  * be ordered, each stated figure with its period and no latest.
  */
@@ -474,7 +473,7 @@ function SeriesStat({
     prior.value !== null &&
     latest.value !== null &&
     basisAt(entry, chart, prior.line) === basis
-      ? { prior, from: prior.value, to: latest.value }
+      ? { prior }
       : null;
   return (
     <Stat
@@ -493,23 +492,7 @@ function SeriesStat({
         <Caption>{`${alongside.name} ${seriesCaption(beside, other?.unit ?? "")}`}</Caption>
       )}
       {basis && <Caption>{basis}</Caption>}
-      {before && (
-        <>
-          <Caption>{`from ${shown(before.prior)} in ${before.prior.period}`}</Caption>
-          <div className="w-52 max-w-full">
-            <DeltaBar
-              from={{
-                label: before.prior.period,
-                value: before.from,
-                text: shown(before.prior),
-              }}
-              to={{ label: latest.period, value: before.to, text: shown(latest) }}
-              tone="none"
-              label={`${name}: ${shown(before.prior)} in ${before.prior.period}, ${shown(latest)} in ${latest.period}.`}
-            />
-          </div>
-        </>
-      )}
+      {before && <Caption>{`from ${shown(before.prior)} in ${before.prior.period}`}</Caption>}
     </Stat>
   );
 }
