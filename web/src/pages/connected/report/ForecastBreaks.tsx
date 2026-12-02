@@ -134,7 +134,7 @@ function FundingGapPart({ view, folder }: { view: ReportView; folder: string }) 
                     {figure.text === NOT_STATED_IN_ROW ? (
                       <ForecastGapChip>{figure.text}</ForecastGapChip>
                     ) : (
-                      <Figure className="text-h4">{figure.text}</Figure>
+                      <Figure className="text-h4">{displayNumber(figure.text, gap.unit)}</Figure>
                     )}
                   </dd>
                 </div>
