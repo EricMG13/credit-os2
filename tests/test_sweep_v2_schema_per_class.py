@@ -6,7 +6,6 @@ The expected values in the output pins were captured from the code before the ca
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import json
 from typing import Any
@@ -17,6 +16,8 @@ from test_financial_workflow import financials, make_pack
 
 from deploy_vii import financial_contracts as fc
 from deploy_vii.live import schema
+from deploy_vii.narrative import NarrativeReview
+from deploy_workflow.research.review import ResearchSubmission
 
 MODEL = fc.FinancialReview
 
@@ -86,23 +87,90 @@ def test_outputs_match_the_capture_taken_before_the_cache() -> None:
     assert _sha(relaxed) == "fedda47b402ebf68ffd6db0bd8ed5cc0b53ac5fa4e1f52f1251e9be3736725c1"
 
 
-def test_no_caller_changes_the_shared_schema() -> None:
-    schema.strict_copy(MODEL)  # warms the cache once the fix exists
-    fetch = getattr(schema, "_model_schema", lambda model: model.model_json_schema())
-    shared = fetch(MODEL)
-    text, paths = schema.normalise(MODEL, _needs_defaults())
+def _financial_document() -> dict[str, Any]:
+    return json.loads(_needs_defaults())
+
+
+def _narrative_document() -> dict[str, Any]:
+    # A discriminated union (`kind`) inside a finding; `coverage` is a null that stands for a
+    # defaulted list.
+    return {"coverage": None, "findings": [{"evidence": [{"kind": "prose"}, {"kind": "issuer"}]}]}
+
+
+def _research_document() -> dict[str, Any]:
+    # `contrary` is a discriminated union; `searched` is a null that stands for a defaulted list.
+    return {
+        "run_id": "r1",
+        "answers": [{"searched": None, "contrary": [{"kind": "cited"}, {"kind": "none_found"}]}],
+    }
+
+
+# model, document factory, the path of a null that stands for a defaulted list or dict, and
+# whether the model has a discriminated union the walk must resolve.
+CASES = [
+    pytest.param(fc.FinancialReview, _financial_document, ("limitations",), False, id="financial"),
+    pytest.param(NarrativeReview, _narrative_document, ("coverage",), True, id="narrative"),
+    pytest.param(
+        ResearchSubmission,
+        _research_document,
+        ("answers", 0, "searched"),
+        True,
+        id="research",
+    ),
+]
+
+
+def _at(document: Any, path: tuple[str | int, ...]) -> Any:
+    for step in path:
+        document = document[step]
+    return document
+
+
+@pytest.mark.parametrize(("model", "make", "filled", "union"), CASES)
+def test_no_caller_changes_the_shared_schema(
+    monkeypatch: pytest.MonkeyPatch,
+    model: type[BaseModel],
+    make: Any,
+    filled: tuple[str | int, ...],
+    union: bool,
+) -> None:
+    chosen: list[Any] = []
+    real_branch = schema._Walker.branch
+
+    def counting(self: Any, node: dict[str, Any], value: object) -> Any:
+        out = real_branch(self, node, value)
+        if "discriminator" in node:
+            chosen.append(out)
+        return out
+
+    monkeypatch.setattr(schema._Walker, "branch", counting)
+    schema.strict_copy(model)  # warms the cache
+    shared = schema._model_schema(model)
+
+    # fill resolves the null to a copy of the default; mutating that copy must not reach the schema
+    document = make()
+    walker = schema._Walker(shared)
+    walker.fill(shared, document, "")
+    assert walker.paths
+    value = _at(document, filled)
+    assert value == []
+    value.append("edited")
+    # normalise on the same shape of payload, then every other reader of the cache
+    text, paths = schema.normalise(model, json.dumps(make()))
     assert paths
-    document = schema.json_object(text)
-    assert document is not None
-    for marked in schema.marked_fields(MODEL, document):
+    parsed = schema.json_object(text)
+    assert parsed is not None
+    for marked in schema.marked_fields(model, parsed):
         marked.holder["__edited__"] = True
         marked.holder.pop(marked.name, None)
-    strict = schema.strict_copy(MODEL)
+    strict = schema.strict_copy(model)
     strict["$defs"].clear()
     strict["properties"].clear()
-    relaxed = schema.strict_schema(MODEL)
+    relaxed = schema.strict_schema(model)
     relaxed.clear()
-    schema.bisect_variant("all", schema.strict_copy(MODEL))
-    assert fetch(MODEL) is shared
-    assert shared == MODEL.model_json_schema()
-    assert shared == copy.deepcopy(shared)
+    schema.bisect_variant("all", schema.strict_copy(model))
+
+    if union:  # the walk chose a branch (not "undetermined") for a discriminated union
+        assert any(branch is not None for branch in chosen)
+    assert schema._model_schema(model) is shared
+    assert shared == model.model_json_schema()
