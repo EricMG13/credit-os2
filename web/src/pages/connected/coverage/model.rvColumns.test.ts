@@ -4,6 +4,7 @@ import { COVERAGE_COLUMNS } from "../coverageBento/columnChooser";
 import { statesCurrency } from "./coverageMath";
 import {
   allColumns,
+  dmMark,
   F_COVER,
   F_GROSS,
   F_NET,
@@ -144,7 +145,18 @@ describe("the book's cells (3.5 token rules)", () => {
 
   it("the desk not known: a dash with the desk's reason", () => {
     const data = build(["a"], [], { rv: { readAt: null } });
-    expect(shown(data, "a", "mkt:yield").why?.text).toBe("Market file not read yet.");
+    expect(shown(data, "a", "mkt:yield").why?.text).toBe("The RV book has not been read.");
+  });
+
+  it("G-21 rule 3: the grid's three reason words say the RV book", () => {
+    const base = build(["a"], [], { instruments: [instrument("a", 1)] });
+    expect(dmMark(base, "a").why).toBe("The RV book gives no DM for this instrument.");
+    expect(shown({ ...base, market: null }, "a", "mkt:dm").why?.text).toBe(
+      "The RV book is not set up.",
+    );
+    expect(shown(build(["a"], [], { rv: { readAt: null } }), "a", "mkt:dm").why?.text).toBe(
+      "The RV book has not been read.",
+    );
   });
 });
 
