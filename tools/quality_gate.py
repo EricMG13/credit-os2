@@ -392,7 +392,7 @@ def _range_end(row: dict[str, Any]) -> int:
     """Last line a ruff finding covers; a range ending at column 1 stops on the line before."""
     end = row.get("end_location") or {}
     if not end.get("row"):
-        where = f"{row.get('filename')} line {row['location']['row']}"
+        where = f"{row.get('filename')} line {row.get('location', {}).get('row')}"
         raise GateError(f"ruff row for {where} has no end_location.row")
     last = int(end["row"])
     if last > row["location"]["row"] and end.get("column") == 1:

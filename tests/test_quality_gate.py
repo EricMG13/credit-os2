@@ -1243,4 +1243,4 @@ def test_an_unsorted_import_block_with_no_changed_line_in_it_stays_out_of_scope(
 
 def test_a_ruff_row_without_an_end_row_fails_loudly() -> None:
     with pytest.raises(quality_gate.GateError, match="ruff"):
-        quality_gate._range_end({"location": {"row": 3}, "filename": "x.py"})
+        quality_gate._range_end({"filename": "x.py"})
