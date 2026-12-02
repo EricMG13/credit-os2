@@ -1,0 +1,13 @@
+import sys
+from deploy_vii.cp6_committee import cp6_prohibited_issues
+from deploy_vii import prose
+from deploy_vii.business_context import prohibited_issues
+bad = 0
+for ch in ("​", "͏", "️", "ㅤ", "᠋"):
+    t = f"The desk should set a pri{ch}ce target for the bond."
+    assert prose.is_blank(ch)
+    r = cp6_prohibited_issues("x", t)
+    r1 = prohibited_issues("x", f"We recommend a swi{ch}tch into the bond.", kinds=("instrument recommendation",)) if False else None
+    print(repr(ch), "caught" if r else "MISSED")
+    bad += not r
+sys.exit(1 if bad else 0)
