@@ -299,9 +299,11 @@ it.each(["matched", "wrong table", "private basis", "proposal note"])(
       // G-8: the note is read from the chart's source control, not drawn under the chart.
       const figure = screen.getByRole("figure", { name: "Portfolio exposure and limits" });
       fireEvent.click(within(figure).getByRole("button", { name: /Sources/ }));
-      expect(screen.getByRole("dialog")).toHaveTextContent(
-        `Current exposure and limits in % NAV · ${date}`,
-      );
+      expect(
+        within(screen.getByRole("dialog")).getByText(
+          `Current exposure and limits in % NAV · ${date}`,
+        ),
+      ).toBeInTheDocument();
     } else {
       expect(
         await screen.findByText(
