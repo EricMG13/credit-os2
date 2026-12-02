@@ -1,0 +1,50 @@
+"""q2-operations: write_cp1_envelope / render_cp1_envelope are not atomic or re-runnable.
+
+An OSError after mkdir leaves a destination with no complete.json, and the same call then
+fails with a bare FileExistsError, so the operator cannot retry the export.
+Expected (code-only; precedent: deploy_workflow.financial_workflow._put writes temp+link and
+the test_financial_put_failing_midway test): after a failed write, a re-run to the same
+destination succeeds or the failed attempt leaves nothing behind.
+Setup builds a promoted CP-1 case with the test helpers (~105 s; reuses
+/tmp/v4-q2-operations/case when present). Exit 1 while the defect exists.
+"""
+import shutil, sys
+from pathlib import Path
+
+sys.path.insert(0, "/home/user/credit-os2")
+sys.path.insert(0, "/home/user/credit-os2/tests")
+from deploy_vii.cp1_workflow import write_cp1_envelope, read_cp1_envelope
+from deploy_vii.execution import Execution
+
+case = Path("/tmp/v4-q2-operations/case")
+if not (case / "store").exists():
+    import test_financial_workflow as t
+    case.mkdir(parents=True, exist_ok=True)
+    t.promoted_case(case)
+store = Execution(case / "store")
+dest = Path("/tmp/v4-q2-operations/probe-out")
+shutil.rmtree(dest, ignore_errors=True)
+
+real, calls = Path.write_text, [0]
+def flaky(self, *a, **k):
+    calls[0] += 1
+    if calls[0] == 2:
+        raise OSError("disk full")
+    return real(self, *a, **k)
+Path.write_text = flaky
+try:
+    write_cp1_envelope(store, dest)
+    print("first write unexpectedly succeeded"); sys.exit(2)
+except OSError as e:
+    print("first write failed as injected:", e)
+finally:
+    Path.write_text = real
+print("left behind:", sorted(p.name for p in dest.iterdir()) if dest.exists() else "nothing")
+try:
+    write_cp1_envelope(store, dest)
+    read_cp1_envelope(store, dest)
+    print("re-run succeeded and verifies"); sys.exit(0)
+except Exception as e:
+    print("re-run failed:", type(e).__name__, e)
+    print("EXPECTED: re-run succeeds or the failed attempt leaves nothing behind")
+    sys.exit(1)
