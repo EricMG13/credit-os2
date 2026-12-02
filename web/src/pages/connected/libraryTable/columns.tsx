@@ -51,6 +51,10 @@ function figureCell(render: LibraryCellRender, read: (row: LibraryTableRow) => F
   });
 }
 
+/**
+ * The eleven library columns in G-19's order. O-18 revised (lead coordinator, 2026-12-02): the
+ * Senior lev column is drawn, headed "Secured lev", reading Financial foundation's "secured leverage".
+ */
 export function libraryColumns(render: LibraryCellRender): LibraryColumn<LibraryDisplayRow>[] {
   return [
     {
@@ -83,6 +87,13 @@ export function libraryColumns(render: LibraryCellRender): LibraryColumn<Library
       numeric: true,
       sortable: true,
       cell: figureCell(render, (r) => r.totalLev),
+    },
+    {
+      key: "securedLev",
+      header: "Secured lev",
+      numeric: true,
+      sortable: true,
+      cell: figureCell(render, (r) => r.securedLev),
     },
     {
       key: "netLev",

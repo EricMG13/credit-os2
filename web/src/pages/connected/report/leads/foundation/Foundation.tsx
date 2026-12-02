@@ -6,18 +6,11 @@ import { CashLadderTile } from "./CashLadder";
 import { DebtStackTile } from "./DebtStack";
 import { EarningsDebtTile } from "./EarningsDebt";
 import { EbitdaBridgeTile } from "./EbitdaBridge";
-import {
-  figureGap,
-  netDebtView,
-  showPeriodsTile,
-  statedPeriods,
-  type FoundationFigure,
-} from "./foundationData";
+import { figureGap, netDebtView, statedPeriods, type FoundationFigure } from "./foundationData";
 import { InterestCoverTile } from "./InterestCover";
 import { MaturityTile } from "./Maturity";
 import { MarginTile, readMargins } from "./Margins";
 import { NetDebtTile } from "./NetDebt";
-import { PeriodsTile } from "./Periods";
 import { SegmentsTile } from "./Segments";
 import { foundationSlots } from "./template";
 
@@ -65,11 +58,10 @@ function nothingToDraw(props: LeadProps) {
  * CP-1 Financial foundation (screen map, Modules > Financials), in rows of neighbours of like
  * height: earnings against debt and leverage in one composed figure (12); the cash conversion
  * ladder beside net debt (7 + 5); the EBITDA bridge beside segments (6 + 6); interest cover beside
- * the debt stack, the pair of credit-structure figures (6 + 6); the maturity wall last, beside the
- * periods strip when the periods need their own tile (three or more, another kind, or a gap). Every
- * tile is as tall as its content, never stretched to its neighbour. A published chart none of
- * these tiles draws follows as its stated rows (kit `UnreadFigures`); a handoff with no drawable
- * figure draws one gap.
+ * the debt stack, the pair of credit-structure figures (6 + 6); the maturity wall last, on the
+ * full row. Every tile is as tall as its content, never stretched to its neighbour. A published
+ * chart none of these tiles draws follows as its stated rows (kit `UnreadFigures`); a handoff with no
+ * drawable figure draws one gap.
  */
 function Foundation(props: LeadProps) {
   const margins = readMargins(props);
@@ -100,9 +92,7 @@ function FoundationFigures(props: LeadProps) {
       <SegmentsTile lead={props} />
       <InterestCoverTile lead={props} />
       <DebtStackTile lead={props} />
-      {/* The wall takes the whole row when no periods tile shares it. */}
-      <MaturityTile lead={props} span={showPeriodsTile(props.entry) ? 6 : 12} />
-      {showPeriodsTile(props.entry) && <PeriodsTile lead={props} />}
+      <MaturityTile lead={props} span={12} />
       <UnreadFigures lead={props} drawn={drawn(props)} />
     </>
   );

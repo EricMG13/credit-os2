@@ -38,7 +38,6 @@ const slots = [
   "module-slot-cash-conversion",
   "module-slot-debt-stack",
   "module-slot-maturities",
-  "module-slot-periods",
   "module-slot-findings",
 ];
 

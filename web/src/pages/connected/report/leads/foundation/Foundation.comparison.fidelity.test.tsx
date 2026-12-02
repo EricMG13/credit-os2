@@ -57,43 +57,6 @@ it("compares equivalent basis wording and retains zero", () => {
   expect(tile.querySelector('[data-part="link"]')).toBeVisible();
 });
 
-it("shows coverage without marking periods compared when no segment measure has two numbers", () => {
-  const input = entry(
-    "CP-1",
-    [],
-    [
-      section(
-        "Segment schedule",
-        10,
-        table(
-          11,
-          ["Segment", "FY2023", "FY2024", "FY2025", "Unit"],
-          [
-            [
-              "Division A Net sales",
-              "Not supplied: no FY2023 sales",
-              "0",
-              "Not supplied: sales unavailable",
-              "USD millions",
-            ],
-            [
-              "Division A EBITDA As Defined",
-              "Not supplied: no FY2023 EBITDA",
-              "Not supplied: EBITDA unavailable",
-              "20",
-              "USD millions",
-            ],
-          ],
-        ),
-      ),
-    ],
-  );
-  render(<FoundationLead {...leadProps(input)} />);
-  const periods = screen.getByRole("region", { name: "Periods" });
-  expect(within(periods).getByText("Figures show FY2024 and FY2025.")).toBeVisible();
-  expect(periods.querySelector("[data-comparison]")).toBeNull();
-});
-
 it("retains dates while keeping appended filing locators in Evidence", () => {
   const input = coverInput([
     [
@@ -130,52 +93,6 @@ it("uses the date before a source locator when checking year-on-year cover", () 
   expect(tile.querySelector('[data-part="change"]')).toBeNull();
   expect(within(tile).getByText(`FY2025 / 2025-12-31 · ${basis}`)).toBeVisible();
 });
-
-it.each([
-  { unit: "US$m", compared: true },
-  { unit: "EUR millions", compared: false },
-  { unit: "", compared: false },
-])(
-  "requires one known unit for the liquidity pair with later unit '$unit'",
-  ({ unit, compared }) => {
-    const gap = "Not supplied: no balance for this row";
-    const input = entry(
-      "CP-1",
-      [],
-      [
-        section(
-          "Net debt data",
-          10,
-          table(
-            11,
-            ["Period", "Gross debt", "Cash", "Net debt", "Reporting unit"],
-            [
-              ["FY2023", gap, gap, gap, "USD millions"],
-              ["FY2024", gap, gap, gap, "USD millions"],
-              ["FY2025", gap, gap, gap, "USD millions"],
-            ],
-          ),
-        ),
-        section(
-          "Chart data: liquidity",
-          20,
-          table(
-            21,
-            ["Period", "Cash", "Undrawn committed facilities", "Reporting unit"],
-            [
-              ["FY2024", "0", gap, "USD millions"],
-              ["FY2025", "5", gap, unit],
-            ],
-          ),
-        ),
-      ],
-    );
-    render(<FoundationLead {...leadProps(input)} />);
-    const periods = screen.getByRole("region", { name: "Periods" });
-    expect(within(periods).getByText("Figures show FY2024 and FY2025.")).toBeVisible();
-    expect(Boolean(periods.querySelector("[data-comparison]"))).toBe(compared);
-  },
-);
 
 it.each(["restated; filing_2024.jsonl, page 71", "restated per filing_2024.jsonl, page 71"])(
   "keeps the date and restatement beside its cover figure when written as %s",
@@ -308,8 +225,6 @@ it.each([
     compared ? "FY2024 to FY2025: +2x, up, better" : null,
   );
   expect(Boolean(tile.querySelector('[data-part="link"]'))).toBe(compared);
-  const periods = screen.getByRole("region", { name: "Periods" });
-  expect(Boolean(periods.querySelector("[data-comparison]"))).toBe(compared);
 });
 
 it.each([
@@ -352,8 +267,6 @@ it.each([
       compared ? "FY2024 to FY2025: +2x, up, better" : null,
     );
     expect(Boolean(tile.querySelector('[data-part="link"]'))).toBe(compared);
-    const periods = screen.getByRole("region", { name: "Periods" });
-    expect(Boolean(periods.querySelector("[data-comparison]"))).toBe(compared);
   },
 );
 
@@ -373,8 +286,6 @@ it.each(["10K", "10K filing", "Source S7", "filing_2024.jsonl, pages 71 and 123"
     );
     expect(tile.querySelector('[data-part="link"]')).toBeVisible();
     expect(tile).not.toHaveTextContent(locator);
-    const periods = screen.getByRole("region", { name: "Periods" });
-    expect(periods.querySelector("[data-comparison]")).toBeVisible();
     fireEvent.click(within(tile).getByRole("button", { name: /Table view/ }));
     expect(within(tile).getByRole("row", { name: `FY2024 3 ${basis}` })).toBeVisible();
     expect(tile).not.toHaveTextContent(locator);
@@ -405,9 +316,6 @@ it.each([true, false])(
       ],
     );
     render(<FoundationLead {...leadProps(input)} />);
-    const periods = screen.getByRole("region", { name: "Periods" });
-    expect(within(periods).getByText("Figures show FY2024 and FY2025.")).toBeVisible();
-    expect(Boolean(periods.querySelector("[data-comparison]"))).toBe(sales);
     const segments = screen.getByRole("region", { name: "Segments" });
     expect(
       within(segments).getByText("EBITDA definitions differ across the schedule."),

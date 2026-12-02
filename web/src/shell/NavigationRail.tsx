@@ -154,6 +154,7 @@ export function NavigationRail({
   theme,
   setTheme,
   account,
+  symbol,
 }: {
   links: ReturnType<typeof railLinks>;
   current: Area | null;
@@ -164,6 +165,7 @@ export function NavigationRail({
   theme: ThemeChoice;
   setTheme: (theme: ThemeChoice) => void;
   account: ReactNode;
+  symbol: string;
 }) {
   const railId = useId();
   const [hovered, setHovered] = useState(false);
@@ -189,6 +191,10 @@ export function NavigationRail({
       }}
     >
       <div id={railId} className="cs-rail-content">
+        <div className="cs-rail-item cs-rail-logo">
+          <img src={symbol} alt="" className="size-6 shrink-0" />
+          <span className="cs-rail-label">Credit OS</span>
+        </div>
         <RailLinks items={links.primary} current={current} />
         <div className="cs-rail-footer">
           <RailLinks items={links.utilities} current={current} />

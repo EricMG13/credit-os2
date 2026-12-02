@@ -11,10 +11,8 @@ import { EarningsDebtTile } from "./EarningsDebt";
 import { foundationGauges } from "./Gauges";
 import { MarginTile, readMargins } from "./Margins";
 import { MaturityTile } from "./Maturity";
-import { PeriodsTile } from "./Periods";
 import { cashLadder, debtStack, earningsAgainstDebt } from "./foundationData";
 import { slotSections } from "./financialSlots";
-import { periodStrip } from "./periodsData";
 
 const slotCaption = (id: string, title: string) => ({ id, title, label: title });
 
@@ -146,19 +144,6 @@ export const foundationSlots: readonly ModuleSlot[] = [
             ]),
             content: <MaturityTile lead={lead} span={12} />,
           };
-    },
-  },
-  {
-    ...slotCaption("periods", "Periods"),
-    read: (lead) => {
-      const data = periodStrip(lead.entry);
-      return data.axis.length
-        ? {
-            presentation: "tile",
-            sectionLines: slotSections(lead.entry, [data.line]),
-            content: <PeriodsTile lead={lead} />,
-          }
-        : null;
     },
   },
   {

@@ -12,7 +12,13 @@ import { SearchLg } from "@untitledui/icons";
 import { readPreference, useTheme, writePreference } from "../shell/theme";
 import { NavigationRail, railLinks } from "../shell/NavigationRail";
 import type { Shell } from "../shell/Shell";
-import { CommandPalette, safeHref, type PaletteDestination } from "./CommandPalette";
+import {
+  CommandPalette,
+  KeyCaps,
+  MOD_KEY_LABEL,
+  safeHref,
+  type PaletteDestination,
+} from "./CommandPalette";
 
 const DENSITY_KEY = "credit-os:density";
 const PIN_KEY = "credit-os:navigation-pinned";
@@ -132,13 +138,10 @@ export function CleanShell(props: Props) {
         theme={theme}
         setTheme={setTheme}
         account={props.account}
+        symbol={props.symbol ?? "./symbol.svg"}
       />
       <div className="cs-workspace">
         <header className="cs-topbar">
-          <a href="/coverage" className="cs-brand" aria-label="Credit OS home">
-            <img src={props.symbol ?? "./symbol.svg"} alt="" className="size-6" />
-            <span>Credit OS</span>
-          </a>
           <button
             ref={triggerRef}
             type="button"
@@ -155,9 +158,7 @@ export function CleanShell(props: Props) {
             <span>
               Search<span className="sr-only">, open command palette</span>
             </span>
-            <kbd className="cs-kbd" aria-hidden="true">
-              ⌘K
-            </kbd>
+            <KeyCaps keys={[MOD_KEY_LABEL, "K"]} />
           </button>
           {props.action && (
             <a href={safeHref(props.action.href)} className="cs-primary-cta">
