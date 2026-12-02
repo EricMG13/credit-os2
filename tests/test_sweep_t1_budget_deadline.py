@@ -40,7 +40,7 @@ def project_cap(db: Path) -> object:
 
 
 def test_project_cap_below_other_runs_committed_is_refused(tmp_path: Path) -> None:
-    """Docstring contract: a shared ceiling cannot be silently lowered past other runs (800 held by A)."""
+    """Contract: a shared ceiling cannot be silently lowered past other runs (A holds 800)."""
     db = tmp_path / "l.sqlite"
     setup(db)
     result = call(db, "set-budget", "B", 100, 100)
@@ -51,7 +51,7 @@ def test_project_cap_below_other_runs_committed_is_refused(tmp_path: Path) -> No
 
 
 def test_run_cap_below_own_committed_is_refused(tmp_path: Path) -> None:
-    """A run cap below the run's own 800 committed would make its reserved headroom unreachable."""
+    """A run cap below the run's own 800 committed would strand its reserved headroom."""
     db = tmp_path / "l.sqlite"
     setup(db)
     result = call(db, "set-budget", "A", 700, 1000)
@@ -61,9 +61,12 @@ def test_run_cap_below_own_committed_is_refused(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("settle", "cap", "ok"), [(None, 800, True), (None, 799, False), (300, 300, True), (300, 299, False)]
+    ("settle", "cap", "ok"),
+    [(None, 800, True), (None, 799, False), (300, 300, True), (300, 299, False)],
 )
-def test_cap_at_committed_is_allowed(tmp_path: Path, settle: int | None, cap: int, ok: bool) -> None:
+def test_cap_at_committed_is_allowed(
+    tmp_path: Path, settle: int | None, cap: int, ok: bool
+) -> None:
     """Committed is coalesce(settled, reserved): 800 reserved, or 300 once settled at 300."""
     db = tmp_path / "l.sqlite"
     setup(db)
@@ -88,3 +91,33 @@ def test_refusal_leaves_no_open_transaction(tmp_path: Path, args: tuple[object, 
     with pytest.raises(ValueError):
         mod.set_budget(con, ns)
     assert not con.in_transaction
+
+
+def test_budget_changed_back_and_forth_applies_each_change(tmp_path: Path) -> None:
+    """Docstring: the run cap is set exactly; A, then B, then A again ends at A."""
+    db = tmp_path / "l.sqlite"
+    assert call(db, "start", "r1", "s", "p", 1000, 1).returncode == 0
+    for cap in (2000, 3000, 2000):
+        assert call(db, "set-budget", "r1", cap, 5000).returncode == 0
+        assert row(db, "SELECT cap FROM runs WHERE id='r1'")[0] == cap
+
+
+def test_identical_budget_replay_writes_no_event(tmp_path: Path) -> None:
+    """An equal request is a replay: same output, no new event."""
+    db = tmp_path / "l.sqlite"
+    assert call(db, "start", "r1", "s", "p", 1000, 1).returncode == 0
+    first = call(db, "set-budget", "r1", 2000, 5000)
+    again = call(db, "set-budget", "r1", 2000, 5000)
+    assert again.returncode == 0 and json.loads(again.stdout) == json.loads(first.stdout)
+    assert row(db, "SELECT count(*) FROM events WHERE kind='budget'")[0] == 1
+
+
+def test_deadline_replaced_twice_keeps_latest_and_replay_is_quiet(tmp_path: Path) -> None:
+    """set-deadline is documented as 'Set (or replace)'; an equal value is a replay."""
+    db = tmp_path / "l.sqlite"
+    assert call(db, "start", "r1", "s", "p", 1000, 1).returncode == 0
+    t = int(time.time()) + 3600
+    for value in (t, t + 60, t + 120, t + 120):
+        assert call(db, "set-deadline", "r1", value).returncode == 0
+    assert row(db, "SELECT expires FROM deadlines WHERE run='r1'")[0] == t + 120
+    assert row(db, "SELECT count(*) FROM events WHERE kind='deadline'")[0] == 3

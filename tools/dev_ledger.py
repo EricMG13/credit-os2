@@ -348,6 +348,12 @@ def add_metered_policy(db: sqlite3.Connection, args: argparse.Namespace) -> None
     emit({"ok": True, "run": args.run, "model": body["model"], "effort": body["effort"]})
 
 
+def change_event_id(db: sqlite3.Connection, run: str, kind: str) -> str:
+    """Id of the next `kind` change: `kind:run`, then `kind:run:n` (n = changes so far)."""
+    n = db.execute("SELECT count(*) FROM events WHERE run=? AND kind=?", (run, kind)).fetchone()[0]
+    return f"{kind}:{run}" if n == 0 else f"{kind}:{run}:{n}"
+
+
 def set_budget(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     """Record a run's total cap and raise the shared project cap to cover it.
 
@@ -367,6 +373,18 @@ def set_budget(db: sqlite3.Connection, args: argparse.Namespace) -> None:
         row = db.execute("SELECT revision FROM runs WHERE id=?", (args.run,)).fetchone()
         if row is None:
             raise ValueError("unknown run")
+        current = db.execute(
+            "SELECT r.cap AS run_cap, p.cap AS project_cap FROM runs r, project_limits p "
+            "WHERE r.id=? AND p.id=1",
+            (args.run,),
+        ).fetchone()
+        if current is not None and (current["run_cap"], current["project_cap"]) == (
+            args.cap,
+            args.project_cap,
+        ):
+            db.rollback()  # replay of the current state: nothing to record
+            emit({"ok": True, "run": args.run, "cap": args.cap, "project_cap": args.project_cap})
+            return
         for label, cap, run in (("run", args.cap, args.run), ("project", args.project_cap, None)):
             committed = committed_spend(db, run)
             if cap < committed:
@@ -378,7 +396,7 @@ def set_budget(db: sqlite3.Connection, args: argparse.Namespace) -> None:
         event(
             db,
             args.run,
-            f"budget:{args.run}",
+            change_event_id(db, args.run, "budget"),
             "budget",
             {"cap": args.cap, "project_cap": args.project_cap},
         )
@@ -394,15 +412,30 @@ def set_deadline(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     if args.expires <= int(time.time()):
         raise ValueError("deadline must be in the future")
     db.execute("BEGIN IMMEDIATE")
-    row = db.execute("SELECT id FROM runs WHERE id=?", (args.run,)).fetchone()
-    if row is None:
-        raise ValueError("unknown run")
-    db.execute(
-        "INSERT INTO deadlines VALUES(?,?) ON CONFLICT(run) DO UPDATE SET expires=excluded.expires",
-        (args.run, args.expires),
-    )
-    event(db, args.run, f"deadline:{args.run}", "deadline", {"expires": args.expires})
-    db.commit()
+    try:
+        row = db.execute("SELECT id FROM runs WHERE id=?", (args.run,)).fetchone()
+        if row is None:
+            raise ValueError("unknown run")
+        current = db.execute("SELECT expires FROM deadlines WHERE run=?", (args.run,)).fetchone()
+        if current is not None and current["expires"] == args.expires:
+            db.rollback()  # replay of the current deadline: nothing to record
+        else:
+            db.execute(
+                "INSERT INTO deadlines VALUES(?,?) "
+                "ON CONFLICT(run) DO UPDATE SET expires=excluded.expires",
+                (args.run, args.expires),
+            )
+            event(
+                db,
+                args.run,
+                change_event_id(db, args.run, "deadline"),
+                "deadline",
+                {"expires": args.expires},
+            )
+            db.commit()
+    except BaseException:
+        db.rollback()
+        raise
     emit({"ok": True, "run": args.run, "expires": args.expires})
 
 
