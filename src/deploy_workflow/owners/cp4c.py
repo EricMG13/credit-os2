@@ -1157,6 +1157,25 @@ def _text_issues(sub: RestructuringSubmission, ctx: Cp4cContext) -> list[str]:
     return issues
 
 
+def _repeated_row_issues(i: int, earlier: Sequence[ClaimClass], c: ClaimClass) -> list[str]:
+    """P05-Q28: a source_row class citing the row (source, locator, quote, column) an earlier class
+    already cites would enter the one liability into the waterfall twice (double recovery)."""
+    q = c.amount_quote
+    if c.amount_source != "source_row" or q is None:
+        return []
+    for e in earlier:
+        p = e.amount_quote
+        if (
+            e.amount_source == "source_row"
+            and p is not None
+            and (p.source_id, p.locator, p.quote, e.period_column)
+            == (q.source_id, q.locator, q.quote, c.period_column)
+        ):
+            what = f"claims[{i}]: {c.class_id} cites the same row as {e.class_id} ("
+            return [clipped((what, q.source_id, " ", q.locator, " ", q.quote, ")"))]
+    return []
+
+
 def content_issues(inputs: Cp4cInputs) -> tuple[str, ...]:
     """Content issues of a parsed submission, in the pinned order: claims, valuation case ids,
     fulcrum and plan case ids, fulcrum and plan against the waterfall (only when claims and
@@ -1181,6 +1200,7 @@ def content_issues(inputs: Cp4cInputs) -> tuple[str, ...]:
         if c.class_id in ids:
             issues.append(f"claims[{i}].class_id: duplicate class {c.class_id}")
         ids.append(c.class_id)
+        issues += _repeated_row_issues(i, sub.claims[:i], c)
         issues += _claim_issues(i, c, pages, ctx)
         structural = structural and len(issues) == before
     secured = _secured_issues(sub)
