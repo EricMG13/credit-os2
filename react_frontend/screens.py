@@ -160,7 +160,7 @@ class _Reply:
 
     def three_year(self, issuer: str) -> Mapping[str, Any] | None:
         """The issuer's 3Y instrument (R16-1): within its most senior seniority, the instrument in
-        the `3 to 5 years` bucket (larger size, then earlier file row); None where there is none."""
+        the `3 to 5 years` bucket (larger size, then book order); None where there is none."""
         held = [
             (place, one)
             for place, one in enumerate(self.instruments)
