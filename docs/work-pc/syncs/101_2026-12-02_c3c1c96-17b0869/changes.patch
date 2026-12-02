@@ -1,0 +1,12 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index e8b9a2ce..91317402 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -57,6 +57,7 @@ main's format (diff against 28a851ef0 kept for the reviewer).
+ - S2 (PR #301): agent=mx-feature fix-rounds=2+root-cause+owner-extra gates-first-pass=n.
+ - U (PR #302): agent=mx-feature fix-rounds=0 gates-first-pass=n.
+ - S3 (PR #303): agent=mx-feature fix-rounds=1 gates-first-pass=n.
++- Browser and Impeccable check (2026-12-01, `main` edde38199, no-cost synthetic runs on a patched throwaway launcher copy, desktop 1440x900, one issuer; owner asked for it after the waiver): the Changes page draws Run trajectory with 3 rows; the review sheet reads "Compared with 3 earlier runs"; no console error or failed request on the Changes page. Detector: 0 findings on 3 sources; 1 `side-tab` on the Contrary evidence tile (not this stack's). Design review 17/36 scored: 2 P1 (what moved is not stated; a measure with no value looks like an error), 3 P2 (run date read as a trend, orange limitation glyph repeated, the review-sheet row near-duplicates "Changes"), all parked for the end batch. Not verified: real issuer data, other viewports, screen reader, the overflow state live.
+ - Integration (main merge, `_WORDED_AMOUNT`, trajectory Lead rule): agent=mx-feature fix-rounds=2 gates-first-pass=n (Opus re-review: worded-figure regression and prompt/checker Lead conflict, then an unchecked Lead line; PASS at 7b8ad1bc9; Lows L1 section-keyed Lead exemption and L2 three-capital currency code parked for the end batch).
+ 
+ ## 2026-12-01 — Redo batch 1 ledger (PR #298, lands #280–#297)

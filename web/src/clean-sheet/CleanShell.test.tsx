@@ -8,6 +8,8 @@ afterEach(() => {
   cleanup();
   window.localStorage.removeItem("credit-os:density");
   window.localStorage.removeItem("credit-os:navigation-pinned");
+  window.localStorage.removeItem("credit-os:theme");
+  delete document.documentElement.dataset.theme;
   vi.unstubAllGlobals();
 });
 const SECTIONS = [
@@ -150,6 +152,31 @@ describe("CleanShell", () => {
     expect(second.container.querySelector(".cs-root")).toHaveAttribute("data-density", "compact");
     fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
     expect(screen.getByRole("button", { name: "Compact" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("offers a Theme radiogroup in the Account menu that applies and stores the choice", () => {
+    render(
+      <CleanShell current="library" sections={[SECTIONS[0]]}>
+        <p>Page</p>
+      </CleanShell>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
+    const group = screen.getByRole("radiogroup", { name: "Theme" });
+    const radios = within(group).getAllByRole("radio");
+    expect(
+      radios.map(
+        (radio) =>
+          radio.getAttribute("aria-label") ?? radio.closest("label")?.getAttribute("aria-label"),
+      ),
+    ).toEqual(["System", "Light", "Dark", "Dim"]);
+    expect(within(group).getByRole("radio", { name: "System" })).toBeChecked();
+    // Review fix: the native radio takes the action accent and draws no outline of its own.
+    const option = within(group).getByRole("radio", { name: "Dim" }).closest("label");
+    expect(option).toHaveClass("accent-[var(--color-action)]", "[&_input]:outline-none");
+    fireEvent.click(within(group).getByRole("radio", { name: "Dim" }));
+    expect(document.documentElement.dataset.theme).toBe("dim");
+    expect(window.localStorage.getItem("credit-os:theme")).toBe("dim");
+    expect(within(group).getByRole("radio", { name: "Dim" })).toBeChecked();
   });
 
   it("guards global Cmd+K / Ctrl+K shortcuts, toggles closed from palette, and restores focus", () => {

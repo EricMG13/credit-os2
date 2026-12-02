@@ -60,9 +60,18 @@ const LIBRARY_PAYLOAD = {
   },
 };
 
+// The service's links for the sample's Signal issuers whose names the Library also carries.
+const LINKED_PAYLOAD = {
+  linked: [
+    { name: "Tessaly Telecom", libraryKey: "tessaly-telecom" },
+    { name: "Corvane Packaging", libraryKey: "corvane-packaging" },
+  ],
+};
+
 function serveWithLibrary(payload: unknown = LIBRARY_PAYLOAD) {
   const service = serve(format2With());
   service.replies.set("GET /connected/library", () => Response.json(payload));
+  service.replies.set("GET /connected/signal-linked", () => Response.json(LINKED_PAYLOAD));
   return service;
 }
 
@@ -129,6 +138,7 @@ describe("Signal <-> Library bridge", () => {
     });
     const service = serve(slice);
     service.replies.set("GET /connected/library", () => Response.json(LIBRARY_PAYLOAD));
+    service.replies.set("GET /connected/signal-linked", () => Response.json(LINKED_PAYLOAD));
 
     showLive("#/signal/main/topic/2");
     await screen.findByRole("heading", { level: 1, name: "Tessaly Telecom" });
@@ -228,6 +238,104 @@ describe("Signal <-> Library bridge", () => {
     expect(screen.queryByRole("button", { name: "New thread" })).toBeNull();
   });
 
+  it("unfurls through the service's link when the Signal name matches nothing in the Library", async () => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    // Signal calls issuer 1 "Tessaly Holdings"; no Library name or ticker says so, but the
+    // service linked it (by SEC number) to the Library key tessaly-telecom.
+    const slice = format2With((snapshot) => {
+      for (const list of [snapshot.channels.issuers, snapshot.settings.issuers]) {
+        const issuer = list?.find((item) => item.id === "1");
+        if (issuer) issuer.name = "Tessaly Holdings";
+      }
+    });
+    const service = serve(slice);
+    service.replies.set("GET /connected/library", () => Response.json(LIBRARY_PAYLOAD));
+    service.replies.set("GET /connected/signal-linked", () =>
+      Response.json({ linked: [{ name: "Tessaly Holdings", libraryKey: "tessaly-telecom" }] }),
+    );
+    showLive("#/signal/main/issuer/1");
+    await screen.findByRole("heading", { level: 1, name: "Tessaly Holdings" });
+    fireEvent.click(screen.getByRole("button", { name: /^Channels:/ }));
+    const menu = within(await screen.findByRole("dialog", { name: "Channels" }));
+    // The card is the Library's issuer, named as the Library names it.
+    expect(
+      await menu.findByLabelText("Credit OS Library report: Tessaly Telecom"),
+    ).toBeInTheDocument();
+  });
+
+  it("draws no Library card for that name when the service holds no link", async () => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    const slice = format2With((snapshot) => {
+      for (const list of [snapshot.channels.issuers, snapshot.settings.issuers]) {
+        const issuer = list?.find((item) => item.id === "1");
+        if (issuer) issuer.name = "Tessaly Holdings";
+      }
+    });
+    const service = serve(slice);
+    service.replies.set("GET /connected/library", () => Response.json(LIBRARY_PAYLOAD));
+    service.replies.set("GET /connected/signal-linked", () =>
+      Response.json({ error: "Sign in first." }, { status: 401 }),
+    );
+    showLive("#/signal/main/issuer/1");
+    await screen.findByRole("heading", { level: 1, name: "Tessaly Holdings" });
+    fireEvent.click(screen.getByRole("button", { name: /^Channels:/ }));
+    const menu = within(await screen.findByRole("dialog", { name: "Channels" }));
+    await waitFor(() => {
+      expect(service.calls).toContain("GET /connected/signal-linked");
+    });
+    expect(menu.queryByLabelText(/Credit OS Library report/)).toBeNull();
+  });
+
+  it("draws no card for a name the Library carries when the service leaves that issuer unlinked", async () => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    // The Signal name equals the Library's, but an Admin unlinked it: the service's reply omits it.
+    const service = serve(format2With());
+    service.replies.set("GET /connected/library", () => Response.json(LIBRARY_PAYLOAD));
+    service.replies.set("GET /connected/signal-linked", () => Response.json({ linked: [] }));
+    showLive("#/signal/main/issuer/1");
+    await screen.findByRole("heading", { level: 1, name: "Tessaly Telecom" });
+    fireEvent.click(screen.getByRole("button", { name: /^Channels:/ }));
+    const menu = within(await screen.findByRole("dialog", { name: "Channels" }));
+    await waitFor(() => {
+      expect(service.calls).toContain("GET /connected/signal-linked");
+    });
+    expect(menu.queryByLabelText(/Credit OS Library report/)).toBeNull();
+  });
+
+  it("unfurls an issuer keyed by its run folder, which has no issuer key", async () => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    const folderKeyed = structuredClone(LIBRARY_PAYLOAD);
+    delete (folderKeyed.workspace.runs["run-tessaly"] as { issuerKey?: string }).issuerKey;
+    const service = serve(format2With());
+    service.replies.set("GET /connected/library", () => Response.json(folderKeyed));
+    service.replies.set("GET /connected/signal-linked", () =>
+      Response.json({ linked: [{ name: "Tessaly Telecom", libraryKey: "tessaly-2026" }] }),
+    );
+    showLive("#/signal/main/issuer/1");
+    await screen.findByRole("heading", { level: 1, name: "Tessaly Telecom" });
+    fireEvent.click(screen.getByRole("button", { name: /^Channels:/ }));
+    const menu = within(await screen.findByRole("dialog", { name: "Channels" }));
+    expect(
+      await menu.findByLabelText("Credit OS Library report: Tessaly Telecom"),
+    ).toBeInTheDocument();
+  });
+
   it("fails open with console.warn when /connected/library fails", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const service = serve(format2With());
@@ -271,7 +379,7 @@ describe("Signal <-> Library bridge", () => {
     expect(dialog.getByRole("option", { name: /Tessaly Telecom/ })).toBeInTheDocument();
   });
 
-  it("matches diacritics (NFKD), NFC vs NFD, and prioritizes exact issuer names over ticker aliases", async () => {
+  it("reaches a linked issuer across diacritics (NFKD) and NFC vs NFD, by the service's Library key, not by a ticker", async () => {
     const slice = format2With((snapshot) => {
       const tessalyIssuer = snapshot.channels.issuers?.find((item) => item.id === "1");
       if (tessalyIssuer) tessalyIssuer.name = "Société Générale";
@@ -348,6 +456,15 @@ describe("Signal <-> Library bridge", () => {
       }),
     );
 
+    service.replies.set("GET /connected/signal-linked", () =>
+      Response.json({
+        linked: [
+          { name: "Société Générale", libraryKey: "societe-generale" },
+          { name: "Cafe\u0301 Holdings", libraryKey: "cafe-holdings" },
+        ],
+      }),
+    );
+
     showLive("#/signal/main/feed/latest");
     await screen.findByRole("heading", { level: 1, name: "Latest" });
 
@@ -363,5 +480,60 @@ describe("Signal <-> Library bridge", () => {
       await dialog.findByLabelText("Credit OS Library report: Cafe\u0301 Holdings"),
     );
     expect(pinned.getByText("1.8x")).toBeInTheDocument();
+  });
+
+  it("takes Open in Library to the linked issuer's report, for an automatic link too (R17-37)", async () => {
+    const service = serve(
+      format2With((snapshot) => {
+        const tessaly = snapshot.settings.issuers?.find((issuer) => issuer.id === "1");
+        if (tessaly !== undefined) tessaly.libraryKey = null; // linked by the service, not by a key
+      }),
+    );
+    service.replies.set("GET /connected/library", () => Response.json(LIBRARY_PAYLOAD));
+    service.replies.set("GET /connected/signal-linked", () => Response.json(LINKED_PAYLOAD));
+    showLive("#/signal/main/issuer/1");
+    await screen.findByRole("heading", { level: 1, name: "Tessaly Telecom" });
+    expect(await content().findByRole("link", { name: "Open in Library" })).toHaveAttribute(
+      "href",
+      "/report/tessaly-2026",
+    );
+  });
+
+  it("takes Open in Library to the report even where a key is stored, and draws none where nothing links", async () => {
+    const service = serve(format2With());
+    service.replies.set("GET /connected/library", () => Response.json(LIBRARY_PAYLOAD));
+    service.replies.set("GET /connected/signal-linked", () =>
+      Response.json({ linked: [{ name: "Tessaly Telecom", libraryKey: "tessaly-telecom" }] }),
+    );
+    showLive("#/signal/main/issuer/1");
+    await screen.findByRole("heading", { level: 1, name: "Tessaly Telecom" });
+    await waitFor(() => {
+      expect(content().getByRole("link", { name: "Open in Library" })).toHaveAttribute(
+        "href",
+        "/report/tessaly-2026",
+      );
+    });
+    // Corvane Packaging has neither a key nor a link: no way to the Library is drawn.
+    await go("#/signal/main/issuer/2");
+    await screen.findByRole("heading", { level: 1, name: "Corvane Packaging" });
+    expect(content().queryByRole("link", { name: "Open in Library" })).toBeNull();
+  });
+
+  it("shows a non-Admin's issuer rows the Library issuer read-only, never the stored key (R17-38)", async () => {
+    serveWithLibrary();
+    showLive("#/signal/main/settings/issuers");
+    await screen.findByRole("heading", { level: 1, name: "Settings" });
+    const row = (name: string) => {
+      const found = screen.getByText(name, { selector: "b" }).closest("li");
+      if (found === null) throw new Error(`no row for ${name}`);
+      return within(found);
+    };
+    await waitFor(() => {
+      expect(row("Tessaly Telecom").getByText(/^Library:/)).toHaveTextContent(
+        "Library: Tessaly Telecom · Full credit assessment · 15 Nov 2026",
+      );
+    });
+    expect(row("Halvorsen Marine").getByText("Library: not linked")).toBeVisible();
+    expect(document.body.textContent).not.toMatch(/id:tessaly|Library key|No library key/);
   });
 });

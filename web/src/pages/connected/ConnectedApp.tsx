@@ -369,7 +369,9 @@ export function ConnectedApp({
       symbol="/symbol.svg"
       quickItems={quickItems}
       headerExtra={
-        !readOnly ? <NotificationsBell readOnly={readOnly} signal={hasSignal} /> : undefined
+        !readOnly ? (
+          <NotificationsBell readOnly={readOnly} signal={hasSignal} watch={signedIn} />
+        ) : undefined
       }
       account={
         signedIn ? (

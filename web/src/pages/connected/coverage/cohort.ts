@@ -41,12 +41,27 @@ function valueOf(fact: Fact): Dec | null {
 }
 
 /** Most common key among the entries; a tie takes the first in issuer order. */
-function commonest(keys: readonly string[]): string | undefined {
+export function commonest(keys: readonly string[]): string | undefined {
   const counts = new Map<string, number>();
   for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1);
   let best: string | undefined;
   for (const [key, count] of counts) if (best === undefined || count > (counts.get(best) ?? 0)) best = key;
   return best;
+}
+
+/**
+ * The (heading, unit) pair a cohort uses (rule 2): the most common of `pairs`, a picked component
+ * overriding it, `[fallbackHeading, ""]` when there is none. Shared by `cohort` and `groupStats`.
+ */
+function choosePair(
+  pairs: readonly (readonly [string, string])[],
+  pick: Pick,
+  fallbackHeading: string,
+): [string, string] {
+  const best = commonest(pairs.map((pair) => JSON.stringify(pair)));
+  const [bestHeading, bestUnit] =
+    best === undefined ? [fallbackHeading, ""] : (JSON.parse(best) as [string, string]);
+  return [pick.heading ?? bestHeading, pick.unit ?? bestUnit];
 }
 
 /** The issuer's newest-run facts for the field, and what they say about the period. */
@@ -97,10 +112,7 @@ export function cohort(
       pairs.push([heading, unitOf(one)]);
     }
   }
-  const best = commonest(pairs.map((pair) => JSON.stringify(pair)));
-  const [bestHeading, bestUnit] = best === undefined ? [label, ""] : (JSON.parse(best) as [string, string]);
-  const heading = pick.heading ?? bestHeading;
-  const unit = pick.unit ?? bestUnit;
+  const [heading, unit] = choosePair(pairs, pick, label);
 
   const out: Out[] = [];
   const members: Member[] = [];
@@ -150,4 +162,57 @@ export function series(
     const value = fact && unitOf(fact) === unit ? valueOf(fact) : null;
     return fact && value !== null ? [{ issuer, run, fact, value }] : [];
   });
+}
+
+/** One issuer's figure for one field in a period group, with the unit and heading as written ("" if none). */
+export type GroupEntry = { issuer: string; value: string | null; unit?: string; heading?: string };
+export type GroupStats = {
+  members: { issuer: string; value: Dec }[];
+  /** Issuers not counted, with the same reasons as `cohort`. */
+  out: { issuer: string; reason: Reason }[];
+  /** The issuers in `out`, in order. */
+  left: string[];
+  stats: Stats | null;
+};
+
+/**
+ * Statistics over the issuers of one period group for one field, by the cohort rule 2: one (heading,
+ * unit) pair chosen as in `cohort`, one stated figure per issuer under it. An issuer with none, with
+ * two, in another unit or heading, or left out by the reader (`pick.excluded`, counted in the pair choice as in `cohort`) is left out with a reason, never counted as zero; fewer than three
+ * figures give no statistics.
+ */
+export function groupStats(entries: readonly GroupEntry[], pick: Pick = {}): GroupStats {
+  const headingOf = (e: GroupEntry) => e.heading ?? "";
+  const unitOf2 = (e: GroupEntry) => e.unit ?? "";
+  const issuers = [...new Set(entries.map((e) => e.issuer))];
+  const byIssuer = new Map(issuers.map((i) => [i, entries.filter((e) => e.issuer === i)]));
+  const pairs: [string, string][] = [];
+  for (const rows of byIssuer.values()) {
+    for (const heading of new Set(rows.map(headingOf))) {
+      const under = rows.filter((e) => headingOf(e) === heading);
+      const one = under.length === 1 ? under[0] : undefined;
+      if (!one || one.value === null || dec(one.value) === null) continue;
+      if (pick.unit !== undefined && unitOf2(one) !== pick.unit) continue;
+      if (pick.heading !== undefined && heading !== pick.heading) continue;
+      pairs.push([heading, unitOf2(one)]);
+    }
+  }
+  const [heading, unit] = choosePair(pairs, pick, "");
+  const excluded = pick.excluded ?? new Set<string>();
+  const members: GroupStats["members"] = [];
+  const out: GroupStats["out"] = [];
+  for (const [issuer, rows] of byIssuer) {
+    const under = rows.filter((e) => headingOf(e) === heading);
+    const one = under.length === 1 ? under[0] : undefined;
+    if (excluded.has(issuer)) out.push({ issuer, reason: "left out by you" });
+    else if (under.length === 0) out.push({ issuer, reason: "other heading" });
+    else if (!one) out.push({ issuer, reason: "more than one figure" });
+    else {
+      const value = one.value === null ? null : dec(one.value);
+      if (value === null) out.push({ issuer, reason: "no figure" });
+      else if (unitOf2(one) !== unit) out.push({ issuer, reason: "other unit" });
+      else members.push({ issuer, value });
+    }
+  }
+  return { members, out, left: out.map((o) => o.issuer), stats: stats(members.map((m) => m.value)) };
 }
