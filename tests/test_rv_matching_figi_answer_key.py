@@ -1,7 +1,9 @@
 """Answer key for FIGI-first matching (S4 task T3b, ruling O-14).
 
-`match_issuers(..., stored=...)` tries the FIGIs stored for an issuer before any name: the rows
-holding a stored FIGI (and only those rows) are its match, `matched_by` "figi". The workbook is
+`match_issuers(..., stored=...)` tries the FIGIs stored for an issuer before any name. # C-S4-H1:
+a stored FIGI identifies the issuer's Borrower Name, not only its rows: the rows holding a stored
+FIGI give one Borrower Name and every row of that Borrower Name (blank, `#N/A` or new FIGI
+included) is the match, `matched_by` "figi". The workbook is
 built at test time from the fixture CSVs; expected values are copied from them. Production
 modules are imported inside the tests. The implementer does not edit this file."""
 
@@ -66,14 +68,16 @@ def test_a_stored_figi_matches_an_issuer_no_name_matches(rows: Any):
 
     match = _one(rows, UNRELATED, frozenset({FIGIS[0]}))
     assert match.matched_by == "figi"
-    assert _lines(match) == [("telecoms", _line_of(FIGIS[0]))]
+    assert _lines(match) == _both_tranches()  # C-S4-H1: the whole Borrower Name, not one row
     table = csv_table("telecoms")
     line = table[_line_of(FIGIS[0]) - 1]
     assert (line[table[0].index("Bloomberg ID")], line[table[0].index("FIGI")]) == (
         BLOOMBERG[0],
         FIGIS[0],
     )
-    assert match.identifiers == ((RvValue(BLOOMBERG[0]), RvValue(FIGIS[0])),)
+    assert match.identifiers == tuple(  # C-S4-H1: both tranches' identifiers
+        (RvValue(b), RvValue(f)) for b, f in zip(BLOOMBERG, FIGIS, strict=True)
+    )
     assert (match.reason, match.issuer) == (None, "nb")
 
 
@@ -107,7 +111,7 @@ def test_unknown_stored_figi_and_no_name_leaves_the_issuer_unmatched(rows: Any):
 def test_an_unknown_figi_beside_a_known_one_still_matches_by_figi(rows: Any):
     match = _one(rows, UNRELATED, frozenset({UNKNOWN_FIGI, FIGIS[1]}))
     assert match.matched_by == "figi"
-    assert _lines(match) == [("telecoms", _line_of(FIGIS[1]))]
+    assert _lines(match) == _both_tranches()  # C-S4-H1: FIGIS[1]'s Borrower Name has both rows
 
 
 def test_one_stored_figi_under_two_app_issuers_leaves_both_unmatched(rows: Any):
@@ -137,7 +141,7 @@ def test_both_figis_of_one_borrower_match_both_tranches(rows: Any):
 
 
 def test_the_sector_of_a_figi_match_follows_the_matched_row(rows: Any):
-    match = _one(rows, UNRELATED, frozenset({FIGIS[0]}))
+    match = _one(rows, UNRELATED, frozenset({FIGIS[0]}))  # C-S4-H1: both rows, one sector
     assert (match.sector.l1, match.sector.l2) == ("Communications", "Telecommunications")
 
 
