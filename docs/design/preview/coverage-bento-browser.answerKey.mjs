@@ -149,7 +149,14 @@ async function checkWidth(browser, width) {
       const s = await readCards(page);
       const strip = byName(s, "Screens and filters");
       const issuers = byName(s, "Issuers");
-      const sides = ["Scatter against DM", "Trend"].map((n) => byName(s, n));
+      // Re-keyed (S6-C5c; phase-c-plan.md 6.2): the side stack at rest holds four cards, and
+      // "Quartiles and peers" (item 7) is the fifth once an issuer is opened.
+      const sides = [
+        "Scatter against DM",
+        "Sector averages",
+        "Index statistics",
+        "Trend",
+      ].map((n) => byName(s, n));
       if (!near(strip.width, s.W))
         fail(
           width,
