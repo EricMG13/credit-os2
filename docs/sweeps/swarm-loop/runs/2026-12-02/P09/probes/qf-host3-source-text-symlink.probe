@@ -1,0 +1,39 @@
+"""A source-text file that is a link to a file outside the run folder is read and quoted.
+
+Expected: the library never follows a link out of a run folder. library_index.read_inside refuses
+"a link" on the way to any run file ("{relative} is a link") and lists a linked run folder as "a
+link to another folder; not followed"; update_library reads workflow.json with follow=False. The
+chips reader credit_os_chips.source_bytes (Path.read_bytes) is the one run-file reader that follows
+the link, with no size cap either (read_inside: 64 MiB). Oracle: the library's own inside-the-run
+rule (library_index.read_inside docstring, internal inconsistency) and AGENTS.md "Never mutate or
+leak..." trust boundary; code-only, so this is an inconsistency finding.
+Actual at defect: the text of the outside file appears in the published library data.
+"""
+import hashlib
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "src")]
+from library_fixtures import CITED, SOURCE_NAME, inventory_text, make_run, method  # noqa: E402
+
+import deploy_workflow.library_index as li  # noqa: E402
+from deploy_workflow import update_library  # noqa: E402
+
+li.current_method = lambda: method()
+secret = b'{"page": 123, "text": "OUTSIDE-THE-RUN-SECRET-TEXT cash interest paid 1,158"}\n'
+outside = Path(tempfile.mkdtemp(prefix="qf-host3-outside-")) / "elsewhere.jsonl"
+outside.write_bytes(secret)
+ws = Path(tempfile.mkdtemp(prefix="qf-host3-link-"))
+run = make_run(
+    ws, "run-a", cp0_extra=inventory_text(hashlib.sha256(secret).hexdigest()), cp1_extra=CITED
+)
+(run / "source-text").mkdir()
+(run / "source-text" / SOURCE_NAME).symlink_to(outside)
+update_library.update_library(ws)
+published = b"".join(p.read_bytes() for p in (ws / "library").rglob("*") if p.is_file())
+leaked = b"OUTSIDE-THE-RUN-SECRET-TEXT" in published
+print("expected: a linked source-text file is not read; its text is not in the library")
+print("actual:  ", "outside text published in library" if leaked else "not published")
+sys.exit(1 if leaked else 0)

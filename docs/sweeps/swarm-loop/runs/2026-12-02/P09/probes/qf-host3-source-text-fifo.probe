@@ -1,0 +1,55 @@
+"""A FIFO named like an inventory source file hangs the library publisher in the chips reader.
+
+Expected: a source-text entry that is not a plain bounded file is refused, not opened for a blocking
+read. credit_os.source.regular_chunks states it ("a path swapped for a FIFO after a check is still
+refused; the open never blocks on a FIFO") and library_index.read_inside refuses a non-regular file
+("{relative} is not a file"); the other run-file readers of update_library use them. Oracle: that
+inside-the-run rule (internal inconsistency; code-only). Actual at defect:
+credit_os_chips.source_bytes calls Path.read_bytes() on the FIFO, which blocks in open() until a
+writer appears; update_library never returns.
+The probe runs the publication in a daemon thread and gives it 10 s, then releases the FIFO by
+opening a writer so the process can exit.
+"""
+import hashlib
+import os
+import sys
+import tempfile
+import threading
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "src")]
+from library_fixtures import CITED, SOURCE_NAME, inventory_text, make_run, method  # noqa: E402
+
+import deploy_workflow.library_index as li  # noqa: E402
+from deploy_workflow import update_library  # noqa: E402
+
+li.current_method = lambda: method()
+ws = Path(tempfile.mkdtemp(prefix="qf-host3-fifo-"))
+run = make_run(
+    ws, "run-a", cp0_extra=inventory_text(hashlib.sha256(b"x").hexdigest()), cp1_extra=CITED
+)
+(run / "source-text").mkdir()
+fifo = run / "source-text" / SOURCE_NAME
+os.mkfifo(fifo)
+outcome: dict[str, str] = {}
+
+
+def build() -> None:
+    try:
+        outcome["listed"] = str([r["id"] for r in update_library.update_library(ws).runs])
+    except BaseException as error:
+        outcome["error"] = type(error).__name__
+
+
+worker = threading.Thread(target=build, daemon=True)
+worker.start()
+worker.join(10)
+hung = worker.is_alive()
+if hung:  # release the blocked open() so the process can finish
+    fd = os.open(fifo, os.O_WRONLY)
+    os.close(fd)
+    worker.join(30)
+print("expected: published within 10 s, the chip says the source text is not a file")
+print("actual:  ", "blocked in open() on the FIFO for 10 s" if hung else f"returned {outcome}")
+os._exit(1 if hung else 0)
