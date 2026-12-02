@@ -24,6 +24,8 @@ from decimal import (
 )
 from typing import NamedTuple
 
+from deploy_workflow.prose_checks import _strip_comments
+
 FENCE = "```"
 HEADING = re.compile(r"(#{1,6}) +(.*?)\s*")
 _DELIM_CELL_RE = re.compile(r"^:?-+:?$")
@@ -123,25 +125,6 @@ def _physical_lines(text: str) -> list[str]:
     if lines and not lines[-1]:
         lines.pop()
     return lines
-
-
-def _strip_comments(line: str, in_comment: bool) -> tuple[str, bool]:
-    kept: list[str] = []
-    rest = line
-    while rest:
-        if in_comment:
-            end = rest.find("-->")
-            if end < 0:
-                return "".join(kept), True
-            rest, in_comment = rest[end + 3 :], False
-        else:
-            start = rest.find("<!--")
-            if start < 0:
-                kept.append(rest)
-                break
-            kept.append(rest[:start])
-            rest, in_comment = rest[start + 4 :], True
-    return "".join(kept), in_comment
 
 
 def _visible_lines(text: str) -> list[tuple[int, str, bool]]:

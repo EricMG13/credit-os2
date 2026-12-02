@@ -54,7 +54,8 @@ def ledgers(db: Path) -> list[dict[str, object]]:
     conn = sqlite3.connect(db)
     conn.row_factory = sqlite3.Row
     rows = conn.execute(
-        "SELECT request_id, max_cost, actual, accounted_for FROM metered_requests ORDER BY request_id"
+        "SELECT request_id, max_cost, actual, accounted_for "
+        "FROM metered_requests ORDER BY request_id"
     ).fetchall()
     conn.close()
     return [dict(row) for row in rows]
@@ -461,7 +462,8 @@ def test_streaming_is_settled_from_the_completed_event(tmp_path: Path) -> None:
 
     sse = (
         b'data: {"type":"response.created","response":{"id":"r1"}}\n\n'
-        b'data: {"type":"response.completed","response":{"id":"r1","usage":{"input_tokens":50000,"output_tokens":0}}}\n\n'
+        b'data: {"type":"response.completed","response":{"id":"r1",'
+        b'"usage":{"input_tokens":50000,"output_tokens":0}}}\n\n'
         b"data: [DONE]\n\n"
     )
 
