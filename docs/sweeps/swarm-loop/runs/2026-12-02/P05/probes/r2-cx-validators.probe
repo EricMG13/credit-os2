@@ -1,0 +1,25 @@
+"""Exits 1 while ruff-gate reports a PLR09xx/C901 finding on the def line of the named function(s)."""
+import ast
+import re
+import subprocess
+import sys
+
+SPECS = [('cp3c.py', 'submission_issues'), ('cp3d.py', '_observation_level')]
+BASE = "src/deploy_workflow/owners/"
+bad = 0
+for fname, func in SPECS:
+    path = BASE + fname
+    tree = ast.parse(open(path).read())
+    lines = [n.lineno for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == func]
+    out = subprocess.run(
+        ["uv", "run", "ruff", "check", "--config", "tools/ruff-gate.toml",
+         "--output-format", "concise", path],
+        capture_output=True, text=True,
+    ).stdout
+    for line in out.splitlines()[:1000]:
+        m = re.match(r"(.+?):(\d+):\d+: (PLR09\d\d|C901) ", line)
+        if m and int(m.group(2)) in lines:
+            print(func, line)
+            bad = 1
+print("FAIL" if bad else "OK")
+sys.exit(bad)
