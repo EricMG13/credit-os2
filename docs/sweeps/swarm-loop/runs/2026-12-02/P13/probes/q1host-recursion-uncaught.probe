@@ -1,0 +1,52 @@
+"""P13 q1host: a deeply nested JSON file in the run folder raises RecursionError, not the module's
+own refusal. json.loads raises RecursionError (a RuntimeError, not a ValueError) at about 1,000
+levels; the readers below catch ValueError only, while their siblings (evidence.read_evidence,
+weblookup._pretty_json, _json_ld_dates, websearch._parse_response) do catch RecursionError.
+
+Sites: brief.load_locked_brief (documented: any edit since the lock is BriefInvalid("hash
+mismatch")), plan._parse_depth_state (logs and "fails closed with empty depth state"),
+weblookup.WebLookup.fetch_page and weblookup.retained_rows (a damaged index is Refused / a
+ResearchError the callers catch). Offline; only temp files are written.
+Exit non-zero while any site raises RecursionError; 0 once all refuse in their own way.
+"""
+import sys
+import tempfile
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+from deploy_workflow.research import brief, plan, weblookup
+from deploy_workflow.research.weblookup import RunScope, Runtime, WebLookup
+
+DEEP = "[" * 100_000
+work = Path(tempfile.mkdtemp())
+failures = []
+
+
+def attempt(name, expected, call):
+    try:
+        got = call()
+        print(f"{name}: returned {type(got).__name__}; expected {expected}")
+    except RecursionError:
+        print(f"{name}: RecursionError escaped; expected {expected}")
+        failures.append(name)
+    except Exception as error:  # the module's own refusal
+        print(f"{name}: {type(error).__name__}; expected {expected}")
+
+
+(work / "brief.json").write_text(DEEP)
+attempt("load_locked_brief", "BriefInvalid('hash mismatch')",
+        lambda: brief.load_locked_brief(work / "brief.json", "0" * 64))
+
+(work / "depth_state.json").write_text(DEEP)
+attempt("_parse_depth_state", "an empty _DepthState after a logged warning",
+        lambda: plan._parse_depth_state(work / "depth_state.json"))
+
+run = work / "run"
+(run / "web").mkdir(parents=True)
+(run / "web" / "index.jsonl").write_text(DEEP + "\n")
+runtime = Runtime(now=lambda: datetime(2025, 7, 1, tzinfo=UTC), env={})
+lookup = WebLookup(RunScope(run, date(2025, 6, 30), "cpdr"), runtime)
+attempt("fetch_page over a damaged index", "Refused('the retained web index is damaged')",
+        lambda: lookup.fetch_page("https://www.sec.gov/x"))
+attempt("retained_rows", "ResearchError (the index is damaged)", lambda: weblookup.retained_rows(run))
+sys.exit(1 if failures else 0)
