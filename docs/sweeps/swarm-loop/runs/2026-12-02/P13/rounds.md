@@ -9,4 +9,4 @@
 | 4 | quality | Data and ordering, Operations, Test strength | 3/0/0 (validation pending) | data 1, ops 1, tstr pending | - | - | - | - | - | - | 21:00Z | - |
 | R-1 | refactoring | Ledger reconciliation, Defects, Duplicated truth, Dead and unreachable | 4/1/0 | 8 (ledg 0, def 1, dup 2, dead 5) | 6 | 6 | 2 (R02 two independent ruled caps; R08 used by another section's tests) | 0 | 0 | 0 | 23:30Z | 23:43Z |
 | R-2 | refactoring | Complexity, Boundaries | 2/1/0 | 7 (cplx 5, bnd 2) | 2 | 2 | 4 (R12-R15 flat signatures whose callers are outside OWNED) | 0 | 1 (R10) | 0 | 23:38Z | 23:44Z |
-| R-4 | refactoring | Complexity, Boundaries | 2/0/0 | 0 (cplx 0: no function >60 lines or nesting >4; bnd 0: lint-imports 5 kept 0 broken) | 0 | 0 | 0 | 0 | 0 | 0 | 23:52Z | 23:55Z |
+| R-4 | refactoring | Complexity, Boundaries | 2/0/0 | 0 (cplx 0: no function >60 lines or nesting >4; bnd 0: lint-imports 5 kept 0 broken) | 0 | 0 | 0 | 0 | 0 | 0 | 23:49Z | 23:52Z |
