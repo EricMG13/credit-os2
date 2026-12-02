@@ -1,0 +1,8 @@
+"""Exit non-zero while T2D.8's rule prose hard-codes 'four' beside MIN_SCORED_DIMENSIONS."""
+import inspect, sys
+from deploy_vii import business_context as m
+
+body = inspect.getsource(m._score_registers)
+n = body.lower().count("four dimensions")
+print("MIN_SCORED_DIMENSIONS =", m.MIN_SCORED_DIMENSIONS, "| literal 'four dimensions' in rule text:", n)
+sys.exit(1 if n else 0)

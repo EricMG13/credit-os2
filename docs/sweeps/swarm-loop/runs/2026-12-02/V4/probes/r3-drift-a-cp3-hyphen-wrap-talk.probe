@@ -1,0 +1,42 @@
+"""CP-3 observed-row talk check misses talk when the quote crosses a hyphenated line wrap.
+
+readiness.citation_issues accepts a quote against the span read two ways (quotes.quoted: plain
+normalised, then with `-\\n` wraps joined). cp3 `_sentences_of` reads only the plain normalised span,
+so a quote that matches only the joined reading is not found and the sentence context (and its talk
+marker) is dropped: the observed row passes. Oracle: cp3 docstring/comment (an `observed` row never
+quotes indicative talk; S08-cp3-A08 whole sentence). Run: uv run python <this file>
+"""
+import hashlib
+import sys
+from datetime import date
+
+from deploy_vii.business_context import Quote
+from deploy_vii.contracts import Run, Source, Span
+from deploy_vii.preparation import PreparedPack
+from deploy_vii.cp3_relative_value import MarketEvidence, _market_row
+
+
+def issues(span: str, quote: str) -> list[str]:
+    digest = hashlib.sha256(span.encode()).hexdigest()
+    source = Source(source_id="MKT", name="Dealer run", status="ready", sha256=digest,
+                    spans=(Span(locator="p1", text=span),), extraction_status="complete")
+    run = Run(run_id="r1", issuer_id="i1", issuer_name="Issuer", as_of=date(2025, 12, 31),
+              case_kind="synthetic")
+    row = MarketEvidence(source_id="MKT", kind="observed",
+                         quote=Quote(source_id="MKT", locator="p1", quote=quote),
+                         as_of="December 15, 2025", limitation=None)
+    pack = PreparedPack(run=run, sources=(source,))
+    return _market_row("m[0]", row, frozenset({"MKT"}), {"MKT": digest}, pack)[0]
+
+
+plain = issues("Price talk is 7.25% area on the senior secured notes on December 15, 2025.",
+               "senior secured notes")
+wrapped = issues("Price talk is 7.25% area on the senior-\nsecured notes on December 15, 2025.",
+                 "senior-secured notes")
+print("plain  :", plain)
+print("wrapped:", wrapped)
+talk = lambda xs: any("indicative talk" in x for x in xs)
+if talk(plain) and not talk(wrapped):
+    print("DEFECT: same talk sentence caught unwrapped, missed when the quote crosses a wrap")
+    sys.exit(1)
+print("ok")

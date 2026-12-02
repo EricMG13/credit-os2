@@ -1,0 +1,9 @@
+"""Exit non-zero while cp3 spells the stale-quote rule (days > STALE_DAYS, its line) twice."""
+import inspect, sys
+from deploy_vii import cp3_relative_value as m
+
+src = inspect.getsource(m)
+copies = src.count("Stale quote: ")
+dates = src.count(r"[A-Z][a-z]+ [1-9][0-9]?, [0-9]{4}")
+print("stale-line copies:", copies, "| 'Month D, YYYY' regex copies:", dates)
+sys.exit(0 if copies == 1 and dates == 1 else 1)
