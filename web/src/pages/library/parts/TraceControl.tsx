@@ -58,7 +58,7 @@ export function TraceControl({
 const TIP = "bottom right";
 
 /** The limitation glyph: a rhombus outline drawn here, 16 px, in the ink of its context. */
-function DiamondGlyph(props: ComponentProps<"svg">) {
+export function DiamondGlyph(props: ComponentProps<"svg">) {
   return (
     <svg
       width="16"

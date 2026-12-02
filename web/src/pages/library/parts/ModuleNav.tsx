@@ -17,6 +17,7 @@ import { Select } from "@/components/base/select/select";
 import { STATUS_SETS } from "@/components/status/sets";
 import { StatusShape } from "@/components/status/shapes";
 import { cx } from "@/utils/cx";
+import { DiamondGlyph } from "./TraceControl";
 import type { ModuleState } from "../slice";
 import { modulesHref } from "./links";
 
@@ -482,9 +483,10 @@ function SectionList({
                 <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0 text-trace-gap" />
               )}
               {section.indicator === "limitation" && (
-                <span className="flex shrink-0 text-trace-limitation">
-                  <StatusShape shape="diamond" />
-                </span>
+                <DiamondGlyph
+                  aria-hidden="true"
+                  className="size-4 shrink-0 text-pastel-amber-ink"
+                />
               )}
             </button>
           </li>
