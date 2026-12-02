@@ -389,16 +389,24 @@ def scoped_outcomes(
 
 
 def scoped_record(
-    module: str, raw: bytes, upstream: Mapping[str, bytes], selection: Mapping[str, tuple[str, ...]]
+    module: str,
+    raw: bytes,
+    upstream: Mapping[str, bytes],
+    selection: Mapping[str, tuple[str, ...]],
+    *,
+    fy_pairs: bool = False,
 ) -> dict[str, Any] | None:
-    """Record the checks used to accept a scoped custom handoff."""
+    """Record the checks used to accept a scoped custom handoff (``fy_pairs``: the pin)."""
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
-        return core.record(module, raw, upstream, "custom")
+        return core.record(module, raw, upstream, "custom", fy_pairs=fy_pairs)
     outcomes = scoped_outcomes(module, text, "custom", selection[module])
     if method_check_enabled(module, selection):
-        outcomes = (*core.run(module, text, core.upstream_texts(upstream)), *outcomes)
+        outcomes = (
+            *core.run(module, text, core.upstream_texts(upstream), fy_pairs=fy_pairs),
+            *outcomes,
+        )
     if not outcomes:
         return None
     hashes = core.registered()

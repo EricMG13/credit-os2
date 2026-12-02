@@ -13,7 +13,7 @@ const MARKER: Record<Tone, string> = {
   warning: "bg-warning-fill text-warning-mark",
   error: "bg-error-fill text-error-mark",
   info: "bg-info-fill text-info-mark",
-  action: "bg-action-subtle text-action",
+  action: "bg-action-subtle text-pastel-blue-ink",
   neutral: "bg-surface-subtle text-text-secondary",
   gap: "bg-surface-subtle text-text-secondary",
 };
