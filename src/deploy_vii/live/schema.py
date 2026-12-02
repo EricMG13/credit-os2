@@ -731,11 +731,12 @@ class _Walker:
                 ):
                     value[name] = copy.deepcopy(prop["default"])
                     self.paths.append(f"{path}{name}")
-                else:
+                elif isinstance(value[name], (dict, list)):  # a scalar has nothing to fill
                     self.fill(prop, value[name], f"{path}{name}.")
         elif isinstance(value, list) and "items" in schema:
             for index, item in enumerate(value):
-                self.fill(schema["items"], item, f"{path}{index}.")
+                if isinstance(item, (dict, list)):  # a scalar has nothing to fill
+                    self.fill(schema["items"], item, f"{path}{index}.")
         elif "anyOf" in schema or "oneOf" in schema:
             chosen = self.branch(schema, value)
             if chosen is not None:
