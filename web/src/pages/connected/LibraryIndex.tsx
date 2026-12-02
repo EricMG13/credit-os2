@@ -249,7 +249,7 @@ function MatchRuns({
         )}
         {(sectorLegend.length > 0 || tinted) && (
           <details className="cs-library-key">
-            <summary className="cursor-pointer text-xs text-[var(--cs-ink-secondary)]">
+            <summary className="inline-flex min-h-8 cursor-pointer items-center py-1 text-xs text-text-small-strong">
               Colour key
             </summary>
             <div className="cs-library-key-body">

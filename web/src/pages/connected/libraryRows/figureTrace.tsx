@@ -123,7 +123,7 @@ export function useFigureTrace(catalogue: CatalogueRun, load: LoadSnapshot) {
         triggerRef.current = event.currentTarget;
         void request(key, name);
       }}
-      className="flex size-9 min-h-9 min-w-9 flex-none cursor-pointer items-center justify-center rounded-ds-sm border border-transparent text-text-tertiary outline-focus-ring hover:border-border-control hover:bg-action-subtle hover:text-action focus-visible:outline-2 focus-visible:outline-offset-2 max-[480px]:size-11"
+      className="flex size-9 min-h-9 min-w-9 flex-none cursor-pointer items-center justify-center rounded-ds-sm border border-transparent text-text-tertiary outline-focus-ring hover:border-border-control hover:bg-action-subtle hover:text-pastel-blue-ink focus-visible:outline-2 focus-visible:outline-offset-2 max-[480px]:size-11"
     >
       <FileSearch02 aria-hidden="true" className="size-4" />
     </button>
