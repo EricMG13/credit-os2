@@ -2340,7 +2340,7 @@ def _inputs_of(
 
 def _stale_issues(upstream: Upstream) -> list[str]:
     if isinstance(upstream.current, str):
-        return [f"Stale inputs: {upstream.current}"]
+        return [clipped(("Stale inputs: ", upstream.current))]
     bound = {item.input_id: item for item in upstream.bound}
     current = {item.input_id: item for item in upstream.current}
 
@@ -2381,7 +2381,7 @@ def _amount_text(amount: Decimal) -> str:
 
 
 def _period_issue(error: PeriodRefused) -> str:
-    return f"Period basis refused: {error}"
+    return clipped(("Period basis refused: ", str(error)))
 
 
 def _context_issue(error: ContextRefused) -> str:
