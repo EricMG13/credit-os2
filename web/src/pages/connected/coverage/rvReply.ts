@@ -117,9 +117,9 @@ export function rvCellOf(
   const value = instrument.rv[column];
   if (value === undefined) return null;
   const written = market.tabs.find((item) => item.tab === instrument.tab)?.headers[column];
-  // A tab's headers hold every column of its rows; if one is absent the canonical name is the
-  // only heading there is, and it is drawn as such.
-  return { value, header: written ?? column, stale: instrumentStale(data, instrument) };
+  // Plan §3.3: "No default stands in for it" - a missing tab entry or heading is no cell.
+  if (written === undefined) return null;
+  return { value, header: written, stale: instrumentStale(data, instrument) };
 }
 
 export function figiFlagsOf(

@@ -32,11 +32,10 @@ describe("rvReply, beside K-RV", () => {
     expect(sectorAverageBlockOf(data, issuerA(data))).toBeNull();
   });
 
-  it("a column absent from the tab's headings is drawn under its canonical name", () => {
+  it("a column absent from the tab's headings yields no cell (no default heading)", () => {
     const row = instrument("a", 1, { tab: "elsewhere", rv: CORTAAR_RV });
     const data = build(["a"], [], { instruments: [row] });
-    expect(rvCellOf(data, row, "Mid 3Y DM")?.header).toBe("Mid 3Y DM");
-    expect(rvCellOf(data, row, "Mid 3Y DM")?.stale).toBe(false);
+    expect(rvCellOf(data, row, "Mid 3Y DM")).toBeNull();
   });
 
   it("a known sector with no L2 has no sector-mapped average block", () => {
