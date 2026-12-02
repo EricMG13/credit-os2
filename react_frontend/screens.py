@@ -486,45 +486,67 @@ def _crossings(
                 yield key, f"{label} {new}{unit}, crossed {op} {level['level']}{unit}"
 
 
-def evaluate_all(  # noqa: PLR0913 - keyword-only options on one shared pass
+def evaluate_all(
     store: store_mod.Store,
     reply: Mapping[str, Any] | None,
     news: Mapping[str, Any] | None,
     now: datetime,
     *,
     only_new: bool = False,
-    failures: FailureStreak | None = None,
 ) -> int:
     """Evaluate every screen with a notification switched on; the notifications stored. Nothing
     when nothing is published (`reply` is None). `only_new` leaves a screen that has a baseline
-    as it is, state and `at` included.
+    as it is, state and `at` included. A screen that fails is logged and skipped, as in
+    `_evaluate_pass`, which also reports whether any screen failed."""
+    return _evaluate_pass(store, reply, news, now, only_new, {})[0]
+
+
+def _evaluate_pass(  # noqa: PLR0913 - one shared pass, its streaks and its two modes
+    store: store_mod.Store,
+    reply: Mapping[str, Any] | None,
+    news: Mapping[str, Any] | None,
+    now: datetime,
+    only_new: bool,
+    streaks: dict[int, FailureStreak],
+) -> tuple[int, bool]:
+    """The notifications stored, and whether any screen failed.
 
     One screen's failure must not stop the others: an exception evaluating or storing a screen
-    is logged with the screen's id through `failures` (the caller's streak) and the loop goes on
-    to the next screen. That screen keeps its stored state and is tried again at the next pass.
-    This is a documented, logged fail-open."""
+    is logged with the screen's id through that screen's own streak in `streaks` (data errors
+    at WARNING as `Evaluator._run` does, others at ERROR) and the loop goes on to the next
+    screen. That screen keeps its stored state. This is a documented, logged fail-open. A
+    screen's recovery is logged only when that screen itself was evaluated; a screen left alone
+    (`only_new` with a baseline) is neither failed nor recovered. `streaks` is pruned to the
+    screens listed now."""
     if reply is None:
-        return 0
-    streak = failures if failures is not None else FailureStreak(_LOGGER)
+        return 0, False
+    listed = store.to_evaluate()
+    for gone in set(streaks) - {item["screen"]["id"] for item in listed}:
+        del streaks[gone]
     stored = 0
-    clean = True
-    for item in store.to_evaluate():
+    failed = False
+    for item in listed:
         if only_new and item["baseline"] is not None:
             continue
         screen_id = item["screen"]["id"]
+        streak = streaks.setdefault(screen_id, FailureStreak(_LOGGER))
         try:
             found = evaluate(item["screen"], reply, news, item["baseline"], now)
-            if found is None:
-                continue
-            state, notes = found
-            if store.record_evaluation(screen_id, item["revision"], state, notes, now):
-                stored += len(notes)
+            if found is not None:
+                state, notes = found
+                if store.record_evaluation(screen_id, item["revision"], state, notes, now):
+                    stored += len(notes)
+        except (OSError, sqlite3.Error, ValueError) as error:
+            failed = True
+            streak.failed(
+                error, f"Screen {screen_id} could not be evaluated", level=logging.WARNING
+            )
         except Exception as error:  # noqa: BLE001 - one screen's failure is logged, the rest go on
-            clean = False
+            failed = True
             streak.failed(error, f"Screen {screen_id} could not be evaluated")
-    if clean:
-        streak.succeeded("Screens evaluated again")
-    return stored
+        else:
+            streak.succeeded(f"Screen {screen_id} evaluated again")
+    return stored, failed
 
 
 class Evaluator:
@@ -545,31 +567,30 @@ class Evaluator:
         self._stop = threading.Event()
         self._worker: threading.Thread | None = None
         self._failures = FailureStreak(_LOGGER)  # the loop's passes
-        self._screen_failures = FailureStreak(_LOGGER)  # single screens within a pass
+        self._screen_failures: dict[int, FailureStreak] = {}  # one per screen id
 
     def tick(self) -> int:
-        """Evaluate when the fingerprint changed since the last pass; the notifications stored.
-        On an unchanged fingerprint, a screen with no baseline yet (new or edited) still gets
-        one, so the next input change is measured against its state when it was saved."""
+        """Evaluate when the fingerprint changed since the last clean pass; the notifications
+        stored. On an unchanged fingerprint, a screen with no baseline yet (new or edited) still
+        gets one, so the next input change is measured against its state when it was saved. A
+        pass in which any screen failed does not advance the fingerprint, so the next tick runs
+        the full pass again (a screen already evaluated at the same inputs stores nothing new);
+        while a screen keeps failing that costs one build per tick."""
         with self._lock:
             fingerprint = self._probe()
             if fingerprint == self._seen:
                 if all(item["baseline"] is not None for item in self._store.to_evaluate()):
                     return 0
                 reply, news = self._build()
-                return evaluate_all(
-                    self._store,
-                    reply,
-                    news,
-                    self._clock(),
-                    only_new=True,
-                    failures=self._screen_failures,
-                )
+                return _evaluate_pass(
+                    self._store, reply, news, self._clock(), True, self._screen_failures
+                )[0]
             reply, news = self._build()
-            stored = evaluate_all(
-                self._store, reply, news, self._clock(), failures=self._screen_failures
+            stored, failed = _evaluate_pass(
+                self._store, reply, news, self._clock(), False, self._screen_failures
             )
-            self._seen = fingerprint
+            if not failed:
+                self._seen = fingerprint
             return stored
 
     def _run(self, period: float) -> None:

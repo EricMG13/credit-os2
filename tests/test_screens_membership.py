@@ -612,3 +612,100 @@ def test_a_screen_that_always_fails_does_not_stop_the_next_one(
     assert [n["message"] for n in store.notifications(1)] == ["A left good"]
     errors = [r for r in _failed(caplog) if r.levelno == logging.ERROR]
     assert len(errors) == 1 and str(ids["bad"]) in errors[0].getMessage()
+
+
+def test_a_transient_store_error_on_one_screen_is_retried_and_logged_at_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = Store(tmp_path)
+    store.create(1, admin=False, record=_grid_record(), now=NOW)
+    state = {"print": "p1", "reply": _reply([_fact(LEV, "a", "3.9")])}
+    run = screens.Evaluator(
+        store, lambda: state["print"], lambda: (state["reply"], {}), lambda: NOW
+    )
+    run.tick()  # baselined
+    state["print"], state["reply"] = "p2", _reply([_fact(LEV, "a", "4.1")])
+    real = store.record_evaluation
+    calls = {"n": 0}
+
+    def record(*args: Any, **kwargs: Any) -> Any:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise sqlite3.OperationalError("database is locked")  # the call is patched, once
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(store, "record_evaluation", record)
+    run.tick()  # the write fails: the change is not lost
+    assert store.notifications(1) == []
+    run.tick()  # same inputs again: the change is retried
+    assert [n["message"] for n in store.notifications(1)] == ["A left S"]
+    failed = _failed(caplog)
+    assert [r.levelno for r in failed] == [logging.WARNING]
+
+
+def test_two_screens_failing_with_the_same_type_are_each_logged_with_their_id(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    store = Store(tmp_path)
+    for name in ("one", "two"):
+        store.create(1, admin=False, record={**_grid_record(), "name": name}, now=NOW)
+    ids = [i["screen"]["id"] for i in store.to_evaluate()]
+
+    def evaluate(*_: Any) -> Any:
+        raise decimal.InvalidOperation("bad")  # the call is patched to raise
+
+    monkeypatch.setattr(screens, "evaluate", evaluate)
+    run = screens.Evaluator(store, lambda: "p1", lambda: (_reply([]), {}), lambda: NOW)
+    run.tick()
+    errors = [r for r in _failed(caplog) if r.levelno == logging.ERROR]
+    assert len(errors) == 2
+    for one in ids:
+        assert sum(str(one) in r.getMessage() for r in errors) == 1
+
+
+def test_two_poison_screens_of_different_types_log_one_traceback_each_over_many_ticks(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    store = Store(tmp_path)
+    for name in ("x", "y"):
+        store.create(1, admin=False, record={**_grid_record(), "name": name}, now=NOW)
+
+    def evaluate(screen: Any, *_: Any) -> Any:
+        raise (AttributeError if screen["name"] == "x" else IndexError)("bad")
+
+    monkeypatch.setattr(screens, "evaluate", evaluate)
+    run = screens.Evaluator(store, lambda: "p1", lambda: (_reply([]), {}), lambda: NOW)
+    for _ in range(30):
+        run.tick()
+    failed = _failed(caplog)
+    assert sum(r.levelno == logging.ERROR for r in failed) == 2
+    assert sum(r.levelno == logging.DEBUG for r in failed) == 58
+
+
+def test_a_screen_left_alone_is_never_reported_as_recovered(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    store = Store(tmp_path)
+    store.create(1, admin=False, record={**_grid_record(), "name": "P"}, now=NOW)
+    state = {"print": "p1", "poison": False}
+    real = screens.evaluate
+
+    def evaluate(screen: Any, *args: Any) -> Any:
+        if state["poison"] and screen["name"] == "P":
+            raise decimal.InvalidOperation("bad")  # the call is patched to raise
+        return real(screen, *args)
+
+    monkeypatch.setattr(screens, "evaluate", evaluate)
+    run = screens.Evaluator(
+        store, lambda: state["print"], lambda: (_reply([_fact(LEV, "a", "3.9")]), {}), lambda: NOW
+    )
+    run.tick()  # P baselined
+    state.update(print="p2", poison=True)
+    run.tick()  # P fails
+    store.create(1, admin=False, record={**_grid_record(), "name": "N"}, now=NOW)
+    run.tick()  # N is baselined; P is left alone and still fails
+    infos = [r for r in caplog.records if r.levelno == logging.INFO and "again" in r.getMessage()]
+    assert infos == []
