@@ -1,0 +1,21 @@
+"""handoff_delivery.main run twice on the same manifest and output: answer key row
+P09-F26 NEW:main-repeat / main-existing-identical-destination expects verify and reuse
+(code-only expectation); actual is an unhandled FileExistsError traceback."""
+import subprocess, sys, tempfile
+from pathlib import Path
+
+work = Path(tempfile.mkdtemp(prefix="qf-exec-probe-"))
+subprocess.run(
+    [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--basetemp={work / 'fx'}",
+     "tests/test_cpos_launch.py::test_cp2g_run_publishes_model_delivery"],
+    check=True, capture_output=True,
+)
+manifest = next(work.glob("fx/*_0/runs/*/delivery-*.json"))
+out = work / "out"
+cmd = [sys.executable, "-m", "deploy_workflow.handoff_delivery", "--manifest", str(manifest), "--output", str(out)]
+first = subprocess.run(cmd, capture_output=True, text=True)
+second = subprocess.run(cmd, capture_output=True, text=True)
+print("first rc", first.returncode, "second rc", second.returncode)
+print("second stderr tail:", second.stderr.strip().splitlines()[-1:] )
+print("expected: second run rc 0 (verified and reused), no traceback")
+sys.exit(0 if first.returncode == 0 and second.returncode == 0 and "Traceback" not in second.stderr else 1)
