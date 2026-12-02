@@ -1,0 +1,23 @@
+"""Probe (om): model_files(history=True) parses the same CP-1 text into tables once per base operand;
+exits 1 while repeated parses of one text exist. Counts calls only (no timing)."""
+import collections, sys
+
+sys.path[:0] = ["tests", "src", "docs/sweeps/swarm-loop/runs/2026-12-02/P02/probes"]
+from deploy_workflow.owners import cpos_forecast as cf
+
+import importlib.util as u
+spec = u.spec_from_file_location("omf", "docs/sweeps/swarm-loop/runs/2026-12-02/P02/probes/om-fixture.py")
+m = u.module_from_spec(spec); spec.loader.exec_module(m)
+
+seen: collections.Counter[str] = collections.Counter()
+real = cf.reader_passages
+
+def counting(text, *a, **k):
+    seen[text] += 1
+    return real(text, *a, **k)
+
+cf.reader_passages = counting
+cf.model_files(m.CP1, m.HAND, history=True)
+parses, distinct = sum(seen.values()), len(seen)
+print(f"reader_passages calls={parses} distinct texts={distinct}")
+sys.exit(1 if parses > distinct else 0)
