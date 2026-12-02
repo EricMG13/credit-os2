@@ -12,10 +12,10 @@
 //   }
 //   export const DIRECTION_RULES: readonly DirectionRule[]; // the 15 rows of section 1.9.2, in any order
 import { describe, expect, it } from "vitest";
-import { changeTrend } from "./coverage/direction";
+import { changeTrend, DIRECTION, TYPED_DIRECTION } from "./coverage/direction";
 import { deltaOf, deltaTone, groupOf, rowsOf, type Delta } from "./coverage/model";
 import { build, fact } from "./coverage/replyFixture";
-import { DIRECTION_RULES } from "./directionRule";
+import { DIRECTION_RULES, slug } from "./directionRule";
 import { exactDifference, movedColour, tone } from "./signal";
 
 type Tone = "better" | "worse" | "flat" | "none";
@@ -304,4 +304,45 @@ describe("E: movedColour takes the rule for the three multiples", () => {
       expect(movedColour(metric, change, current, prior).tone).toBe(expected);
     },
   );
+});
+
+// D2. DIRECTION and TYPED_DIRECTION agree with DIRECTION_RULES (controller-owned).
+// TYPED_DIRECTION is keyed by module then base name; its Coverage field id is `${module}/coverage-data/${slug(name)}`
+// (the same relation `directionOf` in coverage/direction.ts uses), so both tables relate mechanically to a row.
+const FIELD_DIRECTION = new Map(
+  DIRECTION_RULES.flatMap((row) => row.fields.map((field) => [field, row.direction] as const)),
+);
+const TYPED_FIELDS = Object.entries(TYPED_DIRECTION).flatMap(([module, names]) =>
+  Object.entries(names).map(
+    ([name, direction]) => [`${module}/coverage-data/${slug(name)}`, direction] as const,
+  ),
+);
+
+describe("D2: DIRECTION and TYPED_DIRECTION agree with DIRECTION_RULES", () => {
+  it("every field of a row that is a key of DIRECTION has the row's direction", () => {
+    for (const row of DIRECTION_RULES) {
+      for (const field of row.fields) {
+        if (Object.hasOwn(DIRECTION, field)) expect(DIRECTION[field], field).toBe(row.direction);
+      }
+    }
+  });
+  it("every key of DIRECTION is a field of some row with the same direction", () => {
+    for (const [field, direction] of Object.entries(DIRECTION)) {
+      expect(FIELD_DIRECTION.get(field), field).toBe(direction);
+    }
+  });
+  it("every TYPED_DIRECTION entry is a field of some row with the same direction", () => {
+    expect(TYPED_FIELDS.length).toBeGreaterThan(0);
+    for (const [field, direction] of TYPED_FIELDS) {
+      expect(FIELD_DIRECTION.get(field), field).toBe(direction);
+    }
+  });
+  it("every coverage-data field of a row is a TYPED_DIRECTION entry with the row's direction", () => {
+    const typed = new Map<string, string>(TYPED_FIELDS);
+    for (const row of DIRECTION_RULES) {
+      for (const field of row.fields) {
+        if (field.includes("/coverage-data/")) expect(typed.get(field), field).toBe(row.direction);
+      }
+    }
+  });
 });
