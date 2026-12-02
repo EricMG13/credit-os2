@@ -69,3 +69,4 @@ A landing a session waits for has landed when its row is here. The SHA is the ti
 | L-S4b2 + T23 | `981c1e639` | 2026-12-02 | S4 (46): RV book admin page (T7), clear-binding route and `bindings`, one whole-Borrower-Name match rule (C-S4-H1/H1a), screen leavers (C-S4-P7f), `issuer_index_ratings` (S5-Q16), typed `validate-input` clauses. T23: 32 px targets on the admin page (coordinator landing fix). |
 | L-S3c | `6a93df18f` | 2026-12-02 | S3 (7) and a coordinator fix (2): count clauses cut whole only where they end, confidence-band fallback test, report chip small-strong ink. |
 | main merge | `c43771500` | 2026-12-02 | Coordinator: `origin/main` `930f56724` merged (#319 to #334: free market sources, sweep #321, PR manager, sharded web CI). |
+| L-S5c | `009fb5d96` | 2026-12-02 | S5 (16): the Library reply's `rv` (desk status, sectors, index rating), StaleMark, NoteMark inline toggle (C-D3-6), run sector for an unheld issuer (R2-Q1). |

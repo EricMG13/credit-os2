@@ -4,6 +4,26 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill L-S5c: the Library's RV desk fields, NoteMark toggle, run sector (`009fb5d96`)
+
+`design/base` `e99106f01` → `009fb5d96`. S5's 16 picks (`ab4e2e3cc`..`c1a7fb436`), no conflict; the tree equals S5's tip
+`6b62be428` apart from the report and this file. The Library reply carries `rv` (desk status, BICS L1/L2 and index rating per
+identity key, one desk snapshot and one identity list per reply, S4's readers); a market- or Signal-store failure reads
+"unreadable", logged once per failure streak. The web adapter looks `rv` up by Coverage's key (issuer key, else the folder, of the
+folder's last record); S6's StaleMark beside a stale Sector L1/L2/Rating. C-D3-6: NoteMark is an inline toggle (`aria-expanded`, no
+popup). R2-Q1/C-O22: "Run sector: …" in the expanded row only for "no RV book row", nothing for a placeholder sector. Keys in their own commits; `adapter.test.ts`'s one changed
+expectation is the ruled lookup. Gates on `009fb5d96`: 47 affected Python test files 1,168 passed, 1 skipped (APFS);
+`test_react_performance.py` 0; quality gate `--base e99106f01` 0, security 0, imports 0; `lint-imports` 0; gitleaks 0; repo rules 0;
+compare_1_9 0; web gates 0 (915 files, 12,813 tests); audit, unused, duplication, build, test:scripts, test:file:gates 0; Fallow 0;
+`proof:connected` 0 (Chrome and Edge). Render on a scratch local-admin server with a synthetic RV book (171 rows, one alias):
+`/library` and `/coverage` with `--stress` in light, dark and dim at 1440/1280/1024, 0; `/library` drew the desk's rating. S5 in the cloud
+(real reply, transport intercepted): last good, not configured, never read and configured; Run sector drawn once for an unheld issuer.
+Reviews (S5): mx-precise on the keys, T5d-b, T5d-d and T5d-e (one Medium, fixed test-first and re-reviewed PASS); no open High or Medium.
+
+- S5-T5d-a: agent=mx-feature fix-rounds=0 gates-first-pass=n. S5-T5d-b: agent=mx-feature fix-rounds=0 gates-first-pass=n. S5-T5d-d: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. S5-T5d-e: agent=mx-feature fix-rounds=1 gates-first-pass=n.
+- Lows to the end batch: one failure streak covers both stores; the placeholder-sector rule is a copy of `coverage/model.ts` `sectorStated`; `CatalogueRun.sector` typed required.
+- Not verified: a stale desk served end to end on this Mac (a re-read takes the 15-minute minimum interval; S5 checked it on an intercepted real reply); `/connected/library` latency (the reply now reads the desk per request); Impeccable, confidence-review, rewrite-tournament and sweep (end of run); CI until written.
+
 ## 2026-12-02 — Design grill: `origin/main` merge (#319 to #334) into `design/base` (`c43771500`)
 
 `origin/main` `930f56724` (free market sources S0/S2a/S3, refactoring sweep #321, PR manager role, Codex labels, Decision Maker tool,
@@ -915,30 +935,3 @@ Fidelity (R-06/R-07, presentation scope: CP-1A, CP-2D, CP-2G, CP-3C, CP-4 leads)
 Post-merge (#321, `eaf2c7734`): `mx-adversary` security and correctness review PASS, no High or Medium; no refusal or cap path loosened (63,908-body refusal differential, `_live_binding` AST-identical); two Lows parked for the end batch: a tool `type` that is not a string now gets a 403 where it crashed, which the PR body called unchanged, and the `!=` to `>` mutant at `cpos.py:1293` survives (no test of an executor cap below the run cap), contrary to the PR body's "every mutant killed". Checklist tests 211 passed on main `c6f2566e9`.
 
 Not verified: weekly full pytest; Vitest coverage threshold (shards ran without coverage); a live provider run; ruff ranges for codes other than I001 under the real tool; GitNexus re-index (fails on invalid UTF-8). Owner items: R-01 (merge before CI), `run_comparison` live accept path untested at base.
-
-## 2026-12-02 — Screens survive a Signal-store outage and a corrupt market store (`claude/owner-items-ef`)
-
-Offline from main `0d7d1d869`; no provider ran; USD 0. The PR manager's ruling, following the owner's precedent for #317 ("Fix after #316", "Same"); the owner may override: a Signal-store outage and a corrupt market-store row must not halt the screens evaluator; each fix starts with a test that fails for the reported cause. Coordinator rulings OI-17–OI-22 and the /advisor rulings in the plan: a Signal outage also skips market screens (their issuer identities need Signal's links); any malformed part of a stored market read makes the whole read an outage, never a partial read (a dropped row could change a composite rating and invent a notification); a corrupt Signal alias list is a StoreError.
-
-- T-E Signal-store outage: probe and inputs fail open with a stated fingerprint value; Signal-dependent screens skipped with a stated WARNING reason; corrupt alias list raises StoreError: agent=mx-feature fix-rounds=0 gates-first-pass=n (quality gate flagged format and imports first).
-- T-F corrupt market store (`MarketStoreCorrupt`): a bad read time, rows, entry or options row is an outage, caught where the store errors are: agent=mx-feature fix-rounds=0 gates-first-pass=n (quality gate flagged TRY004 first).
-- Review Lows (Library read outside the Signal guard, newsError copy test, E-K5 recovery assertions, tournament rewrite of probe, inputs docstring): agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
-
-Gates at `4ad9de134`: 291 targeted pytest passed, quality gate exit 0; 29 of the 30 new tests fail on main for their cause (the 30th fails on the branch before its fix). Task reviews (mx-precise) PASS; branch confidence review, rewrite tournament and sweep discover: no High/Medium (sweep rows SW-1, SW-2 to the next phase sweep). Pre-merge (mx-architect on opus at xhigh, Fable limited) at `4ad9de134`: PASS, 2 Low, 4 Info. Fidelity: Coverage in Playwright Chromium at 1440 and 1280 on a disposable two-issuer root with the stored read time set to "not a time": main answers `/connected/coverage` with 500 and "Coverage could not be loaded"; the candidate answers 200, draws "market data unavailable" and blanks the market columns; handoff figures unchanged. Owner items: the market refresh thread still ends on a corrupt options row and the Admin market page cannot repair it (OI-21); a missing `signal.db` on a hosted root still reads as "no Signal" (OI-22); Index rtg draws "NR" for every issuer while market data is unavailable (also on main); a locked Signal store can stretch one tick to about two minutes; deeply nested stored JSON (RecursionError) is not caught.
-
-Not verified: a live server with a real locked or failing store over time (outages made on disposable stores); the evaluator's own thread (tests call `tick`); stores written by unmerged branches; 1024 wide; browsers other than Chromium.
-
-## 2026-12-02 — #316 owner items: evaluator survives, one traceback per outage, Signal names, market outage (`claude/owner-items-316`)
-
-Offline from main `f3512ed08`; no provider ran; USD 0. Owner (via the PR manager): fix #316's three owner items, then the market-store outage, in one PR; each fix starts with a test that fails for the reported cause. Coordinator rulings OI-1–OI-16 in the plan: the Signal fix makes the page read names the way the store does (no reply change); a failed pass keeps no fingerprint; one failure streak per screen; skip lines once per screen and reason, WARNING only for an unreadable market store.
-
-- T-A evaluator logs and survives any error; one screen's failure no longer stops the others: agent=mx-feature fix-rounds=1 gates-first-pass=y.
-- T-B one market and one news store traceback per failure streak, held on the desk: agent=mx-feature fix-rounds=1 gates-first-pass=y.
-- T-C Signal page normalises issuer names as the Signal store does: agent=mx-feature fix-rounds=0 gates-first-pass=y.
-- T-D screens keep running through a market-store outage; market screens skipped with a stated reason: agent=mx-feature fix-rounds=1 gates-first-pass=y.
-- Branch fix round (no false recovery for an unevaluated screen; two tournament rewrites): agent=mx-feature fix-rounds=1 gates-first-pass=y.
-- Skip-memory tests: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
-
-Gates: at `d6dff9ac7` lint, typecheck, unused, format, duplication, build, proof:connected and the quality gate exit 0; full Vitest 11,284 of 11,285 (one report-page test failed under load and passes alone; no web file of that page changed). At `bd100dea8` pytest 2,466 passed and the quality gate exit 0. Pre-merge (mx-architect on opus at xhigh, Fable limited) at `893be6d7e`: PASS. Fidelity: Signal in Playwright Chromium at 1440, 1280 and 1024 on a disposable store holding "Acme 2" linked and "Acme ２" unlinked: the linked name shows its Library card on five surfaces, the unlinked one none; main shows the defect on all five; no console errors. Log volume: one persistent market-store failure gives 2 tracebacks per outage against 121 an hour on main. Owner items: a Signal-store outage still halts every screen (mirror of T-D); a market store that breaks between the evaluator's read and its build delays one notification up to an hour (also on main).
-
-Not verified: a live server with a real failing store (outages simulated); browsers other than Chromium; thread interleavings beyond the reviewers' probes.
