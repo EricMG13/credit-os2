@@ -7,8 +7,14 @@ tests/public_filings_fixtures.py; expected values are written by hand.
 from __future__ import annotations
 
 import hashlib
+import io
+import json
+import shutil
 from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 import pytest
 from public_filings_fixtures import (
@@ -35,7 +41,7 @@ def test_submit_keeps_the_origins_for_the_run_and_evidence_reads_them_from_the_d
     sid = new_submission(box)
     name = fetch_doc(box, sid, Q3_RESULTS, RELEASE, "2026-11-30").json()["name"]
     sealed = submissions.seal(layout, sid)
-    with public_sources.kept_for_run(layout, "run-1", sealed):
+    with public_sources.kept_for_run(layout, "run-1", sealed, "2026-12-01"):
         pass
     kept = public_origin.run_file(layout.engine, "run-1")
     assert [origin.name for origin in public_origin.loads(kept.read_bytes())] == [name]
@@ -57,7 +63,10 @@ def test_a_failed_record_save_removes_the_runs_origins_again(box):
     sid = new_submission(box)
     fetch_doc(box, sid, Q3_RESULTS, RELEASE, "2026-11-30")
     sealed = submissions.seal(layout, sid)
-    with pytest.raises(RuntimeError), public_sources.kept_for_run(layout, "run-2", sealed):
+    with (
+        pytest.raises(RuntimeError),
+        public_sources.kept_for_run(layout, "run-2", sealed, "2026-12-01"),
+    ):
         raise RuntimeError("the record could not be saved")
     assert not public_origin.run_file(layout.engine, "run-2").exists()
 
@@ -65,7 +74,7 @@ def test_a_failed_record_save_removes_the_runs_origins_again(box):
 def test_a_submission_with_no_fetched_file_keeps_nothing_for_its_run(box):
     sid = new_submission(box)
     sealed = submissions.seal(box.layout, sid)
-    with public_sources.kept_for_run(box.layout, "run-3", sealed):
+    with public_sources.kept_for_run(box.layout, "run-3", sealed, "2026-12-01"):
         pass
     assert not (box.layout.engine / public_origin.FOLDER).exists()
 
@@ -75,7 +84,7 @@ def test_a_carry_keeps_the_earlier_runs_origins_and_a_resume_copies_them(box):
     sid = new_submission(box)
     name = fetch_doc(box, sid, Q3_RESULTS, RELEASE, "2026-11-30").json()["name"]
     sealed = submissions.seal(layout, sid)
-    with public_sources.kept_for_run(layout, "run-4", sealed):
+    with public_sources.kept_for_run(layout, "run-4", sealed, "2026-12-01"):
         pass
     sealed.rename(layout.drops / "run-4")
     later = new_submission(box)
@@ -194,3 +203,701 @@ def test_submit_keeps_the_fetched_files_origin_for_the_run_and_a_carry_keeps_it_
     assert carried.status == 200 and name in carried.json()["carried"], carried.body
     layout = served.watcher.layout
     assert [row["name"] for row in public_sources.listed(layout, later)] == [name]
+
+
+# --- written records (`public-sources/2`, kind "written"): the market-sources fixtures ---------
+
+MARKET = Path(__file__).parent / "fixtures" / "market-sources"
+RATES = "Reference rates 2026-12-01.md"
+RATES_SHA = "2de87bc1a8048592ba894344fb5d453cd7105cf1d88a6001b852ddc83690dc1d"
+NYFED = "https://markets.newyorkfed.org/api/rates/secured/sofr/search.csv?startDate=2026-11-17&endDate=2026-12-01"
+ECB = "https://data-api.ecb.europa.eu/service/data/EST/B.EU000A2X2A25.WT?format=csvdata&startPeriod=2026-11-17&endPeriod=2026-12-01"
+BOE = "https://www.bankofengland.co.uk/boeapps/database/_iadb-fromshowcolumns.asp?csv.x=yes&Datefrom=17/Nov/2026&Dateto=01/Dec/2026&SeriesCodes=IUDSOIA&CSVF=TN&UsingCodes=Y"
+ANSWER_FILES = {
+    NYFED: "nyfed-sofr-2026-11-17_2026-12-01.csv",
+    ECB: "ecb-estr-2026-11-17_2026-12-01.csv",
+    BOE: "boe-sonia-2026-11-17_2026-12-01.csv",
+}
+ANSWER_SHAS = {
+    NYFED: "042a0bbfa73921067c5f0776e0b73c040feb464f8d3af0fa515960ab696f7a15",
+    ECB: "1329ab2805782454b6378db929df4356f3ceca227baa406b5d013e030273967b",
+    BOE: "db159ce2589bad3cccc800f5d7befe2987e9c769a3f5cfc4d78be857b6be8ee4",
+}
+ANSWER_KEY = {
+    "schema": "public-sources/2",
+    "files": [
+        {
+            "kind": "written",
+            "name": RATES,
+            "sha256": RATES_SHA,
+            "provider": "Reference rates",
+            "as_of": "2026-12-01",
+            "title": "Reference rates for a run as of 2026-12-01",
+            "fetched_at": "2026-12-02T04:00:00Z",
+            "answers": [
+                {"url": url, "sha256": ANSWER_SHAS[url], "fetched_at": "2026-12-02T04:00:00Z"}
+                for url in (NYFED, ECB, BOE)
+            ],
+        }
+    ],
+}
+WRITTEN_ROW = ANSWER_KEY["files"][0]
+OTHER_AS_OF = (
+    "Written for another as-of date: Reference rates 2026-12-01.md (as of 2026-12-01). "
+    "Remove it and add it again for 2026-11-20."
+)
+
+
+def _fixture_answers() -> dict[str, bytes]:
+    return {ANSWER_SHAS[url]: (MARKET / name).read_bytes() for url, name in ANSWER_FILES.items()}
+
+
+def _written(**change: Any) -> public_origin.Written:
+    row = {**WRITTEN_ROW, **change}
+    record = public_origin.parse(row)
+    assert isinstance(record, public_origin.Written)
+    return record
+
+
+def _folder_with_rates(root: Path, *, answers: bool = True, name: str = RATES) -> Path:
+    """A submission folder: ``files/<name>`` (the fixture), its record file and kept answers."""
+    files = root / "files"
+    files.mkdir(parents=True)
+    (files / name).write_bytes((MARKET / RATES).read_bytes())
+    record = public_origin.dumps([_written(name=name)])
+    (root / public_origin.SUBMISSION_FILE).write_bytes(record)
+    if answers:
+        kept = public_origin.submission_answers(files)
+        kept.mkdir()
+        for sha, body in _fixture_answers().items():
+            (kept / sha).write_bytes(body)
+    return files
+
+
+def test_the_fixtures_are_the_answer_keys_bytes_and_the_record_round_trips_exactly():
+    assert hashlib.sha256((MARKET / RATES).read_bytes()).hexdigest() == RATES_SHA
+    assert {s: hashlib.sha256(b).hexdigest() for s, b in _fixture_answers().items()} == {
+        s: s for s in ANSWER_SHAS.values()
+    }
+    record = _written()
+    raw = public_origin.dumps([record])
+    assert json.loads(raw) == ANSWER_KEY
+    assert public_origin.loads(raw) == [record]
+    assert public_origin.dumps(public_origin.loads(raw)) == raw
+
+
+def test_a_sec_record_in_a_v2_file_carries_kind_and_a_v1_file_reads_as_sec():
+    origin = txt_origin("SEC x.txt", b"x")
+    v2 = json.loads(public_origin.dumps([origin]))
+    assert v2["files"] == [{**origin.as_json(), "kind": "sec"}]
+    assert public_origin.loads(public_origin.dumps([origin])) == [origin]
+    v1 = json.dumps({"schema": "public-sources/1", "files": [origin.as_json()]}).encode()
+    assert public_origin.loads(v1) == [origin]
+    with_kind = {"schema": "public-sources/1", "files": [{**origin.as_json(), "kind": "sec"}]}
+    assert public_origin.loads(json.dumps(with_kind).encode()) == []
+    assert public_origin.loads(json.dumps({**v2, "schema": "public-sources/3"}).encode()) == []
+    no_kind = {"schema": "public-sources/2", "files": [origin.as_json()]}
+    assert public_origin.loads(json.dumps(no_kind).encode()) == []
+
+
+def _urls(*urls: str) -> dict[str, Any]:
+    return {
+        "answers": [
+            {"url": url, "sha256": "a" * 64, "fetched_at": "2026-12-02T04:00:00Z"} for url in urls
+        ]
+    }
+
+
+GLEIF_URL = "https://api.gleif.org/api/v1/lei-records?filter[isin]=US14913QWH81"
+BAD_ROWS = [
+    _urls("https://example.com/x.csv"),
+    _urls("http://markets.newyorkfed.org/x.csv"),
+    _urls("https://markets.newyorkfed.org.evil.com/x"),
+    _urls("https://x@markets.newyorkfed.org/x"),
+    _urls("https://markets.newyorkfed.org:443/x"),
+    _urls("https://MARKETS.newyorkfed.org/x"),
+    _urls("https://markets.newyorkfed.org./x"),
+    _urls("https://markets.newyorkfed.org\\@evil.com/x"),
+    _urls("https://markets.newyorkfed.org/x\ny"),
+    _urls("https://markets.newyorkfed.org/x\ty"),
+    _urls("https://markets.newyorkfed.org/x y"),
+    _urls("https://markets.newyorkfed.org/x#frag"),
+    _urls("https://markets.newyorkfed.org/" + "a" * 2048),
+    _urls("https://markets.newyorkfed.org/é"),
+    _urls("https://mаrkets.newyorkfed.org/x"),  # Cyrillic a
+    _urls(NYFED, "https://example.com/x.csv"),  # one bad answer takes the record
+    {"provider": "GLEIF"},  # GLEIF record with the rates hosts
+    {**_urls(GLEIF_URL, NYFED), "provider": "GLEIF"},  # mixed providers' hosts
+    {**_urls(GLEIF_URL)},  # GLEIF host under the Reference rates provider
+    {"provider": "Elsewhere"},
+    {"answers": []},
+    {"answers": [WRITTEN_ROW["answers"][0]] * 31},
+    {"answers": "none"},
+    {"answers": [{**WRITTEN_ROW["answers"][0], "extra": "x"}]},
+    {"answers": [{"url": NYFED, "sha256": ANSWER_SHAS[NYFED]}]},
+    {"answers": [{**WRITTEN_ROW["answers"][0], "sha256": "z" * 64}]},
+    {"answers": [{**WRITTEN_ROW["answers"][0], "sha256": "A" * 64}]},
+    {"answers": [{**WRITTEN_ROW["answers"][0], "fetched_at": "yesterday"}]},
+    {"answers": [{**WRITTEN_ROW["answers"][0], "url": 5}]},
+    {"as_of": "2026-13-01"},
+    {"as_of": "20261201"},
+    {"as_of": "2026-W48-1"},
+    {"as_of": 20261201},
+    {"title": ""},
+    {"title": " padded"},
+    {"title": "two\nlines"},
+    {"title": "t" * 201},
+    {"sha256": "nope"},
+    {"name": "../up.md"},
+    {"fetched_at": "2026-12-02"},
+    {"kind": "other"},
+    {"extra": "x"},
+    {"accession": "0001590895-26-00001"},  # a sec row (as today): the written rows are kept
+]
+
+
+@pytest.mark.parametrize("change", BAD_ROWS, ids=range(len(BAD_ROWS)))
+def test_a_record_that_is_not_well_formed_is_left_out_and_the_rest_still_read(change):
+    sec = txt_origin("SEC y.txt", b"y")
+    sec_row = {**sec.as_json(), "kind": "sec"}
+    bad = {**(sec_row if "accession" in change else WRITTEN_ROW), **change}
+    assert public_origin.parse(bad) is None
+    document = {"schema": "public-sources/2", "files": [bad, WRITTEN_ROW, sec_row]}
+    assert public_origin.loads(json.dumps(document).encode()) == [_written(), sec]
+
+
+def test_missing_keys_and_good_edge_values():
+    row = dict(WRITTEN_ROW)
+    del row["title"]
+    assert public_origin.parse(row) is None
+    assert _written(title="t" * 200, answers=_urls(GLEIF_URL)["answers"], provider="GLEIF")
+    assert _written(answers=[WRITTEN_ROW["answers"][0]] * 30)
+    zero = hashlib.sha256(b"").hexdigest()
+    assert _written(answers=[{**WRITTEN_ROW["answers"][0], "sha256": zero}] * 2)
+
+
+def test_every_record_of_a_name_that_appears_twice_in_a_file_is_left_out():
+    sec = txt_origin(RATES, b"x")
+    other = txt_origin("SEC z.txt", b"z")
+    both = {"schema": "public-sources/2", "files": [WRITTEN_ROW, {**sec.as_json(), "kind": "sec"}]}
+    assert public_origin.loads(json.dumps(both).encode()) == []
+    both["files"].append({**other.as_json(), "kind": "sec"})
+    assert public_origin.loads(json.dumps(both).encode()) == [other]
+
+
+@pytest.mark.parametrize("run_id", ["run-1.json", "a.json"])
+def test_a_run_id_ending_json_has_no_record_file_or_answers_folder(tmp_path, run_id):
+    for path in (public_origin.run_file, public_origin.answers_folder):
+        with pytest.raises(ValueError, match="not a run id"):
+            path(tmp_path, run_id)
+    assert (
+        public_origin.answers_folder(tmp_path, "run-1")
+        == tmp_path / "public_sources" / "run-1" / "answers"
+    )
+
+
+def _refused(check, *args):
+    with pytest.raises(submissions.Refused) as refused:
+        check(*args)
+    return str(refused.value)
+
+
+def test_the_written_file_refusals_have_the_exact_texts(tmp_path):
+    other_as_of, no_answers = (
+        submissions.refuse_written_for_other_as_of,
+        submissions.refuse_written_answers_missing,
+    )
+    files = _folder_with_rates(tmp_path, answers=False)  # the as-of check ignores the answers
+    assert _refused(other_as_of, files, "2026-11-20") == OTHER_AS_OF
+    other_as_of(files, "2026-12-01")
+    kept = f"Kept answers missing: {RATES}"
+    assert _refused(no_answers, files) == f"{kept}. Remove it and add it again."
+    later = _written(name="Reference rates 2026-12-05.md", as_of="2026-12-05")
+    (files / later.name).write_bytes((MARKET / RATES).read_bytes())
+    (tmp_path / public_origin.SUBMISSION_FILE).write_bytes(public_origin.dumps([_written(), later]))
+    assert _refused(other_as_of, files, "2026-11-20") == (
+        "Written for another as-of date: Reference rates 2026-12-01.md (as of 2026-12-01); "
+        "Reference rates 2026-12-05.md (as of 2026-12-05). "
+        "Remove them and add them again for 2026-11-20."
+    )
+    assert _refused(no_answers, files) == (f"{kept}; {later.name}. Remove them and add them again.")
+    ok = _folder_with_rates(tmp_path / "ok")
+    no_answers(ok)
+    assert public_origin.submission_answers(ok) == tmp_path / "ok" / "public_sources_answers"
+    assert [w.name for w in public_origin.submission_records(ok)] == [RATES]
+
+
+def _rates_draft(box):
+    sid = new_submission(box)
+    body = (MARKET / RATES).read_bytes()
+    submissions.add_file(box.layout, sid, RATES, io.BytesIO(body), len(body))
+    return sid
+
+
+def _rates_submission(box):
+    """The fixture rate file with its record and answers, through the start page's writer."""
+    sid = _rates_draft(box)
+    public_sources.record(box.layout, sid, _written(), _fixture_answers())
+    return sid
+
+
+def _earlier_run(box, run_id="run-e"):
+    """A submitted run whose kept records are the rate file's and its answers."""
+    sealed = submissions.seal(box.layout, _rates_submission(box))
+    with public_sources.kept_for_run(box.layout, run_id, sealed, "2026-12-01"):
+        pass
+    sealed.rename(box.layout.drops / run_id)
+
+
+def test_submit_keeps_each_answers_bytes_beside_the_run_and_a_resume_copies_them_exactly(box):
+    layout = box.layout
+    sealed = submissions.seal(layout, _rates_submission(box))
+    assert not any(p.name in ANSWER_SHAS.values() for p in sealed.rglob("*"))
+    with (
+        pytest.raises(RuntimeError),
+        public_sources.kept_for_run(layout, "run-f", sealed, "2026-12-01"),
+    ):
+        raise RuntimeError("the record could not be saved")  # a failed Submit removes both
+    assert not (layout.engine / "public_sources" / "run-f").exists()
+    assert not public_origin.run_file(layout.engine, "run-f").exists()
+    with public_sources.kept_for_run(layout, "run-w", sealed, "2026-12-01"):
+        pass
+    kept = public_origin.answers_folder(layout.engine, "run-w")
+    assert kept == layout.engine / "public_sources" / "run-w" / "answers"
+    assert {p.name: p.read_bytes() for p in kept.iterdir()} == _fixture_answers()
+    assert not [p for p in (layout.engine / "drops").rglob("*") if p.name in ANSWER_SHAS.values()]
+    sealed.rename(layout.drops / "run-w")
+    public_origin.copy_run(layout.engine, "run-w", "run-x")
+    copied = public_origin.answers_folder(layout.engine, "run-x")
+    assert {p.name: p.read_bytes() for p in copied.iterdir()} == _fixture_answers()
+    run_w = public_origin.run_file(layout.engine, "run-w")
+    assert public_origin.run_file(layout.engine, "run-x").read_bytes() == run_w.read_bytes()
+    (layout.drops / "run-x").mkdir()
+    (layout.drops / "run-x" / RATES).write_bytes((MARKET / RATES).read_bytes())
+    assert public_origin.read_run(layout.engine, "run-x") == [_written()]
+    (copied / ANSWER_SHAS[ECB]).write_bytes(b"x")
+    assert public_origin.read_run(layout.engine, "run-x") == []
+
+
+@pytest.mark.parametrize("damage", ["changed", "link"])
+def test_answers_that_are_changed_or_linked_are_not_held_and_the_keeping_refuses(box, damage):
+    sealed = submissions.seal(box.layout, _rates_submission(box))
+    answer = public_origin.submission_answers(sealed) / ANSWER_SHAS[NYFED]
+    answer.unlink()
+    if damage == "changed":
+        answer.write_bytes(b"changed")
+    else:
+        answer.symlink_to(MARKET / ANSWER_FILES[NYFED])  # the right bytes, through a link
+    assert public_origin.submission_records(sealed) == []
+    with (
+        pytest.raises(submissions.Refused, match="Kept answers missing"),
+        public_sources.kept_for_run(box.layout, "run-m", sealed, "2026-12-01"),
+    ):
+        pass
+    assert not (box.layout.engine / "public_sources").exists()
+
+
+@pytest.mark.parametrize("case", ["wrong hash", "malformed", "no answers", "extra answer"])
+def test_the_writer_refuses_a_record_its_answers_do_not_back_and_takes_the_file_with_it(box, case):
+    sid, record, answers = _rates_draft(box), _written(), _fixture_answers()
+    if case == "wrong hash":
+        answers[ANSWER_SHAS[NYFED]] = b"other"
+    elif case == "malformed":
+        record = replace(record, provider="GLEIF")  # the rates hosts under GLEIF
+    elif case == "no answers":
+        answers = {}
+    else:
+        answers[hashlib.sha256(b"x").hexdigest()] = b"x"
+    with pytest.raises(submissions.Refused, match="origin could not be kept"):
+        public_sources.record(box.layout, sid, record, answers)
+    files = submissions.files_folder(box.layout, sid)
+    assert not (files / RATES).exists()
+    assert public_origin.read_file(files.parent / public_sources.MANIFEST) == []
+
+
+def test_the_writer_still_records_when_the_submission_is_sealed_after_the_file_was_added(box):
+    sid = new_submission(box)
+    stored = submissions.add_file(box.layout, sid, "SEC x.txt", io.BytesIO(b"x"), 1)
+    sealed = submissions.seal(box.layout, sid)
+    public_sources.record(box.layout, sid, txt_origin(stored, b"x"))
+    assert public_origin.read_file(sealed.parent / public_sources.MANIFEST) == [
+        txt_origin(stored, b"x")
+    ]
+
+
+def _manifest_write_fails(monkeypatch):
+    real = public_origin.write_atomic
+
+    def failing(path, data):
+        if path.name == public_sources.MANIFEST:
+            raise OSError("disk full")
+        real(path, data)
+
+    monkeypatch.setattr(public_origin, "write_atomic", failing)
+
+
+def test_a_failed_record_on_a_sealed_submission_takes_the_file_and_its_answers_with_it(
+    box, monkeypatch
+):
+    """/code-review G2: sealed after the file was added, the manifest write fails."""
+    sid = _rates_draft(box)
+    sealed = submissions.seal(box.layout, sid)
+    _manifest_write_fails(monkeypatch)
+    with pytest.raises(submissions.Refused) as refused:
+        public_sources.record(box.layout, sid, _written(), _fixture_answers())
+    assert str(refused.value) == "The file was fetched but its origin could not be kept; try again."
+    assert not (sealed / RATES).exists()
+    assert not list(public_origin.submission_answers(sealed).iterdir())
+
+
+def test_a_failed_record_keeps_an_answer_another_held_record_lists(box, monkeypatch):
+    sid = _rates_submission(box)  # the held record lists all three answers
+    other = _written(name="Other rates.md")
+    submissions.add_file(box.layout, sid, "Other rates.md", io.BytesIO(b"o"), 1)
+    _manifest_write_fails(monkeypatch)
+    with pytest.raises(submissions.Refused, match="origin could not be kept"):
+        public_sources.record(box.layout, sid, other, _fixture_answers())
+    kept = public_origin.submission_answers(submissions.files_folder(box.layout, sid))
+    assert {p.name for p in kept.iterdir()} == set(ANSWER_SHAS.values())
+
+
+def test_a_record_whose_name_is_not_text_is_refused_not_a_type_error(box):
+    sid = _rates_draft(box)
+    with pytest.raises(submissions.Refused, match="origin could not be kept"):
+        public_sources.record(box.layout, sid, replace(_written(), name=b"x"), _fixture_answers())
+
+
+@pytest.mark.parametrize(
+    "damage",
+    ["missing", "changed", "link", "record link", "answers link", "run folder link", "target link"],
+)
+def test_a_copy_is_refused_when_an_earlier_answer_or_record_is_missing_changed_or_linked(
+    tmp_path, damage
+):
+    earlier = public_origin.answers_folder(tmp_path, "run-1")
+    earlier.mkdir(parents=True)
+    for sha, body in _fixture_answers().items():
+        (earlier / sha).write_bytes(body)
+    run = public_origin.run_file(tmp_path, "run-1")
+    run.write_bytes(public_origin.dumps([_written()]))
+    victim, real = earlier / ANSWER_SHAS[ECB], tmp_path / "real"
+    (tmp_path / "away").mkdir()
+    if damage in ("missing", "changed", "link"):
+        victim.unlink()
+    if damage == "changed":
+        victim.write_bytes(b"changed")
+    if damage == "link":
+        victim.symlink_to(MARKET / ANSWER_FILES[ECB])
+    if damage == "record link":
+        run.rename(real)
+        run.symlink_to(real)
+    if damage == "answers link":
+        earlier.rename(real)
+        earlier.symlink_to(real)
+    if damage == "run folder link":
+        earlier.parent.rename(real)
+        earlier.parent.symlink_to(real)
+    if damage == "target link":
+        (tmp_path / "public_sources" / "run-2").symlink_to(tmp_path / "away")
+    with pytest.raises(OSError, match="missing or changed|link"):
+        public_origin.copy_run(tmp_path, "run-1", "run-2")
+    assert not public_origin.run_file(tmp_path, "run-2").exists()
+    assert list((tmp_path / "away").iterdir()) == []  # nothing written through a link
+
+
+@pytest.mark.parametrize("where", ["record", "carried", "kept_for_run"])
+def test_a_linked_folder_is_never_written_through(box, tmp_path, caplog, where):
+    layout, away = box.layout, tmp_path / "away"
+    away.mkdir()
+    sid = _rates_draft(box) if where == "record" else new_submission(box)
+    if where != "record":
+        _earlier_run(box)
+    answers = submissions.files_folder(layout, sid).parent / public_origin.SUBMISSION_ANSWERS
+    if where == "record":
+        answers.symlink_to(away)
+        with pytest.raises(submissions.Refused):
+            public_sources.record(layout, sid, _written(), _fixture_answers())
+    if where == "carried":
+        answers.symlink_to(away)
+        submissions.carry(layout, sid, layout.drops / "run-e", [])
+        public_sources.carried(layout, sid, "run-e")
+        assert public_origin.read_file(answers.parent / public_sources.MANIFEST) == []
+        assert "is a link" in caplog.text
+    if where == "kept_for_run":
+        (layout.engine / "public_sources" / "run-k").symlink_to(away)
+        sealed = submissions.seal(layout, _rates_submission(box))
+        with (
+            pytest.raises(OSError, match="link"),
+            public_sources.kept_for_run(layout, "run-k", sealed, "2026-12-01"),
+        ):
+            pass
+    assert list(away.iterdir()) == []
+
+
+def test_a_carry_brings_the_answers_and_leaves_out_a_record_whose_answer_is_lost(
+    box, caplog, monkeypatch
+):
+    layout = box.layout
+    _earlier_run(box)
+    later, third = new_submission(box), new_submission(box)
+    for sid in (later, third):
+        submissions.carry(layout, sid, layout.drops / "run-e", [])
+    public_sources.carried(layout, later, "run-e")
+    files = submissions.files_folder(layout, later)
+    assert [w.name for w in public_origin.submission_records(files)] == [RATES]
+    assert {p.name: p.read_bytes() for p in public_origin.submission_answers(files).iterdir()} == (
+        _fixture_answers()
+    )
+    assert public_sources.listed(layout, later) == []  # the SEC list is SEC records only
+    monkeypatch.setattr(public_origin, "read_verified", lambda path, sha: None)  # lost since read
+    public_sources.carried(layout, third, "run-e")
+    manifest = submissions.files_folder(layout, third).parent / public_sources.MANIFEST
+    assert public_origin.read_file(manifest) == []
+    assert "missing or changed" in caplog.text
+
+
+def test_a_v1_file_that_gains_nothing_from_a_carry_is_not_rewritten(box):
+    layout, body = box.layout, b"sec body\n"
+    origin = txt_origin("SEC x.txt", body)
+    (layout.drops / "run-e").mkdir(parents=True)
+    (layout.drops / "run-e" / "SEC x.txt").write_bytes(body)
+    kept = public_origin.run_file(layout.engine, "run-e")
+    kept.parent.mkdir(parents=True)
+    kept.write_bytes(public_origin.dumps([origin]))
+    sid = new_submission(box)
+    submissions.add_file(layout, sid, "SEC x.txt", io.BytesIO(body), len(body))
+    manifest = submissions.files_folder(layout, sid).parent / public_sources.MANIFEST
+    v1 = json.dumps({"schema": "public-sources/1", "files": [origin.as_json()]}).encode()
+    manifest.write_bytes(v1)
+    public_sources.carried(layout, sid, "run-e")
+    assert manifest.read_bytes() == v1
+
+
+def test_a_failed_cleanup_is_logged_and_the_original_failure_is_raised(box, caplog):
+    sealed = submissions.seal(box.layout, _rates_submission(box))
+    with (
+        mock.patch("shutil.rmtree", side_effect=OSError("busy")),
+        pytest.raises(RuntimeError, match="body"),
+        public_sources.kept_for_run(box.layout, "run-b", sealed, "2026-12-01"),
+    ):
+        raise RuntimeError("body")
+    assert "busy" in caplog.text
+
+
+def _served_draft(served, *, record):
+    sid = served.call("POST", "/api/submissions").json()["id"]
+    body = (MARKET / RATES).read_bytes()
+    submissions.add_file(served.watcher.layout, sid, RATES, io.BytesIO(body), len(body))
+    if record:
+        public_sources.record(served.watcher.layout, sid, _written(), _fixture_answers())
+    return sid
+
+
+def _approved(served, sid, as_of):
+    """The summary's reply for the draft, as the body Submit takes (its digest and the answers)."""
+    answers = answers_as_of(as_of)
+    summary = served.call("POST", f"/api/submissions/{sid}/summary", answers).json()
+    return {"answers": answers, "digest": summary.get("digest"), "error": summary["error"]}
+
+
+@pytest.mark.parametrize(
+    ("as_of", "damage", "expected"),
+    [
+        ("2026-11-20", False, OTHER_AS_OF),
+        ("2026-12-01", True, f"Kept answers missing: {RATES}. Remove it and add it again."),
+    ],
+)
+def test_the_summary_refuses_a_written_file_for_another_date_or_without_its_answers(
+    served, as_of, damage, expected
+):
+    sid = _served_draft(served, record=True)
+    if damage:
+        kept = public_origin.submission_answers(
+            submissions.files_folder(served.watcher.layout, sid)
+        )
+        shutil.rmtree(kept)
+    assert _approved(served, sid, as_of) == {
+        "answers": answers_as_of(as_of),
+        "digest": None,
+        "error": expected,
+    }
+
+
+def test_submit_refuses_a_written_file_carried_in_for_another_date_after_the_summary(served):
+    """Adversarial review M1: the draft is as of 2026-11-20; a carry after its summary adds the
+    rates record for 2026-12-01; Submit with that summary's digest is refused and keeps nothing."""
+    first = _served_draft(served, record=True)
+    sent = _approved(served, first, "2026-12-01")
+    run_a = served.call("POST", f"/api/submissions/{first}/submit", sent).json()["run"]
+    draft = _served_draft(served, record=False)
+    sent = _approved(served, draft, "2026-11-20")
+    assert sent["error"] == "" and sent["digest"], sent
+    assert served.call("POST", f"/api/submissions/{draft}/carry", {"run": run_a}).status == 200
+    kept = served.root / "_engine" / "public_sources"
+    before = {p.name for p in kept.iterdir()}
+    refused = served.call("POST", f"/api/submissions/{draft}/submit", sent)
+    assert refused.status == 400 and OTHER_AS_OF in refused.body.decode(), refused.body
+    assert {p.name for p in kept.iterdir()} == before
+
+
+def test_submit_refuses_a_carry_that_lands_between_its_recheck_and_the_keeping(served, monkeypatch):
+    """Review R1: the carry's record lands after Submit's first check and before the run's
+    records are kept; the keeping itself refuses it (answer key 4's text) and keeps nothing."""
+    layout = served.watcher.layout
+    first = _served_draft(served, record=True)
+    sent = _approved(served, first, "2026-12-01")
+    run_a = served.call("POST", f"/api/submissions/{first}/submit", sent).json()["run"]
+    draft = _served_draft(served, record=False)
+    sent = _approved(served, draft, "2026-11-20")
+    assert sent["error"] == "" and sent["digest"], sent
+    submissions.carry(layout, draft, layout.drops / run_a, [])
+    real = public_sources.kept_for_run
+
+    def late(lay, run_id, sealed, as_of):
+        public_sources.carried(lay, draft, run_a)  # the carry request's second half, now
+        return real(lay, run_id, sealed, as_of)
+
+    monkeypatch.setattr(public_sources, "kept_for_run", late)
+    kept = served.root / "_engine" / "public_sources"
+    before = {p.name for p in kept.iterdir()}
+    refused = served.call("POST", f"/api/submissions/{draft}/submit", sent)
+    assert refused.status == 400 and json.loads(refused.body)["error"] == OTHER_AS_OF, refused.body
+    assert {p.name for p in kept.iterdir()} == before
+
+
+def test_a_carry_that_cannot_bring_a_written_files_record_leaves_the_file_out_too(served, caplog):
+    """/code-review G1: run A lost one of its kept answers; a carry into a draft dated 2026-11-20
+    must not leave the rates file in the draft without its record, nor report it as carried."""
+    layout = served.watcher.layout
+    first = _served_draft(served, record=True)
+    run_a = served.call(
+        "POST", f"/api/submissions/{first}/submit", _approved(served, first, "2026-12-01")
+    ).json()["run"]
+    (public_origin.answers_folder(layout.engine, run_a) / ANSWER_SHAS[ECB]).unlink()
+    draft = _served_draft(served, record=False)
+    submissions.remove_file(layout, draft, RATES)
+    reply = served.call("POST", f"/api/submissions/{draft}/carry", {"run": run_a}).json()
+    files = submissions.files_folder(layout, draft)
+    assert not (files / RATES).exists()
+    assert public_origin.read_file(files.parent / public_sources.MANIFEST) == []
+    assert RATES not in reply["carried"] + reply["kept"]
+    assert RATES in caplog.text and "not carried" in caplog.text
+    summary = _approved(served, draft, "2026-11-20")
+    assert OTHER_AS_OF not in summary["error"] and RATES not in summary["error"]
+
+
+def test_a_run_folder_that_is_a_link_gives_no_written_record(tmp_path):
+    real = tmp_path / "elsewhere"
+    (real / "answers").mkdir(parents=True)
+    for sha, body in _fixture_answers().items():
+        (real / "answers" / sha).write_bytes(body)
+    (tmp_path / "public_sources").mkdir()
+    (tmp_path / "public_sources" / "run-1").symlink_to(real)
+    public_origin.run_file(tmp_path, "run-1").write_bytes(public_origin.dumps([_written()]))
+    (tmp_path / "drops" / "run-1").mkdir(parents=True)
+    (tmp_path / "drops" / "run-1" / RATES).write_bytes((MARKET / RATES).read_bytes())
+    assert public_origin.read_run(tmp_path, "run-1") == []
+
+
+def test_a_written_file_has_its_origin_on_evidence_only_while_its_bytes_are_held(tmp_path):
+    drop = tmp_path / "drops" / "run-w"
+    drop.mkdir(parents=True)
+    (drop / RATES).write_bytes((MARKET / RATES).read_bytes())
+    public_origin.run_file(tmp_path, "run-w").parent.mkdir(parents=True)
+    public_origin.run_file(tmp_path, "run-w").write_bytes(public_origin.dumps([_written()]))
+    kept = public_origin.answers_folder(tmp_path, "run-w")
+    kept.mkdir(parents=True)
+    for sha, body in _fixture_answers().items():
+        (kept / sha).write_bytes(body)
+    pinned = {RATES: {"sha256": RATES_SHA}}
+    assert fetched_origins(tmp_path, "run-w", pinned) == {
+        RATES: {
+            "kind": "written",
+            "sha256": RATES_SHA,
+            "provider": "Reference rates",
+            "asOf": "2026-12-01",
+            "title": "Reference rates for a run as of 2026-12-01",
+            "fetchedAt": "2026-12-02T04:00:00Z",
+            "answers": [
+                {"url": u, "sha256": ANSWER_SHAS[u], "fetchedAt": "2026-12-02T04:00:00Z"}
+                for u in (NYFED, ECB, BOE)
+            ],
+        }
+    }
+    assert fetched_origins(tmp_path, "run-w", {}) == {}  # not pinned: no origin
+    (drop / RATES).write_bytes(b"changed")
+    assert fetched_origins(tmp_path, "run-w", pinned) == {}
+
+
+def _plan(old_id: str) -> Any:
+    return SimpleNamespace(source_record=SimpleNamespace(id=old_id), reference_portfolio_files=())
+
+
+@pytest.mark.parametrize("old_id, new_id", [("run-e", "run-n.json"), ("run-o.json", "run-n")])
+def test_a_resume_whose_run_id_the_records_cannot_name_is_refused_before_anything_is_staged(
+    box, old_id, new_id
+):
+    with pytest.raises(submissions.Refused, match="unknown run"):
+        submissions.stage_resume_files(box.layout, _plan(old_id), new_id)
+    assert not list(box.layout.drops.glob("*")) and not list(box.layout.runs.glob("*"))
+
+
+@pytest.mark.parametrize("where", ["resume", "kept_for_run"])
+def test_the_records_folder_itself_being_a_link_is_refused_and_nothing_is_written_through(
+    box, tmp_path, where
+):
+    away = tmp_path / "away"
+    away.mkdir()
+    (box.layout.engine / public_origin.FOLDER).symlink_to(away)
+    if where == "resume":
+        with pytest.raises(submissions.Refused, match="symbolic link"):
+            submissions.stage_resume_files(box.layout, _plan("run-e"), "run-n")
+    else:
+        sealed = submissions.seal(box.layout, _rates_submission(box))
+        with (
+            pytest.raises(OSError, match="link"),
+            public_sources.kept_for_run(box.layout, "run-k", sealed, "2026-12-01"),
+        ):
+            pass
+    assert list(away.iterdir()) == []
+
+
+def test_a_record_with_a_field_of_the_wrong_type_takes_the_file_with_it(box):
+    sid = _rates_draft(box)
+    with pytest.raises(submissions.Refused, match="origin could not be kept"):
+        public_sources.record(
+            box.layout, sid, replace(_written(), title=b"bytes"), _fixture_answers()
+        )
+    assert not (submissions.files_folder(box.layout, sid) / RATES).exists()
+
+
+@pytest.mark.parametrize("taken", ["folder", "file"])
+def test_a_resume_never_touches_records_already_kept_under_its_new_id(box, taken):
+    kept = box.layout.engine / public_origin.FOLDER
+    (kept / "run-n").mkdir(parents=True)
+    (kept / "run-n" / "x").write_bytes(b"mine")
+    if taken == "file":
+        (kept / "run-n.json").write_bytes(b"mine")
+    with pytest.raises(submissions.Refused, match="already exists"):
+        submissions.stage_resume_files(box.layout, _plan("run-e"), "run-n")
+    assert (kept / "run-n" / "x").read_bytes() == b"mine"
+    assert taken != "file" or (kept / "run-n.json").read_bytes() == b"mine"
+
+
+@pytest.mark.parametrize("taken", ["folder", "file"])
+def test_keeping_for_a_run_that_already_has_records_refuses_and_removes_nothing(box, taken):
+    layout = box.layout
+    sealed = submissions.seal(layout, _rates_submission(box))
+    kept = layout.engine / public_origin.FOLDER
+    kept.mkdir(parents=True)
+    mine = kept / "run-k" if taken == "folder" else kept / "run-k.json"
+    if taken == "folder":
+        mine.mkdir()
+        mine = mine / "x"
+    mine.write_bytes(b"mine")
+    with (
+        pytest.raises(OSError, match="already has kept records"),
+        public_sources.kept_for_run(layout, "run-k", sealed, "2026-12-01"),
+    ):
+        pass
+    assert mine.read_bytes() == b"mine"

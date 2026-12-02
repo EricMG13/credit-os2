@@ -555,7 +555,10 @@ class Handler(http_base.Handler):
             if folder is None:
                 raise submissions.Refused(_NO_FILES)
             copied = submissions.carry(self._layout, sid, folder, leave_out)
-            public_sources.carried(self._layout, sid, run)
+            removed = public_sources.carried(self._layout, sid, run, copied["carried"])
+            if removed:  # a written file left without its record is neither carried nor kept
+                for key in ("carried", "kept"):
+                    copied[key] = [name for name in copied[key] if name not in removed]
             return copied
 
         raise Reply(200, self._guarded(copy))

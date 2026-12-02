@@ -382,6 +382,9 @@ def test_propose_stores_the_market_source_with_the_default_series(db):
         "DGS2",
         "DGS10",
         "SOFR",
+        "ECB:EST/B.EU000A2X2A25.WT",
+        "ECB:YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_10Y",
+        "BOE:IUDSOIA",
     ]
     assert (
         market.series(db)[3].title
