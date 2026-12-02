@@ -1,0 +1,18 @@
+"""q4do: valuation_basis._chosen spells an unroundable multiple with str(value) in the gap reason ("5E+30"),
+while the sibling display helpers _one_dp/_shown_two_dp spell the same too-large case with format(value, "f").
+code-only (two code paths in one module disagree; prose should not carry exponent notation).
+Offline, deterministic. Exit 1 while the reason carries exponent notation.
+"""
+import re
+import sys
+from decimal import Decimal as D
+
+from deploy_workflow.owners import valuation_basis as vb
+
+sel = vb._chosen("auto", "public_comps", D("5E+30"), "r", D("10"))
+print("reason:", sel.reason)
+print("sibling display:", vb._shown_two_dp(D("5E+30")))
+if re.search(r"\dE[+-]\d", sel.reason):
+    print("FAIL: exponent notation in the reader-facing reason")
+    sys.exit(1)
+print("ok")

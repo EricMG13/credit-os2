@@ -1,0 +1,38 @@
+"""q4do: cp2d stores an analyst minimum cash typed "1E+1" (or "10.00") as the cell amount in that typed form.
+cp2e (_exact) and cpl10 (_plain) store the plain no-exponent form; cp2d._num only unsigns zero (cp2d.py:1197).
+Same family as P03-Q-020 (cp2a exponent form) but a different module and line. code-only (internal inconsistency).
+Offline, deterministic. Exit 1 while a cell amount is in exponent form.
+"""
+import sys
+from datetime import date
+from decimal import Decimal as D
+
+from deploy_workflow.owners import cp2d
+
+names = list(cp2d.Operands.__dataclass_fields__)
+vals = {n: None for n in names}
+for n, v in dict(cash_bs="100.10", cfo="-50.0", investing="0", financing="0", net_debt_issuance="0",
+                 rcf_commitment="0", rcf_drawn="0", total_debt_bs="300", opening_cash="1", fx_effect="0",
+                 closing_cash="1").items():
+    vals[n] = cp2d.Operand("known", D(v), "P", None)
+vals["facilities"] = ()
+o = cp2d.Operands(**vals)
+sub = cp2d.LiquidityBridgeSubmission(
+    horizon_months=12,
+    minimum_cash=cp2d.MinimumCash(amount=D("1E+1"), rationale="r", basis_refs=()),
+    minimum_cash_absence=None,
+    assessments=tuple(cp2d.Assessment(section=s, category="Analyst Interpretation", text="t",
+                                      credit_implication="c", basis_refs=(), limitation=None)
+                      for s in cp2d.SECTIONS))
+r = cp2d._computed(cp2d.Cp2dInputs(o, date(2026, 1, 1), sub, frozenset(), frozenset()))
+bad = []
+for t in r.tables:
+    for row in t.rows:
+        for c in row.cells:
+            if c.amount is not None and "E" in str(c.amount).upper():
+                bad.append((t.table_id, row.label, str(c.amount), c.shown))
+for b in bad:
+    print("exponent-form cell amount:", b)
+if bad:
+    sys.exit(1)
+print("ok")

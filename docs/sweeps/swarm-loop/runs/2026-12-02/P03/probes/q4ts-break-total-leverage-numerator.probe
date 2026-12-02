@@ -1,0 +1,66 @@
+"""q4ts probe: mutant survives every existing test that exercises the module.
+
+Mutant (break-total-leverage-numerator) in src/deploy_workflow/owners/cp2a.py:
+  - 'None if d is None or d <= 0 else (lvl * e - d, lvl * e, CONTEXT.divide(d, lvl))'
+  + 'None if d is None or d <= 0 else (lvl * e + d, lvl * e, CONTEXT.divide(d, lvl))'
+Oracle: docs/sweeps/swarm-loop/runs/2026-12-02/P03/features.csv F15 (decline for total leverage = (level x EBITDA - debt)/(level x EBITDA)), restating cp-2a-downside-pathway SKILL.md
+Consequence: break-point decline for a total-leverage watch level is computed with debt added instead of subtracted
+Runs the section's sweep tests (tests/test_sweep_p03_*.py) plus the existing tests that import or
+launch the module against a scratch copy of src/ with the one mutation. Exit 1 = mutant survived
+(no test fails); exit 0 = a test kills it; exit 2 = inconclusive.
+Q4TS_EXTRA (optional, whitespace separated paths) adds test files, used only to show the probe flips.
+"""
+import os, pathlib, shutil, subprocess, sys, tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[7]
+assert (ROOT / "pyproject.toml").exists(), ROOT
+MODULE, OLD, NEW = 'cp2a', 'None if d is None or d <= 0 else (lvl * e - d, lvl * e, CONTEXT.divide(d, lvl))', 'None if d is None or d <= 0 else (lvl * e + d, lvl * e, CONTEXT.divide(d, lvl))'
+EXISTING = ['tests/test_downside_follows_forward_model.py', 'tests/test_cp1c_outlier.py', 'tests/test_credit_os_catalogue.py', 'tests/test_cpos_launch.py']
+
+def trial(mutate, files):
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = pathlib.Path(tmp)
+        for entry in ROOT.iterdir():  # the repo layout (docs/, cases/, ...) the code reads from REPO
+            if entry.name not in ("src", ".git", ".venv", "__pycache__"):
+                (tmp / entry.name).symlink_to(entry)
+        src = tmp / "src"
+        shutil.copytree(ROOT / "src", src, ignore=shutil.ignore_patterns("__pycache__"))
+        target = src / "deploy_workflow" / "owners" / (MODULE + ".py")
+        text = target.read_text()
+        if text.count(OLD) != 1:
+            print("inconclusive: mutation anchor found", text.count(OLD), "times")
+            sys.exit(2)
+        if mutate:
+            target.write_text(text.replace(OLD, NEW))
+        env = dict(os.environ, PYTHONPATH=str(src))
+        chk = subprocess.run(
+            [sys.executable, "-c", "import deploy_workflow.owners.cp2a as m;print(m.__file__)"],
+            cwd=ROOT, env=env, capture_output=True, text=True,
+        )
+        if str(src) not in chk.stdout:
+            print("inconclusive: scratch copy not imported:", chk.stdout, chk.stderr[-300:])
+            sys.exit(2)
+        run = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+             "-m", "not live and not browser and not slow", *files],
+            cwd=ROOT, env=env, capture_output=True, text=True, timeout=280,
+        )
+        return run
+
+sweep = sorted(str(p) for p in (ROOT / "tests").glob("test_sweep_p03_*.py"))
+extra = os.environ.get("Q4TS_EXTRA", "").split()
+files = [str(ROOT / t) for t in EXISTING] + sweep + extra
+control = trial(False, [str(ROOT / t) for t in EXISTING])
+if control.returncode != 0:
+    print("inconclusive: unmutated control fails:", control.stdout[-500:])
+    sys.exit(2)
+run = trial(True, files)
+print(run.stdout[-int(os.environ.get("Q4TS_TAIL", "500")):])
+if run.returncode == 0:
+    print("MUTANT SURVIVED: break-point decline for a total-leverage watch level is computed with debt added instead of subtracted")
+    sys.exit(1)
+if run.returncode == 1:
+    print("mutant killed by a test")
+    sys.exit(0)
+print("inconclusive, pytest exit", run.returncode, run.stderr[-300:])
+sys.exit(2)

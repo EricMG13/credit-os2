@@ -1,0 +1,22 @@
+"""q4do: cpl10.screen_topic stores the exact change with Decimal's trailing zeros ("16.50") while its own
+percentage and the module's read view (cpl10._plain_text) store the canonical no-trailing-zero form ("16.5").
+code-only: _plain's docstring says it fixes "the stored form of the exact change", but it only handles zero and positive exponents.
+Offline, deterministic. Exit 1 while the change keeps a trailing zero.
+"""
+import sys
+from decimal import Decimal as D
+
+from deploy_workflow.owners import cpl10
+
+bad = []
+for start, close in (("1.00", "17.50"), ("10.0", "20.0"), ("0.10", "0.30")):
+    s = cpl10.screen_topic(start=D(start), close=D(close))
+    canonical = cpl10._plain_text(s.change)
+    stored = str(s.change)
+    print(f"start={start} close={close} stored change={stored!r} canonical={canonical!r} pct={str(s.pct)!r}")
+    if stored != canonical:
+        bad.append((start, close))
+if bad:
+    print("FAIL: change stored with trailing zeros for", bad)
+    sys.exit(1)
+print("ok")
