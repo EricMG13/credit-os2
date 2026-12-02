@@ -137,7 +137,7 @@ const follow = (read: Read) => followingKind(read, firstShown(read, PAGE), PAGE)
 
 export const foundationSlots: readonly ModuleSlot[] = [
   {
-    ...slotCaption("gauges", "Credit gauges", "metric"),
+    ...slotCaption("gauges", "Credit gauges", "table"), // G-6 gauges span the row
     // G-28: the page's one period control sits in its first card.
     read: follow(readGauges),
   },
