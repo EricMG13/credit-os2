@@ -10,6 +10,7 @@ import { build, fact } from "./replyFixture";
 
 // Typed CP-1 ids: TYPED_DIRECTION names (direction.ts:23-30) through the slug rule (direction.ts:36).
 const GROSS = "cp-1/coverage-data/gross-leverage"; // direction.ts:25
+const SECURED = "cp-1/coverage-data/secured-leverage"; // C-D5-1; no row in §1.9.2
 const NET_TYPED = "cp-1/coverage-data/net-leverage"; // direction.ts:24
 const COVER_TYPED = "cp-1/coverage-data/interest-cover"; // direction.ts:26
 const UNDRAWN_TYPED = "cp-1/coverage-data/undrawn-committed-facilities"; // direction.ts:27
@@ -116,6 +117,16 @@ describe("C-D5-2 L1 (B1a review): a written + on the prior does not turn the bad
   it("net leverage +3.00 to 2.25 gives better", () => {
     expect(deltaTone(NET_TYPED, delta(NET_TYPED, "net leverage", "x", "+3.00", "2.25"))).toBe(
       "better",
+    );
+  });
+});
+
+describe("S6-C1a PIN (C-D5-1): a secured-leverage delta is none", () => {
+  // PIN, not a red key: it passes today. TONE_KEY has no secured-leverage entry and §1.9.2's table has no secured row,
+  // so signal.ts:151-152 gives "none". No zero or negative endpoint.
+  it("secured leverage 2.00 to 1.50 gives none", () => {
+    expect(deltaTone(SECURED, delta(SECURED, "secured leverage", "x", "2.00", "1.50"))).toBe(
+      "none",
     );
   });
 });
