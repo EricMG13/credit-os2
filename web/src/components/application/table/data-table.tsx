@@ -76,7 +76,11 @@ export interface DataTableProps<Row> {
 
 const ROW_HEIGHT = { 40: "h-10", 36: "h-9", 32: "h-8" } as const;
 
-/** Vertical padding inside each row height: 36 px leaves room for a 32 px control, 32 px for text. */
+/**
+ * Cell padding class per row height. Inside the clean sheet, `clean-sheet.css` sets
+ * `padding-block: 0` on any cell without `py-1`, so a 36 cell gets 0 px there (the 36 comes from
+ * dropping `py-1`); `py-0.5`'s 2 px applies only outside `.cs-main` and in `.report-export-paper`.
+ */
 const CELL_PADDING = { 40: undefined, 36: "py-0.5", 32: "py-1" } as const;
 
 /** The `Table` wraps itself in an `overflow-x-auto` box; this table owns scrolling instead. */
