@@ -36,8 +36,8 @@ describe("Table on the kit page", () => {
     expect(within(region).getAllByRole("grid")).toHaveLength(2);
     const md = within(region).getByRole("grid", { name: "Modules, md rows" });
     const sm = within(region).getByRole("grid", { name: "Sources, sm rows" });
-    expect(within(md).getAllByRole("row")[1]).toHaveClass("h-18");
-    expect(within(sm).getAllByRole("row")[1]).toHaveClass("h-14");
+    expect(within(md).getAllByRole("row")[1]).toHaveClass("h-10"); // G-11: rows 40 px, compact 32 px (§1.7.6, §1.4)
+    expect(within(sm).getAllByRole("row")[1]).toHaveClass("h-8"); // G-11: rows 40 px, compact 32 px (§1.7.6, §1.4)
   });
 
   it("renders a null cell as n.a. and never as 0", () => {

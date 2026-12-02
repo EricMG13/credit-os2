@@ -33,8 +33,11 @@ from deploy_workflow.accounts import store as account_store
 from deploy_workflow.credit_os.handoff_fields import PLAIN_AMOUNT
 from deploy_workflow.signal import issuer_view, issuers
 from deploy_workflow.signal import store as signal_store
+from deploy_workflow.signal.store import StoreError
 
 from . import coverage_typed
+from .failure_streak import FailureStreak
+from .market import MarketStoreCorrupt
 from .screen_periods import change_label
 
 if TYPE_CHECKING:
@@ -495,20 +498,104 @@ def evaluate_all(
 ) -> int:
     """Evaluate every screen with a notification switched on; the notifications stored. Nothing
     when nothing is published (`reply` is None). `only_new` leaves a screen that has a baseline
-    as it is, state and `at` included."""
+    as it is, state and `at` included. A screen that fails is logged and skipped, as in
+    `_evaluate_pass`, which also reports whether any screen failed."""
+    return _evaluate_pass(store, reply, news, now, only_new, {})[0]
+
+
+def _evaluate_pass(  # noqa: PLR0913 - one shared pass, its streaks and its two modes
+    store: store_mod.Store,
+    reply: Mapping[str, Any] | None,
+    news: Mapping[str, Any] | None,
+    now: datetime,
+    only_new: bool,
+    streaks: dict[str, FailureStreak],
+    skipped: dict[str, str] | None = None,
+) -> tuple[int, bool]:
+    """The notifications stored, and whether any screen failed.
+
+    One screen's failure must not stop the others: an exception evaluating or storing a screen
+    is logged with the screen's id through that screen's own streak in `streaks` (data errors
+    at WARNING as `Evaluator._run` does, others at ERROR) and the loop goes on to the next
+    screen. That screen keeps its stored state. This is a documented, logged fail-open. A
+    screen's recovery is logged only when that screen itself was evaluated; a screen left alone
+    (`only_new` with a baseline) is neither failed nor recovered. `streaks` is pruned to the
+    screens listed now. A screen skipped for want of an input is logged once per reason in `skipped`
+    (logged again only when the reason changes or after the screen has evaluated), in full and
+    `only_new` passes alike."""
     if reply is None:
-        return 0
+        return 0, False
+    listed = store.to_evaluate()
+    told = {} if skipped is None else skipped  # each screen's last logged skip reason
+    listed_ids = {item["screen"]["id"] for item in listed}
+    for gone in set(streaks) - listed_ids:
+        del streaks[gone]
+    for gone in set(told) - listed_ids:
+        del told[gone]
     stored = 0
-    for item in store.to_evaluate():
+    failed = False
+    for item in listed:
         if only_new and item["baseline"] is not None:
             continue
-        found = evaluate(item["screen"], reply, news, item["baseline"], now)
-        if found is None:
-            continue
-        state, notes = found
-        if store.record_evaluation(item["screen"]["id"], item["revision"], state, notes, now):
-            stored += len(notes)
-    return stored
+        screen_id = item["screen"]["id"]
+        streak = streaks.setdefault(screen_id, FailureStreak(_LOGGER))
+        try:
+            found = evaluate(item["screen"], reply, news, item["baseline"], now)
+            if found is None:
+                _log_skip(screen_id, item["screen"], reply, news, told)
+            else:
+                told.pop(screen_id, None)
+                state, notes = found
+                if store.record_evaluation(screen_id, item["revision"], state, notes, now):
+                    stored += len(notes)
+                streak.succeeded(f"Screen {screen_id} evaluated again")
+        except Exception as error:  # noqa: BLE001 - one screen's failure is logged, the rest go on
+            failed = True
+            data = isinstance(error, (OSError, sqlite3.Error, ValueError))
+            level = logging.WARNING if data else logging.ERROR
+            streak.failed(error, f"Screen {screen_id} could not be evaluated", level=level)
+    return stored, failed
+
+
+def _log_skip(
+    screen_id: str,
+    screen: Mapping[str, Any],
+    reply: Mapping[str, Any],
+    news: Mapping[str, Any] | None,
+    told: dict[str, str] | None = None,
+) -> None:
+    """Log why `evaluate` left a screen alone: its market or Signal input is not available. A
+    skip is not a failure (no streak entry, the pass stays clean). WARNING when the market store
+    could not be read; INFO when an input is simply not there yet (no market read, no Signal
+    news). With `told` (screen id -> the last reason logged), a reason already logged for the
+    screen is not logged again."""
+    filters, notify = screen["filters"], screen["notify"]
+    reasons = []
+    level = logging.INFO
+    if _needs_market(filters) and _no_market(reply):
+        if reply.get("marketError"):
+            level = logging.WARNING
+            # A Signal outage also stops the market read (its identities need Signal): then the
+            # market store is not the cause, so the reason does not blame it.
+            reasons.append(
+                "it needs market data; market data could not be read"
+                if reply.get("newsError")
+                else "it needs market data; the market store could not be read"
+            )
+        else:
+            reasons.append("it needs market data; no market read is available")
+    if (filters["news7d"] or notify["news"]) and news is None:
+        if reply.get("newsError"):
+            level = logging.WARNING
+            reasons.append("it needs Signal news; the Signal store could not be read")
+        else:
+            reasons.append("it needs Signal news; none is available")
+    reason = "; ".join(reasons)
+    if told is not None:
+        if told.get(screen_id) == reason:
+            return
+        told[screen_id] = reason
+    _LOGGER.log(level, "Screen %s was not evaluated: %s.", screen_id, reason)
 
 
 class Evaluator:
@@ -528,33 +615,61 @@ class Evaluator:
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._worker: threading.Thread | None = None
+        self._failures = FailureStreak(_LOGGER)  # the loop's passes
+        self._screen_failures: dict[str, FailureStreak] = {}  # one per screen id
+        self._skips: dict[str, str] = {}  # each screen's last logged skip reason
 
     def tick(self) -> int:
-        """Evaluate when the fingerprint changed since the last pass; the notifications stored.
-        On an unchanged fingerprint, a screen with no baseline yet (new or edited) still gets
-        one, so the next input change is measured against its state when it was saved."""
+        """Evaluate when the fingerprint changed since the last clean pass; the notifications
+        stored. On an unchanged fingerprint, a screen with no baseline yet (new or edited) still
+        gets one, so the next input change is measured against its state when it was saved. A
+        pass in which any screen failed forgets the fingerprint, so the next tick runs the full
+        pass again, even if the inputs have reverted to those of the last clean pass (a screen
+        already evaluated at the same inputs stores nothing new); while a screen keeps failing
+        that costs one build per tick, and every other screen's baseline row is rewritten each tick
+        (no notification changes)."""
         with self._lock:
             fingerprint = self._probe()
             if fingerprint == self._seen:
                 if all(item["baseline"] is not None for item in self._store.to_evaluate()):
                     return 0
                 reply, news = self._build()
-                return evaluate_all(self._store, reply, news, self._clock(), only_new=True)
+                return _evaluate_pass(
+                    self._store,
+                    reply,
+                    news,
+                    self._clock(),
+                    True,
+                    self._screen_failures,
+                    self._skips,
+                )[0]
             reply, news = self._build()
-            stored = evaluate_all(self._store, reply, news, self._clock())
-            self._seen = fingerprint
+            stored, failed = _evaluate_pass(
+                self._store, reply, news, self._clock(), False, self._screen_failures, self._skips
+            )
+            self._seen = None if failed else fingerprint
             return stored
 
     def _run(self, period: float) -> None:
         while not self._stop.wait(period):
             try:
                 self.tick()
-            except (KeyError, TypeError):  # a programming error, not a data error
-                _LOGGER.exception("Screen notifications could not be evaluated.")
-            except (OSError, sqlite3.Error, ValueError):
+            except (KeyError, TypeError) as error:  # a programming error, not a data error
+                self._failures.failed(error, "Screen notifications could not be evaluated")
+            except (OSError, sqlite3.Error, ValueError) as error:
                 # Fails closed, logged: a pass that cannot read its inputs notifies nothing and
                 # is retried at the next tick; the baselines are untouched.
-                _LOGGER.warning("Screen notifications could not be evaluated.", exc_info=True)
+                self._failures.failed(
+                    error, "Screen notifications could not be evaluated", level=logging.WARNING
+                )
+            except Exception as error:  # noqa: BLE001 - the loop's documented, logged fail-open
+                # The loop's fail-open, logged: any other error (AttributeError, IndexError,
+                # decimal.InvalidOperation, ...) must not end the thread, or notifications stop
+                # for good. The pass is retried at the next tick; KeyboardInterrupt and
+                # SystemExit are not Exception and still end it.
+                self._failures.failed(error, "Screen notifications could not be evaluated")
+            else:
+                self._failures.succeeded("Screen notifications evaluated again")
 
     def start(self, period: float = 30.0) -> None:
         self._worker = threading.Thread(
@@ -600,10 +715,57 @@ class Sources:
 
 
 def inputs(sources: Sources) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """The coverage reply and the News by Library key, as a signed-in page reads them."""
-    news = signal_news(sources.signal_root, sources.library(), datetime.now(UTC))
+    """The coverage reply and the News by Library key, as a signed-in page reads them. When its
+    own Signal read fails, News is None and, if the reply is not None, `newsError`
+    (`coverage.NEWS_UNAVAILABLE`) is added to a copy of the reply; `_log_skip` relies on this for
+    its WARNING wording. The failure is logged through the desk's `news_failures` streak, or at
+    DEBUG with no desk."""
+    news: dict[str, Any] | None
+    news_unread = False
+    library = sources.library()
+    try:
+        news = signal_news(sources.signal_root, library, datetime.now(UTC))
+    except (sqlite3.Error, OSError, StoreError) as error:
+        news, news_unread = None, True
+        _news_unreadable(sources, error)
     reply = sources.coverage(sources.scope(), desk=sources.desk, signal_root=sources.signal_root)
+    if news_unread and reply is not None:
+        from . import coverage  # deferred: coverage imports this module
+
+        reply = {**reply, "newsError": coverage.NEWS_UNAVAILABLE}
     return reply, news
+
+
+def _news_unreadable(sources: Sources, error: BaseException) -> None:
+    """Log a Signal store that could not be read for the News (a documented fail-open: the pass
+    runs with no News and the screens that need it are skipped, stated). With a desk the failure
+    goes through the desk's `news_failures` streak, the one `coverage` uses, so a store that
+    keeps failing logs one traceback; without one (preview) it is logged at DEBUG."""
+    if sources.desk is None:
+        _LOGGER.debug("The Signal store could not be read for News: %r", error)
+        return
+    from . import coverage  # deferred: coverage imports this module
+
+    coverage._streak(sources.desk, "news_failures").failed(
+        error, "Screens: the Signal store could not be read for News"
+    )
+
+
+SIGNAL_UNREADABLE = "signal store unreadable"  # a stated fingerprint value: not None, not a count
+MARKET_UNREADABLE = "market store unreadable"  # a stated fingerprint value: not None, not a time
+
+
+def _market_read_at(sources: Sources) -> str | None:
+    """The market's last read time, or `MARKET_UNREADABLE` when the store cannot be read (the
+    errors `coverage._market` fail-opens on). The outage is then a fingerprint value, so the
+    pass still runs: screens needing no market data are evaluated, market ones are skipped, and
+    the fingerprint changes again on recovery. The failure itself is logged by the coverage
+    read the pass makes, once per failure streak."""
+    try:
+        return sources.read_at()
+    except (sqlite3.Error, OSError, StoreError, MarketStoreCorrupt) as error:
+        _LOGGER.debug("The market read time could not be read: %r", error)
+        return MARKET_UNREADABLE
 
 
 def probe(sources: Sources) -> str:
@@ -614,17 +776,23 @@ def probe(sources: Sources) -> str:
     published = [run["id"] for run in scope["catalogue"]["real"]] if scope else None
     raw = http_base.read_regular(sources.publication)
     digest = None if raw is None else hashlib.sha256(raw).hexdigest()
-    stories: int | None = None
+    stories: int | str | None = None
     links: list[Any] = []
     if sources.signal_root is not None and (sources.signal_root / "signal" / "signal.db").is_file():
-        with closing(signal_store.open_db(sources.signal_root)) as db:
-            stories = db.execute("SELECT MAX(id) FROM stories").fetchone()[0]
-            links = [dataclasses.astuple(one) for one in issuers.every(db)]
+        try:
+            with closing(signal_store.open_db(sources.signal_root)) as db:
+                stories = db.execute("SELECT MAX(id) FROM stories").fetchone()[0]
+                links = [dataclasses.astuple(one) for one in issuers.every(db)]
+        except (sqlite3.Error, OSError, StoreError) as error:
+            # Documented fail-open: the outage is a fingerprint value, so the pass still runs and
+            # recovery changes it. The pass's own read logs the failure once per streak.
+            _LOGGER.debug("The Signal store could not be read for the fingerprint: %r", error)
+            stories, links = SIGNAL_UNREADABLE, []
     library = [dataclasses.astuple(one) for one in sources.library()]
     return fingerprint(
         digest,
         published,
-        sources.read_at(),
+        _market_read_at(sources),
         stories,
         links=[links, library],
         hour=datetime.now(UTC).strftime("%Y%m%d%H"),

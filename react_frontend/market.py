@@ -21,6 +21,7 @@ from deploy_workflow.accounts import store as account_store
 from deploy_workflow.market_file import (
     MarketFileError,
     MarketIssuer,
+    REQUIRED_COLUMNS,
     MarketRow,
     match_market_rows,
     read_market_file,
@@ -116,17 +117,38 @@ def parse_options(value: object) -> Options:
     return Options(path, interval, enabled, {key: _band(key, bands[key]) for key in DEFAULT_BANDS})
 
 
+class MarketStoreCorrupt(Exception):
+    """A stored market row (options or retained read) is malformed. Any malformed part makes the
+    whole read an outage, never a partial one; the parse error is chained as the cause."""
+
+
 def _read_options(db: sqlite3.Connection) -> Options:
     found = db.execute("SELECT value FROM options WHERE id = 1").fetchone()
     if found is None:
         return Options()
-    raw = json.loads(found["value"])
-    return Options(
-        raw["path"],
-        raw["interval_minutes"],
-        raw["enabled"],
-        {key: tuple(value) for key, value in raw["bands"].items()},
-    )
+    try:
+        return parse_options(json.loads(found["value"]))
+    except (ValueError, TypeError, MarketFileError) as error:  # MarketFileError is a ValueError
+        raise MarketStoreCorrupt("The stored market options are malformed.") from error
+
+
+def _stored_rows(rows_json: str) -> tuple[MarketRow, ...]:
+    entries = json.loads(rows_json)
+    if not isinstance(entries, list):
+        raise TypeError("the stored rows are not a list")
+    rows: list[MarketRow] = []
+    for position, entry in enumerate(entries):
+        if not isinstance(entry, dict) or type(entry.get("line")) is not int:
+            raise ValueError(f"stored row {position} has no integer line")
+        values = entry.get("values")
+        if (
+            not isinstance(values, dict)
+            or not all(isinstance(k, str) and isinstance(v, str) for k, v in values.items())
+            or not REQUIRED_COLUMNS <= values.keys()
+        ):
+            raise ValueError(f"stored row {position} has no complete string values")
+        rows.append(MarketRow(entry["line"], MappingProxyType(values)))
+    return tuple(rows)
 
 
 def _retained(
@@ -135,14 +157,15 @@ def _retained(
     found = db.execute("SELECT path, read_at, rows_json FROM retained WHERE id = 1").fetchone()
     if found is None:
         return Snapshot(None, False)
-    expired = now >= datetime.fromisoformat(found["read_at"]) + timedelta(
-        minutes=options.interval_minutes
-    )
+    try:
+        read_at = datetime.fromisoformat(found["read_at"])
+        if read_at.tzinfo is None:
+            raise ValueError("the stored read time has no time zone")
+        rows = _stored_rows(found["rows_json"])
+    except (ValueError, TypeError) as error:
+        raise MarketStoreCorrupt("The stored market read is malformed.") from error
+    expired = now >= read_at + timedelta(minutes=options.interval_minutes)
     stale = expired or found["path"] != options.path or bool(previous and previous["error"])
-    rows = tuple(
-        MarketRow(entry["line"], MappingProxyType(entry["values"]))
-        for entry in json.loads(found["rows_json"])
-    )
     return Snapshot(found["read_at"], stale, rows)
 
 

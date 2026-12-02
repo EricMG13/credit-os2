@@ -170,7 +170,7 @@ No Geist Mono for figures; mono stays for hashes and codes on Evidence.
 | A number that moved | the delta badge, everywhere but models and Forecast | `pastel-green` better, `pastel-red` worse, by `DESIGN.md`'s direction table; `pastel-grey` where it gives no direction |
 | A signed figure | models, Forecast, the assumptions grid | blue positive, red negative (meaning unchanged); positive in `pastel-blue-ink` (O-25, ruled, below) and negative in the **proposed** ink `pastel-red-ink`, because signature blue is for primary actions only |
 | Credit temperature | a dot beside the figure, never a tint | `pastel-amber-ink` dot warm, `pastel-red-ink` dot hot, none otherwise |
-| Recommendation | chips that keep the word | OW `pastel-green`, modest OW `pastel-green-soft`, MW `pastel-grey`, modest UW `pastel-red-soft`, UW `pastel-red`; "Requires more work" `pastel-amber` |
+| Recommendation | chips that keep the word | OW and Strong OW `pastel-green`, modest OW `pastel-green-soft`, MW `pastel-grey`, modest UW `pastel-red-soft`, UW and Strong UW `pastel-red`, "Requires more work" `pastel-amber`. "Neutral" is not on the scale: `recommendationRole` returns `null` for it, as for any other word, and the chip is drawn in outline with its word (O-8, ruled, owner, 2026-12-02; §1.9.5) |
 | Relative value | chips that keep the word | Attractive `pastel-green`, Fair `pastel-grey`, Unclear `pastel-amber`, Expensive `pastel-red` |
 | Confidence | the gauge ring | High `pastel-green-ink`, Medium `pastel-amber-ink`, Low or "Needs work" `pastel-red-ink` |
 | Gap, limitation, note | the source icon | §1.3 |
@@ -285,7 +285,10 @@ fact per cell, the source icon last. No bars inside cells.
 #### 1.7.7 Period chips (G-28)
 
 A chip group `FY · LTM · Quarter` (§1.7.4 chips) on Financial foundation, Earnings changes and
-Forward model. On Forward model it offers FY only: its periods are fiscal years (C-S7-3). It
+Forward model. On Forward model it offers FY only: its periods are fiscal years (C-S7-3).
+Forward credit model (CP-2G) gets this as one instruction sentence (flows on the fiscal-year
+column; balances may sit at a quarter end), carried in `cpos_launch_prompts.FORECAST_BLOCK`
+and not in the sha-pinned method files under `docs/reuse/selected-methods/` (C-R17). It
 offers only the period kinds the run holds; a group with one option is drawn
 (**proposed**, §1.9.5; owner to decide). Changes follow the chip: `YoY` for FY and LTM, `QoQ` for Quarter. No
 separate YoY/QoQ toggle and no module count beside it.
@@ -646,6 +649,8 @@ export interface DataTableColumn<Row> {
   key: string;
   /** The heading text. */
   header: string;
+  /** Optional (S6 Q11): help for the heading, drawn as a tooltip and as its accessible description. */
+  help?: string;
   /** "end" right-aligns the heading and its cells. Default "start"; `numeric` implies "end". */
   align?: "start" | "end";
   /** A figure column: tabular numerals, right-aligned (§1.4). */
@@ -685,6 +690,10 @@ export interface DataTableProps<Row> {
    * row is as tall as its content, not `rowHeight`.
    */
   fullRow?: (row: Row) => ReactNode;
+  /** Optional (S5 Q12): the whole table's row count, drawn as `aria-rowcount`. */
+  rowCount?: number;
+  /** Optional (S5 Q12): the row's place in the whole table, drawn as its `aria-rowindex`. */
+  rowIndex?: (row: Row) => number;
 }
 
 export function DataTable<Row>(props: DataTableProps<Row>): ReactElement | null;
@@ -737,6 +746,14 @@ export function SelectMenu<T extends string>(props: SelectMenuProps<T>): ReactEl
   keeps the space for the rest outside the table, in the scroll box it owns (`stickyHeader`);
   group headers and open rows are full rows. Before L-S2a it copies nothing from this
   contract's component.
+- Row count and index (additive amendment, S5 Q12; coordinator, 2026-12-02, under the owner's
+  `/goal`): `rowCount` and `rowIndex(row)` are optional. `DataTable` draws `rowCount` as the
+  table's `aria-rowcount` and `rowIndex(row)` as each row's `aria-rowindex`, as the caller
+  gives them; it computes neither. A caller that passes neither is unchanged.
+- Header help (additive amendment, S6 Q11; coordinator, 2026-12-02, under the owner's
+  `/goal`): `help` is optional. `DataTable` draws it as a tooltip trigger on the heading and
+  as the heading's accessible description; the heading stays the sort control. A column
+  without `help` is unchanged. Built by S2 in L-S2b; Coverage's header legend (§6.3) uses it.
 - Dependants: S3, S4 (the admin page), S5, S6, WP.
 
 #### 1.9.9 Gap reader rows (owner: S3; landing L-S3a; G-16, G-5, G-8)
@@ -901,7 +918,10 @@ Delivery writes no lead of its own.
    columns, one fact per cell.
 6. **Periods** (G-29). Financial foundation, Earnings changes and Forward credit model write
    quarterly and LTM columns where the sources hold them, each column with its kind and end
-   date in the Period table; a period kind the sources do not hold is not written.
+   date in the Period table; a period kind the sources do not hold is not written, so
+   Forward credit model (CP-2G) writes FY columns only: its flow base comes from Financial
+   foundation (CP-1), which never heads a statement column with LTM, and its period chips
+   offer only FY (§1.7.7; C-S7-3, C-D4-1).
 
 The selected-method revision that carries each change is recorded as `METHODOLOGY-REVIEW.md`
 requires. CP-1's `FY2024 / 2024-09-30` Period cell stays as it is (acceptance and matching depend
@@ -923,14 +943,23 @@ downside (amounts by §1.2: `–$5m`); forward path; dates to watch; one link "N
 FY24 | Δ YoY`, margins only, the last column a delta badge, no bar); earnings and debt (dumbbell;
 its right column the delta badge); cash conversion waterfall (§3.2 item 4: it starts from
 Adjusted EBITDA, or from Reported EBITDA, labelled as such, in a year with no Adjusted EBITDA);
-maturities. No Periods card. The capital structure ladder
+maturities. No Periods card. The cash conversion waterfall's table has one fixed first row,
+"EBITDA", in every run: when every period shares a basis it reads "EBITDA (<basis>)" with no
+tags, and otherwise each figure carries its basis as a small word tag (Reported or Adjusted),
+so no cell is blank or `–` for the other basis and `–` keeps its one meaning, a gap; the chart
+names each period's first bar by its basis (C-D3-3). The capital structure ladder
 (G-13) is the page's one debt-stack drawing, in place of the earlier debt stack item (C-R14): a stacked bar and a table `Class | Amount | Cum. lev | % EV`, rows Cash
 (drawn negative), Secured, Unsecured, Subordinated, Net debt, Equity, EV. It reads the module's
 debt stack and the EV, equity and % of EV the module writes. EV and equity are written only as
 a source states them, each with its basis (book or market value) and the enterprise value
 date. Each class's share of EV may be worked out by the module (module analysis, not delivery)
 from a stated EV and the facility's stated amount, both named in Basis. One set is written, at
-the latest End date (C-S7-1). Amounts and cumulative leverage are drawn as written; the page
+the latest End date (C-S7-1). The ladder's EV and Equity rows and its % EV column show
+the latest End date, named, whatever period chip is selected; the debt-stack classes
+follow the chip where the module writes that period (C-R18). A debt-stack class the
+module writes in some periods but not the selected one is drawn, with that period's cell
+`–` and the gap icon (§1.9.6 item 4, C-R16); a class written in no period is not drawn
+(C-S7-5, C-D4-3). Amounts and cumulative leverage are drawn as written; the page
 does not reconcile them and computes nothing. A capital-structure row the module writes as Not
 supplied is not drawn (G-13); its gap stays in the trace and in Evidence (C-S7-5, in place of
 the empty rule until written, for these rows) (O-9, ruled).
@@ -962,7 +991,8 @@ flow (two lanes). Case names in title case.
 **Forward credit model and Forecast.** One assumptions grid (`FY25E | FY26E | FY27E`; drivers
 grouped Growth and margin, Cash uses, Financing, units in the row label; the base value, another
 case beneath only where it differs; a case control Base, Upside, Downside, All). The model:
-`LTM A | FY25E | FY26E | FY27E | CAGR or Δ | trend`, rows P&L (§3.2 item 4, with growth and margin
+`<base>A | FY25E | FY26E | FY27E | CAGR or Δ | trend` (`<base>` the base period as written,
+`FY2025` or the run's own base, C-S2-13; C-D4-2), rows P&L (§3.2 item 4, with growth and margin
 rows), Cash flow, Balance sheet, Credit stats (gross and net leverage, cover, FCF / debt), thin
 rules between groups, signed figures blue and red, credit stats with the temperature dot (§1.5;
 G-3), one control bar (§1.7.4) holding the case chips, the period chips and "Show all rows".
@@ -1144,10 +1174,11 @@ through PR 308 (`c3c1c967d` on `main`; L-R16, `e4e01d467` on `design/base`; O-4 
 - **Side** (4 columns, stacked): a scatter of any numeric field against DM, spread or yield (DM
   first), points labelled on hover, the fitted line (§6.5) off by default; RV-book sector
   averages; index stats; the selected issuer's panel (its figures against the group's
-  quartiles, nearest peers by D-14, the latest three Signal stories, "Open report"). Selecting
-  a row fills that panel; the issuer's name opens its report. Each panel can expand to 12
-  columns and has a compact/detailed depth toggle. Trend is a panel: small multiples of one
-  measure over the issuers' reported periods.
+  quartiles, nearest peers by D-14, the latest three Signal stories, "Open report"). The
+  "Open <issuer> panel" button in the pinned Issuer cell selects the issuer and fills that
+  panel (pressed while selected; no row tint; S6-Q12); the issuer's name opens its report.
+  Each panel can expand to 12 columns and has a compact/detailed depth toggle. Trend is a
+  panel: small multiples of one measure over the issuers' reported periods.
 - The legend is in header tooltips. No paragraph of legend text, and no warm or hot words.
   A tooltip still names what a colour or mark means, so colour is never the only signal.
 - Kept from R16's rulings: the Issuer column stays pinned when the grid scrolls sideways, and

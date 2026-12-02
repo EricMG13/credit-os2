@@ -31,6 +31,7 @@ type Anchor = "start" | "middle" | "end";
 export type Spot = { x: number; y: number; anchor: Anchor };
 export type Frame = { left: number; right: number; top: number; bottom: number };
 
+import { displayMinus } from "@/utils/displayNumber";
 import { LEAST_TEXT } from "./svgScale";
 
 /** Scale labels, period names and small figures (the least size on screen); the slope's figures. */
@@ -54,8 +55,12 @@ export function axis(values: number[], parts: number, suffix: string) {
   const digits = Math.max(0, -Math.floor(Math.log10(step)));
   const count = Math.round((hi - lo) / step);
   const ticks = Array.from({ length: count + 1 }, (_, at) => lo + at * step);
-  const label = (tick: number) =>
+  const written = (tick: number) =>
     `${tick.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}${suffix}`;
+  const label = (tick: number) => {
+    const text = written(tick);
+    return text.startsWith("-") ? displayMinus(text.slice(1), "inline") : text;
+  };
   const place = (value: number, from: number, to: number) =>
     from + ((value - lo) / (hi - lo)) * (to - from);
   return { ticks, label, place };

@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { ArrowUpRight, BookOpen01 } from "@untitledui/icons";
+import { displayNumber } from "@/utils/displayNumber";
 import { Badge } from "@/components/base/badges/badges";
 import { LIBRARY_ADDRESS } from "../../connected/ahead";
 import { pathwayName } from "../../connected/api";
@@ -65,14 +66,17 @@ type SignalLibraryValue = {
 
 const SignalLibraryContext = createContext<SignalLibraryValue | null>(null);
 
-function normalizeKey(raw: string): string {
-  return raw
-    .normalize("NFKD")
-    .replace(/\p{Mark}/gu, "")
-    .trim()
+/** A name as the Signal store reads it (`tokens()` in src/deploy_workflow/signal/issuers.py): NFD
+ * with only nonspacing marks (Mn) dropped, lower case, words of letters, digits and private-use
+ * characters, one space between words. No compatibility folding: two names the store keeps apart
+ * (full-width "2" and "2", "ﬁ" and "fi") stay apart here, so one never takes the other's card. */
+export function normalizeKey(raw: string): string {
+  const words = raw
+    .normalize("NFD")
+    .replace(/\p{Mn}/gu, "")
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim();
+    .match(/[\p{L}\p{N}\p{Co}]+/gu);
+  return words === null ? "" : words.join(" ");
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -370,7 +374,7 @@ export function LibraryUnfurlCard({
         </a>
         {metrics.map(([label, value]) => (
           <span key={label}>
-            {label} <b className="font-mono font-medium">{value ?? "—"}</b>
+            {label} <b className="font-mono font-medium">{displayNumber(value)}</b>
           </span>
         ))}
         <details>
@@ -417,7 +421,7 @@ export function LibraryUnfurlCard({
           <div key={label} className="min-w-0">
             <div className="text-caption text-text-tertiary">{label}</div>
             <div className="font-mono text-small font-medium text-text-primary tabular-nums">
-              {value ?? "—"}
+              {displayNumber(value)}
             </div>
           </div>
         ))}

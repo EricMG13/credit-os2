@@ -263,7 +263,7 @@
   display: none;
 }
 .cs-rail-logo {
-  @apply cursor-default font-semibold text-text-primary hover:bg-transparent;
+  @apply font-semibold text-text-primary;
 }
 /* The symbol is a near-black <img> and cannot take currentColor; invert it on the dark grounds. */
 :root[data-theme="dark"] .cs-rail-logo img,

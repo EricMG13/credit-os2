@@ -1,4 +1,5 @@
 import { type ReactNode } from "react";
+import { displayNumber } from "@/utils/displayNumber";
 import { Button } from "@/components/base/buttons/button";
 import { readerReason } from "../report/overview/reason";
 import { drawnReason } from "./drawnQualifications";
@@ -8,7 +9,16 @@ import { ChartTable } from "@/components/chart/ChartTable";
 import { TrendChart } from "@/components/chart/TrendChart";
 import { TRACE_HOST } from "@/pages/library/parts/TraceControl";
 import { containsReference, readerText, unitLabel } from "../publishedReport";
-import { amount, items, record, stringsIn, ticks, word } from "./visualData";
+import {
+  amount,
+  items,
+  record,
+  stringsIn,
+  tickLabel,
+  signedTicks,
+  ticks,
+  word,
+} from "./visualData";
 import type { ForecastSource } from "../report/ForecastRecord";
 import {
   analyzeScenarioPeriods,
@@ -175,15 +185,19 @@ const smallAxisNumber = new Intl.NumberFormat("en-US", {
 
 /** Plain decimals while the step needs at most 6 decimals; otherwise scientific for all but zero. */
 function forecastTicks(values: (number | null)[], zero = false) {
-  const plainTicks = ticks(values, zero, (value) => axisNumber.format(value));
+  const plainTicks = ticks(values, zero, (value) =>
+    tickLabel(value, (magnitude) => axisNumber.format(magnitude)),
+  );
   const exact = plainTicks.every(({ value }) => Number(value.toFixed(6)) === value);
   const formatted = exact
     ? plainTicks
-    : ticks(values, zero, (value) => (value === 0 ? "0" : smallAxisNumber.format(value)));
+    : ticks(values, zero, (value) =>
+        value === 0 ? "0" : tickLabel(value, (magnitude) => smallAxisNumber.format(magnitude)),
+      );
   // Close but distinct values must not acquire identical labels through rounding.
   return new Set(formatted.map(({ label }) => label)).size === formatted.length
     ? formatted
-    : ticks(values, zero);
+    : signedTicks(values, zero);
 }
 
 const caseLabels: Record<string, string> = {
@@ -389,10 +403,6 @@ function historyCaption(units: string | undefined, drawn: number, cases: number,
 }
 
 const CASH_PROXY = "Cash proxy (not issuer free cash flow)";
-const twoPlaces = new Intl.NumberFormat("en-US", {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
 
 interface CashProxyObservation extends ScenarioPeriodObservation {
   cell?: Record<string, unknown>;
@@ -530,18 +540,21 @@ function cashProxySeries(
   const values = matching.map((cell) =>
     cell?.status === "value" ? amount(word(cell.exact)) : null,
   );
+  // The figure as the model wrote it, drawn through the one number notation.
+  const drawn = (cell: Record<string, unknown> | undefined, context: "table" | "inline") =>
+    displayNumber(word(cell?.exact), null, context);
   return {
     group,
     name,
     values,
     labels: values.map((value, index) =>
-      index === values.length - 1 && value !== null ? twoPlaces.format(value) : null,
+      index === values.length - 1 && value !== null ? drawn(matching[index], "inline") : null,
     ),
     cells: matching.map((cell, index) => {
       const value = values[index];
       if (!cell) return NOT_PUBLISHED;
       return typeof value === "number"
-        ? twoPlaces.format(value)
+        ? drawn(cell, "table")
         : drawnReason(word(cell.reason)) || null;
     }),
     reasons: matching.map((cell) => drawnReason(word(cell?.reason))),

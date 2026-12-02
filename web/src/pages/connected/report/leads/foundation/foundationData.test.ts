@@ -564,7 +564,7 @@ describe("cashLadder: the handoff's own levels and deductions, as written", () =
     const ladder = cashLadder(threePeriodCp1());
     expect(ladder?.periods.map((p) => p.label)).toEqual(["FY2022", "FY2023", "FY2024"]);
     expect(ladder?.steps.map((s) => shown(s.values[0]?.cell))).toEqual(
-      Array(10).fill("gap: outside the comparison scope"),
+      ["2646", ...Array<string>(9).fill("gap: outside the comparison scope")], // G-29, C-S7-9
     );
     expect(shown(ladder?.steps[0]?.values[2]?.cell)).toBe("4173");
   });
