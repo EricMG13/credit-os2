@@ -12,6 +12,15 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - Gates: `tests/test_repo_rules.py` 33 passed; advisor drift check 0.
 - Not verified: Codex and Antigravity loading the skill by name; browser proof under `env -i`; `range-diff --remerge-diff` on a real conflict resolution; file-held logins under `HOME` stay reachable to proofs.
 
+## 2026-12-02 — Free market sources: S0/F0, S2a, S3 (#319, #320, #322) and the BoE User-Agent fix (#328)
+
+- Scope: spec revision 3 (`docs/superpowers/specs/2026-12-02-free-market-sources.md`), owner-approved 2026-12-02 ("approved"); rulings `docs/rulings/2026-12-02-free-market-sources.md` and `2026-12-02-ice-bofa-series-kept.md` (D-02, owner: "Approved - except do not remove ICE BofA"). F0 fixtures: NY Fed, ECB, BoE and GLEIF answers captured 2026-12-02, with hand-written contracts. Offline; no provider run; USD 0.
+- S0/F0 (#319, docs/data): `mx-architect` on Opus xhigh (Fable limited) drafted; `mx-feature` docs review 1M (R-1 missing, fixed). CI fix `da55f1f83` (ruff I001 from the merged S3 branch).
+- S2a-1 (#320, cloud session): agent=mx-feature fix-rounds=2 gates-first-pass=n.
+- S3-1 (#322, cloud session): agent=mx-feature fix-rounds=1 gates-first-pass=n. S3-2: agent=mx-feature fix-rounds=1 gates-first-pass=n. CI fix `520995e69` (knip unused export).
+- BoE fix (#328): live `BOE:IUDSOIA` got HTTP 403 with `Python-urllib`; BoE now gets Signal's feed User-Agent, other hosts unchanged. TDD (2 tests fail on main for the cause); live after the fix BoE/FRED/ECB 200; `mx-precise` PASS (1L). agent=mx-feature fix-rounds=0 gates-first-pass=y.
+- Not verified: browser and Impeccable on the Evidence written-origin lines and the backdrop table at 1440 px (S2b acceptance); `tests/signal_reader_check.py` on ECB/BoE/ICE snapshots; the cloud sessions' pre-merge steps beyond their PR bodies; BoE's own confirmation of the 403 cause; weekly full suite.
+
 ## 2026-12-02 — Decision Maker mod; `mx-*` agents get its tool (`claude/decision-maker-mod-849be3`)
 
 - Scope: the repo change is the eight `.claude/agents/mx-*.md` tool lists (`mcp__decision-maker__LogDecision`), copied from `~/.claude/agents` (drift check exit 0). The mod itself lives outside the repo (`~/.claude/mods/decision-maker`, commit `666185c`).
@@ -726,14 +735,6 @@ Browser evidence covers the working tree of `feat/clean-sheet-all-screens`, base
   nightly failures reproduced. Two pin missing rulings and one pins the former three-key contract.
 - Draft #150 at `686d9837` had four green checks. The merge trial against `06e1c997` found twelve
   conflicts. These results establish baseline scope only.
-
-## 2026-11-26 — CP-3C currency and earnings-delta fidelity (PR #114)
-
-- H3 synthetic CP-3C proof. A EUR due amount against a USD funding table withholds the maturity total
-  check and explains the required conversion. The control for a foreign instrument beyond the horizon passes.
-- H6 synthetic earnings-delta DOM proof. The lead displayed `+50 bps`, `+100 basis points` and
-  `+0.5 percentage points` for the three handoff examples. PR #114 retained the fail-first probes and
-  used jsdom for the render. Scope was fixture-only with no browser, provider or retained issuer run.
 
 ## 2026-11-27 — Coordinator activity timeline
 
