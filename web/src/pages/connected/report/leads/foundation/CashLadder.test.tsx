@@ -532,14 +532,13 @@ describe("cash ladder: other real handoffs and mutations", () => {
     // No earlier period beneath: each period is its own ladder.
     expect(tile.querySelectorAll("[data-prior]")).toHaveLength(0);
     // FY2022 states only a gap on every row: its reason once, as written, not an empty ladder.
-    expect(tile.querySelector("[data-ladder-gap=FY2022]")?.textContent).toBe(
-      "FY2022: Not supplied: outside the comparison scope",
-    );
+    expect(tile.querySelector("[data-ladder-gap=FY2022]")).toBeNull(); // G-29, C-S7-9
+    expect(num(first("FY2022"), "data-to")).toBe(2646); // G-29, C-S7-9
     const rows = openTable(tile);
     expect(rows[0]).toEqual(["Step", "FY2022", "FY2023", "FY2024", "Kind"]);
     expect(rows[1]).toEqual([
       "EBITDA (Adjusted)",
-      "Not supplied: outside the comparison scope",
+      "2,646", // G-29, C-S7-9
       "3,395",
       "4,173",
       "Level",
