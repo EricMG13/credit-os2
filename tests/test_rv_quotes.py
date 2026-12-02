@@ -48,3 +48,28 @@ def test_percent_formatted_cell_is_refused() -> None:
     assert not result.ok
     assert [i.cell for i in result.issues] == ["H2"]
     assert "percentage" in result.issues[0].problem
+
+
+def test_validate_input_rv_prints_a_fixed_sentence_for_a_workbook_prepare_cannot_read(
+    tmp_path, capsys, caplog
+):
+    import logging
+    import zipfile
+
+    source = io.BytesIO(workbook("4.5"))
+    damaged = io.BytesIO()
+    with zipfile.ZipFile(source) as zin, zipfile.ZipFile(damaged, "w") as zout:
+        for item in zin.infolist():
+            if item.filename != "xl/worksheets/sheet1.xml":
+                zout.writestr(item, zin.read(item.filename))
+    path = tmp_path / "rv.xlsx"
+    path.write_bytes(damaged.getvalue())
+    from deploy_vii.inputs.__main__ import main
+
+    with caplog.at_level(logging.WARNING):
+        main(["validate-input", "rv", str(path)])
+    out = capsys.readouterr().out
+    assert "it is not a readable .xlsx file" in out
+    for leaked in ("sheet1.xml", "KeyError", "There is no item", "Preparation failed"):
+        assert leaked not in out, leaked
+    assert "sheet1.xml" in caplog.text
