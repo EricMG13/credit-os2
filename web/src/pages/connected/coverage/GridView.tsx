@@ -198,7 +198,7 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
         <MissingValue
           subject={`${row.issuer.name} · ${column.label}`}
           reason={NO_LIQUIDITY}
-          className="justify-end text-text-small-strong"
+          className="-my-1 justify-end text-text-small-strong"
         />
       ) : (
         <span className="inline-flex items-baseline justify-end gap-1.5" title={shown.computedFrom}>
