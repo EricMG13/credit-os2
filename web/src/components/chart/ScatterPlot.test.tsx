@@ -86,6 +86,19 @@ describe("ScatterPlot chart side", () => {
     expect(Number(label?.getAttribute("y"))).toBeLessThanOrEqual(height - 4);
   });
 
+  it("draws the y-axis title at the axis-title size, inside the figure", () => {
+    render(<ScatterPlot {...base} />);
+    const label = screen
+      .getByText("EBITDA margin", { selector: "svg tspan, svg text" })
+      .closest("text");
+    const size = Number(label?.getAttribute("font-size"));
+    const x = Number(label?.getAttribute("x"));
+    expect(size).toBeGreaterThan(0);
+    // The title is rotated, so its glyphs reach half the font size to either side of x.
+    expect(x - size / 2).toBeGreaterThanOrEqual(0);
+    expect(label?.getAttribute("text-anchor")).toBe("middle");
+  });
+
   it("lists the incomplete holdings as not plotted, with the missing measure", () => {
     render(<ScatterPlot {...base} />);
     expect(
