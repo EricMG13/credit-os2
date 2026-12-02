@@ -2,17 +2,27 @@ import { findingBlocks } from "../../../ReportContent";
 import type { OutputEntry, Section } from "../../../publishedReport";
 import { KEY_FINDINGS } from "../../moduleFrameModel";
 import { LeadFindings, ModuleParagraph } from "../../ModuleFrame";
+import { readableTitle } from "../../moduleRecordsModel";
 import { slotSections } from "../foundation/financialSlots";
 import { LaneTile, statedGap } from "../parts";
 import { eventsOf, leadHref } from "../read";
 import type { LeadProps, ModuleSlotContent } from "../types";
 
-function SlotPassage({ lead, section }: { lead: LeadProps; section: Section }) {
+function SlotPassage({
+  lead,
+  section,
+  named,
+}: {
+  lead: LeadProps;
+  section: Section;
+  named: boolean;
+}) {
   const { entry, run } = lead;
   const paragraphs = section.blocks.filter((block) => block.type === "text");
   // Key findings are one numbered list in written order (O-20, G-4 rulings 18 and 22). Any other
   // section draws each paragraph in full, a Lead-line paragraph behind its own "Read more"
-  // (C-S2-I, O-20 extended); no lead-less paragraph sits behind a summary.
+  // (C-S2-I, O-20 extended); no lead-less paragraph sits behind a summary. A slot holding several
+  // sections names each one with a subheading, since the card title names only the slot.
   const findings = section.heading.toLowerCase() === KEY_FINDINGS.toLowerCase();
   return findings ? (
     <LeadFindings
@@ -24,6 +34,11 @@ function SlotPassage({ lead, section }: { lead: LeadProps; section: Section }) {
     />
   ) : (
     <>
+      {named && (
+        <h4 className="text-body font-medium text-text-primary">
+          {readableTitle(section.heading, undefined, run.pathway)}
+        </h4>
+      )}
       {paragraphs.map((block) => (
         <ModuleParagraph
           key={block.line}
@@ -55,7 +70,12 @@ export function slotPassages(lead: LeadProps, headings: readonly string[]) {
     content: (
       <div className="grid min-w-0 gap-2">
         {sections.map((section) => (
-          <SlotPassage key={section.line} lead={lead} section={section} />
+          <SlotPassage
+            key={section.line}
+            lead={lead}
+            section={section}
+            named={sections.length > 1}
+          />
         ))}
       </div>
     ),
