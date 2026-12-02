@@ -1,0 +1,45 @@
+"""A `Chart data:` Period table is drawn without its value cells being checked (hostile input).
+
+Oracle: the launcher's own chart check (owners.cpos_launch.chart_issues), which handoff_fields says
+the store mirrors (_row_cell_ok / _bridge_amounts): a value cell must be a plain number or
+`Not supplied: <reason>`; a table that states only gaps is a chart gap with its reason, not a chart.
+Features: handoff reader_fields (chart tables). Code-only comparison against the launcher.
+"""
+import sys
+from deploy_workflow.credit_os import handoff_fields as h, source as s
+from deploy_workflow.owners import cpos_launch as L
+
+HEAD = "Chart data: leverage"
+# A period table of the launcher's own kind (cpos_launch_tables.OwnerTable), unit `x` (a ratio).
+spec = L.OwnerTable(HEAD, ("Total debt / EBITDA", "Net debt / EBITDA"), "x")
+
+
+def md(rows):
+    cols = "| Period | Total debt / EBITDA | Net debt / EBITDA | Reporting unit | Basis and limitation |"
+    body = "\n".join(f"| {r} |" for r in rows)
+    return f"## Findings\n\n### {HEAD}\n\n{cols}\n|---|---|---|---|---|\n{body}\n"
+
+
+gap = "Not supplied: no sourced quantity"
+cases = {
+    "non-numeric value cell": md(["FY2024 | abc | 3.0 | x | Basis", "FY2025 | 2.9 | 2.8 | x | Basis"]),
+    "all-gap table": md([f"{gap} | {gap} | {gap} | x | Basis"]),
+}
+bad = 0
+for name, text in cases.items():
+    out = h.reader_fields(s.sections_of(text))
+    issues = L.chart_issues(text, spec)
+    drawn, gaps = len(out["charts"]), len(out["chartGaps"])
+    print(f"{name}: launcher issues={list(issues)} store charts={drawn} chartGaps={gaps} issue={out['issue']}")
+    if name == "non-numeric value cell":
+        # launcher refuses; the store must not draw it
+        if issues and drawn:
+            bad += 1
+            print("  DEFECT: drawn although the launcher refuses; expected charts=0 and an issue")
+    else:
+        # launcher accepts an all-gap table; the store must keep its reason as a chart gap
+        if not issues and not gaps:
+            bad += 1
+            print("  DEFECT: all-gap Period table drawn as a chart, reason not kept; expected chartGaps=1 charts=0")
+print("defects:", bad)
+sys.exit(1 if bad else 0)

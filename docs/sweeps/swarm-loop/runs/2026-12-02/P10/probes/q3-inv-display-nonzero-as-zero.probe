@@ -1,0 +1,20 @@
+"""q3-inv: cashflow.display_amount draws a written non-zero that rounds to zero as "0" / "0.00%" / "0.00x",
+the same as a written zero. Oracle: docs/rulings/2026-11-30-redo-review.md A-2 ("A figure that is not zero
+and rounds to zero is drawn <0.1% (or the unit's smallest step), so a written zero stays distinct");
+docs/superpowers/specs/2026-11-30-redo-redesign.md table (0.0004 fraction -> <0.1%).
+The Forecast page draws cell.display (docs/superpowers/specs/2026-11-24-redesign-s5-forecast.md)."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[7] / "src"))
+from deploy_workflow.credit_os.cashflow import display_amount
+
+bad = 0
+for kind, zero, tiny in (("money", "0", "0.4"), ("money", "0", "-0.4"), ("percent", "0", "0.00004"),
+                         ("multiple", "0", "0.004")):
+    z, t = display_amount(zero, kind), display_amount(tiny, kind)
+    print(f"{kind}: written {zero} -> {z!r}; written {tiny} -> {t!r}")
+    if z == t:
+        bad += 1
+print("expected: the non-zero draws differently from the written zero (a '<' step form)")
+sys.exit(1 if bad else 0)

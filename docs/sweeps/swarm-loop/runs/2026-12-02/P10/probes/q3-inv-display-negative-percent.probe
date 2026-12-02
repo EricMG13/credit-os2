@@ -1,0 +1,17 @@
+"""q3-inv: one grid draws a negative money amount in brackets but a negative percent / multiple with a minus.
+Oracle: docs/rulings/2026-11-30-redo-review.md A-1 ("A negative amount is in parentheses in a table or grid");
+redo-redesign.md table: -0.00347606 fraction -> (0.3%) in a table."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[7] / "src"))
+from deploy_workflow.credit_os.cashflow import display_amount
+
+bad = 0
+for exact, kind in (("-421", "money"), ("-0.05", "percent"), ("-1.5", "multiple")):
+    shown = display_amount(exact, kind)
+    ok = shown.startswith("(") and shown.endswith(")") or shown.startswith("(") 
+    print(f"{kind} {exact} -> {shown!r}; bracketed={ok}")
+    bad += not ok
+print("expected: all three bracketed in a grid, e.g. (421), (5.00%), (1.50x)")
+sys.exit(1 if bad else 0)

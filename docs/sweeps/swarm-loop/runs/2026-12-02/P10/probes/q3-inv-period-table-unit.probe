@@ -1,0 +1,32 @@
+"""q3-inv: a non-fixed Period chart table (Chart data: liquidity) skips every cell check, so a row in
+GBPm is drawn under the first row's US$m and a text cell is accepted as chart data.
+Oracle: docs/rulings/2026-11-16-reporting-currency-from-sources.md (one money unit per money table);
+AGENTS.md (preserve units); handoff_fields._row_chart states rows in different units must not share one."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[7] / "src"))
+from deploy_workflow.credit_os.handoff_fields import reader_fields
+
+H = ["Period", "Cash", "Undrawn committed facilities", "Reporting unit", "Basis and limitation"]
+
+
+def sec(rows):
+    return {"heading": "Chart data: liquidity", "level": 3, "blocks": [{
+        "type": "table", "headers": H, "line": 5,
+        "rows": [{"cells": r, "line": 6 + i} for i, r in enumerate(rows)]}]}
+
+
+bad = 0
+mixed = reader_fields([sec([["FY2023", "100", "50", "US$m", "b"], ["FY2024", "90", "40", "GBPm", "b"]])])
+for chart in mixed["charts"]:
+    print("mixed units: chart unit =", repr(chart["unit"]), "(rows state US$m and GBPm); issue =", mixed["issue"])
+    if chart["unit"] == "US$m":
+        bad += 1
+print("expected: unit '' (each row states its own) or the table refused; not a single US$m")
+text = reader_fields([sec([["FY2023", "lots", "50", "US$m", "b"], ["FY2024", "90", "soon", "US$m", "b"]])])
+print("text cells: charts =", len(text["charts"]), "issue =", text["issue"])
+print("expected: table refused (a value cell is a plain number or Not supplied:)")
+if text["charts"]:
+    bad += 1
+sys.exit(1 if bad else 0)
