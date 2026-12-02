@@ -1,0 +1,15 @@
+"""q1exec: deploy_vii.distressed_figures cannot be imported on its own (circular import).
+
+Expected (code-only): every module of the engine package imports in a fresh interpreter,
+whichever is imported first. Fresh subprocess so no earlier import hides the cycle.
+"""
+import subprocess
+import sys
+
+code = "import deploy_vii.distressed_figures as m; print(m.DR6_TITLE)"
+run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+print("expected: exit 0 and 'Rating trigger headroom'")
+print("actual exit:", run.returncode)
+print("actual stdout:", run.stdout.strip())
+print("actual stderr last line:", (run.stderr.strip().splitlines() or [""])[-1][:160])
+sys.exit(0 if run.returncode == 0 and run.stdout.strip() == "Rating trigger headroom" else 1)
