@@ -169,7 +169,12 @@ const other = output("legal", "CP-4", [
   ["Material", "Legal perimeter is incomplete", "Debt", ""],
   ["Scope limit", "No recovery estimate", "Valuation", ""],
 ]);
-const northbridge = { ...run, folder: "northbridge" };
+// The run's module table orders the reader's limitation rows, which What's missing lists (G-8).
+const northbridge = {
+  ...run,
+  folder: "northbridge",
+  modules: { "CP-1": { outputs: [], default: "" }, "CP-4": { outputs: [], default: "" } },
+} as unknown as PublishedRun;
 
 it("opens Trust with four fixed totals and shows at most five distinct gaps in rank order", () => {
   draw({ entries: [foundation, other], picked: northbridge });

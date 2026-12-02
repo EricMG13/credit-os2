@@ -374,11 +374,16 @@ def secured_leverage(sections: list[dict[str, Any]]) -> dict[str, Any] | None:
     if isinstance(ordered, dict):
         return ordered
     current = ordered[-1]
-    head = {"key": "secured_leverage", "unit": current["unit"], "period": current["period"]}
+    head = {
+        "key": "secured_leverage",
+        "unit": current["unit"],
+        "period": current["period"],
+        "line": current["line"],
+    }
     if current["gap"]:
         return {**head, "gap": current["reason"]}
     result: dict[str, Any] = {"key": "secured_leverage", "value": current["text"]}
-    result.update(unit=current["unit"], period=current["period"])
+    result.update(unit=current["unit"], period=current["period"], line=current["line"])
     if len(ordered) > 1 and not ordered[-2]["gap"] and ordered[-2]["unit"] == current["unit"]:
         prior = ordered[-2]
         result["prior"] = {"value": prior["text"], "period": prior["period"]}
@@ -404,7 +409,11 @@ def run_secured_leverage(
     sha256 = output.get("sha256")
     if not isinstance(sha256, str) or sha256 not in workspace.get("handoffs", {}):
         return _unreadable_cp1("CP-1 handoff missing")
-    return secured_leverage(workspace["handoffs"][sha256])
+    result = secured_leverage(workspace["handoffs"][sha256])
+    if result is not None and "line" in result:
+        identifier = record["modules"]["CP-1"]["default"]
+        result["source"] = {"output": identifier, "sha256": sha256}
+    return result
 
 
 def _calendar_output(

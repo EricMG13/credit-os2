@@ -1,6 +1,7 @@
 import { ArrowRight, ClockRewind } from "@untitledui/icons";
 import type { ReactNode } from "react";
 import { Button } from "@/components/base/buttons/button";
+import { ConfidenceGauge } from "@/components/kit/ConfidenceGauge";
 import { StatusBadge } from "@/components/status/StatusBadge";
 import { cx } from "@/utils/cx";
 import { moduleName } from "../../api";
@@ -23,10 +24,10 @@ import { plainText, richParts } from "../../richText";
 import { problemSentence } from "../changes/model";
 import { callBlocks, retainedPreviewLead } from "./decision";
 import { readerReason } from "./reason";
-import { useSvgScale } from "./svgScale";
 import { entryOf, type Passage, type PassageTable, type RowProps } from "./read";
 import { OverviewPassage } from "./OverviewPassage";
-import { Figure, GapNote, GapSentence, Tile } from "./Tile";
+import { LimitationsLink } from "./LimitsRow";
+import { GapNote, GapSentence, Tile } from "./Tile";
 
 function Source({
   run,
@@ -80,7 +81,7 @@ function Sentence({
   if ("table" in passage)
     return (
       <div className="flex flex-col items-start gap-1">
-        <p className="text-small text-text-secondary">{`The ${of} is a table.`}</p>
+        <p className="text-small text-text-small-strong">{`The ${of} is a table.`}</p>
         <EvidenceLink href={href}>Read this table in Evidence</EvidenceLink>
       </div>
     );
@@ -89,7 +90,7 @@ function Sentence({
     return (
       <div className="flex flex-col items-start gap-1">
         {passage.cited && (
-          <p className="text-small text-text-secondary">
+          <p className="text-small text-text-small-strong">
             {`The ${of} cites a source reference; read it in Evidence.`}
           </p>
         )}
@@ -142,14 +143,12 @@ function RunFacts({ run, view }: Pick<RowProps, "run" | "view">) {
     <div className="mt-auto flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-border-hairline pt-4">
       <dl>
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-          <dt className="text-caption text-text-tertiary">Modules</dt>
+          <dt className="text-caption text-text-small-strong">Modules</dt>
           <dd className="text-small wrap-anywhere text-text-primary">{moduleCount(run, view)}</dd>
         </div>
       </dl>
       <nav aria-label="On this page" className="flex flex-wrap gap-x-5 text-small">
-        <TextLink className={LINK_CLASS} href="#overview/limitations">
-          What this run could not do
-        </TextLink>
+        <LimitationsLink run={run} view={view} />
         <TextLink className={LINK_CLASS} href="#overview/dates">
           Dates to watch
         </TextLink>
@@ -168,7 +167,7 @@ const POINTER = "flex min-w-0 flex-col gap-2 px-5 py-4 sm:px-6";
 function Head({ children, trace }: { children: ReactNode; trace?: ReactNode }) {
   return (
     <div className="flex items-center justify-between gap-3">
-      <h3 className="flex items-center gap-2 text-small font-medium text-text-secondary">
+      <h3 className="flex items-center gap-2 text-small font-medium text-text-small-strong">
         {children}
       </h3>
       {trace}
@@ -189,7 +188,7 @@ function Decisions({ run, decisions }: { run: RowProps["run"]; decisions: Action
           <dt className="text-small font-medium text-text-primary">{label}</dt>
           <dd className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3">
             {status === "withheld" ? (
-              <span className="text-small text-text-secondary">{`Withheld: ${reason}`}</span>
+              <span className="text-small text-text-small-strong">{`Withheld: ${reason}`}</span>
             ) : (
               <GapSentence>{screenReason ?? reason}</GapSentence>
             )}
@@ -232,7 +231,7 @@ function SpecialistCall({
     evidenceHref(run.folder, evidenceToken({ output: owner }, line));
   return (
     <div className="flex flex-col gap-6">
-      <h3 className="text-small font-medium text-text-secondary">The call · {title}</h3>
+      <h3 className="text-small font-medium text-text-small-strong">The call · {title}</h3>
       {findings.map((finding, index) => {
         const name =
           index === 0
@@ -269,7 +268,7 @@ function SpecialistCall({
       {restriction && (
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
           <p className="text-small font-medium text-text-primary">{restriction.label}</p>
-          <p className="min-w-0 flex-1 text-small text-text-secondary">
+          <p className="min-w-0 flex-1 text-small text-text-small-strong">
             {richParts(restriction.screenReason ?? restriction.reason, readerText)}
           </p>
           {restriction.source && (
@@ -331,8 +330,8 @@ function CallTile({ snapshot, run, view, retainedPreview = false }: CallRowProps
           {/* One line names the tile and the passage, with the passage's trace at its right. */}
           <div className="flex items-center justify-between gap-3">
             <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-              <h3 className="text-small font-medium text-text-secondary">The call · {name}</h3>
-              <span className="text-caption text-text-tertiary">{heading}</span>
+              <h3 className="text-small font-medium text-text-small-strong">The call · {name}</h3>
+              <span className="text-caption text-text-small-strong">{heading}</span>
             </div>
             <Source
               run={run}
@@ -436,82 +435,13 @@ function bottomLineSize(passage: Said | undefined) {
 }
 
 type Score = { value: number; band: string };
-type Scored = { name: string; score: Score };
-/** The second module marked on the meter: its score, or its name when it recorded none. */
-type Second = Scored | { name: string; score: null } | null;
 
-/** The meter's reading in words: the score, its band, and the second module's score where marked. */
-const meterReading = (first: Scored, second: Scored | null) =>
-  `Confidence ${String(first.score.value)} of 100, band ${first.score.band}.` +
-  (second
-    ? ` ${second.name} scored ${String(second.score.value)}, band ${second.score.band}.`
-    : "");
-
-/**
- * A 0 to 100 meter: the score as the filled length, a second module's score as an open ring. The two
- * scores are named on a line under the bar, so their labels never collide or leave the scale.
- */
-function Meter({ first, second }: { first: Scored; second: Second }) {
-  const { ref, font } = useSvgScale(408);
-  const x = (score: number) => (Math.min(Math.max(score, 0), 100) / 100) * 408;
-  const scored = second?.score ? second : null;
-  const tick = scored?.score.value ?? null;
+/** The second module's score as a caption line, or its name when it recorded none. */
+function SecondScore({ name, score }: { name: string; score: Score | null }) {
   return (
-    <div className="flex flex-col gap-1.5">
-      <svg
-        ref={ref}
-        viewBox="0 0 408 40"
-        width="100%"
-        role="img"
-        aria-label={meterReading(first, scored)}
-        className="block overflow-visible"
-      >
-        <rect x="0" y="6" width="408" height="6" rx="3" className="fill-border-hairline" />
-        <rect x="0" y="6" width={x(first.score.value)} height="6" rx="3" className="fill-chart-1" />
-        {tick !== null && (
-          // An open ring, the mark of another reading; a tick across a bar is a limit elsewhere.
-          <circle
-            data-second=""
-            cx={Math.min(Math.max(x(tick), 5), 403)}
-            cy="9"
-            r="4"
-            strokeWidth="1.5"
-            className="fill-surface-card stroke-text-primary"
-          />
-        )}
-        <text x="0" y="38" fontSize={font()} className="fill-text-tertiary font-mono">
-          0
-        </text>
-        <text
-          x="408"
-          y="38"
-          textAnchor="end"
-          fontSize={font()}
-          className="fill-text-tertiary font-mono"
-        >
-          100
-        </text>
-      </svg>
-      <p className="flex flex-wrap gap-x-4 gap-y-1 text-caption text-text-secondary">
-        <span className="flex items-center gap-1.5">
-          <span aria-hidden="true" className="h-1.5 w-3 rounded-ds-full bg-chart-1" />
-          <span>{`${first.name} ${String(first.score.value)}`}</span>
-        </span>
-        {second && (
-          <span className="flex items-center gap-1.5">
-            <span
-              aria-hidden="true"
-              className="size-2.5 flex-none rounded-ds-full border-[1.5px] border-text-primary bg-surface-card"
-            />
-            <span>
-              {scored
-                ? `${scored.name} ${String(scored.score.value)} · ${scored.score.band}`
-                : `${second.name}: no score recorded`}
-            </span>
-          </span>
-        )}
-      </p>
-    </div>
+    <p className="text-caption text-text-small-strong">
+      {score ? `${name} ${String(score.value)} · ${score.band}` : `${name}: no score recorded`}
+    </p>
   );
 }
 
@@ -549,21 +479,13 @@ function ConfidenceTile({ run, view }: Pick<RowProps, "run" | "view">) {
       >
         Confidence
       </Head>
-      <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <Figure className="text-h1 font-medium">{score.value}</Figure>
-        <span className="text-body font-medium text-text-primary">{score.band}</span>
-        <span className="text-caption text-text-tertiary">
-          {moduleName(lead.output.module, run.pathway)}
-        </span>
+      <ConfidenceGauge value={score.value} band={score.band} />
+      <p className="text-caption text-text-small-strong">
+        {moduleName(lead.output.module, run.pathway)}
       </p>
-      <Meter
-        first={{ name: moduleName(lead.output.module, run.pathway), score }}
-        second={
-          selection
-            ? { name: moduleName(selection.output.module, run.pathway), score: second }
-            : null
-        }
-      />
+      {selection && (
+        <SecondScore name={moduleName(selection.output.module, run.pathway)} score={second} />
+      )}
     </Tile>
   );
 }
@@ -623,7 +545,7 @@ function ChangesBody({ snapshot, run, view }: RowProps): ReactNode {
   // The changes module's bottom line can restate a decision no clearance is recorded for, so it
   // stays on the Changes page, as the other decision passages stay on theirs.
   return (
-    <p className="text-small text-text-secondary">
+    <p className="text-small text-text-small-strong">
       A comparison with the earlier run is on the Changes page.
     </p>
   );
