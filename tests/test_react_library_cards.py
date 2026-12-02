@@ -338,3 +338,37 @@ def test_lead_summary_and_not_assessable_handle_missing_sha256() -> None:
     }
     assert library_cards.lead_summary(error_workspace, record, "case-key") is None
     assert library_cards.not_assessable_modules(error_workspace, record, "case-key") == ["CP-2"]
+
+
+def test_index_carries_secured_leverage_from_the_cp1_handoff_and_none_without_it(
+    tmp_path: Any,
+) -> None:
+    from deploy_workflow.owners.cpos_launch_tables import COVERAGE_COLUMNS, COVERAGE_HEADING
+
+    reason = "debt stack gives cumulative leverage by instrument"
+    cells = [
+        ["secured leverage", period, f"Not supplied: {reason}", "x", "Debt stack table"]
+        for period in ("FY2023", "FY2024")
+    ]
+    layout = publication(tmp_path, [("CP-1", "Leverage view."), ("CP-2", "Other.")])
+    path = layout.engine / "library" / "data.js"
+    snapshot = json.loads(path.read_text(encoding="utf-8").split("=", 1)[1].rstrip(";"))
+    table = {
+        "type": "table",
+        "headers": list(COVERAGE_COLUMNS),
+        "rows": [{"cells": row, "line": 186 + 17 * i} for i, row in enumerate(cells)],
+    }
+    snapshot["workspace"]["handoffs"]["1" * 64].append(
+        {"heading": COVERAGE_HEADING, "level": 3, "line": 9, "blocks": [table]}
+    )
+    path.write_text(f"window.CREDIT_OS_DATA={json.dumps(snapshot)};", encoding="utf-8")
+    run = _library_index(layout).body["workspace"]["runs"]["case-key"]
+    assert run["securedLeverage"] == {
+        "key": "secured_leverage",
+        "period": "FY2024",
+        "unit": "x",
+        "gap": reason,
+    }
+    del snapshot["workspace"]["runs"]["case-key"]["modules"]["CP-1"]
+    path.write_text(f"window.CREDIT_OS_DATA={json.dumps(snapshot)};", encoding="utf-8")
+    assert "securedLeverage" not in _library_index(layout).body["workspace"]["runs"]["case-key"]

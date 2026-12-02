@@ -385,3 +385,132 @@ def secured_leverage(sections: list[dict[str, Any]]) -> dict[str, Any] | None:
         if (change := _exact_change(current["text"], prior["text"])) is not None:
             result["change"] = change
     return result
+
+
+def run_secured_leverage(
+    workspace: dict[str, Any], record: dict[str, Any], key: str
+) -> dict[str, Any] | None:
+    """`secured_leverage` over the run's CP-1 default output's handoff, None when it has none."""
+    output = _designated_output(workspace, record, key, "CP-1")
+    if output is None or output.get("parseError"):
+        return None
+    sha256 = output.get("sha256")
+    if not isinstance(sha256, str) or sha256 not in workspace.get("handoffs", {}):
+        return None
+    return secured_leverage(workspace["handoffs"][sha256])
+
+
+def _calendar_output(
+    workspace: dict[str, Any], record: dict[str, Any], key: str, code: str
+) -> dict[str, Any] | None:
+    """The module's default output as the Calendar reader selects it, with its event descriptors."""
+    output = _designated_output(workspace, record, key, code)
+    if output is None or output.get("parseError") or not output.get("events"):
+        return None
+    return output
+
+
+def _carried_output(code: str, identifier: str, output: dict[str, Any]) -> dict[str, Any]:
+    """The fields the reader reads: id, module, sha256, established state and event descriptors."""
+    carried: dict[str, Any] = {"id": identifier, "module": code}
+    if "sha256" in output:
+        carried["sha256"] = output["sha256"]
+    state = output.get("state")
+    if isinstance(state, dict) and "established" in state:
+        carried["state"] = {"established": state["established"]}
+    carried["events"] = [
+        {name: event[name] for name in ("table", "lane", "gap") if name in event}
+        for event in output["events"]
+        if isinstance(event, dict)
+    ]
+    return carried
+
+
+def _event_lines(outputs: list[dict[str, Any]]) -> set[int]:
+    """The positive-integer table lines the outputs' event descriptors name."""
+    return {
+        event["table"]
+        for output in outputs
+        for event in output["events"]
+        if isinstance(event.get("table"), int)
+        and not isinstance(event["table"], bool)
+        and event["table"] > 0
+    }
+
+
+def _event_tables(section: dict[str, Any], lines: set[int]) -> list[dict[str, Any]]:
+    return [
+        block
+        for block in section["blocks"]
+        if block.get("type") == "table" and block.get("line") in lines
+    ]
+
+
+def _reduced_handoff(sections: list[dict[str, Any]], lines: set[int]) -> list[dict[str, Any]]:
+    """Sections the Calendar reader needs: the decider (first level-3 section with blocks) whole,
+    the sections before it as skeletons (`blocked()` reads their headings and levels), and every
+    section holding an event table, reduced to those tables."""
+    decider = next((i for i, s in enumerate(sections) if s["level"] == 3 and s["blocks"]), None)
+    kept = []
+    for index, section in enumerate(sections):
+        tables = _event_tables(section, lines)
+        if index == decider:
+            blocks = section["blocks"]
+        elif tables or (decider is not None and index < decider):
+            blocks = tables
+        else:
+            continue
+        kept.append(
+            {
+                "heading": section["heading"],
+                "level": section["level"],
+                "line": section["line"],
+                "blocks": blocks,
+            }
+        )
+    return kept
+
+
+def _tables_of(
+    outputs: list[dict[str, Any]], handoffs: dict[str, Any]
+) -> dict[str, list[dict[str, Any]]]:
+    reduced = {}
+    for sha256 in dict.fromkeys(o["sha256"] for o in outputs if "sha256" in o):
+        if sha256 not in handoffs:
+            continue
+        lines = _event_lines([o for o in outputs if o.get("sha256") == sha256])
+        if sections := _reduced_handoff(handoffs[sha256], lines):
+            reduced[sha256] = sections
+    return reduced
+
+
+def calendar_payload(workspace: dict[str, Any], run_key: str) -> dict[str, Any]:
+    """What the Library's one Calendar reader (`nextDatedEvent`) reads of a run, and no more.
+
+    Ruling C-D3-2: the run's folder, as-of date, pathway, the module defaults the reader selects,
+    those outputs' event fields, and per handoff the decider and event tables (never a whole
+    handoff, never the run folder's `files`). Raises KeyError for an unknown run key."""
+    record = workspace["runs"][run_key]
+    selected = {
+        code: output
+        for code in record.get("modules", {})
+        if (output := _calendar_output(workspace, record, run_key, code)) is not None
+    }
+    outputs = [
+        _carried_output(code, record["modules"][code]["default"], output)
+        for code, output in selected.items()
+    ]
+    return {
+        "folder": record["folder"],
+        "asOf": record.get("asOf") or None,
+        "pathway": record.get("pathway") or None,
+        "modules": {
+            code: {
+                "outputs": [record["modules"][code]["default"]],
+                "default": record["modules"][code]["default"],
+            }
+            for code in selected
+        },
+        "outputs": {output["id"]: output for output in outputs},
+        "handoffs": _tables_of(outputs, workspace.get("handoffs", {})),
+    }
