@@ -1,0 +1,46 @@
+"""qf-data: a CP-8 handoff holding a very long digit string crashes the CP-8 check.
+
+Expected (code-only: a crash shown, no ruling cited): cp8_issues is documented as "every failure of
+the CP-8 handoff against its pack" (changes_check.py), returned as issues for a repair round; a check
+must return issues, not raise.
+Actual while the defect exists: int() on a 4,301+ digit token raises ValueError from _figures
+(changes_check.py), which handoff_contract._checked_handoff does not catch, so the module's loop
+dies instead of sending the repair request.
+"""
+import sys
+
+from deploy_workflow.changes_check import cp8_issues
+
+pack = {
+    "schema": "cpos-changes/3",
+    "measures": [],
+    "measure_series": [],
+    "modules": [],
+    "limitations": {"earlier": [], "current": []},
+}
+text = "\n".join(
+    [
+        "### What changed: the issuer",
+        "",
+        "| Measure or fact | Earlier | Current | Cause | Effect on the credit view |",
+        "|---|---|---|---|---|",
+        "| Cash pile | " + "9" * 4400 + " | 1 | New period | Neutral |",
+        "",
+        "### What changed: the analysis",
+        "",
+        "| Module | Status | Cause | Why |",
+        "|---|---|---|---|",
+        "",
+        "### Limitations ledger",
+        "",
+        "| Earlier ref | Current ref | Limitation | Status | What closed it |",
+        "|---|---|---|---|---|",
+    ]
+)
+try:
+    issues = cp8_issues(text, pack, ())
+except Exception as error:  # the defect: an exception where issues are owed
+    print(f"actual: raised {type(error).__name__}: {str(error)[:90]}")
+    print("expected: a tuple of issue strings (a long figure is refused or read, never a crash)")
+    sys.exit(1)
+print("ok: returned", len(issues), "issue(s)")
