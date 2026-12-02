@@ -170,12 +170,14 @@ it("keeps action, sizing and the evidence-validation objection distinct in the T
   const limitations = inspect(
     region("Committee decision").getByRole("button", { name: /^Sources · \d+ gaps?$/ }),
   );
-  expect(limitations.getByText(/legal objection remains open/)).toBeVisible();
-  expect(
-    limitations.getByText(
-      /fund-specific eligibility, holdings and risk capacity were not supplied/,
-    ),
-  ).toBeVisible();
+  // G-8: the four limitations are listed in the pane, each word for word.
+  for (const text of [
+    "This debate can challenge the thesis but cannot authorize investment approval while Evidence validation's legal objection remains open. Omitting the challenged conclusions from this assessment contains their influence; it does not reverse the outstanding committee-use restriction.",
+    "The Chair cannot promote the Bull's demonstrated payment capacity into a higher-conviction investment action without matched compensation and loss protection. Consequently, the debate winner remains Neither wins overall despite the stronger narrow cash-service case.",
+    "The portfolio debate cannot distinguish initiation, maintaining an existing position or resizing because fund-specific eligibility, holdings and risk capacity were not supplied. Requires More Work therefore expresses an implementation barrier, not a numerical allocation or a proven mandate breach.",
+    "The Bear's operating shock and the Bull's annual liquidity bridge are different analytical cases. Their cash results are not combined into a newly asserted stressed runway, so the debate establishes a causal refinancing vulnerability rather than a dated liquidity-failure forecast.",
+  ])
+    expect(limitations.getByText(text)).toBeVisible();
   await closePane();
 
   const findings = region("Findings");

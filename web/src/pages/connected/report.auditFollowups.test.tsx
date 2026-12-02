@@ -236,7 +236,7 @@ it("C3-015 C3-027 J1-009 attributes the verified credit view to its exact Eviden
   // The call is the published line of the fundamental module, at display size, traced to it.
   expect(within(call).getByText("Cash covers interest.")).toHaveClass("lg:text-display");
   // Checked before the trace drawer opens over the page.
-  // G-3: the Overview's module link is named "Open <module>" now.
+  // G-8: the Overview's module link is named "Open <module>" now.
   const nodes = screen.getAllByRole("link", { name: /^Open Committee decision/ });
   expect(nodes.map((node) => node.getAttribute("href"))).toContain("#modules/CP-6");
   fireEvent.click(within(call).getByRole("button", { name: "Show sources for the bottom line" }));

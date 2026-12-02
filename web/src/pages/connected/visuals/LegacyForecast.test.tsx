@@ -374,7 +374,7 @@ it("places all four recorded cases between the conditional base qualification an
   for (const card of cards) expect(card).not.toContain("Base case is a conditional illustration.");
   // The full scope is a visible list, not behind a closed disclosure.
   expect(limit.closest("details")).toBeNull();
-  // G-10: a case chip carries the case's unique name, not the short label.
+  // S2 choice: ForecastHeader chip text is the case's full name (S2 report open item)
   expect(buttons.map((node) => node.textContent)).toEqual([
     "Base case",
     "Upside case",

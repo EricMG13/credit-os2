@@ -48,6 +48,7 @@ describe("debt stack: the accepted CP-1", () => {
     expect(tile.textContent).toContain("Debt stack · $m");
     // G-8: with a note, the one source control is a button that opens it.
     expect(sourceControls(tile)).toHaveLength(1);
+    expect(sourceControls(tile)[0]).toBe(within(tile).getByRole("button", { name: /^Sources ·/ }));
   });
 
   it("stacks the six notes in the module's order, each as tall as its stated amount", () => {

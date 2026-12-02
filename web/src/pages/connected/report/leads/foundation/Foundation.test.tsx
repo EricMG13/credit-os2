@@ -60,8 +60,14 @@ describe("the composition", () => {
     render(<FoundationLead {...leadProps(cp1Entry())} />);
     for (const name of ["Interest cover", "Debt stack", "EBITDA bridge"]) {
       const tile = screen.getByRole("region", { name });
-      // G-8: a tile with notes has a source button in place of the evidence link.
       expect(sourceControls(tile), name).toHaveLength(1);
+    }
+    // G-8: a tile whose handoff carries notes has the "Sources" button, not an evidence link.
+    for (const name of ["Interest cover", "Debt stack"]) {
+      const tile = screen.getByRole("region", { name });
+      expect(sourceControls(tile)[0], name).toBe(
+        within(tile).getByRole("button", { name: /^Sources ·/ }),
+      );
     }
   });
 

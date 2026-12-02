@@ -128,6 +128,7 @@ describe("cash ladder: the accepted CP-1, FY2024 bars and FY2023 beneath", () =>
     expect(tile.textContent).toContain("Cash conversion · $m, FY2024; FY2023 beneath");
     // G-8: with notes, the one source control is a button that opens them.
     expect(sourceControls(tile)).toHaveLength(1);
+    expect(sourceControls(tile)[0]).toBe(within(tile).getByRole("button", { name: /^Sources ·/ }));
   });
 
   it("draws each stated level from zero and each deduction from the bar above it, as written", () => {
