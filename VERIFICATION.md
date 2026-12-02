@@ -4,6 +4,40 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill T15: one direction rule for tone, movedColour, verdict and trend_word (`da96c74bb`)
+
+`design/base` `705c5eed6` → `da96c74bb`. Coordinator task T15 (owner C-D5-2 (c), coordinator C-D6, C-D6-4), 6 picks from
+`design/t15-tone`, no conflict; the T15 files equal the branch tip. `directionRule.ts` holds the 15 rows of spec §1.9.2 and
+one verdict function; `tone()`, `movedColour`, `verdict` and `TONE_KEY` read it; the endpoint rule applies to the three
+multiples only (zero judged; a negative or unread endpoint gives no direction); `reported_ebitda` is higher-is-better
+(C-D6-4); Python `trend_word` matches for full and bare field names. `DIRECTION`/`TYPED_DIRECTION` stay hand-written and key
+D2 checks they agree with the table. Keys: `627bc5d15` (A–F, both languages; red only for the stated causes) and the
+coordinator moves `479868379` (three S3 foundation tests, Reported EBITDA better) and `f448ba0c2` (D2); the code commit
+changes no test. Review: mx-precise pass (one Low, bare names in Python, fixed test first `d78fe3561`/`f5759cc75`, the
+reviewer's probe exits 0). Gates: web gates 12,703 passed with 1 failure (`start/requests.golden.paths.test.tsx`, passes
+alone: load, end batch); audit, unused, duplication, build, test:scripts, test:file:gates 0; `proof:connected` 0; quality
+gate `--base 705c5eed6` 0; Fallow 0; gitleaks 0; repo rules 0; compare_1_9 0; screens pytest 160 passed. Browser: Coverage
+check-render light/dark/dim 0, K1-B 0, K4-B 0, K-N-B 0; Library, Overview, CP-1 and Changes check-render light/dark/dim 0;
+`s1-acceptance --landing all` 0.
+
+- T15: agent=mx-feature fix-rounds=0 gates-first-pass=n (key by mx-scaffold; the review Low by mx-feature, no round counted).
+- Known limit (k): a saved Trend cover screen may send one "left" note (the rule correction). Not verified: Impeccable (end of run); CI until written.
+
+## 2026-12-02 — Design grill L-S2g: a "below" label keeps off the as-of line (`1ef8c2625`)
+
+`design/base` `e470ffbbb` → `1ef8c2625`. S2 (2 picks: `eaad2195e`, `0117cb564`), no conflict; `visuals/EventAxis.tsx` and its new
+test equal S2's tip. A period label drawn whole on its own row ("below", C-S2-OI3b) goes through the same `struck(rule, …)`
+check as side labels: it moves to the side of the as-of rule that holds its bar's end, or to the next row, and one that must
+cross the rule leaves the rule visible (C-S2-EA extended to S2 for this fix, L-S2g ruling). Test first
+(`EventAxis.belowRule.test.tsx`). Gates: web gates 0 (903 files, 12,594 tests); audit, unused, duplication, build,
+test:scripts, test:file:gates 0; `proof:connected` 0 (Chrome and Edge); quality gate `--base e470ffbbb` 0; Fallow 0;
+gitleaks 0; repo rules 0; compare_1_9 0. Render: check-render on `#calendar`, `#modules/CP-2E` and `#overview` of a served
+synthetic run, `--stress`, light, dark and dim, 1440/1280/1024, all 0. S2's review: pass; its own full run on the candidate
+had two load timeouts (`ConnectedApp.test.tsx`, `case-choice.test.tsx`) that pass alone (end batch).
+
+- S2-L-S2g: agent=mx-feature fix-rounds=0 gates-first-pass=y.
+- Not verified: Impeccable (end of run). CI 46935218212 success.
+
 ## 2026-12-02 — Design grill O-19 closed: S1 acceptance item 6 at the approved card size (`d3239ef42`)
 
 The owner approved S3's module card sizes as built ("Approve as built", 2026-12-02; metric 3/12, list and chart 6/12, prose
@@ -13,7 +47,7 @@ O-19): S1's `s1-acceptance.cjs` item 6 expects Financial foundation's Debt matur
 Check: `s1-acceptance.cjs --landing all` on the served synthetic run (`3810aa5c6` plus the key) exit 0, every item PASS;
 item 6 reads 524.0 px of 6 tracks at 1440 and 448.0 px of 8 tracks at 1024. `node --check` and prettier 0.
 
-- Not verified: 1280 (between the two measured widths, the 6/12 rule applies); CI until written.
+- Not verified: 1280 (between the two measured widths, the 6/12 rule applies). CI 46933681400 success.
 
 ## 2026-12-02 — Design grill L-S6c1: Coverage credit columns, StaleMark, R16 re-points (`7770890a4`)
 
@@ -30,7 +64,7 @@ K4-B 0, K-N-B 0 (the served synthetic Northbridge run). S6's task reviews: no op
 
 - S6-C1a: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. S6-C1b: agent=mx-feature fix-rounds=0 gates-first-pass=y. S6-C1r: agent=mx-feature fix-rounds=0 gates-first-pass=y. S6-C2s: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. S6-C2: agent=mx-scaffold fix-rounds=1 gates-first-pass=n.
 - H3: S6's hold on `coverage/model.ts` ends here; T15 may land. Composite rating reads NR on the synthetic run (no desk); B+ and StaleMark's drawn 32 px row are L-S6c2.
-- Not verified: Impeccable (end of run; the 13 default columns scroll sideways in the 8-span card); the cross-page check (after L-S5c); CI until written.
+- Not verified: Impeccable (end of run; the 13 default columns scroll sideways in the 8-span card); the cross-page check (after L-S5c). CI 46933134871 success.
 
 ## 2026-12-02 — Design grill L-S4b1b: Coverage reply fields, the RV book cut-over, clear_binding, refusal texts (`eaec4a26d`)
 
@@ -51,7 +85,7 @@ mx-adversary on T5b and clear_binding; mx-invariants on T5b rounds 1–3; no ope
 
 - S4-T6: agent=mx-feature fix-rounds=0 gates-first-pass=n. S4-T5b: agent=mx-feature+mx-autonomous fix-rounds=3 gates-first-pass=y (round 3 mx-autonomous then a fresh mx-feature). S4-CB: agent=mx-feature fix-rounds=0 gates-first-pass=y. S4-T9: agent=mx-feature fix-rounds=2 gates-first-pass=y.
 - Open for L-S4b2: `validate-input rv` reports a cell-count refusal as "not a readable .xlsx file" (`tests/test_preparation_caps.py` edit not confirmed); the clause comes through `refusal_reason`, test first.
-- Known limits (final PR): (d)–(h). Not verified: the grid drawing `market.sectors` (L-S6c2) and the Library sector column (L-S5c); a browser run on this tip (S4's ran on T5b's `6a43c979`); the weekly full suite; CI until written.
+- Known limits (final PR): (d)–(h). Not verified: the grid drawing `market.sectors` (L-S6c2) and the Library sector column (L-S5c); a browser run on this tip (S4's ran on T5b's `6a43c979`); the weekly full suite. CI 46931206694 success.
 
 ## 2026-12-02 — Design grill L-S2f: QoQ changes on consecutive quarters; whole EventAxis labels (`3c5de2fdb`)
 
@@ -900,61 +934,3 @@ main's format (diff against 28a851ef0 kept for the reviewer).
 - S3 (PR #303): agent=mx-feature fix-rounds=1 gates-first-pass=n.
 - Browser and Impeccable check (2026-12-01, `main` edde38199, no-cost synthetic runs on a patched throwaway launcher copy, desktop 1440x900, one issuer; owner asked for it after the waiver): the Changes page draws Run trajectory with 3 rows; the review sheet reads "Compared with 3 earlier runs"; no console error or failed request on the Changes page. Detector: 0 findings on 3 sources; 1 `side-tab` on the Contrary evidence tile (not this stack's). Design review 17/36 scored: 2 P1 (what moved is not stated; a measure with no value looks like an error), 3 P2 (run date read as a trend, orange limitation glyph repeated, the review-sheet row near-duplicates "Changes"), all parked for the end batch. Not verified: real issuer data, other viewports, screen reader, the overflow state live.
 - Integration (main merge, `_WORDED_AMOUNT`, trajectory Lead rule): agent=mx-feature fix-rounds=2 gates-first-pass=n (Opus re-review: worded-figure regression and prompt/checker Lead conflict, then an unchecked Lead line; PASS at 7b8ad1bc9; Lows L1 section-keyed Lead exemption and L2 three-capital currency code parked for the end batch).
-
-## 2026-12-01 — Redo batch 1 ledger (PR #298, lands #280–#297)
-
-Owner: "Yes, land as one batch". Reviews ran on Opus (`opus55-reviewer`) in place of Fable (owner, 2026-11-26). Waived for this PR only (owner, 2026-12-01): confidence-review, rewrite-tournament, sweep discovery and /code-review. Builders of the original slices were OpenChamber sessions; the lines below are the review-fix tasks dispatched for this batch.
-
-- R10 Fundamental credit review fixes (ranking, outlook horizons, credit effect): agent=mx-feature fix-rounds=1 gates-first-pass=n (hosted check then failed on a focus-test race, fixed by mx-feature).
-- R08 Overview review fixes and lead-less prose ruling: agent=mx-feature fix-rounds=2 gates-first-pass=y.
-- R07 CI failures and acceptance fixes (CP-2G ratios, signed headroom): agent=mx-feature fix-rounds=2 gates-first-pass=y.
-- R06 `Lead:` lines kept out of the workbook and other readers: agent=mx-feature fix-rounds=1 gates-first-pass=y.
-- Batch integration and its gates (D-49 Records placement, connected proof, Fallow): agent=mx-feature fix-rounds=1 gates-first-pass=n.
-- Area review fixes, notation (Downside distances, FY26E, yields, short snapshot, rates money): agent=mx-feature fix-rounds=1 gates-first-pass=y.
-- Area review fixes, data (capital totals, repayments, gap severity, records): agent=mx-feature fix-rounds=1 gates-first-pass=y.
-- Rating register status (three-state ruling, owner approved): agent=mx-feature, then mx-autonomous plan and mx-feature fix-rounds=3 gates-first-pass=n.
-- Browser-check fixes (Debt maturing rows, lead-less module call open, map fit): agent=mx-feature fix-rounds=1 gates-first-pass=y.
-- Browser checks: 354 views (Chrome, Edge; 1024/1280/1440) on the retained TransDigm (outdated) and synthetic Northbridge, and 168 views on a fresh no-cost proof run. Deferred for the later batch (owner, "Log them later"): see PR #298 "Deferred findings".
-
-## 2026-12-01 — Redo batch 1 review fixes
-
-- Synthetic and offline, on `claude/redo-batch-1` at `076c8df1a` (main `ac55f5e18`): merges of `bf4375c37` and `48b185deb`, with no textual conflict. USD 0; no issuer providers ran.
-- Three fix sets: stated CP-2G Coverage net leverage and interest cover must equal the publisher's calculation of the same inputs; a tightest test headroom copy is accepted with or without a leading plus (a minus must match); R06 `Lead:` lines stay out of Forecast limitations, the assumption register text and Credit Snapshot prose and debt-basis notes.
-- Combined proof handoffs: 83 `Lead:` lines, none left by the Python skip, the web paragraph reader or the Forecast limitations (one-off probes, not committed).
-- Quality gate against `origin/main`, import contracts, repo rules, the targeted Python files (`slow` included, `live` and `browser` left out, known failures deselected; one retained-folder test skipped), web lint, types, format, Knip, build, file gates, pinned Fallow, 4,350 forecast and report Vitest tests and the connected proof in Chrome and Edge pass. The last three cover the open items in the integration entry below. Full pytest, full Vitest and CI were not run at this head.
-- Redo batch 1 notation fixes, 7f6862ce1: fidelity by hand-derived unit tests and the synthetic connected proof (Chrome and Edge); CP-2E also on the retained TransDigm FY2024 handoffs (outdated evidence); no paid run.
-
-## 2026-12-01 — Redo batch 1 review fixes (lost or wrong data)
-- Business & governance: a twelve-month capital total is a stated gap when an event that is or may be in the window is not in it; repayments are not financing. Rating register (`docs/rulings/2026-12-01-unsettled-rating-status.md`, owner approved): a status starting with a past word is past (the pattern of the store's `_PAST_RATING`, unchanged); one naming a past action elsewhere stays in its agency column marked "Not read as current"; any other is current. Evidence gaps: a written severity that no rule names, or none, counts as Minor (spec 3.2(2)).
-- Scope: offline jsdom with hand-written synthetic examples and the reviewer's probes. No retained issuer handoff, browser or Impeccable check.
-
-## 2026-12-01 — Redo batch 1 integration
-
-- `claude/redo-batch-1` merges the heads of the Redo branches for PRs #280–#297 on main `ac55f5e18` with merge commits. The web test (`leads/written.test.tsx`, "draws its own module's other charts") and knip (`OtherCharts` had no caller) failures first found on it are fixed in `8de7853a9` and `919f26c51`. At that point the connected browser proof did not pass (stale Downside assertions, which also fail in PR #284's own CI).
-- Offline on the combined tree: the Python files touched by or covering the changed source passed in 12 chunks (markers `live`, `browser` and `slow` left out, known failures deselected). Full Vitest: 11,065 passed, 23 failed; 22 timed out under host load and their three files passed alone, leaving the `written.test.tsx` failure.
-- 2026-12-01 lead-less prose ruling, 5f1ba54e4: fidelity checked with hand-written synthetic examples only (jsdom); no retained issuer handoff and no browser.
-
-## 2026-12-01 — Redo R12 · Committee decision (#296)
-- From the PR body; not re-run for this entry. Scope: candidate `ce0237260` on `5a984129d`. Lint, types, formatting, Knip and build exited 0. In Vitest `src/pages/connected/report` the only failures were two that also fail on the base.
-- 12 offline views (Chrome and Edge, 1024, 1280 and 1440 px, TransDigm and Northbridge) had no page errors. Navigation order, trace dialogs opening Evidence lines 94, 174, 130 and 122, focus return and no overflow passed.
-- Not verified: confidence-review, rewrite-tournament, an Impeccable or visual look and the full web suite. The combined M2 checkpoint and the owner's merge approval were pending.
-
-## 2026-12-01 — Redo R12 · Short snapshot (#297)
-- From the PR body; not re-run for this entry. Scope: candidate `a9a86e913` on `ce0237260`. Lint, types, formatting, Knip and build exited 0; Vitest `report/leads` passed 1,592 tests in 93 files. The `report` folder also had two failures present on `5a984129d`.
-- 12 offline views (Chrome and Edge, 1024, 1280 and 1440 px, positive and missing synthetic fixtures) checked the 7 figures, 7 trace lines, table toggle, Change screen and gap state, with a hand-computed `+14.3% YoY` change. No retained issuer handoff is stated.
-- Not verified: the fallback when `changeText` returns null, non-money change forms, confidence-review, rewrite-tournament and an Impeccable critique. The combined M2 checkpoint and the owner's merge approval were pending.
-
-## 2026-12-01 — Redo R13 · Evidence
-- N-109. Clean tested code `a28cb7de40e6dc7284e53c80de34d3c7cec2b65c` on `513601859e3b5bfa85bcd7e3f32aee5b8b8f7c32`. 341 targeted tests, build, types, scoped lint and formatting, Knip, and quality gate passed. Independent review verified separation of incomparable fiscal and calendar periods and the ordering of authored dates.
-- Eighteen offline Chrome and Edge views checked retained TransDigm, saved synthetic Northbridge and separate typed R07 at 1024, 1280 and 1440 px. The 4.88x CP-1 trace opens line 379 with focus restored, typed gaps use their exact published rows, Audit starts closed, and all timeline markers clear labels by 12 px in the retained fixture. No viewport overflow.
-- Impeccable detector and rendered review passed. Eight Kit captures exactly matched the retained reference. Confidence and rewrite review retained authored periods and counts. A legacy Records-navigation assertion also fails on the parent. No issuer providers ran. Recheck integrated M2 and obtain the owner’s merge approval.
-
-## 2026-12-01 — Redo R12 · Evidence validation
-- N-112. Initial runtime `4bdd178f35ce0e10250a6a01c75a7b94ec2c9a17` passed 205 focused tests. Reconciled runtime `b337855effe392f76fd033cd52d7dc7cd5b44c6f` on Market #293 `4e504de924bd8098f9e720177522c66f5df1ac09` passed 160 focused tests, production build and 12 offline Chrome and Edge views at 1024, 1280 and 1440 px.
-- TransDigm kept 1/1/1, the blocked decision and its exact CP-5 line 155, three open exceptions, four preserved dispositions and CP5-001's original action. Northbridge kept the unavailable clearance, exact gap and traced 0/0/1. A mixed duplicate remains uncertainty. Remediation overflow went from 61 px to zero at 1024 in both browsers.
-- Sol re-review, Impeccable detector and rendered review passed. All eight Kit captures matched on repeat. The first run had 8- and 44-pixel differences in two Edge captures. The supplemental audit flags complexity and one styling finding for pre-merge disposition. No issuer providers ran. Combined M2 and owner merge approval remain pending.
-
-## 2026-12-01 — Redo R12 · Market-implied risk
-- N-108. Clean tested code `100121127155a3e9449451be9a5e8f4bf85e3510` on `d0d9a55b83bfcc8d61f80f97138a1c56ec406d2c`. Target `58c4212b4f41ba864380b59fb8323da2f5953728` adds only the Security verification record. 175 targeted tests, build, types, scoped lint and formatting, Knip, quality gate, and scoped Sol review passed.
-- Twelve offline Chrome and Edge views checked TransDigm and separate typed synthetic R07 at 1024, 1280 and 1440 px. The 7.0100% and 8.9000% quotes kept exact trace values. The EUR bid and unsupported estimates kept their written gaps. Regressions cover conflicting pricing versus citation-only variation. Default text used 92.6–95.4% of the available row width with no overflow.
-- Impeccable detector and rendered review passed. Eight Kit captures exactly matched the retained reference. Confidence and rewrite review kept the specific quote qualifiers, original table and trace. No issuer providers ran. Recheck on the reconciled M2 candidate and obtain the owner’s merge approval.

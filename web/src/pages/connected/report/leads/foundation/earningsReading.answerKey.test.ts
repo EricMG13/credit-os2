@@ -31,8 +31,7 @@ describe("earnings and leverage readings (G-7)", () => {
     const { read } = data();
     const reading = earningsReading(read, "FY2023, FY2024");
     expect(reading).toContain("rose 20.6% year on year, better");
-    expect(reading).toContain("rose 21.1% year on year");
-    expect(reading).not.toContain("rose 21.1% year on year, ");
+    expect(reading).toContain("rose 21.1% year on year, better"); // C-D6-4
     expect(reading).toContain("rose 22.9% year on year, better");
     expect(reading).toContain("rose 26.0% year on year, worse");
     expect(reading).not.toMatch(OLD_SIGNED);
