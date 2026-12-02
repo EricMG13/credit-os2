@@ -615,18 +615,46 @@ def record_launch_rejection(db: sqlite3.Connection, run: str, attempt: str, revi
     )
 
 
+def metered_settlement_block(
+    db: sqlite3.Connection, run: str, attempt: str, actual: int | None
+) -> str | None:
+    """Why a metered attempt cannot settle yet: unaccounted holds stay reserved until reconciled."""
+    row = db.execute(
+        """SELECT count(*) FILTER (WHERE accounted_for=0) AS open_requests,
+           coalesce(sum(actual) FILTER (WHERE accounted_for=1), 0) AS accounted
+           FROM metered_requests WHERE run=? AND attempt=?""",
+        (run, attempt),
+    ).fetchone()
+    if row["open_requests"]:
+        return (
+            f"attempt has {row['open_requests']} unaccounted metered requests; "
+            "their holds stay reserved until reconciled"
+        )
+    if actual is not None and actual < row["accounted"]:
+        return f"actual {actual} is below the accounted metered spend {row['accounted']}"
+    return None
+
+
 def settle_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     if args.actual < 0:
         raise ValueError("actual cost must be non-negative")
     db.execute("BEGIN IMMEDIATE")
-    cur = db.execute(
-        "UPDATE attempts SET state='settled', settled=? WHERE run=? AND id=? AND state='active'",
-        (args.actual, args.run, args.id),
-    )
-    if cur.rowcount != 1:
-        raise ValueError("unknown or already settled")
-    event(db, args.run, f"settle:{args.id}", "settle", {"actual": args.actual})
-    db.commit()
+    try:
+        blocked = metered_settlement_block(db, args.run, args.id, args.actual)
+        if blocked:
+            raise ValueError(blocked)
+        cur = db.execute(
+            "UPDATE attempts SET state='settled', settled=? "
+            "WHERE run=? AND id=? AND state='active'",
+            (args.actual, args.run, args.id),
+        )
+        if cur.rowcount != 1:
+            raise ValueError("unknown or already settled")
+        event(db, args.run, f"settle:{args.id}", "settle", {"actual": args.actual})
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
     emit({"ok": True, "attempt": args.id, "actual": args.actual})
 
 
@@ -651,7 +679,12 @@ def recover_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     unresolved = []
     for row in rows:
         result = json.loads(row["result"]) if row["result"] is not None else {}
-        if not unmetered or row["reserved"] != 0 or type(result.get("returncode")) is not int:
+        if (
+            not unmetered
+            or row["reserved"] != 0
+            or type(result.get("returncode")) is not int
+            or metered_settlement_block(db, args.run, row["id"], None)
+        ):
             unresolved.append(row["id"])
             continue
         db.execute(
