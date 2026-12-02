@@ -201,9 +201,7 @@ class _Book:
             return _in_order(carrying.values(), self.order), TWO_RV_ISSUERS
         return self.whole_name(list(carrying.values()), key)
 
-    def find(
-        self, key: str, names: set[str]
-    ) -> tuple[MatchedBy, list[RvRow], str | None] | None:
+    def find(self, key: str, names: set[str]) -> tuple[MatchedBy, list[RvRow], str | None] | None:
         """The first step that finds rows: (step, rows, reason). The rows are the whole of the one
         Borrower Name they carry (`whole_name`), so a stored FIGI later gives the same rows."""
         by_name = _rows_for(self.by_borrower, self.order, names)
