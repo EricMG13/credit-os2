@@ -13,6 +13,7 @@ import {
   NOT_SUPPLIED,
   rowsOf,
   shownIn,
+  sortRows,
   type Reply,
 } from "./model";
 import { build, CORTAAR_RV, instrument, sectorEntry, type RvSector } from "./replyFixture";
@@ -144,5 +145,26 @@ describe("the book's cells (3.5 token rules)", () => {
   it("the desk not known: a dash with the desk's reason", () => {
     const data = build(["a"], [], { rv: { readAt: null } });
     expect(shown(data, "a", "mkt:yield").why?.text).toBe("Market file not read yet.");
+  });
+});
+
+describe("3.10 rule 6: a row with no currency sorts in the empty-unit bucket", () => {
+  it("null, empty and blank currency sort together by size; a stated currency is grouped after", () => {
+    const sized = (issuer: string, currency: string | null, size: string) =>
+      instrument(issuer, 1, { currency, size: { text: size } });
+    const data = build(["a", "b", "c", "d"], [], {
+      instruments: [
+        sized("a", "USD", "100"),
+        sized("b", "  ", "50"),
+        sized("c", null, "300"),
+        sized("d", "", "10"),
+      ],
+      rv: { sectors: { a: sectorEntry(), b: sectorEntry(), c: sectorEntry(), d: sectorEntry() } },
+    });
+    const group = groupOf(data.periodGroups, null);
+    const column = allColumns(data).find((item) => item.id === "mkt:size");
+    if (!group || !column) throw new Error("no group or size column");
+    const order = sortRows(data, rowsOf(data, group), column, "asc").map((row) => row.issuer.key);
+    expect(order).toEqual(["d", "b", "c", "a"]);
   });
 });
