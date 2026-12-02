@@ -888,10 +888,13 @@ function gapReason(reason: string, pathway?: string | null) {
 function GapWell({
   trace,
   label,
+  dot = "bg-pastel-amber-ink",
   children,
 }: {
   trace: string;
   label: string;
+  /** Amber for a limitation; red for a gap, a figure that is not drawn. */
+  dot?: string;
   children: ReactNode;
 }) {
   return (
@@ -902,7 +905,7 @@ function GapWell({
       )}
     >
       <span aria-hidden="true" className="flex size-7 items-center justify-center">
-        <span data-bullet aria-hidden="true" className="size-2 rounded-full bg-pastel-amber-ink" />
+        <span data-bullet aria-hidden="true" className={cx("size-2 rounded-full", dot)} />
       </span>
       <div className="flex min-w-0 flex-col gap-1">{children}</div>
       <HeldTrace trace={trace} label={label} />
@@ -924,7 +927,11 @@ function ChartGapWell({
   // The title as every other drawn title is: without the file or page it cites.
   const title = readableTitle(gap.title, "This figure", pathway);
   return (
-    <GapWell trace={traceKey(entry, gap.line)} label={`Show sources for ${title}`}>
+    <GapWell
+      trace={traceKey(entry, gap.line)}
+      label={`Show sources for ${title}`}
+      dot="bg-pastel-red-ink"
+    >
       <p className="text-small font-medium text-text-primary first-letter:uppercase">
         {title}: not drawn
       </p>

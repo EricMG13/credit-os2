@@ -41,7 +41,9 @@ it("places the exact owning paragraph beside its chart with a separate paragraph
   expect(screen.queryByText("Unrelated qualifier")).toBeNull();
   // G-8: the qualification is not drawn beside the chart; its control opens it
   expect(screen.queryByText(qualification)).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: /Sources/ }));
+  fireEvent.click(
+    within(screen.getByLabelText("Chart qualifications")).getByRole("button", { name: /Sources/ }),
+  ); // G-8: the chart note has its own control
   const dialog = within(screen.getByRole("dialog"));
   expect(dialog.getByText(qualification)).toBeVisible();
   expect(dialog.getByRole("link", { name: /evidence/i })).toHaveAttribute(
@@ -72,7 +74,9 @@ it("keeps source references in Evidence while preserving the exact paragraph add
   expect(screen.queryByText(/secret-filing/)).toBeNull();
   // G-8: read in the opened control, not drawn beside the chart
   expect(screen.queryByText("Qualification recorded in Evidence.")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: /Sources/ }));
+  fireEvent.click(
+    within(screen.getByLabelText("Chart qualifications")).getByRole("button", { name: /Sources/ }),
+  ); // G-8: the chart note has its own control
   const dialog = within(screen.getByRole("dialog"));
   expect(dialog.getByText("Qualification recorded in Evidence.")).toBeVisible();
   expect(dialog.getByRole("link", { name: /evidence/i })).toHaveAttribute("href", "#evidence/24");

@@ -263,6 +263,10 @@ it("draws the module-written qualification under its chart table with its own tr
       "Maturities exclude the revolving facility; it is undrawn.",
     ),
   ).toBeVisible();
+  // G-8: the qualification's source link keeps its Evidence route
+  expect(
+    within(screen.getByRole("dialog")).getByRole("link", { name: "Open in Evidence" }),
+  ).toHaveAttribute("href", `/report/current#evidence/debt~${SHA}-26`);
 });
 
 it("traces each table row to its own handoff line", () => {

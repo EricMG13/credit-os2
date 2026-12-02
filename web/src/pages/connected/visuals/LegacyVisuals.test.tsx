@@ -30,7 +30,11 @@ it("draws only classified source tables and switches to the exact published valu
     />,
   );
   const figure = within(screen.getByRole("figure", { name: "Refinancing need" }));
-  expect(figure.getByText("$m")).toBeInTheDocument();
+  // G-8: the unit note is not drawn under the chart; its control opens it
+  expect(figure.queryByText("$m")).toBeNull();
+  fireEvent.click(figure.getByRole("button", { name: /Sources/ }));
+  expect(within(screen.getByRole("dialog")).getByText("$m")).toBeVisible();
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   expect(figure.getByRole("link", { name: "Source table" })).toHaveAttribute("href", "#line-20");
   expect(screen.queryByText("Wrong line")).toBeNull();
   fireEvent.click(figure.getByRole("button", { name: "Table" }));

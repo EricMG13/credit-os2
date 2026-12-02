@@ -5,6 +5,16 @@ import { LegacyForecast } from "./LegacyForecast";
 // Owner's ruling, 2026-11-25: a forecast line chart shows every reported and pro forma column
 // before the forecast years, in the one period order. The grid is authored scrambled; every
 // expected order and figure is written by hand from it.
+/** G-8: a chart's note is read from its source control, not drawn under the chart. */
+function noteOf(figure: HTMLElement): string {
+  expect(figure.querySelector("figcaption")).toBeNull();
+  fireEvent.click(within(figure).getByRole("button", { name: /Sources/ }));
+  const dialog = screen.getByRole("dialog");
+  const text = dialog.textContent;
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  return text;
+}
+
 const value = (exact: string, display: string) => ({ status: "value", exact, display });
 const columns = [
   { label: "LTM Jun 2025", group: "Last twelve months" },
@@ -66,7 +76,7 @@ it("draws LTM and PF after the fiscal years and before the forecast years of eac
     "FY2025E",
     "FY2026E",
   ]);
-  const caption = figure.querySelector("figcaption")?.textContent ?? "";
+  const caption = noteOf(figure); // G-8
   expect(caption).toContain(
     "Periods before the forecast are reported or pro forma figures, the same in every case.",
   );
@@ -113,7 +123,7 @@ it("draws a figure the period rule cannot place last, after the forecast years, 
     "FY2026E",
     "Run rate",
   ]);
-  const caption = figure.querySelector("figcaption")?.textContent ?? "";
+  const caption = noteOf(figure); // G-8
   expect(caption).toContain("Not placed in time order, shown last: Run rate.");
   expect(caption).not.toContain("not drawn");
   fireEvent.click(within(figure).getByRole("button", { name: "Table" }));
