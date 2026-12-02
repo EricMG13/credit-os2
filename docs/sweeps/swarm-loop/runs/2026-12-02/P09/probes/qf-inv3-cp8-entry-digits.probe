@@ -1,0 +1,14 @@
+"""CP-8 Basis item `entry n of m` with thousands of digits must not crash the chip reader."""
+import sys
+from deploy_workflow.credit_os_chips import basis_locators
+
+big = "9" * 4400
+line = f"Basis: Cross-run trajectory (2026-01-31, lite), entry 1 of {big}."
+try:
+    out = basis_locators(line, {}, "CP-8")
+    print("ok", [o["label"] for o in out])
+    sys.exit(0)
+except Exception as exc:
+    print("actual: unhandled", type(exc).__name__, str(exc)[:80])
+    print("expected: a locator (gap or skip), no exception (code-only: crash)")
+    sys.exit(1)

@@ -1,0 +1,46 @@
+"""A CP-8 Basis item `Cross-run trajectory (<date>, <pathway>), entry 1 of <5000 digits>` ends the build.
+
+Oracle: docs/rulings/2026-11-30-cp8-history.md and AGENTS.md (CP-8 handoff is read for its Basis
+items; an item that is no trajectory item is shown as "Basis item not recognised", never fatal). The
+sibling guard `MAX_PAGE_DIGITS` in credit_os_chips.py states the intent (int() refuses thousands of
+digits). Actual at defect: `_trajectory_item` calls int() on the written entry numbers and a
+ValueError (digit limit) escapes basis_locators, chips() and update_library.update_library.
+"""
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "src")]
+from library_fixtures import make_custom_run, method, new_format_handoff  # noqa: E402
+
+import deploy_workflow.library_index as li  # noqa: E402
+from deploy_workflow import update_library  # noqa: E402
+from deploy_workflow.credit_os_chips import basis_locators  # noqa: E402
+
+li.current_method = lambda: method()
+big = "9" * 5000
+item = f"Cross-run trajectory (2026-01-01, deep), entry 1 of {big}"
+
+try:
+    direct = basis_locators("Basis: " + item, {}, "CP-8")
+    direct_out = f"{len(direct)} locator(s)"
+    direct_ok = True
+except Exception as error:
+    direct_out = f"{type(error).__name__}: {str(error)[:60]}"
+    direct_ok = False
+
+cp8 = new_format_handoff("CP-8").replace("A finding.", "A finding.\nBasis: " + item)
+ws = Path(tempfile.mkdtemp(prefix="qf-host3-basis-"))
+make_custom_run(ws, "later", ("CP-0", "CP-1", "CP-8"), cp8=cp8)
+try:
+    listed = [r["id"] for r in update_library.update_library(ws).runs]
+    outcome = f"published, listed {listed}"
+    ok = "later" in listed
+except BaseException as error:
+    outcome = f"{type(error).__name__} escaped update_library: {str(error)[:60]}"
+    ok = False
+print("expected: the item is read as not recognised (or accepted); the build publishes")
+print("actual basis_locators:", direct_out)
+print("actual update_library:", outcome)
+sys.exit(0 if ok and direct_ok else 1)
