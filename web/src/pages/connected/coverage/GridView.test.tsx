@@ -260,7 +260,7 @@ describe("the OpenFIGI control fits a 32 px row (3.5 rule 6, D1)", () => {
     );
     const box = screen.getByRole("button", { name: "Sources · 1 limitation" })
       .parentElement as HTMLElement;
-    expect(box.className.split(/\s+/u)).toEqual(expect.arrayContaining(["-my-1", "self-center"]));
+    expect(box.className.split(/\s+/u)).toEqual(expect.arrayContaining(["-my-1.5", "self-center"]));
     expect(box.parentElement?.className.split(/\s+/u)).toContain("items-baseline");
   });
 });
