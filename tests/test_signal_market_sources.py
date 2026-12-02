@@ -18,9 +18,9 @@ from pathlib import Path
 
 import pytest
 
-from deploy_workflow.signal import cli_issuers, market, store
+from deploy_workflow.signal import cli_issuers, fetch, market, store
 from deploy_workflow.signal.cli import main
-from deploy_workflow.signal.fetch import Fetched
+from deploy_workflow.signal.fetch import Fetched, FetchRefused
 from deploy_workflow.signal.market import Series
 from deploy_workflow.signal.store import Conflict, StoreError, open_db
 
@@ -436,3 +436,75 @@ def test_a_hand_stored_lower_case_id_blocks_adding_the_same_series(db):
     with pytest.raises(Conflict, match="already a series"):
         market.add_series(db, _series(SONIA), NOW)
     assert len(market.series(db)) == 1
+
+
+# The User-Agent each host is asked with
+
+FRED_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS10"
+BOE_HOST = "www.bankofengland.co.uk"
+
+
+def _agents(monkeypatch: pytest.MonkeyPatch, *, boe_refuses_urllib: bool) -> list[tuple[str, str]]:
+    """Fake the network call: record (address, User-Agent); the BoE refuses Python-urllib."""
+    asked: list[tuple[str, str]] = []
+    bodies = {
+        FRED_URL: b"observation_date,DGS10\n2026-11-30,4.05\n",
+        ESTR_URL: _body(KEY[0][1]),
+        SONIA_URL: _body(KEY[2][1]),
+        market.series_url(SONIA, date(2026, 12, 2)): _body(KEY[2][1]),
+    }
+
+    def fake_fetch(
+        url: str,
+        etag: str | None,
+        modified: str | None,
+        *,
+        accept: str = fetch.ACCEPT,
+        user_agent: str = fetch.USER_AGENT,
+    ) -> Fetched:
+        asked.append((url, user_agent))
+        if BOE_HOST in url and (not boe_refuses_urllib or user_agent.startswith("Python-urllib")):
+            raise FetchRefused("server answered HTTP 403")
+        return Fetched(bodies[url], None, None)
+
+    monkeypatch.setattr(fetch, "fetch", fake_fetch)
+    return asked
+
+
+def test_each_host_is_asked_with_its_user_agent(monkeypatch):
+    asked = _agents(monkeypatch, boe_refuses_urllib=True)
+    boe = market.series_url(SONIA, date(2026, 12, 2))
+    assert BOE_HOST in boe
+    for url in (boe, FRED_URL, ESTR_URL):
+        market.fetch_series(url, None, None)
+    assert asked == [
+        (boe, fetch.USER_AGENT),
+        (FRED_URL, market.USER_AGENT),
+        (ESTR_URL, market.USER_AGENT),
+    ]
+
+
+def _post(db: sqlite3.Connection) -> dict[str, market.Row]:
+    series = (_series("DGS10", "UST 10y"), _series(ESTR, "ESTR"), _series(SONIA, "SONIA"))
+    store.set_source_state(db, market.propose(db, "Ida Owner", series=series), "approved")
+    outcome = market.attempt(db, NOW, market.fetch_series)
+    assert outcome.story_id is not None
+    return {row.series.id: row for row in market.post_rows(db, outcome.story_id)}
+
+
+def test_the_boe_row_reads_when_only_python_urllib_is_refused(db, monkeypatch):
+    _agents(monkeypatch, boe_refuses_urllib=True)
+    row = _post(db)[SONIA]
+    assert row.problem is None
+    assert row.latest is not None
+    assert (row.latest.day.isoformat(), row.latest.text) == ("2026-11-30", "3.9855")
+
+
+def test_a_boe_403_is_that_rows_problem_and_the_others_still_post(db, monkeypatch):
+    asked = _agents(monkeypatch, boe_refuses_urllib=False)
+    rows = _post(db)
+    assert rows[SONIA].latest is None
+    assert rows[SONIA].problem == "Could not be read: server answered HTTP 403"
+    assert rows[ESTR].latest is not None and rows[ESTR].problem is None
+    assert rows["DGS10"].latest is not None and rows["DGS10"].problem is None
+    assert len(asked) == 3
