@@ -4,6 +4,100 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill L-S4b1: RV desk store, FIGI-first matching and admin actions (`bce0b0d23`)
+
+`design/base` `897fecb5b` → `bce0b0d23`. S4 (16): keys `8440ec8d` (K5a1, K5a2) and `b051db5d` (FIGI) in their own commits,
+then T3b (FIGI-first issuer matching, O-14), T5a1 (RvDesk: store v2, migration, Snapshot v2, linked file refused after the
+open) and T5a2 (admin actions, OpenFIGI check thread, attempt sequence; round 3 by `mx-autonomous` + fresh `mx-feature`:
+claim closure, run fence, name encoding, table shape). No key file edited after its key commit; S4's own tests changed with
+review (round 1's stale/kept readings, FIGI rows re-asserted). The 11 touched files equal `design/s4-market-data` blob for
+blob. T8 (8 commits) and the K6 keys stay out. Landing fix T19 (`bce0b0d23`, test-only): the lone-surrogate path test skips
+where the filesystem refuses the name (APFS, Errno 92 at setup); any other `OSError` re-raises. Gates: 21 affected Python
+files 559 passed + T19's skip (`test_rv_desk.py` 108 + 1 skipped); quality gate `--base 897fecb5b` 0; `--checks security`
+0; `lint-imports` 5 kept; gitleaks 0. No `web/` change. Reviews: `mx-adversary` and `mx-invariants` on round 3, no High or
+Medium (1,000-case fuzz: no unmatched-list change between reads, no FIGI stored for two issuers).
+
+- S4-T3b: agent=mx-feature fix-rounds=1 gates-first-pass=unrecorded. model=sonnet effort=medium cost=subscription.
+- S4-T5a1: agent=mx-feature fix-rounds=2 gates-first-pass=unrecorded. model=sonnet effort=medium cost=subscription.
+- S4-T5a2: agent=mx-feature fix-rounds=3 gates-first-pass=n (round 3 mx-autonomous then a fresh mx-feature, within the coordinator's approval; round 1's security gate flagged B608). model=sonnet effort=medium cost=subscription.
+- T19: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
+- Not verified: the lone-surrogate refusal on this Mac (Linux CI covers it); browser and Impeccable (RvDesk is not on a route until T5b); multi-machine clock skew; the live OpenFIGI API; CI until written. "unrecorded": S4 did not log the first-pass result before its container restarted.
+
+## 2026-12-02 — Design grill T17: check-render measures rotated SVG text at its real size (`0a147206b`)
+
+`design/base` `1026f3ce4` → `0a147206b` (coordinator landing fix, C-S3-15). S3 found `check-render.cjs` scaling SVG text by
+`getScreenCTM().a`, which is 0 at 90°, so CP-3's rotated scatter y-axis title (13 px in Chrome) failed as "text at 0.0px" at
+every width and theme. Test first (`4183605bf`, failing at `1026f3ce4` with `text at 0.0px` for both cases): rotated 13 px text
+passes, rotated 10 px text fails as `text at 10.0px`. Fix (`df62bce36`): scale by `Math.hypot(a, b)`; prettier on the tests
+(`0a147206b`). Gates: `npm --prefix web run test:scripts` 0 (102 pass); gitleaks 0. Tooling only; no web or Python change.
+
+- T17: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. model=sonnet effort=low/unverified cost=subscription.
+- Not verified: skew or non-uniform SVG transforms; a rendered scatter page (S3's render check covers it at L-S3b); CI until written.
+
+## 2026-12-02 — Design grill L-S2d: Overview gauges read CP-1 through the module page's reader (`a3b891f10`)
+
+`design/base` `6e7caa9ad` → `a3b891f10`. S2 (5): `aee90ec2` (key), `ad8a4e50`, `0780d890` (controller key amendment:
+MetricTile draws "<period> · <basis>" in one span, so the exact "Adjusted"/"Reported" texts become anchored
+`/^\S+ · Adjusted$/`-style matches, basis still exact), `ea3b940f`, `8f0d5b77`; `web/` equals `design/s2-display-kit`. No code
+commit edits a key. Item T (C-S2-T): the Overview credit-gauge strip reads CP-1 through `foundationGaugeReading` (typed
+Coverage data first, chart table second) with that source's basis tag and written net pro forma; the change on both pages
+comes from one `gaugeChange` → `changeBetween`, so a gap year, a half-year against a year, or ends not a year apart draw
+no badge on either page. On the proof handoff only the trace drawer's basis text changes ("Leverage table"). Gates: `npm
+--prefix web run gates` 1 on two load-sensitive tests (`ConnectedApp.test.tsx`, `CustomRun.test.tsx`; 266/266 alone), the
+remaining steps 0; `proof:connected` 0 (Chrome and Edge, this Mac); quality gate `--base 6e7caa9ad` 0; `--checks security` 0;
+Fallow 0; gitleaks 0. S2's planned landings are complete.
+
+- S2-itemT: agent=mx-scaffold+mx-feature fix-rounds=2 gates-first-pass=n (round 0 High, the Overview badge without the period check; round 1 Medium, end dates dropped; round 2 approve). model=sonnet effort=low+medium/unverified cost=subscription.
+- Not verified: CI on this landing until written.
+
+## 2026-12-02 — Design grill D-6: one direction rule for `tone()` and Coverage's Trend (`3b0b48ae1`)
+
+`design/base` `63313a49b` → `3b0b48ae1` (docs only; `mx-architect`, Fable). Owner approved C-D5-2 (c) ("4. yes"). §1.9.2 gains
+"The direction rule": one 15-row table gives each measure its better direction, endpoint rule, `tone()` keys and Coverage
+fields. The three multiples (both leverage rows and EBITDA / cash interest) have a direction only when both endpoints are
+read and neither is below zero, and a zero endpoint is judged. C-D6 (coordinator, financial meaning, reported to the owner):
+a negative cover gets no direction in the badge or in Trend. –0.70x → –0.20x can be interest rising from 100 to 350, so
+judging it by the change would be wrong; Coverage's code moves to `DESIGN.md`'s "a negative multiple" row. `DESIGN.md`: the
+leverage row reads "zero or positive multiples only", a gross debt row is added (S2 item A), and a pointer to §1.9.2.
+`01` records C-D5-2 (c) and C-D6. Checks: the §1.9 compare is identical (530 lines each side); `test_repo_rules.py` 32
+passed. The code change is T15 (brief written, gitignored), which lands after L-S3b and L-S6b.
+
+- D-6: agent=mx-architect fix-rounds=1 gates-first-pass=y (the follow-up applied C-D6; the first draft judged a negative cover).
+- Not verified: no code ran against the rule (T15's key is unexecuted); `DESIGN.md` still omits net debt, liquidity and free cash flow, which `tone()` judges (end-batch docs pass); saved-screen alerts on the membership change (T15 traces them).
+
+## 2026-12-02 — Design grill L-S1e: check-render's hidden-select skip, preview keys in CI, kit row heights, with a landing fix (`806aacc23`)
+
+`design/base` `23563b638` → `806aacc23`. S1 (7): `561461f8` (key), `33614a27`, `03749000` (keys), `c260fec9`, `4210db55`,
+`e334baf6` (S1's own key (d) narrowed to the coordinator's rule after review: accepted), `b4c2c19a`; S1's files equal
+`design/s1-foundation`. Landing fix `806aacc23` (T13): `test-browser.cjs` and `check-render.cjs` resolve `playwright` from
+`web/` (a bare `require` from `docs/` never reaches `web/node_modules`, so `test:scripts` failed 2 of 90 here and would in
+CI; S1's container had a global playwright). Delivers S5-Q15 (check-render skips only aria-hidden untabbable controls),
+`test:scripts` running the preview keys with a CI-safe browser launch, and DataTable's kit row classes winning over the
+unlayered house table rhythm (plain rows unchanged on S1's 11 measured pages). Gates: `npm --prefix web run gates` 1 on one
+load-sensitive test (`Record.finalAudit.test.tsx`, 14/14 alone ×3), the remaining steps 0 (audit, unused, duplication,
+build, `test:file:gates`); `test:scripts` 100/100 after T13; `proof:connected` 0 (Chrome and Edge, this Mac); quality gate
+`--base 23563b638` 0; `--checks security` 0; Fallow 0; gitleaks 0.
+
+- S1-T12: agent=mx-feature fix-rounds=0 gates-first-pass=y; S1-T13: agent=mx-feature fix-rounds=2 gates-first-pass=n (rounds by mx-scaffold: High, then Medium). model=sonnet effort=medium/unverified cost=subscription.
+- Landing fix T13: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
+- Not verified: a DataTable row in the app (no page on base mounts one yet; the key only); pages outside S1's 11. CI: run 46869178580 on `63313a49b` success.
+
+## 2026-12-02 — Design grill L-S2c: regionLabel, lead-less prose, the ruled money map, restored checks (`bd33b4fcd`)
+
+`design/base` `e0c425a9d` → `bd33b4fcd`. S2 (17, keys before code): `f563b7f0`..`2ecf60c5` as listed in S2's report;
+applied without conflict; result tree `344c5b6d3` equals the tree S2 built. Keys: no code commit edits a key. Ownership:
+S2's files only (`EarningsDebt.tsx`/`earningsDebtGeometry.ts` for item P, outside C-S3-6's period-kind pass). Delivers
+C-S3-12 `FigureTile` `regionLabel`; item I (a lead-less paragraph drawn in full in every S2 section, "Read more" only with
+a `Lead:` line, section subheadings); item P (symbol → code only by the money-unit ruling's table, `US$m` as written; a
+no-badge cell draws the exact stated difference with no word); C-S2-T10's two restored checks (exact published zero with
+`aria-valuenow` 0; the source pane's Basis reference, whose restoration caught a T15 regression fixed test first); the
+findings key scoped to its own finding (C-S3-13). Gates: `npm --prefix web run gates` 0 (828 files, 11,945 tests);
+`proof:connected` 0 (Chrome and Edge, this Mac); quality gate `--base e0c425a9d` 0; `--checks security` 0; Fallow 0;
+gitleaks 0; `test_repo_rules.py` 32 passed.
+
+- S2-regionLabel: agent=mx-feature fix-rounds=0 gates-first-pass=y; S2-itemP: agent=mx-scaffold+mx-feature fix-rounds=1 gates-first-pass=n; S2-itemI: agent=mx-scaffold+mx-feature fix-rounds=2 gates-first-pass=n; S2-CS2T10: agent=mx-feature fix-rounds=0 gates-first-pass=y. model=sonnet effort as routed/unverified cost=subscription.
+- Not verified: S3's `answerKey.I2` on the combined tree (at L-S3b). CI: run 46866848714 on `23563b638` success.
+
 ## 2026-12-02 — Design grill L-S2b: the display rules on the pages, with two landing fixes (`de467f603`)
 
 `design/base` `756cb75b7` → `de467f603`. S2 (78, keys before code): `df263e0e`..`fa1d515c` as listed in S2's report;
@@ -27,7 +121,7 @@ Fallow 0; gitleaks 0; `lint-imports` 0; `test_repo_rules.py` and `test_react_per
 - S2-T16: agent=mx-feature fix-rounds=1 gates-first-pass=n; S2-T17: agent=mx-scaffold fix-rounds=0 gates-first-pass=y; S2-gatefix: agent=mx-feature fix-rounds=0 gates-first-pass=n; S2-help: agent=mx-feature fix-rounds=0 gates-first-pass=n.
 - S2-evidencegaps: agent=mx-feature fix-rounds=1 gates-first-pass=y; S2-routed: agent=mx-feature fix-rounds=0 gates-first-pass=y; L-S2a's missing lines: S2-knip: agent=mx-scaffold fix-rounds=0 gates-first-pass=n; S2-S6Q26: agent=mx-feature fix-rounds=2 gates-first-pass=n.
 - Landing fixes: T11 agent=mx-feature fix-rounds=0 gates-first-pass=y; T12 agent=mx-feature fix-rounds=0 gates-first-pass=y. All lines model=sonnet (opus for mx-autonomous) effort as routed/unverified cost=subscription.
-- Not verified: S2's render check on this tree (last run on `3ef477ef`; 1 per theme, the CP-3 axis title, S3's); the Impeccable critique (end of run); screen-reader announcement of `help` and the badge sentences; CI on this landing until written.
+- Not verified: S2's render check on this tree (last run on `3ef477ef`; 1 per theme, the CP-3 axis title, S3's); the Impeccable critique (end of run); screen-reader announcement of `help` and the badge sentences. CI: run 46859385763 on `e0c425a9d` failed one web test, C3-012's document title (a race between two title effects that predates L-S2b; end batch); the rerun (attempt 2) succeeded.
 
 ## 2026-12-02 — Design grill L-S5b part 2: S5-T5c, Secured lev carries its source line (`740015fc1`)
 
@@ -828,74 +922,6 @@ Owner: "Yes, land as one batch". Reviews ran on Opus (`opus55-reviewer`) in plac
 - **Changes:** Extracted Layer-5 `src/deploy_workflow/handoff_contract.py` (`HEADINGS`, `HandoffTask`, `_checked_handoff`, `_proceed`, `_unheard`, `request_fingerprint`) and `src/deploy_workflow/method_specs.py` (`ROOT`, `METHOD_MARK`, `_RULE_OPENS`, `without_notes`, `method_sections`, `_method_file`, `method_heading`, `method_text`, `_sections`, `_scoped_sections`), lowered `owners.cpos_launch_methods` to Layer 5 (staying in `owners-listed`), preserved backwards-compatible re-exports & monkeypatch hooks (`cpos_launch.method_text` -> `_sections_fn=method_sections`), removed all 3 `ignore_imports` from `.importlinter`, added `react_frontend` + `core-never-imports-react-frontend` forbidden contract, and updated `tests/test_quality_gate.py` (`_tree` copies `react_frontend/`, `_layer_members`, causal zero-ignore & reverse-import tests) and `tests/test_library_index.py:452,461,471`.
 - **Gates & reviews:** `uv run lint-imports --no-cache` (`5 kept, 0 broken`, `0` ignored imports, `363` files / `1,956` deps); `uv run python tools/quality_gate.py --base origin/main` (`0` findings); `uv run pytest` across 17 affected suites (`1,675 + 130 + 324` passed, `1` skipped `CPOS_RETAINED_DIRECT_RUN`); `gitleaks` (`0` leaks); `mx-precise` PASS (`0H/0M/2L/2I`, 2 Low import-hygiene items fixed); `confidence-review` & post-edit `rewrite-tournament` completed; fresh whole-branch `mx-architect` `adversarial-reviewer` PASS (`0H/0M/3L/1I`). Ledger: `agent=mx-feature model=flash fix-rounds=0 gates-first-pass=n`.
 - Not verified: full weekly pytest suite (`@pytest.mark.live`/`@pytest.mark.browser`, `tests/test_cpos_launch.py:4257`), real Windows host `Smoke-test.ps1` execution (simulated via `python -I` layout probe), and synthetic `credit_os -> react_frontend` mutation inside `_tree()` (deferred to `5B` consolidation).
-
-## 2026-11-29 — Phase 4C-2 relocate retired `web/fixtures/signal.json` out of static fixtures (`D-02`)
-
-- Base Slice `4C-1` (`b7e94e957`), branch `chore/phase-4c2-delete-static-signal-fixture` (offline only, zero paid calls; pure 100% rename + test-only import updates).
-- Changes: `git mv web/fixtures/signal.json web/test-fixtures/signal-scenes.json` (removing `signal.json` from `web/fixtures/` while keeping `web/scripts/duplication.mjs` untouched and preserving all 69 Signal test files / 1,296 tests), updated all 34 test-only imports under `web/src/pages/signal/`, and applied minor cleanup in `route-table.ts`, `Shell.tsx`, and `signal/test-helpers.tsx`.
-- Automated gates: `npm --prefix web run lint`, `format:check`, `typecheck`, `unused` (`knip`), `duplication` (`3.00%`, `scripts/duplication.mjs` untouched), `audit` (0 vulns), `build` (`0` `signal-scenes`/`test-fixtures`/`signal.json` references in `web/dist/`), `test:scripts` (84/84), `CI=1 npm --prefix web run test:file:gates`, `npm --prefix web test` (`692/692` files, `10,549/10,549` tests; `97%` stmts / `98.41%` lines), `fallow@3.8.1 dead-code` (`0` issues), `tools/quality_gate.py --base b7e94e957` (`0` findings), `uv run lint-imports` (`4 kept, 0 broken`), `gitleaks_tracked.sh` (`no leaks`), and `tests/test_package_react_windows.py` + `tests/test_repo_rules.py` + `tests/test_signal_digest_snapshot.py` (`53 passed`) exited 0; `0` added suppressions.
-- Reviews: `mx-precise` **PASS** (`0H/0M/0L/3I`) → fresh whole-branch `mx-architect` `adversarial-reviewer` **PASS** (`0H/0M/4L/3I`). Ledger: `agent=mx-feature model=flash fix-rounds=0 gates-first-pass=y` (escalated from `mx-scaffold` after `jscpd` gate caught `web/src` placement).
-- Not verified: `npm --prefix web run proof:connected` (verified on parent `4C-1` `b7e94e957`); full Windows ZIP emission via `tools/package_react_windows.py`; full Python suite outside the 4 targeted suites.
-
-## 2026-11-29 — Phase 4C-1 retire static `#/signal` mount (`D-02`, narrow amendment to `R10`)
-
-- Base `origin/main` (`91c3d1f9f`), branch `refactor/phase-4c1-detach-static-signal` (offline only, zero paid calls; recorded `docs/rulings/2026-11-28-retire-static-signal-mount.md` with no `lifts:`/`configs:` — paid-run pause untouched).
-- Changes: moved `SIGNAL` out of static `Shell.tsx` `ITEMS` into connected-only `SIGNAL` beside `COVERAGE`; removed `"signal"` from `SLICE_KEYS` (`data.ts`, retaining optional `LibraryData.signal` for `SignalLive`), `routeTable` (`route-table.ts`), `BARE_GROUP` (`App.tsx`), `GROUPS` (`fixture-data.mjs`), and unused `readSlice` re-export (`signal/routes.tsx`); kept all 56 shared Signal components intact; decoupled Signal component tests from static `<App>` (`SignalTestHost` in `signal/test-helpers.tsx`) and migrated `live/{group-settings,own-comments}.test.tsx` off `web/fixtures/signal.json`.
-- Automated gates: `eslint --max-warnings=0`, `prettier --check`, `tsc --noEmit`, `npm audit` (0 vulns), `knip`, `jscpd` (2.64%), `build` (`0` `SignalPage`/`signalRoutes` occurrences in static `web/dist/assets/*.js`; `connected-assets/SignalLive-*.js` clean), `test:scripts` (84/84), `test:file:gates` (`open-from-disk.mjs` Chrome checks on `library`/`model`/`run`), `proof:connected` (2/2 Chrome & Edge), `fallow@3.8.1 dead-code` (0 issues), `tests/test_repo_rules.py` (19/19), and `80` Vitest suites (`1,503` tests) + `ConnectedApp.test.tsx`/`profile-refresh.test.tsx` (`229` tests) exited 0; `421` changed lines (`<= 800`), `0` added suppressions.
-- Real-browser proof (`browser` `flash`, `1440×900`): verified static `http://127.0.0.1:18795/` rail lists only `Library`/`Model`/`Run` and `#/signal` + `#/signal/main/feed/for-you` render `"Page not found"` (`0` console/page/network errors), while connected `http://127.0.0.1:18796/signal` renders `Library`/`Coverage`/`Run activity`/`Signal` and the Signal UI cleanly (`0` console/page/network errors).
-- Reviews: `mx-precise` **PASS** (`0H/0M/0L/1I`) → `confidence-review` & `rewrite-tournament` clean → fresh whole-branch `mx-architect` `adversarial-reviewer` **PASS** (`0H/0M/4L/4I`). Ledger: `agent=mx-feature model=flash fix-rounds=0 gates-first-pass=y`.
-- Not verified: Impeccable visual critique (skipped per owner session ruling 2026-11-29); full unfiltered `npm --prefix web run test` coverage aggregation; full Python suite outside `test_repo_rules.py` and `test_signal_ai_gate.py`/`test_signal_ai_ruling.py`.
-
-## 2026-11-29 — Phase 4B Signal live frontend (`M-40`, `local: true` Entra-free UI, and offline XML upload UI)
-
-- Base `origin/main` (`239de051f`), branch `fix/phase-4b-signal-live-frontend` (offline only, zero paid calls; pre-flight confirmed PR #193 `b7278a89a` already resolved `H-11` and `M-38`; `web/connected.html` CSP `img-src 'self'` untouched).
-- Changes: fixed `SettingsPage.tsx` concurrent group visibility race (`M-40`) via functional updater + per-group `visibleSeq` ref and tightened anonymous Digests gating; added strict `local: true` Entra-free work-PC rendering in `AccountControl.tsx` and `AccountsSection.tsx` (`/auth/me`-first, positive safe-integer `id`, zero `/auth/accounts` calls); added offline RSS/Atom XML upload UI in `SourcesSection.tsx`, `actions.ts`, `writes.ts`, and `live/service.ts` (`IMPORT_MAX_BYTES = 2 MiB`, synchronous `importingRef` guard, approved non-market sources only); preloaded lazy `SignalLive` in `profile-refresh.test.tsx`.
-- Automated gates: `eslint --max-warnings=0`, `prettier --check`, `tsc --noEmit`, `npm audit` (0 vulns), `knip`, `jscpd` (3.00%), `build`, `test:scripts` (84/84), `test:file:gates`, `proof:connected` (2/2 Chrome & Edge), `fallow@3.8.1 dead-code` (0 issues), `profile-refresh.test.tsx` (3/3), `start/loading.test.tsx`, `CustomRun.test.tsx` (34/34), `ConnectedApp.test.tsx` (228/228), and all affected Signal/auth Vitest suites (216/216) exited 0; `0` net added suppressions, `761` changed lines (`<= 800`).
-- Live browser proof (`browser` `flash`, `1440×900`, Slice `4B` `web/dist` on Slice `4A` `4c3831d0e` `--local-user "Eric Green"` runtime at `http://127.0.0.1:18794/signal`): passed all 6 checks (`AccountControl` local mode, `AccountsSection` Entra-free card with `0` `/auth/accounts` calls, `HY Desk` toggled to `Members only`, `Credit Wire` same-origin PNG logo under strict CSP `img-src 'self'`, `Import feed` absent on Proposed/Market rows, end-to-end `sample-feed.xml` upload -> `200` + `"Imported 1 new (0 folded)."` + imported story rendered in Latest feed; `0` console/page/CSP errors, `0` failed requests `>= 400`).
-- Reviews: `mx-precise` **PASS** (`0H/0M/0L/3I`), `mx-adversary` FAIL (`1M` `profile-refresh.test.tsx` cold lazy timeout, `3L`, `2I`) → `mx-feature` Fix Round 1 → scoped `mx-adversary` re-review **PASS** (`0H/0M/0L/1I`) → `confidence-review` & `rewrite-tournament` clean → fresh whole-branch `mx-architect` `adversarial-reviewer` **PASS** (`0H/0M/0L/4I`). Ledger: `agent=mx-feature model=flash fix-rounds=1 gates-first-pass=n`.
-- Not verified: Impeccable visual critique (skipped per owner session ruling 2026-11-29); single-pass parallel `CI=1 npm --prefix web run gates` (4 unrelated files hit Vitest worker-contention timeouts under host load 58–185 and passed serially); live external fetches or paid LLM runs.
-
-## 2026-11-29 — Phase 4A offline local work-PC Signal mode, offline XML import, and `M-39` port consistency (`D-01`, `H-10`, `M-39`)
-
-- Base `origin/main` (`239de051f`), branch `feat/phase-4a-offline-signal-backend` (offline only, zero paid calls; pre-flight confirmed PR #193 `b7278a89a` already resolved `H-11` and `M-38`).
-- Changes: recorded `docs/rulings/2026-11-28-offline-local-work-pc-signal.md` (no `lifts:`/`configs:`; paid-run pause preserved); added `accounts.store.{validate_local_name,ensure_local_admin}` and loopback-only `--local-user`/`--accounts-dir` in `react_frontend/{__init__,__main__}.py` (refusing Entra/HTTPS/sign-in/preview/inside-root, `"local": True` in `/auth/me`); added atomic `signal.ingest.import_feed_bytes`, `signal import` CLI (`regular_open`, `O_NOFOLLOW`), and `POST /signal/api/sources/<id>/import` (`IMPORT_MAX_BODY = 2 MiB`, `_writer` auth before body read); enforced non-443 port and ASCII whitespace/control rejection across `fetch.{_locate,check_form,_redirect_url}` and `cli.py`; added deterministic `hypothesis` property tests (`tests/test_signal_properties.py`).
-- Automated gates: `uv run pytest tests/test_signal_*.py tests/test_accounts_*.py tests/test_auth_*.py tests/test_react_frontend_signal.py tests/test_reference_fetch.py tests/test_repo_rules.py -q` (`2,611 passed`), `uv run lint-imports` (`4 kept, 0 broken`, `accounts` independent of `signal`), `uv run python tools/quality_gate.py --base origin/main` (`0 findings`), `gitleaks_tracked.sh` (`no leaks`), `0` net added suppressions, `790` changed lines (`<= 800`), all `12/12` reviewer probes exit `0`.
-- Reviews: `mx-precise` **PASS** (`0H/0M/3L/2I`), `mx-invariants` FAIL (`1M` non-atomic import TOCTOU) & `mx-adversary` FAIL (`1M` whitespace/control in `_locate`/`_redirect_url`, `1L` `what` label) → `mx-feature` Fix Round 1 → scoped `mx-invariants` & `mx-adversary` re-reviews **PASS** (`0H/0M/0L`) → `confidence-review` & `rewrite-tournament` clean → fresh whole-branch `mx-architect` `adversarial-reviewer` **PASS** (`0H/0M/3L`). Ledger: `agent=mx-feature model=flash fix-rounds=1 gates-first-pass=y`.
-- Not verified: live network fetches or paid LLM/AI calls (`CREDIT_OS_SIGNAL_AI=1`); Windows `regular_open`/ACL paths on macOS; web frontend build and live browser proof (Slice `4B`); full weekly pytest suite.
-
-## 2026-11-29 — Phase 3C StartRun Basic-vs-Advanced visibility and Review edit parity (`M-22`)
-
-- Base `origin/main` (`71e13372e`), branch `fix/phase-3c-startrun-basic-advanced` (offline only, zero paid calls; revised coordinator ruling preserved standing `context/1` contract and all 19 `.golden` snapshots while enforcing exact 1:1 visibility and Review edit-control parity).
-- Changes: shared non-default/pinned predicates (`hasNonDefaultValuation`, `hasModuleOptions`, `hasPinnedAssumptions`, `shownAssumptionPins`) across `ContextStep.tsx`, `AssumptionFields.tsx`, `contextSummary.ts`, `valuation.ts`, `assumptions.ts`, `intake.ts`, `StartRun.tsx`, and `ReviewSheet.tsx`, plus `Review.edited` flags, `carriedAssumptionPins` (preserving uncheck UX without unmounting), and `StartRun.basicAdvanced.test.tsx`.
-- Automated gates: `CI=1 npm --prefix web run gates` exit 0 (`691` test files / `10,522` Vitest tests, `eslint --max-warnings=0`, `prettier`, `tsc --noEmit`, `npm audit` 0 vulns, `knip`, `jscpd` 2.96%, `build`, `84/84` script tests, `test:file:gates`); `npm --prefix web run proof:connected` exit 0 (2/2 Chrome & Edge); `0` `.golden` rewrites, `0` net added suppressions.
-- Real-browser proof + Impeccable critique (`browser` `flash`, `1440×900`, `http://127.0.0.1:18792/start` via `proof.serve`): verified plain Basic baseline (hidden in `More context`, exact 5 `Edit` controls in Review) and `Advanced`→`Basic` carried `Valuation and peers` + `Scenario assumptions` with `"Edit valuation and peers"` and `"Edit scenario assumptions"` deep-linking back (`0` console errors, `0` React warnings, `0` failed requests across 13 HTTP 200 responses, `0` markdown leaks).
-- Reviews: `mx-precise` R1 FAIL (`2M`, `1L`) → `mx-feature` Fix Round 1 → `mx-precise` R1 Re-Review **PASS** (`0H/0M/0L`) → `confidence-review` & `rewrite-tournament` clean → fresh whole-branch `mx-architect` `adversarial-reviewer` **PASS** (`0H/0M/2L/3I`). Ledger: `agent=mx-feature model=flash fix-rounds=1 gates-first-pass=y`.
-- Not verified: live paid LLM runs; full weekly Python pytest suite; cross-browser Safari/Firefox (covered Chrome & Edge only).
-
-## 2026-11-29 — Phase 3 Slice 3A-2 (Auth Passcode Session Rotation, Unconfigured `serve(sign_in=True)` Guard, Coverage `_blocked` & `_stated_gaps`)
-
-- Base `origin/main` (`71e13372e`), branch `fix/phase-3a2-auth-cards-coverage` (findings `M-33`, `M-29`, `M-30`).
-- Scope: `sessions.py` + `registration.py` + `auth_routes.py` (atomic `redeem_passcode_and_rotate` under single `write_transaction`, old `token_hash` deleted + fresh 12h token minted + rotated `Set-Cookie` on `200`, unchanged session/no cookie on `401`/`403`/`429`, updated raw-HTTP auth & HTTPS `__Host-` proxy tests to verify rotation & old-token revocation), `react_frontend/__init__.py` (guard `serve(..., sign_in=True)` with `auth_config is None` before `signal_host.running` while keeping gate-only `make_server` tests valid), `library_cards.py` (`_blocked` checks `state.declared == "Blocked"` / `state.established is False` before `Bottom line`; `_candidate` `state=None`-safe), `coverage.py` (anchored possessive ReDoS-safe `_NO_GAP`, multi-line/`Basis:` `_is_no_gap_text`, placeholder/source-column `_is_no_gap_row`).
-- Gates: `uv run python tools/quality_gate.py --base origin/main` exit 0 (`0` findings), `uv run lint-imports` exit 0 (`4 kept`), `256 passed` across 13 auth/coverage/cards/publication suites, `19 passed` in `test_repo_rules.py`, all 3 adversary probes exit 0 (8-thread DB & 6-thread HTTP rotation race, zero `SignalHost.recover`/`Loop.run_once` before `ValueError`, `< 0.4 ms` ReDoS), `0` net added suppressions, `<= 800` changed lines.
-- Reviews & Ledger: `mx-precise` PASS (`H=0/M=0/L=0`), `mx-adversary` Round 1 FAIL (`2M/1L`) → `mx-feature` Fix Round 1 → `mx-adversary` Round 1 Re-Review PASS (`H=0/M=0/L=0`), `confidence-review` & `rewrite-tournament` clean, fresh whole-branch `mx-architect` `adversarial-reviewer` PASS (`H=0/M=0`). Ledger: `agent=mx-feature model=flash fix-rounds=1 gates-first-pass=y`.
-- Not verified: Full weekly pytest suite, live browser Entra OIDC UI flow, frontend (`web/`) suites (no web files touched), GitNexus (index-only failed on invalid UTF-8 at 85%).
-
-## 2026-11-29 — Phase 3 Slice 3A-1 (Library Publication, `sha256` Default, HTTP Deadlines/Per-IP & IPv6)
-
-- Base `origin/main` (`71e13372e`), branch `fix/phase-3a1-server-library-network` (findings `M-15`, `M-16`, `M-17`, `M-19`; `M-18` verified already resolved on `origin/main` via `_fetch_key`, `285 passed`).
-- Scope: `update_library.py` (`lstat`/junction-safe `remove_folder` propagating errors, POSIX `O_NOFOLLOW` lock, `target.is_junction()` refusal, `_check_contained_path` across `cp8_verdicts`/`handoff_zip`/`checked_bytes`, exception-safe staging cleanup), `credit_os/source.py` + `store.py` (`sha256(..., follow=False)` default, `ELOOP -> UnreadableFile`, symlink-safe `source_location`/`model_sources`), `http_base.py` + `run_start/service.py` (`per_address_limit` `16` HTTP / `None` HTTPS proxy, synchronized `connection_deadline` `2 * SOCKET_TIMEOUT`, IPv6 `AF_INET6` instance binding + RFC 5952 bracketed `hosts()` + `wildcard("[::]")`).
-- Gates: `uv run python tools/quality_gate.py --base origin/main` exit 0 (`0` findings), `uv run lint-imports` exit 0 (`4 kept`), `596 passed` across `test_{update_library,credit_os_store,http_base,run_start_service}.py`, `700 passed` with `test_{credit_os_catalogue,react_publication,publication_reuse}.py`, `19 passed` in `test_repo_rules.py`, all 5 adversary probes exit 0, `0` net added suppressions, `<= 800` changed lines.
-- Reviews & Ledger: `mx-precise` PASS (`H=0/M=0`), `mx-adversary` Round 1 FAIL (`3M/3L`) → `mx-feature` Fix Round 1 → `mx-adversary` Round 1 Re-Review PASS (`H=0/M=0/L=0`), `confidence-review` & `rewrite-tournament` clean, fresh whole-branch `mx-architect` `adversarial-reviewer` PASS (`H=0/M=0`). Ledger: `agent=mx-feature model=flash fix-rounds=1 gates-first-pass=y`.
-- Not verified: Windows NTFS directory junctions / `O_TEMPORARY` publication lock (verified on macOS/POSIX); 120s real-clock deadline wait; full weekly pytest suite; GitNexus (index-only failed on invalid UTF-8 at 85%).
-
-## 2026-11-29 — Phase 3 Slice 3B (Coverage Analytics A–F Frontend Fixes & Live Browser Proof)
-
-- Base `origin/main` (`71e13372e`), branch `fix/phase-3b-coverage-frontend` (findings `M-28`, `M-31`, `M-34`, `M-35`, `M-36`, `M-37`, render-phase `setOpen(null)`; `MONITOR_GROUPS`/`CheckMark` dead exports verified already un-exported on `origin/main`).
-- Scope: `coverageData.ts` (`commonPeriod` excludes duplicate-period `rows.length > 1` runs), `coverage/shared.tsx` + `Find.tsx` + `publishedReport.ts` (`prose()` trims & filters `methodNote`, `FindView` renders `IN_EVIDENCE` for non-empty referenced `impact` and routes `confidence` through `prose()`, `REGISTER_CODE_IN_TEXT` adds `[Cc]alculations? [KR]\d+`), `Monitor.tsx` (chronological period union ahead of unrecognized labels like `"Thereafter"`, `defaultPeriod` from first populated measure preferring CP-1 before `debt-maturing`, 2-tier sort keeping excluded `out` rows below cohort `members`), `Patterns.tsx` (sign-aware & negative-multiple-safe Y-axis labels, `Median (computed)` row when `levelMedian || differenceMedian` with current + prior trace links, `"Two measures"` drops `computed`), `Coverage.tsx` (extracted `selectShown()` + handler `closeIfHidden()` eliminating render-phase `setOpen(null)` with 0 ESLint suppressions).
-- Gates & Fidelity Scope: `CI=1 npm --prefix web run gates` exit 0 (`690` files / `10,529` Vitest tests, `eslint --max-warnings=0`, `prettier`, `tsc --noEmit`, `knip`, `jscpd` `2.96%`, `audit` 0 vulns, `build`, `84/84` scripts, `test:file:gates`), `npm --prefix web run proof:connected` exit 0 (`2/2` Chrome & Edge), `fallow dead-code` 0 issues, `gitleaks_tracked.sh` 0 leaks, `19 passed` in `test_repo_rules.py`, `0` net added suppressions, `<= 800` changed lines.
-- Real-Browser & Impeccable Proof (`browser` `flash` on live `http://127.0.0.1:18791/coverage` at `1440×900`, 4 synthetic issuers + CP-3C `debt-maturing` `FY2025`/`FY2026`/`Thereafter`): verified Monitor default `FY2024`, option order `["FY2023","FY2024","FY2025","FY2026","Thereafter"]`, Cash descending cohort-above-`other unit` sort, Patterns `Median (computed)` with 3 current/2 paired & `"Two measures"` without `computed`, Find `IN_EVIDENCE` impact/confidence/methodNote redaction, Rank `M-28` repeated-row exclusion, Modules drawer close on filter (`0` console errors, `0` React warnings, `0` failed requests across 15 HTTP 200 responses); Impeccable critique confirmed clean typography/contrast/zero markdown leaks (pre-existing Monitor fold density & Patterns heat-grid overflow noted out of slice scope).
-- Reviews & Ledger: `mx-precise` PASS (`H=0/M=0/L=0`), `confidence-review` & `rewrite-tournament` clean, fresh `mx-architect` Round 1 FAIL (`1M` `Monitor.tsx` CP-3C `debt-maturing` default period / `2L`) → `mx-feature` Fix Round 1 → `mx-architect` Round 1 Re-Review PASS (`H=0/M=0/L=0`). Ledger: `agent=mx-feature model=flash fix-rounds=1 gates-first-pass=y`.
-- Not verified: Full weekly Python pytest suite (only `test_react_coverage.py`, `test_react_library_cards.py`, `test_repo_rules.py` ran; 0 Python source files changed); GitNexus (index-only failed on invalid UTF-8 at 85%).
 
 ## 2026-11-30 — Coverage, Signal and Library desktop critique fixes
 

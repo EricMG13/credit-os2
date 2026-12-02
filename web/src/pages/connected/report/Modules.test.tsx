@@ -199,7 +199,8 @@ it("places a published zero and its confidence band in the module header with a 
   renderModule({ confidence: { value: 0, band: "Insufficient Information" } }, true);
   const header = within(screen.getByRole("region", { name: "Credit analysis" }));
   const score = within(header.getByRole("group", { name: "Confidence score" }));
-  expect(header.getByRole("group", { name: "Confidence score" })).toHaveTextContent("0"); // G-9: the ring gauge draws no "/ 100"
+  expect(score.getByText("0", { exact: true })).toBeVisible(); // G-9: the ring gauge draws no "/ 100"
+  expect(score.getByRole("meter")).toHaveAttribute("aria-valuenow", "0");
   expect(score.getByText("Insufficient Information")).toBeVisible();
   expect(screen.queryByText("Confidence score")).toBeNull();
   expect(header.getByText("Reported liquidity covers the next payment.")).toBeVisible();
@@ -612,7 +613,7 @@ it("picks the passage slot by role and line when a nested section of the same na
   expect(screen.queryByRole("region", { name: "Limitations of this module" })).toBeNull();
   expect(screen.queryByText("Limitations says so.")).toBeNull();
   const nested = within(screen.getByRole("region", { name: "Limitations" }));
-  fireEvent.click(nested.getByText("Limitations", { selector: "summary" }));
+  // C-S2-I (O-20 extended): a lead-less paragraph is drawn in full, not behind a summary.
   expect(nested.getByText("Nested caveat on cash.")).toBeVisible();
   const before = (first: string, second: string) =>
     Boolean(

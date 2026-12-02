@@ -523,17 +523,36 @@ function TitleRow({ module }: { module: FrameModule }) {
   );
 }
 
+type SourceRow = GapReaderRow & { entry?: OutputEntry | null; line?: number | null };
+
+/** The Basis line written in a limitation's own paragraph (found by the reader row's handoff line). */
+function limitationBasis({ entry, line }: SourceRow): string[] {
+  if (!entry || line == null) return [];
+  const block = entry.sections
+    .flatMap((section) => section.blocks)
+    .find(
+      (candidate): candidate is TextBlock => candidate.type === "text" && candidate.line === line,
+    );
+  const text =
+    block?.text ?? (entry.output.summary?.line === line ? entry.output.summary.limitation : "");
+  const basis = text ? readFinding(text).basis?.trim() : undefined;
+  return basis ? [basis] : [];
+}
+
 /**
  * The module's source icon (§1.9.4): the state and count come from the gap reader's rows for this
  * module, gaps (register gaps and unfilled slots) before limitations; the pane lists their reasons.
  * With no row to open it draws nothing.
  */
-function ModuleSourceIcon({ rows, moduleId }: { rows: readonly GapReaderRow[]; moduleId: string }) {
+function ModuleSourceIcon({ rows, moduleId }: { rows: readonly SourceRow[]; moduleId: string }) {
   const [open, setOpen] = useState(false);
   const gaps = rows.filter(({ kind }) => kind !== "limitation").map(({ reason }) => reason);
   const limitations = rows.filter(({ kind }) => kind === "limitation").map(({ reason }) => reason);
   if (!gaps.length && !limitations.length) return null;
-  const trace = localTrace("this module", { gaps, limitations });
+  const basis = [
+    ...new Set(rows.flatMap((row) => (row.kind === "limitation" ? limitationBasis(row) : []))),
+  ];
+  const trace = localTrace("this module", { gaps, limitations, basis });
   return (
     <div className="self-start">
       <TraceButton
@@ -593,7 +612,7 @@ export function ModuleHeader({
   /** Set for a fixed template (its bottom line is a fixed slot). */
   limitations?: WrittenLimitations;
   /** The gap reader's rows for this module (S3's `readGaps`, with its unfilled slots); the source icon counts them. */
-  gapRows?: readonly GapReaderRow[];
+  gapRows?: readonly SourceRow[];
   /** The run's pathway, which names its modules. */
   pathway?: string | null;
 }) {
@@ -635,7 +654,11 @@ export function ModuleHeader({
   );
 }
 
-function Paragraph({
+/**
+ * One paragraph of a module section. A lead-less paragraph is drawn in full; one with a written
+ * `Lead:` line shows the lead and its own "Read more" (C-S2-I, O-20 extended).
+ */
+export function ModuleParagraph({
   block,
   entry,
   folder,
@@ -648,14 +671,32 @@ function Paragraph({
   pathway?: string | null;
   heading: string;
 }) {
+  const finding = readFinding(block.text);
+  if (!("lead" in finding)) {
+    return (
+      <FindingParagraph
+        block={block}
+        trace={traceKey(entry, block.line)}
+        href={evidencePath(folder, entry, block.line)}
+        pathway={pathway}
+      />
+    );
+  }
   return (
-    <FindingParagraph
-      block={block}
-      trace={traceKey(entry, block.line)}
-      href={evidencePath(folder, entry, block.line)}
-      pathway={pathway}
-      disclosure={heading}
-    />
+    <div className={`${TRACE_HOST} flex items-start justify-start gap-3`}>
+      <LedParagraph
+        block={block}
+        lead={finding.lead}
+        entry={entry}
+        folder={folder}
+        pathway={pathway}
+        heading={heading}
+      />
+      <HeldTrace
+        trace={traceKey(entry, block.line)}
+        label={`Show sources for ${heading.toLowerCase()}`}
+      />
+    </div>
   );
 }
 
@@ -746,7 +787,7 @@ function PassageBlocks({
   return section.blocks.map((block) =>
     block.type === "text" ? (
       readable(block) && (
-        <Paragraph
+        <ModuleParagraph
           key={block.line}
           block={block}
           entry={entry}
