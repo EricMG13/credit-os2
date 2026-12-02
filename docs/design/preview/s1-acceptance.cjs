@@ -3,8 +3,8 @@
 // Usage:
 //   node docs/design/preview/s1-acceptance.cjs --run /report/<id> [--landing a|b|all]
 //   PREVIEW_ORIGIN=http://127.0.0.1:8765 (default) names the preview server, as in check-render.cjs.
-//   CHROMIUM_PATH (optional) is passed to chromium.launch as executablePath, for a machine whose
-//   Playwright and browser builds differ.
+//   CHROMIUM_PATH (optional) is used by launchBrowser (./test-browser.cjs) as executablePath after
+//   installed Chrome and bundled Chromium, for a machine whose Playwright and browser builds differ.
 // Prints one line per check, `PASS <id> <detail>` or `FAIL <id> <detail>`. Exits 0 only if every
 // selected check passed, 1 otherwise, 2 on bad usage. Each check has its own browser context and
 // catches its own error as a FAIL line, so one failing check never hides another.
@@ -54,7 +54,7 @@
 //     sources table has 3 rows, all read by 17 modules, and none shows "Use not recorded" or "Not
 //     read by any module" (checked 2026-12-01), so every row must be all digits; a run with such
 //     gap rows would need them exempted from the digit rule and asserted to show the words, never 0.
-const { chromium } = require("playwright");
+const { launchBrowser } = require("./test-browser.cjs");
 const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -616,8 +616,13 @@ add("b", "item4-rail", async (browser) => {
     await nav.waitFor({ state: "attached", timeout: 4000 }).catch(() => {
       throw new Error('no navigation landmark named "Areas"');
     });
-    const width = async () => Math.round((await nav.boundingBox()).width);
-    const label = () => nav.evaluate((el, fn) => eval(fn)(el), LABEL_READING);
+    // The expanded rail is the absolute .cs-rail-content overlaying the page; the <nav> keeps its
+    // 56 px slot. Content is measured in every state (it is 56 px collapsed, like the nav).
+    const content = nav.locator(".cs-rail-content");
+    const width = async () => Math.round((await content.boundingBox()).width);
+    const label = () =>
+      content.evaluate((el, fn) => eval(fn)(el), LABEL_READING);
+    const mainX = async () => (await page.locator("main#main").boundingBox()).x;
     const hidden = (r) =>
       !r.found || !r.visible || r.opacity < 0.01 || !r.inside;
     const shown = (r) => r.found && r.visible && r.opacity >= 0.99 && r.inside;
@@ -657,9 +662,15 @@ add("b", "item4-rail", async (browser) => {
     );
 
     const box = await nav.boundingBox();
+    const mainXRest = await mainX();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.waitForTimeout(500);
     const hoverWidth = await width();
+    const mainXHover = await mainX();
+    must(
+      mainXHover === mainXRest,
+      `on hover main#main moved: x ${String(mainXRest)} at rest, ${String(mainXHover)} hovered`,
+    );
     const hoverLabel = await label();
     must(
       near(hoverWidth, 240),
@@ -997,10 +1008,7 @@ add("b", "item9-used-by", async (browser, { run }) => {
   const chosen = checks.filter(
     (c) => landing === "all" || c.landing === landing,
   );
-  const launch = process.env.CHROMIUM_PATH
-    ? { executablePath: process.env.CHROMIUM_PATH }
-    : {};
-  const browser = await chromium.launch(launch);
+  const browser = await launchBrowser();
   let failed = 0;
   try {
     for (const check of chosen) {

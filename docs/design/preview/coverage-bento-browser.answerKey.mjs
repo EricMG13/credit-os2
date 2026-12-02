@@ -532,7 +532,13 @@ async function checkWidth(browser, width) {
                   a = a.parentElement
                 )
                   if (scrollsX(a)) scrolled = true;
-              if (scrollsX(e) && (r.left < c.left - 1 || r.right > c.right + 1))
+              // A scroll box not drawn (a closed <details>, compact Trend) is not outside the card; when drawn it is still checked (coordinator T22, 2026-12-02).
+              if (
+                scrollsX(e) &&
+                r.width > 0 &&
+                r.height > 0 &&
+                (r.left < c.left - 1 || r.right > c.right + 1)
+              )
                 out.push(
                   `scroll box ${label(e)} spans ${r.left.toFixed(1)}..${r.right.toFixed(1)} outside the card ${c.left.toFixed(1)}..${c.right.toFixed(1)}`,
                 );
