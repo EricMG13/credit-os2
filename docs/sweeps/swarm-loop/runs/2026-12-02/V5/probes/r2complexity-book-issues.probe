@@ -1,0 +1,7 @@
+import subprocess, sys, re
+# code-only structural probe: counts complexity-gate errors (C901/PLR0912/PLR0915/PLR0911) for book_issues in financial_validation.py; target 0
+files = open('/tmp/briefs/owned-paths.txt').read().split()
+out = subprocess.run(['uv','run','ruff','check','--config','tools/ruff-gate.toml','--output-format','concise',*files],capture_output=True,text=True).stdout
+hits=[l for l in out.splitlines() if l.startswith('src/deploy_vii/financial_validation.py:132:') and re.search(r'C901|PLR0912|PLR0915|PLR0911',l)]
+print('\n'.join(hits)); print('errors for book_issues:',len(hits),'expected: 0')
+sys.exit(1 if hits else 0)
