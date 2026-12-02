@@ -1,0 +1,22 @@
+"""r3-dup-debt-adjustment: the DEBT ADJUSTMENT facility-type literal is compared inline or re-bound, not one constant. Exits non-zero while the duplicated structure exists."""
+
+import pathlib
+import re
+import sys
+
+root = pathlib.Path(__file__).resolve()
+while not (root / "src" / "deploy_vii").is_dir():
+    root = root.parent
+pattern = re.compile('[=!]=\\s*"DEBT ADJUSTMENT"|^[A-Za-z_]+\\s*=\\s*"DEBT ADJUSTMENT\\"')
+limit = 1
+hits = []
+for base in ['src']:
+    target = root / base
+    files = sorted(target.rglob("*.py")) if target.is_dir() else [target]
+    for path in files:
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if pattern.search(line.strip()):
+                hits.append(f"{path.relative_to(root)}:{number}")
+if len(hits) > limit:
+    print("r3-dup-debt-adjustment: the DEBT ADJUSTMENT facility-type literal is compared inline or re-bound, not one constant; " + str(len(hits)) + " copies (allowed " + str(limit) + "): " + ", ".join(hits))
+    sys.exit(1)

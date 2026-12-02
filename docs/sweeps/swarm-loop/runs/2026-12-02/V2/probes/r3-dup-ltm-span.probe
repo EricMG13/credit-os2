@@ -1,0 +1,22 @@
+"""r3-dup-ltm-span: the twelve-month span test is written inline instead of once. Exits non-zero while the duplicated structure exists."""
+
+import pathlib
+import re
+import sys
+
+root = pathlib.Path(__file__).resolve()
+while not (root / "src" / "deploy_vii").is_dir():
+    root = root.parent
+pattern = re.compile('LTM_DAYS\\[0\\]\\s*<=')
+limit = 1
+hits = []
+for base in ['src']:
+    target = root / base
+    files = sorted(target.rglob("*.py")) if target.is_dir() else [target]
+    for path in files:
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if pattern.search(line.strip()):
+                hits.append(f"{path.relative_to(root)}:{number}")
+if len(hits) > limit:
+    print("r3-dup-ltm-span: the twelve-month span test is written inline instead of once; " + str(len(hits)) + " copies (allowed " + str(limit) + "): " + ", ".join(hits))
+    sys.exit(1)
