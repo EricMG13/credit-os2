@@ -1047,3 +1047,50 @@ def test_a_market_screen_created_during_an_outage_has_its_skip_logged_once(
     world.down = False
     world.evaluator.tick()
     assert world.messages() == []  # baselined on recovery, nothing invented
+
+
+def _skip_lines(caplog: pytest.LogCaptureFixture, screen_id: str) -> list[int]:
+    return [
+        r.levelno
+        for r in caplog.records
+        if screen_id in r.getMessage() and "was not evaluated" in r.getMessage()
+    ]
+
+
+def test_a_skip_is_logged_again_after_the_screen_was_evaluated_on_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    world = _Outage(tmp_path, monkeypatch)
+    market_id = world.add("M", _market_screen())
+    world.evaluator.tick()
+    caplog.set_level(logging.DEBUG)
+    world.down = True
+    world.evaluator.tick()
+    world.evaluator.tick()
+    assert _skip_lines(caplog, market_id) == [logging.WARNING]
+    world.down = False
+    world.evaluator.tick()  # evaluated on recovery: the reason is forgotten
+    world.down = True
+    world.evaluator.tick()
+    world.evaluator.tick()
+    assert _skip_lines(caplog, market_id) == [logging.WARNING] * 2
+
+
+def test_a_skip_is_logged_again_when_the_screen_left_the_list_during_the_outage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    world = _Outage(tmp_path, monkeypatch)
+    market_id = world.add("M", _market_screen())
+    world.evaluator.tick()
+    caplog.set_level(logging.DEBUG)
+    world.down = True
+    world.evaluator.tick()
+    assert _skip_lines(caplog, market_id) == [logging.WARNING]
+    market = {**_market_screen(), "name": "M", "view": "grid", "columns": ["a"], "sort": None}
+    off = {**market, "notify": {"membership": False, "levels": [], "news": False}}
+    world.store.update(1, admin=False, screen_id=market_id, record=off, now=NOW)
+    world.add("N", _news_screen())  # a screen with no baseline makes the next tick a pass
+    world.evaluator.tick()  # M is not listed: its reason is dropped
+    world.store.update(1, admin=False, screen_id=market_id, record=market, now=NOW)
+    world.evaluator.tick()
+    assert _skip_lines(caplog, market_id) == [logging.WARNING] * 2
