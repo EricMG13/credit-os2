@@ -293,7 +293,7 @@ export function CreditView({
   load: LoadSnapshot;
 }) {
   const unavailable = showUnavailableFinding ? (
-    <p className="text-small text-text-secondary">
+    <p className="text-small text-text-small-strong">
       A verified finding is unavailable for this report.
     </p>
   ) : null;
