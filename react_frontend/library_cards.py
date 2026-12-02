@@ -387,16 +387,23 @@ def secured_leverage(sections: list[dict[str, Any]]) -> dict[str, Any] | None:
     return result
 
 
+def _unreadable_cp1(reason: str) -> dict[str, Any]:
+    return {"key": "secured_leverage", "period": None, "unit": None, "gap": reason}
+
+
 def run_secured_leverage(
     workspace: dict[str, Any], record: dict[str, Any], key: str
 ) -> dict[str, Any] | None:
-    """`secured_leverage` over the run's CP-1 default output's handoff, None when it has none."""
+    """`secured_leverage` over the run's CP-1 default output's handoff; an unreadable output or a
+    missing handoff is an explicit gap, None only when the run has no CP-1 default output."""
     output = _designated_output(workspace, record, key, "CP-1")
-    if output is None or output.get("parseError"):
+    if output is None:
         return None
+    if output.get("parseError"):
+        return _unreadable_cp1("CP-1 output could not be read")
     sha256 = output.get("sha256")
     if not isinstance(sha256, str) or sha256 not in workspace.get("handoffs", {}):
-        return None
+        return _unreadable_cp1("CP-1 handoff missing")
     return secured_leverage(workspace["handoffs"][sha256])
 
 

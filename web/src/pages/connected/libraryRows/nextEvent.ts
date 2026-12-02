@@ -22,6 +22,7 @@ export type NextEvent = {
  * the Calendar read every event table and none is upcoming; "unknown" when it could not say: no
  * readable as-of date, the report is not in the snapshot, or event rows could not be read or placed.
  */
+// Any run, output or section field this reads must also be carried by `calendar_payload` (react_frontend/library_cards.py) and `CalendarPayload` (libraryTable/calendarPayload.ts): `calendarSnapshot` rebuilds only those.
 export function nextDatedEvent(snapshot: Snapshot, folder: string): NextEvent | "none" | "unknown" {
   const found = Object.entries(snapshot.workspace.runs).find(([, run]) => run.folder === folder);
   if (!found) return "unknown";
