@@ -161,7 +161,6 @@ function Dashboard({ data: served }: { data: Reply }) {
                 ),
               ),
             ].sort(agencyOrder(filters.ratingBasis)),
-      sectors: [...new Set(inGroup.flatMap((row) => row.issuer.sector ?? []))].sort(),
       pathways: pathwaysOf(inGroup),
     }),
     [data, inGroup, filters.ratingBasis],

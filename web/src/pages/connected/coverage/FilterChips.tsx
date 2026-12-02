@@ -51,7 +51,6 @@ type Props = {
   /** The values each filter offers, from the issuers of the chosen group. */
   options: {
     ratings: readonly string[];
-    sectors: readonly string[];
     pathways: readonly { id: string; title: string }[];
   };
 };

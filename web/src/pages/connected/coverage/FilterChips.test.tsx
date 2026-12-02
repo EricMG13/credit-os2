@@ -9,7 +9,6 @@ afterEach(cleanup);
 const data = build(["a"], [fact("a", NET, "6.53", "x")]);
 const OPTIONS = {
   ratings: BUCKETS,
-  sectors: ["Aerospace", "Rail"],
   pathways: [{ id: "p", title: "Full credit assessment" }],
 };
 
