@@ -1,0 +1,22 @@
+"""cp2g.validate_forward / cp2h.validate_triggers: public wrappers with no caller anywhere."""
+import ast, pathlib, sys
+names = {"validate_forward", "validate_triggers"}
+defined, called = set(), set()
+files = [p for d in ("src", "tests", "tools", "proof") if pathlib.Path(d).exists() for p in pathlib.Path(d).rglob("*.py")]
+for p in files:
+    try:
+        t = ast.parse(p.read_text())
+    except Exception:
+        continue
+    for n in ast.walk(t):
+        if isinstance(n, ast.FunctionDef) and n.name in names:
+            defined.add(n.name)
+        elif isinstance(n, ast.Name) and n.id in names:
+            called.add(n.id)
+        elif isinstance(n, ast.Attribute) and n.attr in names:
+            called.add(n.attr)
+        elif isinstance(n, ast.ImportFrom) and any(a.name in names for a in n.names):
+            called |= {a.name for a in n.names if a.name in names}
+dead = sorted(defined - called)
+print("no caller:", dead)
+sys.exit(1 if dead else 0)

@@ -1,0 +1,24 @@
+"""cp2g.FY and cp2h.FY: module-level aliases of DEFAULT_BASIS.year_labels with no reader."""
+import ast, pathlib, sys
+root = pathlib.Path("src")
+dead = []
+for mod in ("cp2g", "cp2h"):
+    path = root / "deploy_workflow" / "owners" / f"{mod}.py"
+    tree = ast.parse(path.read_text())
+    defined = any(isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "FY" for t in n.targets) for n in tree.body)
+    own_reads = any(isinstance(n, ast.Name) and n.id == "FY" and isinstance(n.ctx, ast.Load) for n in ast.walk(tree))
+    outside = False
+    for p in list(root.rglob("*.py")) + list(pathlib.Path("tests").rglob("*.py")) + list(pathlib.Path("tools").rglob("*.py")):
+        try:
+            t = ast.parse(p.read_text())
+        except Exception:
+            continue
+        for n in ast.walk(t):
+            if isinstance(n, ast.ImportFrom) and n.module and n.module.endswith(mod) and any(a.name == "FY" for a in n.names):
+                outside = True
+            if isinstance(n, ast.Attribute) and n.attr == "FY":
+                outside = True
+    if defined and not own_reads and not outside:
+        dead.append(mod)
+print("dead FY aliases in:", dead)
+sys.exit(1 if dead else 0)
