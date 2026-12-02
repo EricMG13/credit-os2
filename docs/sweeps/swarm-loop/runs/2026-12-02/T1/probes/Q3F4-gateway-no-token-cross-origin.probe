@@ -1,0 +1,24 @@
+"""A gateway launched without a worker token admits any caller, including a cross-origin web page."""
+import json, os, socket, sys, tempfile, threading, time
+from pathlib import Path
+
+ROOT = Path.cwd()
+sys.path.insert(0, str(ROOT))
+from tools import dev_meter_gateway as g
+
+os.environ.update(CREDIT_OS2_METERED_RUN="r", CREDIT_OS2_METERED_ATTEMPT="a", CREDIT_OS2_METERED_KEY="k")
+os.environ.pop("CREDIT_OS2_METERED_WORKER_TOKEN", None)
+os.environ["CREDIT_OS2_METERED_DB"] = str(Path(tempfile.mkdtemp()) / "x.sqlite")
+s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+threading.Thread(target=g.serve, args=(port,), daemon=True).start()
+time.sleep(0.5)
+
+body = json.dumps({"model": "gpt-test", "input": "hi"}).encode()
+req = (b"POST /v1/responses HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://evil.example\r\n"
+       b"Content-Type: text/plain\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body))
+c = socket.create_connection(("127.0.0.1", port), timeout=5)
+c.sendall(req)
+reply = c.recv(4096).decode()
+print(reply.splitlines()[0], reply.split("\r\n\r\n", 1)[1][:120])
+# Expected: refused at the credential/origin stage (401), before the ledger is consulted.
+sys.exit(0 if reply.startswith("HTTP/1.0 401") or reply.startswith("HTTP/1.1 401") else 1)

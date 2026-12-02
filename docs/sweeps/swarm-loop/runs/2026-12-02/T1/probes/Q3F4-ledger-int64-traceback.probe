@@ -1,0 +1,25 @@
+"""Amounts past int64 end in an OverflowError traceback instead of a refusal."""
+import subprocess, sys, tempfile
+from pathlib import Path
+
+LEDGER = Path.cwd() / "tools" / "dev_ledger.py"
+BIG = "99999999999999999999"
+
+
+def run(db, *a):
+    r = subprocess.run([sys.executable, str(LEDGER), "--db", str(db), *a], capture_output=True, text=True)
+    return r.returncode, r.stdout.strip(), r.stderr.strip()
+
+
+bad = []
+with tempfile.TemporaryDirectory() as d:
+    db = Path(d) / "l.sqlite"
+    run(db, "start", "r", "s", "p", "1000", "3")
+    run(db, "launch", "r", "a", "1", "10", "s", "p")
+    for step in (("settle", "r", "a", BIG), ("set-budget", "r", "5", BIG), ("set-budget", "r", BIG, BIG)):
+        rc, out, err = run(db, *step)
+        tb = "Traceback" in err
+        print(step[0], "rc", rc, "traceback" if tb else err[:80])
+        if tb:
+            bad.append(step[0])
+sys.exit(1 if bad else 0)

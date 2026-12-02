@@ -1,0 +1,27 @@
+"""Two int64-max settlements make SUM() overflow, so status and launch fail for good."""
+import subprocess, sys, tempfile
+from pathlib import Path
+
+LEDGER = Path.cwd() / "tools" / "dev_ledger.py"
+M = str(2**63 - 1)
+
+
+def run(db, *a):
+    r = subprocess.run([sys.executable, str(LEDGER), "--db", str(db), *a], capture_output=True, text=True)
+    return r.returncode, r.stdout.strip(), r.stderr.strip()
+
+
+with tempfile.TemporaryDirectory() as d:
+    db = Path(d) / "l.sqlite"
+    for step in (("start", "r", "s", "p", "1000", "3"), ("launch", "r", "a", "1", "10", "s", "p"),
+                 ("launch", "r", "b", "1", "10", "s", "p"), ("settle", "r", "a", M),
+                 ("settle", "r", "b", M), ("reconcile", "r", "a", M, "owner"),
+                 ("reconcile", "r", "b", M, "owner")):
+        rc, out, err = run(db, *step)
+        assert rc == 0, (step, out, err)
+    rc_status, out_status, err_status = run(db, "status", "r")
+    rc_launch, out_launch, err_launch = run(db, "launch", "r", "c", "1", "1", "s", "p")
+    print("status rc", rc_status, err_status[:80])
+    print("launch rc", rc_launch, err_launch[:80])
+    bricked = "integer overflow" in err_status + err_launch
+    sys.exit(1 if bricked else 0)

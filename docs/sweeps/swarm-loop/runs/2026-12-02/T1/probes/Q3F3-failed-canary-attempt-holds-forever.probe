@@ -1,0 +1,30 @@
+"""A canary attempt that timed out or failed must stop the canary, not hold it forever.
+All five canary slots are claimed, one worker failed (never accepted); no further claim is possible."""
+import copy, json, os, sys
+sys.path.insert(0, os.getcwd())
+from tools.dev_route import Trial, assess
+
+INC = {"model": "gpt-6-luna", "effort": "medium"}
+CHA = {"model": "gpt-6-luna", "effort": "high"}
+COH = {"client": "codex", "environment": "local", "role": "builder", "task_family": "p",
+       "risk": "low", "policy_epoch": "1", "scoring_protocol": "o"}
+
+
+def batch(prefix, n, route, defects=0):
+    return [{"task": f"{prefix}-{i}", "run": "r", "attempt": f"a-{prefix}-{i}", "fixture": f"{prefix}-{i}-v1",
+             "cohort": COH, "evidence": f"e/{prefix}-{i}/{route['effort']}", "route": route,
+             "severity": "M" if i < defects else "clear", "cause": "implementation" if i < defects else "clean",
+             "accepted_seconds": 60, "gates": True, "cost_units": 100} for i in range(n)]
+
+
+rec = {"cohort": COH, "incumbent": INC, "challenger": CHA, "max_trial_cost_units": 2000,
+       "attempt_deadline_seconds": 100, "baseline": batch("b", 10, INC, 4),
+       "incumbent_replay": batch("r", 6, INC, 4), "challenger_replay": batch("r", 6, CHA, 1),
+       "canary": batch("c", 5, CHA)}
+print("healthy canary:", assess(Trial.model_validate_json(json.dumps(rec))))
+rec["canary"][2].update(route=None, severity=None, cause="unknown", accepted_seconds=None, gates=False)
+out = assess(Trial.model_validate_json(json.dumps(rec)))
+print("one canary worker timed out (all 5 slots claimed):", out)
+if out == "hold-incomplete-canary":
+    print("DEFECT: a failed canary attempt holds the canary forever; no slot can be re-claimed and no revert fires")
+    sys.exit(1)

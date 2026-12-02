@@ -1,0 +1,18 @@
+"""record with --registry but no --route-policy is refused (exit 2) only AFTER the events were committed."""
+import os, sys, tempfile, sqlite3, subprocess
+from pathlib import Path
+ROOT = os.getcwd(); sys.path.insert(0, ROOT)
+from tests.test_dev_observe import make_event, seed_worker_ledger, approved_policy
+
+tmp = Path(tempfile.mkdtemp()); db = tmp / "l.sqlite"; ev = tmp / "ev"; ev.mkdir()
+approved_policy(db)
+e = make_event(ev, task="t1", event_id="e1")
+seed_worker_ledger(db, e)
+f = tmp / "events.jsonl"; f.write_text(e.model_dump_json() + "\n")
+args = [sys.executable, str(Path(ROOT) / "tools" / "dev_observe.py"), "--db", str(db), "record", str(f),
+        "--evidence-root", str(ev), "--registry", str(tmp / "reg.sqlite")]
+p = subprocess.run(args, capture_output=True, text=True, cwd=ROOT)
+print("exit", p.returncode, p.stderr.strip()[:140])
+n = sqlite3.connect(db).execute("select count(*) from dev_observations where event_id='e1'").fetchone()[0]
+print("rows stored by the refused command:", n)
+sys.exit(1 if p.returncode == 2 and n else 0)

@@ -1,0 +1,25 @@
+"""export-trial writes the trial file before the manifest; an unwritable manifest path leaves a trial file with no manifest."""
+import os, sys, tempfile, subprocess, inspect
+from pathlib import Path
+ROOT = os.getcwd(); sys.path.insert(0, ROOT)
+import tools.dev_observe as o
+src = inspect.getsource(o.run_export)
+print(src[src.index("args.output.write_text"):][:400])
+i, j = src.index("args.output.write_text"), src.index("args.manifest.write_text")
+# static check is not enough: run it with a stubbed export_trial so no ledger is needed
+import argparse, json
+tmp = Path(tempfile.mkdtemp())
+pol = tmp / "p.json"
+o.RoutePolicy.model_validate_json = classmethod(lambda cls, b: type("P", (), {"run_id": "r"})())
+o.approved_route_policy = lambda db, policy: policy
+o.export_trial = lambda *a, **k: ({"t": 1}, {})
+args = argparse.Namespace(run_id="r", trial_id="t", evidence_root=tmp, registry=tmp / "x", route_policy=pol,
+                          output=tmp / "trial.json", manifest=tmp / "missing-dir" / "manifest.json")
+pol.write_text("{}")
+try:
+    o.run_export(args, None)
+except OSError as e:
+    print("manifest write failed:", type(e).__name__)
+left = (tmp / "trial.json").exists()
+print("trial file left behind without manifest:", left)
+sys.exit(1 if left else 0)

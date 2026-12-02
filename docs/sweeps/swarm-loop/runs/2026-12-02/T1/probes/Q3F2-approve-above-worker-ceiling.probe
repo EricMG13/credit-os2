@@ -1,0 +1,19 @@
+"""Spec: pilot ceiling is four active workers per project (answer key T039: workers=5 refused)."""
+import argparse, contextlib, hashlib, io, sys, tempfile, time
+from pathlib import Path
+sys.path.insert(0, ".")
+from tools.dev_ledger import connect, approve_run
+
+d = Path(tempfile.mkdtemp()); doc = d / "doc.txt"; doc.write_text("approved")
+sha = hashlib.sha256(doc.read_bytes()).hexdigest()
+pol = d / "p.json"; pol.write_text('{"client":"codex","routes":[{"model":"m","effort":"high"}],"max_attempt_seconds":60,"unmetered":true}')
+psha = hashlib.sha256(pol.read_bytes()).hexdigest()
+ns = argparse.Namespace(run="r", spec=str(doc), plan=str(doc), shown_spec=sha, shown_plan=sha, base="a"*40, shown_base="a"*40,
+    dispatch_policy=pol, shown_policy=psha, cap=100, workers=5, deadline=int(time.time())+3600)
+try:
+    with contextlib.redirect_stdout(io.StringIO()), connect(d / "l.sqlite") as db:
+        approve_run(db, ns)
+    print("approve workers=5: ACCEPTED")
+    sys.exit(1)
+except ValueError as e:
+    print("approve workers=5 refused:", e)

@@ -1,0 +1,15 @@
+"""Spec: the registry persists previous and chosen route, policy epoch, sample counts, expiry and override."""
+import sqlite3, sys, tempfile
+from pathlib import Path
+sys.path.insert(0, ".")
+from tools.dev_route import ensure_registry_schema
+
+db = sqlite3.connect(Path(tempfile.mkdtemp()) / "r.sqlite"); db.row_factory = sqlite3.Row
+ensure_registry_schema(db)
+cols = {t: [r[1] for r in db.execute(f"PRAGMA table_info({t})")] for t in ("active_routes", "route_events", "applied_trials", "canary_claims")}
+for t, c in cols.items():
+    print(t, c)
+flat = " ".join(" ".join(c) for c in cols.values()).lower()
+missing = [w for w in ("expir", "count") if w not in flat]
+print("missing:", missing)
+sys.exit(1 if missing else 0)
