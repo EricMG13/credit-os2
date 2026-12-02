@@ -25,13 +25,20 @@ def _linked(status: os.stat_result) -> bool:
     )
 
 
+def _require_xlsx(path: Path) -> None:
+    """The one ".xlsx only" rule: an ASCII suffix that lower-cases to `.xlsx` (a suffix that only
+    case-folds to it, such as a long s, is not one)."""
+    suffix = path.suffix
+    if not suffix.isascii() or suffix.lower() != ".xlsx":
+        raise MarketFileError("Use an XLSX workbook as the RV book.")
+
+
 def validate_path(value: str | Path) -> Path:
     """Require an absolute, direct path to a regular XLSX file (G-21: no flat CSV is read)."""
     path = Path(value)
     if not path.is_absolute() or ".." in path.parts:
         raise MarketFileError("Use an absolute market file path without parent traversal.")
-    if path.suffix.casefold() != ".xlsx":
-        raise MarketFileError("Use an XLSX workbook as the RV book.")
+    _require_xlsx(path)
     try:
         for item in (*reversed(path.parents), path):
             status = item.lstat()
@@ -54,9 +61,7 @@ def validate_rv_book_path(value: str | Path) -> Path:
         str(value).encode("utf-8")  # the path is stored and logged as text
     except UnicodeEncodeError:
         raise MarketFileError("Market file path could not be read.") from None
-    suffix = Path(value).suffix
-    if not suffix.isascii() or suffix.lower() != ".xlsx":
-        raise MarketFileError("Use an XLSX workbook as the RV book.")
+    _require_xlsx(Path(value))  # first, before any file is looked at (P-1)
     path = validate_path(value)
     try:
         links = path.lstat().st_nlink

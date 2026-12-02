@@ -16,7 +16,7 @@ from typing import Any
 from deploy_vii.inputs.portfolio_export import Cell, read_date
 from deploy_workflow.market_file import MarketIssuer
 from deploy_workflow.owners.cp2h import COMBINED_SCALE
-from deploy_workflow.rv_book import Block, RvRow, RvValue
+from deploy_workflow.rv_book import Block, RvRow, RvValue, TabRead, is_error
 from deploy_workflow.rv_matching import SECTORS_DIFFER, IssuerMatch, MatchResult, match_issuers
 from react_frontend.market import (
     Snapshot,
@@ -130,8 +130,8 @@ def _mapped(
 
 
 def _is_error_half(text: str) -> bool:
-    """A Rating half that is an error token ("#N/A N/A", "#DIV/0!") or empty: not supplied."""
-    return not text or text.startswith("#")
+    """A Rating half that is empty or an error token by `rv_book.is_error`: not supplied."""
+    return not text or is_error(text)
 
 
 def _row_ratings(cell: RvValue) -> list[tuple[str, str, str | None]]:
@@ -244,7 +244,7 @@ def _figi_flags(
 def _instrument(
     key: str,
     row: RvRow,
-    tab: Any,
+    tab: TabRead,
     snapshot: Snapshot,
     names: Mapping[str, tuple[str, ...]],
 ) -> tuple[dict[str, Any], tuple[int, Decimal | None]]:

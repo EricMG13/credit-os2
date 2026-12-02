@@ -252,7 +252,9 @@ def _at(cells: Sequence[workbook.Cell], position: int) -> workbook.Cell:
     return cells[position] if position < len(cells) else _BLANK
 
 
-def _is_error(text: str) -> bool:
+def is_error(text: str) -> bool:
+    """An error token as Excel or Bloomberg writes it ("#N/A N/A", "#DIV/0!"): the one rule for a
+    cell that is not a value, here and in the rating reader."""
     spaced = " ".join(text.split())
     return spaced.upper() in _ERROR_CODES or _NOT_AVAILABLE.fullmatch(spaced) is not None
 
@@ -300,7 +302,7 @@ def _within_bounds(written: str, number: Decimal) -> RvValue:
 def _value(name: str, cell: workbook.Cell) -> RvValue:
     if not cell.text:
         return RvValue(None)
-    if _is_error(cell.text):
+    if is_error(cell.text):
         return RvValue(None, token=cell.text)
     if name in _NUMERIC:
         return _number(cell)

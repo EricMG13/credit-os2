@@ -157,6 +157,35 @@ def test_most_senior_instrument_wins(tmp_path: Path) -> None:
     assert reply["issuers"]["kestrel"]["instrument"] == "B"
 
 
+def test_a_hash_led_half_that_is_not_an_error_token_is_unmapped_not_dropped(tmp_path: Path) -> None:
+    # P-9: only `rv_book.is_error` decides what an error token is; "#Foo" is not one, so Moody's
+    # keeps it as written and it is "not on the scale", while S&P's "B" is mapped.
+    reply = _kestrel(tmp_path, telecoms={(LINE_17, "Ratings"): "#Foo / B"})
+    item = _line(reply, 17)
+    assert item["composite"] == "B"
+    assert item["unmapped"] == [{"agency": "Moody's", "rating": "#Foo", "reason": "not on the scale"}]
+    assert [a["agency"] for a in item["ratings"]] == ["Moody's", "S&P"]
+
+
+def test_a_real_error_token_half_is_still_left_out(tmp_path: Path) -> None:
+    reply = _kestrel(tmp_path, telecoms={(LINE_17, "Ratings"): "#N/A N/A / B"})
+    item = _line(reply, 17)
+    assert item.get("unmapped", []) == []
+    assert [a["agency"] for a in item["ratings"]] == ["S&P"]
+
+
+def test_rows_reached_by_two_app_issuers_sharing_a_name_send_no_instruments(
+    tmp_path: Path,
+) -> None:
+    # G-22: two app issuers with the borrower's name reach the same rows; neither owns them, so
+    # the reply sends no instrument for either (the reply-level half of the sharing rule).
+    snapshot, _ = _built(tmp_path)
+    twins = (MarketIssuer("kestrel-a", KESTREL), MarketIssuer("kestrel-b", KESTREL))
+    reply = cm.market_reply(snapshot, dict(DEFAULT_BANDS), twins, {})
+    assert reply["instruments"] == []
+    assert reply["matched"] == []
+
+
 def test_unmapped_symbol_is_left_out_with_reason(tmp_path: Path) -> None:
     # G-21: was a flat row; now an RV row with a withdrawn Moody's rating and no maturity.
     reply = _kestrel(

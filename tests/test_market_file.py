@@ -3,7 +3,10 @@
 G-21 (the RV book replaces the flat file) removed the flat reader, so each flat-file intent that
 this file pinned is now pinned where the RV book reads it:
 - exact notation, blank against zero, the single identity column, an incomplete or repeated
-  column layout and cached workbook cells: `tests/test_rv_book_answer_key.py` items 2 to 5 (A-M4);
+  column layout and cached workbook cells: `tests/test_rv_book.py` (a repeated header reads as
+  repeated, `test_a_repeated_header_reads_repeated_and_no_rows`; a read leaves the file's bytes and
+  times unchanged, `test_a_read_leaves_the_files_bytes_and_times_unchanged`) and the answer key
+  `tests/test_rv_book_answer_key.py`;
 - CIK, ticker and name precedence (`match_market_rows`, removed, G-22): the RV matching, pinned by
   `tests/test_rv_matching_answer_key.py` (Borrower Name, Company and alias; no CIK or ticker).
 What stays here is the path and the open."""
@@ -75,3 +78,15 @@ def test_an_existing_csv_or_other_file_is_refused_by_validate_path(
         with pytest.raises(MarketFileError) as refused:
             check(flat)
         assert str(refused.value) == XLSX_ONLY
+
+
+def test_one_xlsx_rule_serves_both_validators_and_checks_the_suffix_first(tmp_path: Path) -> None:
+    # P-9 (one rule, one owner): a suffix that only casefolds to "xlsx" (a long s) is refused by
+    # both validators with the same text, before any file is looked at (P-1's order).
+    from deploy_workflow.market_file import MarketFileError, validate_path, validate_rv_book_path
+
+    odd = tmp_path / "missing" / "book.xlſx"
+    for check in (validate_path, validate_rv_book_path):
+        with pytest.raises(MarketFileError) as refused:
+            check(odd)
+        assert str(refused.value) == "Use an XLSX workbook as the RV book."
