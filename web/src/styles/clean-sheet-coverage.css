@@ -107,9 +107,10 @@
   }
 
   /* R16-44 (S6-Q38): scroll-margin-top lets a keyboard-focused grid row (Up/Down) or cell (Left/Right) clear the top
-     bar and the sticky header (WCAG 2.2 2.4.11). On the grid's own box: its DataTable table has no .cs-cov-table. */
+     bar and the sticky header (WCAG 2.2 2.4.11). On the grid's own box: its DataTable table has no .cs-cov-table.
+     The sticky header row is --cs-row-h high (clean-sheet.css:123), so the margin is the top bar plus the header row; S6-Q38. */
   .cs-cov-table-wrap tbody :is(tr, td, th) {
-    scroll-margin-top: calc(var(--cs-topbar-h) + 8 * var(--cs-grid));
+    scroll-margin-top: calc(var(--cs-topbar-h) + var(--cs-row-h));
   }
 
   .cs-cov-table tbody td,
