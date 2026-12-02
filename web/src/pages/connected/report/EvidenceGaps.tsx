@@ -238,13 +238,9 @@ function ModuleLimitations({ run, entries, module }: GapProps) {
     limitations: { view: { entries } as ReportView, run: tabled },
   }).filter((row) => row.kind === "limitation" && row.entry !== null && shown.has(row.module));
   const modules = [...new Set(rows.map((row) => row.module))];
+  if (!rows.length) return null; // §1.9.6: nothing collected, nothing drawn
   return (
     <Tile span={12} label="Module limitations" title="Module limitations" className="cs-mod-card">
-      {!rows.length && (
-        <p className="text-small text-text-secondary">
-          No module limitations recorded for this selection.
-        </p>
-      )}
       {modules.map((id) => {
         const own = rows.filter((row) => row.module === id);
         const entry = own[0]?.entry;
@@ -277,8 +273,8 @@ function ModuleLimitations({ run, entries, module }: GapProps) {
 }
 
 /**
- * The gauge figures the strip could not draw (G-5), each under the module that wrote it, with the
- * reason as the handoff and reader give it. Nothing draws while every figure was drawn.
+ * The gauge figures the module page's reader could not draw (G-5), each under the module that wrote
+ * it, with the reason as the handoff and reader give it. Nothing draws while every figure was drawn.
  */
 function UndrawnFigures({ run, entries, module }: GapProps) {
   const selected = entries.filter(
