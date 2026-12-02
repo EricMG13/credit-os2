@@ -8,3 +8,4 @@
 | 3 | quality | Execute, Inventory, Journeys, Hostile input and permissions | 4/1/0 | 5 (exec 0, inv 1, jour 1, host 3) | 4 | 4 | 0 | 0 | 1 (Q18 deploy_vii) | 0 | 20:42Z | 21:05Z |
 | 4 | quality | Data and ordering, Operations, Test strength | 3/0/0 (validation pending) | data 1, ops 1, tstr pending | - | - | - | - | - | - | 21:00Z | - |
 | R-1 | refactoring | Ledger reconciliation, Defects, Duplicated truth, Dead and unreachable | 4/1/0 | 8 (ledg 0, def 1, dup 2, dead 5) | 6 | 6 | 2 (R02 two independent ruled caps; R08 used by another section's tests) | 0 | 0 | 0 | 23:30Z | 23:43Z |
+| R-2 | refactoring | Complexity, Boundaries | 2/1/0 | 7 (cplx 5, bnd 2) | 2 | 2 | 4 (R12-R15 flat signatures whose callers are outside OWNED) | 0 | 1 (R10) | 0 | 23:44Z | 23:52Z |
