@@ -128,3 +128,13 @@ def test_scale_position_per_agency() -> None:
         f"Published January 5, 2025.\n{h.TERMS_HEADER}\n{terms}",
     ]
     assert [r.position for r in h.parse_ratings(pages).register] == [4, 2]
+
+
+def test_migration_view_and_confidence_cells() -> None:
+    b = BOOK()
+    b.text(("T2R.2", "r1", "agency"), "A", "Alder")
+    view = NS(agency="Alder", view="Downgrade risk", confidence="Medium")
+    h._migration(b, [view], {"Alder": "r1"})  # type: ignore[arg-type]
+    assert b.by_id["T2R.7.a01.agency"].fact.text == "Alder"
+    assert b.by_id["T2R.7.a01.view"].fact.text == "Downgrade risk"
+    assert b.by_id["T2R.7.a01.confidence"].fact.text == "Medium"
