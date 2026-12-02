@@ -6,3 +6,4 @@
 | quality | 2 | Data and ordering, Operations, Test strength (K=3 forced: only 3 lenses not run in round 1) | 13 candidates (data 6, ops 1, test 6) -> 8 root causes | 7 | 7 | 1 (Q11 not-a-defect) | 5 test-gap probes merged into Q18 | 0 | 0 | 21:09Z | 21:16Z | 3 mx-feature finders; 1 mx-precise validator (dispatched 21:16Z) |
 | quality | 3 | Execute, Inventory, Journeys, Hostile input and permissions | 14 candidates (exec 4, inv 0, jour 4, host 6) | 10 (5 Medium, 5 Low) | 13 rows | 0 | 1 (J2 -> Q08) | 1 (Q31) | 2 (Q29, Q30) | 21:16Z | 21:27Z | 4 mx-feature finders; 1 mx-precise validator (21:27Z-21:33Z) |
 | quality | — | FIND stopped after round 3 (D-P05-02, row budget) | | | | | | | | | | |
+| refactoring | 1 | Ledger reconciliation, Defects, Duplicated truth, Dead and unreachable | pending | | | | | | | 22:00Z | | 4 mx-feature finders (<= 3 findings each; row budget 8 left for refactoring + optimization) |

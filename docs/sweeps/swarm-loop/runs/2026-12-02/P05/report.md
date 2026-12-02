@@ -87,3 +87,9 @@ No baseline reds; nothing registered from the baseline. Note: the section tests 
   - P05-Q24 agent=mx-feature fix-rounds=1 gates-first-pass=y
   - P05-Q12 agent=mx-feature fix-rounds=1 gates-first-pass=y
   - P05-Q28 agent=mx-feature fix-rounds=2 gates-first-pass=y
+
+## Refactoring
+
+- KIND_START 121eebe8378fe41afa49de4a90b63e5912c33a82. Before-measurements on the owned files: ruff gate 46 findings
+  (`uv run ruff check --config tools/ruff-gate.toml <owned>`); jscpd 6 exact clones, 62 lines, 0.63% (threshold 3%);
+  `quality_gate.py --checks imports` 0 findings.
