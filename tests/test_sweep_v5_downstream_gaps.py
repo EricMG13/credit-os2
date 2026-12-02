@@ -1,43 +1,42 @@
 """Gap rules of the consumer status: an unreviewed or relevant BLOCK gap is never ready."""
 
 from types import SimpleNamespace
+from typing import Any, Literal
 
+from deploy_vii.canonical_gaps import LedgerGap
 from deploy_vii.downstream_readiness import (
     ConsumerAssessment,
-    ConsumerRequest,
     DownstreamReview,
     GapAssessment,
+    RequirementAssessment,
     _assess_consumers,
+    _requests,
 )
 
 
-def _row(severity: str, relevance: str | None):
-    gap = SimpleNamespace(
-        gap_id="gap-1", severity=severity, origin="financial", recommended_action="Fix gap"
+def _row(severity: Literal["WARN", "BLOCK"], relevance: Literal["relevant", "not_relevant"] | None):
+    gap = LedgerGap(
+        gap_id="gap-1", origin="calculation_gate", artifact_sha256="0" * 64, reference="r",
+        metric=None, periods=(), description="d", severity=severity,
+        downstream_impact="i", recommended_action="Fix gap", citations=(),
+    )  # fmt: skip
+    # evidence ids are only checked by validate_downstream_review, which this test bypasses
+    scopes = (GapAssessment(gap_ids=("gap-1",), relevance=relevance, evidence_ids=("ev-1",),
+                            rationale="r"),) if relevance else ()  # fmt: skip
+    need = RequirementAssessment(
+        requirement="structured_data", status="sufficient", evidence_ids=("ev-1",), rationale="r"
     )
-    request = ConsumerRequest(
-        entry="CP-5",
-        canonical_module="CP-5",
-        consumer_type="infra",
-        requirements=(),
-        policy="step_12",
+    consumer = ConsumerAssessment(entry="CP-5", requirements=(need,), gaps=scopes)
+    review = DownstreamReview(inputs_sha256="0" * 64, consumers=(consumer,))
+    # _assess_consumers reads only .consumers and .narrative.gaps of the inputs
+    inputs: Any = SimpleNamespace(
+        consumers=_requests(("CP-5",)), narrative=SimpleNamespace(gaps=(gap,))
     )
-    scopes = ()
-    if relevance:
-        scopes = (
-            GapAssessment(
-                gap_ids=("gap-1",), relevance=relevance, evidence_ids=("ev-1",), rationale="r"
-            ),
-        )
-    review = DownstreamReview(
-        inputs_sha256="0" * 64, consumers=(ConsumerAssessment(entry="CP-5", gaps=scopes),)
-    )
-    inputs = SimpleNamespace(consumers=(request,), narrative=SimpleNamespace(gaps=(gap,)))
-    return _assess_consumers(inputs, review)[0]  # type: ignore[arg-type]
+    return _assess_consumers(inputs, review)[0]
 
 
 def test_an_unassessed_retained_gap_is_not_ready() -> None:
-    row = _row("WARNING", None)
+    row = _row("WARN", None)
     assert row.unassessed_gap_ids == ("gap-1",)
     assert row.status == "not_ready"
 
