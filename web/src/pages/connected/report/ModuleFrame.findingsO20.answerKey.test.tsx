@@ -99,16 +99,19 @@ it("keeps written order in a mixed section and opens only the led paragraph", ()
   ).toBeTruthy();
 });
 
-it("draws three of five lead-less findings and folds the rest behind Show 2 more findings", () => {
+// Ruling 18 REVISED: every key finding is drawn in full, none behind "Show N more"
+// (module prose is never truncated).
+it("draws all five lead-less findings in full, in written order, with no Show N more", () => {
   page([], ["One.", "Two.", "Three.", "Four.", "Five."]);
-  for (const t of ["One.", "Two.", "Three."]) expect(screen.getByText(t)).toBeVisible();
-  for (const t of ["Four.", "Five."]) {
-    const el = screen.queryByText(t);
-    if (el) expect(el).not.toBeVisible();
-  }
-  fireEvent.click(screen.getByRole("button", { name: "Show 2 more findings" }));
-  expect(screen.getByText("Four.")).toBeVisible();
-  expect(screen.getByText("Five.")).toBeVisible();
+  const els = ["One.", "Two.", "Three.", "Four.", "Five."].map((t) => screen.getByText(t));
+  for (const el of els) expect(el).toBeVisible();
+  for (let i = 1; i < els.length; i++)
+    expect(
+      (els[i - 1] as Node).compareDocumentPosition(els[i] as Node) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  expect(screen.queryAllByText(/Show \d+ more findings/)).toHaveLength(0);
+  expect(screen.queryByRole("button", { name: /Show \d+ more findings/ })).toBeNull();
 });
 
 it("gives a lead that cites a source one trace control and no Evidence link", () => {
