@@ -596,8 +596,8 @@ describe("Next event qualifiers and source", () => {
     render(<ReportLibrary />);
     const row = within(await screen.findByRole("row", { name: /Acme Corp/ }));
     expect(row.getByText("Quarter-end test")).toBeVisible();
-    press(row.getByRole("button", { name: "Date qualified" }));
-    const note = screen.getByRole("dialog", { name: "Date qualified" });
+    press(row.getByRole("button", { name: "Date qualified, Acme Corp" }));
+    const note = screen.getByRole("dialog", { name: "Date qualified, Acme Corp" });
     expect(within(note).getByText(WITHIN)).toBeVisible();
     expect(within(note).queryByText(UNPLACED)).toBeNull();
   });
@@ -606,8 +606,8 @@ describe("Next event qualifiers and source", () => {
     serve(unplaced());
     render(<ReportLibrary />);
     const row = within(await screen.findByRole("row", { name: /Acme Corp/ }));
-    press(row.getByRole("button", { name: "Date qualified" }));
-    const note = screen.getByRole("dialog", { name: "Date qualified" });
+    press(row.getByRole("button", { name: "Date qualified, Acme Corp" }));
+    const note = screen.getByRole("dialog", { name: "Date qualified, Acme Corp" });
     expect(within(note).getByText(UNPLACED)).toBeVisible();
     expect(within(note).queryByText(WITHIN)).toBeNull();
   });
@@ -616,7 +616,7 @@ describe("Next event qualifiers and source", () => {
     serve(plain());
     render(<ReportLibrary />);
     const row = within(await screen.findByRole("row", { name: /Acme Corp/ }));
-    expect(row.queryByRole("button", { name: "Date qualified" })).toBeNull();
+    expect(row.queryByRole("button", { name: "Date qualified, Acme Corp" })).toBeNull();
     fireEvent.click(row.getByRole("button", { name: "Show runs of Acme Corp" }));
     expect(screen.queryByText(WITHIN)).toBeNull();
     expect(screen.queryByText(UNPLACED)).toBeNull();
@@ -646,7 +646,38 @@ describe("Next event qualifiers and source", () => {
   });
 
   it("a next event with an evidence address has a source control that asks for the run's report", async () => {
-    const fetch = vi.fn(() => Promise.resolve(Response.json(plain())));
+    const library = plain();
+    const cal = library.workspace.runs.a.calendar;
+    // The report snapshot the drawer reads: the same run, its module output and the event table.
+    const snapshot = {
+      catalogue: library.catalogue,
+      workspace: {
+        runs: {
+          a: {
+            folder: "acme-2026",
+            issuer: "Acme Corp",
+            issuerKey: "acme",
+            title: "Full credit assessment",
+            period: "FY25",
+            asOf: "2026-03-31",
+            pathway: "credit_snapshot",
+            modules: cal.modules,
+          },
+        },
+        outputs: Object.fromEntries(
+          Object.entries(cal.outputs).map(([id, output]) => [
+            id,
+            { ...output, run: "a", label: "Liquidity", href: "" },
+          ]),
+        ),
+        handoffs: cal.handoffs,
+        models: [],
+      },
+      chips: {},
+    };
+    const fetch = vi.fn((url: string) =>
+      Promise.resolve(Response.json(url === "/connected/library" ? library : snapshot)),
+    );
     vi.stubGlobal("fetch", fetch);
     render(<ReportLibrary />);
     const row = within(await screen.findByRole("row", { name: /Acme Corp/ }));
@@ -654,6 +685,8 @@ describe("Next event qualifiers and source", () => {
     await vi.waitFor(() => {
       expect(fetch).toHaveBeenCalledWith("/connected/snapshot?run=acme-2026", expect.anything());
     });
+    const drawer = await screen.findByRole("dialog", { name: /Sources for/ });
+    expect(drawer).toHaveTextContent("Notes call date");
   });
 
   it("a row with no next event has no source control", async () => {
@@ -661,5 +694,44 @@ describe("Next event qualifiers and source", () => {
     render(<ReportLibrary />);
     const row = within(await screen.findByRole("row", { name: /Issuer 001/ }));
     expect(row.queryByRole("button", { name: /Show source for the next event/ })).toBeNull();
+  });
+
+  it("L1: each expanded runs row is spaced by its own measured height", async () => {
+    const body = reply(30) as unknown as {
+      workspace: { runs: Record<string, Record<string, unknown>> };
+    };
+    const calendar = (folder: string) => ({
+      ...(quarter().workspace.runs.a.calendar as object),
+      folder,
+    });
+    for (const n of ["001", "002"])
+      (body.workspace.runs[`i${n}`] as Record<string, unknown>).calendar = calendar(`run-${n}`);
+    // Mock the layout: the two runs rows measure 200 and 100 px (the first has a wrapped qualifier).
+    const measured: Record<string, number> = { "runs:issuer:i001": 200, "runs:issuer:i002": 100 };
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- called with its receiver below
+    const real = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const id = this.querySelector("[data-row-id]")?.getAttribute("data-row-id");
+      const height = id === undefined || id === null ? undefined : measured[id];
+      return height === undefined ? real.call(this) : ({ height, width: 100 } as DOMRect);
+    });
+    serve(body);
+    render(<ReportLibrary />);
+    fireEvent.click(await screen.findByRole("button", { name: "Show runs of Issuer 001" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Show runs of Issuer 002" }));
+    const box = await screen.findByRole("region", { name: "Library" });
+    act(() => {
+      scrollTop = 900;
+      box.dispatchEvent(new Event("scroll"));
+    });
+    const first = Number(
+      /Issuer (\d+)/.exec(screen.getAllByRole("rowheader")[0]?.textContent ?? "")?.[1],
+    );
+    expect(first).toBeGreaterThan(2);
+    const spacer = box.firstElementChild as HTMLElement;
+    // group header (40) + issuer rows above the window (36 each) + the two measured runs rows.
+    expect(spacer.style.height).toBe(`${String(40 + (first - 1) * 36 + 300)}px`);
   });
 });

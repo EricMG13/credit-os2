@@ -16,7 +16,14 @@ import { qualifierSentences } from "./qualifiers";
 import { openName } from "./openName";
 import { NoteMark } from "./NoteMark";
 import { useGridKeys } from "./gridKeys";
-import { FIRST_MEASURE, readMeasured, sameMeasure, type Measured } from "./measure";
+import {
+  FIRST_MEASURE,
+  readMeasured,
+  readRunsHeights,
+  sameHeights,
+  sameMeasure,
+  type Measured,
+} from "./measure";
 import {
   groupLibraryRows,
   libraryDisplayRows,
@@ -193,8 +200,8 @@ function cellRender(
         text={reason}
       />
     ),
-    qualified: (_row, sentences) => (
-      <NoteMark state="note" label="Date qualified" text={sentences} />
+    qualified: (row, sentences) => (
+      <NoteMark state="note" label={`Date qualified, ${row.issuer}`} text={sentences} />
     ),
     nextSource: (row) =>
       row.nextEvent?.href === undefined ? null : (
@@ -259,7 +266,7 @@ function fullRowOf(
   }
   if (display.kind === "runs") {
     return (
-      <div data-full-row="runs" className="py-2">
+      <div data-full-row="runs" data-row-id={display.id} className="py-2">
         <RunsPart
           runs={runsOf(display.row, groupFor(context, display.row))}
           {...(qualifierSentences(display.row.nextEvent).length > 0
@@ -306,6 +313,7 @@ export function LibraryTable({
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [measured, setMeasured] = useState<Measured>(FIRST_MEASURE);
+  const [runsHeights, setRunsHeights] = useState<Record<string, number>>({});
   const [boxHeight, setBoxHeight] = useState(MIN_BOX_HEIGHT);
   const load = useScopedSnapshots();
   const hasSignal = useHasSignal();
@@ -321,12 +329,13 @@ export function LibraryTable({
       if (shown?.kind === "group") return measured.group;
       if (shown?.kind === "runs")
         return (
+          runsHeights[shown.id] ??
           measured.runsPad +
-          (shown.runs.length + qualifierSentences(shown.row.nextEvent).length) * RUN_LINE_HEIGHT
+            (shown.runs.length + qualifierSentences(shown.row.nextEvent).length) * RUN_LINE_HEIGHT
         );
       return ISSUER_ROW_HEIGHT;
     },
-    [display, measured],
+    [display, measured, runsHeights],
   );
   const rowWindow = useRowWindow({ count: display.length, heightOf, offset: measured.header });
   const box = useRef<HTMLDivElement | null>(null);
@@ -345,7 +354,9 @@ export function LibraryTable({
     if (!element) return;
     const next = readMeasured(element, measured);
     if (!sameMeasure(next, measured)) setMeasured(next);
-  }, [measured, display, rowWindow.start, rowWindow.end]);
+    const heights = readRunsHeights(element);
+    if (!sameHeights(runsHeights, heights)) setRunsHeights((held) => ({ ...held, ...heights }));
+  }, [measured, runsHeights, display, rowWindow.start, rowWindow.end]);
 
   // The box fills the viewport below the filters, and follows the window's size.
   useLayoutEffect(() => {
