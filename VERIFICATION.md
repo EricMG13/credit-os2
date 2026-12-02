@@ -4,6 +4,17 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill O-19 closed: S1 acceptance item 6 at the approved card size (`d3239ef42`)
+
+The owner approved S3's module card sizes as built ("Approve as built", 2026-12-02; metric 3/12, list and chart 6/12, prose
+6/12 two rows tall, table 12/12; at 1024 metric 4/12, others 8/12). Coordinator key change (`mx-scaffold`, own commit, marked
+O-19): S1's `s1-acceptance.cjs` item 6 expects Financial foundation's Debt maturities as a chart card, 6 of the bento grid's
+12 tracks at 1440 and 8 at 1024, measured from the grid's computed tracks and gap; its "no Periods card" half is unchanged.
+Check: `s1-acceptance.cjs --landing all` on the served synthetic run (`3810aa5c6` plus the key) exit 0, every item PASS;
+item 6 reads 524.0 px of 6 tracks at 1440 and 448.0 px of 8 tracks at 1024. `node --check` and prettier 0.
+
+- Not verified: 1280 (between the two measured widths, the 6/12 rule applies); CI until written.
+
 ## 2026-12-02 — Design grill L-S6c1: Coverage credit columns, StaleMark, R16 re-points (`7770890a4`)
 
 `design/base` `54035b8dd` → `7770890a4`. S6 (19 picks, `daa4d2ca1..79e1333f9`), no conflict; the tree equals S6's
