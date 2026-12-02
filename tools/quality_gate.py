@@ -652,14 +652,13 @@ def _bandit_floor(report: dict[str, Any], targets: list[str]) -> list[Finding]:
 
 
 def _bandit_ratchet(report: dict[str, Any], baseline: dict[str, Any]) -> list[Finding]:
-    found = Counter((row["filename"], row["test_id"]) for row in report["results"])
     lines: dict[tuple[str, str], list[int]] = {}
     for row in report["results"]:
         lines.setdefault((row["filename"], row["test_id"]), []).append(row["line_number"])
     was = {(n, t): c for n, tests in baseline["counts"].items() for t, c in tests.items()}
     findings = []
-    for key in sorted(found.keys() | was.keys()):
-        now, before = found.get(key, 0), was.get(key, 0)
+    for key in sorted(lines.keys() | was.keys()):
+        now, before = len(lines.get(key, [])), was.get(key, 0)
         if now > before:
             where = ", ".join(str(line) for line in sorted(lines[key]))
             message = f"new: {now} found, {before} in the baseline (lines {where})"
@@ -687,6 +686,7 @@ def bandit_findings(
     report: dict[str, Any], baseline: dict[str, Any], targets: list[str]
 ) -> list[Finding]:
     """The floor, ``errors``, the count ratchet and the suppression totals, sorted."""
+    _require_keys(report["metrics"], "bandit metrics", "_totals")
     findings = [
         *_bandit_floor(report, targets),
         *_bandit_ratchet(report, baseline),
@@ -729,6 +729,7 @@ def audit_findings(report: dict[str, Any], pins: set[tuple[str, str]]) -> list[F
                 Finding("pip-audit", LOCK, 0, "SKIPPED", f"{dep['name']}: {dep['skip_reason']}")
             )
             continue
+        _require_keys(dep, "pip-audit dependency", "name", "version")
         audited.add((_canonical(dep["name"]), dep["version"]))
         for vuln in dep.get("vulns", []):
             fix = ", ".join(vuln.get("fix_versions") or []) or "no fixed version"
@@ -742,7 +743,7 @@ def audit_findings(report: dict[str, Any], pins: set[tuple[str, str]]) -> list[F
         Finding("pip-audit", LOCK, 0, "FLOOR", f"{n}=={v} not in the export")
         for n, v in sorted(audited - pins)
     ]
-    return findings
+    return sorted(findings, key=lambda f: (f.path, f.code, f.message))
 
 
 def pip_audit_report(root: Path, python: str) -> tuple[dict[str, Any], set[tuple[str, str]]]:
@@ -775,9 +776,13 @@ def npm_findings(report: dict[str, Any]) -> list[Finding]:
     """One finding per vulnerable production package, or ``FLOOR`` when none was audited."""
     if "error" in report:
         raise GateError(f"npm audit error: {report['error']}")
-    prod = report.get("metadata", {}).get("dependencies", {}).get("prod", 0)
+    metadata = report.get("metadata", {})
+    if not isinstance(metadata, dict):
+        raise GateError("npm audit metadata is not an object")
+    prod = metadata.get("dependencies", {}).get("prod", 0)
     if not isinstance(prod, int) or prod <= 0:
         return [Finding("npm-audit", NPM_LOCK, 0, "FLOOR", "no production dependency audited")]
+    _require_keys(report, "npm audit", "vulnerabilities")
     return [
         Finding(
             "npm-audit", NPM_LOCK, 0, entry["severity"], f"{name} {entry.get('range', '')}".strip()
@@ -849,16 +854,6 @@ def write_bandit_baseline(root: Path, python: str) -> list[Finding]:
     return broken
 
 
-def regenerate(root: Path) -> int:
-    """--write-bandit-baseline: exit 0 once written, 1 with the findings that stopped it."""
-    findings = write_bandit_baseline(root, sys.executable)
-    for finding in findings:
-        print(finding)
-    if not findings:
-        print(f"wrote {BANDIT_BASELINE}")
-    return 1 if findings else 0
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[1])
     parser.add_argument("--base", default="origin/main", help="ref to compare with")
@@ -871,7 +866,12 @@ def main(argv: list[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     try:
         if arguments.write_bandit_baseline:
-            return regenerate(arguments.root)
+            broken = write_bandit_baseline(arguments.root, sys.executable)
+            for finding in broken:
+                print(finding)
+            if not broken:
+                print(f"wrote {BANDIT_BASELINE}")
+            return 1 if broken else 0
         result = run_gate(arguments.root, arguments.base, checks=arguments.checks)
     except GateError as error:
         print(f"quality gate could not run: {error}", file=sys.stderr)
@@ -882,10 +882,12 @@ def main(argv: list[str] | None = None) -> int:
         print(result.imports, end="")
         for finding in result.findings:
             print(finding)
-        print(
-            f"quality gate: {len(result.findings)} finding(s) in {len(result.files)} changed "
-            f"file(s), {result.owned} line(s) in scope"
+        scope = (
+            ""
+            if arguments.checks == "security"
+            else f" in {len(result.files)} changed file(s), {result.owned} line(s) in scope"
         )
+        print(f"quality gate: {len(result.findings)} finding(s){scope}")
     return 1 if result.findings else 0
 
 

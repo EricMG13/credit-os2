@@ -38,29 +38,9 @@ This is a decision record for new CI tools and a dependency bump. It carries no 
 `tools/quality_gate.py --checks security` runs on request and in a new `security` job in
 `.github/workflows/checks.yml` on every pull request. It is not part of the default `all`
 (`code` + `imports`, unchanged), because it reads the whole tree and needs network access and
-npm. The completion command in AGENTS.md therefore works offline as before. The check has
-three parts.
-
-1. **bandit** scans the tracked Python files of `src`, `react_frontend`, `apps` and `tools`,
-   passed as an explicit list from `git ls-files`. Paths are normalised once (bandit prefixes
-   `./` to explicit arguments). It has three controls:
-   - **Floor:** the files bandit reports equal the files passed to it, and its `errors` list
-     is empty.
-   - **Count ratchet** against `tools/bandit-baseline.json`, per file and test id. A rise is a
-     new finding and fails. A fall fails as a stale baseline until the baseline is regenerated
-     with `--write-bandit-baseline`, which refuses to write while the floor fails.
-   - **Suppressions:** the same ratchet applies to the `nosec` and `skipped_tests` totals (a
-     test-scoped `# nosec B101` is counted in `skipped_tests`). Suppressions may only fall.
-   - **Known limit:** a count cannot see one finding swapped for another of the same test in
-     the same file. Diff review covers that case.
-2. **pip-audit** runs over `uv export --locked --all-extras --all-groups --no-emit-project`:
-   - Each requirement's ` ; <marker>` is stripped first, with the hashes kept. Without that,
-     pip-audit skips any requirement whose marker is false on the runner (measured: the
-     Windows-only `colorama` was never audited).
-   - It runs with `--strict --disable-pip --require-hashes`.
-   - **Floor:** the audited (name, version) set must equal the export's set.
-3. **`npm --prefix web audit --omit=dev`** reads `web/package-lock.json` without an install.
-   **Floor:** at least one production dependency must be audited.
+npm. The completion command in AGENTS.md therefore works offline as before. Its three parts
+(bandit with a floor and a count ratchet, pip-audit over the locked export, npm audit) are
+specified in the Security section of `docs/QUALITY-GATE.md`.
 
 A missing tool, an unreadable report or an exit code outside a tool's documented set exits 2,
 never 0.
@@ -70,8 +50,9 @@ never 0.
 - `bandit==1.9.4` and `pip-audit==2.10.1` join the `dev` dependency group, exactly pinned and
   hashed in `uv.lock`, and are listed in the dev inventory of
   `docs/work-pc/WORK-PC-INIT-PROMPT.md`.
-- They bring about 35 transitive packages into the dev group, never the runtime. The work PC's
-  `uv sync --locked` installs them, so a restricted network there must allow them.
+- They bring 18 transitive packages (20 new lock entries with the two tools) into the dev group,
+  never the runtime. The work PC's `uv sync --locked` installs them, so a restricted network
+  there must allow them.
 - `pypdf` moves from 6.21.2 to 6.21.4, in `pyproject.toml` and in the packaged issuer-library
   engine's `PINS` (`apps/issuer-library/packaging/runtime.py`). This amends only the version in
   `docs/rulings/2026-11-29-work-pc-pdf-stack.md`. pypdf keeps its role there as the fallback

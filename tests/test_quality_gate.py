@@ -761,23 +761,55 @@ def test_markers_are_stripped_and_pins_read():
 
 
 @pytest.mark.parametrize(
-    ("doc", "expected"),
+    ("doc", "expected", "words"),
     [
-        (NPM_OK, []),
-        ({**NPM_OK, "metadata": {"dependencies": {"prod": 0}}}, [(*NPM_ROW, "FLOOR")]),
-        (NO_PROD, [(*NPM_ROW, "FLOOR")]),
-        (NPM_HIGH, [(*NPM_ROW, "high")]),
+        (NPM_OK, [], ()),
+        ({**NPM_OK, "metadata": {"dependencies": {"prod": 0}}}, [(*NPM_ROW, "FLOOR")], ()),
+        (NO_PROD, [(*NPM_ROW, "FLOOR")], ()),
+        (NPM_HIGH, [(*NPM_ROW, "high")], ("lodash", "<4.17.21")),
     ],
     ids=["clean", "no-prod", "no-metadata", "high"],
 )
-def test_npm_findings(doc, expected):
+def test_npm_findings(doc, expected, words):
     found = quality_gate.npm_findings(doc)
     assert keyed(found) == expected
-    assert (
-        not expected
-        or expected[0][3] != "high"
-        or {"lodash", "<4.17.21"} <= set(found[0].message.split())
+    assert all(word in found[0].message for word in words)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: quality_gate.npm_findings({"metadata": {"dependencies": {"prod": 1}}}),
+        lambda: quality_gate.npm_findings({"metadata": [], "vulnerabilities": {}}),
+        lambda: quality_gate.audit_findings({"dependencies": [{"name": "x"}]}, set()),
+        lambda: quality_gate.bandit_findings(
+            {"metrics": {}, "results": [], "errors": []}, BASELINE, TARGETS
+        ),
+    ],
+    ids=["npm-no-vulnerabilities", "npm-metadata-list", "audit-no-version", "bandit-no-totals"],
+)
+def test_a_malformed_report_is_a_gate_error(call):
+    with pytest.raises(quality_gate.GateError):
+        call()
+
+
+def test_audit_findings_are_sorted():
+    rows = quality_gate.audit_findings(
+        {
+            "dependencies": [
+                {"name": "b", "version": "1", "vulns": [{**VULN, "id": "Z"}]},
+                {"name": "a", "version": "1", "vulns": [{**VULN, "id": "Y"}]},
+            ]
+        },
+        {("a", "1"), ("b", "1")},
     )
+    assert [f.code for f in rows] == ["Y", "Z"]
+
+
+def test_a_security_summary_names_no_changed_files(monkeypatch, capsys):
+    monkeypatch.setattr(quality_gate, "security_findings", lambda *_: [])
+    assert quality_gate.main(["--checks", "security"]) == 0
+    assert capsys.readouterr().out.strip() == "quality gate: 0 finding(s)"
 
 
 def test_an_npm_error_report_is_a_gate_error():
@@ -847,9 +879,8 @@ def test_bandit_argv_and_exit_codes(monkeypatch):
     tools = Tools(monkeypatch, {"bandit": (0, "", "", bandit_doc(BASE_RESULTS))})
     quality_gate.bandit_report(REPO, "py", TARGETS)
     argv = tools.argvs[0]
-    assert argv[:7] == ["py", "-m", "bandit", "-q", "-f", "json", "-o"]
+    assert argv == ["py", "-m", "bandit", "-q", "-f", "json", "-o", argv[7], *TARGETS]
     assert argv[7].endswith(".json")
-    assert argv[8:] == TARGETS
     Tools(monkeypatch, {"bandit": (2, "", "x", bandit_doc(BASE_RESULTS))})
     with pytest.raises(quality_gate.GateError):
         quality_gate.bandit_report(REPO, "py", TARGETS)
@@ -862,24 +893,20 @@ def test_pip_audit_argv_and_stripped_requirements(monkeypatch):
     report, pins = quality_gate.pip_audit_report(REPO, "py")
     export, audit = tools.argvs
     flags = ["--locked", "--all-extras", "--all-groups", "--no-emit-project"]
-    assert export[:2] == ["/bin/uv", "export"]
-    assert export[2:6] == flags
-    assert export[6:9] == ["--format", "requirements-txt", "-q"]
-    assert export[9] == "-o"
-    assert audit[:9] == [
-        "py",
-        "-m",
-        "pip_audit",
-        "--strict",
-        "--disable-pip",
-        "--require-hashes",
-        "--progress-spinner",
-        "off",
-        "-f",
+    assert export == [
+        "/bin/uv",
+        "export",
+        *flags,
+        "--format",
+        "requirements-txt",
+        "-q",
+        "-o",
+        export[10],
     ]
-    assert audit[9] == "json"
-    assert audit[10] == "-o"
-    assert audit[12] == "-r"
+    assert audit == [
+        *["py", "-m", "pip_audit", "--strict", "--disable-pip", "--require-hashes"],
+        *["--progress-spinner", "off", "-f", "json", "-o", audit[11], "-r", audit[13]],
+    ]
     assert " ; " not in tools.req
     assert (report, pins) == (AUDIT_OK, {("pypdf", "6.21.2")})
 
