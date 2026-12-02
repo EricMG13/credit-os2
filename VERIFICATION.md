@@ -85,6 +85,15 @@ unverified; cost: subscription. Gate: `tests/test_repo_rules.py` exit 0 each rou
 - S0-T4 batched `mx-feature` docs review (0 High, 3 Medium, 9 Low) fixed: agent=mx-architect fix-rounds=1 gates-first-pass=y.
 - `AGENTS.md` delivery exception: Coverage's market-file clause replaced by the RV book, BICS mapping and OpenFIGI wording the owner approved (2026-12-01), other permissions kept; applied by the lead coordinator.
 - Not verified: Markdown rendering; spec contracts against code; cloud `/goal`; 21st.dev from the cloud (refused by the container's network policy, S1).
+
+## 2026-12-02 — Deferred #298 findings fixed on main (`claude/deferred-298-fixes`)
+
+Owner: "fix earlier PRs". The lead coordinator's overlap ruling left the limitation Lead lines, the empty Refinancing grid, notes under charts, Overview tiles and Downside notation, and Overview FCF / debt to design-grill S1–S3. The owner left the net leverage label thinning to the redesign. `_PAST_RATING` was closed as no defect: `register_table` already strips `*` and backticks, and the rest of the difference is ruled (2026-12-01 three-state rule). Ruling: `docs/rulings/2026-12-01-forecast-grid-default-view.md`. Frozen helpers untouched.
+
+- T1 Forecast grid opens on the calculated model when nothing was written; the pick is dropped on a case or run change: agent=mx-feature fix-rounds=1 gates-first-pass=y (mx-precise M1, stale pick on A→B→A; re-review PASS).
+- T4 Calendar unplaced dates, funding-gap horizon and figure, rating as-of tooltip in §1.1/§1.2 notation (written 120.5 kept in the trace drawer, probe exit 0): agent=mx-feature fix-rounds=0 gates-first-pass=y.
+- #306 GBP currency-proof browser tests follow compact money and the redesign layout (CP-3C gap reason asserted in its trace drawer; bite checks fail as expected): agent=mx-feature fix-rounds=0 gates-first-pass=y. This line is owed from #306's merge (4b3f0e9f1).
+
 ## 2026-12-01 — Redo R16 Coverage page ledger (`claude/redo-r16-coverage-page`)
 
 Synthetic and offline on R17 `5379378fc` (main merged); no issuer provider ran; USD 0. One PR for the slice although it is over the 800-line cap (owner, 2026-12-01: "One"). Reviews ran on Opus in place of Fable (owner, 2026-11-26). Merge after R17. Fix rounds are counted per review stage; R16 had two stages of three rounds each, both third rounds run from an mx-autonomous root-cause plan (raised to the owner).
@@ -138,6 +147,7 @@ main's format (diff against 28a851ef0 kept for the reviewer).
 - S2 (PR #301): agent=mx-feature fix-rounds=2+root-cause+owner-extra gates-first-pass=n.
 - U (PR #302): agent=mx-feature fix-rounds=0 gates-first-pass=n.
 - S3 (PR #303): agent=mx-feature fix-rounds=1 gates-first-pass=n.
+- Browser and Impeccable check (2026-12-01, `main` edde38199, no-cost synthetic runs on a patched throwaway launcher copy, desktop 1440x900, one issuer; owner asked for it after the waiver): the Changes page draws Run trajectory with 3 rows; the review sheet reads "Compared with 3 earlier runs"; no console error or failed request on the Changes page. Detector: 0 findings on 3 sources; 1 `side-tab` on the Contrary evidence tile (not this stack's). Design review 17/36 scored: 2 P1 (what moved is not stated; a measure with no value looks like an error), 3 P2 (run date read as a trend, orange limitation glyph repeated, the review-sheet row near-duplicates "Changes"), all parked for the end batch. Not verified: real issuer data, other viewports, screen reader, the overflow state live.
 - Integration (main merge, `_WORDED_AMOUNT`, trajectory Lead rule): agent=mx-feature fix-rounds=2 gates-first-pass=n (Opus re-review: worded-figure regression and prompt/checker Lead conflict, then an unchecked Lead line; PASS at 7b8ad1bc9; Lows L1 section-keyed Lead exemption and L2 three-capital currency code parked for the end batch).
 
 ## 2026-12-01 — Redo batch 1 ledger (PR #298, lands #280–#297)
@@ -905,44 +915,3 @@ focus and blur. The marker and row still receive their own activation callbacks.
 - Not verified: native Windows, real Entra and HTTPS deployment, and final GitHub checks on the
   draft. This draft changes no pages. The old Signal name dialog is removed in slice 5. Live use
   depends on the work-PC sign-in rollout.
-
-## 2026-11-26 — Sign-in slice 3, offline Entra flow and registration
-
-- Scope: slice 3 and TODO item 22, stacked on #119 at `de2a5543` and #108. The owner authorized
-  proceeding while both remain drafts and excluded work-PC and Windows validation. The ordinary
-  HTTP launcher refuses paired Entra settings before the store or Scheduler starts. Without the
-  settings it prints the sign-in-off notice to stderr and still reports the address on stdout.
-  An explicit constructor provider runs the actual configured routes in the offline proof. A
-  dedicated deployment hostname and HTTPS remain rollout work. [RFC 6265 §8.5](https://www.rfc-editor.org/rfc/rfc6265.html#section-8.5)
-- Shared HTTP logs omit request queries, including in access, parser and service-error paths.
-  MSAL 1.39.0 completed the public-client PKCE flow through the injected loopback transport. It
-  accepted both the independently verified signed control and the altered-signature token with the
-  same claims. The test provider checks declared request values at authorization and at token
-  exchange. The real application drops the MSAL token-cache event. DEBUG captures and database
-  checks covered submitted passcodes, session values, authorization codes, PKCE verifiers and the
-  issued ID, access and refresh tokens. [Dependency record](docs/rulings/2026-11-26-sign-in-msal-pin.md)
-- The configured handler opens exact method and path pairs. The matrix covered 468 paths and seven
-  methods in eight shards of 819 app requests, half signed out and half signed in. It retains the
-  original gate-only cases. Two callbacks racing on the same flow produced one session. Other tests
-  covered wrong state, replay, tenant, issuer, audience and nonce refusal, first-sign-in Reader,
-  disabled account refusal, Admin passcode and lockout, and sign-out. The store remained outside
-  `--root`. Tests stayed within six threads and 1,000 sequential connections each.
-- Local macOS: 597 targeted Python tests, changed-code quality gate and three import
-  contracts passed. The MSAL query-mode warning remains visible. Confidence review, the post-edit
-  rewrite tournament and changed-update sweep ran. Per-task precise, order, defensive security and
-  pre-merge reviews passed. The owner approved GPT for advisor and architect after the Opus 5.5
-  xhigh attempt hit expired Claude authentication.
-- Desktop fidelity: lint, format, typecheck, unused-code, duplication, 18 focused web tests and the
-  production web build passed. Chromium rendered the actual sign-in and connected account pages
-  through the configured app at 1024, 1280 and 1440 px. A local HTTP driver finished the real
-  loopback callback and imported its returned session cookie. The browser showed the actual fixed
-  400 callback alert, Reader, Admin after passcode and the signed-out page. The sign-in view loaded
-  three initial resources. All 40 browser requests stayed on loopback.
-- GitHub's first run passed Python, import and leak checks. Its theme test found two inline hex
-  literals. The account trigger now uses the existing focus token, and the standalone test checks
-  the equivalent RGB color within the focus rule. All 32 targeted web tests and the web gates
-  passed. A fresh Chromium run confirmed the same focus color and completed all 40 requests on
-  loopback. The GPT task and architecture closure reviews passed.
-- Not verified: real Entra, browser navigation through Microsoft, live TLS rollout and native
-  Windows (TODO item 15), all excluded by the owner. The browser proof used the integrated local
-  provider. The full weekly suite and draft CI are separate from these local checks.
