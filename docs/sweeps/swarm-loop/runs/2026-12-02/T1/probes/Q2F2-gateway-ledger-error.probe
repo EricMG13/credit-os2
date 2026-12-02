@@ -1,0 +1,27 @@
+"""A ledger error inside the gateway handler must still produce an HTTP response."""
+import http.client, json, os, socket, subprocess, sys, tempfile, time
+from pathlib import Path
+
+with tempfile.TemporaryDirectory() as tmp:
+    bad = Path(tmp) / "dev.sqlite"
+    bad.write_bytes(b"this is not a sqlite database" * 50)
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+    env = {**os.environ, "CREDIT_OS2_METERED_DB": str(bad), "CREDIT_OS2_METERED_RUN": "r",
+           "CREDIT_OS2_METERED_ATTEMPT": "a", "CREDIT_OS2_METERED_KEY": "k"}
+    proc = subprocess.Popen([sys.executable, "tools/dev_meter_gateway.py", "--port", str(port)],
+                            env=env, stderr=subprocess.PIPE, text=True)
+    try:
+        for _ in range(100):
+            try: socket.create_connection(("127.0.0.1", port), 0.2).close(); break
+            except OSError: time.sleep(0.1)
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        try:
+            conn.request("POST", "/v1/responses", json.dumps({"model": "m", "input": "x"}),
+                         {"Content-Type": "application/json"})
+            r = conn.getresponse(); print("status", r.status, r.read()[:120]); rc = 0
+        except (http.client.HTTPException, OSError) as exc:
+            print("no HTTP response:", type(exc).__name__); rc = 1
+    finally:
+        proc.terminate(); err = proc.communicate()[1]
+    print("stderr tail:", err.strip().splitlines()[-1:] )
+    sys.exit(rc)

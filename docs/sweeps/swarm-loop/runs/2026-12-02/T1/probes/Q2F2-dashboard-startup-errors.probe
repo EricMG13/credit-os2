@@ -1,0 +1,17 @@
+"""Dashboard startup failures should be an actionable one-line error, not a traceback."""
+import socket, subprocess, sys, tempfile
+
+root = subprocess.check_output(["pwd"], text=True).strip()
+bad = 0
+with tempfile.TemporaryDirectory() as tmp:
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(); port = s.getsockname()[1]
+    for label, argv, cwd in [
+        ("port in use", ["--db", tmp + "/a.sqlite", "--port", str(port)], root),
+        ("outside git, no --db", [], tmp),
+    ]:
+        r = subprocess.run([sys.executable, root + "/tools/dev_dashboard.py", *argv],
+                           cwd=cwd, capture_output=True, text=True, timeout=30)
+        tb = "Traceback" in r.stderr
+        print(label, "rc", r.returncode, "traceback" if tb else "clean")
+        bad += tb
+sys.exit(1 if bad else 0)

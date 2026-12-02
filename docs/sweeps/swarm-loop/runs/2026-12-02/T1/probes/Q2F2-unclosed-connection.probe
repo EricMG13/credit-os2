@@ -1,0 +1,18 @@
+"""Gateway and ledger CLI use `with connect(...)`; sqlite3's context manager does not close."""
+import gc, sys, tempfile, warnings
+from pathlib import Path
+
+sys.path.insert(0, ".")
+from tools import dev_ledger
+
+with tempfile.TemporaryDirectory() as tmp:
+    path = Path(tmp) / "dev.sqlite"
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with dev_ledger.connect(path) as db:  # same pattern as dev_ledger.main and gateway
+            db.execute("SELECT 1")
+        del db
+        gc.collect()
+    leaks = [w for w in caught if issubclass(w.category, ResourceWarning)]
+    print("ResourceWarnings:", [str(w.message) for w in leaks])
+    sys.exit(1 if leaks else 0)

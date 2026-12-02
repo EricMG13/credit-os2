@@ -1,0 +1,17 @@
+"""Ctrl-C on the gateway should stop it cleanly (the dashboard does)."""
+import os, signal, socket, subprocess, sys, tempfile, time
+from pathlib import Path
+
+with tempfile.TemporaryDirectory() as tmp:
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+    env = {**os.environ, "CREDIT_OS2_METERED_DB": str(Path(tmp) / "d.sqlite"), "CREDIT_OS2_METERED_RUN": "r",
+           "CREDIT_OS2_METERED_ATTEMPT": "a", "CREDIT_OS2_METERED_KEY": "k"}
+    proc = subprocess.Popen([sys.executable, "tools/dev_meter_gateway.py", "--port", str(port)],
+                            env=env, stderr=subprocess.PIPE, text=True)
+    for _ in range(100):
+        try: socket.create_connection(("127.0.0.1", port), 0.2).close(); break
+        except OSError: time.sleep(0.1)
+    proc.send_signal(signal.SIGINT)
+    err = proc.communicate(timeout=20)[1]
+    print("rc", proc.returncode, "| traceback" if "Traceback" in err else "| clean", err.strip().splitlines()[-1:])
+    sys.exit(1 if "Traceback" in err else 0)
