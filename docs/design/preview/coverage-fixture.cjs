@@ -207,10 +207,29 @@ function reply(real) {
   };
 }
 
-/** `(url, json) => json` for `check-render.cjs --fixture`: only the Coverage reply is replaced. */
+const SCREENS = "/connected/screens";
+
+/**
+ * `(url, json) => json` for `check-render.cjs --fixture`: the Coverage reply is replaced, and the
+ * saved-screens list is answered as empty.
+ *
+ * S6-Q39 / T20: the proof server answers `/connected/screens` with the designed 404
+ * (`{"error": "Saved screens are unavailable here."}`), which Chromium logs as a console error that
+ * check-render counts. The 200 with an empty list below stands in for a screens service that has no
+ * saved screens; it does not hide the designed 404. Only the exact pathname matches, never
+ * `/connected/screens/<id>` or a `links` path.
+ */
 function fixture(url, json) {
-  return new URL(url).pathname === "/connected/coverage" ? reply(json) : json;
+  const { pathname } = new URL(url);
+  if (pathname === SCREENS) return { screens: [] };
+  return pathname === "/connected/coverage" ? reply(json) : json;
+}
+
+/** `(url, status) => number` for check-render's `fixture.status` (S6-Q39, T20): 200 for the list. */
+function status(url, original) {
+  return new URL(url).pathname === SCREENS ? 200 : original;
 }
 
 module.exports = fixture;
+module.exports.status = status;
 module.exports.reply = reply;
