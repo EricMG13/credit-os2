@@ -30,6 +30,7 @@ export function fixture300(): LibraryTableRow[] {
       state: "Delivered",
       asOf: "2025-03-31",
       totalLev: null,
+      securedLev: null, // O-18 revised 2026-12-02
       netLev: netLeverage(n),
       intCover: null,
       rating: null,

@@ -12,6 +12,28 @@ export type PaletteDestination = {
   onSelect?: () => void;
 };
 
+/** Platform modifier key label, detected once: `⌘` on Apple platforms, `Ctrl` elsewhere. */
+const detectModKey = (): string => {
+  if (typeof navigator === "undefined") return "Ctrl";
+  const uaData = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData;
+  const platform = uaData?.platform ?? navigator.userAgent;
+  return /mac|iphone|ipad|ipod/i.test(platform) ? "⌘" : "Ctrl";
+};
+export const MOD_KEY_LABEL = detectModKey();
+
+/** A row of separate key caps. */
+export function KeyCaps({ keys }: { keys: readonly string[] }) {
+  return (
+    <span className="cs-keycaps" aria-hidden="true">
+      {keys.map((key) => (
+        <kbd key={key} className="cs-kbd">
+          {key}
+        </kbd>
+      ))}
+    </span>
+  );
+}
+
 /** Shell destinations are local paths, queries or hash routes. */
 export function safeHref(href: string): string {
   const local = /^(?:[?#]|\/(?![/\\]))/u.test(href);
@@ -205,10 +227,7 @@ export function CommandPalette({ open, onClose, items, onSelect, triggerRef }: P
             {filtered.map((item, index) => (
               <Fragment key={item.id}>
                 {filtered[index - 1]?.group !== item.group && (
-                  <li
-                    role="presentation"
-                    className="px-3 pt-2 text-small font-semibold text-text-secondary"
-                  >
+                  <li role="presentation" className="cs-palette-heading">
                     {item.group}
                   </li>
                 )}
@@ -241,17 +260,26 @@ export function CommandPalette({ open, onClose, items, onSelect, triggerRef }: P
                   >
                     <span className="flex min-w-0 flex-col">
                       <span>{item.label}</span>
-                      {item.detail && (
-                        <span className="text-xs text-[var(--cs-ink-muted)]">{item.detail}</span>
-                      )}
+                      {item.detail && <span className="cs-palette-detail">{item.detail}</span>}
                     </span>
-                    <span className="cs-palette-group">{item.group}</span>
+                    <span className="sr-only">, {item.group}</span>
                   </a>
                 </li>
               </Fragment>
             ))}
           </ul>
         )}
+        <div className="cs-palette-footer" aria-hidden="true">
+          <span className="cs-palette-hint">
+            <KeyCaps keys={["↑", "↓"]} /> move
+          </span>
+          <span className="cs-palette-hint">
+            <KeyCaps keys={["↵"]} /> open
+          </span>
+          <span className="cs-palette-hint">
+            <KeyCaps keys={["Esc"]} /> close
+          </span>
+        </div>
       </div>
     </dialog>
   );
