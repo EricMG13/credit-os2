@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { changeBetween } from "./changes";
+import { changeBetween, changePeriodLabel } from "./changes";
 
 const side = (period: string, cell: string, unit = "$m") => ({ period, cell, unit });
 
@@ -93,5 +93,17 @@ describe("changeBetween on quarters", () => {
       stated: false,
       sign: -1,
     });
+  });
+});
+
+describe("quarter forms", () => {
+  it.each([
+    ["Q4 FY2024", "Q1 2025"],
+    ["Q4 2024", "Q1 FY2025"],
+    ["2024-Q4", "Q1 2025"],
+    ["Q4 2024", "2025-Q1"],
+  ])("C-S2-OI1: draws no change and no QoQ between %s and %s", (from, to) => {
+    expect(changeBetween(side(from, "1"), side(to, "2"))).toBeNull();
+    expect(changePeriodLabel(from, to)).not.toBe("QoQ");
   });
 });
