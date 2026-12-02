@@ -832,7 +832,8 @@ Delivery writes no lead of its own.
 ### 3.2 What modules write (acceptance-checked; proved on the proof handoffs)
 
 1. **Lead.** Every prose paragraph under Findings begins with a line `Lead: …` of at most 15
-   words, a claim with its figure where it has one.
+   words, a claim with its figure where it has one. CP-8's `Cross-run trajectory & summary` is
+   exempt (`docs/rulings/2026-12-01-cp8-trajectory-lead-exemption.md`).
 2. **Gap severity.** Every row of a gap register has `Severity`, one of `Critical`, `Material`,
    `Minor`, `Scope limit`, and a non-empty title. For older runs the reader maps written words by
    the first that matches, case-insensitive: "critical" → Critical; "material", "high" →

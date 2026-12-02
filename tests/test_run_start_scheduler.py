@@ -251,8 +251,7 @@ def test_modules_and_turns_reach_the_launcher_command(root):
 
 
 def test_the_run_the_approval_named_is_kept_and_reaches_the_launcher(root, fake_env):
-    """What CP-8 compares with is approved with the files: the record keeps it and the launcher is
-    told exactly that run (`--prior`); with none listed the approval names a first run."""
+    """The real Review, Submit and offline launcher consume exactly the reviewed history."""
     from library_fixtures import make_run
 
     fake_env({"sleep": 30})
@@ -270,17 +269,34 @@ def test_the_run_the_approval_named_is_kept_and_reaches_the_launcher(root, fake_
         issuer_id="acme",
         issuer_name="Acme Corp",
     )
-    second = w.submit(other, answers, approved(root, other, answers))
-    assert second.prior == "prior-1"
-    for record, named in ((first, "none"), (second, "prior-1")):
+    reviewed = submissions.summary(layout(root), other, answers)
+    assert reviewed["prior_history"] == [
+        {"id": "prior-1", "as_of": "2024-12-31", "pathway": PATHWAY}
+    ]
+    make_run(
+        layout(root).engine,
+        "later",
+        as_of="2025-03-31",
+        pathway="earnings_update",
+        issuer_id="acme",
+        issuer_name="Acme Corp",
+    )
+    second = w.submit(other, answers, reviewed["digest"])
+    assert second.prior.startswith("history:")
+    for record, flag in ((first, "--approved-history"), (second, "--approved-history")):
         argv = runs.command(
             layout(root),
             record,
-            Path("c.json"),
+            layout(root).drops / record.id / "context.json",
             launcher=("L",),
             ruling=None,
         )
-        assert argv[argv.index("--prior") : argv.index("--prior") + 2] == ["--prior", named]
+        assert argv[argv.index(flag) : argv.index(flag) + 2] == [flag, record.prior]
+        assert cpos_launch.main(argv[1:], allow_live=False) == 0
+        plan = json.loads((layout(root).runs / record.id / "workflow.json").read_bytes())
+        assert [p["folder"] for p in plan.get("prior_runs", [])] == (
+            ["prior-1"] if record == second else []
+        )
     w.close()
 
 
@@ -301,7 +317,7 @@ def test_a_digest_for_another_earlier_run_than_the_one_named_is_refused(root, fa
     )
     issued = approved(root, sid, answers)
     plain = submissions.digest(layout(root), sid, answers)
-    assert issued == submissions.bound(plain, "prior-1")
+    assert issued == submissions.bound(plain, submissions.issued_prior(layout(root), sid))
     assert issued != submissions.bound(plain, "none")
     assert issued != plain
     w = Scheduler(settings(root))

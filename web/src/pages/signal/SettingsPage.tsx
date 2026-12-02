@@ -226,6 +226,7 @@ function AccountSettings({ scene, section, writer, state }: SettingsProps) {
           <IssuersSection
             issuers={settings.issuers ?? []}
             filings={settings.filings?.note ?? null}
+            admin={live && profileType === "admin"}
           />
         );
       case "digests": {
