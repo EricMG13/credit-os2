@@ -309,7 +309,11 @@ def _redirect_url(current: str, response: ResponseLike, hops: int) -> str:
 
 def _validator(response: ResponseLike, name: str) -> str | None:
     value = response.getheader(name)
-    return value if value is not None and _VALIDATOR.fullmatch(value) else None
+    if value is None or not _VALIDATOR.fullmatch(value):
+        return None
+    if name == "ETag" and value.strip().removeprefix("W/") == "*":
+        return None  # `*` is only the If-None-Match wildcard (RFC 9110 8.8.3), never an entity tag
+    return value
 
 
 def _ok_body(response: ResponseLike, budget: _Budget) -> bytes:
