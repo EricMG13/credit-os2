@@ -1,15 +1,17 @@
 import { DeltaBadge } from "@/components/kit/DeltaBadge";
+import { comparatorFor, type PeriodKind } from "@/components/kit/PeriodChips";
 import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import { CollapsedRows } from "@/components/gap/CollapsedRows";
 import { decimalText, exactDifference, readDecimal } from "@/utils/decimalText";
 import { displayNumber } from "@/utils/displayNumber";
+import { periodKinds } from "@/utils/periodKinds";
 import { periodLabel } from "@/utils/periodLabel";
 import { evidencePath } from "../../../publishedReport";
 import { changeSign, changeText, tone } from "../../../signal";
 import { PublishedSource } from "../../PublishedTrace";
-import { Tile } from "../../overview/Tile";
+import { LeadTile } from "../parts";
 import { MissingValue } from "@/components/gap/MissingValue";
-import { yearApart } from "../kit/changes";
+import { changePeriodLabel, yearApart } from "../kit/changes";
 import { allTables, columnOf, isReported, statementColumns } from "../kit/tables";
 import type { LeadProps } from "../types";
 
@@ -25,7 +27,11 @@ function percent(written: string) {
   return { exact: decimalText(parsed.n, parsed.places) };
 }
 
-export function readMargins({ entry }: Pick<LeadProps, "entry">) {
+/**
+ * The margins table's latest two reported periods. With a period `kind` (G-28) those are the
+ * columns of that kind; with none, the annual ones.
+ */
+export function readMargins({ entry }: Pick<LeadProps, "entry">, kind: PeriodKind | null = null) {
   const matches = allTables(entry).filter(({ heading }) => HEADINGS.includes(heading));
   const table = matches.length === 1 ? matches[0]?.table : undefined;
   if (!table) return null;
@@ -34,15 +40,24 @@ export function readMargins({ entry }: Pick<LeadProps, "entry">) {
   const note = columnOf(table, "Analyst Note");
   const ordered = statementColumns(table);
   if (category < 0 || metric < 0 || "reason" in ordered) return null;
-  const annual = ordered.periods.filter(
-    ({ period }) => period.kind === "annual" && isReported(period.label),
+  const annual = ordered.periods.filter(({ period }) =>
+    kind === null
+      ? period.kind === "annual" && isReported(period.label)
+      : periodKinds([{ label: period.label }])[0] === kind && isReported(period.label),
   );
   const form = annual.at(-1)?.period.form;
   const columns = annual.filter(({ period }) => period.form === form).slice(-2);
   if (!columns.length) return null;
   const periods = columns.map(({ period }) => period.cell ?? period.label);
   const [earlier, current] = columns;
-  const comparable = earlier && current && yearApart(earlier.period, current.period);
+  // FY and LTM compare year on year; a quarter with the quarter before it (G-28).
+  const comparator = kind === null ? "YoY" : comparatorFor(kind);
+  const comparable =
+    earlier &&
+    current &&
+    (comparator === "YoY"
+      ? yearApart(earlier.period, current.period)
+      : changePeriodLabel(earlier.period.label, current.period.label) === "QoQ");
   const rows = table.rows.flatMap(({ cells, line }) => {
     const label = cells[metric]?.trim();
     if (cells[category]?.trim().toLowerCase() !== "margin" || !label) return [];
@@ -54,7 +69,7 @@ export function readMargins({ entry }: Pick<LeadProps, "entry">) {
     const exact = comparable && before && after ? exactDifference(after.exact, before.exact) : null;
     return [{ label, line, levels, note: cells[note]?.trim(), exact }];
   });
-  return rows.length ? { periods, rows, tableLine: table.line } : null;
+  return rows.length ? { periods, rows, tableLine: table.line, comparator } : null;
 }
 
 const CELL = "px-2 py-2";
@@ -77,7 +92,7 @@ function MarginTable({ lead, data }: { lead: LeadProps; data: Margins }) {
             </th>
           ))}
           <th scope="col" className={`${CELL} text-right`}>
-            Δ YoY
+            Δ {data.comparator}
           </th>
           <th scope="col" className="w-12">
             <span className="sr-only">Sources</span>
@@ -152,7 +167,7 @@ function MarginTable({ lead, data }: { lead: LeadProps; data: Margins }) {
 
 export function MarginTile({ lead, data }: { lead: LeadProps; data: Margins | null }) {
   return (
-    <Tile span={12} label={TITLE} title={TITLE} tone={data ? "plain" : "gap"}>
+    <LeadTile span={12} label={TITLE} title={TITLE} tone={data ? "plain" : "gap"}>
       {data ? (
         <CollapsedRows
           present={data.rows.map(({ levels }) => levels.some(({ read }) => read !== null))}
@@ -169,6 +184,6 @@ export function MarginTile({ lead, data }: { lead: LeadProps; data: Margins | nu
           evidenceHref={evidencePath(lead.run.folder, lead.entry)}
         />
       )}
-    </Tile>
+    </LeadTile>
   );
 }
