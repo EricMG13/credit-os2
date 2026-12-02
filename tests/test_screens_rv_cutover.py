@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import random
 import sqlite3
 import threading
 from contextlib import closing
@@ -915,7 +916,8 @@ def test_the_left_list_is_dropped_once_diffed_and_other_screens_stay_silent(
 
     def lists() -> dict[str, list[str]]:
         return {
-            i["screen"]["id"]: list((i["baseline"] or {}).get("p7f_left", []))
+            # C-S4-P7f-M1b rename
+            i["screen"]["id"]: list((i["baseline"] or {}).get("left_pending", []))
             for i in store.to_evaluate()
         }
 
@@ -993,4 +995,234 @@ def test_a_rejected_or_failed_write_stores_no_left_list_and_the_next_pass_decide
     assert _told(store) == []
     assert screens.evaluate_all(store, crossed, {}, NOW) == 1  # decided again, the same way
     assert _told(store) == ["B left S"]
-    assert _baseline(store)["p7f_left"] == ["b"]
+    assert _baseline(store)["left_pending"] == ["b"]  # C-S4-P7f-M1b rename
+
+
+# ---- C-S4-P7f-M1b: every pending leaver goes on the per-screen `left_pending` list, so notes
+# alternate entered/left per screen and issuer
+
+
+def _rd(
+    lev: dict[str, str],
+    matched: list[str],
+    rated: dict[str, str],
+    run_start: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    """`_lev_read` whose listed issuers may carry a rating entered at run start."""
+    read = _lev_read(lev, matched, rated)
+    for key in run_start:
+        read["market"]["issuers"][key]["source"] = RUN_START
+    return read
+
+
+def _chron(store: Store) -> list[str]:
+    return [n["message"] for n in reversed(store.notifications(1))]
+
+
+BOTH_BB = {"a": "BB", "b": "BB"}
+
+
+def test_an_issuer_left_through_a_run_start_rating_is_told_entered_then_left_again(
+    tmp_path: Path,
+) -> None:
+    # M-A (probe A): P7d diffs b's run-start rating normally, so b was never on the list.
+    store = _pending_store(tmp_path, _screen(rating=BB_SCREEN, ranges=LEV_MAX_5))
+    reads = [
+        _rd({"a": "3.0", "b": "6.0"}, ["a"], BOTH_BB, ("b",)),  # b known, fails: left
+        _rd({"a": "3.0", "b": "3.0"}, ["a", "b"], BOTH_BB),  # first matched read, passing
+        _rd({"a": "3.0", "b": "6.0"}, ["a", "b"], BOTH_BB),  # fails again
+    ]
+    for read in reads:
+        screens.evaluate_all(store, read, {}, NOW)
+    assert _chron(store) == ["B left S", "B entered S", "B left S"]
+
+
+def test_a_pending_member_leaving_the_publication_is_told_entered_on_return_then_left(
+    tmp_path: Path,
+) -> None:
+    # M-B (probe C): the departure is told "left"; the return's first matched read is diffed.
+    store = _pending_store(tmp_path, _screen(rating=BB_SCREEN, ranges=LEV_MAX_5))
+    screens.evaluate_all(store, _rd({"a": "3.0", "b": "3.0"}, ["a"], BOTH_BB), {}, NOW)
+    gone = _lev_read({"a": "3.0"}, ["a"], {"a": "BB"})
+    screens.evaluate_all(store, gone, {}, NOW)
+    assert _chron(store) == ["B left S"]
+    screens.evaluate_all(store, _rd({"a": "3.0", "b": "3.0"}, ["a", "b"], BOTH_BB), {}, NOW)
+    screens.evaluate_all(store, _rd({"a": "3.0", "b": "6.0"}, ["a", "b"], BOTH_BB), {}, NOW)
+    assert _chron(store) == ["B left S", "B entered S", "B left S"]
+
+
+def _either_key(store: Store, screen_name: str) -> list[str]:
+    """The screen's pending-leaver list under its new or its old key (so a red run shows why)."""
+    for item in store.to_evaluate():
+        if item["screen"]["name"] == screen_name:
+            base = item["baseline"] or {}
+            return list(base.get("left_pending", base.get("p7f_left", [])))
+    raise AssertionError(screen_name)
+
+
+def test_a_screen_skipped_on_the_first_matched_pass_keeps_no_stale_list_entry(
+    tmp_path: Path,
+) -> None:
+    # L-1 (probe D): S needs news and has none on b's first matched pass; T takes the mark.
+    news_screen = _screen(rating=BB_SCREEN, ranges=LEV_MAX_5)
+    news_screen["notify"] = {"membership": True, "levels": [], "news": True}
+    news = {k: {"count7d": 0, "recent": []} for k in ("a", "b")}
+    store = _new_store(tmp_path, {**news_screen, "name": "S"})
+    both = _rd({"a": "3.0", "b": "3.0"}, ["a", "b"], BOTH_BB)
+    screens.evaluate_all(store, both, news, NOW)
+    _as_written_before_the_cut_over(store, tmp_path)
+    screens.evaluate_all(store, _rd({"a": "3.0", "b": "6.0"}, ["a"], BOTH_BB), news, NOW)
+    assert _either_key(store, "S") == ["b"]
+    _add(store, _screen(rating=BB_SCREEN), "T")
+    screens.evaluate_all(store, _rd({"a": "3.0", "b": "3.0"}, ["a"], BOTH_BB), news, NOW)
+    screens.evaluate_all(store, both, None, NOW)  # S skipped; T records b as matched
+    assert "b" in _marks(store).matched
+    screens.evaluate_all(store, both, news, NOW)  # S evaluates again: b is no longer pending
+    assert _either_key(store, "S") == []
+
+
+def _rename_key(folder: Path, old: str, new: str) -> None:
+    with closing(sqlite3.connect(folder / "screens.db")) as db, db:
+        for sid, state in db.execute("SELECT screen_id, state FROM baselines").fetchall():
+            body = json.loads(state)
+            if old in body:
+                body[new] = body.pop(old)
+            db.execute(
+                "UPDATE baselines SET state = ? WHERE screen_id = ?", (json.dumps(body), sid)
+            )
+
+
+def test_a_baseline_holding_the_old_p7f_left_key_is_read_and_rewritten_as_left_pending(
+    tmp_path: Path,
+) -> None:
+    store = _pending_store(tmp_path, _screen(rating=BB_SCREEN, ranges=LEV_MAX_5))
+    unmatched_failing = _rd({"a": "3.0", "b": "6.0"}, ["a"], BOTH_BB)
+    screens.evaluate_all(store, unmatched_failing, {}, NOW)
+    _rename_key(tmp_path, "left_pending", "p7f_left")  # the baseline as the last round wrote it
+    assert "left_pending" not in _baseline(store)
+    screens.evaluate_all(store, unmatched_failing, {}, NOW)
+    assert _baseline(store)["left_pending"] == ["b"]
+    assert "p7f_left" not in _baseline(store)
+    _rename_key(tmp_path, "left_pending", "p7f_left")
+    screens.evaluate_all(store, _rd({"a": "3.0", "b": "3.0"}, ["a", "b"], BOTH_BB), {}, NOW)
+    assert _chron(store) == ["B left S", "B entered S"]  # the old list was read: b was diffed
+    assert _baseline(store)["left_pending"] == []
+    assert "p7f_left" not in _baseline(store)
+
+
+# The alternation property: for every screen and issuer, notes alternate entered/left. The one
+# exception is the known limit (g) mirror: "entered", then a silent first read that takes the
+# issuer out, then "entered" again.
+
+_KEYS = ("a", "b", "c")
+_BB = {"basis": "composite", "values": ["BB"]}
+_KINDS: dict[str, dict[str, Any]] = {
+    "R": {"rating": _BB, "ranges": LEV_MAX_5},
+    "T": {"tenor": ["3 to 5 years"], "ranges": LEV_MAX_5},
+    "D": {"ranges": {**LEV_MAX_5, "dm": {"min": "0", "max": "500"}}},
+    "RO": {"rating": _BB},
+    "RT": {"rating": _BB, "tenor": ["3 to 5 years"], "ranges": LEV_MAX_5},
+}
+
+
+def _fuzz_reply(step: dict[str, Any]) -> dict[str, Any]:
+    gone = {k for k in _KEYS if not step[k]["listed"]}
+    instruments: list[dict[str, Any]] = []
+    issuers: dict[str, Any] = {}
+    for k in _KEYS:
+        s = step[k]
+        tenor, dm, rating = "3 to 5 years", "300", "BB"
+        if not s["mkt"]:
+            if s["mfail"] == "tenor":
+                tenor = "over 5 years"
+            elif s["mfail"] == "dm":
+                dm = "900"
+            else:
+                rating = "B"
+        if k not in gone:
+            instruments.append({**_inst(k, dm={"text": dm}, size={"text": "100"}), "tenor": tenor})
+        if s["src"] is not None and k not in gone:
+            issuers[k] = {"composite": rating, "bucket": rating, "source": s["src"]}
+    market = {
+        "readAt": "2026-12-01T08:00:00+00:00",
+        "stale": False,
+        "instruments": instruments,
+        "matched": [k for k in _KEYS if step[k]["matched"] and k not in gone],
+        "issuers": issuers,
+    }
+    facts = [_fact(LEV, k, step[k]["lev"]) for k in _KEYS if k not in gone]
+    return _reply(facts, market=market)
+
+
+def _fuzz_step(rng: random.Random) -> dict[str, Any]:
+    step: dict[str, Any] = {"new_screen": rng.random() < 0.06 and rng.choice(list(_KINDS))}
+    for k in _KEYS:
+        step[k] = {
+            "matched": rng.random() < 0.35,
+            "lev": "3.0" if rng.random() < 0.6 else "6.0",
+            "mkt": rng.random() < 0.6,
+            "mfail": rng.choice(["tenor", "dm", "rating"]),
+            "src": rng.choice(["market", "market", RUN_START, None]),  # run-start ratings mixed in
+            "listed": k == "a" or rng.random() >= 0.15,  # publication churn
+        }
+    return step
+
+
+def test_notes_alternate_per_screen_and_issuer_over_a_derandomized_walk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events: list[tuple[str, str, str]] = []  # (screen, issuer, entered | left | silent-left)
+    current: dict[str, Any] = {}
+    real_first, real_eval = screens._first_reads, screens.evaluate
+
+    def first_reads(*args: Any) -> Any:
+        found = real_first(*args)
+        current["first"] = found[0]
+        return found
+
+    def evaluate(screen: Any, reply: Any, news: Any, baseline: Any, *rest: Any) -> Any:
+        current["first"] = set()
+        found = real_eval(screen, reply, news, baseline, *rest)
+        if found is not None and baseline is not None:
+            state, notes = found
+            events.extend(
+                (screen["name"], n["issuer"], n["kind"])
+                for n in notes
+                if n["kind"] in ("entered", "left")
+            )
+            events.extend(  # a silent first read that took a member out
+                (screen["name"], key, "silent-left")
+                for key in sorted(current["first"])
+                if key in baseline["members"] and key not in state["members"]
+            )
+        return found
+
+    monkeypatch.setattr(screens, "_first_reads", first_reads)
+    monkeypatch.setattr(screens, "evaluate", evaluate)
+    rng = random.Random(20261202)
+
+    flat = {k: {"matched": True, "lev": "3.0", "mkt": True, "mfail": "dm", "src": "market",
+                "listed": True} for k in _KEYS}  # fmt: skip
+    for t in range(250):
+        folder = tmp_path / str(t)
+        seq = [_fuzz_step(rng) for _ in range(rng.randint(2, 12))]
+        store = _new_store(folder, {**_screen(**_KINDS["R"]), "name": "S-R"})
+        for name in ("T", "D", "RO", "RT"):
+            _add(store, _screen(**_KINDS[name]), f"S-{name}")
+        screens.evaluate_all(store, _fuzz_reply(flat), {}, NOW)
+        _as_written_before_the_cut_over(store, folder)
+        events.clear()
+        for i, step in enumerate(seq):
+            if step["new_screen"]:
+                _add(store, _screen(**_KINDS[step["new_screen"]]), f"N{i}-{step['new_screen']}")
+            screens.evaluate_all(store, _fuzz_reply(step), {}, NOW)
+        lines: dict[tuple[str, str], list[str]] = {}
+        for screen, issuer, kind in events:
+            lines.setdefault((screen, issuer), []).append(kind)
+        for key, line in lines.items():
+            told = [(i, k) for i, k in enumerate(line) if k != "silent-left"]
+            for (i, x), (j, y) in zip(told, told[1:], strict=False):
+                if x == y:
+                    # only the limit (g) mirror: entered, a silent first read out, entered
+                    assert x == "entered", (t, key, line)
+                    assert line[i + 1 : j] == ["silent-left"], (t, key, line)
