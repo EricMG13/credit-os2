@@ -55,7 +55,6 @@ from deploy_vii.execution import (
     clipped,
     current_inputs,
     inherited_limitations,
-    text_sha256,
 )
 from deploy_vii.financial_contracts import Number
 from deploy_vii.live.schema import exact_json, json_object, normalise
@@ -66,8 +65,8 @@ from deploy_vii.readiness import shape_issues
 from deploy_vii.report_view import figure_unit
 from deploy_workflow.context import ContextRefused, context_facts
 from deploy_workflow.owners.blank import is_blank, one_per_page
-from deploy_workflow.owners.cp1a import probe_one_step
-from deploy_workflow.owners.cp2a import settled_module
+from deploy_workflow.owners.cp1a import OneStep, probe_one_step
+from deploy_workflow.owners.cp2a import settle_one_step, settled_module
 from deploy_workflow.owners.period_basis import (
     DEFAULT_BASIS,
     PeriodBasis,
@@ -2898,32 +2897,8 @@ def submit(
     if rules is not None:
         raise ValueError("CP-2D has no tool-loop rules")
     normalised, resolved = normalise(LiquidityBridgeSubmission, payload)
-    attempt = next((a for a in store.read().attempts if a.ticket_id == ticket_id), None)
-    if attempt is None or attempt.module_id != MODULE_ID or attempt.status != "pending":
-        raise ValueError("Ticket is absent, finished or belongs to another module")
-    if attempt.steps and attempt.steps[0].payload_sha256 != text_sha256(normalised):
-        raise ValueError("Ticket already retains a different response; resume or interrupt")
-    if not attempt.steps or attempt.steps[0].status == "pending":
-        attempt = store.submit_step(
-            ticket_id,
-            MODULE_ID,
-            STEP_IDS,
-            STEP_ID,
-            normalised,
-            lambda pack, current: _validate_step(store, pack, current),
-        )
-    if attempt.status == "finished":
-        return Submitted(attempt, normalised, resolved, (), (), None)
-    outcome = _validate_step(store, store.pack(), attempt)
-    if outcome.issues or not outcome.retained_as(attempt.steps[0]):
-        raise ValueError("Retained CP-2D output differs from trusted validation")
-    candidate = _candidate(outcome.output or "", attempt)
-    journal = store.finish(
-        ticket_id,
-        candidate.model_dump_json(),
-        lambda supplied: () if supplied == candidate else ("CP-2D candidate differs",),
-        qualification=QUALIFICATION,
-    )
+    step = OneStep(MODULE_ID, STEP_ID, _validate_step, _candidate, QUALIFICATION)
+    journal = settle_one_step(store, ticket_id, step, normalised)
     return Submitted(journal, normalised, resolved, (), (), None)
 
 

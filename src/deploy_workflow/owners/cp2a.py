@@ -59,6 +59,7 @@ from deploy_vii.execution import (
     clipped,
     current_inputs,
     inherited_limitations,
+    text_sha256,
 )
 from deploy_vii.live.schema import exact_json, json_object, normalise
 from deploy_vii.live.submission import Submitted
@@ -68,7 +69,7 @@ from deploy_vii.readiness import shape_issues
 from deploy_vii.report_view import figure_unit
 from deploy_workflow.context import ContextRefused, context_facts
 from deploy_workflow.owners.blank import is_blank, one_per_page
-from deploy_workflow.owners.cp1a import probe_one_step
+from deploy_workflow.owners.cp1a import OneStep, probe_one_step
 from deploy_workflow.owners.period_basis import (
     DEFAULT_CURRENCY,
     PeriodRefused,
@@ -1794,39 +1795,50 @@ def _validate_step(store: Execution, pack: PreparedPack, attempt: Attempt) -> St
 ENTRY_VALIDATOR = _validate_step
 
 
-def _submit_step(store: Execution, ticket_id: str, payload: str) -> Attempt:
-    """Retain the one `downside_pathway` response, validate it, then settle CP-2A with the Python
-    candidate (as `cp2_synthesis.submit_cp2_step`). An invalid step finishes the attempt rejected
-    (blocked on the repair): there is no within-attempt repair. A crash after the step resumes
-    from the retained step."""
+def settle_one_step(
+    store: Execution,
+    ticket_id: str,
+    module: OneStep,
+    payload: str,
+    *,
+    require_output: bool = False,
+) -> Attempt:
+    """Retain the one step's `payload`, validate it, then settle the module with the Python
+    candidate (as `cp2_synthesis.submit_cp2_step`; CP-2A, CP-2D and CP-L10 share it). An invalid
+    step finishes the attempt rejected (blocked on the repair): there is no within-attempt repair.
+    A crash after the step resumes from the retained step. Unlike `cp1a.submit_one_step`, the
+    ticket's retained step is compared with `payload` whatever its status, and the refusals keep
+    these modules' texts. `require_output` refuses a validation with no output (CP-L10)."""
     attempt = next((a for a in store.read().attempts if a.ticket_id == ticket_id), None)
-    if attempt is None or attempt.module_id != MODULE_ID or attempt.status != "pending":
+    if attempt is None or attempt.module_id != module.module_id or attempt.status != "pending":
         raise ValueError("Ticket is absent, finished or belongs to another module")
-    if (
-        attempt.steps
-        and attempt.steps[0].payload_sha256 != hashlib.sha256(payload.encode()).hexdigest()
-    ):
+    if attempt.steps and attempt.steps[0].payload_sha256 != text_sha256(payload):
         raise ValueError("Ticket already retains a different response; resume or interrupt")
     if not attempt.steps or attempt.steps[0].status == "pending":
         attempt = store.submit_step(
             ticket_id,
-            MODULE_ID,
-            STEP_IDS,
-            STEP_ID,
+            module.module_id,
+            (module.step_id,),
+            module.step_id,
             payload,
-            lambda pack, current: _validate_step(store, pack, current),
+            lambda pack, current: module.validate(store, pack, current),
         )
     if attempt.status == "finished":
         return attempt
-    outcome = _validate_step(store, store.pack(), attempt)
-    if outcome.issues or not outcome.retained_as(attempt.steps[0]):
-        raise ValueError("Retained CP-2A output differs from trusted validation")
-    candidate = _candidate(outcome.output or "", attempt)
+    outcome = module.validate(store, store.pack(), attempt)
+    if (
+        outcome.issues
+        or (require_output and outcome.output is None)
+        or not outcome.retained_as(attempt.steps[0])
+    ):
+        raise ValueError(f"Retained {module.module_id} output differs from trusted validation")
+    candidate = module.build(outcome.output or "", attempt)
+    differs = (f"{module.module_id} candidate differs",)
     return store.finish(
         ticket_id,
         candidate.model_dump_json(),
-        lambda supplied: () if supplied == candidate else ("CP-2A candidate differs",),
-        qualification=QUALIFICATION,
+        lambda supplied: () if supplied == candidate else differs,
+        qualification=module.qualification,
     )
 
 
@@ -1844,7 +1856,8 @@ def submit(
     if step_id != STEP_ID:
         raise ValueError(f"CP-2A has one step, {STEP_ID}")
     normalised, resolved = normalise(DownsideSubmission, payload)
-    journal = _submit_step(store, ticket_id, normalised)
+    step = OneStep(MODULE_ID, STEP_ID, _validate_step, _candidate, QUALIFICATION)
+    journal = settle_one_step(store, ticket_id, step, normalised)
     return Submitted(journal, normalised, resolved, (), (), None)
 
 

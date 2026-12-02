@@ -50,7 +50,6 @@ from deploy_vii.execution import (
     StepValidation,
     clipped,
     inherited_limitations,
-    text_sha256,
 )
 from deploy_vii.live.schema import exact_json, json_object, normalise
 from deploy_vii.live.submission import Submitted
@@ -63,8 +62,8 @@ from deploy_vii.report_view import fact_spelling, status_display
 from deploy_workflow.context import ContextRefused, RunContext, context_facts
 from deploy_workflow.context_periods import quarters_ending_at, resolve
 from deploy_workflow.owners.blank import is_blank, one_per_page
-from deploy_workflow.owners.cp1a import probe_one_step
-from deploy_workflow.owners.cp2a import settled_module
+from deploy_workflow.owners.cp1a import OneStep, probe_one_step
+from deploy_workflow.owners.cp2a import settle_one_step, settled_module
 from deploy_workflow.owners.period_basis import (
     DEFAULT_CURRENCY,
     CurrencyBasis,
@@ -1569,31 +1568,8 @@ def submit(
     if rules is not None:
         raise ValueError("CP-L10 has no tool-loop rules")
     normalised, resolved = normalise(ChangeScreenSubmission, payload)
-    attempt = next((a for a in store.read().attempts if a.ticket_id == ticket_id), None)
-    if attempt is None or attempt.module_id != MODULE_ID or attempt.status != "pending":
-        raise ValueError("Ticket is absent, finished or belongs to another module")
-    if attempt.steps and attempt.steps[0].payload_sha256 != text_sha256(normalised):
-        raise ValueError("Ticket already retains a different response; resume or interrupt")
-    if not attempt.steps or attempt.steps[0].status == "pending":
-        attempt = store.submit_step(
-            ticket_id,
-            MODULE_ID,
-            STEP_IDS,
-            STEP_ID,
-            normalised,
-            lambda pack, current: _validate_step(store, pack, current),
-        )
-    if attempt.status != "finished":
-        outcome = _validate_step(store, store.pack(), attempt)
-        if outcome.issues or outcome.output is None or not outcome.retained_as(attempt.steps[0]):
-            raise ValueError("Retained CP-L10 output differs from trusted validation")
-        candidate = _candidate(outcome.output, attempt)
-        attempt = store.finish(
-            ticket_id,
-            candidate.model_dump_json(),
-            lambda supplied: () if supplied == candidate else ("CP-L10 candidate differs",),
-            qualification=QUALIFICATION,
-        )
+    step = OneStep(MODULE_ID, STEP_ID, _validate_step, _candidate, QUALIFICATION)
+    attempt = settle_one_step(store, ticket_id, step, normalised, require_output=True)
     return Submitted(attempt, normalised, resolved, (), (), None)
 
 
