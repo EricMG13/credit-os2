@@ -1,5 +1,6 @@
 import { runMoneyUnit } from "../../reportView";
 import {
+  InstrumentDecisions,
   InstrumentTable,
   PeerLevels,
   SecurityBasis,
@@ -14,6 +15,7 @@ import { slotSections } from "./foundation/financialSlots";
 import { slotPassages } from "./kit/slotContent";
 import { LeadGap, Trace } from "./parts";
 import { leadHref, drawsNothing } from "./read";
+import { instrumentRows } from "./instrumentRows";
 import { Comparables, securityComparables } from "./securityComparables";
 import { InstrumentMatrix, instrumentMatrix } from "./securityMatrix";
 import type { LeadProps, ModuleSlot, ModuleSlotContent } from "./types";
@@ -78,8 +80,9 @@ function instruments(lead: LeadProps): ModuleSlotContent {
   const href = leadHref(lead);
   const legacy = securityView(entry, run.asOf);
   const matrix = instrumentMatrix(entry, legacy?.outcomes);
+  const typedRows = instrumentRows(entry);
   const decisions =
-    matrix?.table === legacy?.outcomes || !matrix
+    typedRows === null && (matrix?.table === legacy?.outcomes || !matrix)
       ? ((legacy && quotedInstruments(legacy, runMoneyUnit(view.catalogue))) ??
         recommendationInstruments(entry))
       : null;
@@ -90,6 +93,9 @@ function instruments(lead: LeadProps): ModuleSlotContent {
     content: (
       <div className="flex min-w-0 flex-col gap-4">
         {matrix && <InstrumentMatrix data={matrix} href={href} />}
+        {typedRows && typedRows.length > 0 && !matrix?.gap && (
+          <InstrumentDecisions entry={entry} rows={typedRows} href={href} />
+        )}
         {decisions && <InstrumentTable data={decisions} href={href} />}
         {!matrix && !decisions && (
           <LeadGap
