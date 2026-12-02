@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Decision Maker mod; `mx-*` agents get its tool (`claude/decision-maker-mod-849be3`)
+
+- Scope: the repo change is the eight `.claude/agents/mx-*.md` tool lists (`mcp__decision-maker__LogDecision`), copied from `~/.claude/agents` (drift check exit 0). The mod itself lives outside the repo (`~/.claude/mods/decision-maker`, commit `666185c`).
+- Mod gates: `claude plugin validate` 0, `tsc` 0, `claude plugin test` 70 pass / 0 fail; a fresh `claude -p` session listed `mcp__decision-maker__LogDecision`.
+- Reviews & Ledger: `mx-precise` PASS (`2L`), `mx-adversary` FAIL (`3M`) → Fix Round 1 → Re-Review PASS; fresh `mx-architect` `adversarial-reviewer` FAIL (`2M`) → Fix Round 2 → Re-Review PASS. Ledger: `agent=mx-feature fix-rounds=2 gates-first-pass=y`.
+- Not verified: cards, band and clicks in the desktop app; live auto-answer detection; same-millisecond ID race across sessions; subagent receipt of the prompt section; `confidence-review`, `rewrite-tournament` and the `/sweep` discover step did not run on the mod.
+
 ## 2026-12-02 — Refactoring sweep, changed-update since `7ec20130b` (`claude/sweep-prepare-30b072`)
 
 Offline from main `0a5bc8ffc`; no provider ran; USD 0. Owner: "Run discover", then "Launch them" (R-02–R-08). Register: `docs/sweeps/refactoring/runs/2026-12-02/register.md`.
