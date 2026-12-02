@@ -198,20 +198,22 @@ def _gamma_rows(second_figi: str) -> list[RvRow]:
     return [row(2, "Gamma", "F1", "Beta"), row(3, "Gamma", second_figi), row(4, "Alpha", "F2")]
 
 
-def test_a_company_match_taking_part_of_a_borrower_name_reads_the_same_twice():
-    rows = _gamma_rows("F2")
+def _two_reads(rows: list[RvRow]) -> tuple[IssuerMatch, IssuerMatch]:
+    """Beta's match on the first read, then on the read after its FIGI F1 was stored."""
     issuers = [RvIssuer("beta", ("Beta",))]
     first = match_issuers(rows, issuers, [], {}).issuers["beta"]
-    second = match_issuers(rows, issuers, [], {}, stored={"beta": frozenset({"F1"})}).issuers["beta"]
-    for match in (first, second):  # the company step widens to Gamma's rows 2 and 3; F2 reaches Alpha
+    stored = {"beta": frozenset({"F1"})}
+    return first, match_issuers(rows, issuers, [], {}, stored=stored).issuers["beta"]
+
+
+def test_a_company_match_taking_part_of_a_borrower_name_reads_the_same_twice():
+    # The company step widens to Gamma's rows 2 and 3; row 3's F2 reaches Alpha's row 4.
+    for match in _two_reads(_gamma_rows("F2")):
         assert (match.matched_by, match.rows, match.reason) == (None, (), "matches two issuers")
 
 
 def test_a_company_match_takes_the_whole_borrower_name_on_the_first_read():
-    rows = _gamma_rows("F9")
-    issuers = [RvIssuer("beta", ("Beta",))]
-    first = match_issuers(rows, issuers, [], {}).issuers["beta"]
-    second = match_issuers(rows, issuers, [], {}, stored={"beta": frozenset({"F1"})}).issuers["beta"]
+    first, second = _two_reads(_gamma_rows("F9"))
     assert (first.matched_by, _lines(first), first.reason) == ("company", [2, 3], None)
     assert (second.matched_by, _lines(second), second.reason) == ("figi", [2, 3], None)
     assert (first.rows, first.identifiers, first.sector) == (
