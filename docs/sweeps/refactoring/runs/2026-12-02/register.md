@@ -1,7 +1,7 @@
 # Register · refactoring sweep · discover 2 December 2026
 
 Start `0a5bc8ffc`, comparison base `7ec20130b`, manifest sha256 `c096333b…f67a` (rechecked, unchanged). Raw outputs: `.superpowers/sdd/sweep-refactoring-2026-12-02/`.
-18 rows (cap 25). Fixed 8 · Decision 2 · Deferred 6 · Not-a-defect 2. Fix commits and checks: progress.md, VERIFICATION.md.
+18 rows (cap 25). Fixed 9 · Decision 1 · Deferred 6 · Not-a-defect 2. Fix commits and checks: progress.md, VERIFICATION.md.
 
 | ID | Sev | Status | Root cause and evidence | Owned paths | Launch note |
 |---|---|---|---|---|---|
@@ -14,7 +14,7 @@ Start `0a5bc8ffc`, comparison base `7ec20130b`, manifest sha256 `c096333b…f67a
 | R-07 | Low | fixed | Paragraph-list body copied in `cp1a.tsx:18–45`, `cp2g.tsx:73–98`, partly `cp2a.tsx:158` and duplicating `kit/slotContent.tsx` `slotPassages`. `cp1a` and `cp2g` compute `sectionLines` differently (all-text sections vs paragraph lines). | those files | Divergence not reproduced as a wrong output: evidence gap. Launch must first establish whether the difference is intended before unifying. |
 | R-08 | Info | fixed | `_first_failure` in `src/deploy_workflow/financial_workflow.py:819` has no caller anywhere (src, tests, tools, apps, proof, react_frontend). Carried REF-006, still present. | `financial_workflow.py` | Delete; nothing else changes. |
 | R-09 | Low | fixed | Found at launch by the R-02 gate fix (`quality-gate-range-t1.txt`): `I001` at `src/deploy_workflow/owners/cpos_launch.py:13`, `run_start/submissions.py:8`, `tests/test_cpos_launch.py:3`, `tests/test_credit_os_chips.py:4`. Same root cause as R-02 (block-start anchor). | those four files | T5, `mx-scaffold`, import order only. |
-| R-10 | Low | decision | Pre-existing (same at base and candidate): in `tools/dev_meter_gateway.py`, a request tool whose `type` is a JSON list or dict raises `TypeError` at the `in HOSTED_TOOL_TYPES` check; `do_POST` catches only `ValueError`, so the request fails with an unhandled error instead of a refusal. Found by `mx-adversary` on T2 (`probes/review-T2-adversary-refusal-diff.py`). | — | Owner: predates this sweep; global rules send pre-existing findings to the owner, not into the task. |
+| R-10 | Low | fixed | Pre-existing (same at base and candidate): in `tools/dev_meter_gateway.py`, a request tool whose `type` is a JSON list or dict raises `TypeError` at the `in HOSTED_TOOL_TYPES` check; `do_POST` catches only `ValueError`, so the request fails with an unhandled error instead of a refusal. Found by `mx-adversary` on T2 (`probes/review-T2-adversary-refusal-diff.py`). | — | Owner: predates this sweep; global rules send pre-existing findings to the owner, not into the task. |
 | D-01 | Info | deferred | Branch-diff discover (register only): `cp1a.tsx:18` ~ `cp2g.tsx:73`, 7-line paragraph collection; left by the R-07 ruling (sectionLines differ). | — | Next phase sweep, with the sectionLines question. |
 | D-02 | Info | deferred | Branch-diff discover: T6's new tests `cp2d.test.tsx:272` ~ `cp3c.test.tsx:312`, 16-line gap-render setup. Test-only; touched files 1.03% duplicated. | — | Next phase sweep. |
 | REF-005 | Low | deferred | Physical-line splitting `replace("\r\n", "\n")` now in 21 places across 14 non-Signal modules (was five algorithms). Cross-layer move; no divergence reproduced. | — | Too wide for the 800-line PR with R-02–R-08. Next phase sweep. |

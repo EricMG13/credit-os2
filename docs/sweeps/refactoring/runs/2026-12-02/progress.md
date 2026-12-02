@@ -9,10 +9,7 @@
 Measurements (start commit):
 - `quality_gate.py --checks code --base 7ec20130b`: exit 1, 6 findings, 165 files, 38,642 lines in scope.
 - `ruff-gate` C901/PLR09xx on changed non-test Python: PLR0915 ×1, PLR0911 ×2.
-- jscpd web: 2.85% total (tsx 3.02% lines); 27 clones / 272 lines touch changed non-test files. Python: 17 clones / 185 lines.
-- knip exit 0. Fallow 3.51.0 exit 0.
-
-Proposed launch set (≤ 12): R-02, R-03, R-04, R-05, R-06, R-07, R-08. Estimated < 500 changed lines, one PR.
+- jscpd web: 2.85% total (tsx 3.02% lines); 27 clones / 272 lines touch changed non-test files. Python: 17 clones / 185 lines. knip exit 0. Fallow 3.51.0 exit 0.
 
 ## Launch (2026-12-02)
 
@@ -25,7 +22,4 @@ Proposed launch set (≤ 12): R-02, R-03, R-04, R-05, R-06, R-07, R-08. Estimate
 | T2 | R-03, R-05, R-08 | mx-scaffold | `88209356a` (from `40eefd8f9`) | mx-precise PASS (Info: calc_checks docstring, fixed in T6); mx-adversary PASS (1,000-body differential, 0 differences; pre-existing TypeError → R-10). Slow tests by coordinator: test_financial_workflow 31 passed, consumers 713 passed. | agent=mx-scaffold fix-rounds=0 gates-first-pass=y |
 | T6 | Low batch | mx-feature | `1cc8e993e`..`fe6eee17c` | Coordinator verified: T3 mutation probe (t6 copy, baselines 7/7) exit 0, no survivors; T4 gap coverage `unexercised: []`; new gap tests pass on base leads (51) and base-vs-candidate renders identical (85). | agent=mx-feature fix-rounds=0 gates-first-pass=y |
 
-Range gate with the T1 gate (`--base 7ec20130b`): 10 findings, 4 new (R-09).
-
-Low batch (end of sweep): T3 accept-path cases for both entries (kills the 4 surviving over-strict mutants, `probes/review-T3-adversary-mutations.sh` → exit 0); T4 gap-branch renders for cp2d, cp4 and the no-trace path (`probes/review-T4-gap-coverage.py` → exit 0).
-Owner items: R-01, R-10, T3 Info (run_comparison live accept path untested at base).
+Owner items: R-01, T3 Info (run_comparison live accept path untested at base). T7 (`efb67f05a`, owner "Apply these 5 code-review findings"): R-10 fixed, gate fails loudly without `end_location`, test comment, VERIFICATION trim, `kit/LeadParagraphs.tsx`: agent=mx-feature fix-rounds=0 gates-first-pass=y.
