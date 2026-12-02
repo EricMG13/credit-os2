@@ -36,3 +36,5 @@ kept 0 broken. CONFIRM = round 4 (Complexity, Boundaries, Ledger reconciliation;
 Confirm round: new = 0. R-17 reopens R-01 (its fix left the sibling unit-clause copy); completed as R-01's second fix round (Low, does not
 count toward the fix-round limit). Round cap reached, so no fifth FIND round re-confirms that 2-line completion; it is regressed and reviewed.
 
+REGRESS at b162e0d8d (after the R-01 completion): section + sweep + credit snapshot 1052 passed; importers/extended 941 passed;
+test_cpos_launch 1140 passed, 1 skipped; gate code 0; lint-imports 5 kept 0 broken. Refactoring kind: Clean.

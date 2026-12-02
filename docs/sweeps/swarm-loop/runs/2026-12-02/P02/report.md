@@ -135,8 +135,8 @@ Before/after (project tools, c4af255b2 → b162e0d8d):
 | `--checks imports` / `lint-imports` | 0 / 5 kept 0 broken | 0 / 5 kept 0 broken |
 | Changed lines from KIND_START (size check, cap 800) | — | 183 |
 
-REGRESS at b162e0d8d: section + sweep + credit snapshot tests 1052 passed; importers and extended net 941 passed; test_cpos_launch (see
-below); gate code 0 findings; lint-imports 5 kept, 0 broken; probes: fixed rows exit 0, all others exit 1.
+REGRESS at b162e0d8d: section + sweep + credit snapshot tests 1052 passed; importers and extended net 941 passed; test_cpos_launch
+1140 passed, 1 skipped; gate code 0 findings; lint-imports 5 kept, 0 broken; probes: fixed rows exit 0, all others exit 1.
 
 Owner decisions (recorded, not changed):
 - R-04: cp1d's bound-module reader returns a non-CP-1 module (cp1b refuses with `identity_mismatch`); moving the check changes the refusal
