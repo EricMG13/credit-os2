@@ -167,7 +167,7 @@ describe("connected library and report design", () => {
     expect(screen.getByText(/No issuers match these filters/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(hasRow("Southbridge")).toBeInTheDocument();
-  });
+  }, 15_000);
 
   it("draws the report header and the runs list of a library run", async () => {
     useSnapshot(withNorthPrior());

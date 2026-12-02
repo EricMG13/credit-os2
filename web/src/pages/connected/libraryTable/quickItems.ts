@@ -1,7 +1,7 @@
 import type { PaletteDestination } from "../../../clean-sheet/CommandPalette";
 import { reportPath, runPathway } from "../publishedReport";
 import type { IssuerGroup } from "../libraryRows/group";
-import { disambiguateTimes, ordinal, shortPathway } from "../libraryRows/IssuerRow";
+import { disambiguateTimes, ordinal, shortPathway } from "./timeLabels";
 import { asOfDate, shortAsOfDate } from "../runFigures";
 
 const words = (parts: readonly (string | undefined)[]) => parts.filter(Boolean).join(" ");
