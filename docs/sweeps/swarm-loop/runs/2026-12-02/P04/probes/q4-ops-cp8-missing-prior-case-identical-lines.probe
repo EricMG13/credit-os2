@@ -1,0 +1,26 @@
+"""With the Prior Case record absent from the pack, every cited decision/thesis field yields the
+identical field-less issue 'Unavailable or changed source: prior_case' (never de-duplicated):
+14 identical lines for one cause, naming no field; bounded_issues keeps only 20 lines (code-only)."""
+import sys
+from datetime import date
+
+from deploy_workflow.owners import cp8
+
+Q = lambda: cp8.QuoteRef(source_id=cp8.DECISION_SOURCE, locator="page:1", quote="Buy the bonds")
+F = lambda: cp8.DecisionField(text="Buy", quote=Q())
+T = lambda: cp8.ThesisField(quote=Q())
+names = ("action_bias", "confidence", "instrument", "decision_date", "decision_maker_role", "posture", "size")
+dec = cp8.Decision(**{n: F() for n in names})
+th = cp8.Thesis(thesis=T(), greatest_uncertainty=T(), downside_paths=T(), exit_trigger=T(),
+                expected_spread_return=T(), expected_rating_path=T(), expected_hold=T(), downside_sizes=())
+sub = cp8.DecisionLedgerSubmission(
+    decision=dec, thesis=th, observations=(),
+    outcome_absence=cp8.OutcomeAbsence(reason="not yet", follow_up="recheck"),
+    default_restructuring=None, confidence=(),
+    attributions=(cp8.Attribution(metric_id="overall", label="Insufficient Information",
+                                  process_sound="Not assessed", basis="no data"),),
+    lessons=(), extra_gaps=(), synthesis=cp8.Synthesis(text="No view"))
+up = cp8.Upstream(as_of=date(2024, 9, 30), authority={}, cp6=None)
+issues = cp8.validate_ledger(submission=sub, upstream=up, pack=())
+print(len(issues), "issues,", len(set(issues)), "distinct:", sorted(set(issues)))
+sys.exit(1 if len(issues) > len(set(issues)) and not any("decision." in i for i in issues) else 0)

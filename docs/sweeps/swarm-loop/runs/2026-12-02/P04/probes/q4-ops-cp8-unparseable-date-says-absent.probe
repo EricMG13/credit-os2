@@ -1,0 +1,18 @@
+"""cp8 _observation / _default report 'as_of_text ... does not occur in the quote' when the text DOES
+occur but is not a 'Month D, YYYY' date; _decision_text names the true cause for the same condition
+(code-only: two paths of one module disagree on the message for one condition)."""
+import sys
+from datetime import date
+
+from deploy_workflow.owners import cp8
+
+quote = "Loan bid 98.50 as of 30 September 2024"
+obs = cp8.ObservationEntry(side="realized", metric="loan_bid", value_text="98.50",
+    as_of_text="30 September 2024", quote=cp8.QuoteRef(source_id="s", locator="p1", quote=quote))
+c = object.__new__(cp8._Checker)
+c.found = []; c.decision_date = date(2024, 1, 1); c.authority = {}
+c._observation_source = lambda path, o: []
+c._page = lambda ref: quote
+issues = c._observation("observations[0]", obs)
+print(issues, "| text in quote:", obs.as_of_text in quote)
+sys.exit(1 if any("does not occur" in i for i in issues) and obs.as_of_text in quote else 0)

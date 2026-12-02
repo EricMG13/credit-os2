@@ -1,0 +1,25 @@
+"""CP-2G reads a mapped CP-2A definition-break level (T2B.6.<row>.level) without checking its unit,
+scale or currency, then relabels it with the unit its own kind implies (an FCF level of 100 MULTIPLE
+becomes 100 MILLIONS and is tested). The unmapped-test path (cp2g.py:2118) does check the unit.
+Needs the fixture builders in /tmp/q3 (fx2g.py). Exit 1 while the mismatch is accepted."""
+import sys, json
+sys.path.insert(0, "/tmp/q3")
+from decimal import Decimal as D
+import fx2g
+from deploy_workflow.owners import cp2g
+
+orig = fx2g.cp2a_facts
+def patched():
+    return [f.model_copy(update=dict(amount=D("100"), unit="MULTIPLE", scale=D(1), currency=None))
+            if f.fact_id == "T2B.6.b01.level" else f for f in orig()]
+fx2g.cp2a_facts = patched
+store, pack = fx2g.build(["CP-1", "CP-2A", "CP-2G"])
+fx2g.settle_cp0(store, pack); fx2g.settle_upstream(store)
+a = store.begin("CP-2G")
+r = cp2g.submit(store, a.ticket_id, "forward_credit_model", json.dumps(fx2g.submission()), None)
+print("status", r.journal.status, r.journal.issues)
+m = store.head_module([h for h in store.read().heads if h.module_id == "CP-2G"][0])
+f = {x.fact_id: x for x in m.facts}
+lvl, first = f["T2H.7.b01.level"], f["T2H.7.b01.base_first"]
+print("level", lvl.amount, lvl.unit, "| base_first", first.text)
+sys.exit(1 if r.journal.status == "finished" and lvl.unit == "MILLIONS" else 0)

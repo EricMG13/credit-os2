@@ -1,0 +1,11 @@
+"""cp8._parse reports '(root): the payload is not a JSON object' for a JSON object holding NaN or
+nested past MAX_NESTING; the same text through cp2g/cp2h gets a shape issue naming the fields
+(code-only: the message states a false cause and names no field)."""
+import sys
+
+from deploy_workflow.owners import cp2g, cp8
+
+payload = '{"decision": {}, "synthesis": {"text": NaN}}'
+got = cp8._parse(payload)
+print("cp8:", got, "| cp2g:", cp2g._parsed(payload)[1][:2])
+sys.exit(1 if got == (cp8.NOT_AN_OBJECT,) and payload.lstrip().startswith("{") else 0)

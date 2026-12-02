@@ -1,0 +1,20 @@
+"""cp8.RULES reports one bare 'Absence claim without a recorded search' for any number of absence
+claims, naming no field and no remedy; the product's own absence rule (live.tools.absence_issues)
+names the dotted path and says to search_pack, one line per claim (code-only: internal
+inconsistency between the two tool-use rule seams)."""
+import json
+import sys
+
+from deploy_vii.live.tools import Seen
+from deploy_workflow.owners import cp8
+
+ab = {"reason": "none recorded", "follow_up": "ask"}
+doc = {
+    "decision": {"posture": {"absence": ab}, "size": {"absence": ab}},
+    "thesis": {"exit_trigger": {"absence": ab}},
+    "outcome_absence": ab,
+}
+found = cp8.RULES(json.dumps(doc), Seen())
+print(len(found), "line(s):", found)
+named = [line for line in found if "posture" in line or "exit_trigger" in line or "search_pack" in line]
+sys.exit(1 if not named else 0)
