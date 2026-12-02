@@ -17,7 +17,7 @@ Chromium with the built CSS: 36 with a ~32 px control 40 → 36, others unchange
 files, 12,239 tests, 10 todo); `audit`, `unused`, `duplication`, `build`, `test:scripts`, `test:file:gates` 0;
 `proof:connected` 0 (Chrome and Edge); quality gate `--base 1a626f20b` 0; Fallow 0; gitleaks 0; repo rules 0; `compare_1_9` 0.
 
-- S2-Lows (Tile label, wheel window, comment): agent and rounds unrecorded in S2's report. S2-Q5: agent=mx-feature fix-rounds=1 gates-first-pass=n (review High). S2-RH (C-S5-RH): agent=mx-feature fix-rounds=0 gates-first-pass=y.
+- S2-L-S2e-lows (Tile label, wheel window, comment): agent=mx-feature fix-rounds=0 gates-first-pass=y. S2-Q5: agent=mx-feature fix-rounds=1 gates-first-pass=n (review High). S2-RH (C-S5-RH): agent=mx-feature fix-rounds=0 gates-first-pass=y.
 - Not verified: no page on `design/base` sets `rowHeight`, so no rendered change here; S6's `GridView` 32 px row (S6 measures before L-S6b); CI until written.
 
 ## 2026-12-02 — Design grill L-S3b: module layouts, chart tables in Evidence › Audit; T21 proof follows them (`03bfb90b4`)
