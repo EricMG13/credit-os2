@@ -20,7 +20,7 @@ export function openSources(tile: HTMLElement) {
 }
 
 /** Closes the dialog `openSources` opened. */
-export function closeSources(): void {
+function closeSources(): void {
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /close/i }));
 }
 
