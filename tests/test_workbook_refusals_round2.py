@@ -18,6 +18,7 @@ from deploy_vii import preparation
 from deploy_vii.inputs.__main__ import main
 from deploy_vii.inputs.portfolio import validate_portfolio_bytes
 from deploy_workflow import portfolio_workbook
+from tools import synthetic_portfolio_workbooks as synth
 
 MEDIA = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 FIXED = "it is not a readable .xlsx file"
@@ -102,7 +103,7 @@ def test_validate_input_portfolio_hides_the_class_of_a_refused_workbook(
 def test_check_reports_an_oversize_workbook_as_over_the_size_limit(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    raw = workbook(row_of(1))
+    raw = synth.workbook_bytes(synth.clean())
     monkeypatch.setattr(preparation, "MAX_BYTES", len(raw) - 1)
     found = portfolio_workbook.check(
         {"fund.xlsx": raw}, pathway="custom", declared=True, run_date=RUN
@@ -123,7 +124,7 @@ def test_check_leaves_an_oversize_workbook_that_is_not_a_template_alone(
         {"issuer.xlsx": raw}, pathway="portfolio_decision", declared=False, run_date=RUN
     )
     assert found.workbooks == ()
-    assert found.failing == 0
+    assert found.failing == ()
 
 
 def test_prepare_keeps_the_byte_limit_text(monkeypatch: pytest.MonkeyPatch):

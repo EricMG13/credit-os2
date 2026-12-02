@@ -39,12 +39,17 @@ from deploy_vii.inputs.rv_quotes import (
     iso_date,
     sheet_cells,
 )
-from deploy_vii.preparation import MAX_BYTES, UNREADABLE_XLSX, SourceRequest, prepare_source
+from deploy_vii.preparation import (
+    MAX_BYTES,
+    PREPARE_FAILED,
+    UNREADABLE_XLSX,
+    SourceRequest,
+    prepare_source,
+)
 
 __all__ = ["MEDIA_TYPE", "Issue"]
 
 _LOG = logging.getLogger(__name__)
-_PREPARE_FAILED = "Preparation failed ("  # how `prepare_source` opens a limitation it wrote
 
 TEMPLATE = "docs/templates/portfolio.template.xlsx"
 README_SHEET = "README"
@@ -678,10 +683,9 @@ def validate_portfolio_bytes(
     try:
         source = prepare_source(request, raw)
     except DAMAGED:
-        # As in `rv_quotes`: CPython's zipfile raises these for a corrupt deflate stream, a
-        # truncated member and a ZipCrypto-encrypted member, and `prepare_source` does not
-        # catch them, so `prepare` would stop on the same file. Reported, never swallowed: the
-        # exception goes to the log, the analyst gets a fixed sentence.
+        # As in `rv_quotes`: `prepare_source` catches the zipfile errors itself (see `read`);
+        # what escapes it (`OSError` from a damaged BZIP2 member) is reported here, never
+        # swallowed: the exception goes to the log, the analyst gets a fixed sentence.
         _LOG.warning("portfolio workbook %s: damaged ZIP member", file, exc_info=True)
         problem = f"prepare cannot read this file as an OOXML workbook: {UNREADABLE_XLSX}"
         findings = Findings(file)
@@ -711,7 +715,7 @@ def read(
     if source.status != "ready" or source.extraction_status == "blocked" or not source.coverage:
         # `prepare_source` failed to extract: the same refusal `prepare` would freeze.
         reason = source.limitation
-        if reason is not None and reason.startswith(_PREPARE_FAILED):
+        if reason is not None and reason.startswith(PREPARE_FAILED):
             # `prepare_source`'s own text names the exception class and its message (a member
             # name, a path): the log keeps it, the analyst gets a fixed sentence.
             _LOG.warning("portfolio workbook %s: %s", file, reason)
