@@ -1,4 +1,4 @@
-"""Answer key for L-S5c part b: the Library index reply's `rv` field (S5 Library r2, plan items 1a-1h).
+"""Answer key for L-S5c part b: the Library index reply's `rv` field (S5 Library r2, items 1a-1h).
 
 `_library_index(layout, market_desk=None, signal_root=None)` (keyword-only) adds a top-level
 `rv = {"desk": <status>, "issuers": {<identity key>: {...}}}` to the compact reply, and
