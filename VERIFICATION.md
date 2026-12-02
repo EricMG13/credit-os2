@@ -4,6 +4,9 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Codex agent labels and drift check (PR #323, merged `b932e3d4f`)
+- Docs/config only. Quality gate (code) exit 0; `tests/test_repo_rules.py` 32 passed; one `mx-feature` review. `agent=mx-scaffold fix-rounds=0 gates-first-pass=y`. Not verified: a Codex session using the relabelled agents.
+
 ## 2026-12-02 — Decision Maker mod; `mx-*` agents get its tool (`claude/decision-maker-mod-849be3`)
 
 - Scope: the repo change is the eight `.claude/agents/mx-*.md` tool lists (`mcp__decision-maker__LogDecision`), copied from `~/.claude/agents` (drift check exit 0). The mod itself lives outside the repo (`~/.claude/mods/decision-maker`, commit `666185c`).
