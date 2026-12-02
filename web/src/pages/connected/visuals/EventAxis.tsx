@@ -14,6 +14,8 @@ import {
 } from "./EventLane";
 
 const DAY = 86_400_000;
+/** The plot's default least width; a narrower container scrolls sideways inside its frame (F5e). */
+const DEFAULT_MIN_PLOT_PX = 720;
 /** The plot's width before it is measured. */
 const FALLBACK_PX = 560;
 /** One row of labelled marks; a target is at most this tall (44px on a phone). */
@@ -572,6 +574,7 @@ function HorizontalAxis({
   words,
   rowId,
   onSelect,
+  minPlotPx,
 }: {
   events: EventRecord[];
   asOf: AsOf | null;
@@ -581,6 +584,7 @@ function HorizontalAxis({
   words: ReturnType<typeof recordedRange>;
   rowId: (index: number) => string;
   onSelect: (index: number) => void;
+  minPlotPx: number;
 }) {
   const [plot, plotPx] = usePlotWidth();
   const { measure, probes } = useTextWidth();
@@ -616,7 +620,13 @@ function HorizontalAxis({
         tabIndex={0}
       >
         {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
-        <div className="relative min-w-[720px]" onKeyDown={moveBetweenEvents}>
+        <div
+          className={cx("relative", minPlotPx === DEFAULT_MIN_PLOT_PX && "min-w-[720px]")}
+          style={
+            minPlotPx === DEFAULT_MIN_PLOT_PX ? undefined : { minWidth: `${String(minPlotPx)}px` }
+          }
+          onKeyDown={moveBetweenEvents}
+        >
           {probes}
           <div
             aria-hidden="true"
@@ -734,12 +744,15 @@ export function EventAxis({
   asOf,
   rowId,
   onSelect,
+  minPlotPx = DEFAULT_MIN_PLOT_PX,
 }: {
   events: EventRecord[];
   /** The run's as-of date as a timestamp and its text, already validated. */
   asOf: AsOf | null;
   rowId: (index: number) => string;
   onSelect: (index: number) => void;
+  /** The least plot width in px; below it the axis scrolls sideways. 0 follows the container. */
+  minPlotPx?: number;
 }) {
   const [hidden, setHidden] = useState<ReadonlySet<Category>>(new Set());
   const toggle = (category: Category) => {
@@ -778,6 +791,7 @@ export function EventAxis({
         words={ends}
         rowId={rowId}
         onSelect={onSelect}
+        minPlotPx={minPlotPx}
       />
       {words && !ends ? (
         <p data-events-span="" className="text-caption text-text-secondary">
