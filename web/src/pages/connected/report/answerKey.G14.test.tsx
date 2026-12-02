@@ -53,17 +53,21 @@ describe("G-14 split bar", () => {
 });
 
 describe("G-14 hedge terms and absent figures", () => {
-  it("G-14 hedge terms: the row Rate swap | Illustrative USD floating debt | 4.00% | 2026 shows with no click", () => {
+  it("G-14 hedge terms: the row Rate swap | $300m | Illustrative USD floating debt | 4.00% | 2026 shows with no click", () => {
     page();
     const rows = screen.getAllByRole("row").map((row) => cellsOf(row).join(" | "));
     expect(
-      rows.some((row) => /Rate swap.*Illustrative USD floating debt.*4\.00%.*2026/.test(row)),
+      rows.some((row) =>
+        /Rate swap.*\$300m.*Illustrative USD floating debt.*4\.00%.*2026/.test(row),
+      ),
     ).toBe(true);
   });
 
-  it("G-14 hedge terms: no column headed Notional", () => {
+  it("G-14 hedge terms: a Notional column (O-11)", () => {
     page();
-    expect(screen.queryAllByRole("columnheader", { name: /Notional/ })).toHaveLength(0);
+    expect(screen.getAllByRole("columnheader", { name: /Notional/ }).length).toBeGreaterThanOrEqual(
+      1,
+    );
   });
 
   it("G-14 no card titled All-in cover", () => {
