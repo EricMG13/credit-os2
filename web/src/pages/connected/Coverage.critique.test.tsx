@@ -68,13 +68,24 @@ const scatterCard = async () =>
   within(await screen.findByRole("region", { name: "Scatter against DM" }));
 const trendCard = async () => within(await screen.findByRole("region", { name: "Trend" }));
 /**
- * Default columns of `build`'s six fields (G-24, PC-Q18, S6-Q29; no gross or secured field, so no such column):
- * Issuer, Sector, Composite rating, 3Y DM, Net lev, Δ Net lev YoY, Int cover, Δ Int cover YoY, News.
+ * Default columns (PC-Q9/§3.5: fifteen defaults; the credit columns follow the market ones). `build`'s six fields
+ * carry no gross or secured field, so four of the fifteen are not drawn: Issuer, L1/L2, Composite rating, 3Y DM, Δ 1M,
+ * YTM, Net lev, Δ Net lev YoY, Int cover, Δ Int cover YoY, News.
  */
-const COL = { dm: 3, net: 4 } as const;
-// G-24: the Δ and News cells are found by heading, not by a position §3.1 can move.
-const headingAt = (name: string) =>
-  screen.getAllByRole("columnheader").indexOf(screen.getByRole("columnheader", { name }));
+// PC-Q9/§3.5: fifteen defaults (L1/L2, Δ 1M and YTM now sit before the credit columns), so a cell is found by
+// its column heading, read when the grid is drawn, not by an index the default list can move.
+const headingAt = (name: string) => {
+  const grid = within(screen.getByRole("region", { name: "Coverage grid" }));
+  return grid.getAllByRole("columnheader").indexOf(grid.getByRole("columnheader", { name }));
+};
+const COL = {
+  get dm() {
+    return headingAt("3Y DM");
+  },
+  get net() {
+    return headingAt("Net lev");
+  },
+};
 const DELTA = "Δ Net lev YoY";
 const dm = (text: string) => ({ dm: { text, unit: "bps" } });
 const visible = (node: Element) => {
@@ -644,12 +655,13 @@ describe("R16-34: the open-panel control lives in the pinned Issuer cell", () =>
       name: "Open Issuer A panel",
     });
     expect(opener.getAttribute("data-open-panel")).toBe("a");
-    // G-24, PC-Q18, S6-Q29: Issuer, Sector, Composite rating, 3Y DM, Net lev, Δ Net lev YoY, Int cover, Δ Int cover YoY, News: nine cells, no tenth.
-    expect(cellsOf(row)).toHaveLength(9);
+    // G-24 (L1/L2 in the Sector column's place), PC-Q9/§3.5: Issuer, L1/L2, Composite rating, 3Y DM, Δ 1M, YTM,
+    // Net lev, Δ Net lev YoY, Int cover, Δ Int cover YoY, News: eleven cells, no twelfth.
+    expect(cellsOf(row)).toHaveLength(11);
     // G-24: the page holds other tables; the grid's headings are asked of the grid.
     expect(
       within(screen.getByRole("region", { name: "Coverage grid" })).getAllByRole("columnheader"),
-    ).toHaveLength(9);
+    ).toHaveLength(11);
     expect(screen.queryByRole("columnheader", { name: "Details" })).toBeNull();
   });
 
