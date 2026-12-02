@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useState, type ComponentType } from "react";
 import { UTILITY_AREAS } from "../../shell/utilityAreas";
 import { Workspace } from "./Workspace";
 import { AccountControl } from "./AccountControl";
@@ -336,12 +336,11 @@ export function ConnectedApp({
       window.removeEventListener("pageshow", onPageShow);
     };
   }, [signedIn]);
-  // A report route's title belongs to the report page (page and issuer); writing it here too races it.
-  const reportRoute = route.kind === "report";
-  useEffect(() => {
-    if (reportRoute) return;
+  // A layout effect runs before the report page's own title effect in the same commit, so the
+  // generic title shows while the page loads and never overwrites the page's title.
+  useLayoutEffect(() => {
     document.title = `${title} — Credit OS`;
-  }, [title, reportRoute]);
+  }, [title]);
   // The Signal screens fill the page region edge to edge, as they do in the design reference.
   const bleed = route.kind === "signal";
   const quickItems: PaletteDestination[] = [
