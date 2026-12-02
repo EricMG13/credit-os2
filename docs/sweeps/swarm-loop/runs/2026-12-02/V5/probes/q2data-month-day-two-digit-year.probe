@@ -1,0 +1,27 @@
+"""A month, a day number after it and a two-digit year (`Sep 30, '24`) is unparseable.
+
+Oracle: docs/superpowers/specs/2026-11-25-chart-periods.md "The rule": "a month name, with an
+optional day number beside it (the day is not used)"; a two-digit number is a year "when the label
+also has FY/CY, a part, a month or a class marker". `31 Dec 24` (day before the month) and
+`Dec 31 2024` (four-digit year) both parse, so `Dec 31 24` / `Sep 30, '24` (day after the month,
+two-digit year) must be the same period ends: (2024, 12, 31) and (2024, 9, 31), class actual,
+span month. Hand-written expectations.
+"""
+
+import sys
+
+from deploy_vii.period_order import PeriodClass, period_key
+
+expect = {
+    "31 Dec 24": (PeriodClass.ACTUAL, 2024, 12, 31, 0, 1),  # control: parses today
+    "Dec 31 24": (PeriodClass.ACTUAL, 2024, 12, 31, 0, 1),
+    "Sep 30, '24": (PeriodClass.ACTUAL, 2024, 9, 31, 0, 1),
+    "LTM Jun 30 25": (PeriodClass.LTM, 2025, 6, 31, 0, 1),
+}
+failed = False
+for label, want in expect.items():
+    got = period_key(label)
+    ok = got == want
+    failed |= not ok
+    print(f"{label!r}: expected {want} actual {got} {'ok' if ok else 'FAIL'}")
+sys.exit(1 if failed else 0)

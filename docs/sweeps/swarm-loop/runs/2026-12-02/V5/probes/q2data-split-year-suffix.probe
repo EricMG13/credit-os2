@@ -1,0 +1,34 @@
+"""A split-year label with its forecast (`E`) or actual (`A`) suffix is read as unparseable.
+
+Oracle: docs/superpowers/specs/2026-11-25-chart-periods.md "The rule": a forecast is `E`, `F`, `B`
+or `P` "after the year"; a year may be "a split year (`FY2024/25`, `FY2023-24`, `2023/2024`)", with
+an optional `A` after it; the sort key is class, then end, then span. So `FY2025/26E` is a forecast
+ending in 2026 (year span), `FY2024/25A` an actual ending 2025, and the four labels below order as
+FY2024, FY2025/26E, FY2026E, FY2027E (hand-worked: ends 2024, 2026, 2026, 2027; on one end the
+class comes first and both are forecast, the split year is authored later so ties keep order;
+FY2025/26E and FY2026E share a key, authored order FY2026E first is kept).
+Hand-written expectations; nothing here is computed by the code under test.
+"""
+
+import sys
+
+from deploy_vii.period_order import PeriodClass, order_periods, period_key
+
+failed = False
+expect = {
+    "FY2025/26E": (PeriodClass.FORECAST, 2026, 12, 31, 3, 1),
+    "FY2025/26 E": (PeriodClass.FORECAST, 2026, 12, 31, 3, 1),
+    "FY2024/25A": (PeriodClass.ACTUAL, 2025, 12, 31, 3, 1),
+}
+for label, want in expect.items():
+    got = period_key(label)
+    ok = got == want
+    failed |= not ok
+    print(f"{label!r}: expected {want} actual {got} {'ok' if ok else 'FAIL'}")
+
+labels = ["FY2027E", "FY2025/26E", "FY2026E", "FY2024"]
+ordered, gaps = order_periods(labels, str)
+want_order = ("FY2024", "FY2026E", "FY2025/26E", "FY2027E")
+print(f"order expected {want_order} gaps () actual {ordered} gaps {gaps}")
+failed |= ordered != want_order or gaps != ()
+sys.exit(1 if failed else 0)
