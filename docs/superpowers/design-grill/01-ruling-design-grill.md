@@ -810,9 +810,10 @@ S2's report items:
   reordering). Every paragraph has one trace control, the source icon (`AGENTS.md`, "one
   trace control per paragraph"), not a separate "Read this passage in Evidence" link.
 
-Lows (corrected by C-D3-6): S7's open Lows and the §1.5 colour row (D-1b) wait for the end
-batch; every other Low rides with the next fix in the same files or waits for the end batch.
-The first form said every other Low waits for the end batch.
+Lows (corrected by C-D3-6 and C-D4-4): S7's open Lows wait for the end batch; every other
+Low rides with the next fix in the same files or waits for the end batch. The §1.5 colour
+row (D-1b) no longer waits: D-4 applied it. The first form said every other Low waits for
+the end batch.
 
 Rulings on the contradictions left after the revision (coordinator, 2026-12-02, under the
 owner's `/goal` as restated that day):
@@ -892,6 +893,21 @@ to C-S7-5 are above. Where one replaces an earlier entry, it says so.
   the stated EV and the facility amount, in its Basis: the Basis begins "Worked out from" and
   quotes both cells (design approved with C-R17 as amended). Otherwise the row is refused on
   new launches, like any contract breach.
+- **D-4 (end-batch docs pass).** D-4 applied D-1b, C-R14, C-R15, C-R17 and C-R18 to `02` and
+  the spec (C-R14 and C-R15 were already there from D-2e and D-2f, so unchanged); C-R13's
+  final values wait for L-S2a (S2's sizes).
+- **C-D4-1 (§3.2 item 6 and C-S7-3).** No contradiction: item 6's own condition (a period
+  kind the sources do not hold is not written) covers CP-2G, whose flow base comes from
+  CP-1, which never heads a statement column with LTM; so CP-2G writes FY columns only and
+  its chips offer only FY. Item 6 gains a clause naming that, citing C-S7-3.
+- **C-D4-2 (the Forward credit model header).** `LTM A | FY25E | …` is a stale example. The
+  base column is the base period as written (C-S2-13: "FY2025" or the run's own base), so
+  the example reads `<base>A | FY25E | FY26E | FY27E | …`.
+- **C-D4-3 (C-R18's gap).** A debt-stack class the module writes in some periods but not the
+  selected one is drawn, with that period's cell `–` and the gap icon (§1.9.6 item 4,
+  C-R16); a class written in no period is not drawn (C-S7-5).
+- **C-D4-4.** The Lows line above and `03-plan.md` §11 no longer list D-1b as waiting (D-4
+  applied it); each says so in place. C-D4-1 to C-D4-3 are applied to `02` and the spec.
 
 S7 (coordinator, 2026-12-02):
 

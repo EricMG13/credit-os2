@@ -109,7 +109,7 @@ Replace the table with:
 | A number that moved | the delta badge, everywhere but models and Forecast | `pastel-green` better, `pastel-red` worse, by `DESIGN.md`'s direction table; `pastel-grey` where it gives no direction |
 | A signed figure | models, Forecast, the assumptions grid | blue positive, red negative (meaning unchanged); positive in `pastel-blue-ink` (O-25, ruled, below) and negative in the **proposed** ink `pastel-red-ink`, because signature blue is for primary actions only |
 | Credit temperature | a dot beside the figure, never a tint | `pastel-amber-ink` dot warm, `pastel-red-ink` dot hot, none otherwise |
-| Recommendation | chips that keep the word | OW `pastel-green`, modest OW `pastel-green-soft`, MW `pastel-grey`, modest UW `pastel-red-soft`, UW `pastel-red`; "Requires more work" `pastel-amber` |
+| Recommendation | chips that keep the word | OW and Strong OW `pastel-green`, modest OW `pastel-green-soft`, MW `pastel-grey`, modest UW `pastel-red-soft`, UW and Strong UW `pastel-red`, "Requires more work" `pastel-amber`. "Neutral" is not on the scale: `recommendationRole` returns `null` for it, as for any other word, and the chip is drawn in outline with its word (O-8, ruled, owner, 2026-12-02; §1.9.5) |
 | Relative value | chips that keep the word | Attractive `pastel-green`, Fair `pastel-grey`, Unclear `pastel-amber`, Expensive `pastel-red` |
 | Confidence | the gauge ring | High `pastel-green-ink`, Medium `pastel-amber-ink`, Low or "Needs work" `pastel-red-ink` |
 | Gap, limitation, note | the source icon | §1.3 |
@@ -212,7 +212,10 @@ fact per cell, the source icon last. No bars inside cells.
 ### 1.7.7 Period chips (G-28)
 
 A chip group `FY · LTM · Quarter` (§1.7.4 chips) on Financial foundation, Earnings changes and
-Forward model. On Forward model it offers FY only: its periods are fiscal years (C-S7-3). It
+Forward model. On Forward model it offers FY only: its periods are fiscal years (C-S7-3).
+Forward credit model (CP-2G) gets this as one instruction sentence (flows on the fiscal-year
+column; balances may sit at a quarter end), carried in `cpos_launch_prompts.FORECAST_BLOCK`
+and not in the sha-pinned method files under `docs/reuse/selected-methods/` (C-R17). It
 offers only the period kinds the run holds; a group with one option is drawn
 (**proposed**, §1.9.5; owner to decide). Changes follow the chip: `YoY` for FY and LTM, `QoQ` for Quarter. No
 separate YoY/QoQ toggle and no module count beside it.
@@ -788,7 +791,10 @@ Add item 6:
 
 > 6. **Periods** (G-29). Financial foundation, Earnings changes and Forward credit model write
 >    quarterly and LTM columns where the sources hold them, each column with its kind and end
->    date in the Period table; a period kind the sources do not hold is not written.
+>    date in the Period table; a period kind the sources do not hold is not written, so
+>    Forward credit model (CP-2G) writes FY columns only: its flow base comes from Financial
+>    foundation (CP-1), which never heads a statement column with LTM, and its period chips
+>    offer only FY (§1.7.7; C-S7-3, C-D4-1).
 
 In item 4, after "working capital", add: "(the cash conversion bridge runs EBITDA, cash interest,
 cash taxes, working capital, other operating items as written, operating cash flow, capex, FCF;
@@ -822,7 +828,12 @@ with:
 > a source states them, each with its basis (book or market value) and the enterprise value
 > date. Each class's share of EV may be worked out by the module (module analysis, not delivery)
 > from a stated EV and the facility's stated amount, both named in Basis. One set is written, at
-> the latest End date (C-S7-1). Amounts and cumulative leverage are drawn as written; the page
+> the latest End date (C-S7-1). The ladder's EV and Equity rows and its % EV column show
+> the latest End date, named, whatever period chip is selected; the debt-stack classes
+> follow the chip where the module writes that period (C-R18). A debt-stack class the
+> module writes in some periods but not the selected one is drawn, with that period's cell
+> `–` and the gap icon (§1.9.6 item 4, C-R16); a class written in no period is not drawn
+> (C-S7-5, C-D4-3). Amounts and cumulative leverage are drawn as written; the page
 > does not reconcile them and computes nothing. A capital-structure row the module writes as Not
 > supplied is not drawn (G-13); its gap stays in the trace and in Evidence (C-S7-5, in place of
 > the empty rule until written, for these rows) (O-9, ruled).
@@ -831,7 +842,10 @@ with:
 "Results table with a delta badge column".
 
 **Forward credit model and Forecast.** Replace "one case control and "Show all rows"" with "one
-control bar (§1.7.4) holding the case chips, the period chips and "Show all rows"". Append:
+control bar (§1.7.4) holding the case chips, the period chips and "Show all rows"". Replace
+"`LTM A | FY25E | FY26E | FY27E | CAGR or Δ | trend`" with
+"`<base>A | FY25E | FY26E | FY27E | CAGR or Δ | trend` (`<base>` the base period as written,
+`FY2025` or the run's own base, C-S2-13; C-D4-2)". Append:
 "Credit-stat tiles compare each forecast year with the last actual period the module writes, named in the badge (`vs FY2025`; `0.29x · –1.96x vs LTM` where a module writes LTM).
 The link "Open the forecast" is a secondary button. "Chart tables from this run" is not on
 Forecast; it is under Evidence › Audit."
@@ -1299,6 +1313,28 @@ text; §1.9 is not changed):
   run, the basis as a word tag on each figure when bases differ, `–` only for a gap. It
   supersedes S3-T15's table drawing (`01`). §1.9 is not changed.
 
+End-batch docs pass D-4, with the rulings on its points C-D4-1 to C-D4-3 (2026-12-02; the
+blocks above are edited in place and the spec holds the same text; §1.9 is not changed):
+
+- **§1.5, the Recommendation row (D-1b).** It names the set §1.9.5 names, in §1.9.5's words
+  with the column's `pastel-` token names: Strong OW and Strong UW added, and "Neutral" an
+  outline chip that keeps its word.
+- **§1.7.7 (C-R17).** One sentence: CP-2G's instruction sentence is carried in
+  `cpos_launch_prompts.FORECAST_BLOCK`, not in the sha-pinned method files.
+- **§4 Financial foundation (C-R18).** One sentence: the ladder's EV and Equity rows and its
+  % EV column show the latest End date, named, whatever period chip is selected; the
+  debt-stack classes follow the chip where the module writes that period.
+- **C-R14 and C-R15.** Already in §4 Financial foundation and the Structure card (D-2e,
+  D-2f); no change. C-R13's final values wait for L-S2a (S2's sizes).
+- **§3.2 item 6 (C-D4-1).** One clause: a period kind the sources do not hold is not
+  written, so Forward credit model writes FY columns only and its chips offer only FY
+  (C-S7-3).
+- **§4 Forward credit model and Forecast (C-D4-2).** The model's header example starts
+  with `<base>A`, the base period as written (C-S2-13), in place of the stale `LTM A`.
+- **§4 Financial foundation (C-D4-3).** One sentence after C-R18's: a debt-stack class
+  written in some periods but not the selected one is drawn, that period's cell `–` with
+  the gap icon; a class written in no period is not drawn.
+
 Not verified: 21st.dev component source code and props (the S1 to S7 pages were fetched on
 2026-12-01, `declared-inputs-21st.md`; none showed source code or props; the gauge page
 returned 404 and the work-PC pages were not fetched) and the licences shown there as
@@ -1317,7 +1353,7 @@ when it was written, S2's branch still exported the kit grid as `Bento` (the ren
 told by message), so no code was run against the new name. For the O-8 and O-4 edits of
 2026-12-02: the mapping was read from S2's branch, which is not on `design/base`, and S2's
 chip tests were not run; §1.5's Recommendation row, which names OW and UW only, was not
-changed. For the coordinator rulings of 2026-12-02: the owner's `/goal` was copied from the lead
+changed (D-4 changed it later, D-1b). For the coordinator rulings of 2026-12-02: the owner's `/goal` was copied from the lead
 coordinator's rulings file and not seen; no code or rendered page was checked against the new
 text; that "secured leverage" is the measure G-19 and G-24 call "Senior lev"; the focus
 ring's 3:1 in any theme; in Light `pastel-blue-ink` and `action` are both `#1D4ED8` (§1.8), so
@@ -1334,4 +1370,7 @@ ruling gives them) were not read. For §1.9.8's row count and index: S5's questi
 build were not read; no code was run against the two props; whether
 `react-aria-components`' `Table` already sets `aria-rowcount` or `aria-rowindex` itself was
 not checked. For C-D3-3's sentence: S3-T15's build and the 2026-11-30 redo-review ruling it
-cites were not read, and no page was rendered.
+cites were not read, and no page was rendered. For D-4: no page was rendered and no code was
+read against its three sentences; `cpos_launch_prompts.FORECAST_BLOCK` was not read. For
+C-D4-1 to C-D4-3: applied as ruled; no handoff, build or rendered page was checked against
+them (that CP-1 never heads a statement column with LTM is taken from C-S7-3, not read).
