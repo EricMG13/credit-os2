@@ -248,3 +248,154 @@ def test_a_reply_with_no_matched_list_knows_nobody_so_membership_is_kept(
     (item,) = store.to_evaluate()
     assert item["baseline"]["members"] == ["a", "b"]
     assert item["baseline"]["known"] == ["a", "b"]
+
+
+# ---- fix round 2: C-S4-P7c (who gets a silent first read), M3 (known keeps), C-S4-P7d (per input)
+
+
+def _read(
+    keys: list[str],
+    matched: list[str],
+    rated: dict[str, str],
+    *,
+    source: dict[str, str | None] | None = None,
+    instruments: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """A reply listing `keys` whose market read has matched `matched`; `rated` is each issuer's
+    bucket (composite too), `source` an issuer's rating source (default: the market's)."""
+    market = {
+        "readAt": "2026-12-01T08:00:00+00:00",
+        "stale": False,
+        "instruments": instruments or [],
+        "matched": matched,
+        "issuers": {
+            k: {"composite": b, "bucket": b, "source": (source or {}).get(k, "market")}
+            for k, b in rated.items()
+        },
+    }
+    return _reply([_fact(LEV, k, "3.0") for k in keys], market=market)
+
+
+def _told(store: Store) -> list[str]:
+    return sorted(n["message"] for n in store.notifications(1))
+
+
+def _baseline(store: Store) -> dict[str, Any]:
+    (item,) = store.to_evaluate()
+    return item["baseline"]  # type: ignore[no-any-return]
+
+
+BB_SCREEN = {"basis": "composite", "values": ["BB"]}
+B_SCREEN = {"basis": "composite", "values": ["B"]}
+RUN_START = "entered at run start"
+
+
+def test_an_issuer_that_leaves_the_publication_and_returns_is_told_entered_then_left_once(
+    tmp_path: Path,
+) -> None:
+    # M3: `known` keeps an issuer absent from the publication, so its return is no first read.
+    store = _new_store(tmp_path, _screen(rating=BB_SCREEN))
+    both = {"a": "BB", "b": "BB"}
+    assert screens.evaluate_all(store, _read(["a", "b"], ["a", "b"], both), {}, NOW) == 0
+    assert screens.evaluate_all(store, _read(["a"], ["a"], both), {}, NOW) == 1  # b left
+    assert _baseline(store)["known"] == ["a", "b"]
+    assert screens.evaluate_all(store, _read(["a", "b"], ["a", "b"], both), {}, NOW) == 1
+    worse = {"a": "BB", "b": "B"}
+    assert screens.evaluate_all(store, _read(["a", "b"], ["a", "b"], worse), {}, NOW) == 1
+    assert _told(store) == ["B entered S", "B left S", "B left S"]
+
+
+def test_a_key_change_after_the_cut_over_tells_left_for_the_old_key_and_entered_for_the_new(
+    tmp_path: Path,
+) -> None:
+    # C-S4-P7c: only issuers in the publication at the cut-over get a silent first read.
+    store = _new_store(tmp_path, _screen(rating=BB_SCREEN))
+    both = {"a": "BB", "b": "BB", "b2": "BB"}
+    screens.evaluate_all(store, _read(["a", "b"], ["a", "b"], both), {}, NOW)
+    _as_written_before_the_cut_over(store, tmp_path)
+    assert screens.evaluate_all(store, _read(["a", "b"], ["a", "b"], both), {}, NOW) == 0
+    assert _baseline(store)["pending"] == []  # both took their silent read
+    assert screens.evaluate_all(store, _read(["a", "b2"], ["a", "b2"], both), {}, NOW) == 2
+    assert _told(store) == ["B left S", "B2 entered S"]
+
+
+def test_a_brand_new_issuer_added_later_is_told_entered(tmp_path: Path) -> None:
+    store = _new_store(tmp_path, _screen(rating=BB_SCREEN))
+    rated = {"a": "BB", "c": "BB"}
+    screens.evaluate_all(store, _read(["a"], ["a"], rated), {}, NOW)
+    assert screens.evaluate_all(store, _read(["a", "c"], ["a", "c"], rated), {}, NOW) == 1
+    assert _told(store) == ["C entered S"]
+
+
+def test_pending_is_the_publications_issuers_at_the_cut_over_and_a_first_read_consumes_it(
+    tmp_path: Path,
+) -> None:
+    store = _new_store(tmp_path, _screen(rating=BB_SCREEN))
+    rated = {"a": "BB", "b": "BB"}
+    screens.evaluate_all(store, _read(["a"], ["a"], rated), {}, NOW)
+    _as_written_before_the_cut_over(store, tmp_path)
+    assert screens.evaluate_all(store, _read(["a", "b"], ["a"], rated), {}, NOW) == 0
+    assert _baseline(store)["pending"] == ["b"]  # b is unmatched: its silent read is still due
+    assert screens.evaluate_all(store, _read(["a", "b"], ["a", "b"], rated), {}, NOW) == 0
+    assert _baseline(store)["pending"] == []  # its first known read, silent, consumed it
+    assert _baseline(store)["members"] == ["a", "b"]
+    rated["b"] = "B"
+    assert screens.evaluate_all(store, _read(["a", "b"], ["a", "b"], rated), {}, NOW) == 1
+    assert _told(store) == ["B left S"]
+
+
+def test_a_baseline_from_fix_round_1_has_no_pending_and_gives_no_further_silent_reads(
+    tmp_path: Path,
+) -> None:
+    # Migration: the `feed` mark and `known` but no `pending` means the cut-over already ran, so
+    # a missing `pending` is the empty set; a first matched read of a new issuer is told.
+    store = _new_store(tmp_path, _screen(rating=BB_SCREEN))
+    rated = {"a": "BB", "b": "BB"}
+    screens.evaluate_all(store, _read(["a", "b"], ["a"], rated), {}, NOW)
+    with closing(sqlite3.connect(tmp_path / "screens.db")) as db, db:
+        for screen_id, state in db.execute("SELECT screen_id, state FROM baselines").fetchall():
+            old = {k: v for k, v in json.loads(state).items() if k != "pending"}
+            assert old["feed"] == screens.FEED
+            assert old["known"] == ["a"]
+            db.execute(
+                "UPDATE baselines SET state = ? WHERE screen_id = ?", (json.dumps(old), screen_id)
+            )
+    assert screens.evaluate_all(store, _read(["a", "b"], ["a", "b"], rated), {}, NOW) == 1
+    assert _told(store) == ["B entered S"]
+    assert _baseline(store)["pending"] == []
+
+
+def test_an_unmatched_issuer_with_a_run_start_rating_is_known_on_a_rating_screen(
+    tmp_path: Path,
+) -> None:
+    # C-S4-P7d: a rating whose source is not the market is known whether or not matched.
+    screen = _screen(rating=B_SCREEN)
+    store = _new_store(tmp_path, screen)
+    start = {"c": RUN_START}
+    first = _read(["c"], [], {"c": "B"}, source=start)
+    assert screens.evaluate_all(store, first, {}, NOW) == 0
+    assert _baseline(store)["members"] == ["c"]
+    assert screens.members(screen, first, {}) == {"c"}  # the page's member list agrees
+    assert _baseline(store)["known"] == ["c"]
+    assert screens.evaluate_all(store, _read(["c"], [], {"c": "BB"}, source=start), {}, NOW) == 1
+    assert _told(store) == ["C left S"]
+
+
+def test_a_screen_with_a_rating_and_a_tenor_filter_needs_every_input_to_be_known(
+    tmp_path: Path,
+) -> None:
+    # An issuer's membership is known only when every filter has a known input: a run-start
+    # rating does not make the tenor known, so an unmatched issuer holds its membership.
+    store = _new_store(tmp_path, _screen(rating=BB_SCREEN, tenor=["under 3 years"]))
+    held = [{"issuer": "c", "tenor": "under 3 years"}]
+    matched = _read(["c"], ["c"], {"c": "BB"}, instruments=held)
+    assert screens.evaluate_all(store, matched, {}, NOW) == 0
+    assert _baseline(store)["members"] == ["c"]
+    start = _read(["c"], [], {"c": "B"}, source={"c": RUN_START})  # unmatched, no instruments
+    assert screens.evaluate_all(store, start, {}, NOW) == 0
+    assert _told(store) == []
+    assert _baseline(store)["members"] == ["c"]  # held, not out
+    other = _screen(rating=B_SCREEN, tenor=["under 3 years"])
+    fresh = _new_store(tmp_path / "f", other)
+    assert screens.evaluate_all(fresh, start, {}, NOW) == 0
+    assert _baseline(fresh)["known"] == []  # a run-start rating alone does not make it known
