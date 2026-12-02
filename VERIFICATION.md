@@ -4,6 +4,21 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill: `origin/main` merge (#313, #316) into `design/base`
+
+`design/base` `a212449db` → `1b9f85120` (+ fix `ac0bdbd4d`), merging `origin/main` `f3512ed08` (#313 security-gates job: bandit,
+pip-audit, npm audit; #316 redo Low/Info batch: Coverage, Trend and Signal UI). Conflicts: `VERIFICATION.md`
+(both sides' new entries kept; main's 2026-12-01 Redo entries kept; the 2026-11-26 and 2026-11-27 entries
+trimmed to stay under the cap) and `web/src/styles/clean-sheet.css` (S1's `--cs-shadow-card: var(--shadow-card)`
+kept; main's new `--cs-edge-shade` added, used by `clean-sheet-coverage.css`). Gates on `1b9f85120`:
+`npm --prefix web run gates` 1 then 0: the theme key failed twice (#316's `--cs-edge-shade` depends on a token Dark and Dim set, so S1's export paper must re-declare it; fix `ac0bdbd4d`, mx-scaffold); on the rerun 11,545 of 11,546 passed, the one failure `ReportLibrary.design.test.tsx` (load-sensitive: 23 passed alone), and the steps after `test` (audit, unused, duplication, build, scripts, file gates) 0; `proof:connected` 0 (Chrome and Edge, this Mac); `tsc` 0; quality
+gate `--base a212449db` 0 (10 Python files, 1,561 lines in scope); targeted Python (coverage_typed, final
+audit tools, quality gate, r17d, screens membership, repo rules, react coverage) 268 passed; `lint-imports` 0;
+Fallow 0; gitleaks 0.
+
+- Merge fix (export paper token): agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/unverified effort=low/unverified wall=1m cost=subscription.
+- Not verified: the CI run until written; #313's new security job on `design/base` (first run).
+
 ## 2026-12-02 — Design grill: S5 T10 (S1's contrast and target findings in the Library)
 
 `design/base` `c2902edcd` → `ad8eb3529`. S5 `2c8080a45`, `6add0b6b9` (tip `256f5ee5`; the seven files tree-equal):
