@@ -1,6 +1,7 @@
 import { ArrowRight, ClockRewind } from "@untitledui/icons";
 import type { ReactNode } from "react";
 import { Button } from "@/components/base/buttons/button";
+import { ConfidenceGauge } from "@/components/kit/ConfidenceGauge";
 import { StatusBadge } from "@/components/status/StatusBadge";
 import { cx } from "@/utils/cx";
 import { moduleName } from "../../api";
@@ -23,11 +24,10 @@ import { plainText, richParts } from "../../richText";
 import { problemSentence } from "../changes/model";
 import { callBlocks, retainedPreviewLead } from "./decision";
 import { readerReason } from "./reason";
-import { useSvgScale } from "./svgScale";
 import { entryOf, type Passage, type PassageTable, type RowProps } from "./read";
 import { OverviewPassage } from "./OverviewPassage";
 import { LimitationsLink } from "./LimitsRow";
-import { Figure, GapNote, GapSentence, Tile } from "./Tile";
+import { GapNote, GapSentence, Tile } from "./Tile";
 
 function Source({
   run,
@@ -435,82 +435,13 @@ function bottomLineSize(passage: Said | undefined) {
 }
 
 type Score = { value: number; band: string };
-type Scored = { name: string; score: Score };
-/** The second module marked on the meter: its score, or its name when it recorded none. */
-type Second = Scored | { name: string; score: null } | null;
 
-/** The meter's reading in words: the score, its band, and the second module's score where marked. */
-const meterReading = (first: Scored, second: Scored | null) =>
-  `Confidence ${String(first.score.value)} of 100, band ${first.score.band}.` +
-  (second
-    ? ` ${second.name} scored ${String(second.score.value)}, band ${second.score.band}.`
-    : "");
-
-/**
- * A 0 to 100 meter: the score as the filled length, a second module's score as an open ring. The two
- * scores are named on a line under the bar, so their labels never collide or leave the scale.
- */
-function Meter({ first, second }: { first: Scored; second: Second }) {
-  const { ref, font } = useSvgScale(408);
-  const x = (score: number) => (Math.min(Math.max(score, 0), 100) / 100) * 408;
-  const scored = second?.score ? second : null;
-  const tick = scored?.score.value ?? null;
+/** The second module's score as a caption line, or its name when it recorded none. */
+function SecondScore({ name, score }: { name: string; score: Score | null }) {
   return (
-    <div className="flex flex-col gap-1.5">
-      <svg
-        ref={ref}
-        viewBox="0 0 408 40"
-        width="100%"
-        role="img"
-        aria-label={meterReading(first, scored)}
-        className="block overflow-visible"
-      >
-        <rect x="0" y="6" width="408" height="6" rx="3" className="fill-border-hairline" />
-        <rect x="0" y="6" width={x(first.score.value)} height="6" rx="3" className="fill-chart-1" />
-        {tick !== null && (
-          // An open ring, the mark of another reading; a tick across a bar is a limit elsewhere.
-          <circle
-            data-second=""
-            cx={Math.min(Math.max(x(tick), 5), 403)}
-            cy="9"
-            r="4"
-            strokeWidth="1.5"
-            className="fill-surface-card stroke-text-primary"
-          />
-        )}
-        <text x="0" y="38" fontSize={font()} className="fill-text-tertiary font-mono">
-          0
-        </text>
-        <text
-          x="408"
-          y="38"
-          textAnchor="end"
-          fontSize={font()}
-          className="fill-text-tertiary font-mono"
-        >
-          100
-        </text>
-      </svg>
-      <p className="flex flex-wrap gap-x-4 gap-y-1 text-caption text-text-small-strong">
-        <span className="flex items-center gap-1.5">
-          <span aria-hidden="true" className="h-1.5 w-3 rounded-ds-full bg-chart-1" />
-          <span>{`${first.name} ${String(first.score.value)}`}</span>
-        </span>
-        {second && (
-          <span className="flex items-center gap-1.5">
-            <span
-              aria-hidden="true"
-              className="size-2.5 flex-none rounded-ds-full border-[1.5px] border-text-primary bg-transparent"
-            />
-            <span>
-              {scored
-                ? `${scored.name} ${String(scored.score.value)} · ${scored.score.band}`
-                : `${second.name}: no score recorded`}
-            </span>
-          </span>
-        )}
-      </p>
-    </div>
+    <p className="text-caption text-text-small-strong">
+      {score ? `${name} ${String(score.value)} · ${score.band}` : `${name}: no score recorded`}
+    </p>
   );
 }
 
@@ -548,21 +479,13 @@ function ConfidenceTile({ run, view }: Pick<RowProps, "run" | "view">) {
       >
         Confidence
       </Head>
-      <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <Figure className="text-h1 font-medium">{score.value}</Figure>
-        <span className="text-body font-medium text-text-primary">{score.band}</span>
-        <span className="text-caption text-text-small-strong">
-          {moduleName(lead.output.module, run.pathway)}
-        </span>
+      <ConfidenceGauge value={score.value} band={score.band} />
+      <p className="text-caption text-text-small-strong">
+        {moduleName(lead.output.module, run.pathway)}
       </p>
-      <Meter
-        first={{ name: moduleName(lead.output.module, run.pathway), score }}
-        second={
-          selection
-            ? { name: moduleName(selection.output.module, run.pathway), score: second }
-            : null
-        }
-      />
+      {selection && (
+        <SecondScore name={moduleName(selection.output.module, run.pathway)} score={second} />
+      )}
     </Tile>
   );
 }
