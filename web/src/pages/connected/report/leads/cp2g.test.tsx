@@ -139,7 +139,8 @@ function open(entries: OutputEntry[], models: Model[], output?: string) {
 const assumptions = () =>
   within(screen.getByRole("table", { name: "Forecast assumptions by year" }));
 const grid = () => within(screen.getByRole("table", { name: "Forecast grid" }));
-const caseControl = () => within(screen.getByRole("group", { name: "Case" }));
+// G-10: case chips are radios (ToggleChips), not Segmented buttons
+const caseControl = () => within(screen.getByRole("radiogroup", { name: "Case" }));
 
 it("opens one control with the assumptions, statement, waterfall and stress in fixed order", () => {
   const selected = output("a", undefined, true);
@@ -155,19 +156,19 @@ it("opens one control with the assumptions, statement, waterfall and stress in f
   });
   expect(
     caseControl()
-      .getAllByRole("button")
+      .getAllByRole("radio")
       .map(({ textContent }) => textContent),
-  ).toEqual(["Base", "Upside", "Downside", "All"]);
+  ).toEqual(["Base case", "Upside case", "Downside case", "All"]); // G-10: chips carry the full case name
   expect(assumptions().getByText("10.3%")).toBeVisible();
   expect(grid().getByText("$100m")).toBeVisible();
   expect(grid().getByText("3.33x")).toBeVisible();
 
-  fireEvent.click(caseControl().getByRole("button", { name: /Upside/ }));
+  fireEvent.click(caseControl().getByRole("radio", { name: /Upside/ }));
   expect(assumptions().getByText("16.6%")).toBeVisible();
   expect(grid().getByText("$145m")).toBeVisible();
   expect(grid().queryByText("$100m")).toBeNull();
 
-  fireEvent.click(caseControl().getByRole("button", { name: "All" }));
+  fireEvent.click(caseControl().getByRole("radio", { name: "All" }));
   expect(grid().getByText("$100m")).toBeVisible();
   expect(grid().getByText("$145m")).toBeVisible();
   expect(screen.getAllByText("Choose a case to see these figures.")).toHaveLength(2);
@@ -205,7 +206,7 @@ it("shows a saved output's assumptions and exact source when it has no linked mo
 it("leaves an unavailable upside as a gap in both the assumptions and statement", () => {
   const selected = output("a", undefined, true);
   open([selected], [model(selected, "100", false)]);
-  fireEvent.click(caseControl().getByRole("button", { name: /Upside: not in this run/ }));
+  fireEvent.click(caseControl().getByRole("radio", { name: /Upside: not in this run/ }));
   expect(screen.queryByRole("table", { name: "Forecast grid" })).toBeNull();
   expect(screen.queryByRole("table", { name: "Forecast assumptions by year" })).toBeNull();
   expect(screen.getByRole("region", { name: "Forecast grid" })).toHaveTextContent(
@@ -254,7 +255,7 @@ it("shows exact written upside input values from the retained TransDigm handoff"
   );
   const entry = { ...stored, selected: true, output: { ...stored.output, sha256: "a".repeat(64) } };
   open([entry], []);
-  fireEvent.click(caseControl().getByRole("button", { name: "Upside" }));
+  fireEvent.click(caseControl().getByRole("radio", { name: "Upside" }));
   expect(assumptions().getAllByText("16.2%")).toHaveLength(3);
   const revenue = assumptions()
     .getByRole("rowheader", { name: /Revenue growth/ })

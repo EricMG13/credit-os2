@@ -585,7 +585,8 @@ This additional passage belongs in Records.
     ).toEqual(["Bottom line", "Key figures", "Change screen", "Findings", "Records"]);
     expect(screen.getByText("Synthetic fixture only. No issuer conclusion is made.")).toBeVisible();
     const findings = within(screen.getByRole("region", { name: "Findings" }));
-    fireEvent.click(findings.getByText("Key findings", { selector: "summary" }));
+    // O-20: Key findings (lead-less) is drawn in full, so it has no summary to open.
+    expect(findings.queryByText("Key findings", { selector: "summary" })).toBeNull();
     expect(findings.getByText("The synthetic figures test leverage and liquidity.")).toBeVisible();
     fireEvent.click(
       findings.getByText("Contrary evidence and what would change the view", {

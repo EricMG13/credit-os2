@@ -210,7 +210,8 @@ afterEach(() => {
 describe("the credit gauges on Overview", () => {
   function gauge(name: string) {
     const strip = within(screen.getByRole("region", { name: "Credit gauges" }));
-    const parent = strip.getByText(name, { selector: "dt" }).parentElement;
+    // G-3: a kit MetricTile writes its label in a span inside a header row, not a dt; the tile is that row's parent.
+    const parent = strip.getByText(name).parentElement?.parentElement;
     if (!parent) throw new Error(`No gauge for ${name}`);
     return within(parent);
   }
@@ -246,8 +247,10 @@ describe("the credit gauges on Overview", () => {
     async () => {
       await opened({ periods: ["FY2023 / 2023-09-30", "FY2024 / 2024-09-30"] });
       expect(gauge("Gross leverage").getByText("2.80x")).toBeVisible();
-      expect(gauge("Gross leverage").getByText(/FY24 · Net 2\.25x/)).toBeVisible();
-      expect(gauge("Gross leverage").getByText("–0.95x YoY")).toBeVisible();
+      // G-3/G-15: period and basis sit on one line, the change is a badge with no "YoY", and the net figure is its own tile.
+      expect(gauge("Gross leverage").getByText(/FY24/)).toBeVisible();
+      expect(gauge("Net leverage").getByText("2.25x")).toBeVisible();
+      expect(gauge("Gross leverage").getByText(/0\.95x/)).toBeVisible();
       const drawer = await openGauge("Gross leverage");
       expect(drawer).toHaveTextContent("FY2023 / 2023-09-30");
       expect(drawer).toHaveTextContent("FY2024 / 2024-09-30");
@@ -260,22 +263,20 @@ describe("the credit gauges on Overview", () => {
     READER,
     async () => {
       await opened({ periods: ["First half", "Second half"] });
-      expect(gauge("Gross leverage").getByText("–", { exact: true })).toBeVisible();
-      expect(gauge("Gross leverage").queryByText("2.80x")).toBeNull();
-      expect(await openGauge("Gross leverage")).toHaveTextContent(
-        "The reported periods could not be ordered",
-      );
+      // G-5: a gauge with no figure is not drawn (no "–" tile); its gap is on the module's source icon.
+      const strip = within(screen.getByRole("region", { name: "Credit gauges" }));
+      expect(strip.queryByText("Gross leverage")).toBeNull();
+      expect(strip.queryByText("2.80x")).toBeNull();
     },
   );
 
   it("keeps the written liquidity gap and its reference inside the pane", READER, async () => {
     const gap = "Not supplied: not stated in northbridge-filing.txt page 4 [E3]";
     await opened({ cash: gap });
-    expect(gauge("Liquidity").getByText("–", { exact: true })).toBeVisible();
-    expect(gauge("Liquidity").queryByText(/northbridge-filing|\$0m/)).toBeNull();
-    const drawer = await openGauge("Liquidity");
-    expect(drawer).toHaveTextContent("northbridge-filing.txt");
-    expect(drawer).toHaveTextContent("Source table row 45");
+    // G-5: a gauge with no figure is not drawn; nothing of the gap is drawn as a figure on the strip.
+    const strip = within(screen.getByRole("region", { name: "Credit gauges" }));
+    expect(strip.queryByText("Liquidity")).toBeNull();
+    expect(strip.queryByText(/northbridge-filing|\$0m/)).toBeNull();
   });
 });
 
