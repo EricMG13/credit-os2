@@ -399,8 +399,10 @@ RATINGS_DIFFER = "instruments rated differently"
 
 
 def _supplied_rating(row: RvRow) -> str | None:
-    """The trimmed Rating text a row supplies, else None. As in `_row_ratings`, a cell that is not
-    text (a number or a date), a blank or all-spaces cell and an error token supply nothing."""
+    """The trimmed Rating text a row supplies, else None. The reader (`rv_book._value`) always
+    reads a Rating cell as its shown text, so a typed number or date arrives as text and becomes
+    the `indexRating` as written. The non-text branch is defensive only, for an `RvValue` built in
+    code. A blank or all-spaces cell and an error token supply nothing."""
     cell = row.values.get("Rating")
     if cell is None or not isinstance(cell.value, str):
         return None
@@ -411,19 +413,20 @@ def _supplied_rating(row: RvRow) -> str | None:
 def issuer_index_ratings(
     snapshot: Snapshot | None, identities: Sequence[MarketIssuer]
 ) -> dict[str, dict[str, str]]:
-    """One entry per identity key, the keys of `issuer_sectors`, from the same single match:
-    `{"indexRating": text}` when every matched row that supplies a Rating text gives the same text
-    (compared after trimming, case-sensitive; the first row's in book order), `{"ratingReason":
-    "instruments rated differently"}` when they differ, else `{}` (no text, unmatched issuer, no
-    desk, no book read). No composite and no scale mapping; nothing is written."""
+    """One entry per identity key, the keys of `issuer_sectors`, matched once per call with the same
+    rules as `issuer_sectors`: `{"indexRating": text}` when every matched row that supplies a
+    Rating text gives the same text (compared after trimming, case-sensitive; the first row's in
+    book order), `{"ratingReason": "instruments rated differently"}` when they differ, else `{}`
+    (no text, unmatched issuer, no desk, no book read). No composite and no scale mapping; nothing
+    is written."""
     return _index_ratings(identities, None if snapshot is None else _match(snapshot, identities))
 
 
 def _index_ratings(
     identities: Sequence[MarketIssuer], found: MatchResult | None
 ) -> dict[str, dict[str, str]]:
-    """`issuer_index_ratings` over a match already made, the twin of `_sectors`: a reply that
-    wants both readers matches once."""
+    """`issuer_index_ratings` over a match already made, the twin of `_sectors`. Each public
+    reader matches once per call; a caller that already holds a match can reuse it here."""
     if found is None:
         return {issuer.key: {} for issuer in rv_issuers(identities)}
     return {key: _index_rating(match) for key, match in found.issuers.items()}
