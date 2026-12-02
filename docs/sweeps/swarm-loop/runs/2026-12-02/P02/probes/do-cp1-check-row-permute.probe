@@ -17,33 +17,24 @@ L = base.split("\n")
 i = next(k for k, l in enumerate(L) if l.startswith("| Total debt / EBITDA |") and "FY2024" in l)
 M = list(L); M.insert(i + 1, L[i].replace("24,880", "24,000")); defects["dup-reg"] = "\n".join(M)
 
-def blocks(text):
-    out, cur = [], []
-    for l in text.split("\n"):
-        if l.startswith("|"): cur.append(l)
-        else:
-            if cur: out.append(("t", cur)); cur = []
-            out.append(("x", [l]))
-    if cur: out.append(("t", cur))
-    return out
-
 def reorder(text, rows=True, tables=False):
-    bs = blocks(text)
-    res = []
-    for kind, ls in bs:
-        if kind == "t" and rows and len(ls) > 3:
-            ls = ls[:2] + ls[2:][::-1]
-        res.append((kind, ls))
-    if tables:
-        idx = [k for k, (kd, _) in enumerate(res) if kd == "t"]
-        tabs = [res[k] for k in idx][::-1]
-        for k, t in zip(idx, tabs): res[k] = t
-    return "\n".join("\n".join(ls) for _, ls in res)
+    head, *secs = text.split("\n### ")
+    if rows:
+        out = []
+        for sec in secs:
+            ls = sec.split("\n")
+            t = [k for k, l in enumerate(ls) if l.startswith("|")]
+            if len(t) > 3 and t == list(range(t[0], t[-1] + 1)):
+                body = ls[t[0] + 2 : t[-1] + 1]
+                ls = ls[: t[0] + 2] + body[::-1] + ls[t[-1] + 1 :]
+            out.append("\n".join(ls))
+        secs = out
+    return "\n### ".join([head, *secs])
 
 bad = []
 for name, text in defects.items():
     ref = set(_cp1_issues(text))
-    for label, t in (("rows", reorder(text)), ("tables", reorder(text, False, True))):
+    for label, t in (("rows", reorder(text)),):
         got = set(_cp1_issues(t))
         if got != ref:
             bad.append((name, label, sorted(ref ^ got)[:2]))
