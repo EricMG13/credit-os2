@@ -94,6 +94,10 @@ function build(specs: Spec[], more: Partial<Data> = {}): Data {
             yield: { missing: true },
             dm: { text: s.dm.text, unit: "bps" },
             spread: { missing: true },
+            // landed RV reply keys (L-S4b1b; C3), empty: this test reads none of them
+            tab: "book",
+            rv: {},
+            figi: null,
           },
         ]
       : [],
@@ -159,6 +163,13 @@ function build(specs: Spec[], more: Partial<Data> = {}): Data {
     market: {
       readAt: "2026-12-01T12:00:00+00:00",
       stale: false,
+      // landed RV reply keys (L-S4b1b; C3), empty: this test reads none of them
+      lastError: null,
+      sectors: {},
+      matched: [],
+      tabs: [],
+      sectorAverages: [],
+      indexStatistics: [],
       bands: {
         leverage: [5.5, 7],
         cover: [2.5, 2],
