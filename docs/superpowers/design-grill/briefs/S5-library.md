@@ -219,8 +219,15 @@ of 2025-03-31; one issuer in the Library; the RV book does not hold it).
 - "View in Coverage" is a link to the Coverage page.
 - After S4's acceptance step (the alias to "Kestrel Ridge Finco Inc" and the telecoms mapping),
   the group header reads "Communications (1)" and L2 reads "Telecommunications".
-- "Next event": you write the expected date and label from the run's Calendar page before
-  dispatch.
+- "Next event": the date `2025-03-31`, drawn with its day, month and year, and the label
+  "Synthetic note". Read from tracked files, not from the page: the event table of
+  `proof/handoffs/CP-0.md` (and, word for word, of CP-1A, CP-1B, CP-2D, CP-2E, CP-3, CP-3C,
+  CP-4, CP-6 and CP-DR) writes
+  `| 2025-03-31 | day | 2024-11-07 | Synthetic note | Scheduled — matures | Filing p.1 | Wall |`;
+  the run's as-of date is 2025-03-31 (`docs/design/preview/drive-synthetic-run.cjs`); and
+  the ruled rule is the next dated item on or after the as-of date
+  (`docs/rulings/2026-11-11-reader-and-issuer-report.md`, "Nearest dates"). No Scheduled or
+  Scenario row in any tracked handoff is dated earlier.
 
 ## Acceptance (browser; Phase B)
 
@@ -299,4 +306,8 @@ figures; the address "View in Coverage" must use (R16 is not finished); the comp
 for Northbridge (`B+` assumes the Coverage service's mapping of a lone B1); the 21st.dev
 components' source and props (no fetched page shows them) and whether the cloud container can
 reach 21st.dev; that `DataTable` as built carries windowed rows of differing heights (§1.9.8
-says it does; it is not built yet); whether the owner keeps any R18 commit.
+says it does; it is not built yet); whether the owner keeps any R18 commit; for the Next
+event key, that a Historical row dated on the as-of date (`proof/handoffs/CP-2H.md`: "Synthetic
+affirmation", `Historical — affirmed`, 2025-03-31) is not the next event: no ruling line
+says so, and the key's label rests on it (the date does not). If the build disagrees, stop
+and report; do not change the key.

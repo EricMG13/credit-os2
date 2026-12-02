@@ -1,0 +1,561 @@
+"""Saved Coverage screens and their notifications, per account (spec 6.6, ruling D-16).
+
+One sqlite file, ``screens.db``, in the account store's folder (the folder the account store has
+already checked is private). A screen belongs to the account that made it: personal by default,
+shared read-only when its owner says so, a desk default when an Admin marks a shared one. Only the
+owner edits or deletes it (an Admin may only set or clear ``deskDefault`` on a shared screen).
+Notifications are stored for the screen's owner and for no one else; nothing is sent outside the
+application. Decimal figures are text and are compared as ``Decimal``, never as floats.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sqlite3
+import unicodedata
+import uuid
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from datetime import datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+FILE = "screens.db"
+MAX_NAME = 80
+MAX_SCREENS = 50
+MAX_COLUMNS = 80
+MAX_ID = 200
+MAX_VALUES = 50
+MAX_LEVELS = 20
+MAX_RANGES = 30
+MAX_NOTIFICATIONS = 500  # per account; the oldest read go first, then the oldest unread
+VIEWS = ("grid", "scatter", "trend")
+BASES = ("composite", "moodys", "sp", "fitch")
+TENORS = ("under 3 years", "3 to 5 years", "over 5 years")
+SPANS = ("YoY", "QoQ")
+WORDS = ("better", "worse", "no change")
+OPS = ("above", "below")
+_DECIMAL = re.compile(r"-?[0-9]{1,30}(?:\.[0-9]{1,30})?", re.ASCII)
+_BUSY_SECONDS = 30
+_UNREAD: Any = object()  # no `to_evaluate` read of the screen to check against
+
+
+class ScreenError(ValueError):
+    """A record that is not valid (400)."""
+
+
+class Missing(LookupError):
+    """No such screen for this account (404)."""
+
+
+class Forbidden(PermissionError):
+    """The account may see the screen but not do this to it (403)."""
+
+
+# ---------------------------------------------------------------- validation
+
+
+def _kind(value: object, kind: type, what: str) -> Any:
+    if type(value) is not kind:
+        raise ScreenError(f"{what} must be a {kind.__name__}")
+    return value
+
+
+def _keys(
+    value: object, allowed: Sequence[str], what: str, *, required: Sequence[str] = ()
+) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ScreenError(f"{what} must be an object")
+    unknown = sorted(set(value) - set(allowed))
+    if unknown:
+        raise ScreenError(f"{what} has an unknown key: {unknown[0]!r}")
+    missing = [key for key in required if key not in value]
+    if missing:
+        raise ScreenError(f"{what} needs {missing[0]!r}")
+    return value
+
+
+def _text(value: object, what: str, limit: int) -> str:
+    text: str = _kind(value, str, what)
+    if not text or len(text) > limit or any(unicodedata.category(c)[0] == "C" for c in text):
+        raise ScreenError(f"{what} must be 1 to {limit} printable characters")
+    return text
+
+
+def _texts(value: object, what: str, limit: int, size: int = MAX_VALUES) -> list[str]:
+    items = _kind(value, list, what)
+    if len(items) > size:
+        raise ScreenError(f"{what} holds at most {size} entries")
+    return [_text(item, what, limit) for item in items]
+
+
+def decimal_text(value: object, what: str) -> str:
+    """A decimal as text (optional minus, digits, optional fraction); ScreenError otherwise."""
+    text: str = _kind(value, str, what)
+    if _DECIMAL.fullmatch(text) is None:
+        raise ScreenError(f"{what} must be a decimal such as 4.0")
+    return text
+
+
+def _choice(value: object, allowed: Sequence[str], what: str) -> str:
+    if value not in allowed:
+        raise ScreenError(f"{what} must be one of {', '.join(allowed)}")
+    return str(value)
+
+
+def _optional(value: object, make: Any) -> Any:
+    return None if value is None else make(value)
+
+
+MARKET_MEASURES = ("dm", "spread", "yield")
+
+
+def _range(value: object, what: str, field: str = "") -> dict[str, str | None]:
+    """`{min, max}` with an optional `unit` (R17-27): only a figure stated in exactly that unit is
+    compared; without one, any unit is. A market measure has a fixed unit (bps, %), so a `unit`
+    on `dm`, `spread` or `yield` is refused (R17-31)."""
+    both = _keys(value, ("min", "max", "unit"), what, required=("min", "max"))
+    low = _optional(both["min"], lambda v: decimal_text(v, what))
+    high = _optional(both["max"], lambda v: decimal_text(v, what))
+    if low is not None and high is not None and Decimal(low) > Decimal(high):
+        raise ScreenError(f"{what}: min is above max")
+    if "unit" in both and field in MARKET_MEASURES:
+        raise ScreenError(f"{what}: {field} has a fixed unit, so a range takes no unit")
+    unit = {"unit": _text(both["unit"], f"{what} unit", 40)} if "unit" in both else {}
+    return {"min": low, "max": high, **unit}
+
+
+def _rating(value: object) -> dict[str, Any] | None:
+    if value is None:
+        return None
+    one = _keys(value, ("basis", "values"), "rating", required=("basis", "values"))
+    return {
+        "basis": _choice(one["basis"], BASES, "rating basis"),
+        "values": _texts(one["values"], "a rating", 20),
+    }
+
+
+def _trend(value: object) -> dict[str, str] | None:
+    if value is None:
+        return None
+    one = _keys(value, ("field", "span", "word"), "trend", required=("field", "span", "word"))
+    return {
+        "field": _text(one["field"], "a trend field", MAX_ID),
+        "span": _choice(one["span"], SPANS, "trend span"),
+        "word": _choice(one["word"], WORDS, "trend word"),
+    }
+
+
+def _filters(value: object) -> dict[str, Any]:
+    names = ("rating", "sector", "tenor", "ranges", "trend", "pathway", "state", "news7d")
+    one = _keys(value if value is not None else {}, names, "filters")
+    ranges = _kind(one.get("ranges", {}), dict, "ranges")
+    if len(ranges) > MAX_RANGES:
+        raise ScreenError(f"ranges holds at most {MAX_RANGES} entries")
+    return {
+        "rating": _rating(one.get("rating")),
+        "sector": _texts(one.get("sector", []), "a sector", MAX_NAME),
+        "tenor": [
+            _choice(t, TENORS, "a tenor") for t in _kind(one.get("tenor", []), list, "tenor")
+        ],
+        "ranges": {
+            _text(k, "a range field", MAX_ID): _range(v, "a range", str(k))
+            for k, v in ranges.items()
+        },
+        "trend": _trend(one.get("trend")),
+        "pathway": _texts(one.get("pathway", []), "a pathway", MAX_NAME),
+        "state": _texts(one.get("state", []), "a state", MAX_NAME),
+        "news7d": _kind(one.get("news7d", False), bool, "news7d"),
+    }
+
+
+def _level(value: object) -> dict[str, str]:
+    one = _keys(value, ("field", "op", "level"), "a level", required=("field", "op", "level"))
+    return {
+        "field": _text(one["field"], "a level field", MAX_ID),
+        "op": _choice(one["op"], OPS, "a level op"),
+        "level": decimal_text(one["level"], "a level"),
+    }
+
+
+def _notify(value: object) -> dict[str, Any]:
+    one = _keys(value if value is not None else {}, ("membership", "levels", "news"), "notify")
+    levels = _kind(one.get("levels", []), list, "levels")
+    if len(levels) > MAX_LEVELS:
+        raise ScreenError(f"levels holds at most {MAX_LEVELS} entries")
+    return {
+        "membership": _kind(one.get("membership", False), bool, "membership"),
+        "levels": [_level(item) for item in levels],
+        "news": _kind(one.get("news", False), bool, "news"),
+    }
+
+
+def _sort(value: object) -> dict[str, str] | None:
+    if value is None:
+        return None
+    one = _keys(value, ("field", "dir"), "sort", required=("field", "dir"))
+    return {
+        "field": _text(one["field"], "a sort field", MAX_ID),
+        "dir": _choice(one["dir"], ("asc", "desc"), "sort direction"),
+    }
+
+
+_WRITABLE = (
+    "id",
+    "name",
+    "owner",
+    "shared",
+    "deskDefault",
+    "view",
+    "periodGroup",
+    "columns",
+    "sort",
+    "filters",
+    "notify",
+)
+
+
+def validate(record: object) -> dict[str, Any]:
+    """The screen's own fields, checked and in full form. ``id``, ``owner`` and ``deskDefault``
+    may be present (a page sends back what it read) but are the server's: ``owner`` and ``id`` are
+    dropped, ``deskDefault`` is returned as sent for the caller to judge. Unknown keys raise
+    ScreenError, as does anything malformed."""
+    one = _keys(record, _WRITABLE, "a screen", required=("name", "view", "columns"))
+    return {
+        "name": _text(_kind(one["name"], str, "a name").strip(), "a name", MAX_NAME),
+        "shared": _kind(one.get("shared", False), bool, "shared"),
+        "deskDefault": _kind(one.get("deskDefault", False), bool, "deskDefault"),
+        "view": _choice(one["view"], VIEWS, "view"),
+        "periodGroup": _optional(one.get("periodGroup"), lambda v: _text(v, "periodGroup", 40)),
+        "columns": _texts(one["columns"], "a column", MAX_ID, MAX_COLUMNS),
+        "sort": _sort(one.get("sort")),
+        "filters": _filters(one.get("filters")),
+        "notify": _notify(one.get("notify")),
+    }
+
+
+# ---------------------------------------------------------------- store
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS screens(
+    id TEXT PRIMARY KEY,
+    owner INTEGER NOT NULL,
+    record TEXT NOT NULL,
+    shared INTEGER NOT NULL CHECK (shared IN (0, 1)),
+    desk_default INTEGER NOT NULL CHECK (desk_default IN (0, 1)),
+    revision INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    CHECK (desk_default = 0 OR shared = 1)
+);
+CREATE INDEX IF NOT EXISTS idx_screens_owner ON screens(owner);
+CREATE TABLE IF NOT EXISTS baselines(
+    screen_id TEXT PRIMARY KEY REFERENCES screens(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    state TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS notifications(
+    id INTEGER PRIMARY KEY,
+    account INTEGER NOT NULL,
+    screen_id TEXT NOT NULL,
+    screen_name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    issuer TEXT NOT NULL,
+    issuer_name TEXT NOT NULL,
+    message TEXT NOT NULL,
+    at TEXT NOT NULL,
+    read INTEGER NOT NULL DEFAULT 0 CHECK (read IN (0, 1))
+);
+CREATE INDEX IF NOT EXISTS idx_notifications_account ON notifications(account, id);
+"""
+
+
+def _public(row: sqlite3.Row, viewer: int | None = None) -> dict[str, Any]:
+    """The screen as read by `viewer`. The owner's ``notify`` (the levels they watch) is theirs
+    alone: another account's read of a shared screen omits it. ``viewer=None`` is the owner's
+    own record, for the evaluator."""
+    record = json.loads(row["record"])
+    if viewer is not None and viewer != row["owner"]:
+        record = {k: v for k, v in record.items() if k != "notify"}
+    return {
+        "id": row["id"],
+        "owner": row["owner"],
+        **record,
+        "shared": bool(row["shared"]),
+        "deskDefault": bool(row["desk_default"]),
+    }
+
+
+class Store:
+    """The screens file in `folder`. Every call opens its own short connection."""
+
+    def __init__(self, folder: Path) -> None:
+        self._path = folder / FILE
+        # The baseline text each screen had at this Store's last `to_evaluate` (None: no current
+        # baseline). One evaluator thread per Store; `record_evaluation` checks against it.
+        self._read: dict[str, str | None] = {}
+
+    @contextmanager
+    def _db(self) -> Iterator[sqlite3.Connection]:
+        if not self._path.exists():
+            os.close(os.open(self._path, os.O_CREAT | os.O_WRONLY, 0o600))
+        db = sqlite3.connect(self._path, timeout=_BUSY_SECONDS, isolation_level=None)
+        try:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA foreign_keys=ON")
+            db.executescript(_SCHEMA)
+            yield db
+        finally:
+            db.close()
+
+    @contextmanager
+    def _write(self) -> Iterator[sqlite3.Connection]:
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                yield db
+                db.execute("COMMIT")
+            except BaseException:
+                db.execute("ROLLBACK")
+                raise
+
+    # -- screens
+
+    def listing(self, account: int) -> list[dict[str, Any]]:
+        """The account's own screens, then every other account's shared screens (desk defaults
+        among them, each marked by ``deskDefault``); never another account's personal screen."""
+        with self._db() as db:
+            rows = db.execute(
+                "SELECT * FROM screens WHERE owner = ? OR shared = 1"
+                " ORDER BY (owner = ?) DESC, desk_default DESC, created_at, id",
+                (account, account),
+            ).fetchall()
+        return [_public(row, account) for row in rows]
+
+    @staticmethod
+    def _visible(db: sqlite3.Connection, account: int, screen_id: str) -> sqlite3.Row:
+        row = db.execute(
+            "SELECT * FROM screens WHERE id = ? AND (owner = ? OR shared = 1)",
+            (screen_id, account),
+        ).fetchone()
+        if row is None:
+            raise Missing("no such screen")
+        return row  # type: ignore[no-any-return]
+
+    def create(self, account: int, *, admin: bool, record: object, now: datetime) -> dict[str, Any]:
+        clean = validate(record)
+        _desk(clean, admin=admin, stored=False)
+        with self._write() as db:
+            count = db.execute("SELECT COUNT(*) FROM screens WHERE owner = ?", (account,))
+            if count.fetchone()[0] >= MAX_SCREENS:
+                raise ScreenError(f"an account keeps at most {MAX_SCREENS} screens")
+            screen_id = uuid.uuid4().hex
+            self._insert(db, screen_id, account, clean, now)
+            return _public(self._visible(db, account, screen_id), account)
+
+    @staticmethod
+    def _insert(
+        db: sqlite3.Connection, screen_id: str, owner: int, clean: dict[str, Any], now: datetime
+    ) -> None:
+        shared = clean["shared"]
+        desk = clean["deskDefault"] and shared
+        body = {k: v for k, v in clean.items() if k not in ("shared", "deskDefault")}
+        stamp = now.isoformat()
+        db.execute(
+            "INSERT INTO screens(id, owner, record, shared, desk_default, created_at, updated_at)"
+            " VALUES(?, ?, ?, ?, ?, ?, ?)",
+            (screen_id, owner, json.dumps(body), int(shared), int(desk), stamp, stamp),
+        )
+
+    def update(
+        self, account: int, *, admin: bool, screen_id: str, record: object, now: datetime
+    ) -> dict[str, Any]:
+        clean = validate(record)
+        with self._write() as db:
+            row = self._visible(db, account, screen_id)
+            if row["owner"] == account:
+                if clean["shared"]:
+                    _desk(clean, admin=admin, stored=bool(row["desk_default"]))
+                else:
+                    clean["deskDefault"] = False  # the owner may always unshare; it is no default
+            else:
+                clean = self._desk_only(row, clean, admin=admin)
+            body = {k: v for k, v in clean.items() if k not in ("shared", "deskDefault")}
+            desk = int(clean["deskDefault"] and clean["shared"])
+            if body == json.loads(row["record"]) and int(clean["shared"]) == row["shared"]:
+                # Only the desk-default mark moved: the owner's filters, revision and baseline stay.
+                db.execute("UPDATE screens SET desk_default=? WHERE id=?", (desk, screen_id))
+                return _public(self._visible(db, account, screen_id), account)
+            db.execute(
+                "UPDATE screens SET record=?, shared=?, desk_default=?, revision=revision+1,"
+                " updated_at=? WHERE id=?",
+                (json.dumps(body), int(clean["shared"]), desk, now.isoformat(), screen_id),
+            )
+            db.execute("DELETE FROM baselines WHERE screen_id = ?", (screen_id,))
+            return _public(self._visible(db, account, screen_id), account)
+
+    @staticmethod
+    def _desk_only(row: sqlite3.Row, clean: dict[str, Any], *, admin: bool) -> dict[str, Any]:
+        """Another account's shared screen: an Admin may change only its ``deskDefault``."""
+        stored = _public(row)
+        # The owner's notify is not shown to this account, so it is not compared; it stays stored.
+        same = all(
+            clean[key] == stored[key] for key in clean if key not in ("deskDefault", "notify")
+        )
+        if not admin or not same:
+            raise Forbidden("only the owner may change a shared screen")
+        return {**clean, "notify": stored["notify"]}
+
+    def delete(self, account: int, screen_id: str) -> None:
+        with self._write() as db:
+            row = self._visible(db, account, screen_id)
+            if row["owner"] != account:
+                raise Forbidden("only the owner may delete a screen")
+            db.execute("DELETE FROM screens WHERE id = ?", (screen_id,))
+
+    # -- evaluation
+
+    def to_evaluate(self) -> list[dict[str, Any]]:
+        """Every screen with a notification switched on: the record, its revision and baseline."""
+        with self._db() as db:
+            rows = db.execute(
+                "SELECT s.*, b.state AS baseline, b.revision AS baseline_revision"
+                " FROM screens s LEFT JOIN baselines b ON b.screen_id = s.id"
+            ).fetchall()
+        found = []
+        self._read = {}
+        for row in rows:
+            record = _public(row)
+            notify = record["notify"]
+            if not (notify["membership"] or notify["levels"] or notify["news"]):
+                continue
+            current = row["baseline"] is not None and row["baseline_revision"] == row["revision"]
+            self._read[record["id"]] = row["baseline"] if current else None
+            found.append(
+                {
+                    "screen": record,
+                    "revision": row["revision"],
+                    "baseline": json.loads(row["baseline"]) if current else None,
+                }
+            )
+        return found
+
+    def record_evaluation(
+        self,
+        screen_id: str,
+        revision: int,
+        baseline: Mapping[str, Any],
+        notes: Sequence[Mapping[str, str]],
+        now: datetime,
+    ) -> bool:
+        """Store the new baseline and the notifications in one transaction, for the screen's
+        owner. False (nothing stored) when the screen was edited or deleted since it was read, or
+        when the baseline this Store read for it (``to_evaluate``) is no longer the stored one:
+        another evaluator on the same file has recorded the change already."""
+        read = self._read.pop(screen_id, _UNREAD)
+        with self._write() as db:
+            row = db.execute(
+                "SELECT owner, revision, record FROM screens WHERE id = ?", (screen_id,)
+            ).fetchone()
+            if row is None or row["revision"] != revision:
+                return False
+            if read is not _UNREAD:
+                stored = db.execute(
+                    "SELECT state FROM baselines WHERE screen_id = ? AND revision = ?",
+                    (screen_id, revision),
+                ).fetchone()
+                if (stored["state"] if stored else None) != read:
+                    return False
+            name = json.loads(row["record"])["name"]
+            db.execute(
+                "INSERT OR REPLACE INTO baselines(screen_id, revision, state) VALUES(?, ?, ?)",
+                (screen_id, revision, json.dumps(baseline)),
+            )
+            db.executemany(
+                "INSERT INTO notifications(account, screen_id, screen_name, kind, issuer,"
+                " issuer_name, message, at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        row["owner"],
+                        screen_id,
+                        name,
+                        note["kind"],
+                        note["issuer"],
+                        note["issuerName"],
+                        note["message"],
+                        now.isoformat(),
+                    )
+                    for note in notes
+                ],
+            )
+            self._trim(db, row["owner"])
+        return True
+
+    @staticmethod
+    def _trim(db: sqlite3.Connection, account: int) -> None:
+        """Keep the newest MAX_NOTIFICATIONS: the oldest read ones go first, an unread one only
+        when no read one remains."""
+        extra = db.execute(
+            "SELECT COUNT(*) - ? FROM notifications WHERE account = ?", (MAX_NOTIFICATIONS, account)
+        ).fetchone()[0]
+        if extra <= 0:
+            return
+        db.execute(
+            "DELETE FROM notifications WHERE id IN (SELECT id FROM notifications"
+            " WHERE account = ? ORDER BY read DESC, id LIMIT ?)",
+            (account, extra),
+        )
+
+    # -- notifications
+
+    def notifications(self, account: int) -> list[dict[str, Any]]:
+        """The account's own notifications, newest first."""
+        with self._db() as db:
+            rows = db.execute(
+                "SELECT * FROM notifications WHERE account = ? ORDER BY id DESC", (account,)
+            ).fetchall()
+        return [
+            {
+                "id": row["id"],
+                "screenId": row["screen_id"],
+                "screenName": row["screen_name"],
+                "kind": row["kind"],
+                "issuer": row["issuer"],
+                "issuerName": row["issuer_name"],
+                "message": row["message"],
+                "at": row["at"],
+                "read": bool(row["read"]),
+            }
+            for row in rows
+        ]
+
+    def mark_read(self, account: int, ids: Sequence[int] | None) -> int:
+        """Mark the account's own notifications read (all of them when `ids` is None); the count
+        changed. An id that is another account's changes nothing."""
+        with self._write() as db:
+            if ids is None:
+                cur = db.execute(
+                    "UPDATE notifications SET read = 1 WHERE account = ? AND read = 0", (account,)
+                )
+            else:
+                marks = ", ".join("?" * len(ids))
+                cur = db.execute(
+                    f"UPDATE notifications SET read = 1 WHERE account = ? AND read = 0"
+                    f" AND id IN ({marks})",
+                    (account, *ids),
+                )
+            return cur.rowcount
+
+
+def _desk(clean: dict[str, Any], *, admin: bool, stored: bool) -> None:
+    """Only an Admin sets a desk default, and only on a shared screen."""
+    if clean["deskDefault"] != stored and not admin:
+        raise Forbidden("only an Admin may set a desk default")
+    if clean["deskDefault"] and not clean["shared"]:
+        raise ScreenError("a desk default must be a shared screen")
+
+
+__all__ = ["Forbidden", "Missing", "ScreenError", "Store", "decimal_text", "validate"]

@@ -78,6 +78,13 @@ Merge `origin/design/base` into your branch first and state "merge conflicts: ye
 
 Phase B lands as **L-S6b**, the last landing of the plan.
 
+**`AGENTS.md` change 1 is approved (owner, 2026-12-01; relayed by the lead coordinator).** It
+is the delivery bullet's clause that lets Coverage read the desk's RV book workbook as saved,
+map its sector tabs to BICS by an admin-edited table and record OpenFIGI flags without
+changing any identifier (`01-ruling-design-grill.md`, "The `AGENTS.md` change this needs",
+item 1). L-S4b and L-S6b land on green like any other landing. The lead coordinator puts the
+wording into `AGENTS.md` on `design/base`; you do not edit `AGENTS.md`.
+
 Owner rulings and their defaults until ruled:
 
 | Open | Default you build |
@@ -224,8 +231,19 @@ Coverage; the RV book does not hold it).
 
 After S4's acceptance step (the alias to "Kestrel Ridge Finco Inc" and the telecoms mapping):
 L1/L2 reads "Communications · Telecommunications"; 3Y DM and YTM show the matched telecoms
-instrument's values as the RV book gives them (you write the two figures from the Kestrel Ridge
-rows of `tests/fixtures/market-data/telecoms.csv` and R16's "3Y DM" rule before dispatch).
+instrument's values as the RV book gives them. `tests/fixtures/market-data/telecoms.csv` holds
+two Kestrel Ridge rows (Borrower Name "Kestrel Ridge Finco Inc"). These figures are read from
+that file, not from the page; the line number counts the header as line 1:
+
+| File line | Bloomberg ID | Mid YTM | Mid 3Y DM |
+|---|---|---|---|
+| 17 | `SYN8256223` | 6.5 | 252 |
+| 18 | `SYN6321352` | 6.5 | 270 |
+
+YTM shows 6.5 whichever row is drawn. 3Y DM shows 252 if R16's "3Y DM" rule draws line 17
+and 270 if it draws line 18; each cell shows one row's figure as written. Which row the rule
+draws is settled from R16's rule as it lands (L-R16), not from what the page shows: your
+report names the rule and the row.
 
 **Issuers with no end date (O-32, owner, 2026-12-01), on the many-issuer fixture with exactly
 two issuers given no Period table end date.** The top strip shows one count for them, reading
@@ -318,7 +336,8 @@ whole-branch review is the coordinator's, once, on `design/base`.
 
 Not verified: R16's final layout, file list and reply shape (not finished when this was
 written); the composite rating for Northbridge (`B+` assumes the service's mapping of a lone
-B1); which RV-book row R16's "3Y DM" rule picks for Kestrel Ridge; whether Fallow's default
+B1); which RV-book row R16's "3Y DM" rule picks for Kestrel Ridge (the answer key gives both
+rows' figures); whether Fallow's default
 ignore of coverage output also hides a folder named `coverageBento`; the 21st.dev components'
 source and props (no fetched page shows them), the licences shown as "no-license" or "unknown",
 and whether the cloud container can reach 21st.dev; how many issuers are left out for a reason

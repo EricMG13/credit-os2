@@ -107,6 +107,9 @@ Phase B:
   label says which basis it is; you compute nothing and close no difference.
 - `report/ForecastHeader.tsx`, `web/src/pages/connected/ReportLibrary.tsx` (after L-S2b; the
   period chips and the jump menu only)
+- `web/src/pages/library/parts/ModuleNav.tsx` (T10, the jump menu; yours by `03-plan.md` §5,
+  coordinator ruling, 2026-12-01). `pages/library/Module.tsx` also mounts its `ModuleNav`:
+  that page must draw as before.
 - `web/src/components/chart/*` except `ChartFrame.tsx`
 - `web/src/styles/clean-sheet-modules.css`, `clean-sheet-report.css` (classes only; no token, no
   colour literal)
@@ -115,8 +118,13 @@ Phase B:
 
 - Tokens (S1) and the kit (S2): `theme.css`, `clean-sheet.css`, `components/{kit,metric,status,gap}/**`,
   `pages/library/parts/Trace*.tsx`, `report/ModuleFrame.tsx`, `report/leads/kit/**`,
-  `overview/**`, `leads/foundation/{Gauges,Margins,EarningsDebt}.tsx`, `leads/modelLead.tsx`,
+  `leads/foundation/{Gauges,Margins,EarningsDebt}.tsx`, `leads/modelLead.tsx`,
   `leads/securityMatrix.tsx` (its structure is "already fixed").
+- `report/overview/**`, whoever owns the file (`03-plan.md` §5). It is not all S2's:
+  `StressRow.tsx`, `stressData.ts` and `downsideLayout.ts` are S1's; the tiles, rows and
+  figure files §5 lists are S2's; the other helpers have no owner. You edit none of it. T6
+  reads `overview/structureData.ts` and changes nothing there; if it must change, report it
+  and the coordinator assigns the file.
 - The other "already fixed" items: the Downside scenario table, the assumptions grid and its
   case control, the baskets table, Evidence opening on Trust with hashes under Audit, `–$5m`
   inside Downside.
@@ -243,6 +251,13 @@ and `https://21st.dev/@starc007/components/bump-chart` (G-13: a stacked bar, not
    S2's `PeriodChips`, fed by S7's period-kind reader. Forward model's chips join the one bar in
    `ForecastHeader.tsx`. YoY or QoQ follows `comparatorFor`.
 10. **T10 Jump menu (G-31).** The report header's section menu takes the navigation-menu look.
+    The file that hosts it is not confirmed. On `design/base` the "On this page"
+    navigation is in `web/src/pages/library/parts/ModuleNav.tsx` (`StageNav`, which
+    `Modules.tsx` mounts; yours) and in `report/overview/CallRow.tsx` and
+    `report/ModuleFrame.tsx` (both S2's); `ReportLibrary.tsx`, yours for the jump menu after
+    L-S2b, holds none today. Before dispatch, confirm the host file and name it in your
+    report. If it is one of S2's two, do not edit it: ask the coordinator for a Phase B
+    hand-over (after L-S2b) and wait for the answer.
 11. **T11 Change words.** Switch the lead files S2's report lists to `DeltaBadge`.
 
 Each code task: implementer, then `mx-precise` review. No `mx-adversary`.
@@ -413,4 +428,6 @@ cover or currency-share figure; the navigation-menu component's source and props
 page shows neither) and whether the cloud container can reach 21st.dev; the evidence run itself
 (its two sections are copied above; the run lives outside the repo); layout parity with the
 retained TransDigm copy (that step was dropped by the coordinator on 2026-12-01 and is not
-run); which tests pin the tracked `CP-5.md` and move with the two added sections.
+run); which tests pin the tracked `CP-5.md` and move with the two added sections; which file
+hosts the jump menu (T10: the candidates named there were read at `ad26de050`, none was
+confirmed as the host; `ModuleNav.tsx` is yours and two are S2's).

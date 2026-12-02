@@ -57,7 +57,7 @@ it("plots the valid events and lists an event whose date cannot be placed with i
   const row = within(unplaced.getByRole("row", { name: /Impossible date/ }));
   expect(row.getByText("2025-02-30")).toBeInTheDocument();
   expect(row.getByText("day")).toBeInTheDocument();
-  expect(row.getByText("2024-11-07")).toBeInTheDocument();
+  expect(row.getByText("7 Nov 2024")).toBeInTheDocument();
   expect(row.getByText("Scheduled — matures")).toBeInTheDocument();
   expect(row.getByRole("link", { name: "Source for Impossible date · Liquidity" })).toHaveAttribute(
     "href",
@@ -79,7 +79,7 @@ it("lists every event when no date can be placed and does not claim none were pu
   expect(unplaced.getByText("Impossible date")).toBeInTheDocument();
   expect(unplaced.getByText("Coupon")).toBeInTheDocument();
   expect(unplaced.getByText("Pending")).toBeInTheDocument();
-  expect(unplaced.getByText("2025-07-31")).toBeInTheDocument();
+  expect(unplaced.getByText("31 Jul 2025")).toBeInTheDocument();
   expect(unplaced.getByText("Not recorded")).toBeInTheDocument();
 });
 

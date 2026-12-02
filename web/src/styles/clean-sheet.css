@@ -46,6 +46,13 @@
   --cs-rail-narrow: 56px;
   --cs-rail-wide: 240px;
 }
+/* Accent as text (links, current item, tab underline) follows the link blue in Dark and Dim: the action
+   blue stays the primary-action background under white text (--color-action) and is too dark to read as
+   text on the dark grounds. theme.test.ts checks it. */
+:root[data-theme="dark"],
+:root[data-theme="dim"] {
+  --cs-accent: var(--color-text-link);
+}
 :where([data-density="compact"]) {
   --cs-row-h: var(--cs-row-h-compact);
 }
