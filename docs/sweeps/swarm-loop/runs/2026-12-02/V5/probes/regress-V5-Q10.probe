@@ -1,0 +1,94 @@
+"""q2mut probe: cash movement bridge validation
+
+Re-applies each hand mutation in a scratch copy under a temp dir (the repo is never touched) and
+runs the named tests there. Exits non-zero while any mutant SURVIVES (the tests still pass).
+Expected (oracle: docs/rulings/2026-11-13-cp1-deploy-v-method-and-acceptance-check.md; AGENTS.md 'quantity family, currency' (V5-F19)): every mutant is killed by a failing test.
+"""
+import pathlib, shutil, subprocess, sys, tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[7]
+TESTS = 'tests/test_balance_movement_quantity.py tests/test_cash_bridge.py tests/test_chart_series_review.py tests/test_facility_fx_undated.py tests/test_financial_adapter_pf.py tests/test_financial_reconciliation_pf.py tests/test_financial_series.py tests/test_period_order.py tests/test_period_reconciliation_pf.py tests/test_sparse_model_inputs.py tests/test_statement_extract_labels.py tests/test_statement_history_undated.py tests/test_sweep_v5_cash_bridge.py'.split()
+MUTANTS = [
+ [
+  "src/deploy_vii/cash_bridge.py",
+  "or line.line_kind != \"detail\"",
+  "or False",
+  "adjustment line need not be a detail line"
+ ],
+ [
+  "src/deploy_vii/cash_bridge.py",
+  "or key in targets",
+  "or False",
+  "adjustment may be an identity target line"
+ ],
+ [
+  "src/deploy_vii/cash_bridge.py",
+  "elif statement_dimensions(book, line).scale != book.unit:",
+  "elif False:",
+  "adjustment scale vs book unit unchecked"
+ ],
+ [
+  "src/deploy_vii/cash_bridge.py",
+  "elif statement_dimensions(book, line).kind != \"monetary\":",
+  "elif False:",
+  "adjustment quantity kind unchecked (share count accepted)"
+ ],
+ [
+  "src/deploy_vii/cash_bridge.py",
+  "or dimensions.currency != book.currency",
+  "or False",
+  "declared scope balance currency unchecked"
+ ],
+ [
+  "src/deploy_vii/cash_bridge.py",
+  "if \"restricted\" not in \" \".join(used.label.split()).lower():",
+  "if False:",
+  "declared scope balance need not be labelled restricted"
+ ],
+ [
+  "src/deploy_vii/cash_bridge.py",
+  "settled = [r for r in rows if r.value.status in {\"known\", \"conflicting\"}]",
+  "settled = [r for r in rows if r.value.status in {\"known\"}]",
+  "a conflicting scope balance ignored"
+ ],
+ [
+  "src/deploy_vii/cash_bridge.py",
+  "if bridge_id in ids or period_id in assessed:",
+  "if bridge_id in ids:",
+  "two bridges for one period accepted"
+ ]
+]
+
+def main() -> int:
+    work = pathlib.Path(tempfile.mkdtemp(prefix="v5-q2mut-"))
+    try:
+        for d in ("src", "tests"):
+            shutil.copytree(ROOT / d, work / d, ignore=shutil.ignore_patterns("__pycache__"))
+        for entry in ROOT.iterdir():  # everything else is read-only data: link it
+            if entry.name not in ("src", "tests", ".git", ".venv", "__pycache__"):
+                (work / entry.name).symlink_to(entry)
+        env = {**__import__("os").environ, "PYTHONPATH": str(work / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
+        cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-x", "-m",
+               "not live and not browser and not slow", *TESTS]
+        base = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=280)
+        print("unmutated baseline pytest exit", base.returncode)
+        if base.returncode:
+            print(base.stdout[-1500:])
+            return 2
+        survived = 0
+        for i, (rel, old, new, what) in enumerate(MUTANTS):
+            path = work / rel
+            original = path.read_text()
+            assert original.count(old) == 1, (rel, old)
+            path.write_text(original.replace(old, new))
+            run = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=280)
+            path.write_text(original)
+            status = "KILLED" if run.returncode else "SURVIVED"
+            print(f"mutant {i}: {what}\n  {rel}: {old!r} -> {new!r}\n  tests: {status} (pytest exit {run.returncode}) {run.stdout.strip().splitlines()[-1] if run.stdout.strip() else ''}")
+            survived += run.returncode == 0
+        print(f"survivors: {survived} of {len(MUTANTS)}; expected 0")
+        return 1 if survived else 0
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+sys.exit(main())
