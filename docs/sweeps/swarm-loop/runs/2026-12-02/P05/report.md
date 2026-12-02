@@ -45,3 +45,45 @@ No baseline reds; nothing registered from the baseline. Note: the section tests 
   holds 19 rows before round 3's validation, and a fourth round would put the shared 40-row cap (a stop for all kinds) at
   risk. Quality is therefore reported Blocked (row budget: its share of the 40-row cap) and, as at the round cap, only the
   validated High and Medium rows are fixed; Low and Info rows are `deferred`.
+
+### Quality: stop state Blocked (row budget, D-P05-02)
+
+- Rounds: 3 FIND rounds (4 / 3 / 4 finders; round 2 forced to K=3), 3 validators. All 7 lenses ran. Every round produced new
+  valid rows, so the kind cannot be Clean; no CONFIRM round was run (it would sit outside the row budget).
+- Counts: 37 candidates returned -> 31 register rows (P05-Q01..Q31 incl. Q01X). Valid owned: 24 (6 Medium, 17 Low, 1 Info);
+  cross-section 2 (Q01X business_context, Q31 pins); needs-decision 5 (Q07, Q09, Q10, Q29, Q30); not-a-defect 1 (Q11);
+  duplicates merged at dedupe or validation 11 (incl. J2 -> Q08). New this kind: 31 rows. Fixed: 6 (all Medium: Q12, Q19,
+  Q20, Q21, Q24, Q28). Deferred: 18 Low/Info (D-P05-02). Open High or Medium: 0.
+- Unmapped entry points: 0 (answer key, checked by mx-precise before freeze).
+- Fix rounds: Q21 and Q28 were reopened once (Medium, by the reviewers) and closed in round 2. No row reached round 3.
+- KIND_START 4b19830526e02c73bbe1356c36a07ae4ccc8f7f1; quality diff 676 lines (cap 800).
+- REGRESS on b4632125a (all commands run with no agent active):
+
+| Command | Exit | Result |
+|---|---|---|
+| all 42 probes (`regress-probes-quality.txt`) | see file | fixed rows Q12/Q19/Q20/Q21 exit 0; Q24/Q28 exit 1 only at Q12's unit refusal (fixture facts unstamped; stamped copy exits 0, per mx-adversary); the six q2-test pin probes still exit 0 (no money-path change); deferred/decision probes still exit 1 |
+| `pytest ... tests/test_cpos_launch.py` | 0 | 1140 passed, 1 skipped, 182.9 s |
+| `pytest ...` four importer files + test_method_scripts_cp3d + four `test_sweep_p05_*` | 0 | 239 passed |
+| `quality_gate.py --checks code --base 930f567…` | 0 | 0 findings, 8 files, 945 lines in scope |
+| `quality_gate.py --checks imports` | 0 | 0 findings |
+| `pytest tests/test_repo_rules.py` | 0 | 33 passed |
+| `git diff BASE...HEAD -- docs/reuse .importlinter tests/known-failures.txt pyproject.toml uv.lock web/package-lock.json` | — | empty |
+
+- Probe evidence note: Q12's strict refusal makes the Q05, Q24, Q28, Q29 and Q30 probes (hand-built CP-1 facts without
+  currency/scale) stop at the unit refusal at HEAD. Their recorded hashes are from the trees in the register; the probes
+  are frozen and were not edited.
+- Display-affecting: Q21 (every cp3c MILLIONS cell and the T3D.9 trace now written with two places, "100" -> "100.00",
+  0.425 -> "0.43"); browser/Impeccable evidence and a VERIFICATION.md fidelity entry are pending (coordinator, at merge).
+- Owner dispositions requested: Q12 (refusal on a figure path: a CP-1/CP-2G amount not in run currency millions is now
+  refused instead of composed), Q21 (number of written places for cp3c money), Q24 (period label on a copied figure).
+  Decisions: D-P05-Q07, Q09, Q10, Q29, Q30; Q28 follow-ons (same statement on two locators; aggregate plus component).
+- Cross-section for the coordinator: Q01X `src/deploy_vii/business_context.py:496` phrase guard whitespace; Q31
+  `src/deploy_workflow/owners/pins.py:519` dash look-alikes. Shared helpers this section reads (not edited): blank, cp1a,
+  cp2d, cp2g, period_basis, pins, owner_workflow, prompts/compose.
+- Ledger lines:
+  - P05-Q19 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
+  - P05-Q20 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
+  - P05-Q21 agent=mx-feature fix-rounds=2 gates-first-pass=n
+  - P05-Q24 agent=mx-feature fix-rounds=1 gates-first-pass=y
+  - P05-Q12 agent=mx-feature fix-rounds=1 gates-first-pass=y
+  - P05-Q28 agent=mx-feature fix-rounds=2 gates-first-pass=y
