@@ -19,3 +19,12 @@ Invalid rulings, round 4:
 - U03 cp8 identical field-less lines for a missing Prior Case record — invalid: documented "one defect, one issue, never de-duplicated" (cp8.py:570), mirrors readiness.citation_issues; bounded_issues counts cut lines. probe q4-ops-cp8-missing-prior-case-identical-lines.probe sha256 prefix 80b08f616dbc104e
 
 Quality find loop stopped at the round cap (round 4 had 4 new valid findings). Per contract: fix and regress validated High and Medium, then report quality Blocked (round cap). Low and Info rows stay open.
+
+| R-R1 | refactoring | Ledger reconciliation, Defects, Duplicated truth, Complexity | 4 (mx-feature) | 1 (mx-precise) | 7 raw (6 after dedupe; RR1 raised by r1-defects and by the Q02 re-review) | 3 (F34, F35; RR1 folded into Q02 as residue of its fix, no new row) | 2 | 1 (RR4) | 0 | 2 (RX1, RX2) | 0 | 2026-12-02T22:59Z | 2026-12-02T23:08Z |
+
+Round R-R1 notes:
+- Ledger reconciliation (r1-ledger): no existing ledger id covers a structural item in cp2g.py, cp2h.py or cp8.py (final-audit-sweep 2026-11-30, refactoring 2026-12-02, audit 2026-11-16-final, docs/TODO.md); the validator spot-checked both registers. Mapping: R-07 fixed (web); D-01 still present, web cp1a.tsx ~ cp2g.tsx, outside OWNED; R-08/REF-006 fixed; audit R1-002, R1-009, C4-033 outside OWNED.
+- RR1 cp8 `_without_cf` docstring and `_text` comments say "Cf" only after the Q02 round-1 fix: valid Low, recorded under Q02 (residue of its fix). probe r1-defects-without-cf-docstring.probe exit 1.
+- RR4 cp2g `_t2h7` 11 branches — invalid: under the gate limit of 12 (ruff-gate shows no PLR0912); flagged only by a private max-branches=8 config. probe r1-complexity-cp2g-t2h7-branches.probe.
+- RX1 cross-section: `_run_text_issues` / `_RUN_TEXT` byte-identical in cp2g, cp2h and cp4c (`_RUN_TEXT` also cp1c, cp1d, cp2e, cp3d); a shared helper must live outside OWNED. probe r1-dup-run-text-issues.probe exit 1.
+- RX2 cross-section: the negative-cash reason literal is duplicated in src/deploy_workflow/cpos_forecast.py (`NEGATIVE_CASH`) of cp2g `NC_NEGATIVE_CASH`; repair belongs in cpos_forecast (`NEGATIVE_CASH = cp2g.NC_NEGATIVE_CASH`); drift already pinned by tests/test_sweep_p04_cp2g_negative_cash.py. probe r1-defects-negative-cash-duplicate.probe exit 1.
