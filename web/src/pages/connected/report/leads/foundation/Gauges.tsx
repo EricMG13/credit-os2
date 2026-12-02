@@ -3,7 +3,7 @@ import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import { basisTag } from "@/utils/basisTag";
 import { temperatureMark } from "@/utils/creditColour";
 import { displayNumber } from "@/utils/displayNumber";
-import { periodLabel } from "@/utils/periodLabel";
+import { periodLabel, writtenPeriodName } from "@/utils/periodLabel";
 import { moneyCode } from "@/utils/moneyNotation";
 import { evidencePath, type OutputEntry } from "../../../publishedReport";
 import { periodPlace, latestReported } from "../../../reportView";
@@ -106,21 +106,24 @@ function gaugePlace(field: Field, latest: Point | undefined) {
 }
 
 /** A written figure as read: a ratio may carry its "x". */
-const readFigure = (written: string, ratio: boolean) =>
+export const readFigure = (written: string, ratio: boolean) =>
   readCell(
     ratio && /^[-−]?[\d,.]+\s*x$/iu.test(written.trim())
       ? written.trim().replace(/\s*x$/iu, "")
       : written,
   );
 
-/** The change badge: one year earlier on the same written basis and unit, else none (missing is never zero). */
-function gaugeChange(latest: Point, prior: Point | undefined, key: string, ratio: boolean) {
+/**
+ * The change: one year earlier on the same written basis and unit, else none (missing is never
+ * zero). The module page and Overview's strip both draw it; `key` is the surface's tone key.
+ */
+export function gaugeChange(latest: Point, prior: Point | undefined, key: string, ratio: boolean) {
   if (!prior || latest.basis.trim() !== prior.basis.trim()) return null;
   const [now, then] = [readFigure(latest.written, ratio), readFigure(prior.written, ratio)];
   if (now.kind !== "number" || then.kind !== "number") return null;
   const change = changeBetween(
-    { period: prior.period, cell: then, unit: prior.unit },
-    { period: latest.period, cell: now, unit: latest.unit },
+    { period: writtenPeriodName(prior.period), cell: then, unit: prior.unit },
+    { period: writtenPeriodName(latest.period), cell: now, unit: latest.unit },
   );
   if (change?.reading.kind !== "number" || change.sign === null) return null;
   const text = changeText(change.text, latest.unit, {
@@ -129,11 +132,7 @@ function gaugeChange(latest: Point, prior: Point | undefined, key: string, ratio
     priorValue: then.text,
   });
   if (text === null) return null;
-  return deltaBadgeProps({
-    text,
-    sign: change.sign,
-    tone: tone(key, change.text, now.text, then.text),
-  });
+  return { text, sign: change.sign, tone: tone(key, change.text, now.text, then.text) };
 }
 
 /** The same written net-leverage field used in Financial foundation's gauge. */
@@ -192,6 +191,8 @@ export function foundationGaugeGaps(entry: OutputEntry) {
   });
 }
 
+const badgeOf = (change: ReturnType<typeof gaugeChange>) => change && deltaBadgeProps(change);
+
 export function foundationGauges(lead: LeadProps) {
   const selected = FIELDS.map((field) => {
     const { latest, prior } = gaugePair(lead.entry, field);
@@ -218,7 +219,9 @@ export function foundationGauges(lead: LeadProps) {
               period={latest ? periodLabel(latest.period) : ""}
               basis={(latest && basisTag(latest.basis)) || null}
               delta={
-                latest && place !== null ? gaugeChange(latest, prior, field.change, ratio) : null
+                latest && place !== null
+                  ? badgeOf(gaugeChange(latest, prior, field.change, ratio))
+                  : null
               }
               temperature={temperature && ratio ? temperatureMark(temperature, place) : null}
               source={

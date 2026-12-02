@@ -4,9 +4,12 @@ import { moneyCode } from "@/utils/moneyNotation";
 import { blocked, type OutputEntry } from "../../publishedReport";
 import type { GapReaderRow } from "../gapReader";
 import type { ReportView } from "../../reportView";
-import { changeSign, changeText, exactDifference, tone } from "../../signal";
-import { foundationGaugeGaps, foundationGaugeReading } from "../leads/foundation/Gauges";
-import { readCell } from "../leads/kit/numbers";
+import {
+  foundationGaugeGaps,
+  foundationGaugeReading,
+  gaugeChange,
+  readFigure,
+} from "../leads/foundation/Gauges";
 import { figureSource } from "./figureData";
 import { basisNoteList } from "./notes";
 import { entryOf, type Point } from "./read";
@@ -20,8 +23,8 @@ const DIRECTION = {
   undrawn: "undrawn",
 } as const;
 
-const figureOf = (written: string) => {
-  const read = readCell(written);
+const figureOf = (written: string, ratio: boolean) => {
+  const read = readFigure(written, ratio);
   return read.kind === "number" ? read.text : null;
 };
 
@@ -48,7 +51,8 @@ export function overviewCreditReading(view: ReportView, metric: keyof typeof DIR
   });
   const { unit } = latest;
   const now = point(latest, read.place);
-  const prior = before?.unit === unit ? point(before, figureOf(before.written)) : undefined;
+  const prior =
+    before?.unit === unit ? point(before, figureOf(before.written, read.ratio)) : undefined;
   return {
     entry,
     line: latest.line,
@@ -56,31 +60,14 @@ export function overviewCreditReading(view: ReportView, metric: keyof typeof DIR
     latest: now,
     prior,
     gap: read.reason,
-    change: yearChange(now, prior, unit, DIRECTION[metric]),
+    change:
+      now.figure === null
+        ? undefined
+        : (gaugeChange(latest, before, DIRECTION[metric], read.ratio) ?? undefined),
     comparisonNote:
       now.figure !== null && prior && (now.basis ?? "").trim() !== (prior.basis ?? "").trim()
         ? "The written bases differ. No movement is drawn."
         : undefined,
-  };
-}
-
-function yearChange(latest: Point, prior: Point | undefined, unit: string, direction: string) {
-  if (latest.figure === null || !prior || prior.figure === null) return undefined;
-  if ((latest.basis ?? "").trim() !== (prior.basis ?? "").trim()) return undefined;
-  const difference = exactDifference(latest.figure, prior.figure);
-  if (difference === null) return undefined;
-  const text = changeText(difference, unit, {
-    priorPeriod: prior.period,
-    currentPeriod: latest.period,
-    priorValue: prior.figure,
-  });
-  if (text === null) return undefined;
-  const sign = changeSign(difference);
-  if (sign === null) return undefined;
-  return {
-    text,
-    sign: sign === 0 ? (0 as const) : sign > 0 ? (1 as const) : (-1 as const),
-    tone: tone(direction, difference, latest.figure, prior.figure),
   };
 }
 
