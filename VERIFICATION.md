@@ -4,6 +4,22 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill L-S2e: S2's Lows, C-S2-Q5 help descriptions and C-S5-RH row heights (`21debe23b`)
+
+`design/base` `1a626f20b` → `21debe23b`. S2 (8, picked in S2's order): `0e484d8b` (an empty Tile label draws no
+`aria-label`), `11c1d879` and `e6cb003d` (the pinned-focus correction window ends on the user's own wheel, pointer or
+touch; comment), C-S2-Q5 (`2e199d90` controller key amendment in its own commit: a sortable helped heading's description is
+"sortable column " then the help, exact; `bc362ee2`; `54cca28c` review High fixed, a note had landed as header-row text),
+C-S5-RH (`bd787778` test first: body-cell padding per `rowHeight`, 40 none, 36 `py-0.5`, 32 `py-1`; `559e2fab`). Each
+landed commit's patch id equals S2's; the tree equals S2's own replay on `1a626f20b` (`9db8680d6`). S2's measured rows in
+Chromium with the built CSS: 36 with a ~32 px control 40 → 36, others unchanged; no `rowHeight` caller on `design/base`
+(Library and Coverage pick it up at L-S5b and L-S6b, each measured there). Gates: `npm --prefix web run gates` 0 (866
+files, 12,239 tests, 10 todo); `audit`, `unused`, `duplication`, `build`, `test:scripts`, `test:file:gates` 0;
+`proof:connected` 0 (Chrome and Edge); quality gate `--base 1a626f20b` 0; Fallow 0; gitleaks 0; repo rules 0; `compare_1_9` 0.
+
+- S2-Lows (Tile label, wheel window, comment): agent and rounds unrecorded in S2's report. S2-Q5: agent=mx-feature fix-rounds=1 gates-first-pass=n (review High). S2-RH (C-S5-RH): agent=mx-feature fix-rounds=0 gates-first-pass=y.
+- Not verified: no page on `design/base` sets `rowHeight`, so no rendered change here; S6's `GridView` 32 px row (S6 measures before L-S6b); CI until written.
+
 ## 2026-12-02 — Design grill L-S3b: module layouts, chart tables in Evidence › Audit; T21 proof follows them (`03bfb90b4`)
 
 `design/base` `5b2bee6ab` → `05e113444` (S3, 110 commits and a reconcile) → `03bfb90b4` (T21). S3's commits on
@@ -889,13 +905,6 @@ Owner: "Yes, land as one batch". Reviews ran on Opus (`opus55-reviewer`) in plac
 - Presentation fidelity covered synthetic Forecast Path, Cash and Breaks at 1024 × 900 and 1440 × 900. The candidate preserved width floors, fractional rounding, fallback and positive-width retention. The FY2026E table showed 1.23x, 1.80x and 500. Independent Impeccable review checked chart/table switching and the source drawer. The paired detector replay found identical results on distinct clean served builds. Chrome and Edge passed the offline connected journey, with zero non-loopback page requests.
 - Independent whole-branch review was CLEAN (H0/M0/L0). Private browser artifacts are `run-cY9IFx` and `run-h9ln2t`. [Sweep evidence and limits](docs/sweeps/final-audit-sweep/runs/2026-11-30/report.md).
 
-## 2026-11-30 — Administration addendum to PR 226
-
-- Starting PR head `18b364b52`, target base `7ec20130b`. Local Chrome with stand-in identities exercised re-enable, fresh sign-in with the original role, analyst-name validation and the saved name in issuer run setup. Read-only and local device roles were checked against the screen controls and service permissions.
-- Two pending proposals remained actionable with 201 approved sources. Resolving both yielded zero. Service failure showed the count as unavailable. The UI distinguishes the monthly Signal AI cap from the issuer’s per-run spending cap. Confidence review reproduced and repaired a stale pending count after Back navigation.
-- Independent review reproduced two stale decisions in the pending queue. A second Admin could overwrite a completed decision, and a removed proposal’s identifier could be assigned to a new source. The repair binds each decision to the reviewed version of a still-pending proposal.
-- Desktop and portrait fidelity checks covered the Administration links, account directory, name dialog and pending proposals. The narrow directory repeats the account name alongside its actions. The private D-06 ledger retains the browser captures and final candidate identity. The scope is offline and stand-in Microsoft sign-in.
-
 ## 2026-11-30 — Connected app access and Help
 
 - Base `7ec20130b`. Eleven local browser journeys exercised first-visit registration guidance, account-menu promotion from Reader to Analyst, Analyst summary and spending cap, local Admin access to Signal Accounts, unsigned workspace settings, and Help in both app shells. A synthetic preview issuer supported opening its source drawer, Evidence page and Deliverables. No paid run or office tenant was used.
@@ -915,24 +924,6 @@ Owner: "Yes, land as one batch". Reviews ran on Opus (`opus55-reviewer`) in plac
 - Public and private reviews distinguish Copilot model input from external research. Removing the research module retains the model disclosure. A fixture seat reached the USD 30 confirmation and Cancel returned to the review with zero paid submit requests.
 - No-cost Chrome journeys use fresh local Northbridge proof roots. Lite remains reviewable and leaves the run registry empty. Full and the documented Structural priority Custom case reach finished Activity and the published report using canned model replies. Server checks on sealed inputs cover direct submission as well as the browser controls.
 - The render review identified an ambiguous compact cap beside no-cost Submit. The compact synthetic summary now labels that figure as the paid-run cap. Purpose cards keep the module count and eligibility as separate labels. The launcher scope has targeted name, portfolio, seat, disclosure and synthetic admission tests. The changed-code quality gate passed. Exact tested candidate, browser evidence and independent critique disposition are recorded with the PR and coordinator run `launcher-ux-1130`. Verification uses offline or synthetic cases and includes no paid provider execution.
-
-## 2026-11-29 — Weaker Modules PR 2: CP-DR Valuation Peer Pack (`TDR.6`/`TDR.7`) & `CP-1C` Dual-EV / Comparability Guards
-
-- Base `origin/main` (`b7148c7b0`), branch `feat/weaker-modules-pr2-valuation` (ledger run `weaker-modules-pr1a-2026-11-29-r2`: `task-2-1` and `task-2-2` settled & accepted; `docs/reuse/selected-methods/`, `src/deploy_workflow/method_scripts_cp3_ev.py` [deferred to PR 3 Task 3.2], `src/deploy_workflow/research/peers.py`, `src/deploy_workflow/owners/cp1c.py`, `web_allowlist.json`, `pyproject.toml`, `uv.lock`, and `web/` untouched).
-- **Task 2.1 (`weblookup.py`, `cpos_launch_prompts.py`, `cpos_launch.py`):**
-  - Expanded `_TDR6_ROW` from 5 to 9 operands (`revenue`, `ebitda`, `debt`, `interest`, `ffo`, `cash`, `market_cap`, `enterprise_value`, `ev_ebitda`) with explicit `_GAP_VALUE` handling (never coerced to `0`) and numeric-boundary quote checks.
-  - Added linear-time `TDR.7` precedent/completed M&A row detection and validation (`_Handoff._scan_rows`, `_unwrap_line`, `_next_tdr7_scope`, `_tdr7_row_issues`, `_tdr7_tier_issues`, `_tdr7_figure_issues`, `_figure_in_quote`, `_tdr7_none_placeholder`) covering fences, HTML comments, `<!-- table-id: ... -->` / descriptive heading / `txn_id` headers, unfetched URLs, 1-hop `TDR.2` citations, post-cutoff (`later-event`) rejection, weakest-link `trust_tier` verification against `Retained.trust_tier` (`tier1_primary`/`tier2_open`, no gap bypass), verbatim quotes, and multiple-stem unit guards.
-  - Extended pre-`METHOD_MARK` `PEER_PACK_BLOCK` (+475 chars) and `PEER_READER_BLOCK` (+42 chars) with the 4 valuation operands and `TDR.7` schema while preserving all existing assertions; added `CPDR_PRIVATE_PEERS_BLOCK` wired when `peer_pack and case_kind == "private"` so private runs automatically include precedent-M&A discovery alongside public peers.
-- **Task 2.2 (`method_scripts_cp1c.py`):**
-  - Scoped `_series`, `T4.6`, and `T4.10` by benchmark register (`T4.8` Public Trading vs `T4.9` Precedent M&A), normalized `EV/Rev` & `TV/Rev` shorthands, em/en-dash pool labels (`—`/`–`), and `T4.9` `TV/*` ↔ `EV/*` aliases, filtered `units` via `_is_missing` (so private-borrower `Not calculable`/`Not applicable` rows do not poison `T4.6` units), resolved single usable tables when a counterpart is empty/`none`, and refused blended or unlabelled pooled `T4.6`/`T4.10` rows (`contradicted`) without breaking single-table handoffs.
-  - Added pure component cross-checks (`ev_identity_outcome` for `EV = market_cap + debt - cash` and `ev_multiple_outcome` for `EV / EBITDA` with exact 4-corner rounding slack and `Not Calculable` for non-positive EBITDA) across `T4.8`/`T4.9`, `T4.3`–`T4.5`, and `upstream["CP-DR"]` `TDR.6` (strict currency & scale compatibility, embedded-unit conflict guard, unit-suffixed header matching, missing figures never coerced to `0`).
-  - Enforced comparability contradictions (`T4.2` incl. 6-column canonical, `T4.5`, `T4.8`, `T4.9`, plus `TDR.5` and cross-table borrower fallback) refusing unqualified `Comparable` on IFRS 16 vs US GAAP, Adjusted vs Reported EBITDA (guarding `IFRS 16 Adjusted EBITDA`, `Adjusted EBITDA (IFRS 16)`, `AP\d+ (...)` labels, `Adj Int Coverage`, `as reported`, `Non-U.S. GAAP`, `Non-IFRS`/`Pre-IFRS 16`), and >6-calendar-month peer lag vs `CP-1` LTM/historical `Period` end (`_cp1_period_end` verified on real `CP-1` `### T4.2` fixtures, skipping forecast rows); enforced deal-scoped Tier-2 disclosure for press-reported/`tier2_open` `T4.9` deals. Extended `CP1C_NOTE` (+341 chars) and updated `INSTRUCTION_BUDGET["lite_credit_assessment"]` by exact `+858` chars (`687_407` → `688_265`; all 10 other ceilings unchanged).
-- **Verification Scope (offline gates + authorized single-module live trial):**
-  - Post-rebase gates: `uv run python tools/quality_gate.py --base origin/main` → exit 0 (`0 finding(s)`); `uv run lint-imports` → exit 0 (`5 kept, 0 broken`); `bash tools/gitleaks_tracked.sh` & `BASE=main bash tools/gitleaks_pr_history.sh` → exit 0 (`no leaks found`); targeted pytest + Hypothesis property tests (`test_cpdr_peer_pack_valuation.py`, `test_method_scripts_cp1c.py`, `test_method_scripts_rest.py`, `test_method_scripts.py`, `test_cpos_register_scope.py`, `test_web_lookup_tools.py`, `test_cpdr_two_pass.py`, `test_repo_rules.py`, `test_quality_gate.py`, `test_cpos_launch.py`) → exit 0.
-  - Mutation testing (`mutmut 3.8.1` offline in `/tmp`, `--max-children 4`): `weblookup.py` `TDR.7` functions `163/207` killed (78.7%, `_figure_in_quote` 30/32); `method_scripts_cp1c.py` core functions `198/260` killed (76.2%, `_lags_over_six_months` 23/25 = 92%, `_benchmark_source` 24/25 = 96%, `_accounting_basis` 31/33 = 94%).
-  - Authorized single-module live trial (temp bundles under `/tmp/cos-live-single-modules-pr2/`, total USD 2.35 / USD 20 cap, GPT `sol-medium`): `CP-1C` (`dual-ev-cp1c`, USD 0.27) accepted on Write 1 with 9/9 `T4.6` dual-EV checks and 8/8 `T4.8` EV/multiple checks verifying `agreed` after the em-dash/`_is_missing` fixes; private `CP-DR` (`private-cpdr`, USD 0.68) fetched live SEC filings with zero private leaks and self-repaired 2 `TDR.7` quote issues on Write 2 (`0` issues).
-  - Reviews & tournaments: Task 2.1 & 2.2 `mx-precise` PASS (`0H/0M/0L/0I`); post-edit `rewrite-tournament` (S1 kept incumbent; S2 adopted Challenger A); branch `confidence-review` (11 PR 2 defects fixed); whole-branch `mx-architect` `adversarial-reviewer` scoped re-review **PASS (`0H/0M/0L/0I`)**; live-found `_base_metric`/`_is_missing` fixes scoped `mx-precise` **PASS (`0H/0M/0L/0I`)**.
-- Not verified: full weekly pytest suite and deselected `runs_end_to_end` / `CPOS_RETAINED_DIRECT_RUN` tests; `CP-3` `method_scripts_cp3_ev.py` dual-EV `T4.10` consumption (PR 3 Task 3.2); live Claude `opus-medium` runs (`ANTHROPIC_API_KEY` returned HTTP 401 `invalid x-api-key`) and full end-to-end Copilot runs (post-PR-4b Ruling R3).
 
 ## 2026-11-30 — Desktop polish for the synthetic demo on port 8777
 
