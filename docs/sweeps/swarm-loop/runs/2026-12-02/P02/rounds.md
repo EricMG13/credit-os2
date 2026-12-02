@@ -17,3 +17,8 @@ and launch tests green; gates code/imports 0. No CONFIRM round (kind stopped at 
 
 | refactoring | 1 | Ledger reconciliation, Defects, Duplicated truth, Dead and unreachable | 4 finders returned; 8 raw (ledger 0 open; rd 2, dt 3, dd 2); 6 after dedupe (rd+dt named-operands merged into R-03) | 4 (R-01, R-02, R-03, R-05) | 4 | 0 | 1 | 0 (R-02 fix is cross-section, row valid) | 2 (R-04, R-06) | 22:13Z | 22:25Z | 4 mx-feature finders, 1 mx-precise validator |
 | refactoring | 2 | Complexity, Boundaries | 2 finders returned; 7 raw (cx 2, bd 5); 7 after dedupe | 1 (R-10) | 1 | 0 | 1 (R-08 → R-02) | 3 (R-11, R-12, R-13) | 2 (R-07, R-09) | 22:13Z | 22:26Z | 2 mx-feature finders, 1 mx-precise validator |
+| refactoring | 3 | Defects, Duplicated truth, Dead and unreachable (never consecutive with round 2; Ledger not rerun: no open ledger item) | 3 finders returned; 3 raw (rd3 0, dt3 2, dd3 1); 3 after dedupe | 0 | 0 | 3 (R-14, R-15, R-16) | 0 | 0 | 0 | 22:29Z | 22:40Z | 3 mx-feature finders, 1 mx-precise validator |
+
+Refactoring find loop stopped after round 3: new = 0 and every lens (Ledger reconciliation, Defects, Duplicated truth, Dead and
+unreachable, Complexity, Boundaries) has run. FIX: R-03 (Medium) first; Low batch R-01, R-05, R-10. Decision rows R-04, R-06, R-07, R-09;
+deferred cross-section R-02, R-08, R-11, R-12, R-13.
