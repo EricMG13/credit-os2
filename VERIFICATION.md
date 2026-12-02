@@ -4,6 +4,76 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill L-S7b (CP-1 capital structure, period columns, cash ladder steps) with S3-T15 (ladder first level)
+
+`design/base` `7d463e6c0` → `366cf40d7`. S7 (17): `8e34118d9`..`7b8bdbdd7` (S7's files tree-equal to `7b8bdbdd7`); then
+S3-T15 (7): `0039d8b68`..`eef84c81d` (tree-equal to `design/s3-ladder-label` `154f72604`), landed together so the
+first level is never drawn "EBITDA (Adjusted)" for a Reported value (C-S3-1). No conflicts. Answer keys: key
+files changed only by key commits or by S7's controller, each amendment marked (C-R19, C-S7-9); implementer
+commits moved existing expectations only with `# O-9`, `# G-28`, `# G-29` markers; S3's fix commits changed
+its test file by format and lint only. C-D3-3 drawing: one fixed EBITDA row with `basisTag` words when bases
+differ. S7 fidelity: every new ladder figure equals its CP-1 cell. Gates on `366cf40d7`: Python (proof launcher,
+capital structure, period columns, cpos launch and tables, credit screening, method scripts, coverage_typed,
+repo rules and every test reading `proof/handoffs`) 2,234 passed, 1 skipped; `npm --prefix web run gates`
+11,590 of 11,591 (the one failure `ReportLibrary.design.test.tsx`, load-sensitive, 23 passed alone) and every
+step after `test` 0; `proof:connected` 0 (Chrome and Edge, this Mac); quality gate `--base 7d463e6c0` 0
+(18 files, 1,389 lines); `--checks security` 0; `lint-imports` 0; Fallow 0; gitleaks 0.
+
+- S7-T3b: agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/unverified effort=low/unverified wall=1m cost=subscription.
+- S7-T5 cash ladder steps, capital-structure reader: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=60m cost=subscription.
+- S7-T6 CP-1 capital structure (O-9, C-R19): agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=27m+unverified cost=subscription.
+- S7-T7 CP-1B/CP-2G period columns (G-28): agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=14m cost=subscription.
+- S3-T15 ladder first level (C-S3-1, revised C-D3-3): agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=9m cost=subscription (the C-D3-3 revision followed a coordinator ruling, not a finding).
+- Not verified: render check by the coordinator (S7's and S3's runs only, three themes, 0); the basis-tagged cells left-align until S2's `LeadFrame` `NUMERIC` fix; CI until written.
+
+## 2026-12-02 — Design grill: `origin/main` merge (#317) into `design/base` (`f7b2655a9`)
+
+`origin/main` `0d7d1d869` (#317: the screens evaluator survives errors, one traceback per outage, Signal
+names, market-outage screens; `react_frontend/coverage.py`, `screens.py`, new `failure_streak.py`,
+`signal/live/libraryBridge.tsx`) merged with a merge commit; one conflict, `VERIFICATION.md` (both kept).
+Gates on `f7b2655a9`: `npm --prefix web run gates` 0 (11,564 tests); `proof:connected` 0 (Chrome and Edge,
+this Mac); affected Python (failure streaks, screens membership, react coverage, coverage_typed, repo
+rules) 165 passed; quality gate `--base 5a21755a8` 0; `--checks security` 0; `lint-imports` 0; gitleaks 0.
+
+- Not verified: CI on the merge until written.
+
+## 2026-12-02 — Design grill: S4's bandit B405 fix landed ahead of L-S4b1 (`5ab035dd4`)
+
+`design/base` `261b58e6c` → `5ab035dd4`, cherry-pick of S4 `7fcc1c357`: `rv_book.py` catches `SyntaxError`
+(xml's `ParseError` subclasses it) instead of importing `xml`, so #313's bandit ratchet passes without
+raising the baseline; tests: a not-well-formed sheet still raises `MarketFileError`, and an AST check that
+`rv_book.py` imports nothing from `xml`. Gates: `tests/test_rv_book.py` 67 passed; `quality_gate.py --checks
+security` 0; quality gate `--base 261b58e6c` 0; gitleaks 0. Scoped review (`mx-feature`): PASS, no findings.
+
+- S4 B405 fix: agent=S4's controller (implementer per S4's ledger) fix-rounds=0 gates-first-pass=y; review agent=mx-feature PASS.
+- Not verified: the helpers `portfolio_export` imports (`xlsx_content`, `csv_text`, `rv_quotes`) were not read for other `SyntaxError` sources; CI result until written.
+
+## 2026-12-02 — Design grill D-4: end-batch docs items needing no further landing (`68e2a7dc3`)
+
+Spec and `02` (identical where quoted; `compare_1_9.py` identical, 468 lines each): §1.5 Recommendation row
+names §1.9.5's set (D-1b); C-R17 in §1.7.7; C-R18 and C-D4-3 in §4 Financial foundation; §3.2 item 6 names
+CP-2G's FY-only columns (C-D4-1); the §4 Forward credit model header example reads `<base>A | FY25E | …`
+(C-D4-2). C-R14 and C-R15 were already recorded (D-2e, D-2f). `01` records D-4 and C-D4-1 to C-D4-4; `03` §11
+no longer lists D-1b. `test_repo_rules.py` 32 passed. C-R13's final values wait for L-S2a.
+
+- D-4/D-4b docs: agent=mx-architect fix-rounds=0 gates-first-pass=y model=opus/claude-opus-5-5 (Fable limited until 07:00) effort=xhigh/unverified cost=subscription.
+- Not verified: the batched docs review (end); "vs LTM" examples in §1.2, §1.7.1 and §4 are inert for CP-2G under C-D4-1 and left as written; Markdown rendering.
+
+## 2026-12-02 — Design grill D-3: rulings since D-2f recorded (docs only)
+
+`01`, `02`, `03` and the spec record every coordinator ruling made since D-2f and the owner's T8 round-4
+ruling: C-R13 to C-R19, C-S7-6 to C-S7-9, C-S3-1, the S1/S3/S4/S5/S6 session rulings, the landing checklist
+additions, and the rulings on D-3's own contradiction checks (C-D3-1 to C-D3-8, C-D3b-1 to C-D3b-4: Next
+event sortable by the owner's G-19; the ladder's first level one fixed row with basis word tags; an unreadable
+desk keeps last good data with §6.2's stale mark; additive §1.9 amendments under the owner's /goal, reported
+to the owner). §1.9.8 gains `DataTable`'s optional `rowCount` and `rowIndex(row)` (S5 Q12), identical in `02`
+and the spec (`compare_1_9.py`: identical, 468 lines each). `03` §4/§6: L-S4b1 without T8, L-S4b1-T8 held
+for the owner, L-S7b lands with S3-T15; §5 adds the later routings; §11 lists the owner's open T8 findings.
+`test_repo_rules.py` 32 passed. No session branch edits these four files.
+
+- D-3/D-3b/D-3c docs passes: agent=mx-architect fix-rounds=0 gates-first-pass=y model=opus/claude-opus-5-5 (Fable limited until 07:00, owner routing 2026-12-01) effort=xhigh/unverified cost=subscription.
+- Not verified: the batched docs review (`mx-feature`) runs with the end-batch docs pass; Markdown rendering.
+
 ## 2026-12-02 — Design grill L-S1c (token pass on unowned files, rail home link, class coverage in CI)
 
 `design/base` `41ed2788a` → `a965e8c0f`. `design/s1-foundation` `87f362da0`, `77f9f9de3`, `ece067ed6`, `b3472cbde`,
@@ -212,6 +282,21 @@ unverified; cost: subscription. Gate: `tests/test_repo_rules.py` exit 0 each rou
 - S0-T4 batched `mx-feature` docs review (0 High, 3 Medium, 9 Low) fixed: agent=mx-architect fix-rounds=1 gates-first-pass=y.
 - `AGENTS.md` delivery exception: Coverage's market-file clause replaced by the RV book, BICS mapping and OpenFIGI wording the owner approved (2026-12-01), other permissions kept; applied by the lead coordinator.
 - Not verified: Markdown rendering; spec contracts against code; cloud `/goal`; 21st.dev from the cloud (refused by the container's network policy, S1).
+## 2026-12-02 — #316 owner items: evaluator survives, one traceback per outage, Signal names, market outage (`claude/owner-items-316`)
+
+Offline from main `f3512ed08`; no provider ran; USD 0. Owner (via the PR manager): fix #316's three owner items, then the market-store outage, in one PR; each fix starts with a test that fails for the reported cause. Coordinator rulings OI-1–OI-16 in the plan: the Signal fix makes the page read names the way the store does (no reply change); a failed pass keeps no fingerprint; one failure streak per screen; skip lines once per screen and reason, WARNING only for an unreadable market store.
+
+- T-A evaluator logs and survives any error; one screen's failure no longer stops the others: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+- T-B one market and one news store traceback per failure streak, held on the desk: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+- T-C Signal page normalises issuer names as the Signal store does: agent=mx-feature fix-rounds=0 gates-first-pass=y.
+- T-D screens keep running through a market-store outage; market screens skipped with a stated reason: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+- Branch fix round (no false recovery for an unevaluated screen; two tournament rewrites): agent=mx-feature fix-rounds=1 gates-first-pass=y.
+- Skip-memory tests: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
+
+Gates: at `d6dff9ac7` lint, typecheck, unused, format, duplication, build, proof:connected and the quality gate exit 0; full Vitest 11,284 of 11,285 (one report-page test failed under load and passes alone; no web file of that page changed). At `bd100dea8` pytest 2,466 passed and the quality gate exit 0. Pre-merge (mx-architect on opus at xhigh, Fable limited) at `893be6d7e`: PASS. Fidelity: Signal in Playwright Chromium at 1440, 1280 and 1024 on a disposable store holding "Acme 2" linked and "Acme ２" unlinked: the linked name shows its Library card on five surfaces, the unlinked one none; main shows the defect on all five; no console errors. Log volume: one persistent market-store failure gives 2 tracebacks per outage against 121 an hour on main. Owner items: a Signal-store outage still halts every screen (mirror of T-D); a market store that breaks between the evaluator's read and its build delays one notification up to an hour (also on main).
+
+Not verified: a live server with a real failing store (outages simulated); browsers other than Chromium; thread interleavings beyond the reviewers' probes.
+
 ## 2026-12-02 — Redo batch: post-merge Lows and Infos (`claude/redo-low-batch`)
 
 Offline from main `4b1c2c2e7`, main `44fd6f19b` merged; no provider ran; USD 0. Owner: "Checkpoint done, start"; "Park C8.e.I2, keep D-10 as is". Coordinator rulings in the batch brief: C8.a, q03 and the header's wheel and programmatic-focus paths go to the owner; the empty Trend slot, A4.7, C8.c and C8.e.I4 are WONTFIX; the evaluator's unchanged-set skip was reverted (LOW-2: a transient market error lost the next notification); a Signal name whose Library links disagree stays unlinked (T1-1).
@@ -780,84 +865,6 @@ Browser evidence covers the working tree of `feat/clean-sheet-all-screens`, base
   - Reviews: `mx-advisor` plan critique (4 findings applied), `mx-precise` PASS on Tasks A & B, `mx-adversary` security audit PASS (`H=0/M=0`), branch `confidence-review` & post-edit `rewrite-tournament` (incumbent held), whole-branch `mx-architect` `adversarial-reviewer` (M1/M2/L1/L2 fixed across 2 rounds with TDD & probes exiting 0; final scoped re-review **PASS `H=0/M=0/L=0/I=1`**).
 - Not verified: Windows work-PC native runtime (`pypdfium2==5.15.2` Windows wheel, Tesseract 5.5.0, Poppler); full weekly Python suite and `@pytest.mark.live`/`@pytest.mark.browser` tests; `tests/test_cpos_launch.py:4257` (`CPOS_RETAINED_DIRECT_RUN` unset); live Chrome rendering of a `.pptx` upload beyond Vitest/jsdom and `proof:connected` synthetic workflow; standalone `bandit`/`pip-audit` CLIs locally; GitHub Actions runner execution prior to PR push.
 
-## 2026-11-28 — Institutional voice, prose/fidelity checks, calc verifier, and host-session provenance
-
-- Base `origin/main` (`959b3232c`), branch `swarm_tone_analysis_reports` (owner approval 2026-11-28, items 1–4; offline only — no paid provider calls, no swarm run, `docs/reuse/selected-methods/` untouched).
-- **Slice 1 (ruling + `prose_checks.py`):** Recorded `docs/rulings/2026-11-28-institutional-voice-and-prose-checks.md` (cross-referenced from `2026-11-11-reader-and-issuer-report.md`). Extended Check 8 (eighth-point 3-decimal coupons `6.375%` only with `%`, `mm` currency scale, enumerated operational units), Fidelity Check (scale-equivalent shorthand `$29.5bn` against held millions/table headers and coarser 1-decimal display rounding in reader passages only; `key_figures_issues` stays exact; non-zero never rounds to zero; non-value columns & years/dates/refs excluded from scale inference; unary minus before currency handled in `_is_amount_alone`), and Check 11 (bans legacy textbook headings `Porter's Five Forces`, `PEST`/`PESTEL`/`PESTLE`, `SWOT`, `Overall credit view` under `## Findings`).
-- **Slice 2 (pre-`METHOD_MARK` prompts):** Updated `PROSE_PASSAGES`, `_VOICE_HEAD`, `CP0_BLOCK`, and `CP6A_BLOCK` and added `CP2_PROSE_SCOPE_BLOCK` (folds Steps 5A–5B substance into `Key findings`, `Business and operating leverage`, `T2.10`; bans 5A–5C/Step 13 headings) and `CP3_DESK_VIEW_BLOCK` (Conditional Desk View) strictly before `METHOD_MARK`. Recomputed `CP4_DEEP_EXECUTED_SHA256_AT_39F1803` and updated 3 exceeded `INSTRUCTION_BUDGET` ceilings (`earnings_update`, `lite_credit_assessment`, `short_snapshot`) to exact measured totals.
-- **Slice 3A (`calc_checks.py` + `.importlinter`):** Added pure stdlib (`ast` + `Decimal`, zero `eval()`) `## Calculations` arithmetic verifier in `.importlinter` layer 5 wired into `cpos_launch.checker()`. Validated read-only across all 8 in-repo fixtures (0 issues) and 752 real swarm handoffs (0 crashes, 0 false positives on descriptive/chained rows, real sum/rounding/zero-truncation errors caught).
-- **Slice 3B (host-session provenance):** Exposed fail-closed `run_execution_mode` in `library_index.py`, propagated `executionMode="host-session"` only for host-session runs in `update_library.py` (keeping `/connected/library` and live/synthetic snapshots byte-identical), and rendered `"Host session · no independent QA"` in `FactChips` (`ReportLibrary.tsx`) and printed purpose report `qualifiers` (`export/reportExport.tsx`) using `DESIGN.md` warning tokens (`#9A3412` on `#FFF7ED` / `#FED7AA`).
-- **Verification & Fidelity Scope (offline candidate build, zero paid calls):**
-  - `uv run python tools/quality_gate.py --base origin/main` → exit 0 (`0 findings`, import contracts clean).
-  - Targeted Python suites: `test_prose_checks.py`, `test_citation_chips_and_fidelity.py`, `test_calc_checks.py` (539 passed after confidence-review fixes), `test_cpos_launch.py` (1,126 passed, 1 skipped), `test_cpos_register_scope.py`, `test_quality_gate.py`, `test_library_index.py`, `test_methodology_selection.py`, `test_repo_rules.py`, `test_cp2_scorecard.py`, `test_react_publication.py`, `test_react_frontend.py`, `test_react_performance.py`, `test_react_runtime_identity.py` (all exit 0).
-  - Web gates: `eslint --max-warnings=0`, `prettier --check`, `tsc --noEmit`, `knip`, `duplication`, `npm run build`, `node --test "scripts/*.test.mjs"` (84/84), Vitest (6 files, 171 passed), `fallow@3.8.1 dead-code --root web --no-cache` (0 issues).
-  - Real-browser proof (candidate build on isolated `/tmp/cos-host-proof` fixture with `host-session-run` + `live-control-run`): `browser` subagent verified visible warning chip on `#overview` and `#deliverables` and absence on `live-control-run` across `1440×900`, `1280×800`, `1024×768` (0 console/network errors); `docs/design/preview/check-render.cjs --widths 1440,1280,1024` exited 0 (`9/9 ok`, `no failures`); visual inspection & Impeccable critique clean.
-  - Reviews: `mx-advisor` plan critique (4H/4M/2L all ruled), per-slice `mx-precise` reviews (all PASS `H=0/M=0/L=0`), branch `confidence-review` (3 confirmed edge bugs patched with TDD), post-edit `rewrite-tournament` (incumbent held), whole-branch `mx-architect` `adversarial-reviewer` (initial `H=0/M=2/L=4/I=2`: ReDoS, unary-sign double-negation, `_is_note_on` minus-currency, and `DecimalException` comments fixed with TDD; scoped re-review **PASS `H=0/M=0/L=0/I=0`**).
-- Not verified: live paid LLM runs or EDGAR swarm pass against the updated prompts (explicitly excluded); `test_credit_screening_pathway.py` pre-existing byte-pin drift on `origin/main`; full weekly pytest/Vitest suites; standalone `complexipy` CLI (not installed; McCabe `C901 <= 15` checked via `tools/quality_gate.py`); cross-checking `completion["module_execution"]` against `live/calls.jsonl`.
-
-## 2026-11-28 — Outstanding slices integration (D-06, D-07, D-08, D-09, D-09a, D-150-CI)
-
-- PR #150 (`2fd2b9a3`) and PR #184 (`fa3301cb2`, Gemini settings, static frontend retirement, React
-  Fallow cleanup) passed 4/4 GitHub CI checks and merged into `main`.
-- Office HTTPS proxy (`e0df02b1` / D-06), hosted Signal logging (`7e79650c`), reporting-currency
-  Chrome proof (`0a540159`, adapted after static frontend retirement), Copilot Opus `2.39`
-  bytes/token + reader overrun recording (`c596d2f2` / D-08 & D-09a Option 1 keeping `1x` holds),
-  per-run Sector RV Bloomberg refresh adapter (`08e23c23` / D-07), and docs reconciliation
-  (`fdb7f382`) integrated cleanly on `main` (`f42427ae`, after #186).
-- Combined verification (zero paid calls): `tools/quality_gate.py` 0 findings, `gitleaks_tracked.sh`
-  0 leaks, 2,471+ targeted pytest passed (incl. 5/5 Chrome GBP/CHF proofs, 19/19 repo rules, 36/36
-  Sector RV refresh), `web` lint/format/typecheck/unused/duplication/build and 84/84 script tests
-  passed, and live Run Start browser verification confirmed non-blocking `run:sector-rv-pending-refresh`.
-
-## 2026-11-28 — Fallow duplicate exports after PR #150, and a correction to the entry below
-
-- PR #150 added two exports whose names other files also export, so `fallow dead-code --root web`
-  reported two duplicate pairs on main `549fa926`. Renamed `changes/model.ts` `stated` to
-  `statedReason` and `moduleRecordsModel.ts` `statedGap` to `statedGapLabel`, with their callers
-  and tests; behaviour and the `pathway` argument are unchanged. Fallow reports 0 issues.
-- Correction to the PR #184 entry below: its figures were measured on `06e1c997`, before main
-  (PR #150) was merged in. On the merged code, `test:file:gates` was killed at its 300 s limit on
-  macOS after `/signal/main/settings/digests` (it is not in PR CI); Vitest under full parallel
-  load passed 688 of 690 files, the two timeouts being in files the PR did not change. The
-  post-merge review found the passport test importing the deleted browser module (fixed in
-  `fa3301cb`) and this record's early claims.
-
-## 2026-11-28 — Gemini settings, static frontend retirement, and React Fallow cleanup
-
-- Base `origin/main` (`06e1c997`), branch `gemini_model_settings`.
-- Added Gemini/Antigravity project settings (`GEMINI.md`, `.agents/agents/mx-*.md` synced with `~/.gemini/config/agents/`, `.agents/hooks.json` + `.agents/hooks/lint_edited.py` with fail-closed validation and external-symlink rejection, `client="gemini"` in `tools/dev_ledger.py`, updated `AGENTS.md` and `docs/superpowers/specs/2026-11-27-dev-coordinator.md`), verified by `tests/test_gemini_hooks.py` (22 passed, added to PR CI `fast-tests`), `tests/test_dev_ledger.py`, `tests/test_repo_rules.py`, and `diff -rq -x 'cavecrew-*' ~/.gemini/config/agents .agents/agents`.
-- Retired the outdated static issuer-library frontend (`apps/issuer-library/credit_os/web/`, 27 orphaned `tests/browser_cdp_*` / `tests/browser_probe_*` scripts, and static-only Node/browser tests and CI entries), extracted shared headless Chrome helpers (`tests/browser_helper.py`), and preserved all active Python publication/packaging/React runtime paths (`test_model_shell_browser.py` 10 passed in Chrome, `test_issuer_library_packaging.py`, `test_package_react_windows.py`, 1,717+ targeted Python tests + `test_cpos_launch.py` 1,123 passed).
-- Resolved all 16 `fallow dead-code --root web` findings (plus `MONITOR_GROUPS` for `knip`) with zero inline suppressions: `fallow dead-code --root web` reports 0 issues, `knip` 0 issues, ESLint/Prettier/tsc/duplication/build passed, Vitest `594/594` files (`9,877/9,877` tests), `test:scripts` `82/82`, `test:file:gates` passed.
-- Clean-tree live browser proof (`CREDIT_OS_REQUIRE_CLEAN_SOURCE=1 npm --prefix web run proof:connected` and `CREDIT_OS2_DASHBOARD_PROOF=proof-artifacts/dev-dashboard node web/scripts/dev-dashboard-proof.mjs`) runs against the clean committed candidate `HEAD` in Google Chrome `158.0.8127.88` and Microsoft Edge `158.0.4370.45`, binding `source_commit`/`gitCommit` to the exact tested commit SHA in gitignored `proof-artifacts/`.
-- Quality gate (`tools/quality_gate.py --base origin/main`): 0 findings across all changed Python files; `gitleaks` passed (`no leaks found`); independent `mx-precise` review + re-review passed (0 open High/Medium/Low).
-- Not verified: `tests/test_reporting_currency_proof.py` fails on a pre-existing `origin/main` CP-1 fixture check (`T4.18 Asset type must appear in exactly one column.`); live Antigravity runtime hook firing; Windows packaging execution on Windows; full weekly pytest suite.
-
-## 2026-11-27 — Signal reservation and paid write follow-up
-
-- Independent review of `016302d3` found a stale worker could reserve after its claim had been
-  recovered and a paid write fault could allow a manual retry before the next slot. Both new
-  cases failed first with two SQLite connections and fake models. The repair checks ownership in
-  the transaction that reserves the call and records paid storage faults at the planned story
-  mark. 163 targeted tests passed, including the request handler and recovery tests. No live call.
-- Review of `9a2078f2` found that an unsettled call or an unwritten failure receipt could still
-  release a manual slot early. The two follow-up regressions failed first with synthetic model
-  replies and SQLite faults. The repair keeps unsettled calls held and applies the post-call
-  storage recovery to failure receipts. The fallback records the original trigger and planned
-  story scope. 165 targeted tests passed, including the loopback request and hosted Signal paths.
-- Exact-candidate review of `891e0403` found an unsettled call could still allow another digest
-  call in the same pass past the per-pass limit, and CI reported two `Coverage.detail.test.tsx`
-  failures after `main` made Monitor the default Coverage view. `ai_digest.Writer.draft` now stops
-  further calls for the pass on `SettlementFault` (146 targeted Signal and repo-rules tests plus
-  the changed-code quality gate passed), and `Coverage.detail.test.tsx` selects `?view=matrix`
-  (eslint, prettier, tsc, and 35 Coverage tests passed). No live call.
-- Adversarial audit of `fdd43c3c` found `ai_call.charge` did not catch `BudgetError` from
-  `exact_sum`, non-SQLite post-reserve exceptions in `ai_call._settle` bypassed `SettlementFault`,
-  `Coverage.detail.test.tsx` used substring focus assertions, the claim-retention test probed at
-  `CALL_BOUND` rather than past it, and unrecordable post-claim failures landed in `left_due`
-  instead of `held`. All five were fixed test-first, re-verified by scoped adversarial review
-  (0 findings, 573 Signal pytest tests, 36 Coverage Vitest tests, quality gate 0 findings), and
-  re-proved in real Chrome and Edge (`proof:connected`). No live call.
-
 ## 2026-12-01 — Redo report header and pinned Changes
 
 - Main base `6e3d952d71914d8c3102d63231730f9fdf847eb1`. Tested local code revisions are switcher
@@ -873,20 +880,3 @@ Browser evidence covers the working tree of `feat/clean-sheet-all-screens`, base
 - Confidence and rewrite review kept the checks at the scoped publication, reused the existing date
   formatter and retained the prior design. Quality, lint, typecheck and build passed. Impeccable
   source checks returned no findings, and assembled captures were reviewed. Metered spend was USD 0.
-
-## 2026-12-01 — Redo R09 · Financial foundation
-
-- N-61 and N-62 hold the fixed Financial foundation, Earnings changes, Earnings quality and Peer benchmark checks. Reference `7b28a3b86` on `c79c8e4ca` passed 752 tests, 48 Chrome and Edge views and eight Kit matches. The panes retained source units, periods, zero and gaps. USD 0.
-
-- Integrated with R05 `759bf763d` at `1c3200608`. 711 focused tests and 48 Chrome and Edge views passed. The test-only follow-up checked fixed Findings, evidence links, structured units and gauge bands. All 136 module tests passed.
-- Integrated candidate `2f92c170a0fbe34bb22e7c24a50ff14e02bffd9e` on main `76e7c0878192cf1686eba7da42242bb01651df71`; merged as `1a34b7f2abfb837b347fae587336f79b855a5ec6`. Hosted quality, 14,903 fast tests, connected application checks and gitleaks passed.
-- The final candidate passed 38 focused tests, a production build, the scoped quality gate, and 48 Chrome and Edge module views. The renders covered exact units, reported versus adjusted leverage, source focus, missing margins and peer-range gaps.
-- Two rotated seven-sample comparisons used the same pinned TransDigm publication. Route medians were 293.9→278.8 ms and 302.1→291.4 ms; source-pane medians 39.6→40.5 ms and 48.4→36.2 ms. The retained sweep baseline was 234.5/244.2 ms for the route and 33.4/34.9 ms for the pane; the gap was already present on the immediate base. Evidence addresses matched.
-
-## 2026-12-01 — Redo R14 market settings
-
-- R14 verifies CSV and XLSX reads, hourly replacement, retained history and the admin boundary. The original candidate `a71ab10e7` on `f5c99d442` passed 36 Python tests, 12 web tests and six offline Chrome and Edge views. N-51 records the scoped proof. Native Windows paths were outside the run. USD 0.
-
-## 2026-12-01 — Redo batch 1 layout and call fixes
-
-- Fidelity, scoped to the Forecast "Debt maturing" figure, the Fundamental credit transmission map, the Downside stress flow and each module's opening Bottom line paragraph, on the TransDigm and Northbridge retained runs (served copies only). A Playwright probe (Chrome and Edge, 1024, 1280 and 1440 px) asserts every SVG text, node box and tile text lies inside its visible container with no hidden scroll, and that the cut-off figures and node names recorded by the m2 check are drawn. On `e7161a96f` it failed 20 of 36 views; on the fix it passed 36 of 36. Screenshots were read. The Impeccable detector reported no findings on the three changed files. Lead-less opening calls are drawn open (ruling item 5, a controller application of the owner's ruling). Not exercised: Safari, runs other than these two, widths other than the three. USD 0.

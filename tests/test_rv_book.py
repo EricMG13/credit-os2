@@ -166,6 +166,37 @@ def test_bytes_that_are_not_a_workbook_raise_market_file_error():
         parse_rv_book(b"not a workbook", read_at=ONE)
 
 
+def test_a_sheet_that_is_not_well_formed_xml_raises_market_file_error():
+    source = one_row()
+    out = BytesIO()
+    with zipfile.ZipFile(BytesIO(source)) as zin, zipfile.ZipFile(out, "w") as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename == "xl/worksheets/sheet1.xml":
+                data = data[: len(data) // 2] + b"<unclosed"
+            zout.writestr(item, data)
+    with pytest.raises(MarketFileError, match=r"RV book could not be parsed\."):
+        parse_rv_book(out.getvalue(), read_at=ONE)
+
+
+def test_rv_book_imports_nothing_from_xml():
+    import ast
+
+    tree = ast.parse(Path(rv_book.__file__).read_text(encoding="utf-8"))
+    modules = [
+        name
+        for node in ast.walk(tree)
+        for name in (
+            [alias.name for alias in node.names]
+            if isinstance(node, ast.Import)
+            else [node.module or ""]
+            if isinstance(node, ast.ImportFrom)
+            else []
+        )
+    ]
+    assert [m for m in modules if m.split(".")[0] == "xml"] == []
+
+
 def test_a_file_that_cannot_be_parsed_raises_without_its_path(tmp_path: Path):
     path = tmp_path / "book.xlsx"
     path.write_bytes(b"PK\x03\x04 broken")
