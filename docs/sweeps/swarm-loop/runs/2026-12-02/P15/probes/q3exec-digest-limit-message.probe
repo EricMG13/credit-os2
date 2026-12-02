@@ -1,0 +1,61 @@
+# --- P15 offline preamble (paste verbatim at the top of every .probe) ---
+import os, socket, sys, tempfile
+from pathlib import Path
+REPO = Path(__file__).resolve().parents[7]  # RUN/probes -> repo root
+sys.path[:0] = [str(REPO / "tests"), str(REPO / "src")]
+for _k in [k for k in os.environ if "TOKEN" in k or "KEY" in k or k.startswith("COPILOT") or k == "CREDIT_OS_SIGNAL_AI"]:
+    del os.environ[_k]
+_TMP = Path(tempfile.mkdtemp(prefix="p15probe-"))
+os.environ["HOME"] = str(_TMP / "home")
+_LOOP = {"127.0.0.1", "::1", "localhost", "0.0.0.0", "::", "", None}
+_real_gai, _real_conn = socket.getaddrinfo, socket.socket.connect
+def _guard_violation(what):
+    sys.stderr.write(f"PROBE-GUARD: {what}\n"); os._exit(99)  # 99 = probe defect, never a finding
+def _gai(host, *a, **k):
+    if host not in _LOOP:
+        try: _real_gai(host, None, flags=socket.AI_NUMERICHOST)
+        except Exception: _guard_violation(f"lookup {host!r}")
+    return _real_gai(host, *a, **k)
+def _conn(self, addr, *a, **k):
+    if isinstance(addr, tuple) and addr[0] not in _LOOP: _guard_violation(f"connect {addr[0]!r}")
+    return _real_conn(self, addr, *a, **k)
+socket.getaddrinfo, socket.socket.connect = _gai, _conn
+from deploy_workflow.model import copilot_adapter as _ca
+_built = _ca.CopilotAdapter.__init__
+def _adapter_guard(self, *a, **k):
+    f = k.get("client_factory")
+    if f is None or f is _ca.real_client: _guard_violation("live Copilot adapter built")
+    _built(self, *a, **k)
+_ca.CopilotAdapter.__init__ = _adapter_guard
+# use tests/signal_ai_fakes.py (FakeModel, ENV, write_ruling) for any AI call; all stores under _TMP
+# --- end preamble ---
+# Finder q3exec / P15: `signal ai digests-per-day|digests-per-name` refuse a count above 1,000 with
+# "at most 1000" for 1001, but 10000 (5 digits) is refused as "not a whole number" and 00005
+# (the whole number 5) is refused, while 0005 is accepted.
+# Oracle: docs/rulings/2026-11-25-signal-ai-pass.md "the owner sets the figure with
+# `... ai digests-per-name <n>`, 0 to 1,000" and "up to 1,000" (features F-002/F-003: "above 1,000 refused").
+import contextlib, io
+from deploy_workflow.signal import cli
+
+root = _TMP / "root"
+root.mkdir()
+
+def run(*argv):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        rc = cli.main(["--root", str(root), *argv])
+    return rc, out.getvalue().strip(), err.getvalue().strip()
+
+problems = []
+for verb in ("digests-per-day", "digests-per-name"):
+    big = run("ai", verb, "10000")
+    if big[0] != 2 or "at most 1000" not in big[2]:
+        problems.append((verb, "10000", "expected exit 2 with the 'at most 1000' sentence", big))
+    padded = run("ai", verb, "00005")
+    if padded[0] != 0:
+        problems.append((verb, "00005", "expected the whole number 5 accepted like 0005", padded))
+for p in problems:
+    print(*p)
+print("DEFECT PRESENT" if problems else "OK")
+sys.stdout.flush()
+os._exit(1 if problems else 0)

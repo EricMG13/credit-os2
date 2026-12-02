@@ -1,0 +1,65 @@
+# --- P15 offline preamble (paste verbatim at the top of every .probe) ---
+import os, socket, sys, tempfile
+from pathlib import Path
+REPO = Path(__file__).resolve().parents[7]  # RUN/probes -> repo root
+sys.path[:0] = [str(REPO / "tests"), str(REPO / "src")]
+for _k in [k for k in os.environ if "TOKEN" in k or "KEY" in k or k.startswith("COPILOT") or k == "CREDIT_OS_SIGNAL_AI"]:
+    del os.environ[_k]
+_TMP = Path(tempfile.mkdtemp(prefix="p15probe-"))
+os.environ["HOME"] = str(_TMP / "home")
+_LOOP = {"127.0.0.1", "::1", "localhost", "0.0.0.0", "::", "", None}
+_real_gai, _real_conn = socket.getaddrinfo, socket.socket.connect
+def _guard_violation(what):
+    sys.stderr.write(f"PROBE-GUARD: {what}\n"); os._exit(99)  # 99 = probe defect, never a finding
+def _gai(host, *a, **k):
+    if host not in _LOOP:
+        try: _real_gai(host, None, flags=socket.AI_NUMERICHOST)
+        except Exception: _guard_violation(f"lookup {host!r}")
+    return _real_gai(host, *a, **k)
+def _conn(self, addr, *a, **k):
+    if isinstance(addr, tuple) and addr[0] not in _LOOP: _guard_violation(f"connect {addr[0]!r}")
+    return _real_conn(self, addr, *a, **k)
+socket.getaddrinfo, socket.socket.connect = _gai, _conn
+from deploy_workflow.model import copilot_adapter as _ca
+_built = _ca.CopilotAdapter.__init__
+def _adapter_guard(self, *a, **k):
+    f = k.get("client_factory")
+    if f is None or f is _ca.real_client: _guard_violation("live Copilot adapter built")
+    _built(self, *a, **k)
+_ca.CopilotAdapter.__init__ = _adapter_guard
+# use tests/signal_ai_fakes.py (FakeModel, ENV, write_ruling) for any AI call; all stores under _TMP
+# --- end preamble ---
+
+# Journey: add issuer -> story matched -> issuer AI check stores a doubt (issuer_story_ai) ->
+# writer edits ONLY the CIK (the issuer's matching phrases are unchanged) -> the stored verdict.
+# Oracle: docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3 Issuer watchlist:
+#   "Editing only the CIK or library key keeps the matches."
+# docs/signal/issuer-match-check.md: "Editing issuer matching rules clears their previous verdicts.
+#   Old stories are not sent again just because their verdicts were cleared."  A CIK is no matching
+#   rule for text matches, and old stories are never re-sent, so the wiped verdict is lost for good.
+from datetime import datetime, timedelta, UTC
+from deploy_workflow.signal import issuers, issuer_ai, store, topics
+from deploy_workflow.signal.feeds import Entry
+
+db = store.open_db(_TMP)
+src = store.propose_source(db, "Wire", "news", "https://wire.example/feed", "x")
+store.set_source_state(db, src, "approved")
+when = datetime(2026, 11, 24, 10, 0, tzinfo=UTC)
+iid = issuers.add_issuer(db, issuers.Form("Next plc", ["Next"]), "o")
+store.add_story(db, src, Entry("Next reports sales", "https://e.org/1", when, "About Next"), when)
+sid = db.execute("SELECT id FROM stories").fetchone()[0]
+topics.match_story(db, sid)
+rev = db.execute("SELECT match_revision FROM issuers WHERE id=?", (iid,)).fetchone()[0]
+with db:
+    issuer_ai.store(db, sid, [(issuer_ai.Candidate(iid, rev, "m-1", "Next plc", "Next"), False)],
+                    "copilot-luna-xhigh", when.isoformat())
+before = issuer_ai.counts(db)
+issuers.edit_issuer(db, iid, issuers.Form("Next plc", ["Next"], "0000000123"), "o")
+after = issuer_ai.counts(db)
+linked = [r[0] for r in db.execute("SELECT story_id FROM issuer_stories WHERE issuer_id=?", (iid,))]
+print("story still matched:", linked == [sid], "| verdict counts before:", before, "after:", after)
+if before and not after:
+    print("EXPECTED: a CIK-only edit keeps the story match AND its stored verdict;"
+          " ACTUAL: match kept, verdict (doubt) deleted and never re-asked")
+    sys.exit(1)
+sys.exit(0)
