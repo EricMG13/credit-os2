@@ -223,10 +223,18 @@ function ModuleLimitations({ run, entries, module }: GapProps) {
   const shown = new Set(
     entries.filter((entry) => entry.selected).map(({ output }) => output.module),
   );
-  // The reader reads limitations from the view's entries (these) and the run's module table.
+  // The reader reads limitations from the view's entries (these) and the run's module table. A run
+  // without a module table (only bare fixtures; published runs always carry one) reads its
+  // limitations in entry order.
+  const tabled = {
+    ...run,
+    modules:
+      (run as Partial<PublishedRun>).modules ??
+      Object.fromEntries(entries.map((e) => [e.output.module, {}])),
+  } as PublishedRun;
   const rows = readGaps(entries, {
     module,
-    limitations: { view: { entries } as ReportView, run },
+    limitations: { view: { entries } as ReportView, run: tabled },
   }).filter((row) => row.kind === "limitation" && row.entry !== null && shown.has(row.module));
   const modules = [...new Set(rows.map((row) => row.module))];
   return (

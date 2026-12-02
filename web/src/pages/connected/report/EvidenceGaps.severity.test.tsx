@@ -26,17 +26,7 @@ const entry: OutputEntry = {
 };
 
 it("draws a High gap as Material in the severity column", () => {
-  render(
-    <EvidenceGaps
-      run={
-        {
-          folder: "case",
-          modules: {},
-        } as unknown as PublishedRun /* G-8: the reader needs the run's module table */
-      }
-      entries={[entry]}
-    />,
-  );
+  render(<EvidenceGaps run={{ folder: "case" } as unknown as PublishedRun} entries={[entry]} />);
   const row = screen.getByRole("row", { name: /A high gap/ });
   expect(row.firstElementChild?.textContent).toBe("Material");
 });
@@ -65,15 +55,7 @@ it("parses inline severity prefixes when no structured severity was set", () => 
     ],
   };
   render(
-    <EvidenceGaps
-      run={
-        {
-          folder: "case",
-          modules: {},
-        } as unknown as PublishedRun /* G-8: the reader needs the run's module table */
-      }
-      entries={[inlineEntry]}
-    />,
+    <EvidenceGaps run={{ folder: "case" } as unknown as PublishedRun} entries={[inlineEntry]} />,
   );
   const table = screen.getByRole("table", { name: "Recorded gaps" });
   const labels = Array.from(
@@ -120,12 +102,7 @@ it("orders structured and inline severities deterministically and matches GapCou
   ]) {
     const view = render(
       <EvidenceGaps
-        run={
-          {
-            folder: "case",
-            modules: {},
-          } as unknown as PublishedRun /* G-8: the reader needs the run's module table */
-        }
+        run={{ folder: "case" } as unknown as PublishedRun}
         entries={[makeEntry(blocks)]}
       />,
     );
