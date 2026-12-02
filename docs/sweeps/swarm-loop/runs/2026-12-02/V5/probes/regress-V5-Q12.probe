@@ -1,0 +1,88 @@
+"""q2mut probe: reconciliation difference sign, tolerance boundary and completeness
+
+Re-applies each hand mutation in a scratch copy under a temp dir (the repo is never touched) and
+runs the named tests there. Exits non-zero while any mutant SURVIVES (the tests still pass).
+Expected (oracle: docs/rulings/2026-11-13-cp1-deploy-v-method-and-acceptance-check.md (V5-F39, V5-F43, V5-F35, V5-F14); sign and boundary are code-only): every mutant is killed by a failing test.
+"""
+import pathlib, shutil, subprocess, sys, tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[7]
+TESTS = 'tests/test_balance_movement_quantity.py tests/test_cash_bridge.py tests/test_chart_series_review.py tests/test_facility_fx_undated.py tests/test_financial_adapter_pf.py tests/test_financial_reconciliation_pf.py tests/test_financial_series.py tests/test_period_order.py tests/test_period_reconciliation_pf.py tests/test_sparse_model_inputs.py tests/test_statement_extract_labels.py tests/test_statement_history_undated.py tests/test_sweep_v5_reconciliation.py'.split()
+MUTANTS = [
+ [
+  "src/deploy_vii/financial_reconciliation.py",
+  "difference = None if stated is None or calculated is None else calculated - stated",
+  "difference = None if stated is None or calculated is None else stated - calculated",
+  "financial_reconciliation difference = stated - calculated (sign flipped)"
+ ],
+ [
+  "src/deploy_vii/period_reconciliation.py",
+  "calculated - reported.amount\n            if calculated",
+  "reported.amount - calculated\n            if calculated",
+  "period_reconciliation difference = stated - calculated (sign flipped)"
+ ],
+ [
+  "src/deploy_vii/financial_reconciliation.py",
+  "if abs(difference) <= tolerance:",
+  "if abs(difference) < tolerance:",
+  "difference exactly equal to the tolerance fails (<= became <)"
+ ],
+ [
+  "src/deploy_vii/period_reconciliation.py",
+  "if abs(difference) > tolerance:",
+  "if abs(difference) >= tolerance:",
+  "period tolerance boundary (> became >=)"
+ ],
+ [
+  "src/deploy_vii/financial_reconciliation.py",
+  "complete = len(quarters) == 4 and",
+  "complete = len(quarters) >= 3 and",
+  "FY quarter completeness accepts 3 quarters"
+ ],
+ [
+  "src/deploy_vii/financial_adapter.py",
+  "days = (period.end_date - period.start_date).days + 1",
+  "days = (period.end_date - period.start_date).days",
+  "derived period day count loses its +1"
+ ],
+ [
+  "src/deploy_vii/statement_history.py",
+  "if p.start_date and (p.start_date - timedelta(days=1)).isoformat() == opening",
+  "if p.start_date and (p.start_date - timedelta(days=2)).isoformat() == opening",
+  "opening day read two days before the start"
+ ]
+]
+
+def main() -> int:
+    work = pathlib.Path(tempfile.mkdtemp(prefix="v5-q2mut-"))
+    try:
+        for d in ("src", "tests"):
+            shutil.copytree(ROOT / d, work / d, ignore=shutil.ignore_patterns("__pycache__"))
+        for entry in ROOT.iterdir():  # everything else is read-only data: link it
+            if entry.name not in ("src", "tests", ".git", ".venv", "__pycache__"):
+                (work / entry.name).symlink_to(entry)
+        env = {**__import__("os").environ, "PYTHONPATH": str(work / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
+        cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-x", "-m",
+               "not live and not browser and not slow", *TESTS]
+        base = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=280)
+        print("unmutated baseline pytest exit", base.returncode)
+        if base.returncode:
+            print(base.stdout[-1500:])
+            return 2
+        survived = 0
+        for i, (rel, old, new, what) in enumerate(MUTANTS):
+            path = work / rel
+            original = path.read_text()
+            assert original.count(old) == 1, (rel, old)
+            path.write_text(original.replace(old, new))
+            run = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=280)
+            path.write_text(original)
+            status = "KILLED" if run.returncode else "SURVIVED"
+            print(f"mutant {i}: {what}\n  {rel}: {old!r} -> {new!r}\n  tests: {status} (pytest exit {run.returncode}) {run.stdout.strip().splitlines()[-1] if run.stdout.strip() else ''}")
+            survived += run.returncode == 0
+        print(f"survivors: {survived} of {len(MUTANTS)}; expected 0")
+        return 1 if survived else 0
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+sys.exit(main())
