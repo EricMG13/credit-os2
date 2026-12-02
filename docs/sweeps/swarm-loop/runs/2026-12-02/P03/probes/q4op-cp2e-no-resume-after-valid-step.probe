@@ -1,0 +1,47 @@
+"""CP-2E submit cannot resume after a crash between the valid step and settlement (operations lens).
+
+cp2a/cp2d/cpl10 `submit` skip `store.submit_step` when the attempt already retains the step
+(`if not attempt.steps or attempt.steps[0].status == "pending"`) and settle from the retained step
+("A crash after the step resumes from the retained step", cp2a._submit_step). cp2e.submit calls
+`store.submit_step` unconditionally, and the real Execution.submit_step refuses a second call once a
+valid step is retained ("Submit the next module step in order"): the pending attempt can only be
+interrupted, never settled, and a repeated identical submission is not idempotent.
+Expected: re-submitting the same payload resumes and reaches settlement (no ValueError from
+submit_step). Oracle: AGENTS.md "resumes affected work" + the sibling modules' documented resume
+contract (code-only inconsistency). Exits 1 while cp2e raises.
+"""
+import sys
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace as NS
+from unittest import mock
+
+from deploy_vii import execution as ex
+from deploy_vii.execution import Attempt, Execution, StepSubmission
+from deploy_workflow.owners import cp2e
+
+h = "a" * 64
+payload = "{}"
+attempt = Attempt(
+    ticket_id="t1", module_id="CP-2E", inputs=(), number=0,
+    steps=(StepSubmission(step_id="macro_fx", inputs=(), payload_sha256=h, status="valid",
+                          output_sha256=h),),
+)
+bad = []
+with tempfile.TemporaryDirectory() as d:
+    store = Execution(Path(d))
+    snap = NS(attempts=(attempt,))
+    with mock.patch.object(Execution, "read", lambda self: snap), \
+         mock.patch.object(ex, "current_inputs", lambda s, m: ()), \
+         mock.patch.object(cp2e, "normalise_payload", lambda m, p: (p, ())), \
+         mock.patch.object(Execution, "pack", lambda self, *a: None):
+        try:
+            cp2e.submit(store, "t1", "macro_fx", payload, None)
+        except ValueError as error:
+            if "next module step in order" in str(error):
+                bad.append(f"cp2e.submit on a retained valid step: ValueError({error})")
+        except Exception as error:  # reached past submit_step: resumed
+            print("resumed past submit_step:", type(error).__name__)
+for line in bad:
+    print(line)
+sys.exit(1 if bad else 0)
