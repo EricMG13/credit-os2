@@ -1,101 +1,128 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
-import { render, screen } from "@testing-library/react";
-import {
-  INDEX_STATISTICS_COLUMNS,
-  INDEX_STATISTICS_COMPACT,
-  RATING_BUCKETS,
-  SECTOR_AVERAGE_COLUMNS,
-  SECTOR_AVERAGES_COMPACT,
-  indexStatisticsTable,
-  sectorAveragesTable,
-} from "./rvBookPanels";
-import type {
-  IndexStatisticsColumn,
-  IndexStatisticsRow,
-  PanelTable,
-  RatingBucket,
-  SectorAverageColumn,
-  SectorAverageRow,
-} from "./rvBookPanels";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { INDEX_BLOCK, TELECOMS_AVERAGE_BLOCK, gone } from "../coverage/replyFixture";
+import type { RvBlock } from "../coverage/rvReply";
 import { IndexStatisticsPanel, SectorAveragesPanel } from "./RvBookPanelViews";
+import { rvBookNotes, shownBlockId, blockTables, INDEX_STATISTICS_SCHEMA } from "./rvBookPanels";
 
-interface Schema {
-  index_columns: string[];
-  ratings_average_columns: string[];
-  ratings_average_buckets: string[];
-}
-const schema = JSON.parse(
-  readFileSync(
-    path.resolve(
-      import.meta.dirname,
-      "..",
-      "..",
-      "..",
-      "..",
-      "..",
-      "tests",
-      "fixtures",
-      "market-data",
-      "schema.json",
-    ),
-    "utf8",
-  ),
-) as Schema;
+afterEach(cleanup);
 
-describe("column constants follow the schema", () => {
-  it("drop Index and Index ID, and Rating", () => {
-    expect([...INDEX_STATISTICS_COLUMNS]).toEqual(schema.index_columns.slice(2));
-    expect([...SECTOR_AVERAGE_COLUMNS]).toEqual(schema.ratings_average_columns.slice(1));
-    expect([...RATING_BUCKETS]).toEqual(schema.ratings_average_buckets);
-  });
-  it("compact sets are subsets", () => {
-    for (const c of INDEX_STATISTICS_COMPACT) expect(INDEX_STATISTICS_COLUMNS).toContain(c);
-    for (const c of SECTOR_AVERAGES_COMPACT) expect(SECTOR_AVERAGE_COLUMNS).toContain(c);
+const SOURCES = /^Sources · \d+ (reference|gap|limitation|note)s?$/;
+const STALE_TITLE = "Last good read of the RV book";
+
+const asBlock = (wire: typeof INDEX_BLOCK, title: string, stale = false): RvBlock => ({
+  id: `${wire.tab}#${String(wire.line)}`,
+  title,
+  columns: wire.columns,
+  headers: wire.headers,
+  rows: wire.rows,
+  stale,
+});
+const INDEX = asBlock(INDEX_BLOCK, "index-statistics");
+const AVERAGES = asBlock(TELECOMS_AVERAGE_BLOCK, "telecoms-ratings-average");
+
+describe("shownBlockId", () => {
+  it("is the pick when offered, else the first offered, else null", () => {
+    expect(shownBlockId(["a", "b"], "b")).toBe("b");
+    expect(shownBlockId(["a", "b"], "gone")).toBe("a");
+    expect(shownBlockId(["a", "b"], null)).toBe("a");
+    expect(shownBlockId([], "a")).toBeNull();
   });
 });
 
-describe("rvBookPanels extra cases", () => {
-  it("a row supplied only outside the compact set still gives a compact table", () => {
-    const col: IndexStatisticsColumn = "Avg Price";
-    const rows: IndexStatisticsRow[] = [{ name: "X: Ba", values: { [col]: "99.1" } }];
-    const table: PanelTable | null = indexStatisticsTable(rows, "compact");
-    expect(table?.head).toEqual(["Index", "Δ 1M", "YTM", "3Y DM"]);
-    expect(table?.rows[0]?.cells).toEqual(["–", "–", "–"]);
-    const bucket: RatingBucket = "B1";
-    const only: SectorAverageColumn = "Bid";
-    const sector: SectorAverageRow[] = [{ bucket, values: { [only]: "99.5" } }];
-    expect(sectorAveragesTable(sector, "compact")).not.toBeNull();
+describe("blockTables", () => {
+  it("draws only the columns the block holds, under the book's heading or the canonical name", () => {
+    const narrow: RvBlock = {
+      ...INDEX,
+      columns: ["Index", "YTM", "3Y DM"],
+      headers: { Index: "Index", YTM: "Yield" },
+    };
+    const [table] = blockTables([narrow], INDEX_STATISTICS_SCHEMA, "detailed");
+    expect(table?.head).toEqual(["Index", "Yield", "3Y DM"]);
   });
 
-  it("a key left out of values draws a dash", () => {
-    const table = indexStatisticsTable([{ name: "X", values: { YTM: "5.9" } }], "compact");
-    expect(table?.rows[0]?.cells).toEqual(["–", "5.9", "–"]);
-  });
-
-  it("an absent bucket is not drawn", () => {
-    const table = sectorAveragesTable([{ bucket: "WR", values: { "# Issuers": "1" } }], "compact");
-    expect(table?.rows.map((r) => r.label)).toEqual(["WR"]);
-  });
-
-  it("a bucket outside the rating buckets throws an error naming it", () => {
-    const rows = [{ bucket: "NR" as RatingBucket, values: { "# Issuers": "1" } }];
-    expect(() => sectorAveragesTable(rows, "compact")).toThrow(/NR/);
-  });
-
-  it("components return null for an all-not-supplied input and draw a table otherwise", () => {
-    const blank: IndexStatisticsRow[] = [{ name: "X", values: { YTM: "#N/A N/A", "3Y DM": null } }];
-    const { container } = render(<IndexStatisticsPanel rows={blank} depth="detailed" />);
-    expect(container).toBeEmptyDOMElement();
-    render(<IndexStatisticsPanel rows={[{ name: "X", values: { YTM: "5.9" } }]} depth="compact" />);
-    expect(screen.getByRole("table", { name: "Index statistics" })).toBeInTheDocument();
-    render(
-      <SectorAveragesPanel
-        sector="Power"
-        rows={[{ bucket: "B1", values: { Bid: "99.5" } }]}
-        depth="compact"
-      />,
+  it("a row without the label column is labelled with a dash and a cell the row lacks is a dash", () => {
+    const [row] = INDEX.rows;
+    if (!row) throw new Error("no row");
+    const rest = Object.fromEntries(
+      Object.entries(row).filter(([column]) => column !== "Index" && column !== "YTM"),
     );
-    expect(screen.getByRole("table", { name: "Sector averages · Power" })).toBeInTheDocument();
+    const [table] = blockTables([{ ...INDEX, rows: [rest] }], INDEX_STATISTICS_SCHEMA, "compact");
+    expect(table?.rows[0]?.label).toBe("–");
+    expect(table?.rows[0]?.cells[1]).toBe("–");
+  });
+});
+
+describe("the drawer's notes", () => {
+  it("lists RV book, the tab with the header row's line, the read time, and each gap with its token", () => {
+    const patched: RvBlock = {
+      ...INDEX,
+      rows: INDEX.rows.map((row, at) =>
+        at === 0 ? { ...row, YTM: gone("#N/A N/A"), "3Y DM": gone() } : row,
+      ),
+    };
+    const tables = blockTables([patched], INDEX_STATISTICS_SCHEMA, "compact");
+    const notes = rvBookNotes(tables, "12:00 UTC");
+    expect(notes.references).toEqual([
+      "RV book",
+      "index-statistics, header row at line 1",
+      "read 12:00 UTC",
+    ]);
+    expect(notes.gaps).toEqual([
+      { label: "YTM", rowLabel: "Synthetic Leveraged Loan Index: Ba", value: "#N/A N/A" },
+      { label: "3Y DM", rowLabel: "Synthetic Leveraged Loan Index: Ba", value: "blank cell" },
+    ]);
+    expect(rvBookNotes(tables, null).references).toHaveLength(2);
+  });
+
+  it("a block id without a line is named by the whole id", () => {
+    const table = blockTables([{ ...INDEX, id: "plain" }], INDEX_STATISTICS_SCHEMA, "compact");
+    expect(rvBookNotes(table, null).references).toEqual(["RV book", "plain"]);
+  });
+});
+
+describe("the cards' bar", () => {
+  it("each card holds one trace button named by H2's pattern, described by the card's title", () => {
+    const { unmount } = render(<IndexStatisticsPanel blocks={[INDEX]} depth="compact" />);
+    const [index] = screen.getAllByRole("button", { name: SOURCES });
+    expect(index?.getAttribute("aria-description")).toBe("Index statistics");
+    expect(screen.getAllByRole("button", { name: SOURCES })).toHaveLength(1);
+    unmount();
+    render(
+      <SectorAveragesPanel blocks={[AVERAGES]} chosen={null} onChoose={vi.fn()} depth="compact" />,
+    );
+    const [sector] = screen.getAllByRole("button", { name: SOURCES });
+    expect(sector?.getAttribute("aria-description")).toBe("Sector averages");
+  });
+
+  it("opens the drawer on RV book, the tab, and the read time given", async () => {
+    render(
+      <IndexStatisticsPanel blocks={[INDEX]} depth="compact" readAt="2026-12-01T12:00:00+00:00" />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: SOURCES }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("RV book");
+    expect(dialog).toHaveTextContent("index-statistics, header row at line 1");
+    expect(dialog).toHaveTextContent(/read .*12:00 UTC/);
+  });
+
+  it("a stale file draws one mark on the card, none when fresh", () => {
+    const { container, unmount } = render(
+      <IndexStatisticsPanel blocks={[{ ...INDEX, stale: true }]} depth="compact" />,
+    );
+    expect(container.querySelectorAll(`[title="${STALE_TITLE}"]`)).toHaveLength(1);
+    unmount();
+    const fresh = render(<IndexStatisticsPanel blocks={[INDEX]} depth="compact" />);
+    expect(fresh.container.querySelectorAll(`[title="${STALE_TITLE}"]`)).toHaveLength(0);
+  });
+
+  it("the trace of a card with a gap is named by its gap count and lists the token", async () => {
+    const patched: RvBlock = {
+      ...INDEX,
+      rows: INDEX.rows.map((row, at) => (at === 0 ? { ...row, YTM: gone("#N/A N/A") } : row)),
+    };
+    render(<IndexStatisticsPanel blocks={[patched]} depth="compact" />);
+    fireEvent.click(screen.getByRole("button", { name: "Sources · 1 gap" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/#N\/A N\/A/)).toBeInTheDocument();
   });
 });
