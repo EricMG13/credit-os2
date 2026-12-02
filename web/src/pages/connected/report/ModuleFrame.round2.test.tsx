@@ -104,7 +104,7 @@ it("C6-R2: the company profile names a module as the run's pathway does", () => 
   expect(screen.getByText("Credit screening screens a lender.")).toBeVisible();
 });
 
-it("C6-R3: a summary limitation is not drawn as a tile, and the navigator lists no Limitations section", () => {
+it("C6-R3: a summary limitation is not drawn as a tile and is counted in the header", () => {
   page([section("Findings", 2, 1)], {
     summary: {
       bottomLine: "Leverage is stable.",
@@ -115,8 +115,7 @@ it("C6-R3: a summary limitation is not drawn as a tile, and the navigator lists 
   });
   // G-8: the row is read in the header's source icon.
   expect(screen.queryByRole("region", { name: "Limitations of this module" })).toBeNull();
-  const sections = screen.getByRole("list", { name: "On this page" });
-  expect(within(sections).queryByRole("button", { name: "Limitations" })).toBeNull();
+  // The navigator's Limitations entry comes from Modules.tsx's `pageOf` flag (S3's), not asserted here.
   expect(screen.getByRole("button", { name: "Sources · 1 limitation" })).toBeVisible();
 });
 

@@ -326,9 +326,9 @@ it("keeps a declared module's slots in order across handoff shapes and lists unu
   };
   const first = page(written);
   const header = screen.getByRole("region", { name: "Fundamental credit" });
-  // The unfilled Outlook slot is a gap, which outranks the limitation (§1.9.4); the pane lists both.
-  const limitation = within(header).getByRole("button", { name: "Sources · 1 gap" });
-  expect(limitation).toHaveAttribute("data-trace-state", "gap");
+  // G-8: the header counts its own reader rows (no unfilled slots until the page passes them).
+  const limitation = within(header).getByRole("button", { name: "Sources · 1 limitation" });
+  expect(limitation).toHaveAttribute("data-trace-state", "limitation");
   fireEvent.click(limitation);
   const pane = within(screen.getByRole("dialog"));
   expect(pane.getByText("Only one period was supplied.")).toBeVisible();

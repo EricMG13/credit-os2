@@ -1,7 +1,7 @@
 import type { PublishedRun } from "../../publishedReport";
 import type { ReportView } from "../../reportView";
 import { moduleState } from "../../reportView";
-import { scopedLead } from "../frontPage";
+import { decisionActions, scopedLead } from "../frontPage";
 import { passageBlocks, sectionBlocks, type Passage, type PassageTable } from "./read";
 
 /**
@@ -30,6 +30,11 @@ export function retainedPreviewLead(view: ReportView, run: PublishedRun, preview
       moduleState(entry) !== "Not assessable" &&
       passageBlocks(entry, "Bottom line").length > 0,
   );
+}
+
+/** The decision modules with a recorded hold: their limitations can restate the held decision. */
+export function heldModules(view: ReportView, run: PublishedRun): string[] {
+  return decisionActions(view, run).flatMap(({ held, module }) => (held ? [module] : []));
 }
 
 const LEDGER_POINTER = /; the specific evidence restrictions are recorded in the gaps ledger\./gi;
