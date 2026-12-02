@@ -218,24 +218,16 @@ function GapLedger({ run, items }: { run: PublishedRun; items: RegisterGapRow[] 
   );
 }
 
-/**
- * What the reader needs to read a run's limitations: the run and a view of its entries (it reads
- * nothing else of the view). A run record without a module table (a bare test fixture, never a
- * published run) has no run order to read them by: the caller then lists no limitation rows.
- */
-function limitationSource(entries: OutputEntry[], run: PublishedRun) {
-  const hasModuleTable = (run as Partial<PublishedRun>).modules !== undefined;
-  return hasModuleTable ? { view: { entries } as ReportView, run } : undefined;
-}
-
 function ModuleLimitations({ run, entries, module }: GapProps) {
   // The reader's `limitation` rows, and nothing read from a Limitations section here (§1.9.9).
   const shown = new Set(
     entries.filter((entry) => entry.selected).map(({ output }) => output.module),
   );
-  const rows = readGaps(entries, { module, limitations: limitationSource(entries, run) }).filter(
-    (row) => row.kind === "limitation" && row.entry !== null && shown.has(row.module),
-  );
+  // The reader reads limitations from the view's entries (these) and the run's module table.
+  const rows = readGaps(entries, {
+    module,
+    limitations: { view: { entries } as ReportView, run },
+  }).filter((row) => row.kind === "limitation" && row.entry !== null && shown.has(row.module));
   const modules = [...new Set(rows.map((row) => row.module))];
   return (
     <Tile span={12} label="Module limitations" title="Module limitations" className="cs-mod-card">

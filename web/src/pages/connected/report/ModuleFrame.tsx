@@ -493,7 +493,7 @@ function HeaderBottom({
  * the view's entries and the run's module table, so a one-module run record and view stand in:
  * the module is the only one its limitation read omits or orders against.
  */
-export function headerGapRows(entry: OutputEntry, moduleId: string, pathway?: string | null) {
+function headerGapRows(entry: OutputEntry, moduleId: string, pathway?: string | null) {
   const run = { pathway, modules: { [moduleId]: {} } } as unknown as PublishedRun;
   const view = { entries: [entry] } as unknown as ReportView;
   return readGaps([entry], { module: moduleId, limitations: { view, run } });

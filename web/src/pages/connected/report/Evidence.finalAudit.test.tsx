@@ -34,7 +34,11 @@ function show(
   extra: Partial<PublishedRun["evidence"]> = {},
   chips: Snapshot["chips"] = {},
 ) {
-  const run = { folder: "case", evidence: { ...emptyEvidence, ...extra } } as PublishedRun;
+  const run = {
+    folder: "case",
+    modules: {},
+    /* G-8: the reader needs the run's module table */ evidence: { ...emptyEvidence, ...extra },
+  } as PublishedRun;
   const snapshot = {
     workspace: { runs: {}, outputs: {}, handoffs: {}, models: [] },
     chips,

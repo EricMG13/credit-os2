@@ -375,7 +375,7 @@ it("keeps a declared module's slots in order across handoff shapes and lists unu
   );
 });
 
-it("counts the written limitations shown in the pane and preserves their basis", () => {
+it("counts the written limitations once in the header icon and lists them in its pane", () => {
   lead.current = Object.assign(() => null, { slots: [] });
   page([
     ...written.filter(({ heading }) => heading !== "Limitations"),

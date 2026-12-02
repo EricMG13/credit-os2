@@ -6,7 +6,10 @@ import { readGaps, registerGapRows } from "./gapReader";
 
 afterEach(cleanup);
 
-const run = { folder: "case" } as unknown as PublishedRun;
+const run = {
+  folder: "case",
+  modules: {},
+} as unknown as PublishedRun; /* G-8: the reader needs the run's module table */
 
 function entry(module: string, rows: [string, string, string][], selected = true): OutputEntry {
   return {
