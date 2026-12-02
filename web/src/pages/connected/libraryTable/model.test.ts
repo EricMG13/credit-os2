@@ -111,6 +111,47 @@ describe("sortLibraryRows extras", () => {
 });
 
 describe("filter and choices extras", () => {
+  it("ranks a three-part slash text by its worst recognised part", () => {
+    const rows = [
+      row("x", { rating: "BB / B / A" }),
+      row("y", { rating: "B+" }),
+      row("z", { rating: "A" }),
+    ];
+    expect(ids(sortLibraryRows(rows, { column: "rating", direction: "ascending" }))).toEqual([
+      "z",
+      "y",
+      "x",
+    ]);
+  });
+
+  it("ignores empty parts in a slash text", () => {
+    const rows = [
+      row("e", { rating: "B1 / " }),
+      row("f", { rating: "BB+" }),
+      row("g", { rating: "B" }),
+    ];
+    expect(ids(sortLibraryRows(rows, { column: "rating", direction: "ascending" }))).toEqual([
+      "f",
+      "e",
+      "g",
+    ]);
+  });
+
+  it("keeps SD, RD and D after C with Moody's grades present", () => {
+    const rows = [
+      row("d", { rating: "D" }),
+      row("sd", { rating: "SD" }),
+      row("c", { rating: "C" }),
+      row("caa3", { rating: "Caa3 / CCC-" }),
+    ];
+    expect(ids(sortLibraryRows(rows, { column: "rating", direction: "ascending" }))).toEqual([
+      "caa3",
+      "c",
+      "sd",
+      "d",
+    ]);
+  });
+
   it("matches the query against rating and L2, and filters by equality", () => {
     const rows = [row("a", { rating: "BB+", sectorL2: "Software" }), row("b", { rating: "A" })];
     expect(ids(filterLibraryRows(rows, { ...NO_LIBRARY_FILTERS, query: "bb+ soft" }))).toEqual([
