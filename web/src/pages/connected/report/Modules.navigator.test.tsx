@@ -95,7 +95,7 @@ it("names the first table section by its own title when the module wrote no Key 
 it("opens the written Key findings in the fixed Findings slot and keeps the table in Records", () => {
   renderModules([text("Bottom line", 4), text("Key findings", 6), FINANCIALS]);
   const findings = within(screen.getByRole("region", { name: "Findings" }));
-  fireEvent.click(findings.getByText("Key findings", { selector: "summary" }));
+  // ruling 17: Key findings is S2's numbered list, open without a click.
   expect(findings.getByText("Key findings says so.")).toBeVisible();
   openRecords();
   expect(
