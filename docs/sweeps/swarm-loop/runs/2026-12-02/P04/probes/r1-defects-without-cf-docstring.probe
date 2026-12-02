@@ -1,0 +1,16 @@
+"""cp8._without_cf: the docstring says only Unicode format (Cf) characters are replaced, but the
+code replaces every non-space is_blank character (Cc controls, U+3164, U+2800 ...). Exits 1 while
+the docstring and the code disagree."""
+import sys
+import unicodedata
+
+from deploy_workflow.owners import cp8
+
+doc = cp8._without_cf.__doc__ or ""
+c = "ㅤ"  # Hangul filler: category Lo, not Cf, blank per is_blank
+replaced = cp8._without_cf("bu" + c + "y", "") == "buy"
+print("category", unicodedata.category(c), "| replaced:", replaced, "| doc:", doc)
+says_cf_only = "(Cf)" in doc and "invisible" not in doc.lower() and "blank" not in doc.lower()
+if replaced and unicodedata.category(c) != "Cf" and says_cf_only:
+    print("DEFECT: docstring promises Cf only; code replaces a non-Cf character")
+    sys.exit(1)

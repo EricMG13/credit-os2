@@ -1,0 +1,18 @@
+"""The negative-cash reason is defined twice: cp2g.NC_NEGATIVE_CASH and a second literal in
+cpos_forecast (NEGATIVE_CASH), with the 'closing cash known and < 0' predicate written in both
+cp2g._net_of_cash and cpos_forecast._published. Exits 1 while cpos_forecast holds its own copy."""
+import ast
+import pathlib
+import sys
+
+from deploy_workflow.owners import cp2g
+
+src = pathlib.Path("src/deploy_workflow/owners/cpos_forecast.py").read_text()
+copies = [
+    n.lineno
+    for n in ast.walk(ast.parse(src))
+    if isinstance(n, ast.Constant) and n.value == cp2g.NC_NEGATIVE_CASH
+]
+print("literal copies of cp2g.NC_NEGATIVE_CASH in cpos_forecast.py at lines:", copies)
+if copies:
+    sys.exit(1)
