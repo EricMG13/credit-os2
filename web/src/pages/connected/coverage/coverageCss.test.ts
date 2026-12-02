@@ -64,7 +64,7 @@ describe("R16-39 / R16-43: the scroll box is viewport-bounded so the header hold
   it("R16-44 (S6-Q38): grid rows and cells keep a scroll margin that clears the top bar and sticky header", () => {
     // GridView renders `div.cs-cov-table-wrap > DataTable`, whose table has no `.cs-cov-table`.
     expect(rules(".cs-cov-table-wrap tbody :is(tr, td, th)")).toMatch(
-      /scroll-margin-top:\s*calc\(var\(--cs-topbar-h\) \+ 8 \* var\(--cs-grid\)\)/u,
+      /scroll-margin-top:\s*calc\(var\(--cs-topbar-h\) \+ var\(--cs-row-h\)\)/u,
     );
   });
 });
