@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { TRACE_HOST } from "@/pages/library/parts/TraceControl";
+import type { WrittenGap } from "@/pages/library/parts/TraceParts";
 import { serviceText } from "../api";
 import { card, heading } from "../layout";
 import {
@@ -159,7 +160,25 @@ function includesPeriod(selection: ForecastSelection, column: Grid["columns"][nu
   return !selection.periodEnd || selection.periodEnd === column.end;
 }
 
-function selectedValues(model: TraceModel, rowName: string, selection: ForecastSelection) {
+type Caveats = Map<string, string[]>;
+
+/** G-8: one gap per figure, each distinct reason once, followed by the periods it covers. */
+function groupedGap(figure: string, caveats: Caveats): WrittenGap[] {
+  if (caveats.size === 0) return [];
+  const value = [...caveats].map(([reason, labels]) => `${reason}: ${labels.join(", ")}`);
+  return [{ label: figure, value: value.join("; ") }];
+}
+
+function addCaveat(caveats: Caveats, reason: string, label: string) {
+  caveats.set(reason, [...(caveats.get(reason) ?? []), label]);
+}
+
+function selectedValues(
+  model: TraceModel,
+  rowName: string,
+  selection: ForecastSelection,
+  caveats: Caveats,
+) {
   const cashflow = record(model.cashflow);
   const downside = stringsIn(cashflow.notes).find((note) => note.startsWith("Downside case is"));
   const names = forecastCaseNames(cashflow);
@@ -179,7 +198,9 @@ function selectedValues(model: TraceModel, rowName: string, selection: ForecastS
       const value = word(cell?.exact) || word(cell?.display) || "n.a.";
       const reason = word(cell?.reason);
       const span = column.start && column.end ? ` (${column.start} to ${column.end})` : "";
-      return [`${identity} · ${column.label}${span}: ${value}${reason ? ` (${reason})` : ""}`];
+      const period = `${identity} · ${column.label}${span}`;
+      if (reason) addCaveat(caveats, reason, period);
+      return [`${period}: ${value}`];
     });
   });
 }
@@ -194,8 +215,7 @@ function writtenTrace(
   const row = written?.rows.find(({ id }) => id === selection.writtenRowId);
   const details: PublishedTraceContext["details"] = [];
   // G-8: a period with no written value is grouped under its reason, which is written once.
-  const unwritten = new Map<string, string[]>();
-  const noValue: string[] = [];
+  const unwritten: Caveats = new Map();
   const names = forecastCaseNames(cashflow);
   const main = gridOf(cashflow);
   const history = main && writtenHistory(main);
@@ -210,7 +230,7 @@ function writtenTrace(
               .join(" ")
           : reason || word(actual.display);
       const label = columnLabel(history.column, "Reported actual");
-      if (actual.status !== "value" && reason) unwritten.set(reason, [label]);
+      if (actual.status !== "value" && reason) addCaveat(unwritten, reason, label);
       else details.push({ label, value });
     }
   }
@@ -227,19 +247,15 @@ function writtenTrace(
       const line = word(cell?.line);
       const value = exact ? `${exact} ${written.unit}` : null;
       if (value) details.push({ label, value });
-      else if (reason) unwritten.set(reason, [...(unwritten.get(reason) ?? []), label]);
-      else noValue.push(label);
+      else if (reason) addCaveat(unwritten, reason, label);
       if (basis) details.push({ label: `${label} basis`, value: basis });
       if (line) details.push({ label: `${label} cost line`, value: line });
     });
-  for (const label of noValue) details.push({ label, value: null });
-  for (const [reason, labels] of unwritten)
-    details.push({ label: name, value: `${reason}: ${labels.join(", ")}` });
   return {
     heading: name,
     statement: "Written forecast",
     details,
-    notes: { gaps: [] },
+    notes: { gaps: groupedGap(name, unwritten) },
   };
 }
 
@@ -266,18 +282,23 @@ export function forecastTraceContext(
     };
   }
   if (selection.rows) {
+    const gaps: WrittenGap[] = [];
+    const details = selection.rows.map((row) => {
+      const caveats: Caveats = new Map();
+      const lines = selectedValues(model, row, selection, caveats);
+      gaps.push(...groupedGap(row, caveats));
+      return { label: row, value: lines.join(" · ") || "No value published." };
+    });
     return {
       heading: [name, selection.case, selection.period].filter(Boolean).join(" · "),
       statement: "Calculated model cash movements",
-      details: selection.rows.map((row) => ({
-        label: row,
-        value: selectedValues(model, row, selection).join(" · ") || "No value published.",
-      })),
-      notes: {},
+      details,
+      notes: { gaps },
     };
   }
   const rowName = selection.row ?? (name.includes("Cash proxy") ? CASH_PROXY : name);
-  const values = selectedValues(model, rowName, selection);
+  const caveats: Caveats = new Map();
+  const values = selectedValues(model, rowName, selection, caveats);
   const downsideNote =
     stringsIn(record(model.cashflow).notes).find((note) => note.startsWith("Downside case is")) ??
     "";
@@ -288,6 +309,7 @@ export function forecastTraceContext(
     heading: `${name}${selection.case ? ` · ${selection.case}` : ""}${selection.period ? ` · ${selection.period}` : ""}${selection.periodStart && selection.periodEnd ? ` (${selection.periodStart} to ${selection.periodEnd})` : ""}`,
     statement: [rowName, selection.case, selection.text, ...values].filter(Boolean).join(" · "),
     details,
+    notes: { gaps: groupedGap(rowName, caveats) },
     qualification:
       "Values and input fields are retained as recorded. Input arrays follow their recorded planning years; no value is recomputed in this drawer." +
       (basis.missingBasis
