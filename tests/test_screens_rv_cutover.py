@@ -765,9 +765,7 @@ def _lev_read(
         "stale": False,
         "instruments": instruments or [],
         "matched": matched,
-        "issuers": {
-            k: {"composite": b, "bucket": b, "source": "market"} for k, b in rated.items()
-        },
+        "issuers": {k: {"composite": b, "bucket": b, "source": "market"} for k, b in rated.items()},
     }
     return _reply([_fact(LEV, k, v) for k, v in lev.items()], market=market)
 
