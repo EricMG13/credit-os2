@@ -97,3 +97,25 @@ def test_a_run_not_bound_to_its_live_executor_is_refused(case, tmp_path, entry, 
     with pytest.raises(ValueError) as refused:
         run(manifest, directory, execute=execute, check=check)
     assert str(refused.value) == message
+
+
+@pytest.mark.parametrize(
+    ("entry", "later"),
+    [
+        ("handoffs", (FileNotFoundError, "northbridge-filing.txt")),
+        ("comparison", (ValueError, "cp8_scope: select CP-8 deliverable comparison")),
+    ],
+)
+def test_a_correctly_bound_live_executor_passes_the_binding_checks(case, tmp_path, entry, later):
+    """The bound executor is accepted: the run reaches its next named failure, past the binding."""
+    kind, text = later
+    directory = tmp_path / "run"
+    execute = HandoffExecutor(
+        directory / "live", adapter=_FakeCopilot(), cap_usd=CAP, check=case.check
+    )
+    run = run_handoffs if entry == "handoffs" else run_comparison
+    manifest = _manifest(case, entry, "live-provider")
+    with pytest.raises(kind) as refused:
+        run(manifest, directory, execute=execute, check=case.check)
+    assert text in str(refused.value)
+    assert not any(m in str(refused.value) for m in (MODE, BINDING, ROUTE))
