@@ -677,7 +677,7 @@ def validate_portfolio_bytes(
     request = SourceRequest(source_id="portfolio", path=file, media_type=MEDIA_TYPE)
     try:
         source = prepare_source(request, raw)
-    except DAMAGED as error:
+    except DAMAGED:
         # As in `rv_quotes`: CPython's zipfile raises these for a corrupt deflate stream, a
         # truncated member and a ZipCrypto-encrypted member, and `prepare_source` does not
         # catch them, so `prepare` would stop on the same file. Reported, never swallowed: the
