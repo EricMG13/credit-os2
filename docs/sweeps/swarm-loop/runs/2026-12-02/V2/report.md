@@ -28,9 +28,9 @@ Rounds: 4 (cap). Lenses run: all 7. Round 4 still produced new valid findings, s
 Per the contract, only the validated High and Medium rows were fixed and regressed. No confirm round was run.
 
 Counts (register rows V2-Q01..V2-Q36):
-- valid: 26 (High 0, Medium 3, Low 9, Info 14). Of these, 4 Low are decision rows (V2-Q02, V2-Q21, V2-Q22, V2-Q27) and 1 Low is the needs-decision V2-Q04/V2-Q05 family (both decision); see register.
+- valid (including decision rows): 29 — Medium 3 (V2-Q01, Q09, Q20), Low 14, Info 12; plus 1 cross-section (V2-Q02b). Decision rows: V2-Q02, Q04, Q05, Q21, Q22, Q27 (all Low).
 - fixed: 3 (V2-Q01, V2-Q09, V2-Q20: all Medium).
-- new per round: 1, 10, 3, 9.
+- new valid per round (rounds.md counts exclude decision rows): r1 4 (1 + 3 decision), r2 10, r3 5 (3 + 2 decision), r4 10 (9 + 1 decision).
 - invalid / not-a-defect: 7 (V2-Q03, V2-Q10, V2-Q14, V2-Q15, V2-Q17, V2-Q26, plus V2-Q03's residue).
 - cross-section: 1 (V2-Q02b, `deploy_vii/contracts.py`). V2-Q36 (Medium, from the V2-Q20 adversary review) is pre-existing and mostly cross-section; it is deferred unvalidated.
 - open (not fixed, Low/Info after the round cap): V2-Q06, Q07, Q08, Q11, Q12, Q13, Q16, Q18, Q19, Q23, Q24, Q25, Q28, Q29, Q30, Q31–Q35.
