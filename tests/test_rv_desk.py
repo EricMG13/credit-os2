@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sqlite3
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -27,10 +28,18 @@ def _clock() -> datetime:
     return START
 
 
-def _desk(root: Path) -> Any:
+class Clock:
+    def __init__(self, now: datetime = START) -> None:
+        self.now = now
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
+def _desk(root: Path, clock: Any = _clock) -> Any:
     from react_frontend.market import RvDesk
 
-    return RvDesk(root, _clock)
+    return RvDesk(root, clock)
 
 
 def _options(path: Path, enabled: bool = True) -> Any:
@@ -327,7 +336,8 @@ def test_a_superseded_read_logs_no_path(
 def test_the_in_flight_marker_is_cleared_when_the_commit_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    desk = _desk(tmp_path / "root")
+    clock = Clock()
+    desk = _desk(tmp_path / "root", clock)
     desk.configure(_options(build_rv_book(tmp_path / "book.xlsx")))
 
     def broken(*args: object) -> None:
@@ -337,6 +347,8 @@ def test_the_in_flight_marker_is_cleared_when_the_commit_fails(
         patch.setattr(desk, "_commit_read", broken)
         with pytest.raises(sqlite3.OperationalError):
             desk.refresh_due()
+    assert desk.admin_status()["in_flight_since"] is None
+    clock.now += timedelta(minutes=60)
     desk.refresh_due()
     assert len(desk.admin_status()["history"]) == 1
 
@@ -383,3 +395,594 @@ def test_tab_stale_without_a_book_is_the_file_mark() -> None:
 
     assert tab_stale(Snapshot(None, False), "software") is False
     assert tab_stale(Snapshot(None, True), "software") is True
+
+
+# --- Corners of the store and the read protocol ------------------------------------------------
+
+JUNK = b"these bytes are no workbook"
+
+
+def _sql(root: Path, statement: str, *args: object) -> None:
+    with sqlite3.connect(_store(root)) as db:
+        db.execute(statement, args)
+
+
+def _stored_state(root: Path) -> dict[str, Any]:
+    with sqlite3.connect(_store(root)) as db:
+        db.row_factory = sqlite3.Row
+        return dict(db.execute("SELECT * FROM state").fetchone())
+
+
+def _wait(seconds: float, until: Any) -> bool:
+    gone = threading.Event()
+    for _ in range(int(seconds / 0.02)):
+        if until():
+            return True
+        gone.wait(0.02)
+    return bool(until())
+
+
+# 1. Anything stored that cannot be decoded is a DatabaseError (section 3.1)
+
+
+def _bad_options(root: Path) -> None:
+    _sql(root, "UPDATE options SET value = '{bad'")
+
+
+def _no_state(root: Path) -> None:
+    _sql(root, "DELETE FROM state")
+
+
+def _huge_interval(root: Path) -> None:
+    with sqlite3.connect(_store(root)) as db:
+        value = json.loads(db.execute("SELECT value FROM options").fetchone()[0])
+        value["interval_minutes"] = 10**15
+        db.execute("UPDATE options SET value = ?", (json.dumps(value),))
+
+
+def _deep_rows(root: Path) -> None:
+    _sql(root, "UPDATE tabs SET rows_json = ?", "[" * 200_000 + "]" * 200_000)
+
+
+def _stamp_garbage(root: Path) -> None:
+    _sql(root, "UPDATE reads SET read_at = 'yesterday'")
+
+
+@pytest.mark.parametrize(
+    ("damage", "calls"),
+    [
+        (_bad_options, ("snapshot", "admin_status", "bands", "refresh_due")),
+        (_no_state, ("snapshot", "admin_status", "refresh_due")),
+        (_huge_interval, ("snapshot", "admin_status", "refresh_due")),
+        (_deep_rows, ("snapshot", "admin_status")),
+        (_stamp_garbage, ("refresh_due",)),
+    ],
+)
+def test_a_stored_value_that_cannot_be_decoded_is_a_database_error(
+    tmp_path: Path, damage: Any, calls: tuple[str, ...]
+) -> None:
+    root = tmp_path / "root"
+    _read_once(root, build_rv_book(tmp_path / "book.xlsx"))
+    damage(root)
+    fresh = _desk(root)
+    for name in calls:
+        with pytest.raises(sqlite3.DatabaseError):
+            getattr(fresh, name)()
+
+
+def test_the_worker_survives_a_store_it_cannot_decode(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    root = tmp_path / "root"
+    _read_once(root, build_rv_book(tmp_path / "book.xlsx"))
+    _bad_options(root)
+    desk = _desk(root)
+    desk.start()
+    try:
+        assert _wait(5, lambda: "could not update" in caplog.text)
+        assert desk._worker.is_alive()
+    finally:
+        desk.close()
+
+
+def test_a_stored_book_nested_too_deep_is_not_carried_forward_and_the_read_commits(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "root"
+    clock = Clock()
+    desk = _read_once(root, build_rv_book(tmp_path / "book.xlsx"))
+    desk = _desk(root, clock)
+    _deep_rows(root)
+    clock.now += timedelta(minutes=60)
+    desk.refresh_due()
+    assert desk.admin_status()["last_error"] is None
+    assert len(desk.snapshot().book.tab("software").rows) == 80
+
+
+# 2. The decoded book is cached by its key; the lock is not held to decode or encode
+
+
+def test_the_decoded_book_is_cached_until_a_commit_changes_it_and_never_across_desks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from deploy_workflow.rv_book import read_rv_book
+    from react_frontend import market
+
+    root = tmp_path / "root"
+    first = build_rv_book(tmp_path / "first.xlsx")
+    second = build_rv_book(tmp_path / "second.xlsx", edits={"telecoms": {(0, "Bid"): 91.5}})
+    desk = _read_once(root, first)
+    other = _desk(root)
+    tabs = len(read_rv_book(first, read_at=START).tabs)
+    decoded: list[str] = []
+    original = market._decode_tab
+
+    def counting(row: Any) -> Any:
+        decoded.append(row["tab"])
+        return original(row)
+
+    monkeypatch.setattr(market, "_decode_tab", counting)
+    other.snapshot()
+    count = len(decoded)
+    assert count == tabs
+    other.snapshot()
+    other.admin_status()
+    assert len(decoded) == count
+    desk.configure(_options(second))
+    desk.refresh_due()  # the same clock reading: only the store's own counter tells it apart
+    again = other.snapshot()
+    assert len(decoded) > count
+    assert again.book.tab("telecoms").rows[0].values["Bid"].value == Decimal("91.5")
+
+
+def test_the_lock_is_not_held_while_a_book_is_decoded_or_encoded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from react_frontend import market
+
+    clock = Clock()
+    book = build_rv_book(tmp_path / "book.xlsx")
+    desk = _desk(tmp_path / "root", clock)
+    desk.configure(_options(book))
+    held: list[tuple[str, bool]] = []
+    decode, encode = market._decode_tab, market._tab_values
+
+    def decoding(row: Any) -> Any:
+        held.append(("decode", desk._lock.locked()))
+        return decode(row)
+
+    def encoding(*args: Any) -> Any:
+        held.append(("encode", desk._lock.locked()))
+        return encode(*args)
+
+    monkeypatch.setattr(market, "_decode_tab", decoding)
+    monkeypatch.setattr(market, "_tab_values", encoding)
+    desk.refresh_due()
+    clock.now += timedelta(minutes=60)
+    other = _desk(tmp_path / "root", clock)  # no cache: its previous book is decoded
+    other.refresh_due()
+    desk.snapshot()
+    kinds = {kind for kind, _ in held}
+    assert kinds == {"decode", "encode"}
+    assert [kind for kind, locked in held if locked] == []
+
+
+def test_status_and_snapshot_return_quickly_over_a_large_stored_book(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+
+    from deploy_workflow import rv_book
+    from deploy_workflow.rv_book import RvBookRead, RvRow, read_rv_book
+    from react_frontend.market import _tab_values
+
+    root = tmp_path / "root"
+    book = build_rv_book(tmp_path / "book.xlsx")
+    read = read_rv_book(book, read_at=START)
+    software = read.tab("software")
+    rows = tuple(
+        RvRow("software", 2 + number, software.rows[number % 80].values) for number in range(3_200)
+    )
+    big = RvBookRead(
+        START, tuple(replace(t, rows=rows) if t.tab == "software" else t for t in read.tabs)
+    )
+    desk = _desk(root)
+    desk.configure(_options(book))
+    with sqlite3.connect(_store(root)) as db:
+        db.executemany(
+            "INSERT INTO tabs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [_tab_values(place, tab) for place, tab in enumerate(big.tabs)],
+        )
+        db.execute(
+            "UPDATE state SET book_path = ?, book_read_at = ?, book_version = 1",
+            (str(book), START.isoformat()),
+        )
+    release = threading.Event()
+    entered = threading.Event()
+    original = rv_book.read_rv_book
+
+    def blocked(path: Any, *, read_at: datetime) -> Any:
+        entered.set()
+        assert release.wait(5)
+        return original(path, read_at=read_at)
+
+    monkeypatch.setattr(rv_book, "read_rv_book", blocked)
+    thread = threading.Thread(target=desk.refresh_due, daemon=True)
+    thread.start()
+    try:
+        assert entered.wait(5)
+        result: dict[str, Any] = {}
+        asker = threading.Thread(
+            target=lambda: result.update(status=desk.admin_status(), snapshot=desk.snapshot()),
+            daemon=True,
+        )
+        asker.start()
+        asker.join(2)
+        assert not asker.is_alive()
+        assert result["status"]["row_count"] == 3_200 + 91
+        assert len(result["snapshot"].book.rows()) == 3_200 + 91
+    finally:
+        release.set()
+        thread.join(5)
+
+
+# 3. The status holds what is stored and no stand-in for what is not computed yet
+
+
+def test_the_status_draws_the_stored_mapping_and_aliases_and_no_placeholder_sections(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "root"
+    desk = _read_once(root, build_rv_book(tmp_path / "book.xlsx"))
+    status = desk.admin_status()
+    for absent in ("unmatched", "unmatched_borrowers", "sector_notes", "openfigi"):
+        assert absent not in status
+    assert status["mapping"] == []
+    assert status["aliases"] == []
+    _sql(
+        root,
+        "INSERT INTO mapping VALUES (1, 'telecoms', 'telecoms', 'Communications',"
+        " 'Telecommunications')",
+    )
+    _sql(root, "INSERT INTO aliases VALUES (1, 'Northbridge', 'Kestrel', 'northbridge', 'kestrel')")
+    status = desk.admin_status()
+    assert status["mapping"] == [
+        {"tab": "telecoms", "l1": "Communications", "l2": "Telecommunications"}
+    ]
+    assert status["aliases"] == [{"name": "Northbridge", "borrower_name": "Kestrel"}]
+    telecoms = next(tab for tab in status["tabs"] if tab["tab"] == "telecoms")
+    assert telecoms["sector"] == {"l1": "Communications", "l2": "Telecommunications"}
+
+
+# 4. Two desks: an older read never replaces a newer stored book
+
+
+def test_a_read_older_than_the_stored_book_is_recorded_and_changes_nothing_else(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from deploy_workflow import rv_book
+
+    root = tmp_path / "root"
+    book = build_rv_book(tmp_path / "book.xlsx")
+    newer = build_rv_book(tmp_path / "newer.xlsx", edits={"telecoms": {(0, "Mid 3Y DM"): 999}})
+    one, two = Clock(START + timedelta(minutes=61)), Clock(START + timedelta(minutes=62))
+    first = _desk(root)
+    first.configure(_options(book))
+    first.refresh_due()
+    slow, quick = _desk(root, one), _desk(root, two)
+    started, release = threading.Event(), threading.Event()
+    real = rv_book.read_rv_book
+
+    def reader(path: Any, *, read_at: datetime) -> Any:
+        found = real(path, read_at=read_at)
+        if read_at == one.now:
+            started.set()
+            assert release.wait(5)
+        return found
+
+    monkeypatch.setattr(rv_book, "read_rv_book", reader)
+    caplog.set_level("INFO", logger="react_frontend.market")
+    thread = threading.Thread(target=slow.refresh_due, daemon=True)
+    thread.start()
+    try:
+        assert started.wait(5)
+        shutil.copy(newer, book)
+        quick.refresh_due()
+    finally:
+        release.set()
+        thread.join(5)
+    snapshot = quick.snapshot()
+    assert snapshot.read_at == two.now.isoformat()
+    assert snapshot.book.tab("telecoms").rows[0].values["Mid 3Y DM"].value == Decimal(999)
+    status = quick.admin_status()
+    assert len(status["history"]) == 3
+    assert status["last_error"] is None
+    assert "older than the stored book" in caplog.text
+    assert str(tmp_path) not in caplog.text
+
+
+# 5. A clock set back: the book is both due and stale
+
+
+def test_a_stored_time_later_than_the_clock_makes_the_book_due_and_stale(tmp_path: Path) -> None:
+    clock = Clock()
+    desk = _read_once(tmp_path / "root", build_rv_book(tmp_path / "book.xlsx"))
+    desk = _desk(tmp_path / "root", clock)
+    assert desk.snapshot().stale is False
+    clock.now = START - timedelta(minutes=10)
+    assert desk.snapshot().stale is True
+    assert desk.admin_status()["stale"] is True
+    desk.refresh_due()
+    assert len(desk.admin_status()["history"]) == 2
+
+
+# 6. A path that cannot be written as UTF-8
+
+
+def test_a_path_with_a_lone_surrogate_is_refused_without_naming_it(tmp_path: Path) -> None:
+    from deploy_workflow.market_file import MarketFileError, validate_rv_book_path
+
+    odd = tmp_path / "b\udc80ook.xlsx"  # a file name that is not UTF-8 (a surrogate escape)
+    shutil.copyfile(build_rv_book(tmp_path / "plain.xlsx"), odd)
+    assert odd.is_file()
+    with pytest.raises(MarketFileError) as refused:
+        validate_rv_book_path(odd)
+    assert "ook" not in str(refused.value)
+    desk = _desk(tmp_path / "root")
+    with pytest.raises(MarketFileError):
+        desk.configure(_options(odd))
+    assert desk.admin_status()["options"]["path"] == ""
+
+
+# 7. A commit that keeps failing waits for the interval
+
+
+def test_a_failing_commit_is_logged_with_its_class_and_the_next_read_waits_an_interval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from deploy_workflow import rv_book
+
+    clock = Clock()
+    desk = _desk(tmp_path / "root", clock)
+    desk.configure(_options(build_rv_book(tmp_path / "book.xlsx")))
+    calls: list[int] = []
+    original = rv_book.read_rv_book
+
+    def counting(path: Any, *, read_at: datetime) -> Any:
+        calls.append(1)
+        return original(path, read_at=read_at)
+
+    def broken(*args: object) -> None:
+        raise sqlite3.OperationalError("disk is full")
+
+    monkeypatch.setattr(rv_book, "read_rv_book", counting)
+    monkeypatch.setattr(desk, "_commit_read", broken)
+    with pytest.raises(sqlite3.OperationalError):
+        desk.refresh_due()
+    assert any(
+        "OperationalError" in record.getMessage() and record.exc_info for record in caplog.records
+    )
+    clock.now += timedelta(minutes=59)
+    desk.refresh_due()
+    assert len(calls) == 1
+    clock.now += timedelta(minutes=1)
+    with pytest.raises(sqlite3.OperationalError):
+        desk.refresh_due()
+    assert len(calls) == 2
+    monkeypatch.undo()
+    clock.now += timedelta(minutes=60)
+    desk.refresh_due()
+    assert len(desk.admin_status()["history"]) == 1
+
+
+# 8. A read in progress is shown
+
+
+def test_the_status_shows_when_a_read_in_flight_began(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from deploy_workflow import rv_book
+
+    desk = _desk(tmp_path / "root")
+    desk.configure(_options(build_rv_book(tmp_path / "book.xlsx")))
+    assert desk.admin_status()["in_flight_since"] is None
+    release, entered = threading.Event(), threading.Event()
+    original = rv_book.read_rv_book
+
+    def blocked(path: Any, *, read_at: datetime) -> Any:
+        entered.set()
+        assert release.wait(5)
+        return original(path, read_at=read_at)
+
+    monkeypatch.setattr(rv_book, "read_rv_book", blocked)
+    thread = threading.Thread(target=desk.refresh_due, daemon=True)
+    thread.start()
+    try:
+        assert entered.wait(5)
+        assert desk.admin_status()["in_flight_since"] == START.isoformat()
+    finally:
+        release.set()
+        thread.join(5)
+    assert desk.admin_status()["in_flight_since"] is None
+
+
+# 9. Migration refuses a table of another shape; the store may not be a link
+
+
+def test_a_table_already_there_with_other_columns_stops_the_migration(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    _store(root).parent.mkdir(parents=True)
+    with sqlite3.connect(_store(root)) as db:
+        db.execute("CREATE TABLE tabs (position INTEGER, name TEXT)")
+    with pytest.raises(sqlite3.DatabaseError):
+        _desk(root).snapshot()
+    with sqlite3.connect(_store(root)) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (0,)
+        assert db.execute("SELECT 1 FROM sqlite_master WHERE name = 'state'").fetchone() is None
+
+
+def test_a_linked_store_file_or_engine_directory_is_refused(tmp_path: Path) -> None:
+    real = tmp_path / "elsewhere"
+    real.mkdir()
+    (tmp_path / "linked").mkdir()
+    (tmp_path / "linked" / "_engine").symlink_to(real, target_is_directory=True)
+    with pytest.raises(sqlite3.DatabaseError):
+        _desk(tmp_path / "linked").configure(_options(build_rv_book(tmp_path / "a.xlsx")))
+    assert list(real.iterdir()) == []
+    (tmp_path / "second" / "_engine").mkdir(parents=True)
+    target = tmp_path / "target.sqlite"
+    target.write_bytes(b"")
+    (tmp_path / "second" / "_engine" / "market.sqlite").symlink_to(target)
+    with pytest.raises(sqlite3.DatabaseError):
+        _desk(tmp_path / "second").snapshot()
+    assert target.read_bytes() == b""
+
+
+# 10. Strict decoding
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        ["n", "sNaN"],
+        ["n", "NaN"],
+        ["n", "-Infinity"],
+        ["n", "1E+999999999999999999"],
+        ["n", "1" * 41],
+        ["n", [0, [1], 999999999]],
+        ["n", 1.1],
+        ["s", {"a": 1}],
+        ["s", 7],
+        ["s", "a", 5],
+        ["s", "a", "b", "c"],
+        ["d", "2026-W48-1"],
+        ["d", "20261201"],
+        ["x", 5],
+        ["x", "a", "b"],
+        ["q", "a"],
+        [],
+        "n",
+    ],
+)
+def test_a_stored_value_that_is_not_what_the_encoder_writes_is_refused(item: Any) -> None:
+    from decimal import InvalidOperation
+
+    from react_frontend.market import _decode_value
+
+    with pytest.raises((ValueError, InvalidOperation)):
+        _decode_value(item)
+
+
+# 11. Mutants of the invariants
+
+
+def test_reads_switched_off_during_a_read_discard_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from deploy_workflow import rv_book
+
+    book = build_rv_book(tmp_path / "book.xlsx")
+    desk = _desk(tmp_path / "root")
+    desk.configure(_options(book))
+    original = rv_book.read_rv_book
+
+    def switching_off(path: Any, *, read_at: datetime) -> Any:
+        desk.configure(_options(book, enabled=False))
+        return original(path, read_at=read_at)
+
+    monkeypatch.setattr(rv_book, "read_rv_book", switching_off)
+    desk.refresh_due()
+    assert desk.admin_status()["history"] == []
+    assert desk.snapshot().book is None
+
+
+def _controls(statements: list[str]) -> list[str]:
+    return [s for s in statements if s.startswith(("BEGIN", "COMMIT", "ROLLBACK"))]
+
+
+def _traced(desk: Any, statements: list[str]) -> None:
+    real = desk._connect
+
+    def connect() -> sqlite3.Connection:
+        db = real()
+        db.set_trace_callback(statements.append)
+        return db
+
+    desk._connect = connect
+
+
+def test_a_snapshot_reads_every_table_in_one_transaction(tmp_path: Path) -> None:
+    desk = _read_once(tmp_path / "root", build_rv_book(tmp_path / "book.xlsx"))
+    statements: list[str] = []
+    _traced(desk, statements)
+    desk.snapshot()
+    assert _controls(statements) == ["BEGIN", "COMMIT"]
+    statements.clear()
+    desk.admin_status()
+    assert _controls(statements) == ["BEGIN", "COMMIT"]
+
+
+def test_a_read_writes_everything_in_one_immediate_transaction(tmp_path: Path) -> None:
+    desk = _desk(tmp_path / "root")
+    desk.configure(_options(build_rv_book(tmp_path / "book.xlsx")))
+    statements: list[str] = []
+    _traced(desk, statements)
+    desk.refresh_due()
+    assert _controls(statements) == [
+        "BEGIN",
+        "COMMIT",
+        "BEGIN",
+        "COMMIT",
+        "BEGIN IMMEDIATE",
+        "COMMIT",
+    ]
+    begin = statements.index("BEGIN IMMEDIATE")
+    writes = [
+        place
+        for place, text in enumerate(statements)
+        if text.startswith(("INSERT", "UPDATE", "DELETE"))
+    ]
+    assert len(writes) >= 4
+    assert all(begin < place for place in writes)
+
+
+def test_a_failed_latest_attempt_marks_the_book_stale_before_its_interval_ends(
+    tmp_path: Path,
+) -> None:
+    clock = Clock()
+    root = tmp_path / "root"
+    book = build_rv_book(tmp_path / "book.xlsx")
+    desk = _read_once(root, book)
+    desk = _desk(root, clock)
+    book.write_bytes(JUNK)
+    desk.configure(_options(book, enabled=False))
+    desk.configure(_options(book))
+    clock.now += timedelta(minutes=10)
+    assert desk.snapshot().stale is False
+    desk.refresh_due()
+    assert desk.admin_status()["last_error"] == "RV book could not be parsed."
+    assert desk.snapshot().stale is True
+
+
+def test_a_read_superseded_by_settings_that_keep_the_path_is_asked_for_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from deploy_workflow import rv_book
+
+    book = build_rv_book(tmp_path / "book.xlsx")
+    desk = _read_once(tmp_path / "root", book)
+    desk.configure(_options(book, enabled=False))
+    desk.configure(_options(book))  # enabling again asks for a read now
+    original = rv_book.read_rv_book
+
+    def toggling(path: Any, *, read_at: datetime) -> Any:
+        desk.configure(_options(book, enabled=False))
+        desk.configure(_options(book))
+        return original(path, read_at=read_at)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rv_book, "read_rv_book", toggling)
+        desk.refresh_due()
+    assert len(desk.admin_status()["history"]) == 1
+    desk.refresh_due()  # inside the interval: only the kept request makes it due
+    assert len(desk.admin_status()["history"]) == 2
