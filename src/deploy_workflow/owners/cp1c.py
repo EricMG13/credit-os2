@@ -76,6 +76,7 @@ from deploy_workflow.owners.period_basis import (
     run_basis,
 )
 from deploy_workflow.research.contracts import RESERVED_PREFIX
+from deploy_workflow.research.peer_basis import ISO_4217
 from deploy_workflow.research.peers import NotAdmitted, PackUnusable, carries_tdr6, peer_sheet
 from deploy_workflow.research.steps import unread_issues
 
@@ -363,14 +364,25 @@ def _span(source: Source, locator: str) -> str | None:
     return next((span.text for span in source.spans if span.locator == locator), None)
 
 
+def _states_other_basis(clause: str) -> bool:
+    """True for a Basis clause that is an ISO 4217 currency code or an "amounts in" scale."""
+    is_currency = re.fullmatch(r"[A-Z]{3}", clause, re.IGNORECASE) and clause.upper() in ISO_4217
+    return bool(is_currency) or clause.casefold().startswith("amounts in")
+
+
 def _basis(lines: Sequence[str], currency: str) -> tuple[str, str, Decimal]:
     """Currency, unit and scale from the supported clause of the one page:1 Basis line (C3): the
     run's `currency` and the millions clause. A second Basis line could state another currency or
-    scale, so more than one is refused (S05-A06)."""
+    scale, so more than one is refused (S05-A06); so is a line whose other clauses state an ISO 4217
+    currency or an "amounts in" scale (as cp1d `_states_basis`)."""
     found = [line for line in lines if line.startswith(BASIS_PREFIX)]
     if len(found) == 1:
         parts = [part.strip().rstrip(".") for part in found[0][len(BASIS_PREFIX) :].split(";")]
-        if (currency, BASIS_UNIT_CLAUSE) in pairwise(parts):
+        at = next(
+            (i for i, pair in enumerate(pairwise(parts)) if pair == (currency, BASIS_UNIT_CLAUSE)),
+            None,
+        )
+        if at is not None and not any(_states_other_basis(c) for c in parts[:at] + parts[at + 2 :]):
             return currency, "MILLIONS", Decimal(1_000_000)
     raise PeerTableError(TABLE_NOT_FOUND)
 
