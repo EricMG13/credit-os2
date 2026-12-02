@@ -222,7 +222,7 @@ describe("R16-19 / L-c: one reason for a missing figure on the grid and the pane
 });
 
 // G-24, G-3, K1-H, S6-Q11: the legend strip and the interim "Key" list are retired; each grid heading carries
-// columnHelp's own sentence as its tooltip and description (the heading's hidden description span).
+// columnHelp's own sentence as its tooltip and accessible description (read through aria-describedby).
 describe("R16-20 / R16-27 / L-a: the heading help", () => {
   const MEDIAN = "△ above · ▽ below · ○ at the group median (computed; three or more).";
   const keyItems = async () => {
@@ -231,20 +231,28 @@ describe("R16-20 / R16-27 / L-a: the heading help", () => {
     const heads = within(screen.getByRole("region", { name: "Coverage grid" })).getAllByRole(
       "columnheader",
     );
-    const spans = heads.flatMap((head) => head.querySelector("span[hidden]") ?? []);
+    // The description elements the headings point at (aria-describedby), not the hidden span by selector;
+    // react-aria's own "sortable column" description is not a help sentence.
+    const described = heads.flatMap((head) =>
+      (head.getAttribute("aria-describedby") ?? "")
+        .split(" ")
+        .flatMap((id) => document.getElementById(id) ?? [])
+        .filter((node) => node.textContent !== "sortable column"),
+    );
     // One entry per distinct sentence, as the key list drew it.
     return {
-      spans,
-      items: [...new Set(spans.map((span) => span.textContent))],
+      described,
+      items: [...new Set(described.map((node) => node.textContent))],
     };
   };
 
   // Q-L2: the 72-character limit was replaced by §3.6/K1-H (S6-Q11's interim key list, whose words run longer).
-  it("is one sentence per help heading, no prose paragraph", async () => {
+  it("one help string per heading", async () => {
     serve(build(["a"], [fact("a", NET, "4.00", "x")]));
     render(<Coverage />);
-    const { spans, items } = await keyItems();
-    for (const span of spans) expect(span.querySelector("p")).toBeNull();
+    const { described, items } = await keyItems();
+    // Each help heading's description is plain text (no paragraph element), and at least six distinct strings.
+    for (const node of described) expect(node.querySelector("p")).toBeNull();
     expect(items.length).toBeGreaterThanOrEqual(6);
   });
 
@@ -528,7 +536,7 @@ describe("R16-29 / R16-33: a news failure is drawn", () => {
     expect(notice?.textContent).toBe("News unavailable: News column and 7-day filter off");
     expect(notice?.querySelector(".cs-cov-stale")).not.toBeNull();
     expect(cell.textContent).toBe("unavailable");
-    expect(cell.querySelector(".text-text-tertiary")?.textContent).toBe("unavailable");
+    expect(cell.querySelector(".text-text-small-strong")?.textContent).toBe("unavailable");
     const mark = cell.querySelector("[title]");
     expect(mark?.getAttribute("title")).toBe("news unavailable");
     expect(mark?.getAttribute("aria-label")).toBe("news unavailable");

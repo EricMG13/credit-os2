@@ -161,7 +161,9 @@ export function TrendView({
         {plotted.length > 0 && <FigureSources trace={trace} />}
       </div>
       {drawn.series.length === 0 ? (
-        <p className="text-text-small-strong">No issuer in this group states {label} for a period.</p>
+        <p className="text-text-small-strong">
+          No issuer in this group states {label} for a period.
+        </p>
       ) : (
         <ul className="cs-cov-multiples">
           {drawn.series.map((item) => {
@@ -185,7 +187,9 @@ export function TrendView({
                   <span className="block min-w-0 truncate">{item.name}</span>
                 </a>
                 {have.length === 0 ? (
-                  <p className="text-small text-text-small-strong">No single figure for any period.</p>
+                  <p className="text-small text-text-small-strong">
+                    No single figure for any period.
+                  </p>
                 ) : have.length < 3 ? (
                   // R16-36 / DESIGN.md: fewer than three marks is a figure, not a chart. Compact period and figure, none clipped;
                   // the figures keep the one accessible name the chart gives.
@@ -193,7 +197,9 @@ export function TrendView({
                     <dl className="m-0 flex flex-col gap-1 text-small">
                       {have.map(({ fact }) => (
                         <div key={fact.line} className="flex items-baseline justify-between gap-3">
-                          <dt className="text-text-small-strong">{periodLabel(fact.period ?? "")}</dt>
+                          <dt className="text-text-small-strong">
+                            {periodLabel(fact.period ?? "")}
+                          </dt>
                           <dd className="m-0 font-medium tabular-nums">{draw(fact, unit)}</dd>
                         </div>
                       ))}

@@ -130,7 +130,7 @@
   }
 
   .cs-cov-flag {
-    @apply border-[var(--cs-border)] text-[var(--cs-ink-secondary)];
+    @apply border-[var(--cs-border)] text-text-small-strong;
   }
 
   .cs-cov-computed {
