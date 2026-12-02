@@ -1,0 +1,25 @@
+"""qf-jour3: reader_summary.reader_tables reads a Reader summary that sits inside an HTML comment.
+
+The delivery side (`handoff_delivery.hide_comments`, used by markdown_delivery and
+model_handoff_delivery) treats an HTML comment as hidden: no table or prose inside it is published,
+and docs/rulings/2026-11-11-reader-and-issuer-report.md H6 excludes HTML comments (and fenced code)
+from reader passages. `reader_tables` (read by library_index.reader_summary and changes) applies
+neither, so commented-out or fenced text becomes the module's Bottom line on the library, and a
+commented copy beside the real one makes the heading "repeated" and drops the real summary.
+Exits non-zero while either happens.
+"""
+import sys
+
+from deploy_workflow.reader_summary import reader_tables
+
+TABLE = "| Bottom line | Confidence | Main limitation |\n|---|---|---|\n"
+hidden_only = f"## Findings\n<!--\n### Reader summary\n{TABLE}| hidden | High | x |\n-->\n"
+with_real = (
+    f"## Findings\n### Reader summary\n{TABLE}| real | High | y |\n"
+    f"<!--\n### Reader summary\n{TABLE}| old | Low | z |\n-->\n"
+)
+a = reader_tables(hidden_only)
+b = reader_tables(with_real)
+print("commented-out only: got", a, "expected []")
+print("real plus commented copy: got", b, "expected the real row")
+sys.exit(0 if a == [] and b and b[0][1][0] == "real" else 1)

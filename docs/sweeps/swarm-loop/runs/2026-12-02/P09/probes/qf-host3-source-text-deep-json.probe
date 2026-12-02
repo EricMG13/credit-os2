@@ -1,0 +1,40 @@
+"""A source-text page record nested 100,000 deep ends the whole library publication.
+
+Oracle: the library's own contract for an unreadable source-text file, `read_pages` in
+credit_os_chips.py ("source text unreadable: ..." reason on the chip; test_publication_reuse
+`test_chips_follow_a_source_text_file_changed_after_a_publication` writes `not json` and expects a
+published library), and AGENTS.md (the issuer library is built from the run's files; a bad file is
+a named gap, not a stop). The file is not hash-enforced (a mismatch is only reported on the chip).
+Actual at defect: RecursionError (not in read_pages' `except (ValueError, KeyError, TypeError,
+OverflowError)`) escapes chips() and update_library.update_library.
+"""
+import hashlib
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "src")]
+from library_fixtures import CITED, SOURCE_NAME, inventory_text, make_run, method  # noqa: E402
+
+import deploy_workflow.library_index as li  # noqa: E402
+from deploy_workflow import update_library  # noqa: E402
+
+li.current_method = lambda: method()
+raw = b'{"page": 123, "text": "x", "n": ' + b"[" * 100_000 + b"]" * 100_000 + b"}\n"
+ws = Path(tempfile.mkdtemp(prefix="qf-host3-srctext-"))
+run = make_run(
+    ws, "run-a", cp0_extra=inventory_text(hashlib.sha256(raw).hexdigest()), cp1_extra=CITED
+)
+(run / "source-text").mkdir()
+(run / "source-text" / SOURCE_NAME).write_bytes(raw)
+try:
+    listed = [r["id"] for r in update_library.update_library(ws).runs]
+    outcome = f"published, listed {listed}"
+    ok = listed == ["run-a"]
+except BaseException as error:
+    outcome = f"{type(error).__name__} escaped update_library.update_library"
+    ok = False
+print("expected: published, run-a listed, the chip says the source text is unreadable")
+print("actual:  ", outcome)
+sys.exit(0 if ok else 1)

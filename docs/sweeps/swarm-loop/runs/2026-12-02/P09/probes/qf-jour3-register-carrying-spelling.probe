@@ -1,0 +1,39 @@
+"""qf-jour3: the debt register's `carrying <n>` reader accepts spellings the annual reader refuses.
+
+Annual cells go through SOURCE_NUMBER (thousands commas only between 3-digit groups) and are
+refused otherwise (`model_number: unsupported source spelling`). `_secured_register` reads
+`carrying <n>` with CARRYING = `\\d[\\d,]*(?:\\.\\d+)?`, so `carrying 1.234,5` reads as 1.234. AGENTS.md: "Preserve exact amounts"; delivery adds no analysis, so a
+spelling the other reader refuses must not become a different number in the secured total.
+Exits non-zero while a mis-read total is published (or no refusal/gap is given).
+"""
+import sys
+from datetime import date
+from decimal import Decimal
+
+from deploy_workflow.handoff_delivery import HandoffInput, ModelDelivery, ModelPeriod
+from deploy_workflow.model_handoff_delivery import _AnnualReader, _secured_register
+
+HEAD = "### Debt register\n| Instrument | Carrying at Dec 31, 2024 |\n|---|---|\n"
+
+
+def total(cell: str):
+    text = HEAD + f"| Trade receivable securitization | carrying {cell} |\n"
+    text += "| Term loans aggregate | carrying 2,000 |\n"
+    layout = ModelDelivery(
+        periods={"FY2024": ModelPeriod(start_date=date(2024, 1, 1), end_date=date(2024, 12, 31),
+                                       balance_column=None)},
+        anchors={}, rows={},
+    )
+    reader = _AnnualReader(text.encode(), HandoffInput(path="a.md", sha256="0" * 64), layout)
+    return _secured_register(reader, "### Debt register").total
+
+
+failed = False
+for spelling, intended in (("1.234,5", Decimal("3234.5")),):
+    cell = total(spelling)
+    # fixed: a gap/refusal (value None) or the exact intended number; never another number
+    ok = cell.value is None or cell.value == intended + Decimal(0)
+    print(f"carrying {spelling}: value={cell.value} reason={cell.reason}; "
+          f"expected None (gap) or {intended}")
+    failed |= not ok
+sys.exit(1 if failed else 0)
