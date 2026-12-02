@@ -424,10 +424,12 @@ describe("K-RV 5. blocks", () => {
 
   it("a block on the entry's own tab is the issuer's, ahead of a block mapped to its sector", () => {
     const stacked = { ...ownTab, tab: "telecoms", line: 1, sector: null };
-    expect(blockOf(
+    expect(
+      blockOf(
         [{ ...onTelecoms, tab: "telecoms-mapped" }, stacked, ownTab],
         entry({ tab: "telecoms" }),
-      )).toBe("telecoms#1");
+      ),
+    ).toBe("telecoms#1");
   });
 
   it("else the one block whose sector equals a known issuer's pair", () => {
