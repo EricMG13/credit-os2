@@ -1,0 +1,38 @@
+"""Documents missing tests: asserts oracle behaviour on REAL code; exits 0 (the fix is a new test)."""
+import sys
+from decimal import Decimal as D
+
+from deploy_vii.contracts import Fact
+from deploy_vii.cp1_workflow import is_qa_blocked, qa_blocked_issue
+from deploy_vii.cp4_legal import headroom
+from deploy_vii.cp5_integrity import exact_value, scale_disagrees
+from deploy_vii.cp6_committee import call_scale
+
+bad = []
+def eq(name, got, want):
+    print(name, "OK" if got == want else f"FAIL got={got!r} want={want!r}")
+    if got != want:
+        bad.append(name)
+
+# F-V4-30 headroom (strict test at equality; share over abs(threshold); zero threshold)
+eq("le-equal-within", headroom(D(4), "<=", D(4)).within, True)
+eq("lt-equal-not-within", headroom(D(4), "<", D(4)).within, False)
+eq("ge-equal-within", headroom(D(4), ">=", D(4)).within, True)
+eq("gt-equal-not-within", headroom(D(4), ">", D(4)).within, False)
+eq("le-over", headroom(D(4), "<=", D(5)).within, False)
+eq("share-neg-threshold", headroom(D(-2), ">=", D(-1)).share, D("0.5"))  # room 1 / abs(-2)
+eq("share", headroom(D(4), "<=", D(3)).share, D("0.25"))
+h = headroom(D(0), "<=", D(1))
+eq("zero-threshold-no-share", (h.share, h.share_reason is not None), (None, True))
+# F-V4-41 call band
+eq("call-scale", [call_scale(c) for c in ("Insufficient Information", "Low", "Medium", "High")], [1, 2, 3, 5])
+# F-V4-36 exact value / scale
+f = Fact(fact_id="a", label="a", amount=D("1.1"), scale=D(1000), unit="THOUSANDS", period="FY2024")
+eq("exact-value", exact_value(f), D(1100))
+eq("scale-disagrees", scale_disagrees(Fact(fact_id="b", label="b", amount=D(5), unit="MILLIONS", period="FY2024", scale=D(1000))), True)
+eq("scale-agrees", scale_disagrees(Fact(fact_id="b", label="b", amount=D(5), unit="MILLIONS", period="FY2024", scale=D(1000000))), False)
+# F-V4-14 QA blocked
+eq("qa-text", qa_blocked_issue(30, "Low"), "CP-1 QA Blocked: confidence 30 (Low); a Blocked handoff is not promoted")
+eq("qa-exact", is_qa_blocked("CP-1 QA Blocked: confidence 30 (Low); a Blocked handoff is not promoted"), True)
+eq("qa-trailing-rejected", is_qa_blocked("CP-1 QA Blocked: confidence 30 (Low); a Blocked handoff is not promoted, ok"), False)
+sys.exit(1 if bad else 0)
