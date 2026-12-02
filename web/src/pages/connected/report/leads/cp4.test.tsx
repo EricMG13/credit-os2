@@ -432,12 +432,29 @@ it("draws a dash with the reason for a Not supplied Relationship and marks the c
   const chain = within(regionNamed("Structure")).getByRole("list", { name: "Entity chain" });
   const [item] = within(chain).getAllByRole("listitem");
   expect(item?.textContent).toContain("–");
-  expect(item?.textContent).not.toContain("terms not read");
-  const [button] = within(item as HTMLElement).getAllByRole("button");
-  if (!button) throw new Error("no gap control");
-  fireEvent.click(button);
-  expect(screen.getAllByText(/terms not read/).length).toBeGreaterThan(0);
+  // G-13 Low: exactly one trace control (the row Trace); the written reason stays reachable
+  const controls = within(item as HTMLElement).queryAllByRole("button"); // G-13 Low
+  expect(controls).toHaveLength(0); // G-13 Low
+  expect(within(item as HTMLElement).getAllByRole("link")).toHaveLength(1); // G-13 Low
+  expect(within(item as HTMLElement).getByText(/terms not read/)).toBeInTheDocument(); // G-13 Low
   expect(structureSlot(made)?.indicator).toBe("gap");
+});
+
+// G-13 Low: the status word is kept; it is in the mark's screen-reader text.
+it("keeps the status word of a Not applicable Relationship", () => {
+  const made = synthetic();
+  const table = made.sections
+    .flatMap((section) => section.blocks)
+    .find((block) => block.type === "table" && block.headers.includes("Edge type"));
+  if (table?.type !== "table") throw new Error("no map table");
+  const [row] = table.rows;
+  if (!row) throw new Error("no row");
+  row.cells[1] = "Not applicable: no intercreditor";
+  render(legalPage(made));
+  const chain = within(regionNamed("Structure")).getByRole("list", { name: "Entity chain" });
+  const [item] = within(chain).getAllByRole("listitem");
+  expect(within(item as HTMLElement).getByText(/Not applicable/)).toBeInTheDocument();
+  expect(within(item as HTMLElement).getByText(/no intercreditor/)).toBeInTheDocument();
 });
 
 it("does not claim a map section whose table lacks the Edge type column", () => {
