@@ -641,6 +641,26 @@ function ModelTiles({
                 ? source("Net leverage path", { row: leverage.measure.label, case: "" })
                 : undefined
             }
+            noteTrace={(notes) =>
+              source("Net leverage path", {
+                row: leverage.measure?.label ?? "",
+                case: "",
+                notes,
+              }) ?? (
+                <PublishedSource
+                  name="Net leverage path"
+                  href={evidenceHref ?? "#evidence/summary"}
+                  context={{
+                    heading: "Net leverage path",
+                    statement: "",
+                    details: [],
+                    notes: { limitations: notes },
+                  }}
+                >
+                  Forecast inputs
+                </PublishedSource>
+              )
+            }
           />
         ) : (
           <CaseTile

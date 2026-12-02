@@ -127,18 +127,22 @@ function axisSlots(measure: Measure, drawn: MeasureCase[], schedule: PathSchedul
   );
   const reach = years.length ? Array.from({ length: end - last }, (_, at) => last + 1 + at) : [];
   return [
-    ...measure.history.map(({ period }): Slot => ({
-      label: period,
-      year: fiscalYear(period),
-      kind: "history",
-    })),
+    ...measure.history.map(
+      ({ period }): Slot => ({
+        label: period,
+        year: fiscalYear(period),
+        kind: "history",
+      }),
+    ),
     ...forecast.map((label): Slot => ({ label, year: fiscalYear(label), kind: "forecast" })),
     ...reach.map((year): Slot => ({ label: `FY${String(year)}`, year, kind: "reach" })),
-    ...measure.unplaced.map(({ period }): Slot => ({
-      label: period,
-      year: null,
-      kind: "unplaced",
-    })),
+    ...measure.unplaced.map(
+      ({ period }): Slot => ({
+        label: period,
+        year: null,
+        kind: "unplaced",
+      }),
+    ),
   ];
 }
 
@@ -1371,6 +1375,7 @@ export function LeveragePath({
   caseName,
   schedule,
   trace,
+  noteTrace,
 }: {
   measure: Measure | null;
   /** Every net leverage row the model publishes, to say what is true when none is read. */
@@ -1379,6 +1384,11 @@ export function LeveragePath({
   caseName: string | undefined;
   schedule: PathSchedule;
   trace?: ReactNode;
+  /**
+   * The trace control carrying the chart's notes (G-8). Given it, the notes leave the page and
+   * are read in the trace pane; without it they stay drawn, so none is hidden.
+   */
+  noteTrace?: (notes: string[]) => ReactNode;
 }) {
   const [view, setView] = useState("chart");
   const { selected, drawn } = measure
@@ -1386,6 +1396,8 @@ export function LeveragePath({
     : { selected: undefined, drawn: [] };
   const slots = measure && selected ? axisSlots(measure, drawn, schedule) : [];
   const forecast = slots.filter(isForecast);
+  const pageNotes = measure && selected ? notes(measure, drawn, slots, schedule) : [];
+  const noteControl = noteTrace && pageNotes.length > 0 ? noteTrace(pageNotes) : undefined;
   // The axis runs from the first period drawn, reported or forecast, to the last forecast period.
   const span = forecast.length
     ? `, ${slots[0]?.label ?? ""} to ${forecast.at(-1)?.label ?? ""}`
@@ -1414,7 +1426,7 @@ export function LeveragePath({
               onSelect={setView}
             />
           )}
-          {trace}
+          {noteControl ?? trace}
         </div>
       }
     >
@@ -1441,11 +1453,13 @@ export function LeveragePath({
             </figure>
           )}
           {schedule.gap}
-          <ul className="grid gap-1 text-small text-text-secondary">
-            {notes(measure, drawn, slots, schedule).map((note) => (
-              <li key={note}>{note}</li>
-            ))}
-          </ul>
+          {!noteControl && (
+            <ul className="grid gap-1 text-small text-text-secondary">
+              {pageNotes.map((note) => (
+                <li key={note}>{note}</li>
+              ))}
+            </ul>
+          )}
         </>
       )}
     </Tile>

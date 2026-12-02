@@ -76,6 +76,8 @@ export type ForecastSelection = {
   inputPath?: string[];
   inputPaths?: string[][];
   recordedQualification?: string;
+  /** Caveat and gap sentences a figure carries in its trace (G-8), in the words the page wrote. */
+  notes?: readonly string[];
 };
 export type ForecastSource = (name: string, selection?: ForecastSelection) => ReactNode;
 
@@ -310,7 +312,12 @@ export function forecastTraceContext(
     heading: `${name}${selection.case ? ` · ${selection.case}` : ""}${selection.period ? ` · ${selection.period}` : ""}${selection.periodStart && selection.periodEnd ? ` (${selection.periodStart} to ${selection.periodEnd})` : ""}`,
     statement: [rowName, selection.case, selection.text, ...values].filter(Boolean).join(" · "),
     details,
-    ...(caveats.size > 0 && { notes: { gaps: groupedGap(rowName, caveats) } }),
+    ...((caveats.size > 0 || selection.notes?.length) && {
+      notes: {
+        ...(caveats.size > 0 && { gaps: groupedGap(rowName, caveats) }),
+        ...(selection.notes?.length && { limitations: selection.notes }),
+      },
+    }),
     qualification:
       "Values and input fields are retained as recorded. Input arrays follow their recorded planning years; no value is recomputed in this drawer." +
       (basis.missingBasis
