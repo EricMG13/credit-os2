@@ -21,6 +21,16 @@
 //      FY2023 for a, in no group, 0.50 (badge "-0.25x YoY", tone none); secured FY2024 for h and i
 //      a stated gap ("Not supplied: debt stack gives cumulative leverage by instrument", at null,
 //      gap true, a reason); secured for j no fact at all.
+//   6. (S6-C5c, phase-c-plan.md 3.2 and 6.2) the landed market keys of the RV book's reply:
+//      `lastError`, `sectors`, `matched`, `tabs`, `sectorAverages` and `indexStatistics`, and
+//      `tab`, `rv` and `figi` on each instrument. The values are copied from
+//      `tests/fixtures/market-data/index-statistics.csv` and `telecoms-ratings-average.csv` (the
+//      CSV text is embedded verbatim below) and, for the instruments' RV cells, from
+//      `telecoms.csv`'s header row. Instruments keep `currency: "USD"` (so a market-group mark
+//      stays), and `dm` stays as change 3 wrote it. Issuer b's instrument has a not-supplied
+//      "Δ1M" cell (`#N/A N/A`, as `telecoms.csv:8` writes Cortaar's); issuer c's carries the
+//      OpenFIGI flag "name differs" (`src/deploy_workflow/openfigi_check.py:43-47`); issuer d's
+//      instrument is on a tab that no sector mapping covers (Unclassified, `source` "none").
 // With the default bands (leverage 5.5/7, cover 2.5/2) a's interest cover (1) is in the hot band
 // and b's (2) in the warm band; no other figure is in a band.
 "use strict";
@@ -98,9 +108,186 @@ function fact(issuer, field, text, unit, period, group) {
   };
 }
 
+// ---- change 6: the RV book's part of the reply (shapes: phase-c-plan.md 3.2; K6)
+const READ_AT = "2026-12-01T12:00:00+00:00"; // react_frontend/coverage_market.py readAt, K6 :36
+const text = (value) => ({ text: value, kind: "text" });
+const num = (value) => ({ text: value, kind: "number" });
+const gone = (token) =>
+  token === undefined ? { missing: true } : { missing: true, token };
+const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+/** "08-Jul-28" (as the CSV writes a date) to ISO "2028-07-08". */
+const isoDay = (written) => {
+  const [d, m, y] = written.split("-");
+  return `20${y}-${String(MONTHS.indexOf(m) + 1).padStart(2, "0")}-${d}`;
+};
+
+// tests/fixtures/market-data/index-statistics.csv, verbatim
+const INDEX_CSV = `Index,Index ID,Market Value ($Bn),Avg Price,Δ 1D,Δ 1W,Δ 1M,Δ 3M,Δ 6M,Δ 1YR,Δ YTD,YTM,3Y DM
+Synthetic Leveraged Loan Index: Ba,SYNIDX01,342.7,99.17,-0.0625,0.0625,-0.1875,-0.3125,-0.3125,-0.25,0.9375,5.9,240
+Synthetic Leveraged Loan Index: Ba/B,SYNIDX02,1309.2,97.10,0,-0.125,-0.1875,0.25,-0.5,0.1875,-0.6875,7.4,407
+Synthetic Leveraged Loan Index: B,SYNIDX03,987.9,96.05,0,-0.125,0.1875,-0.0625,-0.5,-0.1875,0.1875,8.0,470
+Synthetic Leveraged Loan Index: Caa,SYNIDX04,89.2,76.44,0,-0.375,0.5625,-0.9375,-1.125,3,-2.1875,18.3,1527
+`;
+// tests/fixtures/market-data/telecoms-ratings-average.csv, verbatim
+const AVERAGE_CSV = `Rating,# Issuers,Size ($Mn),Margin,Maturity,Bid,Ask,Δ 1D,Δ 1W,Δ 1M,Δ 3M,Δ 6M,Δ 1YR,Δ YTD,Mid YTM,Mid 3Y DM
+Ba2,1,1870,182.5,08-Jul-28,99.13,99.38,0,0.13,-0.31,-0.06,-0.81,-1.88,1.75,6.1,209
+Ba3,3,4468.33,233.33,05-Aug-30,99.42,100.17,0.08,0.16,0.28,0.08,-0.21,0.21,0.52,6.3,240.67
+B1,6,1806.67,275,08-Jun-31,99.58,100.13,0.03,-0.01,0.09,-0.23,0.1,0.49,0.5,6.72,284
+B2,11,3529,325.68,20-Dec-30,99.5,100.06,0,-0.01,0.17,0.19,-0.31,-0.06,0.25,7.2,332.73
+B3,10,2672.3,397.5,14-Feb-30,97.76,98.25,-0.01,-0.08,0.24,0.42,-0.11,0.98,-0.54,8.54,480.3
+Caa1,2,4845,487.5,26-Feb-33,75.69,77.25,0,0.09,-0.97,2.19,0.44,0.34,-0.63,12.3,1464
+Caa2,3,3796.67,633.33,11-Aug-29,81.46,83.04,-0.29,0.31,0,2.08,0.44,-0.17,2.88,16.17,1372.33
+Caa3,0,-,-,-,-,-,-,-,-,-,-,-,-,-,-
+WR,1,2875,325,22-Jul-30,99.5,99.88,-0.13,0.19,-0.19,0.13,0,1.69,-1.13,7.3,335
+`;
+
+/** A block as `market.indexStatistics[i]` and `market.sectorAverages[i]` send it (cm:393-401). */
+function block(tab, csv, canonical, kinds) {
+  const [head, ...lines] = csv.trim().split("\n");
+  const written = head.split(",");
+  return {
+    tab,
+    line: 1,
+    columns: canonical,
+    headers: Object.fromEntries(canonical.map((c, at) => [c, written[at]])),
+    missing: [],
+    rows: lines.map((line) =>
+      Object.fromEntries(
+        line
+          .split(",")
+          .map((cell, at) => [
+            canonical[at],
+            cell === "-"
+              ? gone("-")
+              : {
+                  text: kinds[at] === "date" ? isoDay(cell) : cell,
+                  kind: kinds[at],
+                },
+          ]),
+      ),
+    ),
+  };
+}
+const INDEX_COLUMNS = [
+  "Index",
+  "Index ID",
+  "Market Value ($Bn)",
+  "Avg Price",
+  "Δ1D",
+  "Δ1W",
+  "Δ1M",
+  "Δ3M",
+  "Δ6M",
+  "Δ1YR",
+  "ΔYTD",
+  "YTM",
+  "3Y DM",
+];
+const AVERAGE_COLUMNS = [
+  "Rating",
+  "# Issuers",
+  "Size",
+  "Margin",
+  "Maturity",
+  "Bid",
+  "Ask",
+  "Δ1D",
+  "Δ1W",
+  "Δ1M",
+  "Δ3M",
+  "Δ6M",
+  "Δ1YR",
+  "ΔYTD",
+  "Mid YTM",
+  "Mid 3Y DM",
+];
+const INDEX_BLOCK = block("index-statistics", INDEX_CSV, INDEX_COLUMNS, [
+  "text",
+  "text",
+  ...Array(11).fill("number"),
+]);
+// a block on a tab of its own, so no sector is mapped to it (K6 :391-399)
+const AVERAGE_BLOCK = {
+  ...block("telecoms-ratings-average", AVERAGE_CSV, AVERAGE_COLUMNS, [
+    "text",
+    "number",
+    "number",
+    "number",
+    "date",
+    ...Array(11).fill("number"),
+  ]),
+  sector: null,
+};
+// telecoms.csv:1, canonical header to header as written (K6 :316-327)
+const RV_HEADERS = {
+  Rating: "Ratings",
+  Size: "Size ($Mn)",
+  Δ1M: "Δ 1M",
+  "Mid 3Y DM": "Mid 3Y DM",
+};
+const MAPPED = { l1: "Communications", l2: "Telecommunications" };
+
+/** The landed seven-key `market.sectors` entry (cm:373-390; K6 :141-278). */
+const sector = (over) => ({
+  l1: "Communications",
+  l2: "Telecommunications",
+  l3: null,
+  subGroup: null,
+  source: "tab mapping",
+  reason: null,
+  tab: "telecoms",
+  ...over,
+});
+const NO_ROW = {
+  l1: "Unclassified",
+  l2: null,
+  l3: null,
+  subGroup: null,
+  source: "none",
+  reason: "no RV book row",
+  tab: null,
+};
+const SECTORS = {
+  a: sector({ l3: "Cable", subGroup: "Broadband" }),
+  b: sector({ l3: "Wireless", subGroup: "Towers" }),
+  c: sector({ l2: "Media", source: "bics" }),
+  // matched on a tab no mapping covers: Unclassified with no reason (K6 :52-60 for the mapped shape)
+  d: {
+    l1: "Unclassified",
+    l2: null,
+    l3: "Cable",
+    subGroup: null,
+    source: "none",
+    reason: null,
+    tab: "software",
+  },
+  e: sector(),
+};
+const MATCHED = Object.keys(SECTORS);
+// each instrument's RV cells (keys canonical); b's "Δ1M" is a not-supplied cell (telecoms.csv:8 writes #N/A N/A)
+const RV_DELTA = {
+  a: num("-0.5"),
+  b: gone("#N/A N/A"),
+  c: num("0.25"),
+  d: num("0"),
+  e: num("1"),
+};
+const FIGI = {
+  a: { flags: [], failure: null },
+  c: { flags: ["name differs"], failure: null },
+};
+
 function instrument(issuer, dm) {
   return {
     issuer,
+    tab: issuer === "d" ? "software" : "telecoms", // change 6
+    rv: {
+      Rating: text("B2 / B"),
+      Size: num("500"),
+      Δ1M: RV_DELTA[issuer],
+      "Mid 3Y DM": num(dm),
+    },
+    figi: FIGI[issuer] ?? null,
     line: 1,
     instrument: `${issuer} 1`,
     seniority: "1L",
@@ -231,9 +418,33 @@ function reply(real) {
       opens: GROUP,
     },
     market: {
-      readAt: "2026-12-01T12:00:00+00:00",
+      readAt: READ_AT,
       stale: false,
+      lastError: null,
       bands: { leverage: [5.5, 7], cover: [2.5, 2], fcf_debt: [5, 0] },
+      // change 6
+      sectors: Object.fromEntries(
+        [...KEYS, "y", "z", "k"].map((key) => [key, SECTORS[key] ?? NO_ROW]),
+      ),
+      matched: MATCHED,
+      tabs: [
+        {
+          tab: "telecoms",
+          readAt: READ_AT,
+          stale: false,
+          headers: RV_HEADERS,
+          sector: MAPPED,
+        },
+        {
+          tab: "software",
+          readAt: READ_AT,
+          stale: false,
+          headers: RV_HEADERS,
+          sector: null,
+        },
+      ],
+      sectorAverages: [AVERAGE_BLOCK],
+      indexStatistics: [INDEX_BLOCK],
       // change 3
       instruments: Object.entries(DM).map(([key, dm]) => instrument(key, dm)),
       issuers: Object.fromEntries(
