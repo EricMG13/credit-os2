@@ -55,7 +55,7 @@ Baseline on the final refactored tree (code ff84b3a06; worktrees at d4080184b, 8
 
 | round | kind | lenses | finders | validators | returned | accepted | new | rejected | duplicate | cross-section | needs-decision | start UTC | end UTC |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| O-R1 | optimization | Test critical path, Offline latency, Memory, Deterministic work counts (sequential, one measuring at a time) | 4 (mx-feature) | 2 (mx-precise) | 3 candidates (O1 latency, Val-slots memory, O2 work count) | 1 (G39) | 1 | 2 (O1, Val slots) | 0 | 1 (test-path hotspots outside OWNED) | 0 | 2026-12-02T23:33Z | 2026-12-03T00:08Z |
+| O-R1 | optimization | Test critical path, Offline latency, Memory, Deterministic work counts (sequential, one measuring at a time) | 4 (mx-feature) | 2 (mx-precise) | 3 candidates (O1 latency, Val-slots memory, O2 work count) | 1 (G39) | 1 | 2 (O1, Val slots) | 0 | 1 (test-path hotspots outside OWNED) | 0 | 2026-12-02T23:33Z | 2026-12-02T23:54Z |
 
 Optimization notes:
 - Test critical path (o1): section batch (682 tests) K=5 wall 17.84, 17.61, 17.08, 17.22, 17.87 s; median 17.61 s, IQR 0.62 s. The slowest tests (tests/test_cp8_history_launch_publish.py x4: 3.13, 2.86, 2.44, 0.93 s; test_negative_cash_not_calculable 1.50 s) spend their time in the launcher/handoff plumbing (cpos_launch.main, handoff_contract._checked_handoff, model/handoff._run_module, model/redact._spans) and in cpos_forecast._tables / cpos_periods; OWNED code is under 1% of the batch (cp2g tottime ~0.5 ms). Lane stopped: no OWNED hotspot. Cross-section follow-up: cpos_forecast._tables, cpos_periods.py `_number`, launcher/handoff.
