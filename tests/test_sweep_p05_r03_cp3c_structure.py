@@ -23,28 +23,28 @@ AI = "Analyst Interpretation"
 OFFERED = {"f1": "x"}
 
 
-def _path(kind, feas="Medium", cat=AI, refs=("f1",), lim=None, text="Text here.", impl="Implication here."):
+def _path(kind, feas="Medium", cat=AI, refs=("f1",), **extra):
     return c.PathAssessment(
         kind=kind,
         feasibility=feas,
         category=cat,
-        text=text,
-        credit_implication=impl,
+        text=extra.get("text", "Text here."),
+        credit_implication=extra.get("impl", "Implication here."),
         basis_refs=refs,
-        limitation=lim,
+        limitation=extra.get("lim"),
     )
 
 
 def _clean_paths():
     out = [_path(k) for k in c.KINDS]
-    out[4] = _path("liability_management", II, II, (), "no capacity data")
+    out[4] = _path("liability_management", II, II, (), lim="no capacity data")
     return out
 
 
 def _both_case():
     paths = [
-        _path("repay_from_resources", "High", II, ("zz",), None, text="Cost 5 bps."),
-        _path("amend_and_extend", II, AI, (), "stray"),
+        _path("repay_from_resources", "High", II, ("zz",), text="Cost 5 bps."),
+        _path("amend_and_extend", II, AI, (), lim="stray"),
         _path("market_refinancing", "High", AI, ()),
         _path("asset_sale_or_equity"),
         _path("repay_from_resources"),
@@ -62,11 +62,26 @@ BOTH_EXPECTED = (
     "paths: must hold exactly one row per kind",
     "paths[repay_from_resources].text: must not contain a figure",
     "paths[repay_from_resources].basis_refs: names a fact the view does not offer",
-    "paths[repay_from_resources].feasibility: must be Insufficient Information exactly when the category is",
-    "paths[repay_from_resources].limitation: an Insufficient Information assessment states its limitation",
-    "paths[amend_and_extend].feasibility: must be Insufficient Information exactly when the category is",
-    "paths[amend_and_extend].limitation: only an Insufficient Information assessment carries a limitation",
-    "paths[market_refinancing].basis_refs: a High, Medium or Low feasibility cites at least one fact",
+    (
+        "paths[repay_from_resources].feasibility: "
+        "must be Insufficient Information exactly when the category is"
+    ),
+    (
+        "paths[repay_from_resources].limitation: "
+        "an Insufficient Information assessment states its limitation"
+    ),
+    (
+        "paths[amend_and_extend].feasibility: "
+        "must be Insufficient Information exactly when the category is"
+    ),
+    (
+        "paths[amend_and_extend].limitation: "
+        "only an Insufficient Information assessment carries a limitation"
+    ),
+    (
+        "paths[market_refinancing].basis_refs: "
+        "a High, Medium or Low feasibility cites at least one fact"
+    ),
 )
 
 
@@ -81,10 +96,18 @@ NEITHER_EXPECTED = (
     "repricing: give repricing or repricing_absence",
     "paths[amend_and_extend].credit_implication: must not contain a figure",
     "paths[amend_and_extend].basis_refs: names a fact the view does not offer",
-    "paths[amend_and_extend].limitation: only an Insufficient Information assessment carries a limitation",
-    "paths[liability_management].basis_refs: a High, Medium or Low feasibility cites at least one fact",
-    "paths[liability_management].feasibility: needs legal covenant capacity evidence, "
-    "which is not bound; state Insufficient Information",
+    (
+        "paths[amend_and_extend].limitation: "
+        "only an Insufficient Information assessment carries a limitation"
+    ),
+    (
+        "paths[liability_management].basis_refs: "
+        "a High, Medium or Low feasibility cites at least one fact"
+    ),
+    (
+        "paths[liability_management].feasibility: needs legal covenant capacity evidence, "
+        "which is not bound; state Insufficient Information"
+    ),
 )
 
 
@@ -120,7 +143,17 @@ def _gate_codes(names):
         if isinstance(n, ast.FunctionDef) and n.name in names
     }
     out = subprocess.run(
-        [sys.executable, "-m", "ruff", "check", "--config", str(GATE), "--output-format", "concise", str(SRC)],
+        [
+            sys.executable,
+            "-m",
+            "ruff",
+            "check",
+            "--config",
+            str(GATE),
+            "--output-format",
+            "concise",
+            str(SRC),
+        ],
         capture_output=True,
         text=True,
         check=False,

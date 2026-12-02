@@ -229,6 +229,35 @@ def _text_fields(s: RefinancingRiskSubmission) -> list[tuple[str, str]]:
     return fields
 
 
+def _path_issues(p: PathAssessment, offered: Mapping[str, str]) -> list[str]:
+    """One path's issues, in the oracle's order (basis_refs, coupling, limitation, cites, LME)."""
+    issues: list[str] = []
+    at = f"paths[{p.kind}]"
+    issues.extend(
+        f"{at}.basis_refs: names a fact the view does not offer"
+        for ref in p.basis_refs
+        if ref not in offered
+    )
+    insufficient = p.category == II
+    if (p.feasibility == II) != insufficient:
+        issues.append(
+            f"{at}.feasibility: must be Insufficient Information exactly when the category is"
+        )
+    if insufficient and is_blank(p.limitation or ""):  # round 11 B5, B10: blank is none
+        issues.append(
+            f"{at}.limitation: an Insufficient Information assessment states its limitation"
+        )
+    if not insufficient and p.limitation:
+        issues.append(
+            f"{at}.limitation: only an Insufficient Information assessment carries a limitation"
+        )
+    if p.feasibility != II and not p.basis_refs:
+        issues.append(f"{at}.basis_refs: a High, Medium or Low feasibility cites at least one fact")
+    if p.kind == "liability_management" and p.feasibility != II:
+        issues.append(_LME)
+    return issues
+
+
 def submission_issues(
     *, submission: RefinancingRiskSubmission, offered: Mapping[str, str]
 ) -> tuple[str, ...]:
@@ -253,31 +282,7 @@ def submission_issues(
             issues.append(f"{field}: must not contain a figure")
         issues.extend(prohibited_conclusions(field, text))
     for p in s.paths:
-        at = f"paths[{p.kind}]"
-        issues.extend(
-            f"{at}.basis_refs: names a fact the view does not offer"
-            for ref in p.basis_refs
-            if ref not in offered
-        )
-        insufficient = p.category == II
-        if (p.feasibility == II) != insufficient:
-            issues.append(
-                f"{at}.feasibility: must be Insufficient Information exactly when the category is"
-            )
-        if insufficient and is_blank(p.limitation or ""):  # round 11 B5, B10: blank is none
-            issues.append(
-                f"{at}.limitation: an Insufficient Information assessment states its limitation"
-            )
-        if not insufficient and p.limitation:
-            issues.append(
-                f"{at}.limitation: only an Insufficient Information assessment carries a limitation"
-            )
-        if p.feasibility != II and not p.basis_refs:
-            issues.append(
-                f"{at}.basis_refs: a High, Medium or Low feasibility cites at least one fact"
-            )
-        if p.kind == "liability_management" and p.feasibility != II:
-            issues.append(_LME)
+        issues.extend(_path_issues(p, offered))
     return tuple(issues)
 
 
