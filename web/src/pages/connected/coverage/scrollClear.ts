@@ -6,8 +6,9 @@ import type { FocusEvent } from "react";
  * cells too), and an axis a control is stuck on is never moved: one in the header keeps scrollTop. The box's own
  * focus (its tab stop) scrolls nothing.
  *
- * S6-Q26: the pinned-column branch (R16-43) is gone, since nothing carries `cs-cov-name` now. R16-44 (a keyboard
- * focus under the app top bar) moves to CSS `scroll-margin-top` on the grid's rows (S6-Q38; B5), not retired.
+ * The pinned-column branch (R16-43) is gone (the kit pins the first column), and so is R16-44's branch (a keyboard
+ * focus under the app top bar): the grid's rows and cells clear the bar through CSS `scroll-margin-top` in
+ * clean-sheet-coverage.css (S6-Q38), not through this function.
  */
 export function scrollClear(event: FocusEvent<HTMLElement>): void {
   const box = event.currentTarget;

@@ -243,7 +243,7 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
             role="img"
             title={data.newsError}
             aria-label={data.newsError}
-            className="text-text-tertiary"
+            className="text-text-small-strong"
           >
             unavailable
           </span>
