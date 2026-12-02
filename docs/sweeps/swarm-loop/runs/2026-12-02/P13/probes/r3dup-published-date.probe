@@ -1,0 +1,15 @@
+import sys
+from deploy_workflow.research import intake, weblookup
+bad = ["2025-W27", "2025-W27-3", "20251231"]
+fail = False
+for v in bad:
+    try:
+        a = intake._published(v)
+    except intake.IntakeError:
+        a = "IntakeError"
+    b = weblookup._iso_date(v)
+    print(f"{v!r}: intake._published={a!r} weblookup._iso_date={b!r}")
+    if a != "IntakeError" and b is None:
+        fail = True
+print("expected: both reject (not a stated YYYY-MM-DD date); defect while intake accepts and weblookup rejects")
+sys.exit(1 if fail else 0)

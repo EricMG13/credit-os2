@@ -1,0 +1,12 @@
+import sys
+from deploy_workflow.research import intake, peers
+text = "＜＜＜ x"  # fullwidth less-than x3
+row = {"locator": text}
+try:
+    intake._cell_text(row, "locator"); a = "accepted"
+except intake.IntakeError as e:
+    a = "refused"
+b = "refused" if peers._unsafe("w", text) else "accepted"
+print(f"intake._cell_text={a} peers._unsafe={b}")
+print("expected: same verdict from both copies of the dossier-cell rule")
+sys.exit(1 if a != b else 0)
