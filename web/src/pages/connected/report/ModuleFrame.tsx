@@ -27,6 +27,7 @@ import { traceKey, type ReportView } from "../reportView";
 import { richParts } from "../richText";
 import { readGaps, type GapReaderRow } from "./gapReader";
 import { labelText, readableWords } from "./overview/notes";
+import { gaugeGapRows } from "./overview/creditGaugeData";
 import { GapNote, Tile } from "./overview/Tile";
 import { stageOf } from "./stageNumber";
 import {
@@ -488,7 +489,7 @@ function HeaderBottom({
 }
 
 /**
- * The reader's rows for one module, from the entry alone (unfilled slots excluded; a caller that
+ * The reader's rows for one module, from the entry alone (its undrawn gauge figures included; a caller that
  * holds the slots passes its own rows to `ModuleHeader`). The reader reads a run's limitations from
  * the view's entries and the run's module table, so a one-module run record and view stand in:
  * the module is the only one its limitation read omits or orders against.
@@ -496,7 +497,11 @@ function HeaderBottom({
 function headerGapRows(entry: OutputEntry, moduleId: string, pathway?: string | null) {
   const run = { pathway, modules: { [moduleId]: {} } } as unknown as PublishedRun;
   const view = { entries: [entry] } as unknown as ReportView;
-  return readGaps([entry], { module: moduleId, limitations: { view, run } });
+  return readGaps([entry], {
+    module: moduleId,
+    limitations: { view, run },
+    unfilled: gaugeGapRows(entry),
+  });
 }
 
 function TitleRow({ module }: { module: FrameModule }) {
