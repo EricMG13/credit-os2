@@ -228,6 +228,7 @@ const FULL_RUN_ENTRY = {
 /** The expected row of case 1; cases 2-4 change only what the desk changes. */
 const EXPECTED = {
   id: "issuer:northbridge",
+  coverageKey: "northbridge",
   issuer: "Northbridge Synthetic Group",
   sectorL1: "Sector not known",
   sectorL2: null,
@@ -425,6 +426,28 @@ describe("libraryTableRows (K6a)", () => {
         },
       },
     ]);
+  });
+
+  // K6a amendment 2026-12-02 (coverageKey, C-S5-RH): "View in Coverage" uses the key Coverage keys
+  // the issuer by: the last workspace run record whose folder is the drawn id, its issuerKey,
+  // else that folder (react_frontend/coverage.py).
+  it("10. two records of the drawn folder: the last record's issuerKey is the coverage key", () => {
+    const index = build([FULL]);
+    index.workspace.runs = {
+      old: { ...libraryRun(FULL), issuerKey: "id:old" },
+      acme: { ...libraryRun(FULL), issuerKey: "id:acme" },
+    };
+    const [row] = libraryTableRows(index);
+    expect(row?.coverageKey).toBe("id:acme");
+  });
+
+  it("11. a record with no issuerKey: the coverage key is the folder", () => {
+    const index = build([FULL]);
+    const [key] = Object.keys(index.workspace.runs);
+    const run = key ? index.workspace.runs[key] : undefined;
+    if (run) delete run.issuerKey;
+    const [row] = libraryTableRows(index);
+    expect(row?.coverageKey).toBe("northbridge-full");
   });
 
   it("6. a run whose calendar has only a Historical row has no next event, state none", () => {
