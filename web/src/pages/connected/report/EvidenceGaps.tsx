@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { StatsStrip } from "@/components/kit/StatsStrip";
 import { moduleName } from "../api";
-import { readFinding } from "../ReportContent";
 import { evidencePath, readerText, type OutputEntry, type PublishedRun } from "../publishedReport";
+import type { ReportView } from "../reportView";
 import { richParts } from "../richText";
 import { Tile } from "./overview/Tile";
 import { handoffName } from "./evidenceLabels";
@@ -13,7 +13,6 @@ import {
   type GapReaderSeverity,
   type RegisterGapRow,
 } from "./gapReader";
-import { moduleFrame } from "./moduleFrameModel";
 import { PublishedSource } from "./PublishedTrace";
 
 export {
@@ -219,48 +218,59 @@ function GapLedger({ run, items }: { run: PublishedRun; items: RegisterGapRow[] 
   );
 }
 
+/**
+ * What the reader needs to read a run's limitations: the run and a view of its entries (it reads
+ * nothing else of the view). A run record without a module table (a bare test fixture, never a
+ * published run) has no run order to read them by: the caller then lists no limitation rows.
+ */
+export function limitationSource(entries: OutputEntry[], run: PublishedRun) {
+  const hasModuleTable = (run as Partial<PublishedRun>).modules !== undefined;
+  return hasModuleTable ? { view: { entries } as ReportView, run } : undefined;
+}
+
 function ModuleLimitations({ run, entries, module }: GapProps) {
-  const selected = entries.filter(
-    (entry) => entry.selected && (!module || entry.output.module === module),
+  // The reader's `limitation` rows, and nothing read from a Limitations section here (§1.9.9).
+  const shown = new Set(
+    entries.filter((entry) => entry.selected).map(({ output }) => output.module),
   );
-  const limitations = selected.flatMap((entry) => {
-    const frame = moduleFrame(entry, { typedTables: false, pathway: run.pathway });
-    const blocks = frame.limitations?.blocks.filter((item) => item.type === "text") ?? [];
-    const written = frame.summaryLimitation ? [...blocks, frame.summaryLimitation] : blocks;
-    const notes = new Map<string, number>();
-    for (const { text, line } of written) {
-      const { body } = readFinding(text);
-      if (body && !notes.has(body)) notes.set(body, line);
-    }
-    return notes.size ? [{ entry, notes }] : [];
-  });
+  const rows = readGaps(entries, { module, limitations: limitationSource(entries, run) }).filter(
+    (row) => row.kind === "limitation" && row.entry !== null && shown.has(row.module),
+  );
+  const modules = [...new Set(rows.map((row) => row.module))];
   return (
     <Tile span={12} label="Module limitations" title="Module limitations" className="cs-mod-card">
-      {!limitations.length && (
+      {!rows.length && (
         <p className="text-small text-text-secondary">
           No module limitations recorded for this selection.
         </p>
       )}
-      {limitations.map(({ entry, notes }) => (
-        <section key={entry.output.id} className="grid gap-1 border-t border-border-hairline pt-3">
-          <h4 className="font-medium text-text-primary">{handoffName(entry, run.pathway)}</h4>
-          <ul className="grid gap-2">
-            {[...notes].map(([body, line]) => (
-              <li key={line} className="flex items-start gap-3 text-small">
-                <span className="min-w-0 flex-1 wrap-anywhere text-text-secondary">
-                  {richParts(readerText(body, run.pathway))}
-                </span>
-                <PublishedSource
-                  href={evidencePath(run.folder, entry, line)}
-                  name={`limitation at line ${String(line)}`}
-                >
-                  Open handoff line
-                </PublishedSource>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
+      {modules.map((id) => {
+        const own = rows.filter((row) => row.module === id);
+        const entry = own[0]?.entry;
+        if (!entry) return null;
+        return (
+          <section key={id} className="grid gap-1 border-t border-border-hairline pt-3">
+            <h4 className="font-medium text-text-primary">{handoffName(entry, run.pathway)}</h4>
+            <ul className="grid gap-2">
+              {own.map((row) => (
+                <li key={row.dedupKey} className="flex items-start gap-3 text-small">
+                  <span className="min-w-0 flex-1 wrap-anywhere text-text-secondary">
+                    {richParts(row.reason)}
+                  </span>
+                  {row.line !== null && (
+                    <PublishedSource
+                      href={evidencePath(run.folder, entry, row.line)}
+                      name={`limitation at line ${String(row.line)}`}
+                    >
+                      Open handoff line
+                    </PublishedSource>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
     </Tile>
   );
 }

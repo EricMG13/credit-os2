@@ -49,7 +49,6 @@ import { CallRow } from "./report/overview/CallRow";
 import { DatesRow } from "./report/overview/DatesRow";
 import { OverviewCreditGauges } from "./report/overview/OverviewCreditGauges";
 import { JudgementRow } from "./report/overview/JudgementRow";
-import { LimitsRow } from "./report/overview/LimitsRow";
 import { StressRow } from "./report/overview/StressRow";
 import { StructureRow } from "./report/overview/StructureRow";
 import { Bento } from "./report/overview/Tile";
@@ -198,7 +197,6 @@ function useReportPlace(root: RefObject<HTMLElement | null>, hash: string, ready
     const back = left.current.get(id);
     const section =
       {
-        "#overview/limitations": "overview-limitations",
         "#overview/dates": "overview-dates",
         "#forecast": "forecast-report-nav",
         "#forecast/run-charts": "forecast-run-charts",
@@ -280,7 +278,6 @@ function Overview({
         <StructureRow {...props} />
         <StressRow {...props} />
         <DatesRow {...props} />
-        <LimitsRow {...props} />
       </Bento>
     </section>
   );

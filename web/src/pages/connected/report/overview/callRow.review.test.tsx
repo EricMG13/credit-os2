@@ -248,14 +248,12 @@ it("names the second score's band, and says when the second module recorded no s
   ).toBeVisible();
 });
 
-it("links from the run facts to the limitations and dates on this page", () => {
+it("links from the run facts to the dates on this page", () => {
   const lead = entry("CP-2", [text("Bottom line", "The view.")]);
   render(<CallRow snapshot={snapshot} run={on(lead)} view={view([lead], lead)} />);
   const nav = screen.getByRole("navigation", { name: "On this page" });
-  expect(within(nav).getByRole("link", { name: "What this run could not do" })).toHaveAttribute(
-    "href",
-    "#overview/limitations",
-  );
+  // G-8: the limitations link is "N limitations" to What's missing, drawn by LimitationsLink.
+  expect(within(nav).queryByRole("link", { name: "What this run could not do" })).toBeNull();
   expect(within(nav).getByRole("link", { name: "Dates to watch" })).toHaveAttribute(
     "href",
     "#overview/dates",

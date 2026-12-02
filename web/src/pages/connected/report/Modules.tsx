@@ -22,6 +22,9 @@ import { leadFor } from "./leads";
 import type { LeadProps, ModuleSlot } from "./leads/types";
 import { LeadEvidence } from "./leads/kit/LeadFrame";
 import { framed, ModuleFigures, moduleFigures } from "./ModuleFigures";
+import { limitationSource } from "./EvidenceGaps";
+import { readGaps } from "./gapReader";
+import { unfilledSlotRows } from "./leads/kit/unfilledSlots";
 import { CONTRARY, KEY_FINDINGS, moduleFrame, writtenLimitations } from "./moduleFrameModel";
 import {
   ANCHOR,
@@ -93,10 +96,11 @@ function pageOf(props: LeadProps) {
   });
   const gaps = chartGaps(entry);
   const limitations = Boolean(
-    frame.limitations ||
+    // The limitation rows are not drawn on the page (G-8); what stays is a table, a hollow or owed
+    // passage and the figures it could not draw.
+    frame.limitations?.blocks.some(({ type }) => type === "table") ||
     frame.hollow.Limitations ||
-    frame.missing.includes("Limitations") ||
-    frame.summaryLimitation ||
+    (frame.missing.includes("Limitations") && !frame.limitations) ||
     gaps.length,
   );
   const fixed = readModuleSlots(props, Lead);
@@ -259,6 +263,18 @@ function isEmpty({ frame }: Page) {
   );
 }
 
+/**
+ * The header's source icon rows: the reader's rows for this module, with its unfilled slots. A run
+ * record with no module table lists no limitation rows (see `limitationSource`).
+ */
+function headerGapRows(view: ReportView, run: PublishedRun, module: string, fixed: Page["fixed"]) {
+  return readGaps(view.entries, {
+    module,
+    unfilled: fixed ? unfilledSlotRows(module, fixed) : [],
+    limitations: limitationSource(view.entries, run),
+  });
+}
+
 function ModulePage({
   snapshot,
   run,
@@ -300,6 +316,7 @@ function ModulePage({
           pathway={run.pathway}
           basis={frame.basis}
           limitations={page.limitationNotes}
+          gapRows={headerGapRows(view, run, current.id, fixed)}
           about={
             current.id === "CP-1A" ? (
               <CompanyProfile entry={entry} folder={run.folder} pathway={run.pathway} />
@@ -358,7 +375,6 @@ function ModulePage({
               folder={run.folder}
               span={12}
               pathway={run.pathway}
-              summaryLimitation={frame.summaryLimitation}
             />
             <ProseTiles
               prose={frame.prose}

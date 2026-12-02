@@ -96,7 +96,8 @@ it("3: draws a table written in the Limitations passage inside the limitations b
     ]),
   ]);
   const limits = screen.getByRole("region", { name: "Limitations of this module" });
-  expect(within(limits).getByText("Only one period was supplied.")).toBeVisible();
+  // G-8: the limitation paragraph is not drawn; the table the passage holds stays.
+  expect(within(limits).queryByText("Only one period was supplied.")).toBeNull();
   expect(within(limits).getByRole("cell", { name: "No FY2022" })).toBeVisible();
 });
 

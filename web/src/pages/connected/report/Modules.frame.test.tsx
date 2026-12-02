@@ -62,7 +62,13 @@ function page(
     lead: undefined,
     models: [],
   } as unknown as ReportView;
-  const run = { folder: "r", issuer: "Issuer", asOf: "2026-10-31" } as PublishedRun;
+  // The run's module table orders the reader's limitation rows (the header's source icon counts them).
+  const run = {
+    folder: "r",
+    issuer: "Issuer",
+    asOf: "2026-10-31",
+    modules: { "CP-2": { outputs: ["r/CP-2.md"], default: "r/CP-2.md" } },
+  } as unknown as PublishedRun;
   return render(
     <Modules snapshot={{ chips: {} } as Snapshot} run={run} view={view} module="CP-2" />,
   );
@@ -91,14 +97,11 @@ it("draws the frame in reading order: header, findings beside the counter, limit
     screen.getByRole("heading", { level: 2, name: "Fundamental credit" }),
     screen.getByRole("region", { name: "Key findings" }),
     screen.getByRole("region", { name: "Contrary evidence and what would change the view" }),
-    screen.getByRole("region", { name: "Limitations of this module" }),
+    // G-8: the limitation rows are not drawn on the page.
     screen.getByRole("heading", { name: "Statements and records" }),
     screen.getByRole("link", { name: "Next module: Committee decision" }),
   ];
-  // The limitations close the written view, before the reference tables; each takes its own row.
-  expect(screen.getByRole("region", { name: "Limitations of this module" })).toHaveClass(
-    "lg:col-span-12",
-  );
+  expect(screen.queryByRole("region", { name: "Limitations of this module" })).toBeNull();
   expect(screen.getByRole("link", { name: "Next module: Committee decision" })).toHaveClass(
     "lg:col-span-12",
   );
@@ -275,7 +278,7 @@ it("draws a rowless table in a passage as its stated gap, not an empty tile", ()
   expect(within(findings).getByText("This table has no rows.")).toBeVisible();
 });
 
-it("draws no empty well for a limitation that holds only its Basis line", () => {
+it("counts no limitation for a paragraph that holds only its Basis line", () => {
   page([
     ...written.filter(({ heading }) => heading !== "Limitations"),
     section("Limitations", 3, 30, [
@@ -283,9 +286,14 @@ it("draws no empty well for a limitation that holds only its Basis line", () => 
       text(32, "One period only."),
     ]),
   ]);
-  const limits = screen.getByRole("region", { name: "Limitations of this module" });
-  expect(within(limits).getAllByRole("listitem")).toHaveLength(1);
-  expect(within(limits).getByText("One period only.")).toBeVisible();
+  // G-8: the rows are not drawn; the header's source icon counts the one limitation.
+  expect(screen.queryByRole("region", { name: "Limitations of this module" })).toBeNull();
+  expect(screen.queryByText("One period only.")).toBeNull();
+  expect(
+    within(screen.getByRole("region", { name: "Fundamental credit" })).getByRole("button", {
+      name: "Sources · 1 limitation",
+    }),
+  ).toBeVisible();
 });
 
 it("keeps a declared module's slots in order across handoff shapes and lists unused sections in Records", () => {
@@ -318,14 +326,16 @@ it("keeps a declared module's slots in order across handoff shapes and lists unu
   };
   const first = page(written);
   const header = screen.getByRole("region", { name: "Fundamental credit" });
-  const limitation = within(header).getByRole("button", { name: "1 limitation" });
-  expect(limitation).toHaveAttribute("data-trace-state", "limitation");
+  // The unfilled Outlook slot is a gap, which outranks the limitation (§1.9.4); the pane lists both.
+  const limitation = within(header).getByRole("button", { name: "Sources · 1 gap" });
+  expect(limitation).toHaveAttribute("data-trace-state", "gap");
   fireEvent.click(limitation);
   const pane = within(screen.getByRole("dialog"));
   expect(pane.getByText("Only one period was supplied.")).toBeVisible();
+  // G-8: the pane's Evidence link opens the module's rows in What's missing.
   expect(pane.getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
     "href",
-    expect.stringMatching(/-31$/),
+    "#evidence/missing/CP-2",
   );
   fireEvent.click(pane.getByRole("button", { name: "Close" }));
   expect(screen.getByRole("region", { name: "Net leverage" })).toHaveTextContent("4.2x");
@@ -356,7 +366,8 @@ it("keeps a declared module's slots in order across handoff shapes and lists unu
   expect(assertOrder()).toEqual(["Bottom line", "Leverage", "Outlook", "Records"]);
   expect(screen.getByRole("region", { name: "Net leverage" })).toHaveTextContent("5x");
   expect(screen.getByRole("button", { name: "Bottom line · gap" })).toBeVisible();
-  expect(screen.getByText("0 limitations")).toBeVisible();
+  // G-8: no limitation row and no gap row, so no count is drawn (nothing collected is not "0").
+  expect(screen.queryByText("0 limitations")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Show records" }));
   expect(screen.getByRole("link", { name: "Historical footnote" })).toHaveAttribute(
     "href",
@@ -381,7 +392,7 @@ it("counts the written limitations shown in the pane and preserves their basis",
 
   const header = within(screen.getByRole("region", { name: "Fundamental credit" }));
   expect(header.queryByText("Only one period was supplied.")).toBeNull();
-  fireEvent.click(header.getByRole("button", { name: "2 limitations" }));
+  fireEvent.click(header.getByRole("button", { name: "Sources · 2 limitations" }));
 
   const pane = within(screen.getByRole("dialog"));
   const limitations = within(pane.getByRole("region", { name: "Limitations" }));
@@ -389,11 +400,9 @@ it("counts the written limitations shown in the pane and preserves their basis",
     "Only one period was supplied.",
     "The forward case has no refinancing assumptions.",
   ]);
-  const sources = within(pane.getByRole("region", { name: "Source references" }));
-  expect(sources.getByText("annual-report.pdf, page 9")).toBeVisible();
   expect(pane.queryByText("archive.pdf, page 4")).toBeNull();
   expect(pane.getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
     "href",
-    expect.stringMatching(/-31$/),
+    "#evidence/missing/CP-2",
   );
 });

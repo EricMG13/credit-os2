@@ -461,15 +461,14 @@ it("draws the reader passages in order and a gap for the missing one", () => {
   // The header carries the bottom line under the module's name; the passages follow in the owed order.
   const header = screen.getByRole("region", { name: "Credit analysis" });
   expect(within(header).getByText("Bottom line says so.")).toBeVisible();
-  const regions = ["Key findings", CONTRARY, "Limitations of this module"].map((name) =>
-    screen.getByRole("region", { name }),
-  );
+  // G-8: the limitation rows are not drawn on the page; they are listed in What's missing.
+  const regions = ["Key findings", CONTRARY].map((name) => screen.getByRole("region", { name }));
   [header, ...regions].slice(1).forEach((region, at) => {
     const before = [header, ...regions][at] as HTMLElement;
     expect(before.compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
   expect(regions[1]).toHaveTextContent("Not established for this run");
-  expect(within(regions[2] as HTMLElement).getByText("Limitations says so.")).toBeVisible();
+  expect(screen.queryByText("Limitations says so.")).toBeNull();
 });
 
 it("draws no bottom-line gap beside the module's own summary", () => {
@@ -532,7 +531,7 @@ it("gaps a passage whose section has no blocks", () => {
     passage(CONTRARY_HEADING, 6, ""),
     passage("Limitations", 8),
   ]);
-  expect(screen.getByText("Limitations says so.")).toBeInTheDocument();
+  expect(screen.queryByText("Limitations says so.")).toBeNull(); // G-8
   expect(gapOf(CONTRARY_HEADING)).toHaveTextContent("Not established for this run");
 });
 
@@ -544,7 +543,7 @@ it("gaps a passage holding only a method note", () => {
     passage(CONTRARY_HEADING, 6, "Module status: complete."),
     passage("Limitations", 8),
   ]);
-  expect(screen.getByText("Limitations says so.")).toBeInTheDocument();
+  expect(screen.queryByText("Limitations says so.")).toBeNull(); // G-8
   expect(screen.queryByText("Module status: complete.")).not.toBeInTheDocument();
   expect(gapOf(CONTRARY_HEADING)).toHaveTextContent("Not established for this run");
 });
@@ -584,7 +583,7 @@ it("draws a nested section named like a passage and keeps the real passage", () 
     },
     passage("Limitations", 12),
   ]);
-  expect(screen.getByText("Limitations says so.")).toBeInTheDocument();
+  expect(screen.queryByText("Limitations says so.")).toBeNull(); // G-8
   expect(screen.getByText("Cash is ample.")).toBeInTheDocument();
   expect(screen.getByText("Nested caveat on cash.")).toBeInTheDocument();
 });
@@ -609,11 +608,9 @@ it("picks the passage slot by role and line when a nested section of the same na
     },
     passage("Limitations", 12),
   ]);
-  // The real passage fills the limitations tile; the nested section stays a section of its own.
-  const slot = within(screen.getByRole("region", { name: "Limitations of this module" }));
-  expect(slot.getByText("Limitations says so.")).toBeVisible();
-  expect(slot.queryByText("Cash is ample.")).toBeNull();
-  expect(slot.queryByText("Nested caveat on cash.")).toBeNull();
+  // G-8: the real passage's rows are not drawn; the nested section stays a section of its own.
+  expect(screen.queryByRole("region", { name: "Limitations of this module" })).toBeNull();
+  expect(screen.queryByText("Limitations says so.")).toBeNull();
   const nested = within(screen.getByRole("region", { name: "Limitations" }));
   fireEvent.click(nested.getByText("Limitations", { selector: "summary" }));
   expect(nested.getByText("Nested caveat on cash.")).toBeVisible();
@@ -623,7 +620,7 @@ it("picks the passage slot by role and line when a nested section of the same na
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
   // Ruling H1: Limitations follow Contrary evidence; the module's own sections come after.
-  expect(before("Limitations says so.", "Cash is ample.")).toBe(true);
+  // G-8: the Limitations rows are not drawn, so only the sections' own order remains.
   expect(before("Cash is ample.", "Nested caveat on cash.")).toBe(true);
 });
 
@@ -650,7 +647,7 @@ it("counts a passage drawn as a chart as present", () => {
     ],
     { chartGaps: [{ title: "Chart", table: 7, unit: "x", columns: [1], gap: "no data" }] },
   );
-  expect(screen.getByText("Limitations says so.")).toBeInTheDocument();
+  expect(screen.queryByText("Limitations says so.")).toBeNull(); // G-8
   expect(screen.queryByText(/The module wrote no such passage/)).not.toBeInTheDocument();
 });
 
