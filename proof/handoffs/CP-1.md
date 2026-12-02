@@ -214,6 +214,14 @@ The synthetic issuer shows one observed item.
 | fiscal year end | FY2024 | 2024-09-30 | date | Period table |
 | period kind | FY2024 | FY | text | Period table |
 | period end date | FY2024 | 2024-09-30 | date | Period table |
+| enterprise value | FY2024 | Not supplied: no enterprise value or equity value is stated in the synthetic sources | US$m | Not stated |
+| enterprise value basis | FY2024 | Not supplied: no enterprise value or equity value is stated in the synthetic sources | text | Not stated |
+| enterprise value date | FY2024 | Not supplied: no enterprise value or equity value is stated in the synthetic sources | date | Not stated |
+| equity value | FY2024 | Not supplied: no enterprise value or equity value is stated in the synthetic sources | US$m | Not stated |
+| equity value basis | FY2024 | Not supplied: no enterprise value or equity value is stated in the synthetic sources | text | Not stated |
+| share of EV (Senior secured term loan) | FY2024 | Not supplied: no enterprise value or equity value is stated in the synthetic sources | % | Debt stack table |
+| share of EV (Senior notes) | FY2024 | Not supplied: no enterprise value or equity value is stated in the synthetic sources | % | Debt stack table |
+| share of EV (Subordinated notes) | FY2024 | Not supplied: no enterprise value or equity value is stated in the synthetic sources | % | Debt stack table |
 
 ## Calculations
 

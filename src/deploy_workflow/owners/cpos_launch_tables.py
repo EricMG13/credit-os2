@@ -97,6 +97,17 @@ DISTRESS_NOT_MET = re.compile(
     r"^(?:not met|not applicable|not triggered|does not qualify)\b", re.IGNORECASE
 )
 CASH_BRIDGE_PIN = "Cash conversion contract G29 v1"
+CAPITAL_STRUCTURE_PIN = "Capital structure contract O9 v1"
+CAPITAL_BASES = ("book value", "market value")
+DEBT_STACK_HEADING = "Chart data: debt stack"
+SHARE_FIELD = re.compile(r"share of EV \((.+)\)")
+CAPITAL_FIXED_FIELDS = {
+    "enterprise value": MONEY,
+    "enterprise value basis": "text",
+    "enterprise value date": "date",
+    "equity value": MONEY,
+    "equity value basis": "text",
+}
 BRIDGE_TOLERANCE = Decimal("0.5")  # proposed; owner to confirm (S7 brief T1)
 COVERAGE_PERIOD_KINDS = ("FY", "LTM", "Q", "H", "9M", "YTD", "PYTD", "PF")
 COVERAGE_FIELDS: dict[str, dict[str, str]] = {
@@ -272,6 +283,23 @@ CASH_BRIDGE_RULE = (
 )
 
 
+CAPITAL_STRUCTURE_RULE = (
+    f"{CAPITAL_STRUCTURE_PIN}. In the same Coverage data table write these fields once, under the "
+    "one Period whose End date is the latest in your Period table, not in the other periods: "
+    "enterprise value (US$m or the money unit), enterprise value basis (text), enterprise value "
+    "date (date), equity value (US$m or the money unit), equity value basis (text) and, for each "
+    f"Facility of `### {DEBT_STACK_HEADING}` as written there, share of EV (<Facility>) (%). State "
+    "enterprise value and equity value only as a source states them; add no enterprise value row "
+    "unless a source states it. The enterprise value date is the pricing or measurement date of "
+    "that value. A basis is `book value` or `market value`. A share of EV is stated by a source "
+    "or worked out from a stated enterprise value and that facility's stated amount, with both "
+    "named in Basis. A share you work out has a Basis starting `Worked out from` that names the "
+    "stated enterprise value and the facility's stated amount as written. Write `Not supplied: "
+    "<reason>` where a source does not state it; a stated "
+    "value states its basis.\n\n"
+)
+
+
 def coverage_instructions(module: str, phases: Sequence[str] = ()) -> str:
     fields = _coverage_fields(module)
     if fields is None:
@@ -337,7 +365,7 @@ def coverage_instructions(module: str, phases: Sequence[str] = ()) -> str:
         "Write Not supplied: <reason> for an unstated value. Basis is the source column: "
         "keep exact quantities, qualifications and their source.\n\n"
     )
-    return paragraph + (CASH_BRIDGE_RULE if module == "CP-1" else "")
+    return paragraph + (CASH_BRIDGE_RULE + CAPITAL_STRUCTURE_RULE if module == "CP-1" else "")
 
 
 def split_cell_instructions(module: str, phases: Sequence[str] = ()) -> str:
@@ -2886,7 +2914,12 @@ def _security_coverage_issues(findings: str, rows: list[list[str]]) -> list[str]
 
 
 def coverage_issues(
-    module: str, text: str, *, money: str | None, cash_bridge: bool = False
+    module: str,
+    text: str,
+    *,
+    money: str | None,
+    cash_bridge: bool = False,
+    capital_structure: bool = False,
 ) -> tuple[str, ...]:
     if _coverage_fields(module) is None:
         return ()
@@ -2895,7 +2928,12 @@ def coverage_issues(
     checked = _typed_findings_table(text, COVERAGE_HEADING, COVERAGE_COLUMNS, where)
     if isinstance(checked, str):
         return (checked,)
-    issues = _coverage_details(module, text, checked, money, cash_bridge)
+    findings, rows = checked
+    capital_issues: list[str] = []
+    if module == "CP-1" and capital_structure:
+        rows, capital_issues = _split_capital_structure(findings, rows, money)
+    issues = _coverage_details(module, text, (findings, rows), money, cash_bridge)
+    issues += capital_issues
     return tuple(f"{where}: {issue}." for issue in issues)
 
 
@@ -2929,6 +2967,108 @@ def _coverage_details(
         issues += _scorecard_coverage_issues(text, by_period)
     if module == "CP-2A":
         issues += _downside_case_issues(findings, cases, rows)
+    return issues
+
+
+def _is_capital_field(field: str) -> bool:
+    return field in CAPITAL_FIXED_FIELDS or SHARE_FIELD.fullmatch(field) is not None
+
+
+def _debt_stack_facilities(findings: str) -> list[str]:
+    """The distinct Facility names of the debt stack table as written; none when it has no
+    readable table or no rows."""
+    table = heading_table(findings, DEBT_STACK_HEADING, raw_cells=True)
+    if isinstance(table, str) or not table[0] or table[0][0] != "Facility":
+        return []
+    return list(dict.fromkeys(row[0] for row in table[1] if row and row[0]))
+
+
+def _split_capital_structure(
+    findings: str, rows: list[list[str]], money: str | None
+) -> tuple[list[list[str]], list[str]]:
+    """Take the capital-structure rows out of the Coverage rows and check them as one set under
+    the Period table's latest End date. Nothing is computed: each row is validated as written."""
+    facilities = _debt_stack_facilities(findings)
+    fields = {**CAPITAL_FIXED_FIELDS, **{f"share of EV ({name})": "%" for name in facilities}}
+    taken = [row for row in rows if _is_capital_field(row[0])]
+    rest = [row for row in rows if not _is_capital_field(row[0])]
+    issues: list[str] = []
+    periods = _coverage_periods(findings)
+    if not periods:
+        issues.append("write a readable Period table to place the capital-structure rows")
+    carrying = sorted({row[1] for row in taken})
+    if len(carrying) > 1:
+        issues.append(
+            f"write the capital-structure rows once, under one Period, not {', '.join(carrying)}"
+        )
+    elif periods and carrying and periods.get(carrying[0]) != max(periods.values()):
+        issues.append(
+            f"write the capital-structure rows under the Period with the Period table's latest "
+            f"End date `{max(periods.values())}`, not `{carrying[0]}`"
+        )
+    seen: dict[str, str] = {}
+    for at, row in enumerate(taken, 1):
+        field, _, value, _, _ = row
+        if field in seen:
+            issues.append(f"capital-structure row {at}: `{field}` repeats")
+        if problem := _coverage_row_issue(row, fields, money):
+            issues.append(f"capital-structure row {at} (`{field}`): {problem}")
+        seen.setdefault(field, value)
+    if missing := fields.keys() - seen.keys():
+        issues.append(f"the capital-structure rows need {', '.join(sorted(missing))}")
+    issues += _capital_basis_issues(seen)
+    issues += _worked_share_issues(findings, taken, seen.get("enterprise value", NOT_SUPPLIED))
+    return rest, issues
+
+
+WORKED_OUT = "Worked out from"
+
+
+def _debt_stack_amounts(findings: str) -> dict[str, str]:
+    """Each Facility's Amount cell as written (its first row when a name repeats)."""
+    table = heading_table(findings, DEBT_STACK_HEADING, raw_cells=True)
+    if isinstance(table, str) or "Amount" not in table[0] or table[0][0] != "Facility":
+        return {}
+    at = table[0].index("Amount")
+    amounts: dict[str, str] = {}
+    for row in table[1]:
+        if len(row) > at:
+            amounts.setdefault(row[0], row[at])
+    return amounts
+
+
+def _worked_share_issues(findings: str, rows: list[list[str]], ev: str) -> list[str]:
+    """A share whose Basis starts `Worked out from` names the stated enterprise value and the
+    facility's stated amount as written (substring match; nothing is recomputed)."""
+    amounts = _debt_stack_amounts(findings)
+    issues = []
+    for field, _, _, _, basis in rows:
+        match = SHARE_FIELD.fullmatch(field)
+        if match is None or not basis.startswith(WORKED_OUT):
+            continue
+        amount = amounts.get(match[1], "")
+        if ev.startswith(NOT_SUPPLIED):
+            issues.append(f"`{field}` Basis `{WORKED_OUT}` needs a stated `enterprise value`")
+        elif ev not in basis or not amount or amount not in basis:
+            issues.append(
+                f"`{field}` Basis `{WORKED_OUT}` must name the stated enterprise value `{ev}` "
+                f"and the facility's stated amount `{amount}` as written"
+            )
+    return issues
+
+
+def _capital_basis_issues(seen: dict[str, str]) -> list[str]:
+    issues = []
+    for stem in ("enterprise value", "equity value"):
+        basis = seen.get(f"{stem} basis")
+        if basis is None:
+            continue
+        gap = basis.startswith(NOT_SUPPLIED)
+        if not gap and basis not in CAPITAL_BASES:
+            issues.append(f"`{stem} basis` is `book value` or `market value`, not `{basis}`")
+        stated = seen.get(stem, NOT_SUPPLIED)
+        if gap and not stated.startswith(NOT_SUPPLIED):
+            issues.append(f"state the basis of a stated `{stem}`")
     return issues
 
 
