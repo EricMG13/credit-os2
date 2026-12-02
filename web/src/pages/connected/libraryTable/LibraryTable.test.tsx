@@ -206,7 +206,7 @@ describe("the Library table over 300 issuers", () => {
 });
 
 describe("a figure cell", () => {
-  it("draws a Secured lev gap with its reason, and a stale value with its mark", async () => {
+  it("draws a Secured lev gap with its reason", async () => {
     const body = reply(2);
     const runs = body.workspace.runs as Record<string, Record<string, unknown>>;
     if (!runs.i001) throw new Error("fixture");
@@ -216,13 +216,11 @@ describe("a figure cell", () => {
       unit: "x",
       gap: "Not supplied: debt stack gives cumulative leverage by instrument",
     };
-    body.rv.desk = "last good";
     serve(body);
     render(<ReportLibrary />);
     const row = within(await screen.findByRole("row", { name: /Issuer 001/ }));
     fireEvent.click(row.getByRole("button", { name: "Issuer 001 Secured lev: gap" }));
     expect(screen.getByRole("dialog")).toHaveTextContent("Not supplied: debt stack gives");
-    expect(row.getAllByText("stale").length).toBeGreaterThan(0);
   });
 });
 

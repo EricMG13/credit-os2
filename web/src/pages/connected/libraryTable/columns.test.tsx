@@ -162,14 +162,6 @@ describe("libraryColumns cells", () => {
     ).toBeNull();
   });
 
-  it("marks each desk value stale on a last good read, and a missing one not at all", () => {
-    const { columns } = setup();
-    const stale = issuerRow({ ...full, stale: true, sectorL2: null });
-    expect(text(columns.find((c) => c.key === "sectorL1")?.cell(stale))).toBe("Technologystale");
-    expect(text(columns.find((c) => c.key === "rating")?.cell(stale))).toBe("BB+stale");
-    expect(columns.find((c) => c.key === "sectorL2")?.cell(stale)).toBeNull();
-  });
-
   it("draws the figure's trace control inside its cell when the caller supplies one", () => {
     const trace = vi.fn<NonNullable<LibraryCellRender["trace"]>>(() => <i>T</i>);
     const columns = libraryColumns({

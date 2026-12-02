@@ -4,7 +4,6 @@ import { asOfDate } from "@/pages/connected/runFigures";
 import { readDecimal } from "@/utils/decimalText";
 import { displayNumber } from "@/utils/displayNumber";
 import type { FigureCell, LibraryDisplayRow, LibraryTableRow } from "./model";
-import { StaleMark } from "./parts";
 import { qualifierSentences } from "./qualifiers";
 
 export type LibraryCellRender = {
@@ -46,7 +45,7 @@ function missing(render: LibraryCellRender, row: LibraryTableRow, field: string)
   return reason === undefined ? null : (render.gap?.(row, field, reason) ?? null);
 }
 
-/** A desk-read text value; a last good read (C-D3-4) carries §6.2's stale mark beside it. */
+/** A desk-read text value; drawn alone. */
 function textCell(
   render: LibraryCellRender,
   field: string,
@@ -55,14 +54,8 @@ function textCell(
   return issuerCell(({ row }) => {
     const value = read(row);
     if (value === null) return missing(render, row, field);
-    return row.stale ? (
-      <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-        <span>{value}</span>
-        <StaleMark />
-      </span>
-    ) : (
-      <span className="whitespace-nowrap">{value}</span>
-    );
+    // §6.2's stale mark: imported from S6's components/gap/StaleMark.tsx with S5-T5d
+    return <span className="whitespace-nowrap">{value}</span>;
   });
 }
 

@@ -49,18 +49,6 @@ type RunsPartProps = {
 /** Fixed height in px of one run's line; the page measures a runs row as this times the run count plus padding. */
 export const RUN_LINE_HEIGHT = 32;
 
-/** §6.2's stale mark: the value beside it is the RV book's last good read. */
-export function StaleMark(): ReactElement {
-  return (
-    <span
-      title="Last good read of the RV book; the latest read failed"
-      className="rounded-ds-xs border border-border-control px-1 text-caption text-text-small-strong"
-    >
-      stale
-    </span>
-  );
-}
-
 /** The full-row list of an expanded issuer's runs, each with its Changes and Deliverables links. */
 export function RunsPart({ runs, signal, qualifiers }: RunsPartProps): ReactElement {
   const base = useId();
