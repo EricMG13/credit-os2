@@ -1,0 +1,23 @@
+"""Structure probe: model/registers.py re-exports iso_date and fiscal_year_number from
+model/dates.py, so the model has two import routes for one definition."""
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+root = Path(subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=30, check=True).stdout.strip())
+model = root / "src/deploy_vii/model"
+found = []
+for line_no, line in enumerate((model / "registers.py").read_text().splitlines(), 1):
+    if re.match(r"from deploy_vii\.model\.dates import (iso_date|fiscal_year_number) as \1$", line):
+        found.append(f"model/registers.py:{line_no}: re-export alias `{line}`")
+for path in sorted(model.glob("*.py")):
+    if path.name == "registers.py":
+        continue
+    for line_no, line in enumerate(path.read_text().splitlines(), 1):
+        if re.match(r"from deploy_vii\.model\.registers import .*\b(iso_date|fiscal_year_number)\b", line):
+            found.append(f"model/{path.name}:{line_no}: reads {line.split('import ')[1]} through registers")
+if found:
+    print("two import routes for dates.iso_date / dates.fiscal_year_number:")
+    print("\n".join(found))
+    sys.exit(1)
