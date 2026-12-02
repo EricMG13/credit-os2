@@ -742,14 +742,15 @@ async function checkAverageCard(page, width, id) {
       id,
       `Sector averages does not name its block by its tab title "entertainment-ratings-average": "${text.slice(0, 160)}"`,
     );
-  // The first block's Ba2 row, Mid 3Y DM: entertainment-ratings-average.csv row 2 is 191.33
-  // (telecoms has 209), so a card drawn from another block cannot pass.
+  // The first block's Ba2 row, Mid 3Y DM: entertainment-ratings-average.csv row 2 writes 191.33 and the
+  // card draws it as rvCellText(value, "bps") = "191bps" (3.6 rule 5; displayNumber keeps 0 places for bps).
+  // Telecoms has 209 ("209bps"), so a card drawn from another block cannot pass.
   const mid = await tableCell(el, "Ba2", "Mid 3Y DM");
-  if (mid !== "191.33")
+  if (mid !== "191bps")
     fail(
       width,
       id,
-      `Sector averages Ba2 Mid 3Y DM reads ${mid === null ? "no cell" : `"${mid}"`}, not "191.33" (the first block)`,
+      `Sector averages Ba2 Mid 3Y DM reads ${mid === null ? "no cell" : `"${mid}"`}, not "191bps" (the first block)`,
     );
 }
 
