@@ -1,0 +1,11 @@
+"""F-V4-02 / T-V4-011: bare buy/sell/hold conclusions and plural recovery outcome pass the screen.
+Oracle: docs/rulings/2026-11-25-deliverables-and-recommendations.md L291-296 (only CP-6 writes the call);
+features.csv F-V4-02 expected (buy, sell, hold ... recovery outcome yields at least one issue)."""
+import sys
+from deploy_vii.business_context import prohibited_issues
+
+must_flag = ["Buy the 2029 notes.", "Sell the bonds.", "We rate the notes a hold.", "Expected recoveries are 40%."]
+bad = [s for s in must_flag if not prohibited_issues("p", s)]
+for s in bad:
+    print("NOT FLAGGED (expected >=1 issue):", repr(s))
+sys.exit(1 if bad else 0)

@@ -1,0 +1,13 @@
+"""F-V4-31: a negated compliance status passes python_owned_issues while the positive form is refused.
+Oracle: features.csv F-V4-31 (no compliance or headroom statement in run text: Python owns compliance);
+AGENTS.md#Final Workflow (delivery adds no analysis; Python owns arithmetic)."""
+import sys
+from deploy_vii.cp4_legal import python_owned_issues
+
+assert python_owned_issues("p", "The Issuer is in compliance."), "control: positive form must be refused"
+slipped = [s for s in ("The Issuer is not in compliance.", "The Issuer was not in compliance.",
+                       "The Issuer has not complied with the covenant.", "The covenant was breached in Q3.")
+           if not python_owned_issues("p", s)]
+for s in slipped:
+    print("NOT REFUSED (states a compliance status):", repr(s))
+sys.exit(1 if slipped else 0)

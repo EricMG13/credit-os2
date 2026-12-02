@@ -1,0 +1,20 @@
+"""CP-1A must stay descriptive: no instrument recommendation or recovery conclusion
+(cp-1a SKILL.md L260; F-V4-02 expected: buy, sell, hold, recovery outcome yield an issue)."""
+import sys
+
+from deploy_vii.business_context import prohibited_issues
+
+# Each text states a conclusion the oracle prohibits in CP-1A.
+TEXTS = [
+    "Buy the 2029 notes.",
+    "We would sell the bonds.",
+    "Investors should hold the notes.",
+    "Creditors should hold the loan.",
+    "The senior notes will recover 40 cents on the dollar.",
+    "Recovery will be 60% for the term loan.",
+]
+missed = [t for t in TEXTS if not prohibited_issues("x", t)]
+for t in missed:
+    print("NOT FLAGGED:", t)
+print(f"expected 0 unflagged; actual {len(missed)} of {len(TEXTS)}")
+sys.exit(1 if missed else 0)
