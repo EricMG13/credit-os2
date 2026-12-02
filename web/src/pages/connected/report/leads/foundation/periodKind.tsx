@@ -13,6 +13,8 @@ import { statedPeriods } from "./foundationData";
 
 const chosen = new WeakMap<OutputEntry, PeriodKind>();
 const listeners = new Set<() => void>();
+/** Counts the choices made, so a page reading `filteredOut` for many cards re-reads after each. */
+let version = 0;
 const held = new WeakMap<OutputEntry, readonly PeriodKind[]>();
 const views = new WeakMap<OutputEntry, Map<PeriodKind, OutputEntry>>();
 
@@ -34,6 +36,7 @@ function selectedKind(entry: OutputEntry): PeriodKind | null {
 
 function chooseKind(entry: OutputEntry, kind: PeriodKind) {
   chosen.set(entry, kind);
+  version += 1;
   listeners.forEach((listener) => {
     listener();
   });
@@ -107,19 +110,20 @@ function Followed({ lead, read }: { lead: LeadProps; read: Read }) {
   return read(shown)?.content ?? null;
 }
 
+/** Re-renders its caller after each chip choice, so `filteredOut` is read again. */
+export function useKindChange(): number {
+  return useSyncExternalStore(
+    subscribe,
+    () => version,
+    () => version,
+  );
+}
+
 /**
  * Whether the chip leaves this slot with no figures: then the card is not drawn at all (§1.9.6).
  * A filter result, not a handoff gap: the source icon does not count it.
  */
-export function useFilteredOut(filled: ModuleSlotContent | null): boolean {
-  return useSyncExternalStore(
-    subscribe,
-    () => filteredOut(filled),
-    () => filteredOut(filled),
-  );
-}
-
-function filteredOut(filled: ModuleSlotContent | null): boolean {
+export function filteredOut(filled: ModuleSlotContent | null): boolean {
   const slot = filled ? followed.get(filled) : undefined;
   if (!slot) return false;
   const kind = selectedKind(slot.lead.entry);

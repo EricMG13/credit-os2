@@ -11,7 +11,6 @@ import { Anchor, ANCHOR, HeldTrace } from "./ModuleFrame";
 import type { ModuleSlot, ModuleSlotContent } from "./leads/types";
 import type { DrawingGap, ProseSection } from "./moduleFrameModel";
 import { proseWithoutMachinery, statedGapLabel } from "./moduleRecordsModel";
-import { useFilteredOut } from "./leads/foundation/periodKind";
 import { GapNote, Tile } from "./overview/Tile";
 import { TRACE_HOST } from "@/pages/library/parts/TraceControl";
 
@@ -220,9 +219,7 @@ export function FixedSlot({
   slot: ModuleSlot;
   filled: ModuleSlotContent | null;
 }) {
-  // G-28: a card the chip leaves with no figures is not drawn, title included (§1.9.6).
-  const filteredOut = useFilteredOut(filled);
-  if (!filled || filteredOut) return null;
+  if (!filled) return null;
   const expandable = slot.size === "chart" || slot.size === "table";
   const own = filled.presentation === "tile";
   return (

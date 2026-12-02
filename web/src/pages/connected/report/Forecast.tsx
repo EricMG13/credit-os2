@@ -517,6 +517,7 @@ function ModelTiles({
   source,
   reportPage,
   units,
+  periodKind,
 }: {
   model: ForecastResult;
   view: View;
@@ -528,6 +529,8 @@ function ModelTiles({
   source: ForecastSource;
   reportPage?: { model: Model; select: ReactNode };
   units: string;
+  /** The page's selected period kind when it offers several; the Sources and uses year is FY only. */
+  periodKind?: PeriodKind;
 }) {
   const { group, caseName, selectedCase, caseMode } = reading;
   const leverage = readLeverage(model);
@@ -578,11 +581,18 @@ function ModelTiles({
       evidenceHref={evidenceHref}
     />
   );
-  const sourcesAndUses = one ? (
-    <SourcesAndUses model={model} group={group} caseName={caseName} units={units} source={source} />
-  ) : (
-    <CaseTile title="Sources and uses" span={4} missing={missing} evidenceHref={evidenceHref} />
-  );
+  const sourcesAndUses =
+    periodKind !== undefined && periodKind !== "FY" ? null : one ? (
+      <SourcesAndUses
+        model={model}
+        group={group}
+        caseName={caseName}
+        units={units}
+        source={source}
+      />
+    ) : (
+      <CaseTile title="Sources and uses" span={4} missing={missing} evidenceHref={evidenceHref} />
+    );
   const statement = (
     <Tile
       span={12}
@@ -827,8 +837,9 @@ export function ForwardForecast({
     [published, replay, run.folder],
   );
   const input = forecastInput(entry);
-  // G-28: the kinds the model's forecast columns hold; the chosen one restricts the columns every
-  // tile below reads (nothing is computed: the other kinds' columns are left out).
+  // G-28: the kinds the model's main grid holds; the chosen one restricts the main, other and
+  // written grids every tile below reads (nothing is computed: the other kinds' columns are left
+  // out; a column of a kind no chip offers stays).
   const periods = whole ? modelPeriods(whole) : input ? inputPeriods(input.value) : [];
   const kinds = periodKinds(periods);
   const kind = chosenKind !== null && kinds.includes(chosenKind) ? chosenKind : (kinds[0] ?? null);
@@ -885,6 +896,7 @@ export function ForwardForecast({
           href={href}
           source={source}
           units={units}
+          periodKind={several && kind !== null ? kind : undefined}
         />
       ) : (
         <>

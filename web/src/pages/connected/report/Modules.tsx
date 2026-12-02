@@ -41,6 +41,7 @@ import { ModuleRecords } from "./ModuleRecords";
 import { ModuleStats } from "./ModuleStats";
 import { moduleRecords } from "./moduleRecordsModel";
 import { Bento, GapNote, Tile } from "./overview/Tile";
+import { filteredOut, useKindChange } from "./leads/foundation/periodKind";
 import { readerTrace, useCleanSheetDrawer } from "./PublishedTrace";
 import { byStage } from "./stages";
 
@@ -519,6 +520,8 @@ export function Modules({
   /** The records table the address names (`#modules/<module>/records/<table>`). */
   table?: string;
 }) {
+  // G-28: re-read which following cards the chip leaves empty after each choice.
+  useKindChange();
   const current =
     module === undefined
       ? (view.modules.find(({ id }) => id === "CP-1") ?? view.modules[0])
@@ -532,8 +535,11 @@ export function Modules({
       </Bento>
     );
   const entry = moduleOutput(current, output);
-  const page =
+  const read =
     entry && pageOf({ snapshot, run, view, entry, entryIndex: view.entries.indexOf(entry) });
+  // A card the chip leaves empty is left out of the page and its navigator (§1.9.6); filtered
+  // after the read, so it is neither moved to Records nor counted as a gap.
+  const page = read && { ...read, fixed: read.fixed?.filter(({ filled }) => !filteredOut(filled)) };
   const emptySlots = entry ? undefined : leadFor(current.id, run.pathway)?.slots;
   const sections = page
     ? pageSections(page)
