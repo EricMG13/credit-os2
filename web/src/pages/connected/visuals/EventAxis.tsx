@@ -177,10 +177,21 @@ function insideChoice(frame: Frame, wanted: number, rule: number | null): Choice
   return { side: "inside", label: best, max: best, shift };
 }
 
-/** A label under its bar, ending at the bar's end and kept inside the plot; `shift` is its left offset. */
-function belowChoice(frame: Frame, wanted: number, plotPx: number): Choice {
+/**
+ * A label under its bar, ending at the bar's end and kept inside the plot; `shift` is its left
+ * offset. Where the as-of rule would cross it, it moves to the side of the rule that holds the
+ * bar's end (else the other side), whole and inside the plot. If neither side holds it whole, it
+ * keeps its place at the bar's end: a label is never cut.
+ */
+function belowChoice(frame: Frame, wanted: number, plotPx: number, rule: number | null): Choice {
   const label = Math.min(wanted, plotPx);
-  const left = Math.max(0, frame.startPx + frame.widthPx - label);
+  const end = frame.startPx + frame.widthPx;
+  const home = Math.max(0, end - label);
+  const clear = rule === null || !struck(rule, home, home + label);
+  const after = rule === null ? home : Math.ceil(rule + RULE_CLEAR_PX);
+  const before = rule === null ? home : Math.floor(rule - RULE_CLEAR_PX) - label;
+  const sides = end >= (rule ?? end) ? [after, before] : [before, after];
+  const left = clear ? home : (sides.find((at) => at >= 0 && at + label <= plotPx) ?? home);
   return { side: "below", label, max: label, shift: Math.round(left - frame.startPx) };
 }
 
@@ -206,7 +217,7 @@ function choices(frame: Frame, wanted: number, plotPx: number, rule: number | nu
     shift: 0,
   }));
   if (whole.length) return whole;
-  if (frame.period) return [belowChoice(frame, wanted, plotPx)];
+  if (frame.period) return [belowChoice(frame, wanted, plotPx, rule)];
   const [best] = [...sides].sort((a, b) => b.room - a.room);
   if (best && best.room >= MIN_LABEL_PX) {
     return [{ side: best.side, label: best.room, max: best.room, shift: 0 }];
