@@ -1275,9 +1275,9 @@ def _held_rows(matched: _Matched) -> list[tuple[Any, ...]]:
 
 
 def _bindings(matched: _Matched, issuers: Sequence[MarketIssuer]) -> list[dict[str, object]]:
-    """One entry per given issuer that holds at least one stored FIGI: its FIGIs (sorted, distinct) and
-    the book rows they sit on, in book order; by display name, then key. A stored value that is
-    not what it must be is a DatabaseError (strict decode)."""
+    """One entry per given issuer that holds at least one stored FIGI: its FIGIs (sorted,
+    distinct) and the book rows they sit on, in book order; by display name, then key. A stored
+    value that is not what it must be is a DatabaseError (strict decode)."""
     book = matched.snapshot.book
     order = {} if book is None else {found.tab: at for at, found in enumerate(book.tabs)}
     names = {one.key: one.names[0] if one.names else "" for one in rv_issuers(issuers)}
