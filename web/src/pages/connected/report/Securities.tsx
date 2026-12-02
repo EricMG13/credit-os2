@@ -6,7 +6,8 @@ import { DataTable, type DataTableColumn } from "@/components/application/table/
 import { StatusChip, recommendationRole, relativeValueRole } from "@/components/kit/StatusChip";
 import { cx } from "@/utils/cx";
 import { decimalMagnitude, decimalText, halfUp, readDecimal, tenTo } from "@/utils/decimalText";
-import { displayNumber } from "@/utils/displayNumber";
+import { displayMinus, displayNumber } from "@/utils/displayNumber";
+import { periodLabel } from "@/utils/periodLabel";
 import {
   blocked,
   containsReference,
@@ -17,6 +18,7 @@ import {
 import { namedTable } from "../reportView";
 import { amount, distinct } from "../visuals/visualData";
 import { GapCell, KeyValues, LeadFigure, statedGap, TableOrCards, Trace } from "./leads/parts";
+import { PublishedSource } from "./PublishedTrace";
 import {
   percentFigure,
   readerCell,
@@ -505,36 +507,53 @@ function twoPlaces(written: string | null, suffix = "") {
     cut > 0
       ? halfUp(decimalMagnitude(value.n), tenTo(cut))
       : decimalMagnitude(value.n) * tenTo(-cut);
-  return `${decimalText(value.n < 0n ? -scaled : scaled, 2, true)}${suffix}`;
+  const figure = `${decimalText(scaled, 2, true)}${suffix}`;
+  return value.n < 0n && scaled > 0n ? displayMinus(figure, "table") : figure;
 }
 
-/** A status word as a chip; a stated gap or an absent cell keeps its gap word and reason. */
+/** A status word as a chip. */
 function WordCell({
   word,
-  gap,
   role,
 }: {
-  word: string | null;
-  gap: string | null;
+  word: string;
   role: (word: string) => ReturnType<typeof recommendationRole>;
 }) {
-  if (word !== null) return <StatusChip role={role(word)}>{reader(word)}</StatusChip>;
-  return <GapCell word="Not supplied" reason={gap} />;
+  return <StatusChip role={role(word)}>{reader(word)}</StatusChip>;
 }
 
-/** A written ISO day as "31 Mar 2025"; any other text as written. */
-function dayLabel(written: string) {
-  const [, year = "", month = "", day = ""] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(written) ?? [];
-  const name = MONTHS[Number(month) - 1];
-  return name === undefined ? written : `${String(Number(day))} ${name} ${year}`;
-}
-
-/** The caption's words: the one quote date every row writes, or the dates the rows disagree on. */
+/** The date every row writes; with rows that disagree or a row without one, no caption. */
 function pricesCaption(entry: OutputEntry) {
   const asOf = pricesAsOf(entry);
-  if (!asOf) return undefined;
-  if (asOf.date !== null) return `Prices as of ${dayLabel(asOf.date)}`;
-  return `Prices as of ${asOf.dates.map((date) => dayLabel(date)).join(", ")}`;
+  return asOf?.date ? `Prices as of ${periodLabel(asOf.date, { kind: "as-of" })}` : undefined;
+}
+
+/** Each missing cell's stated reason, or the page's own words where the cell is empty. */
+function rowGaps(row: InstrumentRow) {
+  const cells = [
+    ["price", row.price, row.priceGap],
+    ["yield", row.yield, row.yieldGap],
+    ["RV", row.rv, row.rvGap],
+    ["recommendation", row.recommendation, row.recommendationGap],
+  ] as const;
+  return cells.flatMap(([name, text, gap]) =>
+    text !== null ? [] : [gap ?? `This page could not read the ${name}.`],
+  );
+}
+
+function RowSource({ row, href }: { row: InstrumentRow; href: EvidenceHref }) {
+  const name = reader(row.instrument);
+  const gaps = rowGaps(row);
+  if (gaps.length === 0) return <Trace href={href(row.line)} name={name} />;
+  return (
+    <PublishedSource
+      href={href(row.line)}
+      name={name}
+      context={{ heading: name, statement: "", details: [], notes: { gaps } }}
+    >
+      View source
+    </PublishedSource>
+  );
 }
 
 /** CP-3's "Instrument data" as one table: a row per instrument, one source icon per row. */
@@ -565,19 +584,20 @@ export function InstrumentDecisions({
     {
       key: "rv",
       header: "RV",
-      cell: (row) => <WordCell word={row.rv} gap={row.rvGap} role={relativeValueRole} />,
+      cell: (row) => (row.rv === null ? null : <WordCell word={row.rv} role={relativeValueRole} />),
     },
     {
       key: "recommendation",
       header: "Recommendation",
-      cell: (row) => (
-        <WordCell word={row.recommendation} gap={row.recommendationGap} role={recommendationRole} />
-      ),
+      cell: (row) =>
+        row.recommendation === null ? null : (
+          <WordCell word={row.recommendation} role={recommendationRole} />
+        ),
     },
     {
       key: "source",
       header: "Source",
-      cell: (row) => <Trace href={href(row.line)} name={reader(row.instrument)} />,
+      cell: (row) => <RowSource row={row} href={href} />,
     },
   ];
   const caption = pricesCaption(entry);
