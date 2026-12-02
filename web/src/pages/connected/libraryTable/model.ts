@@ -11,6 +11,10 @@ export type FigureCell = {
   prior?: { value: string; period: string };
   /** `current - prior` as the reply wrote it; absent when there is no prior. */
   change?: string;
+  /** The basis the catalogue states for the figure, as written. */
+  basis?: string;
+  /** The heading the catalogue states the figure under, when not the plain name. */
+  label?: string;
 };
 
 export type LibraryRunEntry = {

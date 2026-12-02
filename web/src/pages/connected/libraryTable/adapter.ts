@@ -62,6 +62,8 @@ function figure(key: string, metric: Metric | undefined): FigureCell | null {
     period: metric.period,
     ...(metric.prior ? { prior: metric.prior } : {}),
     ...(metric.change === undefined ? {} : { change: metric.change }),
+    ...(metric.basis === undefined ? {} : { basis: metric.basis }),
+    ...(metric.label === undefined ? {} : { label: metric.label }),
   };
 }
 
@@ -89,22 +91,39 @@ function nextEventOf(
       status: found.status,
       withinRecordedPeriod: found.withinRecordedPeriod,
       unplaced: found.unplaced,
-      href: `/report/${folder}#evidence/${found.href}`,
+      href: found.href,
     },
   };
 }
 
 type Sectors = Pick<LibraryTableRow, "sectorL1" | "sectorL2" | "rating" | "stale">;
+type Gap = { field: string; reason: string };
 
-function sectorsOf(index: LibraryReply, issuerKey: string | undefined): Sectors {
+const NOT_KNOWN: Sectors = { sectorL1: "Sector not known", sectorL2: null, rating: null };
+
+/** The RV book's stated reasons for a missing sector or rating, as gaps. */
+function reasonGaps(held: RvIssuer | undefined): Gap[] {
+  const gaps: Gap[] = [];
+  if (held?.sectorReason) gaps.push({ field: "sectorL1", reason: held.sectorReason });
+  if (held?.ratingReason) gaps.push({ field: "rating", reason: held.ratingReason });
+  return gaps;
+}
+
+function sectorsOf(
+  index: LibraryReply,
+  issuerKey: string | undefined,
+): { sectors: Sectors; gaps: Gap[] } {
   const desk = libraryDesk(index);
-  if (desk !== "configured" && desk !== "last good")
-    return { sectorL1: "Sector not known", sectorL2: null, rating: null };
-  const held = issuerKey === undefined ? undefined : index.rv?.issuers[issuerKey];
+  if ((desk !== "configured" && desk !== "last good") || issuerKey === undefined)
+    return { sectors: NOT_KNOWN, gaps: [] };
+  const held = index.rv?.issuers[issuerKey];
   const sectors: Sectors = held
     ? { sectorL1: held.sectorL1, sectorL2: held.sectorL2 ?? null, rating: held.indexRating ?? null }
     : { sectorL1: "Unclassified", sectorL2: "Unclassified", rating: null };
-  return desk === "last good" ? { ...sectors, stale: true } : sectors;
+  return {
+    sectors: desk === "last good" ? { ...sectors, stale: true } : sectors,
+    gaps: reasonGaps(held),
+  };
 }
 
 function runEntries(group: IssuerGroup): LibraryRunEntry[] {
@@ -121,10 +140,12 @@ function rowOf(index: LibraryReply, group: IssuerGroup): LibraryTableRow {
   const found = Object.entries(index.workspace.runs).find(([, run]) => run.folder === drawn.id);
   const [runKey, run] = found ?? [drawn.id, undefined];
   const secured = securedFigure(run?.securedLeverage);
+  const desk = sectorsOf(index, run?.issuerKey ?? undefined);
+  const gaps = [...(secured.gap ? [secured.gap] : []), ...desk.gaps];
   return {
     id: group.key,
     issuer: drawn.issuer,
-    ...sectorsOf(index, run?.issuerKey ?? undefined),
+    ...desk.sectors,
     pathway: group.pathway,
     period: drawn.period,
     state: group.state,
@@ -135,7 +156,7 @@ function rowOf(index: LibraryReply, group: IssuerGroup): LibraryTableRow {
     intCover: figure("coverage", drawn.metrics.coverage),
     ...nextEventOf(runKey, drawn.id, run?.calendar),
     runs: runEntries(group),
-    ...(secured.gap ? { gaps: [secured.gap] } : {}),
+    ...(gaps.length ? { gaps } : {}),
   };
 }
 
