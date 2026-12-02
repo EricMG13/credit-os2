@@ -268,6 +268,7 @@ function fullRowOf(
       <div data-full-row="runs" data-row-id={display.id} className="py-2">
         <RunsPart
           runs={runsOf(display.row, groupFor(context, display.row))}
+          {...(display.row.runSector === undefined ? {} : { runSector: display.row.runSector })}
           {...(qualifierSentences(display.row.nextEvent).length > 0
             ? {
                 qualifiers: {

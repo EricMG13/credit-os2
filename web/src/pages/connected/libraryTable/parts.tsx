@@ -40,6 +40,8 @@ const LINK = textLinkClass();
 type RunsPartProps = {
   /** A run without a published report has no hrefs, and draws its label alone. */
   runs: readonly { id: string; label: string; changesHref?: string; deliverablesHref?: string }[];
+  /** The drawn run's catalogue sector, for an issuer the RV book does not hold (C-O22). */
+  runSector?: string;
   /** Drawn above the runs when Signal is hosted: the issuer's name and its Signal address. */
   signal?: { issuer: string; href: string };
   /** The sentences qualifying the issuer's next event, each on its own line, and the report's Calendar address. */
@@ -50,7 +52,7 @@ type RunsPartProps = {
 export const RUN_LINE_HEIGHT = 32;
 
 /** The full-row list of an expanded issuer's runs, each with its Changes and Deliverables links. */
-export function RunsPart({ runs, signal, qualifiers }: RunsPartProps): ReactElement {
+export function RunsPart({ runs, runSector, signal, qualifiers }: RunsPartProps): ReactElement {
   const base = useId();
   return (
     <>
@@ -76,6 +78,11 @@ export function RunsPart({ runs, signal, qualifiers }: RunsPartProps): ReactElem
           )}
         </p>
       ))}
+      {runSector !== undefined && (
+        <p className="flex min-h-8 items-center text-small text-text-small-strong">
+          {`Run sector: ${runSector}`}
+        </p>
+      )}
       <ul className="flex flex-col">
         {runs.map((run, index) => {
           const labelId = `${base}-${String(index)}`;

@@ -118,10 +118,24 @@ function reasonGaps(held: RvIssuer | undefined): Gap[] {
   return gaps;
 }
 
+/** The reply's `sectorReason` for an issuer the RV book does not hold: `rv_matching.NO_ROW` in `src/deploy_workflow/rv_matching.py`. */
+const NO_RV_ROW = "no RV book row";
+
+/** C-O22: the drawn run's own catalogue sector, only for an issuer the RV book does not hold; nothing when the run states none. */
+function runSectorOf(
+  held: RvIssuer | undefined,
+  sector: string | undefined,
+): { runSector?: string } {
+  // The catalogue types `sector` as a string, but the reply is JSON and may omit it.
+  return held?.sectorReason === NO_RV_ROW && sector !== undefined && sector.trim() !== ""
+    ? { runSector: sector }
+    : {};
+}
+
 function sectorsOf(
   index: LibraryReply,
   issuerKey: string | undefined,
-): { sectors: Sectors; gaps: Gap[] } {
+): { sectors: Sectors; gaps: Gap[]; held?: RvIssuer } {
   const desk = libraryDesk(index);
   if ((desk !== "configured" && desk !== "last good") || issuerKey === undefined)
     return { sectors: NOT_KNOWN, gaps: [] };
@@ -132,6 +146,7 @@ function sectorsOf(
   return {
     sectors: desk === "last good" ? { ...sectors, stale: true } : sectors,
     gaps: reasonGaps(held),
+    held,
   };
 }
 
@@ -159,6 +174,7 @@ function rowOf(index: LibraryReply, group: IssuerGroup): LibraryTableRow {
     id: group.key,
     issuer: drawn.name,
     ...desk.sectors,
+    ...runSectorOf(desk.held, drawn.sector),
     pathway: group.pathway,
     period: drawn.period,
     ...(coverageKey ? { coverageKey } : {}),
