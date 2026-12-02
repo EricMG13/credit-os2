@@ -1,0 +1,21 @@
+"""q3-host: cp4c.cp1c_line_forged folds case, spacing, format characters and NFKC forms, but not
+dash look-alikes. A gap line / class name / valuation label that writes `CP‑1C` (non-breaking
+hyphen), `CP–1C` (en dash) or `CP−1C` (minus) reads to a person exactly as Python's own
+limitation line "The EV multiple is the CP-1C selected multiple ..." and is not refused as forged,
+so a model-written copy can state a selection the run did not make (the check's stated purpose:
+_gap_label_issues docstring, "a model-written copy of either ... is refused").
+Oracle: code-only (internal inconsistency with the check's own stated rule "a near copy that differs
+only as the shared normaliser folds" -- the near copies a reader cannot tell apart are not folded).
+Expected: every variant is flagged (the plain control is).
+"""
+import sys
+
+from deploy_workflow.owners import cp4c
+
+line = "The EV multiple is the CP-1C selected multiple 99.00x (basis user_multiple)"
+variants = {"plain (control)": line, "U+2011": line.replace("-", "‑"),
+            "U+2013": line.replace("-", "–"), "U+2212": line.replace("-", "−"),
+            "U+2010": line.replace("-", "‐")}
+missed = [k for k, v in variants.items() if not cp4c.cp1c_line_forged(v)]
+print("missed variants:", missed, "(expected none)")
+sys.exit(1 if missed else 0)

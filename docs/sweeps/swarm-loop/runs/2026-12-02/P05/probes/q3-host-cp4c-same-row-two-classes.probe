@@ -1,0 +1,72 @@
+"""q3-host: cp4c.content_issues accepts two claim classes that cite the SAME balance-sheet row.
+
+Each class's claim is read from the cited row, so the one liability enters the waterfall twice and
+the total claims, every recovery percentage and the fulcrum are computed on an overstated claim
+pool; no issue is raised (only a duplicate class_id is checked).
+Oracle: METHODOLOGY-REVIEW-selected: docs/reuse/selected-methods/skills/cp-4c-restructuring-fulcrum/
+references/REF_CP-4C_STEPS.md line 19 ("Do not add a guaranteed claim at multiple entities without
+eliminating double recovery") for the principle, and AGENTS.md "Preserve exact amounts". Exact-row
+duplication is the unambiguous case. Expected: an issue naming the repeated row (or the class).
+"""
+from decimal import Decimal as D
+from types import SimpleNamespace as NS
+from deploy_vii.business_context import Quote
+from deploy_vii.contracts import Fact
+from deploy_workflow.owners import cp4c
+from deploy_workflow.owners.period_basis import DEFAULT_BASIS as B
+
+def F(fid, **kw):
+    return Fact(fact_id=fid, label=kw.pop("label", fid), **kw)
+total_debt=F("t410.td", label=f"{B.ltm_column} · total_debt", table_id="T4.10", amount=D(100), period=B.ltm_period, unit="MILLIONS")
+ebitda=F("t410.eb", label=f"{B.ltm_column} · ebitda", table_id="T4.10", amount=D(30), period=B.ltm_period, unit="MILLIONS")
+cp1=cp4c.Cp1Head(status="accepted", t410=(total_debt,ebitda), facility_id="TLB",
+    secured_status=F("s",field="secured_status",text="SECURED",period=B.balance_period if hasattr(B,"balance_period") else "Q4"), seniority=F("sn",field="seniority",text="SENIOR",period="Q4"))
+def f4(fid,table,row,field,text): return F(fid,table_id=table,row_id=row,field=field,text=text)
+cp4=cp4c.Cp4Head(status="accepted", facts=(
+  f4("a","T4C.11","r1","facility_id","TLB"), f4("b","T4C.11","r1","facility","Term Loan B"),
+  f4("c","T4.10","r1","permits","none"), f4("d","T4.10","r1","conditions",cp4c._PINNED_CONDITIONS),
+  F(cp4c.CP4_RATING,table_id="T4.13",row_id="rating",field="rating",text="Insufficient Information")))
+eb=[]
+for case,pre in (("base","b"),("down","d")):
+    for i,y in enumerate(B.year_labels):
+        eb.append(cp4c.Cp2gEbitda(case,y,F(f"T2H.4.{pre}{26+i}.ebitda",amount=D(20),period=f"{y}: x",unit="MILLIONS")))
+bf=F("T2H.7.b01.base_first",text="FY2027")
+df=F("T2H.7.b01.down_first",text="FY2027")
+d1=F("T2H.3.d01.source",text="CP-2A T2B.1.s01.ebitda_decline"); d2=F("T2H.3.d02.source",text="CP-2A T2B.1.s01.interest_increase")
+cp2g=cp4c.Cp2gHead("accepted",tuple(eb),bf,df,d1,d2)
+a_facts=(F("T2B.1.s01.name",text="Downside"),F("T2B.1.s01.ebitda_decline",amount=D("0.1"),unit="PERCENT",period="FY2025"),F("T2B.1.s01.interest_increase",amount=D("0.2"),unit="PERCENT",period="FY2025"))
+cp2a=NS(base_period=lambda r: "FY2025", status="accepted", facts=a_facts, fact=lambda fid: next(f for f in a_facts if f.fact_id==fid))
+col=B.bs_column
+PAGE=("NORTH SYNTHETIC\nIFRS; USD; amounts in millions.\nCONSOLIDATED BALANCE SHEET\n"
+      f"Period end  Opening 2024-12-31  {col}\nTrade payables  17  50\nAccrued liabilities  3  40\nOther payables  5  30")
+pack=NS(sources=[NS(source_id="financial",status="ready",sha256="a"*64,name="fin.pdf",spans=[NS(locator="page:4",text=PAGE)])], run=NS(issuer_name="Northbridge"))
+ctx=cp4c.Cp4cContext(pack=pack,cp1=cp1,cp2a=cp2a,cp2g=cp2g,cp4=cp4)
+def claim(cid,name,kind,rank,src,row=None):
+    return cp4c.ClaimClass(class_id=cid,name=name,kind=kind,rank=rank,amount_source=src,
+      amount_quote=None if row is None else Quote(source_id="financial",locator="page:4",quote=row),
+      period_column=None if row is None else col,support=(),rationale="r",category="Documentary Fact",limitation=None)
+def val(i,case,year,m="7"):
+    return cp4c.Valuation(case_id=f"v{i:02d}",label=["Low","Base","High"][i-1],ebitda_case=case,ebitda_year=year,multiple=m,rationale="r",category="Analyst Interpretation",limitation=None)
+def sub(claims, vals, fulc, plans):
+    return cp4c.RestructuringSubmission(claims=claims,valuation=vals,
+      fulcrum=tuple(cp4c.FulcrumJudgment(case_id=f"v{i+1:02d}",class_ids=f,rationale="r",category="Analyst Interpretation",limitation=None) for i,f in enumerate(fulc)),
+      plan=tuple(cp4c.PlanJudgment(case_id=f"v{i+1:02d}",treatments=tuple(cp4c.Treatment(class_id=c,treatment=t) for c,t in p),rationale="r",category="Analyst Interpretation",limitation=None) for i,p in enumerate(plans)),
+      assessment=cp4c.Assessment(rationale="r",category="Analyst Interpretation",confidence="Low",limitation=None),gaps=())
+Y=B.year_labels
+vals=(val(1,"down",Y[0]),val(2,"base",Y[0]),val(3,"base",Y[1]))
+
+# Fixture: real cp4c dataclasses (Cp1Head, Cp4Head, Cp2gHead, Cp4cContext) over real Facts; only the
+# pack (sources/spans/run.issuer_name) and the CP-2A head (status, facts, fact, base_period) are
+# duck-typed stand-ins carrying the fields cp4c reads. Baseline submission composes with no issue.
+
+import sys
+c1 = claim("c01", "Senior secured", "secured_debt", "1", "cp1_total_debt")
+c2 = claim("c02", "Trade creditors", "unsecured_trade", "2", "source_row", "Trade payables")
+c3 = claim("c03", "Trade creditors again", "other_liability", "3", "source_row", "Trade payables")
+plan = [("c01", "Paid in full"), ("c02", "Receives reorganised equity"), ("c03", "No recovery"), ("equity", "No recovery")]
+base = cp4c.content_issues(cp4c.Cp4cInputs(context=ctx, submission=sub(
+    (c1, c2), vals, [("c02",)] * 3, [plan[:2] + plan[3:]] * 3)))
+dup = cp4c.content_issues(cp4c.Cp4cInputs(context=ctx, submission=sub(
+    (c1, c2, c3), vals, [("c02",)] * 3, [plan] * 3)))
+print(f"control (one class per row) issues={base}; actual: two classes on one row issues={dup}; expected: a refusal")
+sys.exit(1 if (base == () and dup == ()) else 0)
