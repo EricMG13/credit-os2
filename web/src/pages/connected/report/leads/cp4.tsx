@@ -11,7 +11,7 @@ import { chartOf, drawsNothing, leadHref, sectionParagraphs } from "./read";
 import { entityChain, type EntityLink, type SkippedLink } from "./structureCardData";
 import { saidText, type Said } from "./validationData";
 import { Button } from "@/components/base/buttons/button";
-import { MissingValue } from "@/components/gap/MissingValue";
+import { MissingMark, MissingValue } from "@/components/gap/MissingValue";
 import { StatusChip } from "@/components/kit/StatusChip";
 import type { LeadProps, ModuleSlot, ModuleSlotContent } from "./types";
 import { ChartGap, writtenTable } from "./written";
@@ -130,12 +130,18 @@ function Part({
   );
 }
 
-/** The row's Relationship as written, or a dash with the written reason where it is a gap or empty. */
-function Relationship({ value, href }: { value: Said; href: string }) {
-  if (value.kind === "gap")
-    return <MissingValue subject="Relationship" reason={value.reason} evidenceHref={href} />;
-  if (value.kind === "empty")
-    return <MissingValue subject="Relationship" reason="not stated" evidenceHref={href} />;
+/**
+ * The row's Relationship as written. A gap or empty cell is a dash: the row's own Trace is its one
+ * source control, and the written words (status word and reason) stay in the screen-reader text.
+ */
+function Relationship({ value }: { value: Said }) {
+  if (value.kind === "gap" || value.kind === "empty")
+    return (
+      <span className="inline-flex min-w-0 items-center gap-1 text-text-tertiary tabular-nums">
+        <MissingMark />
+        <span className="sr-only">{value.kind === "gap" ? saidText(value) : "not stated"}</span>
+      </span>
+    );
   return <span className="text-small text-text-small-strong">{saidText(value)}</span>;
 }
 
@@ -166,7 +172,7 @@ function EntityChain({
           {connector(word)}
           {JOIN}
           <Part text={to} reason="" href={undefined} />
-          <Relationship value={relationship} href={href(line)} />
+          <Relationship value={relationship} />
           <Trace href={href(line)} name="Entity link" />
         </li>
       ))}
@@ -177,7 +183,7 @@ function EntityChain({
           {word === null ? <Part text={null} reason={reason} href={href(line)} /> : connector(word)}
           {JOIN}
           <Part text={to} reason={reason} href={href(line)} />
-          <Relationship value={relationship} href={href(line)} />
+          <Relationship value={relationship} />
         </li>
       ))}
     </ol>
