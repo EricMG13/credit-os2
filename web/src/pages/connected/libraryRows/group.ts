@@ -82,8 +82,9 @@ export function sectorSlots(index: LibraryIndex): Map<string, SectorSlot> {
   const admitted = new Set(
     [...issuerGroups(index).values()].flat().map(({ catalogue }) => catalogue.id),
   );
-  const sectors = index.catalogue.real
-    .flatMap(({ id, sector }) => (admitted.has(id) && sector ? [sector] : []));
+  const sectors = index.catalogue.real.flatMap(({ id, sector }) =>
+    admitted.has(id) && sector ? [sector] : [],
+  );
   return new Map(
     [...new Set(sectors)].map((sector, at) => [sector, SECTOR_SLOTS[at] ?? 8] as const),
   );
