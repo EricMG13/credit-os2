@@ -34,6 +34,8 @@ export type LibraryTableRow = {
   /** ISO date of the drawn report's as-of; the Report column sorts by it. */
   asOf: string;
   totalLev: FigureCell | null;
+  /** Financial foundation's "secured leverage"; drawn under the header "Secured lev" (O-18 revised). */
+  securedLev: FigureCell | null;
   netLev: FigureCell | null;
   intCover: FigureCell | null;
   rating: string | null;
@@ -47,6 +49,7 @@ export type LibrarySortColumn =
   | "sectorL2"
   | "report"
   | "totalLev"
+  | "securedLev"
   | "netLev"
   | "intCover"
   | "rating"
@@ -85,28 +88,32 @@ const collator = new Intl.Collator("en", { sensitivity: "base", numeric: true })
 const compareText = (a: string, b: string) => collator.compare(a, b);
 const compareIso = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-/** The letter scale of `signal/ai_labels.py` SCALES; SD and RD share one rank. */
+/**
+ * The letter scale of `signal/ai_labels.py` SCALES, each rank also carrying its Moody's grade
+ * (Aaa=AAA ... Caa3=CCC-, Ca=CC, C=C); SD and RD share one rank, D follows. Matching is exact on
+ * the trimmed, case-sensitive grade.
+ */
 const RATING_SCALE = [
-  ["AAA"],
-  ["AA+"],
-  ["AA"],
-  ["AA-"],
-  ["A+"],
-  ["A"],
-  ["A-"],
-  ["BBB+"],
-  ["BBB"],
-  ["BBB-"],
-  ["BB+"],
-  ["BB"],
-  ["BB-"],
-  ["B+"],
-  ["B"],
-  ["B-"],
-  ["CCC+"],
-  ["CCC"],
-  ["CCC-"],
-  ["CC"],
+  ["AAA", "Aaa"],
+  ["AA+", "Aa1"],
+  ["AA", "Aa2"],
+  ["AA-", "Aa3"],
+  ["A+", "A1"],
+  ["A", "A2"],
+  ["A-", "A3"],
+  ["BBB+", "Baa1"],
+  ["BBB", "Baa2"],
+  ["BBB-", "Baa3"],
+  ["BB+", "Ba1"],
+  ["BB", "Ba2"],
+  ["BB-", "Ba3"],
+  ["B+", "B1"],
+  ["B", "B2"],
+  ["B-", "B3"],
+  ["CCC+", "Caa1"],
+  ["CCC", "Caa2"],
+  ["CCC-", "Caa3"],
+  ["CC", "Ca"],
   ["C"],
   ["SD", "RD"],
   ["D"],
@@ -138,11 +145,24 @@ function figureComparator(pick: (row: LibraryTableRow) => FigureCell | null, sig
   return withMissingLast<Decimal>((row) => figureOf(pick(row)), compareDecimal, sign);
 }
 
+/**
+ * Rank of an index rating as written (O-18: the RV book's "Moody's / S&P" text, e.g.
+ * "Caa1 / CCC+"). The text is split on "/", parts trimmed; the rank is the worse (later) rank of
+ * the recognised parts, or undefined (off-scale) when none is recognised. Display is unchanged.
+ */
+function ratingRankOf(text: string): number | undefined {
+  const ranks = text
+    .split("/")
+    .map((part) => RATING_RANK.get(part.trim()))
+    .filter((rank): rank is number => rank !== undefined);
+  return ranks.length === 0 ? undefined : Math.max(...ranks);
+}
+
 function ratingComparator(sign: 1 | -1): Comparator {
   return withMissingLast<string>(
     (row) => row.rating,
     (a, b) => {
-      const [x, y] = [RATING_RANK.get(a), RATING_RANK.get(b)];
+      const [x, y] = [ratingRankOf(a), ratingRankOf(b)];
       if (x !== undefined && y !== undefined) return sign * (x - y);
       if (x !== undefined || y !== undefined) return x === undefined ? 1 : -1;
       return compareText(a, b);
@@ -176,6 +196,8 @@ function comparatorFor({ column, direction }: LibrarySort): Comparator {
       return reportComparator(sign);
     case "totalLev":
       return figureComparator((row) => row.totalLev, sign);
+    case "securedLev":
+      return figureComparator((row) => row.securedLev, sign);
     case "netLev":
       return figureComparator((row) => row.netLev, sign);
     case "intCover":

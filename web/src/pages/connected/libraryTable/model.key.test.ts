@@ -36,6 +36,7 @@ function handRow(id: string, over: Partial<LibraryTableRow> = {}): LibraryTableR
     state: "Delivered",
     asOf: "2025-03-31",
     totalLev: null,
+    securedLev: null, // O-18 revised 2026-12-02
     netLev: null,
     intCover: null,
     rating: null,
@@ -290,5 +291,30 @@ describe("S5 key 1: library table model", () => {
     expect(choices.sectorL1).toEqual(["Health Care", "Industrials", "Technology", "Unclassified"]);
     expect(choices.sectorL2).toEqual([]);
     expect(filterLibraryRows(rows, NO_LIBRARY_FILTERS)).toHaveLength(300);
+  });
+
+  it("12: sorts by securedLev, missing last both directions", () => {
+    // O-18 revised 2026-12-02
+    const sec = (value: string): FigureCell => ({
+      key: "secured_leverage",
+      value,
+      unit: "x",
+      period: "FY24",
+    });
+    const rows = [
+      handRow("s1", { securedLev: sec("3.5") }),
+      handRow("s2", { securedLev: null }),
+      handRow("s3", { securedLev: sec("2.0") }),
+    ];
+    expect(ids(sortLibraryRows(rows, { column: "securedLev", direction: "ascending" }))).toEqual([
+      "s3",
+      "s1",
+      "s2",
+    ]);
+    expect(ids(sortLibraryRows(rows, { column: "securedLev", direction: "descending" }))).toEqual([
+      "s1",
+      "s3",
+      "s2",
+    ]);
   });
 });

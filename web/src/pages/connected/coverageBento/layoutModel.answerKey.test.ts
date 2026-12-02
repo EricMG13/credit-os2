@@ -43,13 +43,22 @@ describe("layoutModel answer key", () => {
     ]);
   });
 
-  it("3 to 8. expands one panel at a time, collapses, keeps depth, and keeps card order", () => {
+  it("3 to 8. expands one panel at a time under the strip, collapses, keeps depth", () => {
     const initial = initialLayout();
     expect(layoutOrder(initial)).toEqual(ORDER);
 
     const first = layoutReducer(initial, { type: "expand", panel: "sectorAverages" });
     expect(layoutSpans(first)).toEqual({ strip: 12, grid: 8, panels: spansWith("sectorAverages") });
-    expect(layoutOrder(first)).toEqual(ORDER);
+    // S6-Q2 (lead coordinator, 2026-12-02): the expanded panel is drawn just under the top strip; the grid and the other panels keep their order beneath it.
+    expect(layoutOrder(first)).toEqual([
+      "strip",
+      "sectorAverages",
+      "grid",
+      "scatter",
+      "indexStatistics",
+      "issuer",
+      "trend",
+    ]);
 
     const second = layoutReducer(first, { type: "expand", panel: "indexStatistics" });
     expect(layoutSpans(second)).toEqual({
@@ -57,7 +66,15 @@ describe("layoutModel answer key", () => {
       grid: 8,
       panels: spansWith("indexStatistics"),
     });
-    expect(layoutOrder(second)).toEqual(ORDER);
+    expect(layoutOrder(second)).toEqual([
+      "strip",
+      "indexStatistics",
+      "grid",
+      "scatter",
+      "sectorAverages",
+      "issuer",
+      "trend",
+    ]);
 
     const collapsed = layoutReducer(second, { type: "collapse" });
     expect(collapsed).toEqual(initialLayout());
@@ -82,7 +99,15 @@ describe("layoutModel answer key", () => {
     const kept = layoutReducer(initial, { type: "setDepth", panel: "scatter", depth: "detailed" });
     const keptExpanded = layoutReducer(kept, { type: "expand", panel: "trend" });
     expect(keptExpanded.depth.scatter).toBe("detailed");
-    expect(layoutOrder(keptExpanded)).toEqual(ORDER);
+    expect(layoutOrder(keptExpanded)).toEqual([
+      "strip",
+      "trend",
+      "grid",
+      "scatter",
+      "sectorAverages",
+      "indexStatistics",
+      "issuer",
+    ]);
     const keptCollapsed = layoutReducer(keptExpanded, { type: "collapse" });
     expect(keptCollapsed.depth.scatter).toBe("detailed");
     expect(keptCollapsed.expanded).toBeNull();

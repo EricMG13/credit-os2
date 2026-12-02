@@ -57,9 +57,13 @@ export function layoutSpans(state: LayoutState): LayoutSpans {
   return { strip: 12, grid: 8, panels };
 }
 
-/** Card order in source (and focus) order; the same in every state. */
-// The order is fixed by design, so the state is accepted for the plan's API and not read.
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-export function layoutOrder(_state: LayoutState): readonly ("strip" | "grid" | PanelId)[] {
-  return ["strip", "grid", ...COVERAGE_PANELS.map(({ id }) => id)];
+/**
+ * Card order in source (and focus) order. Ruling S6-Q2: with nothing expanded the order is
+ * strip, grid, then the panels; an expanded panel is drawn just under the strip, with the grid
+ * and the other panels beneath it in their usual order.
+ */
+export function layoutOrder(state: LayoutState): readonly ("strip" | "grid" | PanelId)[] {
+  const ids = COVERAGE_PANELS.map(({ id }) => id);
+  if (state.expanded === null) return ["strip", "grid", ...ids];
+  return ["strip", state.expanded, "grid", ...ids.filter((id) => id !== state.expanded)];
 }
