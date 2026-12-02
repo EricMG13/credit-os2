@@ -718,8 +718,9 @@ after S0", under "Coordinator rulings of 2026-12-02".
 - S4's Phase B items (C-S4-1 to C-S4-10; the split of L-S4b is in §4, the files in §5) and
   S2's report items (C-S2-2, 3, 4, 13, 16 to 19, 21 and 22).
 - Low findings ride with the next fix in the same files or wait for the end batch (C-D3-6;
-  corrected by C-D3b-2); S7's open Lows and the §1.5 colour row (D-1b) wait for the end
-  batch. The first form said Low findings wait for the end batch.
+  corrected by C-D3b-2); S7's open Lows wait for the end batch, and the §1.5 colour row
+  (D-1b) was applied by D-4 (C-D4-4). The first form said Low findings wait for the end
+  batch.
 - The later rulings of 2026-12-02: C-R17 to C-R19, C-S7-6 to C-S7-9, C-S3-1, and the S1,
   S3, S4, S5 and S6 session rulings and landing rules (`01`, "Rulings after S0", from
   "Later rulings of 2026-12-02").

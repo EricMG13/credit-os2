@@ -4,9 +4,11 @@
 // edited cells are mutations of the accepted handoff (fixtures/mutations.ts), not real handoffs.
 // The ladder is the handoff's own stated rows (ruling i): no plug, no invented end level, no sum.
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { containsReference, evidencePath, type OutputEntry } from "../../../publishedReport";
 import { cp1Entry, distressedCp1Entry, leadProps, relativeValueCp1Entry } from "../fixtures/load";
+import { fixtureEntry } from "../markdown.fixture";
 import { dropTable, edited, setLabelled, threePeriodCp1 } from "../fixtures/mutations";
 import { CashLadderTile } from "./CashLadder";
 import { cashLadder } from "./foundationData";
@@ -531,19 +533,36 @@ describe("cash ladder: other real handoffs and mutations", () => {
     expect(num(first("FY2023"), "data-to")).toBe(3395);
     // No earlier period beneath: each period is its own ladder.
     expect(tile.querySelectorAll("[data-prior]")).toHaveLength(0);
-    // FY2022 states only a gap on every row: its reason once, as written, not an empty ladder.
-    expect(tile.querySelector("[data-ladder-gap=FY2022]")?.textContent).toBe(
-      "FY2022: Not supplied: outside the comparison scope",
+    // FY2022 writes a stated gap on every row but its first level (Reported EBITDA, 2,646): the
+    // ladder draws that level, and the gap reason as written, in the FY2022 ladder. // C-S3-1
+    expect(tile.querySelector("[data-ladder-gap=FY2022]")).toBeNull(); // G-29, C-S7-9
+    expect(num(first("FY2022"), "data-to")).toBe(2646); // G-29, C-S7-9
+    const reasons = [...tile.querySelectorAll('[data-ladder="FY2022"] [data-part="reason"]')].map(
+      (node) => node.textContent,
     );
+    expect(reasons.length).toBeGreaterThan(0); // C-S3-1
+    for (const reason of reasons) expect(reason).toContain("outside the comparison scope"); // C-S3-1
     const rows = openTable(tile);
     expect(rows[0]).toEqual(["Step", "FY2022", "FY2023", "FY2024", "Kind"]);
+    // C-D3-3: one fixed first row, "EBITDA", each figure carrying its own basis word; no dash.
     expect(rows[1]).toEqual([
-      "EBITDA (Adjusted)",
-      "Not supplied: outside the comparison scope",
-      "3,395",
-      "4,173",
+      "EBITDA",
+      "2,646 Reported",
+      "3,395 Adjusted",
+      "4,173 Adjusted",
       "Level",
     ]);
+    expect(rows.filter(([step]) => step?.startsWith("EBITDA"))).toHaveLength(1); // C-D3-3
+    expect(rows[1]?.some((cell) => cell.includes("–"))).toBe(false); // C-D3-3
+    // Each period's first level names its own basis.
+    const firstLabel = (period: string) =>
+      tile.querySelector(`[data-ladder="${period}"] rect[data-bar]`)?.getAttribute("data-label");
+    expect(firstLabel("FY2022")).toBe("EBITDA (Reported)");
+    expect(firstLabel("FY2023")).toBe("EBITDA (Adjusted)");
+    expect(firstLabel("FY2024")).toBe("EBITDA (Adjusted)");
+    expect(
+      tile.querySelector('[data-ladder="FY2022"] svg[role=img]')?.getAttribute("aria-label"),
+    ).toContain("EBITDA (Reported) 2,646");
   });
 
   it("an LTM and a forecast column: a ladder per period, fiscal years, then the LTM, then the forecast", () => {
@@ -759,5 +778,91 @@ describe("cash ladder: nothing stated (round 4b)", () => {
     const { tile } = draw(entry);
     expect(tile.querySelector("svg[role=img]")).not.toBeNull();
     expect(tile.querySelector("[data-unplaced]")).toBeNull();
+  });
+});
+
+describe("cash ladder: the first level names its basis (C-S3-1, C-D3-3)", () => {
+  const northbridge = () =>
+    fixtureEntry(
+      "CP-1",
+      path.resolve(import.meta.dirname, "../../../../../../../proof/handoffs/CP-1.md"),
+    );
+
+  it("Northbridge: FY2024 Reported 500 on the bar, FY2023 Adjusted 410 named beneath, one table row", () => {
+    const { tile } = draw(northbridge());
+    const bar = tile.querySelector('[data-ladder="FY2024"] rect[data-bar]');
+    expect(bar?.getAttribute("data-label")).toBe("EBITDA (Reported)"); // C-D3-3
+    expect(num(bar ?? undefined, "data-to")).toBe(500);
+    const prior = tile.querySelector('[data-ladder="FY2024"] rect[data-prior]');
+    expect(num(prior ?? undefined, "data-to")).toBe(410);
+    const figure = tile.querySelector("svg[role=img]");
+    expect(figure?.getAttribute("aria-label")).toContain(
+      "EBITDA (Reported) 500 (FY2023 410 Adjusted)",
+    ); // C-D3-3
+    expect(parts(tile, "prior-value")[0]).toBe("410 Adjusted"); // C-D3-3
+    expect(tile.querySelector('[data-label="EBITDA (Adjusted)"]')).toBeNull(); // C-D3-3
+    const rows = openTable(tile);
+    expect(rows.filter(([step]) => step?.startsWith("EBITDA"))).toEqual([
+      ["EBITDA", "410 Adjusted", "500 Reported", "Level"], // C-D3-3
+    ]);
+  });
+
+  it("an all-Adjusted run reads as before: one EBITDA (Adjusted) row, no tags", () => {
+    const { tile } = draw(cp1Entry());
+    const rows = openTable(tile);
+    expect(rows.filter(([step]) => step?.startsWith("EBITDA"))).toEqual([
+      ["EBITDA (Adjusted)", "3,395", "4,173", "Level"],
+    ]);
+    expect(parts(tile, "prior-value")[0]).toBe("3,395"); // C-D3-3
+  });
+});
+
+describe("cash ladder: a period with no basis beside one with a basis (C-D3-3)", () => {
+  const GAP = "Not supplied: adjusted EBITDA is not stated";
+  /** Northbridge with FY2023 Reported 410 and FY2024 only the Adjusted row's stated gap. A mutation. */
+  const mutated = () =>
+    edited(
+      fixtureEntry(
+        "CP-1",
+        path.resolve(import.meta.dirname, "../../../../../../../proof/handoffs/CP-1.md"),
+      ),
+      (table, heading) => {
+        if (heading === "T4.4 Income statement") {
+          const [row] = table.rows;
+          if (!row) return table;
+          return {
+            ...table,
+            rows: [
+              { ...row, cells: ["EBITDA (Reported)", "410", GAP, "USD millions", "x", "y"] },
+              { ...row, cells: ["EBITDA (Adjusted)", GAP, GAP, "USD millions", "x", "y"] },
+            ],
+          };
+        }
+        if (heading === "Coverage data")
+          return {
+            ...table,
+            rows: table.rows.map((row) =>
+              row.cells[0] === "EBITDA adjusted"
+                ? { ...row, cells: row.cells.map((cell, at) => (at === 2 ? GAP : cell)) }
+                : row,
+            ),
+          };
+        return table;
+      },
+    );
+
+  it("one row EBITDA; 410 tagged Reported; the gap keeps its own cell, untagged", () => {
+    const { tile } = draw(mutated());
+    const rows = openTable(tile).filter(([step]) => step?.startsWith("EBITDA"));
+    expect(rows).toEqual([
+      ["EBITDA", "410 Reported", expect.stringContaining("Not supplied"), "Level"],
+    ]); // C-D3-3
+    expect(rows[0]?.[2]).not.toMatch(/Reported|^–$/); // C-D3-3
+    // No bar labelled Adjusted holds the 410; its prior line names Reported.
+    expect(parts(tile, "prior-value")[0]).toBe("410 Reported"); // C-D3-3
+    expect(tile.querySelector("svg[role=img]")?.getAttribute("aria-label")).toContain(
+      "410 Reported",
+    ); // C-D3-3
+    expect(tile.querySelectorAll("[data-ladder]")).toHaveLength(1); // C-D3-3
   });
 });
