@@ -652,23 +652,23 @@ _ABBREVIATIONS = (
     *("Inc", "Corp", "Co", "Ltd", "No", "Nos", "Sec", "Art", "St", "Mr", "Ms", "Dr"),
     *("i.e", "I.e", "e.g", "E.g", "approx", "Approx", "c", "no", "Sect"),
 )
-_SENTENCE_END = re.compile(
-    r"(?<!\b[A-Z])"
-    + "".join(rf"(?<!\b{re.escape(a)})" for a in _ABBREVIATIONS)
-    + r"[.!?](?=\s+[A-Z(\"']|\s*$)"
-)
+_NOT_ABBREVIATION = r"(?<!\b[A-Z])" + "".join(rf"(?<!\b{re.escape(a)})" for a in _ABBREVIATIONS)
+_SENTENCE_END = re.compile(_NOT_ABBREVIATION + r"[.!?](?=\s+[A-Z(\"']|\s*$)")
+# CP-3's end rule (S08-cp3-A08): a stop before any whitespace or the end, so a neighbouring
+# sentence is never read as the quote's own (V4-R-07 round 2).
+SENTENCE_END_ANY_SPACE = re.compile(_NOT_ABBREVIATION + r"[.!?](?=\s|$)")
 _PERCENT_STOP = re.compile(
     r"\b(?:per cent|percent)\.(?=\s+\((?![A-Za-z0-9]{1,5}\)))", re.IGNORECASE
 )
 
 
-def _sentence_ends(text: str) -> list[int]:
+def _sentence_ends(text: str, end: re.Pattern[str] = _SENTENCE_END) -> list[int]:
     """The end offsets of the sentences of a normalised text (`_SENTENCE_END`)."""
     leaders = [m.span() for m in _LEADER.finditer(text)]
     kept = {m.end() for m in _PERCENT_STOP.finditer(text)}
     return [
         m.end()
-        for m in _SENTENCE_END.finditer(text)
+        for m in end.finditer(text)
         if m.end() not in kept and not any(a <= m.start() < b for a, b in leaders)
     ]
 
@@ -679,7 +679,9 @@ def _visible(text: str) -> str:
     return "".join(c for c in text if c.isspace() or not prose.is_blank(c))
 
 
-def sentence_context(quote: Quote, sources: Sequence[Source]) -> str:
+def sentence_context(
+    quote: Quote, sources: Sequence[Source], *, rule: re.Pattern[str] = _SENTENCE_END
+) -> str:
     """The normalised sentences of the quote's span that the quote lies in, or the quote alone
     when its span or its exact normalised text is not found there. The span is read as written
     and with its hyphenated line wraps joined, and every occurrence of the quote counts
@@ -697,15 +699,17 @@ def sentence_context(quote: Quote, sources: Sequence[Source]) -> str:
         for needle in filter(None, map(_visible, needles(quote.quote))):
             at = text.find(needle)
             while at >= 0:
-                start, stop = _sentence_around(text, at, at + len(needle))
+                start, stop = _sentence_around(text, at, at + len(needle), rule)
                 found.append(text[start:stop])
                 at = text.find(needle, at + 1)
     return " ".join(dict.fromkeys(found)) or normalise(quote.quote)
 
 
-def _sentence_around(text: str, at: int, end: int) -> tuple[int, int]:
+def _sentence_around(
+    text: str, at: int, end: int, rule: re.Pattern[str] = _SENTENCE_END
+) -> tuple[int, int]:
     """The (start, stop) offsets of the sentences of normalised `text` holding `text[at:end]`."""
-    ends = _sentence_ends(text)
+    ends = _sentence_ends(text, rule)
     start = max((stop for stop in ends if stop <= at), default=0)
     return start, min((stop for stop in ends if stop >= end), default=len(text))
 

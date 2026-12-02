@@ -112,7 +112,7 @@ from deploy_vii.contracts import (
 )
 from deploy_vii.cp2_synthesis import REQUIRED_TABLES as CP2_REGISTERS
 from deploy_vii.cp2_synthesis import CatalogueRow, cp1a_catalogue
-from deploy_vii.cp4_legal import sentence_context
+from deploy_vii.cp4_legal import SENTENCE_END_ANY_SPACE, sentence_context
 from deploy_vii.execution import (
     Attempt,
     Execution,
@@ -1075,7 +1075,9 @@ def _market_row(
         issues.extend(f'{path}: an observed row quotes indicative talk: "{m}"' for m in own)
         issues.extend(
             f'{path}: an observed row quotes a sentence of indicative talk: "{m}"'
-            for m in _found(_TALK, sentence_context(quote, pack.sources))
+            for m in _found(
+                _TALK, sentence_context(quote, pack.sources, rule=SENTENCE_END_ANY_SPACE)
+            )
             if m not in own
         )
     return issues, citation
