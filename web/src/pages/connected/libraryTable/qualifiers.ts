@@ -1,7 +1,6 @@
 import type { LibraryTableRow } from "./model";
 
-const WITHIN_PERIOD =
-  "Timing falls within the recorded period; the exact date is unresolved.";
+const WITHIN_PERIOD = "Timing falls within the recorded period; the exact date is unresolved.";
 export const UNPLACED =
   "Some dated rows in this report could not be placed on the Calendar, so an earlier date may exist.";
 
