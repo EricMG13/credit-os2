@@ -154,3 +154,14 @@ it("FY and LTM stay year on year, one kind each", () => {
   expect(ltm?.comparator).toBe("YoY");
   expect(ltm?.rows[0]?.exact).toBeNull();
 });
+
+it("S3-T9b: a chosen FY keeps one period form, as the annual view does", () => {
+  const input = withMargins(
+    [...KPI, "FY2023", "FY2024", "CY2024"],
+    [["Margin", "Gross margin", "40.00%", "60.00%", "61.00%"]],
+  );
+  const fy = readMargins({ entry: input }, "FY");
+  const forms = new Set(fy?.periods.map((label) => label.slice(0, 2)));
+  expect(forms.size).toBe(1);
+  expect(fy?.periods).toHaveLength(2);
+});
