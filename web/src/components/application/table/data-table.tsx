@@ -274,13 +274,12 @@ export function DataTable<Row>({
   );
 
   const onFocus = (event: FocusEvent<HTMLElement>) => {
-    clearPinnedColumn(event.currentTarget, event.target as HTMLElement);
+    clearPinnedColumn(event.currentTarget, event.target);
   };
 
   // The caller owns the scroll box with `stickyHeader`: focus moves it, no padding is set here.
   if (stickyHeader) {
     // The wrapper only listens to focus that bubbles from cells; it is not itself interactive.
-    // eslint-disable-next-line jsx-a11y/no-static-element-interactions
     return (
       <div className={WRAPPER} onFocus={onFocus}>
         {table}
