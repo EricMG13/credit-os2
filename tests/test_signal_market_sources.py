@@ -22,7 +22,7 @@ from deploy_workflow.signal import cli_issuers, market, store
 from deploy_workflow.signal.cli import main
 from deploy_workflow.signal.fetch import Fetched
 from deploy_workflow.signal.market import Series
-from deploy_workflow.signal.store import StoreError, open_db
+from deploy_workflow.signal.store import Conflict, StoreError, open_db
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures" / "market-sources"
@@ -108,6 +108,8 @@ def test_the_retained_answers_read_to_the_answer_key(ident, name, count, first, 
     for held, (since, change), earlier in zip(row.changes, table[1:], EARLIER[ident], strict=True):
         assert (held.since.isoformat(), str(held.change)) == (since, change)
         assert since == earlier[0]
+        kept = {one.day.isoformat(): one.text for one in observed}
+        assert kept[since] == earlier[1]  # the publisher's text, as written
     assert all(isinstance(c.change, Decimal) for c in row.changes)
 
 
@@ -254,7 +256,34 @@ def test_the_defaults_after_the_fred_ones():
 
 def test_a_new_source_stores_the_defaults_and_an_existing_store_is_not_changed(db):
     market.propose(db, "Ida Owner")
-    assert [s.id for s in market.series(db)][8:] == [ESTR, AAA, SONIA]
+    held = market.series(db)
+    assert [s.id for s in held][8:] == [ESTR, AAA, SONIA]
+    with pytest.raises(Conflict):
+        market.propose(db, "Ida Owner", series=(_series("DGS5"),))
+    assert market.series(db) == held
+
+
+def test_a_hand_stored_lower_case_id_is_read_matched_and_removable(db):
+    body = _body(KEY[2][1])
+    assert market.parse_csv(body, "boe:iudsoia")[-1].text == "3.9855"
+    assert market.parse_csv(_body(KEY[0][1]), "ecb:est/b.eu000a2x2a25.wt")[-1].text == "2.444"
+    row = market.Row(_series("boe:iudsoia"), None, (), "x")
+    assert market.notices([row]) == [market.BOE_SONIA_NOTICE]
+    assert market.notices([market.Row(_series("ecb:yc/x"), None, (), "x")]) == [
+        market.ECB_BACKDROP_NOTICE
+    ]
+    db.execute(
+        "INSERT INTO market_series(id, title, short, unit, source, position, added_at)"
+        " VALUES('boe:iudsoia', 't', 's', 'Percent', 'x', 1, '2026-12-01T00:00:00+00:00')"
+    )
+    market.remove_series(db, "BOE:IUDSOIA")
+    assert market.series(db) == []
+
+
+def test_a_zero_byte_boe_body_has_no_observation():
+    assert market.parse_csv(b"", SONIA) == []
+    row = market.row_of(_series(SONIA), b"", TODAY)
+    assert row.latest is None and row.problem == "No observation in the data"
 
 
 # Notices
@@ -337,3 +366,33 @@ def test_series_add_help_names_the_three_forms(tmp_path):
     assert code == 0
     flat = " ".join(out.split())
     assert "DGS10" in flat and "ECB:<FLOW>/<KEY>" in flat and "BOE:<CODE>" in flat
+
+
+def test_series_add_takes_the_publisher_from_the_provider(tmp_path):
+    for ident, short, said in (
+        ("BOE:IUDSOIA", "SONIA", "Bank of England"),
+        (ESTR, "EST", "European Central Bank (ECB Data Portal)"),
+        ("dgs5", "UST 5y", "FRED"),
+    ):
+        args = ("market", "series", "add", ident, "--title", "t", "--unit", "Percent")
+        assert run(tmp_path, *args, "--short", short)[0] == 0
+        listed = run(tmp_path, "market", "series", "list")[1]
+        assert f"({said})\n" in listed
+    explicit = run(
+        tmp_path, "market", "series", "add", AAA, "--title", "t", "--unit", "Percent",
+        "--short", "AAA", "--source", "Mine",
+    )  # fmt: skip
+    assert explicit[0] == 0 and "(Mine)\n" in run(tmp_path, "market", "series", "list")[1]
+
+
+def test_series_add_help_names_source():
+    flat = " ".join(run(Path("."), "market", "series", "add", "--help")[1].split())
+    assert "--source" in flat and "publisher" in flat
+
+
+def test_a_prefixed_id_without_short_is_refused_saying_short_is_needed(tmp_path):
+    code, _, err = run(
+        tmp_path, "market", "series", "add", AAA, "--title", "t", "--unit", "Percent"
+    )
+    assert code == 2 and "--short is needed for " + AAA in err
+    assert run(tmp_path, "market", "series", "list")[1] == ""

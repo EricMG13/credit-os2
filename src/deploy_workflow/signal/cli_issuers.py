@@ -74,7 +74,11 @@ def _market_parsers(commands: argparse._SubParsersAction[argparse.ArgumentParser
     add.add_argument("--title", required=True)
     add.add_argument("--unit", required=True)
     add.add_argument("--short")
-    add.add_argument("--source", default="FRED")
+    add.add_argument(
+        "--source",
+        help="the publisher named in the row (default: FRED, the European Central Bank"
+        " (ECB Data Portal) or Bank of England, by the id's provider)",
+    )
     series.add_parser("remove").add_argument("id")
 
 
@@ -187,10 +191,12 @@ def _series(db: sqlite3.Connection, args: argparse.Namespace) -> None:
             print(f"{one.id}  {one.short}  {one.unit}  {one.title}  ({one.source})")
         return
     if args.series_action == "add":
+        market.checked_id(args.id)  # a bad id is refused first, in its own words
+        if not args.short and ":" in args.id:
+            raise StoreError(f"--short is needed for {args.id} (at most 20 characters)")
         short = args.short or args.id.upper()
-        market.add_series(
-            db, market.Series(args.id, args.title, short, args.unit, args.source), now
-        )
+        source = args.source or market.publisher(args.id)
+        market.add_series(db, market.Series(args.id, args.title, short, args.unit, source), now)
         said = f"series {args.id.strip().upper()} added"
     else:
         market.remove_series(db, args.id)

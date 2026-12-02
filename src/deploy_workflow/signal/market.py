@@ -129,8 +129,9 @@ _MONTHS = (
     "July", "August", "September", "October", "November", "December",
 )  # fmt: skip
 _ICE = "ICE Data Indices, LLC, via FRED"
-_ECB = "European Central Bank (ECB Data Portal)"
-_BOE = "Bank of England"
+FRED_SOURCE = "FRED"
+ECB_SOURCE = "European Central Bank (ECB Data Portal)"
+BOE_SOURCE = "Bank of England"
 _FRB = "Board of Governors of the Federal Reserve System (US), via FRED"
 _TREASURY = "Market Yield on U.S. Treasury Securities at {}-Year Constant Maturity, Quoted on an"
 
@@ -163,10 +164,13 @@ DEFAULTS = (
     Series("DGS10", _TREASURY.format(10) + " Investment Basis", "UST 10y", PERCENT, _FRB),
     Series("SOFR", "Secured Overnight Financing Rate", "SOFR", PERCENT,
            "Federal Reserve Bank of New York, via FRED"),
-    Series("ECB:EST/B.EU000A2X2A25.WT", "Euro short-term rate (€STR)", "€STR", PERCENT, _ECB),
+    Series("ECB:EST/B.EU000A2X2A25.WT", "Euro short-term rate (€STR)", "€STR", PERCENT,
+           ECB_SOURCE),
     Series("ECB:YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_10Y",
-           "Euro area AAA government bond yield, 10-year spot rate", "EUR AAA 10y", PERCENT, _ECB),
-    Series("BOE:IUDSOIA", "Sterling Overnight Index Average (SONIA)", "SONIA", PERCENT, _BOE),
+           "Euro area AAA government bond yield, 10-year spot rate", "EUR AAA 10y", PERCENT,
+           ECB_SOURCE),
+    Series("BOE:IUDSOIA", "Sterling Overnight Index Average (SONIA)", "SONIA", PERCENT,
+           BOE_SOURCE),
 )  # fmt: skip
 
 
@@ -282,7 +286,9 @@ def _boe_day(stamp: str, line: int) -> date:
 
 def _boe_lines(lines: list[list[str]], code: str) -> Lines:
     """The Bank of England's CSV: header ``DATE,<code>``, dates "19 Oct 2026"."""
-    header = [cell.strip() for cell in lines[0]] if lines else []
+    if not lines:
+        return
+    header = [cell.strip() for cell in lines[0]]
     if len(header) != 2 or header[0].upper() != "DATE" or header[1].upper() != code:
         raise MarketError(f"the CSV's header is not DATE,{code}")
     for line, cells in enumerate(lines[1:], start=2):
@@ -301,8 +307,9 @@ def _boe_lines(lines: list[list[str]], code: str) -> Lines:
 
 def parse_csv(body: bytes, series_id: str) -> list[Observation]:
     """The observations of the provider's CSV for `series_id` (FRED, ``ECB:`` or ``BOE:``), oldest
-    first; MarketError otherwise. A 0-byte ECB body, or a header-only ECB or BoE one, holds none."""
+    first; MarketError otherwise. A 0-byte ECB or BoE body, or a header-only one, holds none."""
     lines = list(csv.reader(io.StringIO(_text(body))))
+    series_id = series_id.strip().upper()  # the form checked_id stores
     if series_id.startswith("ECB:"):
         read = _ecb_lines(lines)
     elif series_id.startswith("BOE:"):
@@ -532,9 +539,10 @@ def _day(day: date, now: datetime) -> str:
 def notices(rows: Sequence[Row]) -> list[str]:
     """The attribution texts the rows owe, each once: the Bank of England's for a ``BOE:IUDSOIA``
     row, the ECB's for any ``ECB:`` row, ICE's for any row sourced from ICE."""
+    ids = [row.series.id.strip().upper() for row in rows]
     held = [
-        (any(row.series.id == BOE_SONIA_ID for row in rows), BOE_SONIA_NOTICE),
-        (any(row.series.id.startswith("ECB:") for row in rows), ECB_BACKDROP_NOTICE),
+        (BOE_SONIA_ID in ids, BOE_SONIA_NOTICE),
+        (any(ident.startswith("ECB:") for ident in ids), ECB_BACKDROP_NOTICE),
         (any(row.series.source == _ICE for row in rows), ICE_NOTICE),
     ]
     return [text for owed, text in held if owed]
@@ -597,6 +605,14 @@ def checked_id(given: str) -> str:
     if not FRED_ID.fullmatch(ident):
         raise StoreError("a FRED series id is 1 to 40 letters, digits or underscores")
     return ident
+
+
+def publisher(given: str) -> str:
+    """The publisher a series' source names, from its id's prefix (FRED for a bare id)."""
+    ident = given.strip().upper()
+    if ident.startswith("ECB:"):
+        return ECB_SOURCE
+    return BOE_SOURCE if ident.startswith("BOE:") else FRED_SOURCE
 
 
 def series_url(series_id: str, today: date) -> str:
@@ -665,7 +681,7 @@ def add_series(db: sqlite3.Connection, one: Series, now: datetime) -> None:
 def remove_series(db: sqlite3.Connection, series_id: str) -> None:
     ident = series_id.strip().upper()
     with _write_transaction(db):
-        if db.execute("DELETE FROM market_series WHERE id=?", (ident,)).rowcount == 0:
+        if db.execute("DELETE FROM market_series WHERE upper(trim(id))=?", (ident,)).rowcount == 0:
             raise Missing(f"no series {ident} in the market post")
 
 
