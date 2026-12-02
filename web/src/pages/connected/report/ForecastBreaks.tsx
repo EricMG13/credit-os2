@@ -82,7 +82,7 @@ function Part({
       <div className="flex items-start justify-between gap-2">
         <div className="grid min-w-0 gap-0.5">
           <h4 className="text-small font-medium text-text-primary">{title}</h4>
-          {detail && <p className="text-caption text-text-secondary">{detail}</p>}
+          {detail && <p className="text-caption text-text-small-strong">{detail}</p>}
         </div>
         {trace}
       </div>
@@ -120,7 +120,7 @@ function FundingGapPart({ view, folder }: { view: ReportView; folder: string }) 
         {gaps.map((gap) => (
           <li key={gap.module} className="grid gap-1">
             <div className="flex items-start justify-between gap-2">
-              <span className="text-caption text-text-secondary">{gapLine(gap)}</span>
+              <span className="text-caption text-text-small-strong">{gapLine(gap)}</span>
               {rowTrace(folder, gap.entry, gap.line, `${gap.name}'s ${gap.label}`)}
             </div>
             <dl className="flex flex-wrap gap-x-5 gap-y-1">
@@ -141,7 +141,7 @@ function FundingGapPart({ view, folder }: { view: ReportView; folder: string }) 
               ))}
             </dl>
             {gap.notes.map((note) => (
-              <p key={note} className="text-caption text-text-secondary">
+              <p key={note} className="text-caption text-text-small-strong">
                 {note}
               </p>
             ))}
@@ -288,7 +288,7 @@ function ColumnRows({
           off && "mt-1 border-t border-dashed border-border-hairline pt-1.5",
         )}
       >
-        <span data-part="label" className="text-caption text-text-secondary">
+        <span data-part="label" className="text-caption text-text-small-strong">
           {item.label}
         </span>
         {value === null ? (
@@ -349,7 +349,7 @@ function ColumnFigure({
             key={item.key}
             className="grid grid-cols-[minmax(0,5.5rem)_minmax(0,1fr)_auto] items-center gap-2"
           >
-            <span className="font-mono text-caption text-text-secondary">{item.label}</span>
+            <span className="font-mono text-caption text-text-small-strong">{item.label}</span>
             <ForecastGapChip>{reasoned(item.text, item.reason)}</ForecastGapChip>
             <span className="flex min-w-8 justify-end">{item.trace}</span>
           </li>
@@ -478,7 +478,7 @@ function ColumnFigure({
                         y={layout.labelTop}
                         textAnchor="middle"
                         fontSize={SIZE.tick}
-                        className="fill-text-secondary font-body"
+                        className="fill-text-small-strong font-body"
                       >
                         {labelLines.length <= 1
                           ? item.label
@@ -503,7 +503,10 @@ function ColumnFigure({
       {traced.length > 0 && (
         <ul aria-label={`${ariaTitle} sources`} className="flex flex-wrap gap-x-4 gap-y-1">
           {traced.map((item) => (
-            <li key={item.key} className="flex items-center gap-1 text-caption text-text-secondary">
+            <li
+              key={item.key}
+              className="flex items-center gap-1 text-caption text-text-small-strong"
+            >
               <span className="font-mono">{`${item.label}:`}</span>
               {item.trace}
             </li>
@@ -659,7 +662,7 @@ function CovenantPart({ view, folder }: { view: ReportView; folder: string }) {
                 <LimitBar current={test.current.value} level={test.threshold.value} />
               )}
             {/* Each cell as the module writes it; its unit column once, joined to no figure. */}
-            <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-text-secondary">
+            <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-text-small-strong">
               <span>
                 Level{" "}
                 {test.threshold.value === null ? (
@@ -687,11 +690,11 @@ function CovenantPart({ view, folder }: { view: ReportView; folder: string }) {
           </li>
         ))}
       </ul>
-      <p className="text-caption text-text-secondary">
+      <p className="text-caption text-text-small-strong">
         Each scale has two marks: the solid dot is where the test stands now, the dashed line is its
         level; the words under it carry the figures and the module&apos;s headroom.
       </p>
-      <p className="text-caption text-text-secondary">
+      <p className="text-caption text-text-small-strong">
         This forecast&apos;s figures are not set against the covenant tests above.
       </p>
     </Part>
@@ -813,7 +816,7 @@ function StressMultiple({
               <text
                 x={across === 1 ? 0 : left}
                 y={top + 21}
-                className="fill-text-secondary text-caption"
+                className="fill-text-small-strong text-caption"
               >
                 {panel.measure}
               </text>
@@ -830,7 +833,7 @@ function StressMultiple({
                     }
                     className={cx(
                       "text-caption",
-                      item.control ? "fill-text-secondary" : "fill-text-primary",
+                      item.control ? "fill-text-small-strong" : "fill-text-primary",
                     )}
                   >
                     {(lines[row] ?? []).map((line, at) => (
@@ -930,7 +933,7 @@ function StressMultiple({
                         key={at}
                         x={left}
                         y={y + 27 + at * LINE}
-                        className="fill-text-secondary text-caption"
+                        className="fill-text-small-strong text-caption"
                       >
                         {line}
                       </text>
@@ -959,7 +962,7 @@ function StressMultiple({
           {panels.map((panel, index) => (
             <li
               key={panel.measure}
-              className="flex items-center gap-1 text-caption text-text-secondary"
+              className="flex items-center gap-1 text-caption text-text-small-strong"
             >
               {panel.measure}
               {traces[index]}

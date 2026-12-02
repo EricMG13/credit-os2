@@ -3,6 +3,7 @@ import { afterEach, expect, it } from "vitest";
 import type { OutputEntry } from "../../publishedReport";
 import { securityPage } from "./security.fixture";
 import { sectionsOf } from "./markdown.fixture";
+import { regionNamed } from "../regionQueries";
 
 afterEach(cleanup);
 
@@ -21,7 +22,7 @@ function handoff(markdown: string): OutputEntry {
 }
 
 const row = (name: string) => {
-  const decisions = screen.getByRole("region", { name: "Instrument decisions" });
+  const decisions = regionNamed("Instrument decisions"); // G-6
   const found = within(decisions).getByRole("rowheader", { name }).closest("tr");
   if (!found) throw new Error(`missing row ${name}`);
   return found;
@@ -79,7 +80,7 @@ All amounts USD millions unless stated; yields are percentages from last trades 
 
 it("draws the real run's recommendation table as text: prices, not yields, so no bar", () => {
   render(securityPage(handoff(REAL)));
-  const tile = screen.getByRole("region", { name: "Instrument decisions" });
+  const tile = regionNamed("Instrument decisions"); // G-6
   // F3: every column the module wrote, in its order, Recovery sensitivity included.
   expect(
     within(within(tile).getByRole("table"))
@@ -124,7 +125,7 @@ it("draws a stated yield-to-worst and spread as written, and no spread gap", () 
     .replaceAll("| Moderate | Unclear |", "| Moderate | 6.1% | 220 bp | Unclear |")
     .replaceAll("| High | Unclear |", "| High | 8.2% | 410 bp | Unclear |");
   render(securityPage(handoff(stated)));
-  const tile = screen.getByRole("region", { name: "Instrument decisions" });
+  const tile = regionNamed("Instrument decisions"); // G-6
   const loans = row("Term loans (Tranches I, J, K, L)");
   expect(within(loans).getByText("6.4%")).toBeInTheDocument();
   expect(within(loans).getByText("250 bp")).toBeInTheDocument();
@@ -153,7 +154,7 @@ it("draws the yield bars where a last-trade yield reads, each against the larges
   expect(within(secured).getByText("7.0%")).toBeInTheDocument();
   expect(within(secured).getByText("Neutral")).toBeInTheDocument();
   expect(within(row("Synthetic unsecured notes")).getByText("Preferred")).toBeInTheDocument();
-  const tile = screen.getByRole("region", { name: "Instrument decisions" });
+  const tile = regionNamed("Instrument decisions"); // G-6
   expect(tile.querySelectorAll("[data-bar]")).toHaveLength(2);
   const loan = row("Synthetic term loan");
   expect(loan.querySelector("[data-bar]")).toBeNull();
@@ -165,7 +166,7 @@ it("draws the yield bars where a last-trade yield reads, each against the larges
 
 it("withholds the bars when the run's date is before the last trades", () => {
   render(securityPage(handoff(SYNTHETIC), "2025-03-30"));
-  const tile = screen.getByRole("region", { name: "Instrument decisions" });
+  const tile = regionNamed("Instrument decisions"); // G-6
   expect(tile.querySelectorAll("[data-bar]")).toHaveLength(0);
   // Spec 1.2: a percentage is drawn at one place (7.0100 is 7.0%).
   expect(within(row("Synthetic secured notes")).getByText("7.0%")).toBeInTheDocument();
@@ -179,7 +180,7 @@ it("states that the relative-value passage carries comparisons when no peer tabl
   // Prose stays in Findings, away from the comparables and instruments.
   expect(screen.queryByRole("region", { name: "Relative value" })).toBeNull();
   expect(screen.queryByRole("region", { name: "Portfolio fit" })).toBeNull();
-  const peers = screen.getByRole("region", { name: "Comparables" });
+  const peers = regionNamed("Comparables"); // G-6
   expect(
     within(peers).getByText(
       "No separate peer-level table is included; the module reports comparisons in its relative-value findings.",
@@ -192,18 +193,20 @@ it("states that the relative-value passage carries comparisons when no peer tabl
 it("keeps the same slots and shows gaps for a handoff without instrument data", () => {
   render(securityPage(handoff("## Findings\n\n### Bottom line\n\nNeutral.\n")));
   expect(
-    within(screen.getByRole("region", { name: "Instrument matrix" })).getByText(
+    within(regionNamed("Instrument matrix")).getByText(
+      // G-6
       "This page could not read the instrument decisions.",
     ),
   ).toBeVisible();
   expect(
-    within(screen.getByRole("region", { name: "Comparables" })).getByText(
+    within(regionNamed("Comparables")).getByText(
+      // G-6
       "No peer-level table or relative-value findings are included in this module.",
     ),
   ).toBeVisible();
 });
 
-it("leaves the fixed slots in place for a blocked module", () => {
+it("draws no slot card for a blocked module", () => {
   render(
     securityPage(
       handoff(
@@ -211,8 +214,9 @@ it("leaves the fixed slots in place for a blocked module", () => {
       ),
     ),
   );
-  expect(screen.getByRole("region", { name: "Comparables" })).toBeInTheDocument();
-  expect(screen.getByRole("region", { name: "Instrument matrix" })).toBeInTheDocument();
+  // G-6: slots that read nothing draw no card.
+  expect(screen.queryByRole("region", { name: "Comparables" })).toBeNull(); // G-6
+  expect(screen.queryByRole("region", { name: "Instrument matrix" })).toBeNull(); // G-6
   expect(screen.queryByRole("table")).toBeNull();
 });
 
@@ -259,10 +263,10 @@ it("draws the matrix whatever its heading's dash and the peer levels the module 
   render(securityPage(handoff(REPLAY), undefined, true));
   expect(document.body.textContent).not.toMatch(/could not read the instrument decisions/);
   expect(document.body.textContent).not.toMatch(/could not read peer levels/);
-  const matrix = screen.getByRole("region", { name: "Instrument matrix" });
+  const matrix = regionNamed("Instrument matrix"); // G-6
   expect(within(matrix).getAllByText("Requires More Work").length).toBeGreaterThan(0);
   expect(within(matrix).getAllByText("No trade ranking").length).toBeGreaterThan(0);
-  const peers = screen.getByRole("region", { name: "Comparables" });
+  const peers = regionNamed("Comparables"); // G-6
   const table = within(peers).getByRole("table", { name: /J minus comparator/ });
   expect(within(table).getByRole("columnheader", { name: "J minus comparator" })).toBeVisible();
   const cells = within(within(table).getByRole("row", { name: /StandardAero B1/ })).getAllByRole(
@@ -310,7 +314,7 @@ it("does not split an older comparison table without explicitly labelled facts",
     .join("\n")
     .replace("maturity 2031-10-31; YTM 5.6%; 3Y DM 193 bp", "2031-10-31; 5.6%; 193 bp");
   render(securityPage(handoff(generic)));
-  const peers = screen.getByRole("region", { name: "Comparables" });
+  const peers = regionNamed("Comparables"); // G-6
   expect(within(peers).getByRole("columnheader", { name: "Terms and metric" })).toBeInTheDocument();
   expect(within(peers).getAllByText(/Ba3\/BB-; 2031-10-31; 5.6%; 193 bp/).length).toBeGreaterThan(
     0,

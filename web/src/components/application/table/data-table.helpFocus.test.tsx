@@ -22,3 +22,22 @@ it("opens the help tooltip when the heading takes keyboard focus", async () => {
   });
   expect(await screen.findByRole("tooltip")).toHaveTextContent("Net debt over EBITDA.");
 });
+
+it("puts no developer note into the header row", () => {
+  render(
+    <DataTable
+      rowId={(r: { id: string }) => r.id}
+      label="Results"
+      rows={[{ id: "a" }]}
+      columns={[
+        { key: "k", header: "Net leverage", help: "Net debt over EBITDA.", cell: () => "x" },
+      ]}
+    />,
+  );
+  const text = screen
+    .getByRole("columnheader", { name: "Net leverage" })
+    .closest("tr")?.textContent;
+  expect(text).not.toContain("Known dev warning");
+  expect(text).not.toContain("Focusable");
+  expect(text).toBe("Net debt over EBITDA.Net leverage");
+});

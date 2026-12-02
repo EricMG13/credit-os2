@@ -76,11 +76,21 @@ export interface DataTableProps<Row> {
 
 const ROW_HEIGHT = { 40: "h-10", 36: "h-9", 32: "h-8" } as const;
 
+/**
+ * Cell padding class per row height. Inside the clean sheet, `clean-sheet.css` sets
+ * `padding-block: 0` on any cell without `py-1`, so a 36 cell gets 0 px there (the 36 comes from
+ * dropping `py-1`); `py-0.5`'s 2 px applies only outside `.cs-main` and in `.report-export-paper`.
+ */
+const CELL_PADDING = { 40: undefined, 36: "py-0.5", 32: "py-1" } as const;
+
 /** The `Table` wraps itself in an `overflow-x-auto` box; this table owns scrolling instead. */
 const WRAPPER = "[&>div]:overflow-visible";
 
 /** How long after focus react-aria's own scroll into view is still corrected, in ms. */
 const FOCUS_SCROLL_WINDOW_MS = 300;
+/** Input that means the user, not react-aria, is moving the scroll box. */
+const USER_SCROLL_EVENTS = ["wheel", "pointerdown", "touchstart"] as const;
+const CAPTURE = { capture: true, passive: true } as const;
 
 const PINNED = "sticky left-0 z-1 bg-surface-card group-hover:bg-surface-subtle";
 
@@ -272,7 +282,7 @@ export function DataTable<Row>({
                     key={column.key}
                     numeric={column.numeric === true}
                     className={cx(
-                      rowHeight !== 40 && "py-1",
+                      CELL_PADDING[rowHeight],
                       column.align === "end" && !column.numeric && "text-right",
                       column.pinned && PINNED,
                     )}
@@ -295,9 +305,10 @@ export function DataTable<Row>({
     const scroller = stickyHeader ? sidewaysScroller(root.parentElement) : root;
     const target = event.target;
     clearPinnedColumn(root, target, scroller);
-    // react-aria scrolls the cell into view after the focus event (smooth, so after the next
-    // frame), which can slide it under the pinned column again. For a short window, correct each
-    // scroll of the box while the target still holds focus; a later user scroll is left alone.
+    // react-aria's scrollIntoView is instant but runs after the focusin handler, so it can slide
+    // the cell under the pinned column again. For a short window, correct each scroll of the box
+    // while the target still holds focus; the window ends at the user's own wheel, pointer or
+    // touch input, or after FOCUS_SCROLL_WINDOW_MS, so a user scroll is left alone.
     watch.current?.();
     watch.current = null;
     if (!scroller) return;
@@ -307,10 +318,12 @@ export function DataTable<Row>({
     const stop = () => {
       window.clearTimeout(timer);
       scroller.removeEventListener("scroll", onScroll);
+      for (const kind of USER_SCROLL_EVENTS) scroller.removeEventListener(kind, stop, CAPTURE);
       if (watch.current === stop) watch.current = null;
     };
     const timer = window.setTimeout(stop, FOCUS_SCROLL_WINDOW_MS);
     scroller.addEventListener("scroll", onScroll);
+    for (const kind of USER_SCROLL_EVENTS) scroller.addEventListener(kind, stop, CAPTURE);
     watch.current = stop;
   };
 

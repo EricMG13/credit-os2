@@ -90,8 +90,8 @@ describe("a gauge with no figure keeps its gap reason", () => {
       const header = within(
         await screen.findByRole("region", { name: "Financial foundation" }, READER),
       );
-      // Total leverage, Net leverage, Interest cover and Cash (unordered), and Undrawn facilities (not in this run): one row each.
-      fireEvent.click(header.getByRole("button", { name: "Sources · 5 gaps" }));
+      // Total leverage, Net leverage, Interest cover and Cash (unordered), and Undrawn facilities (not in this run): one row each. Plus the six unfilled slots (margins, earnings-debt, cash-conversion, debt-stack, maturities and findings), each counted once (C-S3-13).
+      fireEvent.click(header.getByRole("button", { name: "Sources · 11 gaps" }));
       const pane = within(screen.getByRole("dialog"));
       expect(pane.getByText(`Total leverage: ${UNORDERED}`)).toBeVisible(); // G-5: labelled as the module page's tile
       expect(pane.getByText(`Cash: ${UNORDERED}`)).toBeVisible(); // G-5: labelled as the module page's tile
@@ -118,8 +118,8 @@ describe("a gauge with no figure keeps its gap reason", () => {
       const header = within(
         await screen.findByRole("region", { name: "Financial foundation" }, READER),
       );
-      // The Cash figure is not drawn; the Undrawn facilities chart is not in the fixture.
-      fireEvent.click(header.getByRole("button", { name: "Sources · 2 gaps" }));
+      // The Cash figure is not drawn; the Undrawn facilities chart is not in the fixture. Plus the six unfilled slots (margins, earnings-debt, cash-conversion, debt-stack, maturities and findings) (C-S3-13).
+      fireEvent.click(header.getByRole("button", { name: "Sources · 8 gaps" }));
       expect(within(screen.getByRole("dialog")).getByText(`Cash: ${CASH_GAP}`)).toBeVisible();
     },
   );
@@ -129,7 +129,8 @@ describe("a gauge with no figure keeps its gap reason", () => {
     const header = within(
       await screen.findByRole("region", { name: "Financial foundation" }, READER),
     );
-    fireEvent.click(header.getByRole("button", { name: "Sources · 2 gaps" }));
+    // Two gauge rows plus the six unfilled slots (margins, earnings-debt, cash-conversion, debt-stack, maturities and findings) (C-S3-13).
+    fireEvent.click(header.getByRole("button", { name: "Sources · 8 gaps" }));
     const pane = within(screen.getByRole("dialog"));
     expect(pane.getByText(`Cash: ${CASH_GAP}`)).toBeVisible();
     expect(pane.getByText("Undrawn facilities: not in this run")).toBeVisible();
@@ -154,7 +155,8 @@ describe("a gauge with no figure keeps its gap reason", () => {
       );
       const strip = within(screen.getByRole("region", { name: "Credit gauges" }));
       expect(strip.queryByText("Net leverage")).toBeNull();
-      fireEvent.click(header.getByRole("button", { name: "Sources · 2 gaps" }));
+      // Two gauge rows plus the six unfilled slots (margins, earnings-debt, cash-conversion, debt-stack, maturities and findings) (C-S3-13).
+      fireEvent.click(header.getByRole("button", { name: "Sources · 8 gaps" }));
       expect(
         within(screen.getByRole("dialog")).getByText(`Net leverage: ${NET_GAP}`),
       ).toBeVisible();

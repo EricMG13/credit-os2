@@ -1,12 +1,13 @@
 import { ArrowRight } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
-import { MissingValue } from "@/components/gap/MissingValue";
+import { BentoCard } from "@/components/kit/Bento";
 import { cx } from "@/utils/cx";
 import { evidencePath, readParagraph, readerText, type OutputEntry } from "../publishedReport";
 import { traceKey } from "../reportView";
 import { richParts } from "../richText";
 import { typedModuleTable } from "./ModuleTable";
 import { Anchor, ANCHOR, HeldTrace, ModuleParagraph } from "./ModuleFrame";
+import { NamedCard } from "./leads/parts";
 import type { ModuleSlot, ModuleSlotContent } from "./leads/types";
 import type { DrawingGap, ProseSection } from "./moduleFrameModel";
 import { proseWithoutMachinery, statedGapLabel } from "./moduleRecordsModel";
@@ -207,44 +208,35 @@ export function DrawingGapTile({
   );
 }
 
-/** Draw exactly one declared slot. The reader's absence uses the existing missing-value pane. */
+/**
+ * Draw one declared slot as a bento card (§1.9.7). A slot whose reader returned nothing draws
+ * nothing (§1.9.6): the module header counts it and Evidence › What's missing lists it.
+ */
 export function FixedSlot({
   slot,
   filled,
-  href,
 }: {
   slot: ModuleSlot;
   filled: ModuleSlotContent | null;
-  href?: string;
 }) {
-  if (filled?.presentation === "tile") {
-    return (
+  if (!filled) return null;
+  const expandable = slot.size === "chart" || slot.size === "table";
+  const own = filled.presentation === "tile";
+  const named = !own || expandable;
+  return (
+    // A tile the slot draws names its own region; a card that cannot expand then takes no second
+    // name (a named card inside a named tile would be two regions of one name).
+    <BentoCard size={slot.size} title={named ? slot.title : ""} expandable={expandable}>
       <div
         id={ANCHOR.slot(slot.id)}
         tabIndex={-1}
-        className={cx(
-          "min-w-0 scroll-mt-4 rounded-ds-sm focus-visible:outline-2 focus-visible:outline-focus",
-          slot.span === 6 ? "lg:col-span-6" : "lg:col-span-12",
-        )}
+        className="grid min-w-0 scroll-mt-4 gap-4 rounded-ds-sm focus-visible:outline-2 focus-visible:outline-focus"
       >
-        {filled.content}
+        {!own && (
+          <h3 className="text-h4 font-medium text-balance text-text-primary">{slot.title}</h3>
+        )}
+        <NamedCard.Provider value={named ? slot.title : null}>{filled.content}</NamedCard.Provider>
       </div>
-    );
-  }
-  return (
-    <Tile
-      id={ANCHOR.slot(slot.id)}
-      span={slot.span ?? 12}
-      label={slot.title}
-      title={slot.title}
-      tone={filled ? "plain" : "gap"}
-      className="scroll-mt-4"
-    >
-      {filled ? (
-        filled.content
-      ) : (
-        <MissingValue subject={slot.title} reason="not in this run" evidenceHref={href} />
-      )}
-    </Tile>
+    </BentoCard>
   );
 }

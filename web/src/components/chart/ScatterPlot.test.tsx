@@ -86,6 +86,33 @@ describe("ScatterPlot chart side", () => {
     expect(Number(label?.getAttribute("y"))).toBeLessThanOrEqual(height - 4);
   });
 
+  it("draws the y-axis title at the axis-title size, inside the figure", () => {
+    render(<ScatterPlot {...base} />);
+    const label = screen
+      .getByText("EBITDA margin", { selector: "svg tspan, svg text" })
+      .closest("text");
+    const size = Number(label?.getAttribute("font-size"));
+    const x = Number(label?.getAttribute("x"));
+    expect(size).toBeGreaterThan(0);
+    // The title is rotated, so its glyphs reach half the font size to either side of x.
+    expect(x - size / 2).toBeGreaterThanOrEqual(0);
+    expect(label?.getAttribute("text-anchor")).toBe("middle");
+  });
+
+  it("draws the y-axis title once in the figure, at 13 px and unscaled", () => {
+    const { container } = render(<ScatterPlot {...base} />);
+    const copies = [...container.querySelectorAll("svg tspan, svg text")].filter(
+      (el) => el.textContent === "EBITDA margin",
+    );
+    // The text and its one tspan: a single drawn title.
+    expect(copies.filter((el) => el.tagName === "tspan")).toHaveLength(1);
+    const text = container.querySelector("svg text.recharts-label[transform^='rotate']");
+    expect(text?.textContent).toBe("EBITDA margin");
+    expect(text?.getAttribute("font-size")).toBe("13");
+    expect(text?.getAttribute("transform")).not.toMatch(/scale/);
+    expect(text?.closest("g[transform]")).toBeNull();
+  });
+
   it("lists the incomplete holdings as not plotted, with the missing measure", () => {
     render(<ScatterPlot {...base} />);
     expect(

@@ -9,7 +9,8 @@ import {
   type FigureSource,
 } from "../../overview/figureData";
 import { wallSlots } from "../../overview/structureData";
-import { FigureTile, GapTile, Link } from "../kit/LeadFrame";
+import { CardFigureTile, CardGapTile } from "../parts";
+import { Link } from "../kit/LeadFrame";
 import { GapSlot, LINE, Measured, SIZE } from "../kit/marks";
 import { XScrollFrame, YGrid } from "../kit/marks/parts";
 import { citesSource, clauses, IN_EVIDENCE, safeText } from "../kit/reader";
@@ -288,16 +289,16 @@ function MaturityFigure({ lead, source, span }: { lead: LeadProps; source: Ready
   // The wall keeps one row per period; a period stated twice would silently lose a row.
   if (twice !== undefined)
     return (
-      <GapTile span={span} label={LABEL} kicker={kicker}>
+      <CardGapTile span={span} label={LABEL} kicker={kicker}>
         This page could not read the maturity wall because {words(twice)} appears more than once.
-      </GapTile>
+      </CardGapTile>
     );
   if (!raw)
     return (
-      <GapTile span={span} label={LABEL} kicker={kicker}>
+      <CardGapTile span={span} label={LABEL} kicker={kicker}>
         {everyReason(source, unitOf(source.descriptor)) ??
           "This page could not read an amount for any period of the maturity wall."}
-      </GapTile>
+      </CardGapTile>
     );
   const label = (slot: WallSlot): WallSlot => ({ ...slot, label: words(slot.label) });
   const slots = { dated: raw.dated.map(label), undated: raw.undated.map(label) };
@@ -319,7 +320,7 @@ function MaturityFigure({ lead, source, span }: { lead: LeadProps; source: Ready
       : []),
   ];
   return (
-    <FigureTile
+    <CardFigureTile
       {...common}
       legend={legend}
       notes={notes}
@@ -333,7 +334,7 @@ function MaturityFigure({ lead, source, span }: { lead: LeadProps; source: Ready
         {(width) => <Wall slots={slots} unit={unit} width={width} />}
       </Measured>
       <Link href="#overview">Full wall on Overview</Link>
-    </FigureTile>
+    </CardFigureTile>
   );
 }
 
@@ -346,9 +347,9 @@ export function MaturityTile({ lead, span = 6 }: { lead: LeadProps; span?: 6 | 1
   const source = figureSource(lead.view, "CP-1", "Debt maturities", "Financial foundation");
   if (source.state === "gap")
     return (
-      <GapTile span={span} label={LABEL} kicker={LABEL}>
+      <CardGapTile span={span} label={LABEL} kicker={LABEL}>
         This page could not read the debt maturities.
-      </GapTile>
+      </CardGapTile>
     );
   return <MaturityFigure lead={lead} source={source} span={span} />;
 }

@@ -199,7 +199,6 @@ function useReportPlace(root: RefObject<HTMLElement | null>, hash: string, ready
       {
         "#overview/dates": "overview-dates",
         "#forecast": "forecast-report-nav",
-        "#forecast/run-charts": "forecast-run-charts",
       }[hash] ?? (namesRecords(hash) ? ANCHOR.records : undefined);
     const target = section && document.getElementById(section);
     if (target && back === undefined) {

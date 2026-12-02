@@ -257,11 +257,10 @@ it("shows leverage and cover from CP-1 with period, basis and owner, and headroo
   expect(within(leverage).getAllByText("6.1x")[0]).toHaveClass("text-h3");
   expect(within(leverage).getByText("FY2024, Financial foundation")).toBeVisible();
   expect(within(leverage).getByText("Synthetic.")).toBeVisible();
-  // Same basis, the year before: the comparison and the before-to-after mark.
+  // Same basis, the year before: the comparison as written. G-7: no before-to-after bar; the
+  // handoff states no change here, so none is drawn.
   expect(within(leverage).getByText("from 6.4x in FY2023")).toBeVisible();
-  expect(within(leverage).getByRole("img")).toHaveAccessibleName(
-    "Total debt / EBITDA: 6.4x in FY2023, 6.1x in FY2024.",
-  );
+  expect(within(leverage).queryByRole("img")).toBeNull();
   const cover = within(tile).getByText("EBITDA / cash interest").closest("div") as HTMLElement;
   expect(within(cover).getByText("Not supplied")).toHaveClass("border-dashed");
   expect(within(cover).getByText(/Interest not split/i)).toBeVisible();

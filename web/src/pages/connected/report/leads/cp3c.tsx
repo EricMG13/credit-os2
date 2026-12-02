@@ -405,16 +405,24 @@ function needSlot(lead: LeadProps): ModuleSlotContent | null {
 }
 
 const SLOTS: readonly ModuleSlot[] = [
-  { id: "need", label: "Need", title: TITLE, read: needSlot },
-  { id: "lme-paths", label: "Paths", title: "Liability-management paths", read: refinancingPaths },
+  { id: "need", size: "metric", label: "Need", title: TITLE, read: needSlot },
+  {
+    id: "lme-paths",
+    size: "list",
+    label: "Paths",
+    title: "Liability-management paths",
+    read: refinancingPaths,
+  },
   {
     id: "refinancing-dates",
+    size: "list",
     label: "Dates",
     title: "Refinancing dates",
     read: (lead) => datedSlot(lead, "Refinancing", "Refinancing dates"),
   },
   {
     id: "findings",
+    size: "prose",
     label: "Findings",
     title: "Findings",
     read: (lead) =>

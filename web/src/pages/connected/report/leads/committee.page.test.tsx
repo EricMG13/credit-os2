@@ -9,6 +9,7 @@ import { Modules } from "../Modules";
 import { PortfolioBasisProvider } from "../PortfolioBasis";
 import { PublishedTraceProvider } from "../PublishedTrace";
 import { fixtureEntry, sectionsOf } from "./markdown.fixture";
+import { regionNamed } from "../regionQueries";
 
 const FIXTURE = (name: string) => path.resolve(import.meta.dirname, "fixtures", name);
 const REPLAY = "cp6_tdg_replay.md";
@@ -104,7 +105,7 @@ function renderPage(entry: OutputEntry, asOf = "2024-09-30", enablePortfolioBasi
   );
 }
 
-const region = (name: string) => within(screen.getByRole("region", { name }));
+const region = (name: string) => within(regionNamed(name)); // G-6
 const navLabels = () =>
   within(screen.getByRole("list", { name: "On this page" }))
     .getAllByRole("button")
@@ -188,7 +189,8 @@ it("keeps action, sizing and the evidence-validation objection distinct in the T
   expect(stanceButton).toHaveFocus();
   // G-8: the limitations are read in the header's source icon, not in a button on the page.
   const limitations = inspect(
-    region("Committee decision").getByRole("button", { name: /^Sources · \d+ gaps?$/ }),
+    within(screen.getByRole("region", { name: "Committee decision" })) // G-6
+      .getByRole("button", { name: /^Sources · \d+ gaps?$/ }),
   );
   // G-8: the four limitations are listed in the pane, each word for word.
   for (const text of [
@@ -201,21 +203,23 @@ it("keeps action, sizing and the evidence-validation objection distinct in the T
   await closePane();
 
   const findings = region("Findings");
-  // O-20: Key findings (lead-less) is drawn in full, so it has no summary to open
+  // C-S2-I3: lead-less sections are drawn in full; no summary to open and no <details> around their paragraphs.
   for (const heading of [
     "Contrary evidence and what would change the view",
     "Portfolio posture",
-    "Committee challenge",
     "Decision and greatest uncertainty",
   ]) {
-    // C-S2-I (O-20 extended): lead-less sections are drawn in full, so no summary to open.
-    expect(findings.queryByText(heading, { selector: "summary" })).toBeNull();
+    expect(findings.queryByText(heading, { selector: "summary" })).toBeNull(); // C-S2-I3
+    expect(findings.getByText(heading).closest("details")).toBeNull(); // C-S2-I3
   }
   expect(
     findings.getByText(
       /Final Sizing Posture: Requires More Work.*no supported inclusion, resizing or maintenance instruction/,
     ),
   ).toBeVisible();
+  expect(
+    findings.getByText(/Final Sizing Posture: Requires More Work/).closest("details"),
+  ).toBeNull(); // C-S2-I3
   expect(
     findings.getByText(
       /neither Starter Position nor Core Hold survives challenge.*No existing holding is presumed/,
@@ -302,9 +306,18 @@ it("traces the retrospective replay's challenge and watch rows, with other regis
 
 it("keeps the Northbridge synthetic handoff thin despite its sizing posture and dated events", async () => {
   renderPage(synthetic(), "2025-03-31");
-  expect(navLabels()).toEqual(ORDER);
+  // G-5: an unfilled slot has no navigator entry (its gap is counted on the source icon).
+  expect(navLabels()).toEqual([
+    "Bottom line",
+    "Challenged points",
+    "Findings",
+    "Portfolio limits",
+    "Decision and watch",
+    "Records",
+  ]); // G-5
   expect(screen.getByText("The synthetic issuer shows one observed item.")).toBeVisible();
-  expect(region("Committee stance").queryByText("Requires More Work")).toBeNull();
+  // G-6: the thin handoff fills no stance, so no stance card is drawn.
+  expect(screen.queryByRole("region", { name: "Committee stance" })).toBeNull(); // G-6
   const challenge = inspect(
     region("Challenged points").getByRole("button", { name: /sources.*gap/i }),
   );
@@ -388,7 +401,7 @@ The conclusion is limited.
 | Second | Second response | Second basis | Second contrary evidence | Second condition |
 `);
   renderPage(entry);
-  expect(navLabels()).toEqual(ORDER);
+  expect(navLabels()).toEqual(["Bottom line", "Challenged points", "Records"]); // G-5
   expect(region("Challenged points").queryByText(/First response|Second response/)).toBeNull();
 });
 

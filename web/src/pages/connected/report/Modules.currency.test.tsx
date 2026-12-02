@@ -8,6 +8,7 @@ import type { PublishedRun, Snapshot } from "../publishedReport";
 import type { ReportView } from "../reportView";
 import { cp1Entry } from "./leads/fixtures/load";
 import { Modules } from "./Modules";
+import { regionNamed } from "./regionQueries";
 
 afterEach(cleanup);
 
@@ -28,14 +29,21 @@ it("draws the CP-1 page's structured money units as $m, not USD millions or US$m
   } as PublishedRun;
   render(<Modules snapshot={{ chips: {} } as Snapshot} run={run} view={view} module="CP-1" />);
   // The basis line joins Currency and Unit.
-  const header = screen.getByRole("region", { name: "Financial foundation" });
+  const header = screen.getByRole("region", { name: "Financial foundation" }); // G-6
   expect(header.textContent).toContain("Fiscal year end September 30 · $m · US GAAP");
-  for (const name of ["Earnings and debt", "Cash conversion", "Debt stack", "Debt maturities"]) {
-    const figures = screen.getByRole("region", { name });
+  for (const name of [
+    "Earnings and debt",
+    "Cash conversion",
+    "Capital structure",
+    "Debt maturities",
+  ]) {
+    // G-13
+    const figures = regionNamed(name); // G-6
     expect(figures).toHaveTextContent("$m");
     expect(figures).not.toHaveTextContent(/USD millions|US\$m/);
   }
-  expect(screen.getByRole("region", { name: "Findings" })).toHaveTextContent(
+  expect(regionNamed("Findings")).toHaveTextContent(
+    // G-6
     "All money columns below are USD millions at the annual end.",
   );
 });

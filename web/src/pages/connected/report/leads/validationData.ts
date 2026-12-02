@@ -320,7 +320,7 @@ const SCOPE_SUFFIX = /\s+over the evaluated set\s*\.?$/i;
 /** Only the module's own status words get a mark; any other wording is drawn as written, neutral. */
 function shapeOf(status: string): Shape {
   const word = status.trim().toLowerCase();
-  if (word === "accepted" || word === "cleared") return "filled";
+  if (word === "accepted" || word === "cleared" || word === "passed") return "filled";
   if (word === "restricted") return "half";
   if (["blocked", "rejected", "refused", "fail", "failed"].includes(word)) return "slash";
   return "ring";
