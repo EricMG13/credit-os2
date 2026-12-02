@@ -6,7 +6,7 @@ import pytest
 from test_signal_fetch import Reply, Wire, run
 from test_signal_ingest import _big_rss
 
-from deploy_workflow.signal.fetch import Fetched
+from deploy_workflow.signal.fetch import Fetched, FetchRefused
 from deploy_workflow.signal.ingest import run_due
 from deploy_workflow.signal.store import last_check, open_db, propose_source, set_source_state
 
@@ -133,3 +133,44 @@ def test_quoted_and_ordinary_tags_are_still_kept(tag):
     wire = Wire(Reply(304))
     assert run(wire, etag=tag).etag == tag
     assert wire.requests[0][1]["If-None-Match"] == tag
+
+
+# --- Q36: list members are split outside double quotes ---------------------------------------
+
+COMMA_STAR_TAGS = ['"a,*b"', 'W/"x,*y"', '"a, *b", "c"']
+ALL_WILDCARDS = ["*", " * ", "W/*", *WILDCARDS]
+
+
+@pytest.mark.parametrize("tag", COMMA_STAR_TAGS)
+def test_a_star_after_a_comma_inside_quotes_is_a_tag_and_is_kept_and_sent(tag):
+    assert run(Wire(Reply(200, b"<rss/>", {"ETag": tag}))).etag == tag
+    wire = Wire(Reply(304))
+    assert run(wire, etag=tag).etag == tag
+    assert wire.requests[0][1]["If-None-Match"] == tag
+
+
+@pytest.mark.parametrize("wild", ALL_WILDCARDS)
+def test_every_wildcard_is_still_refused_on_receive_and_on_send(wild):
+    assert run(Wire(Reply(200, b"<rss/>", {"ETag": wild}))).etag is None
+    wire = Wire(Reply(200, b"<rss/>"))
+    run(wire, etag=wild)
+    assert "If-None-Match" not in wire.requests[0][1]
+
+
+def test_an_unbalanced_quote_makes_the_rest_one_member():
+    # the rest after the open quote is one member: it starts with a quote, so it is not a wildcard
+    assert run(Wire(Reply(200, b"<rss/>", {"ETag": '"a, *'}))).etag == '"a, *'
+    # a wildcard member before the open quote is still found
+    assert run(Wire(Reply(200, b"<rss/>", {"ETag": '*, "a'}))).etag is None
+
+
+def test_a_refused_fetch_records_the_pair_that_was_sent_not_the_stored_star(tmp_path):
+    db, sid = _seeded(tmp_path, "*", M)
+
+    def refuse(url, etag, modified):
+        raise FetchRefused("refused for the test")
+
+    run_due(db, NOW + timedelta(minutes=10), refuse)
+    check = last_check(db, sid)
+    assert check["ok"] == 0
+    assert (check["etag"], check["modified"]) == (None, M)

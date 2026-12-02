@@ -314,9 +314,26 @@ def _validator(response: ResponseLike, name: str) -> str | None:
     return None if name == "ETag" and _is_star(value) else value
 
 
+def _members(value: str) -> list[str]:
+    """Split a list of entity tags at commas outside double quotes.
+
+    An unbalanced quote leaves the rest of the value as one member.
+    """
+    members: list[str] = []
+    start, quoted = 0, False
+    for position, char in enumerate(value):
+        if char == '"':
+            quoted = not quoted
+        elif char == "," and not quoted:
+            members.append(value[start:position])
+            start = position + 1
+    members.append(value[start:])
+    return members
+
+
 def _is_star(value: str) -> bool:
-    """Whether any comma-separated part reads as the If-None-Match wildcard (RFC 9110 8.8.3)."""
-    return any(part.strip().removeprefix("W/").startswith("*") for part in value.split(","))
+    """Whether any list member reads as the If-None-Match wildcard (RFC 9110 8.8.3)."""
+    return any(member.strip().removeprefix("W/").startswith("*") for member in _members(value))
 
 
 def _ok_body(response: ResponseLike, budget: _Budget) -> bytes:
