@@ -9,7 +9,8 @@ Source of rules: `01-ruling-design-grill.md` (G-1 to G-31). Base text:
 copy already holds the lead-less prose amendment to §3.1 and the unsettled-rating amendment to
 §4; both stay. Each block below says where it goes and gives the exact text. Values marked
 **proposed** are not in any ruling; they are this document's defaults, for the owner to approve
-on the S1 and S3 mock-ups (O-19). Colours are token names; a hex appears only where `DESIGN.md`
+on the S1 and S3 mock-ups (O-19). O-19 is ruled for S1's theme values, S2's and S6's words and
+S5's rules (`01`); a marker that still stands is one that ruling does not name. Colours are token names; a hex appears only where `DESIGN.md`
 or the spec already has it.
 
 The spec as it stands is these blocks plus the last section, "Corrections at S0". §1.9 below is
@@ -85,7 +86,7 @@ Add:
 Append:
 
 > - Small text (14 px and under) is near-black: it uses `text-primary` or a new
->   `text-small-strong` token whose value S1 proposes and the owner approves (G-18). Nothing
+>   `text-small-strong` token whose value is S1's, approved as built (G-18; O-19, ruled). Nothing
 >   below 12 px.
 > - Row heights: report tables 40 px (32 px compact); Library rows 36 px (G-19); Coverage grid
 >   rows 32 px (G-24).
@@ -249,11 +250,12 @@ repeated here.
   (each `-fill` and `-ink`; names and roles are frozen in §1.9.1). Light ink values start from the
   existing hexes (better `#15803D`, worse `#C2410C`, limitation `#B45309`, note `#1D4ED8`, gap
   `#DC2626`); light fills start from `DESIGN.md`'s status fills where one exists (`#FEF2F2`,
-  `#FFF7ED`, `#E9EEF4`). Dark and Dim values: S1 proposes, the owner approves.
+  `#FFF7ED`, `#E9EEF4`). Dark and Dim values are S1's, approved as built and open
+  to change at the end-of-run Impeccable critique (O-19, ruled).
 - Every ink on its fill, and every text token on every surface, meets 4.5:1 in all three themes,
   checked by `web/src/styles/theme.test.ts`. Whether the 8 px dots must also meet 3:1 against the
   card (WCAG 1.4.11) is owner to decide.
-- Depth, **proposed**: Light `shadow-card` = `0 1px 2px rgb(0 0 0 / 0.04), 0 4px 12px rgb(0 0 0 / 0.05)`
+- Depth (S1's values, approved as built, O-19): Light `shadow-card` = `0 1px 2px rgb(0 0 0 / 0.04), 0 4px 12px rgb(0 0 0 / 0.05)`
   plus the hairline; a clickable card lifts 1 px with `shadow-card-hover` on hover (no lift under
   reduced motion). Dark and Dim: no shadow; a raised card uses `surface-raised`, one step lighter
   than `surface-card`.
@@ -795,7 +797,9 @@ with:
 
 > Period chips (§1.7.7); tiles; Margins and KPIs table (`Metric | FY23 | FY24 | Δ YoY`, the last
 > column a delta badge, no bar); earnings and debt (dumbbell; its right column the delta badge);
-> cash conversion waterfall (§3.2 item 4); debt stack; maturities. No Periods card.
+> cash conversion waterfall (§3.2 item 4); debt stack; maturities. No Periods card. Enterprise value, equity value and each class's share of EV are drawn here, where the module
+> writes them, each with the basis the module states (book or market value); until they are
+> written, their slots take the empty rule (§1.9.6) (O-9, ruled).
 
 **Earnings changes.** Prepend "Period chips (§1.7.7);" and replace "Results table with YoY" with
 "Results table with a delta badge column".
@@ -813,14 +817,14 @@ Forecast; it is under Evidence › Audit."
 > connector (Ownership, Guarantee, Payment rank; three distinct pastel roles, each with its
 > word; **proposed** `pastel-blue`, `pastel-violet` and `pastel-teal`, none of which means better
 > or worse). Right: the capital structure ladder, a stacked bar and a table `Class | Amount | Cum.
-> lev | % EV`, rows Cash (drawn negative), Secured, Unsecured, Subordinated, Net debt, Equity, EV.
-> EV, Equity and `% EV` are written by Financial foundation, each with the basis the module
-> states (book or market value); until they are written, those slots take the empty rule
-> (§1.9.6). Delivery adds no analysis: the page computes nothing, and no `AGENTS.md` exception
-> is made (O-9, ruled). Amounts and cumulative leverage are drawn as the module wrote them; the
-> page does not reconcile them. The card does not draw Evidence validation's support map
-> (`AGENTS.md`: text written for another module is drawn nowhere); it carries one link to that
-> module's "Map: support and contradiction".
+> lev`, rows Cash (drawn negative), Secured, Unsecured, Subordinated, Net debt. The card draws
+> only the figures Legal & covenants itself writes, as written; the page does not reconcile
+> them. EV, Equity and `% EV` are not drawn on this card: Financial foundation writes them and
+> they are drawn on Financial foundation's page, and the card carries one link to them
+> there. The card does not draw Evidence validation's support map either; it carries one link
+> to that module's "Map: support and contradiction" (`AGENTS.md`: text written for another
+> module is drawn nowhere). Delivery adds no analysis: the page computes nothing, and no
+> `AGENTS.md` exception is made (O-9, ruled).
 
 **Rates, FX & hedging** (new line, replacing it in "Their present leads on the fixed template"):
 
@@ -829,8 +833,9 @@ Forecast; it is under Evidence › Audit."
 > **proposed** text `–37.5% vs before hedges`; colour by §1.5, O-10). A shock whose
 > after-hedge figure is missing draws only its before bar, with the gap icon. Hedged and unhedged
 > split: one 100% bar, two pastel roles, each segment labelled with amount and share. Hedge terms:
-> an always-open table `Instrument | Covered | Rate/strike | Maturity` (a Notional column is
-> owner to decide, O-11). All-in cover and currency share are not drawn when not collected.
+> an always-open table `Instrument | Covered | Rate/strike | Maturity`, with the module-written
+> Notional column added (O-11, ruled). All-in cover and currency share are not drawn when not
+> collected.
 
 **Security selection.** Add before the comparables table:
 
@@ -883,7 +888,8 @@ Replace item 2 with: "2. The RV book (§6.2), labelled "RV book" with its read t
 > Sub-Sector, Sub-Group, Public/Private, Bloomberg, FIGI, Loan Type, Ranking, Rating, Size,
 > Margin, Maturity, Bid, Ask, Δ1D, Δ1W, Δ1M, Δ3M, Δ6M, Δ1YR, ΔYTD, Mid YTM, Mid 3Y DM, and the
 > optional `BICS_LEVEL_1_SECTOR_NAME` and `BICS_LEVEL_2_INDUSTRY_GROUP_NAME`. Which of them are
-> required, and how the second ("peers") layout is read, is owner to decide (O-13).
+> required is as S4 built. A tab in the second ("peers") layout is not read; it reads "peer
+> layout: not read" (O-13, ruled).
 >
 > `#N/A N/A`, `#N/A Field Not Applicable`, `#NAME?` and any other error token are not supplied,
 > never zero; the token is kept for the admin. A real `0` is zero.
@@ -896,8 +902,8 @@ Replace item 2 with: "2. The RV book (§6.2), labelled "RV book" with its read t
 > written. Where both are blank, L1/L2 come from the admin's tab mapping table. Where neither
 > gives a value, the issuer is "Unclassified". A BDP value outside the owner's BICS list is used
 > as written and listed for the admin. L3 = Sub-Sector. Sub-Group is kept for peer matching.
-> What an issuer the RV book does not hold shows as L3 (nothing, or the run's own catalogue
-> sector) is owner to decide (O-22).
+> For an issuer the RV book does not hold, L1 and L2 read "Unclassified" and L3 is the run's
+> own catalogue sector, labelled as the run's (O-22, ruled).
 >
 > The index-statistics block and the sector-average blocks are read by their own header rows
 > (the shapes in `tests/fixtures/market-data/index-statistics.csv` and
@@ -1222,9 +1228,27 @@ text; §1.9 is not changed):
   the approval in place of the hold. The rest of the composer and distribution text is as
   written. The two O-8 questions stay with the owner. The coordinator's C-O21 was withdrawn
   before the owner ruled.
-- **Not brought in.** Other ruled items whose text here still says "owner to decide" or
-  "**proposed**": O-11 (the Notional column), O-13 (the peers layout), O-22 (the run's own
-  sector) and the proposed values of O-19.
+- **§4 Legal & covenants, Structure card, and §4 Financial foundation (C-R2).** The Structure
+  card draws only the figures Legal & covenants writes: the ladder's table loses its `% EV`
+  column and its Equity and EV rows, and the card carries one link to those figures on
+  Financial foundation's page. Financial foundation's paragraph gains them: EV, equity and
+  each class's share of EV, each with its stated basis, under the empty rule until written.
+  §3.2 item 3 is unchanged (Financial foundation writes them).
+- **§4 Rates, FX & hedging (O-11).** The hedge terms table adds the module-written Notional
+  column. Its place among the columns is not ruled.
+- **§6.2 headers (O-13).** A tab in the peers layout is not read and reads "peer layout: not
+  read"; which headers are required is as S4 built.
+- **§6.2 sectors (O-22).** An issuer the RV book does not hold: L1 and L2 "Unclassified", L3
+  the run's own catalogue sector, labelled as the run's.
+- **Markers dropped under O-19** (S1's theme values and S6's words, approved as built): §1.4's
+  `text-small-strong` value; §1.8's `pastel-red-ink` `#C2410C` (spec only; the block above
+  never carried that sentence), Dark and Dim values, and Depth; §6.4's "N with no end date"
+  (spec only; it is quoted with its marker in the O-32 entry above, as first applied).
+- **Markers kept.** O-19 as ruled names S1's theme values, S2's and S6's words and S5's
+  rules. No marker on a size or on a word of S3's is dropped: §1.4's bento grid, §1.5's
+  `pastel-red-ink` for a negative figure, §1.7.1's dot, §1.7.2's badge size, §1.7.3's stroke,
+  §1.7.5's chip height, §1.7.7's chips, §4's structure-link roles, rank short forms,
+  hedge-benefit text and Clearance roles, and every marker inside §1.9, which is not edited.
 
 Not verified: 21st.dev component source code and props (the S1 to S7 pages were fetched on
 2026-12-01, `declared-inputs-21st.md`; none showed source code or props; the gauge page
@@ -1249,4 +1273,8 @@ coordinator's rulings file and not seen; no code or rendered page was checked ag
 text; that "secured leverage" is the measure G-19 and G-24 call "Senior lev"; the focus
 ring's 3:1 in any theme; in Light `pastel-blue-ink` and `action` are both `#1D4ED8` (§1.8), so
 what O-25 changes on a Light page was not looked at. For §8: the owner's words on O-21 were
-relayed by the lead coordinator and not seen; `AGENTS.md` was read at `248a3dc7c`.
+relayed by the lead coordinator and not seen; `AGENTS.md` was read at `248a3dc7c`. For C-R2 and
+the O-11, O-13, O-22 and O-19 sync: which capital-structure figures Legal & covenants itself
+writes was not read from its handoff or method; S4's build (the required headers, the
+peer-layout text) and S1's values were not read; which markers O-19 covers is this writer's
+reading of the ruling's three named groups.

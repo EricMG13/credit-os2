@@ -4,8 +4,8 @@ G-16, and "Rulings after S0".
 Revised again on 2026-12-02 by mx-architect (Fable 5.2): the coordinator rulings of
 2026-12-02 (C-O*, C-P*, C-S4-*, C-S2-*), made under the owner's `/goal`, and the same day
 their revision after a contradiction check (C-O9, C-O18, C-O25, C-S2-13, C-S2-18, C-P2 and
-C-S4-6 revised; C-O21 and C-P4 withdrawn), and the owner's ruling of that day on O-21 and the
-final PR's 800-line cap.
+C-S4-6 revised; C-O21 and C-P4 withdrawn), the owner's ruling of that day on O-21 and the
+final PR's 800-line cap, and the coordinator's rulings C-R1 to C-R9 on what the check left.
 
 # Design grill: tiles, changes, caveats, bento layouts, RV book market data, Library, Coverage and the Thesis composer
 
@@ -508,7 +508,10 @@ Found while writing (owner to decide):
   computes nothing. The Structure card does not draw Evidence validation's support map
   (`AGENTS.md`: text written for another module is drawn nowhere); it carries one link to that
   module's "Map: support and contradiction". Until the fields are written, the EV slots take
-  the empty rule (§1.9.6). The first form of C-O9, replaced: the card drew that support map
+  the empty rule (§1.9.6). Completed by C-R2 (coordinator, 2026-12-02): the Structure card
+  draws only Legal & covenants' own written figures; EV, equity and % of EV are drawn on
+  Financial foundation's page, where CP-1 writes them, and the card carries one link to them.
+  The first form of C-O9, replaced: the card drew that support map
   and S7 added no EV or equity field. The question was which
   "evidence support map" G-13 means (the build's only support map
   is Evidence validation's "Map: support and contradiction"; Legal & covenants draws "Legal
@@ -780,6 +783,30 @@ S2's report items:
 
 Lows: S7's open Lows, the §1.5 colour row (D-1b) and every other Low wait for the end batch.
 
+Rulings on the contradictions left after the revision (coordinator, 2026-12-02, under the
+owner's `/goal` as restated that day):
+
+- **C-R1 (G-13 and `AGENTS.md`).** `AGENTS.md` is project law and wins over a design ruling:
+  the Structure card links to Evidence validation's map and draws none. Closed.
+- **C-R2 (another module's figures on Legal & covenants).** The Structure card draws only
+  Legal & covenants' own written figures. EV, equity and % of EV are drawn on Financial
+  foundation's page, where CP-1 writes them; the card carries one link to them. No
+  `AGENTS.md` exception.
+- **C-R3 (C-S2-18 and G-4).** As scoped: G-4's "Read more" works per paragraph with a
+  `Lead:` line; C-S2-18 only says no finding is hidden when there are more than three. Closed.
+- **C-R4 (the Light hex).** Accepted: G-27 is met by token; Dark and Dim differ. Closed.
+- **C-R5 (Senior lev).** The house's senior leverage measure is secured leverage (senior
+  secured debt over EBITDA). The column reads it and is headed with the written name, so the
+  label does not claim more than the module wrote. Closed.
+- **C-R6 (G-25's "Excel and PDF").** The owner's later O-21 answer governs: Excel export only;
+  a PDF is the purpose report in the print dialog. G-25's text is read that way. Closed.
+- **C-R7 (the applied `AGENTS.md` wording).** Accepted as applied; the section below shows
+  both wordings. Closed.
+- **C-R8 (`02` and the spec on O-11, O-13, O-22 and O-19's markers).** Synced.
+- **C-R9 (the briefs).** Briefs stay unedited while sessions run. The landing log's D-2 row
+  tells every session that this record's rulings supersede its brief, and each session got
+  its rulings by message.
+
 ## The `AGENTS.md` change this needs (for the owner to approve)
 
 Three changes. The wording is the recording session's. `AGENTS.md` is 194 lines and
@@ -842,4 +869,7 @@ G-24 call "Senior lev"; the focus ring's 3:1 in any theme (S1's check, not run);
 period checks C-P2 names (the functions were found by name, not read); the briefs still
 carry the text these rulings change. For the owner's ruling on O-21 and the 800-line cap: the
 owner's words were relayed by the lead coordinator and not seen; `AGENTS.md` was read at
-`248a3dc7c` and holds the wording quoted.
+`248a3dc7c` and holds the wording quoted. For C-R1 to C-R9: the restated `/goal` was not seen;
+which capital-structure figures Legal & covenants itself writes; that secured leverage is
+the house's senior leverage measure (C-R5, as given); the landing log's D-2 row and the
+messages to sessions (C-R9) were not read.

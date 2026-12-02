@@ -153,7 +153,7 @@ text at full contrast; figures in the text face with tabular numerals, right-ali
 No Geist Mono for figures; mono stays for hashes and codes on Evidence.
 
 - Small text (14 px and under) is near-black: it uses `text-primary` or a new
-  `text-small-strong` token whose value S1 proposes and the owner approves (G-18). Nothing
+  `text-small-strong` token whose value is S1's, approved as built (G-18; O-19, ruled). Nothing
   below 12 px.
 - Row heights: report tables 40 px (32 px compact); Library rows 36 px (G-19); Coverage grid
   rows 32 px (G-24).
@@ -327,14 +327,15 @@ repeated here.
   (each `-fill` and `-ink`; names and roles are frozen in §1.9.1). Light ink values start from the
   existing hexes, one per ink as §1.9.1 aliases them: `pastel-green-ink` `#15803D` (better),
   `pastel-amber-ink` `#B45309` (limitation), `pastel-blue-ink` `#1D4ED8` (note), and one
-  `pastel-red-ink` for both worse and gap, **proposed** `#C2410C` (today's worse mark; today's
+  `pastel-red-ink` for both worse and gap, `#C2410C` (today's worse mark; today's
   gap red `#DC2626` is under 4.5:1 on `#FEF2F2` and on `surface-subtle`). Light fills start from
   `DESIGN.md`'s status fills where one exists (`#FEF2F2`, `#FFF7ED`, `#E9EEF4`). Dark and Dim
-  values: S1 proposes, the owner approves.
+  values are S1's, approved as built and open to change at the end-of-run Impeccable critique
+  (O-19, ruled).
 - Every ink on its fill, and every text token on every surface, meets 4.5:1 in all three themes,
   checked by `web/src/styles/theme.test.ts`. Whether the 8 px dots must also meet 3:1 against the
   card (WCAG 1.4.11) is owner to decide.
-- Depth, **proposed**: Light `shadow-card` = `0 1px 2px rgb(0 0 0 / 0.04), 0 4px 12px rgb(0 0 0 / 0.05)`
+- Depth (S1's values, approved as built, O-19): Light `shadow-card` = `0 1px 2px rgb(0 0 0 / 0.04), 0 4px 12px rgb(0 0 0 / 0.05)`
   plus the hairline; a clickable card lifts 1 px with `shadow-card-hover` on hover (no lift under
   reduced motion). Dark and Dim: no shadow; a raised card uses `surface-raised`, one step lighter
   than `surface-card`.
@@ -921,7 +922,9 @@ downside (amounts by §1.2: `–$5m`); forward path; dates to watch; one link "N
 FY24 | Δ YoY`, margins only, the last column a delta badge, no bar); earnings and debt (dumbbell;
 its right column the delta badge); cash conversion waterfall (§3.2 item 4: it starts from
 Adjusted EBITDA, or from Reported EBITDA, labelled as such, in a year with no Adjusted EBITDA);
-debt stack; maturities. No Periods card.
+debt stack; maturities. No Periods card. Enterprise value, equity value and each class's share of EV are drawn here, where the module
+writes them, each with the basis the module states (book or market value); until they are
+written, their slots take the empty rule (§1.9.6) (O-9, ruled).
 
 **Earnings changes.** Period chips (§1.7.7); Results table with a delta badge column; bridge
 waterfall. **Earnings quality.** Leverage
@@ -971,14 +974,14 @@ guarantors, top to bottom, entities as text (no white boxes), each link a pastel
 connector (Ownership, Guarantee, Payment rank; three distinct pastel roles, each with its
 word; **proposed** `pastel-blue`, `pastel-violet` and `pastel-teal`, none of which means better
 or worse). Right: the capital structure ladder, a stacked bar and a table `Class | Amount | Cum.
-lev | % EV`, rows Cash (drawn negative), Secured, Unsecured, Subordinated, Net debt, Equity, EV.
-EV, Equity and `% EV` are written by Financial foundation, each with the basis the module
-states (book or market value); until they are written, those slots take the empty rule
-(§1.9.6). Delivery adds no analysis: the page computes nothing, and no `AGENTS.md` exception
-is made (O-9, ruled). Amounts and cumulative leverage are drawn as the module wrote them; the
-page does not reconcile them. The card does not draw Evidence validation's support map
-(`AGENTS.md`: text written for another module is drawn nowhere); it carries one link to that
-module's "Map: support and contradiction".
+lev`, rows Cash (drawn negative), Secured, Unsecured, Subordinated, Net debt. The card draws
+only the figures Legal & covenants itself writes, as written; the page does not reconcile
+them. EV, Equity and `% EV` are not drawn on this card: Financial foundation writes them and
+they are drawn on Financial foundation's page, and the card carries one link to them
+there. The card does not draw Evidence validation's support map either; it carries one link
+to that module's "Map: support and contradiction" (`AGENTS.md`: text written for another
+module is drawn nowhere). Delivery adds no analysis: the page computes nothing, and no
+`AGENTS.md` exception is made (O-9, ruled).
 
 **Refinancing & LME.** Need by year (maturities against committed resources);
 paths grid (Feasibility across, Likelihood up, chips blue to red from consensual to coercive,
@@ -1008,8 +1011,9 @@ amount), with the change after hedges as a delta badge (`changeText` on the two 
 **proposed** text `–37.5% vs before hedges`; colour by §1.5, O-10). A shock whose
 after-hedge figure is missing draws only its before bar, with the gap icon. Hedged and unhedged
 split: one 100% bar, two pastel roles, each segment labelled with amount and share. Hedge terms:
-an always-open table `Instrument | Covered | Rate/strike | Maturity` (a Notional column is
-owner to decide, O-11). All-in cover and currency share are not drawn when not collected.
+an always-open table `Instrument | Covered | Rate/strike | Maturity`, with the module-written
+Notional column added (O-11, ruled). All-in cover and currency share are not drawn when not
+collected.
 
 **Evidence validation.** **Clearance card** (G-17), two cells. Left: the status as a status badge (§1.7.5; **proposed**
 roles Passed `pastel-green`, Restricted `pastel-amber`, Blocked `pastel-red`). Right: chips
@@ -1063,7 +1067,8 @@ case-insensitively after spaces are collapsed, and these forms are one header: `
 Sub-Sector, Sub-Group, Public/Private, Bloomberg, FIGI, Loan Type, Ranking, Rating, Size,
 Margin, Maturity, Bid, Ask, Δ1D, Δ1W, Δ1M, Δ3M, Δ6M, Δ1YR, ΔYTD, Mid YTM, Mid 3Y DM, and the
 optional `BICS_LEVEL_1_SECTOR_NAME` and `BICS_LEVEL_2_INDUSTRY_GROUP_NAME`. Which of them are
-required, and how the second ("peers") layout is read, is owner to decide (O-13).
+required is as S4 built. A tab in the second ("peers") layout is not read; it reads "peer
+layout: not read" (O-13, ruled).
 
 `#N/A N/A`, `#N/A Field Not Applicable`, `#NAME?` and any other error token are not supplied,
 never zero; the token is kept for the admin. A real `0` is zero. Values are drawn as the RV book
@@ -1078,8 +1083,8 @@ Sectors (G-20): L1 = `BICS_LEVEL_1_SECTOR_NAME`, L2 = `BICS_LEVEL_2_INDUSTRY_GRO
 written. Where both are blank, L1/L2 come from the admin's tab mapping table. Where neither
 gives a value, the issuer is "Unclassified". A BDP value outside the owner's BICS list is used
 as written and listed for the admin. L3 = Sub-Sector. Sub-Group is kept for peer matching.
-What an issuer the RV book does not hold shows as L3 (nothing, or the run's own catalogue
-sector) is owner to decide (O-22).
+For an issuer the RV book does not hold, L1 and L2 read "Unclassified" and L3 is the run's
+own catalogue sector, labelled as the run's (O-22, ruled).
 
 The index-statistics block and the sector-average blocks are read by their own header rows
 (the shapes in `tests/fixtures/market-data/index-statistics.csv` and
@@ -1157,8 +1162,8 @@ An issuer belongs through its Period table end date. Example: FY ending 2024-09-
 2024-09-30 are one group (FY, 2024 Q3); FY ending 2024-12-31 is another (FY, 2024 Q4); an LTM
 ending 2024-09-30 is not in the FY group. The control offers the groups newest first as
 `LTM · Q3-24 (7 issuers)`, opening on the newest group holding the most issuers. An issuer with
-no end date belongs to no group. Such issuers are one count in the top strip (§6.3; **proposed**
-words "N with no end date"), which opens a list naming each one; no paragraph is drawn (owner,
+no end date belongs to no group. Such issuers are one count in the top strip (§6.3; the
+words "N with no end date", approved as built, O-19), which opens a list naming each one; no paragraph is drawn (owner,
 2026-12-01). The header notes `ends Jul-24 to Sep-24` when months differ.
 
 ### 6.5 Computed, each labelled "computed" with its inputs (D-9, D-11, D-13, D-14)
