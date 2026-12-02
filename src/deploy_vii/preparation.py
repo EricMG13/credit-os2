@@ -65,12 +65,13 @@ _ELEMENT_BYTES = 384  # an element is 80-86 bytes flat, 289-332 unclosed and nes
 _ATTRIBUTES_BYTES = 256  # the attribute dict of an element that has any (184 bytes)
 _ATTRIBUTE_BYTES = 64  # one attribute beyond the dict (about 150 bytes each at 4 per element)
 _NAME_BYTES = 256  # a tag or attribute name new to a part: interned name plus its namespace copies
-_PIECE_BYTES = 16  # a text piece kept by the parser (about 9 bytes each measured)
+_PIECE_BYTES = 48  # a text piece kept by the parser (newline-split shapes measured to 0.89 of this)
 _ASCII_PART = 10  # bytes held per part byte when decoded: 19x worst case, 10x ASCII without `&#`
 _WIDE_PART = 14  # the same with a wide character or a character reference
 _NAMESPACE_BYTES = 128  # one `xmlns` declaration: a namespace table entry per element in scope
 _CONTRACT_BYTES = 1_280  # a Span or Coverage is 1,072 bytes plus strings plus about 80 bytes
 _MEMBER_BYTES = 640  # a ZipInfo is about 580 bytes plus its name
+_CELL_TAG = re.compile(rb"<c[\s>/]")
 _DECLARATION = re.compile(rb"\A(?:\xef\xbb\xbf)?<\?xml[^>]*?\sencoding\s*=\s*[\"']([^\"']*)")
 _DECLARATIONS = re.compile(rb"<!(?:DOCTYPE|ENTITY)", re.IGNORECASE)
 _LONG_NAMESPACE = re.compile(
@@ -405,6 +406,13 @@ def _pdf_pages(pages: list[PageObject], ocr: _Ocr) -> Extraction:
     )
 
 
+def _cell_message(counted: int) -> str:
+    return (
+        f"Workbook cell count exceeds extraction limit: {counted:,} cells counted,"
+        f" limit {MAX_CELLS:,}"
+    )
+
+
 class WorkbookBudget:
     """What one upload has used of the memory budget (`MAX_WORK_BYTES`, in bytes) and of the cell,
     text and format-count caps. Every allocation is charged here before it is made, by measured
@@ -416,10 +424,13 @@ class WorkbookBudget:
         self.characters = 0
         self.elements = 0
         self.attributes = 0
+        self.tags = 0
 
     def charge(self, size: int) -> None:
         """Add `size` bytes, or refuse when that would pass the limit."""
         if self.used + size > MAX_WORK_BYTES:
+            if self.tags > MAX_CELLS:  # a book over the cell cap is refused for its cells
+                raise ValueError(_cell_message(self.tags))
             raise ValueError("Workbook exceeds the extraction memory limit")
         self.used += size
 
@@ -436,13 +447,25 @@ class WorkbookBudget:
             + _NAMESPACE_BYTES * data.count(b"xmlns")
         )
 
+    def sheet(self, data: bytes) -> None:
+        """Count a worksheet's `<c` start tags from its bytes, before it is parsed. Past the cell
+        cap, the memory refusal that a book's long cells would reach first is the cell count's."""
+        self.tags += sum(1 for _ in _CELL_TAG.finditer(data))
+
+    def chunk(self, data: bytes) -> None:
+        """Charge the elements and attributes a chunk will make, counted on its bytes, before it
+        is fed: expat may build many chunks' elements at once after one large token."""
+        starts = data.count(b"<") - data.count(b"</") - data.count(b"<!") - data.count(b"<?")
+        attributes = data.count(b"=")
+        self.charge(
+            _ELEMENT_BYTES * starts
+            + _ATTRIBUTES_BYTES * min(starts, attributes)
+            + _ATTRIBUTE_BYTES * attributes
+        )
+
     def start(self, element: ET.Element, names: set[str]) -> None:
-        """Charge an element the parser has just built; `names` are the part's names so far."""
-        self.charge(_ELEMENT_BYTES)
-        keys = element.keys()
-        if keys:
-            self.charge(_ATTRIBUTES_BYTES + _ATTRIBUTE_BYTES * len(keys))
-        for name in (element.tag, *keys):
+        """Charge the names an element the parser has built adds; `names` are the part's so far."""
+        for name in (element.tag, *element.keys()):
             if name not in names:
                 names.add(name)
                 self.charge(_NAME_BYTES + 2 * sys.getsizeof(name))
@@ -462,10 +485,7 @@ class WorkbookBudget:
         self.cells += 1
         self.characters += characters
         if self.cells > MAX_CELLS:
-            raise ValueError(
-                f"Workbook cell count exceeds extraction limit: {self.cells:,} cells counted,"
-                f" limit {MAX_CELLS:,}"
-            )
+            raise ValueError(_cell_message(self.cells))
         if self.characters > MAX_TEXT_CHARS:
             raise ValueError("Workbook text exceeds extraction limit")
 
@@ -495,18 +515,23 @@ def _started(
     return first
 
 
-def xml_part(archive: ZipFile, path: str, budget: WorkbookBudget) -> ET.Element:
+def xml_part(
+    archive: ZipFile, path: str, budget: WorkbookBudget, *, worksheet: bool = False
+) -> ET.Element:
     """One part's root element, charged to `budget` before it is read, before it is parsed and
-    as each chunk is parsed."""
+    before each chunk is fed; a worksheet's cell tags are counted first."""
     budget.charge(2 * archive.getinfo(path).file_size)
     data = archive.read(path)
     _check_part(data)
+    if worksheet:
+        budget.sheet(data)
     budget.part(data)
     parser: ET.XMLPullParser[ET.Element] = ET.XMLPullParser(events=("start",))
     names: set[str] = set()
     root: ET.Element | None = None
     view = memoryview(data)
     for offset in range(0, len(view), _CHUNK):
+        budget.chunk(data[offset : offset + _CHUNK])
         parser.feed(view[offset : offset + _CHUNK])
         found = _started(parser, budget, names)
         root = root if root is not None else found
@@ -607,7 +632,16 @@ def _shared_strings(root: ET.Element, budget: WorkbookBudget) -> list[str]:
     return strings
 
 
-def xlsx_content(raw: bytes, budget: WorkbookBudget | None = None) -> Extraction:  # noqa: C901, PLR0912, PLR0915 - pre-existing (C901 21, 21 branches, 72 statements at base)
+def xlsx_content(raw: bytes, budget: WorkbookBudget | None = None) -> Extraction:
+    """Read OOXML lexemes. A part that is not well-formed is a `ValueError`, as callers' refusal
+    handlers catch that. The ParseError (line and column only, no path) stays as `__cause__`."""
+    try:
+        return _xlsx_content(raw, budget)
+    except ET.ParseError as error:
+        raise ValueError("Workbook part could not be parsed") from error
+
+
+def _xlsx_content(raw: bytes, budget: WorkbookBudget | None) -> Extraction:  # noqa: C901, PLR0912, PLR0915 - pre-existing (C901 21, 21 branches, 72 statements at base)
     """Read OOXML lexemes, never calculate formulas, execute macros or follow links."""
     if raw.count(b"PK\x01\x02") > MAX_MEMBERS:
         raise ValueError("Workbook member count exceeds extraction limit")
@@ -677,7 +711,7 @@ def xlsx_content(raw: bytes, budget: WorkbookBudget | None = None) -> Extraction
             if path in paths:
                 raise ValueError("Worksheet part is referenced more than once")
             paths.add(path)
-            tree = xml_part(archive, path, budget)
+            tree = xml_part(archive, path, budget, worksheet=True)
             hidden_sheet = sheet.get("state", "visible") != "visible"
             hidden_columns = _hidden_columns(tree.findall("s:cols/s:col", NS))
             before = len(spans)
