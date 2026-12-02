@@ -16,10 +16,21 @@ const tablesUnder = (entry: OutputEntry, headings: readonly string[]) =>
     .flatMap((section) => section.blocks)
     .filter((block): block is Table => block.type === "table");
 
+/** A map row the chain could not draw: the cells it states (null where not stated) and why. */
+export type SkippedLink = {
+  from: string | null;
+  to: string | null;
+  word: string | null;
+  reason: string;
+  line: number;
+};
+
 /**
  * The entity chain of Legal & covenants: entities in first-seen order and each edge as written
- * (legal-entity map first, then intercreditor map). Null when neither map is in the handoff. (Unlike
- * the other readers it reads each of the two maps; it does not treat a repeated map as absent.)
+ * (legal-entity map first, then intercreditor map), and each row it could not draw with its reason
+ * (a stated gap cell keeps the module's words; an empty cell reads "not stated"). Null when neither
+ * map holds a row. (Unlike the other readers it reads each of the two maps; it does not treat a
+ * repeated map as absent.)
  */
 export function entityChain(entry: OutputEntry) {
   const tables = tablesUnder(entry, MAPS).filter((table) =>
@@ -27,19 +38,32 @@ export function entityChain(entry: OutputEntry) {
   );
   const entities: string[] = [];
   const links: EntityLink[] = [];
+  const skipped: SkippedLink[] = [];
   for (const table of tables) {
     const [from, edge, to] = ["From", "Edge type", "To"].map((name) => table.headers.indexOf(name));
     for (const row of table.rows) {
-      const start = (row.cells[from ?? -1] ?? "").trim();
-      const end = (row.cells[to ?? -1] ?? "").trim();
-      const word = (row.cells[edge ?? -1] ?? "").trim();
-      const stated = [from, edge, to].every((at) => said(row.cells[at ?? -1]).kind === "text");
-      if (!stated || !start || !end || !word) continue;
-      for (const name of [start, end]) if (!entities.includes(name)) entities.push(name);
-      links.push({ from: start, to: end, word, line: row.line });
+      const readings = [from, edge, to].map((at) => said(row.cells[at ?? -1]));
+      const [start, word, end] = [from, edge, to].map((at, index) =>
+        readings[index]?.kind === "text" ? (row.cells[at ?? -1] ?? "").trim() : null,
+      );
+      if (start && word && end) {
+        for (const name of [start, end]) if (!entities.includes(name)) entities.push(name);
+        links.push({ from: start, to: end, word, line: row.line });
+        continue;
+      }
+      const reason =
+        readings.flatMap((reading) => (reading.kind === "gap" ? [reading.reason] : []))[0] ||
+        "not stated";
+      skipped.push({
+        from: start ?? null,
+        to: end ?? null,
+        word: word ?? null,
+        reason,
+        line: row.line,
+      });
     }
   }
-  return links.length === 0 ? null : { entities, links };
+  return links.length === 0 && skipped.length === 0 ? null : { entities, links, skipped };
 }
 
 /** A figure the ladder marks by role. `amount` is the written cell; null with `gap` when stated absent. */

@@ -106,3 +106,19 @@ it("skips a map row whose end or edge type is a stated gap", () => {
   expect(chain?.entities).toEqual(["Synthetic A", "Synthetic B"]);
   expect(chain?.links).toHaveLength(2);
 });
+
+it("returns each skipped map row with its reason, never dropping it silently (M2)", () => {
+  const entry = handoff("CP-4", "CP-4.md");
+  tableUnder(entry, "Map: legal entities").rows.push({
+    line: 900,
+    cells: ["Synthetic A", "link", "Payment rank", "Not supplied: x", "p"],
+  });
+  const chain = entityChain(entry);
+  expect(chain?.skipped).toEqual([
+    { from: "Synthetic A", to: null, word: "Payment rank", reason: "x", line: 900 },
+  ]);
+});
+
+it("has no skipped rows when every map row is stated", () => {
+  expect(entityChain(handoff("CP-4", "CP-4.md"))?.skipped).toEqual([]);
+});
