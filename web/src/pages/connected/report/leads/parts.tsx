@@ -1140,7 +1140,8 @@ function focusRow(id: string) {
 
 /**
  * A ready lane: from three placed events, the Calendar's horizontal event axis above the numbered
- * list (scrolling sideways when the tile is narrower than 720px), each mark pointing at its row;
+ * list (its plot follows the tile's width, `minPlotPx={0}`, with no sideways scroll), each mark
+ * pointing at its row;
  * otherwise the list only.
  */
 function LaneFigure({
