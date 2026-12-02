@@ -28,7 +28,10 @@ const COMMITTED = "cp-3c/refinancing-need/committed-resources"; // direction.ts:
 
 /** The real deltaOf over a two-period fixture (as model.test.ts builds one); the figures are written, not computed. */
 function delta(field: string, label: string, unit: string, prior: string, current: string): Delta {
-  const data = build(["a"], [fact("a", field, prior, unit, "FY2023", null), fact("a", field, current, unit, "FY2024")]);
+  const data = build(
+    ["a"],
+    [fact("a", field, prior, unit, "FY2023", null), fact("a", field, current, unit, "FY2024")],
+  );
   const group = groupOf(data.periodGroups, null);
   const row = group ? rowsOf(data, group)[0] : undefined;
   if (!row) throw new Error("the fixture lacks its row");
@@ -64,9 +67,12 @@ describe("C-D5-2: a mapped field takes tone()'s tone for its key", () => {
     [EBITDA_TYPED, "EBITDA adjusted", "US$m", "200", "180", "adjusted_ebitda", "worse"],
     [EBITDA_TYPED, "EBITDA adjusted", "US$m", "180", "200", "adjusted_ebitda", "better"],
   ];
-  it.each(cases)("%s %s to %s gives the tone tone(%s) gives", (id, label, unit, prior, current, _key, expected) => {
-    expect(deltaTone(id, delta(id, label, unit, prior, current))).toBe(expected);
-  });
+  it.each(cases)(
+    "%s %s to %s gives the tone tone(%s) gives",
+    (id, label, unit, prior, current, _key, expected) => {
+      expect(deltaTone(id, delta(id, label, unit, prior, current))).toBe(expected);
+    },
+  );
 });
 
 describe("C-D5-2 kind 2 (pinned): net leverage with a non-positive endpoint is none", () => {
@@ -80,33 +86,45 @@ describe("C-D5-2 kind 2 (pinned): net leverage with a non-positive endpoint is n
 describe("C-D5-2 kind 3 (pinned): a negative interest cover is none", () => {
   // signal.ts:157-160: a cover key needs both endpoints >= 0.
   it("-0.50 to -1.00 gives none", () => {
-    expect(deltaTone(COVER_TYPED, delta(COVER_TYPED, "interest cover", "x", "-0.50", "-1.00"))).toBe("none");
+    expect(
+      deltaTone(COVER_TYPED, delta(COVER_TYPED, "interest cover", "x", "-0.50", "-1.00")),
+    ).toBe("none");
   });
 });
 
 describe("C-D5-2: a field tone() does not know is none", () => {
   // No key for these in lowerIsBetter / higherIsBetter (signal.ts:76-86), so signal.ts:151-152 gives "none".
   it("CP-3C committed resources 10 to 20", () => {
-    expect(deltaTone(COMMITTED, delta(COMMITTED, "committed resources", "US$m", "10", "20"))).toBe("none");
+    expect(deltaTone(COMMITTED, delta(COMMITTED, "committed resources", "US$m", "10", "20"))).toBe(
+      "none",
+    );
   });
   it("CP-4 tightest test headroom 5 to 10", () => {
-    expect(deltaTone(HEADROOM, delta(HEADROOM, "tightest test headroom", "x", "5", "10"))).toBe("none");
+    expect(deltaTone(HEADROOM, delta(HEADROOM, "tightest test headroom", "x", "5", "10"))).toBe(
+      "none",
+    );
   });
   it("CP-2H notches to next trigger 1 to 2", () => {
-    expect(deltaTone(NOTCHES, delta(NOTCHES, "notches to next trigger", "notches", "1", "2"))).toBe("none");
+    expect(deltaTone(NOTCHES, delta(NOTCHES, "notches to next trigger", "notches", "1", "2"))).toBe(
+      "none",
+    );
   });
 });
 
 describe("C-D5-2 L1 (B1a review): a written + on the prior does not turn the badge grey", () => {
   // tone("net_leverage", "-0.75", "2.25", "+3.00"): the prior is positive, so signal.ts:163 gives "better" (lower is better).
   it("net leverage +3.00 to 2.25 gives better", () => {
-    expect(deltaTone(NET_TYPED, delta(NET_TYPED, "net leverage", "x", "+3.00", "2.25"))).toBe("better");
+    expect(deltaTone(NET_TYPED, delta(NET_TYPED, "net leverage", "x", "+3.00", "2.25"))).toBe(
+      "better",
+    );
   });
 });
 
 describe("C-D5-2: no change is flat for a mapped field", () => {
   // signal.ts:162: a zero change with positive endpoints is "flat".
   it("net leverage 2.00 to 2.00 gives flat", () => {
-    expect(deltaTone(NET_TYPED, delta(NET_TYPED, "net leverage", "x", "2.00", "2.00"))).toBe("flat");
+    expect(deltaTone(NET_TYPED, delta(NET_TYPED, "net leverage", "x", "2.00", "2.00"))).toBe(
+      "flat",
+    );
   });
 });

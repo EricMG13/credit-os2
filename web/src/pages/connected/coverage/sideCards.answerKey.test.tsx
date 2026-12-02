@@ -49,7 +49,9 @@ const scatterData = (unitOfP5 = "x"): Reply =>
     SCATTER_KEYS,
     SCATTER_KEYS.map((key, at) => fact(key, NET, String(at + 1), key === "p5" ? unitOfP5 : "x")),
     {
-      instruments: SCATTER_KEYS.map((key, at) => instrument(key, at + 1, { dm: { text: DM[at] ?? "", unit: "bps" } })),
+      instruments: SCATTER_KEYS.map((key, at) =>
+        instrument(key, at + 1, { dm: { text: DM[at] ?? "", unit: "bps" } }),
+      ),
     },
   );
 const PARALLEL = "5 issuers across 2 measures: Net lev, 3Y DM. The table view lists every figure."; // ParallelCoordinates.tsx:126-128
@@ -71,19 +73,24 @@ describe("K2-7: the scatter body, with its depth", () => {
     expect(screen.getByRole("heading", { name: "Measures side by side" })).toBeTruthy();
   });
 
-  it.each(["compact", "detailed"] as const)("%s: the fitted line is labelled computed with R2 0.81 and the point 100bps below", (depth) => {
-    const data = scatterData();
-    render(<ScatterView data={data} rows={rowsFor(data).rows} depth={depth} />);
-    fireEvent.click(screen.getByRole("checkbox", { name: "Fitted line" }));
-    const label = screen.getByText(/fitted line, computed/).parentElement?.textContent ?? "";
-    expect(label).toContain("R² 0.81");
-    expect(label).toContain("5 issuers");
-    expect(screen.getByLabelText(/Issuer P3 ·.*100bps below line/)).toBeTruthy();
-  });
+  it.each(["compact", "detailed"] as const)(
+    "%s: the fitted line is labelled computed with R2 0.81 and the point 100bps below",
+    (depth) => {
+      const data = scatterData();
+      render(<ScatterView data={data} rows={rowsFor(data).rows} depth={depth} />);
+      fireEvent.click(screen.getByRole("checkbox", { name: "Fitted line" }));
+      const label = screen.getByText(/fitted line, computed/).parentElement?.textContent ?? "";
+      expect(label).toContain("R² 0.81");
+      expect(label).toContain("5 issuers");
+      expect(screen.getByLabelText(/Issuer P3 ·.*100bps below line/)).toBeTruthy();
+    },
+  );
 
   it("is a body: no card frame of R16 and no region named Scatter", () => {
     const data = scatterData();
-    const { container } = render(<ScatterView data={data} rows={rowsFor(data).rows} depth="detailed" />);
+    const { container } = render(
+      <ScatterView data={data} rows={rowsFor(data).rows} depth="detailed" />,
+    );
     expect(container.querySelector(".cs-cov-card")).toBeNull();
     expect(screen.queryByRole("region", { name: "Scatter" })).toBeNull();
     noWords(container);
@@ -91,7 +98,9 @@ describe("K2-7: the scatter body, with its depth", () => {
 
   it("the selected issuer's line is the one drawn on top (selected = its key)", () => {
     const data = scatterData();
-    const { container } = render(<ScatterView data={data} rows={rowsFor(data).rows} depth="detailed" selected="p2" />);
+    const { container } = render(
+      <ScatterView data={data} rows={rowsFor(data).rows} depth="detailed" selected="p2" />,
+    );
     const paths = [...container.querySelectorAll("path[data-issuer]")];
     expect(paths).toHaveLength(5);
     expect(paths[paths.length - 1]?.getAttribute("data-issuer")).toBe("p2");
@@ -111,7 +120,9 @@ describe("K2-8: a figure in another unit is not plotted on the parallel axes (R1
       .find((item) => within(item).queryByRole("rowheader", { name: "Issuer P5" }) !== null);
     if (!row) throw new Error("no row for Issuer P5");
     const cells = within(row).getAllByRole("cell");
-    expect(table.querySelectorAll("th[scope='col'], [role='columnheader']")[1]?.textContent).toBe("Net lev");
+    expect(table.querySelectorAll("th[scope='col'], [role='columnheader']")[1]?.textContent).toBe(
+      "Net lev",
+    );
     expect(cells[0]).toHaveTextContent(/^–$/);
     // Its 3Y DM is written.
     expect(cells[1]).toHaveTextContent("500bps");
@@ -130,10 +141,14 @@ describe("K2-9: the readers the page's empty rule uses", () => {
   });
 
   it("an instrument with no figure, or none at 3 to 5 years, is not a market figure", () => {
-    const noFigure = build(["a"], [fact("a", NET, "4.00", "x")], { instruments: [instrument("a", 1)] });
+    const noFigure = build(["a"], [fact("a", NET, "4.00", "x")], {
+      instruments: [instrument("a", 1)],
+    });
     expect(scatterHasFigures(noFigure, rowsFor(noFigure).rows)).toBe(false);
     const longDated = build(["a"], [fact("a", NET, "4.00", "x")], {
-      instruments: [instrument("a", 1, { tenor: "over 5 years", dm: { text: "100", unit: "bps" } })],
+      instruments: [
+        instrument("a", 1, { tenor: "over 5 years", dm: { text: "100", unit: "bps" } }),
+      ],
     });
     expect(scatterHasFigures(longDated, rowsFor(longDated).rows)).toBe(false);
   });
@@ -149,7 +164,6 @@ describe("K2-9: the readers the page's empty rule uses", () => {
     expect(trendHasFigures(data, rowsFor(data).rows)).toBe(false);
   });
 });
-
 
 /** Each segment's x values, sorted by first x: a polyline's points, or a path's d split at every M (absolute M/L). */
 function chartSegments(chart: Element): number[][] {
@@ -173,18 +187,25 @@ describe("K2-10: Quartiles and peers", () => {
     const { group, rows } = rowsFor(data);
     const row = rows[0];
     if (!row) throw new Error("no row");
-    return render(<SidePanel data={data} group={group} rows={rows} row={row} onClose={onClose} depth={depth} />);
+    return render(
+      <SidePanel data={data} group={group} rows={rows} row={row} onClose={onClose} depth={depth} />,
+    );
   };
 
   it("compact: heading, the fewer-than-three words, the two sections, the report link and Close", () => {
     const { container } = panel(one(), "compact");
     const heading = screen.getByRole("heading", { level: 3, name: "Issuer A" });
     expect(within(heading).getByRole("link")).toHaveAttribute("href", "/report/a-folder");
-    expect(container.textContent).toContain("Fewer than three issuers have a figure; no quartiles.");
+    expect(container.textContent).toContain(
+      "Fewer than three issuers have a figure; no quartiles.",
+    );
     expect(container.querySelector(".cs-cov-quartile")).toBeNull();
     expect(screen.getByRole("region", { name: "Figures against the group" })).toBeTruthy();
     expect(screen.getByRole("region", { name: "Nearest peers" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Open report" })).toHaveAttribute("href", "/report/a-folder");
+    expect(screen.getByRole("link", { name: "Open report" })).toHaveAttribute(
+      "href",
+      "/report/a-folder",
+    );
     expect(screen.getByRole("button", { name: "Close panel" })).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Ratings" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Latest stories" })).toBeNull();
@@ -295,7 +316,9 @@ describe("K2-11: no drawer at any width (G-24)", () => {
       stubWidth(narrow);
       const onClose = vi.fn();
       render(<Page onClose={onClose} />);
-      expect(document.activeElement).toBe(screen.getByRole("heading", { level: 3, name: "Issuer A" }));
+      expect(document.activeElement).toBe(
+        screen.getByRole("heading", { level: 3, name: "Issuer A" }),
+      );
       act(() => {
         fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
       });
@@ -319,7 +342,9 @@ describe("K2-12: the trend body", () => {
 
   it("compact holds the Trend table inside a Table view disclosure", () => {
     const data = series();
-    const { container } = render(<TrendView data={data} rows={rowsFor(data).rows} depth="compact" />);
+    const { container } = render(
+      <TrendView data={data} rows={rowsFor(data).rows} depth="compact" />,
+    );
     const region = screen.getByRole("region", { name: "Trend table", hidden: true });
     const details = region.closest("details");
     expect(details).not.toBeNull();
@@ -346,7 +371,9 @@ describe("K2-12: the trend body", () => {
         fact("a", NET, "4.00", "x", "LTM Dec-24"),
       ],
     );
-    const { container } = render(<TrendView data={data} rows={rowsFor(data).rows} depth="compact" />);
+    const { container } = render(
+      <TrendView data={data} rows={rowsFor(data).rows} depth="compact" />,
+    );
     const [chart] = container.querySelectorAll('svg[role="img"]');
     if (!chart) throw new Error("no chart");
     expect(chart.querySelectorAll("circle")).toHaveLength(4);
@@ -361,7 +388,9 @@ describe("K2-12: the trend body", () => {
 
   it("one kind keeps one line", () => {
     const data = series();
-    const { container } = render(<TrendView data={data} rows={rowsFor(data).rows} depth="compact" />);
+    const { container } = render(
+      <TrendView data={data} rows={rowsFor(data).rows} depth="compact" />,
+    );
     const [chart] = container.querySelectorAll('svg[role="img"]');
     if (!chart) throw new Error("no chart");
     const segments = chartSegments(chart);
@@ -374,10 +403,15 @@ describe("H2: one trace button per figure card, named by its state and described
   // The titles are the cards' own (layoutModel.ts:6, :10) and the figure's (plan 3.4).
   it("the scatter card holds one for the scatter; detailed also one for the parallel figure", () => {
     const data = scatterData();
-    const { rerender } = render(<ScatterView data={data} rows={rowsFor(data).rows} depth="compact" />);
+    const { rerender } = render(
+      <ScatterView data={data} rows={rowsFor(data).rows} depth="compact" />,
+    );
     expect(traceButtons().map((item) => item.title)).toEqual(["Scatter against DM"]);
     rerender(<ScatterView data={data} rows={rowsFor(data).rows} depth="detailed" />);
-    expect(traceButtons().map((item) => item.title)).toEqual(["Scatter against DM", "Measures side by side"]);
+    expect(traceButtons().map((item) => item.title)).toEqual([
+      "Scatter against DM",
+      "Measures side by side",
+    ]);
     for (const { button } of traceButtons()) {
       // Every plotted issuer's figure and its market figure: at least one reference per issuer.
       expect(button).toHaveAccessibleName("Sources · 10 references");
@@ -416,7 +450,12 @@ describe("H2: one trace button per figure card, named by its state and described
 
 describe("H3: figureTrace cites what a figure plots, nothing more, nothing invented", () => {
   const written = fact("p1", NET, "3.20", "x"); // output "o", sha "c" x 64, line 1 (replyFixture.ts:21-22)
-  const gap = { ...fact("p2", NET, "–", "x", "FY2023"), gap: true, at: null, reason: "not disclosed" };
+  const gap = {
+    ...fact("p2", NET, "–", "x", "FY2023"),
+    gap: true,
+    at: null,
+    reason: "not disclosed",
+  };
   const dm = instrument("p1", 1, { dm: { text: "100", unit: "bps" } });
 
   it("cites a written figure with its file, quote and hash as written", () => {
@@ -448,7 +487,12 @@ describe("H3: figureTrace cites what a figure plots, nothing more, nothing inven
     const trace = figureTrace("Scatter against DM", [], [dm]);
     expect(trace.citations).toHaveLength(1);
     const [citation] = trace.citations ?? [];
-    expect(citation).toMatchObject({ file: "market data", pages: null, quote: "100", sha256: null });
+    expect(citation).toMatchObject({
+      file: "market data",
+      pages: null,
+      quote: "100",
+      sha256: null,
+    });
     expect(citation?.label).toContain("p1 1");
     expect(citation?.reason).toMatch(/^market read/);
   });

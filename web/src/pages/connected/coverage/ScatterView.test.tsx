@@ -11,7 +11,11 @@ const dataOf = (unitOfLast = "x"): Reply =>
   build(
     keys,
     keys.map((key, at) => fact(key, NET, String(at + 2), at === 3 ? unitOfLast : "x")),
-    { instruments: keys.map((key, at) => instrument(key, 1, { dm: { text: String(150 + at * 50), unit: "bps" } })) },
+    {
+      instruments: keys.map((key, at) =>
+        instrument(key, 1, { dm: { text: String(150 + at * 50), unit: "bps" } }),
+      ),
+    },
   );
 const rowsOfData = (data: Reply) => {
   const group = groupOf(data.periodGroups, null);
@@ -31,7 +35,9 @@ describe("ScatterView depth and figures", () => {
     const data = dataOf();
     render(<ScatterView data={data} rows={rowsOfData(data)} depth="detailed" />);
     const figure = screen.getByRole("figure", { name: "Measures side by side" });
-    expect(within(figure).getByRole("img", { name: /^4 issuers across 2 measures: Net lev, 3Y DM/ })).toBeTruthy();
+    expect(
+      within(figure).getByRole("img", { name: /^4 issuers across 2 measures: Net lev, 3Y DM/ }),
+    ).toBeTruthy();
     expect(within(figure).getByRole("button", { name: "Sources · 8 references" })).toHaveAttribute(
       "aria-description",
       "Measures side by side",
@@ -66,7 +72,11 @@ describe("ScatterView depth and figures", () => {
     const data = build(
       five,
       five.map((key, at) => fact(key, NET, String(at + 1), "x")),
-      { instruments: five.map((key, at) => instrument(key, 1, { dm: { text: String([100, 300, 200, 400, 500][at]), unit: "bps" } })) },
+      {
+        instruments: five.map((key, at) =>
+          instrument(key, 1, { dm: { text: String([100, 300, 200, 400, 500][at]), unit: "bps" } }),
+        ),
+      },
     );
     render(<ScatterView data={data} rows={rowsOfData(data)} />);
     fireEvent.click(screen.getByRole("checkbox", { name: "Fitted line" }));

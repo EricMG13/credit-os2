@@ -1,5 +1,5 @@
 dist/
-coverage/
+/coverage/
 node_modules/
 package-lock.json
 src/pages/connected/report/leads/fixtures/*.md

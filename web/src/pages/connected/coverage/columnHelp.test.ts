@@ -24,9 +24,15 @@ describe("columnHelp", () => {
   });
 
   it("explains liquidity, the rating, the DM marks and a change", () => {
-    expect(columnHelp(column("liquidity"), data.market)).toContain("cash + undrawn committed facilities");
-    expect(columnHelp(column("rating"), data.market)).toBe("c = computed: the composite of the agency ratings.");
-    expect(columnHelp(column("mkt:dm"), data.market)).toContain("same seniority, tenor, rating bucket and currency");
+    expect(columnHelp(column("liquidity"), data.market)).toContain(
+      "cash + undrawn committed facilities",
+    );
+    expect(columnHelp(column("rating"), data.market)).toBe(
+      "c = computed: the composite of the agency ratings.",
+    );
+    expect(columnHelp(column("mkt:dm"), data.market)).toContain(
+      "same seniority, tenor, rating bucket and currency",
+    );
     expect(columnHelp(column(`delta:${REVENUE}`), data.market)).toContain("Money shows growth");
   });
 
@@ -37,8 +43,14 @@ describe("columnHelp", () => {
   });
 
   it("is null for a column with nothing to explain, and for a non-numeric field", () => {
-    for (const id of ["issuer", "sector", "agency:sp", "news", "mkt:size"]) expect(columnHelp(column(id), data.market)).toBeNull();
-    expect(columnHelp({ id: "fact:x", label: "x", numeric: false, field: "x", fieldLabel: "x" }, data.market)).toBeNull();
+    for (const id of ["issuer", "sector", "agency:sp", "news", "mkt:size"])
+      expect(columnHelp(column(id), data.market)).toBeNull();
+    expect(
+      columnHelp(
+        { id: "fact:x", label: "x", numeric: false, field: "x", fieldLabel: "x" },
+        data.market,
+      ),
+    ).toBeNull();
   });
 
   it("reads the defaults with no market", () => {

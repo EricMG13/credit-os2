@@ -4,14 +4,26 @@ import { fact, instrument, NET } from "./replyFixture";
 
 const SHA = "c".repeat(64);
 const written = fact("p1", NET, "3.20", "x");
-const gap = { ...fact("p2", NET, "–", "x", "FY2023"), gap: true, at: null, reason: "not disclosed" };
+const gap = {
+  ...fact("p2", NET, "–", "x", "FY2023"),
+  gap: true,
+  at: null,
+  reason: "not disclosed",
+};
 const dm = instrument("p1", 1, { dm: { text: "100", unit: "bps" } });
 
 describe("figureTrace", () => {
   it("cites a written figure from its own output, text and hash", () => {
     const trace = figureTrace("Scatter against DM", [written], []);
     expect(trace.citations).toEqual([
-      { label: `p1 · ${NET} · FY2024`, file: "o", pages: null, quote: "3.20", reason: null, sha256: SHA },
+      {
+        label: `p1 · ${NET} · FY2024`,
+        file: "o",
+        pages: null,
+        quote: "3.20",
+        reason: null,
+        sha256: SHA,
+      },
     ]);
     expect(trace.heading).toBe("Scatter against DM");
     expect(trace.evidenceItem).toBe("");
@@ -19,13 +31,20 @@ describe("figureTrace", () => {
   });
 
   it("names issuers and fields through the reader's lookups when given", () => {
-    const trace = figureTrace("Trend", [written], [], { names: { issuer: () => "Issuer P1", field: () => "net leverage" } });
+    const trace = figureTrace("Trend", [written], [], {
+      names: { issuer: () => "Issuer P1", field: () => "net leverage" },
+    });
     expect(trace.citations?.[0]?.label).toBe("Issuer P1 · net leverage · FY2024");
   });
 
   it("a gap cites its stated reason and no figure", () => {
     const [citation] = figureTrace("Trend", [gap], []).citations ?? [];
-    expect(citation).toMatchObject({ file: "o", quote: null, reason: "not disclosed", sha256: SHA });
+    expect(citation).toMatchObject({
+      file: "o",
+      quote: null,
+      reason: "not disclosed",
+      sha256: SHA,
+    });
   });
 
   it("a gap with no stated reason invents none", () => {
@@ -34,7 +53,9 @@ describe("figureTrace", () => {
   });
 
   it("a market point cites the value as written, the market file and the read time, with no hash", () => {
-    const [citation] = figureTrace("Scatter against DM", [], [dm], { readAt: "2026-12-01T12:00:00+00:00" }).citations ?? [];
+    const [citation] =
+      figureTrace("Scatter against DM", [], [dm], { readAt: "2026-12-01T12:00:00+00:00" })
+        .citations ?? [];
     expect(citation).toEqual({
       label: "p1 · p1 1",
       file: "market data",
