@@ -1,0 +1,25 @@
+"""r1du: cp2d._currency_gap and _usd_principal default `base` to DEFAULT_BASIS.currency, but every
+call (src, tests, tools, apps) passes it. Expected after the fix: the parameter has no default
+(or the helpers take it positionally) -> exit 0. Offline, read-only."""
+
+import ast
+import pathlib
+import sys
+
+root = pathlib.Path(__file__).resolve().parents[7]
+names = {"_currency_gap", "_usd_principal"}
+omit, total = [], 0
+for d in ("src", "apps", "tools", "tests"):
+    for p in (root / d).rglob("*.py"):
+        for n in ast.walk(ast.parse(p.read_text(errors="ignore"))):
+            if isinstance(n, ast.Call):
+                f = n.func
+                nm = f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else None
+                if nm in names:
+                    total += 1
+                    if len(n.args) + len(n.keywords) < 2:
+                        omit.append(f"{p.relative_to(root)}:{n.lineno}")
+tree = ast.parse((root / "src/deploy_workflow/owners/cp2d.py").read_text())
+defaulted = [n.name for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names and n.args.defaults]
+print(f"calls={total} calls_omitting_base={omit} helpers_with_default={defaulted}")
+sys.exit(1 if defaulted and not omit else 0)

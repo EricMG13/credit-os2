@@ -1,0 +1,41 @@
+"""r1du: cpdr's prompt-hook cluster has no caller outside itself.
+
+Project measurement: grep caller count over src, apps, tools, tests (identifier tokens, own file
+excluded). Expected after the fix: none of the five symbols is defined in cpdr.py (and the two
+constants DOSSIER_FILE, ATTACHMENTS_FILE are gone) -> exit 0. Offline, read-only.
+"""
+
+import ast
+import pathlib
+import re
+import sys
+
+root = pathlib.Path(__file__).resolve().parents[7]
+own = root / "src/deploy_workflow/owners/cpdr.py"
+dead = ["untrusted_items", "dossier_item", "_evidence_items", "dossier_input", "_rejected",
+        "DOSSIER_FILE", "ATTACHMENTS_FILE"]
+defined = set()
+for node in ast.parse(own.read_text()).body:
+    if isinstance(node, ast.FunctionDef):
+        defined.add(node.name)
+    elif isinstance(node, ast.Assign):
+        defined.update(t.id for t in node.targets if isinstance(t, ast.Name))
+tok = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+callers = {n: [] for n in dead}
+for d in ("src", "apps", "tools", "tests"):
+    for p in (root / d).rglob("*.py"):
+        if p == own:
+            continue
+        names = set(tok.findall(p.read_text(errors="ignore")))
+        for n in dead:
+            if n in names and not (n in ("dossier_input", "_rejected") and "research/tables.py" in str(p)):
+                callers[n].append(str(p.relative_to(root)))
+bad = 0
+for n in dead:
+    live = n in defined
+    print(f"{n}: defined_in_cpdr={live} external_callers={callers[n]}")
+    # _rejected / dossier_input names also exist elsewhere unrelated; only external_callers
+    # that import from cpdr matter, so report them above and judge on definition only.
+    bad += live
+print("still defined:", bad)
+sys.exit(1 if bad else 0)
