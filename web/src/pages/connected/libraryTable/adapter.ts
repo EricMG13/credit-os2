@@ -161,6 +161,6 @@ function rowOf(index: LibraryReply, group: IssuerGroup): LibraryTableRow {
 }
 
 /** One row per issuer, in the Library's own order, each drawing the run `selectIssuerEntry` selects. */
-export function libraryTableRows(index: LibraryReply): LibraryTableRow[] {
-  return groupIssuers(index).map((group) => rowOf(index, group));
+export function libraryTableRows(index: LibraryReply, pathway = "all"): LibraryTableRow[] {
+  return groupIssuers(index, pathway).map((group) => rowOf(index, group));
 }

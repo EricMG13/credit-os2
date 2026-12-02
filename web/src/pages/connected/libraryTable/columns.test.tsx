@@ -129,8 +129,12 @@ describe("libraryColumns cells", () => {
     expect(delta).not.toHaveBeenCalled();
   });
 
-  it("leaves the Issuer column unpinned", () => {
-    expect(setup().columns.some((c) => c.pinned === true)).toBe(false);
+  it("pins the Issuer column and no other (L3)", () => {
+    expect(
+      setup()
+        .columns.filter((c) => c.pinned === true)
+        .map((c) => c.key),
+    ).toEqual(["issuer"]);
   });
 
   it("draws the stated gap in the cell of a missing value, and nothing for a missing value without one", () => {

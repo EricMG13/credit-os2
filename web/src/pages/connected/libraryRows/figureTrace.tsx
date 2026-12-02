@@ -78,8 +78,10 @@ const NO_ROW =
 const NOT_LOADED = "Sources for this figure could not be loaded. Try its source control again.";
 
 /**
- * One trace lookup for a run's row figures. `button(key, name)` is the figure's single source
- * control; `notes` draws the loading or failure sentence and the drawer once for the row.
+ * One trace lookup for a run's row figures. `button(key, name, owner)` is the figure's single source
+ * control; `notes` draws the loading or failure sentence and the drawer once for the row. A caller
+ * with its own control (the Library's TraceButton) calls `request(key, name)` and sets `triggerRef`
+ * to the control, which regains focus when the drawer closes.
  */
 export function useFigureTrace(catalogue: CatalogueRun, load: LoadSnapshot) {
   const scope = `${catalogue.id}:${JSON.stringify(catalogue.metrics)}`;
@@ -154,5 +156,5 @@ export function useFigureTrace(catalogue: CatalogueRun, load: LoadSnapshot) {
       )}
     </>
   );
-  return { button, notes };
+  return { button, notes, request, triggerRef };
 }

@@ -40,10 +40,8 @@ export function useGridKeys(options: {
       const first = event.key === "Home";
       const target = first ? 0 : count - 1;
       scrollToIndex(target);
-      // The window redraws after this event, and the box can only scroll as far as what was drawn
-      // when it was written: scroll again with the end rows in place, then focus the end row.
+      // The window redraws after this event; focus the end row once it is there.
       requestAnimationFrame(() => {
-        scrollToIndex(target);
         const rows = box.current?.querySelectorAll<HTMLElement>("tbody tr");
         (first ? rows?.[0] : rows?.[rows.length - 1])?.focus();
       });

@@ -142,15 +142,22 @@ describe("connected library and report design", () => {
     expect(await screen.findByRole("rowheader", { name: /Northbridge/ })).toBeInTheDocument();
     expect(hasRow("Southbridge")).toBeInTheDocument();
 
-    // G-19: the filters act on the rows; a pathway filter no longer picks another run for an issuer.
+    // A pathway filter picks that pathway's run for the issuer: the row opens the Lite run.
     await choose("Pathway", "Lite credit assessment");
     expect(hasRow("Southbridge")).toBeInTheDocument();
-    expect(hasRow("Northbridge")).toBeNull();
+    const northRow = screen.getByRole("rowheader", { name: /Northbridge/ }).closest("tr");
+    if (!northRow) throw new Error("Expected a row for the selected pathway");
+    expect(within(northRow).getByRole("link", { name: /^Open Northbridge/ })).toHaveAttribute(
+      "href",
+      "/report/northbridge-2025",
+    );
+    expect(within(northRow).getByText(/Lite credit assessment/)).toBeInTheDocument();
     await choose("Pathway", "All");
 
     await choose("Sector L1", "Industrials");
     expect(hasRow("Southbridge")).toBeNull();
-    await choose("Pathway", "Lite credit assessment");
+    await choose("Sector L1", "Retail");
+    await choose("Pathway", "Full credit assessment");
     expect(screen.getByText(/No issuers match these filters/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(hasRow("Southbridge")).toBeInTheDocument();
