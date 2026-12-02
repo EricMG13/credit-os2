@@ -1250,7 +1250,9 @@ def _held_rows(matched: _Matched) -> list[tuple[Any, ...]]:
         return []
     if matched.written and match is not None:
         return sorted(_identifier_rows(match) | matched.kept, key=lambda r: (r[0], r[1], r[2]))
-    return [(r["issuer"], r["tab"], r["line"], r["bloomberg"], r["figi"]) for r in stored.identifiers]
+    return [
+        (r["issuer"], r["tab"], r["line"], r["bloomberg"], r["figi"]) for r in stored.identifiers
+    ]
 
 
 def _bindings(matched: _Matched, issuers: Sequence[MarketIssuer]) -> list[dict[str, object]]:

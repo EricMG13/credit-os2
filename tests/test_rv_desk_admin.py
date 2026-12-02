@@ -1930,7 +1930,9 @@ def test_a_clear_that_changes_no_content_still_overtakes_a_pass_by_the_version_a
     assert len(_identifiers(tmp_path)) == 2
 
 
-@pytest.mark.parametrize("column, value", [("tab", "X'00'"), ("line", "'seventeen'"), ("figi", "CAST(7 AS BLOB)")])
+@pytest.mark.parametrize(
+    "column, value", [("tab", "X'00'"), ("line", "'seventeen'"), ("figi", "CAST(7 AS BLOB)")]
+)
 def test_a_corrupt_identifier_row_makes_the_status_with_bindings_a_database_error(
     tmp_path: Path, column: str, value: str
 ) -> None:
