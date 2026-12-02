@@ -74,7 +74,8 @@ const HELPED: readonly { id: string; name: string; help: string }[] = [
 // Names: model.ts:373-378 and :404.
 const BARE: readonly { id: string; name: string }[] = [
   { id: "issuer", name: "Issuer" },
-  { id: "sector", name: "Sector" },
+  // §3.5: the run's own sector column is headed "Run sector" (S6-C6-K)
+  { id: "sector", name: "Run sector" },
   { id: "agency:moodys", name: "Moody's" },
   { id: "agency:sp", name: "S&P" },
   { id: "agency:fitch", name: "Fitch" },
