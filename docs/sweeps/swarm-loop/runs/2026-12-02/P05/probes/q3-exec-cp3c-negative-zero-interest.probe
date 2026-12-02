@@ -1,0 +1,51 @@
+"""q3-exec: with CP-1 cash interest 0, cp3c.compose_operands stores cash_interest_paid as
+Decimal('-0') (`interest.copy_negate()`), so cell T3D.3.r01 settles as a negative zero ("-0" in the
+JSON handoff) and the same zero is `0` elsewhere. cp4c._exact documents the rule "no negative zero
+(so equal inputs always give byte-equal facts)"; the register's cp3d negative-zero finding is the
+same class in another module.
+
+Oracle: code-only (internal inconsistency with cp4c._exact; AGENTS.md "preserve exact amounts").
+Exit 1 while the stored amount serialises as -0; 0 once it is 0.
+"""
+import sys
+from datetime import date
+from decimal import Decimal as D
+
+from deploy_workflow.owners import cp3c as c
+from deploy_workflow.owners.period_basis import DEFAULT_BASIS as B
+
+M, LTM = "MILLIONS", B.ltm_period
+
+
+def f1(tid, period, amt):
+    return c.Cp1Fact(tid, period, "known", amount=D(str(amt)), unit=M, value_class="source", currency="USD")
+
+
+def t1(tid, period, text):
+    return c.Cp1Fact(tid, period, "known", text=text, value_class="source")
+
+
+def d(fid, amt=None, text=None, unit=None):
+    return c.Cp2dFact(fid, "known", amount=None if amt is None else D(str(amt)), text=text, unit=unit,
+                      period="p", value_class="calculated", currency="USD" if amt is not None else None)
+
+
+sp = B.schedule_period
+fac = c.FacilityTerms("F1", "USD", t1("T4.18", sp, "Term loan"), t1("T4.18", sp, "SECURED"),
+                      t1("T4.18", sp, "SENIOR"), f1("T4.18", sp, 10))
+cp1 = c.Cp1Operands(f1("T4.10", B.bs_period, 100), f1("T4.10", B.bs_period, 50), f1("T4.10", LTM, 80),
+                    f1("T4.10", LTM, 0), (fac,))
+wall = (c.WallRow("F1", d("T2E.4.r01.principal", 100, unit=M), d("T2E.4.r01.maturity", text="2027-06-30"),
+                  d("T2E.4.r01.months", 18, unit="months"), d("T2E.4.r01.inside", text="Yes")),)
+cp2d = c.Cp2dOperands(d("T2E.3.r03", 24, unit="months"), d("T2E.3.r01", 24, unit=M),
+                      d("T2E.5.r04", 30, unit=M), d("T2E.5.r07", 0, unit=M), wall)
+paths = tuple(c.PathAssessment(kind=k, feasibility="Insufficient Information", category="Insufficient Information",
+                               text="Text here.", credit_implication="Implication here.", basis_refs=(),
+                               limitation="Not evidenced.") for k in c.KINDS)
+sub = c.RefinancingRiskSubmission(repricing=c.StepUp(bps=50, rationale="Because."), repricing_absence=None, paths=paths)
+r = c.compute(c.Cp3cInputs(balance_date=date(2025, 12, 31), as_of=date(2026, 1, 10), currency="USD",
+                           cp1=cp1, cp2d=cp2d, submission=sub, offered={}))
+cell = next(x for t in r.tables for row in t.rows for x in row.cells if x.fact_id == "T3D.3.r01")
+js = cell.fact().model_dump_json()
+print(f"expected amount 0 (no sign); actual amount={cell.amount!r}; fact json has -0: {'-0' in js}")
+sys.exit(1 if cell.amount.is_signed() else 0)

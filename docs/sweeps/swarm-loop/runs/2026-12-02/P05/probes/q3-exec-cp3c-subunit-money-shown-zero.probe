@@ -1,0 +1,61 @@
+"""q3-exec: cp3c.compute spells a non-zero sub-million amount as "0", and the CP-3C-COST-01 claim
+then says a margin step-up "adds 0 US$ m to annual cash interest and lowers interest cover from
+8.00x to 7.67x" (self-contradictory).
+
+Hand figures: principal payable at maturity 85 (USD m), step-up 50 bp => added interest
+85 x 50 / 10000 = 0.425 (USD m); cash interest paid 10; EBITDA 80 => cover 8.0000 -> 80/10.425 = 7.6739.
+cp3c.Cell carries no `decimals`, so report_view.fact_spelling shows MILLIONS at 0 dp; cp4c sets
+decimals=2 on its sub-million money cells (T4E.3.v01.ev 0.5 shown "0.50"), cp3d keeps `decimals`.
+
+Oracle: docs/rulings/2026-11-28-institutional-voice-and-prose-checks.md item 'Coarser display
+rounding' clause (b) "a non-zero held figure never rounds to zero" (stated for %, x, bp, pp and
+durations; money not named, so by analogy); AGENTS.md "preserve exact amounts, missing versus zero";
+docs/rulings/2026-11-30-redo-review.md D-18 (money as whole millions) is a screen rule and keeps the
+written value in the trace drawer, not in the module's own claim text.
+Exit 1 while a non-zero held amount is shown "0" (cell and claim); 0 once it is not.
+"""
+import sys
+from datetime import date
+from decimal import Decimal as D
+
+from deploy_workflow.owners import cp3c as c
+from deploy_workflow.owners.period_basis import DEFAULT_BASIS as B
+
+M, LTM = "MILLIONS", B.ltm_period
+
+
+def f1(tid, period, amt):
+    return c.Cp1Fact(tid, period, "known", amount=D(str(amt)), unit=M, value_class="source", currency="USD")
+
+
+def t1(tid, period, text):
+    return c.Cp1Fact(tid, period, "known", text=text, value_class="source")
+
+
+def d(fid, amt=None, text=None, unit=None):
+    return c.Cp2dFact(fid, "known", amount=None if amt is None else D(str(amt)), text=text, unit=unit,
+                      period="p", value_class="calculated", currency="USD" if amt is not None else None)
+
+
+sp = B.schedule_period
+fac = c.FacilityTerms("F1", "USD", t1("T4.18", sp, "Term loan"), t1("T4.18", sp, "SECURED"),
+                      t1("T4.18", sp, "SENIOR"), f1("T4.18", sp, 10))
+cp1 = c.Cp1Operands(f1("T4.10", B.bs_period, 100), f1("T4.10", B.bs_period, 50), f1("T4.10", LTM, 80),
+                    f1("T4.10", LTM, -10), (fac,))
+wall = (c.WallRow("F1", d("T2E.4.r01.principal", 100, unit=M), d("T2E.4.r01.maturity", text="2027-06-30"),
+                  d("T2E.4.r01.months", 18, unit="months"), d("T2E.4.r01.inside", text="Yes")),)
+cp2d = c.Cp2dOperands(d("T2E.3.r03", 24, unit="months"), d("T2E.3.r01", 24, unit=M),
+                      d("T2E.5.r04", 30, unit=M), d("T2E.5.r07", 0, unit=M), wall)
+paths = tuple(c.PathAssessment(kind=k, feasibility="Insufficient Information", category="Insufficient Information",
+                               text="Text here.", credit_implication="Implication here.", basis_refs=(),
+                               limitation="Not evidenced.") for k in c.KINDS)
+sub = c.RefinancingRiskSubmission(repricing=c.StepUp(bps=50, rationale="Because."), repricing_absence=None, paths=paths)
+r = c.compute(c.Cp3cInputs(balance_date=date(2025, 12, 31), as_of=date(2026, 1, 10), currency="USD",
+                           cp1=cp1, cp2d=cp2d, submission=sub, offered={}))
+cells = {x.fact_id: x for t in r.tables for row in t.rows for x in row.cells}
+added = cells["T3D.3.r06"]
+claim = next(x.text for x in r.claims if x.claim_id == "CP-3C-COST-01")
+print(f"expected added interest 0.425 not shown as 0; actual amount={added.amount} shown={added.shown!r}")
+print("claim:", claim)
+assert added.amount == D("0.425"), "hand figure moved: probe needs updating"
+sys.exit(1 if added.shown.strip() in ("0", "-0") or "adds 0 " in claim else 0)

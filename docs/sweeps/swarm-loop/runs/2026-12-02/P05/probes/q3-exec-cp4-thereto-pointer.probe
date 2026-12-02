@@ -1,0 +1,31 @@
+"""q3-exec: cp4.semantic_issues misses the pointer "has the meaning ascribed/given thereto in the
+<Document>" while it catches the same pointer written "ascribed to such term in" / "given to such
+term in" (cp4.py:_NAMED_DOCUMENT: `(?:\\s+to\\s+\\w+(?:\\s+\\w+)?)?` must follow ascribed/given/assigned,
+so "thereto" -- the standard legal drafting form -- leaves "in" unmatched).
+
+Oracle: code-only (cp4.py comment above _NAMED_DOCUMENT: a pointer to a document not in the pack
+refuses 'Same definition'; the docs/CP4-OWNER-LEASE.md that froze the list is not in the repo).
+Inputs are duck-typed pack and submission objects carrying only the attributes the gate reads.
+Exit 1 while the "thereto" form is accepted as 'Same definition'; 0 once it is refused.
+"""
+import sys
+from types import SimpleNamespace as NS
+
+from deploy_workflow.owners import cp4
+
+pack = NS(sources=[NS(source_id="sa", name="Senior Facility Agreement", status="ready",
+                      spans=[NS(locator="p1", text="x")])])
+
+
+def refused(quote):
+    cov = NS(metric_basis="Same definition",
+             citations=[NS(source_id="sa", locator="p1", quote=quote)])
+    return bool(cp4.semantic_issues(pack=pack, submission=NS(covenants=[cov])))
+
+
+control = "Leverage has the meaning ascribed to such term in the Credit Agreement."
+cases = [f"Leverage has the meaning {v} thereto in the Credit Agreement." for v in ("ascribed", "given", "assigned")]
+assert refused(control), "control: the 'to such term' form must stay refused"
+missed = [q for q in cases if not refused(q)]
+print(f"expected all of {len(cases)} 'thereto' forms refused; accepted: {len(missed)}: {missed[:1]}")
+sys.exit(1 if missed else 0)
