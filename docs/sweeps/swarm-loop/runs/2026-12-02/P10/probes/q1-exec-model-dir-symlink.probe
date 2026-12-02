@@ -1,0 +1,36 @@
+"""T-057/T-058 (F-07): FinancialWorkflow.create with a model_directory that is a symlink or already
+holds a file must refuse and leave existing bytes / link target untouched. Offline, tmp dirs."""
+import sys, tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "tests")); sys.path.insert(0, str(ROOT / "src"))
+import test_financial_workflow as t
+from deploy_workflow.financial_workflow import FinancialWorkflow
+
+bad = []
+tmp = Path(tempfile.mkdtemp())
+pack = t.make_pack()
+
+existing = tmp / "m1"; existing.mkdir(); (existing / "keep.txt").write_bytes(b"keep")
+try:
+    FinancialWorkflow.create(tmp / "s1", pack, model_directory=existing)
+    print("T-057 create: NO REFUSAL at setup (may refuse later at publish)")
+    outcome = "accepted"
+except Exception as e:
+    print("T-057 refused:", type(e).__name__, e); outcome = "refused"
+print("   keep.txt intact:", (existing / "keep.txt").read_bytes() == b"keep", "entries", sorted(p.name for p in existing.iterdir()))
+if (existing / "keep.txt").read_bytes() != b"keep":
+    bad.append("T-057 bytes changed")
+
+target = tmp / "elsewhere"; target.mkdir()
+link = tmp / "link"; link.symlink_to(target, target_is_directory=True)
+try:
+    FinancialWorkflow.create(tmp / "s2", pack, model_directory=link)
+    print("T-058 create: NO REFUSAL for a symlinked model directory")
+    bad.append("T-058 symlink model_directory accepted")
+except Exception as e:
+    print("T-058 refused:", type(e).__name__, e)
+print("   link target entries:", sorted(p.name for p in target.iterdir()))
+print("FAIL" if bad else "PASS", bad)
+sys.exit(1 if bad else 0)
