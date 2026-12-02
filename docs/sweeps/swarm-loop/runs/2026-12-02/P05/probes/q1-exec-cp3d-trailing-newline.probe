@@ -1,0 +1,52 @@
+"""q1-exec: cp3d grammar patterns written `^...$` with re.match accept a trailing newline.
+
+parse_date's docstring: "`Month D, YYYY` as a date; None when the text is not one", and the recovery
+percent shape is `[0-9]{1,3}(\\.[0-9]{1,2})?` (cp3d.py:226, :233). `$` also matches before a final
+newline, so both accept text that is not in the grammar. Exit non-zero while either escape exists.
+"""
+
+import sys
+from datetime import date
+
+from deploy_workflow.owners import cp3d as c
+
+_PAGE = "Alder Term Loan B bid 98.125 offer 99.125. Margin 350 bps. Matures June 30, 2029. SOFR 4.3125 percent."
+
+
+def _q(t: str) -> c.QuoteRef:
+    return c.QuoteRef(source_id="mkt", locator="page:1", quote=t)
+
+
+def _recovery_issues(percent_text: str) -> list[str]:
+    sub = c.MarketImpliedSubmission(
+        instrument=c.Instrument(name="Alder Term Loan B", quote=_q("Alder Term Loan B")),
+        observations=(),
+        market_absence=c.Absence(reason="none", follow_up="ask"),
+        terms=c.Terms(
+            maturity=c.MaturityTerm(quote=_q("Matures June 30, 2029"), date_text="June 30, 2029"),
+            margin=c.MarginTerm(quote=_q("Margin 350 bps"), bps_text="350"),
+            amortisation=c.AmortisationTerm(absence=c.Absence(reason="none", follow_up="ask")),
+            reference_rate=c.ReferenceRate(
+                name="SOFR", quote=_q("SOFR 4.3125 percent"), absence=c.Absence(reason="none", follow_up="ask")
+            ),
+        ),
+        recovery=c.Recovery(percent_text=percent_text, rationale="r"),
+        technicals=(),
+        summary=c.Summary(text="s"),
+    )
+    ctx = c.MarketContext(
+        pages={"mkt": {"page:1": _PAGE}}, names={"mkt": "Mkt"}, third_party=frozenset({"mkt"}),
+        published={}, run_as_of=date(2026, 1, 10), context_quote_rows={},
+    )
+    return [i for i in c.submission_issues(submission=sub, context=ctx) if i.startswith("recovery")]
+
+
+bad = 0
+got = c.parse_date("March 5, 2024\n")
+print(f"parse_date('March 5, 2024\\n') actual={got!r} expected=None")
+bad += got is not None
+issues = _recovery_issues("37.5\n")
+print(f"recovery percent_text '37.5\\n' actual issues={issues!r} expected a recovery issue")
+bad += not issues
+assert _recovery_issues("37.5") == [], "control: the clean numeral must stay accepted"
+sys.exit(1 if bad else 0)

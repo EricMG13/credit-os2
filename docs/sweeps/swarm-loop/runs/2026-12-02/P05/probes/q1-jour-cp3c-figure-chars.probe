@@ -1,0 +1,31 @@
+"""CP-3C refuses a figure in analyst text with `\\d` (Unicode category Nd only); a vulgar fraction,
+superscript or circled numeral is a figure typed into prose and passes. CP-3D refuses the same
+characters (`str.isnumeric`)."""
+import sys
+
+from deploy_workflow.owners import cp3c as m
+
+KINDS = m.KINDS
+
+
+def sub(text):
+    paths = tuple(
+        m.PathAssessment(kind=k, feasibility="Insufficient Information", category="Insufficient Information",
+                         text=text if k == KINDS[0] else "t", credit_implication="c", basis_refs=(), limitation="lim")
+        for k in KINDS
+    )
+    return m.RefinancingRiskSubmission(repricing=None, repricing_absence=m.RepricingAbsence(reason="r", follow_up="f"), paths=paths)
+
+
+bad = 0
+for text in ["Roughly 5 of the debt falls due.", "Roughly ½ of the debt falls due.",
+             "Roughly ② tranches fall due.", "Debt rises by x²."]:
+    issues = m.submission_issues(submission=sub(text), offered={})
+    refused = any("must not contain a figure" in i for i in issues)
+    print(f"{text!r}: refused={refused}")
+    if "5" not in text:
+        bad += 0 if refused else 1
+    else:
+        assert refused, "probe bug: ASCII digit control must be refused"
+print(f"actual: {bad} of 3 non-ASCII-decimal numerals accepted; expected: 0")
+sys.exit(1 if bad else 0)

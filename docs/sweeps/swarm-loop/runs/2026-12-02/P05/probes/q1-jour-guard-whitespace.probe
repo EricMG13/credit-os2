@@ -1,0 +1,23 @@
+"""CP-3C and CP-4C core-local phrase guards miss a listed phrase typed with a double space or a
+line break (the schema keeps the whitespace: normalise() does not collapse it)."""
+import sys
+
+from deploy_workflow.owners import cp3c, cp4c
+
+CASES = [
+    ("cp3c", "The issuer will be refinanced.", lambda t: cp3c.prohibited_conclusions("x", t)),
+    ("cp3c", "The issuer will  be refinanced.", lambda t: cp3c.prohibited_conclusions("x", t)),
+    ("cp3c", "The issuer will\nbe refinanced.", lambda t: cp3c.prohibited_conclusions("x", t)),
+    ("cp4c", "Recovery is guaranteed.", lambda t: cp4c.guard_issues("x", t)),
+    ("cp4c", "Recovery is  guaranteed.", lambda t: cp4c.guard_issues("x", t)),
+    ("cp4c", "The probability  of default is stated.", lambda t: cp4c.guard_issues("x", t)),
+]
+bad = 0
+for module, text, check in CASES:
+    found = check(text)
+    ok = bool(found)
+    print(f"{module} {text!r}: refused={ok}")
+    # the single-space spellings are refused today; the whitespace variants must be too
+    bad += 0 if ok else 1
+print(f"actual: {bad} of {len(CASES)} listed-phrase spellings pass the guard; expected: 0")
+sys.exit(1 if bad else 0)

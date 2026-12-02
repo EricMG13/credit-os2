@@ -1,0 +1,61 @@
+"""CP-4C `_text_issues` runs `guard_issues` on rationales but never on a class name or valuation
+label (kind "name"), though both are spliced into reader-facing claim text (T4E.5.<case>: "In the
+<label> valuation the classes recover as follows: <name> ..."). A name or label carrying a phrase the
+rationale guard refuses is therefore accepted. `_reference_facts` is stubbed to () because it only
+feeds figure resolution, which a name without digits does not use."""
+import sys
+from types import SimpleNamespace as NS
+
+from deploy_workflow.owners import cp4c as m
+
+m._reference_facts = lambda sub, ctx: ()
+CTX = NS(pack=NS(run=NS(issuer_name="Northbridge")))
+
+
+def claim(i, name, rationale="Trade creditors rank behind secured debt."):
+    return m.ClaimClass(class_id=f"c{i:02d}", name=name, kind="unsecured_trade", rank="2",
+                        amount_source="not_stated", amount_quote=None, period_column=None, support=(),
+                        rationale=rationale, category="Insufficient Information", limitation="no source states it")
+
+
+def val(i, label):
+    return m.Valuation(case_id=f"v{i:02d}", label=label, ebitda_case="base", ebitda_year="FY2026", multiple="6.0",
+                       rationale="Analyst multiple.", category="Analyst Interpretation", limitation=None)
+
+
+def fulcrum(i):
+    return m.FulcrumJudgment(case_id=f"v{i:02d}", class_ids=("c01",), rationale="Value breaks here.",
+                             category="Analyst Interpretation", limitation=None)
+
+
+def plan(i):
+    return m.PlanJudgment(case_id=f"v{i:02d}", treatments=(m.Treatment(class_id="c01", treatment="Not determined"),
+                          m.Treatment(class_id="equity", treatment="No recovery")), rationale="Plan view.",
+                          category="Analyst Interpretation", limitation=None)
+
+
+def sub(names, labels, rationale="Trade creditors rank behind secured debt."):
+    return m.RestructuringSubmission(
+        claims=tuple(claim(i + 1, n, rationale) for i, n in enumerate(names)),
+        valuation=tuple(val(i + 1, label) for i, label in enumerate(labels)),
+        fulcrum=tuple(fulcrum(i + 1) for i in range(3)), plan=tuple(plan(i + 1) for i in range(3)),
+        assessment=m.Assessment(rationale="Overall view.", category="Analyst Interpretation", confidence="Low", limitation=None),
+        gaps=(),
+    )
+
+
+# control: the same phrase in a rationale is refused today
+control = m._text_issues(sub(["Secured", "Trade"], ["Base", "Down", "Stress"], "Recovery is guaranteed."), CTX)
+assert any("prohibited conclusion" in i for i in control), f"probe bug: control not refused: {control}"
+bad = 0
+for names, labels in [
+    (["Secured", "Creditors whose recovery is guaranteed"], ["Base", "Down", "Stress"]),
+    (["Secured", "Trade"], ["Probability-weighted base", "Down", "Stress"]),
+    (["Secured", "Trade"], ["Base", "Plan will be confirmed case", "Stress"]),
+]:
+    issues = m._text_issues(sub(names, labels), CTX)
+    refused = any("prohibited conclusion" in i for i in issues)
+    print(f"names={names} labels={labels}: refused={refused}")
+    bad += 0 if refused else 1
+print(f"actual: {bad} of 3 name/label submissions with a guarded phrase accepted; expected: 0")
+sys.exit(1 if bad else 0)

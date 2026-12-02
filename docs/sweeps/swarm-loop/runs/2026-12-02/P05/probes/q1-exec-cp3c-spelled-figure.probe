@@ -1,0 +1,33 @@
+"""q1-exec: cp3c.submission_issues refuses a digit but not a figure written in words.
+
+F-P05-004 / AGENTS.md: the analyst supplies judgment only; Python computes every figure. The step-up
+rationale below states a figure (two hundred basis points) that contradicts `bps=100`, and no check
+sees it. cp4c refuses the same words through `deploy_vii.prose.bare_figures`
+("Bare figure: two hundred basis points"), so the repo already has the reader. Exit non-zero while
+the words pass.
+"""
+
+import sys
+
+from deploy_vii import prose
+from deploy_workflow.owners import cp3c as c
+
+TEXT = "Margin rises by two hundred basis points."
+InsufficientPath = lambda k: c.PathAssessment(  # noqa: E731
+    kind=k, feasibility="Insufficient Information", category="Insufficient Information",
+    text="Evidence is thin.", credit_implication="Watch.", basis_refs=(), limitation="No evidence",
+)
+sub = c.RefinancingRiskSubmission(
+    repricing=c.StepUp(bps=100, rationale=TEXT),
+    repricing_absence=None,
+    paths=tuple(InsufficientPath(k) for k in c.KINDS),
+)
+issues = c.submission_issues(submission=sub, offered={})
+print("cp3c issues:", issues)
+print("prose.issues (what cp4c applies):", prose.issues(TEXT, prose.bind(()), names=("Acme",)))
+digit = c.RefinancingRiskSubmission(
+    repricing=c.StepUp(bps=100, rationale="Margin rises by 200 basis points."),
+    repricing_absence=None, paths=sub.paths,
+)
+assert c.submission_issues(submission=digit, offered={}), "control: a digit must stay refused"
+sys.exit(0 if issues else 1)

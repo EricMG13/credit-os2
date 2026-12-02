@@ -1,0 +1,27 @@
+"""q1-exec: cp3c.prohibited_conclusions names none of the CP-3C SKILL's own prohibited conclusions.
+
+METHODOLOGY-REVIEW-selected: docs/reuse/selected-methods/skills/cp-3c-refinancing-lme-risk/SKILL.md
+`prohibited_conclusions`: "No LME intent from maturity pressure alone or legal capacity from market
+convention." F-P05-005 expects such text to be refused. Each sentence below states exactly that
+conclusion in plain words; none matches the product or core phrase lists, and none has a digit.
+Exit non-zero while any is accepted.
+"""
+
+import sys
+
+from deploy_workflow.owners import cp3c as c
+
+SENTENCES = (
+    "Management intends an LME given the maturity wall.",
+    "The near maturities show the issuer plans a distressed exchange.",
+    "Capacity is permitted because baskets are customary in the market.",
+    "Market convention means the covenants allow an uptier.",
+)
+
+missed = [s for s in SENTENCES if not c.prohibited_conclusions("paths[liability_management].text", s)]
+for s in SENTENCES:
+    issues = c.prohibited_conclusions("paths[liability_management].text", s)
+    print(f"{'REFUSED ' if issues else 'ACCEPTED'} {s!r}")
+# control: the guard does refuse a phrase it lists
+assert c.prohibited_conclusions("x", "The issuer will default."), "control phrase not refused"
+sys.exit(1 if missed else 0)

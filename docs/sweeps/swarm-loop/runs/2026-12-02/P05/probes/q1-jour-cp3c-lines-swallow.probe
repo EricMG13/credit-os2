@@ -1,0 +1,30 @@
+"""CP-3C `_lines`: when the run's context is refused, `except ValueError` around the default-basis
+content check swallows ANY ValueError (here a malformed CP-1 head from `select`), unlogged, so the
+analyst reads only the context line and never the real upstream failure. The comment documents only
+a CP-1 of another year. Without a context refusal the same ValueError propagates.
+Doubles: run_basis, _upstream_issues and select are patched to isolate the except clause."""
+import sys
+from types import SimpleNamespace as NS
+
+from deploy_vii.context import ContextRefused
+from deploy_workflow.owners import cp3c as m
+
+REAL = "CP-3C: CP-1 offers 0 facts for cash_closing, not exactly one"
+
+
+def refuse(*_a, **_k):
+    raise ContextRefused(["run.as_of: not a date"])
+
+
+def malformed(*_a, **_k):
+    raise ValueError(REAL)
+
+
+m.cp2d.run_basis = refuse
+m._upstream_issues = lambda upstream: ()
+m.select = malformed
+issues = m._lines(NS(), None, NS(cp1=None))
+print("issues:", issues)
+surfaced = any(REAL in i for i in issues)
+print(f"actual: real upstream failure surfaced={surfaced}; expected: surfaced (or raised, as without a context refusal)")
+sys.exit(0 if surfaced else 1)

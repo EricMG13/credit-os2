@@ -1,0 +1,66 @@
+"""CP-3D conclusion guard (`_PROHIBITED`) only matches the bare whole words, so an inflected
+trade recommendation in the summary (which becomes claim CP-3D-VIEW-01) is accepted."""
+import sys
+from datetime import date
+
+from deploy_workflow.owners import cp3d as m
+
+PAGES = {
+    "market": {"page:1": "Acme Term Loan B bid 98.50 offer 99.25 on March 2, 2026."},
+    "financial": {
+        "page:2": "Acme Term Loan B matures on June 30, 2030. Margin 350 bps. Amortisation 0 percent. "
+        "Reference rate SOFR is 4.30%."
+    },
+}
+
+
+def q(s, loc, text):
+    return m.QuoteRef(source_id=s, locator=loc, quote=text)
+
+
+def sub(summary):
+    return m.MarketImpliedSubmission(
+        instrument=m.Instrument(
+            name="Acme Term Loan B", quote=q("market", "page:1", "Acme Term Loan B bid 98.50 offer 99.25 on March 2, 2026.")
+        ),
+        observations=(
+            m.Observation(kind="bid", source_id="market", locator="page:1",
+                          quote="Acme Term Loan B bid 98.50 offer 99.25 on March 2, 2026",
+                          level_text="98.50", as_of_text="March 2, 2026"),
+        ),
+        terms=m.Terms(
+            maturity=m.MaturityTerm(quote=q("financial", "page:2", "Acme Term Loan B matures on June 30, 2030"), date_text="June 30, 2030"),
+            margin=m.MarginTerm(quote=q("financial", "page:2", "Margin 350 bps"), bps_text="350"),
+            amortisation=m.AmortisationTerm(quote=q("financial", "page:2", "Amortisation 0 percent"), value_text="0"),
+            reference_rate=m.ReferenceRate(
+                name="SOFR", quote=q("financial", "page:2", "Reference rate SOFR is 4.30%"),
+                level=m.ReferenceLevel(quote=q("financial", "page:2", "Reference rate SOFR is 4.30%"), percent_text="4.30"),
+            ),
+        ),
+        recovery=None,
+        recovery_absence=m.Absence(reason="No basis in the pack", follow_up="Obtain a source"),
+        summary=m.Summary(text=summary),
+    )
+
+
+CTX = m.MarketContext(
+    pages=PAGES, names={"market": "m.pdf", "financial": "f.pdf"}, third_party=frozenset({"market"}),
+    published={}, run_as_of=date(2026, 3, 5), context_quote_rows={},
+)
+REFUSAL = "summary.text: text carries a prohibited conclusion"
+texts = [
+    "We recommend the loan.",  # control: refused today
+    "We recommended the loan to the committee.",
+    "Investors should consider buying the loan.",
+    "The desk sells it.",
+    "The loan looks attractively priced.",
+]
+bad = 0
+for t in texts[1:]:
+    refused = REFUSAL in m.submission_issues(submission=sub(t), context=CTX)
+    print(f"{t!r}: refused={refused}")
+    bad += 0 if refused else 1
+control = REFUSAL in m.submission_issues(submission=sub(texts[0]), context=CTX)
+assert control, "probe bug: the control phrase must be refused"
+print(f"actual: {bad} of {len(texts) - 1} inflected trade recommendations accepted; expected: 0")
+sys.exit(1 if bad else 0)
