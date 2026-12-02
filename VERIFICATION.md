@@ -4,6 +4,17 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill: S4's bandit B405 fix landed ahead of L-S4b1 (`5ab035dd4`)
+
+`design/base` `261b58e6c` → `5ab035dd4`, cherry-pick of S4 `7fcc1c357`: `rv_book.py` catches `SyntaxError`
+(xml's `ParseError` subclasses it) instead of importing `xml`, so #313's bandit ratchet passes without
+raising the baseline; tests: a not-well-formed sheet still raises `MarketFileError`, and an AST check that
+`rv_book.py` imports nothing from `xml`. Gates: `tests/test_rv_book.py` 67 passed; `quality_gate.py --checks
+security` 0; quality gate `--base 261b58e6c` 0; gitleaks 0. Scoped review (`mx-feature`): PASS, no findings.
+
+- S4 B405 fix: agent=S4's controller (implementer per S4's ledger) fix-rounds=0 gates-first-pass=y; review agent=mx-feature PASS.
+- Not verified: the helpers `portfolio_export` imports (`xlsx_content`, `csv_text`, `rv_quotes`) were not read for other `SyntaxError` sources; CI result until written.
+
 ## 2026-12-02 — Design grill D-4: end-batch docs items needing no further landing (`68e2a7dc3`)
 
 Spec and `02` (identical where quoted; `compare_1_9.py` identical, 468 lines each): §1.5 Recommendation row
