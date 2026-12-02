@@ -24,12 +24,17 @@ loopback one are each recorded in ``signal_guard.NETWORK_ATTEMPTS`` and fail the
 function itself, never reaches them); an attempt on another thread fails the test at its
 teardown. A test may still replace ``fetch._resolve`` with its own answer (``monkeypatch.setattr``
 after this fixture).
+
+``pytest_collection_modifyitems`` splits the run into shards when ``PYTEST_SHARD_TOTAL`` is above 1
+(``checks.yml``'s fast-tests matrix); with no such variable nothing changes.
 """
 
 from __future__ import annotations
 
+import os
 import socket
 import threading
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -141,3 +146,22 @@ def no_real_network(request: pytest.FixtureRequest) -> Any:
 # The autouse fixtures take only ``request`` and patch through their own ``MonkeyPatch`` context: a
 # test's own ``monkeypatch`` then keeps its place in that test's fixture order, so whatever it
 # patches (a failing ``shutil.rmtree``, say) is undone before that test's other fixtures clean up.
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Keep every PYTEST_SHARD_TOTAL-th test from PYTEST_SHARD_INDEX (checks.yml's shards).
+
+    Runs last, after -m and --deselect, so shards split only the tests that would run. Selection by
+    crc32 of the node id makes the shards a partition whatever order each runner collects in.
+    """
+    total = int(os.environ.get("PYTEST_SHARD_TOTAL", "1"))
+    if total <= 1:
+        return
+    index = int(os.environ["PYTEST_SHARD_INDEX"])
+    if not 0 <= index < total:
+        raise pytest.UsageError(f"PYTEST_SHARD_INDEX={index} outside 0..{total - 1}")
+    keep = [t for t in items if zlib.crc32(t.nodeid.encode()) % total == index]
+    kept = {t.nodeid for t in keep}
+    config.hook.pytest_deselected(items=[t for t in items if t.nodeid not in kept])
+    items[:] = keep
