@@ -1,0 +1,23 @@
+"""One changes.json states the same CP-1 cell two ways: measures[].current.value keeps the
+written grouping comma ("1,880") while measure_series[].points[].value (history) is plain
+("1880"). Oracle: docs/rulings/2026-11-11-module-presets-and-changes.md ('changes.json ...
+Every number is a decimal string; missing is null, never zero'); P09-F16 answer-key row."""
+import sys
+from deploy_workflow.changes import build_pack, history_observations, PriorRun
+
+CP1 = (
+    "### Chart data: liquidity\n\n"
+    "| Period | Cash | Undrawn committed facilities | Reporting unit | Basis and limitation |\n"
+    "|---|---|---|---|---|\n"
+    "| FY2024 | 1,880 | Not supplied: x | US$m | Bank note |\n"
+)
+prior = PriorRun(folder="old", run_id="old", as_of="2024-12-31", pathway="credit_snapshot",
+                 earlier_format=False, issuer_id="x", case_kind="public", methods_changed=(),
+                 started_at=None, modules=("CP-1",), selection="preset")
+pack = build_pack(prior, {"CP-1": CP1}, {"CP-1": CP1}, as_of="2025-12-31", pathway="credit_snapshot")
+measure = next(m for m in pack["measures"] if m["key"] == "cash")
+in_measure = measure["current"]["value"]
+in_series = history_observations({"CP-1": CP1}, {"module": "CP-1", "sha256": None})["cash"]["value"]
+print(f"measures cash current.value = {in_measure!r}; history cash value = {in_series!r}")
+print("expected: the same plain decimal string '1880' in both (ruling: every number a decimal string)")
+sys.exit(0 if in_measure == in_series == "1880" else 1)
