@@ -9,7 +9,7 @@ import { Modules } from "../Modules";
 import { PortfolioBasisProvider } from "../PortfolioBasis";
 import { PublishedTraceProvider } from "../PublishedTrace";
 import { fixtureEntry, sectionsOf } from "./markdown.fixture";
-import { headerRegion, regionNamed } from "../regionQueries";
+import { regionNamed } from "../regionQueries";
 
 const FIXTURE = (name: string) => path.resolve(import.meta.dirname, "fixtures", name);
 const REPLAY = "cp6_tdg_replay.md";
@@ -169,7 +169,7 @@ it("keeps action, sizing and the evidence-validation objection distinct in the T
   expect(stanceButton).toHaveFocus();
   // G-8: the limitations are read in the header's source icon, not in a button on the page.
   const limitations = inspect(
-    within(headerRegion("Committee decision")) // G-6
+    within(screen.getByRole("region", { name: "Committee decision" })) // G-6
       .getByRole("button", { name: /^Sources · \d+ gaps?$/ }),
   );
   // G-8: the four limitations are listed in the pane, each word for word.
@@ -283,7 +283,15 @@ it("traces the retrospective replay's challenge and watch rows, with other regis
 
 it("keeps the Northbridge synthetic handoff thin despite its sizing posture and dated events", async () => {
   renderPage(synthetic(), "2025-03-31");
-  expect(navLabels()).toEqual(ORDER);
+  // G-5: an unfilled slot has no navigator entry (its gap is counted on the source icon).
+  expect(navLabels()).toEqual([
+    "Bottom line",
+    "Challenged points",
+    "Findings",
+    "Portfolio limits",
+    "Decision and watch",
+    "Records",
+  ]); // G-5
   expect(screen.getByText("The synthetic issuer shows one observed item.")).toBeVisible();
   // G-6: the thin handoff fills no stance, so no stance card is drawn.
   expect(screen.queryByRole("region", { name: "Committee stance" })).toBeNull(); // G-6
@@ -370,7 +378,7 @@ The conclusion is limited.
 | Second | Second response | Second basis | Second contrary evidence | Second condition |
 `);
   renderPage(entry);
-  expect(navLabels()).toEqual(ORDER);
+  expect(navLabels()).toEqual(["Bottom line", "Challenged points", "Records"]); // G-5
   expect(region("Challenged points").queryByText(/First response|Second response/)).toBeNull();
 });
 

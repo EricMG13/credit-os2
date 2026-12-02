@@ -579,7 +579,11 @@ This additional passage belongs in Records.
       within(screen.getByRole("list", { name: "On this page" }))
         .getAllByRole("button")
         .map((button) => button.textContent.trim()),
-    ).toEqual(["Bottom line", "Key figures", "Change screen", "Findings", "Records"]);
+    ).toEqual(
+      figures
+        ? ["Bottom line", "Key figures", "Findings", "Records"]
+        : ["Bottom line", "Findings", "Records"], // G-5: no entry for an unfilled slot
+    );
     expect(screen.getByText("Synthetic fixture only. No issuer conclusion is made.")).toBeVisible();
     const findings = within(regionNamed("Findings")); // G-6
     // O-20: Key findings (lead-less) is drawn in full, so it has no summary to open.
