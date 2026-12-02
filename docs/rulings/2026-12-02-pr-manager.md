@@ -148,6 +148,9 @@ only in one Claude session's memory, which Codex and Antigravity sessions cannot
   head. After it, the PR manager checks the merge commit's parents. If they are not the named base
   and candidate, it tells the owner: a different base is expected when `main` moved (the work-PC
   pack workflow commits to `main` after each merge), and the owner decides whether to re-verify.
+- The merge runs only after every check on the candidate has passed. `--auto` is never used:
+  the repository has auto-merge off and no required checks, so `gh pr merge --auto` merges at
+  once (it merged #330 before CI finished, 2026-12-02).
 - The PR manager presents each PR with its candidate SHA, base SHA, the overlap result, the checks
   run and their results, and the gaps.
 - One rule for every session (coordinator's ruling, joining the owner's 2026-11-16 and 2026-11-17
