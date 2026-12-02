@@ -1,5 +1,5 @@
 import { readDecimal, tenTo } from "@/utils/decimalText";
-import { isNotSupplied, type RvCell } from "./rvCell";
+import { isNotSuppliedText, type FigureText } from "./rvCell";
 
 export interface ParallelAxis {
   key: string;
@@ -9,7 +9,7 @@ export interface ParallelAxis {
 export interface ParallelLine {
   id: string;
   label: string;
-  values: Readonly<Partial<Record<string, RvCell>>>;
+  values: Readonly<Partial<Record<string, FigureText>>>;
 }
 export interface PlottedAxis {
   key: string;
@@ -23,8 +23,8 @@ export interface PlottedLine {
 
 type Decimal = NonNullable<ReturnType<typeof readDecimal>>;
 
-function plotted(value: RvCell | undefined): Decimal | null {
-  if (value === undefined || isNotSupplied(value)) return null;
+function plotted(value: FigureText | undefined): Decimal | null {
+  if (value === undefined || isNotSuppliedText(value)) return null;
   return readDecimal(value as string);
 }
 
