@@ -57,8 +57,8 @@ function Ladder({
  * in a period that writes no Adjusted EBITDA, named so per period) through cash interest and taxes,
  * cash from operations, capex, free cash flow after capex, distributions and the module's own
  * after-distributions level to acquisitions: each as written, the later of two compared periods
- * as bars, the earlier beneath (but two periods whose first levels differ in basis, or where one has
- * none, are a ladder each), stated gaps hatched with their reasons. Any other set of periods
+ * as bars, the earlier beneath (a beneath figure on another basis than its bar's name carries its
+ * own basis word), stated gaps hatched with their reasons. Any other set of periods
  * is a ladder per stated period, in the one period order; a period stated only as gaps is its
  * reason in words.
  */
