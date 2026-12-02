@@ -4,6 +4,12 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Free market sources S0, S2a, S3 (#319 carrying #320 and #322, merged `8b71d7f2f`)
+
+- Ledger: S0/F0 docs and fixtures (#319) `fix-rounds=1` (its docs review's one Medium fixed; agent and gates-first-pass not stated in the PR); S2a-1 (#320) `agent=mx-feature fix-rounds=2 gates-first-pass=n`; S3-1 and S3-2 (#322) `agent=mx-feature fix-rounds=1 gates-first-pass=n` each.
+- Post-merge checks on main `c6f2566e9` (the checklists were not verified before merge): #319 fixture hashes, repo rules, links and attribution constants pass; #320 four Signal test files 281 passed, quality gate 0 findings, lint-imports 5 kept, notices equal the ruling's text, CLI round trip on a temp root, live ECB GETs return CSV; #322 three pytest files 180 passed, Evidence vitest 36 passed, the review sheet's SEC list excludes written records (`tests/test_run_start_public_origins.py:651`); `proof:connected` 2/2 (Chrome, Edge), browser-marked tests 17/17.
+- Not verified: the live Bank of England request answered HTTP 403 to the production headers (cause unconfirmed; sent to the free-sources session); no browser check of the Signal backdrop or of Evidence's written-origin lines at 1440 px; no React reader check on ECB, BoE and ICE rows; no Impeccable critique.
+
 ## 2026-12-02 — Codex agent labels and drift check (#323, `chore/codex-agent-labels`, merged `b932e3d4f`)
 
 - Scope: docs/config only (six `.codex/agents/mx-*.toml` descriptions, `CLAUDE.md`). Quality gate 0; `tests/test_repo_rules.py` 32 passed; new Codex drift check 0 on the PR head; CI green. One `mx-feature` review PASS. Ledger: `agent=mx-scaffold fix-rounds=0 gates-first-pass=y`. Not verified: no Codex session used these agent files; `~/.agents/RULES.md` is machine-local.
@@ -26,6 +32,8 @@ Offline from main `0a5bc8ffc`; no provider ran; USD 0. Owner: "Run discover", th
 - T5 R-09 four import blocks the old gate could not see: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. T6 review Lows (accept-path and gap-branch tests): agent=mx-feature fix-rounds=0 gates-first-pass=y. T7 /code-review fixes (R-10 meter `TypeError` now a refusal; gate exits 2 without `end_location`): agent=mx-feature fix-rounds=0 gates-first-pass=y. T8 second-review nits (non-str tool type; ruff row without `location`): agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
 
 Fidelity (R-06/R-07, presentation scope: CP-1A, CP-2D, CP-2G, CP-3C, CP-4 leads): 85 test renders byte-identical base vs candidate, every gap branch included; proof:connected Chrome and Edge at `d1508a92c`; Impeccable on the five module pages of one synthetic run, base and candidate builds: identical findings (7, all pre-existing). Gates: quality gate code/imports/security and the whole-range gate exit 0; 2,076 targeted pytest; Vitest 11,291 in 8 shards; lint, format, types, unused, Fallow 3.51.0, duplication, build, scripts, file gates, gitleaks exit 0. Pre-merge `mx-architect` (Fable 5.2, fallback review: skill not loadable) PASS.
+
+Post-merge (#321, `eaf2c7734`): `mx-adversary` security and correctness review PASS, no High or Medium; no refusal or cap path loosened (63,908-body refusal differential, `_live_binding` AST-identical); two Lows parked for the end batch: a tool `type` that is not a string now gets a 403 where it crashed, which the PR body called unchanged, and the `!=` to `>` mutant at `cpos.py:1293` survives (no test of an executor cap below the run cap). Checklist tests 211 passed on main `c6f2566e9`.
 
 Not verified: weekly full pytest; Vitest coverage threshold (shards ran without coverage); a live provider run; ruff ranges for codes other than I001 under the real tool; GitNexus re-index (fails on invalid UTF-8). Owner items: R-01 (merge before CI), `run_comparison` live accept path untested at base.
 
