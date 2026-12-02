@@ -767,7 +767,7 @@ function TermsTable({
   rows: readonly TermRow[];
 }) {
   const defined: DataTableColumn<TermRow>[] = columns.map((header, at) => ({
-    key: `${at}`,
+    key: String(at),
     header,
     numeric: header === "Notional",
     cell: (row) => row.cells[at],
