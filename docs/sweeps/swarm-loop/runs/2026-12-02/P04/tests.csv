@@ -1,0 +1,298 @@
+feature_id,risk,scenario,expected,oracle_source,test_ids,status,reason
+F01,happy,"DEFAULT_BASIS (calendar 2024): call fy_periods, fy_span_period","FY2025..FY2027 each `Jan 1 to Dec 31`, span FY2025-FY2027 2025-01-01 to 2027-12-31",code-only,,not-run,
+F01,error,Basis ending 30 June: require_calendar,Refused with a message naming the non-calendar year; no periods built,code-only,,not-run,
+F01,boundary,Basis ending exactly 31 December vs 30 December,31 December accepted; 30 December refused,code-only,,not-run,
+F01,invalid input,Basis object with year_labels of length != 3 or None,Raises a clear error rather than a short tuple (contract: three periods),code-only,,not-run,
+F01,permission,,,code-only,,N/A,no auth boundary in this module
+F01,concurrency,,,code-only,,N/A,"pure function, no shared state"
+F01,interrupted or repeated,Call fy_periods twice on the same basis,Identical tuples (pure),code-only,,not-run,
+F01,performance,"performance: bounded loop (<=1,000 iterations) completes inside the section's 300 s batch with no exponential regex or quadratic blow-up",No loops; N/A beyond trivial run,code-only,,not-run,
+F01,accessibility,,,code-only,,N/A,no UI surface in this module
+F02,happy,"Valid submission with each driver 3 values, 1 break metric, liquidity `not assessed`",Parses into ForwardSubmission with digits as submitted (`0.10` stays `0.10`),code-only,tests/test_owner_display_precision.py::test_cp2g_submitted_percent_driver_keeps_its_digits; tests/test_cpos_facilities.py::test_the_parser_takes_three_figures_or_a_declined_block_and_no_part_null_driver,not-run,
+F02,error,Driver with 2 values or 4 values,Validation error naming the driver; no partial submission,code-only,tests/test_owner_display_precision.py::test_cp2g_submitted_percent_driver_keeps_its_digits; tests/test_cpos_facilities.py::test_the_parser_takes_three_figures_or_a_declined_block_and_no_part_null_driver,not-run,
+F02,boundary,"Growth `-1`, `1.0000`, `-1.0001`, `1.0001`",`-1` and `1.0000` accepted; `-1.0001` and `1.0001` rejected,code-only,tests/test_owner_display_precision.py::test_cp2g_submitted_percent_driver_keeps_its_digits; tests/test_cpos_facilities.py::test_the_parser_takes_three_figures_or_a_declined_block_and_no_part_null_driver,not-run,
+F02,invalid input,"Percent driver `0.1e0`, `.1`, `10%`, `''`, null for one of three values",All rejected; a single null value in a three-value path rejected (no single null driver),code-only,,not-run,
+F02,permission,,,code-only,,N/A,no auth boundary in this module
+F02,concurrency,,,code-only,,N/A,"pure function, no shared state"
+F02,interrupted or repeated,Same payload parsed twice and round-tripped through JSON,Equal models; no digit change (`0.10` not `0.1`),code-only,,not-run,
+F02,performance,"performance: bounded loop (<=1,000 iterations) completes inside the section's 300 s batch with no exponential regex or quadratic blow-up (1,000 payload parses)",Completes well inside 300 s,code-only,,not-run,
+F02,accessibility,,,code-only,,N/A,no UI surface in this module
+F03,happy,Iterate DRIVERS,Every name present in DRIVER_LABEL and DRIVER_UNIT; no extras,code-only,,not-run,
+F03,error,Look up an unknown driver name,KeyError (no silent default),code-only,,not-run,
+F03,boundary,dividends and debt_repayment unit,`amount`; the other five `percent`,code-only,,not-run,
+F03,invalid input,DRIVER_UNIT value not in amount/percent/multiple,None exist,code-only,,not-run,
+F03,permission,,,code-only,,N/A,no auth boundary in this module
+F03,concurrency,,,code-only,,N/A,"constant, no shared mutable state"
+F03,interrupted or repeated,Import twice / mutate copy,"Module constants unchanged by a caller (Mapping, treat as read-only)",code-only,,not-run,
+F03,performance,,,code-only,,N/A,constant or trivial arithmetic; no loop to measure
+F03,accessibility,,,code-only,,N/A,no UI surface in this module
+F04,happy,"Val(Decimal('5.5'), None)","amount kept exactly `5.5`, no reason",code-only,tests/test_cpos_periods.py::test_a_non_positive_denominator_keeps_the_calculators_reason; tests/test_cpos_periods.py::test_an_empty_operand_reason_is_published_as_no_reason_stated,not-run,
+F04,error,"Val(None, 'why') used in arithmetic","Result missing with the same root reason; no exception, no zero","AGENTS.md (Preserve values, periods, units; missing versus zero)",tests/test_cpos_periods.py::test_a_non_positive_denominator_keeps_the_calculators_reason; tests/test_cpos_periods.py::test_an_empty_operand_reason_is_published_as_no_reason_stated,not-run,
+F04,boundary,Interest exactly 0 and exactly 0.0000001,0 gives NC_INTEREST; 0.0000001 calculable,code-only,tests/test_cpos_periods.py::test_a_non_positive_denominator_keeps_the_calculators_reason; tests/test_cpos_periods.py::test_an_empty_operand_reason_is_published_as_no_reason_stated,not-run,
+F04,invalid input,Val with both amount and reason None,Defined behaviour: not silently 0; reason `no reason stated` or a documented refusal,code-only,,not-run,
+F04,permission,,,code-only,,N/A,no auth boundary in this module
+F04,concurrency,,,code-only,,N/A,"pure function, no shared state"
+F04,interrupted or repeated,Same missing operand propagated through three years,Root reason identical each year,code-only,,not-run,
+F04,performance,,,code-only,,N/A,constant or trivial arithmetic; no loop to measure
+F04,accessibility,,,code-only,,N/A,no UI surface in this module
+F05,happy,Facts for every CP1_METRICS in LTM column,dict keyed by metric with the matching Fact,code-only,tests/test_owner_display_precision.py::test_cp2g_a_conflicting_cp1_operand_is_named_conflicting_not_missing; tests/test_cpos_periods.py::test_a_working_capital_release_is_found_in_the_cell_printed_positive,not-run,
+F05,error,Two facts with the same `<LTM column> · ebitda` label,Raises/refuses with a message naming ebitda; never picks the first,code-only,tests/test_owner_display_precision.py::test_cp2g_a_conflicting_cp1_operand_is_named_conflicting_not_missing; tests/test_cpos_periods.py::test_a_working_capital_release_is_found_in_the_cell_printed_positive,not-run,
+F05,boundary,A metric with zero facts,Fails with the metric named,code-only,tests/test_owner_display_precision.py::test_cp2g_a_conflicting_cp1_operand_is_named_conflicting_not_missing; tests/test_cpos_periods.py::test_a_working_capital_release_is_found_in_the_cell_printed_positive,not-run,
+F05,invalid input,Fact labelled for a different column or period,Not selected,code-only,,not-run,
+F05,permission,,,code-only,,N/A,no auth boundary in this module
+F05,concurrency,,,code-only,,N/A,"pure function, no shared state"
+F05,interrupted or repeated,Call twice on the same list,Same mapping; input iterable not consumed twice (Iterable passed once),code-only,,not-run,
+F05,performance,"performance: bounded loop (<=1,000 iterations) completes inside the section's 300 s batch with no exponential regex or quadratic blow-up (1,000 facts)","Linear scan, finishes quickly",code-only,,not-run,
+F05,accessibility,,,code-only,,N/A,no UI surface in this module
+F06,happy,from_cp1 on a full fact list,Seven-plus operands with exact amounts in millions,code-only,tests/test_owner_display_precision.py::test_cp2g_a_conflicting_cp1_operand_is_named_conflicting_not_missing; tests/test_negative_cash_not_calculable.py::test_the_forward_model_itself_still_computes_the_numbers,not-run,
+F06,error,CP-1 fact status conflicting,"Reason `Not calculable: base EBITDA is conflicting in CP-1 (<period>)`, other operands intact",code-only,tests/test_owner_display_precision.py::test_cp2g_a_conflicting_cp1_operand_is_named_conflicting_not_missing; tests/test_negative_cash_not_calculable.py::test_the_forward_model_itself_still_computes_the_numbers,not-run,
+F06,boundary,"Scale 1,000,000 vs 1,000 and a 39-digit amount","Scale applied exactly; 39-digit amount becomes missing, not an exception",code-only,tests/test_owner_display_precision.py::test_cp2g_a_conflicting_cp1_operand_is_named_conflicting_not_missing; tests/test_negative_cash_not_calculable.py::test_the_forward_model_itself_still_computes_the_numbers,not-run,
+F06,invalid input,Driver path with non-numeric string,Rejected before arithmetic,code-only,,not-run,
+F06,permission,,,code-only,,N/A,no auth boundary in this module
+F06,concurrency,,,code-only,,N/A,"pure function, no shared state"
+F06,interrupted or repeated,Drivers.over applied twice with the same override,Idempotent result,code-only,,not-run,
+F06,performance,,,code-only,,N/A,constant or trivial arithmetic; no loop to measure
+F06,accessibility,,,code-only,,N/A,no UI surface in this module
+F07,happy,"Hand-computed base case: revenue 1000, growth 0.10, margin 0.30, no shock","FY1 revenue 1100, EBITDA 330 exactly; each ratio one exact division",docs/rulings/2026-11-13-downside-follows-forward-model.md §Ruled 1,tests/test_cpos_forecast_debt_repayment_limit.py::test_analyst_repayment_above_known_opening_debt_is_refused; tests/test_cpos_forecast_debt_repayment_limit.py::test_scenario_specific_overpayment_is_refused; tests/test_cpos_forecast_debt_repayment_limit.py::test_repayment_equal_to_opening_debt_leaves_zero_debt_and_later_interest; tests/test_cpos_forecast_debt_repayment_limit.py::test_unknown_opening_debt_remains_unknown; tests/test_cpos_facilities.py::test_scheduled_interest_and_repayment_replace_the_two_drivers; tests/test_cpos_facilities.py::test_forecast_states_exactly_three_schedule_pairs; tests/test_cpos_facilities.py::test_the_downside_rate_increase_scales_scheduled_interest; tests/test_cpos_facilities.py::test_no_schedule_uses_the_two_drivers; tests/test_cpos_facilities.py::test_missing_base_debt_stays_missing_with_its_reason; tests/test_negative_cash_not_calculable.py::test_the_forward_model_itself_still_computes_the_numbers,not-run,
+F07,error,Repayment 601 on opening debt 600 (year 1) and 400+201 (year 2),AnalystDebtOverpayment `forecast year N: repayment exceeds the opening debt balance`,code-only,tests/test_cpos_forecast_debt_repayment_limit.py::test_analyst_repayment_above_known_opening_debt_is_refused; tests/test_cpos_forecast_debt_repayment_limit.py::test_scenario_specific_overpayment_is_refused; tests/test_cpos_forecast_debt_repayment_limit.py::test_repayment_equal_to_opening_debt_leaves_zero_debt_and_later_interest; tests/test_cpos_forecast_debt_repayment_limit.py::test_unknown_opening_debt_remains_unknown; tests/test_cpos_facilities.py::test_scheduled_interest_and_repayment_replace_the_two_drivers; tests/test_cpos_facilities.py::test_forecast_states_exactly_three_schedule_pairs; tests/test_cpos_facilities.py::test_the_downside_rate_increase_scales_scheduled_interest; tests/test_cpos_facilities.py::test_no_schedule_uses_the_two_drivers; tests/test_cpos_facilities.py::test_missing_base_debt_stays_missing_with_its_reason; tests/test_negative_cash_not_calculable.py::test_the_forward_model_itself_still_computes_the_numbers,not-run,
+F07,boundary,"Repayment exactly equal to opening debt, then repayment 0.0001 above","Equal: zero closing debt, later interest follows zero debt; 0.0001 above refused",code-only,tests/test_cpos_forecast_debt_repayment_limit.py::test_analyst_repayment_above_known_opening_debt_is_refused; tests/test_cpos_forecast_debt_repayment_limit.py::test_scenario_specific_overpayment_is_refused; tests/test_cpos_forecast_debt_repayment_limit.py::test_repayment_equal_to_opening_debt_leaves_zero_debt_and_later_interest; tests/test_cpos_forecast_debt_repayment_limit.py::test_unknown_opening_debt_remains_unknown; tests/test_cpos_facilities.py::test_scheduled_interest_and_repayment_replace_the_two_drivers; tests/test_cpos_facilities.py::test_forecast_states_exactly_three_schedule_pairs; tests/test_cpos_facilities.py::test_the_downside_rate_increase_scales_scheduled_interest; tests/test_cpos_facilities.py::test_no_schedule_uses_the_two_drivers; tests/test_cpos_facilities.py::test_missing_base_debt_stays_missing_with_its_reason; tests/test_negative_cash_not_calculable.py::test_the_forward_model_itself_still_computes_the_numbers,not-run,
+F07,invalid input,"Shock rate_increase 1.5, decline -0.1, schedule with 2 pairs",Out-of-range shock and 2-pair schedule refused with a named error (increase is proportional 0..1),docs/rulings/2026-11-13-downside-follows-forward-model.md §Ruled 2,,not-run,
+F07,permission,,,code-only,,N/A,no auth boundary in this module
+F07,concurrency,,,code-only,,N/A,"pure function, no shared state"
+F07,interrupted or repeated,Same forecast called twice with identical inputs,"Byte-identical CaseForecast (pure, deterministic)",code-only,,not-run,
+F07,performance,"performance: bounded loop (<=1,000 iterations) completes inside the section's 300 s batch with no exponential regex or quadratic blow-up (1,000 forecasts)",Completes quickly; no float arithmetic,code-only,,not-run,
+F07,accessibility,,,code-only,,N/A,no UI surface in this module
+F08,happy,Real downside run with shock 0.3: closing cash FY2026 -309.77,forecast() still returns numeric net debt/net leverage/liquidity for that year (-309.77 cash kept),docs/rulings/2026-11-13-negative-cash-not-calculable.md §Ruled 2-3,tests/test_negative_cash_not_calculable.py::test_the_forward_model_itself_still_computes_the_numbers; tests/test_negative_cash_not_calculable.py::test_zero_cash_is_not_a_gap_and_keeps_the_three_figures; tests/test_negative_cash_not_calculable.py::test_missing_cash_is_not_called_negative; tests/test_negative_cash_not_calculable.py::test_the_smallest_negative_cash_hides_the_three_figures,not-run,
+F08,error,Closing cash missing with a reason,"Treated as missing, not negative; three figures keep their own reasons",docs/rulings/2026-11-13-negative-cash-not-calculable.md §Ruled 4,tests/test_negative_cash_not_calculable.py::test_the_forward_model_itself_still_computes_the_numbers; tests/test_negative_cash_not_calculable.py::test_zero_cash_is_not_a_gap_and_keeps_the_three_figures; tests/test_negative_cash_not_calculable.py::test_missing_cash_is_not_called_negative; tests/test_negative_cash_not_calculable.py::test_the_smallest_negative_cash_hides_the_three_figures,not-run,
+F08,boundary,Closing cash exactly 0 and -0.0001,0 calculable; -0.0001 flagged negative downstream,docs/rulings/2026-11-13-negative-cash-not-calculable.md §Ruled 1,tests/test_negative_cash_not_calculable.py::test_the_forward_model_itself_still_computes_the_numbers; tests/test_negative_cash_not_calculable.py::test_zero_cash_is_not_a_gap_and_keeps_the_three_figures; tests/test_negative_cash_not_calculable.py::test_missing_cash_is_not_called_negative; tests/test_negative_cash_not_calculable.py::test_the_smallest_negative_cash_hides_the_three_figures,not-run,
+F08,invalid input,Closing cash non-numeric,Raises or marks missing; never published as negative,code-only,,not-run,
+F08,permission,,,code-only,,N/A,no auth boundary in this module
+F08,concurrency,,,code-only,,N/A,"pure function, no shared state"
+F08,interrupted or repeated,Cash negative in FY2026 then positive in FY2027,FY2027 computed from the unfunded opening balance (known limit in ruling),docs/rulings/2026-11-13-negative-cash-not-calculable.md §Ruled Known limit,,not-run,
+F08,performance,,,code-only,,N/A,constant or trivial arithmetic; no loop to measure
+F08,accessibility,,,code-only,,N/A,no UI surface in this module
+F09,happy,"hits [False, True, True]",Second year (FY2026) named,code-only,,not-run,
+F09,error,"hits [None, True, False]",Not calculable (a year not calculable precedes the hit),code-only,,not-run,
+F09,boundary,"hits [False, False, False]",Not reached by FY<last>,code-only,,not-run,
+F09,invalid input,hits empty or length 2,"Defined refusal, not IndexError/`Not reached`",code-only,,not-run,
+F09,permission,,,code-only,,N/A,no auth boundary in this module
+F09,concurrency,,,code-only,,N/A,"pure function, no shared state"
+F09,interrupted or repeated,Run test_breaks twice on same forecast,Same BreakResult list,code-only,,not-run,
+F09,performance,,,code-only,,N/A,constant or trivial arithmetic; no loop to measure
+F09,accessibility,,,code-only,,N/A,no UI surface in this module
+F10,happy,"Total leverage level 6.0 on debt 600, EBITDA 100","Exact Fraction (1 - 600/(6.0*100)) = 0; reached at base level, hand-checked",code-only,,not-run,
+F10,error,Operand missing,"Returns None, no exception",code-only,,not-run,
+F10,boundary,EBITDA 0 and EBITDA -1,None (denominator not positive),code-only,,not-run,
+F10,invalid input,Unknown kind string,Raises/refuses; not a silent None,code-only,,not-run,
+F10,permission,,,code-only,,N/A,no auth boundary in this module
+F10,concurrency,,,code-only,,N/A,"pure function, no shared state"
+F10,interrupted or repeated,Repeat call,Same Fraction,code-only,,not-run,
+F10,performance,,,code-only,,N/A,constant or trivial arithmetic; no loop to measure
+F10,accessibility,,,code-only,,N/A,no UI surface in this module
+F11,happy,"Submission with shock s01 that CP-2A states, confidence Medium",Empty issue tuple,docs/rulings/2026-11-13-downside-follows-forward-model.md §Ruled 3,,not-run,
+F11,error,Shock `s09` not among CP-2A scenarios,Issue naming the shock; submission sent back,docs/rulings/2026-11-13-downside-follows-forward-model.md §Ruled 3,,not-run,
+F11,boundary,Confidence `High`; phrase `PROBABILITY OF default`,High refused with HIGH_ISSUE; phrase refused case-insensitively,code-only,,not-run,
+F11,invalid input,Break metric repeated; empty break_metrics; 8 vs 9,Duplicates reported; 9 rejected by schema before content check,code-only,,not-run,
+F11,permission,,,code-only,,N/A,no auth boundary in this module
+F11,concurrency,,,code-only,,N/A,"pure function, no shared state"
+F11,interrupted or repeated,content_issues called twice,Identical ordered tuples,code-only,,not-run,
+F11,performance,"performance: bounded loop (<=1,000 iterations) completes inside the section's 300 s batch with no exponential regex or quadratic blow-up","Completes quickly for 8 break metrics and 1,000-char gaps",code-only,,not-run,
+F11,accessibility,,,code-only,,N/A,no UI surface in this module
+F12,happy,bound == current,Empty tuple,code-only,,not-run,
+F12,error,current is the text of a refusal,"Issue tuple carrying that text, not an exception",code-only,,not-run,
+F12,boundary,"Same input id, hash changed in one byte",That upstream named exactly once,code-only,,not-run,
+F12,invalid input,bound empty and current non-empty,"Defined result (added upstream), no crash",code-only,,not-run,
+F12,permission,,,code-only,,N/A,no auth boundary in this module
+F12,concurrency,,,code-only,,N/A,"pure function, no shared state"
+F12,interrupted or repeated,Call twice,"Same tuple, order stable",code-only,,not-run,
+F12,performance,"performance: bounded loop (<=1,000 iterations) completes inside the section's 300 s batch with no exponential regex or quadratic blow-up (1,000 inputs)",Linear or near-linear,code-only,,not-run,
+F12,accessibility,,,code-only,,N/A,no UI surface in this module
+F13,happy,Full submission composed,"Tables for both cases with 3 years, A25 base row, limitation line present",code-only,tests/test_cpos_facilities.py::test_a_block_with_facilities_publishes_the_answer_key; tests/test_cpos_facilities.py::test_a_block_without_facilities_is_byte_identical_to_main,not-run,
+F13,error,Claim referencing a fact id not in tables,Composition refused (no dangling citation),code-only,tests/test_cpos_facilities.py::test_a_block_with_facilities_publishes_the_answer_key; tests/test_cpos_facilities.py::test_a_block_without_facilities_is_byte_identical_to_main,not-run,
+F13,boundary,Downside case with no drivers of its own,Shock applied to base drivers (DWN 1) and limitation says so,docs/rulings/2026-11-13-downside-follows-forward-model.md §Ruled 1,tests/test_cpos_facilities.py::test_a_block_with_facilities_publishes_the_answer_key; tests/test_cpos_facilities.py::test_a_block_without_facilities_is_byte_identical_to_main,not-run,
+F13,invalid input,Cell with status missing,"Rendered missing with reason, never `0`","AGENTS.md (Preserve values, periods, units; missing versus zero)",,not-run,
+F13,permission,,,code-only,,N/A,no auth boundary in this module
+F13,concurrency,,,code-only,,N/A,"pure function, no shared state"
+F13,interrupted or repeated,Compose twice,Byte-identical output,code-only,,not-run,
+F13,performance,"performance: bounded loop (<=1,000 iterations) completes inside the section's 300 s batch with no exponential regex or quadratic blow-up",Composition for one run well under 300 s,code-only,,not-run,
+F13,accessibility,,,code-only,,N/A,no UI surface in this module
+F14,happy,"Store with settled CP-1, CP-2A; valid submission",validate_forward returns (),code-only,,not-run,
+F14,error,CP-2A head blocked,Refusal text carried as a stale/unbound issue; no exception,code-only,,not-run,
+F14,boundary,CP-1D not requested (status None),cp1d absent; no issue raised for it,code-only,,not-run,
+F14,invalid input,Submission validated against wrong module's head,"Raises a documented error, not silent success",code-only,,not-run,
+F14,permission,,,code-only,,N/A,no auth boundary in this module
+F14,concurrency,Two submit/probe calls interleaved against the same journal snapshot,Exactly one settles; the other is refused or sees the settled head; no torn head,code-only,,not-run,
+F14,interrupted or repeated,Validate twice on the same snapshot,Identical issues (read-only),code-only,,not-run,
+F14,performance,"performance: bounded loop (<=1,000 iterations) completes inside the section's 300 s batch with no exponential regex or quadratic blow-up",One journal read per call,code-only,,not-run,
+F14,accessibility,,,code-only,,N/A,no UI surface in this module
+F15,happy,Valid payload on a store with bound upstreams,Head settled; probe over snapshot returns without error,code-only,tests/test_cpos_periods.py::test_model_files_publishes_the_history_record,not-run,
+F15,error,Payload failing content_issues,"Attempt rejected, nothing settled, issues returned",code-only,tests/test_cpos_periods.py::test_model_files_publishes_the_history_record,not-run,
+F15,boundary,Payload with null in a nullable slot,"Null resolution via schema, then validated",code-only,tests/test_cpos_periods.py::test_model_files_publishes_the_history_record,not-run,
+F15,invalid input,Probe on a snapshot whose module bytes differ,WorkflowError identity_mismatch,code-only,,not-run,
+F15,permission,,,code-only,,N/A,no auth boundary in this module
+F15,concurrency,Two submit/probe calls interleaved against the same journal snapshot,Exactly one settles; the other is refused or sees the settled head; no torn head,code-only,,not-run,
+F15,interrupted or repeated,Submit the same payload twice,Second does not create a second settled head / is refused documented,code-only,,not-run,
+F15,performance,"performance: bounded loop (<=1,000 iterations) completes inside the section's 300 s batch with no exponential regex or quadratic blow-up",Single settlement per call,code-only,,not-run,
+F15,accessibility,,,code-only,,N/A,no UI surface in this module
+F16,happy,"Valid context, USD base",Block lists offered operands and three break metrics; view hash equals sha256 of body,code-only,tests/test_cpos_facilities.py::test_h1_the_units_label_of_a_gbp_run_is_gbp; tests/test_cpos_facilities.py::test_cp1_money_unit_is_what_this_fixture_reads_as,not-run,
+F16,error,Refused period (52-week base),"Offers nothing, `context_issue` set",code-only,tests/test_cpos_facilities.py::test_h1_the_units_label_of_a_gbp_run_is_gbp; tests/test_cpos_facilities.py::test_cp1_money_unit_is_what_this_fixture_reads_as,not-run,
+F16,boundary,Currency GBP,Unit label GBP not USD (AGENTS: preserve currency),"AGENTS.md (Preserve values, periods, units; missing versus zero)",tests/test_cpos_facilities.py::test_h1_the_units_label_of_a_gbp_run_is_gbp; tests/test_cpos_facilities.py::test_cp1_money_unit_is_what_this_fixture_reads_as,not-run,
+F16,invalid input,Context with an unreadable operand,"Operand listed missing with reason, not omitted",code-only,,not-run,
+F16,permission,,,code-only,,N/A,no auth boundary in this module
+F16,concurrency,Two submit/probe calls interleaved against the same journal snapshot,Exactly one settles; the other is refused or sees the settled head; no torn head,code-only,,not-run,
+F16,interrupted or repeated,view called twice,"Identical (sha256, body)",code-only,,not-run,
+F16,performance,"performance: bounded loop (<=1,000 iterations) completes inside the section's 300 s batch with no exponential regex or quadratic blow-up",Body size bounded; one call under 300 s,code-only,,not-run,
+F16,accessibility,,,code-only,,N/A,no UI surface in this module
+F17,happy,Settled head,"Facts verbatim, break rows, limitations",code-only,,not-run,
+F17,error,Stale head,Raises,code-only,,not-run,
+F17,boundary,Another module's head passed,Raises,code-only,,not-run,
+F17,invalid input,Blocked head,Status and reason only; no facts,code-only,,not-run,
+F17,permission,,,code-only,,N/A,no auth boundary in this module
+F17,concurrency,Two submit/probe calls interleaved against the same journal snapshot,Exactly one settles; the other is refused or sees the settled head; no torn head,code-only,,not-run,
+F17,interrupted or repeated,Read twice,Equal Cp2gHead,code-only,,not-run,
+F17,performance,"performance: bounded loop (<=1,000 iterations) completes inside the section's 300 s batch with no exponential regex or quadratic blow-up",Single pass,code-only,,not-run,
+F17,accessibility,,,code-only,,N/A,no UI surface in this module
+F18,happy,"Three well-formed pages (register, scale, terms)","RatingsSource with every register row and term as written, thresholds exact",code-only,,not-run,
+F18,error,Missing page:3 header line,SourceIssue `Trigger terms not found`,code-only,,not-run,
+F18,boundary,Register line with four fields; header typed with single spaces,SourceIssue naming the register/ header; no partial parse,code-only,,not-run,
+F18,invalid input,Threshold `Not stated`; rating `Withdrawn`,"Parsed as NOT_STATED / unrated, no number invented",code-only,,not-run,
+F18,permission,,,code-only,,N/A,no auth boundary in this module
+F18,concurrency,,,code-only,,N/A,"pure function, no shared state"
+F18,interrupted or repeated,Parse the same pages twice,Equal RatingsSource,code-only,,not-run,
+F18,performance,"performance: bounded loop (<=1,000 iterations) completes inside the section's 300 s batch with no exponential regex or quadratic blow-up (1,000-row register)",Linear parse,code-only,,not-run,
+F18,accessibility,,,code-only,,N/A,no UI surface in this module
+F19,happy,Context with one row per agency,Register in context order,code-only,,not-run,
+F19,error,Agency in two rows,Refusal names the first such agency and both scopes,code-only,,not-run,
+F19,boundary,Refused context while page:1 exists,No fallback to page:1; refusal stands,code-only,,not-run,
+F19,invalid input,Term for an agency without a rated row,`Trigger terms not found`,code-only,,not-run,
+F19,permission,,,code-only,,N/A,no auth boundary in this module
+F19,concurrency,,,code-only,,N/A,"pure function, no shared state"
+F19,interrupted or repeated,Two calls,Identical register,code-only,,not-run,
+F19,performance,"performance: bounded loop (<=1,000 iterations) completes inside the section's 300 s batch with no exponential regex or quadratic blow-up (1,000 ratings rows)",Linear,code-only,,not-run,
+F19,accessibility,,,code-only,,N/A,no UI surface in this module
+F20,happy,"Look up AAA/Aaa, BBB-/Baa3, B, D per agency",Positions strictly increase with worse quality; equivalent notches share a consistent index across agencies,code-only,,not-run,
+F20,error,Lookup of `NR` or `Withdrawn`,KeyError / not in scale (unrated handled elsewhere),code-only,,not-run,
+F20,boundary,First and last symbol of each agency,First = 1; last = default symbol; length equals symbol count,code-only,,not-run,
+F20,invalid input,Lowercase `bbb` or whitespace padded,Not matched (strict),code-only,,not-run,
+F20,permission,,,code-only,,N/A,no auth boundary in this module
+F20,concurrency,,,code-only,,N/A,"constant, no shared mutable state"
+F20,interrupted or repeated,Import twice,Constant unchanged,code-only,,not-run,
+F20,performance,,,code-only,,N/A,constant or trivial arithmetic; no loop to measure
+F20,accessibility,,,code-only,,N/A,no UI surface in this module
+F21,happy,FCF/debt 90/473 against 5.0% floor `Below`,"Headroom 14.0275pp exact, 14.03 at two decimals (hand-key in test)",code-only,tests/test_owner_display_precision.py::test_cp2h_percentage_point_headroom_is_two_decimals_not_thirty_eight_digits,not-run,
+F21,error,metric None,"Headroom missing/None, not zero; first_year unknowable if before a hit","AGENTS.md (Preserve values, periods, units; missing versus zero)",tests/test_owner_display_precision.py::test_cp2h_percentage_point_headroom_is_two_decimals_not_thirty_eight_digits,not-run,
+F21,boundary,"metric == threshold, both comparisons",is_reached False for Above and Below (strict),code-only,tests/test_owner_display_precision.py::test_cp2h_percentage_point_headroom_is_two_decimals_not_thirty_eight_digits,not-run,
+F21,invalid input,Comparison string `Equal`,"Rejected/ValueError, not silently False",code-only,,not-run,
+F21,permission,,,code-only,,N/A,no auth boundary in this module
+F21,concurrency,,,code-only,,N/A,"pure function, no shared state"
+F21,interrupted or repeated,Call headroom twice,Same Decimal,code-only,,not-run,
+F21,performance,,,code-only,,N/A,constant or trivial arithmetic; no loop to measure
+F21,accessibility,,,code-only,,N/A,no UI surface in this module
+F22,happy,Four facts present,Mapping of the four ratios,code-only,,not-run,
+F22,error,Duplicate `<LTM> · total_leverage`,Fails naming the metric,code-only,,not-run,
+F22,boundary,Missing one ratio,Fails; others not returned partially,code-only,,not-run,
+F22,invalid input,Fact in wrong period,Not selected,code-only,,not-run,
+F22,permission,,,code-only,,N/A,no auth boundary in this module
+F22,concurrency,,,code-only,,N/A,"pure function, no shared state"
+F22,interrupted or repeated,Call twice,Equal result,code-only,,not-run,
+F22,performance,"performance: bounded loop (<=1,000 iterations) completes inside the section's 300 s batch with no exponential regex or quadratic blow-up",Linear scan,code-only,,not-run,
+F22,accessibility,,,code-only,,N/A,no UI surface in this module
+F23,happy,"28 CP-2G facts and 4 CP-1 ratios, two agencies with one trigger each","TriggerReport with a row per agency x case x trigger, every headroom matching hand subtraction",code-only,,not-run,
+F23,error,27 facts instead of 28,Refused naming the missing row/field,code-only,,not-run,
+F23,boundary,Threshold `Not stated`,"`Not calculable: the trigger threshold is not stated in the agency source`, never a number",code-only,,not-run,
+F23,invalid input,View value `Buy`,Rejected by schema (only four views),code-only,,not-run,
+F23,permission,,,code-only,,N/A,no auth boundary in this module
+F23,concurrency,,,code-only,,N/A,"pure function, no shared state"
+F23,interrupted or repeated,Compose twice,Identical report,code-only,,not-run,
+F23,performance,"performance: bounded loop (<=1,000 iterations) completes inside the section's 300 s batch with no exponential regex or quadratic blow-up",Bounded by agencies x triggers; completes quickly,code-only,,not-run,
+F23,accessibility,,,code-only,,N/A,no UI surface in this module
+F24,happy,Text `S&P will be downgraded next year`,Issue quoting `will be downgraded` with the path,code-only,tests/test_owner_display_precision.py::test_cp2h_percentage_point_headroom_is_two_decimals_not_thirty_eight_digits,not-run,
+F24,error,Confidence `High`,Issue HIGH,code-only,tests/test_owner_display_precision.py::test_cp2h_percentage_point_headroom_is_two_decimals_not_thirty_eight_digits,not-run,
+F24,boundary,"Text `Our Rating`, `PROBABILITY-WEIGHTED`",Both flagged (case-insensitive),code-only,tests/test_owner_display_precision.py::test_cp2h_percentage_point_headroom_is_two_decimals_not_thirty_eight_digits,not-run,
+F24,invalid input,Empty text; None text,"No phrase issue; None rejected by type, not crash",code-only,,not-run,
+F24,permission,,,code-only,,N/A,no auth boundary in this module
+F24,concurrency,,,code-only,,N/A,"pure function, no shared state"
+F24,interrupted or repeated,phrase_issues called twice,Same tuple,code-only,,not-run,
+F24,performance,"performance: bounded loop (<=1,000 iterations) completes inside the section's 300 s batch with no exponential regex or quadratic blow-up (1,000 paragraphs)",Linear,code-only,,not-run,
+F24,accessibility,,,code-only,,N/A,no UI surface in this module
+F25,happy,Valid submission on bound CP-1 and CP-2G,Settled head; probe passes,code-only,,not-run,
+F25,error,rating_triggers on an invalid submission,ValueError carrying the issues,code-only,,not-run,
+F25,boundary,Cited page never returned by read_pages,RULES issue naming the unread page,code-only,,not-run,
+F25,invalid input,Agency source with an unparsable register,validate_triggers returns the source issue alone,code-only,,not-run,
+F25,permission,,,code-only,,N/A,no auth boundary in this module
+F25,concurrency,Two submit/probe calls interleaved against the same journal snapshot,Exactly one settles; the other is refused or sees the settled head; no torn head,code-only,,not-run,
+F25,interrupted or repeated,Probe over unchanged snapshot twice,"No writes, no error",code-only,,not-run,
+F25,performance,"performance: bounded loop (<=1,000 iterations) completes inside the section's 300 s batch with no exponential regex or quadratic blow-up",Single journal pass,code-only,,not-run,
+F25,accessibility,,,code-only,,N/A,no UI surface in this module
+F26,happy,Complete one-decision submission with 2 lessons,Parses; Interim output per METHODOLOGY,METHODOLOGY-REVIEW.md row 260,,not-run,
+F26,error,Three lessons,Rejected (MAX_LESSONS 2),code-only,,not-run,
+F26,boundary,Two decisions in `decision`,Rejected (one decision only),METHODOLOGY-REVIEW.md line 308,,not-run,
+F26,invalid input,DecisionField with both `text` and `absence`,Validator reports the bad combination,code-only,,not-run,
+F26,permission,,,code-only,,N/A,no auth boundary in this module
+F26,concurrency,,,code-only,,N/A,"pure function, no shared state"
+F26,interrupted or repeated,Parse same JSON twice,Equal models,code-only,,not-run,
+F26,performance,,,code-only,,N/A,constant or trivial arithmetic; no loop to measure
+F26,accessibility,,,code-only,,N/A,no UI surface in this module
+F27,happy,Valid submission against a pack,Empty issues tuple,code-only,,not-run,
+F27,error,Quote not found verbatim in cited source,Issue with citation_issues wording; submission not accepted,code-only,,not-run,
+F27,boundary,"parse_date `February 29, 2024` and `February 29, 2023`",2024-02-29 date; None,code-only,,not-run,
+F27,invalid input,"parse_date `2024-02-29`, `''`, `Febr 3, 2024`",None (no exception),code-only,,not-run,
+F27,permission,,,code-only,,N/A,no auth boundary in this module
+F27,concurrency,,,code-only,,N/A,"pure function, no shared state"
+F27,interrupted or repeated,Attribution metric named twice,"Reported twice, in order, not de-duplicated",code-only,,not-run,
+F27,performance,"performance: bounded loop (<=1,000 iterations) completes inside the section's 300 s batch with no exponential regex or quadratic blow-up (1,000 observations)",Completes quickly,code-only,,not-run,
+F27,accessibility,,,code-only,,N/A,no UI surface in this module
+F28,happy,"Size above 6.0x, realized 6.5x",True,code-only,,not-run,
+F28,error,Realized None; size None,None in both (not False),"AGENTS.md (Preserve values, periods, units; missing versus zero)",,not-run,
+F28,boundary,"Realized exactly equal to level, both comparators",False,code-only,,not-run,
+F28,invalid input,Comparator `up`,"Rejected/raises, not False",code-only,,not-run,
+F28,permission,,,code-only,,N/A,no auth boundary in this module
+F28,concurrency,,,code-only,,N/A,"pure function, no shared state"
+F28,interrupted or repeated,Same call twice,Same result,code-only,,not-run,
+F28,performance,,,code-only,,N/A,constant or trivial arithmetic; no loop to measure
+F28,accessibility,,,code-only,,N/A,no UI surface in this module
+F29,happy,"Expected 4.0x, realized 5.5x total_leverage","Variance 1.5, direction Higher, exact Decimal",code-only,,not-run,
+F29,error,Realized missing,"Variance None, never 0","AGENTS.md (Preserve values, periods, units; missing versus zero)",,not-run,
+F29,boundary,Expected == realized to 28 digits,Unchanged,code-only,,not-run,
+F29,invalid input,Expected 0 for a percentage variance,"None (Not calculable), no DivisionByZero escaping",code-only,,not-run,
+F29,permission,,,code-only,,N/A,no auth boundary in this module
+F29,concurrency,,,code-only,,N/A,"pure function, no shared state"
+F29,interrupted or repeated,derive twice on same inputs,Identical Derived,code-only,,not-run,
+F29,performance,"performance: bounded loop (<=1,000 iterations) completes inside the section's 300 s batch with no exponential regex or quadratic blow-up (1,000 observations)",Completes quickly,code-only,,not-run,
+F29,accessibility,,,code-only,,N/A,no UI surface in this module
+F30,happy,"Prior Overweight/High, CP-6 Overweight/Medium","Line states same bias, lower confidence",code-only,,not-run,
+F30,error,CP-6 unbound,"LIM_NO_CP6 limitation, no comparison",code-only,,not-run,
+F30,boundary,Bias equal and confidence equal,"`Unchanged`-style statement, not a change",code-only,,not-run,
+F30,invalid input,Prior bias missing,"Not compared, no invention",code-only,,not-run,
+F30,permission,,,code-only,,N/A,no auth boundary in this module
+F30,concurrency,,,code-only,,N/A,"pure function, no shared state"
+F30,interrupted or repeated,Call twice,Same line,code-only,,not-run,
+F30,performance,,,code-only,,N/A,constant or trivial arithmetic; no loop to measure
+F30,accessibility,,,code-only,,N/A,no UI surface in this module
+F31,happy,Valid one-decision submission,LedgerReport with Interim limitation and not-meaningful calibration,METHODOLOGY-REVIEW.md row 260,,not-run,
+F31,error,Submission with a validator issue,Raises/refuses; no report,code-only,,not-run,
+F31,boundary,Exactly 3 comparable decisions vs 1,Gate wording follows DECISIONS_REQUIRED=3 (only 1 possible per METHODOLOGY),code-only,,not-run,
+F31,invalid input,Exit trigger records no threshold,LIM_EXIT in limitations,code-only,,not-run,
+F31,permission,,,code-only,,N/A,no auth boundary in this module
+F31,concurrency,,,code-only,,N/A,"pure function, no shared state"
+F31,interrupted or repeated,Compose twice,Byte-identical,code-only,,not-run,
+F31,performance,"performance: bounded loop (<=1,000 iterations) completes inside the section's 300 s batch with no exponential regex or quadratic blow-up","Composition under 300 s for 1,000 observations",code-only,,not-run,
+F31,accessibility,,,code-only,,N/A,no UI surface in this module
+F32,happy,Store with CP-0 and CP-6 settled,"Upstream holds authority map, as-of date, CP-6 bias",code-only,,not-run,
+F32,error,CP-0 head absent,"Documented refusal, not AttributeError",code-only,,not-run,
+F32,boundary,As-of date missing,Refused; no default to today,code-only,,not-run,
+F32,invalid input,Source with no authority fact,"Source absent from the map, validator names it",code-only,,not-run,
+F32,permission,,,code-only,,N/A,no auth boundary in this module
+F32,concurrency,Two submit/probe calls interleaved against the same journal snapshot,Exactly one settles; the other is refused or sees the settled head; no torn head,code-only,,not-run,
+F32,interrupted or repeated,Read twice,Equal Upstream,code-only,,not-run,
+F32,performance,"performance: bounded loop (<=1,000 iterations) completes inside the section's 300 s batch with no exponential regex or quadratic blow-up",One journal pass,code-only,,not-run,
+F32,accessibility,,,code-only,,N/A,no UI surface in this module
+F33,happy,Valid payload with searches and read pages,Settled head,code-only,,not-run,
+F33,error,Payload `[]`,Issue `(root): the payload is not a JSON object`,code-only,,not-run,
+F33,boundary,Absence claim with no recorded search,RULES issue naming it,code-only,,not-run,
+F33,invalid input,Cited page never read,RULES issue naming the page,code-only,,not-run,
+F33,permission,,,code-only,,N/A,no auth boundary in this module
+F33,concurrency,Two submit/probe calls interleaved against the same journal snapshot,Exactly one settles; the other is refused or sees the settled head; no torn head,code-only,,not-run,
+F33,interrupted or repeated,Probe on settled head twice,"Passes, writes nothing",code-only,,not-run,
+F33,performance,"performance: bounded loop (<=1,000 iterations) completes inside the section's 300 s batch with no exponential regex or quadratic blow-up",Single settlement per call,code-only,,not-run,
+F33,accessibility,,,code-only,,N/A,no UI surface in this module
