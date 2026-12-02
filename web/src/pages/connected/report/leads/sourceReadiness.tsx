@@ -5,7 +5,7 @@ import { traceKey } from "../../reportView";
 import { slotSections } from "./foundation/financialSlots";
 
 import { datedSlot, slotPassages } from "./kit/slotContent";
-import { FigureTile, LeadFigure, Trace } from "./parts";
+import { CardFigureTile, LeadFigure, Trace } from "./parts";
 import { drawsNothing, leadHref } from "./read";
 import {
   MARKS,
@@ -150,7 +150,7 @@ function overallSlot(lead: LeadProps): ModuleSlotContent | null {
     presentation: "tile",
     sectionLines: slotSections(lead.entry, [result.line]),
     content: (
-      <FigureTile
+      <CardFigureTile
         props={lead}
         span={12}
         label={OVERALL}
@@ -166,7 +166,7 @@ function overallSlot(lead: LeadProps): ModuleSlotContent | null {
           <span className="font-medium">{result.word}</span>
           {result.context && <span className="text-text-secondary">{result.context}</span>}
         </div>
-      </FigureTile>
+      </CardFigureTile>
     ),
   };
 }

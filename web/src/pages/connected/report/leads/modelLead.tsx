@@ -10,7 +10,7 @@ import { periodPlace } from "../../reportView";
 import { PublishedSource } from "../PublishedTrace";
 import { forwardStatement, pathGeometry, PATH, type forwardPath } from "../overview/stressData";
 import { leadPath } from "./cp2g";
-import { FigureTile, GapTile } from "./parts";
+import { CardFigureTile, CardGapTile } from "./parts";
 import { LeadFrame } from "./kit/LeadFrame";
 import { BAR, GapSlot, Legend, LINE, Measured, NARROW, SIZE, textWidth, wrap } from "./kit/marks";
 import { readCell } from "./kit/numbers";
@@ -437,7 +437,7 @@ function ForwardTile({ props, path }: { props: LeadProps; path: Path }) {
       .map((point) => end(`${group}, ${point.period}: ${reasonOf(point.reason)}`)),
   );
   return (
-    <FigureTile
+    <CardFigureTile
       props={props}
       span={12}
       label="Forward net leverage"
@@ -460,7 +460,7 @@ function ForwardTile({ props, path }: { props: LeadProps; path: Path }) {
     >
       <CaseLegend path={path} gaps={gaps.length > 0} />
       <Measured fallback={640}>{(width) => <PathFigure path={path} width={width} />}</Measured>
-    </FigureTile>
+    </CardFigureTile>
   );
 }
 
@@ -473,13 +473,13 @@ function Content(props: LeadProps) {
       {path ? (
         <ForwardTile props={props} path={path} />
       ) : (
-        <GapTile span={12} label="Forward net leverage" kicker="Net leverage by case">
+        <CardGapTile span={12} label="Forward net leverage" kicker="Net leverage by case">
           {model
             ? (forwardStatement(model) ??
               "This page could not read a net leverage path from the published model.")
             : "This page could not read a published model for this run."}{" "}
           <OpenForecast />
-        </GapTile>
+        </CardGapTile>
       )}
     </>
   );

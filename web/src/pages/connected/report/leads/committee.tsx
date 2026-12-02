@@ -8,7 +8,15 @@ import { DrawingGapTile } from "../ModuleProse";
 import { drawingGaps } from "../moduleFrameModel";
 import { statedGapLabel } from "../moduleRecordsModel";
 import { slotSections } from "./foundation/financialSlots";
-import { FigureTile, GapTile, LaneTile, LeadTile, TableOrCards, TableRegion, Trace } from "./parts";
+import {
+  CardFigureTile,
+  CardGapTile,
+  LaneTile,
+  LeadTile,
+  TableOrCards,
+  TableRegion,
+  Trace,
+} from "./parts";
 import { chartOf, drawsNothing, eventsOf, leadHref, registerTable, uniqueColumnOf } from "./read";
 import { sourceOf, writtenTable } from "./written";
 import { LeadFrame } from "./kit/LeadFrame";
@@ -156,7 +164,7 @@ function StanceTile({ props, found }: { props: LeadProps; found: ReturnType<type
       ? stated.conditions.items.map((value) => ["Condition", saidText(value)])
       : [];
   return (
-    <FigureTile
+    <CardFigureTile
       props={props}
       span={12}
       label="Committee stance"
@@ -198,7 +206,7 @@ function StanceTile({ props, found }: { props: LeadProps; found: ReturnType<type
         {stated.rationale && <SaidText value={stated.rationale} lines={2} />}
         <ConditionList conditions={stated.conditions} />
       </div>
-    </FigureTile>
+    </CardFigureTile>
   );
 }
 
@@ -285,7 +293,7 @@ function LedgerTile({
       />
     );
   return (
-    <FigureTile
+    <CardFigureTile
       props={props}
       span={12}
       label="Challenged points"
@@ -341,7 +349,7 @@ function LedgerTile({
           </More>
         )}
       </div>
-    </FigureTile>
+    </CardFigureTile>
   );
 }
 
@@ -357,11 +365,11 @@ function SlotGap({
   reason: string;
 }) {
   return line === undefined ? (
-    <GapTile span={12} label={title} kicker={title}>
+    <CardGapTile span={12} label={title} kicker={title}>
       {reason}
-    </GapTile>
+    </CardGapTile>
   ) : (
-    <FigureTile
+    <CardFigureTile
       props={props}
       span={12}
       label={title}
@@ -371,7 +379,7 @@ function SlotGap({
       source={title}
     >
       <GapChip reason={reason} />
-    </FigureTile>
+    </CardFigureTile>
   );
 }
 

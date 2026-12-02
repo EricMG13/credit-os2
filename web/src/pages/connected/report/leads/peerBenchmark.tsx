@@ -2,7 +2,7 @@ import { displayNumber } from "@/utils/displayNumber";
 import { PublishedSource } from "../PublishedTrace";
 import { financialTable, slotSections } from "./foundation/financialSlots";
 import { tableUnder } from "./kit/tables";
-import { FigureTile, GapTile } from "./parts";
+import { CardFigureTile, CardGapTile } from "./parts";
 import { LeadFrame } from "./kit/LeadFrame";
 import {
   BAR,
@@ -362,7 +362,7 @@ function PeerTile({
       : []),
   ];
   return (
-    <FigureTile
+    <CardFigureTile
       props={props}
       span={span}
       label={name}
@@ -395,7 +395,7 @@ function PeerTile({
           />
         ))}
       </div>
-    </FigureTile>
+    </CardFigureTile>
   );
 }
 
@@ -405,9 +405,9 @@ function Content(props: LeadProps) {
   if (!read.tables.length)
     return (
       <>
-        <GapTile span={12} label="Peer range" kicker="Peer range">
+        <CardGapTile span={12} label="Peer range" kicker="Peer range">
           {read.gaps.join(" ")}
-        </GapTile>
+        </CardGapTile>
         <UnreadFigures lead={props} drawn={drawn} />
       </>
     );
@@ -415,14 +415,18 @@ function Content(props: LeadProps) {
   const aside = (
     <div className="flex min-w-0 flex-col gap-4 lg:col-span-4">
       {read.gaps.map((gap) => (
-        <GapTile key={gap} span={12} label="Peer range not drawn" kicker="Peer range">
+        <CardGapTile key={gap} span={12} label="Peer range not drawn" kicker="Peer range">
           {gap}
-        </GapTile>
+        </CardGapTile>
       ))}
       {!read.outliers && (
-        <GapTile span={12} label="Outliers and the peer table" kicker="Outliers and the peer table">
+        <CardGapTile
+          span={12}
+          label="Outliers and the peer table"
+          kicker="Outliers and the peer table"
+        >
           This page could not read the outliers or the peer table.
-        </GapTile>
+        </CardGapTile>
       )}
     </div>
   );
@@ -434,9 +438,13 @@ function Content(props: LeadProps) {
       {/* One chart drawn: the tiles that say what is not drawn stand beside it, not under a half-empty row. */}
       {!both && (read.gaps.length > 0 || !read.outliers) && aside}
       {both && !read.outliers && (
-        <GapTile span={12} label="Outliers and the peer table" kicker="Outliers and the peer table">
+        <CardGapTile
+          span={12}
+          label="Outliers and the peer table"
+          kicker="Outliers and the peer table"
+        >
           This page could not read the outliers or the peer table.
-        </GapTile>
+        </CardGapTile>
       )}
       <UnreadFigures lead={props} drawn={drawn} />
     </>

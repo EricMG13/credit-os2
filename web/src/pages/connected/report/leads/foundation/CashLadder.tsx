@@ -1,6 +1,6 @@
 import type { WaterfallRow } from "../kit/marks";
 import { unplacedNotes } from "../kit/tables";
-import { FigureTile, GapTile } from "../parts";
+import { CardFigureTile, CardGapTile } from "../parts";
 
 import { GapChip, Measured, Waterfall } from "../kit/marks";
 import type { LeadProps } from "../types";
@@ -68,9 +68,9 @@ export function CashLadderTile({ lead }: { lead: LeadProps }) {
   const periods = data && ladderPeriods(data);
   if (!data || !periods)
     return (
-      <GapTile span={7} label={LABEL} kicker={LABEL}>
+      <CardGapTile span={7} label={LABEL} kicker={LABEL}>
         {figureGap(lead.entry, "ladder") ?? NO_PERIOD}
-      </GapTile>
+      </CardGapTile>
     );
   const drawn = [periods, ...periods.others.map(alone)].map((each) => ({
     each,
@@ -79,7 +79,7 @@ export function CashLadderTile({ lead }: { lead: LeadProps }) {
   if (noBar(drawn.map(({ rows }) => rows)))
     // No bar can be placed: no axis, no zero rule, no plot; every row as text and the table view.
     return (
-      <FigureTile
+      <CardFigureTile
         props={lead}
         span={7}
         label={LABEL}
@@ -113,11 +113,11 @@ export function CashLadderTile({ lead }: { lead: LeadProps }) {
             ),
           )}
         </ul>
-      </FigureTile>
+      </CardFigureTile>
     );
   const breaks = drawn.some(({ rows }) => !allGaps(rows) && levelsBreak(rows));
   return (
-    <FigureTile
+    <CardFigureTile
       props={lead}
       span={7}
       label={LABEL}
@@ -149,6 +149,6 @@ export function CashLadderTile({ lead }: { lead: LeadProps }) {
           </div>
         ),
       )}
-    </FigureTile>
+    </CardFigureTile>
   );
 }

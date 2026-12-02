@@ -5,7 +5,7 @@ import { cx } from "@/utils/cx";
 import { slotSections } from "./foundation/financialSlots";
 import { LeadFrame } from "./kit/LeadFrame";
 import { slotPassages } from "./kit/slotContent";
-import { FigureTile, GapTile, LeadFigure, Trace } from "./parts";
+import { CardFigureTile, CardGapTile, LeadFigure, Trace } from "./parts";
 import { drawsNothing, leadHref } from "./read";
 import {
   readChangeScreen,
@@ -150,9 +150,9 @@ function gapSlot(title: string, reason: string): ModuleSlotContent {
     indicator: "gap",
     presentation: "tile",
     content: (
-      <GapTile span={12} label={title} kicker={title}>
+      <CardGapTile span={12} label={title} kicker={title}>
         {reason}
-      </GapTile>
+      </CardGapTile>
     ),
   };
 }
@@ -226,7 +226,7 @@ function ScreenTile({
   screen: Extract<Screen, { state: "ready" }>;
 }) {
   return (
-    <FigureTile
+    <CardFigureTile
       props={props}
       span={12}
       label={screen.title}
@@ -270,7 +270,7 @@ function ScreenTile({
           );
         })}
       </ul>
-    </FigureTile>
+    </CardFigureTile>
   );
 }
 
@@ -280,9 +280,9 @@ function Screens({ props }: { props: LeadProps }) {
     <>
       {readScreens(props.entry, props.run.pathway).map((screen) =>
         screen.state === "gap" ? (
-          <GapTile key={screen.title} span={12} label={screen.title} kicker={screen.title}>
+          <CardGapTile key={screen.title} span={12} label={screen.title} kicker={screen.title}>
             {screen.reason}
-          </GapTile>
+          </CardGapTile>
         ) : (
           <ScreenTile key={screen.title} props={props} screen={screen} />
         ),

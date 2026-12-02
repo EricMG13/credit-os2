@@ -46,13 +46,16 @@ export function LeadTile(props: Parameters<typeof Tile>[0]) {
   return <Tile {...props} label={useTileLabel(props.label)} />;
 }
 
-/** The kit's figure tile, named as `LeadTile` is: unnamed inside a fixed-slot card of the same name. */
-export function FigureTile(props: Parameters<typeof KitFigureTile>[0]) {
-  return <KitFigureTile {...props} label={useTileLabel(props.label)} />;
+/**
+ * The kit's figure tile inside a card. `label` stays as passed, so the Figure / Table switch keeps its name; only the tile's
+ * region is unnamed inside a fixed-slot card of the same name (`regionLabel`, C-S3-12, G-6).
+ */
+export function CardFigureTile(props: Parameters<typeof KitFigureTile>[0]) {
+  return <KitFigureTile {...props} regionLabel={useTileLabel(props.label)} />;
 }
 
 /** The kit's gap tile, named as `LeadTile` is: unnamed inside a fixed-slot card of the same name. */
-export function GapTile(props: Parameters<typeof KitGapTile>[0]) {
+export function CardGapTile(props: Parameters<typeof KitGapTile>[0]) {
   return <KitGapTile {...props} label={useTileLabel(props.label)} />;
 }
 
