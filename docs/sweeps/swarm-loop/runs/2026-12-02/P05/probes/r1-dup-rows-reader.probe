@@ -1,0 +1,9 @@
+"""Duplicated truth: the CP-1 coordinate reader (_rows, _known_text) is defined separately in cp3c and cp4c
+(and cp2d). Exits non-zero while the two owned modules each carry their own copy."""
+import sys
+from deploy_workflow.owners import cp3c, cp4c
+
+bad = [n for n in ("_rows", "_known_text") if getattr(cp3c, n) is not getattr(cp4c, n)]
+for n in bad:
+    print(f"{n}: cp3c.{n} and cp4c.{n} are separate definitions")
+sys.exit(1 if bad else 0)
