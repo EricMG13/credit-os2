@@ -2,6 +2,7 @@ import { useEffect, useMemo, useReducer, useState } from "react";
 import { AlertTriangle, BarChartSquare02, SearchLg } from "@untitledui/icons";
 import { Callout } from "@/components/alert/Alert";
 import { Skeleton } from "@/components/gap/Skeleton";
+import { StaleMark } from "@/components/gap/StaleMark";
 import { Chip } from "@/components/kit/Chip";
 import { BentoCard, BentoGrid } from "@/components/kit/Bento";
 import { SelectMenu } from "@/components/base/select/select-menu";
@@ -18,7 +19,21 @@ import { PanelCard } from "./coverage/PanelCard";
 import { scatterHasFigures, trendHasFigures } from "./coverage/panelReaders";
 import { StripPopover } from "./coverage/StripPopover";
 import { useRowUnits } from "./coverage/useRowUnits";
+import { IndexStatisticsPanel, SectorAveragesPanel } from "./coverageBento/RvBookPanelViews";
+import {
+  blockTables,
+  INDEX_STATISTICS_SCHEMA,
+  SECTOR_AVERAGES_SCHEMA,
+} from "./coverageBento/rvBookPanels";
 import { initialLayout, layoutOrder, layoutReducer } from "./coverageBento/layoutModel";
+import {
+  deskState,
+  indexStatisticsBlocks,
+  readTimeText,
+  sectorAverageBlockOf,
+  sectorAverageBlocks,
+  type DeskState,
+} from "./coverage/rvReply";
 import { ScatterView } from "./coverage/ScatterView";
 import { SidePanel } from "./coverage/SidePanel";
 import { TrendView } from "./coverage/TrendView";
@@ -37,7 +52,6 @@ import {
   rowsOf,
   sortRows,
   type Filters,
-  type Market,
   type Reply,
 } from "./coverage/model";
 import {
@@ -66,52 +80,16 @@ function readerData(data: Reply): Reply {
   };
 }
 
-const WHEN = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  timeZone: "UTC",
-});
-
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-/** The read time with its month from a fixed three-letter list ("Sep", not en-GB's "Sept"). */
-function whenText(iso: string): string {
-  const at = new Date(iso);
-  return WHEN.formatToParts(at)
-    .map((part) => (part.type === "month" ? (MONTHS[at.getUTCMonth()] ?? part.value) : part.value))
-    .join("");
-}
-
-/** "As of": the market read time, with a mark when a read was missed. */
-function AsOf({
-  market,
-  error,
-}: {
-  market: Market | null | undefined;
-  error: string | null | undefined;
-}) {
-  if (error) return <p className="cs-cov-asof">{error}</p>;
-  if (!market) return <p className="cs-cov-asof">Market data: not available here</p>;
-  if (market.readAt === null) return <p className="cs-cov-asof">Market data: not read yet</p>;
-  if (Number.isNaN(Date.parse(market.readAt)))
-    return <p className="cs-cov-asof">Market data as of {market.readAt}</p>;
+/**
+ * The strip's read line (phase-c-plan 3.4): "RV book · read <time>", with the one stale mark when the
+ * file's last read failed. It is drawn only where the desk was read; the not-known notice speaks otherwise.
+ */
+function ReadLine({ state, stale }: { state: DeskState; stale: boolean }) {
+  if (state.kind !== "read") return null;
   return (
     <p className="cs-cov-asof">
-      <span>
-        Market data as of <time dateTime={market.readAt}>{`${whenText(market.readAt)} UTC`}</time>
-      </span>
-      {market.stale && (
-        <span
-          className="cs-cov-stale"
-          title="A read was missed; these values are the last good read."
-        >
-          <AlertTriangle className="size-4" aria-hidden="true" />
-          stale
-        </span>
-      )}
+      <span>{`RV book · read ${readTimeText(state.readAt, new Date())}`}</span>
+      {stale && <StaleMark />}
     </p>
   );
 }
@@ -149,6 +127,8 @@ function Dashboard({ data: served }: { data: Reply }) {
   const [columnIds, setColumnIds] = useState<readonly string[]>(DEFAULT_COLUMNS);
   const [sort, setSort] = useState<Sort>(null);
   const [selected, setSelected] = useState<string | null>(start.issuer);
+  // The Sector averages block the reader chose: page state, never saved in a screen (K4-15).
+  const [blockPick, setBlockPick] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [saveError, setSaveError] = useState("");
   const [notice, setNotice] = useState("");
@@ -252,7 +232,21 @@ function Dashboard({ data: served }: { data: Reply }) {
       ? "No issuer in this group matches these filters."
       : "";
   // The empty rule: a side card is drawn only where its body has something to draw (plan 3.4).
+  const desk = deskState(data);
+  const deskRead = desk.kind === "read";
+  // The file's last read failed: every value is the last good read (3.4 rule 1).
+  const fileStale = desk.kind === "read" && desk.stale;
+  const averageBlocks = sectorAverageBlocks(data);
+  const indexBlocks = indexStatisticsBlocks(data);
   const drawn = {
+    sectorAverages:
+      deskRead &&
+      !sentence &&
+      blockTables(averageBlocks, SECTOR_AVERAGES_SCHEMA, "compact").length > 0,
+    indexStatistics:
+      deskRead &&
+      !sentence &&
+      blockTables(indexBlocks, INDEX_STATISTICS_SCHEMA, "compact").length > 0,
     scatter: group !== null && scatterHasFigures(data, shown),
     issuer: open !== undefined && group !== null,
     trend: group !== null && trendHasFigures(data, ordered),
@@ -313,7 +307,7 @@ function Dashboard({ data: served }: { data: Reply }) {
               </span>
             )}
           </div>
-          <AsOf market={data.market} error={data.marketError} />
+          <ReadLine state={desk} stale={fileStale} />
           {data.newsError && (
             // R16-33: styled as the stale pill; the reply's own words stay on the News cells and the filter.
             <p role="status" className="cs-cov-asof">
@@ -367,6 +361,11 @@ function Dashboard({ data: served }: { data: Reply }) {
             options={options}
           />
         </div>
+        {desk.kind === "not known" && (
+          <p role="status" className="text-small text-text-small-strong">
+            {`Sector, DM and YTM are not known: ${desk.why}.`}
+          </p>
+        )}
         {notice && (
           <p role="status" className="text-small text-text-small-strong">
             {notice}
@@ -406,7 +405,8 @@ function Dashboard({ data: served }: { data: Reply }) {
                 ))}
             </ul>
           </details>
-          <span className="ml-auto text-small text-text-small-strong">
+          <span className="ml-auto flex items-center gap-2 text-small text-text-small-strong">
+            {fileStale && <StaleMark />}
             {ordered.length} of {inGroup.length} issuers
           </span>
         </div>
@@ -423,12 +423,32 @@ function Dashboard({ data: served }: { data: Reply }) {
     </BentoCard>
   );
 
-  const panel = (id: "scatter" | "issuer" | "trend") => {
+  const panel = (id: "scatter" | "sectorAverages" | "indexStatistics" | "issuer" | "trend") => {
     const body = (() => {
       if (!group) return null;
       if (id === "scatter" && drawn.scatter) {
         return (
           <ScatterView data={data} rows={shown} depth={layout.depth.scatter} selected={selected} />
+        );
+      }
+      if (id === "sectorAverages" && drawn.sectorAverages) {
+        return (
+          <SectorAveragesPanel
+            blocks={averageBlocks}
+            chosen={blockPick ?? (open ? sectorAverageBlockOf(data, open.issuer) : null)}
+            onChoose={setBlockPick}
+            depth={layout.depth.sectorAverages}
+            readAt={desk.kind === "read" ? desk.readAt : null}
+          />
+        );
+      }
+      if (id === "indexStatistics" && drawn.indexStatistics) {
+        return (
+          <IndexStatisticsPanel
+            blocks={indexBlocks}
+            depth={layout.depth.indexStatistics}
+            readAt={desk.kind === "read" ? desk.readAt : null}
+          />
         );
       }
       if (id === "trend" && drawn.trend) {
@@ -463,9 +483,7 @@ function Dashboard({ data: served }: { data: Reply }) {
       {layoutOrder(layout).map((id) => {
         if (id === "strip") return strip;
         if (id === "grid") return issuers;
-        if (id === "scatter" || id === "issuer" || id === "trend") return panel(id);
-        // Sector averages and Index statistics wait for L-S4b1: nothing is drawn in their place.
-        return null;
+        return panel(id);
       })}
     </BentoGrid>
   );
