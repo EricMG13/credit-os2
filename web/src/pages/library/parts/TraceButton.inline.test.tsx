@@ -24,3 +24,10 @@ describe("TraceButton opens / expanded", () => {
     expect(button.getAttribute("aria-expanded")).toBe(String(expanded));
   });
 });
+
+it("requires expanded with opens inline, and refuses it otherwise (type level)", () => {
+  // @ts-expect-error an inline toggle must state whether it is expanded
+  render(<TraceButton label="Show sources" open={() => undefined} opens="inline" />);
+  // @ts-expect-error expanded is only for an inline toggle
+  render(<TraceButton label="Show sources" open={() => undefined} expanded />);
+});
