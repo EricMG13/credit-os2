@@ -186,7 +186,10 @@ UnitKind = Literal["multiple", "percent"]
 _FIELDS = re.compile(r"\s{2,}")
 # The manifest parse rule: `N.NNx` (multiple) or `N.N%` (percent); any other form is refused
 # (round 7 item 8; questions.md Q1).
-_THRESHOLD = re.compile(r"[0-9]+\.[0-9]{2}x|[0-9]+\.[0-9]%")
+# The integer part is bounded to six digits: a published trigger is a few digits (5.50x, 15.0%),
+# `_threshold` uses fullmatch so a longer run is refused as `Trigger terms not found`, and the
+# bound keeps `_Test.headroom`'s 38-digit quantize from overflowing (a policy choice; no oracle).
+_THRESHOLD = re.compile(r"[0-9]{1,6}\.[0-9]{2}x|[0-9]{1,6}\.[0-9]%")
 _ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _MONTHS = (
     "January",
