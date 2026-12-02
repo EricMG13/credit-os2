@@ -1,0 +1,15 @@
+"""Duplicated truth: SHA-256 of a text is spelled hashlib.sha256(x.encode()).hexdigest() beside
+execution.text_sha256, in execution.py (_store) and live/prompts.py. Exits 1 while it is."""
+import pathlib
+import re
+import sys
+
+rule = re.compile(r"hashlib\.sha256\(\s*\w+\.encode\(\)\s*\)\.hexdigest\(\)")
+found = []
+for name in ("src/deploy_vii/execution.py", "src/deploy_vii/live/prompts.py"):
+    for i, line in enumerate(pathlib.Path(name).read_text().splitlines(), 1):
+        if rule.search(line) and "return hashlib" not in line:
+            found.append(f"{name}:{i}")
+if found:
+    print("text hashed inline instead of text_sha256:", ", ".join(found))
+    sys.exit(1)

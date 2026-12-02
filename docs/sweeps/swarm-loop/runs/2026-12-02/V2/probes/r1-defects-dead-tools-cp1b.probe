@@ -1,0 +1,9 @@
+"""Fails while live/tools.py and bindings/cp1b.py keep names with no reference."""
+import pathlib, re, sys
+names = ["part_kind", "TOOL_CHOICE", "RULE_PREFIXES", "_CP1B_LAYOUTS"]
+files = [p for d in ("src", "tests", "tools", "proof") for p in pathlib.Path(d).rglob("*.py")]
+text = [p.read_text(errors="ignore") for p in files]
+dead = [n for n in names if sum(len(re.findall(rf"\b{n}\b", t)) for t in text) <= 1]
+if dead:
+    print("dead code (single occurrence, the definition):", ", ".join(dead))
+    sys.exit(1)

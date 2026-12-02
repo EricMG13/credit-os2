@@ -1,0 +1,7 @@
+"""Fails while execution.py spells the find-attempt / replace-attempt rule six times."""
+import pathlib, re, sys
+t = pathlib.Path("src/deploy_vii/execution.py").read_text()
+n = len(re.findall(r"\bticket_id\s*==", t))
+if n > 2:
+    print(f"duplicated ordering logic: {n} inline `ticket_id ==` attempt lookups/replacements in execution.py (one find and one replace helper expected)")
+    sys.exit(1)

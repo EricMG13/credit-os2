@@ -1,0 +1,22 @@
+"""Dead code: helpers with no caller in src, tests, tools or proof. Exits 1 while any exists."""
+import pathlib
+import re
+import sys
+
+targets = {
+    "src/deploy_vii/live/schema.py": ["open_objects", "nullable_array_fields", "schema_shape", "schema_keywords"],
+    "src/deploy_vii/live/tools.py": ["part_kind"],
+}
+roots = [p for r in ("src", "tests", "tools", "proof") for p in pathlib.Path(r).rglob("*.py")]
+texts = {p: p.read_text() for p in roots}
+dead = []
+for file, names in targets.items():
+    for name in names:
+        word = re.compile(rf"\b{name}\b")
+        uses = sum(len(word.findall(t)) for t in texts.values())
+        defined = len(re.findall(rf"^def {name}\b", pathlib.Path(file).read_text(), re.M))
+        if defined and uses <= defined:
+            dead.append(f"{file}:{name}")
+if dead:
+    print("no caller:", ", ".join(dead))
+    sys.exit(1)

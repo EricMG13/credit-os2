@@ -1,0 +1,15 @@
+"""Duplicated truth: the NOT_APPLICABLE cell constant is defined in two model modules and built a
+third time inline. Exits 1 while it is."""
+import pathlib
+import re
+import sys
+
+rule = re.compile(r'Cell\(None, "NOT_APPLICABLE"\)')
+hits = []
+for p in sorted(pathlib.Path("src/deploy_vii/model").glob("*.py")):
+    for i, line in enumerate(p.read_text().splitlines(), 1):
+        if rule.search(line):
+            hits.append(f"{p.name}:{i}")
+if len(hits) > 1:
+    print("NOT_APPLICABLE cell built in", ", ".join(hits))
+    sys.exit(1)

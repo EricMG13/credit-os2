@@ -1,0 +1,19 @@
+"""Duplicated truth: every bindings/cp*.py rebuilds its cell slot from the table id by hand.
+Exits 1 while more than one bindings module spells the slot rule inline; 0 once one helper owns it."""
+import pathlib
+import re
+import sys
+
+rule = re.compile(r'cell_slot="[a-z0-9]+-"\s*\+\s*table\.lower\(\)')
+hits = {}
+for path in sorted(pathlib.Path("src/deploy_vii/bindings").glob("*.py")):
+    n = len(rule.findall(path.read_text()))
+    if n:
+        hits[path.name] = n
+if len(hits) > 1:
+    variants = {
+        path: "replace_underscore" if '.replace("_", "-")' in pathlib.Path("src/deploy_vii/bindings", path).read_text() else "dots_only"
+        for path in hits
+    }
+    print(f"slot rule written inline in {len(hits)} bindings modules, two variants: {sorted(set(variants.values()))}")
+    sys.exit(1)

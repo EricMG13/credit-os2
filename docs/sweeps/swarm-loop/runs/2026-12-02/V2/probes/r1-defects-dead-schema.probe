@@ -1,0 +1,9 @@
+"""Fails while live/schema.py keeps functions no code, test, tool or doc calls."""
+import pathlib, re, sys
+names = ["open_objects", "nullable_array_fields", "schema_shape", "schema_keywords"]
+files = [p for d in ("src", "tests", "tools", "proof") for p in pathlib.Path(d).rglob("*.py")]
+text = {p: p.read_text(errors="ignore") for p in files}
+dead = [n for n in names if sum(len(re.findall(rf"\b{n}\b", t)) for t in text.values()) <= 1]
+if dead:
+    print("dead code (defined, zero references anywhere in src/tests/tools/proof):", ", ".join(dead))
+    sys.exit(1)

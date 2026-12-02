@@ -1,0 +1,9 @@
+"""Fails while model/registers.py keeps vocabulary frozensets nothing reads."""
+import pathlib, re, sys
+names = ["PERIOD_UNITS","CALCULATION_STATUSES","ADDBACK_CLASSIFICATIONS","REALIZATION_STATUSES","SEGMENT_TYPES","KPI_VALUE_TYPES","SECURED_STATUSES","SENIORITIES","LEASE_CLASSIFICATIONS","PF_CLASSIFICATIONS","RATE_TYPES","REFERENCE_RATES","FACILITY_TYPES"]
+files = [p for d in ("src", "tests", "tools", "proof") for p in pathlib.Path(d).rglob("*.py")]
+text = [p.read_text(errors="ignore") for p in files]
+dead = [n for n in names if sum(len(re.findall(rf"\b{n}\b", t)) for t in text) <= 1]
+if dead:
+    print(f"dead code: {len(dead)} register vocabularies defined and never read:", ", ".join(dead))
+    sys.exit(1)

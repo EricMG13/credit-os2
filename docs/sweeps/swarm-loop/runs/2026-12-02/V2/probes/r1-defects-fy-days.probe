@@ -1,0 +1,9 @@
+"""Fails while live/tools.py keeps its own 364-371 day window beside model.periods.LTM_DAYS."""
+import pathlib, re, sys
+t = pathlib.Path("src/deploy_vii/live/tools.py").read_text()
+p = pathlib.Path("src/deploy_vii/model/periods.py").read_text()
+own = re.search(r"^FISCAL_YEAR_DAYS\s*=\s*range\(\s*364\s*,\s*372\s*\)", t, re.M)
+shared = re.search(r"^LTM_DAYS\s*=\s*\(364,\s*371\)", p, re.M)
+if own and shared:
+    print("duplicated truth: live/tools.py FISCAL_YEAR_DAYS=range(364, 372) restates model/periods.py LTM_DAYS=(364, 371)")
+    sys.exit(1)

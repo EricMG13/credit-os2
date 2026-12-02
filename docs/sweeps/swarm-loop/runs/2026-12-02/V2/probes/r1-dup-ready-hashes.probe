@@ -1,0 +1,11 @@
+"""Duplicated truth: the map of ready pack sources to hashes is built twice in live/submission.py.
+Exits 1 while the comprehension is written more than once."""
+import pathlib
+import re
+import sys
+
+text = pathlib.Path("src/deploy_vii/live/submission.py").read_text()
+n = len(re.findall(r's\.source_id: s\.sha256 for s in pack\.sources if s\.status == "ready" and s\.sha256', text))
+if n > 1:
+    print(f"ready-source hash map written {n} times in live/submission.py")
+    sys.exit(1)
