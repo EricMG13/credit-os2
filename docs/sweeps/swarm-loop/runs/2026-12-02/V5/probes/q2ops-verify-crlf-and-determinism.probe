@@ -1,0 +1,47 @@
+"""Operations probe: verify must detect byte-level tampering; two publications of the same
+journal state must give identical calculation.json / model.html.
+Expected (hand-written): docstring of verify_cp_model_publication says the files "must equal
+the bytes re-derived"; AGENTS.md "Preserve values ... across that boundary" (exact bytes).
+Builds the real promoted CP-1 case offline from the tests' helpers (about 2 minutes)."""
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, "tests")
+import test_financial_workflow as t
+
+from deploy_vii.cp_model_workflow import publish_cp_model, verify_cp_model_publication
+from deploy_vii.execution import Execution
+
+root = Path(tempfile.mkdtemp(prefix="q2ops-probe-"))
+wf = t.promoted_case(root)
+shutil.copytree(root / "store", root / "store2")
+store, store2 = wf._store, Execution(root / "store2")
+out, out2 = root / "m1", root / "m2"
+publish_cp_model(store, output=out)
+publish_cp_model(store2, output=out2)
+bad = 0
+
+assert verify_cp_model_publication(store, out) == ()
+receipt = out / "receipt.json"
+original = receipt.read_bytes()
+receipt.write_bytes(original.replace(b"\n", b"\r\n"))
+issues = verify_cp_model_publication(store, out)
+print("CRLF-rewritten receipt.json: issues =", issues, "(expected: a non-empty tuple)")
+if not issues:
+    bad += 1
+receipt.write_bytes(original)
+receipt.write_bytes(original + b"\r")
+issues = verify_cp_model_publication(store, out)
+print("receipt.json + trailing CR: issues =", issues, "(expected: a non-empty tuple)")
+if not issues:
+    bad += 1
+receipt.write_bytes(original)
+
+for name in ("calculation.json", "model.html", "receipt.json"):
+    same = (out / name).read_bytes() == (out2 / name).read_bytes()
+    print(f"{name} identical across two publications of a copied journal: {same} (expected True)")
+    if not same:
+        bad += 1
+sys.exit(1 if bad else 0)
