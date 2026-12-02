@@ -4,6 +4,18 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill: S5 T10 (S1's contrast and target findings in the Library)
+
+`design/base` `c2902edcd` → `ad8eb3529`. S5 `2c8080a45`, `6add0b6b9` (tip `256f5ee5`; the seven files tree-equal):
+Colour key summary at ≥32px, `text-action` used as text → pastel blue ink in `figureTrace.tsx` and
+`CreditView.tsx`, small grey text → `text-small-strong` in `IssuerRow.tsx`; tests added with the fix.
+Gates: `npm --prefix web run gates` 0 (750 files, 11,523 tests); `proof:connected` 0 (Chrome and Edge, this Mac); quality
+gate `--base c2902edcd` 0 (no Python); Fallow 0; gitleaks 0. S5's render check `/library` 1440/1280/1024
+`--stress` in Light, Dark, Dim: 0.
+
+- S5-T10 S1 findings: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet/Sonnet 5.5 effort=medium/unverified wall=14m cost=subscription.
+- Not verified: the render check by the coordinator (S5's run only); browser acceptance and Impeccable (end of run).
+
 ## 2026-12-02 — Design grill: CI landing fix and `origin/main` merge into `design/base`
 
 `design/base` `44a759439` → `62cfc5b1c` → `97233a4e4`. CI run 46794078218 (L-S1a, L-S3a and earlier
@@ -904,4 +916,5 @@ focus and blur. The marker and row still receive their own activation callbacks.
 - The fast CI job selects all 77 review-added Python test files. The offline selection passed 10,601 tests, plus six new CP-3 cases, after shorter macOS temporary paths resolved five environment errors. The merged quality gate, four import contracts and 577 library tests passed. Shared ForecastBreaks fixtures preserved the tested inputs and assertions, and the web duplication check passed at 2.97%.
 - Node 24.16.0 passed lint, formatting, types, unused and duplicate checks, both production builds and all 79 script tests. Before the Foundation merge, the eight bounded web batches passed all 10,046 tests in 657 files. Merged V8 line coverage was 98.36% against the existing 80% threshold.
 - Not verified: native Windows, real browser and live/provider execution, the weekly full Python suite, and a full web-suite rerun after the Foundation merge.
+
 
