@@ -40,3 +40,38 @@ describe("a module page draws one region per name", () => {
     });
   }
 });
+
+// C-S3-12: inside a same-named card the Figure / Table switch keeps its name; the card is the one region.
+describe("a figure tile's switch keeps its name inside a same-named card", () => {
+  for (const [module, name] of [
+    ["CP-1", "Debt maturities: figure or table"],
+    ["CP-1", "Earnings and debt: figure or table"],
+    ["CP-5", "Remediation: figure or table"],
+  ] as const) {
+    it(`${module} has a group named "${name}"`, () => {
+      renderModulePage(module, module, northbridge(module));
+      expect(screen.getAllByRole("group", { name }).length).toBeGreaterThan(0);
+    });
+  }
+});
+
+describe("no landmark name is blank or starts with a separator", () => {
+  for (const module of MODULES) {
+    it(module, () => {
+      renderModulePage(module, module, northbridge(module));
+      // An unnamed tile (aria-label="") is not a landmark; only the names that are present are checked.
+      const names = [
+        ...document.querySelectorAll(
+          '[role="group"][aria-label], [role="region"], section[aria-label]',
+        ),
+      ]
+        .map((node) =>
+          node.getAttribute("role") === "region"
+            ? nameOf(node)
+            : (node.getAttribute("aria-label") ?? ""),
+        )
+        .filter((name) => name !== "");
+      expect(names.filter((name) => name.trim() === "" || /^[\s:,]/.test(name))).toEqual([]);
+    });
+  }
+});
