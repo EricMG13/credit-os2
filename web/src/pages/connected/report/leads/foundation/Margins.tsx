@@ -45,19 +45,35 @@ export function readMargins({ entry }: Pick<LeadProps, "entry">, kind: PeriodKin
       ? period.kind === "annual" && isReported(period.label)
       : periodKinds([{ label: period.label }])[0] === kind && isReported(period.label),
   );
+  // The annual view keeps one form (FY, not a bare year); a chosen kind keeps every column of it.
   const form = annual.at(-1)?.period.form;
-  const columns = annual.filter(({ period }) => period.form === form).slice(-2);
+  const columns = (
+    kind === null ? annual.filter(({ period }) => period.form === form) : annual
+  ).slice(-2);
   if (!columns.length) return null;
   const periods = columns.map(({ period }) => period.cell ?? period.label);
   const [earlier, current] = columns;
-  // FY and LTM compare year on year; a quarter with the quarter before it (G-28).
-  const comparator = kind === null ? "YoY" : comparatorFor(kind);
+  // FY and LTM compare year on year; quarters compare with the quarter before them, or a year
+  // apart when that is what the two are (G-28). Never across kinds: every column is of one.
+  const comparator =
+    kind === "Quarter"
+      ? earlier && current && yearApart(earlier.period, current.period)
+        ? "YoY"
+        : earlier &&
+            current &&
+            changePeriodLabel(earlier.period.label, current.period.label) === "QoQ"
+          ? "QoQ"
+          : null
+      : kind === null
+        ? "YoY"
+        : comparatorFor(kind);
   const comparable =
     earlier &&
     current &&
     (comparator === "YoY"
       ? yearApart(earlier.period, current.period)
-      : changePeriodLabel(earlier.period.label, current.period.label) === "QoQ");
+      : comparator === "QoQ" &&
+        changePeriodLabel(earlier.period.label, current.period.label) === "QoQ");
   const rows = table.rows.flatMap(({ cells, line }) => {
     const label = cells[metric]?.trim();
     if (cells[category]?.trim().toLowerCase() !== "margin" || !label) return [];
@@ -91,9 +107,11 @@ function MarginTable({ lead, data }: { lead: LeadProps; data: Margins }) {
               {periodLabel(period)}
             </th>
           ))}
-          <th scope="col" className={`${CELL} text-right`}>
-            Δ {data.comparator}
-          </th>
+          {data.comparator === null ? null : (
+            <th scope="col" className={`${CELL} text-right`}>
+              Δ {data.comparator}
+            </th>
+          )}
           <th scope="col" className="w-12">
             <span className="sr-only">Sources</span>
           </th>
@@ -116,22 +134,24 @@ function MarginTable({ lead, data }: { lead: LeadProps; data: Margins }) {
                   {displayNumber(read?.exact, "%", "table")}
                 </td>
               ))}
-              <td className={`${CELL} text-right tabular-nums`}>
-                {text !== null && sign !== null ? (
-                  <DeltaBadge
-                    {...deltaBadgeProps({
-                      text,
-                      sign,
-                      tone: tone(
-                        EBITDA_MARGIN.test(label) ? "ebitda_margin" : "margin",
-                        exact ?? "",
-                      ),
-                    })}
-                  />
-                ) : (
-                  DASH
-                )}
-              </td>
+              {data.comparator === null ? null : (
+                <td className={`${CELL} text-right tabular-nums`}>
+                  {text !== null && sign !== null ? (
+                    <DeltaBadge
+                      {...deltaBadgeProps({
+                        text,
+                        sign,
+                        tone: tone(
+                          EBITDA_MARGIN.test(label) ? "ebitda_margin" : "margin",
+                          exact ?? "",
+                        ),
+                      })}
+                    />
+                  ) : (
+                    DASH
+                  )}
+                </td>
+              )}
               <td className="px-2 text-right">
                 <PublishedSource
                   href={evidencePath(lead.run.folder, lead.entry, line)}

@@ -22,7 +22,14 @@ const views = new WeakMap<OutputEntry, Map<PeriodKind, OutputEntry>>();
 export type PeriodLabels = (entry: OutputEntry) => readonly string[];
 
 /** Financial foundation states its periods in its figure tables. */
-const foundationLabels: PeriodLabels = (entry) => statedPeriods(entry).labels;
+export const foundationLabels: PeriodLabels = (entry) => statedPeriods(entry).labels;
+
+/**
+ * A page that follows the chip: the period labels its tables state, and the cards that can draw
+ * figures. The chips offer a kind only when at least one of `cards` draws a figure under it, so a
+ * chosen kind always leaves a card (the one hosting the chips) on the page.
+ */
+export type Page = { labels: PeriodLabels; cards: readonly Read[] };
 
 /** The kinds the handoff's tables state, FY then LTM then Quarter. */
 export function heldKinds(
@@ -36,10 +43,24 @@ export function heldKinds(
   return kinds;
 }
 
-/** The chosen kind when the handoff holds it, else the first it holds; null with no readable period. */
-function selectedKind(entry: OutputEntry, labels: PeriodLabels): PeriodKind | null {
-  const kinds = heldKinds(entry, labels);
-  const pick = chosen.get(entry);
+const offered = new WeakMap<OutputEntry, readonly PeriodKind[]>();
+
+/** The held kinds under which at least one of the page's cards draws a figure. */
+export function offeredKinds(lead: LeadProps, page: Page): readonly PeriodKind[] {
+  const known = offered.get(lead.entry);
+  if (known) return known;
+  const kinds = heldKinds(lead.entry, page.labels).filter((kind) => {
+    const view = { ...lead, entry: entryOfKind(lead.entry, kind, page.labels) };
+    return page.cards.some((read) => read(view, kind) !== null);
+  });
+  offered.set(lead.entry, kinds);
+  return kinds;
+}
+
+/** The chosen kind when the page offers it, else the first it offers; null with none. */
+function selectedKind(lead: LeadProps, page: Page): PeriodKind | null {
+  const kinds = offeredKinds(lead, page);
+  const pick = chosen.get(lead.entry);
   return pick !== undefined && kinds.includes(pick) ? pick : (kinds[0] ?? null);
 }
 
@@ -58,11 +79,11 @@ function subscribe(listener: () => void) {
   };
 }
 
-function useSelectedKind(entry: OutputEntry, labels: PeriodLabels): PeriodKind | null {
+function useSelectedKind(lead: LeadProps, page: Page): PeriodKind | null {
   return useSyncExternalStore(
     subscribe,
-    () => selectedKind(entry, labels),
-    () => selectedKind(entry, labels),
+    () => selectedKind(lead, page),
+    () => selectedKind(lead, page),
   );
 }
 
@@ -119,22 +140,23 @@ export type Read = (lead: LeadProps, kind: PeriodKind | null) => ModuleSlotConte
 /** What a following slot's content was read from, to tell whether the chip now leaves it empty. */
 const followed = new WeakMap<
   ModuleSlotContent,
-  { lead: LeadProps; read: Read; labels: PeriodLabels; empty: Map<PeriodKind, boolean> }
+  { lead: LeadProps; read: Read; page: Page; empty: Map<PeriodKind, boolean> }
 >();
 
 function Followed({
   lead,
   read,
   head,
-  labels,
+  page,
 }: {
   lead: LeadProps;
   read: Read;
   head?: Head;
-  labels: PeriodLabels;
+  page: Page;
 }) {
-  const kind = useSelectedKind(lead.entry, labels);
-  const shown = kind === null ? lead : { ...lead, entry: entryOfKind(lead.entry, kind, labels) };
+  const kind = useSelectedKind(lead, page);
+  const shown =
+    kind === null ? lead : { ...lead, entry: entryOfKind(lead.entry, kind, page.labels) };
   return (
     <>
       {head?.(lead, kind)}
@@ -159,13 +181,15 @@ export function useKindChange(): number {
 export function filteredOut(filled: ModuleSlotContent | null): boolean {
   const slot = filled ? followed.get(filled) : undefined;
   if (!slot) return false;
-  const kind = selectedKind(slot.lead.entry, slot.labels);
+  const kind = selectedKind(slot.lead, slot.page);
   if (kind === null) return false;
   const known = slot.empty.get(kind);
   if (known !== undefined) return known;
   const none =
-    slot.read({ ...slot.lead, entry: entryOfKind(slot.lead.entry, kind, slot.labels) }, kind) ===
-    null;
+    slot.read(
+      { ...slot.lead, entry: entryOfKind(slot.lead.entry, kind, slot.page.labels) },
+      kind,
+    ) === null;
   slot.empty.set(kind, none);
   return none;
 }
@@ -175,21 +199,23 @@ export function filteredOut(filled: ModuleSlotContent | null): boolean {
  * figures. `head` is drawn above the figures from the whole handoff, so it does not change with
  * the chip (the page's period control sits there).
  */
-export function followingKind(read: Read, head?: Head, labels: PeriodLabels = foundationLabels) {
+export function followingKind(read: Read, head: Head | undefined, page: Page) {
   return (lead: LeadProps): ModuleSlotContent | null => {
-    const kinds = heldKinds(lead.entry, labels);
+    const kinds = heldKinds(lead.entry, page.labels);
     const first =
       kinds.length === 0
         ? read(lead, null)
         : kinds
-            .map((kind) => read({ ...lead, entry: entryOfKind(lead.entry, kind) }, kind))
+            .map((kind) =>
+              read({ ...lead, entry: entryOfKind(lead.entry, kind, page.labels) }, kind),
+            )
             .find((filled) => filled !== null);
     if (!first) return null;
     const filled = {
       ...first,
-      content: <Followed lead={lead} read={read} head={head} labels={labels} />,
+      content: <Followed lead={lead} read={read} head={head} page={page} />,
     };
-    followed.set(filled, { lead, read, labels, empty: new Map() });
+    followed.set(filled, { lead, read, page, empty: new Map() });
     return filled;
   };
 }
@@ -199,32 +225,27 @@ export function followingKind(read: Read, head?: Head, labels: PeriodLabels = fo
  * kind: the chips sit in one card, and when the chip leaves that card empty (so it is not drawn)
  * they are in the next, so the reader can always choose another kind.
  */
-export function firstShown(
-  carriers: readonly Read[],
-  self: Read,
-  labels: PeriodLabels = foundationLabels,
-): Head {
-  const before = carriers.slice(0, carriers.indexOf(self));
+export function firstShown(self: Read, page: Page): Head {
+  const before = page.cards.slice(0, page.cards.indexOf(self));
   return (lead, kind) => {
-    const view = kind === null ? lead : { ...lead, entry: entryOfKind(lead.entry, kind, labels) };
+    const view =
+      kind === null ? lead : { ...lead, entry: entryOfKind(lead.entry, kind, page.labels) };
     return before.some((read) => read(view, kind) !== null) ? null : (
-      <PagePeriods lead={lead} labels={labels} />
+      <PagePeriods lead={lead} page={page} />
     );
   };
 }
 
-/** The page's one period control: the kinds the handoff holds, the selection every following card reads. */
-export function PagePeriods({
-  lead,
-  labels = foundationLabels,
-}: {
-  lead: LeadProps;
-  labels?: PeriodLabels;
-}) {
-  const kind = useSelectedKind(lead.entry, labels);
+/** The page's one period control: the kinds a card draws, the selection every following card reads. */
+export function PagePeriods({ lead, page }: { lead: LeadProps; page: Page }) {
+  const kind = useSelectedKind(lead, page);
+  const kinds = offeredKinds(lead, page);
   return (
     <PeriodControl
-      periods={labels(lead.entry).map((label) => ({ label }))}
+      periods={page.labels(lead.entry).flatMap((label) => {
+        const own = kindOfLabel(label);
+        return own !== undefined && kinds.includes(own) ? [{ label }] : [];
+      })}
       value={kind}
       onChange={(next) => {
         chooseKind(lead.entry, next);

@@ -17,7 +17,7 @@ import { MarginTile, readMargins } from "./Margins";
 import { MaturityTile } from "./Maturity";
 import { cashLadder, debtStack, earningsAgainstDebt } from "./foundationData";
 import { slotSections } from "./financialSlots";
-import { firstShown, followingKind, type Read } from "./periodKind";
+import { firstShown, followingKind, foundationLabels, type Page, type Read } from "./periodKind";
 
 const slotCaption = (id: string, title: string, size: BentoSize) => ({
   id,
@@ -132,7 +132,8 @@ const readCashConversion: Read = (lead) => {
 };
 
 const CARRIERS = [readGauges, readMarginsCard, readEarningsDebt, readCashConversion];
-const follow = (read: Read) => followingKind(read, firstShown(CARRIERS, read));
+const PAGE: Page = { labels: foundationLabels, cards: CARRIERS };
+const follow = (read: Read) => followingKind(read, firstShown(read, PAGE), PAGE);
 
 export const foundationSlots: readonly ModuleSlot[] = [
   {

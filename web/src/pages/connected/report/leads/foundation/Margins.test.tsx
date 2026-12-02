@@ -105,7 +105,7 @@ it("Quarter keeps both consecutive quarters and draws their change as QoQ", () =
   const data = readMargins({ entry: input }, "Quarter");
   expect(data?.periods).toEqual(["Q2 2025", "Q3 2025"]);
   expect(data?.comparator).toBe("QoQ");
-  expect(data?.rows[0]?.exact).toBe("20");
+  expect(data?.rows[0]?.exact).toBe("20.00");
 });
 
 it("Quarter spans the year end: Q4 2024 to Q1 2025 is a QoQ change", () => {
@@ -116,7 +116,7 @@ it("Quarter spans the year end: Q4 2024 to Q1 2025 is a QoQ change", () => {
   const data = readMargins({ entry: input }, "Quarter");
   expect(data?.periods).toEqual(["Q4 2024", "Q1 2025"]);
   expect(data?.comparator).toBe("QoQ");
-  expect(data?.rows[0]?.exact).toBe("5");
+  expect(data?.rows[0]?.exact).toBe("5.00");
 });
 
 it("Quarter with the same quarter a year apart draws both columns and labels the change YoY", () => {
@@ -127,7 +127,7 @@ it("Quarter with the same quarter a year apart draws both columns and labels the
   const data = readMargins({ entry: input }, "Quarter");
   expect(data?.periods).toEqual(["Q3 2024", "Q3 2025"]);
   expect(data?.comparator).toBe("YoY");
-  expect(data?.rows[0]?.exact).toBe("20");
+  expect(data?.rows[0]?.exact).toBe("20.00");
 });
 
 it("Quarter with quarters neither adjacent nor a year apart draws both and no change column", () => {
