@@ -1,0 +1,56 @@
+r"""Mutation survivor: credit_os_chips.quote_span refuses a numeric quote that is only the integer part of a longer decimal on the page (quote '12' vs page '12.5') through the (?!\.\d) look-ahead. Removing it passes every test, so a chip would mark 12 as found inside 12.5.
+Oracle: AGENTS.md exact amounts; docs/design/2026-11-09-module-report-spec.md quote_found 'occurs in that page text ... Never fuzzier than that'.
+Run: UV_NO_SYNC=1 uv run python <this file>   (offline; copies src/tests to a temp dir, mutates the copy only)
+Exit 1 while every named test file still PASSES with the mutant applied (the suite does not pin the behaviour);
+exit 0 once at least one test fails for each mutant. Loops: none beyond the 1 mutant(s)."""
+import os, shutil, subprocess, sys, tempfile
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[7]
+TESTS = ['test_markdown_delivery_literal.py', 'test_handoff_delivery_table.py', 'test_chart_period_delivery.py', 'test_model_handoff_delivery_readers.py', 'test_credit_os_chips.py', 'test_citation_chips_and_fidelity.py', 'test_delivery_reader_wording.py', 'test_credit_snapshot.py', 'test_credit_snapshot_fidelity.py']
+MUTANTS = [('c8 fraction look-ahead', 'credit_os_chips.py', '(?!\\d)(?!\\.\\d)', '(?!\\d)')]  # (label, file under src/deploy_workflow, old text, new text)
+
+
+def build() -> Path:
+    work = Path(tempfile.mkdtemp(prefix="qf-tstr4-"))
+    ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
+    shutil.copytree(REPO / "src", work / "src", ignore=ignore)
+    shutil.copytree(REPO / "tests", work / "tests", ignore=ignore)
+    for name in ("conftest.py", "pyproject.toml"):
+        shutil.copy2(REPO / name, work / name)
+    for entry in REPO.iterdir():  # tests read docs/, apps/ ... by path: link what is not copied
+        if entry.name not in {"src", "tests", "conftest.py", "pyproject.toml", ".git", ".venv"}:
+            (work / entry.name).symlink_to(entry)
+    return work
+
+
+def pytest(work: Path, tag: str) -> int:
+    env = dict(os.environ, PYTHONPATH=str(work / "src"), UV_NO_SYNC="1")
+    cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--basetemp={work}/bt-{tag}",
+           "-m", "not live and not browser and not slow", *["tests/" + t for t in TESTS]]
+    done = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=280)
+    print(f"  [{tag}] exit {done.returncode}: " + (done.stdout.strip().splitlines() or ["?"])[-1])
+    return done.returncode
+
+
+def main() -> int:
+    work = build()
+    try:
+        if pytest(work, "base") != 0:
+            print("baseline is red: cannot judge the mutant"); return 2
+        survived = 0
+        for label, rel, old, new in MUTANTS:
+            path = work / "src" / "deploy_workflow" / rel
+            text = path.read_text()
+            assert old in text, f"mutation site not found: {label}"
+            path.write_text(text.replace(old, new, 1))
+            code = pytest(work, label.split()[0])
+            path.write_text(text)
+            print(f"mutant {label!r}: {'SURVIVED (tests still pass)' if code == 0 else 'killed'}; expected: killed")
+            survived += code == 0
+        return 1 if survived else 0
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+sys.exit(main())
