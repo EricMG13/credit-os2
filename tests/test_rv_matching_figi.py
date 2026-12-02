@@ -57,6 +57,15 @@ def test_a_stored_figi_whose_row_has_no_borrower_name_still_matches():
     assert result.unmatched_borrowers == ("Alpha Co", "Beta Co", "Delta Co")
 
 
+def test_a_stored_key_that_is_not_a_given_issuer_neither_blocks_nor_matches():
+    rows = [_row(2, "F1", "Alpha")]
+    stored = {"a": frozenset({"F1"}), "gone": frozenset({"F1"})}
+    result = match_issuers(rows, [RvIssuer("a", ("Nobody",))], [], {}, stored=stored)
+    match = result.issuers["a"]
+    assert (match.matched_by, _lines(match), match.reason) == ("figi", [2], None)
+    assert result.unmatched_borrowers == ()
+
+
 def test_figi_comparison_is_exact_text():
     result = match_issuers(ROWS, NOBODY, [], {}, stored={"x": frozenset({"figi-a"})})
     assert result.issuers["x"].matched_by is None
