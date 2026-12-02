@@ -77,3 +77,20 @@ Plain summary: the refactoring loop found 14 valid issues, all Low or Info, and 
 ## Optimization kind
 
 KIND_START `bb066dc49` (final refactored tree). Earlier baselines are void; every measurement below is taken on this tree, one finder measuring at a time with no concurrent suite.
+
+Stop state: **Clean**. Round 1 ran all four lenses (one finder measuring at a time): 0 valid, 0 new, 1 invalid (P03-O-001, below floor). New was 0 and every lens had run, so the loop ended with nothing to fix. The confirm round (all four lenses on the paths round 1 did not measure) found no new candidate. No open High or Medium; no optimization was accepted, so no product change and no guard test in this kind.
+
+| Round | Lenses | Valid | New | Invalid |
+|---|---|---|---|---|
+| 1 | Test critical path, Offline latency, Memory, Deterministic work counts | 0 | 0 | 1 |
+| confirm | same four, unmeasured paths | 0 | 0 | 0 |
+
+Totals: valid 0, new 0, fixed 0. Rows 1 (P03-O-001, invalid: `cp2e._materialise` makes 137 `replace` calls for 71 cells; a trial patch gives 66 with identical tables over 6 fixture variants, but cp2e is reached only by the retired OwnerWorkflow chain and `compute` is about 0.5% of its importer tests; score 1 x 3 / 2 = 1.5 < 2.0).
+Measurements (single cProfile per selection unless stated; no candidate reached the K=5 timed protocol):
+- Test critical path: the 25 slowest section tests are all `tests/test_cpos_launch.py` (1.7-3.4 s); owned self time in the slowest is about 0.25%; across 10 further importer test files and 5 `test_cpos_launch.py` selections it is at most 0.03%.
+- Offline latency: owned functions take about 20 ms over 147 tests; `page_unit.page_unit_issue` (the one per-item owned call on a CP-OS path, `cp4c.py:958`) is linear, about 0.22 us per byte (0.03 ms at 141 B, 15.5 ms at 70 KB).
+- Memory: no module-level cache or growing list in the 11 owned files; retained heap after 800 repeated rounds of `cp2e.compute` and `page_unit_issue` about 5.6 KB; peaks 4.7 KB and 70 KB, freed on return.
+- Work counts: only P03-O-001 above.
+Evidence gaps: `cpdr.check_records` (memoised in `host.py`) and `valuation_basis` function-level cost were not measured (no offline test calls them); live provider runs not measured; 1136 of 1141 `test_cpos_launch.py` tests not profiled individually.
+Ledger lines: none (no fix).
+Plain summary: the owned modules spend almost no time or memory in any test or CP-OS path, so there was nothing worth optimising. The one measurable saving is in code only the retired chain reaches.
