@@ -27,8 +27,8 @@ yet. In short:
   display; changes read `YoY`, `QoQ`, `bps`. The written value is in the trace drawer.
 - **Gaps and basis:** a missing value is `–`; explanation, limitation and basis are in the source
   pane, signalled by the icon's four states, not inline.
-- **Colour:** blue and red for qualitative opposites and, in models and Forecast, for the sign
-  of a figure; green and red for a number that moved elsewhere; a warm and a hot dot beside the
+- **Colour:** blue and red for qualitative opposites; in models and Forecast a positive figure is
+  `text-primary` and a negative figure red (O-25, 2026-12-02); green and red for a number that moved elsewhere; a warm and a hot dot beside the
   figure (G-3), never a tint; red on the source icon for a gap.
 - **Type and spacing:** figures in the text face with tabular numerals, not Geist Mono; the
   spacing standard of the specification's §1.4.
@@ -272,6 +272,8 @@ tests parse them.
 | Undrawn committed facilities, committed resources | higher |
 | Revenue, adjusted EBITDA | higher |
 | Covenant and trigger headroom | higher |
+| EBITDA margin (O-10, owner via lead coordinator, 2026-12-02) | higher |
+| Added interest from a rate shock (O-10, owner via lead coordinator, 2026-12-02) | lower |
 | Cash (owner, 2026-11-27, answering the colour session's question card: "Keep cash neutral", holding the 2026-11-16 rule that cash carries no judgement); debt maturing; yield; any measure not listed; a negative multiple | no direction: never coloured better or worse |
 
 ## Tokens
@@ -290,8 +292,10 @@ and `:root[data-theme="dim"]`. The per-token register that tests parse is
 `docs/design/design-system.md` (tables only; its prose describes the previous design and is
 superseded by this file). Its "Theme values" table holds the Light, Dark and Dim value of every
 themed token; the tables below give the Light values only. Every Dark and Dim value, every
-pastel value, the depth values under "Shape" and the Light values of `text-tertiary`,
-`text-small-strong` and `text-disabled` are **proposed** until the owner approves them (O-19).
+pastel value, the depth values under "Shape", the bento sizes and the Light values of
+`text-tertiary`, `text-small-strong` and `text-disabled` are **approved** (O-19, 2026-12-02), as
+built. Dark and Dim chart series are raised to at least 3:1 against `surface-card` (WCAG 1.4.11);
+Light is unchanged. The values live in the register's "Theme values" table.
 
 | Role | Token | Light value |
 |---|---|---|
@@ -333,16 +337,17 @@ The values per theme are in the register's "Theme values" table.
 | `red-soft` | modest UW | — |
 | `red` | worse; UW; Expensive; hot; a gap; Low or "Needs work" confidence; Blocked; a Critical count | — |
 | `amber` | warm; a limitation or adjustment; "Requires more work"; Unclear; Medium confidence; Restricted; a Material count | — |
-| `blue` | the supporting side of a qualitative pair; a basis note; a positive signed figure in models and Forecast | a primary action |
-| `violet`, `teal` | categories only (structure links, chart categories); **proposed**, owner approves on the S1 mock-up | better or worse |
+| `blue` | the supporting side of a qualitative pair; a basis note | a primary action |
+| `violet`, `teal` | categories only (structure links, chart categories); approved (O-19, 2026-12-02) | better or worse |
 
 - Five existing names are aliases, so old call sites follow the themes: `trace-gap` and
   `worse-mark` are `pastel-red-ink`, `trace-limitation` is `pastel-amber-ink`, `trace-note` is
   `pastel-blue-ink`, `better-mark` is `pastel-green-ink`. New code uses the pastel names.
 - Every ink on its own fill, and every ink and text token on `surface-card`, `surface-raised`
   and `surface-subtle`, holds 4.5:1 in all three themes (`web/src/styles/theme.test.ts`).
-- Signature blue (`action`, `#1D4ED8` in every theme) is for primary actions only. Links, the
-  focus ring and the current-tab underline keep blue until the owner decides (O-25).
+- Signature blue (`action`, `#1D4ED8` in every theme) is for primary actions, links and the focus
+  ring only (O-25, 2026-12-02). The current-tab underline and positive figures in models and
+  Forecast use `text-primary`.
 
 | Status | Text | Fill | Edge | Mark | Used for |
 |---|---|---|---|---|---|
@@ -416,7 +421,7 @@ existing call sites follow. Tooltip supporting text is `#D4D4D8`.
   trace drawer keep the written unit; the Model page keeps `US$m`.
 - **Shape:** 12-column grid, 16 px gap. Radius: tile 20 (`radius-lg`), 12 (`radius-md`), wells and
   controls 8 (`radius-sm`), chips 6 (`radius-xs`). One-pixel hairlines. Depth follows the theme
-  (G-27; specification §1.8; values **proposed**, O-19). Light: a card carries the hairline and
+  (G-27; specification §1.8; values approved, O-19, 2026-12-02). Light: a card carries the hairline and
   a soft two-layer shadow, `shadow-card`
   (`0 1px 2px rgb(0 0 0 / 0.04), 0 4px 12px rgb(0 0 0 / 0.05)`); a clickable card lifts 1 px on
   hover with `shadow-card-hover`, and does not lift under reduced motion. Dark and Dim: no card
