@@ -1,12 +1,11 @@
-import { FindingParagraph, findingBlocks } from "../../ReportContent";
-import { evidencePath } from "../../publishedReport";
-import { traceKey } from "../../reportView";
+import { findingBlocks } from "../../ReportContent";
 import { ForwardForecast } from "../Forecast";
 import { forecastInput } from "../ForecastRecord";
 import { forecastMeasure } from "../forecastData";
 import { forwardPath, NET_LEVERAGE, unbased } from "../overview/stressData";
 import { withDraws } from "./draws";
 import { slotSections } from "./foundation/financialSlots";
+import { LeadParagraphs } from "./kit/leadParagraphs";
 import { drawsNothing } from "./read";
 import type { LeadProps, ModuleSlot } from "./types";
 
@@ -65,7 +64,8 @@ function forwardWorkspace({ entry, view, run }: LeadProps) {
   return <ForwardForecast key={key} entry={entry} view={view} run={run} />;
 }
 
-function findings({ entry, run }: LeadProps) {
+function findings(lead: LeadProps) {
+  const { entry } = lead;
   const sections = findingBlocks(entry.sections, entry).filter(({ heading }) =>
     /^(?:Key findings|Against the view|What would change it|Contrary evidence and what would change the view)$/iu.test(
       heading,
@@ -80,20 +80,7 @@ function findings({ entry, run }: LeadProps) {
       entry,
       paragraphs.map(({ block }) => block.line),
     ),
-    content: (
-      <div className="grid gap-2">
-        {paragraphs.map(({ block, heading }) => (
-          <FindingParagraph
-            key={block.line}
-            block={block}
-            trace={traceKey(entry, block.line)}
-            href={evidencePath(run.folder, entry, block.line)}
-            pathway={run.pathway}
-            disclosure={heading}
-          />
-        ))}
-      </div>
-    ),
+    content: <LeadParagraphs lead={lead} paragraphs={paragraphs} className="grid gap-2" />,
   };
 }
 

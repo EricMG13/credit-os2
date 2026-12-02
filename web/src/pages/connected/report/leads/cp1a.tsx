@@ -1,6 +1,5 @@
-import { FindingParagraph, findingBlocks } from "../../ReportContent";
-import { classifySections, evidencePath, type Section } from "../../publishedReport";
-import { traceKey } from "../../reportView";
+import { findingBlocks } from "../../ReportContent";
+import { classifySections, type Section } from "../../publishedReport";
 import { FixedSlot } from "../ModuleProse";
 import { Bento } from "../overview/Tile";
 import { BusinessCapitalTimeline } from "./BusinessCapitalTimeline";
@@ -11,11 +10,12 @@ import { businessMixTable } from "./businessMix";
 import { businessStructure } from "./businessStructureData";
 import { withDraws } from "./draws";
 import { slotSections } from "./foundation/financialSlots";
+import { LeadParagraphs } from "./kit/leadParagraphs";
 import { drawsNothing, eventsOf, leadHref, mapOf } from "./read";
 import type { LeadProps, ModuleSlot } from "./types";
 
 function writtenSections(lead: LeadProps, sections: Section[]) {
-  const { entry, run } = lead;
+  const { entry } = lead;
   const paragraphs = sections.flatMap(({ blocks, heading }) =>
     blocks.flatMap((block) => (block.type === "text" ? [{ block, heading }] : [])),
   );
@@ -27,20 +27,7 @@ function writtenSections(lead: LeadProps, sections: Section[]) {
         ? [line]
         : [],
     ),
-    content: (
-      <div className="grid min-w-0 gap-2">
-        {paragraphs.map(({ block, heading }) => (
-          <FindingParagraph
-            key={block.line}
-            block={block}
-            trace={traceKey(entry, block.line)}
-            href={evidencePath(run.folder, entry, block.line)}
-            pathway={run.pathway}
-            disclosure={heading}
-          />
-        ))}
-      </div>
-    ),
+    content: <LeadParagraphs lead={lead} paragraphs={paragraphs} className="grid min-w-0 gap-2" />,
   };
 }
 
