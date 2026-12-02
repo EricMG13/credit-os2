@@ -1,0 +1,25 @@
+"""Journey: gateway holds/spend in metered_requests vs the ledger `settle` command."""
+import argparse, io, sys, tempfile, time
+from contextlib import redirect_stdout
+from pathlib import Path
+
+sys.path.insert(0, ".")
+from tools import dev_ledger as L
+from tools.dev_meter import reserve, settle_request
+
+with tempfile.TemporaryDirectory() as d, redirect_stdout(io.StringIO()):
+    db = L.connect(Path(d) / "dev.sqlite")
+    L.start_run(db, argparse.Namespace(run="R", spec="s", plan="p", cap=5000, workers=1))
+    L.launch_run(db, argparse.Namespace(run="R", id="a", expected_revision=1, reserve=3000, spec="s", plan="p"))
+    reserve(db, "R", "a", "ok", max_cost=1000)
+    settle_request(db, "R", "a", "ok", 900)          # accounted spend 900
+    reserve(db, "R", "a", "failed-upstream", max_cost=1000)  # unknown usage: hold retained
+    # Owner (or coordinator) settles the attempt with the ledger command at 0.
+    L.settle_run(db, argparse.Namespace(run="R", id="a", actual=0))
+    settled = db.execute("SELECT settled FROM attempts WHERE id='a'").fetchone()[0]
+    spent = db.execute("SELECT sum(actual) FROM metered_requests WHERE accounted_for=1").fetchone()[0]
+    held = db.execute("SELECT sum(max_cost) FROM metered_requests WHERE accounted_for=0").fetchone()[0]
+msg = f"attempt settled={settled} while metered spend={spent} and unaccounted hold={held}"
+sys.stderr.write(msg + "\n")
+# Spec: unknown-usage calls "retain a conservative reservation until reconciled".
+sys.exit(1 if settled < spent + held else 0)

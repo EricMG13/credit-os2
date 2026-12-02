@@ -1,0 +1,34 @@
+"""Gateway HTTP handler: negative Content-Length hangs; non-object JSON drops the connection."""
+import json, os, socket, sys, tempfile, threading, time
+from pathlib import Path
+
+ROOT = Path.cwd()
+sys.path.insert(0, str(ROOT))
+from tools import dev_meter_gateway as g
+
+os.environ.update(CREDIT_OS2_METERED_RUN="r", CREDIT_OS2_METERED_ATTEMPT="a", CREDIT_OS2_METERED_KEY="k")
+tmp = tempfile.mkdtemp()
+os.environ["CREDIT_OS2_METERED_DB"] = str(Path(tmp) / "x.sqlite")
+s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+threading.Thread(target=g.serve, args=(port,), daemon=True).start()
+time.sleep(0.5)
+
+
+def raw(payload: bytes, wait=3.0) -> bytes:
+    c = socket.create_connection(("127.0.0.1", port), timeout=wait)
+    c.sendall(payload)
+    try:
+        return c.recv(4096)
+    except socket.timeout:
+        return b"<TIMEOUT: no response>"
+    finally:
+        c.close()
+
+
+bad = 0
+body = b"[]"
+r = raw(b"POST /v1/responses HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body))
+print("non-object JSON ->", r[:40]); bad += not r.startswith(b"HTTP/1.")
+r = raw(b"POST /v1/responses HTTP/1.1\r\nHost: x\r\nContent-Length: -1\r\n\r\n{}")
+print("negative Content-Length ->", r[:40]); bad += not r.startswith(b"HTTP/1.")
+sys.exit(1 if bad else 0)

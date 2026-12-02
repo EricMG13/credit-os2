@@ -1,0 +1,22 @@
+"""Journey: run B's set-budget silently lowers the shared project cap below run A's commitments."""
+import argparse, io, sys, tempfile, time
+from contextlib import redirect_stdout
+from pathlib import Path
+
+sys.path.insert(0, ".")
+from tools import dev_ledger as L
+
+with tempfile.TemporaryDirectory() as d, redirect_stdout(io.StringIO()):
+    db = L.connect(Path(d) / "dev.sqlite")
+    for run in ("A", "B"):
+        L.start_run(db, argparse.Namespace(run=run, spec="s", plan="p", cap=1000, workers=2))
+    # Run A has 800 committed against the shared project cap of 1000.
+    L.launch_run(db, argparse.Namespace(run="A", id="a1", expected_revision=1, reserve=800, spec="s", plan="p"))
+    # Owner sets a smaller budget for run B only.
+    L.set_budget(db, argparse.Namespace(run="B", cap=100, project_cap=100))
+    cap = db.execute("SELECT cap FROM project_limits WHERE id=1").fetchone()["cap"]
+    committed = db.execute("SELECT sum(coalesce(settled, reserved)) FROM attempts").fetchone()[0]
+    print_out = f"project cap now {cap}, committed {committed}"
+sys.stderr.write(print_out + "\n")
+# Docstring of set_budget: "The project cap only ever rises here".
+sys.exit(1 if cap < committed else 0)

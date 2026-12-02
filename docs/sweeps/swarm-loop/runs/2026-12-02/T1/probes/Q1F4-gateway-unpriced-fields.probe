@@ -1,0 +1,40 @@
+"""Non-Sol requests forward fields that are never counted against the input bound."""
+import hashlib, json, subprocess, sys, tempfile
+from pathlib import Path
+
+ROOT = Path.cwd()
+sys.path.insert(0, str(ROOT))
+from tools.dev_meter_gateway import GatewayConfig, handle_responses
+
+LEDGER = ROOT / "tools" / "dev_ledger.py"
+
+
+def call(db, *a):
+    r = subprocess.run([sys.executable, str(LEDGER), "--db", str(db), *a], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
+with tempfile.TemporaryDirectory() as d:
+    d = Path(d)
+    db = d / "m.sqlite"
+    pol = d / "p.json"
+    pol.write_text(json.dumps({"client": "openchamber", "provider": "openai", "model": "gpt-test",
+        "effort": "high", "input_usd_per_million": 30000, "output_usd_per_million": 0,
+        "max_output_tokens": 1, "max_input_tokens": 100000, "approved_data": "synthetic-only",
+        "admission": "responses-v1"}, sort_keys=True))
+    call(db, "start", "r", "s", "p", "5000", "1")
+    call(db, "metered-policy", "r", str(pol), "--shown-policy", hashlib.sha256(pol.read_bytes()).hexdigest())
+    call(db, "launch", "r", "a", "1", "5000", "s", "p")
+    sent = []
+
+    def forward(url, headers, body):
+        sent.append(len(json.dumps(body)))
+        return 200, {"id": "x", "usage": {"input_tokens": 1, "output_tokens": 0}}
+
+    cfg = GatewayConfig(db=db, run="r", attempt="a", upstream="https://u.invalid", api_key="k")
+    # 400 KB of structured-output schema, far beyond the 100,000-token (~ bound) input cap
+    body = {"model": "gpt-test", "input": "hi",
+            "text": {"format": {"type": "json_schema", "name": "n", "schema": {"description": "x" * 400_000}}}}
+    status, data = handle_responses(cfg, body, forward=forward)
+    print("status", status, "forwarded bytes", sent)
+    sys.exit(1 if sent and sent[0] > 100_000 else 0)

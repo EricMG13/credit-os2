@@ -1,0 +1,22 @@
+"""set-deadline accepts any future integer; the dashboard then fails to render the run."""
+import subprocess, sys, tempfile
+from pathlib import Path
+
+ROOT = Path.cwd()
+sys.path.insert(0, str(ROOT))
+from tools.dev_dashboard import dashboard
+
+LEDGER = ROOT / "tools" / "dev_ledger.py"
+with tempfile.TemporaryDirectory() as d:
+    db = Path(d) / "l.sqlite"
+    def call(*a):
+        return subprocess.run([sys.executable, str(LEDGER), "--db", str(db), *a], capture_output=True, text=True)
+    assert call("start", "r", "s", "p", "10", "1").returncode == 0
+    r = call("set-deadline", "r", str(10**15))
+    print("set-deadline rc", r.returncode, r.stdout.strip() or r.stderr.strip())
+    try:
+        status, _ = dashboard(db, "/t/", {})
+        print("dashboard status", status)
+    except Exception as exc:  # the probe reports any render failure
+        print("dashboard raised", type(exc).__name__, exc)
+        sys.exit(1)

@@ -1,0 +1,28 @@
+"""Upstream usage of Infinity escapes the settle guard as an uncaught OverflowError."""
+import hashlib, json, subprocess, sys, tempfile
+from pathlib import Path
+
+ROOT = Path.cwd()
+sys.path.insert(0, str(ROOT))
+from tools.dev_meter_gateway import GatewayConfig, handle_responses
+
+LEDGER = ROOT / "tools" / "dev_ledger.py"
+with tempfile.TemporaryDirectory() as d:
+    d = Path(d); db = d / "m.sqlite"; pol = d / "p.json"
+    def call(*a):
+        r = subprocess.run([sys.executable, str(LEDGER), "--db", str(db), *a], capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+    pol.write_text(json.dumps({"client": "openchamber", "provider": "openai", "model": "gpt-test",
+        "effort": "high", "input_usd_per_million": 30000, "output_usd_per_million": 0,
+        "max_output_tokens": 1, "max_input_tokens": 100000, "approved_data": "synthetic-only",
+        "admission": "responses-v1"}, sort_keys=True))
+    call("start", "r", "s", "p", "5000", "1")
+    call("metered-policy", "r", str(pol), "--shown-policy", hashlib.sha256(pol.read_bytes()).hexdigest())
+    call("launch", "r", "a", "1", "5000", "s", "p")
+    upstream = json.loads('{"id":"x","usage":{"input_tokens":Infinity,"output_tokens":0}}')
+    cfg = GatewayConfig(db=db, run="r", attempt="a", upstream="https://u.invalid", api_key="k")
+    try:
+        print(handle_responses(cfg, {"model": "gpt-test", "input": "hi"}, forward=lambda u, h, b: (200, upstream)))
+    except Exception as exc:
+        print("raised", type(exc).__name__, exc)
+        sys.exit(1)
