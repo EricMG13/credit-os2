@@ -9,7 +9,7 @@ import {
   type Column,
   type Reply,
 } from "./model";
-import { build, fact, NET, REVENUE } from "./replyFixture";
+import { build, CASH, fact, NET, REVENUE } from "./replyFixture";
 
 afterEach(cleanup);
 
@@ -178,5 +178,28 @@ describe("GridView", () => {
       expect(inner).toHaveClass("whitespace-nowrap");
     }
     expect(row.children[1]).toHaveTextContent("500 USD");
+  });
+
+  it("keeps every body cell but the issuer's on one line, whatever the drawn figure holds", () => {
+    const data = build(
+      ["a"],
+      [
+        fact("a", NET, "2", "x"),
+        fact("a", REVENUE, "5", "CHF millions"),
+        fact("a", CASH, "7", "widgets"),
+      ],
+    );
+    const ids = allColumns(data).map((column) => column.id);
+    draw(data, ids);
+    const row = screen.getByRole("link", { name: "Issuer A" }).closest("tr") as HTMLElement;
+    expect(row.children.length).toBe(ids.length);
+    expect(row).toHaveTextContent("CHF 5m");
+    ids.forEach((id, at) => {
+      if (id === "issuer") return;
+      const cell = row.children[at] as HTMLElement;
+      const inside = cell.firstElementChild;
+      expect(inside, `column ${id} has content in an element`).not.toBeNull();
+      expect(inside, `column ${id} does not wrap`).toHaveClass("whitespace-nowrap");
+    });
   });
 });
