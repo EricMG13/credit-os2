@@ -34,6 +34,8 @@ export type LibraryTableRow = {
   /** ISO date of the drawn report's as-of; the Report column sorts by it. */
   asOf: string;
   totalLev: FigureCell | null;
+  /** Financial foundation's "secured leverage"; drawn under the header "Secured lev" (O-18 revised). */
+  securedLev: FigureCell | null;
   netLev: FigureCell | null;
   intCover: FigureCell | null;
   rating: string | null;
@@ -47,6 +49,7 @@ export type LibrarySortColumn =
   | "sectorL2"
   | "report"
   | "totalLev"
+  | "securedLev"
   | "netLev"
   | "intCover"
   | "rating"
@@ -193,6 +196,8 @@ function comparatorFor({ column, direction }: LibrarySort): Comparator {
       return reportComparator(sign);
     case "totalLev":
       return figureComparator((row) => row.totalLev, sign);
+    case "securedLev":
+      return figureComparator((row) => row.securedLev, sign);
     case "netLev":
       return figureComparator((row) => row.netLev, sign);
     case "intCover":

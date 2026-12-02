@@ -17,6 +17,7 @@ const row = (id: string, over: Partial<LibraryTableRow> = {}): LibraryTableRow =
   state: "Delivered",
   asOf: "2025-03-31",
   totalLev: null,
+  securedLev: null,
   netLev: null,
   intCover: null,
   rating: null,
