@@ -18,6 +18,7 @@ import unicodedata
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -270,7 +271,25 @@ CREATE TABLE IF NOT EXISTS notifications(
     read INTEGER NOT NULL DEFAULT 0 CHECK (read IN (0, 1))
 );
 CREATE INDEX IF NOT EXISTS idx_notifications_account ON notifications(account, id);
+CREATE TABLE IF NOT EXISTS market_cut_over(
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    at TEXT NOT NULL,
+    pending TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS market_matched(
+    issuer TEXT PRIMARY KEY
+);
 """
+
+
+@dataclass(frozen=True)
+class MarketMarks:
+    """The store-wide market records (C-S4-P7e). `pending`: the publication's issuer keys at
+    the RV book cut-over, or None while no pass with a market read has been recorded. `matched`:
+    every issuer key a recorded market read has matched."""
+
+    pending: frozenset[str] | None
+    matched: frozenset[str]
 
 
 def _public(row: sqlite3.Row, viewer: int | None = None) -> dict[str, Any]:
@@ -420,11 +439,23 @@ class Store:
 
     def to_evaluate(self) -> list[dict[str, Any]]:
         """Every screen with a notification switched on: the record, its revision and baseline."""
+        return self.evaluation_inputs()[0]
+
+    def evaluation_inputs(self) -> tuple[list[dict[str, Any]], MarketMarks]:
+        """`to_evaluate`'s list and the market marks, read in one read transaction."""
         with self._db() as db:
+            db.execute("BEGIN")
             rows = db.execute(
                 "SELECT s.*, b.state AS baseline, b.revision AS baseline_revision"
                 " FROM screens s LEFT JOIN baselines b ON b.screen_id = s.id"
             ).fetchall()
+            cut = db.execute("SELECT pending FROM market_cut_over WHERE id = 1").fetchone()
+            matched = db.execute("SELECT issuer FROM market_matched").fetchall()
+            db.execute("COMMIT")
+        marks = MarketMarks(
+            frozenset(json.loads(cut["pending"])) if cut is not None else None,
+            frozenset(row["issuer"] for row in matched),
+        )
         found = []
         self._read = {}
         for row in rows:
@@ -441,15 +472,16 @@ class Store:
                     "baseline": json.loads(row["baseline"]) if current else None,
                 }
             )
-        return found
+        return found, marks
 
-    def record_evaluation(
+    def record_evaluation(  # noqa: PLR0913 - the market marks go in the same transaction
         self,
         screen_id: str,
         revision: int,
         baseline: Mapping[str, Any],
         notes: Sequence[Mapping[str, str]],
         now: datetime,
+        marks: MarketMarks | None = None,
     ) -> bool:
         """Store the new baseline and the notifications in one transaction, for the screen's
         owner. False (nothing stored) when the screen was edited or deleted since it was read, or
@@ -470,6 +502,8 @@ class Store:
                 if (stored["state"] if stored else None) != read:
                     return False
             name = json.loads(row["record"])["name"]
+            if marks is not None:
+                self._add_marks(db, marks, now)
             db.execute(
                 "INSERT OR REPLACE INTO baselines(screen_id, revision, state) VALUES(?, ?, ?)",
                 (screen_id, revision, json.dumps(baseline)),
@@ -493,6 +527,18 @@ class Store:
             )
             self._trim(db, row["owner"])
         return True
+
+    @staticmethod
+    def _add_marks(db: sqlite3.Connection, marks: MarketMarks, now: datetime) -> None:
+        if marks.pending is not None:
+            db.execute(
+                "INSERT OR IGNORE INTO market_cut_over(id, at, pending) VALUES(1, ?, ?)",
+                (now.isoformat(), json.dumps(sorted(marks.pending))),
+            )
+        db.executemany(
+            "INSERT OR IGNORE INTO market_matched(issuer) VALUES(?)",
+            [(key,) for key in sorted(marks.matched)],
+        )
 
     @staticmethod
     def _trim(db: sqlite3.Connection, account: int) -> None:
@@ -558,4 +604,12 @@ def _desk(clean: dict[str, Any], *, admin: bool, stored: bool) -> None:
         raise ScreenError("a desk default must be a shared screen")
 
 
-__all__ = ["Forbidden", "Missing", "ScreenError", "Store", "decimal_text", "validate"]
+__all__ = [
+    "Forbidden",
+    "MarketMarks",
+    "Missing",
+    "ScreenError",
+    "Store",
+    "decimal_text",
+    "validate",
+]

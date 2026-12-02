@@ -56,14 +56,15 @@ def _store(root: Path) -> Path:
 # --- The post-open link check, and the path-check order ----------------------------------------
 
 
-def test_read_market_file_refuses_a_file_with_a_second_hard_link(tmp_path: Path) -> None:
-    from deploy_workflow.market_file import MarketFileError, read_market_file
+def test_read_rv_book_refuses_a_file_with_a_second_hard_link(tmp_path: Path) -> None:
+    # G-21: was read_market_file on a flat CSV; the flat reader is gone, the RV book's read is it.
+    from deploy_workflow.market_file import MarketFileError
+    from deploy_workflow.rv_book import read_rv_book
 
-    flat = tmp_path / "desk.csv"
-    flat.write_text("Instrument\r\n", encoding="utf-8")
-    os.link(flat, tmp_path / "other-name.csv")
+    book = build_rv_book(tmp_path / "desk.xlsx")
+    os.link(book, tmp_path / "other-name.xlsx")
     with pytest.raises(MarketFileError) as refused:
-        read_market_file(flat)
+        read_rv_book(book, read_at=datetime(2026, 12, 1, 10, tzinfo=UTC))
     assert str(refused.value) == LINKS_REFUSED
     assert str(tmp_path) not in str(refused.value)
 
@@ -106,6 +107,23 @@ def test_a_desk_creates_no_store_before_configure(tmp_path: Path) -> None:
     desk.refresh_due()
     assert not _store(root).exists()
     assert desk.admin_status()["reader"] == "not started"
+
+
+def test_an_explicit_admin_write_before_configure_creates_the_store_but_a_read_does_not(
+    tmp_path: Path,
+) -> None:
+    # P-12 covers reads, polls and status only; an admin write (here the mapping) may create it.
+    root = tmp_path / "root"
+    desk = _desk(root)
+    desk.snapshot()
+    desk.admin_status()
+    desk.refresh_due()
+    assert not _store(root).exists()  # a read, a status and a poll create nothing
+
+    desk.set_mapping([])  # the explicit write succeeds
+    assert _store(root).exists()
+    with sqlite3.connect(_store(root)) as db:
+        assert db.execute("SELECT catalog_version FROM state").fetchone() == (1,)
 
 
 def test_a_new_store_is_version_2_with_the_catalog_counter_at_zero(tmp_path: Path) -> None:
@@ -392,6 +410,21 @@ def test_a_stored_book_that_cannot_be_decoded_is_a_database_error_for_the_reader
         desk.admin_status()
 
 
+def test_an_undecodable_stored_tab_chains_its_decode_error_as_the_cause(tmp_path: Path) -> None:
+    # C-S4 / #318: a corrupt store is an outage with its cause chained, whichever value is damaged.
+    root = tmp_path / "root"
+    desk = _read_once(root, build_rv_book(tmp_path / "book.xlsx"))
+    with sqlite3.connect(_store(root)) as db:
+        db.execute("UPDATE tabs SET rows_json = '{' WHERE tab = 'software'")
+        # a new book_version, so the warm cache does not skip the decode
+        db.execute("UPDATE state SET book_version = book_version + 1 WHERE id = 1")
+    with pytest.raises(sqlite3.DatabaseError) as raised:
+        desk.snapshot()
+    assert isinstance(raised.value.__cause__, json.JSONDecodeError)
+    assert str(tmp_path) not in str(raised.value)
+    assert "{" not in str(raised.value)
+
+
 def test_a_read_over_an_undecodable_stored_book_commits_with_no_earlier_rows(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -582,6 +615,14 @@ def test_tab_stale_without_a_book_is_the_file_mark() -> None:
 
     assert tab_stale(Snapshot(None, False), "software") is False
     assert tab_stale(Snapshot(None, True), "software") is True
+
+
+def test_tab_sector_is_public_and_gives_a_tabs_mapped_sector() -> None:
+    from react_frontend.market import Snapshot, tab_sector
+
+    snapshot = Snapshot(None, False, mapping={"telecoms": ("Communications", "Media")})
+    assert tab_sector(snapshot, "telecoms") == {"l1": "Communications", "l2": "Media"}
+    assert tab_sector(snapshot, "software") is None
 
 
 # --- Corners of the store and the read protocol ------------------------------------------------
