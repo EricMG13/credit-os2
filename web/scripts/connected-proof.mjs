@@ -2194,6 +2194,34 @@ async function checkBrowserRun(context, service, workspace, channel, brand) {
   };
 }
 
+/**
+ * The current Coverage page once a run is published: the View group offers Grid, Scatter and Trend, the
+ * grid shows an issuer row, and opening a row's panel shows that issuer's heading.
+ */
+export async function checkCoverageDashboard(page) {
+  const views = await page
+    .getByRole("group", { name: "View", exact: true })
+    .getByRole("button")
+    .allTextContents();
+  assert.deepEqual(
+    views,
+    ["Grid", "Scatter", "Trend"],
+    "the View group offers Grid, Scatter and Trend",
+  );
+  const rows = await page.locator("table.cs-cov-table tbody tr").count();
+  assert.ok(rows >= 1, "the grid shows at least one issuer row");
+  const opener = page.locator("[data-open-panel]").first();
+  const label = await opener.getAttribute("aria-label");
+  const panel = /^Open (.+) panel$/u.exec(label ?? "")?.[1];
+  assert.ok(panel, `a row's open button names its issuer (${String(label)})`);
+  await opener.click();
+  await page
+    .locator("aside.cs-cov-panel")
+    .getByRole("heading", { level: 2, name: panel })
+    .waitFor();
+  return { views, rows, panel };
+}
+
 async function checkCoveragePage(page, endpoint, channel) {
   const loaded = response(page, /\/connected\/coverage$/u, "GET");
   await page.goto(new URL("/coverage", endpoint).href);
@@ -2214,22 +2242,16 @@ async function checkCoveragePage(page, endpoint, channel) {
   const outcome = {
     issuers: data?.issuers?.length ?? 0,
     current_views: [],
-    monitor_tab: false,
     source_manifest: manifest,
   };
   if (outcome.issuers === 0) {
     await page.getByText("No published runs yet", { exact: true }).waitFor();
     outcome.state = "empty";
   } else {
-    const view = page.getByRole("group", { name: "View", exact: true });
-    await view.getByRole("button", { name: "Modules", exact: true }).click();
-    outcome.current_views = await view.getByRole("button").allTextContents();
-    outcome.monitor_tab = outcome.current_views.includes("Monitor");
-    await page.getByRole("heading", { name: "What each module delivered, by issuer" }).waitFor();
-    await page
-      .getByRole("status")
-      .getByText(new RegExp(`of ${outcome.issuers} issuers shown`, "u"))
-      .waitFor();
+    const { views, rows, panel } = await checkCoverageDashboard(page);
+    outcome.current_views = views;
+    outcome.grid_rows = rows;
+    outcome.panel_heading = panel;
     outcome.state = "dashboard";
   }
   await page.screenshot({ path: path.join(artifacts, `${channel}-coverage.png`), fullPage: true });

@@ -67,6 +67,9 @@ FILING_URL = (
     "&owner=include&count=40&output=atom"
 )
 _CIK = re.compile(r"[0-9]{10}")
+# An admin's "not linked" override: stored as the library key, it stops the automatic link. The
+# parentheses and space keep it from ever being a Library key (those are slugs).
+UNLINKED = "(not linked)"
 
 
 @dataclass(frozen=True)
@@ -464,6 +467,147 @@ def link_story(db: sqlite3.Connection, story_id: int) -> list[int]:
         [(issuer_id, story_id) for issuer_id in found],
     )
     return found
+
+
+@dataclass(frozen=True)
+class LibraryIssuer:
+    """A Library issuer as linking sees it: the key the application links by, and the names and
+    identifiers the Library holds (Signal never reads the Library; the caller supplies it)."""
+
+    key: str
+    name: str
+    cik: str = ""
+    ticker: str = ""
+    aliases: tuple[str, ...] = ()
+    detail: str = ""  # the latest run's pathway and date; tells issuers of one name apart
+    pathway: str = ""  # that run's pathway id and its as-of date, apart, for the link choices
+    as_of: str = ""
+
+
+def _plain_cik(text: str) -> str:
+    return text.lstrip("0") if text.isascii() and text.isdigit() and len(text) <= 10 else ""
+
+
+def _only(keys: set[str]) -> tuple[bool, str | None]:
+    """(decided, key): decided when the step found any Library issuer; its key when exactly one."""
+    return (True, next(iter(keys))) if len(keys) == 1 else (bool(keys), None)
+
+
+def link_key(issuer: Issuer, library: Sequence[LibraryIssuer]) -> str | None:
+    """The Library key `issuer` is linked to, or None (unmatched). An explicit ``library_key``
+    wins, and the ``UNLINKED`` override leaves the issuer unmatched. Otherwise the first step that
+    finds a Library issuer decides: CIK, then ticker, then an exact name or alias (case folded),
+    never a fuzzy match. A Library issuer whose CIK differs from the Signal issuer's (both stated)
+    never links by ticker, name or alias (R17-30). A step that finds two Library issuers is
+    ambiguous and leaves the issuer unmatched. Signal holds no ticker field, so the ticker step
+    reads the Signal issuer's aliases (they hold the ticker a writer gave) against the Library's
+    ticker, compared case folded."""
+    return _linked(issuer, library)[0]
+
+
+def link_via(issuer: Issuer, library: Sequence[LibraryIssuer]) -> str | None:
+    """How `link_key` reached its key: "explicit", "CIK", "ticker" or "name"; None if unmatched."""
+    return _linked(issuer, library)[1]
+
+
+def _steps(issuer: Issuer, library: Sequence[LibraryIssuer]) -> tuple[tuple[str, set[str]], ...]:
+    """The automatic steps in order, each with the Library keys it finds: CIK, ticker, name."""
+    mine = _plain_cik(issuer.cik or "")
+
+    def contradicts(one: LibraryIssuer) -> bool:
+        """Both state a CIK and they differ: two companies that share a name or ticker."""
+        theirs = _plain_cik(one.cik)
+        return bool(mine and theirs and theirs != mine)
+
+    return (
+        (
+            "CIK",
+            {one.key for one in library if mine and _plain_cik(one.cik) == mine},
+        ),
+        (
+            "ticker",
+            {
+                one.key
+                for one in library
+                if not contradicts(one)
+                and one.ticker
+                and one.ticker.casefold() in {a.casefold() for a in issuer.aliases}
+            },
+        ),
+        (
+            "name",
+            {
+                one.key
+                for one in library
+                if not contradicts(one)
+                and {p.casefold() for p in issuer.phrases}
+                & {p.casefold() for p in (one.name, *one.aliases)}
+            },
+        ),
+    )
+
+
+def _linked(issuer: Issuer, library: Sequence[LibraryIssuer]) -> tuple[str | None, str | None]:
+    if issuer.library_key == UNLINKED:
+        return None, None  # an admin unlinked the automatic link
+    if issuer.library_key is not None:
+        return issuer.library_key, "explicit"
+    for via, keys in _steps(issuer, library):
+        decided, key = _only(keys)
+        if decided:
+            return key, (via if key is not None else None)
+    return None, None
+
+
+_WHAT = {"CIK": "SEC number", "ticker": "ticker", "name": "name"}
+
+
+def unmatched_reason(issuer: Issuer, library: Sequence[LibraryIssuer]) -> str:
+    """The sentence saying why an unmatched issuer has no Library issuer: an Admin unlinked it, a
+    step found several Library issuers (the first such step decides, as in `link_key`), or none."""
+    if issuer.library_key == UNLINKED:
+        return "An Admin unlinked it."
+    for via, keys in _steps(issuer, library):
+        if len(keys) > 1:
+            count = "Two" if len(keys) == 2 else str(len(keys))
+            return f"{count} Library issuers have this {_WHAT[via]}."
+        if keys:
+            return "No Library issuer has this SEC number, ticker or name."
+    mine = _plain_cik(issuer.cik or "")
+    mine_names = {p.casefold() for p in issuer.phrases}
+    for one in library:
+        theirs = _plain_cik(one.cik)
+        if (
+            mine
+            and theirs
+            and theirs != mine
+            and mine_names & {p.casefold() for p in (one.name, *one.aliases)}
+        ):
+            return "A Library issuer has this name with another SEC number."
+    return "No Library issuer has this SEC number, ticker or name."
+
+
+def unlink(db: sqlite3.Connection, issuer_id: int) -> None:
+    """Unlink an issuer: clear an explicit key, and keep the automatic link (CIK, ticker, name)
+    from applying again, by storing the ``UNLINKED`` override. A later explicit key replaces it."""
+    set_library_key(db, issuer_id, UNLINKED)
+
+
+def unmatched(issuers_held: Sequence[Issuer], library: Sequence[LibraryIssuer]) -> list[Issuer]:
+    """The Signal issuers with no link (the admin's list), in the order given."""
+    return [one for one in issuers_held if link_key(one, library) is None]
+
+
+def set_library_key(db: sqlite3.Connection, issuer_id: int, key: str | None) -> None:
+    """Write (or clear, with None) an issuer's explicit library key; nothing else changes. Only
+    `library_key` is written, inside the write transaction, so a name or alias another writer
+    commits meanwhile is not reverted. The key is checked, then the id looked up (404), first."""
+    checked = _key(key)
+    get(db, issuer_id)
+    with _write_transaction(db):
+        done = db.execute("UPDATE issuers SET library_key=? WHERE id=?", (checked, issuer_id))
+        if done.rowcount == 0:  # removed since the lookup
+            raise Missing(f"no issuer with id {issuer_id}")
 
 
 def of_source(db: sqlite3.Connection, source_id: int) -> Issuer | None:

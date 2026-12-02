@@ -20,6 +20,7 @@ import {
   choiceLabel,
   COMPARISON_PORTFOLIO,
   comparisonCaveat,
+  comparisonHistoryLine,
   comparisonLine,
   documentDescription,
   EFFORTS,
@@ -891,6 +892,7 @@ function EverythingSubmitSends({
                   ["Date of your newest file", answers.newest_document_date],
                   // The service's own sentence, not an input: drawn only when it wrote one.
                   ["Changes", changes || undefined],
+                  ["Comparison history", comparisonHistoryLine(summary) || undefined],
                   ...attachmentFacts(answers.context, review.attachmentNames),
                 ]}
               />

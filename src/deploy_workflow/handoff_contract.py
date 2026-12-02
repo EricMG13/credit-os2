@@ -45,6 +45,8 @@ class HandoffTask:
     # failure raised, before the session is drained. With modules in flight at once, nothing
     # starts after it and no module after this one sends another call.
     failed: Callable[[Exception], None] = _unheard
+    # CP-8 reserves room for the assembled longitudinal pack before sending its first turn.
+    first_turn_source: str | None = None
 
 
 def _checked_handoff(

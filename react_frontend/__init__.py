@@ -19,6 +19,7 @@ from urllib.parse import SplitResult, parse_qs, unquote, urlsplit
 
 from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
 from deploy_workflow import http_base, reference_fetch, sector_rv_refresh
+from deploy_workflow.accounts import screens as screen_store
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.accounts.entra import (
     ACCOUNTS_DIR_ENV,
@@ -50,6 +51,7 @@ from . import (
     market,
     portfolio,
     run_activity,
+    screens,
     signal_host,
     sources,
 )
@@ -345,12 +347,15 @@ def _require_writable(read_only: bool) -> None:
         raise http_base.refuse(405, "read-only retained preview")
 
 
-def _connected_reply(
+def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only additions
     layout: Layout,
     url: SplitResult,
     context: dict[str, Any],
     caps: Mapping[PathwayId, str],
     run_access: dict[str, Any] | None = None,
+    *,
+    market_desk: market.Desk | None = None,
+    signal_root: Path | None = None,
 ) -> http_base.Reply | None:
     path = url.path
     if path == "/connected/context":
@@ -370,12 +375,23 @@ def _connected_reply(
         )
     if path.startswith(sources.PREFIX):
         return sources.reply(url, layout.runs, _admitted_scope(layout, None))
-    return _connected_report_reply(layout, path, url)
+    return _connected_report_reply(
+        layout, path, url, market_desk=market_desk, signal_root=signal_root
+    )
 
 
-def _connected_report_reply(layout: Layout, path: str, url: SplitResult) -> http_base.Reply | None:
-    if path == "/connected/coverage":
-        body = coverage.coverage(_admitted_scope(layout, None))
+def _connected_report_reply(
+    layout: Layout,
+    path: str,
+    url: SplitResult,
+    *,
+    market_desk: market.Desk | None = None,
+    signal_root: Path | None = None,
+) -> http_base.Reply | None:
+    if path == "/connected/coverage":  # Preview has no desk: the reply's market is null.
+        body = coverage.coverage(
+            _admitted_scope(layout, None), desk=market_desk, signal_root=signal_root
+        )
         return http_base.Reply(200, body, {"Cache-Control": "no-store"})
     if match := artifacts.GRAPH.fullmatch(path):
         snapshot = _admitted_scope(layout, None)
@@ -543,6 +559,31 @@ class _AppRoutes(NamedTuple):
     signal: signal_host.SignalHost | None
     rv_configured: bool | None
     market_desk: market.Desk | None
+    screens: screen_store.Store | None = None
+
+
+def _library_issuers(layout: Layout) -> list[Any]:
+    scope = _admitted_scope(layout, None)
+    return screens.library_issuers(
+        market.issuer_identities(scope, None),
+        screens.library_details(scope),
+        screens.library_runs(scope),
+    )
+
+
+def _screens_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
+    signal_root = routes.signal.loop.root if routes.signal is not None else None
+    reply = screens.reply(handler, url, routes.screens, handler.account)
+    if reply is None:
+        reply = screens.links_reply(
+            handler,
+            url,
+            handler.account,
+            signal_root,
+            lambda: _library_issuers(handler._layout),
+        )
+    if reply is not None:
+        raise reply
 
 
 def _market_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
@@ -564,6 +605,7 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
     path = url.path
     handler._auth_get(url)
     _market_request(handler, url, routes)
+    _screens_request(handler, url, routes)
     if path == "/connected/sector-rv/status":
         if routes.rv_configured is None:
             raise http_base.refuse(404, "Bloomberg runner status is unavailable")
@@ -584,7 +626,15 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
     signal_host.divert(routes.signal, handler, url)
     _auth_me(handler.accounts, path, handler.account, local=handler.local_user_id is not None)
     run_access = _run_access(handler.accounts, handler.account)
-    reply = _connected_reply(handler._layout, url, routes.context, routes.caps, run_access)
+    reply = _connected_reply(
+        handler._layout,
+        url,
+        routes.context,
+        routes.caps,
+        run_access,
+        market_desk=routes.market_desk,
+        signal_root=routes.signal.loop.root if routes.signal is not None else None,
+    )
     if reply is not None:
         raise reply
     if asset := _asset_path(routes.dist, path):
@@ -636,6 +686,7 @@ def _handler(
         def _post(self, url: SplitResult) -> None:
             self._auth_post(url)
             _market_request(self, url, routes)
+            _screens_request(self, url, routes)
             _only_get(self.accounts, url.path)
             _require_run_preparer(self, "POST", url.path)
             signal_host.divert(signal, self, url)
@@ -644,13 +695,24 @@ def _handler(
 
         def _delete(self, url: SplitResult) -> None:
             _market_request(self, url, routes)
+            _screens_request(self, url, routes)
             _only_get(self.accounts, url.path)
             _require_run_preparer(self, "DELETE", url.path)
             signal_host.divert(signal, self, url)
             _require_writable(read_only)
             super()._delete(url)
 
-        do_PUT = do_PATCH = do_HEAD = do_OPTIONS = partialmethod(signal_host.other_method, signal)
+        do_PATCH = do_HEAD = do_OPTIONS = partialmethod(signal_host.other_method, signal)
+
+        def do_PUT(self) -> None:
+            # A saved screen is updated by PUT; every other PUT is Signal's (or the 501).
+            if urlsplit(self.path).path.startswith(screens.PREFIX + "/"):
+                self.serve_request(self._put_screen)
+            else:
+                signal_host.other_method(self, signal)
+
+        def _put_screen(self, url: SplitResult) -> None:
+            _screens_request(self, url, routes)
 
         def _get(self, url: SplitResult) -> None:
             _app_get(self, url, routes)
@@ -823,6 +885,31 @@ def _connected_scheduler(
 
 
 @contextmanager
+def _screen_notifications(
+    store: screen_store.Store | None,
+    layout: Layout,
+    desk: market.Desk | None,
+    hosted: signal_host.SignalHost | None,
+) -> Iterator[None]:
+    """Run the notification evaluator beside the live application (never in the read-only
+    preview or synthetic mode, which have no market desk)."""
+    if store is None or desk is None:
+        yield
+        return
+    sources = screens.Sources(
+        scope=lambda: _admitted_scope(layout, None),
+        library=lambda: _library_issuers(layout),
+        coverage=coverage.coverage,
+        desk=desk,
+        read_at=lambda: desk.snapshot().read_at,
+        signal_root=hosted.loop.root if hosted is not None else None,
+        publication=layout.engine / "library" / "data.js",
+    )
+    with screens.notifications(store, sources):
+        yield
+
+
+@contextmanager
 def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     root: Path,
     *,
@@ -898,9 +985,10 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     context["copilot_models"] = scheduler.model_choices
     caps = {pathway: str(amount) for pathway, amount in PATHWAY_CAP_USD.items()}
     rv_configured = None if preview else sector_rv_refresh.is_refresh_configured(environment)
+    screen_db = screen_store.Store(accounts) if accounts is not None else None
     with closing(scheduler), market.running_desk(root, live=not preview) as market_desk:
         handler = _handler(
-            _AppRoutes(dist, page, context, caps, hosted, rv_configured, market_desk),
+            _AppRoutes(dist, page, context, caps, hosted, rv_configured, market_desk, screen_db),
             read_only=read_only,
         )
         handler.accounts = accounts
@@ -918,7 +1006,8 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
             # SEC filings are fetched with Signal's contact and pacing: only where it is hosted.
             server.public = None if hosted is None else public_sources.Desk(root)
             server.market_desk = market_desk
-            yield server
+            with _screen_notifications(screen_db, scheduler.layout, market_desk, hosted):
+                yield server
 
 
 def serve(  # noqa: PLR0913 - match the server options

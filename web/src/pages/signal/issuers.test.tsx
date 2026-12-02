@@ -514,13 +514,12 @@ describe("Settings, Issuers", () => {
     expect(tessaly.getByText("0000000017").parentElement).toHaveTextContent(
       "SEC number 0000000017",
     );
-    expect(tessaly.getByText("id:tessaly").parentElement).toHaveTextContent(
-      "Library key id:tessaly",
-    );
+    // The design-reference app has no Library to name: the stored key is not shown (R17-38).
+    expect(tessaly.queryByText("id:tessaly")).toBeNull();
     expect(tessaly.getByText("Filings: Approved. Checked 6 min ago.")).toBeInTheDocument();
     const halvorsen = row("Halvorsen Marine");
     expect(halvorsen.getByText("No aliases")).toBeInTheDocument();
-    expect(halvorsen.getByText("No library key")).toBeInTheDocument();
+    expect(halvorsen.queryByText("No library key")).toBeNull();
     expect(
       halvorsen.getByText(
         "Filings: Proposed. Nothing is fetched until the owner approves it on the command line.",
@@ -584,7 +583,7 @@ describe("Settings, Issuers", () => {
 
   it("says there are none yet for an empty watchlist, with New issuer still there", () => {
     show("/signal/issuers/settings/issuers", emptied());
-    expect(page().getByText("No issuers yet")).toBeInTheDocument();
+    expect(page().getByText("No Signal issuers yet")).toBeInTheDocument();
     expect(page().getByRole("button", { name: "New issuer" })).toBeInTheDocument();
   });
 });
