@@ -101,9 +101,11 @@
     @apply sticky top-0 z-10 border-b border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-3 py-1 text-caption font-semibold text-text-small-strong;
   }
 
+  /* R16-44 (S6-Q38): scroll-margin-top lets a keyboard-focused row clear the top bar and the sticky header (WCAG 2.2 2.4.11). */
   .cs-cov-table tbody tr {
     @apply border-t border-[var(--cs-border)] transition-colors duration-100 hover:bg-[var(--cs-surface-muted)];
     height: 40px;
+    scroll-margin-top: calc(var(--cs-topbar-h) + 8 * var(--cs-grid));
   }
 
   .cs-cov-table tbody td,
