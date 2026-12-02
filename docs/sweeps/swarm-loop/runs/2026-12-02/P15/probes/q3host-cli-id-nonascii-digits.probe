@@ -1,0 +1,68 @@
+# --- P15 offline preamble (paste verbatim at the top of every .probe) ---
+import os, socket, sys, tempfile
+from pathlib import Path
+REPO = Path(__file__).resolve().parents[7]  # RUN/probes -> repo root
+sys.path[:0] = [str(REPO / "tests"), str(REPO / "src")]
+for _k in [k for k in os.environ if "TOKEN" in k or "KEY" in k or k.startswith("COPILOT") or k == "CREDIT_OS_SIGNAL_AI"]:
+    del os.environ[_k]
+_TMP = Path(tempfile.mkdtemp(prefix="p15probe-"))
+os.environ["HOME"] = str(_TMP / "home")
+_LOOP = {"127.0.0.1", "::1", "localhost", "0.0.0.0", "::", "", None}
+_real_gai, _real_conn = socket.getaddrinfo, socket.socket.connect
+def _guard_violation(what):
+    sys.stderr.write(f"PROBE-GUARD: {what}\n"); os._exit(99)  # 99 = probe defect, never a finding
+def _gai(host, *a, **k):
+    if host not in _LOOP:
+        try: _real_gai(host, None, flags=socket.AI_NUMERICHOST)
+        except Exception: _guard_violation(f"lookup {host!r}")
+    return _real_gai(host, *a, **k)
+def _conn(self, addr, *a, **k):
+    if isinstance(addr, tuple) and addr[0] not in _LOOP: _guard_violation(f"connect {addr[0]!r}")
+    return _real_conn(self, addr, *a, **k)
+socket.getaddrinfo, socket.socket.connect = _gai, _conn
+from deploy_workflow.model import copilot_adapter as _ca
+_built = _ca.CopilotAdapter.__init__
+def _adapter_guard(self, *a, **k):
+    f = k.get("client_factory")
+    if f is None or f is _ca.real_client: _guard_violation("live Copilot adapter built")
+    _built(self, *a, **k)
+_ca.CopilotAdapter.__init__ = _adapter_guard
+# use tests/signal_ai_fakes.py (FakeModel, ENV, write_ruling) for any AI call; all stores under _TMP
+# --- end preamble ---
+
+# Finding: the CLI's id and hour arguments (cli_clean.bounded_int, market hour type=int) take Python's
+# int() grammar: fullwidth or other-script digits, underscores, a leading plus sign and spaces. The
+# AI commands (ai_ledger._parse_count) and the HTTP routes (routing.ID) accept ASCII digits only, so
+# one owner command line reads "10" three ways.
+import contextlib, io
+from deploy_workflow.signal import cli, store
+
+root = _TMP / "store"
+root.mkdir()
+db = store.open_db(root)
+ids = [store.propose_source(db, f"S{n}", "news", f"https://s{n}.example/f", "Mara L") for n in range(1, 4)]
+db.close()
+
+def run(*argv):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = cli.main(["--root", str(root), *argv])
+    return code, (out.getvalue() + err.getvalue()).strip()
+
+problems = []
+for text in ("\uff12", "\u0662", "+2", "0_2", " 2 "):  # each is "2" only to int()
+    code, said = run("sources", "approve", text)
+    state = store.open_db(root).execute("SELECT state FROM sources WHERE id=2").fetchone()[0]
+    if code == 0:
+        problems.append(f"sources approve {text!r}: exit 0, source 2 is now {state}")
+    with store.open_db(root) as again:
+        again.execute("UPDATE sources SET state='proposed' WHERE id=2")
+for text in ("\uff11\uff10", "1_0"):
+    code, said = run("market", "hour", text)
+    if code == 0:
+        problems.append(f"market hour {text!r}: exit 0 ({said})")
+code, said = run("ai", "digests-per-day", "\uff11\uff10")
+print("for contrast, ai digests-per-day with fullwidth digits ->", code, said)
+print("expected: every numeric argument takes ASCII digits only (exit 2 with one sentence), as ai digests-per-day does")
+print("actual:", problems or "as expected")
+sys.exit(1 if problems else 0)
