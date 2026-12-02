@@ -2,7 +2,6 @@ import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import {
   AlertTriangle,
   ChevronDown,
-  Diamond01,
   Flag01,
   InfoCircle,
   LayersThree01,
@@ -449,33 +448,48 @@ function SectionList({
     };
   }, [sections, track]);
   return (
-    <ul aria-label="On this page" className="mt-0.5 mb-1 ml-5 flex flex-col">
-      {sections.map((section) => (
-        <li key={section.id}>
-          <button
-            type="button"
-            aria-current={section.id === active ? "location" : undefined}
-            aria-label={section.indicator ? `${section.label} · ${section.indicator}` : undefined}
-            onClick={() => {
-              setActive(section.id);
-              goToSection(section.id);
-              onPressed();
-            }}
-            className={cx(
-              "flex min-h-8 w-full cursor-pointer items-center gap-1.5 rounded-ds-md px-2 text-left text-caption text-text-secondary outline-hidden hover:bg-surface-subtle focus-visible:ring-2 focus-visible:ring-brand max-[480px]:min-h-11",
-              section.id === active && "font-medium text-text-link",
+    <ul
+      aria-label="On this page"
+      className="mt-0.5 mb-1 ml-5 flex flex-col border-l border-border-subtle"
+    >
+      {sections.map((section) => {
+        const current = section.id === active;
+        return (
+          <li key={section.id} className="relative">
+            {current && (
+              <span
+                aria-hidden="true"
+                data-jump-mark
+                className="absolute inset-y-1 -left-px w-0.5 rounded-full bg-action"
+              />
             )}
-          >
-            <span className="min-w-0 flex-1">{section.label}</span>
-            {section.indicator === "gap" && (
-              <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0 text-trace-gap" />
-            )}
-            {section.indicator === "limitation" && (
-              <Diamond01 aria-hidden="true" className="size-3.5 shrink-0 text-trace-limitation" />
-            )}
-          </button>
-        </li>
-      ))}
+            <button
+              type="button"
+              aria-current={current ? "location" : undefined}
+              aria-label={section.indicator ? `${section.label} · ${section.indicator}` : undefined}
+              onClick={() => {
+                setActive(section.id);
+                goToSection(section.id);
+                onPressed();
+              }}
+              className={cx(
+                "flex min-h-8 w-full cursor-pointer items-center gap-1.5 rounded-ds-md px-3 text-left text-caption text-text-secondary outline-hidden hover:bg-surface-subtle hover:text-text-primary focus-visible:ring-2 focus-visible:ring-brand max-[480px]:min-h-11",
+                current && "bg-surface-subtle font-medium text-text-primary",
+              )}
+            >
+              <span className="min-w-0 flex-1">{section.label}</span>
+              {section.indicator === "gap" && (
+                <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0 text-trace-gap" />
+              )}
+              {section.indicator === "limitation" && (
+                <span className="flex shrink-0 text-trace-limitation">
+                  <StatusShape shape="diamond" />
+                </span>
+              )}
+            </button>
+          </li>
+        );
+      })}
     </ul>
   );
 }
