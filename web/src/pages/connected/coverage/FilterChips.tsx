@@ -100,7 +100,16 @@ function rangeSummary(range: Filters["ranges"][string] | undefined, unit: string
   const max = range?.max.trim() ?? "";
   if (!min && !max) return "";
   const bounds = min && max ? `${min} to ${max}` : min ? `from ${min}` : `up to ${max}`;
-  return unit ? `${bounds} ${unit}` : bounds;
+  if (!unit) return bounds;
+  // A symbol unit sits against its figure ("5x", "5%"); a word unit is set apart ("5 bps").
+  return /^[x%×]$/i.test(unit) ? `${bounds}${unit}` : `${bounds} ${unit}`;
+}
+
+function ratingSummary({ ratings, ratingBasis }: Filters): string {
+  if (ratings.length === 0) return "";
+  const basis = BASES.find((item) => item.value === ratingBasis);
+  const list = ratings.join(", ");
+  return ratingBasis === "composite" || !basis ? list : `${list} (${basis.label})`;
 }
 
 function RangeEditor({
@@ -141,8 +150,19 @@ function RangeEditor({
   );
 }
 
+const NOT_IN_DATA = "not in this data";
+
 function rangeKinds({ data, rows, filters, onChange }: Props): Kind[] {
-  return RANGES.map(([key, kind, base]) => {
+  const names = fieldNames(data);
+  const fixed: readonly (readonly [string, string, string])[] = RANGES;
+  // A saved screen can hold a range on any Coverage field: it filters, so it has a chip (no hidden filter).
+  const extra = Object.keys(filters.ranges)
+    .filter((key) => !RANGES.some(([id]) => id === key))
+    .map((key) => {
+      const name = names.get(key) ?? `Range ${NOT_IN_DATA}`;
+      return [key, name, name] as const;
+    });
+  return [...fixed, ...extra].map(([key, kind, base]) => {
     const unit = filters.ranges[key]?.unit ?? rangeUnit(data, rows, key);
     const name = unit ? `${base} (${unit})` : base;
     const onBound = (side: "min" | "max", value: string) => {
@@ -168,12 +188,13 @@ function TrendEditor({ data, filters, set }: { data: Reply; filters: Filters; se
   const trend = filters.trend;
   const names = fieldNames(data);
   const numeric = dataFields(data).filter((item) => item.kind === "number");
+  const chosenOutside = trend && !numeric.some((item) => item.id === trend.field) ? [{ value: trend.field, label: names.get(trend.field) ?? `Field ${NOT_IN_DATA}` }] : [];
   return (
     <>
       <SelectMenu
         label="Trend measure"
         value={trend?.field ?? ANY}
-        options={[{ value: ANY, label: "Any" }, ...numeric.map((item) => ({ value: item.id, label: names.get(item.id) ?? item.label }))]}
+        options={[{ value: ANY, label: "Any" }, ...numeric.map((item) => ({ value: item.id, label: names.get(item.id) ?? item.label })), ...chosenOutside]}
         onChange={(field) => {
           set({ trend: field === ANY ? null : { field, span: trend?.span ?? "YoY", word: trend?.word ?? "worse" } });
         }}
@@ -212,7 +233,7 @@ function kindsOf(props: Props): Kind[] {
   return [
     {
       kind: "Rating",
-      summary: filters.ratings.join(", "),
+      summary: ratingSummary(filters),
       reset: { ratings: [] },
       offered: true,
       editor: (
@@ -254,19 +275,19 @@ function kindsOf(props: Props): Kind[] {
     ...ranges,
     {
       kind: "Trend",
-      summary: trend ? `${fieldNames(data).get(trend.field) ?? trend.field} ${trend.span} ${trend.word}` : "",
+      summary: trend ? `${fieldNames(data).get(trend.field) ?? `field ${NOT_IN_DATA}`} ${trend.span} ${trend.word}` : "",
       reset: { trend: null },
       offered: true,
       editor: <TrendEditor data={data} filters={filters} set={set} />,
     },
     {
       kind: "Pathway",
-      summary: filters.pathways.map((id) => titles.get(id) ?? id).join(", "),
+      summary: filters.pathways.map((id) => titles.get(id) ?? NOT_IN_DATA).join(", "),
       reset: { pathways: [] },
       offered: options.pathways.length > 0,
       editor: (
         <Toggles
-          values={pathways.map((id) => ({ id, label: titles.get(id) ?? id }))}
+          values={pathways.map((id) => ({ id, label: titles.get(id) ?? NOT_IN_DATA }))}
           chosen={filters.pathways}
           onToggle={(id) => {
             set({ pathways: toggle(filters.pathways, id) });
@@ -316,8 +337,8 @@ export function FilterChips(props: Props) {
     <div role="group" aria-label="Filters" className="flex flex-wrap items-center gap-2">
       {kindsOf(props)
         .filter((item) => item.offered || item.summary !== "")
-        .map((item) => (
-          <span key={item.kind} className="inline-flex items-center gap-1">
+        .map((item, at) => (
+          <span key={item.kind + String(at)} className="inline-flex items-center gap-1">
             <StripPopover
               label={item.summary ? `${item.kind}: ${item.summary}` : item.kind}
               name={item.kind}
