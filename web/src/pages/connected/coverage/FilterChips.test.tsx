@@ -193,10 +193,10 @@ it("S6-C9a: a saved spread range keeps its bounds read-only, described by the RV
   const dialog = await open(/^3Y spread/);
   const min = dialog.getByLabelText(/minimum/);
   const max = dialog.getByLabelText(/maximum/);
-  expect(min.value).toBe("100");
-  expect(max.value).toBe("200");
-  expect(min.disabled).toBe(true);
-  expect(max.disabled).toBe(true);
+  expect(min).toHaveValue("100");
+  expect(max).toHaveValue("200");
+  expect(min).toBeDisabled();
+  expect(max).toBeDisabled();
   expect(dialog.queryByText("An issuer with no figure is not in a range.")).toBeNull();
   expect(min).toHaveAccessibleDescription(expect.stringContaining(note));
   expect(max).toHaveAccessibleDescription(expect.stringContaining(note));
