@@ -7,6 +7,35 @@ type Fields = Pick<OutputEntry["output"], "charts" | "chartGaps" | "events" | "m
 // What the store's `reader_fields` (apps/issuer-library/credit_os/handoff_fields.py) publishes
 // for the current synthetic proof handoffs, including their authored lead lines.
 const STORE: Record<string, Fields> = {
+  "CP-1": {
+    charts: [
+      { title: "Leverage", table: 10, unit: "x", columns: [1, 2], rows: [0, 1] },
+      { title: "Interest cover", table: 17, unit: "x", columns: [1], rows: [0, 1] },
+      { title: "Liquidity", table: 24, unit: "US$m", columns: [1, 2], rows: [0, 1] },
+      { title: "Debt maturities", table: 31, unit: "US$m", columns: [1], rows: [0, 1, 2] },
+      { title: "Revenue and EBITDA", table: 136, unit: "US$m", columns: [1, 2], rows: [0, 1] },
+      {
+        title: "Debt stack",
+        table: 143,
+        kind: "stack",
+        label: 0,
+        rank: 1,
+        secured: 2,
+        amount: 3,
+        leverage: 4,
+        unit: "US$m",
+        columns: [3, 4],
+      },
+      {
+        title: "EBITDA bridge",
+        table: 151,
+        unit: "US$m",
+        columns: [1],
+        kind: "waterfall",
+        amount: 1,
+      },
+    ],
+  },
   "CP-1A": {
     events: [{ lane: "Issuer history", table: 43, gap: null }],
     maps: [
