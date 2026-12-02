@@ -1,0 +1,599 @@
+feature_id,risk,case_id,scenario,expected,oracle_source,status
+F-001,happy,T-001-1,cap 20,cap stored 20; status shows cap USD 20,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-001,error,T-001-2,cap above ceiling,"refused, exit 2, one sentence, nothing stored",docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-001,boundary,T-001-3,cap 25 and 25.01,25 accepted; 25.01 refused,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-001,invalid input,T-001-4,"cap abc, -1, NaN, inf","no crash; consistent with other observable: cap abc, -1, NaN, inf: nothing stored, exit 2",code-only,unrun
+F-001,permission,T-001-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-001,concurrency,T-001-6,cap lowered while a pass is reserving,every later reservation is checked against the cap in force; settled + open never passes the new cap,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-001,interrupted or repeated,T-001-7,set cap twice,last value in force; no ledger change,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-001,performance,T-001-8,N/A: no performance requirement in the oracle,,docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-001,accessibility,T-001-9,N/A: no UI surface (CLI or JSON API),,docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-002,happy,T-002-1,set 20,stored 20; digest calls stop after 20 in a UTC day,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-002,error,T-002-2,set 1001,refused exit 2,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-002,boundary,T-002-3,"0, 1000, 1001",0 and 1000 accepted; 1001 refused,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-002,invalid input,T-002-4,"abc, -1, 1.5",refused exit 2,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-002,permission,T-002-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-002,concurrency,T-002-6,limit changed while digest reservations race,the count never exceeds the limit in force,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-002,interrupted or repeated,T-002-7,set the same value twice,last value in force; the day's count not reset,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-002,performance,T-002-8,N/A: no performance requirement in the oracle,,docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-002,accessibility,T-002-9,N/A: no UI surface (CLI or JSON API),,docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-003,happy,T-003-1,set 3,stored 3,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-003,error,T-003-2,set 1001,refused exit 2,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-003,boundary,T-003-3,"0, 1000, 1001",0 and 1000 accepted; 1001 refused,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-003,invalid input,T-003-4,"abc, -1",refused exit 2,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-003,permission,T-003-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-003,concurrency,T-003-6,limit changed while digest reservations race,the count never exceeds the limit in force,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-003,interrupted or repeated,T-003-7,set the same value twice,last value in force; the day's count not reset,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-003,performance,T-003-8,N/A: no performance requirement in the oracle,,docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-003,accessibility,T-003-9,N/A: no UI surface (CLI or JSON API),,docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-004,happy,T-004-1,status with ruling and cap 25,no crash; consistent with other observable: shows the cap and spend consistent with `ai cap` and the ledger; no credential printed,code-only,unrun
+F-004,error,T-004-2,no ruling,"no crash; consistent with other observable: no ruling: reports AI off, consistent with the gate; no credential printed",code-only,unrun
+F-004,boundary,T-004-3,N/A: no numeric limit in the oracle for this feature,,code-only,N/A
+F-004,invalid input,T-004-4,N/A: no user-supplied input,,code-only,N/A
+F-004,permission,T-004-5,N/A: command line is the owner's own access; no role check in the oracle,,code-only,N/A
+F-004,concurrency,T-004-6,N/A: no shared-state race in the oracle for this feature,,code-only,N/A
+F-004,interrupted or repeated,T-004-7,status twice,same output; read-only,code-only,unrun
+F-004,performance,T-004-8,N/A: no performance requirement in the oracle,,code-only,N/A
+F-004,accessibility,T-004-9,N/A: no UI surface (CLI or JSON API),,code-only,N/A
+F-005,happy,T-005-1,clear after unknown-cost call,pass allowed again; earlier full reservation still counted in spend,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-005,error,T-005-2,clear when not switched off,"one sentence, exit 0 or 2, no state change",docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-005,boundary,T-005-3,N/A: no numeric limit in the oracle for this feature,,docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-005,invalid input,T-005-4,N/A: no user-supplied input,,docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-005,permission,T-005-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-005,concurrency,T-005-6,clear while a reservation is still open,the open reservation stays counted; the full reservation of the unknown-cost call stays counted,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.10 ('never counted as zero'),unrun
+F-005,interrupted or repeated,T-005-7,clear twice,second is a no-op,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-005,performance,T-005-8,N/A: no performance requirement in the oracle,,docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-005,accessibility,T-005-9,N/A: no UI surface (CLI or JSON API),,docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-006,happy,T-006-1,25 new stories with cap 25,2 calls (20+5); spend settled from reported cost,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.5,unrun
+F-006,error,T-006-2,cap 0.30,no call (0.3585 does not fit); stories stay without AI line,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.5,unrun
+F-006,boundary,T-006-3,exactly 20 and 21 stories,20 -> 1 call; 21 -> 2 calls,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.5,unrun
+F-006,invalid input,T-006-4,N/A: no user-supplied input,,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.5,N/A
+F-006,permission,T-006-5,pass run without CREDIT_OS_SIGNAL_AI,owner command still runs (amendment),docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.5,unrun
+F-006,concurrency,T-006-6,two passes at once,combined reservations never exceed cap,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.5,unrun
+F-006,interrupted or repeated,T-006-7,rerun after success,already-labelled stories not sent again,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.5,unrun
+F-006,performance,T-006-8,N/A: no performance requirement in the oracle,,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.5,N/A
+F-006,accessibility,T-006-9,N/A: no UI surface (CLI or JSON API),,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.5,N/A
+F-007,happy,T-007-1,valid ruling,gate on for copilot-luna-xhigh,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.10,unrun
+F-007,error,T-007-2,ruling file missing,AI off; feed unaffected,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.10,unrun
+F-007,boundary,T-007-3,"with the ruling's cap_usd: 25, `ai cap 25` and `ai cap 26`; a stored cap above the ruling's current figure","25 accepted and 26 refused; a stored cap above the ruling's current figure counts as no cap, pass off until one within it is set",docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-007,invalid input,T-007-4,other config id,refused,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.10,unrun
+F-007,permission,T-007-5,no provider key in environment,AI off; no credential file read,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.10,unrun
+F-007,concurrency,T-007-6,N/A: no shared-state race in the oracle for this feature,,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.10,N/A
+F-007,interrupted or repeated,T-007-7,N/A: repeat is not specified by the oracle,,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.10,N/A
+F-007,performance,T-007-8,N/A: no performance requirement in the oracle,,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.10,N/A
+F-007,accessibility,T-007-9,N/A: no UI surface (CLI or JSON API),,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.10,N/A
+F-008,happy,T-008-1,"switch 1, cap set",loop makes calls,"docs/rulings/2026-11-25-signal-ai-pass.md ## Amendment, 2026-11-25: Signal is hosted by the application",unrun
+F-008,error,T-008-2,switch unset,loop makes no call,"docs/rulings/2026-11-25-signal-ai-pass.md ## Amendment, 2026-11-25: Signal is hosted by the application",unrun
+F-008,boundary,T-008-3,N/A: no numeric limit in the oracle for this feature,,"docs/rulings/2026-11-25-signal-ai-pass.md ## Amendment, 2026-11-25: Signal is hosted by the application",N/A
+F-008,invalid input,T-008-4,value other than 1,treated as off,"docs/rulings/2026-11-25-signal-ai-pass.md ## Amendment, 2026-11-25: Signal is hosted by the application",unrun
+F-008,permission,T-008-5,owner ai pass with switch unset,still runs,"docs/rulings/2026-11-25-signal-ai-pass.md ## Amendment, 2026-11-25: Signal is hosted by the application",unrun
+F-008,concurrency,T-008-6,N/A: no shared-state race in the oracle for this feature,,"docs/rulings/2026-11-25-signal-ai-pass.md ## Amendment, 2026-11-25: Signal is hosted by the application",N/A
+F-008,interrupted or repeated,T-008-7,N/A: repeat is not specified by the oracle,,"docs/rulings/2026-11-25-signal-ai-pass.md ## Amendment, 2026-11-25: Signal is hosted by the application",N/A
+F-008,performance,T-008-8,N/A: no performance requirement in the oracle,,"docs/rulings/2026-11-25-signal-ai-pass.md ## Amendment, 2026-11-25: Signal is hosted by the application",N/A
+F-008,accessibility,T-008-9,N/A: no UI surface (CLI or JSON API),,"docs/rulings/2026-11-25-signal-ai-pass.md ## Amendment, 2026-11-25: Signal is hosted by the application",N/A
+F-009,happy,T-009-1,reserve then settle 0.005,spend 0.005; hold released,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.10,unrun
+F-009,error,T-009-2,settle without reservation,no crash; consistent with other observable: settle without reservation: no spend change,code-only,unrun
+F-009,boundary,T-009-3,UTC month rollover,new month starts at 0,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.10,unrun
+F-009,invalid input,T-009-4,negative cost,no crash; consistent with other observable: negative cost: no corruption of ledger totals,code-only,unrun
+F-009,permission,T-009-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.10,N/A
+F-009,concurrency,T-009-6,two reservations racing near cap,sum never exceeds cap,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.10,unrun
+F-009,interrupted or repeated,T-009-7,settle twice,counted once,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.10,unrun
+F-009,performance,T-009-8,N/A: no performance requirement in the oracle,,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.10,N/A
+F-009,accessibility,T-009-9,N/A: no UI surface (CLI or JSON API),,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.10,N/A
+F-010,happy,T-010-1,cap 25 spend 0,call allowed,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-010,error,T-010-2,cap 25 spend 24.70,call refused (24.70+0.3585>25),docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-010,boundary,T-010-3,settled+hold+0.3585 = cap exactly vs 0.01 over,exact allowed; over refused,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-010,invalid input,T-010-4,unknown cost reported,"full reservation counted, pass switched off",docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-010,permission,T-010-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-010,concurrency,T-010-6,parallel reserve at one slot left,only one succeeds,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-010,interrupted or repeated,T-010-7,hold left by crash,off after 1 hour until ai clear,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-010,performance,T-010-8,N/A: no performance requirement in the oracle,,docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-010,accessibility,T-010-9,N/A: no UI surface (CLI or JSON API),,docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-011,happy,T-011-1,valid output,fields stored and shown marked AI,docs/superpowers/specs/2026-11-13-signal-design.md 5.5 ; docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-011,error,T-011-2,invalid output,no AI fields; failure counted,docs/superpowers/specs/2026-11-13-signal-design.md 5.5 ; docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-011,boundary,T-011-3,why of 240 vs 241 chars; signal 3 vs 4,240 and 3 accepted; others rejected,docs/superpowers/specs/2026-11-13-signal-design.md 5.5 ; docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-011,invalid input,T-011-4,title with prompt injection,treated as data; no effect,docs/superpowers/specs/2026-11-13-signal-design.md 5.5 ; docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-011,permission,T-011-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.5 ; docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-011,concurrency,T-011-6,N/A: shared claim on stories is covered by T-006-6 and T-012-6,,docs/superpowers/specs/2026-11-13-signal-design.md 5.5 ; docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-011,interrupted or repeated,T-011-7,rerun,labelled stories not re-sent,docs/superpowers/specs/2026-11-13-signal-design.md 5.5 ; docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-011,performance,T-011-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.5 ; docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-011,accessibility,T-011-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-13-signal-design.md 5.5 ; docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-012,happy,T-012-1,"first try not sent, second succeeds",first try costs nothing; one settled cost for the successful call,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-012,happy,T-012-10,"first try sent and failed, second succeeds",the failed try's reported cost (or its full reservation if unknown) is also counted; a call costs nothing only when the adapter established it was not sent,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-012,error,T-012-2,every try fails,no AI line; failure count shown,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.5,unrun
+F-012,boundary,T-012-3,N/A: no numeric limit in the oracle for this feature,,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.5,N/A
+F-012,invalid input,T-012-4,N/A: no user-supplied input,,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.5,N/A
+F-012,permission,T-012-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.5,N/A
+F-012,concurrency,T-012-6,tries race,no double spend,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.5,unrun
+F-012,interrupted or repeated,T-012-7,retry after not-sent,costs nothing and counts toward no limit,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.5,unrun
+F-012,performance,T-012-8,N/A: no performance requirement in the oracle,,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.5,N/A
+F-012,accessibility,T-012-9,N/A: no UI surface (CLI or JSON API),,docs/rulings/2026-11-25-signal-ai-pass.md ; docs/superpowers/specs/2026-11-13-signal-design.md 5.5,N/A
+F-013,happy,T-013-1,sent call with cost,cost settled,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-013,error,T-013-2,adapter raises,reservation handled per sent/not-sent; failure logged,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-013,boundary,T-013-3,N/A: no numeric limit in the oracle for this feature,,docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-013,invalid input,T-013-4,N/A: no user-supplied input,,docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-013,permission,T-013-5,page view,no call made,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-013,concurrency,T-013-6,busy adapter,"reservation released, no limit counted",docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-013,interrupted or repeated,T-013-7,"process stops after send, before settle",the reservation stays open and counted; open over an hour switches the pass off until `ai clear`,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-013,performance,T-013-8,N/A: no performance requirement in the oracle,,docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-013,accessibility,T-013-9,N/A: no UI surface (CLI or JSON API),,docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-014,happy,T-014-1,5 calls one name,all made,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-014,error,T-014-2,6th call same name,refused until next UTC day,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-014,boundary,T-014-3,per-name 5/6; service 50/51; pass 10/11,"last allowed, next refused",docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-014,invalid input,T-014-4,N/A: no user-supplied input,,docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-014,permission,T-014-5,another name,own count independent,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-014,concurrency,T-014-6,simultaneous reservations at limit,same transaction check; limit holds,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-014,interrupted or repeated,T-014-7,delete and recreate digest,count not reset,docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-014,performance,T-014-8,N/A: no performance requirement in the oracle,,docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-014,accessibility,T-014-9,N/A: no UI surface (CLI or JSON API),,docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-015,happy,T-015-1,claim then store issue,issue stored; claim released,docs/rulings/2026-11-25-signal-ai-pass.md ## Digest claims and failure recovery ; docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-015,error,T-015-2,paid call wrote no issue because storing the issue failed,the call is counted (unknown cost at its full reservation); the digest waits for its next scheduled time; stories added after the failed run stay in its scope for a later run,docs/rulings/2026-11-25-signal-ai-pass.md ## Digest claims and failure recovery ; Standing ruling ('A call whose cost the runtime does not report is counted at its full reservation'; 'after a paid call that wrote no issue the digest waits for its next scheduled time'),unrun
+F-015,boundary,T-015-3,run now at 29 vs 31 minutes after last run,refused at 29; allowed at 31,docs/rulings/2026-11-25-signal-ai-pass.md ## Digest claims and failure recovery ; docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-015,invalid input,T-015-4,N/A: no user-supplied input,,docs/rulings/2026-11-25-signal-ai-pass.md ## Digest claims and failure recovery ; docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-015,permission,T-015-5,claim by another owner,no crash; consistent with other observable: claim by another owner cannot release or overwrite the claim (invariant check),code-only,unrun
+F-015,concurrency,T-015-6,two simultaneous requests,exactly one claim; second refused,docs/rulings/2026-11-25-signal-ai-pass.md ## Digest claims and failure recovery ; docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-015,interrupted or repeated,T-015-7,retry after failed store,stories added after failed run included,docs/rulings/2026-11-25-signal-ai-pass.md ## Digest claims and failure recovery ; docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-015,performance,T-015-8,N/A: no performance requirement in the oracle,,docs/rulings/2026-11-25-signal-ai-pass.md ## Digest claims and failure recovery ; docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-015,accessibility,T-015-9,N/A: no UI surface (CLI or JSON API),,docs/rulings/2026-11-25-signal-ai-pass.md ## Digest claims and failure recovery ; docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-016,happy,T-016-1,5 stories in scope,one call; numbered points citing story ids,docs/superpowers/specs/2026-11-13-signal-design.md 5.8 ; docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 10. Decisions added while building,unrun
+F-016,error,T-016-2,model output invalid,no issue stored; failure logged,docs/superpowers/specs/2026-11-13-signal-design.md 5.8 ; docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 10. Decisions added while building,unrun
+F-016,boundary,T-016-3,60 vs 61 stories,60 sent; 61st left out,docs/superpowers/specs/2026-11-13-signal-design.md 5.8 ; docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 10. Decisions added while building,unrun
+F-016,invalid input,T-016-4,0 stories,"'nothing material happened', no model call",docs/superpowers/specs/2026-11-13-signal-design.md 5.8 ; docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 10. Decisions added while building,unrun
+F-016,permission,T-016-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.8 ; docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 10. Decisions added while building,N/A
+F-016,concurrency,T-016-6,two writers on one digest,"one claim; the per-pass, per-name and per-day limits hold",docs/rulings/2026-11-25-signal-ai-pass.md ## Digest claims and failure recovery,unrun
+F-016,interrupted or repeated,T-016-7,run twice same period,no duplicate issue beyond rule,docs/superpowers/specs/2026-11-13-signal-design.md 5.8 ; docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 10. Decisions added while building,unrun
+F-016,performance,T-016-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.8 ; docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 10. Decisions added while building,N/A
+F-016,accessibility,T-016-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-13-signal-design.md 5.8 ; docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 10. Decisions added while building,N/A
+F-017,happy,T-017-1,own digest with issue,digest and issue delivered,docs/superpowers/specs/2026-11-13-signal-design.md 5.8,unrun
+F-017,error,T-017-2,unknown issue kind,no crash; consistent with other observable: unknown issue kind not drawn as 'nothing material happened'; left out and logged is code-only,code-only,unrun
+F-017,boundary,T-017-3,N/A: no numeric limit in the oracle for this feature,,docs/superpowers/specs/2026-11-13-signal-design.md 5.8,N/A
+F-017,invalid input,T-017-4,no display name,no digests delivered,docs/superpowers/specs/2026-11-13-signal-design.md 5.8,unrun
+F-017,permission,T-017-5,other person's digest,never delivered,docs/superpowers/specs/2026-11-13-signal-design.md 5.8,unrun
+F-017,concurrency,T-017-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-13-signal-design.md 5.8,N/A
+F-017,interrupted or repeated,T-017-7,N/A: repeat is not specified by the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.8,N/A
+F-017,performance,T-017-8,N/A: no oracle states a byte budget for digest parts,,docs/superpowers/specs/2026-11-13-signal-design.md 5.8,N/A
+F-017,accessibility,T-017-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-13-signal-design.md 5.8,N/A
+F-018,happy,T-018-1,AI on,"ai line, tags, strength shown marked AI",docs/superpowers/specs/2026-11-13-signal-design.md 5.5 5.6 ; docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-018,error,T-018-2,AI off,no AI fields,docs/superpowers/specs/2026-11-13-signal-design.md 5.5 5.6 ; docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-018,boundary,T-018-3,story with 5 AI tags and topic names,"at most 3 AI tags, then topic names; 6 tags at most in all",docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 6. Categories and tags: the rule,unrun
+F-018,invalid input,T-018-4,model text with HTML,rendered as plain text,docs/superpowers/specs/2026-11-13-signal-design.md 5.5 5.6 ; docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-018,permission,T-018-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.5 5.6 ; docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-018,concurrency,T-018-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-13-signal-design.md 5.5 5.6 ; docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-018,interrupted or repeated,T-018-7,N/A: repeat is not specified by the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.5 5.6 ; docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-018,performance,T-018-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.5 5.6 ; docs/rulings/2026-11-25-signal-ai-pass.md,N/A
+F-018,accessibility,T-018-9,AI marking present,AI fields visibly marked 'AI' (spec 5.5),docs/superpowers/specs/2026-11-13-signal-design.md 5.5 5.6 ; docs/rulings/2026-11-25-signal-ai-pass.md,unrun
+F-019,happy,T-019-1,"both switch and ruling line present, doubtful match","the story is marked but not removed; its rank, watchlist links, followers' feeds and digest coverage unchanged; no extra call count beyond the existing batch",docs/signal/issuer-match-check.md,unrun
+F-019,error,T-019-2,switch set but no `issuer_check_public:` line; and line but no switch,check stays off: no phrase payload sent,docs/signal/issuer-match-check.md,unrun
+F-019,boundary,T-019-3,batch with a filing story and a market story,neither is sent for enrichment,docs/signal/issuer-match-check.md,unrun
+F-019,invalid input,T-019-4,missing or malformed verdict,does not count as a doubt; Settings count over checked matches only,docs/signal/issuer-match-check.md,unrun
+F-019,permission,T-019-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/signal/issuer-match-check.md,N/A
+F-019,concurrency,T-019-6,two passes over the same batch,a story is not paid twice; cap and holds are respected,docs/signal/issuer-match-check.md,unrun
+F-019,interrupted or repeated,T-019-7,"issuer matching rules edited, then pass",previous verdicts cleared; old stories are not sent again just because verdicts were cleared,docs/signal/issuer-match-check.md,unrun
+F-019,performance,T-019-8,N/A: no performance requirement in the oracle,,docs/signal/issuer-match-check.md,N/A
+F-019,accessibility,T-019-9,N/A: no UI surface (CLI or JSON API),,docs/signal/issuer-match-check.md,N/A
+F-020,happy,T-020-1,two issuers,both listed,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 9. Command line,unrun
+F-020,error,T-020-2,N/A: n/a,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 9. Command line,N/A
+F-020,boundary,T-020-3,empty,no crash; empty output or message,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 9. Command line,unrun
+F-020,invalid input,T-020-4,N/A: no user-supplied input,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 9. Command line,N/A
+F-020,permission,T-020-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 9. Command line,N/A
+F-020,concurrency,T-020-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 9. Command line,N/A
+F-020,interrupted or repeated,T-020-7,list twice,same output,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 9. Command line,unrun
+F-020,performance,T-020-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 9. Command line,N/A
+F-020,accessibility,T-020-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 9. Command line,N/A
+F-021,happy,T-021-1,add TDG,accepted,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3. Issuer watchlist ; ## 9. Command line,unrun
+F-021,error,T-021-2,add duplicate 'Altice-USA' after 'Altice USA',refused,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3. Issuer watchlist ; ## 9. Command line,unrun
+F-021,boundary,T-021-3,80 and 81 char names; 100th and 101st issuer,80 and 100 accepted; 81 and 101 refused,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3. Issuer watchlist ; ## 9. Command line,unrun
+F-021,invalid input,T-021-4,"GE, 3M, S & P, AT&T; --by ''",refused exit 2 one sentence,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3. Issuer watchlist ; ## 9. Command line,unrun
+F-021,permission,T-021-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3. Issuer watchlist ; ## 9. Command line,N/A
+F-021,concurrency,T-021-6,two adds of same phrase at once,one accepted,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3. Issuer watchlist ; ## 9. Command line,unrun
+F-021,interrupted or repeated,T-021-7,add same twice,second refused,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3. Issuer watchlist ; ## 9. Command line,unrun
+F-021,performance,T-021-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3. Issuer watchlist ; ## 9. Command line,N/A
+F-021,accessibility,T-021-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3. Issuer watchlist ; ## 9. Command line,N/A
+F-022,happy,T-022-1,"edit --aliases a,b",aliases set; others unchanged,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3 ; ## 9,unrun
+F-022,error,T-022-2,unknown id,exit 2 one sentence,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3 ; ## 9,unrun
+F-022,boundary,T-022-3,"CIK 10 digits ok, 9 and 11 refused; aliases 8 ok, 9 refused",as stated,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3 ; ## 9,unrun
+F-022,invalid input,T-022-4,CIK with letters,refused,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3 ; ## 9,unrun
+F-022,permission,T-022-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3 ; ## 9,N/A
+F-022,concurrency,T-022-6,edit during ingest,consistent matches,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3 ; ## 9,unrun
+F-022,interrupted or repeated,T-022-7,edit --cik '' twice,second no-op,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3 ; ## 9,unrun
+F-022,performance,T-022-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3 ; ## 9,N/A
+F-022,accessibility,T-022-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3 ; ## 9,N/A
+F-023,happy,T-023-1,remove existing,gone; follows and covers removed; filing source paused,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3 ; ## 4,unrun
+F-023,error,T-023-2,unknown id,exit 2 one sentence,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3 ; ## 4,unrun
+F-023,boundary,T-023-3,N/A: no numeric limit in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3 ; ## 4,N/A
+F-023,invalid input,T-023-4,id 0 or non-integer,usage error exit 2,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3 ; ## 4,unrun
+F-023,permission,T-023-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3 ; ## 4,N/A
+F-023,concurrency,T-023-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3 ; ## 4,N/A
+F-023,interrupted or repeated,T-023-7,remove twice,second reports unknown,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3 ; ## 4,unrun
+F-023,performance,T-023-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3 ; ## 4,N/A
+F-023,accessibility,T-023-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3 ; ## 4,N/A
+F-024,happy,T-024-1,'Altice USA' in title,story matched,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3 ; ## 10,unrun
+F-024,error,T-024-2,'Nextdoor' for issuer Next,no match,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3 ; ## 10,unrun
+F-024,boundary,T-024-3,7 matching issuers,6 shown,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3 ; ## 10,unrun
+F-024,invalid input,T-024-4,accented and cased name,matches,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3 ; ## 10,unrun
+F-024,permission,T-024-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3 ; ## 10,N/A
+F-024,concurrency,T-024-6,create issuer while ingest runs,"every story re-matched, none lost",docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3 ; ## 10,unrun
+F-024,interrupted or repeated,T-024-7,N/A: repeat is not specified by the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3 ; ## 10,N/A
+F-024,performance,T-024-8,creating or editing an issuer with 100 issuers of 9 phrases,"re-match of stored stories uses one index query per phrase, at most 9, whatever the store holds; a newly matched story: one query over every issuer's phrases, then one per issuer only when it matches",docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3. Issuer watchlist,unrun
+F-024,accessibility,T-024-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 3 ; ## 10,N/A
+F-025,happy,T-025-1,two issuers,both delivered in channels.issuers (order A to Z is code-only),docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 7. Delivered formats and keys,unrun
+F-025,error,T-025-2,view left empty by size bound,no crash; consistent with other observable: view left empty by size bound: count absent or null,code-only,unrun
+F-025,boundary,T-025-3,N/A: no numeric limit in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 7. Delivered formats and keys,N/A
+F-025,invalid input,T-025-4,no account,no crash; consistent with other observable: viewer with no account: count null,code-only,unrun
+F-025,permission,T-025-5,snapshot with contact set,contact string never delivered; contactSet true,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 7. Delivered formats and keys,unrun
+F-025,concurrency,T-025-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 7. Delivered formats and keys,N/A
+F-025,interrupted or repeated,T-025-7,N/A: repeat is not specified by the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 7. Delivered formats and keys,N/A
+F-025,performance,T-025-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 7. Delivered formats and keys,N/A
+F-025,accessibility,T-025-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 7. Delivered formats and keys,N/A
+F-026,happy,T-026-1,'Org a@b.com',stored,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 4. Company filings ; ## 9,unrun
+F-026,error,T-026-2,no email address,refused exit 2,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 4. Company filings ; ## 9,unrun
+F-026,boundary,T-026-3,200 and 201 chars,200 ok; 201 refused,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 4. Company filings ; ## 9,unrun
+F-026,invalid input,T-026-4,non-ASCII or control char; --clear plus text,refused exit 2,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 4. Company filings ; ## 9,unrun
+F-026,permission,T-026-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 4. Company filings ; ## 9,N/A
+F-026,concurrency,T-026-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 4. Company filings ; ## 9,N/A
+F-026,interrupted or repeated,T-026-7,set twice,last wins,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 4. Company filings ; ## 9,unrun
+F-026,performance,T-026-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 4. Company filings ; ## 9,N/A
+F-026,accessibility,T-026-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 4. Company filings ; ## 9,N/A
+F-027,happy,T-027-1,contact set,prints it,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 4 ; ## 9,unrun
+F-027,error,T-027-2,no contact,says none set,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 4 ; ## 9,unrun
+F-027,boundary,T-027-3,N/A: no numeric limit in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 4 ; ## 9,N/A
+F-027,invalid input,T-027-4,N/A: no user-supplied input,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 4 ; ## 9,N/A
+F-027,permission,T-027-5,contact appears nowhere in snapshot or route replies,as stated,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 4 ; ## 9,unrun
+F-027,concurrency,T-027-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 4 ; ## 9,N/A
+F-027,interrupted or repeated,T-027-7,N/A: repeat is not specified by the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 4 ; ## 9,N/A
+F-027,performance,T-027-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 4 ; ## 9,N/A
+F-027,accessibility,T-027-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 4 ; ## 9,N/A
+F-028,happy,T-028-1,8-K entry,"title 'Altice USA: 8-K, current report'",docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 4. Company filings,unrun
+F-028,error,T-028-2,no contact,"source skipped, no check recorded",docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 4. Company filings,unrun
+F-028,boundary,T-028-3,101st waiting filing source; form 20/21 chars,"100 ok, 101st refused; 21-char form unusable",docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 4. Company filings,unrun
+F-028,invalid input,T-028-4,category term with control char,not kept,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 4. Company filings,unrun
+F-028,permission,T-028-5,redirect to another host,"ordinary User-Agent, contact not sent",docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 4. Company filings,unrun
+F-028,concurrency,T-028-6,two processes fetch,one-second spacing shared via store,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 4. Company filings,unrun
+F-028,interrupted or repeated,T-028-7,CIK changed,"old source unlinked, new proposed",docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 4. Company filings,unrun
+F-028,performance,T-028-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 4. Company filings,N/A
+F-028,accessibility,T-028-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 4. Company filings,N/A
+F-029,happy,T-029-1,propose,one proposed source,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5. Market backdrop,unrun
+F-029,error,T-029-2,N/A: n/a,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5. Market backdrop,N/A
+F-029,boundary,T-029-3,N/A: no numeric limit in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5. Market backdrop,N/A
+F-029,invalid input,T-029-4,--by '',refused,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5. Market backdrop,unrun
+F-029,permission,T-029-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5. Market backdrop,N/A
+F-029,concurrency,T-029-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5. Market backdrop,N/A
+F-029,interrupted or repeated,T-029-7,propose twice,no duplicate source (or a single clear refusal),docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5. Market backdrop,unrun
+F-029,performance,T-029-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5. Market backdrop,N/A
+F-029,accessibility,T-029-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5. Market backdrop,N/A
+F-030,happy,T-030-1,hour 9,stored 9,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5 ; ## 10,unrun
+F-030,error,T-030-2,stored 99 in db,"taken as 7, warning logged",docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5 ; ## 10,unrun
+F-030,boundary,T-030-3,0 and 23 ok; -1 and 24 refused,as stated,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5 ; ## 10,unrun
+F-030,invalid input,T-030-4,abc,argparse exit 2,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5 ; ## 10,unrun
+F-030,permission,T-030-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5 ; ## 10,N/A
+F-030,concurrency,T-030-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5 ; ## 10,N/A
+F-030,interrupted or repeated,T-030-7,N/A: repeat is not specified by the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5 ; ## 10,N/A
+F-030,performance,T-030-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5 ; ## 10,N/A
+F-030,accessibility,T-030-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5 ; ## 10,N/A
+F-031,happy,T-031-1,series with new data,one story 'Market backdrop: <d Month yyyy>',docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5,unrun
+F-031,error,T-031-2,no series readable,"one sentence, exit 2, failed check recorded",docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5,unrun
+F-031,boundary,T-031-3,second post same UTC day,writes nothing and says so,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5,unrun
+F-031,invalid input,T-031-4,no series configured,says the post reads no series; failed check,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5,unrun
+F-031,permission,T-031-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5,N/A
+F-031,concurrency,T-031-6,two processes at once,one post,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5,unrun
+F-031,interrupted or repeated,T-031-7,run again no new data,'no new observation'; nothing written,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5,unrun
+F-031,performance,T-031-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5,N/A
+F-031,accessibility,T-031-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5,N/A
+F-032,happy,T-032-1,newly proposed market source,"BAMLH0A0HYM2, BAMLH0A1HYBB, BAMLH0A2HYB, BAMLH0A3HYC, BAMLHE00EHYIOAS, DGS2, DGS10, SOFR plus the euro short-term rate, ECB:YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_10Y and BOE:IUDSOIA: 11 listed",docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5. Market backdrop ; docs/rulings/2026-12-02-free-market-sources.md D-01 ; docs/superpowers/specs/2026-12-02-free-market-sources.md C2,unrun
+F-032,interrupted or repeated,T-032-10,store whose market source was proposed before the change,existing store is not given the new three automatically; they appear only after `signal market series add`,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5. Market backdrop ; docs/rulings/2026-12-02-free-market-sources.md D-01 ; docs/superpowers/specs/2026-12-02-free-market-sources.md C2,unrun
+F-032,error,T-032-2,N/A: n/a,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5. Market backdrop ; docs/rulings/2026-12-02-free-market-sources.md D-01 ; docs/superpowers/specs/2026-12-02-free-market-sources.md C2,N/A
+F-032,boundary,T-032-3,empty,no crash,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5. Market backdrop ; docs/rulings/2026-12-02-free-market-sources.md D-01 ; docs/superpowers/specs/2026-12-02-free-market-sources.md C2,unrun
+F-032,invalid input,T-032-4,N/A: no user-supplied input,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5. Market backdrop ; docs/rulings/2026-12-02-free-market-sources.md D-01 ; docs/superpowers/specs/2026-12-02-free-market-sources.md C2,N/A
+F-032,permission,T-032-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5. Market backdrop ; docs/rulings/2026-12-02-free-market-sources.md D-01 ; docs/superpowers/specs/2026-12-02-free-market-sources.md C2,N/A
+F-032,concurrency,T-032-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5. Market backdrop ; docs/rulings/2026-12-02-free-market-sources.md D-01 ; docs/superpowers/specs/2026-12-02-free-market-sources.md C2,N/A
+F-032,interrupted or repeated,T-032-7,N/A: repeat is not specified by the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5. Market backdrop ; docs/rulings/2026-12-02-free-market-sources.md D-01 ; docs/superpowers/specs/2026-12-02-free-market-sources.md C2,N/A
+F-032,performance,T-032-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5. Market backdrop ; docs/rulings/2026-12-02-free-market-sources.md D-01 ; docs/superpowers/specs/2026-12-02-free-market-sources.md C2,N/A
+F-032,accessibility,T-032-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5. Market backdrop ; docs/rulings/2026-12-02-free-market-sources.md D-01 ; docs/superpowers/specs/2026-12-02-free-market-sources.md C2,N/A
+F-033,happy,T-033-1,add DGS5 --title t --unit Percent,listed,docs/rulings/2026-12-02-free-market-sources.md D-01 ; docs/superpowers/specs/2026-12-02-free-market-sources.md C2(b),unrun
+F-033,error,T-033-2,duplicate id,refused,docs/rulings/2026-12-02-free-market-sources.md D-01 ; docs/superpowers/specs/2026-12-02-free-market-sources.md C2(b),unrun
+F-033,boundary,T-033-3,20th vs 21st series,20 ok; 21 refused,docs/rulings/2026-12-02-free-market-sources.md D-01 ; docs/superpowers/specs/2026-12-02-free-market-sources.md C2(b),unrun
+F-033,invalid input,T-033-4,missing --title or --unit,usage error exit 2,docs/rulings/2026-12-02-free-market-sources.md D-01 ; docs/superpowers/specs/2026-12-02-free-market-sources.md C2(b),unrun
+F-033,permission,T-033-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/rulings/2026-12-02-free-market-sources.md D-01 ; docs/superpowers/specs/2026-12-02-free-market-sources.md C2(b),N/A
+F-033,concurrency,T-033-6,N/A: no shared-state race in the oracle for this feature,,docs/rulings/2026-12-02-free-market-sources.md D-01 ; docs/superpowers/specs/2026-12-02-free-market-sources.md C2(b),N/A
+F-033,interrupted or repeated,T-033-7,add twice,second refused,docs/rulings/2026-12-02-free-market-sources.md D-01 ; docs/superpowers/specs/2026-12-02-free-market-sources.md C2(b),unrun
+F-033,performance,T-033-8,N/A: no performance requirement in the oracle,,docs/rulings/2026-12-02-free-market-sources.md D-01 ; docs/superpowers/specs/2026-12-02-free-market-sources.md C2(b),N/A
+F-033,accessibility,T-033-9,N/A: no UI surface (CLI or JSON API),,docs/rulings/2026-12-02-free-market-sources.md D-01 ; docs/superpowers/specs/2026-12-02-free-market-sources.md C2(b),N/A
+F-034,happy,T-034-1,remove DGS2,gone from list,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5,unrun
+F-034,error,T-034-2,unknown id,exit 2 one sentence,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5,unrun
+F-034,boundary,T-034-3,N/A: no numeric limit in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5,N/A
+F-034,invalid input,T-034-4,N/A: no user-supplied input,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5,N/A
+F-034,permission,T-034-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5,N/A
+F-034,concurrency,T-034-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5,N/A
+F-034,interrupted or repeated,T-034-7,remove twice,second reports unknown,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5,unrun
+F-034,performance,T-034-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5,N/A
+F-034,accessibility,T-034-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5,N/A
+F-035,happy,T-035-1,US HY 3.12 vs 3.08,'3.12% (+4 bp)',docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5,unrun
+F-035,happy,T-035-10,ECB (euro short-term rate) and BoE (SONIA) fixtures plus an ICE row,"rows name their publisher (European Central Bank, Bank of England; ICE row 'ICE Data Indices, LLC, via FRED'); euro rate 2.443 dated 27 Nov in the fixture; the BoE SONIA statement, the ECB statement and ICE's first notice paragraph each appear once under the table; with ECB answering 503 the row reads 'Could not be read: server answered HTTP 503' and the other rows post",docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5 ; docs/rulings/2026-12-02-free-market-sources.md D-03 ; docs/superpowers/specs/2026-12-02-free-market-sources.md C2(b),unrun
+F-035,error,T-035-2,one series unreadable,row says Could not be read; rest posted,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5,unrun
+F-035,boundary,T-035-3,"31 March latest, month earlier 28 Feb; summary 300 chars",clamped; cut to 300,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5,unrun
+F-035,invalid input,T-035-4,'.' cell,skipped not zero,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5,unrun
+F-035,permission,T-035-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5,N/A
+F-035,concurrency,T-035-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5,N/A
+F-035,interrupted or repeated,T-035-7,series unchanged since last post,no new post,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5,unrun
+F-035,performance,T-035-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5,N/A
+F-035,accessibility,T-035-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 5,N/A
+F-036,happy,T-036-1,one source with logo,status lists it,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11. Source logos,unrun
+F-036,error,T-036-2,N/A: n/a,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11. Source logos,N/A
+F-036,boundary,T-036-3,no sources,no crash,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11. Source logos,unrun
+F-036,invalid input,T-036-4,N/A: no user-supplied input,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11. Source logos,N/A
+F-036,permission,T-036-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11. Source logos,N/A
+F-036,concurrency,T-036-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11. Source logos,N/A
+F-036,interrupted or repeated,T-036-7,N/A: repeat is not specified by the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11. Source logos,N/A
+F-036,performance,T-036-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11. Source logos,N/A
+F-036,accessibility,T-036-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11. Source logos,N/A
+F-037,happy,T-037-1,valid 16x16 PNG,stored,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,unrun
+F-037,error,T-037-2,fetch fails,note stored; prior icon kept,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,unrun
+F-037,boundary,T-037-3,32768 vs 32769 bytes; 512x512 vs 513x512,first accepted; second refused,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,unrun
+F-037,invalid input,T-037-4,SVG; wrong magic with image/png type,refused,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,unrun
+F-037,permission,T-037-5,private address URL,refused by fetch rules,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,unrun
+F-037,concurrency,T-037-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,N/A
+F-037,interrupted or repeated,T-037-7,refresh after clear,logo fetched again,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,unrun
+F-037,performance,T-037-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,N/A
+F-037,accessibility,T-037-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,N/A
+F-038,happy,T-038-1,clear,logo gone; 404 route; not refetched,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,unrun
+F-038,error,T-038-2,unknown source,exit 2 one sentence,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,unrun
+F-038,boundary,T-038-3,N/A: no numeric limit in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,N/A
+F-038,invalid input,T-038-4,N/A: no user-supplied input,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,N/A
+F-038,permission,T-038-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,N/A
+F-038,concurrency,T-038-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,N/A
+F-038,interrupted or repeated,T-038-7,clear twice,no-op,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,unrun
+F-038,performance,T-038-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,N/A
+F-038,accessibility,T-038-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,N/A
+F-039,happy,T-039-1,off,no fetch; GET 404,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,unrun
+F-039,error,T-039-2,N/A: n/a,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,N/A
+F-039,boundary,T-039-3,N/A: no numeric limit in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,N/A
+F-039,invalid input,T-039-4,N/A: no user-supplied input,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,N/A
+F-039,permission,T-039-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,N/A
+F-039,concurrency,T-039-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,N/A
+F-039,interrupted or repeated,T-039-7,off twice,no-op,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,unrun
+F-039,performance,T-039-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,N/A
+F-039,accessibility,T-039-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,N/A
+F-040,happy,T-040-1,on after off,logos delivered again,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,unrun
+F-040,error,T-040-2,N/A: n/a,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,N/A
+F-040,boundary,T-040-3,N/A: no numeric limit in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,N/A
+F-040,invalid input,T-040-4,N/A: no user-supplied input,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,N/A
+F-040,permission,T-040-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,N/A
+F-040,concurrency,T-040-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,N/A
+F-040,interrupted or repeated,T-040-7,on twice,no-op,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,unrun
+F-040,performance,T-040-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,N/A
+F-040,accessibility,T-040-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,N/A
+F-041,happy,T-041-1,approved source,icon stored,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,unrun
+F-041,error,T-041-2,fetch fails,failure note; old icon kept,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,unrun
+F-041,boundary,T-041-3,6 due sources; 29/31 days; failure +23h/+25h,5 fetched; refresh only at >=30 days; retry only >= 1 day,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,unrun
+F-041,invalid input,T-041-4,N/A: no user-supplied input,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,N/A
+F-041,permission,T-041-5,proposed or paused source,never fetched,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,unrun
+F-041,concurrency,T-041-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,N/A
+F-041,interrupted or repeated,T-041-7,rerun inside 30 days,no refetch,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,unrun
+F-041,performance,T-041-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,N/A
+F-041,accessibility,T-041-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11,N/A
+F-042,happy,T-042-1,writer posts valid body,201/200 with issuer,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8. Routes ; docs/superpowers/specs/2026-11-25-signal-one-process.md (401 where a name is needed),unrun
+F-042,error,T-042-2,duplicate phrase,409,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8. Routes ; docs/superpowers/specs/2026-11-25-signal-one-process.md (401 where a name is needed),unrun
+F-042,boundary,T-042-3,100th and 101st issuer,101st refused,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8. Routes ; docs/superpowers/specs/2026-11-25-signal-one-process.md (401 where a name is needed),unrun
+F-042,invalid input,T-042-4,bad body,400,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8. Routes ; docs/superpowers/specs/2026-11-25-signal-one-process.md (401 where a name is needed),unrun
+F-042,permission,T-042-5,reader 403; no name 401; foreign Origin refused,as stated,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8. Routes ; docs/superpowers/specs/2026-11-25-signal-one-process.md (401 where a name is needed),unrun
+F-042,concurrency,T-042-6,two creates of same phrase,"one succeeds, one 409",docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8. Routes ; docs/superpowers/specs/2026-11-25-signal-one-process.md (401 where a name is needed),unrun
+F-042,interrupted or repeated,T-042-7,same post twice,second 409,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8. Routes ; docs/superpowers/specs/2026-11-25-signal-one-process.md (401 where a name is needed),unrun
+F-042,performance,T-042-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8. Routes,N/A
+F-042,accessibility,T-042-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8. Routes,N/A
+F-043,happy,T-043-1,edit name,updated,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8,unrun
+F-043,error,T-043-2,unknown id,404,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8,unrun
+F-043,boundary,T-043-3,explicit null cik,removed; source unlinked,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8,unrun
+F-043,invalid input,T-043-4,missing name,400,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8,unrun
+F-043,permission,T-043-5,reader,403,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8,unrun
+F-043,concurrency,T-043-6,two edits at once,each atomic; no corrupt state,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8,unrun
+F-043,interrupted or repeated,T-043-7,edit without cik,filing source not paused,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8,unrun
+F-043,performance,T-043-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8,N/A
+F-043,accessibility,T-043-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8,N/A
+F-044,happy,T-044-1,delete,removed,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8 ; ## 3 ; docs/superpowers/specs/2026-11-25-signal-one-process.md (401 where a name is needed),unrun
+F-044,error,T-044-2,unknown id,404,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8 ; ## 3 ; docs/superpowers/specs/2026-11-25-signal-one-process.md (401 where a name is needed),unrun
+F-044,boundary,T-044-3,N/A: no numeric limit in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8 ; ## 3,N/A
+F-044,invalid input,T-044-4,N/A: no user-supplied input,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8 ; ## 3,N/A
+F-044,permission,T-044-5,reader 403; unnamed 401,as stated,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8 ; ## 3 ; docs/superpowers/specs/2026-11-25-signal-one-process.md (401 where a name is needed),unrun
+F-044,concurrency,T-044-6,delete while following,no orphan follows,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8 ; ## 3 ; docs/superpowers/specs/2026-11-25-signal-one-process.md (401 where a name is needed),unrun
+F-044,interrupted or repeated,T-044-7,delete twice,second 404,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8 ; ## 3 ; docs/superpowers/specs/2026-11-25-signal-one-process.md (401 where a name is needed),unrun
+F-044,performance,T-044-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8 ; ## 3,N/A
+F-044,accessibility,T-044-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8 ; ## 3,N/A
+F-045,happy,T-045-1,follow,followed true,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8 ; docs/superpowers/specs/2026-11-25-signal-one-process.md (401 where a name is needed),unrun
+F-045,error,T-045-2,unknown id,404,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8 ; docs/superpowers/specs/2026-11-25-signal-one-process.md (401 where a name is needed),unrun
+F-045,boundary,T-045-3,N/A: no numeric limit in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8,N/A
+F-045,invalid input,T-045-4,N/A: no user-supplied input,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8,N/A
+F-045,permission,T-045-5,no name,401,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8 ; docs/superpowers/specs/2026-11-25-signal-one-process.md (401 where a name is needed),unrun
+F-045,concurrency,T-045-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8,N/A
+F-045,interrupted or repeated,T-045-7,follow twice,still followed once,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8 ; docs/superpowers/specs/2026-11-25-signal-one-process.md (401 where a name is needed),unrun
+F-045,performance,T-045-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8,N/A
+F-045,accessibility,T-045-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8,N/A
+F-046,happy,T-046-1,unfollow,followed false,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8 ; docs/superpowers/specs/2026-11-25-signal-one-process.md (401 where a name is needed),unrun
+F-046,error,T-046-2,unknown id,404,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8 ; docs/superpowers/specs/2026-11-25-signal-one-process.md (401 where a name is needed),unrun
+F-046,boundary,T-046-3,N/A: no numeric limit in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8,N/A
+F-046,invalid input,T-046-4,N/A: no user-supplied input,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8,N/A
+F-046,permission,T-046-5,no name,401,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8 ; docs/superpowers/specs/2026-11-25-signal-one-process.md (401 where a name is needed),unrun
+F-046,concurrency,T-046-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8,N/A
+F-046,interrupted or repeated,T-046-7,unfollow twice,no error,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8 ; docs/superpowers/specs/2026-11-25-signal-one-process.md (401 where a name is needed),unrun
+F-046,performance,T-046-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8,N/A
+F-046,accessibility,T-046-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 8,N/A
+F-047,happy,T-047-1,source with logo,200 type and base64 data,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11 ; ## 8,unrun
+F-047,error,T-047-2,unknown source,404 exact body,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11 ; ## 8,unrun
+F-047,boundary,T-047-3,32 KiB icon,base64 within about 44 KiB,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11 ; ## 8,unrun
+F-047,invalid input,T-047-4,non-numeric id,no match or 404; no crash,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11 ; ## 8,unrun
+F-047,permission,T-047-5,no name,401,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11 ; ## 8,unrun
+F-047,concurrency,T-047-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11 ; ## 8,N/A
+F-047,interrupted or repeated,T-047-7,repeat request,identical answer,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11 ; ## 8,unrun
+F-047,performance,T-047-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11 ; ## 8,N/A
+F-047,accessibility,T-047-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 11 ; ## 8,N/A
+F-048,happy,T-048-1,source with logo,no crash; consistent with other observable: no crash; consistent with the JSON route,code-only,unrun
+F-048,error,T-048-2,unknown source,"no crash; consistent with other observable: 404, consistent with JSON route",code-only,unrun
+F-048,boundary,T-048-3,N/A: no numeric limit in the oracle for this feature,,code-only,N/A
+F-048,invalid input,T-048-4,N/A: no user-supplied input,,code-only,N/A
+F-048,permission,T-048-5,no name,no crash; consistent with other observable: consistent with the JSON route's 401,code-only,unrun
+F-048,concurrency,T-048-6,N/A: no shared-state race in the oracle for this feature,,code-only,N/A
+F-048,interrupted or repeated,T-048-7,N/A: repeat is not specified by the oracle,,code-only,N/A
+F-048,performance,T-048-8,N/A: no performance requirement in the oracle,,code-only,N/A
+F-048,accessibility,T-048-9,N/A: no UI surface (CLI or JSON API),,code-only,N/A
+F-049,happy,T-049-1,propose valid https feed,state proposed,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,unrun
+F-049,error,T-049-2,private address,refused exit 2,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,unrun
+F-049,boundary,T-049-3,N/A: no numeric limit in the oracle for this feature,,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-049,invalid input,T-049-4,bad kind; http URL,refused,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,unrun
+F-049,permission,T-049-5,invalid role,exit 2,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,unrun
+F-049,concurrency,T-049-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-049,interrupted or repeated,T-049-7,N/A: repeat is not specified by the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-049,performance,T-049-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-049,accessibility,T-049-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-050,happy,T-050-1,approve,state approved,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,unrun
+F-050,error,T-050-2,unknown id,exit 2 one sentence,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,unrun
+F-050,boundary,T-050-3,N/A: no numeric limit in the oracle for this feature,,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-050,invalid input,T-050-4,id 0 or text,usage error,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,unrun
+F-050,permission,T-050-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-050,concurrency,T-050-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-050,interrupted or repeated,T-050-7,approve twice,no error or one clear sentence,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,unrun
+F-050,performance,T-050-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-050,accessibility,T-050-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-051,happy,T-051-1,pause,state paused; not fetched,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,unrun
+F-051,error,T-051-2,unknown id,exit 2 one sentence,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,unrun
+F-051,boundary,T-051-3,N/A: no numeric limit in the oracle for this feature,,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-051,invalid input,T-051-4,N/A: no user-supplied input,,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-051,permission,T-051-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-051,concurrency,T-051-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-051,interrupted or repeated,T-051-7,pause twice,stays paused,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,unrun
+F-051,performance,T-051-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-051,accessibility,T-051-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-052,happy,T-052-1,list,sources with state,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,unrun
+F-052,error,T-052-2,failing source,reason shown,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,unrun
+F-052,boundary,T-052-3,no sources,no crash,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,unrun
+F-052,invalid input,T-052-4,N/A: no user-supplied input,,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-052,permission,T-052-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-052,concurrency,T-052-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-052,interrupted or repeated,T-052-7,N/A: repeat is not specified by the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-052,performance,T-052-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-052,accessibility,T-052-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-053,happy,T-053-1,remove source with a stored logo,source and its icon gone (spec ## 11); GET /api/logos/<id> then 404,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 2. Data ; ## 11. Source logos,unrun
+F-053,error,T-053-10,remove a filing source still linked to an issuer,refused (Conflict); source stays; message tells to take the issuer's CIK off first,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 2. Data ; ## 11. Source logos,unrun
+F-053,error,T-053-2,remove source with stories using --with-stories,"stories, their issuer links and market table deleted",docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 2. Data ; ## 11. Source logos,unrun
+F-053,boundary,T-053-3,N/A: no numeric limit in the oracle for this feature,,code-only,N/A
+F-053,invalid input,T-053-4,id 0 or huge,no crash; consistent with other observable: usage error exit 2 for id 0 or huge,code-only,unrun
+F-053,permission,T-053-5,N/A: command line is the owner's own access; no role check in the oracle,,code-only,N/A
+F-053,concurrency,T-053-6,N/A: no shared-state race in the oracle for this feature,,code-only,N/A
+F-053,interrupted or repeated,T-053-7,remove twice,no crash; consistent with other observable: second removal does not crash,code-only,unrun
+F-053,performance,T-053-8,N/A: no performance requirement in the oracle,,code-only,N/A
+F-053,accessibility,T-053-9,N/A: no UI surface (CLI or JSON API),,code-only,N/A
+F-054,happy,T-054-1,add with keywords,topic listed,docs/superpowers/specs/2026-11-13-signal-design.md 5.4,unrun
+F-054,error,T-054-2,no keywords,exit 2 one line,docs/superpowers/specs/2026-11-13-signal-design.md 5.4,unrun
+F-054,boundary,T-054-3,N/A: no numeric limit in the oracle for this feature,,docs/superpowers/specs/2026-11-13-signal-design.md 5.4,N/A
+F-054,invalid input,T-054-4,kinds with spaces,trimmed,docs/superpowers/specs/2026-11-13-signal-design.md 5.4,unrun
+F-054,permission,T-054-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.4,N/A
+F-054,concurrency,T-054-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-13-signal-design.md 5.4,N/A
+F-054,interrupted or repeated,T-054-7,N/A: repeat is not specified by the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.4,N/A
+F-054,performance,T-054-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.4,N/A
+F-054,accessibility,T-054-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-13-signal-design.md 5.4,N/A
+F-055,happy,T-055-1,list,topics shown,docs/superpowers/specs/2026-11-13-signal-design.md 5.4,unrun
+F-055,error,T-055-2,N/A: n/a,,docs/superpowers/specs/2026-11-13-signal-design.md 5.4,N/A
+F-055,boundary,T-055-3,empty,no crash,docs/superpowers/specs/2026-11-13-signal-design.md 5.4,unrun
+F-055,invalid input,T-055-4,N/A: no user-supplied input,,docs/superpowers/specs/2026-11-13-signal-design.md 5.4,N/A
+F-055,permission,T-055-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.4,N/A
+F-055,concurrency,T-055-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-13-signal-design.md 5.4,N/A
+F-055,interrupted or repeated,T-055-7,N/A: repeat is not specified by the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.4,N/A
+F-055,performance,T-055-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.4,N/A
+F-055,accessibility,T-055-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-13-signal-design.md 5.4,N/A
+F-056,happy,T-056-1,pass over recorded feed,stories stored,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,unrun
+F-056,error,T-056-2,feed fails,"source Failing with reason, not silent",docs/superpowers/specs/2026-11-13-signal-design.md 5.3,unrun
+F-056,boundary,T-056-3,N/A: no numeric limit in the oracle for this feature,,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-056,invalid input,T-056-4,N/A: no user-supplied input,,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-056,permission,T-056-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-056,concurrency,T-056-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-056,interrupted or repeated,T-056-7,run twice,"stories folded, not duplicated",docs/superpowers/specs/2026-11-13-signal-design.md 5.3,unrun
+F-056,performance,T-056-8,feed of 600 entries,"one fetch stores at most 500 entries (new or folded), newest first; the rest wait for later passes",docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 10. Decisions added while building,unrun
+F-056,accessibility,T-056-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-057,happy,T-057-1,valid feed file,stories stored,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,unrun
+F-057,error,T-057-2,missing file,exit 2 one sentence,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,unrun
+F-057,boundary,T-057-3,N/A: no numeric limit in the oracle for this feature,,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-057,invalid input,T-057-4,feed with DTD,rejected,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,unrun
+F-057,permission,T-057-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-057,concurrency,T-057-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-057,interrupted or repeated,T-057-7,import twice,no duplicate stories,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,unrun
+F-057,performance,T-057-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-057,accessibility,T-057-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-13-signal-design.md 5.3,N/A
+F-058,happy,T-058-1,default,no crash; consistent with other observable: no crash; lists stories; default count 20 is code-only,code-only,unrun
+F-058,error,T-058-2,N/A: n/a,,docs/superpowers/specs/2026-11-13-signal-design.md 5.6,N/A
+F-058,boundary,T-058-3,limit 1 vs 0,1 ok; 0 usage error,docs/superpowers/specs/2026-11-13-signal-design.md 5.6,unrun
+F-058,invalid input,T-058-4,limit abc,usage error exit 2,docs/superpowers/specs/2026-11-13-signal-design.md 5.6,unrun
+F-058,permission,T-058-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.6,N/A
+F-058,concurrency,T-058-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-13-signal-design.md 5.6,N/A
+F-058,interrupted or repeated,T-058-7,N/A: repeat is not specified by the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.6,N/A
+F-058,performance,T-058-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.6,N/A
+F-058,accessibility,T-058-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-13-signal-design.md 5.6,N/A
+F-059,happy,T-059-1,remove,thread and comments gone,docs/superpowers/specs/2026-11-13-signal-design.md 5.7,unrun
+F-059,error,T-059-2,unknown id,one sentence,docs/superpowers/specs/2026-11-13-signal-design.md 5.7,unrun
+F-059,boundary,T-059-3,N/A: no numeric limit in the oracle for this feature,,docs/superpowers/specs/2026-11-13-signal-design.md 5.7,N/A
+F-059,invalid input,T-059-4,id 0,usage error,docs/superpowers/specs/2026-11-13-signal-design.md 5.7,unrun
+F-059,permission,T-059-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.7,N/A
+F-059,concurrency,T-059-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-13-signal-design.md 5.7,N/A
+F-059,interrupted or repeated,T-059-7,N/A: repeat is not specified by the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.7,N/A
+F-059,performance,T-059-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.7,N/A
+F-059,accessibility,T-059-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-13-signal-design.md 5.7,N/A
+F-060,happy,T-060-1,remove,line stays 'removed',docs/superpowers/specs/2026-11-13-signal-design.md 5.7,unrun
+F-060,error,T-060-2,unknown id,one sentence,docs/superpowers/specs/2026-11-13-signal-design.md 5.7,unrun
+F-060,boundary,T-060-3,N/A: no numeric limit in the oracle for this feature,,docs/superpowers/specs/2026-11-13-signal-design.md 5.7,N/A
+F-060,invalid input,T-060-4,N/A: no user-supplied input,,docs/superpowers/specs/2026-11-13-signal-design.md 5.7,N/A
+F-060,permission,T-060-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.7,N/A
+F-060,concurrency,T-060-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-13-signal-design.md 5.7,N/A
+F-060,interrupted or repeated,T-060-7,remove twice,no error or clear sentence,docs/superpowers/specs/2026-11-13-signal-design.md 5.7,unrun
+F-060,performance,T-060-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.7,N/A
+F-060,accessibility,T-060-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-13-signal-design.md 5.7,N/A
+F-061,happy,T-061-1,delete empty group,no crash; consistent with other observable: gone,code-only,unrun
+F-061,error,T-061-2,group with threads without flag,no crash; consistent with other observable: refused or consistent with threads still existing,code-only,unrun
+F-061,boundary,T-061-3,N/A: no numeric limit in the oracle for this feature,,code-only,N/A
+F-061,invalid input,T-061-4,id 0,no crash; consistent with other observable: usage error,code-only,unrun
+F-061,permission,T-061-5,N/A: command line is the owner's own access; no role check in the oracle,,code-only,N/A
+F-061,concurrency,T-061-6,N/A: no shared-state race in the oracle for this feature,,code-only,N/A
+F-061,interrupted or repeated,T-061-7,N/A: repeat is not specified by the oracle,,code-only,N/A
+F-061,performance,T-061-8,N/A: no performance requirement in the oracle,,code-only,N/A
+F-061,accessibility,T-061-9,N/A: no UI surface (CLI or JSON API),,code-only,N/A
+F-062,happy,T-062-1,prune,no crash; consistent with other observable: only old uncommented posts removed; consistent with ages,code-only,unrun
+F-062,error,T-062-2,N/A: n/a,,code-only,N/A
+F-062,boundary,T-062-3,N/A: no numeric limit in the oracle for this feature,,code-only,N/A
+F-062,invalid input,T-062-4,missing --older-than; huge days,no crash; consistent with other observable: usage error exit 2,code-only,unrun
+F-062,permission,T-062-5,N/A: command line is the owner's own access; no role check in the oracle,,code-only,N/A
+F-062,concurrency,T-062-6,N/A: no shared-state race in the oracle for this feature,,code-only,N/A
+F-062,interrupted or repeated,T-062-7,N/A: repeat is not specified by the oracle,,code-only,N/A
+F-062,performance,T-062-8,N/A: no performance requirement in the oracle,,code-only,N/A
+F-062,accessibility,T-062-9,N/A: no UI surface (CLI or JSON API),,code-only,N/A
+F-063,happy,T-063-1,list,digests shown,docs/superpowers/specs/2026-11-13-signal-design.md 5.8,unrun
+F-063,error,T-063-2,N/A: n/a,,docs/superpowers/specs/2026-11-13-signal-design.md 5.8,N/A
+F-063,boundary,T-063-3,none,no crash,docs/superpowers/specs/2026-11-13-signal-design.md 5.8,unrun
+F-063,invalid input,T-063-4,N/A: no user-supplied input,,docs/superpowers/specs/2026-11-13-signal-design.md 5.8,N/A
+F-063,permission,T-063-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.8,N/A
+F-063,concurrency,T-063-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-13-signal-design.md 5.8,N/A
+F-063,interrupted or repeated,T-063-7,N/A: repeat is not specified by the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.8,N/A
+F-063,performance,T-063-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.8,N/A
+F-063,accessibility,T-063-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-13-signal-design.md 5.8,N/A
+F-064,happy,T-064-1,remove by id,gone,docs/superpowers/specs/2026-11-13-signal-design.md 5.8,unrun
+F-064,error,T-064-2,unknown id,one sentence,docs/superpowers/specs/2026-11-13-signal-design.md 5.8,unrun
+F-064,boundary,T-064-3,N/A: no numeric limit in the oracle for this feature,,docs/superpowers/specs/2026-11-13-signal-design.md 5.8,N/A
+F-064,invalid input,T-064-4,both id and --owner; neither,usage error,docs/superpowers/specs/2026-11-13-signal-design.md 5.8,unrun
+F-064,permission,T-064-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.8,N/A
+F-064,concurrency,T-064-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-13-signal-design.md 5.8,N/A
+F-064,interrupted or repeated,T-064-7,remove twice,no crash,docs/superpowers/specs/2026-11-13-signal-design.md 5.8,unrun
+F-064,performance,T-064-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-13-signal-design.md 5.8,N/A
+F-064,accessibility,T-064-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-13-signal-design.md 5.8,N/A
+F-065,happy,T-065-1,valid root,opens or creates signal/signal.db,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 9,unrun
+F-065,error,T-065-2,root is a file,one sentence exit 2,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 9,unrun
+F-065,boundary,T-065-3,N/A: no numeric limit in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 9,N/A
+F-065,invalid input,T-065-4,missing --root,argparse usage exit 2,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 9,unrun
+F-065,permission,T-065-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 9,N/A
+F-065,concurrency,T-065-6,N/A: no shared-state race in the oracle for this feature,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 9,N/A
+F-065,interrupted or repeated,T-065-7,N/A: repeat is not specified by the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 9,N/A
+F-065,performance,T-065-8,N/A: no performance requirement in the oracle,,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 9,N/A
+F-065,accessibility,T-065-9,N/A: no UI surface (CLI or JSON API),,docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md ## 9,N/A
+F-066,happy,T-066-1,N/A: n/a,,docs/rulings/2026-11-25-signal-fetches-in-app-process.md,N/A
+F-066,error,T-066-2,signal serve,argparse error exit 2,docs/rulings/2026-11-25-signal-fetches-in-app-process.md,unrun
+F-066,boundary,T-066-3,N/A: no numeric limit in the oracle for this feature,,docs/rulings/2026-11-25-signal-fetches-in-app-process.md,N/A
+F-066,invalid input,T-066-4,N/A: no user-supplied input,,docs/rulings/2026-11-25-signal-fetches-in-app-process.md,N/A
+F-066,permission,T-066-5,N/A: command line is the owner's own access; no role check in the oracle,,docs/rulings/2026-11-25-signal-fetches-in-app-process.md,N/A
+F-066,concurrency,T-066-6,N/A: no shared-state race in the oracle for this feature,,docs/rulings/2026-11-25-signal-fetches-in-app-process.md,N/A
+F-066,interrupted or repeated,T-066-7,N/A: repeat is not specified by the oracle,,docs/rulings/2026-11-25-signal-fetches-in-app-process.md,N/A
+F-066,performance,T-066-8,N/A: no performance requirement in the oracle,,docs/rulings/2026-11-25-signal-fetches-in-app-process.md,N/A
+F-066,accessibility,T-066-9,N/A: no UI surface (CLI or JSON API),,docs/rulings/2026-11-25-signal-fetches-in-app-process.md,N/A
