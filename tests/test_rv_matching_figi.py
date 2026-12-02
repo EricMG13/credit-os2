@@ -4,10 +4,19 @@ Rows are built directly; expected values are written out, not computed by produc
 
 from __future__ import annotations
 
+import random
+
 import pytest
 
 from deploy_workflow.rv_book import RvRow, RvValue
-from deploy_workflow.rv_matching import IssuerMatch, RvIssuer, match_issuers
+from deploy_workflow.rv_matching import (
+    TWO_RV_ISSUERS,
+    Alias,
+    IssuerMatch,
+    RvIssuer,
+    match_issuers,
+)
+from react_frontend.market import _identifier_rows, _stored_figis
 
 
 def _row(line: int, figi: str, borrower: str | None) -> RvRow:
@@ -174,3 +183,104 @@ def test_with_no_stored_figi_row_in_the_read_the_name_steps_decide():  # C-S4-H1
     gone = {"no": frozenset({"GONE"})}
     lost = match_issuers(rows, [RvIssuer("no", ("Nobody",))], [], {}, stored=gone).issuers["no"]
     assert (lost.matched_by, lost.rows, lost.reason) == (None, (), "no RV book row")
+
+
+# --- C-S4-H1a: one rule for every step, so a second read gives the first read's answer ----------
+
+
+def _gamma_rows(second_figi: str) -> list[RvRow]:
+    def row(line: int, borrower: str, figi: str, company: str | None = None) -> RvRow:
+        values = {"Borrower Name": RvValue(borrower), "FIGI": RvValue(figi)}
+        if company is not None:
+            values["Company"] = RvValue(company)
+        return RvRow("t", line, values)
+
+    return [row(2, "Gamma", "F1", "Beta"), row(3, "Gamma", second_figi), row(4, "Alpha", "F2")]
+
+
+def test_a_company_match_taking_part_of_a_borrower_name_reads_the_same_twice():
+    rows = _gamma_rows("F2")
+    issuers = [RvIssuer("beta", ("Beta",))]
+    first = match_issuers(rows, issuers, [], {}).issuers["beta"]
+    second = match_issuers(rows, issuers, [], {}, stored={"beta": frozenset({"F1"})}).issuers["beta"]
+    for match in (first, second):  # the company step widens to Gamma's rows 2 and 3; F2 reaches Alpha
+        assert (match.matched_by, match.rows, match.reason) == (None, (), "matches two issuers")
+
+
+def test_a_company_match_takes_the_whole_borrower_name_on_the_first_read():
+    rows = _gamma_rows("F9")
+    issuers = [RvIssuer("beta", ("Beta",))]
+    first = match_issuers(rows, issuers, [], {}).issuers["beta"]
+    second = match_issuers(rows, issuers, [], {}, stored={"beta": frozenset({"F1"})}).issuers["beta"]
+    assert (first.matched_by, _lines(first), first.reason) == ("company", [2, 3], None)
+    assert (second.matched_by, _lines(second), second.reason) == ("figi", [2, 3], None)
+    assert (first.rows, first.identifiers, first.sector) == (
+        second.rows,
+        second.identifiers,
+        second.sector,
+    )
+
+
+_NAMES = ("Alpha", "Beta", "Gamma")
+_Held = frozenset[tuple[str, str, int, str | None, str | None]]
+
+
+def _random_book(rng: random.Random) -> list[RvRow]:
+    rows = []
+    for line in range(2, 2 + rng.randint(2, 6)):
+        values = {
+            "Borrower Name": RvValue(rng.choice((*_NAMES, None))),
+            "Company": RvValue(rng.choice((*_NAMES, None))),
+            "Bloomberg": RvValue(f"B{line}"),
+            "FIGI": RvValue(rng.choice(("F1", "F2", "F3", "F4", None))),
+        }
+        rows.append(RvRow("t", line, values))
+    return rows
+
+
+def _write_cycle(
+    rows: list[RvRow], issuers: list[RvIssuer], aliases: list[Alias], state: _Held
+) -> tuple[tuple[tuple[str, str | None], ...], _Held]:
+    """One desk read at the pure level (`RvDesk._matched`): match with the stored identifiers,
+    then keep the matched rows' identifiers and those of an issuer left unmatched as sharing."""
+    held = [
+        {"issuer": r[0], "tab": r[1], "line": r[2], "bloomberg": r[3], "figi": r[4]} for r in state
+    ]
+    found = match_issuers(rows, issuers, aliases, {}, _stored_figis(held))
+    sharing = {
+        key
+        for key, match in found.issuers.items()
+        if match.matched_by is None and match.reason == TWO_RV_ISSUERS
+    }
+    kept = frozenset(_identifier_rows(found) | {r for r in state if r[0] in sharing})
+    return tuple((key, found.issuers[key].reason) for key in found.unmatched), kept
+
+
+def _holds_a_figi_twice(state: _Held) -> bool:
+    holders: dict[str, set[str]] = {}
+    for issuer, _tab, _line, _bloomberg, figi in state:
+        if figi is not None:
+            holders.setdefault(figi, set()).add(issuer)
+    return any(len(issuers) > 1 for issuers in holders.values())
+
+
+@pytest.mark.parametrize("seed", [7, 11])
+def test_a_second_read_of_the_same_book_leaves_the_unmatched_list_as_it_was(seed: int):
+    rng = random.Random(seed)
+    flips: list[int] = []
+    double_held: list[int] = []
+    for case in range(1000):
+        issuers = [RvIssuer(f"k{n}", (n,)) for n in rng.sample(_NAMES, rng.randint(1, 3))]
+        aliases = [Alias(rng.choice(_NAMES), rng.choice(_NAMES))] if rng.random() < 0.3 else []
+        state: _Held = frozenset()
+        for _ in range(3):  # a short history of books
+            state = _write_cycle(_random_book(rng), issuers, aliases, state)[1]
+        book = _random_book(rng)
+        first, after_first = _write_cycle(book, issuers, aliases, state)
+        second, _after_second = _write_cycle(book, issuers, aliases, after_first)
+        if first != second:
+            flips.append(case)
+        if _holds_a_figi_twice(state) or _holds_a_figi_twice(after_first):
+            double_held.append(case)
+    assert flips == []
+    assert double_held == []
