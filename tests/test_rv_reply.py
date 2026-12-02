@@ -73,6 +73,7 @@ def test_a_lone_alias_issuer_takes_the_sector_of_its_borrower(tmp_path: Path) ->
         "subGroup": "Broadband",
         "source": "tab mapping",
         "reason": None,
+        "tab": "telecoms",
     }
     text = json.dumps(cm.market_reply(snapshot, {}, IDENTITIES, {}))
     assert str(book) not in text
