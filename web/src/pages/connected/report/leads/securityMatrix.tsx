@@ -1,9 +1,10 @@
 import { Badge } from "@/components/base/badges/badges";
+import { StatusChip, recommendationRole, relativeValueRole } from "@/components/kit/StatusChip";
 import { periodLabel } from "@/utils/periodLabel";
 import type { OutputEntry, Table } from "../../publishedReport";
 import { namedTable } from "../../reportView";
 import { Tile } from "../overview/Tile";
-import { Recommendation, SecurityBasis } from "../Securities";
+import { SecurityBasis } from "../Securities";
 import { GapCell, LeadGap, Trace, statedGap } from "./parts";
 import {
   CELL_IN_EVIDENCE,
@@ -206,6 +207,16 @@ function Facts({ label, data }: { label: string; data: Fact[] }) {
   );
 }
 
+/** A chip's word as written: a stated gap keeps its gap word; a source citation is stripped. */
+function chipWord(word: string) {
+  return present(word) ? readerCell(word) : (statedGap(word)?.word ?? "Not stated");
+}
+
+function BucketChip({ bucket }: { bucket: string }) {
+  const text = chipWord(bucket);
+  return <StatusChip role={recommendationRole(text)}>{text}</StatusChip>;
+}
+
 const VIEWS = ["Fundamental", "RV", "Structural"];
 const SUPPORTS = /^(?:Supportive|Strong|Positive|Favourable|Favorable|Cheap)$/i;
 const PRESSURES = /^(?:Under pressure|Weak|Negative|Unfavourable|Unfavorable|Expensive|Rich)$/i;
@@ -214,13 +225,24 @@ function ViewChips({ views }: { views: string[] }) {
   return (
     <dl className="grid gap-2 sm:grid-cols-3">
       {views.map((word, index) => {
+        const text = chipWord(word);
+        if (index === 1) {
+          return (
+            <div key={index} className="min-w-0">
+              <dt className="mb-1 text-caption font-medium text-text-secondary">{VIEWS[index]}</dt>
+              <dd>
+                <StatusChip role={relativeValueRole(text)}>{text}</StatusChip>
+              </dd>
+            </div>
+          );
+        }
         const tone = SUPPORTS.test(word) ? "brand" : PRESSURES.test(word) ? "error" : "gray";
         return (
           <div key={index} className="min-w-0">
             <dt className="mb-1 text-caption font-medium text-text-secondary">{VIEWS[index]}</dt>
             <dd>
               <Badge color={tone} className="max-w-full whitespace-normal text-left wrap-anywhere">
-                {present(word) ? readerCell(word) : (statedGap(word)?.word ?? "Not stated")}
+                {text}
               </Badge>
             </dd>
           </div>
@@ -267,7 +289,7 @@ export function InstrumentMatrix({ data, href }: { data: Matrix; href: (line: nu
                 {name}
               </h4>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                {bucket && <Recommendation state={bucket} />}
+                {bucket && <BucketChip bucket={bucket} />}
                 <Trace href={href(line)} name={name} />
               </div>
             </header>
