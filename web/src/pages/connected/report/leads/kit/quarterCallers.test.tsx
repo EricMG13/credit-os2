@@ -13,6 +13,7 @@ import { EarningsDebtTile } from "../foundation/EarningsDebt";
 import {
   cashLadder,
   earningsAgainstDebt,
+  interestCover,
   netDebtView,
   segmentView,
 } from "../foundation/foundationData";
@@ -167,5 +168,29 @@ describe("shortSnapshotData stays year-only", () => {
 
   it("still prints the change between fiscal years a year apart", () => {
     expect(figures("FY2023", "FY2024").some((change) => change !== null)).toBe(true);
+  });
+});
+
+describe("the CP-1 cover and the periods strip (C-S2-OI1: the cover's QoQ change stays)", () => {
+  // Cover 2.71x (FY2023) -> 3.29x (FY2024) in the retained table: 3.29 - 2.71 = 0.58.
+  it("draws the QoQ change 0.58 between Q3 and Q4 2024", () => {
+    const cover = interestCover(quarterly(cp1Entry()));
+    expect(cover?.comparison).toEqual(PAIR);
+    expect(cover?.change).toMatchObject({ text: "0.58", stated: false, sign: 1 });
+  });
+
+  it("is unchanged for the annual pair: FY2023 to FY2024", () => {
+    const cover = interestCover(cp1Entry());
+    expect(cover?.comparison).toEqual({ from: "FY2023", to: "FY2024" });
+    expect(cover?.change).toMatchObject({ text: "0.58", stated: false, sign: 1 });
+  });
+
+  it("marks Q3 and Q4 2024 as the compared pair on the periods strip", () => {
+    const strip = periodStrip(quarterly(cp1Entry()));
+    expect(strip.comparison).toEqual(PAIR);
+    expect(strip.axis.map(({ label, compared }) => [label, compared])).toEqual([
+      ["Q3 2024", "from"],
+      ["Q4 2024", "to"],
+    ]);
   });
 });
