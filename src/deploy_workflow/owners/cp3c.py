@@ -1801,24 +1801,17 @@ def _limitations(c: _Context) -> tuple[tuple[str, str, str], ...]:
     )
 
 
-def _upstream_shown(
-    name: str,
-    status: Status,
-    amount: Decimal | None,
-    text: str | None,
-    unit: str | None,
-    period: str | None,
-) -> str:
-    if status != "known":
-        return GAP_SHOWN[status]
+def _upstream_shown(name: str, f: Cp1Fact | Cp2dFact) -> str:
+    if f.status != "known":
+        return GAP_SHOWN[f.status]
     fact = Fact(
         fact_id="upstream",
         label=name,
-        amount=amount,
-        text=text,
-        unit=unit,
-        period=period,
-        decimals=2 if unit == "MILLIONS" else None,  # as Cell.fact: not "0" below one million
+        amount=f.amount,
+        text=f.text,
+        unit=f.unit,
+        period=f.period,
+        decimals=2 if f.unit == "MILLIONS" else None,  # as Cell.fact: not "0" below one million
     )
     return fact_spelling(fact, None)[2]
 
@@ -1859,7 +1852,7 @@ def _trace(c: _Context) -> TextTable:
             name,
             "CP-1",
             f"{f.table_id} {f.period.partition(':')[0]}",
-            _upstream_shown(name, f.status, f.amount, f.text, f.unit, f.period),
+            _upstream_shown(name, f),
         )
         for name, f in named_cp1
     ] + [
@@ -1867,7 +1860,7 @@ def _trace(c: _Context) -> TextTable:
             name,
             "CP-2D",
             f.fact_id,
-            _upstream_shown(name, f.status, f.amount, f.text, f.unit, f.period),
+            _upstream_shown(name, f),
         )
         for name, f in named_cp2d
     ]
