@@ -19,7 +19,7 @@ export type LibraryCellRender = {
   trace?: (figure: FigureCell, row: LibraryTableRow) => ReactNode;
   /** A gap the reply states for `field` (e.g. "securedLev"), drawn in the cell of a missing value. */
   gap?: (row: LibraryTableRow, field: string, reason: string) => ReactNode;
-  /** The `–` of a Next event the Calendar could not read, with the note saying so. */
+  /** The `–` of a Next event that is not known (no payload, unreadable table, invalid as-of date), with its note. */
   unreadable?: (row: LibraryTableRow) => ReactNode;
 };
 

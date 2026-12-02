@@ -1,7 +1,7 @@
 import { useRef, type ReactElement } from "react";
 import { TraceButton } from "@/pages/library/parts/TraceControl";
 import type { CatalogueRun } from "../publishedReport";
-import { useFigureTrace } from "../libraryRows/figureTrace";
+import { useFigureTrace, type DirectSource } from "../libraryRows/figureTrace";
 import type { LoadSnapshot } from "../libraryRows/rowSnapshot";
 
 /**
@@ -14,12 +14,15 @@ export function FigureTrace({
   metricKey,
   name,
   issuer,
+  direct,
 }: {
   catalogue: CatalogueRun;
   load: LoadSnapshot;
   metricKey: string;
   name: string;
   issuer: string;
+  /** The row the reply names as the figure's source, when the catalogue cannot find it (Secured lev). */
+  direct?: DirectSource;
 }): ReactElement {
   const { request, triggerRef, notes } = useFigureTrace(catalogue, load);
   const host = useRef<HTMLSpanElement>(null);
@@ -30,7 +33,7 @@ export function FigureTrace({
         labelWithState={false}
         open={() => {
           triggerRef.current = host.current?.querySelector("button") ?? null;
-          void request(metricKey, name);
+          void request(metricKey, name, direct);
         }}
       />
       <span className="absolute top-full right-0 z-10 w-72 rounded-ds-sm bg-surface-card shadow-lg empty:hidden">

@@ -19,12 +19,15 @@ export function NoteMark({
 }): ReactElement {
   const [shown, setShown] = useState(false);
   const host = useRef<HTMLSpanElement>(null);
+  const dialog = useRef<HTMLSpanElement>(null);
   // TraceButton owns the button and sets no aria-expanded; the state is written onto it here.
   useEffect(() => {
     host.current?.querySelector("button")?.setAttribute("aria-expanded", String(shown));
   }, [shown]);
   useEffect(() => {
     if (!shown) return;
+    // Focus moves into the dialog so its words are announced; Escape returns it to the control.
+    dialog.current?.focus();
     const close = (event: Event) => {
       if (event instanceof KeyboardEvent && event.key !== "Escape") return;
       if (event instanceof PointerEvent && host.current?.contains(event.target as Node)) return;
@@ -51,9 +54,11 @@ export function NoteMark({
       />
       {shown && (
         <span
+          ref={dialog}
+          tabIndex={-1}
           role="dialog"
           aria-label={label}
-          className="absolute top-full right-0 z-10 w-72 rounded-ds-sm bg-surface-card px-3 py-2 text-caption whitespace-normal text-text-small-strong shadow-lg"
+          className="absolute top-full right-0 z-10 w-72 rounded-ds-sm bg-surface-card px-3 py-2 outline-focus-ring focus-visible:outline-2 text-caption whitespace-normal text-text-small-strong shadow-lg"
         >
           {text}
         </span>

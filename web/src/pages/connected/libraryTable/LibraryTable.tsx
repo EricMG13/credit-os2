@@ -4,8 +4,9 @@ import { DeltaBadge } from "@/components/kit/DeltaBadge";
 import { StatusChip, type PastelRole } from "@/components/kit/StatusChip";
 import { TextLink, textLinkClass } from "@/pages/run/TextLink";
 import { asOfDate } from "../runFigures";
-import { reportPath } from "../publishedReport";
+import { evidenceHref, evidenceToken, reportPath } from "../publishedReport";
 import type { IssuerGroup } from "../libraryRows/group";
+import type { DirectSource } from "../libraryRows/figureTrace";
 import { useScopedSnapshots } from "../libraryRows/rowSnapshot";
 import { changeSign, changeText, tone } from "../signal";
 import { libraryColumns, type LibraryCellRender } from "./columns";
@@ -127,6 +128,18 @@ function OpenLinks({ row, group }: { row: LibraryTableRow; group: IssuerGroup })
   );
 }
 
+/** The evidence address of a row the reply names: the same address `evidencePath` writes. */
+const directSource = (
+  folder: string,
+  source: { output: string; sha256: string },
+  line: number,
+): DirectSource => ({
+  href: evidenceHref(
+    folder,
+    evidenceToken({ output: { id: source.output, sha256: source.sha256 } }, line),
+  ),
+});
+
 function cellRender(
   context: RenderContext,
   load: ReturnType<typeof useScopedSnapshots>,
@@ -149,8 +162,8 @@ function cellRender(
     ),
     open: (row) => <OpenLinks row={row} group={groupFor(context, row)} />,
     trace: (figure, row) =>
-      figure.key === "secured_leverage" ? (
-        // The reply carries no source line for Secured lev yet (O-19, proposed words).
+      figure.key === "secured_leverage" && !(figure.line !== undefined && figure.source) ? (
+        // The reply names no source line for this Secured lev (O-19, proposed words).
         <NoteMark
           state="note"
           label={`Show sources for Secured lev, ${row.issuer}`}
@@ -163,6 +176,9 @@ function cellRender(
           metricKey={figure.key}
           name={FIGURE_NAMES[figure.key] ?? figure.key}
           issuer={row.issuer}
+          {...(figure.source && figure.line !== undefined
+            ? { direct: directSource(groupFor(context, row).newest.id, figure.source, figure.line) }
+            : {})}
         />
       ),
     gap: (row, field, reason) => (
@@ -177,8 +193,8 @@ function cellRender(
       <NoteMark
         state="note"
         dash
-        label={`${row.issuer} next event: not read`}
-        text="The Calendar could not read the event rows."
+        label={`${row.issuer} next event: not known`}
+        text="Next event not known"
       />
     ),
   };

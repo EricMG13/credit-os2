@@ -90,7 +90,8 @@ describe("the Library table over 300 issuers", () => {
     expect(screen.queryByText("Issuer 300")).toBeNull();
   });
 
-  it("End on a row scrolls to the last issuer and focuses it", async () => {
+  // 300 rows render under coverage in 5-6 s on a loaded machine: the default 5 s is too tight.
+  it("End on a row scrolls to the last issuer and focuses it", { timeout: 20_000 }, async () => {
     serve(reply(300));
     render(<ReportLibrary />);
     const box = await screen.findByRole("region", { name: "Library" });
@@ -99,20 +100,40 @@ describe("the Library table over 300 issuers", () => {
     act(() => {
       first.focus();
     });
-    fireEvent.keyDown(first, { key: "End" });
-    await vi.waitFor(() => {
-      expect(screen.getByRole("rowheader", { name: /Issuer 300/ })).toBeVisible();
+    // The end row is focused in the next animation frame; let it land inside act.
+    await act(async () => {
+      fireEvent.keyDown(first, { key: "End" });
+      await new Promise((resolve) => requestAnimationFrame(resolve));
     });
     const last = screen.getByRole("rowheader", { name: /Issuer 300/ }).closest("tr");
-    await vi.waitFor(() => {
-      expect(last).toHaveFocus();
-    });
+    expect(last).toHaveFocus();
     expect(last).toHaveAttribute("aria-rowindex", "303");
-    fireEvent.keyDown(last as HTMLElement, { key: "Home" });
-    await vi.waitFor(() => {
-      expect(screen.getByRole("rowheader", { name: /Issuer 001/ })).toBeVisible();
-    });
   });
+
+  it(
+    "Home on a row scrolls back to the first row and focuses it",
+    { timeout: 20_000 },
+    async () => {
+      serve(reply(300));
+      render(<ReportLibrary />);
+      const box = await screen.findByRole("region", { name: "Library" });
+      act(() => {
+        scrollTop = 9000;
+        box.dispatchEvent(new Event("scroll"));
+      });
+      const drawn = within(box).getAllByRole("row")[2];
+      if (!drawn) throw new Error("no row drawn");
+      act(() => {
+        drawn.focus();
+      });
+      await act(async () => {
+        fireEvent.keyDown(drawn, { key: "Home" });
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+      expect(screen.getByRole("rowheader", { name: /Issuer 001/ })).toBeVisible();
+      expect(within(box).getAllByRole("row")[1]).toHaveFocus();
+    },
+  );
 
   it("keeps focus inside the Library when the focused row leaves the window", async () => {
     serve(reply(300));
@@ -313,14 +334,43 @@ describe("fix round 1", () => {
     expect(await screen.findByRole("option", { name: "Full credit assessment" })).toBeVisible();
   });
 
-  it("M5: no upcoming event reads None stated; an unreadable Calendar is a dash with a note", async () => {
+  it("M5/N4: no upcoming event reads None stated; an unknown one is a dash with a note", async () => {
     serve(two());
     render(<ReportLibrary />);
     const row = within(await screen.findByRole("row", { name: /Alpha/ }));
     // No calendar payload in this reply: unknown.
     expect(row.queryByText("None stated")).toBeNull();
     fireEvent.click(row.getByRole("button", { name: /Alpha next event/ }));
-    expect(screen.getByText(/Calendar could not read the event rows/)).toBeVisible();
+    expect(screen.getByText("Next event not known")).toBeVisible();
+  });
+
+  it("N5: search matches the catalogue issuer id", async () => {
+    const body = two();
+    (body.catalogue.real[2] as Record<string, unknown>).issuer = "ZQX-ID";
+    serve(body);
+    render(<ReportLibrary />);
+    fireEvent.change(await screen.findByRole("searchbox", { name: "Search the library" }), {
+      target: { value: "zqx-id" },
+    });
+    expect(screen.getByRole("rowheader", { name: /Beta/ })).toBeVisible();
+    expect(screen.queryByRole("rowheader", { name: /Alpha/ })).toBeNull();
+  });
+
+  it("N3: a note's words are announced: focus moves into the dialog and back on Escape", async () => {
+    serve(two());
+    render(<ReportLibrary />);
+    const row = within(await screen.findByRole("row", { name: /Alpha/ }));
+    const button = row.getByRole("button", { name: /Alpha next event/ });
+    // A real press: the table takes the pointer-down as its focused row before the button is focused.
+    fireEvent.pointerDown(button, { pointerType: "mouse", button: 0, isPrimary: true });
+    fireEvent.mouseDown(button, { button: 0 });
+    act(() => {
+      button.focus();
+    });
+    fireEvent.click(button);
+    expect(screen.getByRole("dialog", { name: /Alpha next event/ })).toHaveFocus();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    expect(button).toHaveFocus();
   });
 
   it("L4: the expand control is a 32 px target", async () => {

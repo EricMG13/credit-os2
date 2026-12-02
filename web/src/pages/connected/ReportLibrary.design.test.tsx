@@ -107,6 +107,32 @@ function useSnapshot(snapshot: unknown, rv?: object) {
   );
 }
 
+/** Northbridge with an older Lite run of the same issuer, as the filter and the Runs list need. */
+function withNorthPrior() {
+  const snapshot = librarySnapshot() as unknown as Snapshot;
+  const north = snapshot.workspace.runs.north;
+  if (!north) throw new Error("Northbridge fixture is missing");
+  north.issuerKey = "north-group";
+  const northPrior = {
+    id: "northbridge-2025",
+    name: "Northbridge",
+    issuer: "Northbridge",
+    title: "Lite credit assessment",
+    date: "2025-10-31",
+    sector: "Retail",
+    period: "FY2025",
+    metrics: {},
+  };
+  snapshot.catalogue.real.push(northPrior);
+  snapshot.workspace.runs.prior = {
+    ...north,
+    folder: northPrior.id,
+    asOf: northPrior.date,
+    pathway: "lite_credit_assessment",
+  };
+  return snapshot;
+}
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -115,27 +141,7 @@ afterEach(() => {
 
 describe("connected library and report design", () => {
   it("filters by sector and pathway and keeps filters available to reset an empty result", async () => {
-    const snapshot = librarySnapshot() as unknown as Snapshot;
-    const north = snapshot.workspace.runs.north;
-    if (!north) throw new Error("Northbridge fixture is missing");
-    north.issuerKey = "north-group";
-    const northPrior = {
-      id: "northbridge-2025",
-      name: "Northbridge",
-      issuer: "Northbridge",
-      title: "Lite credit assessment",
-      date: "2025-10-31",
-      sector: "Retail",
-      period: "FY2025",
-      metrics: {},
-    };
-    snapshot.catalogue.real.push(northPrior);
-    snapshot.workspace.runs.prior = {
-      ...north,
-      folder: northPrior.id,
-      asOf: northPrior.date,
-      pathway: "lite_credit_assessment",
-    };
+    const snapshot = withNorthPrior();
     useSnapshot(snapshot, RV);
     render(<ConnectedApp path="/" mode="synthetic" />);
     const hasRow = (name: string) => screen.queryByRole("rowheader", { name: new RegExp(name) });
@@ -161,8 +167,10 @@ describe("connected library and report design", () => {
     expect(screen.getByText(/No issuers match these filters/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(hasRow("Southbridge")).toBeInTheDocument();
+  });
 
-    cleanup();
+  it("draws the report header and the runs list of a library run", async () => {
+    useSnapshot(withNorthPrior());
     window.history.replaceState(null, "", "/report/northbridge-2026");
     render(<ConnectedApp path="/report/northbridge-2026" mode="synthetic" />);
     const header = await screen.findByRole("region", { name: "Northbridge" }, { timeout: 5000 });
@@ -174,7 +182,7 @@ describe("connected library and report design", () => {
     render(<ConnectedApp path="/report/northbridge-2026" mode="synthetic" />);
     const runs = await screen.findByRole("region", { name: "Runs of Northbridge" });
     expect(within(runs).getAllByText(/As-of dates descend\./)).toHaveLength(1);
-  }, 15_000); // Takes 3-4 s alone; times out at the 5 s default under load.
+  }, 15_000); // The whole reader renders: 3-4 s alone, over the 5 s default under load.
 
   it("draws a leverage figure in the row's Total lev cell in reader notation", async () => {
     const snapshot = librarySnapshot() as unknown as Snapshot;
