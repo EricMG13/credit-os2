@@ -3,6 +3,7 @@
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { OutputEntry } from "../publishedReport";
+import { readGaps } from "./gapReader";
 import { northbridge, renderModulePage } from "./answerKey.fixture";
 
 afterEach(cleanup);
@@ -40,9 +41,13 @@ describe("G-6 a slot with nothing supplied", () => {
     expect(screen.queryAllByRole("heading", { name: "Hedge terms" })).toHaveLength(0);
   });
 
-  it.todo(
-    "G-6 gap listed: the dropped slot's gap is listed by the gap reader (gapReader.ts, L-S3a); its export names are not on this base",
-  );
+  it("G-6 gap listed: the dropped slot's gap is an unfilled-slot row for its module in What's missing", () => {
+    // S2's unfilled-slot helper builds the rows; with none on this branch the row is absent.
+    const rows = readGaps([withoutHedgeSchedule()], { module: "CP-2E" });
+    const slots = rows.filter((row) => row.kind === "unfilled-slot" && row.module === "CP-2E");
+    expect(slots).toHaveLength(1);
+    expect(slots[0]?.reason).toMatch(/hedge/i);
+  });
 });
 
 describe("G-6 chart card expand", () => {
