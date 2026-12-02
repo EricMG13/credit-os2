@@ -128,7 +128,9 @@ def _reader_summary(section: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-PLAIN_AMOUNT = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
+# Thousands are grouped in threes or not at all, as the launcher's PLAIN_NUMBER (the store imports
+# the standard library only, so the grouping is written here).
+PLAIN_AMOUNT = re.compile(r"-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")
 # CP-1's money tables state the issuer's own currency: `US$m`, or its code and `m` (`GBPm`).
 MONEY_UNIT = re.compile(r"US\$m|[A-Z]{3}m", re.ASCII)
 # docs/rulings/2026-11-16-reporting-currency-from-sources.md: CP-1's money tables and the liquidity
