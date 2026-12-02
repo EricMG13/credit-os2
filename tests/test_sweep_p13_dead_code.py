@@ -28,3 +28,27 @@ def test_manifest_sha_write_behaviour_locked(tmp_path: Path) -> None:
     path = tmp_path / "manifest.sha256"
     evidence.write_manifest_sha(path, "ab" * 32)
     assert path.read_text(encoding="ascii") == "ab" * 32 + "\n"
+
+
+def _has_name(module: str, cls: str | None, name: str) -> bool:
+    tree = ast.parse((_SRC / module).read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if cls and isinstance(node, ast.ClassDef) and node.name == cls:
+            return any(isinstance(n, ast.FunctionDef) and n.name == name for n in node.body)
+        if not cls and isinstance(node, ast.Assign):
+            if any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
+                return True
+    return False
+
+
+@pytest.mark.parametrize(
+    ("module", "cls", "name"),
+    [
+        ("intake.py", "AcceptedItem", "evidence_item"),
+        ("webfetch.py", None, "FetchOutcome"),
+        ("weblookup.py", "KnownPages", "tdr6_pages"),
+        ("plan.py", None, "_DepthTracker"),
+    ],
+)
+def test_dead_aliases_and_methods_are_gone(module: str, cls: str | None, name: str) -> None:
+    assert not _has_name(module, cls, name)

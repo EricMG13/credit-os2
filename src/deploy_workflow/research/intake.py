@@ -24,7 +24,6 @@ from deploy_workflow.prompts.fence import FenceError, UntrustedItem, untrusted_e
 from deploy_workflow.research.contracts import (
     CutoffViolation,
     EvidenceFetchRefused,
-    EvidenceItem,
     ResearchError,
     refuse_reserved,
 )
@@ -73,16 +72,6 @@ class AcceptedItem:
     text: str
     origin: Literal["supplied", "web"] = "supplied"
     url: str | None = None
-
-    def evidence_item(self) -> EvidenceItem:
-        return EvidenceItem(
-            item_id=self.item_id,
-            origin=self.origin,
-            sha256=self.sha256,
-            locator=self.locator,
-            published=self.published,
-            family=self.family,
-        )
 
 
 @dataclass(frozen=True)
