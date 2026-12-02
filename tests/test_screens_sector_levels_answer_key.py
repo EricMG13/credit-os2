@@ -9,7 +9,7 @@ today and must keep passing. Both cut-over files stay unedited:
 Plan item -> tests: 1 validator; 2 no read, no evaluation (H2 trap 1); 3 membership through a
 read; 4 unknown is not out; 5 C3-Q1 (a), the sector input is known for every issuer with an entry
 and a sector-only screen takes no silent first read; 6 an old record (H2 trap 2); 7 HTTP; 8 PIN,
-screens skip spread (C-S4-T5b-L3).
+screens skip spread (C-S4-T5b-L3); 9 a spread screen keeps its members, no leave (C-S4-T5b-L3).
 """
 
 from __future__ import annotations
@@ -423,3 +423,26 @@ def test_a_spread_range_is_still_accepted_and_still_evaluates() -> None:  # PIN:
 def test_spread_stays_a_market_measure_in_both_files() -> None:  # PIN
     assert "spread" in screens.MARKET_MEASURES  # react_frontend/screens.py:54
     assert "spread" in store_mod.MARKET_MEASURES  # accounts/screens.py:114
+
+
+# ---- 9. C-S4-T5b-L3 (the lead): spread screens keep evaluating; members keep their last known
+# membership, with no leave
+
+
+def test_a_spread_screen_keeps_a_member_whose_spread_is_missing_and_does_not_tell_it_left() -> None:
+    reply = _reply(["m"], {"m": _entry(COMMS, "Telecommunications")}, ["m"])
+    reply["market"]["instruments"] = [
+        {
+            "issuer": "m", "tab": "telecoms", "line": 2, "tenor": "3 to 5 years",
+            "seniorityGroup": "1L", "size": {"text": "500"},
+            "dm": {"text": "250", "unit": "bps"}, "spread": {"missing": True, "unit": "bps"},
+            "yield": {"missing": True, "unit": "%"},
+        }
+    ]  # fmt: skip
+    marks = MarketMarks(pending=frozenset(), matched=frozenset({"m"}))
+    screen = _screen(ranges={"spread": {"min": "100", "max": None}})
+    found = screens.evaluate(screen, reply, None, _baseline("m"), NOW, marks)
+    assert found is not None
+    state, notes = found
+    assert [n for n in notes if n["kind"] == "left"] == []  # no "m left S"
+    assert state["members"] == ["m"]  # spread is not read, so m keeps its last known membership
