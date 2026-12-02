@@ -1,0 +1,11 @@
+"""Owned defaults `currency: str = "USD"` retype period_basis.DEFAULT_CURRENCY.currency."""
+import pathlib, re, sys
+d = pathlib.Path("src/deploy_workflow/owners")
+names = "cp2a cp2d cp2e cpl10 cpdr cp2 valuation_basis".split()
+n = {}
+for s in names:
+    c = len(re.findall(r'currency: str = "USD"', (d / f"{s}.py").read_text()))
+    if c:
+        n[s] = c
+print(n)
+sys.exit(1 if sum(n.values()) else 0)

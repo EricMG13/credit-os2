@@ -1,0 +1,11 @@
+"""`Context refused: ` text is the constant cp0_attachments.CONTEXT_REFUSED; owned siblings retype it."""
+import pathlib, sys
+d = pathlib.Path("src/deploy_workflow/owners")
+names = "blank cp0_attachments cp2 cp2a cp2d cp2e cpdr cpl10 page_unit period_basis valuation_basis".split()
+n = {}
+for s in names:
+    c = (d / f"{s}.py").read_text().count('"Context refused: "')
+    if c:
+        n[s] = c
+print(n)
+sys.exit(1 if sum(n.values()) > 1 else 0)

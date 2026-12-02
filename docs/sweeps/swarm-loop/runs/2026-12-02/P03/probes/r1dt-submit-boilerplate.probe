@@ -1,0 +1,9 @@
+"""cp2d.submit and cpl10.submit repeat a 16-line attempt-guard/submit_step body (jscpd clone)."""
+import pathlib, sys
+d = pathlib.Path("src/deploy_workflow/owners")
+OWNED = set("blank cp0_attachments cp2 cp2a cp2d cp2e cpdr cpl10 page_unit period_basis valuation_basis".split())
+line = 'if attempt is None or attempt.module_id != MODULE_ID or attempt.status != "pending":'
+n = {p.name: p.read_text().count(line) for p in sorted(d.glob("*.py")) if p.stem in OWNED}
+n = {k: v for k, v in n.items() if v}
+print(n)
+sys.exit(1 if sum(n.values()) > 1 else 0)

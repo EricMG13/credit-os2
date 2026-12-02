@@ -1,0 +1,8 @@
+"""The ticket-lookup/step-submit preamble of `submit` is copied in cp2d and cpl10 (jscpd 16 lines/132 tokens, 2 modules)."""
+import pathlib, sys
+d = pathlib.Path("src/deploy_workflow/owners")
+needle = 'raise ValueError("Ticket already retains a different response; resume or interrupt")'
+hits = {f.name: f.read_text().count(needle) for f in d.glob("*.py") if f.stem in {"cp2a","cp2d","cp2e","cpl10","cpdr"}}
+hits = {k: v for k, v in hits.items() if v}
+print(hits)
+sys.exit(0 if sum(hits.values()) <= 1 else 1)

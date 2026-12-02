@@ -1,0 +1,9 @@
+"""Owned _candidate/_module builders repeat the same Module(...) tail; expect one shared builder."""
+import pathlib, sys
+d = pathlib.Path("src/deploy_workflow/owners")
+OWNED = set("blank cp0_attachments cp2 cp2a cp2d cp2e cpdr cpl10 page_unit period_basis valuation_basis".split())
+needle = "inputs=(*inputs, Input(input_id=SUBMISSION_INPUT, sha256=report.submission_sha256)),"
+hits = {p.name: p.read_text().count(needle) for p in sorted(d.glob("*.py")) if p.stem in OWNED}
+hits = {k: v for k, v in hits.items() if v}
+print(hits)
+sys.exit(1 if sum(hits.values()) > 1 else 0)

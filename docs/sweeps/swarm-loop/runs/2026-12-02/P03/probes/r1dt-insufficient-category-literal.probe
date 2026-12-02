@@ -1,0 +1,8 @@
+"""The 'Insufficient Information' category word is typed in many owned places (3 constants/Literals + inline)."""
+import pathlib, sys
+d = pathlib.Path("src/deploy_workflow/owners")
+names = "cp2a cp2d cp2e cpl10 cpdr cp2 valuation_basis".split()
+n = {s: (d / f"{s}.py").read_text().count('"Insufficient Information"') for s in names}
+n = {k: v for k, v in n.items() if v}
+print(n)
+sys.exit(1 if sum(n.values()) > 1 else 0)

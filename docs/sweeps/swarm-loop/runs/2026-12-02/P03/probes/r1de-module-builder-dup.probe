@@ -1,0 +1,8 @@
+"""The Module(...) builder `run=report.run ... attempt=attempt` is copied in 4 owners; expect one shared helper."""
+import pathlib, re, sys
+d = pathlib.Path("src/deploy_workflow/owners")
+pat = re.compile(r"input_id=SUBMISSION_INPUT, sha256=report\.submission_sha256")
+hits = {f.name: len(pat.findall(f.read_text())) for f in d.glob("*.py") if f.stem in {"cp2a","cp2d","cp2e","cpl10","cpdr"}}
+hits = {k: v for k, v in hits.items() if v}
+print(hits)
+sys.exit(0 if sum(hits.values()) <= 1 else 1)
