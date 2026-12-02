@@ -60,7 +60,7 @@ function dumbbellSide(one: Side, unit: string): DumbbellSide {
     : { gap: one.text };
 }
 
-/** The change as the kit badge: `changeText` of the exact change, or a stated change as written; none where no change is printed. */
+/** The change as the kit badge: `changeText` of the exact change; none where `changeText` cannot write it (§1.9.2). */
 function changeBadge(pair: Pair): DeltaBadgeProps | undefined {
   const { change } = pair;
   if (!change || change.sign === null) return undefined;
@@ -70,14 +70,17 @@ function changeBadge(pair: Pair): DeltaBadgeProps | undefined {
     change.basis === "computed" && prior.kind === "number" && current.kind === "number"
       ? exactDifference(current.text, prior.text)
       : null;
-  const text =
-    changeText(exact ?? change.text, pair.sourceUnit, {
-      priorPeriod: pair.priorPeriod,
-      currentPeriod: pair.currentPeriod,
-      priorValue: prior.kind === "number" ? prior.text : null,
-    }) ?? (change.basis === "stated" ? change.text : null);
+  const text = changeText(exact ?? change.text, pair.sourceUnit, {
+    priorPeriod: pair.priorPeriod,
+    currentPeriod: pair.currentPeriod,
+    priorValue: prior.kind === "number" ? prior.text : null,
+  });
   return text === null ? undefined : deltaBadgeProps({ text, sign: change.sign, tone: pair.tone });
 }
+
+/** A stated change `changeText` cannot format, exactly as the handoff wrote it: plain text, no badge, no tone. */
+const statedWords = (pair: Pair) =>
+  pair.change?.basis === "stated" && changeBadge(pair) === undefined ? pair.change.text : undefined;
 
 /** The table's change cell: the badge's words without the period tag (the column names the pair). */
 function changeCell(pair: Pair) {
@@ -89,11 +92,13 @@ function changeCell(pair: Pair) {
 /** A dumbbell row: both figures as marks; the change in the right column is the badge (G-7), the marks stay neutral. */
 function dumbbellRow(pair: Pair, unit: string): DumbbellRow {
   const badge = changeBadge(pair);
+  const words = statedWords(pair);
   return {
     label: pair.label,
     prior: dumbbellSide(pair.prior, unit),
     current: dumbbellSide(pair.current, unit),
     ...(badge ? { badge } : {}),
+    ...(words ? { change: words } : {}),
   };
 }
 
