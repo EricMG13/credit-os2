@@ -92,3 +92,47 @@ describe("R16-39 / R16-43: the scroll box is viewport-bounded so the header hold
     expect(rules('.cs-cov-body[data-panel="open"] .cs-cov-panel')).toMatch(/overscroll-behavior:\s*contain/u);
   });
 });
+
+describe("U3b: Trend, grid and rail CSS", () => {
+  it("A4.3: the text-only trend card does not stretch to its row", () => {
+    expect(rules(".cs-cov-multiples > li:has(dl)")).toMatch(/align-self:\s*start/u);
+  });
+
+  it("A4.4: the grid box shades a cut-off edge with a local and a scroll gradient", () => {
+    const body = rules(".cs-cov-table-wrap");
+    expect(body).toMatch(/background-attachment:\s*local,\s*local,\s*scroll,\s*scroll/u);
+    expect(body).toMatch(/linear-gradient/u);
+    expect(body).not.toMatch(/#[0-9a-f]{3,8}\b/iu);
+  });
+
+  it("A4.9: the left rail is sticky and bounded to the viewport, scrolling inside itself", () => {
+    const body = rules(".cs-cov-rail");
+    expect(body).toMatch(/top:\s*calc\(var\(--cs-topbar-h\) \+ 16px\)/u);
+    expect(body).toMatch(/max-height:\s*calc\(100vh - 2 \* var\(--cs-topbar-h\) - 16px\)/u);
+    expect(body).toMatch(/overflow-y:\s*auto/u);
+    expect(body).toMatch(/sticky/u);
+    // overflow clips the 2px + 2px focus ring of an edge-touching control, so the rail keeps room for it.
+    expect(body).toMatch(/padding-inline:\s*4px/u);
+  });
+
+  it("M1: a rail select fits the rail's content width instead of overflowing it", () => {
+    const body = rules(".cs-cov-rail select");
+    expect(body).toMatch(/width:\s*100%/u);
+    expect(body).toMatch(/max-width:\s*100%/u);
+    expect(body).toMatch(/min-width:\s*0/u);
+    expect(rules(".cs-cov-rail")).not.toMatch(/overflow-x:\s*hidden/u);
+  });
+
+  it("L2: an end label carries a card-coloured halo so a line under it stays legible", () => {
+    const body = rules(".cs-cov-tick-end");
+    expect(body).toMatch(/paint-order:\s*stroke/u);
+    expect(body).toMatch(/stroke:\s*var\(--cs-surface\)/u);
+    expect(body).toMatch(/stroke-width:\s*3px/u);
+    expect(body).toMatch(/stroke-linejoin:\s*round/u);
+    expect(body).not.toMatch(/#[0-9a-f]{3,8}\b/iu);
+  });
+
+  it("D10.c: the search input's placeholder uses the tertiary text colour", () => {
+    expect(css).toMatch(/\.cs-cov-search input,[^{]*\{[^}]*placeholder:text-text-tertiary/u);
+  });
+});

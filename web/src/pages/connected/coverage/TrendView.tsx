@@ -9,7 +9,11 @@ import { dataFields, F_NET, fieldNames, type Reply, type Row } from "./model";
 /** Drawn at 1:1 inside a 300px card, so chart text keeps the size the page sets. */
 const W = 252;
 const H = 120;
-const PAD = { left: 10, right: 10, top: 22, bottom: 24 };
+const PAD = { left: 10, right: 10, top: 22, bottom: 38 };
+
+/** Room under the baseline for an end label drawn below its dot, clear of the period labels at H - 6. */
+const BELOW = 16;
+const ABOVE = -8;
 
 const draw = (fact: Fact | null, unit: string) =>
   fact === null || fact.gap || dec(fact.text) === null ? "–" : displayNumber(fact.text, unit, "inline");
@@ -91,9 +95,10 @@ export function TrendView({ data, rows }: { data: Reply; rows: readonly Row[] })
               <li key={item.run.key} className="cs-cov-card flex flex-col gap-1">
                 <a
                   href={`/report/${encodeURIComponent(item.run.folder)}`}
+                  title={item.name}
                   className="inline-flex min-h-8 items-center font-medium text-text-link hover:underline"
                 >
-                  {item.name}
+                  <span className="block min-w-0 truncate">{item.name}</span>
                 </a>
                 {have.length === 0 ? (
                   <p className="text-small text-text-secondary">No single figure for any period.</p>
@@ -122,13 +127,23 @@ export function TrendView({ data, rows }: { data: Reply; rows: readonly Row[] })
                     {have.map(({ fact, index }) => (
                       <circle key={fact.line} cx={x(index)} cy={y(fact.at ?? 0)} r={3.5} className="cs-cov-dot" />
                     ))}
-                    {[first, last].map((end, at) =>
-                      end && (at === 0 || end !== first) ? (
-                        <text key={at} x={x(end.index)} y={y(end.fact.at ?? 0) - 8} textAnchor={at === 0 ? "start" : "end"} className="cs-cov-tick">
+                    {[first, last].map((end, at) => {
+                      if (!end || (at !== 0 && end === first)) return null;
+                      // Away from the segment it ends: below when its neighbour is higher, else above.
+                      const near = have[at === 0 ? 1 : have.length - 2];
+                      const below = (near?.fact.at ?? 0) > (end.fact.at ?? 0);
+                      return (
+                        <text
+                          key={at}
+                          x={x(end.index)}
+                          y={y(end.fact.at ?? 0) + (below ? BELOW : ABOVE)}
+                          textAnchor={at === 0 ? "start" : "end"}
+                          className="cs-cov-tick cs-cov-tick-end"
+                        >
                           {draw(end.fact, unit)}
                         </text>
-                      ) : null,
-                    )}
+                      );
+                    })}
                     {first && (
                       <text x={x(first.index)} y={H - 6} textAnchor="start" className="cs-cov-tick">
                         {periodLabel(first.fact.period ?? "")}

@@ -46,7 +46,32 @@ function setup() {
 
 afterEach(() => {
   document.body.replaceChildren();
+  vi.restoreAllMocks();
 });
+
+// R16-44: the page correction. The grid box's top is -267 (scrolled 267 above the viewport), the top bar ends at 48:
+// the header must sit at 48 + 16 = 64, so the page scrolls by -267 - 64 = -331.
+function pageSetup(label: string) {
+  const s = setup();
+  s.box.setAttribute("aria-label", label);
+  s.box.getBoundingClientRect = () => rect(100, -267, 802, 402);
+  const bar = document.createElement("div");
+  bar.className = "cs-topbar";
+  bar.getBoundingClientRect = () => rect(0, 0, 1440, 48);
+  document.body.append(bar);
+  const scrollBy = vi.spyOn(window, "scrollBy").mockImplementation(() => undefined);
+  // jsdom reports every focus as :focus-visible; Chrome reports false after a pointer press, so a pointer or
+  // programmatic-after-pointer focus is simulated by the answer Chrome gives.
+  const focused = (id: string, visible: boolean) => {
+    // A body cell wholly inside the box's clear area, so the box's own arithmetic moves nothing.
+    const cell = s.at(id, 400, -100, 480, -70);
+    const matches = cell.matches.bind(cell);
+    vi.spyOn(cell, "matches").mockImplementation((query) => (query === ":focus-visible" ? visible : matches(query)));
+    cell.focus();
+    return s.focus(cell);
+  };
+  return { ...s, scrollBy, focused };
+}
 
 describe("scrollClear", () => {
   it("a body cell under the pinned column is scrolled right of it, and no more vertically", () => {
@@ -79,5 +104,37 @@ describe("scrollClear", () => {
   it("the box's own focus changes nothing", () => {
     const { box, focus } = setup();
     expect(focus(box)).toEqual({ left: 500, top: 300 });
+  });
+
+  it("keyboard focus on a grid row under the top bar scrolls the page so the header clears the bar", () => {
+    const { focused, scrollBy } = pageSetup("Coverage grid");
+    focused("cell", true);
+    expect(scrollBy).toHaveBeenCalledTimes(1);
+    expect(scrollBy).toHaveBeenCalledWith(0, -331);
+  });
+
+  it("pointer focus, and the drawer's focus return after a pointer press, never scroll the page", () => {
+    const { focused, scrollBy } = pageSetup("Coverage grid");
+    focused("cell", false);
+    expect(scrollBy).not.toHaveBeenCalled();
+  });
+
+  it("keyboard focus in the Trend table box never scrolls the page", () => {
+    const { focused, scrollBy } = pageSetup("Trend table");
+    focused("cell", true);
+    expect(scrollBy).not.toHaveBeenCalled();
+  });
+
+  it("keyboard focus in the Scatter table box never scrolls the page", () => {
+    const { focused, scrollBy } = pageSetup("Scatter table");
+    focused("cell", true);
+    expect(scrollBy).not.toHaveBeenCalled();
+  });
+
+  it("keyboard focus with the grid top already clear of the bar never scrolls the page", () => {
+    const { box, focused, scrollBy } = pageSetup("Coverage grid");
+    box.getBoundingClientRect = () => rect(100, 64, 802, 402);
+    focused("cell", true);
+    expect(scrollBy).not.toHaveBeenCalled();
   });
 });

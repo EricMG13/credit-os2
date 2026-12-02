@@ -206,7 +206,8 @@ describe("R16-5: nearest peers state their basis and their figure", () => {
     expect((await section()).textContent).toContain("This issuer: net leverage 7.10x");
     cleanup();
     serve(data(null));
-    expect((await section()).textContent).toContain("No net leverage for this issuer");
+    expect((await section()).textContent).toContain("This issuer: no net leverage stated");
+    expect((await section()).textContent).not.toContain("No net leverage for this issuer");
   });
 
   it("still says fewer than three", async () => {
@@ -908,7 +909,7 @@ describe("R16-15/16: a Δ cell is computed from named figures and its column sor
     const cell = cellsOf(row)[
       headers.findIndex((item) => item.startsWith("Δ Net lev YoY"))
     ] as HTMLElement;
-    const words = "computed from FY2024 4.50x and FY2023 5.00x";
+    const words = "computed from FY24 4.50x and FY23 5.00x";
     expect(cell.querySelector("[title]")?.getAttribute("title")).toContain(words);
     expect(cell.textContent).toContain(words);
     expect(within(cell).getByText(/^c$/, { selector: "sup" })).toBeTruthy();

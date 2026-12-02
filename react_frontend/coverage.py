@@ -155,7 +155,7 @@ def _cell(
         return {"state": "no-handoff" if code in asked else "not-in-pathway"}, None
     sections = workspace.get("handoffs", {}).get(output["sha256"], [])
     if output.get("parseError"):
-        return {"state": "unreadable"}, None
+        return {"state": coverage_typed.UNREADABLE}, None
     if _blocked(output, sections):
         return {"state": "not-assessable"}, output
     cell = {"state": "assessed", "gaps": _stated_gaps(output, sections)}
@@ -386,7 +386,9 @@ def _run_cells(
         cell, output = _cell(workspace, record, key, code)
         if code in fixed_set:
             cells[code] = cell
-        elif code not in NO_COLUMN and (output is not None or cell["state"] == "unreadable"):
+        elif code not in NO_COLUMN and (
+            output is not None or cell["state"] == coverage_typed.UNREADABLE
+        ):
             other.append({"code": code, "title": module_titles.get(code, code), **cell})
         if output is not None and cell["state"] == "assessed":
             assessed_outputs.append((code, output))
@@ -516,7 +518,7 @@ def _typed_states(
 
 
 def _issuer_periods(
-    workspace: dict[str, Any], outputs: list[tuple[str, dict[str, Any]]]
+    workspace: dict[str, Any], outputs: list[tuple[str, dict[str, Any]]], unreadable: bool
 ) -> tuple[list[coverage_periods.Period], list[dict[str, Any]]]:
     """The periods of the issuer's CP-1 (typed rows, else an older run's Period table) and those
     left out; an issuer whose CP-1 cannot be read has no period and says so."""
@@ -536,8 +538,9 @@ def _issuer_periods(
             found, left = coverage_periods.from_typed(typed.rows)
         else:  # An older run, or a typed table that cannot be read: its period table.
             found, left = coverage_periods.from_period_table(sections)
-    if not found and not left:
-        left = [{"period": None, "reason": coverage_periods.NO_END}]
+    if not found and left in ([], [{"period": None, "reason": coverage_periods.NO_END}]):
+        reason = coverage_periods.UNREADABLE if unreadable else coverage_periods.NO_END
+        left = [{"period": None, "reason": reason}]
     return found, left
 
 
@@ -683,7 +686,11 @@ def coverage(
         issuer["typed"] = _typed_states(
             workspace, records[newest], issuer["runs"][0], assessed[newest]
         )
-        found, left = _issuer_periods(workspace, assessed[newest])
+        found, left = _issuer_periods(
+            workspace,
+            assessed[newest],
+            issuer["typed"]["CP-1"]["state"] == coverage_typed.UNREADABLE,
+        )
         periods[issuer["key"]] = (str(issuer["name"]), found, left)
         for field, fact in _run_facts(workspace, assessed[newest]):
             fields.setdefault(field["id"], field)

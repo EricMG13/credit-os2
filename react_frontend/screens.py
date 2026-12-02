@@ -490,13 +490,18 @@ def evaluate_all(
     reply: Mapping[str, Any] | None,
     news: Mapping[str, Any] | None,
     now: datetime,
+    *,
+    only_new: bool = False,
 ) -> int:
     """Evaluate every screen with a notification switched on; the notifications stored. Nothing
-    when nothing is published (`reply` is None)."""
+    when nothing is published (`reply` is None). `only_new` leaves a screen that has a baseline
+    as it is, state and `at` included."""
     if reply is None:
         return 0
     stored = 0
     for item in store.to_evaluate():
+        if only_new and item["baseline"] is not None:
+            continue
         found = evaluate(item["screen"], reply, news, item["baseline"], now)
         if found is None:
             continue
@@ -525,11 +530,16 @@ class Evaluator:
         self._worker: threading.Thread | None = None
 
     def tick(self) -> int:
-        """Evaluate when the fingerprint changed since the last pass; the notifications stored."""
+        """Evaluate when the fingerprint changed since the last pass; the notifications stored.
+        On an unchanged fingerprint, a screen with no baseline yet (new or edited) still gets
+        one, so the next input change is measured against its state when it was saved."""
         with self._lock:
             fingerprint = self._probe()
             if fingerprint == self._seen:
-                return 0
+                if all(item["baseline"] is not None for item in self._store.to_evaluate()):
+                    return 0
+                reply, news = self._build()
+                return evaluate_all(self._store, reply, news, self._clock(), only_new=True)
             reply, news = self._build()
             stored = evaluate_all(self._store, reply, news, self._clock())
             self._seen = fingerprint
@@ -539,9 +549,11 @@ class Evaluator:
         while not self._stop.wait(period):
             try:
                 self.tick()
-            except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
-                # Fail-open, logged: a pass that cannot read its inputs is retried at the next
-                # tick; the baselines are untouched, so nothing is lost or invented.
+            except (KeyError, TypeError):  # a programming error, not a data error
+                _LOGGER.exception("Screen notifications could not be evaluated.")
+            except (OSError, sqlite3.Error, ValueError):
+                # Fails closed, logged: a pass that cannot read its inputs notifies nothing and
+                # is retried at the next tick; the baselines are untouched.
                 _LOGGER.warning("Screen notifications could not be evaluated.", exc_info=True)
 
     def start(self, period: float = 30.0) -> None:

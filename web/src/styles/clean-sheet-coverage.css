@@ -29,7 +29,7 @@
   .cs-cov-range input,
   .cs-cov-select,
   .cs-cov-field select {
-    @apply min-h-8 rounded-ds-sm border border-border-control bg-surface-card px-2 text-small text-text-primary;
+    @apply min-h-8 rounded-ds-sm border border-border-control bg-surface-card px-2 text-small text-text-primary placeholder:text-text-tertiary;
   }
 
   .cs-cov-save button {
@@ -108,8 +108,23 @@
     @apply fixed inset-0 z-[31] bg-overlay/36 backdrop-blur-[2px];
   }
 
+  /*
+   * A4.9: sticky and bounded like the grid box, so it never runs past the grid. Its controls are all focusable,
+   * and the browser scrolls a focused one into view, so the keyboard reaches the part below the fold.
+   */
   .cs-cov-rail {
-    @apply flex flex-col gap-4 text-small;
+    @apply sticky flex flex-col gap-4 text-small;
+    overflow-y: auto;
+    padding-inline: 4px;
+    top: calc(var(--cs-topbar-h) + 16px);
+    max-height: calc(100vh - 2 * var(--cs-topbar-h) - 16px);
+  }
+
+  /* A control never runs past the rail's content width: the rail's overflow would clip its chevron and focus ring. */
+  .cs-cov-rail select {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
   }
 
   .cs-cov-rail-group {
@@ -142,6 +157,25 @@
      * Chromium applies it to the sticky cells too; scrollClear clears the header and pinned column itself.
      */
     max-height: calc(100vh - 2 * var(--cs-topbar-h) - 16px);
+    /* A4.4: an edge shade where more columns are cut off. The cover gradients scroll with the content ("local") and
+       hide the fixed shades ("scroll") once the box is scrolled to that edge; no script. */
+    background-image:
+      linear-gradient(to right, var(--cs-surface), var(--cs-surface)),
+      linear-gradient(to left, var(--cs-surface), var(--cs-surface)),
+      linear-gradient(to right, var(--cs-edge-shade), transparent),
+      linear-gradient(to left, var(--cs-edge-shade), transparent);
+    background-position:
+      left center,
+      right center,
+      left center,
+      right center;
+    background-repeat: no-repeat;
+    background-size:
+      24px 100%,
+      24px 100%,
+      16px 100%,
+      16px 100%;
+    background-attachment: local, local, scroll, scroll;
   }
 
   .cs-cov-table-wrap:focus-visible {
@@ -250,6 +284,14 @@
     fill: var(--cs-ink-secondary);
   }
 
+  /* An end label may sit over the baseline grid line: a card-coloured halo lets the line pass under it. */
+  .cs-cov-tick-end {
+    stroke: var(--cs-surface);
+    stroke-width: 3px;
+    stroke-linejoin: round;
+    paint-order: stroke;
+  }
+
   .cs-cov-axis {
     font-size: 12px;
     fill: var(--cs-ink-secondary);
@@ -295,6 +337,11 @@
     @apply grid;
     gap: 16px;
     grid-template-columns: repeat(auto-fill, 300px);
+  }
+
+  /* A4.3: the text-only card takes the height of its text, not of the taller chart beside it. */
+  .cs-cov-multiples > li:has(dl) {
+    align-self: start;
   }
 
   /* R16-32: as the third column it sticks below the app's top bar (z 30), so its heading and Close are never under it. */
