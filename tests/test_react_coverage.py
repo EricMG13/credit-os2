@@ -120,14 +120,19 @@ def _snapshot() -> dict[str, Any]:
     ]
     handoffs = {
         "1" * 64: [
-            {"heading": "Chart data: leverage", "level": 3, "line": 19, "blocks": [LEVERAGE]}
+            {
+                "heading": "Chart data: leverage",
+                "level": 3,
+                "line": 19,
+                "blocks": [copy.deepcopy(LEVERAGE)],
+            }
         ],
         "3" * 64: [
             {
                 "heading": "Chart data: covenant headroom",
                 "level": 3,
                 "line": 29,
-                "blocks": [HEADROOM],
+                "blocks": [copy.deepcopy(HEADROOM)],
             }
         ],
     }
@@ -549,8 +554,12 @@ def test_coverage_extracts_facts_only_for_each_issuers_newest_run(
         )
         cp2 = _output("CP-2", key, f"2{key}".ljust(64, "0"), summary=SUMMARY)
         outputs.extend((cp1, cp2))
+        # The adjusted headings are deliberate: the older-run mapping to coverage-data
+        # fields is then not applied, which this test's key reflects.
+        adjusted = copy.deepcopy(LEVERAGE)
+        adjusted["headers"][1:3] = ["Total debt / adjusted EBITDA", "Net debt / adjusted EBITDA"]
         handoffs[cp1["sha256"]] = [
-            {"heading": "Chart data: leverage", "level": 3, "line": 19, "blocks": [LEVERAGE]}
+            {"heading": "Chart data: leverage", "level": 3, "line": 19, "blocks": [adjusted]}
         ]
         handoffs[cp2["sha256"]] = []
         runs_map[key] = {
