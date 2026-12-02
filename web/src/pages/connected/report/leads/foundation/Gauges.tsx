@@ -176,9 +176,12 @@ export function foundationGaugeGaps(entry: OutputEntry) {
   });
 }
 
-/** True when at least one credit gauge figure has a place: the test foundationGaugeGaps uses, asked of any figure. */
+/**
+ * True when at least one of the card's four figures has a place. Undrawn facilities is Overview's,
+ * not this card's, so it alone leaves the card empty and undrawn.
+ */
 export const foundationGaugeCollected = (entry: OutputEntry) =>
-  [...FIELDS, UNDRAWN].some((field) => isDrawn(gaugePair(entry, field), field));
+  FIELDS.some((field) => isDrawn(gaugePair(entry, field), field));
 
 export function foundationGauges(lead: LeadProps) {
   const selected = FIELDS.map((field) => {
