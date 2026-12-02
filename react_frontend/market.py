@@ -1083,17 +1083,28 @@ def _identifier_rows(match: MatchResult) -> set[tuple[str, str, int, str | None,
     }
 
 
+def _held_tuple(row: Mapping[str, Any]) -> tuple[Any, ...]:
+    return (row["issuer"], row["tab"], row["line"], row["bloomberg"], row["figi"])
+
+
 def _held_identifiers(rows: Sequence[Mapping[str, Any]]) -> set[tuple[Any, ...]]:
-    return {(row["issuer"], row["tab"], row["line"], row["bloomberg"], row["figi"]) for row in rows}
+    return {_held_tuple(row) for row in rows}
+
+
+def _figis_by_issuer(pairs: Iterable[tuple[Any, Any]]) -> dict[str, set[str]]:
+    """Issuer key -> its distinct FIGIs, from (issuer, figi) pairs; a pair with no FIGI adds none
+    and an issuer with none is absent. A stored value that is not text is a DatabaseError."""
+    found: dict[str, set[str]] = {}
+    with _decoding("The stored identifiers"):
+        for issuer, figi in pairs:
+            if figi is not None:
+                found.setdefault(_stored_text(issuer), set()).add(_stored_text(figi))
+    return found
 
 
 def _stored_figis(rows: Sequence[Mapping[str, Any]]) -> dict[str, frozenset[str]]:
     """Issuer key -> the FIGIs stored for it (the `identifiers` table, O-14)."""
-    found: dict[str, set[str]] = {}
-    with _decoding("The stored identifiers"):
-        for row in rows:
-            if row["figi"] is not None:
-                found.setdefault(_stored_text(row["issuer"]), set()).add(_stored_text(row["figi"]))
+    found = _figis_by_issuer((row["issuer"], row["figi"]) for row in rows)
     return {key: frozenset(figis) for key, figis in found.items()}
 
 
@@ -1260,29 +1271,24 @@ def _held_rows(matched: _Matched) -> list[tuple[Any, ...]]:
         return []
     if matched.written and match is not None:
         return sorted(_identifier_rows(match) | matched.kept, key=lambda r: (r[0], r[1], r[2]))
-    return [
-        (r["issuer"], r["tab"], r["line"], r["bloomberg"], r["figi"]) for r in stored.identifiers
-    ]
+    return [_held_tuple(r) for r in stored.identifiers]
 
 
 def _bindings(matched: _Matched, issuers: Sequence[MarketIssuer]) -> list[dict[str, object]]:
-    """One entry per given issuer that holds stored identifiers: its FIGIs (sorted, distinct) and
+    """One entry per given issuer that holds at least one stored FIGI: its FIGIs (sorted, distinct) and
     the book rows they sit on, in book order; by display name, then key. A stored value that is
     not what it must be is a DatabaseError (strict decode)."""
     book = matched.snapshot.book
     order = {} if book is None else {found.tab: at for at, found in enumerate(book.tabs)}
     names = {one.key: one.names[0] if one.names else "" for one in rv_issuers(issuers)}
+    held = _held_rows(matched)
+    figis = _figis_by_issuer((issuer, figi) for issuer, _tab, _line, _bloomberg, figi in held)
     found: dict[str, list[tuple[str, int]]] = {}
-    figis: dict[str, set[str]] = {}
     with _decoding("The stored identifiers"):
-        for issuer, tab, line, _bloomberg, figi in _held_rows(matched):
+        for issuer, tab, line, _bloomberg, _figi in held:
             key = _stored_text(issuer)
-            if key not in names:
-                continue
-            found.setdefault(key, []).append((_stored_text(tab), _whole(line)))
-            figis.setdefault(key, set())
-            if figi is not None:
-                figis[key].add(_stored_text(figi))
+            if key in names and key in figis:
+                found.setdefault(key, []).append((_stored_text(tab), _whole(line)))
     return [
         {
             "issuer": key,
