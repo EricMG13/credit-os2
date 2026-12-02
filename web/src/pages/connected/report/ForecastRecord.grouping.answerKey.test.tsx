@@ -57,28 +57,39 @@ function dividendsModel() {
   return { model, columns, cells };
 }
 
+type Gap = { label: string; value: string };
+
 it("names the figure once, the reason once and each period it covers once", () => {
   const { model, columns, cells } = dividendsModel();
   const trace = forecastTraceContext(model, { years: [] }, "Dividends", {
     writtenRowId: "dividends",
   });
+  const gaps = (trace.notes?.gaps ?? []) as (string | Gap)[];
   const text = [
     ...trace.details.map(({ label, value }) => `${label} ${value ?? ""}`),
-    ...((trace.notes?.gaps ?? []) as string[]),
+    ...gaps.map((gap) => (typeof gap === "string" ? gap : `${gap.label} ${gap.value}`)),
   ].join("\n");
   const count = (needle: string) => text.split(needle).length - 1;
 
+  // The source icon's gap state comes from the pane's gaps: one labelled entry for the figure.
+  expect(gaps).toHaveLength(1);
+  const gap = gaps[0];
+  if (!gap || typeof gap === "string") throw new Error("The grouped caveat is not a labelled gap");
+  expect(gap.label).toBe("Dividends");
+  expect(gap.value.split(REASON).length - 1).toBe(1);
+  expect(gap.value.startsWith(REASON)).toBe(true);
+
   expect(count(REASON)).toBe(1);
+  for (const { value } of trace.details) expect(value ?? "").not.toContain(REASON);
   const labels = columns.map(
     ({ label, group, start, end }) => `${group} · ${label} (${start} to ${end})`,
   );
-  for (const label of labels) expect(count(label)).toBe(1);
-  const entry = trace.details.find(({ value }) => value?.includes(REASON));
-  expect(entry?.label).toBe("Dividends");
-  for (const label of labels) expect(entry?.value).toContain(label);
-  const positions = labels.map((label) => entry?.value?.indexOf(label) ?? -1);
+  for (const label of labels) {
+    expect(count(label)).toBe(1);
+    expect(gap.value).toContain(label);
+  }
+  const positions = labels.map((label) => gap.value.indexOf(label));
   expect(positions).toEqual([...positions].sort((a, b) => a - b));
-  expect(trace.details.filter(({ label }) => label === "Dividends")).toHaveLength(1);
 
   // A period with a written value keeps it as written (none in CP-2G today).
   cells.forEach((cell, index) => {
@@ -86,4 +97,33 @@ it("names the figure once, the reason once and each period it covers once", () =
     if (exact) expect(text).toContain(`${exact} USD millions`);
     else expect(labels[index]).toBeDefined();
   });
+});
+
+// Calculated path (selectedValues, the statement of a model row). CP-2G carries no calculated row
+// whose cells repeat a reason, so this copies the fixture shape of ForecastRecord.test.tsx
+// (modelOf, CASH_PROXY, the "na" cell) with two periods sharing one reason.
+it("states a reason shared by two calculated periods once", () => {
+  const proxy = "Cash proxy (not issuer free cash flow)";
+  const shared = "no downside case was computed in this run";
+  const na = { status: "na", exact: null, display: "n.a.", reason: shared };
+  const model = {
+    cashflow: {
+      units: "USD millions",
+      columns: [
+        { label: "FY2027E", group: "Downside case" },
+        { label: "FY2028E", group: "Downside case" },
+      ],
+      rows: [{ label: proxy, band: "Cash", total: true, cells: [na, na] }],
+    },
+  } as unknown as ForecastModel;
+  const trace = forecastTraceContext(model, { years: [] }, "Cash proxy", { row: proxy, case: "" });
+  const gaps = (trace.notes?.gaps ?? []) as (string | Gap)[];
+  const text = [
+    trace.statement,
+    ...trace.details.map(({ label, value }) => `${label} ${value ?? ""}`),
+    ...gaps.map((gap) => (typeof gap === "string" ? gap : `${gap.label} ${gap.value}`)),
+  ].join("\n");
+  expect(text.split(shared).length - 1).toBe(1);
+  expect(text).toContain("FY2027E");
+  expect(text).toContain("FY2028E");
 });
