@@ -108,3 +108,8 @@ it("reads a money bar as the figure the chart draws, not the written value", () 
   expect(repeatsDrawn("Free cash flow falls to –$5m.", drawnMoney)).toBe(true);
   expect(repeatsDrawn("Free cash flow falls to −USD 5.13 million.", drawnMoney)).toBe(false);
 });
+
+it("does not record a figure after a less-than sign as a plain figure", () => {
+  expect(repeatsDrawn("Cover is <0.1% of debt.", new Set(["0.1 %"]))).toBe(false);
+  expect(repeatsDrawn("Cover is 0.1% of debt.", new Set(["0.1 %"]))).toBe(true);
+});

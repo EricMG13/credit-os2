@@ -21,7 +21,7 @@ import { downsidePanels, forwardPath } from "./stressData";
 export type DrawnFigures = ReadonlySet<string>;
 
 const FIGURE =
-  /(?<![\w.,])([+\-−–])?(?:([A-Z]{0,3}\$|[£€¥]|[A-Z]{3}(?=\s?[\-−–]?\d))\s?)?([\-−–])?(\d+(?:,\d{3})*(?:\.\d+)?)(?:\s?(x|%|bps|millions?|m))?(?!\w|[.,]\d)/gu;
+  /(?<![\w.,<])([+\-−–])?(?:([A-Z]{0,3}\$|[£€¥]|[A-Z]{3}(?=\s?[\-−–]?\d))\s?)?([\-−–])?(\d+(?:,\d{3})*(?:\.\d+)?)(?:\s?(x|%|bps|millions?|m))?(?!\w|[.,]\d)/gu;
 
 /** One spelling a value: "5.20" and "5.2" are the same. */
 function exact(text: string) {
