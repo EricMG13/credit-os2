@@ -214,6 +214,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
 )
 from deploy_workflow.owners.cpos_launch_review import _charge_notes, _print_review, _review_lines
 from deploy_workflow.owners.cpos_launch_tables import (
+    CAPITAL_STRUCTURE_PIN,
     CASH_BRIDGE_PIN,
     CHART_BLOCKS,
     CHART_TABLES,
@@ -2251,6 +2252,7 @@ def _method_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
             text,
             money=money_unit(source),
             cash_bridge=f"\n\n{CASH_BRIDGE_PIN}.".encode() in instructions,
+            capital_structure=f"\n\n{CAPITAL_STRUCTURE_PIN}.".encode() in instructions,
         )
     if f"\n\n{SPLIT_CELLS_PIN}.".encode() in instructions:
         issues += split_cell_issues(task.module_id, text, as_of=task.run.as_of.isoformat())
