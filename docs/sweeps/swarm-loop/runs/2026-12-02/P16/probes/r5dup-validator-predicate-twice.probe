@@ -1,0 +1,19 @@
+"""fetch._validator (response side) and fetch._stored (stored side) each hold the full
+"clean validator" predicate: _VALIDATOR.fullmatch plus the ETag star refusal. They agree today for every
+input probed; the predicate is still written twice, so a rule added to one can drift from the other.
+Exits 1 while more than one function in fetch.py applies _VALIDATOR."""
+import ast, inspect, sys
+from deploy_workflow.signal import fetch
+
+class R:
+    def __init__(self, v): self.v = v
+    def getheader(self, name): return self.v
+
+samples = ["*", 'W/"a"', '"a,*b"', "a, *", "x" * 257, "", "\x7f", "Tue, 01 Jan 2030 00:00:00 GMT", '"unbalanced']
+bad = [s for s in samples for name in ("ETag", "Last-Modified")
+       if fetch._validator(R(s), name) != fetch._stored(s, etag=name == "ETag")]
+tree = ast.parse(inspect.getsource(fetch))
+users = [n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
+         and any(isinstance(x, ast.Name) and x.id == "_VALIDATOR" for x in ast.walk(n))]
+print(f"disagreements={bad} functions applying _VALIDATOR={users}; expected exactly one")
+sys.exit(1 if len(users) > 1 or bad else 0)

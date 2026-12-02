@@ -1,0 +1,16 @@
+"""The 304 'keep the sent validator when the reply has none' rule is written in fetch._answer
+and again in ingest._check_source (`fetched.etag or etag`). With the real fetch the second copy can never
+fire (fetch already returns the sent value), so ingest's copy is redundant truth. Exits 1 while it exists."""
+import inspect, sys
+from deploy_workflow.signal import fetch, ingest
+
+class R:
+    status = 304
+    def getheader(self, name): return None
+b = fetch._Budget if hasattr(fetch, "_Budget") else None
+got = fetch._answer(R(), '"t1"', "Tue, 01 Jan 2030 00:00:00 GMT", None, redirected=False)
+fallback_in_fetch = got.etag == '"t1"' and got.modified == "Tue, 01 Jan 2030 00:00:00 GMT"
+src = inspect.getsource(ingest._check_source)
+copy_in_ingest = "fetched.etag or etag" in src
+print(f"fetch keeps sent validators on 304: {fallback_in_fetch}; ingest repeats the fallback: {copy_in_ingest}; expected one owner")
+sys.exit(1 if fallback_in_fetch and copy_in_ingest else 0)
