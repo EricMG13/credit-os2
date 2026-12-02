@@ -27,28 +27,34 @@ function page() {
   } as unknown as ReportView;
   const run = { folder: "r", issuer: "Issuer", asOf: "2026-10-31", pathway: null } as PublishedRun;
   render(<Modules snapshot={{ chips: {} } as Snapshot} run={run} view={view} module="CP-5" />);
-  return screen.getByRole("region", { name: "Evidence validation" });
+  return {
+    header: screen.getByRole("region", { name: "Evidence validation" }),
+    findings: screen.getByRole("region", { name: "Findings" }),
+  };
 }
 
 const LEAD = "Interest cover is thin at 3.1x";
 const FULL = "The synthetic issuer's cover is thin at 3.1x.";
 
 it("draws Bottom line and Key findings leads open", () => {
-  const region = page();
-  expect(within(region).getByText("One item was observed")).toBeVisible();
-  expect(within(region).getByText(LEAD)).toBeVisible();
+  const { header, findings } = page();
+  expect(within(header).getByText("One item was observed")).toBeVisible();
+  expect(within(findings).getByText(LEAD)).toBeVisible();
 });
 
 it("numbers the key finding leads", () => {
-  const li = within(page()).getByText(LEAD).closest("li");
+  const li = within(page().findings).getByText(LEAD).closest("li");
   expect(li).not.toBeNull();
   expect(li?.closest("ol")).not.toBeNull();
   expect((li?.textContent ?? "").trim().startsWith("1.")).toBe(true);
 });
 
 it("gives each lead its source icon", () => {
-  const region = page();
-  for (const lead of ["One item was observed", LEAD]) {
+  const { header, findings } = page();
+  for (const [region, lead] of [
+    [header, "One item was observed"],
+    [findings, LEAD],
+  ] as const) {
     const li = within(region).getByText(lead).closest("li");
     expect(li).not.toBeNull();
     expect(li?.querySelector("[aria-haspopup='dialog'], [aria-disabled='true']")).not.toBeNull();
@@ -56,19 +62,17 @@ it("gives each lead its source icon", () => {
 });
 
 it("opens the full paragraphs behind Read more", () => {
-  const region = page();
-  const before = within(region).queryByText(FULL);
+  const { findings } = page();
+  const before = within(findings).queryByText(FULL);
   if (before) expect(before).not.toBeVisible();
-  const more = within(region).getAllByText((_, el) => el?.textContent === "Read more")[0];
-  expect(more).toBeDefined();
-  fireEvent.click(more as HTMLElement);
-  const full = within(region).getByText(FULL);
+  fireEvent.click(within(findings).getByRole("button", { name: "Read more" }));
+  const full = within(findings).getByText(FULL);
   expect(full).toBeVisible();
   expect(full.closest("[data-timeline]")).not.toBeNull();
 });
 
 it("draws no lead of its own", () => {
-  const region = page();
-  expect(within(region).getAllByText(/^One item was observed$/)).toHaveLength(1);
-  expect(within(region).queryByRole("heading", { name: "One item was observed" })).toBeNull();
+  const { header } = page();
+  expect(within(header).getAllByText(/^One item was observed$/)).toHaveLength(1);
+  expect(within(header).queryByRole("heading", { name: "One item was observed" })).toBeNull();
 });
