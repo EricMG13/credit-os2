@@ -1696,8 +1696,10 @@ def test_the_lock_of_a_second_desk_is_free_while_it_decodes_the_previous_book(
     "statement",
     [
         "CREATE TABLE options (id INTEGER, value TEXT NOT NULL)",
-        "CREATE TABLE state (id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL,"
-        " read_requested INTEGER NOT NULL, openfigi INTEGER NOT NULL DEFAULT 1)",
+        (
+            "CREATE TABLE state (id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL,"
+            " read_requested INTEGER NOT NULL, openfigi INTEGER NOT NULL DEFAULT 1)"
+        ),
     ],
 )
 def test_a_table_with_the_right_columns_but_another_key_or_default_is_refused(
