@@ -98,9 +98,10 @@ it("draws three or more steps as the ladder, a stated zero after hedges marked",
   if (!data) throw new Error("scenario was rejected");
   const { container } = render(<MacroSensitivity data={data} href={() => "#evidence/1"} />);
   // G-14: each shock draws its after-hedges bar, a stated zero included, beside its stated figure.
-  expect(container.querySelectorAll('[data-case="After hedges"]')).toHaveLength(3);
+  expect(container.querySelectorAll('[data-case="After hedges"]')).toHaveLength(3); // G-14
   const tile = screen.getByRole("region", { name: "Added annual interest" });
   expect(within(tile).getByRole("list")).toHaveAccessibleName(
+    // G-14
     /\+100 bp: before hedges 8\.00, after hedges 0\.00; \+200 bp: before hedges 16\.00/,
   );
   // The table states the currency and no magnitude: the unit is printed as stated.
@@ -210,7 +211,7 @@ it("draws no bars for a measure whose range across moves is under a tenth of its
   expect(ebitda.querySelectorAll("[data-bar-cell]")).toHaveLength(2);
 });
 
-it("keeps the after-hedges word on the same line as its gap chip", () => {
+it("a shock without an after-hedges figure draws its gap and reason, no bar", () => {
   const data = macroView(
     steps([
       ["Reference rate up, first shock", "100", "8.00", "0.00"],
