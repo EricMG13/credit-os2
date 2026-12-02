@@ -15,3 +15,8 @@ Refactoring find loop broke after round 2: new = 0 and every lens has run. Measu
 | refactoring | 3 (confirm) | Defects, Duplicated truth | 3 (r3defect 2, r3dup 1) | 1 (Q33 Info) | 2 rows (Q33, Q34) | 0 | 1 (r3defect-2 = r3dup-1) | 0 | 1 (Q34) | 2026-12-02T22:51:21Z | 2026-12-02T22:55Z | 2 mx-feature finders, 1 mx-precise validator |
 
 Confirm round found a new valid row (Q33, introduced by the Q30 fix): loop restarts — fix Q33, then confirm again.
+
+Between confirm rounds: Q33 fixed (122bd6c2e; docstring Low ba18611e0); Q31 round 2 (ab47fa5e8, a review Low); Q35 opened from the Q31 adversary review and fixed (07daa3175, 74ba9a69e; round 2 5f554732f for two review Lows). REGRESS before round 4: all 36 quality probes unchanged from the quality regress; refactoring probes: fixed rows exit 0; Q28, Q32, Q34 (decisions) exit 1; r3dup-copies exits 1 by its own AttributeError (probe defect, Q33 checks). Measurements on 5f554732f: ruff-gate on OWNED all pass; jscpd threshold 3: 0 clones; min-tokens 30/min-lines 4: 10 clones, 57 lines; lint-imports 5 kept; quality_gate imports 0.
+| refactoring | 4 (confirm) | Defects, Duplicated truth (+ Dead for new or orphaned symbols); Complexity, Boundaries measured by the controller | 2 (r4defect 1, r4dup 1) | 1 (Q36 Low) | 1 row (Q36) | 0 | 0 | 1 (r4dup: no observable effect, code-only expectation) | 0 | 2026-12-02T23:39:18Z | 2026-12-02T23:52Z | 2 mx-feature finders, 1 mx-precise validator |
+
+Confirm round 4 found a new valid row (Q36, introduced by the Q35 round-2 fix): loop restarts — fix Q36, then confirm again.
