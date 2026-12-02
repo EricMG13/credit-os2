@@ -80,6 +80,20 @@ TYPED_DIRECTION: Mapping[str, Mapping[str, str]] = {
     "cp-4": {"tightest test headroom": "higher"},
     "cp-2h": {"notches to next trigger": "higher"},
 }
+# The fields that carry the endpoint rule (spec 2026-11-30 section 1.9.2, "The direction rule"):
+# with an endpoint below zero they have no better or worse. The same ids as the
+# `endpointRule` rows of `web/src/pages/connected/directionRule.ts`: the three
+# multiples (total and net leverage, EBITDA / cash interest).
+ENDPOINT_RULE_FIELDS = frozenset(
+    {
+        "cp-1/leverage/total-debt-ebitda",
+        "cp-1/coverage-data/gross-leverage",
+        "cp-1/leverage/net-debt-ebitda",
+        "cp-1/coverage-data/net-leverage",
+        "cp-1/interest-cover/ebitda-cash-interest",
+        "cp-1/coverage-data/interest-cover",
+    }
+)
 _SLUG = re.compile(r"[^a-z0-9]+")
 TENOR_3Y = "3 to 5 years"
 # S4 cut-over (P-7, amended C-S4-P7a/b/e): a baseline written while the market was the flat file
@@ -223,8 +237,8 @@ class _Reply:
         wanted = self.direction(field)
         if wanted is None:
             return None
-        if wanted == "lower" and (current < 0 or before < 0):
-            return None  # a negative multiple has no better or worse
+        if field in ENDPOINT_RULE_FIELDS and (current < 0 or before < 0):
+            return None  # a negative multiple or cover has no better or worse
         return "better" if (change < 0) == (wanted == "lower") else "worse"
 
 
