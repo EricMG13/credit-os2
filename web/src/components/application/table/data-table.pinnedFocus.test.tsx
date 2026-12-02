@@ -5,6 +5,7 @@ import { DataTable } from "./data-table";
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 type Row = { id: string; name: string; a: string; b: string };
@@ -98,28 +99,6 @@ it("brings a cell clear when focus lands on a link inside it", () => {
   expect(cell.getBoundingClientRect().left).toBeGreaterThanOrEqual(PINNED_WIDTH);
 });
 
-/** Queues animation frames so a test runs them when react-aria's later scroll has happened. */
-function queueFrames() {
-  const queue = new Map<number, FrameRequestCallback>();
-  let next = 1;
-  vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
-    const id = next;
-    next += 1;
-    queue.set(id, callback);
-    return id;
-  });
-  vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
-    queue.delete(id);
-  });
-  return () => {
-    const pending = [...queue.values()];
-    queue.clear();
-    pending.forEach((callback) => {
-      callback(0);
-    });
-  };
-}
-
 function renderSticky() {
   render(
     <div data-testid="scroller" style={{ overflowX: "auto" }}>
@@ -132,8 +111,15 @@ function renderSticky() {
   return scroller;
 }
 
+function scrolledTo(scroller: HTMLElement, left: number) {
+  scroller.scrollLeft = left;
+  act(() => {
+    scroller.dispatchEvent(new Event("scroll"));
+  });
+}
+
 it("clears a cell that react-aria's later scroll covered after focus", () => {
-  const flush = queueFrames();
+  vi.useFakeTimers();
   const scroller = renderSticky();
   const cell = screen.getAllByRole("gridcell")[1];
   if (!cell) throw new Error("no cell");
@@ -142,26 +128,37 @@ it("clears a cell that react-aria's later scroll covered after focus", () => {
     cell.focus();
   });
   expect(scroller.scrollLeft).toBe(0);
-  scroller.scrollLeft = 250; // react-aria's scrollIntoView, after the focus event
-  expect(cell.getBoundingClientRect().left).toBeLessThan(PINNED_WIDTH);
-  flush();
+  scrolledTo(scroller, 250); // react-aria's scrollIntoView, after the focus event
   expect(cell.getBoundingClientRect().left).toBeGreaterThanOrEqual(PINNED_WIDTH);
 });
 
-it("does not correct after focus has moved on before the frame", () => {
-  const flush = queueFrames();
+it("does not correct after focus has moved on", () => {
+  vi.useFakeTimers();
   const scroller = renderSticky();
-  const cells = screen.getAllByRole("gridcell");
-  const cell = cells[1];
+  const cell = screen.getAllByRole("gridcell")[1];
   const pinned = screen.getAllByRole("rowheader")[0];
   if (!cell || !pinned) throw new Error("no cell");
   act(() => {
     cell.focus();
   });
-  scroller.scrollLeft = 250;
   act(() => {
     pinned.focus();
   });
-  flush();
+  scrolledTo(scroller, 250);
+  expect(scroller.scrollLeft).toBe(250);
+});
+
+it("leaves a user's scroll alone once the window after focus has passed", () => {
+  vi.useFakeTimers();
+  const scroller = renderSticky();
+  const cell = screen.getAllByRole("gridcell")[1];
+  if (!cell) throw new Error("no cell");
+  act(() => {
+    cell.focus();
+  });
+  act(() => {
+    vi.advanceTimersByTime(1000);
+  });
+  scrolledTo(scroller, 250);
   expect(scroller.scrollLeft).toBe(250);
 });
