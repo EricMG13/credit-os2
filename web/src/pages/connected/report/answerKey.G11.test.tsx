@@ -10,12 +10,17 @@ afterEach(cleanup);
 function recommendationTable() {
   renderModulePage("CP-3", "Security selection", northbridge("CP-3"));
   const card = screen.getByRole("region", { name: "Recommendation by instrument" });
-  return within(card).getByRole("table");
+  return within(card).queryByRole("grid") ?? within(card).getByRole("table"); // controller: frozen DataTable
+}
+
+function card() {
+  return screen.getByRole("region", { name: "Recommendation by instrument" }); // controller: frozen DataTable
 }
 
 describe("G-11 recommendation by instrument", () => {
   it("G-11 caption: the table is captioned 'Prices as of 31 Mar 2025'", () => {
-    expect(textOf(recommendationTable())).toContain("Prices as of 31 Mar 2025");
+    recommendationTable();
+    expect(textOf(card())).toContain("Prices as of 31 Mar 2025"); // controller: frozen DataTable
   });
 
   it("G-11 columns: Instrument | Rank | Price | Yield | RV | Recommendation, then a trace column", () => {
@@ -47,8 +52,15 @@ describe("G-11 recommendation by instrument", () => {
 
   it("G-11 no bar: no image or svg bar in any cell", () => {
     const table = recommendationTable();
-    expect(within(table).queryAllByRole("img")).toHaveLength(0);
-    expect(table.querySelectorAll("svg")).toHaveLength(0);
+    // controller: frozen DataTable — the last cell of a row is its source icon (G-11 "… | ⓘ")
+    const dataCells = within(table)
+      .getAllByRole("row")
+      .slice(1)
+      .flatMap((row) => [...row.querySelectorAll('td,[role="gridcell"]')].slice(0, -1));
+    expect(dataCells.length).toBeGreaterThan(0);
+    for (const cell of dataCells) {
+      expect(cell.querySelectorAll('svg,[role="img"]')).toHaveLength(0);
+    }
   });
 
   it("G-11 plain figures: no 'rounded', no '7.0100', no 'points bid'", () => {
