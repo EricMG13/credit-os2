@@ -61,3 +61,4 @@ A landing a session waits for has landed when its row is here. The SHA is the ti
 | L-S5b | `23253bba3` | 2026-12-02 | S5 (19): the Library is one table (G-19): adapter, columns, windowing, shelf rows removed; RowHeight-36 override dropped after L-S2e. |
 | L-S2f | `3c5de2fdb` | 2026-12-02 | S2 (14): QoQ changes on consecutive quarters in the kit (S3 OI-1, C-S2-OI1); EventAxis `minPlotPx` and whole labels on their own row (S3 OI-3, C-S2-OI3/OI3b). |
 | L-S4b1b | `eaec4a26d` | 2026-12-02 | S4 (63): T6 Coverage market fields (`sectors`, `matched`, null currency), T5b RV-book cut-over (three rounds; store-wide first-match rule), clear_binding back end, T9 refusal texts. |
+| L-S6c1 | `7770890a4` | 2026-12-02 | S6 (19): Coverage credit columns (Total lev, Secured lev, Composite rating), StaleMark, R16 tests re-pointed by heading, K-N-B browser key. |
