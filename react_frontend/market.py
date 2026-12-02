@@ -34,7 +34,13 @@ from deploy_workflow.market_file import (
 )
 from deploy_workflow.openfigi_check import CheckOptions, CheckResult, FigiEntry, FigiResult
 from deploy_workflow.rv_book import Block, RvBookRead, RvRow, RvValue, TabRead, merge_last_good
-from deploy_workflow.rv_matching import Alias, MatchResult, RvIssuer, match_issuers
+from deploy_workflow.rv_matching import (
+    TWO_RV_ISSUERS,
+    Alias,
+    MatchResult,
+    RvIssuer,
+    match_issuers,
+)
 from deploy_workflow.signal import issuers as signal_issuers
 from deploy_workflow.signal import store as signal_store
 
@@ -91,6 +97,7 @@ class Snapshot:
     mapping: Mapping[str, tuple[str, str]] = MappingProxyType({})  # tab title -> (L1, L2)
     aliases: tuple[Alias, ...] = ()
     checks: Mapping[str, FigiResult] = MappingProxyType({})  # OpenFIGI result per FIGI
+    last_error: str | None = None  # the latest attempt's error text (path-free), else None
 
 
 def _band(key: str, value: object) -> tuple[float, float]:
@@ -466,7 +473,7 @@ _STORE_TABLES = (
         read_requested INTEGER NOT NULL, openfigi INTEGER NOT NULL DEFAULT 0,
         book_path TEXT, book_read_at TEXT, catalog_version INTEGER NOT NULL DEFAULT 0,
         book_version INTEGER NOT NULL DEFAULT 0, attempt_seq INTEGER NOT NULL DEFAULT 0,
-        book_seq INTEGER NOT NULL DEFAULT 0, check_started TEXT)""",
+        book_seq INTEGER NOT NULL DEFAULT 0, check_started TEXT, check_seen TEXT)""",
     """CREATE TABLE IF NOT EXISTS tabs (
         position INTEGER PRIMARY KEY, tab TEXT NOT NULL UNIQUE, result TEXT NOT NULL,
         kept INTEGER NOT NULL, rows_read_at TEXT, headers_json TEXT NOT NULL,
@@ -887,6 +894,7 @@ def _snapshot(stored: _Stored, now: datetime) -> Snapshot:
                 for row in stored.aliases
             ),
             checks=MappingProxyType({result.figi: result for result in checks}),
+            last_error=_optional_text(stored.last["error"]) if stored.last else None,
         )
 
 
@@ -895,6 +903,11 @@ def rv_issuers(identities: Sequence[MarketIssuer]) -> tuple[RvIssuer, ...]:
     folded form. A CIK and a ticker are not names (G-22)."""
     names: dict[str, dict[str, str]] = {}
     for one in identities:
+        try:
+            one.key.encode("utf-8")
+        except UnicodeEncodeError:
+            _LOGGER.warning("An issuer whose key is not valid text was left out of matching.")
+            continue
         held = names.setdefault(one.key, {})
         for text in (one.name, *one.aliases):
             if _folded(text):
@@ -987,12 +1000,16 @@ def _due(now: datetime, interval: timedelta, requested: bool, latest: str | None
 _MAX_MAPPING = 200
 _MAX_ALIASES = 500
 _MAX_TEXT = 200
+_CATALOG_STATEMENTS = {
+    "mapping": ("DELETE FROM mapping", "INSERT INTO mapping VALUES (?, ?, ?, ?, ?)"),
+    "aliases": ("DELETE FROM aliases", "INSERT INTO aliases VALUES (?, ?, ?, ?, ?)"),
+}
 _MATCH_TRIES = 3  # versioned matching (P-4, I13)
 NO_BORROWER = "no Borrower Name"
-# A check marker older than this is a dead check's (its thread died with the process, or its
-# marker could not be cleared): it no longer blocks a new check. A live check longer than this
-# can be joined by a second one; no real run lasts six hours.
-_CHECK_EXPIRY = timedelta(hours=6)
+# A running check stamps `state.check_seen` before each request. A mark not seen for this long is
+# a dead check's (its process went away, or its mark could not be cleared) and no longer blocks a
+# new check. It is above one request (30 s timeout), one Retry-After wait (60 s) and the pacing.
+_CHECK_EXPIRY = timedelta(minutes=5)
 
 
 class CheckRunning(MarketFileError):
@@ -1161,8 +1178,9 @@ def _check_active(state: Mapping[str, Any], now: datetime) -> bool:
     started = state["check_started"]
     if started is None:
         return False
+    seen = state["check_seen"] if state["check_seen"] is not None else started
     with _decoding("The check marker"):
-        return abs(now - datetime.fromisoformat(_stored_text(started))) < _CHECK_EXPIRY
+        return abs(now - datetime.fromisoformat(_stored_text(seen))) < _CHECK_EXPIRY
 
 
 def _inputs_of(
@@ -1240,6 +1258,7 @@ class _Matched:
     snapshot: Snapshot
     match: MatchResult | None
     inputs: Mapping[str, tuple[str, ...]] = MappingProxyType({})
+    kept: frozenset[tuple[Any, ...]] = frozenset()  # held rows of issuers left unmatched by sharing
 
 
 def _openfigi_status(matched: _Matched, running: bool, did_not_finish: bool) -> dict[str, object]:
@@ -1389,11 +1408,10 @@ class RvDesk:
 
     def _write_catalog(self, table: str, rows: list[tuple[object, ...]]) -> None:
         """Replace one admin table whole and raise `catalog_version`, in one transaction."""
-        marks = ", ".join("?" * len(rows[0])) if rows else ""
+        delete, insert = _CATALOG_STATEMENTS[table]
         with self._lock, closing(self._connect()) as db, _transaction(db, "BEGIN IMMEDIATE"):
-            db.execute(f"DELETE FROM {table}")
-            if rows:
-                db.executemany(f"INSERT INTO {table} VALUES ({marks})", rows)
+            db.execute(delete)
+            db.executemany(insert, rows)
             db.execute("UPDATE state SET catalog_version = catalog_version + 1 WHERE id = 1")
 
     def set_mapping(self, rows: object) -> None:
@@ -1421,7 +1439,7 @@ class RvDesk:
         stored, match = matched.stored, matched.match
         if stored is None or match is None:
             return True
-        rows = _identifier_rows(match)
+        rows = _identifier_rows(match) | matched.kept
         held_rows = _held_identifiers(stored.identifiers)
         held_inputs = _held_inputs(stored.inputs)
         if rows == held_rows and dict(matched.inputs) == held_inputs:
@@ -1466,7 +1484,14 @@ class RvDesk:
             held = _held_inputs(stored.inputs)
             changed = {key for key, found in inputs.items() if key in held and held[key] != found}
             kept = [row for row in stored.identifiers if row["issuer"] not in changed]
-            matched = _Matched(stored, snapshot, _match_of(snapshot, issuers, kept), inputs)
+            match = _match_of(snapshot, issuers, kept)
+            shared = {
+                key
+                for key, found in match.issuers.items()
+                if found.matched_by is None and found.reason == TWO_RV_ISSUERS
+            }
+            held_rows = _held_identifiers([r for r in kept if r["issuer"] in shared])
+            matched = _Matched(stored, snapshot, match, inputs, frozenset(held_rows))
             if not issuers or self._write_identifiers(matched):
                 return matched
         _LOGGER.warning("The RV identifiers were not rewritten: the store kept changing.")
@@ -1507,7 +1532,13 @@ class RvDesk:
                     raise MarketFileError("Turn the OpenFIGI check on first.")
                 if active:
                     raise CheckRunning("A check is already running.")
-                db.execute("UPDATE state SET check_started = ? WHERE id = 1", (now.isoformat(),))
+                if state["check_started"] is not None:
+                    # Lock recovery (ruling L2): the earlier check was not seen for the expiry.
+                    _LOGGER.warning("A check mark expired unseen; a new check takes it over.")
+                db.execute(
+                    "UPDATE state SET check_started = ?, check_seen = ? WHERE id = 1",
+                    (now.isoformat(), now.isoformat()),
+                )
             self._check_running, self._check_died = True, False
             self._check_marker = now.isoformat()
             self._check_stop = threading.Event()
@@ -1521,7 +1552,8 @@ class RvDesk:
             try:
                 with closing(self._connect()) as db, _transaction(db, "BEGIN IMMEDIATE"):
                     db.execute(
-                        "UPDATE state SET check_started = NULL WHERE check_started = ?",
+                        "UPDATE state SET check_started = NULL, check_seen = NULL"
+                        " WHERE check_started = ?",
                         (self._check_marker,),
                     )
             except (OSError, sqlite3.Error) as error:
@@ -1531,8 +1563,18 @@ class RvDesk:
                 )
 
     def _switch_on(self) -> bool:
-        """The stored switch, read fresh (another desk may have turned it off)."""
-        with self._lock, closing(self._connect()) as db, _transaction(db), _decoding("The store"):
+        """The stored switch, read fresh (another desk may have turned it off). The same
+        transaction stamps this check's mark as seen: its heartbeat."""
+        with (
+            self._lock,
+            closing(self._connect()) as db,
+            _transaction(db, "BEGIN IMMEDIATE"),
+            _decoding("The store"),
+        ):
+            db.execute(
+                "UPDATE state SET check_seen = ? WHERE check_started = ?",
+                (self._clock().isoformat(), self._check_marker),
+            )
             return bool(_state(db)["openfigi"])
 
     def _figi_entries(self, matched: _Matched) -> list[FigiEntry]:
