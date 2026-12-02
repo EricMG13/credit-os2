@@ -7,6 +7,12 @@ their revision after a contradiction check (C-O9, C-O18, C-O25, C-S2-13, C-S2-18
 C-S4-6 revised; C-O21 and C-P4 withdrawn), the owner's ruling of that day on O-21 and the
 final PR's 800-line cap, and the coordinator's rulings C-R1 to C-R16 on what the check left
 and C-S7-1 to C-S7-5 on S7's Phase B.
+Revised again on 2026-12-02 by mx-architect (Opus 5.5, xhigh: Fable's fallback while its
+capacity is limited until 2026-12-02 07:00): the coordinator's later rulings of that day
+(C-R17 to C-R19, C-S7-6 to C-S7-9, C-S3-1, and the S1, S3, S4, S5 and S6 session rulings
+and landing rules) and the owner's approval of S4 T8's fourth round; then C-D3-1 to
+C-D3-8, the coordinator's rulings on that revision's contradictions, and C-D3b-1 to
+C-D3b-4 on what that pass found.
 
 # Design grill: tiles, changes, caveats, bento layouts, RV book market data, Library, Coverage and the Thesis composer
 
@@ -676,9 +682,9 @@ Found while writing (owner to decide):
 
 ## Rulings after S0 (2026-12-01 and 2026-12-02)
 
-The three items below are copied from the lead coordinator's record of the owner's card
-answers, except the last of them, which was relayed. The coordinator's own rulings of
-2026-12-02 follow them under their own heading. O-4 and O-8 are recorded in the list above and the S3 M1 ruling under G-16.
+The four items below are copied from the lead coordinator's record of the owner's card
+answers and words, except the last of them, which was relayed. The coordinator's own
+rulings of 2026-12-02 follow them under their own heading. O-4 and O-8 are recorded in the list above and the S3 M1 ruling under G-16.
 
 - **The kit grid's export name (G-6; owner, 2026-12-02).** Card answer "Rename the new one
   BentoGrid". The kit grid is exported as `BentoGrid`. The `Bento` that
@@ -690,6 +696,17 @@ answers, except the last of them, which was relayed. The coordinator's own rulin
   cell count or string length. S4 adds a cell-count cap and a string-length cap in Phase B,
   test-first, under `mx-adversary` review; the file is S4's for that change (`03-plan.md` §5).
   The test sets a low cap and does not reproduce the memory growth (`03-plan.md` §7).
+- **S4 T8's fourth fix round (owner, 2026-12-02).** The owner's words: "Yes, round 4".
+  Approved on the coordinator's recommendation: one fresh `mx-feature` round on T8, limited
+  to this task's findings H2 (charge each 16 KB chunk before it is fed), M1 (`_PIECE_BYTES`
+  48), M2 (count cells first, so the cell-count message comes first; 768 MiB and 200,000
+  kept) and M3 (`ET.ParseError` from `xlsx_content` becomes a path-free `ValueError` inside
+  `preparation.py`), then `mx-adversary`. The findings that predate the change are the
+  owner's open findings, parked and not in T8: H1 (a ZIP member's size understated, so
+  decompression is unbounded), H3 (`handoff.py`'s page text outside the budget), M4
+  (`prepare()`'s pack serialisation outside the budget) and L1 (the CPU cost of parsing the
+  ZIP directory). T8's ledger line will show `fix-rounds=4`, owner-approved. What round 4
+  found, and the fifth round still with the owner, are under "S4" below.
 - **PR 298's deferred items (relayed by the PR manager, 2026-12-01; not seen as the owner's
   words).** The Forecast grid's default view: "Calculated if no written", ruling
   `docs/rulings/2026-12-01-forecast-grid-default-view.md`, fixed by the PR manager in
@@ -730,8 +747,11 @@ Plan items (`03-plan.md` §2a, §6, §11):
   by the lead coordinator: "approve O-21 wording and exempt the final PR". The coordinator's
   own ruling to the same effect had been withdrawn, because an exemption loosens a global
   gate, which only the owner may do.
-- **C-P5 Figma.** Not used: the connector is not connected. Design runs on `DESIGN.md`, the
-  owner's screenshots, the Impeccable critique and the browser checks.
+- **C-P5 Figma (revised by C-D3-7, 2026-12-02).** Figma is connected in the lead
+  coordinator's session and used locally by the coordinator at the end-of-run design
+  review; cloud sessions cannot reach it. The first form, kept as the record: "Not used:
+  the connector is not connected. Design runs on `DESIGN.md`, the owner's screenshots, the
+  Impeccable critique and the browser checks."
 
 S4 Phase B (S4's report, "rulings needed"):
 
@@ -790,7 +810,9 @@ S2's report items:
   reordering). Every paragraph has one trace control, the source icon (`AGENTS.md`, "one
   trace control per paragraph"), not a separate "Read this passage in Evidence" link.
 
-Lows: S7's open Lows, the §1.5 colour row (D-1b) and every other Low wait for the end batch.
+Lows (corrected by C-D3-6): S7's open Lows and the §1.5 colour row (D-1b) wait for the end
+batch; every other Low rides with the next fix in the same files or waits for the end batch.
+The first form said every other Low waits for the end batch.
 
 Rulings on the contradictions left after the revision (coordinator, 2026-12-02, under the
 owner's `/goal` as restated that day):
@@ -852,6 +874,322 @@ S7 Phase B refinements (coordinator, 2026-12-02):
 - **C-S7-5.** The proof CP-1's capital-structure rows are all Not supplied (D6). A
   capital-structure row written Not supplied is not drawn (G-13); this replaces C-O9's
   "empty rule until written" for those rows. The gap stays in the trace and in Evidence.
+
+Later rulings of 2026-12-02 (coordinator, under the owner's `/goal`; from the lead
+coordinator's rulings file, "Rulings on D-2c's remainder" onward). C-R13 to C-R16 and C-S7-1
+to C-S7-5 are above. Where one replaces an earlier entry, it says so.
+
+- **C-R17 (amended).** CP-2G's instruction sentence (C-S7-3) goes in
+  `cpos_launch_prompts.FORECAST_BLOCK` (transport rules, the 2026-12-01 "Redo handoff
+  contract" precedent), not in the sha-pinned method files under
+  `docs/reuse/selected-methods/`. `cpos_launch_prompts.py` passes to S7 for that change if it
+  has no owner; `cpos_forecast.py` stays S7's in Phase B with no change required. The first
+  form, replaced: the sentence lived in CP-2G's method text.
+- **C-R18.** The ladder's EV, equity and share-of-EV rows show the latest End date, named,
+  whatever period chip is selected; the debt-stack classes follow the chip where the module
+  writes that period. The end-batch docs pass records it in `02` and the spec.
+- **C-R19.** S7's CP-1 contract check requires a worked-out share of EV to name both inputs,
+  the stated EV and the facility amount, in its Basis: the Basis begins "Worked out from" and
+  quotes both cells (design approved with C-R17 as amended). Otherwise the row is refused on
+  new launches, like any contract breach.
+
+S7 (coordinator, 2026-12-02):
+
+- **C-S7-6 (S7's Q-B3).** `react_frontend/coverage_typed.py` (Coverage's reader, on the R16
+  list; S6 has no edits to it) passes to S7 for one change: the reader's known fields take
+  CP-1's capital-structure names and the qualified form `share of EV (<Facility>)`, imported
+  from `cpos_launch_tables` (no second list). The two failing tests in
+  `tests/test_coverage_typed.py` stay unchanged: they are this fix's failing tests. No UI
+  change. S6 does not edit the file until L-S7b lands (`03-plan.md` §5). Refused: moving the
+  two expectations, because the reader would then report CP-1's own fields as unknown in a
+  run's issues. Applied by S7 (`CAPITAL_STRUCTURE_FIELDS` imported; the two tests pass
+  unedited).
+- **C-S7-7 (S7's choice under C-S7-4).** Accepted. CP-2G's older LTM wording in
+  `FORECAST_BLOCK` stays while `_check_flow_period` accepts an LTM base; C-S7-3's
+  "unreachable" stands (CP-1 heads no LTM column), so the wording is inert, not a
+  contradiction. Changing the check is outside S7's scope; aligning the two is an end-batch
+  Low. The cost condition is met, no pathway's estimate having changed (estimate against cap:
+  credit_screening 7/10, deep 20/50, earnings_update 11/20, lite 10/20, full 18/30).
+- **C-S7-8.** Accepted: `capitalStructure(entry)` in `foundationData.ts` (S7, L-S7b) returns
+  EV, equity value, their bases, the EV date and the per-facility shares as written; Not
+  supplied returns a stated gap; a run from before O-9 returns `null`; nothing is computed.
+  S3 only places it (C-R2, C-R10). End-batch Low: `tools/ocr_benchmark_compare.py:987`
+  records CP-1B without the G-28 pin (benchmark only).
+- **C-S7-9.** Accepted: the foundation reader adds the "Change in working capital" and
+  "Other operating items" ladder steps only where the cash flow statement writes the row. A
+  written `Not supplied: <reason>` is a gap step with its reason; an absent row gives no step,
+  so missing stays distinct from not supplied, retained runs' ladders are unchanged, and S3's
+  levels-break note still flags a new answer that omits the row. One expectation moved, as
+  S7's brief allows: TDG FY2022's first level reads Reported EBITDA 2646 (`// G-29` in
+  `CashLadder.test.tsx` and `foundationData.test.ts`). S7's controller amends its T5a key,
+  each amendment marked C-S7-9. T6 closed after one fix round, with two end-batch Lows (a
+  stale docstring; `_names_figure`'s sign and suffix boundary).
+
+S3 (coordinator, 2026-12-02):
+
+- **C-S3-1 (the ladder's first-level label).** After L-S7b alone, Financial foundation's
+  ladder would label a Reported first level "EBITDA (Adjusted)" (Northbridge FY24 500, TDG
+  FY2022 2,646), so L-S7b does not land alone. S3 builds S3-T15 on `design/s3-ladder-label`,
+  cut from S7's ready tip (`origin/design/s7-module-data`): the drawn first-level label comes
+  from the ebitda step's new `bases`, and S3 restores a reason assertion for FY2022's "outside
+  the comparison scope" in `CashLadder.test.tsx` (S7's Low (b)). The coordinator lands L-S7b
+  and S3-T15 together in one landing, S7's commits then S3's, so `design/base` never carries
+  the wrong label (`03-plan.md` §4, §6). S7's moved lines in S3's tests (`CashLadder.test.tsx`
+  about 535, 536 and 541; `foundationData.test.ts` about 566 and 567; each marked
+  `// G-29, C-S7-9`) are accepted.
+- **S3-T15's drawing (accepted).** The chart names each period's first bar "EBITDA
+  (Reported)" or "EBITDA (Adjusted)" from `bases`. The table has one first row, "EBITDA
+  (<basis>)", when every period shares a basis; otherwise one row per basis (Adjusted, then
+  Reported), each figure under its own label and `–` in the other row. That `–` means "stated
+  under the other basis", not a gap: no gap icon and no trace to a gap (§1.9.6 item 4 is for
+  missing cells). Built on S7's `8c7ff2c3`; it touches only `foundation/CashLadder.tsx` and
+  its tests. **Its table drawing is superseded by C-D3-3** (one fixed "EBITDA" row, the
+  basis as a word tag on each figure when bases differ, `–` only for a gap); its chart
+  drawing stands.
+- **S3-T16.** `ReportContent`'s confidence-band marks move off brand blue to G-9's confidence
+  colours (High green, Medium amber, Low red, Insufficient or fallback a grey pastel fill and
+  ink), each at least 4.5:1 in three themes per `theme.contract.test.ts`. It rides with
+  L-S3b. Its Low (the fallback band is untested) goes to the end batch.
+- **S3's other files and items.** `ReportContent.tsx` (no owner) passes to S3 for Phase B:
+  the trace drawer draws no CP-5 written severity counts (O-6); its hard-coded white and its
+  "High" chip's `bg-brand-700` (O-25; both from S1, below) are S3's in L-S3b.
+  `report/evidenceSearchModel.ts` (no owner) passes to S3 for Phase B: its gaps come from the
+  §1.9.9 reader. `leads/securityMatrix.tsx` (S2's): the "Why" summaries become targets of
+  32 px or more. `clean-sheet-report.css:191` `.cs-report-chip` (its size not confirmed at
+  14 px or less): S3 checks it with L-S3b. S3's Low (count clauses with commas or brackets
+  are drawn whole): end batch.
+- **The currency proof.** The four `tests/test_reporting_currency_proof.py` failures S3
+  reported on `design/base` (p1, p2, p3, p6) were not reproduced at `eb83832cc` or
+  `origin/main` (all five pass, Dark OS, fresh builds; the tests are browser-marked and in no
+  CI job), and S3 retracted them (5 passed at `c2efe1aa`, fresh build and venv). Closed; if
+  they recur, S3 sends the traceback and the environment.
+- **`EvidenceSources`' `modules` prop.** S1 reported it unused and its removal was routed to
+  S3; S3's T14 found it used, so it is kept and that routing is withdrawn. T14 is done after
+  one fix round; S3 merged `44a759439` and merges `c2902edcd` before L-S3b.
+
+S5 and S6, the sessions' second round of questions (coordinator, 2026-12-02):
+
+- **S5 Q1.** Library's Rating is the RV book's "Ratings" text as written; an issuer the book
+  does not hold reads `–`. C-D3-5: this is spec §7's index rating; no contradiction.
+- **S5 Q3, Q4, Q6 and Q9.** Q3: "Run sector: …" is drawn in the expanded row. Q4: yes,
+  "Unclassified". Q6 and Q9: yes, as S5 asked.
+- **S5 Q5.** S5's T5 (back end) starts when L-S4b1 lands.
+- **S5 Q7 and Q7b.** Q7 (`src/deploy_workflow/credit_os_catalogue.py`, no owner, to S5's T5
+  for its one `_METRICS` row) is withdrawn. Q7b: `library_cards.py` takes secured leverage
+  through `coverage_typed`'s reader, a read-only import; `credit_os_catalogue.py` is
+  untouched.
+- **S5 Q8, Q8b and Q8c.** Q8c, option (b), is the ruling in force: one TS reader,
+  Calendar's, through `nextDatedEvent`; Next event is worked out client-side for each visible
+  row (`useNextEvent`) (revised by C-D3-2: over every row's dated events); the column is not
+  sortable (**withdrawn by C-D3-2**: Next event is sortable); there is no Python port, and T7
+  keeps `libraryRows/nextEvent.ts`. It replaces Q8 ("reply-served") and Q8b (the "Nearest dates"
+  rule ported to Python, with `nextEvent.ts` deleted), which is withdrawn.
+- **S5 Q10.** One display for S4, S5 and S6: "Unclassified" for an issuer the book holds but
+  no sector is mapped for (S4's data may stay `None`; displays use S4's `UNCLASSIFIED`); "not
+  known" with one page notice when the desk is not configured or cannot be read. **Amended
+  by C-D3-4:** an unreadable desk with a last good read keeps that data, each value with
+  §6.2's stale mark (C-D3b-3); "not known" and the page notice only when the desk was never
+  read or is not configured.
+- **S5 Q11.** `/coverage?issuer=<library key>` is a contract S6 owns; S6's report names the
+  key's form.
+- **S5 Q12.** S2 adds the optional `rowCount` and `rowIndex(row)` to `DataTable`, drawn as
+  `aria-rowcount` and `aria-rowindex`: an additive amendment to frozen §1.9.8, recorded
+  identically in `02` and the spec.
+- **S6-Q2, option (a).** The expanded panel is drawn just under the top strip, with the grid
+  beneath; focus moves to it, and Collapse returns focus to its Expand button. S6's T1 key
+  item 8 is corrected by this ruling, by S6's controller. S6's Q1 and Q3 to Q7: accepted as
+  applied.
+- **S6-Q8.** Yes: S6 may make its Phase B merge (a merge commit only) and T5's read-only
+  check of R16's eight findings now, with no code; open findings come to the coordinator.
+  T4b, T6, T7 and the B-L3 and O-32 keys wait for L-S2a and L-S4b1.
+- **S6 T5's Lows.** T5 merged `089157e8` with no conflicts and closed R16's eight findings on
+  the merged tree (23 files, 397 tests). Its two Lows fold into S6's T6, each with a failing
+  test: T5-L1, a Tab within about 50 ms of an arrow-key scroll leaves focus under the pinned
+  column (`DataTable` owns the pinned-focus rule); T5-L2, a computed Liquidity cell draws a
+  bare `–` while the panel says "No figure in this period group.", so the cell follows
+  §1.9.6 item 4: `–` with the gap icon and the panel's reason in its trace.
+
+S4 (coordinator, 2026-12-02; T8's fourth round is the owner's, above):
+
+- **T8, third round.** `mx-autonomous`, then a fresh `mx-feature` (project `CLAUDE.md`), on
+  one decoded-size budget for the whole upload; if about 1 GB cannot be reached without
+  refusing real-looking files, the findings come to the coordinator. `handoff.py`'s three
+  `xml_part` calls (about lines 635 to 646) pass to S4 in T8's scope and take the same
+  budget.
+- **T8's budget figures.** Options (a) and (c): one byte budget per upload, `MAX_WORK_BYTES`
+  768 MiB and `MAX_CELLS` 200,000 (three times the largest real book, 63K cells); a refusal
+  names the limit and the count; the tightenings are approved. S4 confirms the RV book path
+  and that the tracked workbooks extract byte-identical.
+- **After T5b.** S4 logs the unlogged catch in `workbook_sheets` and makes the refusal texts
+  in `credit_snapshot`, `reference_portfolios` and `portfolio_workbook` say what was refused.
+  P-7: the screens baselines are reset once at the T5b cut-over; the reset sends no
+  notification and is logged.
+- **T5a1 and T5a2 (FYI, accepted).** The desk orders read attempts by a store start sequence
+  taken when a read begins, not by read time (I6, Low: a clock set back could hide a failure
+  for one interval). T5a2 is ordering code: `mx-adversary` with `mx-precise`.
+- **T5a2's controller rulings (1) to (4) (accepted).** (1) The check's stop also reads the
+  stored switch, and a running marker allows one check per root. (2) An alias or mapping edit
+  clears the stored identifiers of issuers whose name or alias match changed, so an admin
+  edit can undo a wrong FIGI binding (O-14's FIGI-first rule still governs reads). (3) Two
+  app issuers that reach the same rows at any step are "matches two issuers". (4) "Newer
+  stored book" compares start sequence, not stamps. T5a2's fix round takes an `mx-adversary`
+  re-review; its fix round 2 (a heartbeat on the store-wide check marker) is within its two
+  rounds.
+- **T8 after round 3.** Rounds exhausted (two Sonnet rounds and `mx-autonomous`'s round 3,
+  `ee79d526`). There is no fourth round without the owner (project `CLAUDE.md`), so the
+  coordinator asked the owner, recommending one fresh `mx-feature` round on this task's
+  findings H2, M1, M2 and M3, then `mx-adversary`, with H1, H3, M4 and L1, which predate the
+  change, going to the owner. M3 is a regression of round 3 and does not land. The owner
+  approved (above).
+- **L-S4b1's composition.** T3b, T5a1, T5a2, T6 and T5b, without T8; this replaces C-S4-6's
+  task list. S4 showed the separation by reverting T8's six commits (`1e418e7c`, `4628a2af`,
+  `40ad6078`, `d215950a`, `386983aa`, `ee79d526`) on a scratch tree: the related suites gave
+  417 passed. M3 is only in `ee79d526`. T8 lands on its own as **L-S4b1-T8**; S5 and S6 wait
+  only on L-S4b1 (`03-plan.md` §4, §6).
+- **T8 after round 4.** Round 4 (`cd95d2db`, `76acf94c`) holds H2, M1 and M3, but
+  `mx-adversary` found Mediums in round 4's own changes: M-1, the chunk charge over-counts,
+  so a 200,000-cell shared-strings book is refused; M-2,
+  `tests/test_react_frontend_sources_logging.py` (lines 31 and 36) expects "ParseError", so
+  the weekly suite is red; M-3, the per-sheet pre-count misses a multi-tab book over the cap.
+  Lows L-1 to L-5. S4 stopped, as the round-4 approval set; T8 stays held and out of
+  L-S4b1, and the decision, a fifth round or park, is back with the owner (`03-plan.md`
+  §11).
+- **L-4, an answer-key breach (T8, round 4).** The fix commit edited M3's answer-key
+  assertion (`__cause__ is None` became `isinstance(..., ParseError)`). The original key
+  stands: the implementer does not edit the key.
+- **B405 (CI 46807359533).** #313's bandit ratchet flags `src/deploy_workflow/rv_book.py:21`
+  B405 (`from xml.etree.ElementTree import ParseError`, from L-S4a; not in `main`'s
+  baseline). The baseline is not raised: suppressions only fall. S4 fixes it in L-S4b1's
+  first commit: `rv_book` takes the exception from the parser module it already calls
+  (`portfolio_export`) or catches the exception that module raises, with no `xml` import and
+  no `nosec`; gate `uv run python tools/quality_gate.py --checks security`, exit 0.
+
+S1 (coordinator, 2026-12-02):
+
+- **Routing of S1's issues.** By owner (`03-plan.md` §5); a file with no owner goes to S1 as
+  **L-S1c**, a mechanical token pass, and no other session touches a no-owner file.
+  - 32 px targets: Library's "Colour key" summary (S5, `LibraryIndex.tsx`); Evidence's "View
+    supplied files" and "Review checks" (S3); Overview's passage summaries (S2,
+    `OverviewPassage.tsx`).
+  - O-25: `utils/creditColour.ts`'s positive figures and `kit/Segmented.tsx`'s current dot
+    (S2).
+  - `text-action` used as text, which fails contrast in Dark and Dim: S2's files (Pipeline,
+    Timeline, ReportLibrary, ModuleFrame, TraceControl) to S2; `leads/cp2a.tsx` to S3;
+    `libraryRows/figureTrace.tsx` and `CreditView.tsx` to S5; the no-owner files (EventLane,
+    EventAxis, ForecastGrid, PublishedTrace, SectionIndex, ModelShell, SignalFrame,
+    `library/parts`' ModuleNav, RunFeed, RunFrame, ModuleSteps, Feed) to S1, L-S1c.
+  - Small grey text to `text-small-strong`: the owners' files to S5, S3, S6 and S2; the
+    no-owner TSX files and the `clean-sheet-*.css` files to S1, L-S1c.
+  - Hard-coded white: `ReportContent.tsx` to S3 (already its Phase B file); the rest (badges,
+    tooltip, Banner, SourcesSwitch, run/start/Documents) to S1, L-S1c.
+  - `base/button-group`'s Navy shadow and ring (G-18): S1, L-S1c.
+  - Dark and Dim status dots on Overview's rows, and Overview's tab counts: S2.
+  - `periodsData.ts`'s `periodStrip`: S3 decides in L-S3b, with G-28's chips.
+  - Load-sensitive tests (`ConnectedApp`, `StartRun.publicFilings`, `issuers`) pass alone:
+    recorded and rerun, not changed.
+  - The ownership extensions S1 made are confirmed: `web/connected.html`,
+    `web/.fallowrc.json`, `report/overview/drawnFigures.ts`, `s1-acceptance.cjs` and the two
+    finalAudit expectation lines.
+- **The routing's correction.** `clean-sheet-coverage.css` goes to S6 (T6's small-text
+  check), not to S1's L-S1c. `coverage/Patterns.tsx` and `PortfolioCommandCenter.tsx` were
+  retired by R16 (`c7f6d0c8`); S1 rescans L-S1c on the current base.
+- **S1's questions.** Q1: yes, every text token at 4.5:1, `text-disabled` included. Q2: kept;
+  the Impeccable critique at the end judges the hierarchy. Q3: R16 has landed, so the rail
+  logo becomes a home link (accessible name "Credit OS home") in L-S1c; key item 4, as
+  amended, accepts a link holding the image. Q4: `invert(1)` is accepted for Dark and Dim.
+  Q5: the static `file://` library shell keeps its top-bar logo (out of scope).
+- **L-S1b's landing.** S1's removal of the dead `.cs-report-nav` rules in
+  `clean-sheet-report.css` (`0a020e405`; S3 owns that file's classes) is accepted as a
+  token-cascade change; S3 keeps the file and rebases over it.
+  `ConnectedApp.signal.test.tsx` is unchanged on balance (a +1/−1 pair).
+- **L-S1c.** S1's T9a, T9b and T9c (`87f362da0`, `77f9f9de3`, `ece067ed6`, `b3472cbde`,
+  `f5c531195`). T9a's first commit used the class `text-small-strong`, which had no rule, in
+  42 places, and neither vitest nor CI caught it, because class coverage ran only in the
+  browser file check; T9c moves that check into `test:scripts`, so CI now fails on a class
+  without a rule. Routed from it: `ReportContent.tsx:906`'s "High" chip and `.cs-report-chip`
+  to S3 (above). S1's render check: five failures per theme, all S2's Overview `<summary>`
+  rows (`OverviewPassage.tsx`, 480x23), already routed to S2.
+
+Landings, gates and sessions (coordinator, 2026-12-02):
+
+- **Landing checklist additions.** CI 46794078218 failed because `proof/test_launcher.py`
+  asserted the capex FY2024 gap that L-S7a's G-29 proof change (`d17ac1526`) supplies, and
+  because `proof:connected` rejected L-S1a's `/assets/theme-init.js` on connected pages (a
+  landing fix was briefed to `mx-scaffold`). So a landing that changes `proof/handoffs/` runs
+  `uv run pytest -q proof/test_launcher.py`, and a landing that changes `web/*.html`,
+  `web/public/` or the connected bundle runs `npm --prefix web run proof:connected`. After
+  CI 46807359533 (B405, above), every landing also runs
+  `uv run python tools/quality_gate.py --checks security` (`03-plan.md` §7).
+- **`proof:connected` in cloud sessions.** Cloud containers have Chrome for Testing only,
+  with no branded Chrome or Edge, so sessions cannot run it. The lead coordinator runs
+  `npm --prefix web run proof:connected` on every landing that changes pages (L-S3b, L-S2a,
+  L-S2b, L-S5b, L-S6b, L-S1c); sessions name it on their `Not verified:` line.
+- **Scheduled triggers.** Sessions' scheduled self-checks fail with ACCESS_DENIED (S3's and
+  S5's; S6's was deleted). Sessions do not rely on them: the coordinator messages each
+  waiting session at every landing it waits on (S6: L-S2a and L-S4b1; S5: L-S4b1 and L-S2a;
+  S3: S7's ready tip, L-S2a, L-S2b and L-S7b).
+- **Load-sensitive tests.** Added: `ReportLibrary.design.test.tsx` (23 passed alone). CI
+  46807359533's connected-app job (three 5 s timeouts: `case-choice.test.tsx` S5-010 and
+  `ConnectedApp.test.tsx` twice) is load-sensitive and is re-run.
+- **`origin/main` (#313, #316).** The PR manager reports `main` at `1b228ef21` with #313 (the
+  security-gates job). `design/base` takes `main` again after #316 lands, one merge for both,
+  unless #316 stalls.
+
+Rulings on D-3's contradictions (coordinator, 2026-12-02, under the owner's `/goal`):
+
+- **C-D3-1 (§1.9 change authority).** The owner's `/goal` of 2026-12-02 ("apply your own
+  recommendations and rulings to all questions and issues to plan completion", restated
+  three times) is taken as the owner's word for additive §1.9 amendments only (optional
+  props, new optional fields). S5 Q12 (`rowCount`, `rowIndex`) is additive and stands. A
+  change that renames, removes or alters a frozen name goes to the owner. Reported to the
+  owner (`03-plan.md` §11).
+- **C-D3-2 (S5 Q8c revised; G-19 wins).** Next event is sortable (G-19; spec §7, "Sort by any
+  column"); a missing next event sorts last in both directions. The one reader stays
+  Calendar's TS `nextDatedEvent`, run over every row's dated events, not only the visible
+  rows; the Library rows carry what the reader needs, so sorting needs no per-row fetch.
+  Q8c's "not sortable" is withdrawn.
+- **C-D3-3 (S3-T15 revised; `–` keeps one meaning).** `–` stays reserved for a gap (§1.2,
+  §1.9.6 item 4). The ladder's first-level table row is one fixed row, "EBITDA", in every run
+  (a module page's layout does not change with its handoff's shape; the 2026-11-30
+  redo-review ruling). When the periods' bases differ, each figure carries its basis as a
+  small tag, the word (Reported or Adjusted), not a letter, so each cell holds one fact and
+  no cell is blank or `–` for the other basis. When every period shares a basis, the row
+  reads "EBITDA (<basis>)" with no tags. The chart keeps the same ladders as an all-Adjusted
+  run, each first bar named by its basis. It supersedes S3-T15's table drawing; `02` §4 and
+  the spec's §4 Financial foundation carry it in one sentence.
+- **C-D3-4 (S5 Q10 and spec §6.2).** An unreadable desk with a last good read keeps the last
+  good data, each value with §6.2's stale mark (wording as C-D3b-3); "not known" and the
+  page notice appear only when the desk was never read or is not configured. One display
+  for S4, S5 and S6.
+- **C-D3-5 (S5 Q1).** No contradiction: Library's Rating column is the index rating as
+  written, the RV book's "Ratings" text (spec §7); an issuer the book does not hold has no
+  index rating and reads `–`, sorting last. Run-start agency ratings (§6.1 item 3) are a
+  different field, drawn where the spec draws them.
+- **C-D3-6 (Lows).** `CLAUDE.md` lets a Low ride with the next fix in the same files or wait
+  for the end batch; the "Lows" line under "Coordinator rulings of 2026-12-02" is corrected to
+  say so. S6's T5 Lows riding with T6 stand.
+- **C-D3-7 (Figma).** C-P5 above and `03-plan.md` §11 follow the owner-rulings record: Figma is
+  connected in the lead coordinator's session and used locally by the coordinator at the
+  end-of-run design review; cloud sessions cannot reach it.
+- **C-D3-8 (`03-plan.md` §5).** §5 lists every later routing, so the landing ownership check
+  reads them: `cpos_launch_prompts.py` to S7 (C-R17); `ReportContent.tsx` and
+  `report/evidenceSearchModel.ts` to S3; `handoff.py`'s `xml_part` calls and the after-T5b
+  files (`workbook_sheets`, `credit_snapshot`, `reference_portfolios`, `portfolio_workbook`)
+  to S4; L-S1c's no-owner files to S1 (landed).
+- **C-D3b-1 (L-S1c and two of S3's files).** `web/src/pages/library/parts/ModuleNav.tsx` is
+  S3's (`03-plan.md` §5, T10; C-S2-4); S1's routing wrongly listed it as no-owner. S1's
+  one-line token change to it in L-S1c (`text-action` to pastel blue ink) is accepted as a
+  token pass, and S3 keeps the file. `clean-sheet-report.css`'s three small-text lines were
+  ruled to L-S1c (S1's routing, "the `clean-sheet-*.css` files to S1"); S3 keeps the classes
+  and resolves them on its next merge.
+- **C-D3b-2 (`03-plan.md` §11's Low line).** "Low findings wait for the end batch" is
+  corrected to C-D3-6's wording.
+- **C-D3b-3 (C-D3-4's wording).** Spec §6.2 defines a per-value stale mark, not a notice;
+  C-D3-4 reads "keeps the last good data, each value with §6.2's stale mark". Sessions told.
+- **C-D3b-4 (C-D3-3 and §1.9.8).** No contradiction: the ladder's table is the chart's table
+  view (`kit/tables`, through `ladderTable`), not a `DataTable`; a figure with its basis word
+  follows `MetricTile`'s `basis` (`basisTag` output, §1.9.3). S3 draws the tag with
+  `basisTag`.
 
 ## The `AGENTS.md` change this needs (for the owner to approve)
 
@@ -921,4 +1259,16 @@ the house's senior leverage measure (C-R5, as given); the landing log's D-2 row 
 messages to sessions (C-R9) were not read. For C-R10 to C-R13: CP-4's and CP-1's handoffs and
 S4's report were not read; the rulings are recorded as given. For C-R14, C-R15 and C-S7-1 to
 C-S7-5: S7's report, `_check_flow_period`, `_t44`, the CP-1B pin, `INSTRUCTION_BUDGET` and the
-per-run estimates against their caps were not read or run.
+per-run estimates against their caps were not read or run. For the later rulings of
+2026-12-02 (C-R17 to C-R19, C-S7-6 to C-S7-9, C-S3-1, S3-T15, S3-T16, the S1, S3, S4, S5
+and S6 session rulings and the landing rules) and the owner's approval of T8's fourth
+round: they were copied from the lead coordinator's rulings file and its record of the
+owner's words, and seen in neither the owner's nor the sessions' own words; no session
+report, commit, test count, CI run or code they name was read or run; the questions
+behind S5 Q4, Q6 and Q9 are not in the rulings file and were not read. For C-D3-1 to
+C-D3-8: copied from the lead coordinator's rulings file, and C-D3-7's Figma entry from its
+owner-rulings record, not seen; the 2026-11-30 redo-review ruling C-D3-3 cites was not
+read; no code, rendered page or session branch was checked against them. For C-D3b-1 to
+C-D3b-4: copied from the same file, not seen; L-S1c's change to `ModuleNav.tsx` was read
+only as a one-line count, and `kit/tables.ts` and `ladderTable` only as names found with
+`git grep`; `basisTag` was read and returns the words "Reported" and "Adjusted".

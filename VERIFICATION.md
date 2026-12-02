@@ -4,6 +4,21 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill D-3: rulings since D-2f recorded (docs only)
+
+`01`, `02`, `03` and the spec record every coordinator ruling made since D-2f and the owner's T8 round-4
+ruling: C-R13 to C-R19, C-S7-6 to C-S7-9, C-S3-1, the S1/S3/S4/S5/S6 session rulings, the landing checklist
+additions, and the rulings on D-3's own contradiction checks (C-D3-1 to C-D3-8, C-D3b-1 to C-D3b-4: Next
+event sortable by the owner's G-19; the ladder's first level one fixed row with basis word tags; an unreadable
+desk keeps last good data with §6.2's stale mark; additive §1.9 amendments under the owner's /goal, reported
+to the owner). §1.9.8 gains `DataTable`'s optional `rowCount` and `rowIndex(row)` (S5 Q12), identical in `02`
+and the spec (`compare_1_9.py`: identical, 468 lines each). `03` §4/§6: L-S4b1 without T8, L-S4b1-T8 held
+for the owner, L-S7b lands with S3-T15; §5 adds the later routings; §11 lists the owner's open T8 findings.
+`test_repo_rules.py` 32 passed. No session branch edits these four files.
+
+- D-3/D-3b/D-3c docs passes: agent=mx-architect fix-rounds=0 gates-first-pass=y model=opus/claude-opus-5-5 (Fable limited until 07:00, owner routing 2026-12-01) effort=xhigh/unverified cost=subscription.
+- Not verified: the batched docs review (`mx-feature`) runs with the end-batch docs pass; Markdown rendering.
+
 ## 2026-12-02 — Design grill L-S1c (token pass on unowned files, rail home link, class coverage in CI)
 
 `design/base` `41ed2788a` → `a965e8c0f`. `design/s1-foundation` `87f362da0`, `77f9f9de3`, `ece067ed6`, `b3472cbde`,

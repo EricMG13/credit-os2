@@ -685,6 +685,10 @@ export interface DataTableProps<Row> {
    * row is as tall as its content, not `rowHeight`.
    */
   fullRow?: (row: Row) => ReactNode;
+  /** Optional (S5 Q12): the whole table's row count, drawn as `aria-rowcount`. */
+  rowCount?: number;
+  /** Optional (S5 Q12): the row's place in the whole table, drawn as its `aria-rowindex`. */
+  rowIndex?: (row: Row) => number;
 }
 
 export function DataTable<Row>(props: DataTableProps<Row>): ReactElement | null;
@@ -737,6 +741,10 @@ export function SelectMenu<T extends string>(props: SelectMenuProps<T>): ReactEl
   keeps the space for the rest outside the table, in the scroll box it owns (`stickyHeader`);
   group headers and open rows are full rows. Before L-S2a it copies nothing from this
   contract's component.
+- Row count and index (additive amendment, S5 Q12; coordinator, 2026-12-02, under the owner's
+  `/goal`): `rowCount` and `rowIndex(row)` are optional. `DataTable` draws `rowCount` as the
+  table's `aria-rowcount` and `rowIndex(row)` as each row's `aria-rowindex`, as the caller
+  gives them; it computes neither. A caller that passes neither is unchanged.
 - Dependants: S3, S4 (the admin page), S5, S6, WP.
 
 #### 1.9.9 Gap reader rows (owner: S3; landing L-S3a; G-16, G-5, G-8)
@@ -923,7 +931,11 @@ downside (amounts by §1.2: `–$5m`); forward path; dates to watch; one link "N
 FY24 | Δ YoY`, margins only, the last column a delta badge, no bar); earnings and debt (dumbbell;
 its right column the delta badge); cash conversion waterfall (§3.2 item 4: it starts from
 Adjusted EBITDA, or from Reported EBITDA, labelled as such, in a year with no Adjusted EBITDA);
-maturities. No Periods card. The capital structure ladder
+maturities. No Periods card. The cash conversion waterfall's table has one fixed first row,
+"EBITDA", in every run: when every period shares a basis it reads "EBITDA (<basis>)" with no
+tags, and otherwise each figure carries its basis as a small word tag (Reported or Adjusted),
+so no cell is blank or `–` for the other basis and `–` keeps its one meaning, a gap; the chart
+names each period's first bar by its basis (C-D3-3). The capital structure ladder
 (G-13) is the page's one debt-stack drawing, in place of the earlier debt stack item (C-R14): a stacked bar and a table `Class | Amount | Cum. lev | % EV`, rows Cash
 (drawn negative), Secured, Unsecured, Subordinated, Net debt, Equity, EV. It reads the module's
 debt stack and the EV, equity and % of EV the module writes. EV and equity are written only as

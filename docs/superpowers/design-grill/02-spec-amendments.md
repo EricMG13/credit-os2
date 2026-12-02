@@ -1,6 +1,10 @@
 Written by mx-architect (Fable 5.2, high), 2026-12-01, revising the Opus 5.5 fallback draft.
 Revised on 2026-12-02 by mx-architect (Fable 5.2): the coordinator rulings of 2026-12-02 that
 change spec text ("Coordinator rulings of 2026-12-02 applied", in the last section).
+Revised again on 2026-12-02 by mx-architect (Opus 5.5, xhigh: Fable's fallback while its
+capacity is limited until 2026-12-02 07:00): §1.9.8's additive `rowCount` and
+`rowIndex(row)` (S5 Q12), with the spec edited identically; then the cash conversion
+waterfall's first row (C-D3-3) in §4 Financial foundation, here and in the spec.
 
 # Spec amendments: `2026-11-30-redo-redesign.md` revision 2
 
@@ -605,6 +609,10 @@ export interface DataTableProps<Row> {
    * row is as tall as its content, not `rowHeight`.
    */
   fullRow?: (row: Row) => ReactNode;
+  /** Optional (S5 Q12): the whole table's row count, drawn as `aria-rowcount`. */
+  rowCount?: number;
+  /** Optional (S5 Q12): the row's place in the whole table, drawn as its `aria-rowindex`. */
+  rowIndex?: (row: Row) => number;
 }
 
 export function DataTable<Row>(props: DataTableProps<Row>): ReactElement | null;
@@ -657,6 +665,10 @@ export function SelectMenu<T extends string>(props: SelectMenuProps<T>): ReactEl
   keeps the space for the rest outside the table, in the scroll box it owns (`stickyHeader`);
   group headers and open rows are full rows. Before L-S2a it copies nothing from this
   contract's component.
+- Row count and index (additive amendment, S5 Q12; coordinator, 2026-12-02, under the owner's
+  `/goal`): `rowCount` and `rowIndex(row)` are optional. `DataTable` draws `rowCount` as the
+  table's `aria-rowcount` and `rowIndex(row)` as each row's `aria-rowindex`, as the caller
+  gives them; it computes neither. A caller that passes neither is unchanged.
 - Dependants: S3, S4 (the admin page), S5, S6, WP.
 
 ### 1.9.9 Gap reader rows (owner: S3; landing L-S3a; G-16, G-5, G-8)
@@ -798,7 +810,12 @@ with:
 
 > Period chips (§1.7.7); tiles; Margins and KPIs table (`Metric | FY23 | FY24 | Δ YoY`, the last
 > column a delta badge, no bar); earnings and debt (dumbbell; its right column the delta badge);
-> cash conversion waterfall (§3.2 item 4); maturities. No Periods card. The capital structure ladder
+> cash conversion waterfall (§3.2 item 4); maturities. No Periods card. The cash conversion
+> waterfall's table has one fixed first row, "EBITDA", in every run: when every period shares
+> a basis it reads "EBITDA (<basis>)" with no tags, and otherwise each figure carries its
+> basis as a small word tag (Reported or Adjusted), so no cell is blank or `–` for the other
+> basis and `–` keeps its one meaning, a gap; the chart names each period's first bar by its
+> basis (C-D3-3). The capital structure ladder
 > (G-13) is the page's one debt-stack drawing, in place of the earlier debt stack item (C-R14): a stacked bar and a table `Class | Amount | Cum. lev | % EV`, rows Cash
 > (drawn negative), Secured, Unsecured, Subordinated, Net debt, Equity, EV. It reads the module's
 > debt stack and the EV, equity and % of EV the module writes. EV and equity are written only as
@@ -1166,6 +1183,10 @@ Frozen contracts (§1.9 above is edited in place):
   BentoGrid"; after S0): `BentoGrid`, not `Bento`. `report/overview/Tile.tsx` already exports a
   `Bento` to 19 files, and Fallow fails CI on a duplicate export name. Tile's `Bento` stays until
   its last importer moves to the kit. Nothing else in §1.9.7 changes.
+- **§1.9.8, row count and index** (coordinator, 2026-12-02, under the owner's `/goal`; S5
+  Q12; after S0): `DataTableProps` gains the optional `rowCount` and `rowIndex(row)`, drawn
+  as `aria-rowcount` and `aria-rowindex`, and one bullet says so. An additive amendment,
+  recorded identically here and in the spec. Nothing else in §1.9 changes.
 
 Owner rulings of 2026-12-01 applied:
 
@@ -1273,6 +1294,10 @@ text; §1.9 is not changed):
   C-R13 (coordinator, 2026-12-02): O-19 covers sizes as well as words. These markers are
   left in place and removed in the end-batch docs pass, which records the final built values
   after the Impeccable critique; until then the built value is the rule.
+- **§4 Financial foundation, the cash conversion waterfall's first row (C-D3-3).** One
+  sentence after "No Periods card.", here and in the spec: one fixed "EBITDA" row in every
+  run, the basis as a word tag on each figure when bases differ, `–` only for a gap. It
+  supersedes S3-T15's table drawing (`01`). §1.9 is not changed.
 
 Not verified: 21st.dev component source code and props (the S1 to S7 pages were fetched on
 2026-12-01, `declared-inputs-21st.md`; none showed source code or props; the gauge page
@@ -1305,4 +1330,8 @@ reading of the ruling's three named groups. For C-R10 and C-R11: CP-4's and CP-1
 ("Chart data: debt stack", the capital-structure section) and S4's report of the 25 required
 headers were not read; the count of 25 matches the headers listed in §6.2 less the two BICS
 columns. For C-R14 and C-S7-5: the proof CP-1's capital-structure rows (all Not supplied, as the
-ruling gives them) were not read.
+ruling gives them) were not read. For §1.9.8's row count and index: S5's question and S2's
+build were not read; no code was run against the two props; whether
+`react-aria-components`' `Table` already sets `aria-rowcount` or `aria-rowindex` itself was
+not checked. For C-D3-3's sentence: S3-T15's build and the 2026-11-30 redo-review ruling it
+cites were not read, and no page was rendered.
