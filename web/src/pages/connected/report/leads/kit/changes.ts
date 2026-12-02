@@ -93,14 +93,21 @@ function quarterIndex(label: string) {
 
 /**
  * True when `current` is the actual quarter right after `prior` (Q4 2024 → Q1 2025 included), both
- * written in one form: both calendar (`2024-Q3`) or both fiscal (`Q3 2024`, `3Q24`).
+ * written in one form: both calendar (`2024-Q3`) or both not, and both fiscal-prefixed (`Q3 FY2024`)
+ * or both not (`Q3 2024`, `3Q24`).
  */
 export function consecutiveQuarters(prior: string, current: string) {
   const [a, b] = [writtenPeriodName(prior), writtenPeriodName(current)];
   const previous = quarterIndex(a);
   const next = quarterIndex(b);
   const calendar = /^\d{4}-Q[1-4]$/i;
-  return previous !== null && next === previous + 1 && calendar.test(a) === calendar.test(b);
+  const fiscal = /\bFY/i;
+  return (
+    previous !== null &&
+    next === previous + 1 &&
+    calendar.test(a) === calendar.test(b) &&
+    fiscal.test(a) === fiscal.test(b)
+  );
 }
 
 /** A comparison label reads the written periods, never their compact display strings. */
