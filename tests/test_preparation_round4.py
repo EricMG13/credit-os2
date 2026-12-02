@@ -116,4 +116,4 @@ def test_invalid_utf8_is_a_value_error_without_a_path():
     with pytest.raises(ValueError, match="could not be parsed") as caught:
         xlsx_content(out.getvalue())
     assert not isinstance(caught.value, ET.ParseError)
-    assert caught.value.__cause__ is None
+    assert isinstance(caught.value.__cause__, ET.ParseError)
