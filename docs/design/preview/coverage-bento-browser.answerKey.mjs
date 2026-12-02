@@ -474,7 +474,7 @@ async function checkWidth(browser, width) {
     // rest, the Scatter plot is not squashed by its 240 px hint column (H1: ScatterView.tsx grid
     // `grid-cols-[minmax(0,1fr)_240px]` left the plot ~40 px wide at 1440), and no text in the
     // Scatter or Trend card is cut off (H2: `.cs-cov-multiples` clipped the figures to "1.2" at 1024).
-    await item(width, "8", async () => {
+    const checkSideCards = async (id) => {
       await load(page);
       await page.waitForTimeout(300);
       const scatter = page.locator('section[aria-label="Scatter against DM"]');
@@ -484,7 +484,7 @@ async function checkWidth(browser, width) {
       if (w < 200)
         fail(
           width,
-          "8",
+          id,
           `(a) the Scatter plot svg is ${String(w)} px wide, under 200`,
         );
       const ticks = await scatter
@@ -496,13 +496,13 @@ async function checkWidth(browser, width) {
           }),
         );
       if (ticks.length < 2)
-        fail(width, "8", `(b) found ${String(ticks.length)} x tick labels`);
+        fail(width, id, `(b) found ${String(ticks.length)} x tick labels`);
       ticks.sort((p, q) => p.l - q.l);
       for (let i = 1; i < ticks.length; i += 1)
         if (ticks[i].l < ticks[i - 1].r)
           fail(
             width,
-            "8",
+            id,
             `(b) x tick "${ticks[i - 1].t}" (right ${String(ticks[i - 1].r)}) overlaps "${ticks[i].t}" (left ${String(ticks[i].l)})`,
           );
       for (const name of ["Scatter against DM", "Trend"]) {
@@ -563,8 +563,27 @@ async function checkWidth(browser, width) {
             }
             return out;
           });
-        for (const message of bad)
-          fail(width, "8", `(c) "${name}": ${message}`);
+        for (const message of bad) fail(width, id, `(c) "${name}": ${message}`);
+      }
+    };
+    await item(width, "8", () => checkSideCards("8"));
+    // Item 8p (S6-B7-K2; B7 re-review M-1): the same checks with the navigation rail pinned open,
+    // which narrows the content column (at 1024 the x tick labels overlapped by ~1.5 px). The
+    // pointer is moved off the rail so a hover cannot change its state; the rail is unpinned after.
+    await item(width, "8p", async () => {
+      await load(page);
+      const pin = page.getByRole("button", { name: "Pin navigation" });
+      await pin.click();
+      try {
+        if ((await pin.getAttribute("aria-pressed")) !== "true")
+          fail(width, "8p", "the rail did not pin");
+        await page.mouse.move(700, 500);
+        await page.waitForTimeout(500);
+        await checkSideCards("8p");
+      } finally {
+        if ((await pin.getAttribute("aria-pressed")) === "true")
+          await pin.click();
+        await page.mouse.move(700, 500);
       }
     });
     // Item 9 (S6-B7-K; ruling C-S6-B7): the Issuers card's scroll box ("Coverage grid") fills the
