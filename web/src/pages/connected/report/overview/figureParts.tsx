@@ -36,7 +36,7 @@ const SWATCH = {
   secondaryOpen: "border-[1.5px] border-dashed border-chart-2 bg-surface-card",
   prior: "bg-chart-3",
   signal: "bg-warning-mark",
-  gap: "gap-hatch border border-dashed border-border-gap",
+  gap: "rounded-full bg-pastel-red-ink",
   /** After the axis break on the maturity wall: the amber, hatched by the caller's `style`. */
   amountUndated: "border border-scale-amount-edge bg-scale-amount-2",
 } as const;
@@ -56,7 +56,12 @@ export function Key({
     <span className="flex items-center gap-1.5 text-caption font-normal text-text-secondary">
       <span
         aria-hidden="true"
-        className={cx("size-2.5 flex-none rounded-[2px]", SWATCH[tone])}
+        data-bullet={tone === "gap" ? "" : undefined}
+        className={cx(
+          "flex-none",
+          tone === "gap" ? "size-2" : "size-2.5 rounded-[2px]",
+          SWATCH[tone],
+        )}
         style={style}
       />
       {children}

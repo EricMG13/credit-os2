@@ -468,7 +468,8 @@ it("gives each decision that is not shown one gap line and the way to its module
     "Decisions",
   );
   const reason = within(decisions).getByText(/does not show a bottom line for the Committee/);
-  expect(reason.closest("p")?.querySelector(".gap-hatch")).not.toBeNull();
+  // G-18: the grey square became a bullet
+  expect(reason.closest("p")?.querySelector("[data-bullet]")).not.toBeNull();
   expect(decisions).not.toHaveTextContent("Add one percent");
   expect(within(decisions).getByRole("link", { name: "Open Committee decision" })).toHaveAttribute(
     "href",
