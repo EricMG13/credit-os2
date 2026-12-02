@@ -124,3 +124,17 @@ def test_the_old_desk_snapshot_holds_no_stored_figis() -> None:
     assert dict(snapshot.bound) == {}
     assert bound_figis(snapshot, IDENTITIES) == {}
     assert cm.issuer_sectors(snapshot, IDENTITIES)["id:northbridge"]["reason"] == "no RV book read"
+
+
+@pytest.mark.parametrize("cell", [Decimal("12.5"), date(2027, 11, 7)])
+def test_a_rating_cell_that_is_not_text_supplies_no_index_rating(cell: object) -> None:
+    # Like `_row_ratings`, a number or a date in the Rating cell supplies nothing, so the
+    # other row's text stands alone.
+    from deploy_workflow.rv_book import RvRow
+
+    rows = (
+        RvRow("telecoms", 2, {"Rating": RvValue(cell)}),  # type: ignore[arg-type]
+        RvRow("telecoms", 3, {"Rating": RvValue("Ba3 / BB-")}),
+    )
+    assert [cm._supplied_rating(row) for row in rows] == [None, "Ba3 / BB-"]
+    assert cm._index_rating(type("M", (), {"rows": rows})()) == {"indexRating": "Ba3 / BB-"}  # type: ignore[arg-type]

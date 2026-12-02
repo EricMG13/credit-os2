@@ -390,6 +390,42 @@ def _sectors(
     }
 
 
+RATINGS_DIFFER = "instruments rated differently"
+
+
+def _supplied_rating(row: RvRow) -> str | None:
+    """The trimmed Rating text a row supplies, else None. As in `_row_ratings`, a cell that is not
+    text (a number or a date), a blank or all-spaces cell and an error token supply nothing."""
+    cell = row.values.get("Rating")
+    if cell is None or not isinstance(cell.value, str):
+        return None
+    text = cell.value.strip()
+    return None if _is_error_half(text) else text
+
+
+def issuer_index_ratings(
+    snapshot: Snapshot | None, identities: Sequence[MarketIssuer]
+) -> dict[str, dict[str, str]]:
+    """One entry per identity key, the keys of `issuer_sectors`, from the same single match:
+    `{"indexRating": text}` when every matched row that supplies a Rating text gives the same text
+    (compared after trimming, case-sensitive; the first row's in book order), `{"ratingReason":
+    "instruments rated differently"}` when they differ, else `{}` (no text, unmatched issuer, no
+    desk, no book read). No composite and no scale mapping; nothing is written."""
+    found = None if snapshot is None else _match(snapshot, identities)
+    if found is None:
+        return {issuer.key: {} for issuer in rv_issuers(identities)}
+    return {key: _index_rating(match) for key, match in found.issuers.items()}
+
+
+def _index_rating(match: IssuerMatch) -> dict[str, str]:
+    texts = [text for row in match.rows if (text := _supplied_rating(row)) is not None]
+    if not texts:
+        return {}
+    if any(text != texts[0] for text in texts):
+        return {"ratingReason": RATINGS_DIFFER}
+    return {"indexRating": texts[0]}
+
+
 def _block(block: Block) -> dict[str, Any]:
     return {
         "tab": block.tab,
