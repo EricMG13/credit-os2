@@ -1,0 +1,19 @@
+"""cp1d.parse_bridge (cp1d.py:524-532) documents 'An amount is a decimal of at most 38 digits'; the
+answer key row T245 (F22) expects a 38-digit amount parsed exactly. The code refuses any amount that
+is not a financial_contracts.Number (28 digits, 10 places, < 1e18) via _bridge_amount/_is_number,
+so a 28-digit integer, a 38-digit integer and a 1.11111111111 (11 places) all return None
+('Bridge table not found'). Oracle: answer key T245 / the function's own docstring
+(internal inconsistency; code-only). Fail-closed, so no wrong figure is produced."""
+import sys
+from deploy_workflow.owners import cp1d
+
+b = cp1d.DEFAULT_BASIS.bridge_basis_line
+bad = []
+for amount in ("1" * 28, "1" * 38, "1." + "1" * 11):
+    page = f"{b}; USD; amounts in millions\nItem  Type  Status  Amount\nA  Saving  Proposed  {amount}"
+    got = cp1d.parse_bridge([page])
+    print(f"{len(amount.replace('.', ''))} digits: {'None' if got is None else got.items[0].amount}")
+    if got is None:
+        bad.append(amount)
+print("expected per docstring/T245: 28- and 38-digit amounts parsed exactly (39 refused)")
+sys.exit(1 if bad else 0)
