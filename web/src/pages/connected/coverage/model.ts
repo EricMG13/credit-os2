@@ -4,7 +4,6 @@ import { displayNumber, fractionUnit } from "@/utils/displayNumber";
 import { moneyCode } from "@/utils/moneyNotation";
 import { periodLabel } from "@/utils/periodLabel";
 import { moduleName } from "../api";
-import type { DeltaBadgeProps } from "@/components/kit/DeltaBadge";
 import {
   factsOf,
   latestRun,
@@ -744,15 +743,6 @@ const TONE_KEY: Readonly<Record<string, string>> = {
 export function deltaTone(field: string, delta: Delta): ReturnType<typeof tone> {
   const key = Object.hasOwn(TONE_KEY, field) ? (TONE_KEY[field] ?? "none") : "none";
   return tone(key, delta.change, delta.current, delta.before);
-}
-
-/** What `DeltaBadge` draws for a Δ column's cell (G-7): the `changeText` text, the arrow's sign, `tone()`'s tone, the sentence read aloud. */
-export function deltaBadgeOf(field: string, delta: Delta): DeltaBadgeProps {
-  const badgeTone = deltaTone(field, delta);
-  const words = delta.text.replace(/^[+–−-]/u, "").replace(/\bYoY$/u, "year on year");
-  const lead = delta.sign === 0 ? "was unchanged, " : delta.sign === 1 ? "rose " : "fell ";
-  const word = badgeTone === "better" || badgeTone === "worse" ? `, ${badgeTone}` : "";
-  return { text: delta.text, sign: delta.sign, tone: badgeTone, label: `${lead}${words}${word}` };
 }
 
 type Range = { min: string; max: string; unit?: string };

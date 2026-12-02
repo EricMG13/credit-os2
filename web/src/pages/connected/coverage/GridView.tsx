@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { ChevronRight } from "@untitledui/icons";
 import { DataTable, type DataTableColumn } from "@/components/application/table/data-table";
 import { DeltaBadge } from "@/components/kit/DeltaBadge";
+import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import { MissingValue } from "@/components/gap/MissingValue";
 import { displayNumber } from "@/utils/displayNumber";
 import { compareDecimal, readDecimal } from "@/utils/decimalText";
@@ -11,7 +12,7 @@ import {
   agencyOf,
   columnLabel,
   columnStats,
-  deltaBadgeOf,
+  deltaTone,
   dmMark,
   LIQUIDITY,
   missingWhy,
@@ -178,7 +179,13 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
       if (!found) return "–";
       return (
         <span className="inline-flex items-center justify-end gap-1.5" title={found.computedFrom}>
-          <DeltaBadge {...deltaBadgeOf(column.delta, found)} />
+          <DeltaBadge
+            {...deltaBadgeProps({
+              text: found.text,
+              sign: found.sign,
+              tone: deltaTone(column.delta, found),
+            })}
+          />
           <sup className="cs-cov-c">
             c<span className="sr-only"> {found.computedFrom}</span>
           </sup>

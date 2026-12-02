@@ -2,13 +2,14 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { GridView, type Sort } from "./GridView";
 import {
   allColumns,
-  deltaBadgeOf,
+  deltaTone,
   deltaOf,
   groupOf,
   rowsOf,
   type Column,
   type Reply,
 } from "./model";
+import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import { build, CASH, fact, NET, REVENUE } from "./replyFixture";
 
 afterEach(cleanup);
@@ -37,7 +38,7 @@ function draw(data: Reply, ids: readonly string[], sort: Sort = null) {
   return { onSort };
 }
 
-describe("deltaBadgeOf", () => {
+describe("the grid badge (deltaBadgeProps with deltaTone)", () => {
   const delta = (field: string, label: string, unit: string, prior: string, now: string) => {
     const data = build(
       ["a"],
@@ -50,8 +51,11 @@ describe("deltaBadgeOf", () => {
     return found;
   };
 
+  const badgeOf = (field: string, found: ReturnType<typeof delta>) =>
+    deltaBadgeProps({ text: found.text, sign: found.sign, tone: deltaTone(field, found) });
+
   it("words a fall in net leverage as better, with the dash form of the text", () => {
-    const props = deltaBadgeOf(NET, delta(NET, "net leverage", "x", "3.00", "2.25"));
+    const props = badgeOf(NET, delta(NET, "net leverage", "x", "3.00", "2.25"));
     expect(props).toEqual({
       text: "–0.75x YoY",
       sign: -1,
@@ -61,7 +65,7 @@ describe("deltaBadgeOf", () => {
   });
 
   it("words a change of nothing as unchanged and flat, with no amount", () => {
-    const props = deltaBadgeOf(NET, delta(NET, "net leverage", "x", "3.00", "3.00"));
+    const props = badgeOf(NET, delta(NET, "net leverage", "x", "3.00", "3.00"));
     expect(props.sign).toBe(0);
     expect(props.tone).toBe("flat");
     expect(props.label).toBe("was unchanged, 0.00x year on year");
@@ -73,7 +77,7 @@ describe("deltaBadgeOf", () => {
   });
 
   it("gives a field tone() does not know the grey tone and no judging word", () => {
-    const props = deltaBadgeOf(
+    const props = badgeOf(
       "cp-1/coverage-data/unknown",
       delta(REVENUE, "revenue", "US$m", "100", "120"),
     );
