@@ -199,6 +199,15 @@ describe("the clearance decision's count clauses", () => {
     expect(withoutCounts(s)).toBe(s);
     expect(withoutCounts("Critical Issues: 1. 2025 review.")).toBe("2025 review.");
   });
+  it("keeps a bracketed count that runs on into a sentence whole (S3-L3c-1)", () => {
+    for (const s of [
+      "(Material: 2) remain open in the covenant test.",
+      "(Material Issues: 2), of which one is the leverage covenant at 6.5x.",
+      "(Critical: 1).5x cover.",
+    ]) {
+      expect(withoutCounts(s)).toBe(s);
+    }
+  });
   it("removes no digit outside a count clause (S3-L3c-1)", () => {
     const rest = "Cover 3.1x, 2025 notes (4 of 5); Committee Use: Blocked.";
     for (const s of [
