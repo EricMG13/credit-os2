@@ -32,11 +32,6 @@ function serve(body: Data, screens: unknown = null) {
 
 // G-24: every card is on one page and the Trend card links each issuer too, so a row is asked of the grid.
 const gridRegion = () => within(screen.getByRole("region", { name: "Coverage grid" }));
-// G-24: a grid with nobody in it draws no region, so "no link in the grid" is asked of the region if it is there.
-const gridLinks = (name: string) => {
-  const grid = screen.queryByRole("region", { name: "Coverage grid" });
-  return grid ? within(grid).queryAllByRole("link", { name }) : [];
-};
 const rowOf = async (name: string) => {
   await screen.findByRole("region", { name: "Coverage grid" });
   return (await gridRegion().findByRole("link", { name })).closest("tr") as HTMLElement;
@@ -740,7 +735,8 @@ describe("R16-38: the 3Y DM mark is placed over every matched instrument", () =>
       target: { value: "Issuer AMC" },
     });
     await waitFor(() => {
-      expect(gridLinks("Issuer AAP")).toHaveLength(0);
+      // negative checks stay page-wide: an issuer filtered out must appear nowhere, Trend card included (G-24)
+      expect(screen.queryByRole("link", { name: "Issuer AAP" })).toBeNull();
     });
     const amc = await rowOf("Issuer AMC");
     expect(markOf(amc)).toBe(MARK_TITLE("0bps"));

@@ -209,11 +209,6 @@ afterEach(() => {
 
 // G-24: every card is on one page and the Trend card links each issuer too, so a row is asked of the grid.
 const gridRegion = () => within(screen.getByRole("region", { name: "Coverage grid" }));
-// G-24: a grid with nobody in it draws no region, so "no link in the grid" is asked of the region if it is there.
-const gridLinks = (name: string) => {
-  const grid = screen.queryByRole("region", { name: "Coverage grid" });
-  return grid ? within(grid).queryAllByRole("link", { name }) : [];
-};
 const rowOf = async (name: string) => {
   await screen.findByRole("region", { name: "Coverage grid" });
   return (await gridRegion().findByRole("link", { name })).closest("tr") as HTMLElement;
@@ -372,7 +367,8 @@ it("opens on the reply's group, shows its label and note, and names nobody left 
   expect(screen.getByText("ends Jul-24 to Sep-24")).toBeTruthy();
   expect(screen.queryByText(/Issuer Z/)).toBeNull();
   expect(document.body.textContent).not.toMatch(/left out|end date not stated/i);
-  expect(gridLinks("Issuer B")).toHaveLength(0);
+  // negative checks stay page-wide: an issuer filtered out must appear nowhere, Trend card included (G-24)
+  expect(screen.queryByRole("link", { name: "Issuer B" })).toBeNull();
   // O-32: the one issuer with no end date is named only on request.
   const noEnd = screen.getByRole("button", { name: "1 with no end date" });
   act(() => {
