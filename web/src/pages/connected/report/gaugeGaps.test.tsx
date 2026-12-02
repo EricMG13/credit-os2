@@ -1,38 +1,11 @@
 // G-5 / §1.9.6 rule 3: a gauge with no figure draws no tile; it is counted on the module's source
 // icon and listed in Evidence > What's missing, with the reason as written.
-import { cleanup, configure, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { ConnectedApp } from "../ConnectedApp";
-import type { Snapshot } from "../publishedReport";
+import { cleanup, configure, fireEvent, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { gaugeCharts, northbridge, openSnapshot } from "./fixtures/headlineFigures";
 
 configure({ asyncUtilTimeout: 5000 });
 const READER = { timeout: 30000 };
-const SHA = "e".repeat(64);
-const EVIDENCE = {
-  sources: [],
-  unused: [],
-  unrecorded: [],
-  noSourcesModules: [],
-  handoffs: [],
-  zip: null,
-  downloads: [],
-  record: { hashes: [], instructions: [], calls: [], cap: null },
-};
-
-const chart = (title: string, line: number, headers: string[], rows: [number, ...string[]][]) => ({
-  heading: `Chart data: ${title}`,
-  level: 3,
-  line,
-  blocks: [
-    {
-      type: "table",
-      line: line + 2,
-      headers: ["Period", ...headers, "Reporting unit", "Basis and limitation"],
-      rows: rows.map(([at, ...cells]) => ({ line: at, cells })),
-    },
-  ],
-});
-
 const periodTable = {
   heading: "Period table",
   level: 3,
@@ -71,81 +44,14 @@ type Variant = {
 };
 
 function snapshot({ periods = ["FY2023", "FY2024"], cash = "275", coverage: typed }: Variant = {}) {
-  const id = "northbridge-2026/outputs/CP-1.md";
-  return {
-    catalogue: { real: [] },
-    workspace: {
-      runs: {
-        north: {
-          folder: "northbridge-2026",
-          issuer: "Northbridge",
-          issuerKey: "northbridge-2026",
-          title: "Full credit assessment",
-          period: "FY2024",
-          asOf: "2025-03-31",
-          pathway: "credit_snapshot",
-          modules: { "CP-1": { outputs: [id], default: id } },
-          changes: { first_run: true },
-          evidence: EVIDENCE,
-        },
-      },
-      outputs: {
-        [id]: {
-          id,
-          run: "north",
-          module: "CP-1",
-          label: "Financial foundation",
-          href: id,
-          sha256: SHA,
-          state: { established: true, declared: null },
-        },
-      },
-      handoffs: {
-        [SHA]: [
-          periodTable,
-          chart(
-            "leverage",
-            20,
-            ["Total debt / EBITDA", "Net debt / EBITDA"],
-            [
-              [24, periods[0], "3.75", "3.00", "x", "Synthetic."],
-              [25, periods[1], "2.80", "2.25", "x", "Synthetic."],
-            ],
-          ),
-          chart(
-            "interest cover",
-            30,
-            ["EBITDA / cash interest"],
-            [
-              [34, periods[0], "3.20", "x", "Synthetic."],
-              [35, periods[1], "4.00", "x", "Synthetic."],
-            ],
-          ),
-          chart(
-            "liquidity",
-            40,
-            ["Cash"],
-            [
-              [44, periods[0], "300", "US$m", "Synthetic."],
-              [45, periods[1], cash, "US$m", "Synthetic."],
-            ],
-          ),
-          ...(typed ? [coverage(typed)] : []),
-        ],
-      },
-      models: [],
-    },
-    chips: {},
-  } as unknown as Snapshot;
+  return northbridge(
+    [],
+    [periodTable, ...gaugeCharts(periods, cash), ...(typed ? [coverage(typed)] : [])],
+  );
 }
 
 function open(hash: string, variant?: Variant) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(() => Promise.resolve(Response.json(snapshot(variant)))),
-  );
-  window.history.replaceState(null, "", `/report/northbridge-2026#${hash}`);
-  render(<ConnectedApp path="/report/northbridge-2026" mode="synthetic" />);
+  openSnapshot(snapshot(variant), hash);
 }
 
 afterEach(() => {
