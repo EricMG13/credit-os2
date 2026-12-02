@@ -4,7 +4,16 @@ import { orderPeriods } from "@/utils/periodOrder";
 import { Button } from "@/components/base/buttons/button";
 import { InlineLimitation } from "@/clean-sheet/Limitations";
 import { ArrowRight } from "@untitledui/icons";
-import { cloneElement, isValidElement, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  cloneElement,
+  isValidElement,
+  useMemo,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
+import type { PeriodKind } from "@/components/kit/PeriodChips";
+import { periodKinds } from "@/utils/periodKinds";
 import { moduleName } from "../api";
 import { asOfDate } from "../runFigures";
 import { field, label } from "../layout";
@@ -39,6 +48,7 @@ import {
 } from "./ForecastRecord";
 import {
   caseYears,
+  modelOfKind,
   modelPeriods,
   cellsOf,
   cites,
@@ -805,25 +815,38 @@ export function ForwardForecast({
     (model) => forecastHandoff(model, view.entries, run.folder) === entry,
   );
   const [index, setIndex] = useState(0);
+  const [chosenKind, setChosenKind] = useState<PeriodKind | null>(null);
   const published = ownModels[index] ?? ownModels[0];
   const retained = view.previewForecast;
   const replay =
     !published && retained?.handoff === entry && retained.forecastDigest === entry.output.sha256
       ? retained
       : undefined;
-  const model = published ?? (replay && { cashflow: replay.cashflow, runFolder: run.folder });
+  const whole = useMemo(
+    () => published ?? (replay && { cashflow: replay.cashflow, runFolder: run.folder }),
+    [published, replay, run.folder],
+  );
   const input = forecastInput(entry);
+  // G-28: the kinds the model's forecast columns hold; the chosen one restricts the columns every
+  // tile below reads (nothing is computed: the other kinds' columns are left out).
+  const periods = whole ? modelPeriods(whole) : input ? inputPeriods(input.value) : [];
+  const kinds = periodKinds(periods);
+  const kind = chosenKind !== null && kinds.includes(chosenKind) ? chosenKind : (kinds[0] ?? null);
+  const several = kinds.length > 1;
+  const model = useMemo(
+    () => (whole && kind !== null && several ? modelOfKind(whole, kind) : whole),
+    [whole, kind, several],
+  );
   const { cases, current, reading, setChosenCase } = useForecastCases(model, input);
   const evidenceHref = evidencePath(run.folder, entry, input?.line);
   const href = (line: number) => evidencePath(run.folder, entry, line);
   const units = model ? modelUnits(model, input, view) : "";
   const source = forecastSources(model, input, href, reading.selectedCase, units);
-  const periods = model ? modelPeriods(model) : input ? inputPeriods(input.value) : [];
   return (
     <Bento>
-      {(cases.length > 1 || ownModels.length > 1 || replay || periods.length > 0) && (
+      {(cases.length > 1 || ownModels.length > 1 || replay || kinds.length > 0) && (
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 lg:col-span-12">
-          <PeriodControl periods={periods} />
+          <PeriodControl periods={periods} value={kind} onChange={setChosenKind} />
           {replay && (
             <div className="flex items-center gap-2">
               <span className="text-small text-text-secondary">Test preview calculation</span>

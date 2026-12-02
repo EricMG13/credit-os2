@@ -3,7 +3,6 @@ import type { PeriodKind } from "@/components/kit/PeriodChips";
 import { periodKinds } from "@/utils/periodKinds";
 import type { OutputEntry, Table } from "../../../publishedReport";
 import { PeriodControl } from "../../PeriodControl";
-import { GapNote } from "../../overview/Tile";
 import type { LeadProps, ModuleSlotContent } from "../types";
 import { statedPeriods } from "./foundationData";
 
@@ -94,32 +93,46 @@ export function entryOfKind(entry: OutputEntry, kind: PeriodKind): OutputEntry {
   return view;
 }
 
-const WORDS: Record<PeriodKind, string> = {
-  FY: "fiscal-year",
-  LTM: "last-twelve-months",
-  Quarter: "quarterly",
-};
+type Read = (lead: LeadProps) => ModuleSlotContent | null;
 
-function Followed({
-  lead,
-  read,
-}: {
-  lead: LeadProps;
-  read: (lead: LeadProps) => ModuleSlotContent | null;
-}) {
+/** What a following slot's content was read from, to tell whether the chip now leaves it empty. */
+const followed = new WeakMap<
+  ModuleSlotContent,
+  { lead: LeadProps; read: Read; empty: Map<PeriodKind, boolean> }
+>();
+
+function Followed({ lead, read }: { lead: LeadProps; read: Read }) {
   const kind = useSelectedKind(lead.entry);
-  if (kind === null) return read(lead)?.content ?? null;
-  const filled = read({ ...lead, entry: entryOfKind(lead.entry, kind) });
-  // The empty rule: a card the module states no figure of this kind for says so, in its place.
-  return (
-    filled?.content ?? (
-      <GapNote>{`This module states no ${WORDS[kind]} figures for this card.`}</GapNote>
-    )
+  const shown = kind === null ? lead : { ...lead, entry: entryOfKind(lead.entry, kind) };
+  return read(shown)?.content ?? null;
+}
+
+/**
+ * Whether the chip leaves this slot with no figures: then the card is not drawn at all (§1.9.6).
+ * A filter result, not a handoff gap: the source icon does not count it.
+ */
+export function useFilteredOut(filled: ModuleSlotContent | null): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => filteredOut(filled),
+    () => filteredOut(filled),
   );
 }
 
+function filteredOut(filled: ModuleSlotContent | null): boolean {
+  const slot = filled ? followed.get(filled) : undefined;
+  if (!slot) return false;
+  const kind = selectedKind(slot.lead.entry);
+  if (kind === null) return false;
+  const known = slot.empty.get(kind);
+  if (known !== undefined) return known;
+  const none = slot.read({ ...slot.lead, entry: entryOfKind(slot.lead.entry, kind) }) === null;
+  slot.empty.set(kind, none);
+  return none;
+}
+
 /** A slot reader whose card follows the page's chip (G-28); drawn when any kind it holds has figures. */
-export function followingKind(read: (lead: LeadProps) => ModuleSlotContent | null) {
+export function followingKind(read: Read) {
   return (lead: LeadProps): ModuleSlotContent | null => {
     const kinds = heldKinds(lead.entry);
     const first =
@@ -128,7 +141,10 @@ export function followingKind(read: (lead: LeadProps) => ModuleSlotContent | nul
         : kinds
             .map((kind) => read({ ...lead, entry: entryOfKind(lead.entry, kind) }))
             .find((filled) => filled !== null);
-    return first ? { ...first, content: <Followed lead={lead} read={read} /> } : null;
+    if (!first) return null;
+    const filled = { ...first, content: <Followed lead={lead} read={read} /> };
+    followed.set(filled, { lead, read, empty: new Map() });
+    return filled;
   };
 }
 
@@ -142,7 +158,6 @@ export function FoundationPeriods({ lead }: { lead: LeadProps }) {
       onChange={(next) => {
         chooseKind(lead.entry, next);
       }}
-      comparator
     />
   );
 }

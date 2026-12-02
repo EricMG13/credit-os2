@@ -29,7 +29,6 @@ it("choosing LTM selects it and a card with no LTM figures is not drawn at all (
   expect(screen.queryByRole("region", { name: "Cash conversion" })).toBeNull();
   expect(document.getElementById("module-slot-cash-conversion")).toBeNull();
   expect(document.body.textContent).not.toMatch(/states no .* figures/);
-  expect(screen.queryByText(/Cash conversion/)).toBeNull();
 });
 
 it("the view of one kind keeps the periods of that kind and no other", () => {

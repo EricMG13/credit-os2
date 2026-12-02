@@ -161,7 +161,7 @@ export const foundationSlots: readonly ModuleSlot[] = [
   },
   {
     ...slotCaption("debt-stack", "Capital structure", "chart"),
-    read: followingKind((lead) => {
+    read: (lead) => {
       const data = debtStack(lead.entry);
       return data && capitalLadder(lead.view)
         ? {
@@ -169,7 +169,7 @@ export const foundationSlots: readonly ModuleSlot[] = [
             content: <CapitalLadder lead={lead} />,
           }
         : null;
-    }),
+    },
   },
   {
     ...slotCaption("maturities", "Debt maturities", "chart"),

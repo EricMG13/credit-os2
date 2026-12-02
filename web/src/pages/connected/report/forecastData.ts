@@ -16,7 +16,9 @@ import {
   EVIDENCE_AMOUNT,
   EVIDENCE_REASON,
 } from "../visuals/drawnQualifications";
-import { amount, record, word } from "../visuals/visualData";
+import { amount, items, record, word } from "../visuals/visualData";
+import type { PeriodKind } from "@/components/kit/PeriodChips";
+import { periodKinds } from "@/utils/periodKinds";
 import {
   blocked,
   containsReference,
@@ -284,6 +286,34 @@ export function modelPeriods(model: unknown): { label: string }[] {
     grid.columns.filter((column) => isForecastPeriod(column.label)).map(({ label }) => label),
   );
   return [...new Set(labels)].map((label) => ({ label }));
+}
+
+/**
+ * The model with only the columns of one period kind (G-28), in its main grid and its `other`
+ * grid: a column goes with its cell in every row. A column no kind reads stays. Nothing is
+ * computed.
+ */
+export function modelOfKind<T>(model: T, kind: PeriodKind): T {
+  const restrict = (raw: Record<string, unknown>) => {
+    const columns = items(raw.columns);
+    const keep = columns.map((column) => {
+      const [own] = periodKinds([{ label: word(record(column).label) }]);
+      return own === undefined || own === kind;
+    });
+    const only = (list: unknown[]) => list.filter((_, at) => keep[at]);
+    return {
+      ...raw,
+      columns: only(columns),
+      rows: items(raw.rows).map((row) => ({
+        ...record(row),
+        cells: only(items(record(row).cells)),
+      })),
+    };
+  };
+  const source = record(model);
+  const cashflow = record(source.cashflow);
+  const other = cashflow.other === undefined ? {} : { other: restrict(record(cashflow.other)) };
+  return { ...source, cashflow: { ...restrict(cashflow), ...other } } as T;
 }
 
 /** The model's cases from its forecast columns, named once, base first. */
