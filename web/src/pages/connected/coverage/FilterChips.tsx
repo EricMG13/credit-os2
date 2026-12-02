@@ -25,10 +25,13 @@ const BASES: readonly { value: RatingBasis; label: string }[] = [
   { value: "fitch", label: "Fitch" },
 ];
 const TENORS = ["under 3 years", TENOR_3Y, "over 5 years"] as const;
+/** The RV book writes no spread (C-S4-T5b-L3), so the "3Y spread" range keeps no issuer and cannot be typed. */
+const SPREAD_KEY = "spread";
+const NO_SPREAD = "The RV book has no spread; use 3Y DM.";
 /** Each range's key, the chip's kind and the editor's base name; the unit is added from the group's figures (R16-10). */
 const RANGES = [
   ["dm", "3Y DM", "3Y DM"],
-  ["spread", "3Y spread", "3Y spread"],
+  [SPREAD_KEY, "3Y spread", "3Y spread"],
   ["yield", "3Y yield", "3Y yield"],
   [F_NET, "Net leverage", "Net leverage"],
   [F_COVER, "Interest cover", "Interest cover"],
@@ -60,6 +63,8 @@ type Kind = {
   /** Drawn although it filters nothing. */
   offered: boolean;
   editor: React.ReactNode;
+  /** Words drawn beside the chip while it filters. */
+  note?: string;
 };
 
 const toggle = (list: readonly string[], value: string) =>
@@ -120,10 +125,13 @@ function RangeEditor({
   name,
   range,
   onBound,
+  disabledNote,
 }: {
   name: string;
   range: Filters["ranges"][string] | undefined;
   onBound: (side: "min" | "max", value: string) => void;
+  /** When set, no bound can be typed and these words are drawn once instead. */
+  disabledNote?: string;
 }) {
   const problem = [range?.min, range?.max].some((bound) => boundProblem(bound ?? "") !== null);
   return (
@@ -137,6 +145,7 @@ function RangeEditor({
             placeholder={side}
             aria-invalid={boundProblem(range?.[side] ?? "") !== null}
             value={range?.[side] ?? ""}
+            disabled={disabledNote !== undefined}
             className="min-h-8 w-28 rounded-ds-xs border border-border-hairline bg-surface-card px-2 text-small"
             onChange={(event) => {
               onBound(side, event.target.value);
@@ -149,7 +158,9 @@ function RangeEditor({
           not a number
         </span>
       )}
-      <p className="text-text-small-strong">An issuer with no figure is not in a range.</p>
+      <p className="text-text-small-strong">
+        {disabledNote ?? "An issuer with no figure is not in a range."}
+      </p>
     </>
   );
 }
@@ -173,7 +184,7 @@ function rangeKinds({ data, rows, filters, onChange }: Props): Kind[] {
       const now = filters.ranges[key] ?? { min: "", max: "" };
       // A money or percent range records the unit its bounds were typed in (R16-10).
       const saved =
-        key === "dm" || key === "spread" || key === "yield"
+        key === "dm" || key === SPREAD_KEY || key === "yield"
           ? undefined
           : savedRangeUnit(rangeUnit(data, rows, key));
       onChange({
@@ -191,7 +202,15 @@ function rangeKinds({ data, rows, filters, onChange }: Props): Kind[] {
         ranges: Object.fromEntries(Object.entries(current.ranges).filter(([id]) => id !== key)),
       }),
       offered: true,
-      editor: <RangeEditor name={name} range={filters.ranges[key]} onBound={onBound} />,
+      editor: (
+        <RangeEditor
+          name={name}
+          range={filters.ranges[key]}
+          onBound={onBound}
+          disabledNote={key === SPREAD_KEY ? NO_SPREAD : undefined}
+        />
+      ),
+      note: key === SPREAD_KEY ? NO_SPREAD : undefined,
     };
   });
 }
@@ -416,6 +435,9 @@ export function FilterChips(props: Props) {
               >
                 {item.kind}
               </RemovableChip>
+            )}
+            {item.summary !== "" && item.note && (
+              <span className="text-small text-text-small-strong">{item.note}</span>
             )}
           </span>
         ))}
