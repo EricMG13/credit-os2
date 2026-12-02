@@ -1,0 +1,22 @@
+"""P13 q1host: peers.whole_figure is quadratic in the cited span's length.
+
+_cuts_figure calls _CUT_BEFORE.search(text, 0, start); the pattern ends in `$`, so every call
+scans the whole prefix text[0:start] (not just the few characters before the quote). A long
+single-line evidence span in which the quote recurs (digits, a CSV line) makes the TDR.6 review
+take hours. Offline, no network, one in-process call of 20,000 characters.
+Exit non-zero while the span takes longer than the budget; 0 once the check is linear.
+"""
+import sys
+import time
+
+from deploy_workflow.research import peers
+
+N = 20_000
+BUDGET_S = 2.0
+span = "1" * N  # one evidence line; the quote "1" is cut by its neighbours at every position
+start = time.perf_counter()
+result = peers.whole_figure("1", span)
+elapsed = time.perf_counter() - start
+print(f"whole_figure('1', '1' * {N}) = {result} in {elapsed:.2f}s")
+print(f"expected: under {BUDGET_S}s (linear in the span; 40,000 chars already takes ~34s)")
+sys.exit(0 if elapsed < BUDGET_S else 1)

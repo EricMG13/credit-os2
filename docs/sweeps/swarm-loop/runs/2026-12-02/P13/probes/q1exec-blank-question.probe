@@ -1,0 +1,32 @@
+"""q1exec: a whitespace-only tailored question text is accepted by the brief checks and locked,
+while the empty string is refused (T041 / F05). Offline, pure. Exit non-zero while the defect exists."""
+import sys
+import tempfile
+from datetime import date
+from pathlib import Path
+
+from deploy_workflow.research.brief import TailoredQuestion, lock_brief
+from deploy_workflow.research.contracts import Anchor, BriefInvalid
+from deploy_workflow.research.steps import DEFAULT_QUESTIONS, BriefQuestion, BriefSubmission, brief_issues
+
+h = "a" * 64
+anchor = Anchor(cp0_sha256=h, cp1_sha256=h)
+defaults = [BriefQuestion(question_id=q, text=f"Default question {q}", kind=k) for q, k in DEFAULT_QUESTIONS]
+blank = BriefQuestion(question_id="custom-blank", text="   \n\t ", kind="custom")
+issues = brief_issues(BriefSubmission(run_id="r1", questions=(*defaults, blank)))
+
+locked_text = None
+try:
+    brief = lock_brief(
+        issuer_id="iss", run_id="r1", as_of=date(2024, 9, 30), cutoff=date(2024, 9, 30),
+        context_questions=[], tailored=[TailoredQuestion("custom-blank", "   \n\t ", "custom")],
+        anchor=anchor, path=Path(tempfile.mkdtemp()) / "brief.json",
+    )
+    locked_text = brief.questions[0].text
+except BriefInvalid as error:
+    locked_text = None
+    print("lock refused:", error)
+
+print("actual: brief_issues =", issues, "; locked text =", repr(locked_text))
+print("expected: brief_issues non-empty (or lock refuses) for a whitespace-only question text")
+sys.exit(0 if (issues or locked_text is None) else 1)
