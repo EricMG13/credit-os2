@@ -277,6 +277,51 @@ export const NOT_DISPLAY: readonly Exemption[] = [
     code: 'raw === "" ? "not stated" : nothing(raw) ? "—" : statusKey(raw) || raw.toLowerCase();',
     reason: "grouping key of a status; never drawn",
   },
+  {
+    file: `${D}publishedReport.ts`,
+    pattern: "hand-written missing marker",
+    code: '? "Not stated"',
+    reason:
+      'the written-value purpose (purpose !== "reader", as :515); Evidence keeps written values (AGENTS.md third exception)',
+  },
+  {
+    file: `${D}report/Downside.tsx`,
+    pattern: "hand-written missing marker",
+    code: ') || "Not stated"',
+    reason: "fallback for a missing case label (words), not a figure; §1.2's '–' is for figures",
+  },
+  {
+    file: `${D}report/leads/read.ts`,
+    pattern: "hand-written missing marker",
+    code: 'event: readerCell(event.event) || "Not stated",',
+    reason: "fallback for a missing event name (words), not a figure",
+  },
+  {
+    file: `${D}report/leads/read.ts`,
+    pattern: "hand-written missing marker",
+    code: 'event: readerCell(cells[event ?? -1] ?? "") || "Not stated",',
+    reason: "fallback for a missing event name (words), not a figure",
+  },
+  {
+    file: `${D}report/leads/shortSnapshotData.ts`,
+    pattern: "ASCII hyphen as a minus",
+    code: "const number = negative && reading.value !== 0 ? `-${reading.text}` : reading.text;",
+    reason:
+      "internal signed number text from an accounting bracket; drawn only through displayNumber (:194) or read with Number()",
+  },
+  {
+    file: `${D}report/overview/read.ts`,
+    pattern: "ASCII hyphen as a minus",
+    code: "if (negative) return { figure: `-${negative}`, accounting: true };",
+    reason: "internal normalized figure; drawn only through displayMinus/withUnit (:138-139)",
+  },
+  {
+    file: `${D}visuals/ForecastTable.tsx`,
+    pattern: "hand-written missing marker",
+    code: 'const NOT_AVAILABLE = "n.a.";',
+    reason:
+      "compares a cell against the module's written 'n.a.' to find an empty row (:80); never drawn",
+  },
 ];
 
 const exempt = (hit: Hit) =>
