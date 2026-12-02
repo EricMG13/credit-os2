@@ -1,0 +1,34 @@
+"""Period chart tables other than revenue/EBITDA and refinancing need are drawn under ONE unit
+(the first valued row's) even when their rows state different units or currencies.
+Oracle: AGENTS.md (preserve units, currency); docs/rulings/2026-11-16-reporting-currency-from-sources.md
+(one money unit per run); the same store refuses mixed units for 'Chart data: revenue and EBITDA'."""
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "src"))
+from deploy_workflow.credit_os import handoff_fields as H, store
+
+HDR2 = "| Period | {c} | Reporting unit | Basis and limitation |\n|---|---|---|---|\n"
+CASES = {
+    "Chart data: liquidity": ("| Period | Cash | Undrawn committed facilities | Reporting unit | Basis and limitation |\n|---|---|---|---|---|\n",
+        ["| FY2023 | 100 | 50 | US$m | Reported. |", "| FY2024 | 120 | 60 | GBPm | Reported. |"]),
+    "Chart data: debt maturities": (HDR2.format(c="Debt maturing"),
+        ["| FY2025 | 100 | US$m | Reported. |", "| FY2026 | 120 | EURm | Reported. |"]),
+    "Chart data: leverage": ("| Period | Total debt / EBITDA | Net debt / EBITDA | Reporting unit | Basis and limitation |\n|---|---|---|---|---|\n",
+        ["| FY2023 | 3.1 | 2.5 | x | Reported. |", "| FY2024 | 3.0 | 2.4 | US$m | Reported. |"]),
+    # control: the store already refuses this one
+    "Chart data: revenue and EBITDA": ("| Period | Revenue | EBITDA | Reporting unit | Basis and limitation |\n|---|---|---|---|---|\n",
+        ["| FY2023 | 100 | 50 | US$m | Reported. |", "| FY2024 | 120 | 60 | GBPm | Reported. |"]),
+}
+bad = []
+for heading, (head, rows) in CASES.items():
+    md = f"## Findings\n\n### {heading}\n\n{head}" + "\n".join(rows) + "\n"
+    fields = H.reader_fields(store.parse_source(md))
+    stated = {r.split("|")[-3].strip() for r in rows}
+    charts = fields["charts"]
+    print(f"{heading}: row units {sorted(stated)} -> charts={[(c['title'], c['unit']) for c in charts]} issue={fields['issue']}")
+    if charts and len(stated) > 1 and charts[0]["unit"] in stated:
+        bad.append(heading)
+print("expected: no chart (or no single unit) when rows state several units; defect on:", bad)
+sys.exit(1 if bad else 0)

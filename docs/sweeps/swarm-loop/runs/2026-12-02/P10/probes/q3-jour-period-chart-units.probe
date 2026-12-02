@@ -1,0 +1,27 @@
+"""F-22 (reader_fields): a Period chart table over money (Chart data: liquidity) must state one money
+unit (US$m or CCCm) as the reporting-currency ruling and the pair/stack tables require; rows in two
+currencies, or a money table stated in `x`, must be named not drawn, not drawn under the first row's unit.
+Offline, no patching. Exit 1 while the defect exists."""
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "src"))
+from deploy_workflow.credit_os import store
+
+HEAD = "| Period | Cash | Undrawn committed facilities | Reporting unit | Basis and limitation |\n| --- | --- | --- | --- | --- |\n"
+CASES = {
+    "two currencies (US$m and GBPm) in one liquidity table": ["| FY2023 | 100 | 50 | US$m | S. |", "| FY2024 | 120 | 40 | GBPm | S. |"],
+    "money table in unit x": ["| FY2023 | 100 | 50 | x | S. |", "| FY2024 | 120 | 40 | x | S. |"],
+}
+bad = []
+for name, rows in CASES.items():
+    text = "## Findings\n\n### Chart data: liquidity\n\n" + HEAD + "\n".join(rows) + "\n"
+    fields = store.reader_fields(store.sections_of(text))
+    drawn = [(c["title"], c["unit"]) for c in fields["charts"]]
+    print(f"{name}: drawn={drawn} issue={fields['issue']!r}")
+    print("  expected: not drawn, issue names the table")
+    if drawn:
+        bad.append(name)
+print("DEFECT" if bad else "OK", bad)
+sys.exit(1 if bad else 0)

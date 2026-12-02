@@ -1,0 +1,26 @@
+"""A signed figure printed with a minus in a CP-1 statement table is shown as missing.
+
+Oracle: the pipeline's own reader of the same handoff tables (owners.cpos_periods._number /
+_negative: "a cell is written negative: with brackets or a minus (ASCII or Unicode)"), and AGENTS.md
+"preserve exact amounts, missing versus zero". cashflow.source_cell reads only brackets, so a printed
+`-1,234` or `−1,234` becomes status `na` ("source cell is not a number") instead of -1234.
+Reached through markdown_tables + table_cell on a table shaped like quarter.md.
+"""
+import sys
+from decimal import Decimal
+from deploy_workflow.credit_os import cashflow as c
+from deploy_workflow.owners import cpos_periods as P
+
+HEAD = "| Label | 2024-01-01–2024-03-31 |\n|---|---|\n"
+bad = 0
+for printed, expected in (("(1,234)", "-1234"), ("-1,234", "-1234"), ("−1,234", "-1234"), ("-5", "-5")):
+    table = c.markdown_tables(HEAD + f"| COST OF SALES | {printed} |\n", "quarter.md")[0]
+    key = ("q", "2024-01-01", "2024-03-31")
+    cell = c.table_cell(table, "COST OF SALES", key)
+    reader = P._number(printed)  # the pipeline's own reading of the same cell text
+    ok = cell["status"] == "value" and Decimal(cell["exact"]) == Decimal(expected)
+    print(f"{printed!r}: cpos_periods reads {reader}; grid cell status={cell['status']} exact={cell['exact']} display={cell['display']!r} reason={cell['reason']!r}")
+    if not ok:
+        bad += 1
+print("defects:", bad, "(expected 0)")
+sys.exit(1 if bad else 0)

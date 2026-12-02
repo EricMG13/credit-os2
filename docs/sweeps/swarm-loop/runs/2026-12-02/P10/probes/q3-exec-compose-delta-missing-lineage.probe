@@ -1,0 +1,75 @@
+"""T-173: compose_delta over a report whose operand lineage lacks a measure must raise OwnerError
+(validation_failed or bad_arguments), not a KeyError. Oracle: answer key T-173 (code-only table text;
+docs/rulings/2026-11-16-earnings-update-cp1a.md). Real-shaped CP-1 view built by hand; no patching."""
+import sys
+from datetime import date
+from decimal import Decimal as D
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "src"))
+from deploy_vii.contracts import Citation, Fact, Module, ModuleView, Run
+from deploy_vii.execution import Attempt
+from deploy_workflow import earnings as E, earnings_workflow as W
+
+SCOPE = "IFRS · consolidated group"
+P = {"q1-2025": ("QUARTER", "2025", "1", "2025-01-01", "2025-03-31"),
+     "q2-2025": ("QUARTER", "2025", "2", "2025-04-01", "2025-06-30")}
+CIT = (Citation(source_id="s1", source_sha256="b" * 64, locator="p1", quote="q"),)
+n = [0]
+
+
+def fid():
+    n[0] += 1
+    return f"f{n[0]}"
+
+
+facts = []
+for pid, (kind, fy, fq, s, e) in P.items():
+    vals = {"period_id": pid, "period_type": kind, "fiscal_year": fy, "fiscal_quarter": fq,
+            "start_date": s, "end_date": e, "currency": "USD", "unit": "MILLIONS",
+            "accounting_basis": "IFRS", "entity_perimeter": "consolidated group"}
+    for f in E._PERIOD_FIELDS:
+        facts.append(Fact(fact_id=fid(), label=f, table_id="T4.14", row_id=pid, field=f,
+                          text=vals[f], status="known", period=pid, basis=SCOPE))
+for m in E._MEASURES:
+    facts.append(Fact(fact_id=fid(), label=m, table_id="T4.10", row_id=m, field="field_1",
+                      text=m, status="known", period="q2-2025", basis=SCOPE))
+    unit, cur, scale = E._dimensions(m, "USD")
+    for pid, (kind, fy, fq, s, e) in P.items():
+        col = E._basis(E._Period(pid, kind, date.fromisoformat(s), date.fromisoformat(e), {}))
+        period = f"{pid}: {s} to {e}"
+        if m in E._MEASURES[-2:] and pid == "q1-2025":
+            facts.append(Fact(fact_id=fid(), label=m, table_id="T4.10", row_id=m, field=col,
+                              status="missing", unit=unit, currency=cur, scale=scale, period=period,
+                              basis=SCOPE, limitation="Four complete contiguous quarters required",
+                              citations=CIT))
+        else:
+            facts.append(Fact(fact_id=fid(), label=m, table_id="T4.10", row_id=m, field=col,
+                              amount=D(10), status="known", unit=unit, currency=cur, scale=scale,
+                              period=period, basis=SCOPE, citations=CIT))
+mod = Module(run_id="r1", issuer_id="i1", as_of=date(2025, 7, 1), module_id="CP-1",
+             status="accepted", facts=tuple(facts))
+view = ModuleView(module_id="CP-1", title="t", aliases=(), status="accepted",
+                  artifact_sha256=mod.content_hash(), facts=mod.facts)
+rep = E.build_earnings_delta_in(view, "q1-2025", "q2-2025", "USD")
+run = Run(run_id="r1", issuer_id="i1", issuer_name="X", as_of=date(2025, 7, 1), case_kind="synthetic")
+att = Attempt(ticket_id="t1", module_id="CP-1B", inputs=(), number=1)
+limits = W._own_limits(rep, owner=True)
+ops = W._operands(mod, rep)
+W.compose_delta(mod, rep, ops, (), limits, att, run)  # control: the full lineage composes
+print("control (full lineage): composed")
+bad = []
+for name, lineage in (("no lineage", ()), ("one measure missing", ops[1:])):
+    try:
+        W.compose_delta(mod, rep, lineage, (), limits, att, run)
+        print(name, "-> composed a candidate")
+        bad.append(name)
+    except W.OwnerError as exc:
+        print(name, "-> OwnerError", exc.code)
+        if exc.code not in ("validation_failed", "bad_arguments"):
+            bad.append(name)
+    except BaseException as exc:
+        print(name, "->", type(exc).__name__, exc, "(expected OwnerError validation_failed/bad_arguments)")
+        bad.append(name)
+sys.exit(1 if bad else 0)
