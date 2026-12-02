@@ -249,6 +249,21 @@ unverified; cost: subscription. Gate: `tests/test_repo_rules.py` exit 0 each rou
 - S0-T4 batched `mx-feature` docs review (0 High, 3 Medium, 9 Low) fixed: agent=mx-architect fix-rounds=1 gates-first-pass=y.
 - `AGENTS.md` delivery exception: Coverage's market-file clause replaced by the RV book, BICS mapping and OpenFIGI wording the owner approved (2026-12-01), other permissions kept; applied by the lead coordinator.
 - Not verified: Markdown rendering; spec contracts against code; cloud `/goal`; 21st.dev from the cloud (refused by the container's network policy, S1).
+## 2026-12-02 — #316 owner items: evaluator survives, one traceback per outage, Signal names, market outage (`claude/owner-items-316`)
+
+Offline from main `f3512ed08`; no provider ran; USD 0. Owner (via the PR manager): fix #316's three owner items, then the market-store outage, in one PR; each fix starts with a test that fails for the reported cause. Coordinator rulings OI-1–OI-16 in the plan: the Signal fix makes the page read names the way the store does (no reply change); a failed pass keeps no fingerprint; one failure streak per screen; skip lines once per screen and reason, WARNING only for an unreadable market store.
+
+- T-A evaluator logs and survives any error; one screen's failure no longer stops the others: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+- T-B one market and one news store traceback per failure streak, held on the desk: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+- T-C Signal page normalises issuer names as the Signal store does: agent=mx-feature fix-rounds=0 gates-first-pass=y.
+- T-D screens keep running through a market-store outage; market screens skipped with a stated reason: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+- Branch fix round (no false recovery for an unevaluated screen; two tournament rewrites): agent=mx-feature fix-rounds=1 gates-first-pass=y.
+- Skip-memory tests: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
+
+Gates: at `d6dff9ac7` lint, typecheck, unused, format, duplication, build, proof:connected and the quality gate exit 0; full Vitest 11,284 of 11,285 (one report-page test failed under load and passes alone; no web file of that page changed). At `bd100dea8` pytest 2,466 passed and the quality gate exit 0. Pre-merge (mx-architect on opus at xhigh, Fable limited) at `893be6d7e`: PASS. Fidelity: Signal in Playwright Chromium at 1440, 1280 and 1024 on a disposable store holding "Acme 2" linked and "Acme ２" unlinked: the linked name shows its Library card on five surfaces, the unlinked one none; main shows the defect on all five; no console errors. Log volume: one persistent market-store failure gives 2 tracebacks per outage against 121 an hour on main. Owner items: a Signal-store outage still halts every screen (mirror of T-D); a market store that breaks between the evaluator's read and its build delays one notification up to an hour (also on main).
+
+Not verified: a live server with a real failing store (outages simulated); browsers other than Chromium; thread interleavings beyond the reviewers' probes.
+
 ## 2026-12-02 — Redo batch: post-merge Lows and Infos (`claude/redo-low-batch`)
 
 Offline from main `4b1c2c2e7`, main `44fd6f19b` merged; no provider ran; USD 0. Owner: "Checkpoint done, start"; "Park C8.e.I2, keep D-10 as is". Coordinator rulings in the batch brief: C8.a, q03 and the header's wheel and programmatic-focus paths go to the owner; the empty Trend slot, A4.7, C8.c and C8.e.I4 are WONTFIX; the evaluator's unchanged-set skip was reverted (LOW-2: a transient market error lost the next notification); a Signal name whose Library links disagree stays unlinked (T1-1).
@@ -910,20 +925,3 @@ Browser evidence covers the working tree of `feat/clean-sheet-all-screens`, base
 - Confidence and rewrite review kept the checks at the scoped publication, reused the existing date
   formatter and retained the prior design. Quality, lint, typecheck and build passed. Impeccable
   source checks returned no findings, and assembled captures were reviewed. Metered spend was USD 0.
-
-## 2026-12-01 — Redo R09 · Financial foundation
-
-- N-61 and N-62 hold the fixed Financial foundation, Earnings changes, Earnings quality and Peer benchmark checks. Reference `7b28a3b86` on `c79c8e4ca` passed 752 tests, 48 Chrome and Edge views and eight Kit matches. The panes retained source units, periods, zero and gaps. USD 0.
-
-- Integrated with R05 `759bf763d` at `1c3200608`. 711 focused tests and 48 Chrome and Edge views passed. The test-only follow-up checked fixed Findings, evidence links, structured units and gauge bands. All 136 module tests passed.
-- Integrated candidate `2f92c170a0fbe34bb22e7c24a50ff14e02bffd9e` on main `76e7c0878192cf1686eba7da42242bb01651df71`; merged as `1a34b7f2abfb837b347fae587336f79b855a5ec6`. Hosted quality, 14,903 fast tests, connected application checks and gitleaks passed.
-- The final candidate passed 38 focused tests, a production build, the scoped quality gate, and 48 Chrome and Edge module views. The renders covered exact units, reported versus adjusted leverage, source focus, missing margins and peer-range gaps.
-- Two rotated seven-sample comparisons used the same pinned TransDigm publication. Route medians were 293.9→278.8 ms and 302.1→291.4 ms; source-pane medians 39.6→40.5 ms and 48.4→36.2 ms. The retained sweep baseline was 234.5/244.2 ms for the route and 33.4/34.9 ms for the pane; the gap was already present on the immediate base. Evidence addresses matched.
-
-## 2026-12-01 — Redo R14 market settings
-
-- R14 verifies CSV and XLSX reads, hourly replacement, retained history and the admin boundary. The original candidate `a71ab10e7` on `f5c99d442` passed 36 Python tests, 12 web tests and six offline Chrome and Edge views. N-51 records the scoped proof. Native Windows paths were outside the run. USD 0.
-
-## 2026-12-01 — Redo batch 1 layout and call fixes
-
-- Fidelity, scoped to the Forecast "Debt maturing" figure, the Fundamental credit transmission map, the Downside stress flow and each module's opening Bottom line paragraph, on the TransDigm and Northbridge retained runs (served copies only). A Playwright probe (Chrome and Edge, 1024, 1280 and 1440 px) asserts every SVG text, node box and tile text lies inside its visible container with no hidden scroll, and that the cut-off figures and node names recorded by the m2 check are drawn. On `e7161a96f` it failed 20 of 36 views; on the fix it passed 36 of 36. Screenshots were read. The Impeccable detector reported no findings on the three changed files. Lead-less opening calls are drawn open (ruling item 5, a controller application of the owner's ruling). Not exercised: Safari, runs other than these two, widths other than the three. USD 0.

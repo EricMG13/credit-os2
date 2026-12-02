@@ -1,0 +1,1351 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 7d75e93d..1d16013c 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,21 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-02 — #316 owner items: evaluator survives, one traceback per outage, Signal names, market outage (`claude/owner-items-316`)
++
++Offline from main `f3512ed08`; no provider ran; USD 0. Owner (via the PR manager): fix #316's three owner items, then the market-store outage, in one PR; each fix starts with a test that fails for the reported cause. Coordinator rulings OI-1–OI-16 in the plan: the Signal fix makes the page read names the way the store does (no reply change); a failed pass keeps no fingerprint; one failure streak per screen; skip lines once per screen and reason, WARNING only for an unreadable market store.
++
++- T-A evaluator logs and survives any error; one screen's failure no longer stops the others: agent=mx-feature fix-rounds=1 gates-first-pass=y.
++- T-B one market and one news store traceback per failure streak, held on the desk: agent=mx-feature fix-rounds=1 gates-first-pass=y.
++- T-C Signal page normalises issuer names as the Signal store does: agent=mx-feature fix-rounds=0 gates-first-pass=y.
++- T-D screens keep running through a market-store outage; market screens skipped with a stated reason: agent=mx-feature fix-rounds=1 gates-first-pass=y.
++- Branch fix round (no false recovery for an unevaluated screen; two tournament rewrites): agent=mx-feature fix-rounds=1 gates-first-pass=y.
++- Skip-memory tests: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
++
++Gates: at `d6dff9ac7` lint, typecheck, unused, format, duplication, build, proof:connected and the quality gate exit 0; full Vitest 11,284 of 11,285 (one report-page test failed under load and passes alone; no web file of that page changed). At `bd100dea8` pytest 2,466 passed and the quality gate exit 0. Pre-merge (mx-architect on opus at xhigh, Fable limited) at `893be6d7e`: PASS. Fidelity: Signal in Playwright Chromium at 1440, 1280 and 1024 on a disposable store holding "Acme 2" linked and "Acme ２" unlinked: the linked name shows its Library card on five surfaces, the unlinked one none; main shows the defect on all five; no console errors. Log volume: one persistent market-store failure gives 2 tracebacks per outage against 121 an hour on main. Owner items: a Signal-store outage still halts every screen (mirror of T-D); a market store that breaks between the evaluator's read and its build delays one notification up to an hour (also on main).
++
++Not verified: a live server with a real failing store (outages simulated); browsers other than Chromium; thread interleavings beyond the reviewers' probes.
++
+ ## 2026-12-02 — Redo batch: post-merge Lows and Infos (`claude/redo-low-batch`)
+ 
+ Offline from main `4b1c2c2e7`, main `44fd6f19b` merged; no provider ran; USD 0. Owner: "Checkpoint done, start"; "Park C8.e.I2, keep D-10 as is". Coordinator rulings in the batch brief: C8.a, q03 and the header's wheel and programmatic-focus paths go to the owner; the empty Trend slot, A4.7, C8.c and C8.e.I4 are WONTFIX; the evaluator's unchanged-set skip was reverted (LOW-2: a transient market error lost the next notification); a Signal name whose Library links disagree stays unlinked (T1-1).
+@@ -978,20 +993,3 @@ focus and blur. The marker and row still receive their own activation callbacks.
+ - Confidence and rewrite review kept the checks at the scoped publication, reused the existing date
+   formatter and retained the prior design. Quality, lint, typecheck and build passed. Impeccable
+   source checks returned no findings, and assembled captures were reviewed. Metered spend was USD 0.
+-
+-## 2026-12-01 — Redo R09 · Financial foundation
+-
+-- N-61 and N-62 hold the fixed Financial foundation, Earnings changes, Earnings quality and Peer benchmark checks. Reference `7b28a3b86` on `c79c8e4ca` passed 752 tests, 48 Chrome and Edge views and eight Kit matches. The panes retained source units, periods, zero and gaps. USD 0.
+-
+-- Integrated with R05 `759bf763d` at `1c3200608`. 711 focused tests and 48 Chrome and Edge views passed. The test-only follow-up checked fixed Findings, evidence links, structured units and gauge bands. All 136 module tests passed.
+-- Integrated candidate `2f92c170a0fbe34bb22e7c24a50ff14e02bffd9e` on main `76e7c0878192cf1686eba7da42242bb01651df71`; merged as `1a34b7f2abfb837b347fae587336f79b855a5ec6`. Hosted quality, 14,903 fast tests, connected application checks and gitleaks passed.
+-- The final candidate passed 38 focused tests, a production build, the scoped quality gate, and 48 Chrome and Edge module views. The renders covered exact units, reported versus adjusted leverage, source focus, missing margins and peer-range gaps.
+-- Two rotated seven-sample comparisons used the same pinned TransDigm publication. Route medians were 293.9→278.8 ms and 302.1→291.4 ms; source-pane medians 39.6→40.5 ms and 48.4→36.2 ms. The retained sweep baseline was 234.5/244.2 ms for the route and 33.4/34.9 ms for the pane; the gap was already present on the immediate base. Evidence addresses matched.
+-
+-## 2026-12-01 — Redo R14 market settings
+-
+-- R14 verifies CSV and XLSX reads, hourly replacement, retained history and the admin boundary. The original candidate `a71ab10e7` on `f5c99d442` passed 36 Python tests, 12 web tests and six offline Chrome and Edge views. N-51 records the scoped proof. Native Windows paths were outside the run. USD 0.
+-
+-## 2026-12-01 — Redo batch 1 layout and call fixes
+-
+-- Fidelity, scoped to the Forecast "Debt maturing" figure, the Fundamental credit transmission map, the Downside stress flow and each module's opening Bottom line paragraph, on the TransDigm and Northbridge retained runs (served copies only). A Playwright probe (Chrome and Edge, 1024, 1280 and 1440 px) asserts every SVG text, node box and tile text lies inside its visible container with no hidden scroll, and that the cut-off figures and node names recorded by the m2 check are drawn. On `e7161a96f` it failed 20 of 36 views; on the fix it passed 36 of 36. Screenshots were read. The Impeccable detector reported no findings on the three changed files. Lead-less opening calls are drawn open (ruling item 5, a controller application of the owner's ruling). Not exercised: Safari, runs other than these two, widths other than the three. USD 0.
+diff --git a/react_frontend/coverage.py b/react_frontend/coverage.py
+index 970b45ef..6de1f491 100644
+--- a/react_frontend/coverage.py
++++ b/react_frontend/coverage.py
+@@ -23,6 +23,7 @@ from deploy_workflow.signal.store import StoreError
+ from react_frontend import coverage_market, coverage_peers, coverage_periods, coverage_typed
+ from react_frontend import market as market_desk
+ from react_frontend import screens as screen_service
++from react_frontend.failure_streak import FailureStreak
+ from react_frontend.library_cards import _blocked, _bottom_line, _designated_output, lead_summary
+ 
+ _LOG = logging.getLogger(__name__)
+@@ -586,6 +587,14 @@ def _named(workspace: dict[str, Any], outputs: list[tuple[str, dict[str, Any]]])
+     return []
+ 
+ 
++def _streak(desk: object, name: str) -> FailureStreak:
++    """The failure streak `name` held on the desk the reply is read through (one desk per live
++    application, shared by the HTTP threads and the evaluator thread). `setdefault` on the
++    desk's own dict is one atomic step, so two first callers end with one streak."""
++    streak: FailureStreak = vars(desk).setdefault(name, FailureStreak(_LOG))
++    return streak
++
++
+ def _market(
+     desk: market_desk.Desk | None,
+     snapshot: dict[str, Any],
+@@ -594,39 +603,44 @@ def _market(
+     unread: Collection[str],
+ ) -> tuple[dict[str, Any] | None, str | None]:
+     """(market, error): null without a desk. A store error is logged and sent as
+-    `market data unavailable` with the rest of the reply intact (R15-28, documented fail-open)."""
++    `market data unavailable` with the rest of the reply intact (R15-28, documented fail-open).
++    A store that keeps failing logs one traceback per failure streak, held on the desk."""
+     if desk is None:
+         return None, None
++    streak = _streak(desk, "market_failures")
+     try:
+-        return (
+-            coverage_market.market_reply(
+-                desk.snapshot(),
+-                desk.bands(),
+-                market_desk.issuer_identities(snapshot, signal_root),
+-                start,
+-                unread,
+-            ),
+-            None,
++        market = coverage_market.market_reply(
++            desk.snapshot(),
++            desk.bands(),
++            market_desk.issuer_identities(snapshot, signal_root),
++            start,
++            unread,
+         )
+-    except (sqlite3.Error, OSError, StoreError):
+-        _LOG.exception("Coverage: the market store could not be read")
++    except (sqlite3.Error, OSError, StoreError) as error:
++        streak.failed(error, "Coverage: the market store could not be read")
+         return None, MARKET_UNAVAILABLE
++    streak.succeeded("Coverage: the market store is readable again")
++    return market, None
+ 
+ 
+ def _news(
+-    snapshot: dict[str, Any], signal_root: Path | None
++    snapshot: dict[str, Any], signal_root: Path | None, desk: market_desk.Desk | None = None
+ ) -> tuple[dict[str, Any] | None, str | None]:
+     """(news, error): Signal's News per Library issuer key (R17-5); null, so the reply has no
+     `news`, where Signal holds no store. An issuer with no linked Signal issuer is absent, never
+     `count7d: 0`. The page reads the three latest stories; the 7-day id list is the notifier's
+     alone. A Signal store error is logged and sent as `news unavailable` with the rest of the
+-    reply intact (documented fail-open, as R15-28)."""
++    reply intact (documented fail-open, as R15-28). The failure streak is held on `desk`, the
++    application's long-lived object (Signal's own loop is not threaded here); with no desk
++    (preview) every failure is logged, as before."""
++    streak = FailureStreak(_LOG) if desk is None else _streak(desk, "news_failures")
+     try:
+         library = screen_service.library_issuers(market_desk.issuer_identities(snapshot, None))
+         found = screen_service.signal_news(signal_root, library, datetime.now(UTC))
+-    except (sqlite3.Error, OSError, StoreError):
+-        _LOG.exception("Coverage: the Signal store could not be read for News")
++    except (sqlite3.Error, OSError, StoreError) as error:
++        streak.failed(error, "Coverage: the Signal store could not be read for News")
+         return None, NEWS_UNAVAILABLE
++    streak.succeeded("Coverage: the Signal store is readable again")
+     if found is None:
+         return None, None
+     return {
+@@ -725,7 +739,7 @@ def coverage(
+     buckets = {key: coverage_market.run_start_bucket(rows) for key, rows in start.items()}
+     buckets.update({k: v["bucket"] for k, v in (market["issuers"] if market else {}).items()})
+     ordered = sorted(issuers.values(), key=lambda item: str(item["name"]).casefold())
+-    news, news_error = _news(snapshot, signal_root)
++    news, news_error = _news(snapshot, signal_root, desk)
+     return {
+         "columns": cols,
+         "issuers": ordered,
+diff --git a/react_frontend/failure_streak.py b/react_frontend/failure_streak.py
+new file mode 100644
+index 00000000..ed32433a
+--- /dev/null
++++ b/react_frontend/failure_streak.py
+@@ -0,0 +1,49 @@
++"""Log a repeating failure once, not on every pass.
++
++A loop or a request path that keeps failing the same way would write one traceback per call.
++`FailureStreak` keeps the failure's state on its owner (one instance per owner, never module
++state): the first failure of an exception type logs its traceback at ERROR (or the level the
++caller gives it), repeats of the same type log at DEBUG, a different type logs its traceback
++again, and the first success after failures logs one INFO with the failed count and the first
++failure's time. The lock guards the streak's own fields and the record written for them,
++never the work being logged."""
++
++from __future__ import annotations
++
++import logging
++import threading
++from datetime import UTC, datetime
++
++
++class FailureStreak:
++    def __init__(self, logger: logging.Logger) -> None:
++        self._logger = logger
++        self._lock = threading.Lock()
++        self._type: type[BaseException] | None = None
++        self._count = 0
++        self._first_at: datetime | None = None
++
++    def failed(self, error: BaseException, message: str, *, level: int = logging.ERROR) -> None:
++        """Log one failure. `message` is written as given, followed by the exception type. The
++        record is written under the lock so the log's order matches the streak's state."""
++        with self._lock:
++            new_type = type(error) is not self._type
++            if self._count == 0:
++                self._first_at = datetime.now(UTC)
++            self._count += 1
++            self._type = type(error)
++            text = f"{message} ({type(error).__name__})"
++            if new_type:
++                self._logger.log(level, text, exc_info=error)
++            else:
++                self._logger.debug("%s, repeated", text)
++
++    def succeeded(self, message: str) -> None:
++        """After failures, log one INFO with their count and the first one's time; else nothing."""
++        with self._lock:
++            count, first_at = self._count, self._first_at
++            self._type, self._count, self._first_at = None, 0, None
++            if count and first_at is not None:
++                self._logger.info(
++                    "%s after %d failed; the first at %s.", message, count, first_at.isoformat()
++                )
+diff --git a/react_frontend/screens.py b/react_frontend/screens.py
+index 580671dd..1fc3a3cb 100644
+--- a/react_frontend/screens.py
++++ b/react_frontend/screens.py
+@@ -33,8 +33,10 @@ from deploy_workflow.accounts import store as account_store
+ from deploy_workflow.credit_os.handoff_fields import PLAIN_AMOUNT
+ from deploy_workflow.signal import issuer_view, issuers
+ from deploy_workflow.signal import store as signal_store
++from deploy_workflow.signal.store import StoreError
+ 
+ from . import coverage_typed
++from .failure_streak import FailureStreak
+ from .screen_periods import change_label
+ 
+ if TYPE_CHECKING:
+@@ -495,20 +497,94 @@ def evaluate_all(
+ ) -> int:
+     """Evaluate every screen with a notification switched on; the notifications stored. Nothing
+     when nothing is published (`reply` is None). `only_new` leaves a screen that has a baseline
+-    as it is, state and `at` included."""
++    as it is, state and `at` included. A screen that fails is logged and skipped, as in
++    `_evaluate_pass`, which also reports whether any screen failed."""
++    return _evaluate_pass(store, reply, news, now, only_new, {})[0]
++
++
++def _evaluate_pass(  # noqa: PLR0913 - one shared pass, its streaks and its two modes
++    store: store_mod.Store,
++    reply: Mapping[str, Any] | None,
++    news: Mapping[str, Any] | None,
++    now: datetime,
++    only_new: bool,
++    streaks: dict[str, FailureStreak],
++    skipped: dict[str, str] | None = None,
++) -> tuple[int, bool]:
++    """The notifications stored, and whether any screen failed.
++
++    One screen's failure must not stop the others: an exception evaluating or storing a screen
++    is logged with the screen's id through that screen's own streak in `streaks` (data errors
++    at WARNING as `Evaluator._run` does, others at ERROR) and the loop goes on to the next
++    screen. That screen keeps its stored state. This is a documented, logged fail-open. A
++    screen's recovery is logged only when that screen itself was evaluated; a screen left alone
++    (`only_new` with a baseline) is neither failed nor recovered. `streaks` is pruned to the
++    screens listed now. A screen skipped for want of an input is logged once per reason in `skipped`
++    (logged again only when the reason changes or after the screen has evaluated), in full and
++    `only_new` passes alike."""
+     if reply is None:
+-        return 0
++        return 0, False
++    listed = store.to_evaluate()
++    told = {} if skipped is None else skipped  # each screen's last logged skip reason
++    listed_ids = {item["screen"]["id"] for item in listed}
++    for gone in set(streaks) - listed_ids:
++        del streaks[gone]
++    for gone in set(told) - listed_ids:
++        del told[gone]
+     stored = 0
+-    for item in store.to_evaluate():
++    failed = False
++    for item in listed:
+         if only_new and item["baseline"] is not None:
+             continue
+-        found = evaluate(item["screen"], reply, news, item["baseline"], now)
+-        if found is None:
+-            continue
+-        state, notes = found
+-        if store.record_evaluation(item["screen"]["id"], item["revision"], state, notes, now):
+-            stored += len(notes)
+-    return stored
++        screen_id = item["screen"]["id"]
++        streak = streaks.setdefault(screen_id, FailureStreak(_LOGGER))
++        try:
++            found = evaluate(item["screen"], reply, news, item["baseline"], now)
++            if found is None:
++                _log_skip(screen_id, item["screen"], reply, news, told)
++            else:
++                told.pop(screen_id, None)
++                state, notes = found
++                if store.record_evaluation(screen_id, item["revision"], state, notes, now):
++                    stored += len(notes)
++                streak.succeeded(f"Screen {screen_id} evaluated again")
++        except Exception as error:  # noqa: BLE001 - one screen's failure is logged, the rest go on
++            failed = True
++            data = isinstance(error, (OSError, sqlite3.Error, ValueError))
++            level = logging.WARNING if data else logging.ERROR
++            streak.failed(error, f"Screen {screen_id} could not be evaluated", level=level)
++    return stored, failed
++
++
++def _log_skip(
++    screen_id: str,
++    screen: Mapping[str, Any],
++    reply: Mapping[str, Any],
++    news: Mapping[str, Any] | None,
++    told: dict[str, str] | None = None,
++) -> None:
++    """Log why `evaluate` left a screen alone: its market or Signal input is not available. A
++    skip is not a failure (no streak entry, the pass stays clean). WARNING when the market store
++    could not be read; INFO when an input is simply not there yet (no market read, no Signal
++    news). With `told` (screen id -> the last reason logged), a reason already logged for the
++    screen is not logged again."""
++    filters, notify = screen["filters"], screen["notify"]
++    reasons = []
++    level = logging.INFO
++    if _needs_market(filters) and _no_market(reply):
++        if reply.get("marketError"):
++            level = logging.WARNING
++            reasons.append("it needs market data; the market store could not be read")
++        else:
++            reasons.append("it needs market data; no market read is available")
++    if (filters["news7d"] or notify["news"]) and news is None:
++        reasons.append("it needs Signal news; none is available")
++    reason = "; ".join(reasons)
++    if told is not None:
++        if told.get(screen_id) == reason:
++            return
++        told[screen_id] = reason
++    _LOGGER.log(level, "Screen %s was not evaluated: %s.", screen_id, reason)
+ 
+ 
+ class Evaluator:
+@@ -528,33 +604,61 @@ class Evaluator:
+         self._lock = threading.Lock()
+         self._stop = threading.Event()
+         self._worker: threading.Thread | None = None
++        self._failures = FailureStreak(_LOGGER)  # the loop's passes
++        self._screen_failures: dict[str, FailureStreak] = {}  # one per screen id
++        self._skips: dict[str, str] = {}  # each screen's last logged skip reason
+ 
+     def tick(self) -> int:
+-        """Evaluate when the fingerprint changed since the last pass; the notifications stored.
+-        On an unchanged fingerprint, a screen with no baseline yet (new or edited) still gets
+-        one, so the next input change is measured against its state when it was saved."""
++        """Evaluate when the fingerprint changed since the last clean pass; the notifications
++        stored. On an unchanged fingerprint, a screen with no baseline yet (new or edited) still
++        gets one, so the next input change is measured against its state when it was saved. A
++        pass in which any screen failed forgets the fingerprint, so the next tick runs the full
++        pass again, even if the inputs have reverted to those of the last clean pass (a screen
++        already evaluated at the same inputs stores nothing new); while a screen keeps failing
++        that costs one build per tick, and every other screen's baseline row is rewritten each tick
++        (no notification changes)."""
+         with self._lock:
+             fingerprint = self._probe()
+             if fingerprint == self._seen:
+                 if all(item["baseline"] is not None for item in self._store.to_evaluate()):
+                     return 0
+                 reply, news = self._build()
+-                return evaluate_all(self._store, reply, news, self._clock(), only_new=True)
++                return _evaluate_pass(
++                    self._store,
++                    reply,
++                    news,
++                    self._clock(),
++                    True,
++                    self._screen_failures,
++                    self._skips,
++                )[0]
+             reply, news = self._build()
+-            stored = evaluate_all(self._store, reply, news, self._clock())
+-            self._seen = fingerprint
++            stored, failed = _evaluate_pass(
++                self._store, reply, news, self._clock(), False, self._screen_failures, self._skips
++            )
++            self._seen = None if failed else fingerprint
+             return stored
+ 
+     def _run(self, period: float) -> None:
+         while not self._stop.wait(period):
+             try:
+                 self.tick()
+-            except (KeyError, TypeError):  # a programming error, not a data error
+-                _LOGGER.exception("Screen notifications could not be evaluated.")
+-            except (OSError, sqlite3.Error, ValueError):
++            except (KeyError, TypeError) as error:  # a programming error, not a data error
++                self._failures.failed(error, "Screen notifications could not be evaluated")
++            except (OSError, sqlite3.Error, ValueError) as error:
+                 # Fails closed, logged: a pass that cannot read its inputs notifies nothing and
+                 # is retried at the next tick; the baselines are untouched.
+-                _LOGGER.warning("Screen notifications could not be evaluated.", exc_info=True)
++                self._failures.failed(
++                    error, "Screen notifications could not be evaluated", level=logging.WARNING
++                )
++            except Exception as error:  # noqa: BLE001 - the loop's documented, logged fail-open
++                # The loop's fail-open, logged: any other error (AttributeError, IndexError,
++                # decimal.InvalidOperation, ...) must not end the thread, or notifications stop
++                # for good. The pass is retried at the next tick; KeyboardInterrupt and
++                # SystemExit are not Exception and still end it.
++                self._failures.failed(error, "Screen notifications could not be evaluated")
++            else:
++                self._failures.succeeded("Screen notifications evaluated again")
+ 
+     def start(self, period: float = 30.0) -> None:
+         self._worker = threading.Thread(
+@@ -606,6 +710,22 @@ def inputs(sources: Sources) -> tuple[dict[str, Any] | None, dict[str, Any] | No
+     return reply, news
+ 
+ 
++MARKET_UNREADABLE = "market store unreadable"  # a stated fingerprint value: not None, not a time
++
++
++def _market_read_at(sources: Sources) -> str | None:
++    """The market's last read time, or `MARKET_UNREADABLE` when the store cannot be read (the
++    errors `coverage._market` fail-opens on). The outage is then a fingerprint value, so the
++    pass still runs: screens needing no market data are evaluated, market ones are skipped, and
++    the fingerprint changes again on recovery. The failure itself is logged by the coverage
++    read the pass makes, once per failure streak."""
++    try:
++        return sources.read_at()
++    except (sqlite3.Error, OSError, StoreError) as error:
++        _LOGGER.debug("The market read time could not be read: %r", error)
++        return MARKET_UNREADABLE
++
++
+ def probe(sources: Sources) -> str:
+     """Changes when a publication is admitted, the market is read, Signal stores a story or its
+     links change (an issuer or Library identity edited), and each hour (stories age out of the
+@@ -624,7 +744,7 @@ def probe(sources: Sources) -> str:
+     return fingerprint(
+         digest,
+         published,
+-        sources.read_at(),
++        _market_read_at(sources),
+         stories,
+         links=[links, library],
+         hour=datetime.now(UTC).strftime("%Y%m%d%H"),
+diff --git a/tests/test_coverage_failure_streaks.py b/tests/test_coverage_failure_streaks.py
+new file mode 100644
+index 00000000..cb2a5bf1
+--- /dev/null
++++ b/tests/test_coverage_failure_streaks.py
+@@ -0,0 +1,199 @@
++"""Coverage logs a repeating store failure once per streak: ERROR with traceback on the first
++failure of an exception type, DEBUG on repeats, ERROR again on a new type, one INFO on recovery.
++The streak lives on the desk the reply is built through; the reply is the same whatever is logged.
++Store failures are simulated by patching the read to raise."""
++
++from __future__ import annotations
++
++import logging
++import sqlite3
++from pathlib import Path
++from typing import Any
++
++import pytest
++from test_coverage_service import _desk, _publication
++
++from react_frontend import coverage, coverage_market
++from react_frontend import market as market_desk
++from react_frontend import screens as screen_service
++
++MARKET_MESSAGE = "market store could not be read"
++NEWS_MESSAGE = "Signal store could not be read for News"
++
++
++class _Desk:
++    """A desk whose snapshot read is under the test's control."""
++
++    def __init__(self) -> None:
++        self.error: Exception | None = None
++
++    def snapshot(self) -> dict[str, Any]:
++        if self.error is not None:
++            raise self.error
++        return {}
++
++    def bands(self) -> dict[str, tuple[float, float]]:
++        return {}
++
++
++def _records(caplog: pytest.LogCaptureFixture, text: str) -> list[logging.LogRecord]:
++    return [r for r in caplog.records if text in r.getMessage()]
++
++
++def _call_market(desk: _Desk) -> tuple[Any, str | None]:
++    return coverage._market(desk, {"catalogue": {"real": []}}, None, {}, ())  # type: ignore[arg-type]
++
++
++def test_market_failures_log_one_error_then_debug_then_one_info_on_recovery(
++    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    desk = _Desk()
++    desk.error = sqlite3.OperationalError("database is locked")
++    caplog.set_level(logging.DEBUG)
++    for _ in range(3):
++        assert _call_market(desk) == (None, coverage.MARKET_UNAVAILABLE)
++    failed = _records(caplog, MARKET_MESSAGE)
++    assert [r.levelno for r in failed] == [logging.ERROR, logging.DEBUG, logging.DEBUG]
++    assert failed[0].exc_info is not None
++    desk.error = None
++    monkeypatch.setattr(market_desk, "issuer_identities", lambda *_: [])
++    monkeypatch.setattr(coverage_market, "market_reply", lambda *_: {"issuers": {}})
++    assert _call_market(desk) == ({"issuers": {}}, None)
++    back = _records(caplog, "market store is readable again")
++    assert len(back) == 1 and back[0].levelno == logging.INFO
++    assert "after 3 failed" in back[0].getMessage()
++    desk.error = sqlite3.OperationalError("database is locked")
++    _call_market(desk)
++    assert [r.levelno for r in _records(caplog, MARKET_MESSAGE)][-1] == logging.ERROR
++
++
++def test_a_new_market_error_type_logs_its_traceback(caplog: pytest.LogCaptureFixture) -> None:
++    desk = _Desk()
++    caplog.set_level(logging.DEBUG)
++    desk.error = OSError("disk gone")
++    _call_market(desk)
++    _call_market(desk)
++    desk.error = sqlite3.DatabaseError("malformed")
++    _call_market(desk)
++    failed = _records(caplog, MARKET_MESSAGE)
++    assert [r.levelno for r in failed] == [logging.ERROR, logging.DEBUG, logging.ERROR]
++    assert failed[2].exc_info is not None and "DatabaseError" in failed[2].getMessage()
++
++
++def test_two_desks_keep_independent_market_streaks(caplog: pytest.LogCaptureFixture) -> None:
++    one, two = _Desk(), _Desk()
++    one.error = two.error = OSError("disk gone")
++    caplog.set_level(logging.DEBUG)
++    _call_market(one)
++    _call_market(two)
++    assert [r.levelno for r in _records(caplog, MARKET_MESSAGE)] == [logging.ERROR, logging.ERROR]
++
++
++def _bare_publication() -> dict[str, Any]:
++    return {"catalogue": {"real": []}, "workspace": {"runs": {}}}
++
++
++def test_news_failures_log_one_error_then_debug_then_one_info_on_recovery(
++    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
++) -> None:
++    desk = _Desk()
++    failing = {"on": True}
++
++    def read(*_: object) -> None:
++        if failing["on"]:
++            raise sqlite3.OperationalError("disk I/O error")
++
++    monkeypatch.setattr(screen_service, "signal_news", read)
++    caplog.set_level(logging.DEBUG)
++    for _ in range(3):
++        assert coverage._news(_bare_publication(), tmp_path, desk) == (  # type: ignore[arg-type]
++            None,
++            coverage.NEWS_UNAVAILABLE,
++        )
++    failed = _records(caplog, NEWS_MESSAGE)
++    assert [r.levelno for r in failed] == [logging.ERROR, logging.DEBUG, logging.DEBUG]
++    assert failed[0].exc_info is not None
++    failing["on"] = False
++    assert coverage._news(_bare_publication(), tmp_path, desk) == (None, None)  # type: ignore[arg-type]
++    back = _records(caplog, "Signal store is readable again")
++    assert len(back) == 1 and "after 3 failed" in back[0].getMessage()
++
++
++def test_market_and_news_streaks_on_one_desk_do_not_share_state(
++    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
++) -> None:
++    desk = _Desk()
++    desk.error = OSError("disk gone")
++
++    def broken(*_: object) -> None:
++        raise OSError("disk gone")
++
++    monkeypatch.setattr(screen_service, "signal_news", broken)
++    caplog.set_level(logging.DEBUG)
++    _call_market(desk)
++    coverage._news(_bare_publication(), tmp_path, desk)  # type: ignore[arg-type]
++    assert [r.levelno for r in _records(caplog, MARKET_MESSAGE)] == [logging.ERROR]
++    assert [r.levelno for r in _records(caplog, NEWS_MESSAGE)] == [logging.ERROR]
++
++
++def _levels(caplog: pytest.LogCaptureFixture, text: str) -> list[int]:
++    return [r.levelno for r in caplog.records if text in r.getMessage()]
++
++
++def test_news_streak_through_coverage_with_real_desk(
++    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
++) -> None:
++    desk = _desk(tmp_path, read=False)
++    assert isinstance(desk, market_desk.Desk)
++    on = {"v": True}
++
++    def read(*_: object) -> None:
++        if on["v"]:
++            raise sqlite3.OperationalError("disk I/O error")
++
++    monkeypatch.setattr(screen_service, "signal_news", read)
++    caplog.set_level(logging.DEBUG)
++    replies = [coverage.coverage(_publication(), desk=desk, signal_root=tmp_path) for _ in range(3)]
++    for r in replies:
++        assert r is not None and r["newsError"] == coverage.NEWS_UNAVAILABLE and "news" not in r
++    assert _levels(caplog, NEWS_MESSAGE) == [logging.ERROR, logging.DEBUG, logging.DEBUG]
++    on["v"] = False
++    ok = coverage.coverage(_publication(), desk=desk, signal_root=tmp_path)
++    assert ok is not None and "newsError" not in ok
++    assert (
++        len([r for r in caplog.records if "Signal store is readable again" in r.getMessage()]) == 1
++    )
++
++
++def test_market_streak_through_coverage_with_real_desk(
++    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
++) -> None:
++    desk = _desk(tmp_path, read=False)
++
++    def boom(self: object) -> None:
++        raise sqlite3.OperationalError("database is locked")
++
++    monkeypatch.setattr(market_desk.Desk, "snapshot", boom)
++    caplog.set_level(logging.DEBUG)
++    for _ in range(3):
++        r = coverage.coverage(_publication(), desk=desk, signal_root=None)
++        assert (
++            r is not None
++            and r["market"] is None
++            and r["marketError"] == coverage.MARKET_UNAVAILABLE
++        )
++    assert _levels(caplog, MARKET_MESSAGE) == [logging.ERROR, logging.DEBUG, logging.DEBUG]
++
++
++def test_deskless_news_still_logs_every_call(
++    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
++) -> None:
++    def broken(*_: object) -> None:
++        raise OSError("gone")
++
++    monkeypatch.setattr(screen_service, "signal_news", broken)
++    caplog.set_level(logging.DEBUG)
++    for _ in range(3):
++        r = coverage.coverage(_publication(), signal_root=tmp_path)
++        assert r is not None and r["newsError"] == coverage.NEWS_UNAVAILABLE and r["market"] is None
++    assert _levels(caplog, NEWS_MESSAGE) == [logging.ERROR] * 3
+diff --git a/tests/test_screens_membership.py b/tests/test_screens_membership.py
+index 3a32acd0..43f244ba 100644
+--- a/tests/test_screens_membership.py
++++ b/tests/test_screens_membership.py
+@@ -3,6 +3,7 @@ are the R17 brief's answer keys, written by hand; nothing is derived from the co
+ 
+ from __future__ import annotations
+ 
++import decimal
+ import logging
+ import sqlite3
+ import time
+@@ -456,3 +457,640 @@ def test_data_errors_are_logged_at_warning_and_the_evaluator_thread_survives(
+     failed = [r for r in caplog.records if "could not be evaluated" in r.getMessage()]
+     assert [r.levelno for r in failed] == [logging.WARNING]
+     assert failed[0].exc_info is not None and failed[0].exc_info[1] is error
++
++
++def _failed(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
++    return [r for r in caplog.records if "could not be evaluated" in r.getMessage()]
++
++
++def _wait(until: Any, seconds: float = 5) -> None:
++    deadline = time.monotonic() + seconds
++    while not until() and time.monotonic() < deadline:
++        time.sleep(0.01)
++
++
++@pytest.mark.parametrize(
++    "error", [AttributeError("a"), IndexError("i"), decimal.InvalidOperation("d")]
++)
++def test_any_other_error_is_logged_once_and_the_evaluator_thread_survives(
++    tmp_path: Path, caplog: pytest.LogCaptureFixture, error: Exception
++) -> None:
++    store = Store(tmp_path)
++    store.create(1, admin=False, record=_grid_record(), now=NOW)
++    calls = {"n": 0}
++
++    def build() -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
++        calls["n"] += 1
++        if calls["n"] == 1:
++            raise error  # the call is patched to raise, once
++        return _reply([_fact(LEV, "a", "3.9")]), {}
++
++    run = screens.Evaluator(store, lambda: "p1", build, lambda: NOW)
++    run.start(period=0.01)
++    try:
++        _wait(lambda: calls["n"] >= 2)
++        assert run._worker is not None and run._worker.is_alive()
++    finally:
++        run.close()
++    assert calls["n"] >= 2  # a later tick ran
++    failed = [r for r in _failed(caplog) if r.levelno == logging.ERROR]
++    assert len(failed) == 1
++    assert failed[0].exc_info is not None and failed[0].exc_info[1] is error
++    assert type(error).__name__ in failed[0].getMessage()
++
++
++@pytest.mark.parametrize("error", [KeyboardInterrupt(), SystemExit(3)])
++def test_keyboard_interrupt_and_system_exit_are_not_swallowed(
++    tmp_path: Path, error: BaseException
++) -> None:
++    def build() -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
++        raise error
++
++    store = Store(tmp_path)
++    store.create(1, admin=False, record=_grid_record(), now=NOW)
++    run = screens.Evaluator(store, lambda: "p1", build, lambda: NOW)
++    with pytest.raises(type(error)):
++        run._run(0)  # on this thread: no worker is left running
++
++
++def _sequence(errors: list[Exception]) -> Any:
++    calls = {"n": 0}
++
++    def build() -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
++        calls["n"] += 1
++        if calls["n"] <= len(errors):
++            raise errors[calls["n"] - 1]
++        return _reply([_fact(LEV, "a", "3.9")]), {}
++
++    return build, calls
++
++
++def test_a_repeating_failure_logs_one_error_then_debug_and_recovery_one_info(
++    tmp_path: Path, caplog: pytest.LogCaptureFixture
++) -> None:
++    caplog.set_level(logging.DEBUG)
++    store = Store(tmp_path)
++    store.create(1, admin=False, record=_grid_record(), now=NOW)
++    build, _calls = _sequence([AttributeError("x")] * 3)
++    run = screens.Evaluator(store, lambda: "p1", build, lambda: NOW)
++    run.start(period=0.01)
++    try:
++        _wait(lambda: any(r.levelno == logging.INFO for r in caplog.records))
++    finally:
++        run.close()
++    failed = _failed(caplog)
++    assert [r.levelno for r in failed] == [logging.ERROR, logging.DEBUG, logging.DEBUG]
++    info = [r for r in caplog.records if r.levelno == logging.INFO and "again" in r.getMessage()]
++    assert len(info) == 1 and "after 3 failed" in info[0].getMessage()
++
++
++def test_a_different_error_type_in_a_streak_logs_error_again(
++    tmp_path: Path, caplog: pytest.LogCaptureFixture
++) -> None:
++    caplog.set_level(logging.DEBUG)
++    store = Store(tmp_path)
++    store.create(1, admin=False, record=_grid_record(), now=NOW)
++    build, calls = _sequence([AttributeError("x"), AttributeError("x"), IndexError("y")])
++    run = screens.Evaluator(store, lambda: "p1", build, lambda: NOW)
++    run.start(period=0.01)
++    try:
++        _wait(lambda: calls["n"] >= 4)
++    finally:
++        run.close()
++    assert [r.levelno for r in _failed(caplog)] == [logging.ERROR, logging.DEBUG, logging.ERROR]
++
++
++def test_two_evaluators_have_independent_streaks(
++    tmp_path: Path, caplog: pytest.LogCaptureFixture
++) -> None:
++    caplog.set_level(logging.DEBUG)
++    runs: list[screens.Evaluator] = []
++
++    def build() -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
++        for run in runs:
++            run._stop.set()  # one failing pass, then the loop ends
++        raise AttributeError("x")
++
++    for name in ("a", "b"):
++        (tmp_path / name).mkdir()
++        store = Store(tmp_path / name)
++        store.create(1, admin=False, record=_grid_record(), now=NOW)
++        runs.append(screens.Evaluator(store, lambda: "p1", build, lambda: NOW))
++    for run in runs:
++        runs[0]._stop.clear()
++        runs[1]._stop.clear()
++        run._run(0)  # on this thread, as the worker would
++    assert [r.levelno for r in _failed(caplog)] == [logging.ERROR, logging.ERROR]
++
++
++def test_a_screen_that_always_fails_does_not_stop_the_next_one(
++    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    caplog.set_level(logging.DEBUG)
++    store = Store(tmp_path)
++    store.create(1, admin=False, record={**_grid_record(), "name": "bad"}, now=NOW)
++    store.create(1, admin=False, record={**_grid_record(), "name": "good"}, now=NOW)
++    ids = {i["screen"]["name"]: i["screen"]["id"] for i in store.to_evaluate()}
++    real = screens.evaluate
++
++    def evaluate(screen: Any, *args: Any) -> Any:
++        if screen["name"] == "bad":
++            raise decimal.InvalidOperation("bad figure")  # the call is patched to raise
++        return real(screen, *args)
++
++    monkeypatch.setattr(screens, "evaluate", evaluate)
++    state = {"print": "p1", "reply": _reply([_fact(LEV, "a", "3.9")])}
++    run = screens.Evaluator(
++        store, lambda: state["print"], lambda: (state["reply"], {}), lambda: NOW
++    )
++    run.tick()
++    by_name = {i["screen"]["name"]: i for i in store.to_evaluate()}
++    assert by_name["good"]["baseline"] is not None  # screen 2 still got its baseline
++    assert by_name["bad"]["baseline"] is None
++    state["print"], state["reply"] = "p2", _reply([_fact(LEV, "a", "4.1")])
++    run.tick()
++    assert [n["message"] for n in store.notifications(1)] == ["A left good"]
++    errors = [r for r in _failed(caplog) if r.levelno == logging.ERROR]
++    assert len(errors) == 1 and str(ids["bad"]) in errors[0].getMessage()
++
++
++def test_a_transient_store_error_on_one_screen_is_retried_and_logged_at_warning(
++    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    store = Store(tmp_path)
++    store.create(1, admin=False, record=_grid_record(), now=NOW)
++    state = {"print": "p1", "reply": _reply([_fact(LEV, "a", "3.9")])}
++    run = screens.Evaluator(
++        store, lambda: state["print"], lambda: (state["reply"], {}), lambda: NOW
++    )
++    run.tick()  # baselined
++    state["print"], state["reply"] = "p2", _reply([_fact(LEV, "a", "4.1")])
++    real = store.record_evaluation
++    calls = {"n": 0}
++
++    def record(*args: Any, **kwargs: Any) -> Any:
++        calls["n"] += 1
++        if calls["n"] == 1:
++            raise sqlite3.OperationalError("database is locked")  # the call is patched, once
++        return real(*args, **kwargs)
++
++    monkeypatch.setattr(store, "record_evaluation", record)
++    run.tick()  # the write fails: the change is not lost
++    assert store.notifications(1) == []
++    run.tick()  # same inputs again: the change is retried
++    assert [n["message"] for n in store.notifications(1)] == ["A left S"]
++    failed = _failed(caplog)
++    assert [r.levelno for r in failed] == [logging.WARNING]
++
++
++def test_two_screens_failing_with_the_same_type_are_each_logged_with_their_id(
++    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    caplog.set_level(logging.DEBUG)
++    store = Store(tmp_path)
++    for name in ("one", "two"):
++        store.create(1, admin=False, record={**_grid_record(), "name": name}, now=NOW)
++    ids = [i["screen"]["id"] for i in store.to_evaluate()]
++
++    def evaluate(*_: Any) -> Any:
++        raise decimal.InvalidOperation("bad")  # the call is patched to raise
++
++    monkeypatch.setattr(screens, "evaluate", evaluate)
++    run = screens.Evaluator(store, lambda: "p1", lambda: (_reply([]), {}), lambda: NOW)
++    run.tick()
++    errors = [r for r in _failed(caplog) if r.levelno == logging.ERROR]
++    assert len(errors) == 2
++    for one in ids:
++        assert sum(str(one) in r.getMessage() for r in errors) == 1
++
++
++def test_two_poison_screens_of_different_types_log_one_traceback_each_over_many_ticks(
++    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    caplog.set_level(logging.DEBUG)
++    store = Store(tmp_path)
++    for name in ("x", "y"):
++        store.create(1, admin=False, record={**_grid_record(), "name": name}, now=NOW)
++
++    def evaluate(screen: Any, *_: Any) -> Any:
++        raise (AttributeError if screen["name"] == "x" else IndexError)("bad")
++
++    monkeypatch.setattr(screens, "evaluate", evaluate)
++    run = screens.Evaluator(store, lambda: "p1", lambda: (_reply([]), {}), lambda: NOW)
++    for _ in range(30):
++        run.tick()
++    failed = _failed(caplog)
++    assert sum(r.levelno == logging.ERROR for r in failed) == 2
++    assert sum(r.levelno == logging.DEBUG for r in failed) == 58
++
++
++def test_a_failing_screen_is_retried_on_the_full_pass_and_never_reported_as_recovered(
++    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    caplog.set_level(logging.DEBUG)
++    store = Store(tmp_path)
++    store.create(1, admin=False, record={**_grid_record(), "name": "P"}, now=NOW)
++    state = {"print": "p1", "poison": False}
++    real = screens.evaluate
++
++    def evaluate(screen: Any, *args: Any) -> Any:
++        if state["poison"] and screen["name"] == "P":
++            raise decimal.InvalidOperation("bad")  # the call is patched to raise
++        return real(screen, *args)
++
++    monkeypatch.setattr(screens, "evaluate", evaluate)
++    run = screens.Evaluator(
++        store, lambda: state["print"], lambda: (_reply([_fact(LEV, "a", "3.9")]), {}), lambda: NOW
++    )
++    run.tick()  # P baselined
++    state.update(print="p2", poison=True)
++    run.tick()  # P fails
++    store.create(1, admin=False, record={**_grid_record(), "name": "N"}, now=NOW)
++    run.tick()  # N is baselined; P is left alone and still fails
++    infos = [r for r in caplog.records if r.levelno == logging.INFO and "again" in r.getMessage()]
++    assert infos == []
++
++
++def _poisoned_run(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, names: tuple[str, ...], bad: set[str]
++) -> tuple[Store, screens.Evaluator, dict[str, Any]]:
++    """An Evaluator over screens `names`; those in `bad` (a set the test edits) raise on
++    evaluation, the call being patched to raise."""
++    store = Store(tmp_path)
++    for name in names:
++        store.create(1, admin=False, record={**_grid_record(), "name": name}, now=NOW)
++    real = screens.evaluate
++
++    def evaluate(screen: Any, *args: Any) -> Any:
++        if screen["name"] in bad:
++            raise decimal.InvalidOperation("bad")  # the call is patched to raise
++        return real(screen, *args)
++
++    monkeypatch.setattr(screens, "evaluate", evaluate)
++    state: dict[str, Any] = {"print": "A", "reply": _reply([_fact(LEV, "a", "3.9")])}
++    run = screens.Evaluator(
++        store, lambda: state["print"], lambda: (state["reply"], {}), lambda: NOW
++    )
++    return store, run, state
++
++
++def test_inputs_that_revert_after_a_failed_pass_are_evaluated_again(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    bad: set[str] = set()
++    store, run, state = _poisoned_run(tmp_path, monkeypatch, ("G", "P"), bad)
++    run.tick()  # inputs A: both screens baselined
++    bad.add("P")
++    state.update(print="B", reply=_reply([_fact(LEV, "a", "4.1")]))
++    run.tick()  # inputs B: P fails, G records B and is told "A left G"
++    bad.clear()
++    state.update(print="A", reply=_reply([_fact(LEV, "a", "3.9")]))
++    run.tick()  # inputs revert to A exactly: the pass must run again
++    assert sorted(n["message"] for n in store.notifications(1) if n["message"].endswith(" G")) == [
++        "A entered G",
++        "A left G",
++    ]
++
++
++def test_a_deleted_screens_streak_is_dropped_and_a_returning_screen_starts_afresh(
++    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    caplog.set_level(logging.DEBUG)
++    bad = {"P", "Q"}
++    store, run, _ = _poisoned_run(tmp_path, monkeypatch, ("P", "Q"), bad)
++    ids = {i["screen"]["name"]: i["screen"]["id"] for i in store.to_evaluate()}
++    run.tick()
++    store.delete(1, ids["P"])
++    run.tick()
++    assert ids["P"] not in run._screen_failures and ids["Q"] in run._screen_failures
++    off = {
++        **_grid_record(),
++        "name": "Q",
++        "notify": {"membership": False, "levels": [], "news": False},
++    }
++    store.update(1, admin=False, screen_id=ids["Q"], record=off, now=NOW)
++    run.tick()  # Q is not evaluated: its streak is dropped
++    assert ids["Q"] not in run._screen_failures
++    store.update(
++        1, admin=False, screen_id=ids["Q"], record={**_grid_record(), "name": "Q"}, now=NOW
++    )
++    before = len(caplog.records)
++    run.tick()
++    again = [r for r in caplog.records[before:] if ids["Q"] in r.getMessage()]
++    assert [r.levelno for r in again if r.name == screens._LOGGER.name] == [logging.ERROR]
++    assert not [
++        r for r in caplog.records if r.levelno == logging.INFO and ids["Q"] in r.getMessage()
++    ]
++
++
++def test_a_screen_skipped_by_an_only_new_pass_is_neither_failed_nor_recovered(
++    tmp_path: Path, caplog: pytest.LogCaptureFixture
++) -> None:
++    caplog.set_level(logging.DEBUG)
++    store = Store(tmp_path)
++    store.create(1, admin=False, record={**_grid_record(), "name": "S"}, now=NOW)
++    reply = _reply([_fact(LEV, "a", "3.9")])
++    streaks: dict[str, Any] = {}
++    screens._evaluate_pass(store, reply, {}, NOW, False, streaks)  # baselined
++    (screen_id,) = streaks
++    streaks[screen_id].failed(decimal.InvalidOperation("x"), "seed")  # a failure on record
++    before = len(caplog.records)
++    screens._evaluate_pass(store, reply, {}, NOW, True, streaks)  # S has a baseline: skipped
++    assert caplog.records[before:] == []
++    assert streaks[screen_id]._count == 1
++
++
++def test_a_pass_that_evaluates_nothing_is_not_a_recovery(
++    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    store = Store(tmp_path)
++    store.create(1, admin=False, record=_grid_record(), now=NOW)
++    mode = {"raise": True}
++
++    def evaluate(*_: Any) -> None:
++        if mode["raise"]:
++            raise AttributeError("patched")
++
++    monkeypatch.setattr(screens, "evaluate", evaluate)
++    caplog.set_level(logging.DEBUG)
++    reply = _reply([_fact(LEV, "a", "3.9")])
++    streaks: dict[str, Any] = {}
++    screens._evaluate_pass(store, reply, {}, NOW, False, streaks)  # fails
++    mode["raise"] = False
++    screens._evaluate_pass(store, reply, {}, NOW, False, streaks)  # evaluate() gives None
++    mode["raise"] = True
++    screens._evaluate_pass(store, reply, {}, NOW, False, streaks)  # fails again
++    assert not [r for r in caplog.records if "evaluated again" in r.getMessage()]
++    assert len([r for r in caplog.records if r.levelno == logging.ERROR]) == 1
++
++
++# ---- OI-14: screens keep running through a market-store outage
++
++
++class _Hour(datetime):
++    """`datetime` with the clock pinned, as `probe` reads the hour from it."""
++
++    @classmethod
++    def now(cls, tz: Any = None) -> Any:
++        return NOW
++
++
++class _Outage:
++    """The real `screens.Sources`/`Evaluator` wiring; the market read time raises while `down`
++    (the call is patched to raise), coverage then sends `market: None` with `marketError` as
++    `coverage._market` does, and the News is whatever the test sets."""
++
++    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++        self.store = Store(tmp_path)
++        self.down = False
++        self.members = ["a", "b"]
++        self.news: dict[str, Any] = {}
++        monkeypatch.setattr(screens, "signal_news", lambda *_: self.news)
++        monkeypatch.setattr(screens, "datetime", _Hour)  # an hour boundary cannot change the print
++
++        def read_at() -> str | None:
++            if self.down:
++                raise sqlite3.OperationalError("unable to open database file")
++            return "2026-12-01T08:00:00+00:00"
++
++        def coverage(*_: Any, **__: Any) -> dict[str, Any]:
++            facts = [_fact(LEV, k, "3.0") for k in ("a", "b")]
++            market = {
++                "readAt": "2026-12-01T08:00:00+00:00",
++                "issuers": {
++                    k: {"composite": "BB", "bucket": "BB", "agencies": []} for k in self.members
++                },
++                "instruments": [],
++            }
++            if self.down:
++                return _reply(facts, market=None, marketError="market data unavailable")
++            return _reply(facts, market=market)
++
++        self.sources = screens.Sources(
++            scope=lambda: None,
++            library=list,
++            coverage=coverage,
++            desk=None,
++            read_at=read_at,
++            signal_root=None,
++            publication=tmp_path / "data.js",
++        )
++        self.evaluator = screens.Evaluator(
++            self.store,
++            lambda: screens.probe(self.sources),
++            lambda: screens.inputs(self.sources),
++            lambda: NOW,
++        )
++
++    def add(self, name: str, screen: dict[str, Any]) -> str:
++        record = {**screen, "name": name, "view": "grid", "columns": ["a"], "sort": None}
++        return str(
++            self.store.create(1, admin=False, record={**record, "shared": False}, now=NOW)["id"]
++        )
++
++    def baseline_rows(self) -> dict[str, Any]:
++        with sqlite3.connect(self.store._path) as db:
++            return {r[0]: r for r in db.execute("SELECT * FROM baselines")}
++
++    def messages(self) -> list[str]:
++        return [n["message"] for n in self.store.notifications(1)]
++
++
++def _news_screen() -> dict[str, Any]:
++    screen = _screen()
++    screen["notify"] = {"membership": False, "levels": [], "news": True}
++    return screen
++
++
++def _market_screen() -> dict[str, Any]:
++    return _screen(rating={"basis": "composite", "values": ["BB"]})
++
++
++def _story(n: int) -> dict[str, Any]:
++    story = {"headline": "New thing", "date": "2026-12-01T08:00:00+00:00", "kind": "news"}
++    return {k: {"count7d": 1, "stories": [{**story, "id": n}]} for k in ("a", "b")}
++
++
++def test_a_market_outage_still_evaluates_news_only_screens_and_leaves_market_baselines(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    world = _Outage(tmp_path, monkeypatch)
++    world.add("N", _news_screen())
++    world.add("M", _market_screen())
++    world.news = _story(1)
++    world.evaluator.tick()  # baselines for both
++    before = world.baseline_rows()
++    assert len(before) == 2
++    world.down, world.news = True, _story(2)
++    assert world.evaluator.tick() == 2  # both members have a new story; the outage raises nothing
++    assert sorted(world.messages()) == ["A has a new Signal story: New thing"] + [
++        "B has a new Signal story: New thing"
++    ]
++    market_id = next(
++        i["screen"]["id"] for i in world.store.to_evaluate() if i["screen"]["name"] == "M"
++    )
++    assert world.baseline_rows()[market_id] == before[market_id]  # byte-identical row
++
++
++def test_the_market_skip_is_logged_once_per_pass_with_its_reason_and_no_error(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
++) -> None:
++    world = _Outage(tmp_path, monkeypatch)
++    world.add("N", _news_screen())
++    market_id = world.add("M", _market_screen())
++    world.news = _story(1)
++    world.evaluator.tick()
++    caplog.set_level(logging.DEBUG)
++    caplog.clear()
++    world.down = True
++    world.evaluator.tick()
++    skips = [r for r in caplog.records if market_id in r.getMessage()]
++    assert len(skips) == 1
++    assert "the market store could not be read" in skips[0].getMessage()
++    assert skips[0].levelno == logging.WARNING
++    assert not [r for r in caplog.records if r.levelno >= logging.ERROR or r.exc_info]
++    world.evaluator.tick()  # same fingerprint: no new pass, no new line
++    assert len([r for r in caplog.records if market_id in r.getMessage()]) == 1
++
++
++def test_a_market_screen_changed_across_an_outage_is_notified_once_after_recovery_only(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    world = _Outage(tmp_path, monkeypatch)
++    world.add("M", _market_screen())
++    world.evaluator.tick()  # baseline: a and b are in
++    world.down = True
++    world.members = ["a"]  # b leaves while the store cannot be read
++    assert world.evaluator.tick() == 0 and world.messages() == []  # no "everyone left"
++    assert world.evaluator.tick() == 0 and world.messages() == []
++    world.down = False
++    assert world.evaluator.tick() == 1
++    assert world.messages() == ["B left M"]
++    assert world.evaluator.tick() == 0 and world.messages() == ["B left M"]
++
++
++def test_an_outage_that_starts_notifies_nothing_for_a_market_screen(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    world = _Outage(tmp_path, monkeypatch)
++    world.add("M", _market_screen())
++    world.evaluator.tick()
++    world.down = True
++    assert world.evaluator.tick() == 0
++    assert world.messages() == []
++
++
++def _levels_of(caplog: pytest.LogCaptureFixture, screen_id: str) -> list[int]:
++    return [r.levelno for r in caplog.records if screen_id in r.getMessage()]
++
++
++def test_a_skip_is_a_warning_only_when_the_market_store_could_not_be_read(
++    caplog: pytest.LogCaptureFixture,
++) -> None:
++    caplog.set_level(logging.DEBUG)
++    market, news = _market_screen(), _news_screen()
++    both = {**_news_screen(), "filters": _market_screen()["filters"]}
++    cases: list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any] | None]] = [
++        ("m1", market, {"market": None, "marketError": "market data unavailable"}, {}),
++        ("m2", market, {"market": None}, {}),
++        ("m3", market, {"market": {"readAt": None}}, {}),
++        ("n1", news, {"market": None}, None),
++        ("b1", both, {"market": None, "marketError": "market data unavailable"}, None),
++    ]
++    for screen_id, screen, reply, found in cases:
++        screens._log_skip(screen_id, screen, reply, found)
++    want = {
++        "m1": logging.WARNING, "m2": logging.INFO, "m3": logging.INFO,
++        "n1": logging.INFO, "b1": logging.WARNING,
++    }  # fmt: skip
++    assert {k: _levels_of(caplog, k) for k in want} == {k: [v] for k, v in want.items()}
++
++
++def test_a_skip_reason_is_logged_once_while_another_screen_keeps_failing(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
++) -> None:
++    world = _Outage(tmp_path, monkeypatch)
++    market_id = world.add("M", _market_screen())
++    failing = world.add("F", _screen())
++    world.evaluator.tick()
++    real = world.store.record_evaluation
++
++    def record(screen_id: str, *args: Any, **kwargs: Any) -> Any:
++        if screen_id == failing:
++            raise sqlite3.OperationalError("disk I/O error")  # the call is patched to raise
++        return real(screen_id, *args, **kwargs)
++
++    monkeypatch.setattr(world.store, "record_evaluation", record)
++    world.down = True
++    caplog.set_level(logging.DEBUG)
++    caplog.clear()
++    for _ in range(5):  # F fails, so every tick is a full pass
++        world.evaluator.tick()
++    assert len(_levels_of(caplog, market_id)) == 1
++
++
++def test_a_market_screen_created_during_an_outage_has_its_skip_logged_once(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
++) -> None:
++    world = _Outage(tmp_path, monkeypatch)
++    world.add("N", _news_screen())
++    world.news = _story(1)
++    world.evaluator.tick()
++    world.down = True
++    world.evaluator.tick()
++    new_id = world.add("M2", _market_screen())
++    caplog.set_level(logging.DEBUG)
++    caplog.clear()
++    for _ in range(5):  # only_new passes: the new screen has no baseline
++        world.evaluator.tick()
++    assert _levels_of(caplog, new_id) == [logging.WARNING]
++    world.down = False
++    world.evaluator.tick()
++    assert world.messages() == []  # baselined on recovery, nothing invented
++
++
++def _skip_lines(caplog: pytest.LogCaptureFixture, screen_id: str) -> list[int]:
++    return [
++        r.levelno
++        for r in caplog.records
++        if screen_id in r.getMessage() and "was not evaluated" in r.getMessage()
++    ]
++
++
++def test_a_skip_is_logged_again_after_the_screen_was_evaluated_on_recovery(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
++) -> None:
++    world = _Outage(tmp_path, monkeypatch)
++    market_id = world.add("M", _market_screen())
++    world.evaluator.tick()
++    caplog.set_level(logging.DEBUG)
++    world.down = True
++    world.evaluator.tick()
++    world.evaluator.tick()
++    assert _skip_lines(caplog, market_id) == [logging.WARNING]
++    world.down = False
++    world.evaluator.tick()  # evaluated on recovery: the reason is forgotten
++    world.down = True
++    world.evaluator.tick()
++    world.evaluator.tick()
++    assert _skip_lines(caplog, market_id) == [logging.WARNING] * 2
++
++
++def test_a_skip_is_logged_again_when_the_screen_left_the_list_during_the_outage(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
++) -> None:
++    world = _Outage(tmp_path, monkeypatch)
++    market_id = world.add("M", _market_screen())
++    world.evaluator.tick()
++    caplog.set_level(logging.DEBUG)
++    world.down = True
++    world.evaluator.tick()
++    assert _skip_lines(caplog, market_id) == [logging.WARNING]
++    market = {**_market_screen(), "name": "M", "view": "grid", "columns": ["a"], "sort": None}
++    off = {**market, "notify": {"membership": False, "levels": [], "news": False}}
++    world.store.update(1, admin=False, screen_id=market_id, record=off, now=NOW)
++    world.add("N", _news_screen())  # a screen with no baseline makes the next tick a pass
++    world.evaluator.tick()  # M is not listed: its reason is dropped
++    world.store.update(1, admin=False, screen_id=market_id, record=market, now=NOW)
++    world.evaluator.tick()
++    assert _skip_lines(caplog, market_id) == [logging.WARNING] * 2
+diff --git a/web/src/pages/signal/live/libraryBridge.tsx b/web/src/pages/signal/live/libraryBridge.tsx
+index 34844ad9..85f64348 100644
+--- a/web/src/pages/signal/live/libraryBridge.tsx
++++ b/web/src/pages/signal/live/libraryBridge.tsx
+@@ -65,14 +65,17 @@ type SignalLibraryValue = {
+ 
+ const SignalLibraryContext = createContext<SignalLibraryValue | null>(null);
+ 
+-function normalizeKey(raw: string): string {
+-  return raw
+-    .normalize("NFKD")
+-    .replace(/\p{Mark}/gu, "")
+-    .trim()
++/** A name as the Signal store reads it (`tokens()` in src/deploy_workflow/signal/issuers.py): NFD
++ * with only nonspacing marks (Mn) dropped, lower case, words of letters, digits and private-use
++ * characters, one space between words. No compatibility folding: two names the store keeps apart
++ * (full-width "2" and "2", "ﬁ" and "fi") stay apart here, so one never takes the other's card. */
++export function normalizeKey(raw: string): string {
++  const words = raw
++    .normalize("NFD")
++    .replace(/\p{Mn}/gu, "")
+     .toLowerCase()
+-    .replace(/[^\p{L}\p{N}]+/gu, " ")
+-    .trim();
++    .match(/[\p{L}\p{N}\p{Co}]+/gu);
++  return words === null ? "" : words.join(" ");
+ }
+ 
+ function isPlainObject(value: unknown): value is Record<string, unknown> {
+diff --git a/web/src/pages/signal/live/normalizeKey.test.ts b/web/src/pages/signal/live/normalizeKey.test.ts
+new file mode 100644
+index 00000000..397ed826
+--- /dev/null
++++ b/web/src/pages/signal/live/normalizeKey.test.ts
+@@ -0,0 +1,35 @@
++import { expect, it } from "vitest";
++import { type LibraryIssuerSummary, normalizeKey, withLinks } from "./libraryBridge";
++
++const card = { name: "Acme Two" } as LibraryIssuerSummary;
++const byKey = new Map([["k1", card]]);
++
++// Each row: a name, and the space-joined output of the Signal store's own `tokens()`
++// (src/deploy_workflow/signal/issuers.py), run once in Python and pasted here.
++const PARITY: readonly (readonly [string, string])[] = [
++  ["Société", "societe"],
++  ["ﬁnco", "ﬁnco"],
++  ["finco", "finco"],
++  ["Acme ２", "acme ２"],
++  ["Acme 2", "acme 2"],
++  ["Acme Ⅱ", "acme ⅱ"],
++  ["Acme II", "acme ii"],
++  ["A.B. & Co.", "a b co"],
++  ["Acme — Holdings", "acme holdings"],
++  ["  ACME   Inc. ", "acme inc"],
++  ["İstanbul Çelik", "istanbul celik"],
++  ["Ａｃｍｅ", "ａｃｍｅ"],
++  ["xy z", "xy z"],
++  ["", ""],
++];
++
++it.each(PARITY)("folds %j as the store's tokens() does", (name, expected) => {
++  expect(normalizeKey(name)).toBe(expected);
++});
++
++it("never gives an unlinked full-width name the card of a linked name the store keeps apart", () => {
++  const map = withLinks(byKey, [{ name: "Acme 2", libraryKey: "k1" }]);
++  expect(map.get(normalizeKey("Acme ２"))).toBeUndefined();
++  expect(map.get(normalizeKey("Acme 2"))).toBe(card);
++  expect(map.get(normalizeKey("ACME  2"))).toBe(card);
++});
