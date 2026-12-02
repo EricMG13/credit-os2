@@ -259,12 +259,12 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
     sortable: true,
     pinned: column.id === "issuer",
     // §3.2 / R16-24: one line in every cell. The issuer cell alone truncates, by design.
-    cell: (row) =>
-      column.id === "issuer" ? (
-        cell(row, column)
-      ) : (
-        <span className="whitespace-nowrap [&>span]:flex-nowrap">{cell(row, column)}</span>
-      ),
+    cell: (row) => {
+      const drawn = cell(row, column);
+      // An empty output (the cell never returns null) goes back raw: DataTable's isMissing draws the dash for it, never a blank.
+      if (column.id === "issuer" || drawn === "") return drawn;
+      return <span className="whitespace-nowrap [&>span]:flex-nowrap">{drawn}</span>;
+    },
   }));
 
   return (
