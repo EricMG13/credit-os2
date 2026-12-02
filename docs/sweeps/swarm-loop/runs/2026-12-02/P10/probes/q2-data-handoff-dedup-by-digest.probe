@@ -1,0 +1,24 @@
+"""q2-data: store.handoff_files drops a handoff of module B when its bytes equal module A's
+(dedup by digest alone), so the run shows fewer modules than it holds. Offline, tmp dir."""
+import sys, tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "src"))
+from deploy_workflow.credit_os.store import handoff_files
+
+body = b"# Module\n\n## Bottom line\n\nNo finding.\n"
+run = Path(tempfile.mkdtemp()) / "run"
+run.mkdir()
+for name in ("CP-2.md", "CP-3.md", "CP-4.md"):
+    (run / name).write_bytes(body)
+(run / "CP-5.md").write_bytes(body + b"different\n")
+found = handoff_files(run)
+modules = sorted(h.module for h in found.values())
+print("files on disk:", ["CP-2", "CP-3", "CP-4", "CP-5"])
+print("modules returned:", modules)
+expected = ["CP-2", "CP-3", "CP-4", "CP-5"]
+print("expected (each module's file keeps its own identity):", expected)
+bad = modules != expected
+print("FAIL" if bad else "PASS")
+sys.exit(1 if bad else 0)

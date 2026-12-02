@@ -1,0 +1,33 @@
+"""q2-data: the MAX_INVOKES per-(ticket, step) budget lives in each FinancialWorkflow instance
+(`_limits` Counter, per-instance Lock), so two workflows opened on one store each spend a full
+budget on the same CP-0 ticket and step; the shared audit directory then holds more than
+MAX_INVOKES call records for that step (which `_verify` rejects as identity_mismatch for the
+receipt of either). Offline, tmp dirs; second workflow built with the public constructor on the
+same Execution directory."""
+import sys, tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "tests")); sys.path.insert(0, str(ROOT / "src"))
+import test_financial_workflow as t
+from deploy_vii.execution import Execution
+from deploy_workflow.financial_workflow import FinancialWorkflow, MAX_INVOKES, WorkflowError
+
+tmp = Path(tempfile.mkdtemp())
+a, pack = t.start(tmp)
+attempt = Execution(tmp / "store").read().attempts[0]
+b = FinancialWorkflow(Execution(tmp / "store"), attempt, tmp / "model-b")
+args = {"source_id": "identity", "first_page": 1, "last_page": 1}
+served = {"a": 0, "b": 0}
+for name, w in (("a", a), ("b", b)):
+    for _ in range(MAX_INVOKES + 5):
+        try:
+            w.invoke("read_pages", args); served[name] += 1
+        except WorkflowError:
+            break
+calls = list((tmp / "store" / "financial-slice-audit" / "calls").iterdir())
+print("MAX_INVOKES:", MAX_INVOKES, "served a/b:", served, "call records in the shared audit dir:", len(calls))
+bad = len(calls) > MAX_INVOKES
+print("expected: at most MAX_INVOKES call records for one ticket/step on one store")
+print("FAIL" if bad else "PASS")
+sys.exit(1 if bad else 0)
