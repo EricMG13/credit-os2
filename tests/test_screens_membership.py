@@ -684,7 +684,7 @@ def test_two_poison_screens_of_different_types_log_one_traceback_each_over_many_
     assert sum(r.levelno == logging.DEBUG for r in failed) == 58
 
 
-def test_a_screen_left_alone_is_never_reported_as_recovered(
+def test_a_failing_screen_is_retried_on_the_full_pass_and_never_reported_as_recovered(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     caplog.set_level(logging.DEBUG)
@@ -709,3 +709,92 @@ def test_a_screen_left_alone_is_never_reported_as_recovered(
     run.tick()  # N is baselined; P is left alone and still fails
     infos = [r for r in caplog.records if r.levelno == logging.INFO and "again" in r.getMessage()]
     assert infos == []
+
+
+def _poisoned_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, names: tuple[str, ...], bad: set[str]
+) -> tuple[Store, screens.Evaluator, dict[str, Any]]:
+    """An Evaluator over screens `names`; those in `bad` (a set the test edits) raise on
+    evaluation, the call being patched to raise."""
+    store = Store(tmp_path)
+    for name in names:
+        store.create(1, admin=False, record={**_grid_record(), "name": name}, now=NOW)
+    real = screens.evaluate
+
+    def evaluate(screen: Any, *args: Any) -> Any:
+        if screen["name"] in bad:
+            raise decimal.InvalidOperation("bad")  # the call is patched to raise
+        return real(screen, *args)
+
+    monkeypatch.setattr(screens, "evaluate", evaluate)
+    state: dict[str, Any] = {"print": "A", "reply": _reply([_fact(LEV, "a", "3.9")])}
+    run = screens.Evaluator(
+        store, lambda: state["print"], lambda: (state["reply"], {}), lambda: NOW
+    )
+    return store, run, state
+
+
+def test_inputs_that_revert_after_a_failed_pass_are_evaluated_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bad: set[str] = set()
+    store, run, state = _poisoned_run(tmp_path, monkeypatch, ("G", "P"), bad)
+    run.tick()  # inputs A: both screens baselined
+    bad.add("P")
+    state.update(print="B", reply=_reply([_fact(LEV, "a", "4.1")]))
+    run.tick()  # inputs B: P fails, G records B and is told "A left G"
+    bad.clear()
+    state.update(print="A", reply=_reply([_fact(LEV, "a", "3.9")]))
+    run.tick()  # inputs revert to A exactly: the pass must run again
+    assert sorted(n["message"] for n in store.notifications(1) if n["message"].endswith(" G")) == [
+        "A entered G",
+        "A left G",
+    ]
+
+
+def test_a_deleted_screens_streak_is_dropped_and_a_returning_screen_starts_afresh(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    bad = {"P", "Q"}
+    store, run, _ = _poisoned_run(tmp_path, monkeypatch, ("P", "Q"), bad)
+    ids = {i["screen"]["name"]: i["screen"]["id"] for i in store.to_evaluate()}
+    run.tick()
+    store.delete(1, ids["P"])
+    run.tick()
+    assert ids["P"] not in run._screen_failures and ids["Q"] in run._screen_failures
+    off = {
+        **_grid_record(),
+        "name": "Q",
+        "notify": {"membership": False, "levels": [], "news": False},
+    }
+    store.update(1, admin=False, screen_id=ids["Q"], record=off, now=NOW)
+    run.tick()  # Q is not evaluated: its streak is dropped
+    assert ids["Q"] not in run._screen_failures
+    store.update(
+        1, admin=False, screen_id=ids["Q"], record={**_grid_record(), "name": "Q"}, now=NOW
+    )
+    before = len(caplog.records)
+    run.tick()
+    again = [r for r in caplog.records[before:] if ids["Q"] in r.getMessage()]
+    assert [r.levelno for r in again if r.name == screens._LOGGER.name] == [logging.ERROR]
+    assert not [
+        r for r in caplog.records if r.levelno == logging.INFO and ids["Q"] in r.getMessage()
+    ]
+
+
+def test_a_screen_skipped_by_an_only_new_pass_is_neither_failed_nor_recovered(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    store = Store(tmp_path)
+    store.create(1, admin=False, record={**_grid_record(), "name": "S"}, now=NOW)
+    reply = _reply([_fact(LEV, "a", "3.9")])
+    streaks: dict[str, Any] = {}
+    screens._evaluate_pass(store, reply, {}, NOW, False, streaks)  # baselined
+    (screen_id,) = streaks
+    streaks[screen_id].failed(decimal.InvalidOperation("x"), "seed")  # a failure on record
+    before = len(caplog.records)
+    screens._evaluate_pass(store, reply, {}, NOW, True, streaks)  # S has a baseline: skipped
+    assert caplog.records[before:] == []
+    assert streaks[screen_id]._count == 1

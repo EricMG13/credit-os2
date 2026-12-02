@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from test_coverage_service import _desk, _publication
 
 from react_frontend import coverage, coverage_market
 from react_frontend import market as market_desk
@@ -88,7 +89,7 @@ def test_two_desks_keep_independent_market_streaks(caplog: pytest.LogCaptureFixt
     assert [r.levelno for r in _records(caplog, MARKET_MESSAGE)] == [logging.ERROR, logging.ERROR]
 
 
-def _publication() -> dict[str, Any]:
+def _bare_publication() -> dict[str, Any]:
     return {"catalogue": {"real": []}, "workspace": {"runs": {}}}
 
 
@@ -105,7 +106,7 @@ def test_news_failures_log_one_error_then_debug_then_one_info_on_recovery(
     monkeypatch.setattr(screen_service, "signal_news", read)
     caplog.set_level(logging.DEBUG)
     for _ in range(3):
-        assert coverage._news(_publication(), tmp_path, desk) == (  # type: ignore[arg-type]
+        assert coverage._news(_bare_publication(), tmp_path, desk) == (  # type: ignore[arg-type]
             None,
             coverage.NEWS_UNAVAILABLE,
         )
@@ -113,7 +114,7 @@ def test_news_failures_log_one_error_then_debug_then_one_info_on_recovery(
     assert [r.levelno for r in failed] == [logging.ERROR, logging.DEBUG, logging.DEBUG]
     assert failed[0].exc_info is not None
     failing["on"] = False
-    assert coverage._news(_publication(), tmp_path, desk) == (None, None)  # type: ignore[arg-type]
+    assert coverage._news(_bare_publication(), tmp_path, desk) == (None, None)  # type: ignore[arg-type]
     back = _records(caplog, "Signal store is readable again")
     assert len(back) == 1 and "after 3 failed" in back[0].getMessage()
 
@@ -130,6 +131,69 @@ def test_market_and_news_streaks_on_one_desk_do_not_share_state(
     monkeypatch.setattr(screen_service, "signal_news", broken)
     caplog.set_level(logging.DEBUG)
     _call_market(desk)
-    coverage._news(_publication(), tmp_path, desk)  # type: ignore[arg-type]
+    coverage._news(_bare_publication(), tmp_path, desk)  # type: ignore[arg-type]
     assert [r.levelno for r in _records(caplog, MARKET_MESSAGE)] == [logging.ERROR]
     assert [r.levelno for r in _records(caplog, NEWS_MESSAGE)] == [logging.ERROR]
+
+
+def _levels(caplog: pytest.LogCaptureFixture, text: str) -> list[int]:
+    return [r.levelno for r in caplog.records if text in r.getMessage()]
+
+
+def test_news_streak_through_coverage_with_real_desk(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    desk = _desk(tmp_path, read=False)
+    assert isinstance(desk, market_desk.Desk)
+    on = {"v": True}
+
+    def read(*_: object) -> None:
+        if on["v"]:
+            raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(screen_service, "signal_news", read)
+    caplog.set_level(logging.DEBUG)
+    replies = [coverage.coverage(_publication(), desk=desk, signal_root=tmp_path) for _ in range(3)]
+    for r in replies:
+        assert r is not None and r["newsError"] == coverage.NEWS_UNAVAILABLE and "news" not in r
+    assert _levels(caplog, NEWS_MESSAGE) == [logging.ERROR, logging.DEBUG, logging.DEBUG]
+    on["v"] = False
+    ok = coverage.coverage(_publication(), desk=desk, signal_root=tmp_path)
+    assert ok is not None and "newsError" not in ok
+    assert (
+        len([r for r in caplog.records if "Signal store is readable again" in r.getMessage()]) == 1
+    )
+
+
+def test_market_streak_through_coverage_with_real_desk(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    desk = _desk(tmp_path, read=False)
+
+    def boom(self: object) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(market_desk.Desk, "snapshot", boom)
+    caplog.set_level(logging.DEBUG)
+    for _ in range(3):
+        r = coverage.coverage(_publication(), desk=desk, signal_root=None)
+        assert (
+            r is not None
+            and r["market"] is None
+            and r["marketError"] == coverage.MARKET_UNAVAILABLE
+        )
+    assert _levels(caplog, MARKET_MESSAGE) == [logging.ERROR, logging.DEBUG, logging.DEBUG]
+
+
+def test_deskless_news_still_logs_every_call(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def broken(*_: object) -> None:
+        raise OSError("gone")
+
+    monkeypatch.setattr(screen_service, "signal_news", broken)
+    caplog.set_level(logging.DEBUG)
+    for _ in range(3):
+        r = coverage.coverage(_publication(), signal_root=tmp_path)
+        assert r is not None and r["newsError"] == coverage.NEWS_UNAVAILABLE and r["market"] is None
+    assert _levels(caplog, NEWS_MESSAGE) == [logging.ERROR] * 3

@@ -507,7 +507,7 @@ def _evaluate_pass(  # noqa: PLR0913 - one shared pass, its streaks and its two 
     news: Mapping[str, Any] | None,
     now: datetime,
     only_new: bool,
-    streaks: dict[int, FailureStreak],
+    streaks: dict[str, FailureStreak],
 ) -> tuple[int, bool]:
     """The notifications stored, and whether any screen failed.
 
@@ -567,15 +567,16 @@ class Evaluator:
         self._stop = threading.Event()
         self._worker: threading.Thread | None = None
         self._failures = FailureStreak(_LOGGER)  # the loop's passes
-        self._screen_failures: dict[int, FailureStreak] = {}  # one per screen id
+        self._screen_failures: dict[str, FailureStreak] = {}  # one per screen id
 
     def tick(self) -> int:
         """Evaluate when the fingerprint changed since the last clean pass; the notifications
         stored. On an unchanged fingerprint, a screen with no baseline yet (new or edited) still
         gets one, so the next input change is measured against its state when it was saved. A
-        pass in which any screen failed does not advance the fingerprint, so the next tick runs
-        the full pass again (a screen already evaluated at the same inputs stores nothing new);
-        while a screen keeps failing that costs one build per tick."""
+        pass in which any screen failed forgets the fingerprint, so the next tick runs the full
+        pass again, even if the inputs have reverted to those of the last clean pass (a screen
+        already evaluated at the same inputs stores nothing new); while a screen keeps failing
+        that costs one build per tick."""
         with self._lock:
             fingerprint = self._probe()
             if fingerprint == self._seen:
@@ -589,8 +590,7 @@ class Evaluator:
             stored, failed = _evaluate_pass(
                 self._store, reply, news, self._clock(), False, self._screen_failures
             )
-            if not failed:
-                self._seen = fingerprint
+            self._seen = None if failed else fingerprint
             return stored
 
     def _run(self, period: float) -> None:

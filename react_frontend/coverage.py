@@ -29,16 +29,6 @@ from react_frontend.library_cards import _blocked, _bottom_line, _designated_out
 _LOG = logging.getLogger(__name__)
 MARKET_UNAVAILABLE = "market data unavailable"
 NEWS_UNAVAILABLE = "news unavailable"
-
-
-def _streak(desk: object, name: str) -> FailureStreak:
-    """The failure streak `name` held on the desk the reply is read through (one desk per live
-    application, shared by the HTTP threads and the evaluator thread). `setdefault` on the
-    desk's own dict is one atomic step, so two first callers end with one streak."""
-    streak: FailureStreak = vars(desk).setdefault(name, FailureStreak(_LOG))
-    return streak
-
-
 BASE_PATHWAY = "credit_snapshot"
 NO_COLUMN = frozenset({"CP-MODEL"})  # The Model is a destination, not an analytical module.
 SUMMARY_FIELDS = (
@@ -595,6 +585,14 @@ def _named(workspace: dict[str, Any], outputs: list[tuple[str, dict[str, Any]]])
         if code == "CP-1C":
             return coverage_peers.named_peers(workspace.get("handoffs", {}).get(out["sha256"], []))
     return []
+
+
+def _streak(desk: object, name: str) -> FailureStreak:
+    """The failure streak `name` held on the desk the reply is read through (one desk per live
+    application, shared by the HTTP threads and the evaluator thread). `setdefault` on the
+    desk's own dict is one atomic step, so two first callers end with one streak."""
+    streak: FailureStreak = vars(desk).setdefault(name, FailureStreak(_LOG))
+    return streak
 
 
 def _market(
