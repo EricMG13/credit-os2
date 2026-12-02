@@ -115,10 +115,37 @@ it("returns each skipped map row with its reason, never dropping it silently (M2
   });
   const chain = entityChain(entry);
   expect(chain?.skipped).toEqual([
-    { from: "Synthetic A", to: null, word: "Payment rank", reason: "x", line: 900 },
+    {
+      from: "Synthetic A",
+      to: null,
+      word: "Payment rank",
+      reason: "x",
+      line: 900,
+      relationship: { kind: "text", text: "link" }, // G-13 round 3
+    },
   ]);
 });
 
 it("has no skipped rows when every map row is stated", () => {
   expect(entityChain(handoff("CP-4", "CP-4.md"))?.skipped).toEqual([]);
+});
+
+// G-13 round 3: the Relationship column is read with each link, as written.
+it("reads each link's Relationship as written", () => {
+  const chain = entityChain(handoff("CP-4", "CP-4.md"));
+  expect(chain?.links.map(({ relationship }) => relationship)).toEqual([
+    { kind: "text", text: "Synthetic link" },
+    { kind: "text", text: "Synthetic link" },
+  ]);
+});
+
+it("keeps a link whose Relationship is a stated gap, and reads the gap", () => {
+  const entry = handoff("CP-4", "CP-4.md");
+  const [row] = tableUnder(entry, "Map: legal entities").rows;
+  if (!row) throw new Error("no row");
+  row.cells[1] = "Not supplied: terms not read";
+  const chain = entityChain(entry);
+  expect(chain?.links).toHaveLength(2);
+  expect(chain?.skipped).toEqual([]);
+  expect(chain?.links[0]?.relationship).toEqual({ kind: "gap", reason: "terms not read" });
 });
