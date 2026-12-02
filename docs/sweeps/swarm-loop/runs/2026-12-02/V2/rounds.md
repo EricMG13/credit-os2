@@ -18,3 +18,4 @@ Quality find loop stopped at the round cap (round 4 new = 9 > 0). Per contract: 
 | kind | round | lenses | returned | valid | new | invalid | duplicate | cross-section | needs-decision | start UTC | end UTC | agents |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | refactoring | 1 | Ledger reconciliation, Defects, Duplicated truth, Dead and unreachable | 13 | 8 (R01,R02,R04,R06,R07,R08,R09,R12) | 12 | 0 (3 probes rejected, rows kept on valid probes/measurements) | 1 (R1-DUP-3 into R03) | 0 (R08 wider copies noted) | 4 (R03,R05,R10,R11) | 22:00 | 22:16 | 4 mx-feature finders + 1 mx-precise validator |
+| refactoring | 2 | Complexity, Boundaries (2: only never-run lenses; round-1 lenses barred consecutively) | 8 | 5 (R16-R20) | 8 | 0 | 0 | 3 (R13,R14,R15) | 0 | 22:06 | 22:20 | 2 mx-feature finders + 1 mx-precise validator |
