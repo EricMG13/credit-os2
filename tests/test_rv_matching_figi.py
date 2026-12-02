@@ -279,10 +279,14 @@ def test_a_second_read_of_the_same_book_leaves_the_unmatched_list_as_it_was(seed
             state = _write_cycle(_random_book(rng), issuers, aliases, state)[1]
         book = _random_book(rng)
         first, after_first = _write_cycle(book, issuers, aliases, state)
-        second, _after_second = _write_cycle(book, issuers, aliases, after_first)
+        second, after_second = _write_cycle(book, issuers, aliases, after_first)
         if first != second:
             flips.append(case)
-        if _holds_a_figi_twice(state) or _holds_a_figi_twice(after_first):
+        if (
+            _holds_a_figi_twice(state)
+            or _holds_a_figi_twice(after_first)
+            or _holds_a_figi_twice(after_second)
+        ):
             double_held.append(case)
     assert flips == []
     assert double_held == []

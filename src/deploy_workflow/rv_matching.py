@@ -13,7 +13,9 @@ issuer's aliases, read as the Borrower Name they stand for. Names are compared w
 One rule for every step (C-S4-H1a): the match is the full row set of the single Borrower Name the
 identifying rows carry, with the rows holding any FIGI written on them (each widened in turn), so a
 first read and a read with the FIGIs stored give one answer. When no identifying row has a Borrower
-Name the match is exactly those rows (and the rows sharing their FIGIs); identifying rows carrying
+Name the match starts as those rows plus the rows sharing their FIGIs; a sharing row that has a
+Borrower Name widens it to that whole name, and the widening repeats until nothing is added.
+Identifying rows carrying
 two Borrower Names are "matches two issuers". A row
 whose Borrower Name (steps 1 and 3) or Company (step 2) is not supplied never matches at that step.
 A match spanning two RV book issuers, two issuers holding one name, or rows that two given
