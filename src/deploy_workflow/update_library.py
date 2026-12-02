@@ -399,7 +399,7 @@ def pack_of(
         value = strict_loads(read_pinned(workspace / "runs" / run["id"], path, pin["sha256"]))
     except Refused as error:
         return None, f"{path} could not be read ({error})"
-    except ValueError:
+    except (ValueError, RecursionError):
         return None, f"{path} is not valid JSON"
     if not isinstance(value, dict):
         problem = "is not a JSON object"

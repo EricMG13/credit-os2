@@ -483,7 +483,7 @@ def read_pages(raw: bytes) -> tuple[dict[int, str], str | None]:
             if line.strip():
                 record = json.loads(line)
                 pages[int(record["page"])] = str(record["text"])
-    except (ValueError, KeyError, TypeError, OverflowError) as error:
+    except (ValueError, KeyError, TypeError, OverflowError, RecursionError) as error:
         return {}, f"source text unreadable: {type(error).__name__}: {error}"
     return pages, None
 

@@ -407,7 +407,7 @@ def call_records(folder: Path) -> list[dict[str, Any]]:
     for line in raw.decode("utf-8", errors="replace").splitlines():
         try:
             value = json.loads(line)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, RecursionError):
             value = {}
         calls.append(value if isinstance(value, dict) else {})
     return calls

@@ -1159,7 +1159,10 @@ def build_model(  # noqa: PLR0912, PLR0915 - pre-existing size (15 branches, 72 
             raise ValueError(f"model_input_changed: {key}")
         copies[key + (".json" if key == "forecast_exact" else ".md")] = raw
         if key == "forecast_exact":
-            exact = json.loads(raw)
+            try:
+                exact = json.loads(raw)
+            except RecursionError as error:
+                raise ValueError(f"model_input_unreadable: {key} is nested too deep") from error
             json.dumps(exact, allow_nan=False)
             consumed = exact.get("consumed", {}) if isinstance(exact, dict) else {}
             if not isinstance(consumed, dict) or inputs["annual"].sha256 not in consumed.values():
