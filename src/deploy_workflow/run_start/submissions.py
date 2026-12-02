@@ -2171,7 +2171,11 @@ def _resume_digest(data: _ResumeDigestInput) -> str:
         "prior_handoffs": [[name, sha] for name, sha in sorted(data.prior_handoffs)],
         "cap": data.cap,
         "retained_modules": [item[0] for item in data.accepted_tuples],
-        "accepted_handoffs": [list(item) for item in data.accepted_tuples],
+        # The cash bridge sha joins only where a note exists, so a folder without one hashes as it
+        # did before the note was added.
+        "accepted_handoffs": [
+            list(item if any(item[7:]) else item[:7]) for item in data.accepted_tuples
+        ],
         "live_web": [[name, sha] for name, sha in sorted(data.live_web_files)],
         "reference_portfolio": [[rel, sha] for rel, sha in sorted(data.reference_portfolio_files)],
     }
