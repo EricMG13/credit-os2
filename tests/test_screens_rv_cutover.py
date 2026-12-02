@@ -227,3 +227,22 @@ def test_the_reset_line_is_logged_after_the_write_commits_and_only_then(
     screens.evaluate_all(store, _market_reply("a", "b"), {}, NOW)
     assert len(_reset_lines(caplog)) == 1
     assert _feeds(store) == [screens.FEED]
+
+
+@pytest.mark.parametrize("market", ["no matched key", "no market"])
+def test_a_reply_with_no_matched_list_knows_nobody_so_membership_is_kept(
+    tmp_path: Path, market: str
+) -> None:
+    # C-S4-P7b: no `market.matched` (no read, an outage, an older reply) means every issuer's
+    # market inputs are unknown: each keeps its last known membership, none enters or leaves.
+    store = _new_store(tmp_path, _screen(rating={"basis": "composite", "values": ["BB"]}))
+    assert screens.evaluate_all(store, _market_reply_matched(["a", "b"], "a", "b"), {}, NOW) == 0
+    facts = [_fact(LEV, key, "3.0") for key in ("a", "b", "c")]
+    unread = _market("c")  # would drop a and b, and bring c in, were it believed
+    reply = _reply(facts, market=unread if market == "no matched key" else None)
+    assert "matched" not in (reply["market"] or {})
+    assert screens.evaluate_all(store, reply, {}, NOW) == 0
+    assert store.notifications(1) == []
+    (item,) = store.to_evaluate()
+    assert item["baseline"]["members"] == ["a", "b"]
+    assert item["baseline"]["known"] == ["a", "b"]
