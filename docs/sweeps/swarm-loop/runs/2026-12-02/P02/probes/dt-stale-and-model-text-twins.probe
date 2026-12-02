@@ -1,0 +1,7 @@
+"""Desired: the stale-input rule and the model-text (RunText) rule exist once, shared by cp1c and cp1d."""
+import sys
+from deploy_workflow.owners import cp1c, cp1d
+
+bad = [n for n in ("_stale_issues", "_model_text_issues") if getattr(cp1c, n) is not getattr(cp1d, n)]
+print("separate copies:", bad)
+sys.exit(1 if bad else 0)

@@ -1,0 +1,7 @@
+"""Desired: the peer Basis-line qualifier allowlist is one object (cp1c and cp1d must not drift)."""
+import sys
+from deploy_workflow.owners import cp1c, cp1d
+
+same = cp1c.BASIS_QUALIFIERS is cp1d._BASIS_QUALIFIERS
+print("equal values:", cp1c.BASIS_QUALIFIERS == cp1d._BASIS_QUALIFIERS, "| one object:", same)
+sys.exit(0 if same else 1)

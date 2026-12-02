@@ -1,0 +1,11 @@
+"""Desired: the "named base operand" comprehension (amount, row and header present; ByColumn when a column
+is stated) is written once across cpos_forecast and cpos_periods."""
+import pathlib, sys
+
+text = "".join(
+    pathlib.Path(f"src/deploy_workflow/owners/{n}.py").read_text() for n in ("cpos_forecast", "cpos_periods")
+)
+needle = "if o.amount is not None and o.row is not None and o.header"
+count = text.count(needle)
+print("copies of the named-operand filter:", count)
+sys.exit(0 if count == 1 else 1)
