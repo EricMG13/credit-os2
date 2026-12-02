@@ -1,0 +1,59 @@
+"""Spec 5.9: two switches per event (raise the rail count; pin to the top of the feed). The second
+switch is stored (as 'onDesktop') but nothing reads it: setting it for every event leaves every
+part of the snapshot except settings.notifications byte-identical."""
+import copy
+import json
+import sys
+import tempfile
+from datetime import UTC, datetime
+from pathlib import Path
+
+from deploy_workflow.accounts.store import Account
+from deploy_workflow.http_base import Reply
+from deploy_workflow.signal import notif, service, snapshot, store
+
+root = Path(tempfile.mkdtemp())
+store.open_db(root).close()
+
+
+def acct(name, ptype, n):
+    return Account(n, "t", f"o{n}", name, f"{name}@x", "", "", ptype, datetime.now(UTC), False)
+
+
+def call(who, method, path, body=None):
+    b = lambda: body or {}  # noqa: E731
+    try:
+        r = service.answer(root, None, service._Incoming(method, path, "", who, b, b))
+    except Reply as e:
+        r = e
+    return r.status, r.body
+
+
+ana, bob = acct("Ana Analyst", "analyst", 1), acct("Bob Reader", "reader", 2)
+call(ana, "POST", "/api/groups", {"name": "G", "visibility": "everyone"})
+call(ana, "POST", "/api/groups/1/threads", {"note": "first"})
+call(ana, "POST", "/api/groups/1/threads", {"note": "second"})
+call(ana, "POST", "/api/threads/1/comments", {"text": "hi"})
+db = store.open_db(root)
+now = datetime.now(UTC)
+bobu = service.identity.User("Bob Reader", "reader") if hasattr(service, "identity") else None
+from deploy_workflow.signal.identity import User  # noqa: E402
+
+bobu = User("Bob Reader", "reader")
+
+
+def snap():
+    s = copy.deepcopy(snapshot.build(db, bobu, now)["scenes"][0]["snapshot"])
+    s["settings"].pop("notifications")
+    return json.dumps(s, sort_keys=True)
+
+
+_t = json.loads(snap())["threads"]
+assert len(_t) == 2, f"scenario made {len(_t)} threads"
+off = snap()
+for event in notif.EVENTS:
+    notif.set_switch(db, "Bob Reader", event, "onDesktop", True)
+on = snap()
+print("pin switches on for every event: snapshot outside settings.notifications changed:", on != off)
+print("expected: True (a pinned thread/story moves to the top); actual:", on != off)
+sys.exit(0 if on != off else 1)
