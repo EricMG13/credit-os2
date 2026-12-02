@@ -1015,6 +1015,8 @@ CHECKS: dict[str, tuple[str, Check]] = {
     "CP-2D": (LIQUIDITY_BRIDGE, _cp2d),
     "CP-3C": (FUNDING_GAP, _cp3c),
 }
+# A module's check as it runs when its instructions carried the period columns pin (G-28).
+FY_PAIR_CHECKS: dict[str, Check] = {}
 # The instruction each checked module is sent before its method block (the launcher adds it).
 NOTES = {"CP-2D": CP2D_NOTE, "CP-3C": CP3C_NOTE}
 
@@ -1041,13 +1043,23 @@ def register(module: str, script: str, check: Check, note: str | None) -> None:
         NOTES[module] = note
 
 
-def run(module: str, text: str, upstream: Upstream | None = None) -> tuple[Outcome, ...]:
+def register_fy_pairs(module: str, check: Check) -> None:
+    """Add the check a module runs when its instructions carried the period columns pin."""
+    FY_PAIR_CHECKS[module] = check
+
+
+def run(
+    module: str, text: str, upstream: Upstream | None = None, *, fy_pairs: bool = False
+) -> tuple[Outcome, ...]:
     """Every check the module's own method scripts make on this handoff (``upstream``: the
     handoffs it was sent, by module id); none for a module without one. A script that cannot be
-    loaded or that fails is one "not checked" outcome, never a raise."""
+    loaded or that fails is one "not checked" outcome, never a raise. ``fy_pairs``: the module's
+    instructions carried the period columns pin (G-28); a module with no such check ignores it."""
     if module not in CHECKS:
         return ()
     path, check = CHECKS[module]
+    if fy_pairs:
+        check = FY_PAIR_CHECKS.get(module, check)
     return _guarded(module, path, lambda: check(text, _loaded(path), upstream or {}))
 
 
@@ -1092,10 +1104,14 @@ def issue(outcome: Outcome) -> str:
     )
 
 
-def issues(module: str, text: str, upstream: Upstream | None = None) -> tuple[str, ...]:
+def issues(
+    module: str, text: str, upstream: Upstream | None = None, *, fy_pairs: bool = False
+) -> tuple[str, ...]:
     """The acceptance issues: one per disagreement, contradiction or missing table; a figure not
     checked is no issue."""
-    return tuple(issue(o) for o in run(module, text, upstream) if o.status in SENT_BACK)
+    return tuple(
+        issue(o) for o in run(module, text, upstream, fy_pairs=fy_pairs) if o.status in SENT_BACK
+    )
 
 
 def shared_issues(module: str, text: str, pathway: str | None = None) -> tuple[str, ...]:
