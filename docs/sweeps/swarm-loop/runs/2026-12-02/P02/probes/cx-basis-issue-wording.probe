@@ -1,0 +1,7 @@
+import sys
+from deploy_workflow.owners import cp1c, cp1d
+from deploy_workflow.owners.period_basis import PeriodRefused
+e = PeriodRefused("x")
+a, b = cp1c._basis_issue(e), cp1d._basis_issue(e)
+print(repr(a), repr(b))
+sys.exit(0 if a == b else 1)

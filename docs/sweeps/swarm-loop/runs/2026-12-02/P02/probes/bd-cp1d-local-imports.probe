@@ -1,0 +1,6 @@
+import ast, pathlib, sys
+t = ast.parse(pathlib.Path("src/deploy_workflow/owners/cp1d.py").read_text())
+bad = [(n.lineno, n.module) for fn in ast.walk(t) if isinstance(fn, ast.FunctionDef)
+       for n in ast.walk(fn) if isinstance(n, ast.ImportFrom)]
+print("function-level imports in cp1d:", bad)
+sys.exit(1 if bad else 0)

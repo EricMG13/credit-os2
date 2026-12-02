@@ -1,0 +1,5 @@
+import pathlib, re, sys
+s = pathlib.Path("src/deploy_workflow/research/peers.py").read_text()
+hit = re.findall(r"from deploy_workflow\.owners\.cp1c import [^\n]*\b_\w+", s)
+print("research.peers private import from owners.cp1c:", hit)
+sys.exit(1 if hit else 0)

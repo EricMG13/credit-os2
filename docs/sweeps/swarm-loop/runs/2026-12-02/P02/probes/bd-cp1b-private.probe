@@ -1,0 +1,6 @@
+import ast, pathlib, sys
+t = ast.parse(pathlib.Path("src/deploy_workflow/owners/cp1b.py").read_text())
+bad = [(n.module, a.name) for n in ast.walk(t) if isinstance(n, ast.ImportFrom) and (n.module or "").startswith("deploy_workflow")
+       for a in n.names if a.name.startswith("_")]
+print("cp1b private imports:", bad)
+sys.exit(1 if bad else 0)

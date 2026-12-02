@@ -1,0 +1,10 @@
+import ast, pathlib, sys
+f = pathlib.Path("src/deploy_workflow/owners/cpos_forecast.py")
+t = ast.parse(f.read_text())
+bad = [n.lineno for fn in ast.walk(t) if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
+       for n in ast.walk(fn) if isinstance(n, ast.ImportFrom) and (n.module or "").endswith("cpos_periods")]
+print("function-level imports of cpos_periods in cpos_forecast:", len(bad), bad)
+p = ast.parse(pathlib.Path("src/deploy_workflow/owners/cpos_periods.py").read_text())
+priv = [a.name for n in p.body if isinstance(n, ast.ImportFrom) and (n.module or "").endswith("cpos_forecast") for a in n.names if a.name.startswith("_")]
+print("private names cpos_periods takes from cpos_forecast:", priv)
+sys.exit(1 if bad or priv else 0)

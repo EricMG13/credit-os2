@@ -1,0 +1,12 @@
+import pathlib, re, sys
+hits = []
+for root in ("src", "tools", "tests"):
+    for f in pathlib.Path(root).rglob("*.py"):
+        if f.name == "cpos_cp1_statements.py":
+            continue
+        s = f.read_text()
+        for m in re.finditer(r"from deploy_workflow\.owners\.cpos_cp1_statements import (\([^)]*\)|[^\n]*)", s):
+            for n in re.findall(r"\b(_[A-Za-z]\w*)", m.group(1)):
+                hits.append((str(f), n))
+print(len(hits), hits)
+sys.exit(1 if hits else 0)
