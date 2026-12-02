@@ -888,6 +888,26 @@ def add_approval_commands(sub: argparse._SubParsersAction[argparse.ArgumentParse
     approve.add_argument("shown_plan", help="SHA-256 in the approved spec and plan card")
 
 
+def add_settlement_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    settle = sub.add_parser("settle")
+    settle.add_argument("run")
+    settle.add_argument("id")
+    settle.add_argument("actual", type=int)
+    reconcile = sub.add_parser("reconcile")
+    reconcile.add_argument("run")
+    reconcile.add_argument("id")
+    reconcile.add_argument("actual", type=int)
+    reconcile.add_argument("reason")
+    accept = sub.add_parser("accept")
+    accept.add_argument("run")
+    accept.add_argument("id")
+    accept.add_argument("expected_revision", type=int)
+    accept.add_argument("--candidate")
+    merged = sub.add_parser("merged")
+    for field in ("run", "id", "candidate", "merged_sha", "target"):
+        merged.add_argument(field)
+
+
 def arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--db", type=Path)
@@ -918,23 +938,7 @@ def arguments() -> argparse.Namespace:
     status = sub.add_parser("status")
     status.add_argument("run")
     status.add_argument("--text", action="store_true")
-    settle = sub.add_parser("settle")
-    settle.add_argument("run")
-    settle.add_argument("id")
-    settle.add_argument("actual", type=int)
-    reconcile = sub.add_parser("reconcile")
-    reconcile.add_argument("run")
-    reconcile.add_argument("id")
-    reconcile.add_argument("actual", type=int)
-    reconcile.add_argument("reason")
-    accept = sub.add_parser("accept")
-    accept.add_argument("run")
-    accept.add_argument("id")
-    accept.add_argument("expected_revision", type=int)
-    accept.add_argument("--candidate")
-    merged = sub.add_parser("merged")
-    for field in ("run", "id", "candidate", "merged_sha", "target"):
-        merged.add_argument(field)
+    add_settlement_commands(sub)
     metered = sub.add_parser("metered-policy")
     metered.add_argument("run")
     metered.add_argument("policy", type=Path)

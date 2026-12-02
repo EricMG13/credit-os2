@@ -3,7 +3,7 @@ import { EmptyState } from "@/components/application/empty-state/empty-state";
 import { Badge } from "@/components/base/badges/badges";
 import { Check, Copy01, FileSearch02 } from "@untitledui/icons";
 import { useEffect, useId, useRef, useState } from "react";
-import { moduleName, type PublicOrigin } from "../api";
+import { moduleName, type PublicOrigin, type SourceOrigin } from "../api";
 import { citedSourcePages } from "../sourceFiles";
 import {
   evidencePath,
@@ -361,7 +361,7 @@ function SourceTable({
                       className={`${STACK.cell} text-text-secondary`}
                     >
                       {source.type ? (
-                        <span className="inline-flex items-center gap-1.5">
+                        <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                           <span
                             aria-hidden="true"
                             data-part="type-dot"
@@ -500,11 +500,42 @@ function UnmatchedCitations({
 }
 
 /**
- * Where a file the start page fetched from the SEC came from: the filing, its date, when it was
- * fetched and the fetched bytes' SHA-256 (copyable, as the row's own), with the address it was
- * fetched from (ruling 2026-11-30-public-filings-at-run-start).
+ * Where a file came from, of either kind. A file the start page fetched from the SEC: the filing,
+ * its date, when it was fetched and the fetched bytes' SHA-256 (copyable, as the row's own), with
+ * the address it was fetched from (ruling 2026-11-30-public-filings-at-run-start). A file Credit OS
+ * wrote from publishers' answers: the provider, the as-of date, the fetch time and each answer's
+ * address and SHA-256 (ruling 2026-12-02-free-market-sources). The written kind's `title` is
+ * carried for the file's own header and is not drawn on Evidence.
  */
-function FetchedOrigin({ origin, name }: { origin: PublicOrigin; name: string }) {
+function FetchedOrigin({ origin, name }: { origin: SourceOrigin; name: string }) {
+  return "kind" in origin ? (
+    <WrittenFrom origin={origin} />
+  ) : (
+    <SecOrigin origin={origin} name={name} />
+  );
+}
+
+/** "2026-12-02T04:00:00Z" as "2026-12-02 04:00 UTC"; any other text as it is. */
+function utcMinutes(time: string): string {
+  return time.replace(/^(\d{4}-\d\d-\d\d)T(\d\d:\d\d):\d\dZ$/, "$1 $2 UTC");
+}
+
+/** A file Credit OS wrote from publishers' answers: the as-of date, the fetch time and each answer. */
+function WrittenFrom({ origin }: { origin: Extract<SourceOrigin, { kind: "written" }> }) {
+  const fetched = utcMinutes(origin.fetchedAt);
+  return (
+    <div className="mt-1 grid gap-0.5 text-caption font-normal text-text-secondary">
+      <span>{`Written from ${origin.provider} answers for as-of ${origin.asOf}, fetched ${fetched}`}</span>
+      {origin.answers.map((answer, i) => (
+        <span key={`${String(i)}-${answer.url}`} className="tabular-nums wrap-anywhere">
+          {`${answer.url} · SHA-256 ${answer.sha256}`}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function SecOrigin({ origin, name }: { origin: PublicOrigin; name: string }) {
   const kind =
     origin.documentType === origin.form
       ? origin.form

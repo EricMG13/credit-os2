@@ -479,3 +479,25 @@ it("does not claim a map section whose table lacks the Edge type column", () => 
   made.sections.push(stray);
   expect(structureSlot(made)?.sectionLines).not.toContain(stray.line);
 });
+
+// The stated gap tile traces to the gap's table line when it names one, and has no trace without.
+it.each([
+  ["with a gap table line", true],
+  ["without a gap table line", false],
+])("draws covenant headroom as a stated gap %s", (_name, traced) => {
+  const made = handoff(SYNTHETIC, {
+    chartGaps: [
+      {
+        title: "Covenant headroom",
+        table: traced ? lineOf(SYNTHETIC, "Chart data: covenant headroom") : undefined,
+        gap: "no executed governing document available",
+      },
+    ],
+  });
+  render(legalPage(made));
+  const tile = region("Covenant headroom");
+  expect(tile.getByText("No executed governing document available")).toBeVisible();
+  const trace = tile.queryByRole("link", { name: "Source for Covenant headroom" });
+  if (traced) expect(trace).toHaveAttribute("href", expect.stringContaining("#evidence/"));
+  else expect(trace).toBeNull();
+});

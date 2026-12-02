@@ -733,6 +733,11 @@ class Scheduler:
             reason := self.settings.submission_blocker(sealed, answers, approval.prior)
         ):
             raise submissions.Refused(reason)
+        # Records may have been added (a carry) after the summary was approved: check again.
+        as_of = context["run"]["as_of"]
+        submissions.refuse_filed_after_as_of(sealed, as_of)
+        submissions.refuse_written_for_other_as_of(sealed, as_of)
+        submissions.refuse_written_answers_missing(sealed)
         (sealed / "context.json").write_bytes(submissions.context_bytes(answers))
         record = Record(
             self._new_id(),
@@ -763,7 +768,7 @@ class Scheduler:
         submitted = self.now().astimezone(UTC)
         with (
             reference_portfolio.kept_for_run(self.layout, record.id, compared, submitted),
-            public_sources.kept_for_run(self.layout, record.id, sealed),
+            public_sources.kept_for_run(self.layout, record.id, sealed, as_of),
         ):
             self._put(record)
         return record

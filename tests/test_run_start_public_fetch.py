@@ -266,7 +266,7 @@ def test_a_record_that_is_not_well_formed_is_not_read(change):
         document="x.htm",
         document_type="EX-99.1",
         fetched_at="2026-11-30T09:15:00Z",
-    ).as_json()
+    ).as_json() | {"kind": "sec"}
     assert len(public_origin.loads(public_origin.dumps([public_origin.parse(good)]))) == 1  # type: ignore[list-item]
     assert public_origin.parse({**good, **change}) is None
 

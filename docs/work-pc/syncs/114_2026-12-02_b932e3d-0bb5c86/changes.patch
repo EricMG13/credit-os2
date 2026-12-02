@@ -1,0 +1,164 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index dabb1330e..c880c5337 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,15 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-02 — Free market sources: S0/F0, S2a, S3 (#319, #320, #322) and the BoE User-Agent fix (#328)
++
++- Scope: spec revision 3 (`docs/superpowers/specs/2026-12-02-free-market-sources.md`), owner-approved 2026-12-02 ("approved"); rulings `docs/rulings/2026-12-02-free-market-sources.md` and `2026-12-02-ice-bofa-series-kept.md` (D-02, owner: "Approved - except do not remove ICE BofA"). F0 fixtures: NY Fed, ECB, BoE and GLEIF answers captured 2026-12-02, with hand-written contracts. Offline; no provider run; USD 0.
++- S0/F0 (#319, docs/data): `mx-architect` on Opus xhigh (Fable limited) drafted; `mx-feature` docs review 1M (R-1 missing, fixed). CI fix `da55f1f83` (ruff I001 from the merged S3 branch).
++- S2a-1 (#320, cloud session): agent=mx-feature fix-rounds=2 gates-first-pass=n.
++- S3-1 (#322, cloud session): agent=mx-feature fix-rounds=1 gates-first-pass=n. S3-2: agent=mx-feature fix-rounds=1 gates-first-pass=n. CI fix `520995e69` (knip unused export).
++- BoE fix (#328): live `BOE:IUDSOIA` got HTTP 403 with `Python-urllib`; BoE now gets Signal's feed User-Agent, other hosts unchanged. TDD (2 tests fail on main for the cause); live after the fix BoE/FRED/ECB 200; `mx-precise` PASS (1L). agent=mx-feature fix-rounds=0 gates-first-pass=y.
++- Not verified: browser and Impeccable on the Evidence written-origin lines and the backdrop table at 1440 px (S2b acceptance); `tests/signal_reader_check.py` on ECB/BoE/ICE snapshots; the cloud sessions' pre-merge steps beyond their PR bodies; BoE's own confirmation of the 403 cause; weekly full suite.
++
+ ## 2026-12-02 — Decision Maker mod; `mx-*` agents get its tool (`claude/decision-maker-mod-849be3`)
+ 
+ - Scope: the repo change is the eight `.claude/agents/mx-*.md` tool lists (`mcp__decision-maker__LogDecision`), copied from `~/.claude/agents` (drift check exit 0). The mod itself lives outside the repo (`~/.claude/mods/decision-maker`, commit `666185c`).
+@@ -970,15 +979,6 @@ focus and blur. The marker and row still receive their own activation callbacks.
+   Windows (TODO item 15), all excluded by the owner. The browser proof used the integrated local
+   provider. The full weekly suite and draft CI are separate from these local checks.
+ 
+-## 2026-11-26 — Credit Snapshot workbook: four sheets, download endpoint, fidelity check (PR #124)
+-
+-- Scope: offline only. No provider call, no paid run, no Excel and no LibreOffice (owner: "no libra office should be required"). Evidence: a synthetic every-module run, a synthetic run with no scorecard and the one retained real CP-1 handoff (TransDigm, as of 2024-09-30, outdated; CP-1 blocks only). The CP-1A, CP-1B, CP-1C, CP-1D, CP-2 and CP-DR shapes are synthetic. Rulings: `docs/rulings/2026-11-25-deliverables-and-recommendations.md`, section "Credit Snapshot workbook".
+-- Built: `GET /connected/deliverables/<folder>/credit-snapshot.xlsx` writes one workbook (Snapshot, Inputs, Matrix, Sources) from a finished run's verified handoffs and pinned context; `credit_snapshot_workbook.py` is the one workbook writer (`tests/test_repo_rules.py`). Copied figures keep their digits; a missing value is a gap in words, never zero; every non-empty reader cell has one Sources row, and source references, file names, hashes and module ids appear on Sources only. The proposed recommendation is live Excel arithmetic over module-written scores and analyst cells, labelled proposed until confirmed. FIGI and Bloomberg ID are copied from a supplied RV worksheet on an exact maturity and asset-type join; no Bloomberg formula is written (`docs/TODO.md` item 14, work PC only).
+-- Presentation change and its fidelity check: `tests/test_credit_snapshot_fidelity.py` re-reads the saved file against a frozen answer key written apart from the reader (`tests/fixtures/credit_snapshot/`, `tests/credit_snapshot_case.py`) on the three cases. Formulas checked by exact text and by hand evaluation against `recommendation.py`; mutation testing (mutmut 3.8.1) on the figure path, every survivor killed or justified as equivalent.
+-- Coordinator's own check, PR head `02e05049` merged onto `main` `36c39519`: the fidelity, workbook, formulas, recommendation and repo-rules tests 602 passed; the every-module and TransDigm workbooks, built and reopened with openpyxl, hold exactly the four sheets, live formulas on the reader sheets and the formulas listed as text on Sources.
+-- Reviews: task reviews with fix rounds (Task 3b's third through an `mx-autonomous` plan); confidence review 2 Medium fixed; rewrite tournament six simplifications, output identical over 61,755 cells; sweep one defect fixed, structural rows to the next phase sweep; pre-merge review on Opus while Fable is rate-limited (owner: "Use Opus meanwhile"), 6 Medium, then 2, fixed, then pass. 18 Lows parked for the end batch.
+-- Not verified: Excel's own evaluation and rendering on Windows and Mac (hand-check steps in the PR body); a real run with a scorecard; real handoffs other than CP-1; an RV worksheet with real Bloomberg cached values; reading CP-1's `Asset type` (follow-up); the realised and unrealised split until CP-1D carries the Add-Back IDs; the weekly full suite.
+-
+ ## 2026-12-01 — Redo report header and pinned Changes
+ 
+ - Main base `6e3d952d71914d8c3102d63231730f9fdf847eb1`. Tested local code revisions are switcher
+diff --git a/src/deploy_workflow/signal/market.py b/src/deploy_workflow/signal/market.py
+index 1c5cd8263..53c7b9897 100644
+--- a/src/deploy_workflow/signal/market.py
++++ b/src/deploy_workflow/signal/market.py
+@@ -56,6 +56,7 @@ from collections.abc import Callable, Iterator, Sequence
+ from dataclasses import dataclass, replace
+ from datetime import UTC, date, datetime, timedelta
+ from decimal import Decimal
++from urllib.parse import urlsplit
+ 
+ from deploy_workflow.signal import fetch, texts
+ from deploy_workflow.signal.feeds import SUMMARY_LIMIT
+@@ -85,6 +86,7 @@ SOURCE_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv"
+ SERIES_URL = SOURCE_URL + "?id={id}"
+ POST_LINK = "https://fred.stlouisfed.org/"
+ ACCEPT = "text/csv, */*;q=0.5"
++BOE_HOST = "www.bankofengland.co.uk"
+ USER_AGENT = f"Python-urllib/{sys.version_info.major}.{sys.version_info.minor}"
+ DEFAULT_HOUR = 7
+ HOUR_KEY = "market_hour"
+@@ -214,8 +216,13 @@ Fetch = Callable[[str, str | None, str | None], Fetched]
+ 
+ 
+ def fetch_series(url: str, etag: str | None, modified: str | None) -> Fetched:
+-    """Fetch one FRED CSV series with CSV Accept and a standard urllib User-Agent."""
+-    return fetch.fetch(url, etag, modified, accept=ACCEPT, user_agent=USER_AGENT)
++    """Fetch one series' CSV with CSV Accept and the User-Agent its host accepts.
++
++    FRED drops connections for User-Agents starting Mozilla/5.0, so it is asked as Python-urllib;
++    the Bank of England answers HTTP 403 to Python-urllib, so it gets Signal's feed User-Agent.
++    """
++    agent = fetch.USER_AGENT if urlsplit(url).hostname == BOE_HOST else USER_AGENT
++    return fetch.fetch(url, etag, modified, accept=ACCEPT, user_agent=agent)
+ 
+ 
+ # Reading FRED's CSV
+diff --git a/tests/test_signal_market_sources.py b/tests/test_signal_market_sources.py
+index 477895757..19e4100aa 100644
+--- a/tests/test_signal_market_sources.py
++++ b/tests/test_signal_market_sources.py
+@@ -18,9 +18,9 @@ from pathlib import Path
+ 
+ import pytest
+ 
+-from deploy_workflow.signal import cli_issuers, market, store
++from deploy_workflow.signal import cli_issuers, fetch, market, store
+ from deploy_workflow.signal.cli import main
+-from deploy_workflow.signal.fetch import Fetched
++from deploy_workflow.signal.fetch import Fetched, FetchRefused
+ from deploy_workflow.signal.market import Series
+ from deploy_workflow.signal.store import Conflict, StoreError, open_db
+ 
+@@ -436,3 +436,75 @@ def test_a_hand_stored_lower_case_id_blocks_adding_the_same_series(db):
+     with pytest.raises(Conflict, match="already a series"):
+         market.add_series(db, _series(SONIA), NOW)
+     assert len(market.series(db)) == 1
++
++
++# The User-Agent each host is asked with
++
++FRED_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS10"
++BOE_HOST = "www.bankofengland.co.uk"
++
++
++def _agents(monkeypatch: pytest.MonkeyPatch, *, boe_refuses_urllib: bool) -> list[tuple[str, str]]:
++    """Fake the network call: record (address, User-Agent); the BoE refuses Python-urllib."""
++    asked: list[tuple[str, str]] = []
++    bodies = {
++        FRED_URL: b"observation_date,DGS10\n2026-11-30,4.05\n",
++        ESTR_URL: _body(KEY[0][1]),
++        SONIA_URL: _body(KEY[2][1]),
++        market.series_url(SONIA, date(2026, 12, 2)): _body(KEY[2][1]),
++    }
++
++    def fake_fetch(
++        url: str,
++        etag: str | None,
++        modified: str | None,
++        *,
++        accept: str = fetch.ACCEPT,
++        user_agent: str = fetch.USER_AGENT,
++    ) -> Fetched:
++        asked.append((url, user_agent))
++        if BOE_HOST in url and (not boe_refuses_urllib or user_agent.startswith("Python-urllib")):
++            raise FetchRefused("server answered HTTP 403")
++        return Fetched(bodies[url], None, None)
++
++    monkeypatch.setattr(fetch, "fetch", fake_fetch)
++    return asked
++
++
++def test_each_host_is_asked_with_its_user_agent(monkeypatch):
++    asked = _agents(monkeypatch, boe_refuses_urllib=True)
++    boe = market.series_url(SONIA, date(2026, 12, 2))
++    assert BOE_HOST in boe
++    for url in (boe, FRED_URL, ESTR_URL):
++        market.fetch_series(url, None, None)
++    assert asked == [
++        (boe, fetch.USER_AGENT),
++        (FRED_URL, market.USER_AGENT),
++        (ESTR_URL, market.USER_AGENT),
++    ]
++
++
++def _post(db: sqlite3.Connection) -> dict[str, market.Row]:
++    series = (_series("DGS10", "UST 10y"), _series(ESTR, "ESTR"), _series(SONIA, "SONIA"))
++    store.set_source_state(db, market.propose(db, "Ida Owner", series=series), "approved")
++    outcome = market.attempt(db, NOW, market.fetch_series)
++    assert outcome.story_id is not None
++    return {row.series.id: row for row in market.post_rows(db, outcome.story_id)}
++
++
++def test_the_boe_row_reads_when_only_python_urllib_is_refused(db, monkeypatch):
++    _agents(monkeypatch, boe_refuses_urllib=True)
++    row = _post(db)[SONIA]
++    assert row.problem is None
++    assert row.latest is not None
++    assert (row.latest.day.isoformat(), row.latest.text) == ("2026-11-30", "3.9855")
++
++
++def test_a_boe_403_is_that_rows_problem_and_the_others_still_post(db, monkeypatch):
++    asked = _agents(monkeypatch, boe_refuses_urllib=False)
++    rows = _post(db)
++    assert rows[SONIA].latest is None
++    assert rows[SONIA].problem == "Could not be read: server answered HTTP 403"
++    assert rows[ESTR].latest is not None and rows[ESTR].problem is None
++    assert rows["DGS10"].latest is not None and rows["DGS10"].problem is None
++    assert len(asked) == 3

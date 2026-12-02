@@ -1073,27 +1073,7 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
         raise ValueError(f"cpos_width: between 1 and {MAX_MODULE_WIDTH} modules at once")
     workflow_raw = manifest.read_bytes()
     request = HandoffPlan.model_validate_json(workflow_raw)
-    from deploy_workflow.model.adapter import LiveAdapter
-    from deploy_workflow.model.copilot_adapter import CopilotAdapter
-    from deploy_workflow.model.handoff import HandoffExecutor
-
-    live = isinstance(execute, HandoffExecutor) and isinstance(
-        execute.adapter, LiveAdapter | CopilotAdapter
-    )
-    if (request.execution == "live-provider") != live:
-        raise ValueError("cpos_execution_mode: live mode requires the bounded live executor")
-    if live and isinstance(execute, HandoffExecutor):
-        _require_live_route(execute.adapter.config_id)
-    if (
-        live
-        and isinstance(execute, HandoffExecutor)
-        and (
-            execute.budget.cap_usd != request.provider_cap_usd
-            or execute.directory.resolve() != (directory / "live").resolve()
-            or execute.check is not check
-        )
-    ):
-        raise ValueError("cpos_live_binding: executor must share this run's cap, state and checker")
+    live = _live_binding(request, execute, directory, check)
     if request.execution == "live-provider" and request.layout is None:
         raise ValueError("cpos_layout: a live-provider run needs a delivery layout")
     if request.layout is None and (
@@ -1367,6 +1347,38 @@ def _module_execution(
 def _require_live_route(config: str) -> None:
     if CONFIGS[config].provider != "copilot":
         raise ValueError("live CP-OS runs require a Copilot configuration")
+
+
+def _live_binding(
+    request: "HandoffPlan | ComparisonPlan",
+    execute: Callable[[HandoffTask], bytes],
+    directory: Path,
+    check: Callable[[HandoffTask, bytes], tuple[str, ...]],
+) -> bool:
+    """Whether this run is live; refuse a live manifest or executor that is not the bounded
+    live executor sharing this run's cap, state folder and checker."""
+    from deploy_workflow.model.adapter import LiveAdapter
+    from deploy_workflow.model.copilot_adapter import CopilotAdapter
+    from deploy_workflow.model.handoff import HandoffExecutor
+
+    live = isinstance(execute, HandoffExecutor) and isinstance(
+        execute.adapter, LiveAdapter | CopilotAdapter
+    )
+    if (request.execution == "live-provider") != live:
+        raise ValueError("cpos_execution_mode: live mode requires the bounded live executor")
+    if live and isinstance(execute, HandoffExecutor):
+        _require_live_route(execute.adapter.config_id)
+    if (
+        live
+        and isinstance(execute, HandoffExecutor)
+        and (
+            execute.budget.cap_usd != request.provider_cap_usd
+            or execute.directory.resolve() != (directory / "live").resolve()
+            or execute.check is not check
+        )
+    ):
+        raise ValueError("cpos_live_binding: executor must share this run's cap, state and checker")
+    return live
 
 
 def live_adapter_for(
@@ -1792,27 +1804,7 @@ def run_comparison(
 ) -> Path:
     """CP-OS: verify both deliveries, request/check CP-8, publish its actual handoff."""
     request = ComparisonPlan.model_validate_json(manifest.read_bytes())
-    from deploy_workflow.model.adapter import LiveAdapter
-    from deploy_workflow.model.copilot_adapter import CopilotAdapter
-    from deploy_workflow.model.handoff import HandoffExecutor
-
-    live = isinstance(execute, HandoffExecutor) and isinstance(
-        execute.adapter, LiveAdapter | CopilotAdapter
-    )
-    if (request.execution == "live-provider") != live:
-        raise ValueError("cpos_execution_mode: live mode requires the bounded live executor")
-    if live and isinstance(execute, HandoffExecutor):
-        _require_live_route(execute.adapter.config_id)
-    if (
-        live
-        and isinstance(execute, HandoffExecutor)
-        and (
-            execute.budget.cap_usd != request.provider_cap_usd
-            or execute.directory.resolve() != (directory / "live").resolve()
-            or execute.check is not check
-        )
-    ):
-        raise ValueError("cpos_live_binding: executor must share this run's cap, state and checker")
+    live = _live_binding(request, execute, directory, check)
     if request.run.requested_modules != ("CP-8",) or request.run.pathway != "credit_snapshot":
         raise ValueError("cp8_scope: select CP-8 deliverable comparison on the snapshot shell")
     prior_view, prior = _comparison_bundle(manifest.parent, request.prior)
