@@ -1,0 +1,44 @@
+"""o4-work: marked_fields.visit descends into every scalar leaf of a payload, a no-op each time.
+
+Counts the calls of marked_fields' inner `visit` for one walk of the FinancialReview fixture the
+financial tests use. A scalar value (str, number, bool, None) holds no marked property and no union
+branch it could choose, so a fix recurses only into dict and list values (as _Walker.fill does).
+Run from the repo root: uv run python <this file>. Offline, writes nothing, deterministic.
+"""
+
+import json
+import sys
+from pathlib import Path
+
+root = next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").exists())
+sys.path[:0] = [str(root), str(root / "tests")]
+
+from test_financial_workflow import financials, make_pack  # noqa: E402
+
+from deploy_vii import financial_contracts as fc  # noqa: E402
+from deploy_vii.live import schema  # noqa: E402
+
+pack = make_pack()
+raw = financials(pack)["financial"]
+raw["pack_sha256"] = pack.content_hash()
+document = schema.json_object(json.dumps(raw))
+assert document is not None
+schema.marked_fields(fc.FinancialReview, document)  # warm the schema cache
+
+calls = [0]
+code_file = schema.__file__
+
+
+def profiler(frame, event, arg):  # type: ignore[no-untyped-def]
+    if event == "call" and frame.f_code.co_name == "visit" and frame.f_code.co_filename == code_file:
+        calls[0] += 1
+
+
+sys.setprofile(profiler)
+found = schema.marked_fields(fc.FinancialReview, document)
+sys.setprofile(None)
+LIMIT = 3000  # the fix reaches 2905 (was 10558)
+print(f"marked_fields visit calls: {calls[0]} for {len(found)} marked properties (limit {LIMIT})")
+if calls[0] > LIMIT:
+    print("FAIL: visit recurses into scalar leaves that hold nothing marked")
+    sys.exit(1)
