@@ -218,7 +218,9 @@ def match_issuers(
     stored: Mapping[str, frozenset[str]] | None = None,
 ) -> MatchResult:
     """Match every issuer to its RV book rows; nothing is guessed."""
-    book = _Book(rows, aliases, stored or {})
+    given = {issuer.key for issuer in issuers}
+    held = {key: figis for key, figis in (stored or {}).items() if key in given}
+    book = _Book(rows, aliases, held)
     shared = _shared_names(issuers)
     matches = [_match_one(issuer, shared, book, mapping) for issuer in issuers]
     return MatchResult(
