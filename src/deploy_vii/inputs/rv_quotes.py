@@ -184,15 +184,12 @@ def _prepared(file: str, raw: bytes) -> Source | Issue:
     request = SourceRequest(source_id="rv-quotes", path=file, media_type=MEDIA_TYPE)
     try:
         source = prepare_source(request, raw)
-    except DAMAGED as error:
+    except DAMAGED:
         # Only what `prepare_source` lets through (a damaged BZIP2 member, as `OSError`), so
-        # `prepare` would stop on the same file. Reported, never swallowed.
-        kind = type(error).__name__
-        kind = kind if type(error).__module__ == "builtins" else f"{type(error).__module__}.{kind}"
-        problem = (
-            "prepare cannot read this file as an OOXML workbook: damaged ZIP member "
-            f"({kind}: {error})"
-        )
+        # `prepare` would stop on the same file. Reported, never swallowed: the exception goes
+        # to the log, the analyst gets a fixed sentence.
+        _LOG.warning("rv quotes workbook %s: damaged ZIP member", file, exc_info=True)
+        problem = f"prepare cannot read this file as an OOXML workbook: {UNREADABLE_XLSX}"
         return issue("A1", problem, FIX["damaged"])
     if not source.coverage:
         # `prepare_source` failed to extract: the same refusal `prepare` would freeze.
