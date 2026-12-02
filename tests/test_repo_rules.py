@@ -348,3 +348,60 @@ def test_tracked_raises_without_git(monkeypatch):
 def test_tracked_raises_outside_a_checkout(tmp_path):
     with pytest.raises(RuntimeError):
         tracked(cwd=tmp_path)
+
+
+_USES = re.compile(r"^\s*(?:-\s+)?uses:\s*(?P<ref>\S+)(?P<rest>.*)$")
+_PINNED_REF = re.compile(r"[\w.-]+/[\w.-]+(?:/[^@\s]+)?@[0-9a-f]{40}")
+_VERSION_COMMENT = re.compile(r"\s+#\s*v\d+\.\d+\.\d+\s*")
+_DOCKER_DIGEST = re.compile(r"docker://[^@\s]+@sha256:[0-9a-f]{64}")
+
+
+def unpinned_uses(text: str) -> list[str]:
+    """`uses:` lines of workflow text that are not pinned to a full 40-hex commit SHA with a
+    `# vX.Y.Z` comment. Local actions (`./...`) and digest-pinned containers are exempt."""
+    bad = []
+    for line in text.splitlines():
+        match = _USES.match(line)
+        if match is None or match["ref"].startswith("./"):
+            continue
+        if _DOCKER_DIGEST.fullmatch(match["ref"]):
+            continue
+        if not (_PINNED_REF.fullmatch(match["ref"]) and _VERSION_COMMENT.fullmatch(match["rest"])):
+            bad.append(line.strip())
+    return bad
+
+
+_SHA = "11d5960a326750d5838078e36cf38b85af677262"
+_UPLOAD_SHA = "ea165f8d65b6e75b540449e92b4886f43607fa02"
+
+
+@pytest.mark.parametrize(
+    ("line", "accepted"),
+    [
+        (f"      - uses: actions/checkout@{_SHA} # v4.4.0", True),
+        (f"        uses: actions/upload-artifact@{_UPLOAD_SHA} # v4.6.2", True),
+        (f"      - uses: github/codeql-action/init@{_SHA} # v3.28.0", True),
+        ("      - uses: ./.github/actions/local", True),
+        ("      - uses: docker://alpine@sha256:" + "a" * 64, True),
+        ("      # - uses: actions/checkout@v4", True),
+        ("      - uses: actions/checkout@v4", False),
+        (f"      - uses: actions/checkout@{_SHA}", False),
+        ("      - uses: actions/checkout@11d5960a # v4.4.0", False),
+        (f"      - uses: actions/checkout@{_SHA} # v4", False),
+        (f"      - uses: actions/checkout@{_SHA.upper()} # v4.4.0", False),
+        ("      - uses: docker://alpine:3", False),
+    ],
+)
+def test_unpinned_uses_rule(line, accepted):
+    assert (unpinned_uses(line) == []) is accepted
+
+
+def test_workflow_actions_are_pinned_to_a_commit():
+    seen = 0
+    offenders = []
+    for path in tracked(".github/workflows/*.yml", ".github/workflows/*.yaml"):
+        text = (REPO / path).read_text(encoding="utf-8")
+        seen += sum(1 for line in text.splitlines() if _USES.match(line))
+        offenders += [f"{path}: {line}" for line in unpinned_uses(text)]
+    assert seen
+    assert offenders == []
