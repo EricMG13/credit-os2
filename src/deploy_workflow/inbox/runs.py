@@ -19,6 +19,7 @@ from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
 from deploy_workflow import platform_io
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.model.configs import CONFIGS
+from deploy_workflow.owners.cpos_history import APPROVED_SET
 from deploy_workflow.owners.cpos_launch_methods import METHODS, PHASES
 from deploy_workflow.run_events import EVENTS, progress, read_events
 from deploy_workflow.run_expectations import Item
@@ -379,7 +380,10 @@ def _check_options(record: Record) -> None:
     for name in record.modules:
         if not known_module(name, record.pathway):
             raise ValueError(f"run {record.id}: {name!r} is not a module")
-    if not isinstance(record.prior, str) or (record.prior and not _PRIOR.fullmatch(record.prior)):
+    if not isinstance(record.prior, str) or (
+        record.prior
+        and not (_PRIOR.fullmatch(record.prior) or APPROVED_SET.fullmatch(record.prior))
+    ):
         raise ValueError(f"run {record.id}: prior {record.prior!r} is not a run folder name")
     turns = record.max_turns
     if not isinstance(turns, int) or isinstance(turns, bool) or not _TURNS[0] <= turns <= _TURNS[1]:
@@ -412,7 +416,12 @@ def command(
     if record.modules:
         argv += ["--modules", *record.modules]
     if record.prior:  # what the approval named: the launcher uses exactly that run
-        argv += ["--prior", record.prior]
+        flag = (
+            "--approved-history"
+            if record.prior == "none" or APPROVED_SET.fullmatch(record.prior)
+            else "--prior"
+        )
+        argv += [flag, record.prior]
     if record.max_turns != DEFAULT_MAX_TURNS:
         argv += ["--max-turns", str(record.max_turns)]
     if (layout.root / "signal" / "signal.db").is_file():

@@ -15,6 +15,7 @@ import {
   request,
   serviceText,
   type ConnectedRun,
+  type Summary,
 } from "./api";
 import { field, label as fieldLabel } from "./layout";
 import { Figure, GapNote, Well } from "./report/overview/Tile";
@@ -22,6 +23,7 @@ import { byStage } from "./report/stages";
 import { asOfDate } from "./runFigures";
 import { CapBandKey, CapReading, Meter } from "./runMeter";
 import { ANALYST_NAME_RULE, isAnalystName } from "./start/analystName";
+import { comparisonHistoryLine } from "./start/plain";
 import { errorText } from "./useResource";
 
 export type RunWithResume = ConnectedRun & {
@@ -53,6 +55,8 @@ type ResumePreview = {
   previous_spent: string | null;
   previous_unsettled: string | null;
   prior: { id: string; as_of: string; pathway: string } | null;
+  prior_history?: Summary["prior_history"];
+  overflow_count?: Summary["overflow_count"];
   prior_choice: string;
   web_lookup: boolean;
   web_search: boolean;
@@ -334,6 +338,7 @@ function ResumeModalBody({
   const showNameError = !plan.actor_locked && (nameTouched || trimmedName !== "") && !nameValid;
   const canSubmit = approved && nameValid;
   const formattedCap = formatUsd(plan.cap);
+  const historyLine = comparisonHistoryLine(plan);
   const unsettled =
     plan.previous_unsettled && Number(plan.previous_unsettled) > 0
       ? `Includes USD ${formatUsd(plan.previous_unsettled)} unsettled or unknown`
@@ -370,6 +375,7 @@ function ResumeModalBody({
           {plan.as_of ? ` · As of ${asOfDate(plan.as_of)}` : ""}
           {" · Same source files — already-accepted modules are skipped without re-paying."}
         </p>
+        {historyLine && <p className="text-small text-text-secondary">{historyLine}</p>}
         <p className="text-caption text-text-tertiary">
           Need to change files or settings?{" "}
           <TextLink

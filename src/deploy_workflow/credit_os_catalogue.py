@@ -39,6 +39,8 @@ _MONEY_KEYS = frozenset({"revenue", "adjusted_ebitda", "cash", "undrawn"})  # re
 _PERIOD = re.compile(r"^(q[1-4]|h[12]|fy)-\d{4}$")
 _PERIOD_KINDS = {"f": "Annual", "h": "Half-year", "q": "Quarterly"}  # By first letter.
 _NOT_SUPPLIED = "Not supplied"
+# The catalogue issue wording; Coverage reads it back (R15-31).
+CONTEXT_NOT_USED = ": context not used"
 # (chart table, metric key, value column) in the CP-1 handoff; the unit and basis columns are
 # the table's own "Reporting unit" and "Basis and limitation".
 _METRICS = (
@@ -250,7 +252,7 @@ def pinned_context(folder: Path, issues: list[str]) -> RunContext | None:
         raw = read_pinned(folder, f"inputs/{digest}", digest)
         return load_context(raw)
     except (Refused, ContextRefused) as error:
-        issues.append(f"{folder.name}: context not used ({error})")
+        issues.append(f"{folder.name}{CONTEXT_NOT_USED} ({error})")
         return None
 
 

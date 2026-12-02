@@ -141,8 +141,8 @@ it("draws each rating as a chip in the run facts, in order, with facility beside
     "Moody's B1 · Stable",
     "S&P facility B+ · Positive",
   ]);
-  expect(chips[0]).toHaveAttribute("title", "Entered at run start, as of 2026-09-30");
-  expect(chips[1]).toHaveAttribute("title", "Entered at run start, as of 2026-08-15");
+  expect(chips[0]).toHaveAttribute("title", "Entered at run start, as of 30 Sep 2026");
+  expect(chips[1]).toHaveAttribute("title", "Entered at run start, as of 15 Aug 2026");
   expect(chips[0]).toBeVisible();
   expect(within(el).queryByText("Ratings not entered for this run")).toBeNull();
 });
