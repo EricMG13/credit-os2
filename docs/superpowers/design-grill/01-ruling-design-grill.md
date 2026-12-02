@@ -1,4 +1,6 @@
 Written by mx-architect (Fable 5.2, high), 2026-12-01, revising the Opus 5.5 fallback draft.
+Revised on 2026-12-02 by mx-architect (Fable 5.2): O-4 and O-8 ruled, the S3 M1 ruling under
+G-16, and "Rulings after S0".
 
 # Design grill: tiles, changes, caveats, bento layouts, RV book market data, Library, Coverage and the Thesis composer
 
@@ -260,7 +262,12 @@ base. The relay's guess ("typed severity field against written words") does not 
 what the source shows. Evidence: `fix/use the space card is big but empty.png`; evidence run
 CP-5 lines 111–125. Amends: spec §3.2 item 2, §5 Trust, D-44. Acceptance: on a CP-5 holding the
 evidence run's "Gaps register", the Clearance card counts Material 1 and Minor 1, and Trust
-lists both gaps. Disagreeing written counts are O-6.
+lists both gaps. Disagreeing written counts are O-6. Ruling on S3's open Medium, M1 (owner,
+2026-12-02, card answer "(a) One-line regex fix"): because O-6 keeps a module-written count off
+the page, the Clearance card cuts count clauses ("Critical Issues: 1.") out of the decision
+sentence it draws as its caption, and the clause end took a decimal point for a full stop, so
+"Minor: 2.5x covenant headroom." would have drawn as "5x covenant headroom.". The clause end
+ignores a "." followed by a digit. It is fixed test-first, as one commit appended to L-S3a.
 
 **G-17 Clearance card.** Two cells: the status as a status badge (21st.dev arihantcodes) on the
 left; Critical, Material and Minor counts as pastel chips on the right, each opening its gaps in
@@ -419,26 +426,24 @@ Acceptance: none yet; a spec is a stage output.
 
 Found while writing (owner to decide):
 
-- **O-4 R15–R18 and the Wave 4 coverage session.** `claude/redo-r15-coverage-service`
-  (`c3b2a09f4`), `claude/redo-r16-coverage-page` (`f88d44a18`; it holds R15, R17 and R17b),
-  `claude/redo-r17-screens` (`220e66019`), `claude/redo-r17b` (`d8183f8b7`) and
-  `claude/redo-r18-library-shelf` (`aac6904e6`) are local only: not on GitHub and not in
-  `design/base`. All five fork from `96c21c0bc` and were 140 commits behind `design/base` when
-  read. The owner has lifted the hold on the Wave 4 coverage session (coordinator's relay,
-  2026-12-01). That session finishes R16 (the Coverage page) on its present layout, closes the
-  R16 critique and pre-merge findings listed in the relay's addendum, and fixes R15's Fallow
-  failure (duplicate `trend` export, `direction.ts` against `coverageData.ts`). It opens no PR
-  until the integration batch lands. S4, S5 and S6 are follow-on work to R16. Under the owner's
-  later ruling they start with the other sessions, but only on files R16 does not change; the
-  work that touches R16's files waits until Wave 4 reports R16 done (`03-plan.md` §4, §5). S6
-  starts from R16's final layout and changes it to G-24's bento; it checks that each finding is
-  closed and does not fix them again. Owner to confirm: the branch
-  or commit that is "R16 done"; how R15, R16 and R17 reach `design/base`; and what happens to
-  R18 (its shelf layout is replaced by G-19, but it also changes
-  `react_frontend/library_cards.py`). The Wave 4 session left owner items open: the period-group
-  labels R15 writes ("Q · Q3-26"; 25 groups, 17 with two issuers or fewer), a trend that joins
-  different period kinds, two notations for a negative ("–180bps" and "(0.40x)"), and the peers
-  `coverage_peers` lists for an issuer with no net leverage (D-14).
+- **O-4 Ruled (owner, 2026-12-01): R16 lands through `main`; R18 is dropped.** R16 (card
+  answer "Merge PR 308 to main"): PR 308 (`claude/redo-r16-coverage-page`, which holds R15, R17
+  and R17b) was merged to `main` as `c3c1c967d`. The lead coordinator then merged `origin/main`
+  into `design/base` with a merge commit, `e4e01d467`, logged as L-R16 (2026-12-02). The list
+  of files closed until R16 landed is lifted and they pass to their Phase B owners (`03-plan.md`
+  §5). R18 (card answer "Drop R18; S5 takes what it needs"): R18 is not landed and its PR 309
+  is closed. S5 may re-make any back-end piece it needs from it (for example
+  `react_frontend/library_cards.py`) in Phase B, under its own review. S6 starts from R16's
+  layout as landed and changes it to G-24's bento; it checks that each R16 finding is closed
+  and does not fix them again. The question was that `claude/redo-r15-coverage-service`,
+  `claude/redo-r16-coverage-page`, `claude/redo-r17-screens`, `claude/redo-r17b` and
+  `claude/redo-r18-library-shelf` were local only, not on GitHub and not in `design/base`, all
+  forked from `96c21c0bc` and 140 commits behind `design/base`, while the Wave 4 coverage
+  session finished R16 on its present layout. The ruling does not answer the owner items the
+  Wave 4 session left open: the period-group labels R15 writes ("Q · Q3-26"; 25 groups, 17 with
+  two issuers or fewer), a trend that joins different period kinds, two notations for a negative
+  ("–180bps" and "(0.40x)"), and the peers `coverage_peers` lists for an issuer with no net
+  leverage (D-14). Relayed by the lead coordinator from the owner's card answers.
 - **O-5 Ruled (owner, 2026-12-01): option (b).** The evidence run's CP-5 "Clearance verdict"
   and "Gaps register" sections are added to `proof/handoffs/CP-5.md`, so the tracked run
   reproduces G-16 and G-17. The question was that the evidence run is in `/private/tmp`; option
@@ -448,13 +453,18 @@ Found while writing (owner to decide):
   is not shown on the page or in the pane.
 - **O-7 Scope limit.** Spec §3.2 has four severities; G-17 names three chips. Owner to decide
   whether Scope limit gets a chip.
-- **O-8 Recommendation words.** CP-3 writes "Neutral" and "Requires More Work"; G-12's scale has
-  no "Neutral". Owner to decide the mapping (for example Neutral → MW, word kept). The
-  2026-11-25 ruling names the ends of the scale "Strong OW" and "Strong UW"; G-12 says "OW" and
-  "UW". Owner to decide which words are drawn. Also whether the Thesis composer offers the
-  proposed recommendation of the 2026-11-25 ruling (R5, R6) as a suggestion, and whether G-25
-  replaces that ruling's R1 (Deliverables shows no contents), R2 (thesis left blank in the
-  workbook), R3 (the Credit Snapshot PDF dropped) and R5 (the analyst confirms in the workbook).
+- **O-8 Ruled (owner, 2026-12-02): the recommendation words.** Card answer "Yes, as S2 built
+  it": "Strong OW" and "OW" are green, "Strong UW" and "UW" are red, and "Neutral" is an
+  outline chip that keeps its word (no fill; `recommendationRole` returns `null` for it, spec
+  §1.9.5). G-12's other chips are as written. The question was that CP-3 writes "Neutral" and
+  "Requires More Work" while G-12's scale has no "Neutral", and that the 2026-11-25 ruling names
+  the ends of the scale "Strong OW" and "Strong UW" where G-12 says "OW" and "UW". The answer
+  covers the chips only. Two questions filed here are not answered by it and stay with the
+  owner for the work-PC phase, with O-21: whether the Thesis composer offers the proposed
+  recommendation of the 2026-11-25 ruling (R5, R6) as a suggestion, and whether G-25 replaces
+  that ruling's R1 (Deliverables shows no contents), R2 (thesis left blank in the workbook), R3
+  (the Credit Snapshot PDF dropped) and R5 (the analyst confirms in the workbook). Relayed by
+  the lead coordinator from the owner's card answer.
 - **O-9 Structure card.** Which "evidence support map" G-13 means (the build's only support map
   is Evidence validation's "Map: support and contradiction"; Legal & covenants draws "Legal
   entities" and "Intercreditor" only), which module writes EV and equity (book or market value),
@@ -551,6 +561,30 @@ Found while writing (owner to decide):
   ruling. The count's words are **proposed** in spec §6.4 (O-19). Relayed by the lead
   coordinator from the owner's card answer.
 
+## Rulings after S0 (2026-12-01 and 2026-12-02)
+
+Copied from the lead coordinator's record of the owner's card answers, except the last item,
+which was relayed. O-4 and O-8 are recorded in the list above and the S3 M1 ruling under G-16.
+
+- **The kit grid's export name (G-6; owner, 2026-12-02).** Card answer "Rename the new one
+  BentoGrid". The kit grid is exported as `BentoGrid`. The `Bento` that
+  `report/overview/Tile.tsx` already exports stays until its last importer moves to the kit
+  (spec §1.9.7).
+- **S4's inherited Medium (owner, 2026-12-02).** Card answer "S4 fixes it in Phase B". S4's
+  `mx-adversary` review found that the repository's workbook parser (`xlsx_content` in
+  `src/deploy_vii/preparation.py`, which is not one of S4's files) caps expanded bytes but not
+  cell count or string length. S4 adds a cell-count cap and a string-length cap in Phase B,
+  test-first, under `mx-adversary` review; the file is S4's for that change (`03-plan.md` §5).
+  The test sets a low cap and does not reproduce the memory growth (`03-plan.md` §7).
+- **PR 298's deferred items (relayed by the PR manager, 2026-12-01; not seen as the owner's
+  words).** The Forecast grid's default view: "Calculated if no written", ruling
+  `docs/rulings/2026-12-01-forecast-grid-default-view.md`, fixed by the PR manager in
+  `visuals/ForecastStatement.tsx`. When this was written (2026-12-02) that ruling file and the
+  fix were in open PR 312 (`claude/deferred-298-fixes`) and not yet on `main` or `design/base`.
+  The net leverage chart's dropped labels: "Leave to the redesign", routed to S3
+  (`visuals/ForecastPath.tsx`, `report/overview/chartText.ts`). The back end's `_PAST_RATING`
+  reading only the first word: no defect. The table is `03-plan.md` §2a.
+
 ## The `AGENTS.md` change this needs (for the owner to approve)
 
 Three changes. The wording is the recording session's. `AGENTS.md` is 194 lines and
@@ -591,4 +625,9 @@ S7 pages were fetched on 2026-12-01, `declared-inputs-21st.md`; none showed sour
 props; the gauge page returned 404 and the work-PC pages were not fetched) and the licences
 shown there as "unknown" or "no-license"; whether
 the tracked Northbridge run shows each acceptance value as written (no browser was run); the
-order in which the owner made G-4 and the lead-less prose ruling.
+order in which the owner made G-4 and the lead-less prose ruling. For the revision of
+2026-12-02: the owner's card answers (O-4, O-8, the grid's export name, S3 M1, S4's inherited
+Medium) were copied from the lead coordinator's record and not seen; the choices on PR 298's
+deferred items were relayed by the PR manager; `docs/rulings/2026-12-01-forecast-grid-default-view.md`
+is on neither `main` (`d6a990e25`) nor `design/base` (it is in open PR 312); S3's regex fix and
+S4's caps were not read or run.

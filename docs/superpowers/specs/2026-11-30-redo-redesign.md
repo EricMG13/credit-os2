@@ -570,7 +570,11 @@ export function relativeValueRole(word: string): PastelRole | null;
 
 #### 1.9.7 Bento grid (owner: S2; G-6, G-24)
 
-File `web/src/components/kit/Bento.tsx`. CSS grid, no library.
+File `web/src/components/kit/Bento.tsx`. CSS grid, no library. The grid's export is `BentoGrid`
+(owner, 2026-12-02): `web/src/pages/connected/report/overview/Tile.tsx` already exports a
+`Bento`, imported by 19 files, and that one stays until its last importer moves to the kit. The
+file name and the names `BentoSize`, `BentoProps`, `BentoCard` and `BentoCardProps` are as
+before.
 
 ```ts
 export type BentoSize = "metric" | "list" | "chart" | "table" | "prose";
@@ -582,7 +586,7 @@ export interface BentoProps {
   label?: string;
   children: ReactNode;
 }
-export function Bento(props: BentoProps): ReactElement;
+export function BentoGrid(props: BentoProps): ReactElement;
 
 export interface BentoCardProps {
   size: BentoSize;

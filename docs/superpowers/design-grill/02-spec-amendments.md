@@ -486,7 +486,11 @@ export function relativeValueRole(word: string): PastelRole | null;
 
 ### 1.9.7 Bento grid (owner: S2; G-6, G-24)
 
-File `web/src/components/kit/Bento.tsx`. CSS grid, no library.
+File `web/src/components/kit/Bento.tsx`. CSS grid, no library. The grid's export is `BentoGrid`
+(owner, 2026-12-02): `web/src/pages/connected/report/overview/Tile.tsx` already exports a
+`Bento`, imported by 19 files, and that one stays until its last importer moves to the kit. The
+file name and the names `BentoSize`, `BentoProps`, `BentoCard` and `BentoCardProps` are as
+before.
 
 ```ts
 export type BentoSize = "metric" | "list" | "chart" | "table" | "prose";
@@ -498,7 +502,7 @@ export interface BentoProps {
   label?: string;
   children: ReactNode;
 }
-export function Bento(props: BentoProps): ReactElement;
+export function BentoGrid(props: BentoProps): ReactElement;
 
 export interface BentoCardProps {
   size: BentoSize;
@@ -1116,6 +1120,10 @@ Frozen contracts (§1.9 above is edited in place):
 - **§1.9.9 Gap reader rows** (owner S3, landing L-S3a): new.
 - **§1.9 opening** lists the nine contracts and their owners; **§1.9.4**'s last bullet points to
   §1.9.9.
+- **§1.9.7, the grid's export name** (owner, 2026-12-02, card answer "Rename the new one
+  BentoGrid"; after S0): `BentoGrid`, not `Bento`. `report/overview/Tile.tsx` already exports a
+  `Bento` to 19 files, and Fallow fails CI on a duplicate export name. Tile's `Bento` stays until
+  its last importer moves to the kit. Nothing else in §1.9.7 changes.
 
 Owner rulings of 2026-12-01 applied:
 
@@ -1149,4 +1157,7 @@ without restructuring; R16's final layout (not finished when this was written). 
 corrections: no code was run against §1.9.8 or §1.9.9 (that `DataTable` can be built on `Table`
 with a sticky header, a pinned column and full rows is not proved); the contrast figures in
 §1.8 were computed by the WCAG formula, not by `theme.test.ts`; that no tracked run holds a
-limitation two modules share (§1.9.9's key was not exercised on one).
+limitation two modules share (§1.9.9's key was not exercised on one). For the §1.9.7 change of
+2026-12-02: the owner's card answer was copied from the lead coordinator's record and not seen;
+when it was written, S2's branch still exported the kit grid as `Bento` (the rename is S2's,
+told by message), so no code was run against the new name.
