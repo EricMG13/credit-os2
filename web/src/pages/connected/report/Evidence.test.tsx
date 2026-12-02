@@ -43,11 +43,7 @@ function renderEvidence(
   evidence: PublishedRun["evidence"] = emptyEvidence,
   chips: Snapshot["chips"] = {},
 ) {
-  const run = {
-    folder: "case",
-    modules: {},
-    /* G-8: the reader needs the run's module table */ evidence,
-  } as unknown as PublishedRun;
+  const run = { folder: "case", evidence } as unknown as PublishedRun;
   const snapshot = {
     workspace: { runs: {}, outputs: {}, handoffs: {}, models: [] },
     chips,
@@ -242,11 +238,7 @@ describe("published evidence gaps", () => {
 });
 
 it("does not repeat the retained-preview notice inside the Evidence page", () => {
-  const run = {
-    folder: "case",
-    modules: {},
-    /* G-8: the reader needs the run's module table */ evidence: emptyEvidence,
-  } as unknown as PublishedRun;
+  const run = { folder: "case", evidence: emptyEvidence } as unknown as PublishedRun;
   const snapshot = {
     workspace: { runs: {}, outputs: {}, handoffs: {}, models: [] },
     chips: {},
