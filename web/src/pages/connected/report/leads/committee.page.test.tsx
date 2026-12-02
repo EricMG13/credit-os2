@@ -176,8 +176,8 @@ it("keeps action, sizing and the evidence-validation objection distinct in the T
   await closePane();
 
   const findings = region("Findings");
+  // O-20: Key findings (lead-less) is drawn in full, so it has no summary to open
   for (const heading of [
-    "Key findings",
     "Contrary evidence and what would change the view",
     "Portfolio posture",
     "Committee challenge",

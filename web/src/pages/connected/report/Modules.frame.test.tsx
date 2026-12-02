@@ -119,11 +119,11 @@ it("numbers the key findings and puts contrary evidence on the counter surface",
   const bodies = ["Cover is 3.1x.", "Liquidity lasts to 2028."];
   items.forEach((item, index) => {
     const content = within(item);
-    expect(content.getByText(String(index + 1).padStart(2, "0"))).toBeVisible();
-    const body = content.getByText(bodies[index] ?? "");
-    expect(body).not.toBeVisible();
-    fireEvent.click(content.getByText("Key findings", { selector: "summary" }));
-    expect(body).toBeVisible();
+    // ruling 22: numbered "1." in written order
+    expect(content.getByText(`${String(index + 1)}.`)).toBeVisible();
+    // O-20: a lead-less paragraph is drawn in full, no disclosure
+    expect(content.getByText(bodies[index] ?? "")).toBeVisible();
+    expect(content.queryByText("Key findings", { selector: "summary" })).toBeNull();
   });
   expect(screen.getByRole("region", { name: /^Contrary evidence/ })).toHaveClass("bg-info-fill");
 });
