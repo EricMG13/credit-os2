@@ -206,7 +206,8 @@ describe("R16-5: nearest peers state their basis and their figure", () => {
     expect((await section()).textContent).toContain("This issuer: net leverage 7.10x");
     cleanup();
     serve(data(null));
-    expect((await section()).textContent).toContain("No net leverage for this issuer");
+    expect((await section()).textContent).toContain("This issuer: no net leverage stated");
+    expect((await section()).textContent).not.toContain("No net leverage for this issuer");
   });
 
   it("still says fewer than three", async () => {
