@@ -863,7 +863,9 @@ describe("cash ladder: a period with no basis beside one with a basis (C-S3-1, r
     const first = (period: string) =>
       tile.querySelector(`[data-ladder="${period}"] [data-label]`)?.getAttribute("data-label");
     expect(first("FY2023")).toBe("EBITDA (Reported)");
-    expect(tile.querySelector('[data-ladder="FY2024"] [data-label="EBITDA (Reported)"]')).toBeNull();
+    expect(
+      tile.querySelector('[data-ladder="FY2024"] [data-label="EBITDA (Reported)"]'),
+    ).toBeNull();
     expect(tile.querySelector('[data-ladder="FY2023"] [data-prior]')).toBeNull();
     const rows = openTable(tile).filter(([step]) => step?.startsWith("EBITDA"));
     expect(rows).toEqual([

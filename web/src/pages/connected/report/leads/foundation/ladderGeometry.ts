@@ -22,7 +22,8 @@ export type LadderPeriods = { current: string; prior: string | null; others: str
 
 /**
  * One period: bars only. Two compared periods (two reported periods a year apart, kit
- * `comparisonOf`): the later as bars, the earlier beneath. Any other set: every stated period is
+ * `comparisonOf`): the later as bars, the earlier beneath, except where their first levels are on
+ * different bases (or one has none): each is then its own ladder (C-S3-1). Any other set: every stated period is
  * drawn as its own ladder, in the one period order (fiscal years oldest first, then year to date,
  * last twelve months, pro forma, forecasts).
  */
@@ -52,17 +53,16 @@ function basisAt(step: LadderStep, period: string): string | null {
   return (at < 0 ? null : step.bases?.[at]) ?? null;
 }
 
-function basesDiffer(data: CashLadder, pair: { from: string; to: string }) {
-  const step = firstLevelOf(data);
-  if (!step) return false;
-  const [from, to] = [basisAt(step, pair.from), basisAt(step, pair.to)];
-  return from !== null && to !== null && from !== to;
-}
-
 /** The first level's name for one period: "EBITDA (<basis>)", else the step's own label. */
 function levelLabel(step: LadderStep, period: string) {
   const basis = step.bases === undefined ? null : basisAt(step, period);
   return basis === null ? written(step.label) : `EBITDA (${basis})`;
+}
+
+/** True when the two periods' first levels would be named differently (a missing basis counts). */
+function basesDiffer(data: CashLadder, pair: { from: string; to: string }) {
+  const step = firstLevelOf(data);
+  return step !== undefined && levelLabel(step, pair.from) !== levelLabel(step, pair.to);
 }
 
 type Side = { value: number; text: string } | { gap: string };
@@ -264,29 +264,32 @@ const orderOf = (basis: string) => {
 /**
  * The first level's table rows (C-S3-1): one row where every period shares a basis, else one row per
  * basis present (Adjusted, Reported, any other stated word), each period's figure in its basis's row
- * and a dash, "stated under the other basis", in the others. A period with no basis keeps its own
- * cell text in the first row.
+ * and a dash, "stated under the other basis", in the others. A period with no basis is filed under
+ * the step's written label, last (the same row as a basis of that very name); its cell is never
+ * filed under another basis.
  */
 function levelRows(data: CashLadder, step: LadderStep): string[][] {
-  const bases = [
-    ...new Set(data.periods.flatMap((period) => basisAt(step, period.label) ?? [])),
-  ].sort((a, b) => orderOf(a) - orderOf(b));
-  const cell = (period: string) => cellText(step, cellAt(step, period));
-  const [only] = bases;
-  if (bases.length <= 1)
-    return [
-      [
-        only === undefined ? written(step.label) : `EBITDA (${only})`,
-        ...data.periods.map((period) => cell(period.label)),
-        KIND.level,
-      ],
-    ];
-  return bases.map((basis, index) => [
-    `EBITDA (${basis})`,
-    ...data.periods.map(({ label }) => {
-      const own = basisAt(step, label);
-      return own === basis || (own === null && index === 0) ? cell(label) : "–";
-    }),
+  const rank = (period: string) => {
+    const basis = basisAt(step, period);
+    return basis === null ? BASIS_ORDER.length + 1 : orderOf(basis);
+  };
+  const labels = [...new Set(data.periods.map(({ label }) => levelLabel(step, label)))];
+  const ordered = labels
+    .map((label) => ({
+      label,
+      rank: Math.min(
+        ...data.periods
+          .filter((p) => levelLabel(step, p.label) === label)
+          .map((p) => rank(p.label)),
+      ),
+    }))
+    .sort((a, b) => a.rank - b.rank);
+  const several = ordered.length > 1;
+  return ordered.map(({ label }) => [
+    label,
+    ...data.periods.map(({ label: period }) =>
+      !several || levelLabel(step, period) === label ? cellText(step, cellAt(step, period)) : "–",
+    ),
     KIND.level,
   ]);
 }
