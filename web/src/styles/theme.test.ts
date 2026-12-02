@@ -96,7 +96,7 @@ describe("theme.css", () => {
     }
     expect(pairs.length).toBeGreaterThan(20);
     for (const [name, hex] of pairs) {
-      expect(declared(`color-${name}`)?.toUpperCase(), name).toBe(hex.toUpperCase());
+      expect(resolvedDecl(`color-${name}`)?.toUpperCase(), name).toBe(hex.toUpperCase());
     }
   });
 
@@ -419,6 +419,17 @@ describe("themes", () => {
   }
   const blocks = { dark: blockOf("dark"), dim: blockOf("dim") };
 
+  // A block's value with a whole-value var(--x) chain followed through that block, then @theme.
+  function inBlock(name: "dark" | "dim", prop: string): string | undefined {
+    let value = blocks[name].get(prop);
+    for (let hops = 0; hops < 8 && value !== undefined; hops++) {
+      const next = /^var\((--[a-z0-9_-]+)\)$/.exec(value)?.[1];
+      if (next === undefined) break;
+      value = blocks[name].get(next) ?? declared(next.slice(2));
+    }
+    return value;
+  }
+
   const hexOf = (token: string, t: Theme): string =>
     need(table.get(token)?.[t], `${token} in the Theme values table`);
 
@@ -460,7 +471,7 @@ describe("themes", () => {
     "declares each %s value in its block as the register says",
     (name) => {
       for (const [token, values] of table) {
-        expect(blocks[name].get(`--color-${token}`)?.toLowerCase(), `${token} in ${name}`).toBe(
+        expect(inBlock(name, `--color-${token}`)?.toLowerCase(), `${token} in ${name}`).toBe(
           values[name],
         );
       }
@@ -492,6 +503,39 @@ describe("themes", () => {
       );
     }
     expect(theme).not.toMatch(/@media[^{]*prefers-color-scheme/);
+  });
+
+  it("aliases the link, the focus ring and the tab underline to the pastel blue ink (O-25)", () => {
+    expect(declared("color-text-link")).toBe("var(--color-pastel-blue-ink)");
+    expect(declared("color-focus")).toBe("var(--color-pastel-blue-ink)");
+    expect(declared("border-color-fg-brand-primary_alt")).toBe("var(--color-pastel-blue-ink)");
+    for (const name of ["dark", "dim"] as const) {
+      expect(blocks[name].get("--color-text-link"), `text-link in ${name}`).toBe(
+        "var(--color-pastel-blue-ink)",
+      );
+      expect(blocks[name].get("--color-focus"), `focus in ${name}`).toBe(
+        "var(--color-pastel-blue-ink)",
+      );
+    }
+    const cleanSheet = lf(readFileSync(path.join(here, "clean-sheet.css"), "utf8"));
+    expect(cleanSheet).toMatch(/--cs-accent:\s*var\(--color-pastel-blue-ink\)/);
+    for (const n of [
+      "text-color-brand-tertiary",
+      "text-color-fg-brand-primary",
+      "text-color-fg-brand-secondary_alt",
+      "text-decoration-color-fg-brand-secondary_alt",
+    ]) {
+      expect(declared(n), n).toBe("var(--color-text-link)");
+      expect(resolvedDecl(n)?.toUpperCase(), n).toBe(
+        resolvedDecl("color-text-link")?.toUpperCase(),
+      );
+      for (const name of ["dark", "dim"] as const) {
+        // No per-theme override: the name follows --color-text-link, which each theme sets.
+        expect(blocks[name].has(`--${n}`), `${n} in ${name}`).toBe(false);
+      }
+    }
+    // The saturated action blue stays on primary-action backgrounds only.
+    expect(declared("color-bg-brand-solid")).toBe("var(--color-action)");
   });
 
   it("aliases the trace and direction names to the pastel inks", () => {
@@ -544,6 +588,44 @@ describe("themes", () => {
       atLeast(t, "focus", "surface-card", 3);
       atLeast(t, "gap-text", "surface-card");
       atLeast(t, "text-link", "action-subtle");
+    });
+
+    it("keeps every chart series at 3:1 on the card (WCAG 1.4.11)", () => {
+      for (const slot of ["1", "2", "3", "4", "5", "6", "other"]) {
+        atLeast(t, `chart-${slot}`, "surface-card", 3);
+      }
+    });
+
+    it("keeps the focus ring at 3:1 on every ground", () => {
+      for (const ground of [
+        "surface-canvas",
+        "surface-card",
+        "surface-raised",
+        "surface-subtle",
+        "surface-selected",
+        "action-subtle",
+      ]) {
+        atLeast(t, "focus", ground, 3);
+      }
+    });
+
+    it("keeps the first three chart series 1.5:1 apart in luminance", () => {
+      for (const [a, b] of [
+        ["1", "2"],
+        ["1", "3"],
+        ["2", "3"],
+      ] as const) {
+        const value = ratio(hexOf(`chart-${a}`, t), hexOf(`chart-${b}`, t));
+        expect(
+          value,
+          `chart-${a} vs chart-${b} in ${t}: ${value.toFixed(2)}`,
+        ).toBeGreaterThanOrEqual(1.5);
+      }
+    });
+
+    it("takes the focus ring and the link from the pastel blue ink", () => {
+      expect(hexOf("focus", t)).toBe(hexOf("pastel-blue-ink", t));
+      expect(hexOf("text-link", t)).toBe(hexOf("pastel-blue-ink", t));
     });
 
     it("keeps text-primary at 4.5:1 on every scale step that carries text", () => {
@@ -603,7 +685,13 @@ describe("themes", () => {
       "the paper block in theme.css",
     );
     const paper = decls(paperBody);
-    const rootBody = decls(need(/:root\s*\{([^}]*)\}/.exec(theme)?.[1], "plain :root rule"));
+    // Every top-level `:root { … }` rule of a sheet, merged (a later rule wins, as in the cascade).
+    const rootRules = (css: string, what: string): Map<string, string> => {
+      const bodies = [...css.matchAll(/(?:^|\n):root\s*\{([^}]*)\}/g)].map((m) => need(m[1], what));
+      expect(bodies.length, `${what}: at least one top-level :root rule`).toBeGreaterThan(0);
+      return new Map(bodies.flatMap((b) => [...decls(b)]));
+    };
+    const rootBody = rootRules(theme, "theme.css :root rules");
     const settle = (start: string | undefined, look: (n: string) => string | undefined): string => {
       let value = start;
       for (let hops = 0; hops < 8 && value !== undefined; hops++) {
@@ -616,13 +704,9 @@ describe("themes", () => {
 
     // Properties declared on :root with a var() to a themed property are settled on <html>, so the
     // paper must re-declare them too: the dependants of the dark-block names and of the pinned ones.
-    const sheetRoot = decls(
-      need(
-        /(?:^|\n):root\s*\{([^}]*)\}/.exec(
-          lf(readFileSync(path.join(here, "clean-sheet.css"), "utf8")),
-        )?.[1],
-        "clean-sheet :root rule",
-      ),
+    const sheetRoot = rootRules(
+      lf(readFileSync(path.join(here, "clean-sheet.css"), "utf8")),
+      "clean-sheet.css :root rules",
     );
     const atThemeBody = decls(need(/@theme \{([\s\S]*?)\n\}\n/.exec(theme)?.[1], "@theme body"));
     const lightSource = new Map<string, string>([...atThemeBody, ...rootBody, ...sheetRoot]);
@@ -632,7 +716,8 @@ describe("themes", () => {
         grew = false;
         for (const [name, value] of lightSource) {
           if (found.has(name) || !name.startsWith("--")) continue;
-          if ([...found].some((n) => value.includes(`var(${n})`))) {
+          // var(--x) and var(--x, fallback) both depend on --x
+          if ([...found].some((n) => new RegExp(`var\\(${n}[,)]`).test(value))) {
             found.add(name);
             grew = true;
           }
@@ -746,12 +831,14 @@ describe("themes", () => {
         }
       }
     });
-    it.each(THEMES)("reads the selected-tab underline at 3:1 on the card in %s", (t) => {
-      const value = ratio(
-        hexIn(t, "--border-color-fg-brand-primary_alt"),
-        hexIn(t, "--color-surface-card"),
-      );
-      expect(value, `underline on card in ${t}: ${value.toFixed(2)}`).toBeGreaterThanOrEqual(3);
+    it.each(THEMES)("reads the selected-tab underline and mark at 3:1 on the card in %s", (t) => {
+      for (const mark of [
+        "--border-color-fg-brand-primary_alt",
+        "--text-decoration-color-fg-brand-secondary_alt",
+      ]) {
+        const value = ratio(hexIn(t, mark), hexIn(t, "--color-surface-card"));
+        expect(value, `${mark} on card in ${t}: ${value.toFixed(2)}`).toBeGreaterThanOrEqual(3);
+      }
     });
 
     it.each(THEMES)("keeps text-on-action at 4.5:1 on the action colour in %s", (t) => {

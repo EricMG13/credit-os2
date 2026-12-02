@@ -41,7 +41,7 @@
 //     box-shadow with spread >= 2px).
 //   item11-card-shadow-*: the first .cs-report-card in main on Overview has a box-shadow in Light
 //     and none in Dark and Dim.
-//   item4-rail: the 56 px "Areas" rail's first focusable element is, or holds, the symbol; "Credit OS" shows on hover or focus
+//   item4-rail: the 56 px "Areas" rail's first item is the symbol (an img, or a link or button holding it); "Credit OS" shows on hover or focus
 //     (width 240) and not at rest; the top bar holds neither the symbol nor "Credit OS".
 //   item5-library: no "N issuers . N published" pill and no "State" control on /library.
 //   item6-foundation: no "Periods" heading or region on the Financial foundation page; the
@@ -628,8 +628,8 @@ add("b", "item4-rail", async (browser) => {
       near(rest, 56),
       `at rest the rail is ${String(rest)} px wide, expected 56`,
     );
-    // The logo is a link holding the img: the first visible focusable element in the rail is,
-    // or contains, an img whose src ends symbol.svg, and nothing focusable precedes it.
+    // The brief: "its first item is the logo (img whose src ends symbol.svg)". The first visible
+    // img, link or button in the rail is that img, or a link or button holding it.
     const first = await nav.evaluate((el) => {
       const shown = (x) => {
         const r = x.getBoundingClientRect();
@@ -639,20 +639,16 @@ add("b", "item4-rail", async (browser) => {
           getComputedStyle(x).visibility !== "hidden"
         );
       };
-      const focusable = [...el.querySelectorAll("a, button")].filter(shown);
-      const lead = focusable[0];
+      const items = [...el.querySelectorAll("img, a, button")].filter(shown);
+      const lead = items[0];
       if (!lead) return { lead: null };
       const img = lead.tagName === "IMG" ? lead : lead.querySelector("img");
       return { lead: lead.tagName, src: img ? img.getAttribute("src") : null };
     });
-    must(first.lead !== null, "the rail has no visible link or button");
+    must(first.lead !== null, "the rail has no visible img, link or button");
     must(
-      first.src !== null,
-      `the rail's first focusable element (${first.lead}) holds no img`,
-    );
-    must(
-      first.src.endsWith("symbol.svg"),
-      `the rail's first focusable element holds ${first.src}, not symbol.svg`,
+      first.src !== null && first.src.endsWith("symbol.svg"),
+      `the rail's first item (${first.lead}) is not the symbol`,
     );
     const restLabel = await label();
     must(

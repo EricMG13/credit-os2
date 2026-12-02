@@ -12,7 +12,6 @@ import { FigureGap, FigureSourceControl, GapPattern, Key } from "./figureParts";
 import { FigureTile } from "./figureTile";
 import {
   ReasonNotes,
-  figureText,
   cellReading as stressReading,
   cellWord,
   stressNoteText,
@@ -33,6 +32,8 @@ import { categoryAt } from "./category";
 import {
   DOWNSIDE,
   NAME_INDENT,
+  qualifiedFigure,
+  stressFigure,
   gapPlace,
   perRow,
   rowLayout,
@@ -47,14 +48,14 @@ import { useFrameWidth } from "./useFrameWidth";
 type RowProps = { snapshot: Snapshot; run: PublishedRun; view: ReportView };
 type Downside = NonNullable<ReturnType<typeof downsidePanels>>;
 
-const cellReading = (cell: DownsidePanel["cells"][number] | undefined) =>
-  !cell ? "" : cell.value === null ? stressReading(cell) : figureText(cell.text);
+const cellReading = (measure: string, cell: DownsidePanel["cells"][number] | undefined) =>
+  !cell ? "" : cell.value === null ? stressReading(cell) : stressFigure(measure, cell.text);
 
 function downsideReading(cases: Downside["cases"], panels: DownsidePanel[]) {
   return cases
     .map(
       (item, at) =>
-        `${item.name}: ${panels.map((panel) => `${panel.measure} ${cellReading(panel.cells[at])}`).join(", ")}`,
+        `${item.name}: ${panels.map((panel) => `${panel.measure} ${cellReading(panel.measure, panel.cells[at])}`).join(", ")}`,
     )
     .join(". ");
 }
@@ -76,10 +77,12 @@ function downsideNotes(data: Downside): Note[] {
           ];
     }),
   );
-  // A cell the module qualifies in words is labelled with its multiple; the whole cell is the note.
+  // A cell the module qualifies in words is labelled with its multiple, rounded money figure or
+  // percentage; the whole cell is the note.
   const qualified = data.panels.flatMap((panel) =>
     panel.cells.flatMap((cell, at) =>
-      cell.value !== null && stressLabel(cell.text) !== cell.text
+      cell.value !== null &&
+      (stressLabel(cell.text) !== cell.text || qualifiedFigure(panel.measure, cell.text))
         ? [
             {
               lead: `${data.cases[at]?.name ?? ""}, ${panel.measure}: `,
