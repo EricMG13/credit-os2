@@ -368,6 +368,8 @@ def test_index_carries_secured_leverage_from_the_cp1_handoff_and_none_without_it
         "period": "FY2024",
         "unit": "x",
         "gap": reason,
+        "line": 203,
+        "source": {"output": "case/CP-1.md", "sha256": "1" * 64},
     }
     del snapshot["workspace"]["runs"]["case-key"]["modules"]["CP-1"]
     path.write_text(f"window.CREDIT_OS_DATA={json.dumps(snapshot)};", encoding="utf-8")
