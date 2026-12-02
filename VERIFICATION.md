@@ -4,6 +4,15 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — PR manager role, cross-client (`claude/pr-manager-agent-1d0531`)
+
+- Scope: ruling `docs/rulings/2026-12-02-pr-manager.md` (owner D5–D8, D10; coordinator D9), skill `.agents/skills/pr-manager/SKILL.md`, command `.claude/commands/pr-manager.md`, 5-line `AGENTS.md` section (199/200 lines), `test_pr_manager_role_is_wired`. No runtime code.
+- Plan: `mx-architect` ruling and plan; `mx-advisor` 3H/5M/5L, all ruled; scoped re-check 2M fixed. Clean-env pre-flight: `env -i PATH HOME TMPDIR` repo-rules 32 passed, `tsc --version` 0.
+- Ledger: Task 1 `agent=mx-scaffold fix-rounds=0 gates-first-pass=n/a` (test red by design until Task 3; ruff 0); Task 2 `agent=mx-feature fix-rounds=3 gates-first-pass=n` (`mx-precise` 1M one-coordinator line → probe 0); Task 3 `agent=mx-scaffold fix-rounds=0 gates-first-pass=y`; Task 4 `agent=mx-scaffold fix-rounds=0 gates-first-pass=y` (`mx-feature` PASS, 2L parked).
+- Gates: `tests/test_repo_rules.py` 33 passed; advisor drift check 0; `quality_gate.py --base origin/main` 0 findings.
+- Finish: `confidence-review` 1 fixed (Task 1 flag); `rewrite-tournament` nothing to compare; `/sweep refactoring discover changed-update` no defects (S1–S3 structural). Pre-merge `mx-architect` (Fable 5.2) `adversarial-reviewer` FAIL (`2M/7L`: merge not bound to SHAs; clean env not covering gates) → Fix Round 2 (Task 2 `fix-rounds=2`) → scoped re-review PASS (`0H/0M/3L`) → Lows batched. `/code-review` (high) 3 important/5 nits (hooks load outside `env -i`; one-coordinator line lost; rule-file docs routed to `mx-adversary`) → Fix Round 3 via `mx-autonomous` plan + fresh `mx-feature` (skill 120→114 lines, points to ruling sections; test guards safety phrases); owner D11 kept PR-manager-only merges. `/security-review`, `mx-adversary` not required (no sensitive code).
+- Not verified: Codex and Antigravity loading the skill by name; browser proof under `env -i`; `range-diff --remerge-diff` on a real conflict resolution; file-held logins under `HOME` stay reachable to proofs.
+
 ## 2026-12-02 — Free market sources: S0/F0, S2a, S3 (#319, #320, #322) and the BoE User-Agent fix (#328)
 
 - Scope: spec revision 3 (`docs/superpowers/specs/2026-12-02-free-market-sources.md`), owner-approved 2026-12-02 ("approved"); rulings `docs/rulings/2026-12-02-free-market-sources.md` and `2026-12-02-ice-bofa-series-kept.md` (D-02, owner: "Approved - except do not remove ICE BofA"). F0 fixtures: NY Fed, ECB, BoE and GLEIF answers captured 2026-12-02, with hand-written contracts. Offline; no provider run; USD 0.
@@ -734,14 +743,6 @@ Browser evidence covers the working tree of `feat/clean-sheet-all-screens`, base
   nightly failures reproduced. Two pin missing rulings and one pins the former three-key contract.
 - Draft #150 at `686d9837` had four green checks. The merge trial against `06e1c997` found twelve
   conflicts. These results establish baseline scope only.
-
-## 2026-11-26 — CP-3C currency and earnings-delta fidelity (PR #114)
-
-- H3 synthetic CP-3C proof. A EUR due amount against a USD funding table withholds the maturity total
-  check and explains the required conversion. The control for a foreign instrument beyond the horizon passes.
-- H6 synthetic earnings-delta DOM proof. The lead displayed `+50 bps`, `+100 basis points` and
-  `+0.5 percentage points` for the three handoff examples. PR #114 retained the fail-first probes and
-  used jsdom for the render. Scope was fixture-only with no browser, provider or retained issuer run.
 
 ## 2026-11-27 — Coordinator activity timeline
 
