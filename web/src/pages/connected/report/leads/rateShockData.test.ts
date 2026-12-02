@@ -47,17 +47,28 @@ it("has no pairs without the shock table", () => {
   expect(rateShockPairs(entry)).toBeNull();
 });
 
-it("reads the hedge terms without a notional", () => {
+it("reads the hedge terms with the written notional", () => {
   const terms = hedgeTerms(proof());
   expect(terms).toHaveLength(1);
   expect(terms?.[0]).toMatchObject({
     instrument: "Rate swap",
+    notional: { text: "USD 300m", reason: null },
     covered: "Illustrative USD floating debt",
     rateStrike: "4.00%",
     maturity: "2026",
   });
   expect(terms?.[0]?.line).toBeGreaterThan(0);
-  expect(Object.keys(terms?.[0] ?? {})).not.toContain("notional");
+});
+
+it("returns a stated gap in the notional as the gap, never zero", () => {
+  const entry = proof();
+  const first = tableUnder(entry, "T2F.3 - Hedge schedule").rows[0];
+  if (!first) throw new Error("no row");
+  first.cells[1] = "Not supplied: swap size not stated";
+  expect(hedgeTerms(entry)?.[0]?.notional).toMatchObject({
+    value: null,
+    reason: "swap size not stated",
+  });
 });
 
 it("reads the hedge split as written and never computes the hedged share", () => {

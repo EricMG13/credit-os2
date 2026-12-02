@@ -34,20 +34,29 @@ export function rateShockPairs(entry: OutputEntry): ShockPair[] | null {
 
 export type HedgeTerm = {
   instrument: string;
+  /** As written ("USD 300m"), a stated gap kept with its reason; never zero. */
+  notional: Cell;
   covered: string;
   rateStrike: string;
   maturity: string;
   line: number;
 };
 
-/** The hedge schedule's terms as written (no notional: the split carries the amounts). A duplicated table is treated as absent (null). */
+/** The hedge schedule's terms as written, the notional included. A duplicated table is treated as absent (null). */
 export function hedgeTerms(entry: OutputEntry): HedgeTerm[] | null {
-  const found = locate(entry, ["Hedge Type", "Instrument Covered", "Rate / Strike", "Maturity"]);
+  const found = locate(entry, [
+    "Hedge Type",
+    "Notional",
+    "Instrument Covered",
+    "Rate / Strike",
+    "Maturity",
+  ]);
   if (found.state !== "found") return null;
   const { table } = found;
   const text = (row: Row, header: string) => (cellAt(table, row, header) ?? "").trim();
   return table.rows.map((row) => ({
     instrument: text(row, "Hedge Type"),
+    notional: written(cellAt(table, row, "Notional")),
     covered: text(row, "Instrument Covered"),
     rateStrike: text(row, "Rate / Strike"),
     maturity: text(row, "Maturity"),
