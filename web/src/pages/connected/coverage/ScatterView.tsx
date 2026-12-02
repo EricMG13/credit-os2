@@ -1,12 +1,10 @@
 import { useState } from "react";
-import { TraceButton } from "@/pages/library/parts/TraceControl";
-import { TraceDrawer } from "@/pages/library/parts/TraceDrawer";
-import { traceState, type SourcedTrace } from "@/pages/library/parts/TraceParts";
 import { ParallelCoordinates } from "../coverageBento/ParallelCoordinates";
 import type { ParallelAxis, ParallelLine } from "../coverageBento/parallelCoordinatesModel";
 import type { PanelDepth } from "../coverageBento/layoutModel";
 import type { Fact } from "../coverageData";
 import { figureTrace } from "./figureTrace";
+import { FigureSources } from "./FigureSources";
 import { displayNumber } from "@/utils/displayNumber";
 import { decimalText, readDecimal } from "@/utils/decimalText";
 import { cx } from "@/utils/cx";
@@ -44,31 +42,6 @@ type Point = {
   held: Instrument;
 };
 
-/** The one trace button of a figure card: its sources open in the kit's drawer (S6-Q21, H2). */
-export function FigureSources({ trace }: { trace: SourcedTrace }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <TraceButton
-        label={trace.heading}
-        status={traceState(trace)}
-        open={() => {
-          setOpen(true);
-        }}
-      />
-      {open && (
-        <TraceDrawer
-          trace={trace}
-          isOpen
-          onClose={() => {
-            setOpen(false);
-          }}
-        />
-      )}
-    </>
-  );
-}
-
 const PARALLEL_COLUMNS = [
   { id: `fact:${F_NET}`, label: "Net lev" },
   { id: `fact:${F_COVER}`, label: "Int cover" },
@@ -82,7 +55,11 @@ const PARALLEL_COLUMNS = [
 function parallelOf(data: Reply, rows: readonly Row[]) {
   const columns = allColumns(data);
   const axes: ParallelAxis[] = [];
-  const lines: ParallelLine[] = rows.map((row) => ({ id: row.issuer.key, label: row.issuer.name, values: {} }));
+  const lines: ParallelLine[] = rows.map((row) => ({
+    id: row.issuer.key,
+    label: row.issuer.name,
+    values: {},
+  }));
   const values = lines.map((): Record<string, string | null> => ({}));
   const facts: Fact[] = [];
   const instruments: Instrument[] = [];
@@ -93,7 +70,9 @@ function parallelOf(data: Reply, rows: readonly Row[]) {
     axes.push({ key: item.id, label: item.label, unit: stats.unit });
     const members = new Set(stats.members.map((member) => member.issuer));
     rows.forEach((row, at) => {
-      const cell = members.has(row.issuer.key) ? cellOf(row, column.field ?? "", column.fieldLabel ?? "") : null;
+      const cell = members.has(row.issuer.key)
+        ? cellOf(row, column.field ?? "", column.fieldLabel ?? "")
+        : null;
       (values[at] ?? {})[item.id] = cell?.value ?? null;
       if (cell?.value != null) facts.push(cell.fact);
     });
@@ -142,14 +121,22 @@ function ticks(lo: Dec, hi: Dec): Dec[] {
   const places = Math.max(a.places, b.places);
   const at = (read: { n: bigint; places: number }) => read.n * 10n ** BigInt(places - read.places);
   const [from, span] = [at(a), at(b) - at(a)];
-  return Array.from({ length: 5 }, (_, i) => decimalText((from * 4n + span * BigInt(i)) * 25n, places + 2));
+  return Array.from({ length: 5 }, (_, i) =>
+    decimalText((from * 4n + span * BigInt(i)) * 25n, places + 2),
+  );
 }
 
 /**
  * Points with both figures, in the one unit rule 2 chooses (`groupStats`: the most common, a tie going
  * to the first in group order, which the grid's sort never changes).
  */
-function pointsOf(data: Reply, rows: readonly Row[], field: string, label: string, measure: Measure) {
+function pointsOf(
+  data: Reply,
+  rows: readonly Row[],
+  field: string,
+  label: string,
+  measure: Measure,
+) {
   const found = rows.flatMap((row): Point[] => {
     const cell = cellOf(row, field, label);
     const held = threeYear(instrumentsOf(data.market, row.issuer.key));
@@ -168,7 +155,9 @@ function pointsOf(data: Reply, rows: readonly Row[], field: string, label: strin
       },
     ];
   });
-  const cohort = groupStats(found.map((item) => ({ issuer: item.key, value: item.x, unit: item.xUnit, heading: label })));
+  const cohort = groupStats(
+    found.map((item) => ({ issuer: item.key, value: item.x, unit: item.xUnit, heading: label })),
+  );
   const members = new Set(cohort.members.map((item) => item.issuer));
   return { points: found.filter((point) => members.has(point.key)), total: found.length };
 }
@@ -194,7 +183,9 @@ export function ScatterView({
   selected?: string | null;
 }) {
   const fields = dataFields(data).filter((item) => item.kind === "number");
-  const [xField, setXField] = useState(fields.find((item) => item.id === F_NET)?.id ?? fields[0]?.id ?? "");
+  const [xField, setXField] = useState(
+    fields.find((item) => item.id === F_NET)?.id ?? fields[0]?.id ?? "",
+  );
   const [measure, setMeasure] = useState<Measure>("dm");
   const [line, setLine] = useState(false);
   const [hover, setHover] = useState<string | null>(null);
@@ -208,11 +199,16 @@ export function ScatterView({
     points.map(({ key, x, y }) => ({ key, x, y })),
     measure === "yield" ? "percent" : "bps",
   );
-  const trace = figureTrace("Scatter against DM", points.map((p) => p.fact), points.map((p) => p.held), {
-    measure,
-    readAt: data.market?.readAt ?? null,
-    names: { field: (id) => names.get(id) ?? id },
-  });
+  const trace = figureTrace(
+    "Scatter against DM",
+    points.map((p) => p.fact),
+    points.map((p) => p.held),
+    {
+      measure,
+      readAt: data.market?.readAt ?? null,
+      names: { field: (id) => names.get(id) ?? id },
+    },
+  );
   const parallel = depth === "detailed" ? parallelOf(data, rows) : null;
   const words = new Map(fit?.distances.map((item) => [item.key, item.words]));
   const xUnit = points[0]?.xUnit ?? "";
@@ -222,7 +218,8 @@ export function ScatterView({
   const [yLo, yHi] = extent(points.map((p) => p.y));
   const [x0, x1, y0, y1] = [Number(xLo), Number(xHi), Number(yLo), Number(yHi)];
   const sx = (v: number) => PAD.left + ((v - x0) / (x1 - x0 || 1)) * (W - PAD.left - PAD.right);
-  const sy = (v: number) => H - PAD.bottom - ((v - y0) / (y1 - y0 || 1)) * (H - PAD.top - PAD.bottom);
+  const sy = (v: number) =>
+    H - PAD.bottom - ((v - y0) / (y1 - y0 || 1)) * (H - PAD.top - PAD.bottom);
   const describe = (p: Point) =>
     [
       p.name,
@@ -246,26 +243,30 @@ export function ScatterView({
       tabIndex={0}
       onFocus={scrollClear}
     >
-    <table className="cs-cov-table">
-      <thead>
-        <tr>
-          <th scope="col">Issuer</th>
-          <th scope="col" className="text-right">{label}</th>
-          <th scope="col" className="text-right">{measureLabel}</th>
-          {line && fit && <th scope="col">Against the line (computed)</th>}
-        </tr>
-      </thead>
-      <tbody>
-        {points.map((p) => (
-          <tr key={p.key}>
-            <th scope="row">{p.name}</th>
-            <td className="text-right tabular-nums">{displayNumber(p.x, p.xUnit, "table")}</td>
-            <td className="text-right tabular-nums">{displayNumber(p.y, p.yUnit, "table")}</td>
-            {line && fit && <td>{words.get(p.key)}</td>}
+      <table className="cs-cov-table">
+        <thead>
+          <tr>
+            <th scope="col">Issuer</th>
+            <th scope="col" className="text-right">
+              {label}
+            </th>
+            <th scope="col" className="text-right">
+              {measureLabel}
+            </th>
+            {line && fit && <th scope="col">Against the line (computed)</th>}
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {points.map((p) => (
+            <tr key={p.key}>
+              <th scope="row">{p.name}</th>
+              <td className="text-right tabular-nums">{displayNumber(p.x, p.xUnit, "table")}</td>
+              <td className="text-right tabular-nums">{displayNumber(p.y, p.yUnit, "table")}</td>
+              {line && fit && <td>{words.get(p.key)}</td>}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 
@@ -318,7 +319,9 @@ export function ScatterView({
           {few && total === rows.length
             ? `${String(total)} ${total === 1 ? "issuer has" : "issuers have"} both figures`
             : `${String(total)} of ${String(rows.length)} ${total === 1 ? "issuers has" : "issuers have"} both figures`}
-          {total > points.length ? `; ${String(points.length)} plotted, ${String(total - points.length)} in another unit` : ""}
+          {total > points.length
+            ? `; ${String(points.length)} plotted, ${String(total - points.length)} in another unit`
+            : ""}
           {rows.length > total ? `; ${String(rows.length - total)} missing a figure` : ""}
           {few ? `; a scatter needs ${NEEDS}` : ""}
         </p>
@@ -331,67 +334,97 @@ export function ScatterView({
       ) : (
         <div className="grid grid-cols-[minmax(0,1fr)_240px] items-start gap-4">
           <div ref={plotRef} className="min-w-0">
-          <svg width={W} height={H} viewBox={`0 0 ${String(W)} ${String(H)}`} role="img" aria-label={`${label} against ${measureLabel}`}>
-            {ticks(xLo, xHi).map((t, at) => (
-              <g key={`x${String(at)}`}>
-                <line x1={sx(Number(t))} x2={sx(Number(t))} y1={PAD.top} y2={H - PAD.bottom} className="cs-cov-grid" />
-                <text x={sx(Number(t))} y={H - PAD.bottom + 18} textAnchor="middle" className="cs-cov-tick">
-                  {displayNumber(t, xUnit)}
-                </text>
-              </g>
-            ))}
-            {ticks(yLo, yHi).map((t, at) => (
-              <g key={`y${String(at)}`}>
-                <line x1={PAD.left} x2={W - PAD.right} y1={sy(Number(t))} y2={sy(Number(t))} className="cs-cov-grid" />
-                <text x={PAD.left - 8} y={sy(Number(t)) + 4} textAnchor="end" className="cs-cov-tick">
-                  {displayNumber(t, yUnit)}
-                </text>
-              </g>
-            ))}
-            <text x={(W + PAD.left) / 2} y={H - 6} textAnchor="middle" className="cs-cov-axis">
-              {label} ({xUnit || "as written"})
-            </text>
-            <text x={4} y={10} textAnchor="start" className="cs-cov-axis">
-              {measureLabel} ({yUnit})
-            </text>
-            {line && fit && (
-              <line
-                x1={sx(x0)}
-                x2={sx(x1)}
-                y1={sy(exactNumber(fit.slopeExact) * x0 + exactNumber(fit.interceptExact))}
-                y2={sy(exactNumber(fit.slopeExact) * x1 + exactNumber(fit.interceptExact))}
-                className="cs-cov-fit"
-              />
-            )}
-            {points.map((p) => (
-              <circle
-                key={p.key}
-                cx={sx(Number(p.x))}
-                cy={sy(Number(p.y))}
-                r={hover === p.key ? 7 : 5}
-                tabIndex={0}
-                aria-label={describe(p)}
-                className={cx("cs-cov-dot", hover !== null && hover !== p.key && "opacity-40")}
-                onMouseEnter={() => {
-                  setHover(p.key);
-                }}
-                onMouseLeave={() => {
-                  setHover(null);
-                }}
-                onFocus={() => {
-                  setHover(p.key);
-                }}
-                onBlur={() => {
-                  setHover(null);
-                }}
-              >
-                <title>{describe(p)}</title>
-              </circle>
-            ))}
-          </svg>
+            <svg
+              width={W}
+              height={H}
+              viewBox={`0 0 ${String(W)} ${String(H)}`}
+              role="img"
+              aria-label={`${label} against ${measureLabel}`}
+            >
+              {ticks(xLo, xHi).map((t, at) => (
+                <g key={`x${String(at)}`}>
+                  <line
+                    x1={sx(Number(t))}
+                    x2={sx(Number(t))}
+                    y1={PAD.top}
+                    y2={H - PAD.bottom}
+                    className="cs-cov-grid"
+                  />
+                  <text
+                    x={sx(Number(t))}
+                    y={H - PAD.bottom + 18}
+                    textAnchor="middle"
+                    className="cs-cov-tick"
+                  >
+                    {displayNumber(t, xUnit)}
+                  </text>
+                </g>
+              ))}
+              {ticks(yLo, yHi).map((t, at) => (
+                <g key={`y${String(at)}`}>
+                  <line
+                    x1={PAD.left}
+                    x2={W - PAD.right}
+                    y1={sy(Number(t))}
+                    y2={sy(Number(t))}
+                    className="cs-cov-grid"
+                  />
+                  <text
+                    x={PAD.left - 8}
+                    y={sy(Number(t)) + 4}
+                    textAnchor="end"
+                    className="cs-cov-tick"
+                  >
+                    {displayNumber(t, yUnit)}
+                  </text>
+                </g>
+              ))}
+              <text x={(W + PAD.left) / 2} y={H - 6} textAnchor="middle" className="cs-cov-axis">
+                {label} ({xUnit || "as written"})
+              </text>
+              <text x={4} y={10} textAnchor="start" className="cs-cov-axis">
+                {measureLabel} ({yUnit})
+              </text>
+              {line && fit && (
+                <line
+                  x1={sx(x0)}
+                  x2={sx(x1)}
+                  y1={sy(exactNumber(fit.slopeExact) * x0 + exactNumber(fit.interceptExact))}
+                  y2={sy(exactNumber(fit.slopeExact) * x1 + exactNumber(fit.interceptExact))}
+                  className="cs-cov-fit"
+                />
+              )}
+              {points.map((p) => (
+                <circle
+                  key={p.key}
+                  cx={sx(Number(p.x))}
+                  cy={sy(Number(p.y))}
+                  r={hover === p.key ? 7 : 5}
+                  tabIndex={0}
+                  aria-label={describe(p)}
+                  className={cx("cs-cov-dot", hover !== null && hover !== p.key && "opacity-40")}
+                  onMouseEnter={() => {
+                    setHover(p.key);
+                  }}
+                  onMouseLeave={() => {
+                    setHover(null);
+                  }}
+                  onFocus={() => {
+                    setHover(p.key);
+                  }}
+                  onBlur={() => {
+                    setHover(null);
+                  }}
+                >
+                  <title>{describe(p)}</title>
+                </circle>
+              ))}
+            </svg>
           </div>
           <div className="flex flex-col gap-3 text-small" aria-live="polite">
-            <p className="min-h-12 font-medium">{shown ? describe(shown) : "Hover a point for its issuer and figures."}</p>
+            <p className="min-h-12 font-medium">
+              {shown ? describe(shown) : "Hover a point for its issuer and figures."}
+            </p>
             {line &&
               (fit ? (
                 <p className="cs-cov-fit-label">
@@ -403,7 +436,8 @@ export function ScatterView({
                 </p>
               ) : (
                 <p className="text-text-secondary">
-                  No fitted line: it needs five issuers with both figures; this group has {points.length}.
+                  No fitted line: it needs five issuers with both figures; this group has{" "}
+                  {points.length}.
                 </p>
               ))}
           </div>
@@ -411,7 +445,9 @@ export function ScatterView({
       )}
       {points.length >= FEWEST && (
         <details className="text-small">
-          <summary className="inline-flex min-h-8 cursor-pointer items-center text-text-link">Table view</summary>
+          <summary className="inline-flex min-h-8 cursor-pointer items-center text-text-link">
+            Table view
+          </summary>
           {table}
         </details>
       )}
