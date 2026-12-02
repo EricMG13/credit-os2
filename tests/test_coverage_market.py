@@ -366,3 +366,17 @@ def test_watch_marker_is_read_off_the_symbol() -> None:
         assert got == "NR" and left[0]["reason"] == "not on the scale"
     assert cm._mapped([("S&P", "B *", None)])[1] == []
     assert cm._mapped([("S&P", "B *+", None)])[2] == "B"
+
+
+class _Raw(Num):
+    """A number cell written with exactly this lexeme, exponent included (`Num` takes none)."""
+
+    @property
+    def value(self) -> int | float:
+        return 0
+
+
+def test_a_lexeme_kept_as_text_is_not_sent_as_a_figure(tmp_path: Path) -> None:
+    item = _line(_kestrel(tmp_path, telecoms={(LINE_17, "Mid 3Y DM"): _Raw("10e999")}), 17)
+    assert item["dm"] == {"missing": True, "unit": "bps"}
+    assert item["rv"]["Mid 3Y DM"] == {"text": "10e999", "kind": "text"}
