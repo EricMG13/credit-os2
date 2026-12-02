@@ -4,6 +4,47 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill L-S2f: QoQ changes on consecutive quarters; whole EventAxis labels (`3c5de2fdb`)
+
+`design/base` `3f704f65b` → `3c5de2fdb`. S2 (14, picked in S2's order; each patch id equals S2's). OI-1 (C-S2-OI1, an additive
+amendment to the frozen `leads/kit/changes.ts`): key `a3289ad6f` in its own commit; `changeBetween` and `comparisonOf`
+also pair two consecutive actual quarters (same form, same unit, both labels fiscal-prefixed or neither), labelled QoQ by
+G-28's badge key; a fast-check property test against an independent exact decimal difference over three label forms; every
+caller pinned in `quarterCallers.test.tsx` (Earnings and debt, `gaugeChange`, `earningsDeltaData`, the CP-1 cover, the periods
+strip, cash ladder, net debt and segments now compare quarters; `shortSnapshotData` stays year-only); comment-only edits in
+S3's three files. OI-3 (C-S2-EA, C-S2-OI3, C-S2-OI3b): controller key change `5c686bac4` (the lane has no 720 px floor);
+`EventAxis` gains `minPlotPx` (default 720, Calendar's F5e pins unchanged), the CP-2E lane passes 0; a period label that
+fits neither inside nor beside its bar is drawn whole on its own row (Calendar too); `leads/parts.tsx` one prop and its
+comment (S3 informed). Removed assertions are import or reflow lines only. Gates: `npm --prefix web run gates` 0 (899
+files, 12,571 tests, 10 todo); `audit`, `unused`, `duplication`, `build`, `test:scripts`, `test:file:gates` 0;
+`proof:connected` 0 (Chrome and Edge); quality gate `--base 3f704f65b` 0; Fallow 0; gitleaks 0; repo rules 0; `compare_1_9` 0;
+render check (CP-2E, CP-2D, CP-0, CP-3C, CP-1, Overview, Calendar; 1440/1280/1024 `--stress`) light 0, dark 0, dim 0; CP-2E
+at 1024 dark looked at: every Hedge dates label whole, no sideways scroll.
+
+- S2-OI1: agent=mx-scaffold+mx-feature fix-rounds=1 gates-first-pass=n. S2-OI3: agent=mx-feature fix-rounds=0 gates-first-pass=y.
+- Not verified: a quarterly CP-1 on a real run (no proof handoff has one; fixtures only); the "below" label against the as-of line (end batch); CI until written.
+
+## 2026-12-02 — Design grill L-S5b: the Library is one table (G-19) (`23253bba3`)
+
+`design/base` `89e2e54c6` → `23253bba3`. S5 (19 picks in S5's order, keys first: K6a `07fba22c2` and three amendments in their own
+commits, none removing an assertion), no conflict; S5's files equal its `f4ef04ee8`; `connected-proof.mjs` keeps L-S6b's
+Coverage check and S5's Library check (G-19 names). Delivers the Library as one table: reply-to-row adapter, columns and parts,
+row windowing, the shelf rows removed (T7), the RowHeight-36 override dropped after L-S2e (C-S5-RH); `CleanShell.tsx` net
+unchanged (T7's removal of `useHasSignal` reverted by its fix round), `CleanShell.test.tsx` waits on the table rowheader.
+Reads no L-S4b1b field (without `rv` it draws "Sector not known" and the notice). Gates: `npm --prefix web run gates` 1 on
+one load-sensitive test (`start/loading.test.tsx`, "Loading run options" not found under load; 1/1 alone), the rest of the
+suite 894 files and 12,529 tests passed; `audit`, `unused`, `duplication`, `build`, `test:scripts`, `test:file:gates` 0;
+`proof:connected` 0 (Chrome and Edge); quality gate `--base 89e2e54c6` 0; Fallow 0; gitleaks 0; repo rules 0;
+`compare_1_9` 0; check-render `/library` on the synthetic run (`--stress`) and with `library-300.fixture.cjs`, 1440/1280/1024:
+light, dark and dim 0 each; S5's K6 probe (`library-probe.cjs`, 300 issuers, three themes) 0.
+
+- S5-T6a agent=mx-feature fix-rounds=1 gates-first-pass=n
+- S5-T6b agent=mx-feature fix-rounds=2 gates-first-pass=n
+- S5-T7 agent=mx-scaffold fix-rounds=2 gates-first-pass=y
+- S5-T6R4 agent=mx-feature fix-rounds=0 gates-first-pass=y
+- S5-T6R3 agent=mx-autonomous+mx-feature fix-rounds=3 gates-first-pass=y
+- Not verified: Impeccable (end of run); the sector column with L-S4b1b's `issuer_sectors` (L-S5c); CI until written.
+
 ## 2026-12-02 — Design grill L-S6b: Coverage as one bento page (Phase B); T22 K4-B correction (`1b103cd1e`)
 
 `design/base` `4cb73ceed` → `376522656` (S6, 79 commits, `a487718c4..b8f082bed` without merges or reports, no conflict) →
@@ -55,7 +96,8 @@ fails (the "Debt maturities" tile spans its row, an L-S1b key) because L-S3b's G
 1,064 px); L-S1f does not touch it; it joins O-19 (card sizes, owner).
 
 - S1-T14: agent=mx-feature fix-rounds=0 gates-first-pass=n (the duplicate launcher fix). S1-T15: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
-- Not verified: the account-menu-open overlay in a browser (same `data-expanded` path as hover); Impeccable on the overlay (end of run); CI until written.
+- CI: `checks.yml` run 46911050469 on `4cb73ceed`: success.
+- Not verified: the account-menu-open overlay in a browser (same `data-expanded` path as hover); Impeccable on the overlay (end of run).
 
 ## 2026-12-02 — Design grill L-S2e: S2's Lows, C-S2-Q5 help descriptions and C-S5-RH row heights (`21debe23b`)
 
@@ -71,7 +113,8 @@ files, 12,239 tests, 10 todo); `audit`, `unused`, `duplication`, `build`, `test:
 `proof:connected` 0 (Chrome and Edge); quality gate `--base 1a626f20b` 0; Fallow 0; gitleaks 0; repo rules 0; `compare_1_9` 0.
 
 - S2-L-S2e-lows (Tile label, wheel window, comment): agent=mx-feature fix-rounds=0 gates-first-pass=y. S2-Q5: agent=mx-feature fix-rounds=1 gates-first-pass=n (review High). S2-RH (C-S5-RH): agent=mx-feature fix-rounds=0 gates-first-pass=y.
-- Not verified: no page on `design/base` sets `rowHeight`, so no rendered change here; S6's `GridView` 32 px row (S6 measures before L-S6b); CI until written.
+- CI: `checks.yml` run 46905381072 on `f7a401aef`: success.
+- Not verified: no page on `design/base` sets `rowHeight`, so no rendered change here; S6's `GridView` 32 px row (S6 measured 32 px at L-S6b).
 
 ## 2026-12-02 — Design grill L-S3b: module layouts, chart tables in Evidence › Audit; T21 proof follows them (`03bfb90b4`)
 
@@ -881,63 +924,10 @@ Owner: "Yes, land as one batch". Reviews ran on Opus (`opus55-reviewer`) in plac
 
 - Fixed ranked findings, transmission and outlook slots from tested `370d6e6ed` on `19c34c417`. The retained TransDigm and synthetic Northbridge reports passed source, keyboard and layout checks in Chrome and Edge. The eight captures match the approved Kit. Redo N-63. USD 0.
 
-## 2026-12-01 — Redo R10
-
-- N-76 verified Business & governance revenue mix at `5055770ce` on `b9698b811`. 96 tests and 12 offline Chrome and Edge checks covered reconciled segments, estimated end markets, YoY, written gaps and source focus. Eight Kit captures matched. USD 0. Corporate structure, capital allocation and operating-model work remains open.
-- N-77 verified Capital allocation at `712e36a4f` on `d2df20412`. 100 tests and 12 offline browser checks covered the 24-month axis, exact LTM source totals, missing values, October events beyond the September cutoff, and narrow-card layout. Eight Kit captures matched. USD 0.
-- N-78 verified the fixed Business & governance layout at `a30a1b8ec` on `9171b4faf`. 193 targeted tests and 12 offline Chrome and Edge views covered debt attribution, both credit lanes and exact source rows, revenue and capital regressions, gaps, focus restoration and layout. All eight Kit captures matched the reuse baseline. USD 0. Recheck the reconciled candidate before merge.
-- N-79 verified the Research questions template at `d0b292ed0` on `9272b9cfd`. 191 focused tests and 14 offline Chrome and Edge views covered the retained synthesis, catalyst gaps and dates, exact traces, and a labelled synthetic answer join. Eight Kit captures matched the reuse baseline. USD 0. Recheck on the reconciled PR target.
-- N-80 verified the fixed Liquidity layout at `788e270be` on `f0eeb02a6`. 213 focused tests and 26 offline Chrome and Edge views checked exact bridge amounts, non-overlapping axis labels, written runway limits, typed zero versus gap, dates, sources, and Research regressions. Eight Kit captures matched. USD 0. Recheck the reconciled PR candidate before merge.
-- N-81 verified Rates, FX & hedging at `affe0dd2d` on `aa2a0090e`. 245 focused tests and 12 offline Chrome and Edge views checked rounded figures and exact traces, comparable shocks, zero versus gap, FX geography versus currency exposure, and hedge terms and dates. Eight Kit captures matched. USD 0. Target reconciliation remains pending.
-- N-82 verified Ratings & triggers at `62770e778` on `dd2cd4659`. 279 focused tests and 12 offline Chrome and Edge views checked agency columns, facility-only and historical ratings, shared-unit ladders, missing triggers, stated notches, dates and exact source rows. Eight Kit captures matched. USD 0. Target reconciliation remains pending.
-- N-84 verified Source readiness at `129f6df3f` on `42d06691a`. 1,631 focused tests and 12 offline Chrome and Edge views checked the fixed slots, historical overall and area scopes, conditional and inapplicable states, exact conflict and date traces, keyboard focus and missing values. Eight Kit captures matched the reuse baseline. USD 0. Recheck on the integrated M2 candidate before merge.
-- N-86 verified Legal & covenants at `c4fc76305` on `217da92a0`. 1,632 focused tests and 18 offline Chrome and Edge views checked the single x scale, independent reported and tested ratios, typed and older basket amounts and gaps, exact sources, fixed slots and no viewport overflow. Eight Kit captures matched the reuse baseline. USD 0. Recheck on the integrated M2 candidate.
-- N-88 verified Refinancing & LME at `51e35789d` on `86c89cfc6`. 1,633 focused tests and 18 offline Chrome and Edge views checked original maturity and committed-resource amounts, gaps and grouped periods, explicit typed path coordinates, legacy direction, exact traces, fixed slots and no viewport overflow. Eight Kit captures matched the reuse baseline. USD 0. Recheck on the integrated M2 candidate.
-- N-90 verified Recovery & fulcrum at `bf3856b23` on `71877d122`. 1,643 focused tests and 12 offline Chrome and Edge views checked exact class allocations, the scenario-bound fulcrum, zero and gaps, raw rows and focus, gated TransDigm, fixed slots and no viewport overflow. Eight Kit captures matched the reuse baseline. USD 0. Recheck on the integrated M2 candidate.
-- N-101 verified Security selection at `d0d9a55b8` on `513601859`. 1,643 focused tests and 18 offline Chrome and Edge views covered bound reference instruments, signed deltas and scatter, split legacy fields, exact traces, fixed slots and no overflow. On Kit repeat seven captures matched exactly and the Edge 1024 flow differed by 44 pixels. The unchanged base also varied on repeat. Integrated M2 recheck remains pending.
-
-## 2026-12-01 — Redo R07 typed handoffs
-
-- Sources from tested `2f2e14152` on `5ade4134f`, integrated with the R06 candidate.
-- Retained and synthetic browser proof covers published forecast rows, legal and credit registers, typed gaps, case identity and exact source traces. The Redo run records the scoped proof and the two browser walkthroughs at N-46 and N-47. USD 0.
-
 ## 2026-12-01 — Authored leads in ordinary report paragraphs
 
 - PR #277 head `22dd09c5f` on base `6e3d952d7`, fixed code `b13038a8e`. 85 focused tests passed with a clean typecheck. Chrome and Edge on the exact build showed both the authored 5.0x lead and body in Records at 1024, 1280 and 1440 px.
 - Both browsers also passed the existing typed and retained disclosure, Evidence-link and focus checks at those widths. The rendered review confirmed the authored claim reads before its body, with the single trace control beside it.
-
-## 2026-12-01 — WPC-01 Bloomberg status and Windows PDF bounds
-
-- Tested against GitHub main `91e52d37a4075a8802e0e20a4bfa3bd7b67639a0`, with candidate source SHA-256
-  `4415347e8305358f64696197a75b9dece180c93050673503201552f064984bd9`. Active workspace files match the candidate.
-- Bound the Coverage check to the launch configuration. macOS Chrome 158 and Edge 158 passed all four status scenarios,
-  empty-root access, constant figures, no command execution or external request, and keyboard focus after the response.
-  Both also passed the full synthetic connected proof. Evidence is in the local WPC-01 run directory.
-- 198 Python and 46 frontend tests passed. Build, changed-file ESLint, formatting, import and quality gates passed.
-  Windows-targeted mypy passed. The two native Windows kernel cases skipped on macOS. No live provider or Bloomberg ran.
-- Confidence review fixed fresh-root access and keyboard focus, and checked denial before parsing and status/data separation.
-  Rewrite review retained kernel job enforcement over sampling and a GET status endpoint over using run context or invoking the runner.
-- The owner waived Impeccable. Windows service-account and licensed refresh evidence are pending the work-PC instructions.
-- PR integration rechecked on main `68443530b02868565e05f7e929f5ec2c20e0df59`, candidate source SHA-256
-  `ec58e64a7e300cebd97a46ab8bee9ae4f0e11291567c0ade481cf03682709d99`. The fix files were carried byte for byte.
-  Quality, import and Win32 type checks, focused lint and formatting, and Fallow passed. 256 Python and 87 frontend
-  tests passed, with two expected Windows skips. macOS Chrome and Edge each passed all four Bloomberg states
-  and the synthetic intake-to-published-report workflow on the integrated build.
-  The separately checksummed source handoff records the earlier tested base and remains local.
-
-## 2026-12-01 — Fallow scans Coverage and checks report links
-
-- Base `91e52d37a4075a8802e0e20a4bfa3bd7b67639a0`, confirmed twice against GitHub main. Tested implementation diff blob `128cb38831181a2d0e880dcebd3355794e953ef3`, browser source SHA-256 `8a161b093fe0e8151d5a19703299b0a26881c3df5e2d2226c0ec868342cc4adf`.
-- Fallow 3.51.0 listed all 52 tracked Coverage TypeScript files and CI dead-code passed with zero findings. Removing the override yielded zero of 52 and failed the file-list guard. A separate probe confirmed that genuinely unused type and value exports still fail. The expanded, unfiltered comparison went from one duplicate export to zero, with 19 clone groups in each. The changed audit inherited its complexity and clone findings and warned about the `jscpd` exception, verified against its direct CI invocation.
-- Quality gate and five Python import contracts passed. Web build, scoped ESLint, Prettier, knip, jscpd (2.89%) and 293 targeted Vitest tests passed. Confidence review checked imports and cycles, missing Coverage paths, the exception's scope and URL encoding with independently specified empty, ordinary and reserved-character folders.
-- Offline Chrome and Edge proof followed a Coverage matrix link to the published Financial foundation page and checked the candidate bundle manifest (2/2, `run-JQa4QK`). Owner skipped Impeccable.
-
-## 2026-11-30 — Final audit sweep
-
-- Base `7ec20130b432394e216e0f86f97cf44c09cf5da9` and tested code `a1faf4d3eb329bdc8779ea091fbca284f4def185` on `codex/final-audit-sweep-2026-11-30`. The final code tree equals the Stage 2 seal. Four selected refactoring rows closed. The Coverage trial was reverted because protected matched latency could not be verified.
-- Offline gates passed with 14,422 Python tests across bounded shards and one historical skip, 10,636 Vitest tests across 696 files and 98.42% merged line coverage, 84 Node script tests, five import contracts, zero changed-code findings and both Gitleaks scans clean.
-- Presentation fidelity covered synthetic Forecast Path, Cash and Breaks at 1024 × 900 and 1440 × 900. The candidate preserved width floors, fractional rounding, fallback and positive-width retention. The FY2026E table showed 1.23x, 1.80x and 500. Independent Impeccable review checked chart/table switching and the source drawer. The paired detector replay found identical results on distinct clean served builds. Chrome and Edge passed the offline connected journey, with zero non-loopback page requests.
-- Independent whole-branch review was CLEAN (H0/M0/L0). Private browser artifacts are `run-cY9IFx` and `run-h9ln2t`. [Sweep evidence and limits](docs/sweeps/final-audit-sweep/runs/2026-11-30/report.md).
 
 ## 2026-12-01 — Redo report header and pinned Changes
 

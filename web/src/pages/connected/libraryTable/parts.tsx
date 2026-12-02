@@ -1,5 +1,7 @@
 import { useId } from "react";
 import type { ReactElement } from "react";
+import { UNPLACED } from "./qualifiers";
+import { textLinkClass } from "@/pages/run/TextLink";
 
 type GroupHeaderProps = {
   l1: string;
@@ -15,7 +17,7 @@ export function GroupHeader({ l1, count, collapsed, onToggle }: GroupHeaderProps
       type="button"
       aria-expanded={!collapsed}
       onClick={onToggle}
-      className="inline-flex items-center gap-2 font-medium"
+      className="inline-flex min-h-8 cursor-pointer items-center gap-2 font-medium"
     >
       <svg
         aria-hidden="true"
@@ -33,29 +35,69 @@ export function GroupHeader({ l1, count, collapsed, onToggle }: GroupHeaderProps
   );
 }
 
+const LINK = textLinkClass();
+
 type RunsPartProps = {
-  runs: readonly { id: string; label: string; changesHref: string; deliverablesHref: string }[];
+  /** A run without a published report has no hrefs, and draws its label alone. */
+  runs: readonly { id: string; label: string; changesHref?: string; deliverablesHref?: string }[];
+  /** Drawn above the runs when Signal is hosted: the issuer's name and its Signal address. */
+  signal?: { issuer: string; href: string };
+  /** The sentences qualifying the issuer's next event, each on its own line, and the report's Calendar address. */
+  qualifiers?: { sentences: readonly string[]; calendarHref: string };
 };
 
+/** Fixed height in px of one run's line; the page measures a runs row as this times the run count plus padding. */
+export const RUN_LINE_HEIGHT = 32;
+
 /** The full-row list of an expanded issuer's runs, each with its Changes and Deliverables links. */
-export function RunsPart({ runs }: RunsPartProps): ReactElement {
+export function RunsPart({ runs, signal, qualifiers }: RunsPartProps): ReactElement {
   const base = useId();
   return (
-    <ul className="flex flex-col gap-1">
-      {runs.map((run, index) => {
-        const labelId = `${base}-${String(index)}`;
-        return (
-          <li key={run.id} className="flex items-center gap-4">
-            <span id={labelId}>{run.label}</span>
-            <a href={run.changesHref} aria-describedby={labelId}>
-              Changes
+    <>
+      {signal && (
+        <div className="flex h-8 items-center">
+          <a href={signal.href} className={LINK}>
+            <span data-text>Discuss in Signal</span>{" "}
+            <span className="sr-only">{`for ${signal.issuer}`}</span>
+          </a>
+        </div>
+      )}
+      {qualifiers?.sentences.map((sentence) => (
+        <p
+          key={sentence}
+          data-qualifier
+          className="flex min-h-8 flex-wrap items-center gap-x-2 text-small text-text-small-strong"
+        >
+          {sentence}
+          {sentence === UNPLACED && (
+            <a href={qualifiers.calendarHref} className={LINK}>
+              <span data-text>Open its Calendar</span>
             </a>
-            <a href={run.deliverablesHref} aria-describedby={labelId}>
-              Deliverables
-            </a>
-          </li>
-        );
-      })}
-    </ul>
+          )}
+        </p>
+      ))}
+      <ul className="flex flex-col">
+        {runs.map((run, index) => {
+          const labelId = `${base}-${String(index)}`;
+          return (
+            <li key={run.id} className="flex h-8 items-center gap-4">
+              <span id={labelId} className="text-text-small-strong">
+                {run.label}
+              </span>
+              {run.changesHref !== undefined && (
+                <a href={run.changesHref} aria-describedby={labelId} className={LINK}>
+                  Changes
+                </a>
+              )}
+              {run.deliverablesHref !== undefined && (
+                <a href={run.deliverablesHref} aria-describedby={labelId} className={LINK}>
+                  Deliverables
+                </a>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </>
   );
 }

@@ -58,3 +58,5 @@ A landing a session waits for has landed when its row is here. The SHA is the ti
 | L-S1f | `df1dffc38` | 2026-12-02 | S1 (3; C-S6-B7-M1): the hover-, focus- or menu-expanded rail overlays the page at 240 px; only the stored pinned state widens the slot. S1's duplicate launcher fix skipped (T20b on base). |
 | L-S6b | `376522656` | 2026-12-02 | S6 (79): Coverage Phase B, one bento page (grid with header help, Scatter against DM, Trend with depth, Quartiles and peers), B7's three-theme layout fixes, C-S2-Q5 key amendment. |
 | T22 | `1b103cd1e` | 2026-12-02 | Coordinator key correction: K4-B's scroll-box test skips a box that is not drawn (compact Trend's closed `<details>`). |
+| L-S5b | `23253bba3` | 2026-12-02 | S5 (19): the Library is one table (G-19): adapter, columns, windowing, shelf rows removed; RowHeight-36 override dropped after L-S2e. |
+| L-S2f | `3c5de2fdb` | 2026-12-02 | S2 (14): QoQ changes on consecutive quarters in the kit (S3 OI-1, C-S2-OI1); EventAxis `minPlotPx` and whole labels on their own row (S3 OI-3, C-S2-OI3/OI3b). |
