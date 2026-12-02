@@ -1,7 +1,8 @@
 // S6 Phase B, key K3 (B3): the filter chips that replace the filter rail. Written by hand from
 // phase-b-s2-plan.md section 3.7 and section 6 K3, with M5 (a chip is drawn when there are options
 // OR that kind filters). The implementer does not edit, rename, skip or weaken it. The popover is
-// driven the way a keyboard user reaches it: the chip is focused, then pressed.
+// driven the way a keyboard user reaches it: the chip is focused, then pressed. Re-keyed at T4b / L-S4b1
+// (K3-1, K3-2 and the M5 Sector case use R16's run-sector 'Sector' chip, S6-Q18).
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { FilterChips } from "./FilterChips";

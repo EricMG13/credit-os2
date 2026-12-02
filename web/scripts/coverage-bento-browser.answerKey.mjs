@@ -184,6 +184,7 @@ async function checkWidth(browser, width) {
     });
 
     await item(width, "2", async () => {
+      await page.waitForTimeout(300);
       const { cards } = await readCards(page);
       if (cards.length === 0) throw new Error("no cards");
       for (const x of cards) {
