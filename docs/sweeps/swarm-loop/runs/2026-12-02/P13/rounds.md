@@ -10,3 +10,4 @@
 | R-1 | refactoring | Ledger reconciliation, Defects, Duplicated truth, Dead and unreachable | 4/1/0 | 8 (ledg 0, def 1, dup 2, dead 5) | 6 | 6 | 2 (R02 two independent ruled caps; R08 used by another section's tests) | 0 | 0 | 0 | 23:30Z | 23:43Z |
 | R-2 | refactoring | Complexity, Boundaries | 2/1/0 | 7 (cplx 5, bnd 2) | 2 | 2 | 4 (R12-R15 flat signatures whose callers are outside OWNED) | 0 | 1 (R10) | 0 | 23:38Z | 23:44Z |
 | R-4 | refactoring | Complexity, Boundaries | 2/0/0 | 0 (cplx 0: no function >60 lines or nesting >4; bnd 0: lint-imports 5 kept 0 broken) | 0 | 0 | 0 | 0 | 0 | 0 | 23:49Z | 23:52Z |
+| R-3 | refactoring | Duplicated truth, Dead and unreachable, Defects | 3/1/0 | 5 (dup 2, dead 1, def 2) | 3 | 3 | 0 | 0 | 0 | 2 (R16, R20) | 23:45Z | 23:54Z |
