@@ -52,7 +52,7 @@
   ".importlinter": "dca6caa238335fcd3d6ba131187718f758b3c2c1",
   ".python-version": "4de75f8d77a3e872d8883636a5d65deefb47fbe6",
   "AGENTS.md": "daeb52df4074037c7fad366e03d44b9cde0eb6f1",
-  "CLAUDE.md": "9a09e489c27d228195cdb3d4fde489d89d6372e5",
+  "CLAUDE.md": "ed1379c211040f7efa59cc8586c3eae0126d8308",
   "DESIGN.md": "48273d3dd5f639a0e40c95f0aaf8e3440da2bf12",
   "GEMINI.md": "9147da311ebf6f55e08c065a673c36c069628a81",
   "METHODOLOGY-REVIEW.md": "9a2d8bc5ae0aec17069b9fbab30ef3f4a65c6627",
@@ -5151,7 +5151,7 @@
   "web/vite.connected.config.ts": "0b492c1b2438f1694ff4eabca3d3ab0a1d94aa52",
   "web/vitest.config.ts": "7ef0af97263b5492a78d8702d4a5336a7bef98f2"
  },
- "head": "7dc7008c3bae15472d0058e64a3cee6193f174c8",
- "head_date": "2026-12-01T22:48:01Z",
- "last_pack": 98
+ "head": "a36156426ce562a57e516292ed36f909cb5055d8",
+ "head_date": "2026-12-02T00:14:47Z",
+ "last_pack": 99
 }
