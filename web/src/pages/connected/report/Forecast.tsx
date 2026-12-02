@@ -773,7 +773,22 @@ function ForecastReplayTile({ folder, replay }: { folder: string; replay: Replay
   );
 }
 
-function useForecastCases(model: ForecastResult | undefined, ownInputs?: ForecastInput) {
+/** The keys of the planning cases the whole model lacks altogether. */
+function absentKeys(whole: ForecastResult) {
+  const options = forecastCaseOptions(whole);
+  const choices = caseChoices(whole, options, readLeverage(whole));
+  return new Set(
+    coordinatedChoices(choices)
+      .filter(({ mode }) => mode === "missing")
+      .map(({ key }) => key),
+  );
+}
+
+function useForecastCases(
+  model: ForecastResult | undefined,
+  ownInputs?: ForecastInput,
+  whole?: ForecastResult,
+) {
   const [chosenCase, setChosenCase] = useState("");
   const caseOptions = model ? forecastCaseOptions(model) : [];
   const inModel = model ? caseChoices(model, caseOptions, readLeverage(model)) : [];
@@ -785,7 +800,13 @@ function useForecastCases(model: ForecastResult | undefined, ownInputs?: Forecas
             ? [{ name: label, rawGroup: `${label} case`, hatched: false }]
             : [],
         );
-  const cases = coordinatedChoices(publishedCases);
+  const offered = coordinatedChoices(publishedCases);
+  // G-28: under a period kind a case the run holds but that has no column of that kind is not
+  // offered (it is not "not in this run"); a case the run lacks altogether stays as it was.
+  const lacking = whole && whole !== model ? absentKeys(whole) : null;
+  const cases = lacking
+    ? offered.filter(({ mode, key }) => mode !== "missing" || lacking.has(key))
+    : offered;
   const published = cases.filter(({ mode }) => mode === undefined);
   const current =
     cases.find(({ key }) => key === chosenCase) ??
@@ -848,7 +869,7 @@ export function ForwardForecast({
     () => (whole && kind !== null && several ? modelOfKind(whole, kind) : whole),
     [whole, kind, several],
   );
-  const { cases, current, reading, setChosenCase } = useForecastCases(model, input);
+  const { cases, current, reading, setChosenCase } = useForecastCases(model, input, whole);
   const evidenceHref = evidencePath(run.folder, entry, input?.line);
   const href = (line: number) => evidencePath(run.folder, entry, line);
   const units = model ? modelUnits(model, input, view) : "";
