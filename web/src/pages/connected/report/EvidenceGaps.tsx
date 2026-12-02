@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { StatsStrip } from "@/components/kit/StatsStrip";
 import { moduleName } from "../api";
-import { readFinding } from "../ReportContent";
 import { evidencePath, readerText, type OutputEntry, type PublishedRun } from "../publishedReport";
+import type { ReportView } from "../reportView";
 import { richParts } from "../richText";
+import { undrawnGaugeFigures } from "./overview/creditGaugeData";
 import { Tile } from "./overview/Tile";
 import { handoffName } from "./evidenceLabels";
 import {
@@ -13,7 +14,6 @@ import {
   type GapReaderSeverity,
   type RegisterGapRow,
 } from "./gapReader";
-import { moduleFrame } from "./moduleFrameModel";
 import { PublishedSource } from "./PublishedTrace";
 
 export {
@@ -220,47 +220,108 @@ function GapLedger({ run, items }: { run: PublishedRun; items: RegisterGapRow[] 
 }
 
 function ModuleLimitations({ run, entries, module }: GapProps) {
+  // The reader's `limitation` rows, and nothing read from a Limitations section here (§1.9.9).
+  const shown = new Set(
+    entries.filter((entry) => entry.selected).map(({ output }) => output.module),
+  );
+  // The reader reads limitations from the view's entries (these) and the run's module table. A run
+  // without a module table (only bare fixtures; published runs always carry one) reads its
+  // limitations in entry order.
+  const tabled = {
+    ...run,
+    modules:
+      (run as Partial<PublishedRun>).modules ??
+      Object.fromEntries(entries.map((e) => [e.output.module, {}])),
+  } as PublishedRun;
+  const rows = readGaps(entries, {
+    module,
+    limitations: { view: { entries } as ReportView, run: tabled },
+  }).filter((row) => row.kind === "limitation" && row.entry !== null && shown.has(row.module));
+  const modules = [...new Set(rows.map((row) => row.module))];
+  if (!rows.length) return null; // §1.9.6: nothing collected, nothing drawn
+  return (
+    <Tile span={12} label="Module limitations" title="Module limitations" className="cs-mod-card">
+      {modules.map((id) => {
+        const own = rows.filter((row) => row.module === id);
+        const entry = own[0]?.entry;
+        if (!entry) return null;
+        return (
+          <section key={id} className="grid gap-1 border-t border-border-hairline pt-3">
+            <h4 className="font-medium text-text-primary">{handoffName(entry, run.pathway)}</h4>
+            <ul className="grid gap-2">
+              {own.map((row) => (
+                <li key={row.dedupKey} className="flex items-start gap-3 text-small">
+                  <span className="min-w-0 flex-1 wrap-anywhere text-text-secondary">
+                    {richParts(row.reason)}
+                  </span>
+                  {row.line !== null && (
+                    <PublishedSource
+                      href={evidencePath(run.folder, entry, row.line)}
+                      name={`limitation at line ${String(row.line)}`}
+                    >
+                      Open handoff line
+                    </PublishedSource>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
+    </Tile>
+  );
+}
+
+/**
+ * The gauge figures the module page's reader could not draw (G-5), each under the module that wrote
+ * it, with the reason as the handoff and reader give it. Nothing draws while every figure was drawn.
+ */
+function UndrawnFigures({ run, entries, module }: GapProps) {
   const selected = entries.filter(
     (entry) => entry.selected && (!module || entry.output.module === module),
   );
-  const limitations = selected.flatMap((entry) => {
-    const frame = moduleFrame(entry, { typedTables: false, pathway: run.pathway });
-    const blocks = frame.limitations?.blocks.filter((item) => item.type === "text") ?? [];
-    const written = frame.summaryLimitation ? [...blocks, frame.summaryLimitation] : blocks;
-    const notes = new Map<string, number>();
-    for (const { text, line } of written) {
-      const { body } = readFinding(text);
-      if (body && !notes.has(body)) notes.set(body, line);
-    }
-    return notes.size ? [{ entry, notes }] : [];
-  });
+  const figures = selected.flatMap(undrawnGaugeFigures);
+  const held = new Map(figures.map((figure) => [figure.row.dedupKey, figure]));
+  const rows = readGaps(selected, { module, unfilled: figures.map(({ row }) => row) }).filter(
+    (row) => row.kind === "unfilled-slot",
+  );
+  const modules = [...new Set(rows.map((row) => row.module))];
+  if (!modules.length) return null;
   return (
-    <Tile span={12} label="Module limitations" title="Module limitations" className="cs-mod-card">
-      {!limitations.length && (
-        <p className="text-small text-text-secondary">
-          No module limitations recorded for this selection.
-        </p>
-      )}
-      {limitations.map(({ entry, notes }) => (
-        <section key={entry.output.id} className="grid gap-1 border-t border-border-hairline pt-3">
-          <h4 className="font-medium text-text-primary">{handoffName(entry, run.pathway)}</h4>
-          <ul className="grid gap-2">
-            {[...notes].map(([body, line]) => (
-              <li key={line} className="flex items-start gap-3 text-small">
-                <span className="min-w-0 flex-1 wrap-anywhere text-text-secondary">
-                  {richParts(readerText(body, run.pathway))}
-                </span>
-                <PublishedSource
-                  href={evidencePath(run.folder, entry, line)}
-                  name={`limitation at line ${String(line)}`}
-                >
-                  Open handoff line
-                </PublishedSource>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
+    <Tile span={12} label="Figures not drawn" title="Figures not drawn" className="cs-mod-card">
+      {modules.map((id) => {
+        const entry = selected.find((item) => item.output.module === id);
+        return (
+          <section key={id} className="grid gap-1 border-t border-border-hairline pt-3">
+            <h4 className="font-medium text-text-primary">
+              {entry ? handoffName(entry, run.pathway) : moduleName(id, run.pathway)}
+            </h4>
+            <ul className="grid gap-2">
+              {rows
+                .filter((row) => row.module === id)
+                .map((row) => {
+                  const figure = held.get(row.dedupKey);
+                  const line = figure?.line;
+                  return (
+                    <li key={row.dedupKey} className="flex items-start gap-3 text-small">
+                      <span className="min-w-0 flex-1 wrap-anywhere text-text-secondary">
+                        {row.reason}
+                      </span>
+                      {entry && figure && line !== undefined && (
+                        <PublishedSource
+                          href={evidencePath(run.folder, entry, line)}
+                          name={figure.label}
+                        >
+                          Open handoff line
+                        </PublishedSource>
+                      )}
+                    </li>
+                  );
+                })}
+            </ul>
+          </section>
+        );
+      })}
     </Tile>
   );
 }
@@ -298,6 +359,7 @@ export function EvidenceGaps({ run, entries, module }: GapProps) {
         <GapLedger run={run} items={ordered(shown)} />
       </Tile>
       <ModuleLimitations run={run} entries={entries} module={filter?.module ?? module} />
+      <UndrawnFigures run={run} entries={entries} module={filter?.module ?? module} />
     </>
   );
 }

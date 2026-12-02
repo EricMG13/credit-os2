@@ -431,7 +431,15 @@ describe("EarningsQualityLead", () => {
     expect(document.querySelectorAll("rect[data-split]")).toHaveLength(0);
     for (const label of ["Run-rate savings", "Integration costs", "Pro forma acquisition"])
       expect(bar(label)).not.toBeNull();
-    expect(screen.getByText("This page could not read a support word for any step.")).toBeVisible();
+    // G-8: the note is read in the tile's source pane, not drawn under the chart.
+    const text = "This page could not read a support word for any step.";
+    expect(screen.queryByText(text)).toBeNull();
+    fireEvent.click(
+      within(screen.getByRole("region", { name: "Earnings quality" })).getByRole("button", {
+        name: /^Sources/,
+      }),
+    );
+    expect(within(screen.getByRole("dialog")).getByText(text)).toBeVisible();
   });
 
   it("matched steps carry their word and the others say support was not read", () => {
@@ -517,8 +525,11 @@ describe("EarningsQualityLead", () => {
 
   it("each figure has one trace control and a table view; no source reference is drawn", () => {
     render(<EarningsQualityLead {...leadProps(quality())} />);
+    // G-8: the bridge's notes sit in its source pane, so its one control is the "Sources" button.
     expect(
-      screen.getByRole("link", { name: "Source for the earnings-quality bridge" }),
+      within(screen.getByRole("region", { name: "Earnings quality" })).getByRole("button", {
+        name: /^Sources/,
+      }),
     ).toBeVisible();
     expect(screen.getByRole("link", { name: "Source for restated leverage" })).toBeVisible();
     const buttons = screen.getAllByRole("button", { name: /Table view/ });

@@ -98,7 +98,15 @@ function moduleElement(sections: Sections, module = "CP-2", records = false, tab
   return (
     <Modules
       view={view}
-      run={{ folder: "case", issuer: "Issuer", asOf: "2026-10-31" } as PublishedRun}
+      run={
+        {
+          folder: "case",
+          issuer: "Issuer",
+          asOf: "2026-10-31",
+          // The run's module table orders the reader's limitation rows (the header's source icon).
+          modules: { [module]: { outputs: ["a"], default: "a" } },
+        } as unknown as PublishedRun
+      }
       snapshot={{ chips: {} } as Snapshot}
       records={records}
       table={table}
@@ -149,15 +157,20 @@ it("keeps the Fundamental credit slots in reading order and the limitation in it
   const findings = within(screen.getByRole("region", { name: "Findings" }));
   fireEvent.click(findings.getByText("Key findings", { selector: "summary" }));
   expect(findings.getByText("Key findings says so.")).toBeVisible();
-  fireEvent.click(screen.getByText("1 limitation"));
+  fireEvent.click(
+    within(screen.getByRole("region", { name: "Credit analysis" })).getByRole("button", {
+      name: "Sources · 1 limitation",
+    }),
+  ); // G-8
   expect(within(screen.getByRole("dialog")).getByText(/Limitations says so/)).toBeVisible();
 });
 
-it("keeps the missing transmission slot and the header count of zero", () => {
+it("keeps the missing transmission slot and draws no header count of zero", () => {
   renderModule([passage("Bottom line", 4), passage("Key findings", 6), passage(CONTRARY, 8)]);
   const transmission = screen.getByRole("region", { name: "Credit-risk transmission" });
   expect(transmission).toHaveTextContent("Value not available");
-  expect(screen.getByRole("region", { name: "Credit analysis" })).toHaveTextContent(
+  // G-8: with no limitation row and no gap row the header draws no count (not "0 limitations").
+  expect(screen.getByRole("region", { name: "Credit analysis" })).not.toHaveTextContent(
     "0 limitations",
   );
 });
@@ -348,6 +361,10 @@ it("keeps the Liquidity limitations in the header drawer and the written view in
   fireEvent.click(liquidity.getByText("Liquidity view", { selector: "summary" }));
   expect(liquidity.getByText("Liquidity view says so.")).toBeVisible();
   expect(screen.queryByRole("region", { name: "Limitations of this module" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: /1 limitation/i }));
+  fireEvent.click(
+    within(screen.getByRole("region", { name: "Credit analysis" })).getByRole("button", {
+      name: "Sources · 1 limitation",
+    }),
+  );
   expect(within(screen.getByRole("dialog")).getByText(/Limitations says so/)).toBeVisible();
 });

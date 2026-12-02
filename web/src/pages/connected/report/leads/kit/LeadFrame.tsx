@@ -16,7 +16,7 @@ import { TraceMetadata } from "@/pages/library/parts/TraceCitations";
 import { cx } from "@/utils/cx";
 import { moduleName } from "../../../api";
 import { moduleSource } from "../../overview/figureData";
-import { FigureNotes, FigureSourceControl, Key } from "../../overview/figureParts";
+import { FigureSourceControl, Key } from "../../overview/figureParts";
 import { Bento, GapNote, Tile } from "../../overview/Tile";
 import { evidencePath } from "../../../publishedReport";
 import { PublishedSource } from "../../PublishedTrace";
@@ -110,7 +110,7 @@ export function LeadFrame({ props, children }: { props: LeadProps; children: Rea
   return reason ? null : <Bento>{children}</Bento>;
 }
 
-const NUMERIC = /^[−-]?[\d,]+(?:\.\d+)?[x%]?$/;
+const NUMERIC = /^[−-]?[\d,]+(?:\.\d+)?[x%]?(?: (?:Reported|Adjusted|Covenant|PF|RR))?$/;
 
 export type TableViewData = {
   caption: string;
@@ -353,7 +353,7 @@ export function FigureTile({
               onSelect={setView}
             />
           )}
-          {inPane ? (
+          {inPane || notes.length ? (
             <PublishedSource
               href={evidencePath(props.run.folder, props.entry, line)}
               name={source}
@@ -404,7 +404,6 @@ export function FigureTile({
           {wrapTable ? wrapTable(tableView) : tableView}
         </div>
       )}
-      {!inPane && <FigureNotes notes={notes} />}
     </Tile>
   );
 }

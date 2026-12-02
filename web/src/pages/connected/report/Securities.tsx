@@ -164,7 +164,7 @@ function Written({ text, column }: { text: string; column: string }) {
   return <>{reader(text)}</>;
 }
 
-export function Recommendation({ state }: { state: string }) {
+function Recommendation({ state }: { state: string }) {
   const states = STATUS_SETS["Security recommendation"];
   return Object.hasOwn(states, state) ? (
     <span className="inline-flex whitespace-nowrap">

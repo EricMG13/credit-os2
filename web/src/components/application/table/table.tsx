@@ -1,5 +1,5 @@
 import type { ComponentPropsWithRef, Ref, TdHTMLAttributes, ThHTMLAttributes } from "react";
-import { createContext, useContext } from "react";
+import { createContext, useContext, useId } from "react";
 import { ArrowDown, ChevronSelectorVertical } from "@untitledui/icons";
 import type {
   CellProps as AriaCellProps,
@@ -12,11 +12,13 @@ import {
   Cell as AriaCell,
   Collection as AriaCollection,
   Column as AriaColumn,
+  Focusable as AriaFocusable,
   Row as AriaRow,
   Table as AriaTable,
   TableBody as AriaTableBody,
   TableHeader as AriaTableHeader,
 } from "react-aria-components";
+import { Tooltip } from "@/components/base/tooltip/tooltip";
 import { Missing } from "@/components/gap/Missing";
 import { cx } from "@/utils/cx";
 
@@ -94,12 +96,29 @@ interface TableHeadProps
   label?: string;
   /** Right-aligns the heading over a numeric column. */
   numeric?: boolean;
+  /**
+   * Help for the heading: the `columnheader` itself is the tooltip trigger and `help` is its
+   * accessible description. No control is added; the name stays `label`.
+   */
+  help?: string;
 }
 
-const TableHead = ({ className, label, numeric, children, ...props }: TableHeadProps) => {
+const TableHead = ({ className, label, numeric, help, children, ...props }: TableHeadProps) => {
+  const helpId = useId();
   return (
     <AriaColumn
       {...props}
+      render={
+        help === undefined
+          ? undefined
+          : (columnProps) => (
+              <Tooltip title={help}>
+                <AriaFocusable>
+                  <th {...(columnProps as ComponentPropsWithRef<"th">)} aria-describedby={helpId} />
+                </AriaFocusable>
+              </Tooltip>
+            )
+      }
       className={(state) =>
         cx(
           "relative p-0 py-2 outline-hidden focus-visible:z-1 focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-bg-primary focus-visible:ring-inset",
@@ -111,6 +130,11 @@ const TableHead = ({ className, label, numeric, children, ...props }: TableHeadP
     >
       {(state) => (
         <div className={cx("flex items-center gap-1", numeric && "justify-end")}>
+          {help !== undefined && (
+            <span id={helpId} hidden>
+              {help}
+            </span>
+          )}
           <div className="flex items-center gap-1">
             {label && (
               <span className="text-xs font-semibold whitespace-nowrap text-quaternary">

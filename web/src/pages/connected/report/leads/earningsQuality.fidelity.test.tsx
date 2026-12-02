@@ -84,6 +84,16 @@ const leverageBases = () =>
     ],
   );
 
+/** G-8: a bridge's notes are read in its source pane, not drawn under the figure. */
+function paneText(text: string) {
+  const tile = within(screen.getByRole("region", { name: "Earnings quality" }));
+  expect(tile.queryByText(text)).toBeNull();
+  fireEvent.click(tile.getByRole("button", { name: /^Sources/ }));
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByText(text)).toBeVisible();
+  fireEvent.click(within(dialog).getAllByRole("button", { name: "Close" })[0] as HTMLElement);
+}
+
 describe("Earnings Quality handoff fidelity", () => {
   it("keeps the stated adjusted EBITDA and every step when an add-back equals the opening", () => {
     const bridge = readBridge(mismatchedBridge());
@@ -157,7 +167,7 @@ describe("Earnings Quality handoff fidelity", () => {
 
     render(<EarningsQualityLead {...leadProps(source)} />);
     const tile = within(screen.getByRole("region", { name: "Earnings quality" }));
-    expect(tile.getByText("Conditional downside -20")).toBeVisible();
+    paneText("Conditional downside -20");
     expect(tile.getByRole("img")).toHaveAccessibleName(/Adjusted EBITDA.*150/);
     expect(tile.getByRole("img")).not.toHaveAccessibleName(/Conditional downside/);
   });
@@ -184,7 +194,7 @@ describe("Earnings Quality handoff fidelity", () => {
 
     render(<EarningsQualityLead {...leadProps(source)} />);
     const tile = within(screen.getByRole("region", { name: "Earnings quality" }));
-    expect(tile.getByText("Management EBITDA 150")).toBeVisible();
+    paneText("Management EBITDA 150");
     fireEvent.click(tile.getByRole("button", { name: "Table view: Earnings quality bridge" }));
     expect(
       within(tile.getByRole("table"))
@@ -259,7 +269,7 @@ describe("Earnings Quality handoff fidelity", () => {
     render(<EarningsQualityLead {...leadProps(source)} />);
     const tile = within(screen.getByRole("region", { name: "Earnings quality" }));
     expect(tile.getByRole("img")).toHaveAccessibleName(/Conditional adjusted EBITDA.*150/);
-    expect(tile.getByText("Conditional downside -20")).toBeVisible();
+    paneText("Conditional downside -20");
   });
 
   it("still checks the arithmetic for an explicitly signed named closing", () => {

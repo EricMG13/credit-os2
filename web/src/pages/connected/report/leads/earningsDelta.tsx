@@ -1,7 +1,10 @@
+import type { DeltaBadgeProps } from "@/components/kit/DeltaBadge";
+import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import { periodLabel } from "@/utils/periodLabel";
 import { moneyCode } from "@/utils/moneyNotation";
 import { displayNumber } from "@/utils/displayNumber";
 import { evidencePath } from "../../publishedReport";
+import { changeText, exactDifference } from "../../signal";
 import { PublishedSource } from "../PublishedTrace";
 import { financialTable, slotSections } from "./foundation/financialSlots";
 import { tableUnder } from "./kit/tables";
@@ -44,8 +47,6 @@ const EMPTY = "This page could not read the earnings figures.";
 // The titles of the chart tables this lead draws itself; any other `Chart data:` table is listed as stated.
 const DRAWN = ["prior and current results", "margin and KPI changes"];
 
-const word = (sign: number) => (sign > 0 ? "up" : sign < 0 ? "down" : "unchanged");
-
 /** A figure as the module wrote it: an accounting negative `(1,160)` stays in brackets. */
 function sideText(one: Side, unit: string) {
   if (one.kind !== "number") return one.text;
@@ -59,28 +60,45 @@ function dumbbellSide(one: Side, unit: string): DumbbellSide {
     : { gap: one.text };
 }
 
-/** The change slot: the change as printed, its direction, and better or worse; none where no change is printed. */
-function dumbbellRow(pair: Pair, unit: string, shared: boolean): DumbbellRow {
+/** The change as the kit badge: `changeText` of the exact change; none where `changeText` cannot write it (§1.9.2). */
+function changeBadge(pair: Pair): DeltaBadgeProps | undefined {
   const { change } = pair;
-  const moved =
-    change && change.sign !== null && change.sign !== 0
-      ? [
-          word(change.sign),
-          ...(pair.tone === "better" || pair.tone === "worse" ? [pair.tone] : []),
-        ].join(", ")
-      : "";
-  const periods =
-    !shared && pair.priorPeriod && pair.currentPeriod
-      ? `${pair.priorPeriod} to ${pair.currentPeriod}`
-      : "";
-  const note = [moved, periods].filter(Boolean).join(" · ");
+  if (!change || change.sign === null) return undefined;
+  const { prior, current } = pair;
+  // A computed change is read from its exact difference; a stated one is as the handoff wrote it.
+  const exact =
+    change.basis === "computed" && prior.kind === "number" && current.kind === "number"
+      ? exactDifference(current.text, prior.text)
+      : null;
+  const text = changeText(exact ?? change.text, pair.sourceUnit, {
+    priorPeriod: pair.priorPeriod,
+    currentPeriod: pair.currentPeriod,
+    priorValue: prior.kind === "number" ? prior.text : null,
+  });
+  return text === null ? undefined : deltaBadgeProps({ text, sign: change.sign, tone: pair.tone });
+}
+
+/** A stated change `changeText` cannot format, exactly as the handoff wrote it: plain text, no badge, no tone. */
+const statedWords = (pair: Pair) =>
+  pair.change?.basis === "stated" && changeBadge(pair) === undefined ? pair.change.text : undefined;
+
+/** The table's change cell: the badge's words without the period tag (the column names the pair). */
+function changeCell(pair: Pair) {
+  const text = changeBadge(pair)?.text.replace(/\s+(?:YoY|QoQ|vs \S+)$/u, "");
+  if (text !== undefined) return text;
+  return pair.change ? (pair.change.sign === 0 ? "unchanged" : pair.change.text) : "";
+}
+
+/** A dumbbell row: both figures as marks; the change in the right column is the badge (G-7), the marks stay neutral. */
+function dumbbellRow(pair: Pair, unit: string): DumbbellRow {
+  const badge = changeBadge(pair);
+  const words = statedWords(pair);
   return {
     label: pair.label,
     prior: dumbbellSide(pair.prior, unit),
     current: dumbbellSide(pair.current, unit),
-    ...(change ? { change: change.sign === 0 ? "unchanged" : change.text } : {}),
-    ...(note ? { note } : {}),
-    ...(pair.tone === "worse" ? { tone: "worse" as const } : {}),
+    ...(badge ? { badge } : {}),
+    ...(words ? { change: words } : {}),
   };
 }
 
@@ -140,7 +158,7 @@ function GroupRows({
   const caption = captionOf(one, several);
   if (one.noFigure) return <NoFigureGroup group={one} caption={caption ?? ""} />;
   const shared = sharedPeriods(one.drawn);
-  const rows = one.drawn.map((pair) => dumbbellRow(pair, one.unit, shared !== null));
+  const rows = one.drawn.map((pair) => dumbbellRow(pair, one.unit));
   return (
     <Measured fallback={640}>
       {(width) => (
@@ -185,7 +203,7 @@ function pairTable(figure: Ready, caption: string): TableViewData {
       sideText(pair.prior, unit),
       pair.currentPeriod ?? "",
       sideText(pair.current, unit),
-      pair.change ? (pair.change.sign === 0 ? "unchanged" : pair.change.text) : "",
+      changeCell(pair),
       ...figure.otherPeriods.map(
         (name) => pair.others.find((other) => other.period === name)?.text ?? "",
       ),

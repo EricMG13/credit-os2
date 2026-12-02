@@ -2,7 +2,7 @@ import { compareDecimal, readDecimal } from "./decimalText";
 
 export function signColour(value: string | null | undefined) {
   const sign = readDecimal(value ?? "")?.n ?? 0n;
-  return sign > 0n ? "text-action" : sign < 0n ? "text-worse-mark" : "text-text-secondary";
+  return sign > 0n ? "text-pastel-blue-ink" : sign < 0n ? "text-worse-mark" : "text-text-secondary";
 }
 
 type TemperatureBand = Readonly<{ risk: "higher" | "lower"; warm: string; hot: string }>;
