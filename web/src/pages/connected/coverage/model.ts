@@ -12,7 +12,7 @@ import {
   type Fact,
   type Issuer,
 } from "../coverageData";
-import { changeText } from "../signal";
+import { changeText, tone } from "../signal";
 import { dec, sum, marketGroup, marketTooltip, type Dec, type MarketPoint } from "./coverageMath";
 import { commonest, groupStats, type GroupEntry, type GroupStats } from "./cohort";
 import { changeTrend as trendOf, type Trend } from "./direction";
@@ -382,44 +382,99 @@ const METRIC = {
   "interest cover": "interestCover",
   "FCF / debt": "fcfDebt",
 } as const;
+type Metric = (typeof METRIC)[keyof typeof METRIC];
 
-/** The admin's bands, as `creditTemperature` reads them; the defaults where the reply has none. */
-function creditBands(market: Market | null | undefined): CreditBands | undefined {
+/**
+ * Each band's reply key, direction, unit and default bounds (warm, hot), as G-3 and the kit's defaults
+ * write them. The admin's pair replaces both bounds or neither (R16-45.3); this table is the one
+ * source of the bounds the level is judged by and the band text drawn.
+ */
+const BAND: Readonly<Record<Metric, { key: string; risk: "higher" | "lower"; unit: "x" | "%"; warm: number; hot: number }>> = {
+  netLeverage: { key: "leverage", risk: "higher", unit: "x", warm: 5.5, hot: 7 },
+  grossLeverage: { key: "leverage", risk: "higher", unit: "x", warm: 5.5, hot: 7 },
+  interestCover: { key: "cover", risk: "lower", unit: "x", warm: 2.5, hot: 2 },
+  fcfDebt: { key: "fcf_debt", risk: "lower", unit: "%", warm: 5, hot: 0 },
+};
+
+/** The bounds a metric is judged by: the admin's pair where the reply sends both values, else the defaults. */
+function boundsOf(metric: Metric, market: Market | null | undefined): { warm: number; hot: number } {
+  const { key, warm, hot } = BAND[metric];
   const bands = market?.bands;
-  if (!bands) return undefined;
-  const pair = (key: string, risk: "higher" | "lower") => {
-    const [warm, hot] = Object.hasOwn(bands, key) ? (bands[key] ?? []) : [];
-    return warm === undefined || hot === undefined
-      ? undefined
-      : { risk, warm: String(warm), hot: String(hot) };
+  const [sentWarm, sentHot] = bands && Object.hasOwn(bands, key) ? (bands[key] ?? []) : [];
+  return sentWarm === undefined || sentHot === undefined ? { warm, hot } : { warm: sentWarm, hot: sentHot };
+}
+
+/** The bands as `creditTemperature` reads them: every metric, from `boundsOf`. */
+function creditBands(market: Market | null | undefined): CreditBands {
+  const pair = (metric: Metric) => {
+    const { warm, hot } = boundsOf(metric, market);
+    return { risk: BAND[metric].risk, warm: String(warm), hot: String(hot) };
   };
-  const leverage = pair("leverage", "higher");
-  const cover = pair("cover", "lower");
-  const fcf = pair("fcf_debt", "lower");
   return {
-    ...(leverage ? { grossLeverage: leverage, netLeverage: leverage } : {}),
-    ...(cover ? { interestCover: cover } : {}),
-    ...(fcf ? { fcfDebt: fcf } : {}),
+    grossLeverage: pair("grossLeverage"),
+    netLeverage: pair("netLeverage"),
+    interestCover: pair("interestCover"),
+    fcfDebt: pair("fcfDebt"),
   };
 }
 
-/** Warm, hot or none by the unrounded written figure; a figure in another unit or no band is none. */
+/** A bound as G-3 writes it: at least one decimal ("7.0", "5.5"), more where the bound has more. */
+function bound(value: number, unit: "x" | "%"): string {
+  const written = String(value);
+  const read = readDecimal(written);
+  return `${read && read.places === 0 ? `${written}.0` : written}${unit}`;
+}
+
+const isMetricLabel = (label: string): label is keyof typeof METRIC => Object.hasOwn(METRIC, label);
+
+/**
+ * G-3's two band phrases for a credit field, as they read for the market's bounds: `warm` "5.5x–7.0x",
+ * `hot` "7.0x and above" (leverage) or "below 2.0x" (cover, FCF / debt). Null for any other field.
+ */
+export function bandPhrases(fieldLabel: string, market: Market | null | undefined): { warm: string; hot: string } | null {
+  if (!isMetricLabel(fieldLabel)) return null;
+  const metric = METRIC[fieldLabel];
+  const { risk, unit } = BAND[metric];
+  const { warm, hot } = boundsOf(metric, market);
+  return risk === "higher"
+    ? { warm: `${bound(warm, unit)}–${bound(hot, unit)}`, hot: `${bound(hot, unit)} and above` }
+    : { warm: `${bound(hot, unit)}–${bound(warm, unit)}`, hot: `below ${bound(hot, unit)}` };
+}
+
+/**
+ * The band a credit figure is in, as G-3 words it ("5.5x–7.0x warm band", "below 2.0x: hot band"), judged
+ * by the unrounded written figure; null outside a band, in another unit than the band's, or with no figure.
+ */
+export function temperatureOf(
+  cell: Figure | null,
+  fieldLabel: string,
+  market: Market | null | undefined,
+): { level: "warm" | "hot"; band: string } | null {
+  if (!cell || cell.value === null || !isMetricLabel(fieldLabel)) return null;
+  const metric = METRIC[fieldLabel];
+  const unit = cell.unit.trim().toLowerCase();
+  let value: string = cell.value;
+  if (metric === "fcfDebt") {
+    const read = readDecimal(value);
+    if (!read) return null;
+    if (unit === "fraction") value = decimalText(read.n, read.places - 2);
+    else if (unit !== "%") return null;
+  } else if (unit !== "x") return null;
+  const level = creditTemperature(metric, value, creditBands(market));
+  const phrases = bandPhrases(fieldLabel, market);
+  if (level === "none" || !phrases) return null;
+  return level === "warm"
+    ? { level, band: `${phrases.warm} warm band` }
+    : { level, band: `${phrases.hot}: hot band` };
+}
+
+/** Warm, hot or none by the unrounded written figure; GridView's reader until B1b moves it to `temperatureOf`. */
 export function temperature(
   cell: Figure | null,
   fieldLabel: string,
   market: Market | null | undefined,
 ): "none" | "warm" | "hot" {
-  if (!cell || cell.value === null || !Object.hasOwn(METRIC, fieldLabel)) return "none";
-  const metric = METRIC[fieldLabel as keyof typeof METRIC];
-  const unit = cell.unit.trim().toLowerCase();
-  let value: string = cell.value;
-  if (metric === "fcfDebt") {
-    const read = readDecimal(value);
-    if (!read) return "none";
-    if (unit === "fraction") value = decimalText(read.n, read.places - 2);
-    else if (unit !== "%") return "none";
-  } else if (unit !== "x") return "none";
-  return creditTemperature(metric, value, creditBands(market));
+  return temperatureOf(cell, fieldLabel, market)?.level ?? "none";
 }
 
 /** What a column draws for a row, and the value it sorts and takes statistics on. */
@@ -537,6 +592,8 @@ export type Delta = {
   change: Dec;
   trend: Trend;
   prior: Fact;
+  /** The latest figure the change is from, as written. */
+  current: Dec;
   unit: string;
   /** The figure the cell draws, exact: a money measure's growth, any other measure's change (R16-15). */
   rank: Rank;
@@ -595,10 +652,25 @@ export function deltaOf(
     change: only.found.change,
     trend: only.found,
     prior: only.prior,
+    current: now.value,
     unit: now.unit,
     rank,
     computedFrom: `computed from ${periodLabel(now.fact.period)} ${shownNow} and ${periodLabel(only.period)} ${shownPrior}`,
   };
+}
+
+const F_GROSS = "cp-1/coverage-data/gross-leverage";
+/** The `signal.ts` key of each Coverage field `tone()` rules on (C-D5-1); any other field has none. */
+const TONE_KEY: Readonly<Record<string, string>> = {
+  [F_NET]: "net_leverage",
+  [F_COVER]: "interestCover",
+  [F_GROSS]: "leverage",
+};
+
+/** A Δ badge's tone for a field: `tone()` from `signal.ts` through the field's key, `none` (grey) where it has none. */
+export function deltaTone(field: string, delta: Delta): ReturnType<typeof tone> {
+  const key = Object.hasOwn(TONE_KEY, field) ? (TONE_KEY[field] ?? "none") : "none";
+  return tone(key, delta.change, delta.current, delta.prior.text);
 }
 
 type Range = { min: string; max: string; unit?: string };
