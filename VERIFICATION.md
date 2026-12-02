@@ -4,6 +4,22 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill: `origin/main` merge (#319 to #334) into `design/base` (`c43771500`)
+
+`origin/main` `930f56724` (free market sources S0/S2a/S3, refactoring sweep #321, PR manager role, Codex labels, Decision Maker tool,
+CI #333: web tests in four shards, superseded runs cancelled) merged into `49310f3cb` with a merge commit. Conflicts:
+`VERIFICATION.md` (both sides' entries kept, oldest trimmed); `react_frontend/market.py` imports (base's); `EvidenceSources.test.tsx`
+(both tests); `cp1a`/`cp2g` (base's `WrittenSections`; main's `LeadParagraphs` then had no user and is removed); `cp4` (base's imports
+with main's `chartGapTile`). `AGENTS.md`: three wrapped lines of base's own paragraphs joined, words unchanged, for the 201-line cap.
+Gates on `c43771500`: 173 affected Python test files 7,338 passed, 2 skipped, and 5 that failed only on this Mac's temp path length
+(over 80 characters); those three files pass (52) with a short `--basetemp`. Quality gate `--base origin/main` 0 and `--base 49310f3cb` 0,
+`--checks security` 0; `lint-imports` 0; gitleaks 0; compare_1_9 0; repo rules 0; web lint, format, typecheck 0; web tests 12,788 passed,
+1 failed under load (`MarketFileSettings.m1fix.test.tsx:139`, 9 of 9 pass alone; end batch); audit, unused, duplication, build,
+test:scripts, test:file:gates 0; Fallow 0; `proof:connected` 0 (Chrome and Edge).
+
+- M2: agent=mx-feature fix-rounds=0 gates-first-pass=n (only the `VERIFICATION.md` markers and the `AGENTS.md` cap, both the coordinator's).
+- Not verified: a render of Evidence's written-file origin in the three themes (browser run at L-S5c or the end of run); CI until written.
+
 ## 2026-12-02 — Design grill L-S3c: S3's end-batch Lows (count clauses, confidence fallback, report chip) (`6a93df18f`)
 
 `design/base` `6cc52eae4` → `6a93df18f`. S3's seven L-S3c commits (`204985c60`, `f1bb507ef`..`8ba6c9c04`) and two coordinator fix
