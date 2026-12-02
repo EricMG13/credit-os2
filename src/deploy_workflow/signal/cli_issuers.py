@@ -14,8 +14,9 @@ the command line, spec 5.2).
     signal market hour <0-23>                          the UTC hour the daily post is made from
     signal market post                                 today's post now (an approved source only)
     signal market series list
-    signal market series add <FRED id> --title ... --unit ... [--short ...] [--source ...]
-    signal market series remove <FRED id>
+    signal market series add <id> --title ... --unit ... [--short ...] [--source ...]
+    signal market series remove <id>
+        an id is a FRED id (DGS10), ECB:<FLOW>/<KEY> or BOE:<CODE>
 
 A refused value raises StoreError, which the caller prints as one sentence with exit code 2.
 """
@@ -69,11 +70,15 @@ def _market_parsers(commands: argparse._SubParsersAction[argparse.ArgumentParser
     series = verbs.add_parser("series").add_subparsers(dest="series_action", required=True)
     series.add_parser("list")
     add = series.add_parser("add")
-    add.add_argument("id")
+    add.add_argument("id", help="DGS10 (FRED), ECB:<FLOW>/<KEY> or BOE:<CODE>")
     add.add_argument("--title", required=True)
     add.add_argument("--unit", required=True)
     add.add_argument("--short")
-    add.add_argument("--source", default="FRED")
+    add.add_argument(
+        "--source",
+        help="the publisher named in the row (default: FRED, the European Central Bank"
+        " (ECB Data Portal) or Bank of England, by the id's provider)",
+    )
     series.add_parser("remove").add_argument("id")
 
 
@@ -186,10 +191,12 @@ def _series(db: sqlite3.Connection, args: argparse.Namespace) -> None:
             print(f"{one.id}  {one.short}  {one.unit}  {one.title}  ({one.source})")
         return
     if args.series_action == "add":
+        market.checked_id(args.id)  # a bad id is refused first, in its own words
+        if not args.short and ":" in args.id:
+            raise StoreError(f"--short is needed for {args.id} (at most 20 characters)")
         short = args.short or args.id.upper()
-        market.add_series(
-            db, market.Series(args.id, args.title, short, args.unit, args.source), now
-        )
+        source = args.source if args.source is not None else market.publisher(args.id)
+        market.add_series(db, market.Series(args.id, args.title, short, args.unit, source), now)
         said = f"series {args.id.strip().upper()} added"
     else:
         market.remove_series(db, args.id)
