@@ -4,6 +4,56 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill L-S3b: module layouts, chart tables in Evidence › Audit; T21 proof follows them (`03bfb90b4`)
+
+`design/base` `5b2bee6ab` → `05e113444` (S3, 110 commits and a reconcile) → `03bfb90b4` (T21). S3's commits on
+`design/s3-module-layouts` (Phase A `d146945d` T2, T3, T12–T16; Phase B `23627323` to `7aa2e4b4`, T4–T11, X, I2, U, T9b,
+T9c), replayed in order without S3's base merges; 5 conflicts (S3's own merge resolutions) taken from `e9c112a1` in the
+reconcile commit, so the tree equals `e9c112a1` except S3's report and M-S3 PNGs (kept on S3's branch; O-19). Key check:
+answer-key edits are in their own commits (G-21 marks) except S3-T4 `2d36358e4`, which adds the new required `size` field
+to S2's `unfilledSlots` key fixture with every expectation unchanged (marked C-S3-3 in `cc3033cee`). Delivers G-6, G-7,
+G-11, G-13, G-14, G-17, G-28, G-29, G-31 and rulings 17, C-S2-I2, C-S3-1 to C-S3-15 on the nine module pages, Forecast
+and Evidence. T21 (coordinator landing fix, `mx-feature`): `proof:connected` failed in Chrome and Edge at its
+`#forecast/run-charts` focus wait because G-31 moved the chart tables to Evidence › Audit (S3 could not run the proof);
+the proof now opens Evidence › Audit and waits for "Chart tables from this run", reads S3-T7's rate-shock bars by label
+(+200 bp after hedges is G-14's "Not supplied" chip, "No hedge sensitivity retained"); the removed focus assertion read an
+element G-31 removed; every figure assertion kept. Gates on `05e113444`: `npm --prefix web run gates` 0 (865 files,
+12,231 tests, 10 todo); `audit`, `unused`, `duplication`, `build`, `test:scripts`, `test:file:gates` 0; quality gate
+`--base 5b2bee6ab` 0; Fallow 0; gitleaks 0; repo rules 0; `compare_1_9` 0. On `03bfb90b4`: `proof:connected` 0 (Chrome
+158, Edge 158); prettier 0; render check on a synthetic Northbridge run (`proof.serve`), 9 module pages, `#forecast`,
+`#evidence`, `#evidence/audit` at 1440/1280/1024 `--stress`: light 0, dark 0, dim 0 (36 PNGs each, two looked at).
+
+- S3-T0 agent=mx-feature fix-rounds=0 gates-first-pass=n/a model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=6m cost=subscription
+- S3-T0b agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=low/unverified wall=1m cost=subscription
+- S3-T1 agent=mx-feature fix-rounds=3+owner gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=44m cost=subscription
+- S3-T2 agent=mx-scaffold fix-rounds=1 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=low/unverified wall=13m cost=subscription
+- S3-T3 agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=8m cost=subscription
+- S3-T4a agent=mx-feature fix-rounds=0 gates-first-pass=n/a model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=7m cost=subscription
+- S3-T3b agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=low/unverified wall=2m cost=subscription
+- S3-T4b agent=mx-scaffold fix-rounds=0 gates-first-pass=n/a model=sonnet/claude-sonnet-5-5 effort=low/unverified wall=3m cost=subscription
+- S3-T4c agent=mx-feature fix-rounds=0 gates-first-pass=n/a model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=6m cost=subscription
+- S3-T13 agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=7m cost=subscription
+- S3-T14 agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=3m cost=subscription
+- S3-T15 agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=9m cost=subscription
+- S3-T16 agent=mx-scaffold fix-rounds=0 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=low/unverified wall=14m cost=subscription
+- S3-T4d agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=low/unverified wall=1m cost=subscription
+- S3-T12 agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=11m cost=subscription
+- S3-T4 agent=mx-feature fix-rounds=3 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=60m cost=subscription
+- S3-T5 agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=30m cost=subscription
+- S3-T6 agent=mx-feature fix-rounds=3 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=55m cost=subscription
+- S3-T7 agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=30m cost=subscription
+- S3-T8 agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=25m cost=subscription
+- S3-T9 agent=mx-feature fix-rounds=3 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=95m cost=subscription
+- S3-T9b agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=25m cost=subscription
+- S3-T10 agent=mx-feature fix-rounds=2 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=25m cost=subscription
+- S3-T11 agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=25m cost=subscription
+- S3-X agent=mx-feature fix-rounds=2 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=25m cost=subscription
+- S3-I2 agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=30m cost=subscription
+- S3-U agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=15m cost=subscription
+- S3-gates agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=23m cost=subscription
+- T21: agent=mx-feature fix-rounds=0 gates-first-pass=y.
+- Not verified: S3's Lows and open items (OI-1, OI-3 to the end batch); O-19 card sizes (owner); focus on arrival at the Evidence chart tables (the app has none); 768 and 390 px (desktop only); CI until written.
+
 ## 2026-12-02 — Design grill T20b: check-render launches CI's browser; its spawned tests assert the exit code (`74bac9558`)
 
 `design/base` `4addd67c1` → `74bac9558` (coordinator landing fix). T20's tests 8 and 9 spawn `check-render.cjs`, which called
@@ -15,7 +65,8 @@ sessions a browser-path setting (S3 OI-7). Gates: the empty-browsers reproductio
 pass); prettier 0; gitleaks 0.
 
 - T20b: agent=mx-scaffold fix-rounds=0 gates-first-pass=y (its forbidden `git checkout` was refused by the permission check; HEAD never moved).
-- Not verified: the bundled-Chromium and `CHROMIUM_PATH` fallbacks (this Mac used Chrome); CI until written.
+- CI: `checks.yml` run 46890565730 on `5b2bee6ab`: success.
+- Not verified: the bundled-Chromium and `CHROMIUM_PATH` fallbacks (this Mac used Chrome).
 
 ## 2026-12-02 — Design grill T20 and D-7: check-render fixture status; plan amended for the L-S4b1 split (`956031c8d`)
 
@@ -50,7 +101,8 @@ round (owner).
 
 - S4-T8: agent=mx-feature+mx-autonomous fix-rounds=7 gates-first-pass=n (rounds 1–3 S4; 4 owner-approved; T14 root cause; 5, 6 and the set fix owner-approved one at a time; above 3, so reported to the owner, who approved each round past 3). model=sonnet effort=medium cost=subscription.
 - Known limits (final PR): M1, a book of inline strings with any non-ASCII character is charged 14x (refused at about 96% of the cap) and an Excel-maximum styles part stays charged (about 198 MiB), so those shapes reach the budget before 150,000 cells; L2, `x:`-prefixed cells are pre-counted 0 (message only).
-- Not verified: a real 150,000-cell book (largest tested 30,000, scaled /10 probes); process RSS against the charges; the parked H1, H3, M4 and L1; CI until written.
+- CI: `checks.yml` run 46882253433 on `3a27adc57`: first attempt failed on a `ConnectedApp.test.tsx` findBy timeout (load-sensitive, end batch); attempt 2 success.
+- Not verified: a real 150,000-cell book (largest tested 30,000, scaled /10 probes); process RSS against the charges; the parked H1, H3, M4 and L1.
 
 ## 2026-12-02 — Design grill L-S4b1a: RV desk store, FIGI-first matching and admin actions (`bce0b0d23`)
 
@@ -836,63 +888,6 @@ Owner: "Yes, land as one batch". Reviews ran on Opus (`opus55-reviewer`) in plac
 - Offline gates passed with 14,422 Python tests across bounded shards and one historical skip, 10,636 Vitest tests across 696 files and 98.42% merged line coverage, 84 Node script tests, five import contracts, zero changed-code findings and both Gitleaks scans clean.
 - Presentation fidelity covered synthetic Forecast Path, Cash and Breaks at 1024 × 900 and 1440 × 900. The candidate preserved width floors, fractional rounding, fallback and positive-width retention. The FY2026E table showed 1.23x, 1.80x and 500. Independent Impeccable review checked chart/table switching and the source drawer. The paired detector replay found identical results on distinct clean served builds. Chrome and Edge passed the offline connected journey, with zero non-loopback page requests.
 - Independent whole-branch review was CLEAN (H0/M0/L0). Private browser artifacts are `run-cY9IFx` and `run-h9ln2t`. [Sweep evidence and limits](docs/sweeps/final-audit-sweep/runs/2026-11-30/report.md).
-
-## 2026-11-30 — Integration of four Gemini worktrees
-
-- Approved base `7ec20130b432394e216e0f86f97cf44c09cf5da9`, tested implementation
-  `8b362a89c14c3bb578ada413b3fae4e9219a8622`, tree `5368afde438e8a1e8042e76d0942bd87166396a1`.
-  Reviewed initial tips were Clean-sheet `ab58847ea`, Library refinement `015049f4d`, Tier-1 scope
-  `ac6d023ae` and CP-3/CP-3D `4f3a74d41`. Independent review matched the integrated files to
-  their reviewed contributing tips and confirmed the expected changed paths.
-- Clean-sheet preserves current account controls and offline Signal behavior. Focused synthetic
-  checks cover report navigation and trace, charts and narrow-width geometry, and the Portfolio
-  join. Independent review reproduced an incompatible percentage and ambiguous period accepted
-  as leverage. The repair excludes these figures, retains true zero, and shows the selected
-  period. Library refinement retains Compact and document scroll. Separate synthetic fidelity
-  checks preserved FY2029, EUR 1,250.75m, the caveat and exact source locator, and left zero and
-  negative leverage movement neutral. V-06 passed 289 frontend and 35 Python checks.
-- Tier-1 synthetic checks cover 15 scoped modules, CP-L10's credit-screening scope, routing
-  exclusions and blocked modules. A suffixed ID and a nested heading inside a fenced example
-  falsely satisfied register presence during review. The repaired matcher rejected both.
-  All 160 method hashes matched. The scheduler published the retained synthetic CP-DR response
-  byte for byte with TDR.1 and TDR.3.
-- CP-3D synthetic examples checked labelled mid, the selected benchmark, distinct spread
-  measures, break-even inputs and unavailable yields. An unavailable selected Bund leaves the
-  rates unchecked while the agreed T3E.2 UST spread still reads +200 bps. CP-3 verification
-  rejected a false fulcrum shift and a stated EV of 60 against 600. It preserves `600m EUR`
-  as distinct from USD 600m and checks the amount and direction independently. At USD 450m EV,
-  the waterfall pays USD 20m costs, USD 300m to Term Loan B, USD 130m to Senior Notes and
-  zero to equity. Synthetic Evidence records preserved the stated units and response hashes.
-- The integrated offline checks passed 482 Python and 330 frontend tests, the changed-code
-  gate with zero findings, static and connected production builds, Fallow with zero findings,
-  and a history scan with zero leaks. The wayfinding suite passed all 11 cases when rerun
-  separately after one parallel timeout. Confidence review, comparison of repair designs and
-  native independent retests are recorded in the shared development run. Requested route
-  was Codex Astra medium. Resolved route was independently unavailable. Paid provider calls
-  were zero.
-- The managed runtime denied the local listener. GitHub Actions tested the exact integrated
-  tree on pull request #228 against the approved base. Run `46400879290` passed the full hosted
-  checks, including the connected workflow in Chrome 158.0.8127.36 and Edge 158.0.4370.33.
-  Both runs passed 10,701 web tests.
-- Focused run `46402431822` served clean tree `8dc689b5a73ee0cda0a214baa9a0c74d07887816`
-  on merge test commit `1dbaeb9f3f7a83110743145714387dbefc59dc84`. Its four additional
-  files contain only synthetic browser proof code. Both browsers passed at 1280px and 390px
-  for Calendar, CP-1, Forecast and Portfolio charts. The proof also checked the RV Book,
-  the FY2027 source trace, a Library–Signal–issuer report round trip and disabled sign-in.
-  Synthetic CP-3 and CP-3D records retained 65% Senior Notes recovery at USD 450m EV and a
-  6.00% yield with +200 bps to the selected benchmark. No external requests reached the app.
-- Independent rendered review found that a 0.04% Portfolio weight displayed as 0.0% and
-  that adjacent longer labels could overlap. The repair keeps true zero distinct
-  and sizes each slot for the longest label. The revised Clean-sheet tip is `89f17a79a`
-  and the replayed Library tip is `550cd8e82`. Both browsers passed focused run `46407768616`
-  on clean merge-test `32cab90fc1004e45e21e156ed7612c69ca19358e`, tree `de5498d9a5364a68949eafd27a6b64f7a99560ac`.
-  Both 1280px and 390px captures record 7.27px clearance between adjacent 0.012345% labels.
-  The chart scrolls in its frame. The document retains the viewport width.
-- Independent reviewers used candidate-bound rendered captures. Browser job `141810439889`
-  retained archive `15373387195` and file digests. The hosted case was synthetic.
-  Impeccable reported zero findings across 16 rendered chart fragments. The review used
-  captured markup and screenshots. Local permission rules prevented a live detector overlay.
-  Owner merge approval is pending.
 
 ## 2026-11-30 — Administration addendum to PR 226
 

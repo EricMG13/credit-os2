@@ -52,3 +52,5 @@ A landing a session waits for has landed when its row is here. The SHA is the ti
 | T20 | `9eb0e1d1c` | 2026-12-02 | Coordinator landing fix (S6-Q39): a check-render fixture may set a `/connected/*` response status, so a designed 404 can be answered in a render check; test first. |
 | D-7 | `956031c8d` | 2026-12-02 | Docs: plan §4 L-S4b1 split (a landed, b next: T6, T5b), L-S4b1-T8 landed, L-S5c, L-S6c1/L-S6c2, T15 row; §5 Phase C owners (PC-Q3, PC-Q5). |
 | T20b | `74bac9558` | 2026-12-02 | Coordinator landing fix: check-render launches through test-browser.cjs (CI's Chrome), and T20's spawned tests assert the exit code; test first. |
+| L-S3b | `05e113444` | 2026-12-02 | S3 (110 + reconcile): module pages as bento cards with counted unfilled slots, period chips (G-28), Clearance status and severity counts, grouped rate-shock bars, DeltaBadge changes, chart tables moved to Evidence › Audit (G-31); tree equals S3's tested `e9c112a1` except its report. |
+| T21 | `03bfb90b4` | 2026-12-02 | Coordinator landing fix: `proof:connected` follows L-S3b's ruled layout (G-31 chart tables in Evidence › Audit; G-14 rate-shock gap chip); every figure assertion kept. |
