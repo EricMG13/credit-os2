@@ -1,0 +1,7 @@
+"""CP-8 names the five ExtraGap text fields in three expression tuples (validator, T7.8 extra rows,
+_gap_row) plus the column labels. Exits non-zero while the field name is written more than twice."""
+import ast, pathlib, sys
+src = pathlib.Path("src/deploy_workflow/owners/cp8.py").read_text()
+n = sum(1 for x in ast.walk(ast.parse(src)) if isinstance(x, ast.Constant) and x.value == "impact_on_output")
+print("literal 'impact_on_output' occurrences in cp8.py:", n, "(want <= 2: one field tuple + column labels)")
+sys.exit(1 if n > 2 else 0)

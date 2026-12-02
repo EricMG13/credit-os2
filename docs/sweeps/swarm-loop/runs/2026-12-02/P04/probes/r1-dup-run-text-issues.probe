@@ -1,0 +1,10 @@
+"""`_run_text_issues` (RunText check) is defined verbatim in several owner modules. Exits non-zero
+while more than one definition exists under src/deploy_workflow/owners."""
+import ast, pathlib, sys
+hits = []
+for p in sorted(pathlib.Path("src/deploy_workflow/owners").glob("*.py")):
+    for x in ast.walk(ast.parse(p.read_text())):
+        if isinstance(x, ast.FunctionDef) and x.name == "_run_text_issues":
+            hits.append(p.name)
+print("definitions:", hits)
+sys.exit(1 if len(hits) > 1 else 0)

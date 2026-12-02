@@ -1,0 +1,15 @@
+"""Fails while Checker._observation in cp8.py trips the gate's PLR0911 (7 returns > 6)."""
+import ast, subprocess, sys
+
+SRC = "src/deploy_workflow/owners/cp8.py"
+out = subprocess.run(
+    ["uv", "run", "ruff", "check", "--config", "tools/ruff-gate.toml", "--select", "PLR0911",
+     "--output-format", "concise", SRC],
+    capture_output=True, text=True,
+).stdout
+rows = [int(l.split(":")[1]) for l in out.splitlines() if "PLR0911" in l]
+tree = ast.parse(open(SRC).read())
+names = [n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef,))
+         and any(n.lineno <= r <= n.lineno + 0 or n.lineno == r for r in rows)]
+print("PLR0911 functions:", names)
+sys.exit(1 if "_observation" in names else 0)

@@ -1,0 +1,14 @@
+"""Fails while cp2g._t2h7 has more than 8 branches (ruff PLR0912 at max-branches=8; gate limit is 12)."""
+import ast, subprocess, sys, tempfile, os
+
+SRC = "src/deploy_workflow/owners/cp2g.py"
+cfg = tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False, dir="/tmp")
+cfg.write(f'extend = "{os.path.abspath("pyproject.toml")}"\n[lint]\nextend-select=["PLR0912"]\n[lint.pylint]\nmax-branches = 8\n')
+cfg.close()
+out = subprocess.run(["uv", "run", "ruff", "check", "--config", cfg.name, "--select", "PLR0912",
+                      "--output-format", "concise", SRC], capture_output=True, text=True).stdout
+rows = [int(l.split(":")[1]) for l in out.splitlines() if "PLR0912" in l]
+tree = ast.parse(open(SRC).read())
+names = [n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.lineno in rows]
+print("PLR0912>8 functions:", names)
+sys.exit(1 if "_t2h7" in names else 0)
