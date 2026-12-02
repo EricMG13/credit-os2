@@ -1,0 +1,9 @@
+"""Exits non-zero while the complexity/line-length gate rules report findings in OWNED files (whole-file, not changed-lines)."""
+import subprocess, sys
+OWNED = "changes changes_check changes_publication credit_os_catalogue credit_os_chips handoff_delivery library_index markdown_delivery model_handoff_delivery reader_summary update_library".split()
+files = [f"src/deploy_workflow/{n}.py" for n in OWNED]
+r = subprocess.run(["uv", "run", "ruff", "check", "--config", "tools/ruff-gate.toml", "--output-format", "concise", *files],
+                   capture_output=True, text=True, env={**__import__("os").environ, "UV_NO_SYNC": "1"})
+lines = [l for l in r.stdout.splitlines() if ".py:" in l]
+print("actual findings:", len(lines)); print("\n".join(lines)); print("expected: 0")
+sys.exit(1 if lines else 0)
