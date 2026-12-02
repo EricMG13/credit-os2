@@ -36,9 +36,9 @@
   ".codex/hooks.json": "6687861f95f32c93d142b1c5fa7468a33cb7e78d",
   ".codex/hooks/lint-edited.sh": "41e53f7f4ef4cddf9c82b9429636d5e9aacdb98b",
   ".gitattributes": "93d6d12f3ec9295b2824bd0dcca2162be3a31247",
-  ".github/workflows/checks.yml": "602d08967b58a2e94110b5de801dc0e55b7eebf2",
-  ".github/workflows/weekly-tests.yml": "b924833bc219da1dea337a62b11ae8cfe54a106e",
-  ".github/workflows/work-pc-pack.yml": "16500da74b823e99e4f3239f0e36bf5fcccee114",
+  ".github/workflows/checks.yml": "ef2fad2f974e866f1e5a28480f388d3743a168f0",
+  ".github/workflows/weekly-tests.yml": "ee3e0720594f5da29d0d4f48f1d5cea352d7fbcd",
+  ".github/workflows/work-pc-pack.yml": "d138cd5cb5ba82b281860b034dcd19c9b1f09a93",
   ".gitignore": "a54431e2f939a931542af45645161e6bdcdb7979",
   ".gitleaks.toml": "c7dc70620deee09ee895e96a9fb3c2be8d7c83ef",
   ".impeccable/config.json": "657b336c23612e636278b2fbd349e3d081dd75f3",
@@ -59,7 +59,7 @@
   "PRODUCT.md": "a722bda31cacb81eadaba3d8b37347ff336be4be",
   "README.md": "65a0370fc09c671d14b0ea498306f73938cae6b3",
   "Run-React-Proof.cmd": "2d1eb15245dcb4fcbebf043e31bd59ae322f2a91",
-  "VERIFICATION.md": "129c0c5df4c64e33d307877471e9f18ba78386be",
+  "VERIFICATION.md": "85607b767615a74fde9a01cb64097bc9906626ab",
   "apps/issuer-library/README.md": "c6b82e59fdf959bc0c6a6ca83a124b295c1e1fa7",
   "apps/issuer-library/credit_os/SOURCE.md": "8482616e80d277b249c146accbe20ca5053508af",
   "apps/issuer-library/engine/run_workflow.py": "56f39bb92ff81c784ed30203494b8c0313d2abf0",
@@ -3426,7 +3426,7 @@
   "tests/test_reference_fetch.py": "918825b9ddda27d2cf84a949521b138ff05fdf9a",
   "tests/test_reference_portfolios.py": "1c51d5d64a20c22272ab360ba3f24b6ae0cd02e2",
   "tests/test_reference_portfolios_reading.py": "7d9b36000c775435efb60d7a57c4a62a8c87fa49",
-  "tests/test_repo_rules.py": "b7d0860686fa1e97ee84a5c7c8d1072390d25314",
+  "tests/test_repo_rules.py": "796d749c6f2a763be5a2bec872b3192043e05b8f",
   "tests/test_report_passport_kind.py": "62d047b40e115679e5dcdfafaea51238875c4335",
   "tests/test_report_view_effective_pathway.py": "00432a5e61d350eefcd8821dd6ef7e16b7f16063",
   "tests/test_report_view_review.py": "7d8728110e7f1474add4a2e946ec60f790f9ff6a",
@@ -5122,7 +5122,7 @@
   "web/vite.connected.config.ts": "0b492c1b2438f1694ff4eabca3d3ab0a1d94aa52",
   "web/vitest.config.ts": "7ef0af97263b5492a78d8702d4a5336a7bef98f2"
  },
- "head": "44fd6f19bf3d4f682f66f05c02dcccd0f4f9f658",
- "head_date": "2026-12-02T02:25:23Z",
- "last_pack": 104
+ "head": "9961130f758f60a5d91013381755f27677e39c21",
+ "head_date": "2026-12-02T02:48:08Z",
+ "last_pack": 105
 }
