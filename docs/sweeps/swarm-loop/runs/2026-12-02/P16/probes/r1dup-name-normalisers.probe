@@ -1,0 +1,21 @@
+"""Five hand-written display-text cleaners in owned modules answer differently for one Persian
+name (ZWNJ is a letter-joiner; identity.py keeps it on purpose). Exit 1 while they disagree."""
+import sys
+from deploy_workflow.signal import groups, identity, store, topics
+
+name = "می‌خواهم"  # mi-khaham, with ZWNJ
+out = {}
+out["identity.clean_name"] = identity.clean_name(name)
+out["groups._group_name"] = groups._group_name(name)
+for label, fn in (("topics._clean_name", topics._clean_name),
+                  ("store.plain_text", lambda t: store.plain_text(t, 80, "name"))):
+    try:
+        out[label] = fn(name)
+    except store.StoreError as exc:
+        out[label] = f"REFUSED: {exc}"
+for k, v in out.items():
+    print(f"{k:22} -> {v!r} keeps_zwnj={'‌' in v}")
+kept = {k: "‌" in v for k, v in out.items()}
+if len(set(kept.values())) > 1:
+    print("DRIFT: cleaners disagree on a ZWNJ name (expected one rule, see identity._JOINERS)")
+    sys.exit(1)
