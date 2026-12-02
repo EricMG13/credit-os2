@@ -189,6 +189,10 @@ def _cited(citation: Citation, sources: Sequence[Source]) -> tuple[str, list[str
 # letter or digit; and, for an integer, a count of time (``12 months``) or a space-grouped
 # thousands digit group after it (``200 000``), which a decimal figure has not.
 _CUT_BEFORE: Final = re.compile(r"(?:[^\W_]|[-+.,/(]|[-+(] |(?:^| )[0-9]{1,3} )$")
+# The longest ``_CUT_BEFORE`` match is 5 characters (`` 123 ``); ``^`` still matches only the real
+# start of the text when ``pos`` is given, so looking back this many characters keeps every result
+# and keeps ``whole_figure`` linear in the span.
+_CUT_BEFORE_WINDOW: Final = 8
 _CUT_AFTER: Final = re.compile(
     r"[^\W_]|[-/)%]|[.,][^\W_]| [%)]"
     r"| (?i:percent|per cent|bps|basis points)\b"
@@ -199,7 +203,7 @@ _INTEGER_AFTER: Final = re.compile(r" [0-9]{3}(?![0-9])| (?i:(?:month|week|quart
 def _cuts_figure(text: str, start: int, end: int) -> bool:
     """Whether ``text[start:end]`` is not a whole figure token (``_CUT_BEFORE``, ``_CUT_AFTER``)."""
     return (
-        _CUT_BEFORE.search(text, 0, start) is not None
+        _CUT_BEFORE.search(text, max(0, start - _CUT_BEFORE_WINDOW), start) is not None
         or _CUT_AFTER.match(text, end) is not None
         or ("." not in text[start:end] and _INTEGER_AFTER.match(text, end) is not None)
     )
