@@ -82,6 +82,9 @@ TYPED_DIRECTION: Mapping[str, Mapping[str, str]] = {
 }
 _SLUG = re.compile(r"[^a-z0-9]+")
 TENOR_3Y = "3 to 5 years"
+# S4 cut-over (P-7): a baseline written while the market was the flat file has no `feed` mark. A
+# screen that reads the market is measured from a new baseline, once, with no notification.
+FEED = "rv-book"
 _SENIORITY = ("1l", "2l", "secured", "unsecured")
 LIQUIDITY = "liquidity"
 _CASH = "cp-1/coverage-data/cash"
@@ -156,12 +159,20 @@ class _Reply:
     def three_year(self, issuer: str) -> Mapping[str, Any] | None:
         """The issuer's 3Y instrument (R16-1): within its most senior seniority, the instrument in
         the `3 to 5 years` bucket (larger size, then earlier file row); None where there is none."""
-        held = [one for one in self.instruments if one.get("issuer") == issuer]
+        held = [
+            (place, one)
+            for place, one in enumerate(self.instruments)
+            if one.get("issuer") == issuer
+        ]
         if not held:
             return None
-        top = _rank(min(held, key=_senior))
-        same = [one for one in held if _rank(one) == top and one.get("tenor") == TENOR_3Y]
-        return min(same, key=_senior, default=None)
+        top = _rank(min(held, key=_senior)[1])
+        same = [
+            (place, one)
+            for place, one in held
+            if _rank(one) == top and one.get("tenor") == TENOR_3Y
+        ]
+        return min(same, key=_senior, default=(0, None))[1]
 
     @staticmethod
     def direction(field: str) -> str | None:
@@ -247,14 +258,17 @@ def _rank(instrument: Mapping[str, Any]) -> int:
     return _SENIORITY.index(word) if word in _SENIORITY else len(_SENIORITY)
 
 
-def _senior(instrument: Mapping[str, Any]) -> tuple[int, bool, Decimal, int]:
-    """More senior first, the larger size next (a missing size last), the earlier file row last."""
+def _senior(held: tuple[int, Mapping[str, Any]]) -> tuple[int, bool, Decimal, int]:
+    """More senior first, the larger size next (a missing size last), the earlier book row last.
+    `held` is (place in the reply's instruments, instrument): the reply sends them in book order
+    (tab, then line), and a `line` alone is not unique across tabs."""
+    place, instrument = held
     size = _number((instrument.get("size") or {}).get("text"))
     return (
         _rank(instrument),
         size is None,
         -size if size is not None else Decimal(0),
-        int(instrument.get("line", 0)),
+        place,
     )
 
 
@@ -417,7 +431,15 @@ def evaluate(
         "names": {k: names[k] for k in sorted(now_members)},
         "values": values,
         "stories": {key: _recent_ids(item) for key, item in (news or {}).items()},
+        "feed": FEED,
     }
+    if baseline is not None and _needs_market(filters) and baseline.get("feed") != FEED:
+        _LOGGER.info(
+            "Screen %s: its baseline was written before the RV book cut-over; it is reset "
+            "without a notification.",
+            screen.get("id", screen.get("name")),
+        )
+        baseline = None
     if baseline is None:
         return state, []
     notes: list[dict[str, str]] = []
