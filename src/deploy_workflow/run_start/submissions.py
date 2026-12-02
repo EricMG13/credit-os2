@@ -37,7 +37,7 @@ from deploy_workflow.accounts.analyst_names import (
     SUBMITTER_AT_MOST,
     is_analyst_name,
 )
-from deploy_workflow.changes import PACK_NAME, PRIOR_PREFIX, pack_builder
+from deploy_workflow.changes import PACK_NAME, PRIOR_PREFIX
 from deploy_workflow.context import load_context
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.filing import safe_name
@@ -51,7 +51,7 @@ from deploy_workflow.model.handoff import (
     web_search_offered,
     web_source_issues,
 )
-from deploy_workflow.owners import cpos, cpos_custom, cpos_launch
+from deploy_workflow.owners import cpos, cpos_custom, cpos_history, cpos_launch
 from deploy_workflow.owners.cpos import host_web_search_run, web_search_run
 from deploy_workflow.owners.cpos_launch import (
     BALANCED_HIGH_MODULES,
@@ -998,9 +998,9 @@ def folder_digest(root: Path, answers: Answers) -> str:
 
 
 def bound(value: str, prior: str) -> str:
-    """``value`` (a digest) with the approved choice of earlier run (``prior``: a run folder name or
-    ``none``; owner, 2026-11-12: what CP-8 compares with is part of what is approved) folded in.
-    Empty when none was recorded, which leaves the digest as it was."""
+    """``value`` (a digest) with the approved comparison folded in: the frozen history reference, a
+    legacy run folder name or ``none`` (owner, 2026-11-12: what CP-8 compares with is part of what
+    is approved). Older records without a choice retain their original digest."""
     if not prior:
         return value
     return hashlib.sha256(f"{value}\nprior={prior}".encode()).hexdigest()
@@ -1452,13 +1452,17 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
                 except OSError as error:  # a file went away while it was being read: it changed
                     log.warning("summary %s: the files could not be read: %s", sid, error)
                     return {"error": _CHANGED}
+                if before != after:
+                    return {"error": _CHANGED}
+                # Bind the server's frozen comparison inputs into the approval digest.
+                chosen = cpos_history.store_approved(
+                    layout.engine,
+                    prepared.directory,
+                    prepared.plan,
+                    _sha256_bytes(context_bytes(answers)),
+                )
             except ValueError as refusal:  # Refused, ContextRefused and LaunchRefused included
-                return {"error": _without_path(str(refusal), files)}
-            if before != after:
-                return {"error": _CHANGED}
-            # What CP-8 compares with is part of the approval: the run named here is the one the
-            # launcher is told to use (`--prior`), and it is folded into the digest.
-            chosen = prepared.prior.folder if prepared.prior is not None else NO_PRIOR
+                return {"error": _without_path(_without_path(str(refusal), files), work)}
             issued_cap_text, shown_estimate = _custom_estimate(prepared) if custom else ("", None)
             approved = bound(after, chosen)
             web_lookup_on = (
@@ -1468,6 +1472,11 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
             return {
                 "digest": bound_cap(approved, issued_cap_text) if custom else approved,
                 "prior_choice": chosen,
+                "prior_history": [
+                    {"id": pin.folder, "as_of": pin.as_of, "pathway": pin.pathway}
+                    for pin in prepared.plan.prior_runs
+                ],
+                "overflow_count": prepared.plan.overflow_count,
                 "prior": None
                 if prepared.prior is None
                 else {
@@ -1592,6 +1601,8 @@ class ResumePlan:
     web_lookup: bool
     web_search: bool
     digest: str
+    prior_history: tuple[dict[str, str], ...] = ()
+    overflow_count: int = 0
     prior_handoffs: tuple[tuple[str, str], ...] = ()
 
 
@@ -1771,6 +1782,8 @@ def _verify_plan_parity(old_plan: cpos.HandoffPlan, prepared: Prepared) -> None:
         and prepared.plan.publish_forecast == old_plan.publish_forecast
         and prepared.plan.selection == old_plan.selection
         and prepared.plan.prior == old_plan.prior
+        and prepared.plan.prior_runs == old_plan.prior_runs
+        and prepared.plan.overflow_count == old_plan.overflow_count
         and {k: v.sha256 for k, v in prepared.plan.sources.items()}
         == {k: v.sha256 for k, v in old_plan.sources.items()}
         and {k: v.sha256 for k, v in prepared.plan.instructions.items()}
@@ -1957,12 +1970,7 @@ def _module_task_inputs(
         if prepared.plan.prior is None:
             return None
         try:
-            pack = pack_builder(
-                prepared.plan.prior,
-                prepared.plan.run.as_of.isoformat(),
-                prepared.plan.run.pathway,
-                prepared.plan.selection,
-            )(sources, supplied)
+            pack = prepared.plan.comparison_pack(sources, supplied)
         except (ValueError, ArithmeticError):
             return None
         task_sources = {**sources, PACK_NAME: pack}
@@ -2246,8 +2254,13 @@ def _prepare_resume_candidate(
     high_modules = BALANCED_HIGH_MODULES if balanced else ()
     custom = old_record.pathway == CUSTOM
     old_plan = _read_old_plan(layout.runs / old_record.id)
-    prior_arg = old_plan.prior.folder if old_plan.prior is not None else NO_PRIOR
     try:
+        prior_arg = cpos_history.store_approved(
+            layout.engine,
+            layout.runs / old_record.id,
+            old_plan,
+            _sha256_bytes(_read_regular_bytes(drop / _CONTEXT_NAME)),
+        )
         prepared = prepare(
             drop / _CONTEXT_NAME,
             drop,
@@ -2258,11 +2271,12 @@ def _prepare_resume_candidate(
             high_modules=high_modules if custom else (),
             web_search=web_search_run(config, STANDING_RULING),
             workspace=layout.engine,
-            prior=prior_arg,
+            approved_history=prior_arg,
             refresh_rv=False,
         )
     except (LaunchRefused, ValueError) as err:
-        raise Refused(_without_path(str(err), drop)) from err
+        shown = _without_path(str(err), layout.runs / old_record.id)
+        raise Refused(_without_path(shown, drop)) from err
     _verify_plan_parity(old_plan, prepared)
     return prepared, config, balanced, cap_ceiling, previous_cap
 
@@ -2308,7 +2322,9 @@ def _build_resume_plan(
         )
         for h in accepted_list
     )
-    prior_choice = prepared.prior.folder if prepared.prior is not None else NO_PRIOR
+    prior_choice = cpos_history.store_approved(
+        layout.engine, prepared.directory, prepared.plan, _sha256_bytes(context_raw)
+    )
     prior_handoffs = tuple(
         sorted(
             (k, v.sha256) for k, v in prepared.plan.sources.items() if k.startswith(PRIOR_PREFIX)
@@ -2351,6 +2367,11 @@ def _build_resume_plan(
         remaining=remaining,
         prior_choice=prior_choice,
         prior_info=prior_info,
+        prior_history=tuple(
+            {"id": p.folder, "as_of": p.as_of, "pathway": p.pathway}
+            for p in prepared.plan.prior_runs
+        ),
+        overflow_count=prepared.plan.overflow_count,
         config=config,
         cap=fresh_cap,
         cap_ceiling=cap_ceiling,
@@ -2490,6 +2511,8 @@ def resume_preview(
             None if plan.previous_unsettled is None else f"{plan.previous_unsettled:.2f}"
         ),
         "prior": plan.prior_info,
+        "prior_history": list(plan.prior_history),
+        "overflow_count": plan.overflow_count,
         "prior_choice": plan.prior_choice,
         "web_lookup": plan.web_lookup,
         "web_search": plan.web_search,
@@ -2737,6 +2760,10 @@ def _staged_prior_handoffs(
 ) -> tuple[tuple[str, str], ...]:
     if record.prior == NO_PRIOR:
         return ()
+    if cpos_history.APPROVED_SET.fullmatch(record.prior):
+        digest = _sha256_bytes(_read_regular_bytes(layout.drops / record.id / _CONTEXT_NAME))
+        frozen = cpos_history.load_approved(layout.engine, record.prior, digest)
+        return tuple(sorted((k, _sha256_bytes(raw)) for k, raw in frozen.handoffs.items()))
     planned_custom: tuple[str, ...] | None = None
     phase_selection: Mapping[str, tuple[str, ...]] | None = None
     if record.pathway == CUSTOM:

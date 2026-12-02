@@ -48,7 +48,6 @@ from deploy_workflow.changes import (
     PACK_NAME,
     PRIOR_PREFIX,
     PriorRun,
-    pack_builder,
     prior_sources,
 )
 from deploy_workflow.handoff_contract import (
@@ -74,8 +73,10 @@ from deploy_workflow.library_index import Refused, completion_records, delivery_
 from deploy_workflow.method_specs import METHOD_MARK
 from deploy_workflow.model.budget import BudgetExhausted, OverrunStop, RunStopped
 from deploy_workflow.model.configs import CONFIGS, ModelConfig
+from deploy_workflow.model.pricing import ContextTooLong
 from deploy_workflow.model.run_lock import RunDirBusy, _single_writer
-from deploy_workflow.owners import cpos_forecast
+from deploy_workflow.owners import cpos_forecast, cpos_history
+from deploy_workflow.owners.cpos_history import comparison_builder
 from deploy_workflow.owners.cpos_launch_tables import CASH_BRIDGE_PIN, cash_bridge_flags
 from deploy_workflow.run_events import append_event, stop_reason
 from deploy_workflow.run_scopes import PUBLIC_S1A_MODULES
@@ -127,6 +128,10 @@ class HandoffPlan(Contract):
     # delivered handoffs are the `prior/<module>.md` sources, given to CP-8 only. `changes_note` is
     # the line the launch recorded about the comparison, for the completion record.
     prior: PriorRun | None = Field(default=None, exclude_if=lambda v: v is None)
+    prior_runs: tuple[cpos_history.HistoryPin, ...] = Field(
+        default=(), max_length=25, exclude_if=lambda v: not v
+    )
+    overflow_count: int = Field(default=0, ge=0, exclude_if=lambda v: not v)
     changes_note: str | None = Field(default=None, exclude_if=lambda v: v is None)
     # How the run's modules were chosen: the pathway's preset or an explicit `--modules` list.
     # Only a preset run is a comparison base (`deploy_workflow.changes.find_prior`), except that a
@@ -158,6 +163,39 @@ class HandoffPlan(Contract):
                 "cpos_prior: CP-8 and the prior/ sources go together with the prior run"
             )
         return self
+
+    @model_validator(mode="after")
+    def history_pins(self) -> "HandoffPlan":
+        if not self.prior_runs:
+            if self.overflow_count:
+                raise ValueError("cpos_prior: overflow requires a frozen history")
+            return self
+        if (
+            self.prior is None
+            or self.prior_runs[-1].model_dump(exclude={"snapshot"}) != self.prior.model_dump()
+        ):
+            raise ValueError("cpos_prior: the frozen history must end with the immediate prior")
+        if not all(pin.eligible_for(self.run) for pin in self.prior_runs):
+            raise ValueError("cpos_prior: an earlier run is outside the requested comparison scope")
+        ids = [pin.folder for pin in self.prior_runs]
+        if len(set(ids)) != len(ids):
+            raise ValueError("cpos_prior: repeated run folder in the frozen history")
+        order = [(pin.as_of, pin.started_at or "", pin.folder) for pin in self.prior_runs]
+        if order != sorted(order):
+            raise ValueError("cpos_prior: frozen history is out of chronological order")
+        for module, sha in self.prior.handoff_sha256.items():
+            if self.sources[f"{PRIOR_PREFIX}{module}.md"].sha256 != sha:
+                raise ValueError(
+                    "cpos_prior: the immediate handoff differs from the frozen history"
+                )
+        return self
+
+    def comparison_pack(self, sources: Mapping[str, bytes], supplied: Mapping[str, bytes]) -> bytes:
+        if self.prior is None:
+            raise ValueError("cpos_prior: CP-8 needs the pinned earlier run")
+        return comparison_builder(
+            self.prior, self.run, self.selection, self.prior_runs, self.overflow_count
+        )(sources, supplied)
 
     @model_validator(mode="after")
     def execution_budget(self) -> "HandoffPlan":
@@ -704,12 +742,7 @@ class _ModuleLoop:
             # Computed by Python from the earlier run's pinned handoffs and this run's accepted
             # ones before CP-8 is called; it is also published as the delivery's changes.json.
             try:
-                pack = pack_builder(
-                    request.prior,
-                    request.run.as_of.isoformat(),
-                    request.run.pathway,
-                    request.selection,
-                )(self.sources, supplied)
+                pack = request.comparison_pack(self.sources, supplied)
             except (ValueError, ArithmeticError) as error:
                 # The one fail-open of CP-8 (see ``_unaccepted``): a handoff text the pack cannot
                 # read.
@@ -728,6 +761,7 @@ class _ModuleLoop:
             (),
             accepted=accepted,
             proceed=proceed,
+            first_turn_source=PACK_NAME if module_id == "CP-8" and request.prior_runs else None,
         )
         if self.events is not None:
             append_event(self.events, "module_started", module=module_id)
@@ -1285,10 +1319,11 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
 
 
 def _cp8_unaccepted(error: BaseException) -> bool:
-    """Whether a failure of CP-8's loop is "not accepted within its bounds" or "its hold does not
-    fit the cap": the two refusals the run survives. A provider stop, an overrun, an interrupted or
+    """Whether a failure of CP-8's loop is "not accepted within its bounds", "its hold does not fit
+    the cap" or "its request is over the model's context" (`ContextTooLong`, raised before the call
+    is sent): the three refusals the run survives. A provider stop, an overrun, an interrupted or
     already started call is not one of them."""
-    return isinstance(error, BudgetExhausted) or str(error).startswith(
+    return isinstance(error, (BudgetExhausted, ContextTooLong)) or str(error).startswith(
         ("cpos_live_not_accepted: CP-8", "cpos_module_failed: CP-8")
     )
 

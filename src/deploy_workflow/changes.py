@@ -708,7 +708,7 @@ def _clause(who: str, why: str | None) -> str:
     return f"the {who} run {why or 'does not state it'}"
 
 
-_PERIOD = re.compile(r"FY(\d{4})(?: / (\d{4}-\d{2}-\d{2}))?")
+FISCAL_YEAR_PERIOD = re.compile(r"FY(\d{4})(?: / (\d{4}-\d{2}-\d{2}))?")
 
 
 def same_period(a: str, b: str) -> bool:
@@ -719,7 +719,7 @@ def same_period(a: str, b: str) -> bool:
     orders periods."""
 
     def split(period: str) -> tuple[str | None, str | None]:
-        found = _PERIOD.fullmatch(period.strip())
+        found = FISCAL_YEAR_PERIOD.fullmatch(period.strip())
         if found:
             return found[1], found[2]
         return None, period.strip()

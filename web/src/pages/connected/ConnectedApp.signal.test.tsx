@@ -56,6 +56,7 @@ describe("where the server hosts Signal", () => {
     expect(fetch.mock.calls.map(([address]) => address)).toEqual([
       "/signal/api/snapshot?format=2",
       "/connected/library",
+      "/connected/signal-linked", // the bridge's links (R17-13), read beside the library once
     ]);
   });
 

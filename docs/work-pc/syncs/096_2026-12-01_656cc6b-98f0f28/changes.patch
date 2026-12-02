@@ -1,0 +1,4248 @@
+diff --git a/.importlinter b/.importlinter
+index 095b2ee1..dca6caa2 100644
+--- a/.importlinter
++++ b/.importlinter
+@@ -35,7 +35,7 @@ exhaustive_ignores =
+     owners
+ layers =
+     run_start : inbox : signal : reference_fetch : accounts : market_file
+-    owners.cpos_reader_run : owners.cpos_launch : owners.cpos_custom : method_scripts_completeness : owners.cpos_reader : owners.cpos_launch_prompts : owners.cpos_launch_review : owners.cpos_launch_tables : owners.cpos_security_tables : owners.cpos
++    owners.cpos_reader_run : owners.cpos_launch : owners.cpos_history : owners.cpos_custom : method_scripts_completeness : owners.cpos_reader : owners.cpos_launch_prompts : owners.cpos_launch_review : owners.cpos_launch_tables : owners.cpos_security_tables : owners.cpos
+     library_index : changes : changes_publication : changes_check : credit_os_catalogue : credit_os_chips : markdown_delivery : handoff_delivery : model_handoff_delivery : reader_summary : owners.cpos_cp1_check : credit_snapshot : credit_snapshot_formulas : credit_snapshot_workbook : credit_os : update_library
+     owner_workflow : earnings_workflow : earnings : financial_workflow : owners.cp0_attachments : owners.cp1a : owners.cp1b : owners.cp1c : owners.cp1d : owners.cp2 : owners.cp2a : owners.cp2d : owners.cp2e : owners.cp2g : owners.cp2h : owners.cp3 : owners.cp3c : owners.cp3d : owners.cp4 : owners.cp4c : owners.cp5 : owners.cp6 : owners.cp8 : owners.cpdr : owners.cpl10 : owners.cpos_forecast : owners.cpos_facilities : owners.cpos_periods : owners.blank : owners.page_unit : owners.valuation_basis : owners.period_basis : host : workflow : model : prompts : research : tools : run_inputs : run_events
+     confidence : cp2_scorecard : derived : handoff_contract : method_specs : method_scripts : method_scripts_cp1 : method_scripts_cp1b : method_scripts_cp1c : method_scripts_cp1d : method_scripts_cp2e : method_scripts_cp2g : method_scripts_cp2h : method_scripts_cp3 : method_scripts_cp3_ev : method_scripts_cp3d : method_scripts_cp4 : method_scripts_cp4c : context : context_cites : context_periods : docx_text : pptx_text : html_text : http_base : inline_xbrl : pdf_headers : platform_io : calc_checks : prose_checks : run_expectations : run_scopes : statement_compose : statement_lines : unit_maps : trailing_period : financial_series : liquidity_series : restructuring_series : owners.pins : owners.cpos_cp1_statements : owners.cpos_launch_methods : portfolio_workbook : reference_portfolios : recommendation : sector_rv_refresh : public_origin
+@@ -67,4 +67,4 @@ containers =
+     deploy_workflow.owners
+ exhaustive = true
+ layers =
+-    cpos_reader_run : cpos_launch : cpos_custom : cpos_launch_methods : cpos_reader : cpos_launch_prompts : cpos_launch_review : cpos_launch_tables : cpos_security_tables : cpos : cpos_cp1_check : cp0_attachments : cp1a : cp1b : cp1c : cp1d : cp2 : cp2a : cp2d : cp2e : cp2g : cp2h : cp3 : cp3c : cp3d : cp4 : cp4c : cp5 : cp6 : cp8 : cpdr : cpl10 : cpos_forecast : cpos_facilities : cpos_periods : blank : page_unit : valuation_basis : period_basis : pins : cpos_cp1_statements
++    cpos_reader_run : cpos_launch : cpos_history : cpos_custom : cpos_launch_methods : cpos_reader : cpos_launch_prompts : cpos_launch_review : cpos_launch_tables : cpos_security_tables : cpos : cpos_cp1_check : cp0_attachments : cp1a : cp1b : cp1c : cp1d : cp2 : cp2a : cp2d : cp2e : cp2g : cp2h : cp3 : cp3c : cp3d : cp4 : cp4c : cp5 : cp6 : cp8 : cpdr : cpl10 : cpos_forecast : cpos_facilities : cpos_periods : blank : page_unit : valuation_basis : period_basis : pins : cpos_cp1_statements
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 97b442a1..076547d4 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,21 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-01 — CP-8 history stack ledger (PRs #300–#303, integrated on `claude/cp8-history-wiring`)
++
++Owner (2026-12-01): merge #300–#303; size over cap approved; confidence-review, rewrite-tournament,
++sweep, the separate /code-review and the Impeccable critique waived for this stack only. Integrated
++with main c21970951 (merge commit; `.importlinter` keeps `owners.cpos_history` and
++`owners.cpos_security_tables`). Rulings: `docs/rulings/2026-12-01-cp8-trajectory-lead-exemption.md`;
++the frozen key `tests/test_cp8_history_launch_publish.py` had its inputs (not outcomes) updated to
++main's format (diff against 28a851ef0 kept for the reviewer).
++
++- S1 (PR #300): agent=mx-feature fix-rounds=2+root-cause gates-first-pass=y.
++- S2 (PR #301): agent=mx-feature fix-rounds=2+root-cause+owner-extra gates-first-pass=n.
++- U (PR #302): agent=mx-feature fix-rounds=0 gates-first-pass=n.
++- S3 (PR #303): agent=mx-feature fix-rounds=1 gates-first-pass=n.
++- Integration (main merge, `_WORDED_AMOUNT`, trajectory Lead rule): agent=mx-feature fix-rounds=2 gates-first-pass=n (Opus re-review: worded-figure regression and prompt/checker Lead conflict, then an unchecked Lead line; PASS at 7b8ad1bc9; Lows L1 section-keyed Lead exemption and L2 three-capital currency code parked for the end batch).
++
+ ## 2026-12-01 — Redo batch 1 ledger (PR #298, lands #280–#297)
+ 
+ Owner: "Yes, land as one batch". Reviews ran on Opus (`opus55-reviewer`) in place of Fable (owner, 2026-11-26). Waived for this PR only (owner, 2026-12-01): confidence-review, rewrite-tournament, sweep discovery and /code-review. Builders of the original slices were OpenChamber sessions; the lines below are the review-fix tasks dispatched for this batch.
+diff --git a/docs/rulings/2026-12-01-cp8-trajectory-lead-exemption.md b/docs/rulings/2026-12-01-cp8-trajectory-lead-exemption.md
+new file mode 100644
+index 00000000..ff1a98da
+--- /dev/null
++++ b/docs/rulings/2026-12-01-cp8-trajectory-lead-exemption.md
+@@ -0,0 +1,11 @@
++# CP-8 trajectory paragraphs carry no Lead line
++
++Date: 2026-12-01 · Coordinator ruling, applied while integrating the CP-8 history stack with main.
++Amends §3.2 item 1 of the redo redesign specification (the Lead rule).
++
++CP-8's `### Cross-run trajectory & summary` section is exempt from the Lead check
++(`prose_checks.lead_issues`). Each of its paragraphs quotes one earlier run's own lead conclusion
++under a dated `Basis: Cross-run trajectory (...)` line, in chronological order, and
++`changes_check` already checks it paragraph by paragraph (basis, direction, figures). A `Lead:`
++line there would be a second statement the checker cannot tie to the quoted run. Every other
++Findings section of CP-8 keeps the Lead rule.
+diff --git a/docs/superpowers/specs/2026-11-30-redo-redesign.md b/docs/superpowers/specs/2026-11-30-redo-redesign.md
+index 6e5f6180..fc78dedc 100644
+--- a/docs/superpowers/specs/2026-11-30-redo-redesign.md
++++ b/docs/superpowers/specs/2026-11-30-redo-redesign.md
+@@ -206,7 +206,8 @@ Delivery writes no lead of its own.
+ ### 3.2 What modules write (acceptance-checked; proved on the proof handoffs)
+ 
+ 1. **Lead.** Every prose paragraph under Findings begins with a line `Lead: …` of at most 15
+-   words, a claim with its figure where it has one.
++   words, a claim with its figure where it has one. CP-8's `Cross-run trajectory & summary` is
++   exempt (`docs/rulings/2026-12-01-cp8-trajectory-lead-exemption.md`).
+ 2. **Gap severity.** Every row of a gap register has `Severity`, one of `Critical`, `Material`,
+    `Minor`, `Scope limit`, and a non-empty title. For older runs the reader maps written words by
+    the first that matches, case-insensitive: "critical" → Critical; "material", "high" →
+diff --git a/proof/launcher.py b/proof/launcher.py
+index 1ac39c01..04ac7bad 100644
+--- a/proof/launcher.py
++++ b/proof/launcher.py
+@@ -200,9 +200,9 @@ def run_engine(argv: list[str]) -> int:
+     if args.out is None or not args.no_library or not args.live:
+         raise ValueError("synthetic proof requires a scheduler output and library ownership")
+     submitted_context = load_context(args.context.read_bytes())
+-    digest = verify_case(
+-        args.sources, args.context, submitted_context, args.modules or (), args.prior
+-    )
++    # The scheduler names the reviewed comparison; a first run's is `--approved-history none`.
++    choice = args.approved_history or args.prior
++    digest = verify_case(args.sources, args.context, submitted_context, args.modules or (), choice)
+     gated = no_legal_documents(submitted_context)
+     source_digests = {FILING.name: digest}
+     for fixture in (PORTFOLIO, AGREEMENT, RECOVERY_NOTICE):
+diff --git a/src/deploy_workflow/changes.py b/src/deploy_workflow/changes.py
+index 1f43358d..fde2c721 100644
+--- a/src/deploy_workflow/changes.py
++++ b/src/deploy_workflow/changes.py
+@@ -708,7 +708,7 @@ def _clause(who: str, why: str | None) -> str:
+     return f"the {who} run {why or 'does not state it'}"
+ 
+ 
+-_PERIOD = re.compile(r"FY(\d{4})(?: / (\d{4}-\d{2}-\d{2}))?")
++FISCAL_YEAR_PERIOD = re.compile(r"FY(\d{4})(?: / (\d{4}-\d{2}-\d{2}))?")
+ 
+ 
+ def same_period(a: str, b: str) -> bool:
+@@ -719,7 +719,7 @@ def same_period(a: str, b: str) -> bool:
+     orders periods."""
+ 
+     def split(period: str) -> tuple[str | None, str | None]:
+-        found = _PERIOD.fullmatch(period.strip())
++        found = FISCAL_YEAR_PERIOD.fullmatch(period.strip())
+         if found:
+             return found[1], found[2]
+         return None, period.strip()
+diff --git a/src/deploy_workflow/changes_check.py b/src/deploy_workflow/changes_check.py
+index b1f0aadb..1082cf63 100644
+--- a/src/deploy_workflow/changes_check.py
++++ b/src/deploy_workflow/changes_check.py
+@@ -63,16 +63,26 @@ from __future__ import annotations
+ 
+ import re
+ import unicodedata
++from collections import Counter
+ from collections.abc import Mapping, Sequence
+ from decimal import Decimal
+-from typing import Any
+-
+-from deploy_workflow.changes import decimal, number
++from typing import Any, NamedTuple
++
++from deploy_vii.period_order import PeriodClass, parse_period
++from deploy_workflow.changes import (
++    CHART_MEASURES,
++    FISCAL_YEAR_PERIOD,
++    decimal,
++    number,
++    same_period,
++)
++from deploy_workflow.credit_os_catalogue import definition_key, period_order
+ from deploy_workflow.credit_os_chips import (
+     BASIS_COMPARISON,
+     BASIS_EARLIER_RUN,
+     module_names,
+ )
++from deploy_workflow.method_scripts import currency_of, scale_of
+ 
+ ISSUER = "What changed: the issuer"
+ ANALYSIS = "What changed: the analysis"
+@@ -729,16 +739,23 @@ def _unrecorded_issues(code: str, cause: str) -> list[str]:
+     ]
+ 
+ 
++def _scope_issues(pack: Mapping[str, Any], code: str, cause: str) -> list[str]:
++    prior, current = pack.get("prior") or {}, pack.get("current") or {}
++    if pack.get("schema") == "cpos-changes/4" and prior.get("pathway") != current.get("pathway"):
++        if cause == "Unresolved":
++            return []
++        return [f"Analysis register, {code}: the pathway scope differs; write Unresolved."]
++    if prior.get("selection") == "preset" == current.get("selection"):
++        return _preset_issues(code, cause)
++    if "selection" in prior and prior["selection"] is None and current.get("selection") == "preset":
++        return _unrecorded_issues(code, cause)
++    return []
++
++
+ def _analysis_issues(rows: list[list[str]], pack: Mapping[str, Any]) -> list[str]:
+     issues = []
+     ran = {m["module"]: (m["ran_prior"], m["ran_current"]) for m in pack["modules"]}
+     seen = {code: len(found) for code, found in _rows_by_module(rows).items() if code in ran}
+-    prior, current = pack.get("prior") or {}, pack.get("current") or {}
+-    # An absent `selection` key is a pack of the earlier shape; a null is a run that predates it.
+-    both_preset = prior.get("selection") == "preset" == current.get("selection")
+-    unrecorded = (
+-        "selection" in prior and prior["selection"] is None and current.get("selection") == "preset"
+-    )
+     for module, status, cause, _why in rows:
+         code = _module_code(module)
+         if code is None or code not in ran:
+@@ -765,10 +782,7 @@ def _analysis_issues(rows: list[list[str]], pack: Mapping[str, Any]) -> list[str
+                 "is `New` or `Not run this time`."
+             )
+         if status in ("New", "Not run this time"):
+-            if both_preset:
+-                issues += _preset_issues(code, cause)
+-            elif unrecorded:
+-                issues += _unrecorded_issues(code, cause)
++            issues += _scope_issues(pack, code, cause)
+         if cause not in (*CAUSES, "None"):
+             issues.append(f"Analysis register, {code}: Cause {cause!r} is not one of {CAUSES}.")
+         elif cause == "Presentation" and status != "Unchanged":
+@@ -894,6 +908,495 @@ def _outside_ref_issues(lines: list[str], pack: Mapping[str, Any]) -> list[str]:
+     ]
+ 
+ 
++TRAJECTORY = "Cross-run trajectory & summary"
++
++
++def _trajectory_basis(row: Mapping[str, Any]) -> str:
++    return f"Cross-run trajectory ({row['as_of']}, {row['pathway']})"
++
++
++def _prose_paragraphs(lines: Sequence[str]) -> list[tuple[list[int], list[str]]]:
++    """Keep each prose paragraph with its own following Basis, including wrapped text."""
++    paragraphs: list[tuple[list[int], list[str]]] = []
++    indices: list[int] = []
++    section = ""
++    separated = False
++    for i, raw in enumerate((*lines, "# End")):
++        line = raw.strip()
++        if not line:
++            separated = True
++            continue
++        if line.startswith("Basis: "):
++            items = line.removeprefix("Basis: ").removesuffix(".").split("; ")
++            if indices:
++                paragraphs.append((indices, items))
++            indices = []
++            continue
++        prose = not _HEADING.match(line) and not line.startswith("|")
++        if indices and (separated or not prose):
++            paragraphs.append((indices, []))
++            indices = []
++        if line.startswith("## "):
++            section = line[3:].strip()
++        if prose and section not in NOT_PASSAGES:
++            indices.append(i)
++        separated = False
++    return paragraphs
++
++
++_RUN_SCOPE = re.compile(r"(?i)^(?:the )?(current|earlier|previous|prior) (?:run['’]s )?")
++_LIST_MARKER = re.compile(r"^(?:[-*+]|\d{1,2}[.)])\s+")
++_VALUE_JOINS = (": ", " is ", " was ", " stood at ")
++_CHANGE_JOINS = (" rose by ", " fell by ", " increased by ", " decreased by ")
++_DIRECTION_FORMS = ("rose", "fell", "was unchanged")
++_RUN_WORD = {"prior": "earlier", "current": "current"}
++
++
++def _slashed(text: str) -> str:
++    """`Total debt/EBITDA` and `Total debt / EBITDA` are one name."""
++    return re.sub(r"\s*/\s*", "/", text)
++
++
++def _measure_names(measure: Mapping[str, Any]) -> set[str]:
++    """What a sentence may call a pack measure or series: its label or its key in words."""
++    names = (measure["label"], measure["key"].replace("_", " "))
++    return {_slashed(name).casefold() for name in names}
++
++
++class _Named(NamedTuple):
++    """What the pack holds under one name: each immediate run's cells, and each difference size
++    with its unit."""
++
++    cells: dict[str, list[Mapping[str, Any]]]
++    changes: dict[Decimal, str]
++
++
++def _named_cells(pack: Mapping[str, Any]) -> dict[str, _Named]:
++    found: dict[str, _Named] = {}
++    for record in (*pack["measures"], *pack["measure_series"]):
++        if "points" in record:
++            cells = dict(zip(("prior", "current"), record["points"][-2:], strict=True))
++        else:
++            cells = {side: record[side] for side in _RUN_WORD if record[side]}
++        change = _signed(record.get("difference"))
++        for name in _measure_names(record):
++            held = found.setdefault(name, _Named({side: [] for side in _RUN_WORD}, {}))
++            for side, cell in cells.items():
++                held.cells[side].append(cell)
++            if change is not None:
++                held.changes[abs(change)] = record["unit"] or ""
++    return found
++
++
++def _known_sizes(pack: Mapping[str, Any]) -> frozenset[Decimal]:
++    """Every size the pack ties to a measure: values of both runs, history points, differences."""
++    points = (point for series in pack["measure_series"] for point in series["points"])
++    history = {abs(decimal(p["value"])) for p in points if p.get("value") is not None}
++    return frozenset({abs(value) for value in _pack_values(pack)} | history)
++
++
++def _bare_directions(pack: Mapping[str, Any], withheld: frozenset[str]) -> set[str]:
++    """`<name> rose`, `fell` or `was unchanged`, as the sign of each pack difference this handoff
++    does not withhold."""
++    statements: set[str] = set()
++    for m in pack["measures"]:
++        change = _signed(m["difference"])
++        if change is None or m["key"] in withheld:
++            continue
++        word = "rose" if change > 0 else "fell" if change < 0 else "was unchanged"
++        statements.update(f"{name} {word}" for name in _measure_names(m))
++    return statements
++
++
++class _Facts(NamedTuple):
++    """The pack's names, sizes and supported figure-free directions, read once per handoff."""
++
++    named: Mapping[str, _Named]
++    sizes: frozenset[Decimal]
++    directions: set[str]
++    supported: set[str]
++
++
++def _facts(pack: Mapping[str, Any], withheld: frozenset[str]) -> _Facts:
++    directions = {
++        f"{name} {word}"
++        for measure in pack["measures"]
++        for name in _measure_names(measure)
++        for word in _DIRECTION_FORMS
++    }
++    return _Facts(
++        _named_cells(pack), _known_sizes(pack), directions, _bare_directions(pack, withheld)
++    )
++
++
++def _unit_text(unit: str | None) -> str:
++    return "" if not unit else unit if unit in ("x", "%") else f" {unit}"
++
++
++class _Written(NamedTuple):
++    """The currency written before a figure (empty: none) and the text after the figure."""
++
++    currency: str
++    after: str
++
++
++def _written(rest: str, first: Figure) -> _Written | None:
++    """How `first` opens `rest`: nothing but a sign, a bracket and at most one currency before its
++    digits (None: other text stands there)."""
++    lead = rest[: first.start]
++    found = re.search(_CURR_TOKEN, lead)
++    currency = found[0] if found else ""
++    if lead.replace(currency, "", 1).strip(" -−("):
++        return None
++    after = rest[first.end :]
++    return _Written(currency, after.replace(")", "", 1) if currency and "(" in lead else after)
++
++
++def _after_unit(written: _Written, unit: str | None) -> str | None:
++    """The text after the unit, when what is written around the figure is `unit`: after a currency,
++    that currency and its scale (a bare `$` is USD); else the unit's own text."""
++    if not written.currency:
++        text = _slashed(_unit_text(unit))
++        return written.after[len(text) :] if written.after.startswith(text) else None
++    scale = _CURR_SCALE_AFTER.match(written.after)
++    currency = "USD" if written.currency == "$" else currency_of(written.currency)
++    if (
++        not unit
++        or not scale
++        or (currency, scale_of(scale[0])) != (currency_of(unit), scale_of(unit))
++    ):
++        return None
++    return written.after[scale.end() :]
++
++
++def _cell_matches(first: Figure, written: _Written, cell: Mapping[str, Any]) -> bool:
++    """`first` is this cell's signed value and unit, and a following bracket is its period."""
++    if cell.get("value") is None or first.signed != decimal(cell["value"]):
++        return False
++    rest = _after_unit(written, cell.get("unit"))
++    if rest is None:
++        return False
++    if not rest.lstrip().startswith("("):
++        return True
++    period = cell.get("period")
++    return period is not None and rest.startswith(_slashed(f" ({period})"))
++
++
++def _contradicted_direction(text: str, facts: _Facts) -> str | None:
++    """The exact form `[Current ]<name> rose`, `fell` or `was unchanged` that the pack difference's
++    sign contradicts, or whose difference is withheld. No other wording is judged."""
++    claim = _slashed(text).casefold().removeprefix("current ")
++    if claim not in facts.directions or claim in facts.supported:
++        return None
++    return (
++        f"`{text}` is not the direction of a difference the comparison pack gives and this "
++        "handoff does not withhold."
++    )
++
++
++def _wrong_figure(text: str, facts: _Facts) -> str | None:
++    """A sentence that opens `[Current |Earlier ]<name><join><figure>`, the figure a size the pack
++    ties to a measure, gives that name's value of a run it may mean (sign, unit and any bracketed
++    period) or its difference with its unit. Any other sentence is left to the passage checks."""
++    scope = _RUN_SCOPE.match(text)
++    sides: tuple[str, ...] = tuple(_RUN_WORD)
++    if scope:
++        sides = ("current",) if scope[1].lower() == "current" else ("prior",)
++    claim = _slashed(text[scope.end() :] if scope else text)
++    for name, held in facts.named.items():
++        for join in (*_VALUE_JOINS, *_CHANGE_JOINS):
++            if not claim.casefold().startswith(name + join):
++                continue
++            rest = claim[len(name) + len(join) :]
++            figures = _figures(rest)
++            if not figures or figures[0].size not in facts.sizes:
++                return None
++            first = figures[0]
++            written = _written(rest, first)
++            if written is None:
++                return None
++            if join in _VALUE_JOINS and any(
++                _cell_matches(first, written, cell) for side in sides for cell in held.cells[side]
++            ):
++                return None
++            unit = held.changes.get(first.size)
++            if unit is not None and not first.minus and _after_unit(written, unit) is not None:
++                return None
++            runs = " or ".join(f"{_RUN_WORD[side]} run" for side in sides)
++            return (
++                f"`{text}` gives {name} a figure that is neither its {runs} value, unit and "
++                "period in the comparison pack nor its difference."
++            )
++    return None
++
++
++def _statement(sentence: str) -> str:
++    return _plain(_LIST_MARKER.sub("", sentence.strip())).removesuffix(".")
++
++
++def _observation_issue(sentence: str, facts: _Facts) -> str | None:
++    text = _statement(sentence)
++    return _contradicted_direction(text, facts) or _wrong_figure(text, facts)
++
++
++def _register_claims(
++    tables: Mapping[str, tuple[list[str], list[list[str]]]], facts: _Facts
++) -> list[str]:
++    """The observation check in the last (prose) cell of every register row."""
++    issues = []
++    for _, rows in tables.values():
++        for row in rows:
++            prose = re.sub(r"^(?:Same definition|Not comparable):\s*", "", _plain(row[-1]))
++            issues += [x for s in _sentences(prose) if (x := _observation_issue(s, facts))]
++    return issues
++
++
++def _list_items(lines: Sequence[str]) -> list[str]:
++    """Each list item, and the lead-in, as one text with its wrapped lines."""
++    items: list[str] = []
++    for line in (raw.strip() for raw in lines):
++        if items and not _LIST_MARKER.match(line):
++            items[-1] += f" {line}"
++        else:
++            items.append(line)
++    return items
++
++
++def _scoped_passages(
++    lines: list[str],
++    pack: Mapping[str, Any],
++    tables: Mapping[str, tuple[list[str], list[list[str]]]],
++    facts: _Facts,
++) -> tuple[list[str], list[str]]:
++    """A dated paragraph is checked against its run alone and leaves the general checks (historical
++    figures are evidence nowhere else); every other sentence keeps them, plus the observation
++    check."""
++    rows = pack["run_history"]
++    by_basis = {basis: i for i, basis in enumerate(_trajectory_citations(rows))}
++    ordinary = lines.copy()
++    issues = _register_claims(tables, facts)
++    for indices, items in _prose_paragraphs(lines):
++        selected = [by_basis[item] for item in items if item in by_basis]
++        if not selected:
++            sentences = (
++                s for item in _list_items([lines[i] for i in indices]) for s in _sentences(item)
++            )
++            issues += [x for s in sentences if (x := _observation_issue(s, facts))]
++            continue
++        paragraph = " ".join(lines[i].strip() for i in indices)
++        if len(selected) > 1:
++            issues.append("Give each historical paragraph one dated run Basis.")
++        issues += _trajectory_paragraph([paragraph], rows[selected[0]], pack, selected[0], facts)
++        for i in indices:
++            ordinary[i] = ""
++    return issues, ordinary
++
++
++def _trajectory_sections(lines: Sequence[str]) -> tuple[list[str], list[str]]:
++    """The longitudinal paragraphs have their own run-specific evidence checks."""
++    trajectory: list[str] = []
++    other: list[str] = []
++    inside = False
++    in_findings = False
++    for line in lines:
++        if line.startswith("## "):
++            in_findings = line.strip() == "## Findings"
++        if _HEADING.match(line):
++            inside = in_findings and line.strip() == f"### {TRAJECTORY}"
++        (trajectory if inside else other).append(line)
++    return trajectory, other
++
++
++def _trajectory_citations(rows: Sequence[Mapping[str, Any]]) -> list[str]:
++    scopes = [_trajectory_basis(row) for row in rows]
++    repeated = Counter(scopes)
++    seen: Counter[str] = Counter()
++    items: list[str] = []
++    for scope in scopes:
++        seen[scope] += 1
++        suffix = f", entry {seen[scope]} of {repeated[scope]}" if repeated[scope] > 1 else ""
++        items.append(scope + suffix)
++    return items
++
++
++# The balances: stated at a date, so periods of different length still compare. Every other label
++# (flows and the ratios built on them, and any label not listed) needs periods that
++# `_equal_length` accepts.
++_STOCK_LABELS = frozenset(
++    column.casefold()
++    for key, _, column in CHART_MEASURES
++    if key in ("cash", "undrawn", "gross_debt", "net_debt")
++)
++
++
++def _flow_length(period: str) -> str | None:
++    """The length an actual, pro forma or forecast period's written form states: a fiscal year
++    (with or without its date), or an explicit year, half or quarter. None where it states none:
++    a bare date, a month label (`9M` and `3M` both read as one) or any year-to-date label.
++    `_equal_length` decides LTM and year-to-date periods by their class instead."""
++    if FISCAL_YEAR_PERIOD.fullmatch(period.strip()):
++        return "year"
++    parsed = parse_period(period)
++    if parsed is None or parsed.period_class is PeriodClass.YTD:
++        return None
++    return None if parsed.span in ("date", "month") else parsed.span
++
++
++def _equal_length(first: str, second: str) -> bool:
++    """Whether two periods of one class are known to be of one length; False where either has no
++    readable end. The class decides: an LTM period is twelve months however its end is written.
++    Year-to-date periods match when they state the same span, other than a bare year, and end on
++    the same month and day (the year may differ). Otherwise both written forms must state one
++    length (`_flow_length`), and two dated fiscal years must end on the same month and day: a
++    moved year-end makes a transition year."""
++    a, b = parse_period(first), parse_period(second)
++    if a is None or b is None or a.end is None or b.end is None:
++        return False
++    if a.period_class is PeriodClass.LTM:
++        return True
++    if a.period_class is PeriodClass.YTD:
++        return a.span != "year" and (a.span, a.end[1:]) == (b.span, b.end[1:])
++    years = [FISCAL_YEAR_PERIOD.fullmatch(period.strip()) for period in (first, second)]
++    month_days = {year[2][5:] for year in years if year and year[2]}
++    if len(month_days) > 1:
++        return False
++    length = _flow_length(first)
++    return length is not None and length == _flow_length(second)
++
++
++def _observed_trend(previous: Mapping[str, Any], point: Mapping[str, Any]) -> str | None:
++    """Read direction only across distinct periods of the same stated quantity and definition
++    (definitions compared as the pack compares them, `definition_key`). Two periods ending in
++    one calendar month, or that `same_period` reads as one, support none; a series that is not a
++    balance also needs periods of equal length (`_equal_length`)."""
++    if not all(previous.get(k) == point.get(k) and point.get(k) for k in ("unit", "label")):
++        return None
++    definitions = (previous.get("definition"), point.get("definition"))
++    if not all(definitions) or definition_key(definitions[0]) != definition_key(definitions[1]):
++        return None
++    periods = (previous.get("period") or "", point.get("period") or "")
++    earlier, later = (period_order(period) for period in periods)
++    if earlier is None or later is None or earlier[0] != later[0] or earlier[1:4] >= later[1:4]:
++        return None
++    unmatched = point["label"].casefold() not in _STOCK_LABELS and not _equal_length(*periods)
++    # One period restated, or one month end written two ways, is no movement.
++    if same_period(*periods) or earlier[1:3] == later[1:3] or unmatched:
++        return None
++    if previous.get("value") is None or point.get("value") is None:
++        return None
++    before, now = decimal(previous["value"]), decimal(point["value"])
++    return "rose" if now > before else "fell" if now < before else "was unchanged"
++
++
++def _trajectory_observations(pack: Mapping[str, Any], index: int) -> tuple[set[str], set[str]]:
++    statements: set[str] = set()
++    labels: set[str] = set()
++    for series in pack["measure_series"]:
++        point = series["points"][index]
++        label = point.get("label") or series["label"]
++        labels.update((label.casefold(), series["label"].casefold()))
++        statements.add(f"{label}: {_value_cell(point)}")
++        if index and (trend := _observed_trend(series["points"][index - 1], point)):
++            statements.add(f"{label} {trend}")
++    return statements, labels
++
++
++# A figure written in words: in a dated paragraph it must not replace an observation.
++_AMOUNT_LEAD = (
++    r"(?:\d[\d,.]*|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve"
++    r"|twenty|thirty|forty|fifty|hundred|several|few|half"
++    r"|(?:hundreds|tens|thousands|many|multi|(?:single|double|triple)-digit)(?:\s+of)?"
++    r"|(?-i:[A-Z]{3}|US\$|[$€£]))"
++)
++# A unit word is a figure only beside a digit, number word or currency code ("USD 3 billion",
++# "5 percent"); bare "millions of customers" is prose.
++_WORDED_AMOUNT = re.compile(
++    r"\b(?:zero|nil|double[ds]?|doubling|tripled?|halved|twice)\b(?!-)"
++    rf"|(?<![\w]){_AMOUNT_LEAD}[\s-]*(?:millions?|billions?|trillions?|percent)\b",
++    re.IGNORECASE,
++)
++
++
++def _metric_claim(statement: str, labels: set[str]) -> bool:
++    lower = statement.casefold()
++    if any(lower.startswith(f"{label}:") for label in labels) or _WORDED_AMOUNT.search(statement):
++        return True
++    direction = _DIRECTION.search(statement) or re.search(r"\b(?:unchanged|flat|steady)\b", lower)
++    return bool(direction and any(re.search(rf"\b{re.escape(label)}\b", lower) for label in labels))
++
++
++def _sentences(text: str) -> list[str]:
++    """Split at a sentence end, also one closed by bold marks (`**We view ... elevated.**`)."""
++    return re.split(r"(?:(?<=[.!?])|(?<=[.!?]\*\*))\s+", text)
++
++
++def _trajectory_paragraph(
++    lines: list[str], row: Mapping[str, Any], pack: Mapping[str, Any], index: int, facts: _Facts
++) -> list[str]:
++    where = _trajectory_basis(row)
++    if not lines:
++        return [f"{where}: the dated paragraph is missing."]
++    observations, labels = _trajectory_observations(pack, index)
++    labels.update(("confidence", "scorecard average"))
++    observations.update(
++        f"{label}: {row.get(key) or 'Not stated'}"
++        for label, key in (("Confidence", "confidence"), ("Scorecard average", "scorecard_avg"))
++    )
++    quoted = str(row.get("bottom_line") or "")
++    quotations = set(_sentences(quoted))
++    # A `Lead:` line the model wrote anyway is checked as an ordinary sentence of the paragraph.
++    # A terse Lead may drop the colon of a recorded observation (`Net debt 127.50 ...`).
++    lead = lines[0].removeprefix("Lead:").lstrip() if lines[0].startswith("Lead:") else lines[0]
++    if lead != lines[0]:
++        lead = next((o for o in observations if o.replace(": ", " ", 1) == lead.rstrip(".")), lead)
++    if lead != lines[0] and not lead.endswith((".", "!", "?")):
++        lead += "."  # the Lead line is a sentence of its own, not the start of the next one
++    body = [lead, *lines[1:]]
++    sentences = _sentences(" ".join(body))
++    issues = []
++    for sentence in sentences:
++        statement = sentence.rstrip(".")
++        if statement in observations or sentence in quotations:
++            continue
++        if _contradicted_direction(_statement(sentence), facts) or _metric_claim(statement, labels):
++            issues.append(
++                f"{where}: the observation or direction differs from this run’s recorded evidence."
++            )
++        elif _figures(sentence):
++            issues.append(
++                f"{where}: a historical figure is outside this run's recorded observations."
++            )
++    return issues
++
++
++def _trajectory_issues(lines: list[str], pack: Mapping[str, Any], facts: _Facts) -> list[str]:
++    if [line.strip() for line in lines].count(f"### {TRAJECTORY}") != 1:
++        return [f"`### {TRAJECTORY}` must appear exactly once."]
++    rows = pack["run_history"]
++    citations = _trajectory_citations(rows)
++    index = 0
++    paragraph: list[str] = []
++    issues: list[str] = []
++    for raw in lines[1:]:
++        line = raw.strip()
++        if line.startswith("Basis: "):
++            if index >= len(rows):
++                return [*issues, "The trajectory contains more runs than the comparison pack."]
++            expected = citations[index]
++            if line.removeprefix("Basis: ").removesuffix(".") != expected:
++                issues.append(f"Trajectory paragraph {index + 1} needs Basis: {expected}.")
++            issues.extend(_trajectory_paragraph(paragraph, rows[index], pack, index, facts))
++            index += 1
++            paragraph = []
++        elif line:
++            paragraph.append(line)
++    if paragraph or index != len(rows):
++        issues.append(
++            "The trajectory must cover every run in chronological order with a dated Basis."
++        )
++    return issues
++
++
+ def _evidence(pack: Mapping[str, Any]) -> frozenset[Decimal]:
+     """The sizes the pack itself holds: every value, and the figures of its definition texts."""
+     sizes = {abs(v) for v in _pack_values(pack)}
+@@ -902,6 +1405,9 @@ def _evidence(pack: Mapping[str, Any]) -> frozenset[Decimal]:
+             for key in ("definition", "definition_written"):
+                 text = (measure[side] or {}).get(key)
+                 sizes |= {f.size for f in _figures(text)} if isinstance(text, str) else set()
++    for series in pack.get("measure_series", ()):
++        points = series["points"][-2:]  # the immediate pair; older points are not evidence
++        sizes |= {abs(decimal(p["value"])) for p in points if p.get("value") is not None}
+     return frozenset(sizes)
+ 
+ 
+@@ -1183,7 +1689,12 @@ def _basis_issues(lines: Sequence[str], pack: Mapping[str, Any]) -> list[str]:
+         for item in line.strip().removeprefix("Basis: ").removesuffix(".").split("; ")
+     )
+     pathway = str(pack.get("current", {}).get("pathway", ""))
+-    return [issue for item in items if (issue := _basis_item_issue(item, ran, pathway))]
++    history = set(_trajectory_citations(pack.get("run_history", [])))
++    return [
++        issue
++        for item in items
++        if item not in history and (issue := _basis_item_issue(item, ran, pathway))
++    ]
+ 
+ 
+ def _held_sizes(texts: Sequence[str]) -> frozenset[Decimal]:
+@@ -1198,7 +1709,11 @@ def _held_sizes(texts: Sequence[str]) -> frozenset[Decimal]:
+     return frozenset(found)
+ 
+ 
+-def cp8_issues(text: str, pack: Mapping[str, Any], held: Sequence[str] = ()) -> tuple[str, ...]:
++def cp8_issues(
++    text: str,
++    pack: Mapping[str, Any],
++    held: Sequence[str] = (),
++) -> tuple[str, ...]:
+     """Every failure of the CP-8 handoff `text` against its comparison pack (none: accepted).
+     `held` is the texts CP-8 was sent beside the pack: this run's handoffs and the earlier run's."""
+     lines = text.replace("\r\n", "\n").split("\n")
+@@ -1226,8 +1741,16 @@ def cp8_issues(text: str, pack: Mapping[str, Any], held: Sequence[str] = ()) ->
+         for key, found in _rows_by_measure(issuer, pack).items()
+         if any(_says(row, NOT_COMPARABLE) for row in found)
+     )
+-    issues += _basis_issues(lines, pack)
+     issues += _outside_ref_issues(lines, pack)
++    if pack.get("schema") == "cpos-changes/4":
++        facts = _facts(pack, _withheld(pack, said_nc))
++        trajectory, lines = _trajectory_sections(lines)
++        issues.extend(_trajectory_issues(trajectory, pack, facts))
++        scoped_issues, lines = _scoped_passages(lines, pack, tables, facts)
++        issues.extend(scoped_issues)
++        if f"### {TRAJECTORY}" in (line.strip() for line in lines):
++            issues.append("The cross-run trajectory belongs in Findings.")
++    issues += _basis_issues(lines, pack)
+     issues += _passage_issues(lines, pack, said_nc, sizes)
+     return tuple(dict.fromkeys(issues))
+ 
+diff --git a/src/deploy_workflow/credit_os_chips.py b/src/deploy_workflow/credit_os_chips.py
+index 7c9bc0e7..2496d3e3 100644
+--- a/src/deploy_workflow/credit_os_chips.py
++++ b/src/deploy_workflow/credit_os_chips.py
+@@ -11,6 +11,7 @@ import hashlib
+ import json
+ import re
+ from collections.abc import Collection, Iterable, Iterator
++from datetime import date
+ from functools import lru_cache
+ from pathlib import Path
+ from typing import Any, Literal, NamedTuple, TypedDict, cast
+@@ -56,6 +57,10 @@ BASIS_CALCULATION = re.compile(r"calculation \S+")
+ # an earlier run's handoff (a plain name, no digits or file names, and a registered module code).
+ # Neither names a page or a handoff of this run, so there is nothing to open.
+ BASIS_COMPARISON = "Run comparison"
++BASIS_TRAJECTORY = re.compile(
++    r"Cross-run trajectory \((?P<as_of>\d{4}-\d{2}-\d{2}), (?P<pathway>[a-z][a-z0-9_]*)\)"
++    r"(?:, entry (?P<n>[1-9][0-9]*) of (?P<m>[1-9][0-9]*))?"
++)
+ BASIS_EARLIER_RUN = re.compile(r"[A-Za-z][A-Za-z ,'&/-]* \((?P<code>CP-[0-9A-Z]+)\), earlier run")
+ # Display names of the modules, matching `MODULE_NAMES` in web/src/pages/connected/api.ts
+ # (a test compares them). Decision 11 of 2026-11-12: a module is named in prose by this
+@@ -259,15 +264,28 @@ def page_locators(match: re.Match[str], key: Resolved | None) -> list[Locator]:
+     return result
+ 
+ 
++def _trajectory_item(item: str) -> bool:
++    """A dated trajectory item: a real date and, when numbered, an entry within its total."""
++    found = BASIS_TRAJECTORY.fullmatch(item)
++    if found is None:
++        return False
++    try:
++        date.fromisoformat(found["as_of"])
++    except ValueError:
++        return False
++    return found["n"] is None or int(found["n"]) <= int(found["m"])
++
++
+ def _cp8_item(item: str) -> bool:
+-    """CP-8's own Basis items: `Run comparison`, or `<plain module name> (<code>), earlier run`
+-    with a code the registry knows."""
++    """CP-8's own Basis items: `Run comparison`, `Cross-run trajectory (<as_of>, <pathway>)` (with
++    `, entry n of m` when the pathway repeats on that date), or `<plain module name> (<code>),
++    earlier run` with a code the registry knows. All three trace to the comparison pack."""
+     from deploy_vii.registry import modules
+ 
++    if item == BASIS_COMPARISON or _trajectory_item(item):
++        return True
+     found = BASIS_EARLIER_RUN.fullmatch(item)
+-    return item == BASIS_COMPARISON or (
+-        found is not None and found["code"] in {m.module_id for m in modules()}
+-    )
++    return found is not None and found["code"] in {m.module_id for m in modules()}
+ 
+ 
+ def basis_pages(marker: str, text: str) -> list[tuple[str, str | None]] | None:
+diff --git a/src/deploy_workflow/handoff_contract.py b/src/deploy_workflow/handoff_contract.py
+index 4f500b4a..1b6778f1 100644
+--- a/src/deploy_workflow/handoff_contract.py
++++ b/src/deploy_workflow/handoff_contract.py
+@@ -45,6 +45,8 @@ class HandoffTask:
+     # failure raised, before the session is drained. With modules in flight at once, nothing
+     # starts after it and no module after this one sends another call.
+     failed: Callable[[Exception], None] = _unheard
++    # CP-8 reserves room for the assembled longitudinal pack before sending its first turn.
++    first_turn_source: str | None = None
+ 
+ 
+ def _checked_handoff(
+diff --git a/src/deploy_workflow/inbox/runs.py b/src/deploy_workflow/inbox/runs.py
+index 3f6c399c..465f44ac 100644
+--- a/src/deploy_workflow/inbox/runs.py
++++ b/src/deploy_workflow/inbox/runs.py
+@@ -19,6 +19,7 @@ from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
+ from deploy_workflow import platform_io
+ from deploy_workflow.inbox.layout import Layout
+ from deploy_workflow.model.configs import CONFIGS
++from deploy_workflow.owners.cpos_history import APPROVED_SET
+ from deploy_workflow.owners.cpos_launch_methods import METHODS, PHASES
+ from deploy_workflow.run_events import EVENTS, progress, read_events
+ from deploy_workflow.run_expectations import Item
+@@ -379,7 +380,10 @@ def _check_options(record: Record) -> None:
+     for name in record.modules:
+         if not known_module(name, record.pathway):
+             raise ValueError(f"run {record.id}: {name!r} is not a module")
+-    if not isinstance(record.prior, str) or (record.prior and not _PRIOR.fullmatch(record.prior)):
++    if not isinstance(record.prior, str) or (
++        record.prior
++        and not (_PRIOR.fullmatch(record.prior) or APPROVED_SET.fullmatch(record.prior))
++    ):
+         raise ValueError(f"run {record.id}: prior {record.prior!r} is not a run folder name")
+     turns = record.max_turns
+     if not isinstance(turns, int) or isinstance(turns, bool) or not _TURNS[0] <= turns <= _TURNS[1]:
+@@ -412,7 +416,12 @@ def command(
+     if record.modules:
+         argv += ["--modules", *record.modules]
+     if record.prior:  # what the approval named: the launcher uses exactly that run
+-        argv += ["--prior", record.prior]
++        flag = (
++            "--approved-history"
++            if record.prior == "none" or APPROVED_SET.fullmatch(record.prior)
++            else "--prior"
++        )
++        argv += [flag, record.prior]
+     if record.max_turns != DEFAULT_MAX_TURNS:
+         argv += ["--max-turns", str(record.max_turns)]
+     if (layout.root / "signal" / "signal.db").is_file():
+diff --git a/src/deploy_workflow/model/handoff.py b/src/deploy_workflow/model/handoff.py
+index c1486a3e..faea7b69 100644
+--- a/src/deploy_workflow/model/handoff.py
++++ b/src/deploy_workflow/model/handoff.py
+@@ -2794,7 +2794,14 @@ class HandoffExecutor:
+         # Copilot sessions disable background compaction and autonomous continuations.
+         # The hold covers this exchange, including the runtime's possible output and reasoning.
+         reserved = search_hold + handoff_reservation_usd(
+-            self.adapter.config_id, len(raw_request), request.max_output_tokens
++            self.adapter.config_id,
++            len(raw_request)
++            + (
++                len(task.sources[task.first_turn_source])
++                if index == 0 and task.first_turn_source
++                else 0
++            ),
++            request.max_output_tokens,
+         )
+         call_id = f"call-{uuid4().hex}"
+         self._hold(task, call_id, reserved)
+diff --git a/src/deploy_workflow/owners/cpos.py b/src/deploy_workflow/owners/cpos.py
+index e3792329..cd8f8c00 100644
+--- a/src/deploy_workflow/owners/cpos.py
++++ b/src/deploy_workflow/owners/cpos.py
+@@ -48,7 +48,6 @@ from deploy_workflow.changes import (
+     PACK_NAME,
+     PRIOR_PREFIX,
+     PriorRun,
+-    pack_builder,
+     prior_sources,
+ )
+ from deploy_workflow.handoff_contract import (
+@@ -73,8 +72,10 @@ from deploy_workflow.handoff_delivery import (
+ from deploy_workflow.library_index import Refused, completion_records, delivery_folder
+ from deploy_workflow.model.budget import BudgetExhausted, OverrunStop, RunStopped
+ from deploy_workflow.model.configs import CONFIGS, ModelConfig
++from deploy_workflow.model.pricing import ContextTooLong
+ from deploy_workflow.model.run_lock import RunDirBusy, _single_writer
+-from deploy_workflow.owners import cpos_forecast
++from deploy_workflow.owners import cpos_forecast, cpos_history
++from deploy_workflow.owners.cpos_history import comparison_builder
+ from deploy_workflow.run_events import append_event, stop_reason
+ from deploy_workflow.run_scopes import PUBLIC_S1A_MODULES
+ from deploy_workflow.workflow import _put
+@@ -125,6 +126,10 @@ class HandoffPlan(Contract):
+     # delivered handoffs are the `prior/<module>.md` sources, given to CP-8 only. `changes_note` is
+     # the line the launch recorded about the comparison, for the completion record.
+     prior: PriorRun | None = Field(default=None, exclude_if=lambda v: v is None)
++    prior_runs: tuple[cpos_history.HistoryPin, ...] = Field(
++        default=(), max_length=25, exclude_if=lambda v: not v
++    )
++    overflow_count: int = Field(default=0, ge=0, exclude_if=lambda v: not v)
+     changes_note: str | None = Field(default=None, exclude_if=lambda v: v is None)
+     # How the run's modules were chosen: the pathway's preset or an explicit `--modules` list.
+     # Only a preset run is a comparison base (`deploy_workflow.changes.find_prior`), except that a
+@@ -157,6 +162,39 @@ class HandoffPlan(Contract):
+             )
+         return self
+ 
++    @model_validator(mode="after")
++    def history_pins(self) -> "HandoffPlan":
++        if not self.prior_runs:
++            if self.overflow_count:
++                raise ValueError("cpos_prior: overflow requires a frozen history")
++            return self
++        if (
++            self.prior is None
++            or self.prior_runs[-1].model_dump(exclude={"snapshot"}) != self.prior.model_dump()
++        ):
++            raise ValueError("cpos_prior: the frozen history must end with the immediate prior")
++        if not all(pin.eligible_for(self.run) for pin in self.prior_runs):
++            raise ValueError("cpos_prior: an earlier run is outside the requested comparison scope")
++        ids = [pin.folder for pin in self.prior_runs]
++        if len(set(ids)) != len(ids):
++            raise ValueError("cpos_prior: repeated run folder in the frozen history")
++        order = [(pin.as_of, pin.started_at or "", pin.folder) for pin in self.prior_runs]
++        if order != sorted(order):
++            raise ValueError("cpos_prior: frozen history is out of chronological order")
++        for module, sha in self.prior.handoff_sha256.items():
++            if self.sources[f"{PRIOR_PREFIX}{module}.md"].sha256 != sha:
++                raise ValueError(
++                    "cpos_prior: the immediate handoff differs from the frozen history"
++                )
++        return self
++
++    def comparison_pack(self, sources: Mapping[str, bytes], supplied: Mapping[str, bytes]) -> bytes:
++        if self.prior is None:
++            raise ValueError("cpos_prior: CP-8 needs the pinned earlier run")
++        return comparison_builder(
++            self.prior, self.run, self.selection, self.prior_runs, self.overflow_count
++        )(sources, supplied)
++
+     @model_validator(mode="after")
+     def execution_budget(self) -> "HandoffPlan":
+         if self.execution == "live-provider":
+@@ -628,12 +666,7 @@ class _ModuleLoop:
+             # Computed by Python from the earlier run's pinned handoffs and this run's accepted
+             # ones before CP-8 is called; it is also published as the delivery's changes.json.
+             try:
+-                pack = pack_builder(
+-                    request.prior,
+-                    request.run.as_of.isoformat(),
+-                    request.run.pathway,
+-                    request.selection,
+-                )(self.sources, supplied)
++                pack = request.comparison_pack(self.sources, supplied)
+             except (ValueError, ArithmeticError) as error:
+                 # The one fail-open of CP-8 (see ``_unaccepted``): a handoff text the pack cannot
+                 # read.
+@@ -652,6 +685,7 @@ class _ModuleLoop:
+             (),
+             accepted=accepted,
+             proceed=proceed,
++            first_turn_source=PACK_NAME if module_id == "CP-8" and request.prior_runs else None,
+         )
+         if self.events is not None:
+             append_event(self.events, "module_started", module=module_id)
+@@ -1207,10 +1241,11 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
+ 
+ 
+ def _cp8_unaccepted(error: BaseException) -> bool:
+-    """Whether a failure of CP-8's loop is "not accepted within its bounds" or "its hold does not
+-    fit the cap": the two refusals the run survives. A provider stop, an overrun, an interrupted or
++    """Whether a failure of CP-8's loop is "not accepted within its bounds", "its hold does not fit
++    the cap" or "its request is over the model's context" (`ContextTooLong`, raised before the call
++    is sent): the three refusals the run survives. A provider stop, an overrun, an interrupted or
+     already started call is not one of them."""
+-    return isinstance(error, BudgetExhausted) or str(error).startswith(
++    return isinstance(error, (BudgetExhausted, ContextTooLong)) or str(error).startswith(
+         ("cpos_live_not_accepted: CP-8", "cpos_module_failed: CP-8")
+     )
+ 
+diff --git a/src/deploy_workflow/owners/cpos_custom.py b/src/deploy_workflow/owners/cpos_custom.py
+index 78bdcaf7..f4519a17 100644
+--- a/src/deploy_workflow/owners/cpos_custom.py
++++ b/src/deploy_workflow/owners/cpos_custom.py
+@@ -152,7 +152,8 @@ def estimate(
+     ``compared`` is whether the launcher plans CP-8 (an earlier run is listed); ``high`` names the
+     modules sent at high effort (a module takes the high figure, else the medium one). CP-5 is
+     scaled by the handoffs it reads and CP-8 likewise, from the registry's fan-in; each figure is
+-    rounded to the cent (half up) before the sum. ``hold`` is the launcher's own figure."""
++    rounded to the cent (half up) before the sum. The launcher includes the projected serialized
++    comparison pack in the largest first-call hold whenever it selects a longitudinal history."""
+     planned = (*completion.modules, *(("CP-8",) if compared else ()))
+     fan_in = dependencies(planned)
+     rows = []
+diff --git a/src/deploy_workflow/owners/cpos_history.py b/src/deploy_workflow/owners/cpos_history.py
+new file mode 100644
+index 00000000..0d392e39
+--- /dev/null
++++ b/src/deploy_workflow/owners/cpos_history.py
+@@ -0,0 +1,218 @@
++"""CP-OS's frozen comparison inputs, shared by review, launch and resume."""
++
++from __future__ import annotations
++
++import hashlib
++import re
++from collections.abc import Callable, Mapping, Sequence
++from pathlib import Path
++from typing import TYPE_CHECKING, Any
++
++from pydantic import Field, model_validator
++
++from deploy_vii.contracts import Contract, Run
++from deploy_workflow.changes import (
++    COMPARED_AWAY,
++    PRIOR_PREFIX,
++    PriorRun,
++    describe,
++    history_snapshot,
++    pack_builder,
++    prior_sources,
++)
++from deploy_workflow.library_index import json_object, read_pinned, report_completion
++from deploy_workflow.workflow import _put
++
++if TYPE_CHECKING:
++    from deploy_workflow.owners.cpos import HandoffPlan
++
++
++class HistoryPin(PriorRun):
++    """Identity, original hashes and the projection CP-8 may see from this run."""
++
++    snapshot: dict[str, Any]
++
++    def eligible_for(self, run: Run) -> bool:
++        if (
++            self.case_kind != run.case_kind
++            or (self.issuer_id or "").casefold() != run.issuer_id.casefold()
++            or self.as_of > run.as_of.isoformat()
++        ):
++            return False
++        if run.pathway != "custom":
++            return self.pathway != "custom"
++        return (
++            self.pathway == "custom"
++            and set(self.modules) - COMPARED_AWAY == set(run.requested_modules) - COMPARED_AWAY
++            and self.phase_selection == run.phase_selection
++        )
++
++    @model_validator(mode="after")
++    def matching_identity(self) -> HistoryPin:
++        summary = self.snapshot.get("summary")
++        if not isinstance(summary, dict) or (
++            summary.get("run"),
++            summary.get("as_of"),
++            summary.get("pathway"),
++        ) != (
++            self.folder,
++            self.as_of,
++            self.pathway,
++        ):
++            raise ValueError("cpos_prior: snapshot does not name its frozen run")
++        if (
++            not self.workflow_sha256
++            or not self.manifest_sha256
++            or set(self.handoff_sha256) != set(self.modules)
++        ):
++            raise ValueError("cpos_prior: the frozen run must pin its delivery and every handoff")
++        return self
++
++
++class EarlierInputs(Contract):
++    prior: PriorRun | None = None
++    note: str | None = None
++    runs: tuple[HistoryPin, ...] = Field(default=(), max_length=25)
++    overflow_count: int = Field(default=0, ge=0)
++    handoffs: dict[str, bytes] = Field(default_factory=dict)
++
++
++def comparison_builder(
++    prior: PriorRun,
++    run: Run,
++    selection: str | None,
++    pins: Sequence[HistoryPin],
++    overflow_count: int,
++) -> Callable[[Mapping[str, bytes], Mapping[str, bytes]], bytes]:
++    """The same pack specification for reservation, dispatch and resume fingerprinting."""
++    return pack_builder(
++        prior,
++        run.as_of.isoformat(),
++        run.pathway,
++        selection,
++        history=[pin.snapshot for pin in pins] if pins else None,
++        overflow_count=overflow_count,
++        current_run=run.run_id,
++        issuer_id=run.issuer_id,
++        case_kind=run.case_kind,
++        phase_selection=run.phase_selection,
++    )
++
++
++def selected(
++    found: Sequence[tuple[PriorRun, Mapping[str, bytes]]], overflow: int, note: str
++) -> EarlierInputs:
++    prior, immediate = found[-1]
++    return EarlierInputs(
++        prior=prior,
++        note=note,
++        runs=tuple(
++            HistoryPin(**run.model_dump(), snapshot=history_snapshot(run, handoffs))
++            for run, handoffs in found
++        ),
++        overflow_count=overflow,
++        handoffs={f"{PRIOR_PREFIX}{module}.md": raw for module, raw in immediate.items()},
++    )
++
++
++def from_plan(directory: Path, plan: HandoffPlan) -> EarlierInputs:
++    copies: dict[str, bytes] = {}
++    for name in prior_sources(plan.prior) if plan.prior else ():
++        try:
++            raw = read_pinned(directory, name, plan.sources[name].sha256)
++        except ValueError as exc:
++            raise ValueError(
++                f"--out {directory}: the pinned earlier handoff {name} changed"
++            ) from exc
++        copies[name] = raw
++    return EarlierInputs(
++        prior=plan.prior,
++        note=plan.changes_note,
++        runs=plan.prior_runs,
++        overflow_count=plan.overflow_count,
++        handoffs=copies,
++    )
++
++
++# A colon cannot appear in a run folder accepted by --prior. The inbox binds this
++# content address into the reviewed digest and passes it separately at launch.
++APPROVED_SET = re.compile(r"history:([0-9a-f]{64})")
++
++
++class Approval(Contract):
++    context_sha256: str
++    inputs: EarlierInputs
++    handoff_sha256: dict[str, str]
++
++
++def store_approved(workspace: Path, directory: Path, plan: HandoffPlan, context_sha: str) -> str:
++    if plan.prior is None and plan.changes_note == describe(None):
++        return "none"
++    inputs = from_plan(directory, plan)
++    raw = Approval(
++        context_sha256=context_sha,
++        inputs=inputs.model_copy(update={"handoffs": {}}),
++        handoff_sha256={name: plan.sources[name].sha256 for name in inputs.handoffs},
++    ).model_dump_json()
++    encoded = raw.encode()
++    digest = hashlib.sha256(encoded).hexdigest()
++    _put(workspace / "comparison-approvals" / digest, encoded)
++    return f"history:{digest}"
++
++
++def _approved_handoffs(workspace: Path, approval: Approval) -> dict[str, bytes]:
++    """Verify only the pinned run receipts. Read raw handoffs only for the immediate run."""
++    inputs = approval.inputs
++    if inputs.prior is None:
++        return {}
++    raw: dict[str, bytes] = {}
++    for pin in inputs.runs or (inputs.prior,):
++        folder = workspace / "runs" / pin.folder
++        if (
++            folder.name != pin.folder
++            or pin.folder.startswith(".")
++            or not folder.is_dir()
++            or folder.is_symlink()
++        ):
++            raise ValueError("A reviewed earlier run is no longer available.")
++        if pin.workflow_sha256:
++            read_pinned(folder, "workflow.json", pin.workflow_sha256)
++        completion = report_completion(folder)
++        sha = completion.get("delivery_manifest_sha256")
++        if pin.manifest_sha256 is not None and sha != pin.manifest_sha256:
++            raise ValueError("A reviewed earlier delivery changed. Review the run again.")
++        name = f"delivery-{sha}.json"
++        manifest = json_object(read_pinned(folder, name, sha), name)
++        if pin.folder == inputs.prior.folder:
++            for module in pin.modules:
++                name = f"{PRIOR_PREFIX}{module}.md"
++                data = read_pinned(
++                    folder, manifest["handoffs"][module]["path"], approval.handoff_sha256[name]
++                )
++                raw[name] = data
++    return raw
++
++
++def load_approved(workspace: Path, reference: str, context_sha: str) -> EarlierInputs:
++    if reference == "none":
++        return EarlierInputs(note=describe(None))
++    match = APPROVED_SET.fullmatch(reference)
++    if match is None:
++        raise ValueError("Invalid reviewed comparison reference.")
++    digest = match[1]
++    try:
++        raw = (workspace / "comparison-approvals" / digest).read_bytes()
++    except OSError as exc:
++        raise ValueError("The reviewed comparison is unavailable. Review the run again.") from exc
++    if hashlib.sha256(raw).hexdigest() != digest:
++        raise ValueError("The reviewed comparison changed. Review the run again.")
++    approved = Approval.model_validate_json(raw)
++    if approved.context_sha256 != context_sha:
++        raise ValueError("The reviewed comparison belongs to a different run context.")
++    try:
++        handoffs = _approved_handoffs(workspace, approved)
++    except (OSError, KeyError, ValueError) as exc:
++        raise ValueError(
++            "A reviewed earlier delivery changed or is missing. Review the run again."
++        ) from exc
++    return approved.inputs.model_copy(update={"handoffs": handoffs})
+diff --git a/src/deploy_workflow/owners/cpos_launch.py b/src/deploy_workflow/owners/cpos_launch.py
+index 097d70ab..31168a4f 100644
+--- a/src/deploy_workflow/owners/cpos_launch.py
++++ b/src/deploy_workflow/owners/cpos_launch.py
+@@ -53,7 +53,7 @@ from deploy_workflow.changes import (
+     PriorRun,
+     describe,
+     describe_run,
+-    find_prior,
++    find_viable_priors,
+     prior_sources,
+     workspace_of,
+ )
+@@ -130,6 +130,7 @@ from deploy_workflow.model.turn import MODEL_EFFORTS, dump_json
+ from deploy_workflow.owners import (
+     cp2g,
+     cpos_custom,
++    cpos_history,
+     cpos_forecast,
+     cpos_launch_methods,
+     cpos_periods,
+@@ -177,6 +178,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
+     CP3_MODE_LABELS,
+     CP6A_BLOCK,
+     CP8_BLOCK,
++    CP8_TRAJECTORY_BLOCK,
+     CPDR_PRIVATE_PEERS_BLOCK,
+     CPDR_TWO_PASS_BLOCK,
+     CURRENCY_RULE,
+@@ -1303,11 +1305,12 @@ def _cp8_hold(  # noqa: PLR0913 - the sizes of CP-8's first request
+     instructions: int,
+     ordered: Sequence[str],
+     earlier: Mapping[str, bytes],
+-    held: HandoffPlan | None,
++    frozen: bool,
++    pack_bytes: int,
+ ) -> Decimal:
+     """Price CP-8's estimated first request using the live loop's reservation rule.
+     A call that does not fit leaves CP-8 out of a new run and refuses a resumed one."""
+-    size = _cp8_request_bytes(instructions, ordered, earlier)
++    size = _cp8_request_bytes(instructions, ordered, earlier, pack_bytes)
+     words = (
+         f"CP-8's first request (about {size:,} request bytes, estimated from the earlier run's "
+         "handoff sizes because this run's are not written yet)"
+@@ -1320,7 +1323,7 @@ def _cp8_hold(  # noqa: PLR0913 - the sizes of CP-8's first request
+         if hold <= cap:
+             return hold
+         problem = f"{words} would hold up to USD {hold:.2f}, over the cap USD {cap}"
+-    if held is not None:
++    if frozen:
+         raise LaunchRefused(f"--cap: {problem}")
+     raise _Cp8DoesNotFit(f"changes: not compared: {problem}; the run is planned without CP-8")
+ 
+@@ -1336,9 +1339,10 @@ def _earlier_run(  # noqa: PLR0913 - the identity of the run and the approved ch
+     pathway: str,
+     as_of: str,
+     choice: str | None = None,
++    approved: cpos_history.EarlierInputs | None = None,
+     planned: Sequence[str] | None = None,
+     phase_selection: Mapping[str, tuple[str, ...]] | None = None,
+-) -> tuple[PriorRun | None, str | None, dict[str, bytes]]:
++) -> cpos_history.EarlierInputs:
+     """The earlier run CP-8 compares with, the line recorded about it, and the pinned copies of its
+     handoffs to write (source name -> bytes).
+ 
+@@ -1353,21 +1357,22 @@ def _earlier_run(  # noqa: PLR0913 - the identity of the run and the approved ch
+     are read back from the folder and checked against their pins. A manifest this launcher cannot
+     read is not resumed here: the request built below then differs from it and is refused."""
+     if held is not None:
+-        copies = {}
+-        for name in () if held.prior is None else prior_sources(held.prior):
+-            raw = (directory / held.sources[name].path).read_bytes()
+-            if _sha(raw) != held.sources[name].sha256:
+-                raise LaunchRefused(f"--out {directory}: the pinned earlier handoff {name} changed")
+-            copies[name] = raw
+-        return held.prior, held.changes_note, copies
++        try:
++            return cpos_history.from_plan(directory, held)
++        except ValueError as exc:
++            raise LaunchRefused(str(exc)) from exc
++    if approved is not None or choice == NO_PRIOR:
++        return approved or cpos_history.EarlierInputs(
++            note="changes: not compared: comparison disabled"
++        )
+     if (directory / "workflow.json").is_file():
+-        return None, None, {}
++        return cpos_history.EarlierInputs()
+     if workspace is None:
+-        return None, "changes: not compared: the run folder is not inside a runs folder", {}
+-    if choice == NO_PRIOR:
+-        return None, describe(None), {}
++        return cpos_history.EarlierInputs(
++            note="changes: not compared: the run folder is not inside a runs folder"
++        )
+     skipped: list[str] = []
+-    found = find_prior(
++    found, overflow = find_viable_priors(
+         workspace,
+         folder=directory.name,
+         issuer_id=issuer_id,
+@@ -1381,15 +1386,56 @@ def _earlier_run(  # noqa: PLR0913 - the identity of the run and the approved ch
+         phase_selection=phase_selection,
+     )
+     why = f" (not used: {'; '.join(skipped)})" if skipped else ""
+-    if found is None:
++    if not found:
+         head = f"changes: not compared: {UNAVAILABLE}" if choice is not None else describe(None)
+-        return None, head + why, {}
+-    prior, handoffs = found
+-    return (
+-        prior,
+-        describe(prior) + why,
+-        {f"{PRIOR_PREFIX}{m}.md": raw for m, raw in handoffs.items()},
++        return cpos_history.EarlierInputs(note=head + why)
++    note = describe(found[-1][0])
++    if len(found) > 1:
++        note += f"; trajectory covers {len(found)} earlier runs"
++    if overflow:
++        note += f"; {overflow} older eligible runs outside the window"
++    return cpos_history.selected(found, overflow, note + why)
++
++
++def _projected_pack_bytes(  # noqa: PLR0913 - what the pack is built from
++    history: cpos_history.EarlierInputs,
++    prior: PriorRun,
++    run: Run,
++    selection: str | None,
++    ordered: Sequence[str],
++    frozen: bool,
++) -> int:
++    """The size of the pack CP-8 will be sent, projected with the immediate prior's handoffs in
++    place of this run's, which are not written yet. A pack that cannot be built is refused like a
++    CP-8 that does not fit: left out of a new run with the reason in its note, refused when the
++    plan is frozen."""
++    projected = {
++        m: history.handoffs[f"{PRIOR_PREFIX}{m}.md"]
++        for m in ordered
++        if f"{PRIOR_PREFIX}{m}.md" in history.handoffs
++    }
++    build = cpos_history.comparison_builder(
++        prior, run, selection, history.runs, history.overflow_count
+     )
++    try:
++        return len(build(history.handoffs, projected))
++    except (ValueError, ArithmeticError) as error:
++        problem = f"the comparison pack could not be built ({error})"
++        log.warning("CP-8 is not planned: %s", problem)
++        if frozen:
++            raise LaunchRefused(f"changes: {problem}") from error
++        raise _Cp8DoesNotFit(
++            f"changes: not compared: {problem}; the run is planned without CP-8"
++        ) from error
++
++
++def _comparison_instructions(history: cpos_history.EarlierInputs) -> str:
++    if history.prior is None:
++        return ""
++    block = CP8_BLOCK.format(prior=describe_run(history.prior))
++    if history.runs:
++        return block.replace("same issuer and pathway", "same issuer") + CP8_TRAJECTORY_BLOCK
++    return block
+ 
+ 
+ def _complete_custom(config: str, requested: Sequence[str]) -> cpos_custom.Completion:
+@@ -1473,7 +1519,8 @@ def _custom_resume_advice(
+ 
+ 
+ class _Cp8DoesNotFit(Exception):
+-    """CP-8's first request would hold more than the cap; ``prepare`` plans the run without it."""
++    """CP-8 cannot be planned (its first request would hold more than the cap, or its pack cannot
++    be built); ``prepare`` plans the run without it."""
+ 
+     def __init__(self, note: str) -> None:
+         super().__init__(note)
+@@ -1481,7 +1528,7 @@ class _Cp8DoesNotFit(Exception):
+ 
+ 
+ def _cp8_request_bytes(
+-    instructions: int, ordered: Sequence[str], earlier: Mapping[str, bytes]
++    instructions: int, ordered: Sequence[str], earlier: Mapping[str, bytes], pack_bytes: int
+ ) -> int:
+     """An estimate of the bytes of CP-8's first request.
+ 
+@@ -1495,7 +1542,7 @@ def _cp8_request_bytes(
+     }
+     mean = sum(sizes.values()) // len(sizes) if sizes else 0
+     inlined = sum(sizes.get(f"{PRIOR_PREFIX}{m}.md", mean) for m in ordered if m != "CP-8")
+-    return instructions + inlined + REQUEST_ALLOWANCE
++    return instructions + inlined + REQUEST_ALLOWANCE + pack_bytes
+ 
+ 
+ def _with_test_scope(
+@@ -1526,6 +1573,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
+     web_search: bool = False,
+     workspace: Path | None = None,
+     prior: str | None = None,
++    approved_history: str | None = None,
+     test_adaptations: Sequence[str] = (),
+     reading_notes: Path | None = None,
+     high_modules: Sequence[str] = (),
+@@ -1541,8 +1589,8 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
+ 
+     ``workspace`` is where earlier runs are looked for (``<workspace>/runs``): by default the folder
+     holding the ``runs`` folder the run folder is in. When the library lists an earlier run of the
+-    same issuer and pathway (`deploy_workflow.changes.find_prior`), CP-8 is planned last and that
+-    run's handoffs are pinned for it alone; a run folder that already holds a manifest keeps the
++    same issuer and case kind, CP-8 is planned last. It receives the frozen history and raw
++    handoffs from the immediate prior alone; a run folder that already holds a manifest keeps the
+     pins that manifest records.
+ 
+     ``web_search`` is whether the run's ruling lists ``web-search``: the research module's calls
+@@ -1564,6 +1612,14 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
+     rv_cache: list[srv.SectorRvCheck] = []
+     resolved = _target_directory(context, sources, out, config)
+     directory = resolved[-1]
++    approved = None
++    if approved_history is not None:
++        history_workspace = workspace or workspace_of(directory)
++        if prior is not None or history_workspace is None:
++            raise LaunchRefused("A reviewed comparison needs its workspace and one history choice.")
++        approved = cpos_history.load_approved(
++            history_workspace, approved_history, _sha(resolved[2])
++        )
+ 
+     def attempt(left_out: str | None, write_stack: contextlib.ExitStack | None) -> Prepared:
+         return _prepare(
+@@ -1574,6 +1630,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
+             web_search=web_search,
+             workspace=workspace,
+             choice=prior,
++            approved=approved,
+             left_out=left_out,
+             test_adaptations=tuple(test_adaptations),
+             reading_notes=reading_notes,
+@@ -1688,6 +1745,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
+     web_search: bool,
+     workspace: Path | None,
+     choice: str | None,
++    approved: cpos_history.EarlierInputs | None,
+     left_out: str | None,
+     test_adaptations: tuple[str, ...],
+     reading_notes: Path | None = None,
+@@ -1713,12 +1771,12 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
+     phase_selection = {} if completion is None else completion.phases
+     if "CP-8" in requested:
+         raise LaunchRefused(
+-            "--modules: CP-8 is planned automatically when an earlier run of this issuer and "
+-            "pathway is listed; it cannot be selected"
++            "--modules: CP-8 is planned automatically when an eligible earlier run is listed; "
++            "it cannot be selected"
+         )
+     run_id = f"{settings.identity.issuer_id}-{settings.run.as_of}-{settings.run.pathway}-{config}"
+     held = _held_manifest(directory)
+-    prior, note, earlier = _earlier_run(
++    history = _earlier_run(
+         directory,
+         workspace if workspace is not None else workspace_of(directory),
+         held,
+@@ -1728,11 +1786,13 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
+         pathway=settings.run.pathway,
+         as_of=settings.run.as_of,
+         choice=choice,
++        approved=approved,
+         planned=requested,
+         phase_selection=phase_selection,
+     )
+     if left_out is not None:
+-        prior, note, earlier = None, left_out, {}
++        history = cpos_history.EarlierInputs(note=left_out)
++    prior, note, earlier = history.prior, history.note, history.handoffs
+     # How the modules were chosen decides whether a later run may compare with this one; a run
+     # folder that holds a manifest keeps what it records (an older one records nothing).
+     preset = set(PATHWAY_MODULES[settings.run.pathway]) - {"CP-8"}
+@@ -1844,7 +1904,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
+         ),
+         (
+             "CP-8",
+-            CP8_BLOCK.format(prior=describe_run(prior)) if prior is not None else "",
++            _comparison_instructions(history),
+             prior is not None,
+         ),
+     ):
+@@ -1881,6 +1941,20 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
+         effort="high" if "CP-0" in high else CONFIGS[config].effort,
+     )
+     hold = max(later_hold, first_hold)
++    frozen = held is not None or approved is not None
++    if prior is not None and history.runs:
++        # The pack is part of CP-8's first request. Its hold joins the largest one here, before a
++        # custom run's cap is computed from it, so the ceiling it is compared with is the pathway's.
++        cp8_hold = _cp8_hold(
++            config,
++            Decimal(PATHWAY_CAP_USD["custom"]) if custom else _provider_cap(cap, None),
++            len(texts["CP-8"]),
++            ordered,
++            earlier,
++            frozen,
++            _projected_pack_bytes(history, prior, run, selection, ordered, frozen),
++        )
++        hold = max(hold, cp8_hold)
+     estimate = _custom_estimate(
+         completion,
+         compared=prior is not None,
+@@ -1913,6 +1987,8 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
+         layout=layout,
+         publish_forecast=forecast,
+         prior=prior,
++        prior_runs=history.runs,
++        overflow_count=history.overflow_count,
+         changes_note=note,
+         selection=selection,
+         test_adaptations=test_adaptations,
+@@ -1926,10 +2002,18 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
+     if request.provider_cap_usd < hold:
+         raise LaunchRefused(f"--cap {cap}: one {config} call holds up to USD {hold:.2f}")
+     estimate_hold = hold
+-    if prior is not None:
++    if prior is not None and not history.runs:  # a pair: held to the cap the run records
+         hold = max(
+             hold,
+-            _cp8_hold(config, request.provider_cap_usd, len(texts["CP-8"]), ordered, earlier, held),
++            _cp8_hold(
++                config,
++                request.provider_cap_usd,
++                len(texts["CP-8"]),
++                ordered,
++                earlier,
++                frozen,
++                0,
++            ),
+         )
+     raw = request.model_dump_json(indent=2).encode()
+     manifest = directory / "workflow.json"
+@@ -2809,9 +2893,10 @@ def _parser() -> argparse.ArgumentParser:
+     )
+     parser.add_argument(
+         "--prior",
+-        help="the earlier run to compare with: its run folder name, or `none` for a first run "
+-        "(the run start service passes what the approval named; default: search)",
++        help="compare with this earlier run folder only, or `none` to skip the comparison "
++        "(default: search every eligible earlier run)",
+     )
++    parser.add_argument("--approved-history", help="content address of the reviewed comparison set")
+     parser.add_argument(
+         "--web-lookup",
+         choices=("default", "on", "off"),
+@@ -3005,6 +3090,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
+             modules=args.modules,
+             web_search=web_search_run(args.config, args.ruling),
+             prior=args.prior,
++            approved_history=args.approved_history,
+             test_adaptations=adaptations,
+             reading_notes=args.reading_notes,
+             high_modules=BALANCED_HIGH_MODULES if args.balanced else tuple(args.high_modules),
+diff --git a/src/deploy_workflow/owners/cpos_launch_prompts.py b/src/deploy_workflow/owners/cpos_launch_prompts.py
+index 5a1e72bd..16beb62c 100644
+--- a/src/deploy_workflow/owners/cpos_launch_prompts.py
++++ b/src/deploy_workflow/owners/cpos_launch_prompts.py
+@@ -721,6 +721,29 @@ CP8_BLOCK = (
+     "for a handoff. The files `changes.json` and `prior/<module>.md` are listed in `## "
+     "Sources` and are never named in a Basis line.\n\n"
+ )
++CP8_TRAJECTORY_BLOCK = (
++    "For the longitudinal pack, add `### Cross-run trajectory & summary` under `## Findings`, "
++    "not inside Key findings. "
++    "Cover every row of run_history, including this run, in the supplied order. Write one "
++    "paragraph per run on the credit view and implications within that pathway; these "
++    "paragraphs carry no `Lead:` line. Follow each "
++    "paragraph with exactly `Basis: Cross-run trajectory (<as_of>, <pathway>)` using the "
++    "pack's date and pathway. For a repeated pair, append `, entry <n> of <total>` in order. "
++    "Quantify a series observation in its own sentence as `<observed label>: <value cell>` using "
++    "the exact value, unit and period notation as the issuer register, including Not stated. "
++    "A series direction may be stated as `<observed label> rose`, `fell` or `was unchanged` only "
++    "across adjacent comparable observations in advancing periods. Use `Confidence: <confidence>` "
++    "or `Scorecard average: <exact scorecard_avg>` for those assessments. "
++    "Outside dated paragraphs, a sentence or register prose cell that opens `<name> is <figure>` "
++    "(also `:`, `was`, `stood at`, `rose by`, `fell by`) must give the pack's value, unit and "
++    "period or its difference; `[Current ]<name> rose`, `fell` or `was unchanged` must match a "
++    "printable pack difference. Cite a historical figure only under that run's one dated Basis. "
++    "For a numerical statement from the bottom line, copy its sentence exactly. Do not derive "
++    "a new historical difference. State differences of pathway scope in the analysis register "
++    "as Unresolved when a module ran in only one of two different pathways. "
++    "The immediate-delta registers still compare only the last prior with the current run.\n\n"
++)
++
+ BRIDGE_RULES = (
+     " Each row is one step: the first row is the opening amount and the last row is the closing "
+     "amount; the rows between are the signed changes the method states (a negative number for an "
+diff --git a/src/deploy_workflow/prose_checks.py b/src/deploy_workflow/prose_checks.py
+index 320f62cf..a8f097d0 100644
+--- a/src/deploy_workflow/prose_checks.py
++++ b/src/deploy_workflow/prose_checks.py
+@@ -134,6 +134,9 @@ def _findings_sections(text: str) -> list[_Section] | None:
+ 
+ # Sections whose body is data for a drawing, a calendar or a calculation, not sentence text.
+ DATA_SECTION_PREFIXES = ("chart data:", "map:", "events:", "forecast inputs", "confidence inputs")
++# CP-8's dated trajectory quotes each earlier run's own lead conclusion under a dated `Basis:`
++# line; `changes_check` checks it paragraph by paragraph, so it carries no `Lead:` line of its own.
++TRAJECTORY_SECTION = "cross-run trajectory & summary"
+ 
+ 
+ def _shown_sentence_lines(text: str) -> list[_Line]:
+@@ -1958,6 +1961,7 @@ def lead_issues(module: str, text: str) -> tuple[str, ...]:
+         for section in sections
+         if not (
+             section.title.casefold().startswith(DATA_SECTION_PREFIXES)
++            or section.title.casefold() == TRAJECTORY_SECTION
+             or _is_gap_register(section.title)
+         )
+         for paragraph in _lead_paragraphs(section.body)
+diff --git a/src/deploy_workflow/run_start/service.py b/src/deploy_workflow/run_start/service.py
+index 6a91c600..8a94c726 100644
+--- a/src/deploy_workflow/run_start/service.py
++++ b/src/deploy_workflow/run_start/service.py
+@@ -51,16 +51,21 @@ failure is 500 ``{"error": "the service failed; see its log"}`` (its cause goes
+     ``submitted_by`` is the analyst's name: a first name, a space, then one or two capital initials
+     ("Eric G", "Eric MG"); anything else, an empty name included, is refused with the form to use.
+     200 ``{"error": "", "digest", "modules", "items", "documents", "ignored", "omitted",
+-    "omitted_titles", "model", "effort", "changes", "lookup", "web_lookup", "prior"}``, the
+-    launcher's own
++    "omitted_titles", "model", "effort", "changes", "lookup", "web_lookup", "prior",
++    "prior_choice", "prior_history", "overflow_count"}``, the launcher's own
+     forecast and the digest to approve (``omitted_titles`` is the reader-facing title of each
+-    id in ``omitted``, same order; ``changes`` says whether CP-8 will run, and against which
+-    earlier run: its pathway and as-of date; ``lookup`` is the launcher's own Lookup line and,
+-    when present, its SEC line, as the run Submit starts will have them; ``web_lookup`` is
++    id in ``omitted``, same order; ``changes`` says whether CP-8 will run, against which
++    immediate earlier run (its pathway and as-of date), and how many the trajectory covers;
++    ``lookup`` is the launcher's own Lookup line and, when present, its SEC line, as the run
++    Submit starts will have them; ``web_lookup`` is
+     whether the research module will have the lookup tools in that run; ``prior`` is
+-    ``{"id", "as_of", "pathway"}`` of that run or null for a first run, and is part of the
+-    digest: the launcher is started with that run, ``--prior <id>`` or ``--prior none``; the
+-    modules list holds CP-8 when it will);
++    ``{"id", "as_of", "pathway"}`` of the immediate earlier run or null when CP-8 compares with
++    none; ``prior_history`` lists every earlier run compared, oldest first, each in that shape,
++    and ``overflow_count`` the older eligible runs outside the window of 25; ``prior_choice``
++    (``history:<sha256>`` of the stored comparison, or ``none`` for a first run) is part of the
++    digest: the launcher is started with it as ``--approved-history <prior_choice>`` (a run
++    approved before it names a folder, ``--prior <id>``); the modules list holds CP-8 when it
++    will);
+     or 200 ``{"error": "<sentence>"}`` with no digest when the answers or files are refused
+     (Claude Opus without an Anthropic key on the service included). Only the latest digest
+     issued is accepted.
+diff --git a/src/deploy_workflow/run_start/submissions.py b/src/deploy_workflow/run_start/submissions.py
+index b04fa9fa..5f9d557b 100644
+--- a/src/deploy_workflow/run_start/submissions.py
++++ b/src/deploy_workflow/run_start/submissions.py
+@@ -37,7 +37,7 @@ from deploy_workflow.accounts.analyst_names import (
+     SUBMITTER_AT_MOST,
+     is_analyst_name,
+ )
+-from deploy_workflow.changes import PACK_NAME, PRIOR_PREFIX, pack_builder
++from deploy_workflow.changes import PACK_NAME, PRIOR_PREFIX
+ from deploy_workflow.context import load_context
+ from deploy_workflow.inbox import runs
+ from deploy_workflow.inbox.filing import safe_name
+@@ -51,7 +51,7 @@ from deploy_workflow.model.handoff import (
+     web_search_offered,
+     web_source_issues,
+ )
+-from deploy_workflow.owners import cpos, cpos_custom, cpos_launch
++from deploy_workflow.owners import cpos, cpos_custom, cpos_history, cpos_launch
+ from deploy_workflow.owners.cpos import host_web_search_run, web_search_run
+ from deploy_workflow.owners.cpos_launch import (
+     BALANCED_HIGH_MODULES,
+@@ -998,9 +998,9 @@ def folder_digest(root: Path, answers: Answers) -> str:
+ 
+ 
+ def bound(value: str, prior: str) -> str:
+-    """``value`` (a digest) with the approved choice of earlier run (``prior``: a run folder name or
+-    ``none``; owner, 2026-11-12: what CP-8 compares with is part of what is approved) folded in.
+-    Empty when none was recorded, which leaves the digest as it was."""
++    """``value`` (a digest) with the approved comparison folded in: the frozen history reference, a
++    legacy run folder name or ``none`` (owner, 2026-11-12: what CP-8 compares with is part of what
++    is approved). Older records without a choice retain their original digest."""
+     if not prior:
+         return value
+     return hashlib.sha256(f"{value}\nprior={prior}".encode()).hexdigest()
+@@ -1452,13 +1452,17 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
+                 except OSError as error:  # a file went away while it was being read: it changed
+                     log.warning("summary %s: the files could not be read: %s", sid, error)
+                     return {"error": _CHANGED}
++                if before != after:
++                    return {"error": _CHANGED}
++                # Bind the server's frozen comparison inputs into the approval digest.
++                chosen = cpos_history.store_approved(
++                    layout.engine,
++                    prepared.directory,
++                    prepared.plan,
++                    _sha256_bytes(context_bytes(answers)),
++                )
+             except ValueError as refusal:  # Refused, ContextRefused and LaunchRefused included
+-                return {"error": _without_path(str(refusal), files)}
+-            if before != after:
+-                return {"error": _CHANGED}
+-            # What CP-8 compares with is part of the approval: the run named here is the one the
+-            # launcher is told to use (`--prior`), and it is folded into the digest.
+-            chosen = prepared.prior.folder if prepared.prior is not None else NO_PRIOR
++                return {"error": _without_path(_without_path(str(refusal), files), work)}
+             issued_cap_text, shown_estimate = _custom_estimate(prepared) if custom else ("", None)
+             approved = bound(after, chosen)
+             web_lookup_on = (
+@@ -1468,6 +1472,11 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
+             return {
+                 "digest": bound_cap(approved, issued_cap_text) if custom else approved,
+                 "prior_choice": chosen,
++                "prior_history": [
++                    {"id": pin.folder, "as_of": pin.as_of, "pathway": pin.pathway}
++                    for pin in prepared.plan.prior_runs
++                ],
++                "overflow_count": prepared.plan.overflow_count,
+                 "prior": None
+                 if prepared.prior is None
+                 else {
+@@ -1591,6 +1600,8 @@ class ResumePlan:
+     web_lookup: bool
+     web_search: bool
+     digest: str
++    prior_history: tuple[dict[str, str], ...] = ()
++    overflow_count: int = 0
+     prior_handoffs: tuple[tuple[str, str], ...] = ()
+ 
+ 
+@@ -1770,6 +1781,8 @@ def _verify_plan_parity(old_plan: cpos.HandoffPlan, prepared: Prepared) -> None:
+         and prepared.plan.publish_forecast == old_plan.publish_forecast
+         and prepared.plan.selection == old_plan.selection
+         and prepared.plan.prior == old_plan.prior
++        and prepared.plan.prior_runs == old_plan.prior_runs
++        and prepared.plan.overflow_count == old_plan.overflow_count
+         and {k: v.sha256 for k, v in prepared.plan.sources.items()}
+         == {k: v.sha256 for k, v in old_plan.sources.items()}
+         and {k: v.sha256 for k, v in prepared.plan.instructions.items()}
+@@ -1955,12 +1968,7 @@ def _module_task_inputs(
+         if prepared.plan.prior is None:
+             return None
+         try:
+-            pack = pack_builder(
+-                prepared.plan.prior,
+-                prepared.plan.run.as_of.isoformat(),
+-                prepared.plan.run.pathway,
+-                prepared.plan.selection,
+-            )(sources, supplied)
++            pack = prepared.plan.comparison_pack(sources, supplied)
+         except (ValueError, ArithmeticError):
+             return None
+         task_sources = {**sources, PACK_NAME: pack}
+@@ -2239,8 +2247,13 @@ def _prepare_resume_candidate(
+     high_modules = BALANCED_HIGH_MODULES if balanced else ()
+     custom = old_record.pathway == CUSTOM
+     old_plan = _read_old_plan(layout.runs / old_record.id)
+-    prior_arg = old_plan.prior.folder if old_plan.prior is not None else NO_PRIOR
+     try:
++        prior_arg = cpos_history.store_approved(
++            layout.engine,
++            layout.runs / old_record.id,
++            old_plan,
++            _sha256_bytes(_read_regular_bytes(drop / _CONTEXT_NAME)),
++        )
+         prepared = prepare(
+             drop / _CONTEXT_NAME,
+             drop,
+@@ -2251,11 +2264,12 @@ def _prepare_resume_candidate(
+             high_modules=high_modules if custom else (),
+             web_search=web_search_run(config, STANDING_RULING),
+             workspace=layout.engine,
+-            prior=prior_arg,
++            approved_history=prior_arg,
+             refresh_rv=False,
+         )
+     except (LaunchRefused, ValueError) as err:
+-        raise Refused(_without_path(str(err), drop)) from err
++        shown = _without_path(str(err), layout.runs / old_record.id)
++        raise Refused(_without_path(shown, drop)) from err
+     _verify_plan_parity(old_plan, prepared)
+     return prepared, config, balanced, cap_ceiling, previous_cap
+ 
+@@ -2300,7 +2314,9 @@ def _build_resume_plan(
+         )
+         for h in accepted_list
+     )
+-    prior_choice = prepared.prior.folder if prepared.prior is not None else NO_PRIOR
++    prior_choice = cpos_history.store_approved(
++        layout.engine, prepared.directory, prepared.plan, _sha256_bytes(context_raw)
++    )
+     prior_handoffs = tuple(
+         sorted(
+             (k, v.sha256) for k, v in prepared.plan.sources.items() if k.startswith(PRIOR_PREFIX)
+@@ -2343,6 +2359,11 @@ def _build_resume_plan(
+         remaining=remaining,
+         prior_choice=prior_choice,
+         prior_info=prior_info,
++        prior_history=tuple(
++            {"id": p.folder, "as_of": p.as_of, "pathway": p.pathway}
++            for p in prepared.plan.prior_runs
++        ),
++        overflow_count=prepared.plan.overflow_count,
+         config=config,
+         cap=fresh_cap,
+         cap_ceiling=cap_ceiling,
+@@ -2482,6 +2503,8 @@ def resume_preview(
+             None if plan.previous_unsettled is None else f"{plan.previous_unsettled:.2f}"
+         ),
+         "prior": plan.prior_info,
++        "prior_history": list(plan.prior_history),
++        "overflow_count": plan.overflow_count,
+         "prior_choice": plan.prior_choice,
+         "web_lookup": plan.web_lookup,
+         "web_search": plan.web_search,
+@@ -2725,6 +2748,10 @@ def _staged_prior_handoffs(
+ ) -> tuple[tuple[str, str], ...]:
+     if record.prior == NO_PRIOR:
+         return ()
++    if cpos_history.APPROVED_SET.fullmatch(record.prior):
++        digest = _sha256_bytes(_read_regular_bytes(layout.drops / record.id / _CONTEXT_NAME))
++        frozen = cpos_history.load_approved(layout.engine, record.prior, digest)
++        return tuple(sorted((k, _sha256_bytes(raw)) for k, raw in frozen.handoffs.items()))
+     planned_custom: tuple[str, ...] | None = None
+     phase_selection: Mapping[str, tuple[str, ...]] | None = None
+     if record.pathway == CUSTOM:
+diff --git a/tests/fixtures/canned_provider_launcher.py b/tests/fixtures/canned_provider_launcher.py
+index 4ec12b8a..eee10fdd 100644
+--- a/tests/fixtures/canned_provider_launcher.py
++++ b/tests/fixtures/canned_provider_launcher.py
+@@ -7,6 +7,7 @@ from __future__ import annotations
+ import json
+ import sys
+ import tempfile
++from collections import Counter
+ from decimal import Decimal
+ from pathlib import Path
+ from typing import Any
+@@ -110,6 +111,25 @@ def cp8_answer(context: dict, out: Path) -> str:
+         *("", "## Calculations", "", "None.", "", "## Gaps", "", "None.", "", "## Next module"),
+         *("", "None.", ""),
+     ]
++    if history := pack.get("run_history"):
++        paragraphs = ["### Cross-run trajectory & summary", ""]
++        scopes = [f"Cross-run trajectory ({row['as_of']}, {row['pathway']})" for row in history]
++        counts = Counter(scopes)
++        seen: Counter[str] = Counter()
++        for scope, row in zip(scopes, history, strict=True):
++            seen[scope] += 1
++            basis = (
++                f"{scope}, entry {seen[scope]} of {counts[scope]}" if counts[scope] > 1 else scope
++            )
++            paragraphs.extend(
++                (
++                    row["bottom_line"] or "This pathway supplies no lead conclusion.",
++                    f"Basis: {basis}",
++                    "",
++                )
++            )
++        at = lines.index("### Contrary evidence and what would change the view")
++        lines[at:at] = paragraphs
+     return "\n".join(lines)
+ 
+ 
+diff --git a/tests/fixtures/fake_launcher.py b/tests/fixtures/fake_launcher.py
+index d22392b9..0d9af7ac 100644
+--- a/tests/fixtures/fake_launcher.py
++++ b/tests/fixtures/fake_launcher.py
+@@ -21,7 +21,16 @@ from deploy_workflow.run_events import append_event
+ 
+ def main() -> int:
+     parser = argparse.ArgumentParser()
+-    for flag in ("--context", "--sources", "--cap", "--out", "--ruling", "--max-turns", "--prior"):
++    for flag in (
++        "--context",
++        "--sources",
++        "--cap",
++        "--out",
++        "--ruling",
++        "--max-turns",
++        "--prior",
++        "--approved-history",
++    ):
+         parser.add_argument(flag)
+     parser.add_argument("--config", choices=tuple(CONFIGS), required=True)
+     parser.add_argument("--modules", nargs="+")
+diff --git a/tests/fixtures/real_shape_launcher.py b/tests/fixtures/real_shape_launcher.py
+index ef723c1b..2cd302e5 100644
+--- a/tests/fixtures/real_shape_launcher.py
++++ b/tests/fixtures/real_shape_launcher.py
+@@ -31,7 +31,16 @@ def main() -> int:
+     if pid_file:
+         Path(pid_file).write_text(str(os.getpid()), encoding="utf-8")
+     parser = argparse.ArgumentParser()
+-    for flag in ("--context", "--sources", "--config", "--cap", "--out", "--ruling", "--prior"):
++    for flag in (
++        "--context",
++        "--sources",
++        "--config",
++        "--cap",
++        "--out",
++        "--ruling",
++        "--prior",
++        "--approved-history",
++    ):
+         parser.add_argument(flag)
+     parser.add_argument("--live", action="store_true")
+     parser.add_argument("--balanced", action="store_true")
+diff --git a/tests/test_changes.py b/tests/test_changes.py
+index 03cc2f50..de038174 100644
+--- a/tests/test_changes.py
++++ b/tests/test_changes.py
+@@ -715,7 +715,7 @@ def test_an_approval_that_named_no_earlier_run_is_a_first_run_whatever_is_listed
+     )
+     assert first.prior is None
+     assert "CP-8" not in first.ordered
+-    assert first.plan.changes_note == f"changes: {FIRST_RUN}"
++    assert first.plan.changes_note == "changes: not compared: comparison disabled"
+ 
+ 
+ def test_a_named_run_that_is_no_longer_available_goes_without_cp8_and_says_so(tmp_path):
+@@ -760,7 +760,7 @@ def test_the_launcher_takes_the_prior_flag_and_runs_as_it_names(tmp_path, capsys
+         return capsys.readouterr().out
+ 
+     assert "CP-8 compares with the credit_snapshot run as of 2024-09-30" in launch("a", "older")
+-    assert f"Changes:  {FIRST_RUN}" in launch("b", "none")
++    assert "Changes:  not compared: comparison disabled" in launch("b", "none")
+ 
+ 
+ def test_the_selection_is_recorded_for_a_run_and_left_out_of_an_older_manifest(tmp_path):
+@@ -2051,6 +2051,14 @@ def cp8_answer(context: dict) -> str:
+         "Lead: Leverage fell from 4.20x to 2.80x",
+         "Leverage fell from 4.20x to 2.80x because a new period was reported.",
+         "",
++        "### Cross-run trajectory & summary",
++        "",
++        "Credit metrics constrained creditors' flexibility.",
++        f"Basis: Cross-run trajectory (2024-12-31, {context['run']['pathway']})",
++        "",
++        "The newer figures improve the credit view.",
++        f"Basis: Cross-run trajectory ({AS_OF}, {context['run']['pathway']})",
++        "",
+         "### Contrary evidence and what would change the view",
+         "",
+         "Lead: Weaker cash would change the view",
+@@ -2164,7 +2172,18 @@ def run_with_prior(tmp_path: Path) -> tuple[Path, Path, list[str]]:
+ @pytest.mark.usefixtures("provider")
+ def test_a_run_with_a_prior_run_gives_cp8_alone_the_earlier_handoffs_and_delivers_the_pack(
+     tmp_path,
++    monkeypatch,
+ ):
++    from deploy_workflow.model import handoff as live
++
++    charged_sizes = []
++    reserve = live.handoff_reservation_usd
++
++    def priced(config, size, output):
++        charged_sizes.append(size)
++        return reserve(config, size, output)
++
++    monkeypatch.setattr(live, "handoff_reservation_usd", priced)
+     workspace, out, argv = run_with_prior(tmp_path)
+     assert main(argv) == 0
+     assert tuple(c[0] for c in provider.calls) == (*SNAPSHOT_MODULES, "CP-8")
+@@ -2187,6 +2206,17 @@ def test_a_run_with_a_prior_run_gives_cp8_alone_the_earlier_handoffs_and_deliver
+         (receipt.parent / "changes.json").read_bytes()
+     )
+     assert (out / "inputs" / sha((receipt.parent / "changes.json").read_bytes())).is_file()
++    first_requests = (out / "live/modules").glob("*/0.request.json")
++    cp8_first = next(
++        p
++        for p in first_requests
++        if b'"CP-8"' in p.read_bytes().replace(b'\\"', b'"')
++        and b"Cross-run trajectory & summary" in p.read_bytes()
++    )
++    assert (
++        len(cp8_first.read_bytes()) + len((receipt.parent / "changes.json").read_bytes())
++        in charged_sizes
++    )
+     found = measures_of(pack)
+     assert (found["leverage"]["difference"], found["net_leverage"]["difference"]) == (
+         "-1.40",
+@@ -2309,13 +2339,13 @@ def test_a_pack_that_cannot_be_built_delivers_without_cp8(tmp_path, capsys, monk
+     """The pack builder is made to fail as it does on a handoff text it cannot read."""
+     _, out, argv = run_with_prior(tmp_path)
+ 
+-    def builder(prior, as_of, pathway, selection):
++    def builder(prior, run, selection, pins, overflow):
+         def build(sources, handoffs):
+             raise ValueError("a handoff is not readable")
+ 
+         return build
+ 
+-    monkeypatch.setattr("deploy_workflow.owners.cpos.pack_builder", builder)
++    monkeypatch.setattr("deploy_workflow.owners.cpos.comparison_builder", builder)
+     assert main(argv) == 0
+     assert "CP-8" not in {c[0] for c in provider.calls}
+     completed = json.loads(next(out.glob("completed-*.json")).read_text())
+diff --git a/tests/test_changes_check_multi_run.py b/tests/test_changes_check_multi_run.py
+new file mode 100644
+index 00000000..8ca7d908
+--- /dev/null
++++ b/tests/test_changes_check_multi_run.py
+@@ -0,0 +1,935 @@
++"""Independent longitudinal CP-8 answers and causal substitutions."""
++
++from copy import deepcopy
++
++import pytest
++from hypothesis import given
++from hypothesis import strategies as st
++from test_changes import PACK, REGISTERS
++
++from deploy_workflow.changes_check import cp8_issues
++
++DATES = ("2022-12-31", "2023-12-31", "2024-12-31", "2025-03-31")
++PATHS = (
++    "lite_credit_assessment",
++    "earnings_update",
++    "full_credit_assessment",
++    "full_credit_assessment",
++)
++ROWS = [
++    {"run": f"run-{i}", "as_of": day, "pathway": path, "bottom_line": "The credit view holds."}
++    for i, (day, path) in enumerate(zip(DATES, PATHS, strict=True))
++]
++POINTS = [
++    {
++        "label": "Net debt",
++        "period": "FY2022",
++        "unit": "USD millions",
++        "value": "127.50",
++        "definition": "Net debt.",
++    },
++    {"label": "Net debt", "period": None, "unit": None, "value": None, "definition": None},
++    {
++        "label": "Net debt",
++        "period": "FY2024",
++        "unit": "USD millions",
++        "value": "0",
++        "definition": "Net debt.",
++    },
++    {
++        "label": "Net debt",
++        "period": "Q1 2025",
++        "unit": "USD millions",
++        "value": "60.00",
++        "definition": "Net debt.",
++    },
++]
++HISTORY_PACK = {
++    **PACK,
++    "schema": "cpos-changes/4",
++    "run_history": ROWS,
++    "measure_series": [{"key": "net_debt", "label": "Net debt", "points": POINTS}],
++}
++TRAJECTORY = """### Cross-run trajectory & summary
++
++The earliest assessment found elevated debt. Net debt: 127.50 USD millions (FY2022).
++Basis: Cross-run trajectory (2022-12-31, lite_credit_assessment)
++
++The earnings update provided no debt observation. Net debt: Not stated.
++Basis: Cross-run trajectory (2023-12-31, earnings_update)
++
++The full assessment recorded a balance. Net debt: 0 USD millions (FY2024).
++Basis: Cross-run trajectory (2024-12-31, full_credit_assessment)
++
++The assessment recorded the balance. Net debt rose. Net debt: 60.00 USD millions (Q1 2025).
++Basis: Cross-run trajectory (2025-03-31, full_credit_assessment)
++
++"""
++HANDOFF = REGISTERS.replace(
++    "### What changed: the issuer", TRAJECTORY + "### What changed: the issuer"
++)
++
++
++def test_a_dated_trajectory_with_missing_and_real_zero_passes():
++    assert cp8_issues(HANDOFF, HISTORY_PACK) == ()
++
++
++@pytest.mark.parametrize(
++    ("original", "substitution"),
++    [
++        ("Net debt: Not stated.", "Net debt: 0 USD millions (FY2023)."),
++        ("Net debt: Not stated.", "Confidence: High."),
++        ("Net debt: 127.50 USD millions", "Net debt: 127.50 CHF millions"),
++        ("Net debt: 127.50 USD millions", "Net debt: 60.00 USD millions"),
++        ("(FY2022).", "(FY2021)."),
++        ("Net debt rose.", "Net debt fell."),
++        ("Net debt rose.", "Net debt rose by 60.00 USD millions."),
++        (
++            "Basis: Cross-run trajectory (2023-12-31, earnings_update)",
++            "Basis: Cross-run trajectory (2023-12-31, full_credit_assessment)",
++        ),
++        (
++            (
++                "The earnings update provided no debt observation. Net debt: Not stated.\n"
++                "Basis: Cross-run trajectory (2023-12-31, earnings_update)"
++            ),
++            "",
++        ),
++    ],
++)
++def test_a_different_period_unit_run_or_value_is_refused(original, substitution):
++    assert original in HANDOFF
++    assert cp8_issues(HANDOFF.replace(original, substitution, 1), HISTORY_PACK)
++
++
++def test_duplicate_scope_requires_both_individual_run_references_in_order():
++    pack = deepcopy(HISTORY_PACK)
++    pack["run_history"][-1]["as_of"] = DATES[2]
++    text = HANDOFF.replace(DATES[3], DATES[2])
++    assert cp8_issues(text, pack)
++    item = "Basis: Cross-run trajectory (2024-12-31, full_credit_assessment)"
++    segments = text.split(item)
++    valid = f"{segments[0]}{item}, entry 1 of 2{segments[1]}{item}, entry 2 of 2{segments[2]}"
++    assert cp8_issues(valid, pack) == ()
++    assert cp8_issues(valid.replace(", entry 2 of 2", ", entry 1 of 2"), pack)
++
++
++@pytest.mark.parametrize("schema", ["cpos-changes/2", "cpos-changes/3"])
++def test_legacy_handoffs_still_pass_without_a_trajectory(schema):
++    assert cp8_issues(REGISTERS, {**PACK, "schema": schema}) == ()
++
++
++@given(st.decimals(min_value=-100_000, max_value=100_000, places=2))
++def test_signed_decimal_observation_requires_the_exact_recorded_cell(value):
++    pack = deepcopy(HISTORY_PACK)
++    pack["measure_series"][0]["points"][0]["value"] = str(value)
++    exact = HANDOFF.replace("127.50 USD millions", f"{value} USD millions", 1)
++    assert cp8_issues(exact, pack) == ()
++    assert cp8_issues(exact.replace(f"{value} USD millions", f"{value + 1} USD millions", 1), pack)
++
++
++@pytest.mark.parametrize(("value", "trend"), [("-1.00", "fell"), ("0.00", "was unchanged")])
++def test_adjacent_comparable_periods_support_only_the_observed_direction(value, trend):
++    pack = deepcopy(HISTORY_PACK)
++    pack["measure_series"][0]["points"][-1]["value"] = value
++    text = HANDOFF.replace("60.00 USD millions", f"{value} USD millions").replace(
++        "Net debt rose.", f"Net debt {trend}."
++    )
++    assert cp8_issues(text, pack) == ()
++    assert cp8_issues(text.replace(f"Net debt {trend}.", "Net debt rose."), pack)
++
++
++@pytest.mark.parametrize(
++    ("side", "field", "changed"),
++    [
++        (-2, "period", None),
++        (-1, "period", None),
++        (-1, "period", "FY2024"),
++        (-1, "period", "FY2020"),
++        (-1, "period", "FY2025E"),
++        (-1, "period", "Q1"),
++        (-2, "value", None),
++        (-1, "value", None),
++        (-1, "unit", "CHF millions"),
++        (-1, "definition", "Cash excluded."),
++        (-1, "label", "Adjusted net debt"),
++    ],
++)
++def test_incomparable_points_withhold_a_historical_direction(side, field, changed):
++    pack = deepcopy(HISTORY_PACK)
++    pack["measure_series"][0]["points"][side][field] = changed
++    text = HANDOFF.replace("Net debt: 0 USD millions (FY2024).", "").replace(
++        "Net debt: 60.00 USD millions (Q1 2025).", ""
++    )
++    assert cp8_issues(text, pack)
++    assert cp8_issues(text.replace("Net debt rose.", ""), pack) == ()
++
++
++def test_dated_basis_can_have_a_final_stop_and_diagnoses_an_extra_or_uncited_run():
++    stopped = HANDOFF.replace("earnings_update)\n", "earnings_update).\n")
++    assert cp8_issues(stopped, HISTORY_PACK) == ()
++    after = "Basis: Cross-run trajectory (2025-03-31, full_credit_assessment)\n"
++    extra = stopped.replace(after, after + "Duplicate text.\n" + after)
++    assert "The trajectory contains more runs than the comparison pack." in cp8_issues(
++        extra, HISTORY_PACK
++    )
++    uncited = stopped.replace(after, after + "An extra paragraph.\n")
++    assert (
++        "The trajectory must cover every run in chronological order with a dated Basis."
++        in cp8_issues(uncited, HISTORY_PACK)
++    )
++    wrong = stopped.replace("2023-12-31, earnings_update).", "2024-12-31, full_credit_assessment)")
++    assert (
++        "Trajectory paragraph 2 needs Basis: Cross-run trajectory (2023-12-31, earnings_update)."
++        in cp8_issues(wrong, HISTORY_PACK)
++    )
++
++
++def test_historical_section_requires_substance_immediately_after_its_heading():
++    text = HANDOFF.replace("summary\n\n", "summary\n")
++    assert cp8_issues(text, HISTORY_PACK) == ()
++    empty = text.replace(
++        "The earliest assessment found elevated debt. Net debt: 127.50 USD millions (FY2022).\n", ""
++    )
++    assert cp8_issues(empty, HISTORY_PACK)
++
++
++def test_cross_run_basis_in_another_passage_supports_only_its_cited_observation():
++    anchor = "## Findings\n"
++    claim = "Net debt: 127.50 USD millions (FY2022).\n"
++    cite = "Basis: Cross-run trajectory (2022-12-31, lite_credit_assessment)"
++    added = f"{anchor}\n### Bottom line\n\n{claim}{cite}\n"
++    assert cp8_issues(HANDOFF.replace(anchor, added), HISTORY_PACK) == ()
++    wrong = added.replace(cite, "Basis: Cross-run trajectory (2023-12-31, earnings_update)")
++    assert cp8_issues(HANDOFF.replace(anchor, wrong), HISTORY_PACK)
++
++
++def test_trajectory_hidden_in_nonfinding_sections_is_refused():
++    hidden = HANDOFF.replace(TRAJECTORY, "") + "\n## Sources\n" + TRAJECTORY
++    assert "The cross-run trajectory belongs in Findings." in cp8_issues(hidden, HISTORY_PACK)
++
++
++def _last_two(first: dict, second: dict, label: str = "Net debt") -> tuple[str, dict]:
++    """The handoff and pack with the last two observations replaced (rows 3 and 4)."""
++    pack = deepcopy(HISTORY_PACK)
++    series = pack["measure_series"][0]
++    series["label"] = label
++    for point in series["points"]:
++        point["label"] = label
++    series["points"][2].update(first)
++    series["points"][3].update(second)
++    old, new = series["points"][2], series["points"][3]
++    text = (
++        HANDOFF.replace("Net debt", label)
++        .replace("0 USD millions (FY2024)", f"{old['value']} USD millions ({old['period']})")
++        .replace("60.00 USD millions (Q1 2025)", f"{new['value']} USD millions ({new['period']})")
++    )
++    return text, pack
++
++
++def test_a_restatement_of_one_period_supports_no_direction():
++    text, pack = _last_two(
++        {"value": "100", "period": "FY2024 / 2024-09-30"}, {"value": "60.00", "period": "FY2024"}
++    )
++    text = text.replace("Net debt rose.", "Net debt fell.")
++    assert cp8_issues(text, pack)
++    assert cp8_issues(text.replace("Net debt fell.", ""), pack) == ()
++
++
++@pytest.mark.parametrize(
++    "label",
++    [
++        "Free cash flow",
++        "FCF",
++        "EBITDA / cash interest",
++        "Total debt / EBITDA",
++        "Net debt / EBITDA",
++        "Total debt / Adjusted EBITDA",
++    ],
++)
++def test_a_flow_derived_series_supports_no_direction_across_period_spans(label):
++    text, pack = _last_two(
++        {"value": "400", "period": "FY2024"}, {"value": "100", "period": "Q1 2025"}, label
++    )
++    text = text.replace(f"{label} rose.", f"{label} fell.")
++    assert cp8_issues(text, pack)
++    assert cp8_issues(text.replace(f"{label} fell.", ""), pack) == ()
++
++
++def test_a_flow_series_supports_a_direction_across_periods_of_one_span():
++    text, pack = _last_two(
++        {"value": "400", "period": "Q1 2024"},
++        {"value": "100", "period": "Q1 2025"},
++        "Free cash flow",
++    )
++    assert cp8_issues(text.replace("Free cash flow rose.", "Free cash flow fell."), pack) == ()
++
++
++@pytest.mark.parametrize("label", ["Cash", "Undrawn committed facilities", "Gross debt"])
++def test_a_stock_series_supports_a_direction_across_period_spans(label):
++    text, pack = _last_two(
++        {"value": "0", "period": "FY2024"}, {"value": "60.00", "period": "Q1 2025"}, label
++    )
++    assert cp8_issues(text, pack) == ()
++
++
++def test_definitions_differing_only_by_page_locator_keep_the_direction():
++    pack = deepcopy(HISTORY_PACK)
++    points = pack["measure_series"][0]["points"]
++    points[2]["definition"] = "Carrying debt less cash; annual report p120."
++    points[3]["definition"] = "Carrying debt less cash; annual report p118."
++    assert cp8_issues(HANDOFF, pack) == ()
++    points[3]["definition"] = "Principal debt less cash; annual report p118."
++    assert cp8_issues(HANDOFF, pack)
++    assert cp8_issues(HANDOFF.replace("Net debt rose.", ""), pack) == ()
++
++
++def test_an_exact_copy_of_a_bold_bottom_line_first_sentence_passes():
++    pack = deepcopy(HISTORY_PACK)
++    first = "**We view leverage of 4.20x as elevated for the rating.**"
++    pack["run_history"][0]["bottom_line"] = f"{first} Refinancing risk is manageable."
++    text = HANDOFF.replace("The earliest assessment found elevated debt.", first)
++    assert cp8_issues(text, pack) == ()
++    assert cp8_issues(text.replace("4.20x", "4.30x"), pack)
++
++
++def test_the_trajectory_heading_is_counted_with_trailing_space():
++    heading = "### Cross-run trajectory & summary\n"
++    spaced = HANDOFF.replace(heading, heading.replace("\n", " \n"))
++    assert cp8_issues(spaced, HISTORY_PACK) == ()
++    hidden = HANDOFF + "\n## Sources\n### Cross-run trajectory & summary \n"
++    assert "The cross-run trajectory belongs in Findings." in cp8_issues(hidden, HISTORY_PACK)
++
++
++@pytest.mark.parametrize("label", ["Free cash flow", "Net debt / EBITDA", "EBITDA / cash interest"])
++@pytest.mark.parametrize(
++    ("earlier", "later"),
++    [
++        ("FY2024 / 2024-09-30", "2025-03-31"),  # fiscal year, then an interim date
++        ("FY2024", "2025-03-31"),
++        ("2024-03-31", "2025-03-31"),  # neither bare date states a length
++        ("2024-09-30", "FY2025 / 2025-09-30"),
++        ("9M 2024", "3M 2025"),  # one span name, two lengths
++        ("Q3 YTD 2024", "Q1 YTD 2025"),
++        ("YTD 2024", "YTD 2025"),
++    ],
++)
++def test_a_flow_series_supports_no_direction_where_lengths_are_not_known_to_match(
++    label, earlier, later
++):
++    text, pack = _last_two(
++        {"value": "400", "period": earlier}, {"value": "100", "period": later}, label
++    )
++    text = text.replace(f"{label} rose.", f"{label} fell.")
++    assert cp8_issues(text, pack)
++    assert cp8_issues(text.replace(f"{label} fell.", ""), pack) == ()
++
++
++@pytest.mark.parametrize(
++    ("earlier", "later"),
++    [
++        ("FY2024 / 2024-09-30", "FY2025 / 2025-09-30"),
++        ("FY2024", "FY2025 / 2025-09-30"),
++        ("FY2024 / 2024-09-30", "FY2025"),
++        ("H1 2024", "H1 2025"),
++    ],
++)
++def test_a_flow_series_supports_a_direction_between_periods_of_known_equal_length(earlier, later):
++    text, pack = _last_two(
++        {"value": "400", "period": earlier}, {"value": "100", "period": later}, "Free cash flow"
++    )
++    assert cp8_issues(text.replace("Free cash flow rose.", "Free cash flow fell."), pack) == ()
++
++
++def test_a_stock_series_supports_a_direction_from_a_fiscal_year_to_an_interim_date():
++    text, pack = _last_two(
++        {"value": "0", "period": "FY2024 / 2024-09-30"}, {"value": "60.00", "period": "2025-03-31"}
++    )
++    assert cp8_issues(text, pack) == ()
++
++
++@pytest.mark.parametrize(
++    ("earlier", "later", "label", "allowed"),
++    [
++        ("LTM 2024-06-30", "LTM 2024-09-30", "Free cash flow", True),
++        ("LTM 2024-06-30", "LTM 2024-09-30", "Net debt / EBITDA", True),
++        ("LTM Jun-24", "LTM Sep-24", "Free cash flow", True),
++        ("LTM Q2 2024", "LTM 2024-09-30", "Free cash flow", True),
++        ("TTM 2024-06-30", "LTM 2024-09-30", "Free cash flow", True),
++        ("9M 2024", "9M 2025", "Free cash flow", True),
++        ("H1 YTD 2024", "H1 YTD 2025", "Free cash flow", True),
++        ("YTD 2024-06-30", "YTD 2025-06-30", "Free cash flow", True),
++        ("FY2023 / 2023-12-31", "FY2024 / 2024-09-30", "Free cash flow", False),  # transition
++        ("FY2023 / 2023-12-31", "FY2024 / 2024-09-30", "Net debt", True),
++        ("2024-09-30", "Q3 2024", "Net debt", False),  # one quarter-end written twice
++    ],
++)
++def test_a_direction_follows_the_length_of_each_period_class(earlier, later, label, allowed):
++    text, pack = _last_two(
++        {"value": "400", "period": earlier}, {"value": "100", "period": later}, label
++    )
++    text = text.replace(f"{label} rose.", f"{label} fell.")
++    if allowed:
++        assert cp8_issues(text, pack) == ()
++    else:
++        assert cp8_issues(text, pack)
++        assert cp8_issues(text.replace(f"{label} fell.", ""), pack) == ()
++
++
++def _bottom_line(claim, basis="Run comparison"):
++    return HANDOFF.replace(
++        "## Findings\n", f"## Findings\n\n### Bottom line\n\n{claim}\nBasis: {basis}\n"
++    )
++
++
++@pytest.mark.parametrize(
++    "claim",
++    [
++        "Current net debt is CHF 127.50 billion.",
++        "Current net debt is -60.00 USD millions (Q1 2025).",
++        "Current net debt is 60.00 CHF millions (Q1 2025).",
++        "Current net debt is 60.00 USD billions (Q1 2025).",
++        "Current net debt is 60.00 USD millions (FY2024).",
++        "Earlier net debt is 60.00 USD millions (Q1 2025).",
++        "Current cash is 60.00 USD millions (Q1 2025).",
++        "Borrowings stood at 127.50 USD millions (FY2022).",
++    ],
++)
++def test_ordinary_basis_cannot_borrow_historical_or_untyped_measures(claim):
++    assert cp8_issues(_bottom_line(claim), HISTORY_PACK)
++
++
++@pytest.mark.parametrize(
++    "claim",
++    [
++        "Current net debt is 60.00 USD millions (Q1 2025).",
++        "Earlier net debt was 0 USD millions (FY2024).",
++        "Current cash is 250 US$m (FY2024).",
++        "Earlier cash was 300 US$m (FY2023).",
++    ],
++)
++def test_ordinary_basis_authenticates_the_typed_current_and_immediate_cell(claim):
++    assert cp8_issues(_bottom_line(claim), HISTORY_PACK) == ()
++
++
++def test_only_the_dated_paragraph_may_use_its_historical_observation():
++    claim = "Net debt: 127.50 USD millions (FY2022)."
++    old = _bottom_line(claim, "Cross-run trajectory (2022-12-31, lite_credit_assessment)")
++    assert cp8_issues(old, HISTORY_PACK) == ()
++    contaminated = old.replace(
++        "### Cross-run trajectory", f"{claim}\nBasis: Run comparison\n\n### Cross-run trajectory", 1
++    )
++    assert cp8_issues(contaminated, HISTORY_PACK)
++
++
++@pytest.mark.parametrize(
++    "replacement",
++    [
++        "Net debt was zero.",
++        "Net debt doubled.",
++        "Net debt was nil.",
++        "The balance was twice as large.",
++        (
++            "Net debt: 127.50 USD millions (FY2022). "
++            "This figure was a loss in CHF billions for FY2020."
++        ),
++    ],
++)
++def test_dated_claims_require_supported_direction_sign_currency_and_period(replacement):
++    assert cp8_issues(
++        HANDOFF.replace("Net debt: 127.50 USD millions (FY2022).", replacement), HISTORY_PACK
++    )
++
++
++def test_generic_credit_implication_and_typed_immediate_difference_are_preserved():
++    assert cp8_issues(_bottom_line("Cash fell by 50 US$m."), HISTORY_PACK) == ()
++    assert cp8_issues(_bottom_line("Cash rose by 50 US$m."), HISTORY_PACK)
++    assert cp8_issues(_bottom_line("Cash fell by 50 CHFm."), HISTORY_PACK)
++    implication = HANDOFF.replace(
++        "The earliest assessment found elevated debt.", "Creditors depended on refinancing access."
++    )
++    assert cp8_issues(implication, HISTORY_PACK) == ()
++
++
++@pytest.mark.parametrize("schema", ["cpos-changes/2", "cpos-changes/3"])
++def test_legacy_citations_preserve_the_original_pair_passage(schema):
++    legacy = REGISTERS.replace(
++        "## Findings",
++        "## Findings\n\n### Bottom line\n\nCash fell by 50 US$m.\nBasis: Run comparison",
++    )
++    assert cp8_issues(legacy, {**PACK, "schema": schema}) == ()
++
++
++def test_a_blank_before_basis_keeps_that_paragraph_but_not_a_previous_uncited_one():
++    a = "Net debt: 127.50 USD millions (FY2022)."
++    b = "Cross-run trajectory (2022-12-31, lite_credit_assessment)"
++    assert cp8_issues(_bottom_line(a + "\n", b), HISTORY_PACK) == ()
++    assert cp8_issues(_bottom_line(a + "\n\nA different conclusion.", b), HISTORY_PACK)
++
++
++def test_verbatim_source_copy_cannot_change_an_explicit_temporal_scope():
++    claim = "Current cash stood at 300 US$m (FY2023)."
++    held = {("prior", "CP-2"): f"## Findings\n\n{claim}"}
++    assert cp8_issues(
++        _bottom_line(claim, "Credit view (CP-2), earlier run"),
++        HISTORY_PACK,
++        tuple(held.values()),
++    )
++
++
++def test_register_effect_cannot_substitute_a_direction_unit_or_borrow_an_older_value():
++    forged = HANDOFF.replace("cash fell by 50 US$m", "cash fell by 50 CHF millions")
++    assert cp8_issues(forged, HISTORY_PACK)
++    wrong_scope = HANDOFF.replace("cash fell by 50 US$m", "Current net debt is CHF 127.50 billion")
++    assert cp8_issues(wrong_scope, HISTORY_PACK)
++
++
++def test_two_dated_runs_cannot_jointly_authorize_an_ambiguous_historical_figure():
++    cite = (
++        "Cross-run trajectory (2022-12-31, lite_credit_assessment); "
++        "Cross-run trajectory (2024-12-31, full_credit_assessment)"
++    )
++    assert cp8_issues(_bottom_line("Net debt: 127.50 USD millions (FY2022).", cite), HISTORY_PACK)
++
++
++QUALITATIVE = [
++    "**We view the credit as unchanged since the last review.**",
++    "The outlook remains negative.",
++    "Free cash flow stayed positive.",
++    "The issuer returned to profit.",
++    "Covenant headroom remained steady.",
++    "We view refinancing risk as lower.",
++    "Current trading is weaker and covenant headroom is lower.",
++    "On balance the outlook remains negative.",
++]
++
++
++@pytest.mark.parametrize("claim", QUALITATIVE)
++def test_a_figure_free_qualitative_sentence_is_no_numeric_claim(claim):
++    assert cp8_issues(_bottom_line(claim), HISTORY_PACK) == ()
++
++
++@pytest.mark.parametrize("claim", [*QUALITATIVE, "The credit view was unchanged."])
++def test_a_dated_paragraph_may_hold_a_figure_free_qualitative_sentence(claim):
++    text = HANDOFF.replace("The earliest assessment found elevated debt.", claim)
++    assert cp8_issues(text, HISTORY_PACK) == ()
++
++
++@pytest.mark.parametrize(
++    "claim",
++    [
++        "Borrowings were flat at 12 USD millions.",
++    ],
++)
++def test_a_qualitative_word_with_a_measure_run_or_figure_is_still_a_claim(claim):
++    assert cp8_issues(_bottom_line(claim), HISTORY_PACK)
++
++
++def _key_findings(prose, basis="Run comparison"):
++    block = f"### Key findings\n\n{prose}\nBasis: {basis}\n\n"
++    return HANDOFF.replace("### Cross-run trajectory", block + "### Cross-run trajectory")
++
++
++@pytest.mark.parametrize(
++    "prose",
++    [
++        "- **Leverage fell by 0.60x as EBITDA grew.** We view the credit as stronger.",
++        "- Current Total debt / EBITDA: 3.60x (FY2024).",
++        "**Leverage eased on higher EBITDA.** Current Total debt / EBITDA: 3.60x (FY2024).",
++        "**Current Total debt / EBITDA: 3.60x (FY2024).**",
++        "Leverage fell by 0.60x as EBITDA grew.",
++        "- Cash fell by 50 US$m.\n- Leverage fell by 0.60x, as EBITDA grew.",
++    ],
++)
++def test_ordinary_key_findings_forms_pass(prose):
++    assert cp8_issues(_key_findings(prose), HISTORY_PACK) == ()
++
++
++def test_a_register_effect_may_give_a_reason_after_a_pack_difference():
++    text = HANDOFF.replace(
++        "| New period | Leverage fell by 0.60x. |",
++        "| New period | Leverage fell by 0.60x as EBITDA grew. |",
++    )
++    assert text != HANDOFF
++    assert cp8_issues(text, HISTORY_PACK) == ()
++
++
++@pytest.mark.parametrize(
++    "sentence",
++    [
++        "Leverage fell by 0.70x as EBITDA grew.",
++        "Leverage rose by 0.60x as EBITDA grew.",
++        "Net debt rose by 60.00 USD millions as borrowing grew.",
++        "Leverage fell by 0.60x to 3.10x.",
++        "Leverage fell by 0.60x as EBITDA grew by 25%.",
++        "Current Total debt / EBITDA: 3.10x (FY2024).",
++    ],
++)
++@pytest.mark.parametrize("form", ["{}", "- {}", "- **{}**"])
++def test_a_continuation_or_marker_does_not_carry_an_unrecorded_claim(sentence, form):
++    assert cp8_issues(_key_findings(form.format(sentence)), HISTORY_PACK)
++
++
++@pytest.mark.parametrize(
++    "effect",
++    [
++        "Leverage fell by 0.70x as EBITDA grew.",
++        "Leverage fell by 0.60x as EBITDA reached 812.",
++    ],
++)
++def test_a_register_effect_checks_every_figure_after_the_difference(effect):
++    text = HANDOFF.replace("| Leverage fell by 0.60x. |", f"| {effect} |")
++    assert text != HANDOFF
++    assert cp8_issues(text, HISTORY_PACK)
++
++
++def _held_issues(claim, basis, sources, base=HANDOFF):
++    block = f"### Key findings\n\n{claim}\nBasis: {basis}\n\n"
++    text = base.replace("### Cross-run trajectory", block + "### Cross-run trajectory", 1)
++    return cp8_issues(text, HISTORY_PACK, tuple(sources.values()))
++
++
++@pytest.mark.parametrize(
++    ("claim", "withheld"),
++    [
++        ("Cash fell by 50 US$m over the year.", True),
++        ("Leverage fell by 0.90x over the year.", False),
++    ],
++)
++def test_a_copied_sentence_stays_under_the_passage_checks(claim, withheld):
++    base = HANDOFF
++    if withheld:
++        base = HANDOFF.replace(
++            "| Same definition: cash fell by 50 US$m. |",
++            "| Not comparable: the definition changed. |",
++        )
++        assert base != HANDOFF
++    sources = {("current", "CP-2"): f"## Findings\n\n{claim}\n"}
++    assert _held_issues(claim, "Credit view (CP-2)", sources, base)
++
++
++@pytest.mark.parametrize(
++    "claim",
++    [
++        "Current leverage rose.",
++        "Leverage was unchanged.",
++        "Current Total debt/EBITDA rose.",
++        "Coverage rose.",
++        "- **Cash rose.**",
++    ],
++)
++def test_a_figure_free_direction_beside_a_pack_measure_must_match(claim):
++    assert cp8_issues(_key_findings(claim), HISTORY_PACK)
++
++
++@pytest.mark.parametrize(
++    "claim",
++    [
++        "Total debt / EBITDA fell.",
++        "Total debt/EBITDA fell.",
++        "Current leverage fell.",
++        "Cash fell.",
++        "- **Cash fell.**",
++        "Leverage eased on higher EBITDA.",
++    ],
++)
++def test_a_figure_free_direction_matching_a_printable_difference_passes(claim):
++    assert cp8_issues(_key_findings(claim), HISTORY_PACK) == ()
++
++
++def test_a_withheld_difference_supports_no_figure_free_direction():
++    text = _key_findings("Cash fell.").replace(
++        "| Same definition: cash fell by 50 US$m. |", "| Not comparable: the definition changed. |"
++    )
++    assert cp8_issues(text, HISTORY_PACK)
++
++
++def test_a_dated_paragraph_refuses_an_unobserved_measure_direction():
++    old = "The earliest assessment found elevated debt."
++    assert cp8_issues(HANDOFF.replace(old, old + " Leverage rose."), HISTORY_PACK)
++
++
++@pytest.mark.parametrize(
++    "claim", ["Net debt remained the main concern.", "Leverage drove the view."]
++)
++def test_a_dated_paragraph_may_name_a_series_without_claiming_about_it(claim):
++    text = HANDOFF.replace("The earliest assessment found elevated debt.", claim)
++    assert cp8_issues(text, HISTORY_PACK) == ()
++
++
++@pytest.mark.parametrize("claim", ["Net debt: elevated.", "Net debt stayed flat."])
++def test_a_dated_series_label_form_or_movement_is_still_a_claim(claim):
++    text = HANDOFF.replace("The earliest assessment found elevated debt.", claim)
++    assert cp8_issues(text, HISTORY_PACK)
++
++
++PAIR = {
++    ("prior", "CP-2"): "## Findings\n\nDisposals raised 811.40 GBP millions.\n",
++    ("current", "CP-2"): "## Findings\n\nDisposals raised 412.70 GBP millions.\n",
++}
++BOTH_RUNS = "Credit view (CP-2); Credit view (CP-2), earlier run"
++
++
++@pytest.mark.parametrize(
++    ("claim", "basis"),
++    [
++        ("Disposals raised 412.70 GBP millions.", "Credit view (CP-2); Run comparison"),
++        ("Current disposals raised 412.70 GBP millions.", BOTH_RUNS),
++        ("Earlier disposals raised 811.40 GBP millions.", BOTH_RUNS),
++    ],
++)
++def test_a_copy_bound_to_its_run_passes(claim, basis):
++    assert _held_issues(claim, basis, PAIR) == ()
++
++
++@pytest.mark.parametrize(
++    ("source", "claim"),
++    [
++        ("**Net debt / EBITDA is 4.88x.**", "Net debt / EBITDA is 4.88x."),
++        ("Net debt / EBITDA is 4.88x.", "**Net debt / EBITDA is 4.88x.**"),
++    ],
++)
++def test_bold_marks_do_not_break_a_copy(source, claim):
++    sources = {("current", "CP-2"): f"## Findings\n\n{source}\n"}
++    assert _held_issues(claim, "Credit view (CP-2)", sources) == ()
++
++
++HELD = {
++    ("prior", "CP-2"): "## Findings\n\nNet debt / EBITDA is 5.17x.\n",
++    ("current", "CP-2"): (
++        "## Findings\n\n**Net debt / EBITDA is 4.88x.**\n\n"
++        "The maintenance covenant is 3.5x and the incurrence test is 5.0x; headroom is 1.5x.\n"
++    ),
++}
++
++
++@pytest.mark.parametrize(
++    "prose",
++    [
++        "Leverage fell by 0.60x as EBITDA grew.",
++        "Leverage fell.",
++        "Leverage fell as EBITDA grew.",
++        "Leverage fell on stronger EBITDA.",
++        "Leverage declined.",
++        "Leverage is lower than in the earlier run.",
++        "Current leverage is lower.",
++        "Leverage remains elevated despite higher EBITDA.",
++        "Liquidity remains adequate, although cash fell.",
++        "Cash fell by 50 US$m.",
++        "Leverage eased on higher EBITDA.",
++        "Leverage eased on lower debt.",
++        "Leverage eased as debt was reduced.",
++        "Leverage remains the main constraint, and refinancing risk is higher.",
++        "Coverage remains thin and a downgrade would follow a loss of market access.",
++        "A rise in leverage would change the view.",
++        "Leverage could rise if EBITDA falls.",
++        "The pack shows no change in coverage.",
++        "Refinancing risk is lower now that the 2026 notes are repaid.",
++        "- **Leverage fell by 0.60x as EBITDA grew.** We view the credit as stronger.",
++        "- Current Total debt / EBITDA: 3.60x (FY2024).",
++        "- **Leverage eased on higher EBITDA.** Current Total debt / EBITDA: 3.60x (FY2024).",
++        "**Current Total debt / EBITDA: 3.60x (FY2024).**",
++        "Current Total debt/EBITDA: 3.60x (FY2024).",
++        "- Cash fell by 50 US$m.\n- Leverage fell by 0.60x, as EBITDA grew.",
++        "Current net debt is 60.00 USD millions (Q1 2025).",
++        "Earlier net debt was 0 USD millions (FY2024).",
++        "Current cash is 250 US$m (FY2024).",
++        "Earlier cash was 300 US$m (FY2023).",
++        "Current leverage is 3.60x.",
++        "Current cash is 250 US$m.",
++        "Leverage fell from 4.20x to 3.60x.",
++        "Leverage fell by 0.60x to 3.60x.",
++        "Leverage fell by 0.60x and cash fell by 50 US$m.",
++        "Cash was 300 US$m a year earlier and is 250 US$m now.",
++        "Leverage is 0.60x lower than in the earlier run.",
++        "Net debt rose to 60.00 USD millions.",
++        "Current cash is 250 US$m, down from 300 US$m.",
++        "Leverage was 4.20x in FY2023.",
++    ],
++)
++def test_ordinary_prose_that_contradicts_no_pack_figure_passes(prose):
++    assert cp8_issues(_key_findings(prose), HISTORY_PACK) == ()
++
++
++@pytest.mark.parametrize(
++    "prose",
++    [
++        "We would revise the view if leverage rose above 5.0x.",
++        "Leverage is 3.60x, above the 3.5x covenant.",
++        "Leverage is 1.5x above the covenant.",
++    ],
++)
++def test_ordinary_prose_may_print_a_figure_a_sent_handoff_holds(prose):
++    text = _key_findings(prose, "Credit view (CP-2)")
++    assert cp8_issues(text, HISTORY_PACK, tuple(HELD.values())) == ()
++
++
++@pytest.mark.parametrize(
++    "prose",
++    [
++        "- Leverage fell by 0.60x\n- Current cash is 300 US$m",
++        "1. Leverage fell by 0.60x\n2. Current cash is 300 US$m",
++        "1) Leverage fell by 0.60x\n2) Cash rose",
++        "- Leverage fell by 0.60x\n- Cash rose",
++        "The main changes:\n- Current cash is 300 US$m.",
++        "- Leverage fell by 0.60x\n- Current cash is\n  300 US$m",
++    ],
++)
++def test_each_list_item_is_checked_on_its_own(prose):
++    assert cp8_issues(_key_findings(prose), HISTORY_PACK)
++
++
++@pytest.mark.parametrize(
++    "prose",
++    [
++        "- Leverage fell by 0.60x\n- Current cash is 250 US$m (FY2024)",
++        "- Leverage fell by 0.60x\n- Cash fell",
++        "1. Leverage fell by 0.60x\n2. Current cash is 250 US$m",
++        "The main changes:\n- Current cash is 250 US$m.",
++        "- Current cash is\n  250 US$m (FY2024)",
++        "- We note that\n  cash rose",
++    ],
++)
++def test_correct_list_items_and_wrapped_lines_pass(prose):
++    assert cp8_issues(_key_findings(prose), HISTORY_PACK) == ()
++
++
++@pytest.mark.parametrize(
++    "prose",
++    [
++        "Current cash is US$ 300m.",
++        "Current cash is US$ 250m (FY2023).",
++        "Current cash is US$ 250bn.",
++        "Current cash is US$ 250.",
++        "Current cash is CHF 250m.",
++        "Current cash is €250 million.",
++        "Current cash is US$ -250m.",
++        "Current cash is (US$ 250m).",
++        "Current leverage is US$ 3.60m.",
++        "Current net debt is USD -60.00 million (Q1 2025).",
++        "Cash fell by CHF 50m.",
++        "Cash rose by US$ 50m.",
++    ],
++)
++def test_a_wrong_currency_first_figure_is_refused(prose):
++    assert cp8_issues(_key_findings(prose), HISTORY_PACK)
++
++
++@pytest.mark.parametrize(
++    "prose",
++    [
++        "Current cash is US$ 250m (FY2024).",
++        "Current cash is US$250 million.",
++        "Current cash is $250m.",
++        "Earlier cash was US$ 300mn (FY2023).",
++        "Current net debt is USD 60.00 million (Q1 2025).",
++        "Cash fell by US$ 50m.",
++        "Cash fell by US$50 million as EBITDA grew.",
++    ],
++)
++def test_a_correct_currency_first_figure_passes(prose):
++    assert cp8_issues(_key_findings(prose), HISTORY_PACK) == ()
++
++
++@pytest.mark.parametrize(
++    "sentence",
++    [
++        "Millions of customers depend on the network.",
++        "Billions of events are processed each day.",
++        "The percent sign is not used in the filing.",
++    ],
++)
++def test_a_bare_amount_word_in_a_dated_paragraph_is_not_a_figure(sentence: str) -> None:
++    from deploy_workflow.changes_check import _metric_claim
++
++    assert not _metric_claim(sentence, {"leverage"})
++
++
++@pytest.mark.parametrize(
++    "sentence",
++    [
++        "Revenue was two million higher.",
++        "Debt reached USD 3 billion.",
++        "Margin was 5 percent.",
++        "Cash was $3.5 billion.",
++        "Debt was a billion.",
++        "Debt was 2-million.",
++        "Leverage doubled.",
++        "Cash was twice the 2024 level.",
++        "Leverage fell to zero.",
++    ],
++)
++def test_an_amount_stated_as_a_figure_in_a_dated_paragraph_is_still_refused(
++    sentence: str,
++) -> None:
++    from deploy_workflow.changes_check import _metric_claim
++
++    assert _metric_claim(sentence, {"leverage"})
++
++
++_LEAD_DOC = (
++    "# CP-8\n\n## Findings\n\n### Bottom line\n\nLead: The view holds\nThe view holds.\n\n"
++    "### Cross-run trajectory & summary\n\nThe credit view holds.\n"
++    "Basis: Cross-run trajectory (2024-12-31, full_credit_assessment)\n\n"
++    "### Key findings\n\nThe comparison lists what moved.\n"
++)
++
++
++def test_the_lead_rule_skips_the_dated_trajectory_but_not_other_sections() -> None:
++    from deploy_workflow.prose_checks import lead_issues
++
++    issues = lead_issues("CP-8", _LEAD_DOC)
++    assert len(issues) == 1 and "`Key findings`" in issues[0]
++
++
++def test_a_lowercase_word_before_a_unit_word_is_not_a_currency() -> None:
++    from deploy_workflow.changes_check import _metric_claim
++
++    assert not _metric_claim("The millions of users and the billions of events.", {"leverage"})
++    assert _metric_claim("Cash was CHF billions.", {"leverage"})
++
++
++_DATED = "The earnings update provided no debt observation."
++
++
++@pytest.mark.parametrize(
++    "claim",
++    [
++        "The issuer carried hundreds of millions of debt.",
++        "The issuer carried tens of billions of debt.",
++        "The issuer ran a multi-billion programme.",
++        "Margins moved by a double-digit percent.",
++        "Margins moved by a single-digit percent.",
++        "Capex ran to many millions.",
++        "The issuer carried two billion of debt.",
++        "The issuer ran a billion-dollar programme.",
++        "Debt stood at USD billions.",
++    ],
++)
++def test_a_worded_figure_in_a_dated_paragraph_is_refused(claim):
++    assert cp8_issues(HANDOFF.replace(_DATED, f"{_DATED} {claim}"), HISTORY_PACK)
++
++
++@pytest.mark.parametrize(
++    "prose",
++    [
++        "Millions of customers depend on the network.",
++        "Billions of events were processed.",
++        "The percent sign is not used.",
++    ],
++)
++def test_worded_unit_prose_without_a_figure_is_accepted(prose):
++    assert cp8_issues(HANDOFF.replace(_DATED, f"{_DATED} {prose}"), HISTORY_PACK) == ()
++
++
++@pytest.mark.parametrize("lead", ["Debt was elevated", "Net debt 127.50 USD millions (FY2022)"])
++def test_a_lead_line_leading_a_dated_paragraph_is_not_a_claim(lead):
++    first = "The earliest assessment found elevated debt."
++    assert first in HANDOFF
++    assert cp8_issues(HANDOFF.replace(first, f"Lead: {lead}\n{first}", 1), HISTORY_PACK) == ()
++
++
++@pytest.mark.parametrize("lead", ["Net debt was 999 USD millions", "Net debt fell sharply"])
++def test_a_wrong_lead_line_in_a_dated_paragraph_is_refused(lead):
++    first = "The earliest assessment found elevated debt."
++    assert cp8_issues(HANDOFF.replace(first, f"Lead: {lead}\n{first}", 1), HISTORY_PACK)
+diff --git a/tests/test_cp8_history_launch_publish.py b/tests/test_cp8_history_launch_publish.py
+new file mode 100644
+index 00000000..c10c8884
+--- /dev/null
++++ b/tests/test_cp8_history_launch_publish.py
+@@ -0,0 +1,458 @@
++"""Frozen end-to-end answer key for PR 4 (CP-8 history in the launcher). The PR 4 writer does not
++edit or weaken it.
++
++Source of every expected value: docs/rulings/2026-11-30-cp8-history.md, applied by hand to the
++fixtures below. The publication shape (`prior_runs[i]["snapshot"]`) is the one main's publisher
++(`changes_publication`) already reads. Synthetic: `make_run` folders and a canned provider; no
++provider or network call. It proves launcher wiring, not analytical quality.
++"""
++
++import hashlib
++import json
++import re
++from decimal import Decimal
++from pathlib import Path
++
++import pytest
++from canned_r07_tables import current_answer
++from library_fixtures import make_custom_run, make_run
++from test_cpos_launch import (
++    AS_OF,
++    ISSUER,
++    PATHWAY_MODULES,
++    ROOT,
++    RULING,
++    context_file,
++    covenant_answer,
++    issuer_folder,
++    prepare_routes,
++    provider,
++)
++
++from deploy_workflow import library_index, update_library
++from deploy_workflow.model.adapter import AdapterReply
++from deploy_workflow.model.copilot_adapter import CopilotAdapter
++from deploy_workflow.model.turn import ToolCall, Turn, Usage
++from deploy_workflow.owners.cpos_launch import main, prepare
++
++HEADING = "Cross-run trajectory & summary"
++CUSTOM_CONFIG = "copilot-sol-medium"
++CUSTOM_RULING = ROOT / "docs/rulings/2026-11-16-tdg-subset-copilot-sol.md"
++
++SNAPSHOT_MODULES = PATHWAY_MODULES["credit_snapshot"]
++
++
++def sha(raw: bytes) -> str:
++    return hashlib.sha256(raw).hexdigest()
++
++
++# PRIOR_TABLES, LIMITATION_LINE and cp8_answer are copied from tests/test_changes.py at 418039eac
++# so that an edit to those helpers cannot change this key.
++PRIOR_TABLES = (
++    "\n### Chart data: leverage\n\n"
++    "| Period | Total debt / EBITDA | Net debt / EBITDA | Reporting unit | Basis and limitation |\n"
++    "| --- | --- | --- | --- | --- |\n| FY2023 | 4.20 | 3.85 | x | Synthetic. |\n\n"
++    "### Chart data: liquidity\n\n"
++    "| Period | Cash | Undrawn committed facilities | Reporting unit | Basis and limitation |\n"
++    "| --- | --- | --- | --- | --- |\n| FY2023 | 300 | 450 | US$m | Earlier basis. |\n"
++)
++# Inputs only, to main's two-line limitation form and current_answer (docs/rulings/
++# 2026-12-01-cp8-trajectory-lead-exemption.md, coordinator approval 2026-12-01); outcomes unchanged.
++LIMITATION_LINE = re.compile(r"^(?:- |  )(Synthetic data only in the .*)$", re.MULTILINE)
++
++
++def cp8_answer(context: dict) -> str:
++    """CP-8's answer to the pair of runs below, hand-written. The ledger rows are read off the
++    handoffs CP-OS supplied (every current limitation is new; the earlier one is not stated)."""
++    modules = list(context["handoffs"])
++    lines = ["# CP-8", "", "## Request", f"{ISSUER} as of {AS_OF}.", "", "## Sources", ""]
++    lines += [f"- {n} {h}" for n, h in context["sources"].items()]
++    lines += [f"- {n} {h['sha256']}" for n, h in context["handoffs"].items()]
++    lines += [
++        "",
++        "## Findings",
++        "",
++        "### Bottom line",
++        "",
++        (
++            "Credit metrics improved since the earlier run, which eases creditor exposure, "
++            "and the change is the issuer's, not the analysis'."
++        ),
++        "",
++        "### Key findings",
++        "",
++        "Leverage fell from 4.20x to 2.80x because a new period was reported.",
++        "",
++        "### Contrary evidence and what would change the view",
++        "",
++        "Nothing in the comparison contradicts the view; a weaker cash position would.",
++        "",
++        "### Limitations",
++        "",
++        "- The earlier run was in the earlier format, so wording differences are not compared.",
++        "",
++        "### What changed: the issuer",
++        "",
++        "| Measure or fact | Earlier | Current | Cause | Effect on the credit view |",
++        "| --- | --- | --- | --- | --- |",
++        (
++            "| Total debt / EBITDA | 4.20x (FY2023) | 2.80x (FY2024) | New period "
++            "| Leverage fell by 1.40x. |"
++        ),
++        (
++            "| Net debt / EBITDA | 3.85x (FY2023) | 2.25x (FY2024) | New period "
++            "| Net leverage fell by 1.60x. |"
++        ),
++        (
++            "| Cash | 300 US$m (FY2023) | 275 US$m (FY2024) | Unresolved "
++            "| Not comparable: definition differs. |"
++        ),
++        (
++            "| Undrawn committed facilities | 450 US$m (FY2023) | 400 US$m (FY2024) | Unresolved "
++            "| Not comparable: the facility definitions differ. |"
++        ),
++        (
++            "| EBITDA / cash interest | Not stated | 4.00x (FY2024) | New source "
++            "| Not comparable: the earlier run does not state it. |"
++        ),
++        (
++            "| Gross debt | Not stated | 1400 US$m (FY2024) | New source "
++            "| Not comparable: the earlier run does not state it. |"
++        ),
++        (
++            "| Net debt | Not stated | 1125 US$m (FY2024) | New source "
++            "| Not comparable: the earlier run does not state it. |"
++        ),
++        "",
++        "### What changed: the analysis",
++        "",
++        "| Module | Status | Cause | Why |",
++        "| --- | --- | --- | --- |",
++    ]
++    for module in modules:
++        old = module in ("CP-0", "CP-1")
++        lines.append(
++            f"| Module ({module}) | {'Unchanged' if old else 'New'} | "
++            f"{'Presentation' if old else 'Method change'} | "
++            f"{'Only the format differs.' if old else 'The earlier run did not include it.'} |"
++        )
++    lines += [
++        "",
++        "### Limitations ledger",
++        "",
++        "| Earlier ref | Current ref | Limitation | Status | What closed it |",
++        "| --- | --- | --- | --- | --- |",
++        # The earlier run's CP-0 and CP-1 each stated "Synthetic fixture only." (E1, E2).
++        "| E1, E2 | — | Synthetic fixture only. | No longer stated | — |",
++    ]
++    number = 0  # C1, C2 ...: module order, then order in the handoff
++    for module in modules:
++        for text in LIMITATION_LINE.findall(context["handoffs"][module]["markdown"]):
++            number += 1
++            lines.append(f"| — | C{number} | {text} | New | — |")
++    lines += [
++        "",
++        "## Calculations",
++        "",
++        "None.",
++        "",
++        "## Gaps",
++        "",
++        "None.",
++        "",
++        "## Next module",
++        "",
++        "None.",
++        "",
++    ]
++    return "\n".join(lines)
++
++
++def across_pathways(text: str) -> str:
++    """The earlier run (CP-0, CP-1) is of another pathway, so a module that ran once has the
++    cause `Unresolved` (CP-8 prompt on this tree: differences of pathway scope)."""
++    changed = text.replace("| New | Method change |", "| New | Unresolved |")
++    assert changed != text
++    return changed
++
++
++# Hand-written. FY2022 figures differ from PRIOR_TABLES (4.20 / 3.85 / 300 / 450). Cash is a
++# genuine zero; the undrawn facilities are missing.
++OLDEST_TABLES = (
++    "\n### Chart data: leverage\n\n"
++    "| Period | Total debt / EBITDA | Net debt / EBITDA | Reporting unit | Basis and limitation |\n"
++    "| --- | --- | --- | --- | --- |\n| FY2022 | 5.10 | 4.70 | x | Synthetic. |\n\n"
++    "### Chart data: liquidity\n\n"
++    "| Period | Cash | Undrawn committed facilities | Reporting unit | Basis and limitation |\n"
++    "| --- | --- | --- | --- | --- |\n"
++    "| FY2022 | 0 | Not supplied: not disclosed | US$m | Earlier basis. |\n"
++)
++
++
++def with_trajectory(text: str, rows: list[tuple[str, str]]) -> str:
++    """One paragraph per run, in order, with no figure, each under the ruling's dated scope."""
++    block = [f"### {HEADING}", ""]
++    for as_of, pathway in rows:
++        block += [
++            "The assessment set out its credit view within the scope of its pathway.",
++            f"Basis: Cross-run trajectory ({as_of}, {pathway})",
++            "",
++        ]
++    marker = "### What changed: the issuer"
++    assert marker in text
++    return text.replace(marker, "\n".join(block) + "\n" + marker, 1)
++
++
++def canned(base, cp8, rows, longitudinal=lambda text: text):
++    """A model that writes the longitudinal answer only when CP-8's instructions ask for it."""
++
++    def respond(context, systems=None):
++        if context["module_id"] != "CP-8":
++            return base(context)
++        text = cp8(context)
++        asked = HEADING in (provider.systems if systems is None else systems)["CP-8"]
++        return with_trajectory(longitudinal(text), rows) if asked else text
++
++    return respond
++
++
++def delivered_handoffs(run_dir: Path) -> dict[str, bytes]:
++    (delivery,) = (run_dir / "deliveries").iterdir()
++    return {p.stem: p.read_bytes() for p in delivery.glob("CP-*.md")}
++
++
++def result(out: Path) -> tuple[dict, dict]:
++    """(workflow.json, delivered changes.json) of a finished run."""
++    workflow = json.loads((out / "workflow.json").read_bytes())
++    (receipt,) = (out / "deliveries").glob("*/delivery.json")
++    assert (receipt.parent / "CP-8.md").is_file(), "CP-8 was not delivered"
++    return workflow, json.loads((receipt.parent / "changes.json").read_bytes())
++
++
++def assert_history(workspace: Path, out: Path, priors: list[str], dates: list[tuple[str, str]]):
++    """`priors`: the admitted run folders, oldest first; `dates`: (as_of, pathway) of every row."""
++    workflow, pack = result(out)
++    assert pack["schema"] == "cpos-changes/4"
++    history = pack["run_history"]
++    assert [r["run"] for r in history[:-1]] == priors
++    assert history[-1]["run"] in ("cur", workflow["run"]["run_id"])
++    assert [(r["as_of"], r["pathway"]) for r in history] == dates
++    assert pack["overflow_count"] == 0
++    assert pack["prior"]["run"] == priors[-1]  # the immediate comparison
++    pins = workflow.get("prior_runs")
++    assert isinstance(pins, list) and len(pins) == len(priors), pins
++    assert [p["snapshot"]["summary"]["run"] for p in pins] == priors
++    # Source hashes are pinned: each admitted run's own delivered handoffs.
++    for folder, pin in zip(priors, pins, strict=True):
++        held = json.dumps(pin)
++        for module, raw in delivered_handoffs(workspace / "runs" / folder).items():
++            if module != "CP-8":
++                assert sha(raw) in held, f"{folder}: {module} is not pinned"
++    # Raw handoffs are retained and sent for the immediate prior only.
++    immediate = delivered_handoffs(workspace / "runs" / priors[-1])
++    copies = {n: s for n, s in workflow["sources"].items() if n.startswith("prior/")}
++    assert {n: s["sha256"] for n, s in copies.items()} == {
++        f"prior/{m}.md": sha(raw) for m, raw in immediate.items() if m != "CP-8"
++    }
++    (request,) = (out / "requests/CP-8").glob("*/1.request.json")
++    sent = json.loads(request.read_bytes())["sources"]
++    assert {n for n in sent if n.startswith("prior/")} == set(copies)
++    # The publisher accepts exactly what was delivered.
++    library = library_index.build_library(workspace, workspace / "library")
++    listed = {r["id"]: r for r in library.runs}
++    assert "cur" in listed, library.excluded
++    published, problem = update_library.pack_of(workspace, listed["cur"], library.deliveries["cur"])
++    assert problem is None
++    assert published == pack
++    return pack
++
++
++def snapshot_workspace(tmp_path: Path, *, matching: str):
++    """Two eligible earlier runs, folder names in reverse of as-of order, plus two runs the ruling
++    excludes. `matching` holds PRIOR_TABLES, the figures `cp8_answer` compares with."""
++    workspace = tmp_path / "ws"
++    for folder, as_of, pathway in (
++        ("z-older", "2024-09-30", "earnings_update"),  # another preset pathway is eligible
++        ("a-newer", "2024-12-31", "credit_snapshot"),
++    ):
++        make_run(
++            workspace,
++            folder,
++            as_of=as_of,
++            pathway=pathway,
++            cp1_extra=PRIOR_TABLES if folder == matching else OLDEST_TABLES,
++        )
++    make_run(workspace, "after-as-of", as_of="2025-06-30")  # past the current as-of date
++    make_custom_run(workspace, "custom-one", ("CP-0", "CP-1"), as_of="2024-11-30")
++    context = context_file(tmp_path, "credit_snapshot")
++    folder = issuer_folder(tmp_path)
++    routes = prepare_routes(tmp_path, "sol-medium", modules=None)
++    out = workspace / "runs/cur"
++    argv = [
++        *("--context", str(context), "--sources", str(folder)),
++        *("--config", "sol-medium", "--cap", "15", "--out", str(out), "--no-library"),
++    ]
++    return workspace, out, argv, routes
++
++
++LIVE = ["--live", "--ruling", str(RULING)]
++
++
++@pytest.mark.usefixtures("provider")
++def test_two_eligible_earlier_runs_are_pinned_compared_and_published(tmp_path):
++    workspace, out, argv, routes = snapshot_workspace(tmp_path, matching="a-newer")
++    dates = [
++        ("2024-09-30", "earnings_update"),
++        ("2024-12-31", "credit_snapshot"),
++        (AS_OF, "credit_snapshot"),
++    ]
++    provider.answer = canned(lambda c: covenant_answer(c, routes), cp8_answer, dates)
++    assert main([*argv, *LIVE]) == 0
++    assert tuple(c[0] for c in provider.calls) == (*SNAPSHOT_MODULES, "CP-8")
++    pack = assert_history(workspace, out, ["z-older", "a-newer"], dates)
++    series = {s["key"]: [p["value"] for p in s["points"]] for s in pack["measure_series"]}
++    # By hand from OLDEST_TABLES, PRIOR_TABLES and the current run's chart tables (FY2024).
++    assert series["leverage"] == ["5.10", "4.20", "2.80"]
++    assert series["net_leverage"] == ["4.70", "3.85", "2.25"]
++    assert series["cash"] == ["0", "300", "275"]  # a genuine zero stays zero
++    assert series["undrawn"] == [None, "450", "400"]  # missing stays missing
++
++
++@pytest.mark.usefixtures("provider")
++def test_a_named_prior_folder_pins_only_that_run(tmp_path):
++    # "z-older" is not the run a search would take as the immediate prior.
++    workspace, out, argv, routes = snapshot_workspace(tmp_path, matching="z-older")
++    dates = [("2024-09-30", "earnings_update"), (AS_OF, "credit_snapshot")]
++    provider.answer = canned(
++        lambda c: covenant_answer(c, routes), cp8_answer, dates, longitudinal=across_pathways
++    )
++    assert main([*argv, "--prior", "z-older", *LIVE]) == 0
++    assert_history(workspace, out, ["z-older"], dates)
++
++
++@pytest.mark.usefixtures("provider")
++def test_prior_none_produces_no_cp8_although_history_is_eligible(tmp_path):
++    workspace, out, argv, routes = snapshot_workspace(tmp_path, matching="a-newer")
++    # Control, offline: without the flag this workspace pins both runs. Without it "no CP-8"
++    # could pass only because nothing was eligible.
++    control = workspace / "runs/control"
++    at = argv.index("--out")
++    assert main([*argv[:at], "--out", str(control), "--no-library"]) == 0
++    planned = json.loads((control / "workflow.json").read_bytes())
++    assert len(planned.get("prior_runs") or []) == 2, "control: history is not pinned"
++    assert provider.calls == []
++
++    provider.answer = lambda c: covenant_answer(c, routes)
++    assert main([*argv, "--prior", "none", *LIVE]) == 0
++    assert tuple(c[0] for c in provider.calls) == SNAPSHOT_MODULES
++    workflow = json.loads((out / "workflow.json").read_bytes())
++    assert not workflow.get("prior_runs")
++    assert "CP-8" not in workflow["run"]["requested_modules"]
++    assert not [n for n in workflow["sources"] if n.startswith("prior/")]
++    (receipt,) = (out / "deliveries").glob("*/delivery.json")
++    assert not (receipt.parent / "CP-8.md").exists()
++    assert not (receipt.parent / "changes.json").exists()
++
++
++# What the registry completes the chosen CP-2 to (hand-written, as in test_changes).
++CUSTOM = ("CP-0", "CP-1", "CP-1A", "CP-2")
++
++
++def custom_cp8(context: dict) -> str:
++    """`cp8_answer` for a pair of custom runs with the same modules: no module is new, and the
++    four earlier new-format handoffs each state the limitation "Synthetic." (E1 to E4)."""
++    lines = []
++    for line in cp8_answer(context).split("\n"):
++        if line.startswith("| Module ("):
++            name = line.split("|")[1].strip()
++            line = f"| {name} | Unchanged | None | No material change. |"
++        elif line.startswith("| E1, E2 |"):
++            line = "| E1, E2, E3, E4 | — | Synthetic. | No longer stated | — |"
++        elif line.startswith("- The earlier run was in the earlier format"):
++            line = "- Lead: Synthetic data only\n  Synthetic data only."
++        elif line in LEADS:
++            lines.append(LEADS[line])
++        lines.append(line)
++    return "\n".join(lines)
++
++
++# Inputs only, updated to main's Lead rule on 2026-12-01 (coordinator ruling, see
++# docs/rulings/2026-12-01-cp8-trajectory-lead-exemption.md): a `Lead:` line before each prose
++# paragraph of the custom run's CP-8 answer. No expected value changes.
++LEADS = {
++    (
++        "Credit metrics improved since the earlier run, which eases creditor exposure, "
++        "and the change is the issuer's, not the analysis'."
++    ): "Lead: Credit metrics improved since the earlier run",
++    "Leverage fell from 4.20x to 2.80x because a new period was reported.": (
++        "Lead: Leverage fell from 4.20x to 2.80x"
++    ),
++    "Nothing in the comparison contradicts the view; a weaker cash position would.": (
++        "Lead: Nothing contradicts the view"
++    ),
++}
++
++
++def canned_copilot(monkeypatch, respond) -> list[str]:
++    """A custom selection is offered on the GPT Copilot configs only. The real launcher route runs;
++    only `CopilotAdapter.complete` is replaced, as in test_run_fault_resume. The token is not a
++    credential and nothing is sent."""
++    monkeypatch.setenv("COPILOT_GITHUB_TOKEN", "not-a-real-key")
++    monkeypatch.setenv("COPILOT_CLI_PATH", __file__)
++    calls: list[str] = []
++
++    def complete(adapter, request, **_):
++        context = json.loads(request.messages[1].text)
++        calls.append(context["module_id"])
++        systems = {context["module_id"]: request.messages[0].text}
++        usage = Usage(
++            input_tokens=10,
++            cached_read_tokens=0,
++            cache_write_tokens=0,
++            output_tokens=5,
++            reasoning_tokens=0,
++        )
++        call = ToolCall(str(len(calls)), "write_handoff", {"markdown": respond(context, systems)})
++        billed = Decimal("0.001")
++        turn = Turn("", (call,), usage, "tool_use", adapter._model.model, "fake", 200, billed)
++        return AdapterReply(
++            "ok", turn, None, 200, None, None, 1, 2, usage, billed_usd=turn.billed_usd
++        )
++
++    monkeypatch.setattr(CopilotAdapter, "complete", complete)
++    return calls
++
++
++def test_a_custom_run_takes_only_earlier_custom_runs_of_the_same_completed_modules(
++    tmp_path, monkeypatch
++):
++    workspace = tmp_path / "ws"
++    make_custom_run(workspace, "z-older", CUSTOM, as_of="2024-09-30", cp1_extra=OLDEST_TABLES)
++    make_custom_run(workspace, "a-newer", CUSTOM, as_of="2024-12-31", cp1_extra=PRIOR_TABLES)
++    make_custom_run(workspace, "fewer", ("CP-0", "CP-1"), as_of="2024-10-31")
++    make_custom_run(workspace, "more", (*CUSTOM, "CP-4"), as_of="2024-11-15")
++    make_run(workspace, "preset", as_of="2024-11-30", modules=CUSTOM)
++    context = context_file(tmp_path, "custom")
++    folder = issuer_folder(tmp_path)
++    routes = list(
++        prepare(
++            context,
++            folder,
++            tmp_path / "preview",
++            config=CUSTOM_CONFIG,
++            cap=None,
++            modules=("CP-2",),
++        ).plan.layout.routes
++    )
++    out = workspace / "runs/cur"
++    dates = [("2024-09-30", "custom"), ("2024-12-31", "custom"), (AS_OF, "custom")]
++    calls = canned_copilot(
++        monkeypatch, canned(lambda c: current_answer(c, routes), custom_cp8, dates)
++    )
++    argv = [
++        *("--context", str(context), "--sources", str(folder)),
++        *("--config", CUSTOM_CONFIG, "--modules", "CP-2", "--out", str(out), "--no-library"),
++    ]
++    assert main([*argv, "--live", "--ruling", str(CUSTOM_RULING)]) == 0
++    assert tuple(calls) == (*CUSTOM, "CP-8")
++    assert_history(workspace, out, ["z-older", "a-newer"], dates)
+diff --git a/tests/test_cpos_history_pins.py b/tests/test_cpos_history_pins.py
+new file mode 100644
+index 00000000..b3871964
+--- /dev/null
++++ b/tests/test_cpos_history_pins.py
+@@ -0,0 +1,422 @@
++"""Frozen CP-8 launch, approval, cap and resume examples using offline source folders."""
++
++import hashlib
++import json
++import shutil
++from decimal import Decimal
++
++import pytest
++from library_fixtures import make_custom_run, make_run
++from test_changes import PATHWAY, handoff, snapshot_context, two_priors
++from test_cpos_launch import context_file, issuer_folder
++from test_run_start_submissions import answers_for, layout, summary, upload_issuer
++
++from deploy_workflow.inbox import runs
++from deploy_workflow.model.pricing import handoff_reservation_usd
++from deploy_workflow.owners import cpos_history, cpos_launch
++from deploy_workflow.owners.cpos import HandoffPlan
++from deploy_workflow.owners.cpos_launch_prompts import CP8_TRAJECTORY_BLOCK
++from deploy_workflow.run_start import submissions
++
++__all__ = ["layout"]  # the fixture, shared with the run start tests
++
++
++def test_completed_history_set_is_frozen_across_approval_and_resume(tmp_path):
++    workspace, context, folder = two_priors(tmp_path)
++    kwargs = {"config": "sol-medium", "cap": "15"}
++    first = cpos_launch.prepare(context, folder, workspace / "runs/review", **kwargs)
++    frozen = cpos_history.store_approved(
++        workspace, first.directory, first.plan, hashlib.sha256(context.read_bytes()).hexdigest()
++    )
++    make_run(workspace, "appeared-later", as_of="2025-02-28", pathway=PATHWAY)
++    launch = cpos_launch.prepare(
++        context, folder, workspace / "runs/launch", approved_history=frozen, **kwargs
++    )
++    assert [pin.folder for pin in launch.plan.prior_runs] == ["older", "newer"]
++    for pin in launch.plan.prior_runs:
++        source_folder = workspace / "runs" / pin.folder
++        (manifest,) = source_folder.glob("delivery-*.json")
++        assert pin.manifest_sha256 == hashlib.sha256(manifest.read_bytes()).hexdigest()
++        declared = json.loads(manifest.read_bytes())["handoffs"]
++        for module, digest in pin.handoff_sha256.items():
++            raw = (source_folder / declared[module]["path"]).read_bytes()
++            assert digest == hashlib.sha256(raw).hexdigest()
++    assert sorted(p.name for p in (launch.directory / "prior").iterdir()) == ["CP-0.md", "CP-1.md"]
++    prior = {
++        name: (launch.directory / name).read_bytes()
++        for name in launch.plan.sources
++        if name.startswith("prior/")
++    }
++    pack = launch.plan.comparison_pack(prior, {})
++    before = launch.manifest.read_bytes()
++    resumed = cpos_launch.prepare(context, folder, launch.directory, **kwargs)
++    assert resumed.manifest.read_bytes() == before
++    assert resumed.plan.comparison_pack(prior, {}) == pack
++    assert [r["run"] for r in json.loads(pack)["run_history"][:-1]] == ["older", "newer"]
++
++
++def test_approved_snapshot_mutation_refuses_launch(tmp_path):
++    workspace, context, folder = two_priors(tmp_path)
++    review = cpos_launch.prepare(
++        context, folder, workspace / "runs/review", config="sol-medium", cap="15"
++    )
++    ref = cpos_history.store_approved(
++        workspace, review.directory, review.plan, hashlib.sha256(context.read_bytes()).hexdigest()
++    )
++    path = workspace / "comparison-approvals" / ref.partition(":")[2]
++    assert b"# CP-1 for" not in path.read_bytes()
++    path.write_bytes(path.read_bytes() + b" ")
++    with pytest.raises(ValueError, match="reviewed comparison changed"):
++        cpos_launch.prepare(
++            context,
++            folder,
++            workspace / "runs/launch",
++            config="sol-medium",
++            cap="15",
++            approved_history=ref,
++        )
++    assert not (workspace / "runs/launch/workflow.json").exists()
++
++
++def test_26_runs_charge_the_packed_25_and_publish_an_overflow(tmp_path, monkeypatch):
++    workspace = tmp_path / "ws"
++    for i in range(1, 27):
++        make_run(
++            workspace,
++            f"prior-{i:02d}",
++            as_of=f"2024-12-{i:02d}",
++            pathway=PATHWAY,
++            answers={
++                "CP-1": handoff("CP-1", "Credit holds.", "- " + "historical qualification " * 500)
++            }
++            if i < 26
++            else {},
++        )
++    context, folder = snapshot_context(tmp_path)
++    charged = []
++    original = cpos_launch._cp8_request_bytes
++
++    def measure(instructions, ordered, earlier, pack_bytes):
++        total = original(instructions, ordered, earlier, pack_bytes)
++        charged.append((total, pack_bytes, original(instructions, ordered, earlier, 0)))
++        return total
++
++    monkeypatch.setattr(cpos_launch, "_cp8_request_bytes", measure)
++    launch = cpos_launch.prepare(
++        context, folder, workspace / "runs/current", config="opus-medium", cap="20"
++    )
++    assert [pin.folder for pin in launch.plan.prior_runs] == [
++        f"prior-{i:02d}" for i in range(2, 27)
++    ]
++    assert launch.plan.overflow_count == 1
++    total, pack_size, without_pack = charged[0]
++    assert total - without_pack == pack_size and pack_size > 100_000
++    assert launch.hold >= handoff_reservation_usd(
++        "opus-medium", total, cpos_launch.output_limit("opus-medium")
++    )
++    cap = "3"
++    assert (
++        handoff_reservation_usd(
++            "opus-medium", without_pack, cpos_launch.output_limit("opus-medium")
++        )
++        < 3
++    )
++    smaller = cpos_launch.prepare(
++        context, folder, workspace / "runs/smaller", config="opus-medium", cap=cap
++    )
++    assert "CP-8" not in smaller.ordered
++    assert "over the cap" in smaller.changes
++
++
++def test_legacy_manifest_rebuilds_a_pair_pack(tmp_path):
++    workspace, context, folder = two_priors(tmp_path)
++    fresh = cpos_launch.prepare(
++        context, folder, workspace / "runs/legacy", config="sol-medium", cap="15", prior="older"
++    )
++    doc = json.loads(fresh.manifest.read_bytes())
++    del doc["prior_runs"]
++    legacy = HandoffPlan.model_validate_json(json.dumps(doc))
++    assert "prior_runs" not in json.loads(legacy.model_dump_json())
++    sources = {
++        name: (fresh.directory / name).read_bytes()
++        for name in legacy.sources
++        if name.startswith("prior/")
++    }
++    pack = json.loads(legacy.comparison_pack(sources, {}))
++    assert pack["schema"] == "cpos-changes/3" and "run_history" not in pack
++
++
++def test_assembled_pack_over_context_is_refused_before_any_call(tmp_path):
++    from dataclasses import replace
++    from decimal import Decimal
++
++    from test_handoff_loop import Adapter, check, task
++
++    from deploy_workflow.model.handoff import HandoffExecutor
++    from deploy_workflow.model.pricing import ContextTooLong, handoff_largest_request_bytes
++    from deploy_workflow.owners.cpos import _cp8_unaccepted
++
++    adapter = Adapter()
++    loop = HandoffExecutor(tmp_path / "live", adapter=adapter, cap_usd=Decimal(15), check=check)
++    largest = handoff_largest_request_bytes(adapter.config_id)
++    assert largest is not None
++    measured = replace(
++        task(),
++        module_id="CP-8",
++        sources={"changes.json": b" " * largest},
++        first_turn_source="changes.json",
++    )
++    with pytest.raises(ContextTooLong) as caught:
++        loop(measured)
++    assert _cp8_unaccepted(caught.value)
++    assert adapter.requests == []
++
++
++def test_history_rejects_mismatched_original_identity_and_immediate_source_pin(tmp_path):
++    workspace, context, folder = two_priors(tmp_path)
++    clear = cpos_launch.prepare(
++        context, folder, workspace / "runs/current", config="sol-medium", cap="15"
++    )
++    doc = json.loads(clear.manifest.read_bytes())
++    doc["prior_runs"][0]["snapshot"]["summary"]["run"] = "somebody-else"
++    with pytest.raises(ValueError, match="snapshot does not name"):
++        HandoffPlan.model_validate_json(json.dumps(doc))
++    doc = json.loads(clear.manifest.read_bytes())
++    doc["sources"]["prior/CP-1.md"]["sha256"] = "0" * 64
++    with pytest.raises(ValueError, match="immediate handoff differs"):
++        HandoffPlan.model_validate_json(json.dumps(doc))
++    doc = json.loads(clear.manifest.read_bytes())
++    doc["run"]["case_kind"] = "private"
++    with pytest.raises(ValueError, match="outside the requested comparison scope"):
++        HandoffPlan.model_validate_json(json.dumps(doc))
++
++
++def sol(context, folder, out, **kwargs):
++    return cpos_launch.prepare(context, folder, out, config="sol-medium", cap="15", **kwargs)
++
++
++def pre_history(monkeypatch):
++    """The launcher as it planned before this change: one immediate prior and no frozen history."""
++    selected = cpos_history.selected
++
++    def pair(found, overflow, note):
++        return selected(found[-1:], 0, note).model_copy(update={"runs": ()})
++
++    monkeypatch.setattr(cpos_history, "selected", pair)
++
++
++def test_cp8_is_sent_the_longitudinal_and_figure_instructions_for_a_history_pack(tmp_path):
++    workspace, context, folder = two_priors(tmp_path)
++    prepared = sol(context, folder, workspace / "runs/current")
++    sent = (prepared.directory / prepared.plan.instructions["CP-8"].path).read_text()
++    assert CP8_TRAJECTORY_BLOCK in sent
++    for words in (
++        "a sentence or register prose cell that opens `<name> is <figure>`",
++        "must give the pack's value, unit and period or its difference",
++        "Cite a historical figure only under that run's one dated Basis.",
++    ):
++        assert words in sent
++    # The launcher's own block; the packaged CP-8 method text is not changed by this slice.
++    assert "This run compares with an earlier run of the same issuer: " in sent
++    sources = {
++        name: (prepared.directory / name).read_bytes()
++        for name in prepared.plan.sources
++        if name.startswith("prior/")
++    }
++    assert json.loads(prepared.plan.comparison_pack(sources, {}))["schema"] == "cpos-changes/4"
++    others = [m for m in prepared.ordered if m != "CP-8"]
++    for module in others:
++        text = (prepared.directory / prepared.plan.instructions[module].path).read_text()
++        assert CP8_TRAJECTORY_BLOCK not in text
++
++
++def test_a_run_finishing_after_launch_does_not_enter_the_resumed_run(tmp_path):
++    workspace, context, folder = two_priors(tmp_path)
++    launched = sol(context, folder, workspace / "runs/current")
++    before = launched.manifest.read_bytes()
++    make_run(workspace, "finished-later", as_of="2025-03-31", pathway=PATHWAY)
++    resumed = sol(context, folder, launched.directory)
++    assert resumed.manifest.read_bytes() == before
++    assert [pin.folder for pin in resumed.plan.prior_runs] == ["older", "newer"]
++    fresh = sol(context, folder, workspace / "runs/fresh")  # control: a new run does admit it
++    assert "finished-later" in [pin.folder for pin in fresh.plan.prior_runs]
++
++
++def test_a_changed_pinned_copy_refuses_the_resume(tmp_path):
++    workspace, context, folder = two_priors(tmp_path)
++    launched = sol(context, folder, workspace / "runs/current")
++    (launched.directory / "prior/CP-1.md").write_bytes(b"changed")
++    with pytest.raises(cpos_launch.LaunchRefused, match="pinned earlier handoff.*changed"):
++        sol(context, folder, launched.directory)
++
++
++@pytest.mark.parametrize("which", ["older", "newer"])
++def test_a_changed_pinned_source_run_refuses_the_reviewed_launch(tmp_path, which):
++    workspace, context, folder = two_priors(tmp_path)
++    review = sol(context, folder, workspace / "runs/review")
++    ref = cpos_history.store_approved(
++        workspace, review.directory, review.plan, hashlib.sha256(context.read_bytes()).hexdigest()
++    )
++    workflow = workspace / "runs" / which / "workflow.json"
++    workflow.write_bytes(workflow.read_bytes() + b" ")
++    with pytest.raises(ValueError, match="reviewed earlier delivery changed or is missing"):
++        sol(context, folder, workspace / "runs/launch", approved_history=ref)
++    assert not (workspace / "runs/launch/workflow.json").exists()
++
++
++def test_a_run_planned_before_history_resumes_and_reproduces_its_pair_pack(tmp_path, monkeypatch):
++    workspace, context, folder = two_priors(tmp_path)
++    with monkeypatch.context() as before_change:
++        pre_history(before_change)
++        old = sol(context, folder, workspace / "runs/current")
++    manifest = old.manifest.read_bytes()
++    assert "prior_runs" not in json.loads(manifest)
++    sources = {
++        name: (old.directory / name).read_bytes()
++        for name in old.plan.sources
++        if name.startswith("prior/")
++    }
++    pack = old.plan.comparison_pack(sources, {})
++    resumed = sol(context, folder, old.directory)
++    assert resumed.manifest.read_bytes() == manifest
++    assert resumed.plan.comparison_pack(sources, {}) == pack
++    assert json.loads(pack)["schema"] == "cpos-changes/3"
++    sent = (resumed.directory / resumed.plan.instructions["CP-8"].path).read_text()
++    assert CP8_TRAJECTORY_BLOCK not in sent
++    # The resume review stores the same legacy choice and the reviewed launch rebuilds it.
++    ref = cpos_history.store_approved(
++        workspace, resumed.directory, resumed.plan, hashlib.sha256(context.read_bytes()).hexdigest()
++    )
++    again = sol(context, folder, workspace / "runs/again", approved_history=ref)
++    assert again.manifest.read_bytes() == manifest
++
++
++def test_a_custom_history_admits_only_custom_runs_of_the_same_completed_modules(tmp_path):
++    workspace = tmp_path / "ws"
++    chosen = ("CP-0", "CP-1", "CP-1A", "CP-2")  # what the registry completes CP-2 to
++    make_custom_run(workspace, "same-a", chosen, as_of="2024-09-30")
++    make_custom_run(workspace, "same-b", chosen, as_of="2024-12-31")
++    make_custom_run(workspace, "fewer", ("CP-0", "CP-1"), as_of="2024-10-31")
++    make_custom_run(workspace, "more", (*chosen, "CP-4"), as_of="2024-11-15")
++    make_run(workspace, "preset", as_of="2024-11-30", modules=chosen)
++    prepared = cpos_launch.prepare(
++        context_file(tmp_path, "custom"),
++        issuer_folder(tmp_path),
++        workspace / "runs/current",
++        config="copilot-sol-medium",
++        cap=None,
++        modules=("CP-2",),
++    )
++    assert [pin.folder for pin in prepared.plan.prior_runs] == ["same-a", "same-b"]
++
++
++def test_a_pair_comparison_holds_cp8_to_the_runs_own_cap(tmp_path, monkeypatch):
++    """With no frozen history, CP-8's hold is compared with the cap the run records (a custom
++    run's computed one), not with the custom pathway's ceiling."""
++    workspace = tmp_path / "ws"
++    chosen = ("CP-0", "CP-1", "CP-1A", "CP-2")
++    make_custom_run(workspace, "same-a", chosen, as_of="2024-09-30")
++    pre_history(monkeypatch)
++    context, folder = context_file(tmp_path, "custom"), issuer_folder(tmp_path)
++
++    def custom(out):
++        return cpos_launch.prepare(
++            context,
++            folder,
++            workspace / "runs" / out,
++            config="copilot-sol-medium",
++            cap=None,
++            modules=("CP-2",),
++        )
++
++    control = custom("control")  # CP-8 planned: the cap a run that holds CP-8 records
++    assert "CP-8" in control.ordered and control.plan.provider_cap_usd < 40
++    # The only caller in the launcher is CP-8's hold: USD 40 is under 50 and over the run's cap.
++    monkeypatch.setattr(cpos_launch, "handoff_reservation_usd", lambda *_: Decimal(40))
++    prepared = custom("current")
++    assert "CP-8" not in prepared.ordered
++    assert (
++        f"would hold up to USD 40.00, over the cap USD {control.plan.provider_cap_usd};"
++        in prepared.changes
++    )
++
++
++@pytest.mark.parametrize("failure", [ValueError, ArithmeticError])
++def test_a_pack_that_cannot_be_projected_leaves_cp8_out_or_refuses_a_frozen_run(
++    tmp_path, monkeypatch, caplog, failure
++):
++    workspace, context, folder = two_priors(tmp_path)
++    reviewed = sol(context, folder, workspace / "runs/review")
++    ref = cpos_history.store_approved(
++        workspace,
++        reviewed.directory,
++        reviewed.plan,
++        hashlib.sha256(context.read_bytes()).hexdigest(),
++    )
++
++    def builder(*_):
++        def build(sources, handoffs):
++            raise failure("a handoff is not readable")
++
++        return build
++
++    monkeypatch.setattr(cpos_history, "comparison_builder", builder)
++    planned = sol(context, folder, workspace / "runs/current")
++    assert "CP-8" not in planned.ordered and planned.plan.prior is None
++    assert planned.plan.changes_note == (
++        "changes: not compared: the comparison pack could not be built "
++        "(a handoff is not readable); the run is planned without CP-8"
++    )
++    assert "a handoff is not readable" in caplog.text
++    for kwargs, out in (
++        ({"approved_history": ref}, workspace / "runs/approved"),
++        ({}, reviewed.directory),  # a held manifest
++    ):
++        with pytest.raises(cpos_launch.LaunchRefused, match="pack could not be built"):
++            sol(context, folder, out, **kwargs)
++    assert not (workspace / "runs/approved/workflow.json").exists()
++
++
++def test_a_summary_whose_pinned_copy_changed_is_refused_without_server_paths(
++    layout, tmp_path, monkeypatch
++):
++    sid, _ = upload_issuer(layout, tmp_path)
++    make_run(layout.engine, "prior-1", as_of="2024-12-31", pathway="covenant_refinancing")
++    original = submissions.prepare
++
++    def tamper(*args, **kwargs):
++        prepared = original(*args, **kwargs)
++        (prepared.directory / "prior/CP-1.md").write_bytes(b"changed")
++        return prepared
++
++    monkeypatch.setattr(submissions, "prepare", tamper)
++    result = summary(layout, sid, answers_for(tmp_path))
++    assert set(result) == {"error"}
++    assert "pinned earlier handoff prior/CP-1.md changed" in result["error"]
++    assert str(layout.root) not in result["error"]
++    assert str(layout.root.resolve()) not in result["error"]
++    assert submissions.issued(layout, sid) == ""
++
++
++def test_a_resume_whose_pinned_copy_changed_is_refused_without_server_paths(layout, tmp_path):
++    make_run(layout.engine, "prior-1", as_of="2024-12-31", pathway="covenant_refinancing")
++    rid = "0123456789abcdef0123456789abcdef"
++    drop = layout.drops / rid
++    shutil.copytree(issuer_folder(tmp_path), drop)
++    shutil.copy(context_file(tmp_path), drop / "context.json")
++    old = sol(drop / "context.json", drop, layout.runs / rid)
++    (old.directory / "prior/CP-1.md").write_bytes(b"changed")
++    record = runs.Record(
++        rid,
++        "covenant_refinancing",
++        "Synthetic",
++        "failed",
++        "2025-04-01T00:00:00Z",
++        model="gpt",
++        effort="balanced",
++        cap="15",
++    )
++    with pytest.raises(submissions.Refused, match="pinned earlier handoff") as caught:
++        submissions._prepare_resume_candidate(layout, tmp_path / "work", drop, record)
++    assert str(layout.root) not in str(caught.value)
++    assert str(layout.root.resolve()) not in str(caught.value)
+diff --git a/tests/test_cpos_parallel.py b/tests/test_cpos_parallel.py
+index fa15533d..962c040f 100644
+--- a/tests/test_cpos_parallel.py
++++ b/tests/test_cpos_parallel.py
+@@ -911,6 +911,7 @@ def test_cp8_runs_last_and_alone_at_width_two(tmp_path):
+             at_cp8.update(flying=set(flying), accepted=accepted)
+         context = {
+             "module_id": task.module_id,
++            "run": {"pathway": task.run.pathway},  # cp8_answer scopes its trajectory by it
+             "sources": {n: hashlib.sha256(raw).hexdigest() for n, raw in task.sources.items()},
+             "handoffs": {
+                 m: {"sha256": hashlib.sha256(raw).hexdigest(), "markdown": raw.decode()}
+diff --git a/tests/test_credit_os_chips.py b/tests/test_credit_os_chips.py
+index fc72f574..f1790334 100644
+--- a/tests/test_credit_os_chips.py
++++ b/tests/test_credit_os_chips.py
+@@ -28,6 +28,7 @@ from deploy_workflow.credit_os.store import workspace_store
+ from deploy_workflow.credit_os_catalogue import catalogue
+ from deploy_workflow.credit_os_chips import (
+     chips,
++    basis_locators,
+     chips_for_output,
+     inventory,
+     inventory_alternates,
+@@ -1184,3 +1185,37 @@ def test_a_row_citing_only_not_supplied_says_so_once_and_keeps_it_beside_nothing
+     real = ("Not supplied: x", f"{TDG_10K}, page 71")
+     kept = chips_for_output(run, "x/CP-0.md", "CP-0", real_table(["a", "b"], real), inv)
+     assert [c["kind"] for c in kept["x/CP-0.md:4"]] == ["issuer_page"]
++
++
++@pytest.mark.parametrize(
++    "item",
++    [
++        "Cross-run trajectory (2024-09-30, earnings_update)",
++        "Cross-run trajectory (2024-12-31, credit_snapshot), entry 2 of 2",
++    ],
++)
++def test_cp8_dated_trajectory_basis_is_recognised(item):
++    assert basis_locators(f"Basis: {item}.", {}, "CP-8") == []
++
++
++@pytest.mark.parametrize(
++    "item",
++    [
++        "Cross-run trajectory (2024-13-45, credit_snapshot)",
++        "Cross-run trajectory (2024-12-31)",
++        "Cross-run trajectory (2024-12-31, Credit Snapshot)",
++        "Cross-run trajectory (2024-12-31, credit_snapshot), entry 3 of 2",
++        "Cross-run trajectory (2024-12-31, credit_snapshot), entry 0 of 2",
++        "Cross-run trajectory (2024-12-31, credit_snapshot), entry x",
++        "Cross-run trajectory something",
++    ],
++)
++def test_cp8_malformed_trajectory_basis_stays_a_gap(item):
++    (got,) = basis_locators(f"Basis: {item}.", {}, "CP-8")
++    assert got["kind"] == "gap" and got["label"] == "Basis item not recognised"
++
++
++def test_a_dated_trajectory_item_is_not_recognised_outside_cp8():
++    line = "Basis: Cross-run trajectory (2024-12-31, credit_snapshot)."
++    (got,) = basis_locators(line, {}, "CP-2D")
++    assert got["label"] == "Basis item not recognised"
+diff --git a/tests/test_inbox_runs.py b/tests/test_inbox_runs.py
+index d0e282e5..e73e1d9a 100644
+--- a/tests/test_inbox_runs.py
++++ b/tests/test_inbox_runs.py
+@@ -488,9 +488,9 @@ def test_command_passes_the_approved_earlier_run_and_refuses_a_name_that_is_an_o
+         )
+ 
+     assert "--prior" not in argv("")  # no approval recorded: the launcher searches
+-    for named in ("none", "tdg-reader-format-001"):
++    for named, flag in (("none", "--approved-history"), ("tdg-reader-format-001", "--prior")):
+         found = argv(named)
+-        assert found[found.index("--prior") : found.index("--prior") + 2] == ["--prior", named]
++        assert found[found.index(flag) : found.index(flag) + 2] == [flag, named]
+     for bad in ("--live", "../x", "a b", "-x"):
+         with pytest.raises(ValueError, match="prior"):
+             argv(bad)
+diff --git a/tests/test_run_fault_resume.py b/tests/test_run_fault_resume.py
+index de9973e7..f0c4d50f 100644
+--- a/tests/test_run_fault_resume.py
++++ b/tests/test_run_fault_resume.py
+@@ -587,7 +587,8 @@ def test_prior_pinning_preserved_and_missing_prior_fails_closed(
+     assert second.status == "failed"
+ 
+     preview = scheduler.issue_resume_preview(second.id)
+-    assert preview["prior_choice"] == prior_rec.id
++    assert preview["prior_choice"].startswith("history:")
++    assert preview["prior_history"][-1]["id"] == prior_rec.id
+     assert preview["prior"] == {
+         "id": prior_rec.id,
+         "as_of": second.as_of,
+@@ -604,7 +605,7 @@ def test_prior_pinning_preserved_and_missing_prior_fails_closed(
+     assert Decimal(preview["estimated_remaining"]) == cp8_est
+ 
+     resumed = scheduler.resume(second.id, preview["digest"], submitted_by="Alex M")
+-    assert resumed.prior == prior_rec.id
++    assert resumed.prior == preview["prior_choice"]
+     argv = runs.command(
+         layout(root),
+         resumed,
+@@ -612,7 +613,7 @@ def test_prior_pinning_preserved_and_missing_prior_fails_closed(
+         launcher=(sys.executable, launcher),
+         ruling=scheduler.settings.ruling,
+     )
+-    assert "--prior" in argv and argv[argv.index("--prior") + 1] == prior_rec.id
++    assert argv[argv.index("--approved-history") + 1] == preview["prior_choice"]
+ 
+     calls_log.unlink()
+     monkeypatch.setenv("RESUME_TEST_PLAN", json.dumps({"calls_log": str(calls_log)}))
+@@ -1054,7 +1055,8 @@ def test_prior_disappearance_between_resume_and_launch_fails_with_zero_calls(
+     assert stopped.status == "failed"
+ 
+     preview = scheduler.issue_resume_preview(stopped.id)
+-    assert preview["prior_choice"] == prior_rec.id
++    assert preview["prior_choice"].startswith("history:")
++    assert preview["prior_history"][-1]["id"] == prior_rec.id
+     resumed = scheduler.resume(stopped.id, preview["digest"], submitted_by="Alex M")
+ 
+     # Prior run disappears while resumed run is queued
+diff --git a/tests/test_run_start_scheduler.py b/tests/test_run_start_scheduler.py
+index 65d00ca1..f0c655a0 100644
+--- a/tests/test_run_start_scheduler.py
++++ b/tests/test_run_start_scheduler.py
+@@ -251,8 +251,7 @@ def test_modules_and_turns_reach_the_launcher_command(root):
+ 
+ 
+ def test_the_run_the_approval_named_is_kept_and_reaches_the_launcher(root, fake_env):
+-    """What CP-8 compares with is approved with the files: the record keeps it and the launcher is
+-    told exactly that run (`--prior`); with none listed the approval names a first run."""
++    """The real Review, Submit and offline launcher consume exactly the reviewed history."""
+     from library_fixtures import make_run
+ 
+     fake_env({"sleep": 30})
+@@ -270,17 +269,34 @@ def test_the_run_the_approval_named_is_kept_and_reaches_the_launcher(root, fake_
+         issuer_id="acme",
+         issuer_name="Acme Corp",
+     )
+-    second = w.submit(other, answers, approved(root, other, answers))
+-    assert second.prior == "prior-1"
+-    for record, named in ((first, "none"), (second, "prior-1")):
++    reviewed = submissions.summary(layout(root), other, answers)
++    assert reviewed["prior_history"] == [
++        {"id": "prior-1", "as_of": "2024-12-31", "pathway": PATHWAY}
++    ]
++    make_run(
++        layout(root).engine,
++        "later",
++        as_of="2025-03-31",
++        pathway="earnings_update",
++        issuer_id="acme",
++        issuer_name="Acme Corp",
++    )
++    second = w.submit(other, answers, reviewed["digest"])
++    assert second.prior.startswith("history:")
++    for record, flag in ((first, "--approved-history"), (second, "--approved-history")):
+         argv = runs.command(
+             layout(root),
+             record,
+-            Path("c.json"),
++            layout(root).drops / record.id / "context.json",
+             launcher=("L",),
+             ruling=None,
+         )
+-        assert argv[argv.index("--prior") : argv.index("--prior") + 2] == ["--prior", named]
++        assert argv[argv.index(flag) : argv.index(flag) + 2] == [flag, record.prior]
++        assert cpos_launch.main(argv[1:], allow_live=False) == 0
++        plan = json.loads((layout(root).runs / record.id / "workflow.json").read_bytes())
++        assert [p["folder"] for p in plan.get("prior_runs", [])] == (
++            ["prior-1"] if record == second else []
++        )
+     w.close()
+ 
+ 
+@@ -301,7 +317,7 @@ def test_a_digest_for_another_earlier_run_than_the_one_named_is_refused(root, fa
+     )
+     issued = approved(root, sid, answers)
+     plain = submissions.digest(layout(root), sid, answers)
+-    assert issued == submissions.bound(plain, "prior-1")
++    assert issued == submissions.bound(plain, submissions.issued_prior(layout(root), sid))
+     assert issued != submissions.bound(plain, "none")
+     assert issued != plain
+     w = Scheduler(settings(root))
+diff --git a/tests/test_run_start_submissions.py b/tests/test_run_start_submissions.py
+index c52e5e83..c5e13380 100644
+--- a/tests/test_run_start_submissions.py
++++ b/tests/test_run_start_submissions.py
+@@ -408,10 +408,11 @@ def test_the_summary_says_whether_cp8_will_run_and_against_which_earlier_run(lay
+         "pathway": "covenant_refinancing",
+     }
+     assert second["digest"] == submissions.bound(
+-        digest(layout, sid, answers_for(tmp_path)), "prior-1"
++        digest(layout, sid, answers_for(tmp_path)), second["prior_choice"]
+     )
+     assert second["digest"] != first["digest"]
+-    assert submissions.issued_prior(layout, sid) == "prior-1"
++    assert second["prior_choice"].startswith("history:")
++    assert submissions.issued_prior(layout, sid) == second["prior_choice"]
+     assert submissions.issued(layout, sid) == second["digest"]
+     assert sorted(p.name for p in (layout.engine / "runs").iterdir()) == ["prior-1"]
+ 
+diff --git a/web/src/pages/connected/api.ts b/web/src/pages/connected/api.ts
+index a440f16a..5ec758f1 100644
+--- a/web/src/pages/connected/api.ts
++++ b/web/src/pages/connected/api.ts
+@@ -151,6 +151,10 @@ export type Summary = Reading & {
+   /** Why this reviewed draft cannot launch in the local walkthrough service. */
+   synthetic_blocker?: string;
+   prior?: { id: string; as_of: string; pathway: string } | null;
++  /** Every earlier run compared, the immediate prior included; absent from an older service. */
++  prior_history?: { id: string; as_of: string; pathway: string }[];
++  /** Eligible earlier runs too old for the comparison window; sent with `prior_history`. */
++  overflow_count?: number;
+   model: string;
+   effort: string;
+   /** Server-authoritative analyst name for a signed-in summary; absent in off mode. */
+diff --git a/web/src/pages/connected/runProgressParts.tsx b/web/src/pages/connected/runProgressParts.tsx
+index 0d626141..34e7a8ae 100644
+--- a/web/src/pages/connected/runProgressParts.tsx
++++ b/web/src/pages/connected/runProgressParts.tsx
+@@ -15,6 +15,7 @@ import {
+   request,
+   serviceText,
+   type ConnectedRun,
++  type Summary,
+ } from "./api";
+ import { field, label as fieldLabel } from "./layout";
+ import { Figure, GapNote, Well } from "./report/overview/Tile";
+@@ -22,6 +23,7 @@ import { byStage } from "./report/stages";
+ import { asOfDate } from "./runFigures";
+ import { CapBandKey, CapReading, Meter } from "./runMeter";
+ import { ANALYST_NAME_RULE, isAnalystName } from "./start/analystName";
++import { comparisonHistoryLine } from "./start/plain";
+ import { errorText } from "./useResource";
+ 
+ export type RunWithResume = ConnectedRun & {
+@@ -53,6 +55,8 @@ type ResumePreview = {
+   previous_spent: string | null;
+   previous_unsettled: string | null;
+   prior: { id: string; as_of: string; pathway: string } | null;
++  prior_history?: Summary["prior_history"];
++  overflow_count?: Summary["overflow_count"];
+   prior_choice: string;
+   web_lookup: boolean;
+   web_search: boolean;
+@@ -334,6 +338,7 @@ function ResumeModalBody({
+   const showNameError = !plan.actor_locked && (nameTouched || trimmedName !== "") && !nameValid;
+   const canSubmit = approved && nameValid;
+   const formattedCap = formatUsd(plan.cap);
++  const historyLine = comparisonHistoryLine(plan);
+   const unsettled =
+     plan.previous_unsettled && Number(plan.previous_unsettled) > 0
+       ? `Includes USD ${formatUsd(plan.previous_unsettled)} unsettled or unknown`
+@@ -370,6 +375,7 @@ function ResumeModalBody({
+           {plan.as_of ? ` · As of ${asOfDate(plan.as_of)}` : ""}
+           {" · Same source files — already-accepted modules are skipped without re-paying."}
+         </p>
++        {historyLine && <p className="text-small text-text-secondary">{historyLine}</p>}
+         <p className="text-caption text-text-tertiary">
+           Need to change files or settings?{" "}
+           <TextLink
+diff --git a/web/src/pages/connected/runResume.test.tsx b/web/src/pages/connected/runResume.test.tsx
+index c2f124d0..1a92ebbc 100644
+--- a/web/src/pages/connected/runResume.test.tsx
++++ b/web/src/pages/connected/runResume.test.tsx
+@@ -154,6 +154,46 @@ describe("RunProgress fault-tolerant resume", () => {
+     expect(within(alert).getByRole("link", { name: "Use this run’s inputs" })).toBeVisible();
+   });
+ 
++  it.each([
++    [
++      { prior_history: [{ id: "a", as_of: "2024-12-31", pathway: "credit_snapshot" }] },
++      "Compared with 1 earlier run",
++    ],
++    [
++      {
++        prior_history: [
++          { id: "a", as_of: "2024-09-30", pathway: "credit_snapshot" },
++          { id: "b", as_of: "2024-12-31", pathway: "credit_snapshot" },
++        ],
++        overflow_count: 0,
++      },
++      "Compared with 2 earlier runs",
++    ],
++    [
++      {
++        prior_history: [
++          { id: "a", as_of: "2024-09-30", pathway: "credit_snapshot" },
++          { id: "b", as_of: "2024-12-31", pathway: "credit_snapshot" },
++        ],
++        overflow_count: 3,
++      },
++      "Compared with 2 earlier runs; 3 older outside the window",
++    ],
++    [{}, null],
++  ])("states the compared history in the resume preview: %o", async (fields, line) => {
++    stubRoutes((url) => {
++      if (url === `/connected/activity/${RUN_ID}`) return Response.json(makeRun());
++      if (url === `/api/runs/${RUN_ID}/resume`) return Response.json(makePreview(fields));
++      throw new Error(`Unexpected fetch ${url}`);
++    });
++    render(<RunProgress id={RUN_ID} mode="live" />);
++    fireEvent.click(await screen.findByRole("button", { name: "Resume stopped run" }));
++    const dialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
++    expect(await within(dialog).findByText("Fresh spending cap")).toBeVisible();
++    if (line === null) expect(within(dialog).queryByText(/Compared with/)).toBeNull();
++    else expect(within(dialog).getByText(line, { exact: true })).toBeVisible();
++  });
++
+   it("opens preview modal with reader module names (zero CP- codes), validates analyst name, and posts exact X-Shown-Cap", async () => {
+     const onNavigate = vi.fn();
+     let postHeaders: Headers | undefined;
+diff --git a/web/src/pages/connected/start/ReviewSheet.test.tsx b/web/src/pages/connected/start/ReviewSheet.test.tsx
+index 67244e3d..1e4595ec 100644
+--- a/web/src/pages/connected/start/ReviewSheet.test.tsx
++++ b/web/src/pages/connected/start/ReviewSheet.test.tsx
+@@ -224,3 +224,36 @@ describe("the files fetched from the SEC", () => {
+     expect(screen.queryByText("Fetched from the SEC")).toBeNull();
+   });
+ });
++
++const EARLIER = { id: "run-a", as_of: "2025-09-30", pathway: "credit_snapshot" };
++const history = (count: number) =>
++  Array.from({ length: count }, (_, index) => ({ ...EARLIER, id: `run-${String(index)}` }));
++
++describe("ReviewSheet comparison history", () => {
++  it.each([
++    [1, 0, "Compared with 1 earlier run"],
++    [3, 0, "Compared with 3 earlier runs"],
++    [25, 1, "Compared with 25 earlier runs; 1 older outside the window"],
++    [25, 4, "Compared with 25 earlier runs; 4 older outside the window"],
++  ])("says %i compared and %i older in one line", (count, overflow, line) => {
++    renderSheet({
++      answers,
++      summary: {
++        ...summary,
++        prior: EARLIER,
++        prior_history: history(count),
++        overflow_count: overflow,
++      },
++    });
++    const context = screen.getByRole("group", { name: "Context" });
++    expect(within(context).getByText(line, { exact: true })).toBeInTheDocument();
++  });
++
++  it.each([
++    ["the service sends neither field", {}],
++    ["no earlier run is compared", { prior_history: [], overflow_count: 0 }],
++  ])("draws no history line when %s", (_, fields) => {
++    renderSheet({ answers, summary: { ...summary, prior: EARLIER, ...fields } });
++    expect(screen.queryByText(/earlier runs?\b.*|Earlier runs compared/)).toBeNull();
++  });
++});
+diff --git a/web/src/pages/connected/start/ReviewSheet.tsx b/web/src/pages/connected/start/ReviewSheet.tsx
+index 1fc26a4f..764a2b99 100644
+--- a/web/src/pages/connected/start/ReviewSheet.tsx
++++ b/web/src/pages/connected/start/ReviewSheet.tsx
+@@ -20,6 +20,7 @@ import {
+   choiceLabel,
+   COMPARISON_PORTFOLIO,
+   comparisonCaveat,
++  comparisonHistoryLine,
+   comparisonLine,
+   documentDescription,
+   EFFORTS,
+@@ -891,6 +892,7 @@ function EverythingSubmitSends({
+                   ["Date of your newest file", answers.newest_document_date],
+                   // The service's own sentence, not an input: drawn only when it wrote one.
+                   ["Changes", changes || undefined],
++                  ["Comparison history", comparisonHistoryLine(summary) || undefined],
+                   ...attachmentFacts(answers.context, review.attachmentNames),
+                 ]}
+               />
+diff --git a/web/src/pages/connected/start/plain.ts b/web/src/pages/connected/start/plain.ts
+index ceadafef..6211dc5e 100644
+--- a/web/src/pages/connected/start/plain.ts
++++ b/web/src/pages/connected/start/plain.ts
+@@ -4,6 +4,7 @@ import {
+   serviceText,
+   type DocumentRecord,
+   type ReferencePortfolio,
++  type Summary,
+ } from "../api";
+ import { ASSUMPTIONS_TITLE, PINS } from "./assumptions";
+ import { ROW_SPECS, type RowField, type RowKind } from "./rows";
+@@ -209,6 +210,17 @@ export function comparisonCaveat(changes: string) {
+   return flags ? ` (${flags})` : "";
+ }
+ 
++/** How many earlier runs are compared, in one line; "" when the service names none. */
++export function comparisonHistoryLine({
++  prior_history,
++  overflow_count,
++}: Pick<Summary, "prior_history" | "overflow_count">) {
++  const compared = prior_history?.length ?? 0;
++  if (!compared) return "";
++  const line = `Compared with ${String(compared)} earlier ${compared === 1 ? "run" : "runs"}`;
++  return overflow_count ? `${line}; ${String(overflow_count)} older outside the window` : line;
++}
++
+ const ISSUER_CASE = "Issuer and case date";
+ export const ISSUER_DETAILS = "Issuer details";
+ 
