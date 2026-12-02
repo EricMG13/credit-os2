@@ -9,6 +9,7 @@ import { tableUnder } from "./kit/tables";
 import { LeadFigure, LeadGap, Trace } from "./parts";
 import { chartOf, drawsNothing, leadHref, sectionParagraphs } from "./read";
 import { entityChain, type EntityLink, type SkippedLink } from "./structureCardData";
+import { saidText, type Said } from "./validationData";
 import { Button } from "@/components/base/buttons/button";
 import { MissingValue } from "@/components/gap/MissingValue";
 import { StatusChip } from "@/components/kit/StatusChip";
@@ -101,7 +102,6 @@ function headroom(lead: LeadProps): ModuleSlotContent | null {
 }
 
 const CONNECTOR_ROLES = ["blue", "violet", "teal", "amber"] as const;
-const MAP_HEADINGS = ["Map: legal entities", "Map: intercreditor"];
 
 /** Each distinct connector word (case-insensitive, sorted) keeps one pastel role. */
 function connectorRoles(links: readonly EntityLink[]) {
@@ -130,6 +130,15 @@ function Part({
   );
 }
 
+/** The row's Relationship as written, or a dash with the written reason where it is a gap or empty. */
+function Relationship({ value, href }: { value: Said; href: string }) {
+  if (value.kind === "gap")
+    return <MissingValue subject="Relationship" reason={value.reason} evidenceHref={href} />;
+  if (value.kind === "empty")
+    return <MissingValue subject="Relationship" reason="not stated" evidenceHref={href} />;
+  return <span className="text-small text-text-small-strong">{saidText(value)}</span>;
+}
+
 const JOIN = <span aria-hidden="true" className="h-px w-4 bg-border-hairline" />;
 
 function EntityChain({
@@ -139,7 +148,7 @@ function EntityChain({
 }: {
   links: readonly EntityLink[];
   skipped: readonly SkippedLink[];
-  href: (line: number) => string | undefined;
+  href: (line: number) => string;
 }) {
   const roles = connectorRoles(links);
   const connector = (word: string) => (
@@ -147,7 +156,7 @@ function EntityChain({
   );
   return (
     <ol aria-label="Entity chain" className="grid min-w-0 gap-2">
-      {links.map(({ from, to, word, line }) => (
+      {links.map(({ from, to, word, relationship, line }) => (
         <li
           key={`${String(line)}-${from}-${word}-${to}`}
           className="flex flex-wrap items-center gap-2"
@@ -157,15 +166,18 @@ function EntityChain({
           {connector(word)}
           {JOIN}
           <Part text={to} reason="" href={undefined} />
+          <Relationship value={relationship} href={href(line)} />
+          <Trace href={href(line)} name="Entity link" />
         </li>
       ))}
-      {skipped.map(({ from, to, word, reason, line }) => (
+      {skipped.map(({ from, to, word, relationship, reason, line }) => (
         <li key={`skipped-${String(line)}`} className="flex flex-wrap items-center gap-2">
           <Part text={from} reason={reason} href={href(line)} />
           {JOIN}
           {word === null ? <Part text={null} reason={reason} href={href(line)} /> : connector(word)}
           {JOIN}
           <Part text={to} reason={reason} href={href(line)} />
+          <Relationship value={relationship} href={href(line)} />
         </li>
       ))}
     </ol>
@@ -186,12 +198,18 @@ function structure(lead: LeadProps): ModuleSlotContent | null {
   const own = capital ? financialTable(lead, capital, "Capital structure", new Set()) : null;
   if (!chain && !own) return null;
   const href = leadHref(lead);
-  const used = [...MAP_HEADINGS, ...(own ? ["Capital structure"] : [])];
+  const drawn = [...(chain?.links ?? []), ...(chain?.skipped ?? [])];
+  const mapLines = slotSections(
+    entry,
+    drawn.map(({ line }) => line),
+  );
+  const ownLines = own
+    ? entry.sections.flatMap(({ line, heading }) => (heading === "Capital structure" ? [line] : []))
+    : [];
+  const gapped = drawn.some(({ relationship }) => ["gap", "empty"].includes(relationship.kind));
   return {
-    sectionLines: entry.sections.flatMap(({ line, heading }) =>
-      used.includes(heading) ? [line] : [],
-    ),
-    indicator: chain?.skipped.length ? "gap" : undefined,
+    sectionLines: [...new Set([...mapLines, ...ownLines])],
+    indicator: chain?.skipped.length || gapped ? "gap" : undefined,
     content: (
       <div className="grid min-w-0 gap-4">
         {chain && <EntityChain links={chain.links} skipped={chain.skipped} href={href} />}
