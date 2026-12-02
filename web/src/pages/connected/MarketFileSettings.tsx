@@ -598,12 +598,12 @@ function flagColumns(
       key: "trace",
       header: "Detail",
       cell: (row) => (
-        // The kit's TraceButton sets aria-haspopup although this opens a detail row, not a popup.
-        // That is the kit's behaviour and is left as it is here.
         <TraceButton
           label={`${opened.has(row.flag.figi) ? "Hide" : "Show"} detail for ${row.flag.figi}`}
           status={{ state: "limitation", count: row.flag.flags.length }}
           labelWithState={false}
+          opens="inline"
+          expanded={opened.has(row.flag.figi)}
           open={() => {
             toggle(row.flag.figi);
           }}
