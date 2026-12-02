@@ -907,7 +907,7 @@ export function sectionTraces(
 }
 
 const CONFIDENCE_MARK_TONES = new Map([
-  ["High", "bg-brand-700 text-white"],
+  ["High", "bg-brand-700 text-text-on-action"],
   ["Medium", "bg-brand-200 text-text-primary"],
   ["Low", "bg-brand-50 text-text-primary"],
   ["Insufficient Information", "bg-surface-subtle text-text-secondary"],
