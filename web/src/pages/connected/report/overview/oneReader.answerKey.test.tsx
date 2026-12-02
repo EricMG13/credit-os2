@@ -71,9 +71,10 @@ describe("one figure, one reader", () => {
       );
     expect(markdown).not.toBe(proof);
     strip(markdown);
-    expect(tile("Gross leverage").getByText("Adjusted")).toBeVisible();
+    // Controller amendment: the frozen MetricTile draws "<period> · <basis tag>" in one span.
+    expect(tile("Gross leverage").getByText(/^\S+ · Adjusted$/)).toBeVisible();
     const net = tile("Net leverage");
-    expect(net.getByText("Reported")).toBeVisible();
+    expect(net.getByText(/^\S+ · Reported$/)).toBeVisible();
     expect(net.getByText(/PF 2\.10x/)).toBeVisible();
     expect(tile("Interest cover").queryByText(/PF/)).toBeNull();
   });
