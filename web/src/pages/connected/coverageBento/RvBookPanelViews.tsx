@@ -55,7 +55,7 @@ function CardBar({
   children?: ReactElement;
 }): ReactElement {
   const readText = readAt === null ? null : readTimeText(readAt, new Date());
-  const trace = { ...localTrace(title, rvBookNotes(tables, readText)) };
+  const trace = localTrace(title, rvBookNotes(tables, readText));
   return (
     <div className="flex items-end gap-2">
       {children}
@@ -70,12 +70,12 @@ function CardBar({
 export function IndexStatisticsPanel({
   blocks,
   depth,
-  readAt = null,
+  readAt,
 }: {
   blocks: readonly RvBlock[];
   depth: RvDepth;
   /** The RV book's read time as the reply wrote it, for the drawer. */
-  readAt?: string | null;
+  readAt: string | null;
 }): ReactElement | null {
   const tables = blockTables(blocks, INDEX_STATISTICS_SCHEMA, depth);
   if (tables.length === 0) return null;
@@ -94,14 +94,14 @@ export function SectorAveragesPanel({
   chosen,
   onChoose,
   depth,
-  readAt = null,
+  readAt,
 }: {
   blocks: readonly RvBlock[];
   /** The block id the page has settled on (the reader's pick, else the issuer's block); null means the first. */
   chosen: string | null;
   onChoose: (id: string) => void;
   depth: RvDepth;
-  readAt?: string | null;
+  readAt: string | null;
 }): ReactElement | null {
   const tables = blockTables(blocks, SECTOR_AVERAGES_SCHEMA, depth);
   const shownId = shownBlockId(
@@ -112,7 +112,7 @@ export function SectorAveragesPanel({
   if (shown === undefined) return null;
   const options = tables.map((table) => ({
     value: table.id,
-    label: blocks.find((block) => block.id === table.id)?.title ?? table.id,
+    label: table.title,
   }));
   return (
     <div className="flex flex-col gap-3">
