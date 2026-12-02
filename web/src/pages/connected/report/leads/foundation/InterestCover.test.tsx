@@ -87,9 +87,12 @@ describe("interest cover: the accepted CP-1, two periods", () => {
   it("prints the one change by the kit rule, a year apart, better from signal.ts", () => {
     const { tile, svg } = draw(cp1Entry());
     // Hand: 3.29 − 2.71 = 0.58; coverage up is better.
-    expect(parts(tile, "change")).toEqual(["FY2023 to FY2024: +0.58x, up, better"]);
+    expect(parts(tile, "change")).toEqual(["FY2023 to FY2024: +0.58x"]); // G-7: a DeltaBadge, no direction words
+    expect(tile.querySelector('[data-part="change"] [role=img]')).toHaveAccessibleName(
+      "rose 0.58x, better",
+    );
     expect(svg?.getAttribute("aria-label")).toBe(
-      "EBITDA / cash interest, x, by period: FY2023 2.71x, FY2024 3.29x. FY2023 to FY2024: +0.58x, up, better. Axis from 0.",
+      "EBITDA / cash interest, x, by period: FY2023 2.71x, FY2024 3.29x. FY2023 to FY2024: rose 0.58x, better. Axis from 0.",
     );
   });
 
@@ -221,7 +224,7 @@ describe("interest cover: other handoffs and mutations", () => {
       ["FY2024", "current"],
     ]);
     expect(tile.querySelectorAll('[data-part="link"]')).toHaveLength(2);
-    expect(parts(tile, "change")).toEqual(["FY2023 to FY2024: +0.58x, up, better"]);
+    expect(parts(tile, "change")).toEqual(["FY2023 to FY2024: +0.58x"]);
   });
 
   it("two years apart: both figures, no change and no better/worse word", () => {
@@ -237,7 +240,11 @@ describe("interest cover: other handoffs and mutations", () => {
 
   it("a fall is worse; a stated zero is a value at zero; words are written in place", () => {
     const fall = setCell(cp1Entry(), COVER, 1, RATIO, "2.40");
-    expect(parts(draw(fall).tile, "change")).toEqual(["FY2023 to FY2024: −0.31x, down, worse"]);
+    const { tile } = draw(fall);
+    expect(parts(tile, "change")).toEqual(["FY2023 to FY2024: −0.31x"]); // G-7
+    expect(tile.querySelector('[data-part="change"] [role=img]')).toHaveAccessibleName(
+      "fell 0.31x, worse",
+    );
     cleanup();
     const zero = setCell(cp1Entry(), COVER, 0, RATIO, "0");
     expect(marks(draw(zero).tile)[0]).toEqual(["FY2023", "prior", 0]);
@@ -281,14 +288,14 @@ describe("interest cover: other handoffs and mutations", () => {
     ]);
     // One line, FY2023 to FY2024: none runs to the period that is not placed.
     expect(tile.querySelectorAll('[data-part="link"]')).toHaveLength(1);
-    expect(parts(tile, "change")).toEqual(["FY2023 to FY2024: +0.58x, up, better"]);
+    expect(parts(tile, "change")).toEqual(["FY2023 to FY2024: +0.58x"]);
     // G-8: the note is read once from the source control, not under the figure.
     expect(sourcesText(tile).split("Not placed in time order, shown last: Current.")).toHaveLength(
       2,
     );
     expect(svg?.getAttribute("aria-label")).toBe(
       "EBITDA / cash interest, x, by period, those not placed in time order last: " +
-        "FY2023 2.71x, FY2024 3.29x, Current 3.10x. FY2023 to FY2024: +0.58x, up, better. " +
+        "FY2023 2.71x, FY2024 3.29x, Current 3.10x. FY2023 to FY2024: rose 0.58x, better. " +
         "Axis from 0.",
     );
   });
@@ -335,7 +342,7 @@ describe("interest cover: other handoffs and mutations", () => {
       ["FY2024", "current", 3.29],
       ["FY2025E", "prior", 3.9],
     ]);
-    expect(parts(tile, "change")).toEqual(["FY2023 to FY2024: +0.58x, up, better"]);
+    expect(parts(tile, "change")).toEqual(["FY2023 to FY2024: +0.58x"]);
   });
 
   it("without the table, or all gaps: the one gap tile, the module's own reason when it states one", () => {
