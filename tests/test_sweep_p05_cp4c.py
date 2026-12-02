@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import date
 from decimal import Decimal as D
+from types import SimpleNamespace
+
+import pytest
 
 from deploy_vii.business_context import Quote
 from deploy_vii.contracts import Fact, Run, Source, Span
@@ -277,3 +281,33 @@ def test_q24_copied_decline_keeps_the_period_cp2a_states() -> None:
     assert cells["T4E.1.u_cp2a.basis"].text == f"Base period {stated}"
     assert copied.period == stated
     assert copied.amount == D("0.25")
+
+
+def _upstream(cp1: c.Cp1Head, cp2g: c.Cp2gHead | None = None) -> c.Upstream:
+    return SimpleNamespace(cp1=cp1, cp2g=cp2g or _cp2g())  # type: ignore[return-value]
+
+
+def test_q12_cp1_total_debt_not_usd_millions_is_refused() -> None:
+    bad = _t410("total_debt", D(5000), unit="THOUSANDS", scale=D(1000), currency="EUR")
+    want = (
+        "CP-4C: CP-1 total_debt T4.10.total_debt must be USD MILLIONS at scale 1000000, "
+        "not EUR THOUSANDS at scale 1000"
+    )
+    with pytest.raises(ValueError) as refused:
+        c.select_cp1(_cp1(bad).t410, B)
+    assert str(refused.value) == want
+    assert c._selection_error(_upstream(_cp1(bad)), B) == want
+    assert c._selection_error(_upstream(_cp1()), B) is None  # control: USD MILLIONS 1e6
+
+
+def test_q12_cp2g_ebitda_not_usd_millions_is_refused() -> None:
+    head = _cp2g()
+    first = head.ebitda[0].fact
+    bad = first.model_copy(update={"unit": "UNITS", "scale": D(1), "currency": "GBP"})
+    ebitda = (dataclasses.replace(head.ebitda[0], fact=bad), *head.ebitda[1:])
+    want = (
+        f"CP-4C: CP-2G EBITDA {first.fact_id} must be USD MILLIONS at scale 1000000, "
+        "not GBP UNITS at scale 1"
+    )
+    got = c._selection_error(_upstream(_cp1(), dataclasses.replace(head, ebitda=ebitda)), B)
+    assert got == want

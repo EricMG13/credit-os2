@@ -437,6 +437,20 @@ SECURED, SENIOR = "SECURED", "SENIOR"
 CP4_RATING = "T4.13.rating.rating"
 
 
+def _millions_issue(name: str, fact: Fact, basis: PeriodBasis) -> str | None:
+    """P05-Q12: CP-4C stamps every upstream amount as the run's currency in millions
+    (`_Book.num`), so a known amount stated in another currency, unit or scale is refused with
+    this line, never converted and never composed (as CP-2G `_book_millions`, CP-3C `_cp1_fact`)."""
+    if fact.status != "known" or fact.amount is None:
+        return None  # an unsettled fact is a gap with its own reason, not an amount
+    if (fact.currency, fact.unit, fact.scale) == (basis.currency, "MILLIONS", _MILLIONS):
+        return None
+    return (
+        f"CP-4C: {name} {fact.fact_id} must be {basis.currency} MILLIONS at scale 1000000, "
+        f"not {fact.currency} {fact.unit} at scale {fact.scale}"
+    )
+
+
 def select_cp1(facts: Iterable[Fact], basis: PeriodBasis = DEFAULT_BASIS) -> dict[str, Fact]:
     """metric -> the unique T4.10 fact labelled `<LTM column> · <metric>` of the run's basis
     (manifest fact_selection_rule.cp1); zero or several fail, and so does another period."""
@@ -451,6 +465,8 @@ def select_cp1(facts: Iterable[Fact], basis: PeriodBasis = DEFAULT_BASIS) -> dic
             )
         if found[0].period != basis.ltm_period:
             raise ValueError(f"CP-4C: CP-1 {metric} is not for {basis.ltm_period}")
+        if unit_issue := _millions_issue(f"CP-1 {metric}", found[0], basis):
+            raise ValueError(unit_issue)
         out[metric] = found[0]
     return out
 
@@ -491,6 +507,8 @@ class Cp2gHead:
         if len(found) != 1 or year not in basis.year_labels:
             raise ValueError(f"CP-4C needs exactly one CP-2G EBITDA for {case} {year}")
         e = found[0]
+        if unit_issue := _millions_issue("CP-2G EBITDA", e.fact, basis):
+            raise ValueError(unit_issue)
         want = f"T2H.4.{CASE_ROW[case]}{26 + basis.year_labels.index(year)}.ebitda"
         if e.fact.fact_id != want or not (e.fact.period or "").startswith(f"{year}:"):
             raise ValueError(f"CP-4C: the CP-2G EBITDA for {case} {year} is not {want} of {year}")
@@ -747,6 +765,8 @@ def _debt_claim(debt: Fact, basis: PeriodBasis) -> Val:
         return Val(None, f"Not calculable: total debt is {state} in CP-1 for {basis.ltm_period}")
     if debt.amount is None:
         raise ValueError(f"CP-4C: CP-1 total debt {debt.fact_id} is known without an amount")
+    if unit_issue := _millions_issue("CP-1 total_debt", debt, basis):
+        raise ValueError(unit_issue)
     return _known(debt.amount)
 
 
@@ -3290,6 +3310,9 @@ def _selection_error(upstream: Upstream, basis: PeriodBasis) -> str | None:
     """`select_cp1`'s own text when CP-1 holds no single fact in the basis's column, else None."""
     try:
         select_cp1(upstream.cp1.t410, basis)
+        for e in upstream.cp2g.ebitda:  # P05-Q12: the six CP-2G EBITDA amounts, as CP-1's
+            if unit_issue := _millions_issue("CP-2G EBITDA", e.fact, basis):
+                raise ValueError(unit_issue)
     except ValueError as error:
         return str(error)
     return None
