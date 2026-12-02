@@ -1,9 +1,9 @@
 """Deterministic arithmetic verifier for ``## Calculations`` pipe tables.
 
-Pure stdlib module: zero I/O, zero ``eval()`` or ``exec()``. Numeric literals are replaced with
-fresh placeholder names (``_n0``, ``_n1``, ...) bound to exact ``Decimal`` values and evaluated over
-a strictly whitelisted ``ast.parse(..., mode="eval")`` tree inside a dynamically sized ``Decimal``
-``localcontext``.
+Pure module (stdlib only, transitively): zero I/O, zero ``eval()`` or ``exec()``. Numeric
+literals are replaced with fresh placeholder names (``_n0``, ``_n1``, ...) bound to exact
+``Decimal`` values and evaluated over a strictly whitelisted ``ast.parse(..., mode="eval")``
+tree inside a dynamically sized ``Decimal`` ``localcontext``.
 """
 
 from __future__ import annotations
@@ -23,6 +23,8 @@ from decimal import (
     localcontext,
 )
 from typing import NamedTuple
+
+from deploy_workflow.prose_checks import _strip_comments
 
 FENCE = "```"
 HEADING = re.compile(r"(#{1,6}) +(.*?)\s*")
@@ -123,25 +125,6 @@ def _physical_lines(text: str) -> list[str]:
     if lines and not lines[-1]:
         lines.pop()
     return lines
-
-
-def _strip_comments(line: str, in_comment: bool) -> tuple[str, bool]:
-    kept: list[str] = []
-    rest = line
-    while rest:
-        if in_comment:
-            end = rest.find("-->")
-            if end < 0:
-                return "".join(kept), True
-            rest, in_comment = rest[end + 3 :], False
-        else:
-            start = rest.find("<!--")
-            if start < 0:
-                kept.append(rest)
-                break
-            kept.append(rest[:start])
-            rest, in_comment = rest[start + 4 :], True
-    return "".join(kept), in_comment
 
 
 def _visible_lines(text: str) -> list[tuple[int, str, bool]]:

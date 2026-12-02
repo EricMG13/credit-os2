@@ -16,7 +16,22 @@ from deploy_workflow.signal import cli_issuers, store
 from deploy_workflow.signal.cli import main
 from deploy_workflow.signal.fetch import Fetched
 
+BACKDROPS = Path(__file__).parent / "fixtures" / "market-sources"
 CONTACT = "Acme Credit research@acme.example"
+
+
+def _backdrop(url: str) -> Fetched | None:
+    """The retained ECB or Bank of England answer for a backdrop address (None: a FRED one)."""
+    names = {
+        "https://data-api.ecb.europa.eu/service/data/EST/": "backdrop-ecb-estr",
+        "https://data-api.ecb.europa.eu/service/data/YC/": "backdrop-ecb-yc-aaa10y",
+        "https://www.bankofengland.co.uk/": "backdrop-boe-sonia",
+    }
+    for prefix, name in names.items():
+        if url.startswith(prefix):
+            body = (BACKDROPS / f"{name}-2026-10-17_2026-12-01.csv").read_bytes()
+            return Fetched(body, None, None)
+    return None
 
 
 def run(root: Path, *args: str) -> tuple[int, str, str]:
@@ -115,11 +130,11 @@ def test_market_propose_series_hour_and_post(tmp_path, monkeypatch):
     code, out, _ = run(tmp_path, "market", "propose", "--by", "Ida Owner")
     assert (code, out) == (
         0,
-        "market source 1 proposed with 8 series; approve it with: signal sources approve 1\n",
+        "market source 1 proposed with 11 series; approve it with: signal sources approve 1\n",
     )
     code, out, _ = run(tmp_path, "market", "series", "list")
     lines = out.splitlines()
-    assert code == 0 and len(lines) == 8
+    assert code == 0 and len(lines) == 11
     assert lines[0] == (
         "BAMLH0A0HYM2  US HY  Percent  ICE BofA US High Yield Index Option-Adjusted Spread"
         "  (ICE Data Indices, LLC, via FRED)"
@@ -130,16 +145,20 @@ def test_market_propose_series_hour_and_post(tmp_path, monkeypatch):
         tmp_path, "market", "series", "add", "dgs5", "--title", "Five-year Treasury",
         "--unit", "Percent", "--short", "UST 5y", "--source", "FRB via FRED",
     )  # fmt: skip
-    assert (code, out) == (0, "series DGS5 added; the market post reads 6 series\n")
+    assert (code, out) == (0, "series DGS5 added; the market post reads 9 series\n")
     assert run(tmp_path, "market", "series", "remove", "DGS5")[1] == (
-        "series DGS5 removed; the market post reads 5 series\n"
+        "series DGS5 removed; the market post reads 8 series\n"
     )
     assert run(tmp_path, "market", "hour", "13")[1] == "the market post is made from 13:00 UTC\n"
     db = store.open_db(tmp_path)
     store.set_source_state(db, 1, "approved")
     db.close()
     fred = Fred(BODIES)
-    monkeypatch.setattr(cli_issuers, "FETCH", fred)
+
+    def fetch(url: str, etag: str | None, modified: str | None) -> Fetched:
+        return _backdrop(url) or fred(url, etag, modified)
+
+    monkeypatch.setattr(cli_issuers, "FETCH", fetch)
     code, out, _ = run(tmp_path, "market", "post")
     today = datetime.now(UTC).date()  # the post is titled with the UTC day it is written
     title = f"Market backdrop: {today.day} {today:%B} {today.year}"
@@ -171,6 +190,8 @@ def test_market_post_with_one_unreadable_series_posts_the_others(tmp_path, monke
     _approved_market(tmp_path)
 
     def fred(url: str, etag: object, modified: object) -> Fetched:
+        if (backdrop := _backdrop(url)) is not None:
+            return backdrop
         series_id = url.rsplit("=", 1)[1]
         if series_id == "SOFR":
             return Fetched(b"observation_date,SOFR\n2026-11-24," + b"9" * 200_000, None, None)

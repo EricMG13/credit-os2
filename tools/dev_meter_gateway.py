@@ -110,10 +110,24 @@ def _refusal(body: dict[str, Any]) -> str | None:
     settled from the ``response.completed`` event. Only context the pinned price plainly
     cannot cover is refused before any upstream byte.
     """
-    if body.get("conversation") is not None:
-        return "conversation carry is not priced by the approved metered policy"
-    if body.get("previous_response_id") is not None:
-        return "previous_response_id is not priced by the approved metered policy"
+    return (
+        _option_refusal(body)
+        or _tool_refusal(body.get("tools"))
+        or _input_refusal(body.get("input"))
+    )
+
+
+def _option_refusal(body: dict[str, Any]) -> str | None:
+    """The first body option the approved policy does not price, or ``None``."""
+    for key, reason in (
+        ("conversation", "conversation carry is not priced by the approved metered policy"),
+        (
+            "previous_response_id",
+            "previous_response_id is not priced by the approved metered policy",
+        ),
+    ):
+        if body.get(key) is not None:
+            return reason
     include = body.get("include")
     if include and include != ["reasoning.encrypted_content"]:
         return "include requests an unsupported or unpriced output field"
@@ -125,7 +139,7 @@ def _refusal(body: dict[str, Any]) -> str | None:
     tier = body.get("service_tier")
     if tier is not None and tier != "default":
         return "service_tier is not the approved Standard tier"
-    return _tool_refusal(body.get("tools")) or _input_refusal(body.get("input"))
+    return None
 
 
 def _tool_refusal(tools: object) -> str | None:
@@ -134,16 +148,24 @@ def _tool_refusal(tools: object) -> str | None:
     if not isinstance(tools, list):
         return "tools must be a list"
     for tool in tools:
-        if not isinstance(tool, dict):
-            return "each tool must be an object"
-        if tool.get("type") == "function":
-            if not isinstance(tool.get("name"), str) or not tool["name"]:
-                return "function tools must carry a name"
-            continue
-        if tool.get("type") in HOSTED_TOOL_TYPES:
-            return "hosted tools are not approved by the metered policy"
-        return f"tool type {tool.get('type')!r} is not an approved local function"
+        reason = _single_tool_refusal(tool)
+        if reason is not None:
+            return reason
     return None
+
+
+def _single_tool_refusal(tool: object) -> str | None:
+    if not isinstance(tool, dict):
+        return "each tool must be an object"
+    if not isinstance(tool.get("type"), str):
+        return f"tool type {tool.get('type')!r} is not an approved local function"
+    if tool.get("type") == "function":
+        if not isinstance(tool.get("name"), str) or not tool["name"]:
+            return "function tools must carry a name"
+        return None
+    if tool.get("type") in HOSTED_TOOL_TYPES:
+        return "hosted tools are not approved by the metered policy"
+    return f"tool type {tool.get('type')!r} is not an approved local function"
 
 
 def _input_refusal(input_field: object) -> str | None:

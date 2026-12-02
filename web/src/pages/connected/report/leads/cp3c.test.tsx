@@ -369,3 +369,25 @@ it("keeps an explicitly stated zero distinct from a missing commitment", () => {
   expect(within(tile).getByText("$0m")).toBeInTheDocument();
   expect(tile.querySelectorAll("[data-gap]")).toHaveLength(1);
 });
+
+// The stated gap tile traces to the gap's table line when it names one, and has no trace without.
+it.each([
+  ["with a gap table line", 9, true],
+  ["without a gap table line", undefined, false],
+])("draws the refinancing need as a stated gap %s", (_name, line, traced) => {
+  const gap = handoff("## Findings\n\n### Bottom line\n\nThin.\n", {
+    chartGaps: [
+      {
+        title: "Refinancing need",
+        table: line as number,
+        gap: "no maturity schedule in the files",
+      },
+    ],
+  });
+  render(refinancingPage(gap));
+  const tile = screen.getByRole("region", { name: "Refinancing need" });
+  expect(within(tile).getByText("No maturity schedule in the files")).toBeVisible();
+  const trace = within(tile).queryByRole("link", { name: "Source for Refinancing need" });
+  if (traced) expect(trace).toHaveAttribute("href", expect.stringContaining("#evidence/"));
+  else expect(trace).toBeNull();
+});

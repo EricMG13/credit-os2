@@ -27,8 +27,8 @@ from deploy_workflow import update_library
 from deploy_workflow.credit_os.store import workspace_store
 from deploy_workflow.credit_os_catalogue import catalogue
 from deploy_workflow.credit_os_chips import (
-    chips,
     basis_locators,
+    chips,
     chips_for_output,
     inventory,
     inventory_alternates,

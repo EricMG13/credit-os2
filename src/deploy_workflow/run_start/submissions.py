@@ -20,7 +20,7 @@ import threading
 import time
 import unicodedata
 import uuid
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
@@ -29,7 +29,8 @@ from types import MappingProxyType
 from typing import Any, BinaryIO, Literal, NotRequired, TypedDict, cast
 
 from deploy_vii.contracts import MODULE_ESTIMATE_USD, PATHWAY_CAP_USD, PathwayId
-from deploy_vii.registry import dependencies, plan as plan_modules
+from deploy_vii.registry import dependencies
+from deploy_vii.registry import plan as plan_modules
 from deploy_workflow import changes, method_scripts, public_origin
 from deploy_workflow import sector_rv_refresh as srv
 from deploy_workflow.accounts.analyst_names import (
@@ -796,7 +797,11 @@ def _same_content(
 
 
 def carry(
-    layout: Layout, sid: str, source: Path, leave_out: Collection[str] = ()
+    layout: Layout,
+    sid: str,
+    source: Path,
+    leave_out: Collection[str] = (),
+    before_copy: Callable[[list[str]], None] | None = None,
 ) -> dict[str, Any]:
     """Copy each file under ``source`` (but its context.json) into the submission.
 
@@ -805,7 +810,9 @@ def carry(
     replaced, and is reported as kept. An earlier file with the same bytes as a file already in
     the draft under another name is not copied: ``same_content`` ({earlier name: stored name},
     present only when not empty) reports it. Only uploads made before the carry are compared.
-    Nothing is copied when a link is found or a limit would be passed; a copy that fails
+    ``before_copy(names)``, when given, runs once before the first copy with the names to copy and
+    may refuse (nothing is then copied). Nothing is copied when a link is found or a limit would be
+    passed; a copy that fails
     part-way removes the files this call created. Returns the names carried and the names kept,
     each sorted."""
     folder = _folder(layout, sid)
@@ -820,10 +827,13 @@ def carry(
     with _LOCK:
         root = _usable_root(folder)
         names, kept = _check_carry(root, sid, wanted)
+    if before_copy is not None and names:
+        before_copy(names)  # may refuse; the files' records go first, so none is copied without
     # ponytail: the pre-check and the copies are not one atomic step. Each copy is created without
     # replacing (``_place`` refuses a name taken since, and the file is then kept), ``add_file``
     # re-checks the limits, and a failure removes only what this call created. A seal landing
-    # between two copies leaves the earlier ones in the sealed folder (a wider lock is needed).
+    # between two copies leaves the earlier ones in the sealed folder with their records
+    # (``before_copy`` wrote them first).
     made: list[tuple[str, int]] = []
     try:
         for name in names:
@@ -950,16 +960,71 @@ def refuse_filed_elsewhere(layout: Layout, answers: Answers) -> None:
     )
 
 
-def refuse_filed_after_as_of(files: Path, as_of: str) -> None:
+def refuse_filed_after_as_of(
+    files: Path, as_of: str, records: list[public_origin.Record] | None = None
+) -> None:
     """``Refused`` when a file fetched from the SEC was filed after the run's as-of date: one
     fetched under a later date, before the analyst moved the date earlier (ruling
-    2026-11-30-public-filings-at-run-start, rule 5: such a filing is not offered)."""
-    later = [o for o in public_origin.submission_records(files) if o.filed > as_of]
+    2026-11-30-public-filings-at-run-start, rule 5: such a filing is not offered). ``records``:
+    the manifest records already read; read from the submission when None."""
+    later = [
+        o for o in public_origin.sec_only(_held(files, records, answers=False)) if o.filed > as_of
+    ]
     if later:
         named = "; ".join(f"{o.name} (filed {o.filed})" for o in later)
         raise Refused(
             f"Filed after the as-of date {as_of}: {named}. Remove "
             f"{'it' if len(later) == 1 else 'them'}, or set a later as-of date."
+        )
+
+
+def _held(
+    files: Path, records: list[public_origin.Record] | None, *, answers: bool
+) -> list[public_origin.Record]:
+    """``records`` (read from the submission when None) whose stored file still has the recorded
+    bytes and, with ``answers``, whose answers are kept."""
+    if records is None:
+        return public_origin.submission_records(files, answers=answers)
+    if answers:
+        return public_origin.still_held(records, files, public_origin.submission_answers(files))
+    return public_origin.file_held(records, files)
+
+
+def _written_files(
+    files: Path, records: list[public_origin.Record] | None, *, answers: bool
+) -> list[public_origin.Written]:
+    return [
+        r for r in _held(files, records, answers=answers) if isinstance(r, public_origin.Written)
+    ]
+
+
+def refuse_written_for_other_as_of(
+    files: Path, as_of: str, records: list[public_origin.Record] | None = None
+) -> None:
+    """``Refused`` when a file written from publishers' answers was written for another as-of
+    date than the draft's (earlier or later): its rates or records are not the run date's."""
+    other = [w for w in _written_files(files, records, answers=False) if w.as_of != as_of]
+    if other:
+        named = "; ".join(f"{w.name} (as of {w.as_of})" for w in other)
+        one = len(other) == 1
+        raise Refused(
+            f"Written for another as-of date: {named}. Remove {'it' if one else 'them'} and add "
+            f"{'it' if one else 'them'} again for {as_of}."
+        )
+
+
+def refuse_written_answers_missing(
+    files: Path, records: list[public_origin.Record] | None = None
+) -> None:
+    """``Refused`` when a written file's kept answers are not all held (its bytes cannot be traced
+    to what the publishers answered)."""
+    held = {w.name for w in _written_files(files, records, answers=True)}
+    lost = [w.name for w in _written_files(files, records, answers=False) if w.name not in held]
+    if lost:
+        one = len(lost) == 1
+        raise Refused(
+            f"Kept answers missing: {'; '.join(lost)}. Remove {'it' if one else 'them'} and add "
+            f"{'it' if one else 'them'} again."
         )
 
 
@@ -1420,6 +1485,8 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
                 refuse_deactivated(run.run.pathway)
                 refuse_filed_elsewhere(layout, answers)
                 refuse_filed_after_as_of(files, run.run.as_of)
+                refuse_written_for_other_as_of(files, run.run.as_of)
+                refuse_written_answers_missing(files)
                 custom = run.run.pathway == CUSTOM
                 # A custom run's cap is the launcher's own computed one, shown after `prepare`.
                 cap: Decimal | None = None if custom else PATHWAY_CAP_USD[run.run.pathway]
@@ -2592,6 +2659,7 @@ def cleanup_staged_resume(layout: Layout, new_id: str, *, include_ref: bool = Tr
     _require_run_id(new_id)
     targets = [layout.drops / new_id, layout.runs / new_id]
     targets.append(public_origin.run_file(layout.engine, new_id))
+    targets.append(layout.engine / public_origin.FOLDER / new_id)
     if include_ref:
         targets.append(layout.engine / "reference_portfolios" / "runs" / new_id)
     for target in targets:
@@ -2660,16 +2728,20 @@ def stage_resume_files(
     """Atomically stage verified source, handoff, live/web, and reference portfolio files."""
     _require_run_id(new_id)
     old_id = _require_run_id(plan.source_record.id)
+    if new_id.endswith(".json") or old_id.endswith(".json"):  # no record file can carry its name
+        raise Refused("unknown run")
     ref_base = layout.engine / "reference_portfolios"
     ref_runs = ref_base / "runs"
-    for check in (layout.engine, layout.drops, layout.runs, ref_base, ref_runs):
+    records = layout.engine / public_origin.FOLDER
+    for check in (layout.engine, layout.drops, layout.runs, ref_base, ref_runs, records):
         if check.is_symlink():
             raise Refused("target storage contains a symbolic link")
     drop_final = layout.drops / new_id
     run_final = layout.runs / new_id
     include_ref = bool(plan.reference_portfolio_files)
     ref_final = (ref_runs / new_id) if include_ref else None
-    for final in (drop_final, run_final, ref_runs / new_id):
+    kept_final = (public_origin.run_file(layout.engine, new_id), records / new_id)
+    for final in (drop_final, run_final, ref_runs / new_id, *kept_final):
         if os.path.lexists(final):
             raise Refused(f"destination {final.name!r} already exists")
     tag = uuid.uuid4().hex
@@ -2683,7 +2755,23 @@ def stage_resume_files(
         if ref_stage is not None and ref_final is not None:
             os.replace(ref_stage, ref_final)
         # The fetched files' origins go with the copied drop; each is re-checked when read.
-        public_origin.copy_run(layout.engine, old_id, new_id)
+        try:
+            public_origin.copy_run(layout.engine, old_id, new_id)
+        except public_origin.RecordsUnreadable as error:
+            log.warning("resume %s: the kept records were not copied: %s", old_id, error)
+            raise Refused(
+                "The earlier run's origin records cannot be read, so it cannot be resumed."
+            ) from None
+        except public_origin.AnswersChanged as error:
+            log.warning("resume %s: the kept records were not copied: %s", old_id, error)
+            raise Refused(
+                "The earlier run's kept answers are missing or changed, so it cannot be resumed."
+            ) from None
+        except OSError as error:
+            log.warning("resume %s: the kept records were not copied: %s", old_id, error)
+            raise Refused(
+                "The earlier run's origin records could not be copied; try again."
+            ) from None
         return drop_final, run_final, ref_final
     except BaseException:
         for temp_path in (drop_stage, run_stage, ref_stage):

@@ -38,7 +38,6 @@ from deploy_workflow.model.providers import build
 from deploy_workflow.model.turn import Compaction, ModelSpec, ToolCall, Turn, Usage, hosted_kind
 from deploy_workflow.owners import cpos, cpos_forecast, cpos_launch
 from deploy_workflow.owners import cpos_cp1_check as cp1_check
-from deploy_workflow.owners.cpos_launch_prompts import FORECAST_LINES_RULE
 from deploy_workflow.owners.cpos import (
     HandoffPlan,
     HandoffTask,
@@ -56,6 +55,7 @@ from deploy_workflow.owners.cpos_launch import (
     refuse_deactivated,
     without_for,
 )
+from deploy_workflow.owners.cpos_launch_prompts import FORECAST_LINES_RULE
 from deploy_workflow.run_events import read_events
 from deploy_workflow.run_expectations import RULES, Item
 

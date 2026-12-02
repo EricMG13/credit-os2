@@ -82,7 +82,8 @@ function suppliedCoverage(files: InventoryFile[], entries: OutputEntry[], module
     const authored = metadata.get(file.name);
     const row = group(
       authored?.period ?? null,
-      authored?.type ?? file.origin?.documentType ?? null,
+      authored?.type ??
+        (file.origin && "documentType" in file.origin ? file.origin.documentType : null),
     );
     row.supplied = (row.supplied ?? 0) + 1;
   }

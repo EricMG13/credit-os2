@@ -4,9 +4,10 @@ import { covenantBaskets } from "./covenantBaskets";
 import { CovenantLadder, reportedMark } from "./covenantLadder";
 import { withDraws } from "./draws";
 import { financialTable, slotSections } from "./foundation/financialSlots";
+import { chartGapTile } from "./kit/chartGap";
 import { datedSlot, slotPassages } from "./kit/slotContent";
 import { tableUnder } from "./kit/tables";
-import { LeadFigure, LeadGap, Trace } from "./parts";
+import { LeadFigure, Trace } from "./parts";
 import { chartOf, drawsNothing, leadHref, sectionParagraphs } from "./read";
 import { entityChain, type EntityLink, type SkippedLink } from "./structureCardData";
 import { saidText, type Said } from "./validationData";
@@ -24,21 +25,7 @@ function headroom(lead: LeadProps): ModuleSlotContent | null {
   if (chart.state === "absent") return slotPassages(lead, ["chart data: covenant headroom"]);
   const href = leadHref(lead);
   if (chart.state === "gap") {
-    const line = entry.output.chartGaps?.find(({ title }) => title === TITLE)?.table;
-    return {
-      presentation: "tile",
-      indicator: "gap",
-      sectionLines: slotSections(entry, [line]),
-      content: (
-        <LeadGap
-          span={12}
-          label={TITLE}
-          title={TITLE}
-          reason={chart.reason}
-          trace={line === undefined ? undefined : <Trace href={href(line)} name={TITLE} />}
-        />
-      ),
-    };
+    return chartGapTile(entry, TITLE, chart.reason, href);
   }
   const tests = chart.state === "ready" ? leadTests(chart.table, chart.descriptor) : null;
   if (chart.state !== "ready" || !tests?.length)
