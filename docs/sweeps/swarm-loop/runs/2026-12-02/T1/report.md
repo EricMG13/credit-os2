@@ -49,7 +49,19 @@ Baseline reds: none.
 | `bash tools/gitleaks_tracked.sh` | 127 | gitleaks is not installed in this image: not run |
 | `git diff BASE...HEAD -- docs/reuse .importlinter tests/known-failures.txt pyproject.toml uv.lock web/package-lock.json` | 0 | empty |
 | size check `git diff --numstat KIND_START...HEAD …` | 0 | 787 ≤ 800 |
-| fast suite, six shards | SHARDS_PENDING | SHARDS_PENDING |
+| fast suite shard 0 (`PYTEST_SHARD_INDEX=0 PYTEST_SHARD_TOTAL=6 uv run pytest -q -p no:cacheprovider -m "not live and not browser and not slow" tests proof/test_launcher.py`, known-failures deselected) | 0 | 2611 passed, 1 skipped |
+| shard 1 | 1 | 2686 passed, 4 skipped, 1 failed: `tests/test_update_library.py::test_update_library_preserves_prior_refusal_when_staging_cleanup_fails` |
+| shard 2 | 1 | 2696 passed, 3 skipped, 1 failed: `tests/test_http_base.py::test_ipv6_uncompressed_bind_accepts_canonical_host_header` |
+| shard 3 | 0 | 2613 passed, 2 skipped |
+| shard 4 | 1 | 2635 passed, 4 skipped, 1 failed: `tests/test_update_library.py::test_remove_folder_handles_symlinks_files_and_propagates_errors` |
+| shard 5 | 1 | 2774 passed, 1 failed: `tests/test_http_base.py::test_ipv6_server_serves_requests_and_keeps_class_address_family_af_inet` |
+
+The four shard failures are platform-only. Each fails the same way on the untouched base (`930f5672…`, run in a detached worktree). They are outside T1's files, and none imports a module T1 changed:
+
+- **The two `test_http_base` IPv6 tests:** `OSError: [Errno 97] Address family not supported by protocol`. The container has no IPv6.
+- **The two `test_update_library` tests:** they rely on `chmod 0o555` blocking removal, which does not hold for the container's root user (uid 0). One expects a logged warning that never appears; the other expects an `OSError` that is never raised.
+
+None of the four is in `tests/known-failures.txt`. They are reported here, not added to that file.
 
 ## Per-fix evidence
 
@@ -101,6 +113,7 @@ None.
 - Two probes (`Q1F3-settle-ignores-metered-requests`, `Q1F3-set-budget-lowers-project-cap`) still exit 1 after their fix. They now stop on the fix's uncaught refusal before the defect state. The failing-first tests are the proof.
 - The Q2F3 test-strength probes exit 1 by design, because they run a fixed list of own tests. The mutation kills against the new test files are the proof.
 - gitleaks is not installed, so it did not run.
+- Four fast-suite tests fail only in this container: no IPv6, and running as root. They fail identically on the base. Not verified on a non-root, IPv6-capable host.
 - The analyst browser and Impeccable checks were not run: the section has no analyst-visible change (no dashboard file changed).
 - The GitHub reuse search does not apply: no new feature, tool or module was created; fixes and tests went inside existing code.
 
@@ -125,4 +138,4 @@ Five medium-severity problems remain open because the size budget ran out:
 
 Six owner decisions are listed above. Refactoring and optimization were not started, because the row cap stops later kinds.
 
-Not verified: confirm round on the final tree; gitleaks (not installed); browser and Impeccable checks (no analyst-visible change); the coordinator's confidence-review, rewrite-tournament, /sweep and pre-merge review; the GitHub reuse search (no new module); per-step fix-phase times.
+Not verified: confirm round on the final tree; the 4 platform-only shard failures on a non-root IPv6 host; gitleaks (not installed); browser and Impeccable checks (no analyst-visible change); the coordinator's confidence-review, rewrite-tournament, /sweep and pre-merge review; the GitHub reuse search (no new module); per-step fix-phase times.
