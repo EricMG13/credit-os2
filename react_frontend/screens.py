@@ -715,7 +715,11 @@ class Sources:
 
 
 def inputs(sources: Sources) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """The coverage reply and the News by Library key, as a signed-in page reads them."""
+    """The coverage reply and the News by Library key, as a signed-in page reads them. When its
+    own Signal read fails, News is None and, if the reply is not None, `newsError`
+    (`coverage.NEWS_UNAVAILABLE`) is added to a copy of the reply; `_log_skip` relies on this for
+    its WARNING wording. The failure is logged through the desk's `news_failures` streak, or at
+    DEBUG with no desk."""
     news: dict[str, Any] | None
     news_unread = False
     library = sources.library()
