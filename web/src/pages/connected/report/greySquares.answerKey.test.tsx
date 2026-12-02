@@ -1,6 +1,6 @@
 // Answer key S2 T7 (G-18): grey empty squares become a bullet or icon. No empty hatched square is
 // used as a marker; each marker is a [data-bullet] element hidden from assistive technology.
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { OutputEntry, PublishedRun, Section, Snapshot } from "../publishedReport";
 import type { ReportView } from "../reportView";
@@ -36,8 +36,10 @@ function modulePage() {
     models: [],
   } as unknown as ReportView;
   const run = { folder: "r", issuer: "Issuer", asOf: "2026-10-31", pathway: null } as PublishedRun;
-  render(<Modules snapshot={{ chips: {} } as Snapshot} run={run} view={view} module="CP-X1" />);
-  return screen.getByRole("region", { name: "Limitations of this module" });
+  const { container } = render(
+    <Modules snapshot={{ chips: {} } as Snapshot} run={run} view={view} module="CP-X1" />,
+  );
+  return container;
 }
 
 it("GapSentence: a bullet, not a hatched square; text as written", () => {
@@ -49,11 +51,17 @@ it("GapSentence: a bullet, not a hatched square; text as written", () => {
   expect(screen.getByText("Not supplied by the issuer.")).toBeVisible();
 });
 
-it("module Limitations: a bullet, not a hatched square; text as written", () => {
+// G-8 (controller amendment, T15): module limitations are no longer drawn on the page; they are
+// read in the header's source icon. The key's rule (no hatched square, text exactly as written)
+// now holds on that surface.
+it("module Limitations: no hatched square; text as written in the header's source pane", () => {
   const page = modulePage();
-  expect(within(page).getByText(LIMIT)).toBeVisible();
+  expect(screen.queryByRole("region", { name: "Limitations of this module" })).toBeNull();
+  expect(within(page).queryByText(LIMIT)).toBeNull();
   expect(page.querySelector(SQUARE)).toBeNull();
-  const marker = page.querySelector("[data-bullet]");
-  expect(marker).not.toBeNull();
-  expect(marker?.getAttribute("aria-hidden")).toBe("true");
+  const header = screen.getByRole("region", { name: "Credit screening" });
+  fireEvent.click(within(header).getByRole("button", { name: "Sources · 1 limitation" }));
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByText(LIMIT)).toBeVisible();
+  expect(dialog.querySelector(SQUARE)).toBeNull();
 });
