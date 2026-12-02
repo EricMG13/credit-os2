@@ -291,13 +291,13 @@ it("11: draws the CP-1 strip from the catalogue, each figure with its period, ba
   const strip = within(screen.getByLabelText("Headline figures"));
   expect(strip.getByText("6.53x")).toBeVisible();
   expect(strip.getByText(/from 6\.27x in FY2023/)).toBeVisible();
-  expect(strip.getByRole("img", { name: "rose 0.26x, worse" })).toBeVisible(); // G-7: a badge
+  expect(strip.getByRole("img", { name: "rose 0.26x, worse" })).toBeVisible(); // G-7, C-S3-5: a badge
   expect(strip.getByText("FY2024 · Total debt over reported EBITDA")).toBeVisible();
   // No change is drawn where the catalogue gives none; an absent figure is a gap, never zero.
   expect(strip.getByText("FY2024 · Reported")).toBeVisible();
   expect(strip.getAllByText("Not shown here").length).toBeGreaterThan(0);
   expect(strip.queryByText("0")).toBeNull();
-  // G-7: the two-point mark is retired; the change badge replaces it.
+  // G-7, C-S3-5: the two-point mark is retired; the change badge replaces it.
   expect(strip.queryByRole("img", { name: /in FY2023 and/ })).toBeNull();
   // A figure the strip does not draw has no control: no dead tab stop.
   const gap = strip.getByText("Adjusted EBITDA").closest("div") as HTMLElement;

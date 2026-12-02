@@ -52,7 +52,7 @@ describe("headline year comparator", () => {
       />,
     );
     // §1.1–1.2: YearChange gets only the prior period from this host, never guesses YoY.
-    // G-7: each change is a DeltaBadge named in words.
+    // G-7, C-S3-5: each change is a DeltaBadge named in words.
     const lev = screen.getByRole("img", { name: "rose 0.20x compared with FY23, worse" });
     expect(lev).toHaveAttribute("data-tone", "worse");
     expect(lev.textContent).toBe("+0.20x vs FY23");
@@ -84,7 +84,7 @@ describe("headline year comparator", () => {
         })}
       />,
     );
-    // G-7: each change is one badge; the tone is its tint and its accessible name, never a drawn word or shape.
+    // G-7, C-S3-5: each change is one badge; the tone is its tint and its accessible name, never a drawn word or shape.
     const lev = screen.getByRole("img", { name: "rose 0.20x compared with FY23, worse" });
     const cov = screen.getByRole("img", { name: "rose 0.20x compared with FY23, better" });
     expect(lev).toHaveAttribute("data-tone", "worse");
@@ -184,7 +184,7 @@ it("does not render YearChange for whitespace-only prior and renders neutral Yea
       })}
     />,
   );
-  // G-7: the change is a badge named in words; no better or worse word and no shape for an unjudged change
+  // G-7, C-S3-5: the change is a badge named in words; no better or worse word and no shape for an unjudged change
   expect(screen.getAllByText(/vs FY25/)).toHaveLength(1);
   const netLevChange = screen.getByRole("img", { name: "fell 0.86x compared with FY25" });
   expect(netLevChange).toHaveAttribute("data-tone", "none");

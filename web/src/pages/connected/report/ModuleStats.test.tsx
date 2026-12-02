@@ -52,13 +52,13 @@ const badge = (name: string) => {
 
 // G-7: the change is one badge; its tone is its tint and its accessible name, no drawn word and no two-point mark.
 it("draws a worse change as a worse badge", () => {
-  const worse = badge("rose 0.26x, worse");
+  const worse = badge("rose 0.26x, worse"); // G-7, C-S3-5: name carries direction and tone
   expect(worse).toHaveAttribute("data-tone", "worse");
   expect(worse.textContent).toBe("+0.26x");
 });
 
 it("draws a better change as a better badge", () => {
-  const better = badge("fell 0.50x, better");
+  const better = badge("fell 0.50x, better"); // G-7, C-S3-5
   expect(better).toHaveAttribute("data-tone", "better");
   expect(better.textContent).toBe("-0.50x");
 });
@@ -85,3 +85,20 @@ it("retains the headline value and source when the comparison omits the prior fi
   expect(card?.querySelector("[role=img]")).toBeNull(); // G-7: no badge without a prior
   expect(card?.querySelectorAll("a,button")).toHaveLength(1);
 });
+
+it.each(["+0.3", "(0.3)", "+1.2pp", "n/a"])(
+  "draws no badge and no 'unchanged' for the unreadable change %s (G-7, L-1)",
+  (change) => {
+    const leverage = { ...catalogue.metrics.leverage, change };
+    render(
+      <ModuleStats
+        entry={entry}
+        catalogue={{ ...catalogue, metrics: { ...catalogue.metrics, leverage } }}
+        folder="r"
+      />,
+    );
+    const card = screen.getByText("Gross leverage").closest("dt")?.parentElement;
+    expect(card?.querySelector("[role=img]")).toBeNull();
+    expect(card).not.toHaveTextContent(/unchanged|better|worse/u);
+  },
+);
