@@ -3,22 +3,24 @@
 // rulings (S6-Q26: the T5-L1 items 4 and 5 target B1b, which waits for L-S2a's DataTable fix;
 // M3/L3: the temperature dot's trigger). The controller's key: an implementer never edits it.
 //
-// Run (from the repo's web/ folder; no provider, no paid run):
-//   1. build the app:      CREDIT_OS_OUT_DIR=/tmp/cov-dist node scripts/build.mjs
+// Run (from the repo root; no provider, no paid run):
+//   1. build the app:      (cd web && CREDIT_OS_OUT_DIR=/tmp/cov-dist node scripts/build.mjs)
 //   2. serve it (synthetic, network-disabled proof service on an EMPTY root, path <= 80 chars):
 //        PYTHONPATH=src:. .venv/bin/python -m proof.serve --root /tmp/cov-root --web /tmp/cov-dist --port 8792
 //      (from the repo root; see docs/design/preview/README.md)
-//   3. run the key:        PREVIEW_ORIGIN=http://127.0.0.1:8792 node scripts/coverage-grid-browser.answerKey.mjs
+//   3. run the key:        PREVIEW_ORIGIN=http://127.0.0.1:8792 node docs/design/preview/coverage-grid-browser.answerKey.mjs
 // Exit 0: every item passed at 1440, 1280 and 1024 x 900. Exit 1: one `FAIL` line per failure.
 //
 // The Coverage reply is replaced by docs/design/preview/coverage-fixture.cjs. Only roles and table
 // structure are used (region "Coverage grid", columnheader, row, a row's children), so the key
 // runs on R16's grid and on the new one. Every failure is recorded and printed, never swallowed.
 import { createRequire } from "node:module";
-import { chromium } from "playwright";
 
 const require = createRequire(import.meta.url);
-const { reply } = require("../../docs/design/preview/coverage-fixture.cjs");
+const { chromium } = createRequire(
+  new URL("../../../web/package.json", import.meta.url),
+)("playwright");
+const { reply } = require("./coverage-fixture.cjs");
 
 const ORIGIN = process.env.PREVIEW_ORIGIN ?? "http://127.0.0.1:8765";
 const WIDTHS = [1440, 1280, 1024];
@@ -103,9 +105,16 @@ const focusState = (box) =>
   box.evaluate((e) => {
     const a = document.activeElement;
     const r = a.getBoundingClientRect();
-    const cell = a.closest('td, th, [role="gridcell"], [role="columnheader"], [role="rowheader"]');
-    const index = cell && cell.parentElement ? [...cell.parentElement.children].indexOf(cell) : -1;
-    const head = e.querySelector('th, [role="columnheader"]').getBoundingClientRect();
+    const cell = a.closest(
+      'td, th, [role="gridcell"], [role="columnheader"], [role="rowheader"]',
+    );
+    const index =
+      cell && cell.parentElement
+        ? [...cell.parentElement.children].indexOf(cell)
+        : -1;
+    const head = e
+      .querySelector('th, [role="columnheader"]')
+      .getBoundingClientRect();
     const tag = a.tagName.toLowerCase();
     const role = a.getAttribute("role");
     return {
@@ -113,7 +122,11 @@ const focusState = (box) =>
       isBox: a === e,
       outside: !e.contains(a),
       rowOrTable:
-        tag === "tr" || tag === "table" || role === "row" || role === "grid" || role === "table",
+        tag === "tr" ||
+        tag === "table" ||
+        role === "row" ||
+        role === "grid" ||
+        role === "table",
       cellIndex: index,
       left: r.left,
       right: r.right,
@@ -150,7 +163,11 @@ const arrowThenTab = async (page, width, id) => {
   await page.keyboard.press("Tab");
   const gap = t1 - t0;
   if (gap > 16)
-    fail(width, id, `T5-L1 race not exercised: ArrowRight→Tab gap ${gap.toFixed(1)} ms > 16 ms`);
+    fail(
+      width,
+      id,
+      `T5-L1 race not exercised: ArrowRight→Tab gap ${gap.toFixed(1)} ms > 16 ms`,
+    );
 };
 
 /** Item 4's pass rule. The box itself is not a hidden cell, so it passes. */
@@ -209,7 +226,11 @@ async function checkWidth(browser, width) {
           `${String(bad.length)} of ${String(m.bodyHeights.length)} body rows are not 32 px high (first: ${String(bad[0])})`,
         );
       if (m.headRowHeight === null || !near(m.headRowHeight, 40))
-        fail(width, "2", `header row is ${String(m.headRowHeight)} px high, not 40`);
+        fail(
+          width,
+          "2",
+          `header row is ${String(m.headRowHeight)} px high, not 40`,
+        );
     });
 
     await item(width, "3a", async () => {
@@ -316,7 +337,12 @@ async function checkWidth(browser, width) {
         await press(page, "Tab", 1);
         left = (await focusState(box)).outside;
       }
-      if (!left) return fail(width, "6", "focus never left the box within 60 Tab presses");
+      if (!left)
+        return fail(
+          width,
+          "6",
+          "focus never left the box within 60 Tab presses",
+        );
       await page.waitForTimeout(300);
       const m = await measure(box);
       if (m.scrollTop !== 0 || m.scrollLeft !== 0)
@@ -344,10 +370,17 @@ async function checkWidth(browser, width) {
         );
       const rowJ = box
         .getByRole("row")
-        .filter({ has: page.getByRole("link", { name: /^Issuer J Holdings/ }) });
+        .filter({
+          has: page.getByRole("link", { name: /^Issuer J Holdings/ }),
+        });
       const gaps = rowJ.getByRole("button", { name: "Sources · 1 gap" });
       const n = await gaps.count();
-      if (n < 1) return fail(width, "7a", `issuer j's row has no "Sources · 1 gap" button`);
+      if (n < 1)
+        return fail(
+          width,
+          "7a",
+          `issuer j's row has no "Sources · 1 gap" button`,
+        );
       for (let i = 0; i < n; i += 1) {
         const g = await size(gaps.nth(i));
         if (g.w < 32 || g.h < 32)
@@ -403,7 +436,9 @@ async function checkWidth(browser, width) {
 
 // CHROMIUM_PATH: optional, for a machine whose installed browser build differs from the pinned playwright.
 const browser = await chromium.launch(
-  process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {},
+  process.env.CHROMIUM_PATH
+    ? { executablePath: process.env.CHROMIUM_PATH }
+    : {},
 );
 try {
   for (const width of WIDTHS) {
