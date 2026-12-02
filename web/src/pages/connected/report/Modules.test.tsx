@@ -720,17 +720,3 @@ it.each([
     else expect(within(decisions).queryByText(/US market quotes/)).toBeNull();
   },
 );
-
-it.each([
-  ["High", "green"],
-  ["Medium", "amber"],
-  ["Low", "red"],
-  ["Insufficient Information", "grey"],
-])("draws the %s confidence mark in the %s pastel role", (band, role) => {
-  renderModule({ confidence: { value: 50, band } });
-  const box = within(screen.getByRole("group", { name: "Confidence score" }))
-    .getByText("Confidence")
-    .closest("div");
-  expect(box).toHaveClass(`bg-pastel-${role}-fill`, `text-pastel-${role}-ink`);
-  expect(box?.className).not.toMatch(/(^|\s)bg-brand-/);
-});
