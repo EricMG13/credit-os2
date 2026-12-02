@@ -1,0 +1,21 @@
+"""fetch._answer returns, for a 304, the clean validators the server sent ('a clean validator in the 304 replaces
+the one sent', fetch.py ruling comment), but ingest._check_source records the PREVIOUS check's etag/modified for a
+not-modified answer, so the replacement is thrown away and the next request carries the stale validator.
+Expected (code-only: the fetch module's documented contract is what ingest then ignores)."""
+import sys
+import tempfile
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from deploy_workflow.signal import fetch, ingest, store
+
+db = store.open_db(Path(tempfile.mkdtemp()))
+sid = store.propose_source(db, "S", "news", "https://s.example.com/feed", "owner")
+store.set_source_state(db, sid, "approved")
+t0 = datetime.now(UTC)
+rss = b"<rss><channel></channel></rss>"
+ingest.run_due(db, t0, lambda u, e, m, /, *, declared=None: fetch.Fetched(rss, '"old"', "Mon, 01 Dec 2026 10:00:00 GMT"))
+ingest.run_due(db, t0 + timedelta(hours=1), lambda u, e, m, /, *, declared=None: fetch.Fetched(None, '"new"', "Tue, 02 Dec 2026 10:00:00 GMT"))
+last = store.last_check(db, sid)
+print(f"actual: reason={last['reason']!r} etag={last['etag']!r} modified={last['modified']!r} | expected: etag '\"new\"', modified Tue, 02 Dec 2026")
+sys.exit(0 if last["etag"] == '"new"' else 1)

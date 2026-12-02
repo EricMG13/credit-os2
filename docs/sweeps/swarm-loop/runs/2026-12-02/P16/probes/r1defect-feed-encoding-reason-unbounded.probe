@@ -1,0 +1,27 @@
+"""A hostile (or broken) approved feed that names a huge XML encoding makes feeds.parse raise a FeedError that
+echoes the whole name; ingest stores that text as the check's reason and snapshot delivers it unbounded in
+settings.sources[].reason. Three such sources push one snapshot past the documented 3 MiB / 4 MiB bound.
+Expected (code-only, snapshot.py module docstring: 'keeps the snapshot under 3 MiB in every store state'; fetch.py
+caps every other refusal text at _ERROR_TEXT_LIMIT=200): a stored reason is short and the snapshot stays bounded."""
+import json
+import sys
+import tempfile
+from datetime import UTC, datetime
+from pathlib import Path
+
+from deploy_workflow.signal import fetch, ingest, snapshot, store
+from deploy_workflow.signal.identity import User
+
+db = store.open_db(Path(tempfile.mkdtemp()))
+now = datetime.now(UTC)
+body = ('<?xml version="1.0" encoding="' + "a" * 1_900_000 + '"?><rss/>').encode()
+assert len(body) <= fetch.MAX_BYTES
+for n in range(3):
+    sid = store.propose_source(db, f"Hostile {n}", "news", f"https://h{n}.example.com/feed", "owner")
+    store.set_source_state(db, sid, "approved")
+ingest.run_due(db, now, lambda url, etag, modified, /, *, declared=None: fetch.Fetched(body, None, None))
+longest = max(len(r["reason"]) for r in db.execute("SELECT reason FROM source_checks"))
+built = snapshot.build(db, User("Reader", "reader"), now)
+size = len(json.dumps(built, ensure_ascii=False).encode("utf-8"))
+print(f"actual: stored reason {longest:,} chars, snapshot {size:,} bytes | expected: reason <= ~200 chars, snapshot < {snapshot.SNAPSHOT_BUDGET:,} bytes")
+sys.exit(0 if longest <= 400 and size < snapshot.SNAPSHOT_BUDGET else 1)
