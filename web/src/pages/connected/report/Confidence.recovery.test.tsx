@@ -102,7 +102,7 @@ it("O-6 the trace drawer draws no severity row, from either source, and keeps th
   const { entry, snapshot } = fixture();
   const kept = inputs.map(({ label }) => label).filter((label) => !SEVERITY_ROW.test(label));
   expect(kept).toHaveLength(inputs.length - 3);
-  expect(labelsOf(traceForLine(snapshot, entry, 0, 11))).toEqual(kept); // table fallback
+  expect(labelsOf(traceForLine(snapshot, entry, 0, 11))).toEqual(kept); // recorded confidenceTrace.inputs
   const { entry: recorded, snapshot: snap } = fixture();
   expect(traceForConfidence(snap, recorded)?.derivation.children[0]?.children).toEqual(
     inputs
@@ -111,25 +111,44 @@ it("O-6 the trace drawer draws no severity row, from either source, and keeps th
   );
 });
 
-it.each(["cp5_g16_register.md", "cp5_tracked_pre_g16.md"])(
-  "O-6 %s: the drawer draws every written input but the severity counts",
-  (file) => {
-    const source = path.resolve(import.meta.dirname, "leads", "fixtures", file);
-    const entry = fixtureEntry("CP-5", source, { sha256: "a".repeat(64) });
-    const block = entry.sections
-      .find(({ heading }) => heading === "Confidence inputs")
-      ?.blocks.find(({ type }) => type === "table");
-    const trace = traceForLine({ chips: {} } as Snapshot, entry, 0, block?.line ?? 0);
-    const drawn = labelsOf(trace);
-    expect(drawn.length).toBeGreaterThan(0);
-    expect(drawn.some((label) => SEVERITY_ROW.test(label))).toBe(false);
-    expect(drawn).toEqual(
-      (block?.type === "table" ? block.rows.map(({ cells }) => cells[0] ?? "") : []).filter(
-        (label) => !SEVERITY_ROW.test(label),
-      ),
+it.each([
+  path.resolve(import.meta.dirname, "leads", "fixtures", "cp5_g16_register.md"),
+  path.resolve(import.meta.dirname, "leads", "fixtures", "cp5_tracked_pre_g16.md"),
+  path.resolve(import.meta.dirname, "../../../../../proof/handoffs/CP-5.md"),
+])("O-6 %s: the drawer draws every written input but the severity counts", (source) => {
+  const entry = fixtureEntry("CP-5", source, { sha256: "a".repeat(64) });
+  const block = entry.sections
+    .find(({ heading }) => heading === "Confidence inputs")
+    ?.blocks.find(({ type }) => type === "table");
+  const trace = traceForLine({ chips: {} } as Snapshot, entry, 0, block?.line ?? 0);
+  const drawn = labelsOf(trace);
+  if (source.endsWith("proof/handoffs/CP-5.md")) {
+    const rows = (trace?.derivation.children[0]?.children ?? []).map(
+      ({ label, value }) => `${label} ${value ?? ""}`,
     );
-  },
-);
+    expect(rows).toEqual([
+      "Directly Sourced 8",
+      "Calculated 2",
+      "Assumption-Based 2",
+      "Analyst Inference 0",
+      "Weak Lineage 0",
+      "Untraced 0",
+      "Conflicting 0",
+      "Insufficient Information 0",
+      "Fields present 95",
+      "Fields total 100",
+      "Source gate pass",
+    ]);
+    expect(rows.join("\n")).not.toContain("MINOR");
+  }
+  expect(drawn.length).toBeGreaterThan(0);
+  expect(drawn.some((label) => SEVERITY_ROW.test(label))).toBe(false);
+  expect(drawn).toEqual(
+    (block?.type === "table" ? block.rows.map(({ cells }) => cells[0] ?? "") : []).filter(
+      (label) => !SEVERITY_ROW.test(label),
+    ),
+  );
+});
 
 /** The meter as the module page draws it: one trace for the score, opened in the drawer. */
 function renderScore(entry: OutputEntry, snapshot: Snapshot) {
