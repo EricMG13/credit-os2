@@ -20,11 +20,13 @@ export function regionNamed(name?: string | RegExp): HTMLElement {
 
 /**
  * For tests only. A fixed-slot card is the one region of its name, and the tile drawn inside it
- * takes none; this returns that tile (the element headed `name` inside the region), or the region
- * itself where no tile is drawn inside (G-6 one region per card).
+ * takes none; this returns that tile (the element headed `name` inside the region) and throws
+ * where no tile is drawn inside, so a test cannot pass against the card alone (G-6 one region per card).
  */
 export function tileNamed(name: string): HTMLElement {
   const region = regionNamed(name);
   const [heading] = within(region).queryAllByRole("heading", { name });
-  return heading?.closest<HTMLElement>(".cs-report-tile") ?? region;
+  const tile = heading?.closest<HTMLElement>(".cs-report-tile");
+  if (!tile) throw new Error(`no tile headed ${name} inside the region ${name}`);
+  return tile;
 }
