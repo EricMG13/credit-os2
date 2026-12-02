@@ -66,7 +66,7 @@ function FrontPassage({
   return (
     <div className={`${TRACE_HOST} flex min-w-0 items-start gap-2`}>
       <p
-        className={`max-w-prose wrap-anywhere ${lead ? "text-body font-medium sm:text-lg" : "text-body text-text-secondary"}`}
+        className={`max-w-prose wrap-anywhere ${lead ? "text-body font-medium sm:text-lg" : "text-body text-small-strong"}`}
       >
         {item.body ? richParts(item.body, readerText) : "This passage is available in Evidence."}
       </p>
@@ -95,7 +95,7 @@ function PassageGroup({
       {items.map((item) => (
         <FrontPassage key={item.line} context={context} label={title} item={item} />
       ))}
-      {!items.length && <p className="text-sm text-text-secondary">{fallback}</p>}
+      {!items.length && <p className="text-sm text-small-strong">{fallback}</p>}
     </section>
   );
 }
@@ -182,7 +182,7 @@ function FrontFigure({ figure, context }: { figure: Figure; context: TraceContex
           <Source context={context} owner={owner} line={table.line} label={title} />
         )}
       </div>
-      <p className="text-sm text-text-secondary">
+      <p className="text-sm text-small-strong">
         {withheld
           ? "The chart is withheld because some observation qualifications are only available in Evidence."
           : printNotes?.requiredRedaction
@@ -219,11 +219,9 @@ function Headline({
   return (
     <section className="issuer-brief-metrics grid min-w-0 gap-1">
       <h3 className={heading}>Credit metrics</h3>
-      {commonPeriod && !pairedPeriod && (
-        <p className="text-sm text-text-secondary">{commonPeriod}</p>
-      )}
+      {commonPeriod && !pairedPeriod && <p className="text-sm text-small-strong">{commonPeriod}</p>}
       <table aria-label="Headline figures" className="w-full text-sm tabular-nums">
-        <thead className={pairedPeriod ? "text-right text-text-secondary" : "sr-only"}>
+        <thead className={pairedPeriod ? "text-right text-small-strong" : "sr-only"}>
           <tr>
             <th scope="col" className="text-left">
               Metric
@@ -242,7 +240,7 @@ function Headline({
               </th>
               <td className="text-right font-semibold">{value}</td>
               {pairedPeriod && <td className="text-right">{prior?.value ?? "—"}</td>}
-              {!commonPeriod && <td className="pl-2 text-right text-text-secondary">{period}</td>}
+              {!commonPeriod && <td className="pl-2 text-right text-small-strong">{period}</td>}
             </tr>
           ))}
         </tbody>
@@ -274,7 +272,7 @@ function Company({ page, context }: { page: IssuerFrontPageData; context: TraceC
           )}
           {identity && (
             <div
-              className={`${TRACE_HOST} flex flex-wrap items-baseline gap-x-1 text-sm text-text-secondary`}
+              className={`${TRACE_HOST} flex flex-wrap items-baseline gap-x-1 text-sm text-small-strong`}
             >
               {sector && (
                 <span>
@@ -295,7 +293,7 @@ function Company({ page, context }: { page: IssuerFrontPageData; context: TraceC
         <div className="grid min-w-0 content-start gap-0.5">
           {ownership && <FrontPassage item={ownership} label="Ownership" context={context} />}
           {ratings.length > 0 && (
-            <p className="text-sm text-text-secondary">
+            <p className="text-sm text-small-strong">
               Entered rating ·{" "}
               {ratings
                 .map(({ agency, label, outlook, date }) =>
@@ -340,7 +338,7 @@ function SpecialistDecision({
       {restriction && (
         <div className={`${TRACE_HOST} flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm`}>
           <p className="font-semibold">{restriction.label}</p>
-          <p className="text-text-secondary">
+          <p className="text-small-strong">
             {richParts(placedReason(restriction, context), readerText)}
           </p>
           {restriction.source && (
@@ -378,7 +376,7 @@ function ActionRows({
           className={`${TRACE_HOST} flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm`}
         >
           <dt className="font-semibold">{label}</dt>
-          <dd className="text-text-secondary">
+          <dd className="text-small-strong">
             {compact
               ? status === "withheld"
                 ? "Withheld"
@@ -415,16 +413,14 @@ function Decision({
     <section className="issuer-front-page-decision grid gap-3 border-b border-border-hairline pb-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="font-display text-h2">{specialist?.title ?? page.leadLabel}</h3>
-        {!context.print && <span className="text-sm text-text-secondary">{page.scope}</span>}
+        {!context.print && <span className="text-sm text-small-strong">{page.scope}</span>}
       </div>
       {specialist ? (
         <SpecialistDecision assessment={specialist} context={context} />
       ) : lead ? (
         <FrontPassage context={context} item={lead} label={page.leadLabel} lead />
       ) : (
-        <p className="text-sm text-text-secondary">
-          A verified finding is unavailable for this run.
-        </p>
+        <p className="text-sm text-small-strong">A verified finding is unavailable for this run.</p>
       )}
       {!specialist && <ActionRows actions={actions} context={context} compact={compact} />}
       <PassageGroup
@@ -474,7 +470,7 @@ function CashAndRevolver({
           label="Cash and facility availability"
         />
       </p>
-      <p className="text-text-secondary">{basis}</p>
+      <p className="text-small-strong">{basis}</p>
     </div>
   );
 }
@@ -505,11 +501,11 @@ function IssuerBrief({
         </div>
         <section className="issuer-brief-capital grid min-w-0 gap-1">
           <h3 className={heading}>Capital structure</h3>
-          {page.capitalBasis && <p className="text-sm text-text-secondary">{page.capitalBasis}</p>}
+          {page.capitalBasis && <p className="text-sm text-small-strong">{page.capitalBasis}</p>}
           {page.capital ? (
             <FrontTable data={page.capital} context={context} showTitle={false} />
           ) : (
-            <p className="text-sm text-text-secondary">Facility-level debt stack unavailable.</p>
+            <p className="text-sm text-small-strong">Facility-level debt stack unavailable.</p>
           )}
           <CashAndRevolver liquidity={page.liquidity} context={context} />
         </section>
@@ -544,7 +540,7 @@ export function IssuerFrontPage({
       {brief && print && <div className="issuer-brief-continuation" aria-hidden="true" />}
       {brief && <ActionRows actions={page.actions} context={context} />}
       {page.missingHeadline.length > 0 && (
-        <p className="text-sm text-text-secondary">
+        <p className="text-sm text-small-strong">
           No comparable headline figure is selected for {page.missingHeadline.join(", ")}.
         </p>
       )}
