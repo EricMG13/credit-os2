@@ -28,7 +28,6 @@
     "src/deploy_workflow/inbox/runs.py": {"B404": 1, "B603": 2},
     "src/deploy_workflow/inbox/scheduler.py": {"B404": 1},
     "src/deploy_workflow/inbox/teams.py": {"B101": 1},
-    "src/deploy_workflow/market_file.py": {"B405": 1},
     "src/deploy_workflow/method_scripts.py": {"B102": 1},
     "src/deploy_workflow/method_scripts_cp2h.py": {"B105": 1},
     "src/deploy_workflow/method_scripts_cp3.py": {"B101": 1},
