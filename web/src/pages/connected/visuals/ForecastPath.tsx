@@ -200,9 +200,23 @@ function geometry(width: number, slots: Slot[], values: number[], lane: boolean,
   const high = scale.at(-1)?.value ?? 1;
   const y = (value: number) => BOTTOM - ((value - low) / (high - low || 1)) * (BOTTOM - TOP);
   // A second or third row of period labels grows the drawing so none is clipped.
-  const rows = Math.max(1, ...axisLabels(slots, step, x).map(({ row }) => row + 1));
+  const labels = axisLabels(slots, step, x);
+  const rows = Math.max(1, ...labels.map(({ row }) => row + 1));
   const labelled = AXIS + (rows - 1) * AXIS_ROW + 14;
-  return { x, y, step, right, width, scale, height: Math.max(labelled, lane ? LANE_BASE + 10 : 0) };
+  // The maturity lane keeps clear of the label rows: two rows fit above it as drawn, each further
+  // row moves it down.
+  const laneBase = LANE_BASE + Math.max(0, rows - 2) * AXIS_ROW;
+  return {
+    x,
+    y,
+    step,
+    right,
+    width,
+    scale,
+    labels,
+    laneBase,
+    height: lane ? laneBase + 10 : labelled,
+  };
 }
 type Geometry = ReturnType<typeof geometry>;
 
@@ -740,7 +754,7 @@ function axisLabels(slots: Slot[], step: number, x: (at: number) => number) {
 }
 
 function Axis({ slots, g }: { slots: Slot[]; g: Geometry }) {
-  const labels = axisLabels(slots, g.step, g.x);
+  const { labels } = g;
   return (
     <g>
       {slots.map((slot, at) => (
@@ -800,8 +814,8 @@ function Lane({ schedule, slots, g }: { schedule: PathSchedule; slots: Slot[]; g
       <line
         x1={LEFT}
         x2={g.right}
-        y1={LANE_BASE}
-        y2={LANE_BASE}
+        y1={g.laneBase}
+        y2={g.laneBase}
         className="stroke-border-container"
       />
       {placed.map((item) => {
@@ -818,7 +832,7 @@ function Lane({ schedule, slots, g }: { schedule: PathSchedule; slots: Slot[]; g
             <g key={item.key} data-lane-gap={item.label}>
               <rect
                 x={x - width / 2}
-                y={LANE_BASE - 14}
+                y={g.laneBase - 14}
                 width={width}
                 height="14"
                 fill="url(#forecast-path-hatch)"
@@ -827,7 +841,7 @@ function Lane({ schedule, slots, g }: { schedule: PathSchedule; slots: Slot[]; g
               />
               <text
                 x={x}
-                y={LANE_BASE - 34}
+                y={g.laneBase - 34}
                 textAnchor="middle"
                 className="fill-gap-text text-caption"
               >
@@ -851,7 +865,7 @@ function Lane({ schedule, slots, g }: { schedule: PathSchedule; slots: Slot[]; g
             <text
               key={item.key}
               x={x}
-              y={LANE_BASE - 6}
+              y={g.laneBase - 6}
               textAnchor="middle"
               className="fill-text-primary font-mono text-caption"
             >
@@ -865,14 +879,14 @@ function Lane({ schedule, slots, g }: { schedule: PathSchedule; slots: Slot[]; g
           <g key={item.key}>
             <rect
               x={x - width / 2}
-              y={LANE_BASE - height}
+              y={g.laneBase - height}
               width={width}
               height={height}
               className={AMOUNT_BAR[amountTone(amount, most)]}
             />
             <text
               x={x}
-              y={LANE_BASE - height - 6}
+              y={g.laneBase - height - 6}
               textAnchor="middle"
               className="fill-text-primary font-mono text-caption"
             >
