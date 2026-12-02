@@ -76,6 +76,9 @@ export interface DataTableProps<Row> {
 
 const ROW_HEIGHT = { 40: "h-10", 36: "h-9", 32: "h-8" } as const;
 
+/** Vertical padding inside each row height: 36 px leaves room for a 32 px control, 32 px for text. */
+const CELL_PADDING = { 40: undefined, 36: "py-0.5", 32: "py-1" } as const;
+
 /** The `Table` wraps itself in an `overflow-x-auto` box; this table owns scrolling instead. */
 const WRAPPER = "[&>div]:overflow-visible";
 
@@ -275,7 +278,7 @@ export function DataTable<Row>({
                     key={column.key}
                     numeric={column.numeric === true}
                     className={cx(
-                      rowHeight !== 40 && "py-1",
+                      CELL_PADDING[rowHeight],
                       column.align === "end" && !column.numeric && "text-right",
                       column.pinned && PINNED,
                     )}
