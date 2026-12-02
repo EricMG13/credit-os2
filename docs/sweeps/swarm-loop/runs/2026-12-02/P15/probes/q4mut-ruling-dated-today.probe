@@ -1,0 +1,51 @@
+# --- P15 offline preamble (paste verbatim at the top of every .probe) ---
+import os, socket, sys, tempfile
+from pathlib import Path
+REPO = Path(__file__).resolve().parents[7]  # RUN/probes -> repo root
+sys.path[:0] = [str(REPO / "tests"), str(REPO / "src")]
+for _k in [k for k in os.environ if "TOKEN" in k or "KEY" in k or k.startswith("COPILOT") or k == "CREDIT_OS_SIGNAL_AI"]:
+    del os.environ[_k]
+_TMP = Path(tempfile.mkdtemp(prefix="p15probe-"))
+os.environ["HOME"] = str(_TMP / "home")
+_LOOP = {"127.0.0.1", "::1", "localhost", "0.0.0.0", "::", "", None}
+_real_gai, _real_conn = socket.getaddrinfo, socket.socket.connect
+def _guard_violation(what):
+    sys.stderr.write(f"PROBE-GUARD: {what}\n"); os._exit(99)  # 99 = probe defect, never a finding
+def _gai(host, *a, **k):
+    if host not in _LOOP:
+        try: _real_gai(host, None, flags=socket.AI_NUMERICHOST)
+        except Exception: _guard_violation(f"lookup {host!r}")
+    return _real_gai(host, *a, **k)
+def _conn(self, addr, *a, **k):
+    if isinstance(addr, tuple) and addr[0] not in _LOOP: _guard_violation(f"connect {addr[0]!r}")
+    return _real_conn(self, addr, *a, **k)
+socket.getaddrinfo, socket.socket.connect = _gai, _conn
+from deploy_workflow.model import copilot_adapter as _ca
+_built = _ca.CopilotAdapter.__init__
+def _adapter_guard(self, *a, **k):
+    f = k.get("client_factory")
+    if f is None or f is _ca.real_client: _guard_violation("live Copilot adapter built")
+    _built(self, *a, **k)
+_ca.CopilotAdapter.__init__ = _adapter_guard
+# use tests/signal_ai_fakes.py (FakeModel, ENV, write_ruling) for any AI call; all stores under _TMP
+# --- end preamble ---
+
+import json, shutil, subprocess, glob
+_FILE, _OLD, _NEW, _WHAT = json.loads('["ai_gate.py", "if day > today:", "if day >= today:", "a ruling dated today is refused as \'dated after today\' although ai_gate\'s contract refuses only one dated after today (UTC)"]')
+_TESTS = ["tests/test_r17d_design_round.py","tests/test_screens_fix_round1.py","tests/test_signal_ai_call_busy.py","tests/test_signal_ai_digest.py","tests/test_signal_ai_labels.py","tests/test_signal_ai_pass.py","tests/test_signal_ai_tries.py","tests/test_signal_digest_claim_ownership.py","tests/test_signal_digest_reservation_race.py","tests/test_signal_links_news.py"]
+_IMPORTERS = ["test_signal_ai_*.py","test_signal_digest*.py","test_signal_filings*.py","test_signal_issuer*.py","test_signal_market*.py","test_signal_logos.py","test_signal_cli.py","test_signal_answer.py","test_signal_netguard.py","test_signal_settings.py","test_signal_snapshot.py","test_react_frontend_signal.py","test_screens_signal_outage.py","test_screens_parity_round.py","test_react_screens_http.py"]
+_TESTS = sorted(set(_TESTS + ["tests/" + os.path.basename(f) for p in _IMPORTERS for f in glob.glob(str(REPO / "tests" / p))]))
+_D = _TMP / "mut"; _D.mkdir()
+shutil.copytree(REPO / "src", _D / "src"); shutil.copytree(REPO / "tests", _D / "tests"); shutil.copy(REPO / "pyproject.toml", _D)
+for _e in os.listdir(REPO):
+    if _e not in ("src", "tests", "pyproject.toml", ".git", ".venv", "node_modules") and not (_D / _e).exists():
+        os.symlink(REPO / _e, _D / _e)
+_p = _D / "src/deploy_workflow/signal" / _FILE
+_s = _p.read_text()
+if _OLD not in _s: _guard_violation("mutation site not found")
+_p.write_text(_s.replace(_OLD, _NEW, 1))
+_r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-m", "not live and not browser and not slow", *_TESTS],
+                    cwd=_D, env=dict(os.environ, PYTHONPATH=str(_D / "src")), capture_output=True, text=True, timeout=280)
+print("expected: section tests FAIL under mutant (" + _WHAT + ")")
+print("actual:", (_r.stdout.strip().splitlines() or ["?"])[-1])
+sys.exit(1 if _r.returncode == 0 else 0)
