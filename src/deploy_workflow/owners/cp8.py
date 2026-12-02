@@ -801,31 +801,39 @@ class _Checker:
 
     def _observation(self, path: str, obs: ObservationEntry) -> list[str]:
         found = self._observation_source(path, obs)
-        value, quote = obs.value_text, _norm(obs.quote.quote)
-        as_of = parse_date(obs.as_of_text) if obs.as_of_text in quote else None
         if found:
             return found
+        quote = _norm(obs.quote.quote)
+        as_of = parse_date(obs.as_of_text) if obs.as_of_text in quote else None
+        refusal = self._observation_refusal(path, obs, quote, as_of)
+        return [] if refusal is None else [refusal]
+
+    def _observation_refusal(
+        self, path: str, obs: ObservationEntry, quote: str, as_of: date | None
+    ) -> str | None:
+        """The first rule an observation breaks (value, label, date), else ``None``."""
+        value = obs.value_text
         if (
             not _FIGURE.match(value)
             or not _token_once(value, quote)
             or not _on_page(value, obs.quote.quote, self._page(obs.quote))
         ):
-            return [f"{path}: value_text {value} does not occur in the quote"]
+            return f"{path}: value_text {value} does not occur in the quote"
         if not _labelled(obs.metric, value, quote):
-            return [
+            return (
                 f"{path}: {obs.metric} value_text {value} is not labelled {obs.metric} in the quote"
-            ]
+            )
         if as_of is None:
-            return [f"{path}: as_of_text {obs.as_of_text} does not occur in the quote"]
+            return f"{path}: as_of_text {obs.as_of_text} does not occur in the quote"
         if not _only_date(obs.as_of_text, quote):  # round 9 item 2, both sides
-            return [f"{path}: as_of_text {obs.as_of_text} is not the only date in the quote"]
+            return f"{path}: as_of_text {obs.as_of_text} is not the only date in the quote"
         if (
             obs.side == "realized"
             and self.decision_date is not None
             and as_of <= self.decision_date
         ):
-            return [f"{path}: realized as_of {obs.as_of_text} is not after the decision date"]
-        return []
+            return f"{path}: realized as_of {obs.as_of_text} is not after the decision date"
+        return None
 
     def _observation_source(self, path: str, obs: ObservationEntry) -> list[str]:
         if obs.side == "expected":
