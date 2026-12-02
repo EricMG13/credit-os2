@@ -296,15 +296,16 @@ export function modelPeriods(model: unknown): { label: string }[] {
 /**
  * The model with only the columns of one period kind (G-28), in its main, `other` and written
  * grids: a column goes with its cell in every row. A column of a kind no chip offers (a history
- * column such as an LTM) stays under every chip, as does a column no kind reads. A grid whose rows
- * are not as wide as its columns is returned as it is, still unreadable. Nothing is computed.
+ * column such as an LTM) stays under every chip, as does a column no kind reads. A grid `gridOf`
+ * rejects (a row not as wide as its columns, an empty cell, a column without label or group) is
+ * returned as it is, still unreadable. Nothing is computed.
  */
 export function modelOfKind<T>(model: T, kind: PeriodKind): T {
   const offered = periodKinds(modelPeriods(model));
   const restrict = (raw: Record<string, unknown>) => {
     const columns = items(raw.columns);
     const rows = items(raw.rows);
-    if (rows.some((row) => items(record(row).cells).length !== columns.length)) return raw;
+    if (gridOf(raw) === null) return raw;
     const keep = columns.map((column) => {
       const [own] = periodKinds([{ label: word(record(column).label) }]);
       return own === undefined || own === kind || !offered.includes(own);
