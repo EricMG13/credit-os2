@@ -4,6 +4,8 @@ Rows are built directly; expected values are written out, not computed by produc
 
 from __future__ import annotations
 
+import pytest
+
 from deploy_workflow.rv_book import RvRow, RvValue
 from deploy_workflow.rv_matching import IssuerMatch, RvIssuer, match_issuers
 
@@ -90,3 +92,85 @@ def test_a_name_match_whose_figi_is_written_on_another_borrowers_row_matches_two
     match = result.issuers["point"]
     assert (match.matched_by, match.reason) == (None, "matches two issuers")
     assert result.unmatched_borrowers == ("Point", "Ridge")
+
+
+# --- C-S4-H1: a stored FIGI identifies the issuer's Borrower Name, not only its rows ------------
+
+_NOT_A_FIGI = [RvValue(None), RvValue(None, "#N/A N/A")]  # a blank cell, an error token
+
+
+def _tranche(line: int, figi: RvValue, borrower: str) -> RvRow:
+    return RvRow("t", line, {"FIGI": figi, "Borrower Name": RvValue(borrower)})
+
+
+def _kestrel_rows(blank: RvValue) -> list[RvRow]:
+    return [
+        _tranche(2, RvValue("F1"), "Kestrel"),  # the stored FIGI's row
+        _tranche(3, blank, "Kestrel"),  # a blank or #N/A FIGI
+        _tranche(4, RvValue("F9"), "Kestrel"),  # a new tranche, a new FIGI
+        _tranche(5, RvValue("F5"), "Other"),  # another borrower
+    ]
+
+
+@pytest.mark.parametrize("blank", _NOT_A_FIGI)
+def test_a_stored_figi_matches_every_row_of_its_borrower_name(blank: RvValue):  # C-S4-H1
+    stored = {"k": frozenset({"F1"})}
+    issuers = [RvIssuer("k", ("Nobody",))]
+    result = match_issuers(_kestrel_rows(blank), issuers, [], {}, stored=stored)
+    match = result.issuers["k"]
+    assert (match.matched_by, _lines(match), match.reason) == ("figi", [2, 3, 4], None)
+    assert result.unmatched_borrowers == ("Other",)
+
+
+def test_the_matched_rows_identifiers_are_as_read_blank_ones_included():  # C-S4-H1
+    stored = {"k": frozenset({"F1"})}
+    rows = _kestrel_rows(RvValue(None, "#N/A N/A"))
+    match = match_issuers(rows, [RvIssuer("k", ("Nobody",))], [], {}, stored=stored).issuers["k"]
+    figis = [figi for _bloomberg, figi in match.identifiers]
+    assert figis == [RvValue("F1"), RvValue(None, "#N/A N/A"), RvValue("F9")]
+
+
+def test_stored_figi_rows_carrying_two_borrower_names_match_two_issuers():  # C-S4-H1
+    stored = {"k": frozenset({"F1", "F5"})}
+    rows = _kestrel_rows(RvValue(None))  # a blank row of Kestrel does not change the answer
+    result = match_issuers(rows, [RvIssuer("k", ("Kestrel",))], [], {}, stored=stored)
+    match = result.issuers["k"]
+    assert (match.matched_by, match.rows, match.reason) == (None, (), "matches two issuers")
+    assert result.unmatched == ("k",)
+
+
+def test_a_row_whose_figi_is_stored_for_another_issuer_is_not_taken():  # C-S4-H1
+    rows = [_tranche(2, RvValue("F1"), "Kestrel"), _tranche(3, RvValue("F9"), "Kestrel")]
+    issuers = [RvIssuer("a", ("Nobody",)), RvIssuer("b", ("Nobody Else",))]
+    stored = {"a": frozenset({"F1"}), "b": frozenset({"F9"})}
+    result = match_issuers(rows, issuers, [], {}, stored=stored)
+    assert [(k, result.issuers[k].matched_by, _lines(result.issuers[k])) for k in "ab"] == [
+        ("a", "figi", [2]),
+        ("b", "figi", [3]),
+    ]
+
+
+def test_a_blank_row_both_issuers_reach_leaves_both_matching_two_issuers():  # C-S4-H1
+    # The blank row belongs to the Borrower Name both issuers are bound to: the closure and claim
+    # rules (C-S4-P7e) leave the whole of both issuers unmatched, not just the shared row.
+    rows = [
+        _tranche(2, RvValue("F1"), "Kestrel"),
+        _tranche(3, RvValue(None), "Kestrel"),
+        _tranche(4, RvValue("F9"), "Kestrel"),
+    ]
+    issuers = [RvIssuer("a", ("Nobody",)), RvIssuer("b", ("Nobody Else",))]
+    stored = {"a": frozenset({"F1"}), "b": frozenset({"F9"})}
+    result = match_issuers(rows, issuers, [], {}, stored=stored)
+    for key in "ab":
+        match = result.issuers[key]
+        assert (match.matched_by, match.rows, match.reason) == (None, (), "matches two issuers")
+
+
+def test_with_no_stored_figi_row_in_the_read_the_name_steps_decide():  # C-S4-H1
+    rows = _kestrel_rows(RvValue(None))
+    gone = {"by": frozenset({"GONE"})}  # a stored FIGI that no row of this read carries
+    named = match_issuers(rows, [RvIssuer("by", ("Kestrel",))], [], {}, stored=gone).issuers["by"]
+    assert (named.matched_by, _lines(named), named.reason) == ("borrower name", [2, 3, 4], None)
+    gone = {"no": frozenset({"GONE"})}
+    lost = match_issuers(rows, [RvIssuer("no", ("Nobody",))], [], {}, stored=gone).issuers["no"]
+    assert (lost.matched_by, lost.rows, lost.reason) == (None, (), "no RV book row")
