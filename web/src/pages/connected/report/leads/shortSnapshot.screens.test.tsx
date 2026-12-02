@@ -9,7 +9,6 @@ import { creditScreeningEntry, leadProps } from "./fixtures/load";
 import { readScreens, SCREEN_HEADERS, SCREEN_TITLES } from "./shortSnapshotData";
 import { CreditScreeningLead } from "./shortSnapshot";
 import { renderSnapshotPage } from "./shortSnapshot.fixture";
-import { regionNamed } from "../regionQueries";
 
 afterEach(cleanup);
 
@@ -124,7 +123,7 @@ describe("readScreens reader text", () => {
     const entry = withCell("Credit screen", 0, 3, "Annual Form 10-K subsequent-events note");
     render(<CreditScreeningLead {...props(entry)} />);
 
-    const tile = regionNamed("Credit screen"); // G-6
+    const tile = screen.getByRole("region", { name: "Credit screen" }); // G-6
     const [row] = within(tile).getAllByRole("listitem");
     expect(row?.textContent).toContain("Medium · Detail is in Evidence.");
     expect(row?.textContent).toContain("Demand is stable and the customer base is broad.");
@@ -153,7 +152,7 @@ describe("readScreens reader text", () => {
     );
     render(<CreditScreeningLead {...props(entry)} />);
 
-    const tile = regionNamed("Credit screen"); // G-6
+    const tile = screen.getByRole("region", { name: "Credit screen" }); // G-6
     const [row] = within(tile).getAllByRole("listitem");
     expect(row?.textContent).toContain("Ratio [CET1] is 12.4% [H1]; cash [USDm] is 0 [FY26E].");
     expect(tile.textContent).not.toContain("E3–E5/T4.4");
@@ -169,7 +168,7 @@ describe("readScreens reader text", () => {
   it("gives a materiality such as constructor no class", () => {
     const entry = withCell("Credit screen", 0, 2, "constructor");
     render(<CreditScreeningLead {...props(entry)} />);
-    const tile = regionNamed("Credit screen"); // G-6
+    const tile = screen.getByRole("region", { name: "Credit screen" }); // G-6
     const marks = within(tile)
       .getAllByText("constructor")
       .filter((node) => node.tagName === "SPAN");
@@ -217,8 +216,9 @@ describe("the credit screening lead", () => {
     expect(screen.getByRole("heading", { name: "Credit screening" })).toBeVisible();
     expect(screen.queryByRole("region", { name: "Key figures" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Change screen" })).toBeNull();
-    for (const title of SCREEN_TITLES) expect(regionNamed(title)).toBeVisible(); // G-6
-    const gap = within(regionNamed("Liquidity and forward-risk screen")); // G-6
+    for (const title of SCREEN_TITLES)
+      expect(screen.getByRole("region", { name: title })).toBeVisible(); // G-6
+    const gap = within(screen.getByRole("region", { name: "Liquidity and forward-risk screen" })); // G-6
     fireEvent.click(gap.getByRole("button", { name: /sources.*gap/i }));
     expect(screen.getByRole("dialog")).toHaveTextContent(
       "its table is missing or appears more than once",
@@ -277,7 +277,7 @@ describe("the credit screening lead", () => {
         : item,
     );
     render(<CreditScreeningLead {...props({ ...entry, sections })} />);
-    const tile = regionNamed("Credit screen"); // G-6
+    const tile = screen.getByRole("region", { name: "Credit screen" }); // G-6
     const items = within(tile).getAllByRole("listitem");
     const marks = items.map((item) => item.querySelector("span.font-medium"));
     expect(marks.slice(0, 3).map((mark) => mark?.textContent)).toEqual(["HIGH", "high", "High"]);

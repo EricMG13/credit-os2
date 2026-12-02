@@ -203,11 +203,10 @@ function fixedSections(
       label: "Bottom line",
       indicator: bottomPresent ? undefined : "gap",
     },
-    ...slots.map(({ slot, filled }) => ({
-      id: ANCHOR.slot(slot.id),
-      label: slot.label,
-      indicator: filled ? filled.indicator : ("gap" as const),
-    })),
+    // A slot nothing fills is not drawn, so it has no entry: its gap is counted on the source icon.
+    ...slots.flatMap(({ slot, filled }) =>
+      filled ? [{ id: ANCHOR.slot(slot.id), label: slot.label, indicator: filled.indicator }] : [],
+    ),
     { id: ANCHOR.records, label: "Records", indicator: limitCount > 0 ? "limitation" : undefined },
   ];
 }
@@ -336,7 +335,7 @@ function ModulePage({
         {fixed ? (
           <LeadEvidence.Provider value={evidencePath(run.folder, entry)}>
             <div className="min-w-0 empty:hidden lg:col-span-12">
-              <BentoGrid density="module" label={current.name}>
+              <BentoGrid density="module">
                 {fixed.map(({ slot, filled }) => (
                   <FixedSlot key={slot.id} slot={slot} filled={filled} />
                 ))}

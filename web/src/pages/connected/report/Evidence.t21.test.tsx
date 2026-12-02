@@ -9,7 +9,6 @@ import {
   type Snapshot,
 } from "../publishedReport";
 import { ReportEvidence } from "./Evidence";
-import { regionNamed } from "./regionQueries";
 
 const emptyEvidence = {
   sources: [],
@@ -170,7 +169,7 @@ it("draws recorded forecast inputs without the Markdown code fence, values exact
     },
   ]);
   const { container } = renderEvidence([entry], `out~${"a".repeat(64)}-93`);
-  const pre = within(regionNamed(/handoff$/)).getByText(json, {
+  const pre = within(screen.getByRole("region", { name: /handoff$/ })).getByText(json, {
     // G-6
     selector: "pre",
   });

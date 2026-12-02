@@ -7,7 +7,7 @@ import { DECISION_LEADS } from "./leads/decision";
 import { FINANCIAL_LEADS } from "./leads/financials";
 import { STRUCTURE_LEADS } from "./leads/structure";
 import { Modules } from "./Modules";
-import { headerRegion, regionNamed } from "./regionQueries";
+import { regionNamed } from "./regionQueries";
 
 /** Every module with a lead of its own. */
 const MODULE_CODES = Object.keys({
@@ -151,7 +151,9 @@ it("keeps the Fundamental credit slots in reading order and the limitation in it
     "Findings",
     "Statements and records",
   ];
-  const regions = names.map((name, at) => (at === 0 ? headerRegion(name) : regionNamed(name))); // G-6
+  const regions = names.map((name, at) =>
+    at === 0 ? screen.getByRole("region", { name: name }) : regionNamed(name),
+  ); // G-6
   regions.slice(1).forEach((region, index) => {
     expect(regions[index]?.compareDocumentPosition(region)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
@@ -159,7 +161,7 @@ it("keeps the Fundamental credit slots in reading order and the limitation in it
   fireEvent.click(findings.getByText("Key findings", { selector: "summary" }));
   expect(findings.getByText("Key findings says so.")).toBeVisible();
   fireEvent.click(
-    within(headerRegion("Credit analysis")).getByRole("button", {
+    within(screen.getByRole("region", { name: "Credit analysis" })).getByRole("button", {
       // G-6
       name: /^Sources · 1 limitation/,
     }),
@@ -172,10 +174,12 @@ it("keeps the missing transmission slot and draws no header count of zero", () =
   // G-6: the transmission slot read nothing, so no card is drawn; the header counts it.
   expect(screen.queryByRole("region", { name: "Credit-risk transmission" })).toBeNull(); // G-6
   expect(
-    within(headerRegion("Credit analysis")).getByRole("button", { name: /gap/ }),
+    within(screen.getByRole("region", { name: "Credit analysis" })).getByRole("button", {
+      name: /gap/,
+    }),
   ).toBeVisible(); // G-6
   // G-8: with no limitation row and no gap row the header draws no count (not "0 limitations").
-  expect(headerRegion("Credit analysis")).not.toHaveTextContent(
+  expect(screen.getByRole("region", { name: "Credit analysis" })).not.toHaveTextContent(
     // G-6
     "0 limitations",
   );
@@ -187,7 +191,7 @@ it("draws only the header and the records when only the bottom line is owed", ()
   expect(screen.queryByRole("region", { name: "Key findings" })).toBeNull();
   // The table is not in the flow: it is reachable in the records region, after the header.
   expect(screen.queryByRole("heading", { name: "Financials and credit metrics" })).toBeNull();
-  const header = headerRegion("Credit analysis"); // G-6
+  const header = screen.getByRole("region", { name: "Credit analysis" }); // G-6
   const records = regionNamed("Statements and records"); // G-6
   expect(header.compareDocumentPosition(records)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   fireEvent.click(within(records).getByRole("button", { name: "Show records" }));
@@ -315,7 +319,7 @@ it.each(FIXED_MODULES)("%s lists an unused passage under the module's Records", 
 
 it("keeps the header, slots and Evidence link when a Fundamental credit handoff is empty", () => {
   renderModule([]);
-  expect(headerRegion("Credit analysis")).toHaveTextContent("Bottom line"); // G-6
+  expect(screen.getByRole("region", { name: "Credit analysis" })).toHaveTextContent("Bottom line"); // G-6
   expect(regionNamed("Statements and records")).toHaveTextContent(
     // G-6
     "No records in this run",
@@ -323,7 +327,9 @@ it("keeps the header, slots and Evidence link when a Fundamental credit handoff 
   // G-6: an unfilled slot draws no card; the header's source icon counts it and links to Evidence.
   expect(screen.queryByRole("region", { name: "Credit-risk transmission" })).toBeNull(); // G-6
   fireEvent.click(
-    within(headerRegion("Credit analysis")).getByRole("button", { name: "Sources · 2 gaps" }), // G-6
+    within(screen.getByRole("region", { name: "Credit analysis" })).getByRole("button", {
+      name: "Sources · 2 gaps",
+    }), // G-6
   );
   expect(
     within(screen.getByRole("dialog")).getByRole("link", { name: "Open in Evidence" }),
@@ -372,7 +378,7 @@ it("keeps the Liquidity limitations in the header drawer and the written view in
   expect(liquidity.getByText("Liquidity view says so.")).toBeVisible();
   expect(screen.queryByRole("region", { name: "Limitations of this module" })).toBeNull();
   fireEvent.click(
-    within(headerRegion("Credit analysis")).getByRole("button", {
+    within(screen.getByRole("region", { name: "Credit analysis" })).getByRole("button", {
       // G-6
       name: "Sources · 3 gaps", // G-6: the three unfilled slots outrank the limitation
     }),
