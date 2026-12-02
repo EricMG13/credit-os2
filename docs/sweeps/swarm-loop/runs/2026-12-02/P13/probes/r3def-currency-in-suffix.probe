@@ -1,0 +1,22 @@
+"""P13 r3def: peer_basis._is_currency treats a word-like code (ALL, AMD, TOP ...) as a currency
+after any word that merely ENDS in "in" (Origin, Berlin, Basin), not after the word "in".
+
+The comment at peer_basis.py:31-32 and the docstring at :121 say a word-like code is a currency
+only "after ``in``" or before a figure or scale word. Offline, pure function calls. Exits 1 while
+the defect exists."""
+import sys
+from deploy_workflow.research import peer_basis
+
+cases = {
+    "Revenue in USD millions; Origin ALL segments": frozenset({"USD"}),
+    "Revenue in USD millions; Berlin AMD offices": frozenset({"USD"}),
+    "Revenue in USD millions; Basin TOP list": frozenset({"USD"}),
+    "Revenue in ALL millions": frozenset({"ALL"}),  # control: a real "in ALL"
+}
+bad = 0
+for text, expected in cases.items():
+    actual = peer_basis.currencies(text)
+    flag = "ok" if actual == expected else "DEFECT"
+    bad += actual != expected
+    print(f"{flag}: {text!r} actual={sorted(actual)} expected={sorted(expected)}")
+sys.exit(1 if bad else 0)
