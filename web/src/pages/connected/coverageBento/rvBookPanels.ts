@@ -1,130 +1,141 @@
-import { isNotSupplied, rvCellText, type RvCell } from "./rvCell";
+import { RV_UNITS, type RvBlock, type RvValue } from "../coverage/rvReply";
+import type { TraceNotes, WrittenGap } from "@/pages/library/parts/TraceParts";
+import { isNotSupplied, rvCellText } from "./rvCell";
 
-export const INDEX_STATISTICS_COLUMNS = [
-  "Market Value ($Bn)",
-  "Avg Price",
-  "Δ 1D",
-  "Δ 1W",
-  "Δ 1M",
-  "Δ 3M",
-  "Δ 6M",
-  "Δ 1YR",
-  "Δ YTD",
-  "YTM",
-  "3Y DM",
-] as const;
-export const SECTOR_AVERAGE_COLUMNS = [
-  "# Issuers",
-  "Size ($Mn)",
-  "Margin",
-  "Maturity",
-  "Bid",
-  "Ask",
-  "Δ 1D",
-  "Δ 1W",
-  "Δ 1M",
-  "Δ 3M",
-  "Δ 6M",
-  "Δ 1YR",
-  "Δ YTD",
-  "Mid YTM",
-  "Mid 3Y DM",
-] as const;
-export const RATING_BUCKETS = [
-  "Ba2",
-  "Ba3",
-  "B1",
-  "B2",
-  "B3",
-  "Caa1",
-  "Caa2",
-  "Caa3",
-  "WR",
-] as const;
+export type RvDepth = "compact" | "detailed";
 
-export type IndexStatisticsColumn = (typeof INDEX_STATISTICS_COLUMNS)[number];
-export type SectorAverageColumn = (typeof SECTOR_AVERAGE_COLUMNS)[number];
-export type RatingBucket = (typeof RATING_BUCKETS)[number];
+/** One RV card's schema: the label column and the value columns, in canonical names (3.3, C-O19). */
+type CardSchema = {
+  label: string;
+  all: readonly string[];
+  compact: readonly string[];
+};
 
-export interface IndexStatisticsRow {
-  name: string;
-  values: Readonly<Partial<Record<IndexStatisticsColumn, RvCell>>>;
-}
-export interface SectorAverageRow {
-  bucket: RatingBucket;
-  values: Readonly<Partial<Record<SectorAverageColumn, RvCell>>>;
-}
+export const INDEX_STATISTICS_SCHEMA: CardSchema = {
+  label: "Index",
+  all: [
+    "Market Value ($Bn)",
+    "Avg Price",
+    "Δ1D",
+    "Δ1W",
+    "Δ1M",
+    "Δ3M",
+    "Δ6M",
+    "Δ1YR",
+    "ΔYTD",
+    "YTM",
+    "3Y DM",
+  ],
+  compact: ["Δ1M", "YTM", "3Y DM"],
+};
+export const SECTOR_AVERAGES_SCHEMA: CardSchema = {
+  label: "Rating",
+  all: [
+    "# Issuers",
+    "Size",
+    "Margin",
+    "Maturity",
+    "Bid",
+    "Ask",
+    "Δ1D",
+    "Δ1W",
+    "Δ1M",
+    "Δ3M",
+    "Δ6M",
+    "Δ1YR",
+    "ΔYTD",
+    "Mid YTM",
+    "Mid 3Y DM",
+  ],
+  compact: ["# Issuers", "Mid YTM", "Mid 3Y DM"],
+};
 
-/** Proposed (O-19): the compact depth's columns. */
-export const INDEX_STATISTICS_COMPACT: readonly IndexStatisticsColumn[] = ["Δ 1M", "YTM", "3Y DM"];
-export const SECTOR_AVERAGES_COMPACT: readonly SectorAverageColumn[] = [
-  "# Issuers",
-  "Mid YTM",
-  "Mid 3Y DM",
-];
-
-export interface PanelTable {
+export type BlockTable = {
+  id: string;
+  /** The book's own headings, the label column's first. */
   head: string[];
-  rows: { label: string; cells: string[] }[];
+  rows: { id: string; label: string; cells: string[] }[];
+  /** Every cell drawn as a dash, with the token the book wrote (null for a blank cell). */
+  gaps: { rowLabel: string; heading: string; token: string | null }[];
+  stale: boolean;
+};
+
+const heading = (block: RvBlock, column: string): string => block.headers[column] ?? column;
+
+function hasSupplied(block: RvBlock, schema: CardSchema): boolean {
+  return block.rows.some((row) =>
+    schema.all.some((column) => {
+      const value = row[column];
+      return value !== undefined && !isNotSupplied(value);
+    }),
+  );
 }
 
-type Values<C extends string> = Readonly<Partial<Record<C, RvCell>>>;
-
-/** The table for one depth, or null when no row supplies any value in any schema column. */
-function buildTable<C extends string, R>(
-  first: string,
-  rows: readonly R[],
-  labelOf: (row: R) => string,
-  valuesOf: (row: R) => Values<C>,
-  all: readonly C[],
-  compact: readonly C[],
-  depth: "compact" | "detailed",
-): PanelTable | null {
-  const supplied = rows.some((row) => all.some((c) => !isNotSupplied(valuesOf(row)[c])));
-  if (!supplied) return null;
-  const columns = depth === "compact" ? compact : all;
+function tableOf(block: RvBlock, schema: CardSchema, depth: RvDepth): BlockTable {
+  const wanted = depth === "compact" ? schema.compact : schema.all;
+  const columns = wanted.filter((column) => block.columns.includes(column));
+  const gaps: BlockTable["gaps"] = [];
+  const rows = block.rows.map((row, at) => {
+    const labelValue: RvValue | undefined = row[schema.label];
+    const label = labelValue === undefined ? "–" : rvCellText(labelValue);
+    const cells = columns.map((column) => {
+      const value = row[column];
+      if (value === undefined) return "–";
+      if (isNotSupplied(value)) {
+        gaps.push({ rowLabel: label, heading: heading(block, column), token: value.token ?? null });
+      }
+      return rvCellText(value, RV_UNITS[column]);
+    });
+    return { id: `${block.id}:${String(at)}`, label, cells };
+  });
   return {
-    head: [first, ...columns],
-    rows: rows.map((row) => ({
-      label: labelOf(row),
-      cells: columns.map((c) => rvCellText(valuesOf(row)[c])),
-    })),
+    id: block.id,
+    head: [heading(block, schema.label), ...columns.map((column) => heading(block, column))],
+    rows,
+    gaps,
+    stale: block.stale,
   };
 }
 
-export function indexStatisticsTable(
-  rows: readonly IndexStatisticsRow[],
-  depth: "compact" | "detailed",
-): PanelTable | null {
-  return buildTable(
-    "Index",
-    rows,
-    (r) => r.name,
-    (r) => r.values,
-    INDEX_STATISTICS_COLUMNS,
-    INDEX_STATISTICS_COMPACT,
-    depth,
-  );
+/** The blocks with a supplied value, as tables; a block with none is skipped (G-5). Reply order, rows as given. */
+export function blockTables(
+  blocks: readonly RvBlock[],
+  schema: CardSchema,
+  depth: RvDepth,
+): BlockTable[] {
+  return blocks.filter((block) => hasSupplied(block, schema)).map((b) => tableOf(b, schema, depth));
 }
 
-export function sectorAveragesTable(
-  rows: readonly SectorAverageRow[],
-  depth: "compact" | "detailed",
-): PanelTable | null {
-  const seen = new Set<RatingBucket>();
-  for (const { bucket } of rows) {
-    if (!RATING_BUCKETS.includes(bucket)) throw new Error(`rating bucket ${bucket} is not offered`);
-    if (seen.has(bucket)) throw new Error(`rating bucket ${bucket} is given more than once`);
-    seen.add(bucket);
-  }
-  const ordered = RATING_BUCKETS.flatMap((b) => rows.filter((r) => r.bucket === b));
-  return buildTable(
-    "Rating",
-    ordered,
-    (r) => r.bucket,
-    (r) => r.values,
-    SECTOR_AVERAGE_COLUMNS,
-    SECTOR_AVERAGES_COMPACT,
-    depth,
+/** The block a Sector averages card shows: the pick if it is offered, else the first offered. */
+export function shownBlockId(offered: readonly string[], chosen: string | null): string | null {
+  if (chosen !== null && offered.includes(chosen)) return chosen;
+  return offered[0] ?? null;
+}
+
+/** "tab" and the header row's line from a block id `${tab}#${line}`. */
+function tabAndLine(id: string): { tab: string; line: string | null } {
+  const at = id.lastIndexOf("#");
+  return at < 0 ? { tab: id, line: null } : { tab: id.slice(0, at), line: id.slice(at + 1) };
+}
+
+/**
+ * The drawer's notes for a card: "RV book", each block's tab and header row's line, the read time,
+ * and each cell the book did not supply with its token. Nothing here is drawn outside the drawer.
+ */
+export function rvBookNotes(tables: readonly BlockTable[], readText: string | null): TraceNotes {
+  const blocks = tables.map(({ id }) => {
+    const { tab, line } = tabAndLine(id);
+    return line === null ? tab : `${tab}, header row at line ${line}`;
+  });
+  const gaps: WrittenGap[] = tables.flatMap((table) =>
+    table.gaps.map(({ rowLabel, heading: column, token }) => ({
+      label: column,
+      rowLabel,
+      value: token ?? "blank cell",
+    })),
   );
+  return {
+    references: ["RV book", ...blocks, ...(readText === null ? [] : [`read ${readText}`])],
+    gaps,
+  };
 }
