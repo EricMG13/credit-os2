@@ -1,0 +1,46 @@
+import ast, pathlib, sys
+src = pathlib.Path("src/deploy_vii")
+OWN = "business_context cp0_workflow cp1_quality cp1_render cp1_workflow cp2_synthesis cp3_relative_value cp4_legal cp5_integrity cp6_committee".split()
+g = {}; priv = []; ext = []
+for p in src.glob("*.py"):
+    m = p.stem; g.setdefault(m, set())
+    for n in ast.walk(ast.parse(p.read_text())):
+        mods = []
+        if isinstance(n, ast.ImportFrom) and n.module:
+            if n.module.startswith("deploy_vii"):
+                parts = n.module.split(".")
+                if len(parts) == 1:
+                    mods = [a.name for a in n.names]
+                else:
+                    mods = [parts[1]]
+                    if m in OWN:
+                        for a in n.names:
+                            if a.name.startswith("_"): priv.append((m, n.lineno, parts[1], a.name))
+            elif m in OWN and n.module.split(".")[0] in ("deploy_workflow","react_frontend"): ext.append((m,n.lineno))
+        elif isinstance(n, ast.Import):
+            for a in n.names:
+                if a.name.split(".")[0] in ("deploy_workflow","react_frontend") and m in OWN: ext.append((m,n.lineno))
+        g[m] |= {x for x in mods if (src/f"{x}.py").exists() or (src/x).is_dir()}
+# SCC via tarjan
+idx={};low={};st=[];on=set();sccs=[];c=[0]
+sys.setrecursionlimit(5000)
+def sc(v):
+    idx[v]=low[v]=c[0];c[0]+=1;st.append(v);on.add(v)
+    for w in g.get(v,()):
+        if w not in idx: sc(w); low[v]=min(low[v],low[w])
+        elif w in on: low[v]=min(low[v],idx[w])
+    if low[v]==idx[v]:
+        s=[]
+        while True:
+            w=st.pop();on.discard(w);s.append(w)
+            if w==v:break
+        if len(s)>1: sccs.append(sorted(s))
+for v in list(g):
+    if v not in idx: sc(v)
+print("workflow/frontend imports from OWNED:", ext)
+print("private cross-module imports from OWNED:", priv)
+print("cycles (SCC>1) in deploy_vii:", sccs)
+for o in OWN: print(o, sorted(g[o]))
+# who imports owned privately (others importing owned _names)
+bad = bool(ext or priv or sccs)
+sys.exit(1 if bad else 0)

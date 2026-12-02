@@ -1,0 +1,34 @@
+import ast, pathlib, sys, collections
+src = pathlib.Path("src/deploy_vii")
+OWN = set("business_context cp0_workflow cp1_quality cp1_render cp1_workflow cp2_synthesis cp3_relative_value cp4_legal cp5_integrity cp6_committee".split())
+top = collections.defaultdict(set); lazy = collections.defaultdict(set)
+for p in src.glob("*.py"):
+    t = ast.parse(p.read_text())
+    toplevel = {id(n) for n in t.body}
+    for n in ast.walk(t):
+        if isinstance(n, ast.ImportFrom) and n.module and n.module.startswith("deploy_vii"):
+            parts = n.module.split(".")
+            mods = [a.name for a in n.names] if len(parts) == 1 else [parts[1]]
+            for x in mods:
+                if (src/f"{x}.py").exists():
+                    (top if id(n) in toplevel else lazy)[p.stem].add(x)
+def path(g, a, b):
+    q = collections.deque([[a]]); seen = {a}
+    while q:
+        pth = q.popleft()
+        for w in g[pth[-1]]:
+            if w == b: return pth + [w]
+            if w not in seen: seen.add(w); q.append(pth + [w])
+allg = {k: top[k] | lazy[k] for k in set(top) | set(lazy)}
+allg = collections.defaultdict(set, allg)
+n = 0
+for o in sorted(OWN):
+    for w in lazy[o] | top[o]:
+        back = path(allg, w, o)
+        if back:
+            kind = "LAZY" if w in lazy[o] and w not in top[o] else "top"
+            print(f"{o} -> {w} ({kind}) back: {' -> '.join(back)}"); n += 1
+# top-level-only cycles through owned
+tg = collections.defaultdict(set, top)
+print("top-level-only cycles through OWNED:", [o for o in OWN if any(path(tg, w, o) for w in top[o])])
+sys.exit(1 if n else 0)
