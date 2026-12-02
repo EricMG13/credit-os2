@@ -140,7 +140,9 @@ export function revenueMovement(row: Amount) {
   });
   const growth = ((row.amount.value - row.comparison.value) / row.comparison.value) * 100;
   const approximate = row.amount.approximate || row.comparison.approximate;
-  return text && Number.isFinite(growth) ? { text: approximate ? `≈${text}` : text, growth } : null;
+  return text && Number.isFinite(growth)
+    ? { text: approximate ? `≈${text}` : text, growth, difference, approximate }
+    : null;
 }
 
 /** A legacy split must be a stated end-market partition with matching labels and an additive whole. */

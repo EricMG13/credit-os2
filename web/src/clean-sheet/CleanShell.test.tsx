@@ -340,7 +340,7 @@ describe("CleanShell", () => {
         <ReportLibrary />
       </CleanShell>,
     );
-    await screen.findByRole("heading", { name: "Atlas Components" });
+    await screen.findByRole("rowheader", { name: /Atlas Components/ }); // G-19: a table row
     fireEvent.click(screen.getByRole("button", { name: "Search, open command palette" }));
     const dialog = screen.getByRole("dialog", { name: "Command palette" });
     const combobox = within(dialog).getByRole("combobox");
@@ -429,7 +429,7 @@ describe("CleanShell", () => {
         <ReportLibrary />
       </CleanShell>,
     );
-    await screen.findByRole("heading", { name: "Atlas Components" });
+    await screen.findByRole("rowheader", { name: /Atlas Components/ }); // G-19: a table row
     fireEvent.click(screen.getByRole("button", { name: "Search, open command palette" }));
     fireEvent.change(within(screen.getByRole("dialog")).getByRole("combobox"), {
       target: { value: "31 March 2026" },

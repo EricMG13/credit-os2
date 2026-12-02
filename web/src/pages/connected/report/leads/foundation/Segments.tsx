@@ -1,7 +1,8 @@
 import { isReported, unplacedNotes } from "../kit/tables";
 import { Sparkline } from "../../../visuals/signal/Sparkline";
 import { AMOUNT_BAR, AMOUNT_LEGEND, amountTone } from "./amountTone";
-import { FigureTile, GapTile } from "../kit/LeadFrame";
+import { CardFigureTile, CardGapTile } from "../parts";
+
 import { GapSlot, Measured, SIZE, textWidth } from "../kit/marks";
 import { group } from "../kit/numbers";
 import { safeText } from "../kit/reader";
@@ -382,7 +383,7 @@ function StatedSchedule({ lead, view }: { lead: LeadProps; view: SegmentView }) 
   const labels = view.periods.map((period) => period.label);
   const mixed = view.mixedEbitda.length > 0;
   return (
-    <FigureTile
+    <CardFigureTile
       props={lead}
       span={6}
       label={LABEL}
@@ -418,7 +419,7 @@ function StatedSchedule({ lead, view }: { lead: LeadProps; view: SegmentView }) 
           </li>
         ))}
       </ul>
-    </FigureTile>
+    </CardFigureTile>
   );
 }
 
@@ -439,10 +440,10 @@ export function SegmentsTile({ lead }: { lead: LeadProps }) {
   const periods = view ? segmentPeriods(view) : null;
   if (!view || !periods)
     return (
-      <GapTile span={6} label={LABEL} kicker={LABEL}>
+      <CardGapTile span={6} label={LABEL} kicker={LABEL}>
         {figureGap(lead.entry, "segments") ??
           "This page could not read a period of the segment schedule."}
-      </GapTile>
+      </CardGapTile>
     );
   const kicker = `${LABEL} · ${view.unit}, ${periods.drawn}`;
   const drawn = view.segments.flatMap((segment) => [
@@ -454,16 +455,16 @@ export function SegmentsTile({ lead }: { lead: LeadProps }) {
     if (scheduleRows(view).some((row) => row.values.some(({ cell }) => cell?.kind === "number")))
       return <StatedSchedule lead={lead} view={view} />;
     return (
-      <GapTile span={6} label={LABEL} kicker={kicker}>
+      <CardGapTile span={6} label={LABEL} kicker={kicker}>
         {view.segments.length
           ? `This page could not read an amount for any business unit in ${periods.drawn}.`
           : "This page could not read a business unit of the segment schedule."}
-      </GapTile>
+      </CardGapTile>
     );
   }
   const apart = view.apart.map((segment) => apartLine(view, segment, periods));
   return (
-    <FigureTile
+    <CardFigureTile
       props={lead}
       span={6}
       label={LABEL}
@@ -506,6 +507,6 @@ export function SegmentsTile({ lead }: { lead: LeadProps }) {
           ))}
         </div>
       )}
-    </FigureTile>
+    </CardFigureTile>
   );
 }

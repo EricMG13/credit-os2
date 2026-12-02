@@ -128,7 +128,7 @@ it("CP-3 does not draw lane Instruments", () => {
 it("CP-4 draws its published Legal lane and maps within their slots", () => {
   const { container } = render(legalPage(proofHandoff("CP-4")));
   const dates = container.querySelector("#module-slot-legal-dates");
-  const entity = container.querySelector("#module-slot-entities");
+  const entity = container.querySelector("#module-slot-structure"); // G-13
   expect(dates).toHaveTextContent("Synthetic review");
   expect(entity).toHaveTextContent("Synthetic link");
   expect(entity).not.toHaveTextContent("Synthetic review");

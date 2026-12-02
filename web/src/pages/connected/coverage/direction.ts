@@ -19,7 +19,9 @@ export const DIRECTION: Readonly<Record<string, "lower" | "higher">> = {
  * writes its own scale: CP-2 levels (1 strongest to 5 weakest) and CP-2A stressed figures have no direction, and
  * cash and every module/field not listed have none.
  */
-export const TYPED_DIRECTION: Readonly<Record<string, Readonly<Record<string, "lower" | "higher">>>> = {
+export const TYPED_DIRECTION: Readonly<
+  Record<string, Readonly<Record<string, "lower" | "higher">>>
+> = {
   "cp-1": {
     "net leverage": "lower",
     "gross leverage": "lower",
@@ -33,13 +35,19 @@ export const TYPED_DIRECTION: Readonly<Record<string, Readonly<Record<string, "l
 };
 
 /** The slug `react_frontend/coverage_typed.field_id` writes for a name: casefold, runs of non-[a-z0-9] to "-", trimmed. */
-const slug = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+const slug = (name: string): string =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
 
 /** The ruled direction of a base name within one module, or of a bare base name (any module) when no id is given. */
 function typedDirection(module: string | null, id: string): "lower" | "higher" | undefined {
   const tables = module === null ? Object.values(TYPED_DIRECTION) : [TYPED_DIRECTION[module] ?? {}];
   for (const table of tables) {
-    const base = Object.keys(table).find((name) => (module === null ? name === id : slug(name) === id));
+    const base = Object.keys(table).find((name) =>
+      module === null ? name === id : slug(name) === id,
+    );
     if (base !== undefined) return table[base];
   }
   return undefined;
@@ -49,7 +57,9 @@ function directionOf(field: string): "lower" | "higher" | undefined {
   if (Object.hasOwn(DIRECTION, field)) return DIRECTION[field];
   const parts = field.split("/");
   if (parts.length === 3 && parts[1] === "coverage-data") {
-    return Object.hasOwn(TYPED_DIRECTION, parts[0] as string) ? typedDirection(parts[0] as string, parts[2] as string) : undefined;
+    return Object.hasOwn(TYPED_DIRECTION, parts[0] as string)
+      ? typedDirection(parts[0] as string, parts[2] as string)
+      : undefined;
   }
   return typedDirection(null, field);
 }
@@ -59,10 +69,14 @@ export function verdict(id: string, value: Dec, change: Dec): "better" | "worse"
   const wanted = directionOf(id);
   if (wanted === undefined) return null;
   const earlier = difference(value, change);
-  if (wanted === "lower" && (earlier === null || compare(value, "0") < 0 || compare(earlier, "0") < 0)) return null;
+  if (
+    wanted === "lower" &&
+    (earlier === null || compare(value, "0") < 0 || compare(earlier, "0") < 0)
+  )
+    return null;
   const sign = compare(change, "0");
   if (sign === 0) return "none";
-  return (sign < 0) === (wanted === "lower") ? "better" : "worse";
+  return sign < 0 === (wanted === "lower") ? "better" : "worse";
 }
 
 const BELOW = new Set(["Passes below", "Passes at or below"]);

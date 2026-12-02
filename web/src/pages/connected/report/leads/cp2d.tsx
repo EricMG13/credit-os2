@@ -97,16 +97,18 @@ function bridgeSlot(lead: LeadProps): ModuleSlotContent | null {
 }
 
 const slots: readonly ModuleSlot[] = [
-  { id: "liquidity-bridge", title: TITLE, label: "Bridge", read: bridgeSlot },
-  { id: "cash-runway", title: RUNWAY, label: "Runway", read: runwaySlot },
+  { id: "liquidity-bridge", size: "chart", title: TITLE, label: "Bridge", read: bridgeSlot },
+  { id: "cash-runway", size: "chart", title: RUNWAY, label: "Runway", read: runwaySlot },
   {
     id: "funding-dates",
+    size: "list",
     title: "Funding dates",
     label: "Funding dates",
     read: (lead) => datedSlot(lead, "Financing", "Funding dates"),
   },
   {
     id: "liquidity-view",
+    size: "prose",
     title: "Liquidity view",
     label: "Liquidity view",
     read: (lead) =>
@@ -118,6 +120,7 @@ const slots: readonly ModuleSlot[] = [
   },
   {
     id: "liquidity-findings",
+    size: "prose",
     title: "Findings",
     label: "Findings",
     read: (lead) =>

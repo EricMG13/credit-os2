@@ -177,6 +177,7 @@ export function NavigationRail({
       aria-label="Areas"
       className="cs-rail"
       data-expanded={expanded}
+      data-pinned={String(pinned)}
       onPointerEnter={(event) => {
         if (event.pointerType !== "touch") setHovered(true);
       }}

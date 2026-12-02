@@ -1,5 +1,9 @@
+import { useContext, type ReactNode } from "react";
 import { BarCell } from "@/components/kit/BarCell";
-import { readDecimal } from "@/utils/decimalText";
+import { DeltaBadge } from "@/components/kit/DeltaBadge";
+import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
+import { DataTable, type DataTableColumn } from "@/components/application/table/data-table";
+import { exactDifference, readDecimal } from "@/utils/decimalText";
 import { displayNumber, type NumberContext } from "@/utils/displayNumber";
 import {
   blocked,
@@ -10,20 +14,21 @@ import {
 } from "../publishedReport";
 import { namedRow, namedTable } from "../reportView";
 import { amount, distinct, sharePosition, ticks } from "../visuals/visualData";
-import { Ladder } from "./BreakPoints";
+import { changeSign, changeText, tone } from "../signal";
+import { share } from "./Downside";
+import { hedgeTerms, type HedgeTerm, type LabelledFigure } from "./leads/rateShockData";
 import { sourceOf, writtenTable } from "./leads/written";
-import { Key } from "./overview/figureParts";
-import { Bento, Figure, Tile } from "./overview/Tile";
+import { Bento, Figure } from "./overview/Tile";
 import {
   CompactGap,
   Disclosure,
   GapCell,
-  KeyValues,
   LeadFigure,
   LeadGap,
+  LeadTile,
+  NamedCard,
   statedGap,
   Trace,
-  type LeadTable,
 } from "./leads/parts";
 import { readerCell, registerTable } from "./leads/read";
 
@@ -202,7 +207,7 @@ export function macroView(entry: OutputEntry) {
     !fxExposure?.rows.length
   )
     return null;
-  return { currency, rate, fx, hedges, fxExposure, fxGap, retained };
+  return { currency, rate, fx, hedges, fxExposure, fxGap, retained, terms: hedgeTerms(entry) };
 }
 
 /** The module's stated limitation on foreign-currency exposure: its words and the row's line. */
@@ -215,7 +220,7 @@ const FOREIGN_WORDS = /\b(?:currenc(?:y|ies)|foreign|FX)\b/i;
  * analysis, the limitation under Effect); a run's register writes "Gap | Why it matters |
  * Conclusion affected | Severity", where the one gap that names currency or foreign sales is it.
  */
-export function foreignGap(entry: OutputEntry): ForeignGap | undefined {
+function foreignGap(entry: OutputEntry): ForeignGap | undefined {
   const labelled = namedTable(entry, "Gaps", [
     "Gap",
     "Severity",
@@ -298,37 +303,6 @@ function drawnMultiple(text: string, context: NumberContext) {
   return readDecimal(figure) ? displayNumber(figure, "x", context) : read;
 }
 
-/** A row's after-hedges figure as written, or its stated gap as the one gap chip. */
-function AfterValue({ net, placed }: { net: string; placed: boolean }) {
-  const text = readerCell(net);
-  const gap = placed ? null : statedGap(text);
-  return placed ? (
-    <span>{text}</span>
-  ) : gap ? (
-    <GapCell word={gap.word} reason={gap.reason} className="font-body" />
-  ) : (
-    <GapCell word={text || "Not stated"} className="font-body" />
-  );
-}
-
-/** "after" and its figure, or "after" and its gap chip, as one group that never breaks; a gap's reason follows. */
-function AfterHedges({ net, placed }: { net: string; placed: boolean }) {
-  const gap = placed ? null : statedGap(readerCell(net));
-  return (
-    <span className="flex flex-wrap items-baseline justify-end gap-x-1.5 text-caption text-text-secondary">
-      <span data-after="" className="inline-flex items-baseline gap-x-1.5 whitespace-nowrap">
-        <span className="font-body">after</span>
-        {gap ? (
-          <GapCell word={gap.word} className="font-body" />
-        ) : (
-          <AfterValue net={net} placed={placed} />
-        )}
-      </span>
-      {gap && <span className="min-w-0 font-body wrap-anywhere text-gap-text">{gap.reason}</span>}
-    </span>
-  );
-}
-
 const MILLIONS = /(?:\d|\b)(?:million|m)$/;
 
 /**
@@ -342,61 +316,128 @@ function statedMoneyUnit(texts: readonly string[], currency: string) {
     : currency;
 }
 
-/** Fewer than three steps: each step's stated figures in words, with its trace; no chart. */
-function StatedSteps({
+type RateRow = NonNullable<ReturnType<typeof rateRow>> & { line: number };
+
+const BEFORE = "Before hedges";
+
+/** A cell's amount as plain digits when it is one amount in the reporting currency's millions. */
+function plainMillions(text: string, currency: string) {
+  const [, sign = "", code, digits = ""] = ONE_AMOUNT.exec(readerCell(text)) ?? [];
+  return code === currency && readDecimal(`${sign}${digits}`)
+    ? `${sign}${digits.replaceAll(",", "")}`
+    : null;
+}
+
+/**
+ * The change after hedges against before hedges, as the kit badge: `changeText` on the two written
+ * amounts. The tone is `tone()`'s answer for the written change; nothing is classified here. Null when either
+ * amount is not one stated amount or the base is not positive.
+ */
+function hedgeChange(row: RateRow, currency: string) {
+  const before = plainMillions(row.gross, currency);
+  const after = row.after === null ? null : plainMillions(row.net, currency);
+  if (before === null || after === null) return null;
+  const change = exactDifference(after, before);
+  if (change === null) return null;
+  const text = changeText(change, `${currency} millions`, {
+    priorPeriod: "before hedges",
+    currentPeriod: "after hedges",
+    priorValue: before,
+  });
+  const sign = changeSign(change);
+  if (text === null || sign === null) return null;
+  return deltaBadgeProps({
+    text,
+    sign,
+    tone: tone("added_interest", change),
+  });
+}
+
+/** One bar of a shock's pair: its label, the stated figure, then the bar at its share of the scale. */
+function ShockBar({
+  label,
+  figure,
+  at,
+  tone,
+}: {
+  label: string;
+  figure: string;
+  at: number;
+  tone: string;
+}) {
+  return (
+    <span className="grid grid-cols-[7rem_4.5rem_1fr] items-center gap-x-2">
+      <span className="text-caption text-text-secondary">{label}</span>
+      <Figure className="text-small">{figure}</Figure>
+      <span aria-hidden="true" className="flex h-3 min-w-0">
+        <span
+          data-case={label}
+          className={`h-full rounded-ds-xs ${tone}`}
+          style={{ width: share(at) }}
+        />
+      </span>
+    </span>
+  );
+}
+
+/** Each shock's two bars, before and after hedges, grouped; a missing after figure is its gap, not a bar. */
+function ShockGroups({
   rows,
   currency,
+  top,
+  label,
   href,
 }: {
   rows: readonly RateRow[];
   currency: string;
+  top: number;
+  label: string;
   href: Href;
 }) {
   return (
-    <ul aria-label="Added annual interest by rate shock" className="flex flex-col">
-      {rows.map((row) => (
-        <li
-          key={row.line}
-          className="flex items-start justify-between gap-3 border-t border-border-hairline py-2.5 first:border-t-0 first:pt-0"
-        >
-          <span className="flex min-w-0 flex-1 flex-col gap-1">
-            <span className="text-small font-medium text-text-primary">{row.step}</span>
-            <KeyValues
-              items={[
-                {
-                  key: "Before hedges",
-                  value: (
-                    <Figure className="text-small">{drawnMillions(row.gross, currency)}</Figure>
-                  ),
-                },
-                {
-                  key: AFTER,
-                  value: (
-                    <Figure className="text-small">
-                      {row.after === null ? (
-                        <span aria-label="Value not available">–</span>
-                      ) : (
-                        drawnMillions(row.net, currency)
-                      )}
-                    </Figure>
-                  ),
-                },
-              ]}
-            />
-          </span>
-          <Trace href={href(row.line)} name={row.step} />
-        </li>
-      ))}
+    <ul aria-label={label} className="flex flex-col">
+      {rows.map((row) => {
+        const badge = hedgeChange(row, currency);
+        const net = readerCell(row.net);
+        const gap = row.after === null ? statedGap(net) : null;
+        return (
+          <li
+            key={row.line}
+            className="flex items-start justify-between gap-3 border-t border-border-hairline py-3 first:border-t-0 first:pt-0"
+          >
+            <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+              <span className="text-small font-medium text-text-primary">{row.step}</span>
+              <ShockBar
+                label={BEFORE}
+                figure={drawnMillions(row.gross, currency)}
+                at={row.before / top}
+                tone="bg-chart-1"
+              />
+              {row.after === null ? (
+                <GapCell
+                  word={gap?.word ?? (net || "Not stated")}
+                  reason={gap?.reason}
+                  className="font-body"
+                />
+              ) : (
+                <ShockBar
+                  label={AFTER}
+                  figure={drawnMillions(row.net, currency)}
+                  at={row.after / top}
+                  tone="bg-chart-2"
+                />
+              )}
+              {badge && <DeltaBadge {...badge} />}
+            </span>
+            <Trace href={href(row.line)} name={row.step} />
+          </li>
+        );
+      })}
     </ul>
   );
 }
 
-type RateRow = NonNullable<ReturnType<typeof rateRow>> & { line: number };
-
-/** Fewest steps the ladder draws as a chart; fewer is a figure in words. */
-const LADDER_STEPS = 3;
-
-/** Deploy VII's rate-shock grid: added annual interest per step, before hedges, with the after mark. */
+/** Deploy VII's rate-shock grid: added annual interest per shock, as a before and an after bar. */
 export function RateLadderTile({
   table,
   currency,
@@ -417,9 +458,7 @@ export function RateLadderTile({
   }));
   const drawn = read.flatMap(({ line, row }) => (row ? [{ line, ...row }] : []));
   const placed = drawn.length > 0 && distinct(drawn.map(({ step }) => step));
-  const ladder = placed && drawn.length >= LADDER_STEPS;
-  const scale = ticks([0, ...drawn.map(({ before }) => before)]);
-  const top = scale.at(-1)?.value || 1;
+  const top = ticks([0, ...drawn.map(({ before }) => before)]).at(-1)?.value || 1;
   const unit = statedMoneyUnit(
     drawn.flatMap(({ gross, net }) => [gross, net]),
     currency,
@@ -442,45 +481,16 @@ export function RateLadderTile({
       label={title}
       title={title}
       basis={placed ? unit : undefined}
-      legend={
-        ladder && (
-          <>
-            <Key tone="primary">Before hedges (bar)</Key>
-            <span className="flex items-center gap-1.5 text-caption font-normal text-text-secondary">
-              <span aria-hidden="true" className="h-2.5 w-0.5 bg-text-primary" />
-              After hedges (tick)
-            </span>
-          </>
-        )
-      }
-      // The ladder has no row control, so its pane carries every row as written (D-18).
-      trace={<Trace href={href(table.line)} name="Added annual interest" written={ladder} />}
+      // The grid has no row control, so its pane carries every row as written (D-18).
+      trace={<Trace href={href(table.line)} name="Added annual interest" written={placed} />}
       figure={
-        placed && !ladder ? (
-          <StatedSteps rows={drawn} currency={currency} href={href} />
-        ) : ladder ? (
-          <Ladder
+        placed ? (
+          <ShockGroups
+            rows={drawn}
+            currency={currency}
+            top={top}
             label={`Added annual interest by rate shock, in ${unit}: ${reading}.`}
-            ticks={scale.map((tick) => ({ at: tick.value / top, label: tick.label }))}
-            rungs={drawn.map((row) => ({
-              key: row.line,
-              label: row.step,
-              at: row.before / top,
-              figure: (
-                <span className="flex flex-col items-end gap-0.5">
-                  <span>{drawnMillions(row.gross, currency)}</span>
-                  <AfterHedges net={drawnMillions(row.net, currency)} placed={row.after !== null} />
-                </span>
-              ),
-              bar: { "data-case": "Before hedges" },
-              mark:
-                row.after === null
-                  ? null
-                  : {
-                      at: row.after / top,
-                      data: { "data-case": AFTER, ...(row.after === 0 ? { "data-zero": "" } : {}) },
-                    },
-            }))}
+            href={href}
           />
         ) : (
           <CompactGap>
@@ -690,7 +700,7 @@ export function RetainedCoverTile({
 }
 
 /** What share of the business is in foreign currency: the module's own limitation, or the gap. */
-export function ForeignShareTile({
+function ForeignShareTile({
   fxGap,
   href,
   span,
@@ -713,43 +723,137 @@ export function ForeignShareTile({
   );
 }
 
-/** The hedge register and any currency exposure register, as written, each behind a closed disclosure. */
+type TermRow = { id: string; cells: readonly ReactNode[] };
+
+const HEDGE_COLUMNS = ["Instrument", "Notional", "Covered", "Rate / Strike", "Maturity"];
+
+const missing = (reason: string | null) => (
+  <span aria-label={reason ? `Not supplied: ${reason}` : "Value not available"}>–</span>
+);
+
+/** The hedge terms as the module writes them, in its column order; a gap is a dash with its reason. */
+function hedgeRows(terms: readonly HedgeTerm[], currency: string): TermRow[] {
+  return terms.map((term) => ({
+    id: String(term.line),
+    cells: [
+      readerCell(term.instrument),
+      term.notional.reason !== null || !term.notional.text.trim()
+        ? missing(term.notional.reason)
+        : drawnMillions(term.notional.text, currency),
+      readerCell(term.covered),
+      readerCell(term.rateStrike),
+      readerCell(term.maturity),
+    ],
+  }));
+}
+
+/** Any other written hedge register: its own headings and cells, no source column. */
+function writtenRows(table: Table): { columns: string[]; rows: TermRow[] } {
+  const keep = table.headers.flatMap((header, at) => (header === "Source" ? [] : [at]));
+  return {
+    columns: keep.map((at) => table.headers[at] ?? ""),
+    rows: table.rows.map((row) => ({
+      id: String(row.line),
+      cells: keep.map((at) => readerCell(row.cells[at] ?? "") || null),
+    })),
+  };
+}
+
+function TermsTable({
+  label,
+  columns,
+  rows,
+}: {
+  label: string;
+  columns: readonly string[];
+  rows: readonly TermRow[];
+}) {
+  const defined: DataTableColumn<TermRow>[] = columns.map((header, at) => ({
+    key: String(at),
+    header,
+    numeric: header === "Notional",
+    cell: (row) => row.cells[at],
+  }));
+  // Inside a card of the same name the table's own region would be a second one (G-6).
+  const inCard = useContext(NamedCard) === label;
+  return (
+    <DataTable
+      label={inCard ? `${label} table` : label}
+      columns={defined}
+      rows={rows}
+      rowId={(row) => row.id}
+    />
+  );
+}
+
+/** The hedge register (always open, a table in the module's column order) and any currency exposure register. */
 export function HedgeTermsTile({
   hedges,
+  terms,
+  currency = "",
   exposures,
   href,
 }: {
   hedges: Table | undefined;
+  terms?: readonly HedgeTerm[] | null;
+  currency?: string;
   exposures?: Table | undefined;
   href: Href;
 }) {
-  const terms: LeadTable | undefined = hedges ? writtenTable(sourceOf(hedges), href) : undefined;
-  const currency = exposures ? writtenTable(sourceOf(exposures), href) : undefined;
+  const exposed = exposures ? writtenTable(sourceOf(exposures), href) : undefined;
   const line = hedges?.line ?? exposures?.line;
-  if ((!terms && !currency) || line === undefined) return null;
+  if ((!hedges && !exposed) || line === undefined) return null;
+  const other = hedges && !terms?.length ? writtenRows(hedges) : null;
   return (
-    <Tile
+    <LeadTile
       span={12}
       label="Hedge terms"
       title="Hedge terms"
       trace={<Trace href={href(line)} name="Hedge terms" />}
       className="w-full self-start"
     >
-      {terms && <Disclosure label="Hedge terms" summary="Show the hedge terms" table={terms} />}
-      {currency && (
+      {terms?.length ? (
+        <TermsTable label="Hedge terms" columns={HEDGE_COLUMNS} rows={hedgeRows(terms, currency)} />
+      ) : (
+        other && <TermsTable label="Hedge terms" columns={other.columns} rows={other.rows} />
+      )}
+      {exposed && (
         <Disclosure
           label="Published currency exposures"
           summary="Show the published currency exposures"
-          table={currency}
+          table={exposed}
         />
       )}
-    </Tile>
+    </LeadTile>
+  );
+}
+
+/** A figure CP-2E writes under a label (all-in cover, currency share), as written, with its trace. */
+export function WrittenFigureTile({
+  title,
+  figure,
+  href,
+  span,
+}: {
+  title: string;
+  figure: LabelledFigure;
+  href: Href;
+  span: Span;
+}) {
+  return (
+    <LeadFigure
+      span={span}
+      label={title}
+      title={title}
+      trace={<Trace href={href(figure.line)} name={title} />}
+      figure={<Figure className="text-h3 font-medium">{readerCell(figure.text)}</Figure>}
+    />
   );
 }
 
 /** CP-2E's figures that the Deploy VII tables carry: rate grid, currency grid, retained test, terms. */
 export function MacroSensitivity({ data, href }: { data: MacroData; href: Href }) {
-  const { retained, rate, fx, fxExposure, fxGap, hedges, currency } = data;
+  const { retained, rate, fx, fxExposure, fxGap, hedges, currency, terms } = data;
   return (
     <Bento>
       {rate?.rows.length ? (
@@ -760,7 +864,13 @@ export function MacroSensitivity({ data, href }: { data: MacroData; href: Href }
         <FxShocksTile table={fx} currency={currency} href={href} span={12} />
       ) : null}
       {fxGap && <ForeignShareTile fxGap={fxGap} href={href} span={12} />}
-      <HedgeTermsTile hedges={hedges} exposures={fxExposure} href={href} />
+      <HedgeTermsTile
+        hedges={hedges}
+        terms={terms}
+        currency={currency}
+        exposures={fxExposure}
+        href={href}
+      />
     </Bento>
   );
 }

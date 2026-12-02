@@ -107,7 +107,8 @@ it("draws none of the retired wording or marks in S2's parts of the page", () =>
     [...container.querySelectorAll<HTMLElement>("*")]
       .filter((el) => label.test(el.textContent) && el.textContent.length < 4000)
       .at(-1);
-  const regions = [/Total leverage/, /Earnings and debt/i, /Margins/i].map(region);
+  const regions = [/Total leverage/, /Earnings and debt/i].map(region); // G-5, C-S3-7
+  expect(screen.queryByRole("region", { name: /Margins/i })).toBeNull(); // G-5, C-S3-7
   for (const part of regions) {
     expect(part).toBeDefined();
     expect(part?.textContent).not.toMatch(/up, better|down, worse/);

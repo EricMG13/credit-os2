@@ -7,12 +7,19 @@ import { publishedTables } from "../../visuals/visualData";
 import { DrawingGapTile } from "../ModuleProse";
 import { drawingGaps } from "../moduleFrameModel";
 import { statedGapLabel } from "../moduleRecordsModel";
-import { Tile } from "../overview/Tile";
 import { slotSections } from "./foundation/financialSlots";
-import { LaneTile, TableOrCards, TableRegion, Trace } from "./parts";
+import {
+  CardFigureTile,
+  CardGapTile,
+  LaneTile,
+  LeadTile,
+  TableOrCards,
+  TableRegion,
+  Trace,
+} from "./parts";
 import { chartOf, drawsNothing, eventsOf, leadHref, registerTable, uniqueColumnOf } from "./read";
 import { sourceOf, writtenTable } from "./written";
-import { FigureTile, GapTile, LeadFrame } from "./kit/LeadFrame";
+import { LeadFrame } from "./kit/LeadFrame";
 import { GapChip } from "./kit/marks";
 import { ledger, ledgerCells, stance, type Conditions, type LedgerRow } from "./committeeData";
 import type { Lead, LeadProps, ModuleSlot, ModuleSlotContent } from "./types";
@@ -157,7 +164,7 @@ function StanceTile({ props, found }: { props: LeadProps; found: ReturnType<type
       ? stated.conditions.items.map((value) => ["Condition", saidText(value)])
       : [];
   return (
-    <FigureTile
+    <CardFigureTile
       props={props}
       span={12}
       label="Committee stance"
@@ -199,7 +206,7 @@ function StanceTile({ props, found }: { props: LeadProps; found: ReturnType<type
         {stated.rationale && <SaidText value={stated.rationale} lines={2} />}
         <ConditionList conditions={stated.conditions} />
       </div>
-    </FigureTile>
+    </CardFigureTile>
   );
 }
 
@@ -256,7 +263,7 @@ function LedgerTile({
 }) {
   if (written)
     return (
-      <Tile
+      <LeadTile
         span={12}
         label="Challenged points"
         title="Challenged points"
@@ -264,7 +271,7 @@ function LedgerTile({
         trace={<Trace href={leadHref(props)(line)} name="the cross-examination" />}
       >
         <TableOrCards label="Challenged points" table={written} cardsOnly />
-      </Tile>
+      </LeadTile>
     );
   const rows = found.state === "rows" ? found.rows : [];
   const visible = rows.slice(0, VISIBLE_ROWS);
@@ -286,7 +293,7 @@ function LedgerTile({
       />
     );
   return (
-    <FigureTile
+    <CardFigureTile
       props={props}
       span={12}
       label="Challenged points"
@@ -342,7 +349,7 @@ function LedgerTile({
           </More>
         )}
       </div>
-    </FigureTile>
+    </CardFigureTile>
   );
 }
 
@@ -358,11 +365,11 @@ function SlotGap({
   reason: string;
 }) {
   return line === undefined ? (
-    <GapTile span={12} label={title} kicker={title}>
+    <CardGapTile span={12} label={title} kicker={title}>
       {reason}
-    </GapTile>
+    </CardGapTile>
   ) : (
-    <FigureTile
+    <CardFigureTile
       props={props}
       span={12}
       label={title}
@@ -372,7 +379,7 @@ function SlotGap({
       source={title}
     >
       <GapChip reason={reason} />
-    </FigureTile>
+    </CardFigureTile>
   );
 }
 
@@ -455,7 +462,7 @@ function portfolioSlot(props: LeadProps): ModuleSlotContent | null {
       presentation: "tile",
       sectionLines: slotSections(entry, [chart.table.line]),
       content: (
-        <Tile span={12} label={LIMITS} className="cs-mod-card">
+        <LeadTile span={12} label={LIMITS} className="cs-mod-card">
           <LegacyVisuals
             output={{
               ...entry.output,
@@ -468,7 +475,7 @@ function portfolioSlot(props: LeadProps): ModuleSlotContent | null {
             headingLevel="h3"
             evidenceHref={leadHref(props)}
           />
-        </Tile>
+        </LeadTile>
       ),
     };
   }
@@ -554,15 +561,15 @@ function watchSlot(props: LeadProps): ModuleSlotContent | null {
         {dated?.presentation === "tile" ? (
           dated.content
         ) : dated ? (
-          <Tile label={WATCH} title={WATCH} span={12} className="cs-mod-card">
+          <LeadTile label={WATCH} title={WATCH} span={12} className="cs-mod-card">
             {dated.content}
-          </Tile>
+          </LeadTile>
         ) : (
           <SlotGap props={props} title={WATCH} reason="not in this run" />
         )}
-        <Tile label={UNDATED} title={UNDATED} span={12} className="cs-mod-card">
+        <LeadTile label={UNDATED} title={UNDATED} span={12} className="cs-mod-card">
           <TableOrCards label={UNDATED} table={undated} />
-        </Tile>
+        </LeadTile>
       </div>
     ),
   };
@@ -571,18 +578,21 @@ function watchSlot(props: LeadProps): ModuleSlotContent | null {
 const SLOTS: readonly ModuleSlot[] = [
   {
     id: "committee-stance",
+    size: "prose",
     label: "Committee stance",
     title: "Committee stance",
     read: stanceSlot,
   },
   {
     id: "challenged-points",
+    size: "list",
     label: "Challenged points",
     title: "Challenged points",
     read: challengeSlot,
   },
   {
     id: "findings",
+    size: "prose",
     label: "Findings",
     title: "Findings",
     read: (props) =>
@@ -595,8 +605,8 @@ const SLOTS: readonly ModuleSlot[] = [
         "portfolio posture",
       ]),
   },
-  { id: "portfolio-limits", label: LIMITS, title: LIMITS, read: portfolioSlot },
-  { id: "decision-watch", label: WATCH, title: WATCH, read: watchSlot },
+  { id: "portfolio-limits", size: "table", label: LIMITS, title: LIMITS, read: portfolioSlot },
+  { id: "decision-watch", size: "list", label: WATCH, title: WATCH, read: watchSlot },
 ];
 
 /** The standalone lead shares its two decisions with the fixed Modules page. */

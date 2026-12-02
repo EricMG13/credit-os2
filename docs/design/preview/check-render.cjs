@@ -10,19 +10,19 @@
 // --stress    triples every one-line prose string in the /connected/* JSON the page loads, so
 //             text wraps the way a real handoff's does. Layout only: never judge content on it.
 // --fixture   a module exporting (url, json) => json, applied to the same responses, for cases
-//             the synthetic run does not have (many events, long names, a blocked module).
+//             the synthetic run does not have (many events, long names, a blocked module). The
+//             function may carry a `status` property, (url, status) => number, that sets the
+//             status of each fulfilled response (e.g. 200 for a designed 404 that would log a
+//             console error).
 // --theme     stores that choice under credit-os:theme before every page loads, prints the measured
 //             <html data-theme> as theme=<value> for each page and width, fails when it differs,
 //             and puts the theme in the PNG file names. Any other value prints usage, exits 2.
 // Writes one full-page PNG per page and width, prints the failures, exits 1 if there are any.
 // It finds what a look would find; it does not replace looking at the PNGs.
 const path = require("node:path");
-// playwright is a web/ dependency; resolve it from there (CI installs web/ only).
-const { chromium } = require(
-  require.resolve("playwright", {
-    paths: [path.join(__dirname, "..", "..", "..", "web")],
-  }),
-);
+// The browser comes from test-browser.cjs: installed Chrome, then Playwright's bundled
+// Chromium, then the executable named by CHROMIUM_PATH or CHROME_PATH.
+const { launchBrowser } = require("./test-browser.cjs");
 const fs = require("node:fs");
 
 const ORIGIN = process.env.PREVIEW_ORIGIN || "http://127.0.0.1:8765";
@@ -84,6 +84,13 @@ async function intercept(page, { stress, fixture }) {
     let json = await response.json();
     if (fixture) json = fixture(route.request().url(), json);
     if (stress) json = stressed(json);
+    if (fixture && typeof fixture.status === "function") {
+      return route.fulfill({
+        response,
+        json,
+        status: fixture.status(route.request().url(), response.status()),
+      });
+    }
     return route.fulfill({ response, json });
   });
 }
@@ -298,7 +305,7 @@ async function check(browser, target, width, found) {
 async function main() {
   const found = options(process.argv.slice(2));
   fs.mkdirSync(found.out, { recursive: true });
-  const browser = await chromium.launch();
+  const browser = await launchBrowser();
   let failed = 0;
   for (const target of found.pages) {
     for (const width of found.widths) {
