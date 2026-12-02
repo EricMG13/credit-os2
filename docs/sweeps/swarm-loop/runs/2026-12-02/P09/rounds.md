@@ -11,3 +11,4 @@ Start (recorded): 2026-12-02T20:36:44Z. Wall-clock limit: 2026-12-03T04:36:44Z.
 
 Quality round cap reached at round 4 with 5 new rows: FIX the validated High and Medium (Q03, Q13, Q14, Q15, Q18), then QUALITY is Blocked (round cap). Lows (Q01, Q05, Q06, Q08, Q09, Q11, Q16, Q19) stay open.
 | refactoring | 1 | Ledger reconciliation, Defects, Duplicated truth, Dead and unreachable | 11 (ledger 4 + 3 fixed-at-base, defects 2, dup 4, dead 1) | 8 rows (R01, R03-R09) | 10 rows (R01-R10) | 0 | 2 (L2 = H3, L3 = H2) | 0 | 1 (R02) | 23:20 | 23:40 | 4 mx-feature finders, 1 mx-precise validator |
+| refactoring | 2 | Complexity, Boundaries (2: every other lens ran in round 1) | 7 (cx 3, bnd 4) | 4 rows (R11, R12, R14, R15) | 5 rows (R11-R15) | 1 (N4: deferred imports bridge a real cycle; overlaps Q13) | 1 (N2 = N1) | 1 (N3 remainder, inside R15) | 1 (R13 deferred: does not fit the cap) | 23:41 | 23:58 | 2 mx-feature finders, 1 mx-precise validator |
