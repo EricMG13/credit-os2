@@ -33,3 +33,27 @@ def test_identifier_max_single_definition() -> None:
         and any(isinstance(c, ast.Constant) and c.value == 160 for c in ast.walk(n.value or n))
     ]
     assert hard == ["peers.py"]
+
+
+def test_one_atomic_bytes_writer(tmp_path: Path) -> None:
+    import os
+
+    from deploy_workflow.research import plan
+
+    old = os.umask(0o022)
+    try:
+        plan._write_json_atomic(tmp_path / "d" / "p.json", {"b": "é", "a": [1]})
+    finally:
+        os.umask(old)
+    out = tmp_path / "d" / "p.json"
+    assert out.read_bytes() == '{\n  "a": [\n    1\n  ],\n  "b": "é"\n}\n'.encode()
+    assert out.stat().st_mode & 0o777 == 0o644
+    assert [p.name for p in out.parent.iterdir()] == ["p.json"]
+    owners = sorted(
+        f.name
+        for f in RESEARCH.glob("*.py")
+        for n in ast.walk(_tree(f))
+        if isinstance(n, ast.FunctionDef)
+        and {"fsync", "replace"} <= {a.attr for a in ast.walk(n) if isinstance(a, ast.Attribute)}
+    )
+    assert owners == ["contracts.py"]

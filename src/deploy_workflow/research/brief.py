@@ -6,7 +6,6 @@ orders (context questions first, OD4), bounds (1-32, cut from the tail), hashes 
 
 import hashlib
 import json
-import os
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -23,6 +22,7 @@ from deploy_workflow.research.contracts import (
     ResearchBrief,
     ResearchQuestion,
     receivers_for_focus,
+    write_bytes_atomic,
 )
 
 CONTEXT_PREFIX = "ctx-"
@@ -81,21 +81,11 @@ def write_locked_brief(path: Path, brief: ResearchBrief) -> None:
     """Write ``brief.json`` once, atomically (temp file, fsync, replace); never overwrite a lock."""
     if path.exists():
         raise BriefInvalid(f"brief already locked at {path}")
-    path.parent.mkdir(parents=True, exist_ok=True)
     raw = (
         json.dumps(brief.model_dump(mode="json"), sort_keys=True, indent=1, ensure_ascii=False)
         + "\n"
     ).encode("utf-8")
-    tmp = path.with_name(f".{path.name}.tmp")
-    try:
-        with tmp.open("wb") as handle:
-            handle.write(raw)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
+    write_bytes_atomic(path, raw)
 
 
 def lock_brief(
