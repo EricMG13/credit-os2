@@ -1,0 +1,39 @@
+"""o1-work: normalise() generates the model's JSON schema twice for one payload.
+
+Counts BaseModel.model_json_schema calls inside live.schema.normalise on the
+FinancialReview fixture the financial tests use. Fixed when it needs one.
+Run from the repo root: uv run python <this file>. Offline, writes nothing.
+"""
+
+import json
+import sys
+from pathlib import Path
+
+root = next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").exists())
+sys.path[:0] = [str(root), str(root / "tests")]
+
+from test_financial_workflow import financials, make_pack  # noqa: E402
+
+from deploy_vii import financial_contracts as fc  # noqa: E402
+from deploy_vii.live import schema  # noqa: E402
+
+LIMIT = 1  # the fix reaches 1 (was 2)
+pack = make_pack()
+raw = financials(pack)["financial"]
+raw["pack_sha256"] = pack.content_hash()
+payload = json.dumps(raw)
+
+calls = [0]
+original = fc.FinancialReview.model_json_schema.__func__
+
+
+def counted(cls, *args, **kwargs):  # type: ignore[no-untyped-def]
+    calls[0] += 1
+    return original(cls, *args, **kwargs)
+
+
+fc.FinancialReview.model_json_schema = classmethod(counted)  # type: ignore[method-assign]
+text, paths = schema.normalise(fc.FinancialReview, payload)
+print(f"model_json_schema calls in one normalise: {calls[0]} (limit {LIMIT}); unchanged={text == payload}")
+if calls[0] > LIMIT:
+    sys.exit(f"FAIL: {calls[0]} schema generations for one payload, expected at most {LIMIT}")

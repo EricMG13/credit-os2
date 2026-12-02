@@ -1,0 +1,57 @@
+"""o1-work: the same ISO date strings are re-parsed thousands of times per model frame.
+
+Counts regex parses (iso_date bodies) while building the full frame (accounts,
+LTM frames and columns, statements) of the sparse-input test fixture. A fix
+that parses each distinct date once reaches the limit.
+Run from the repo root: uv run python <this file>. Offline, writes nothing.
+"""
+
+import sys
+from pathlib import Path
+
+root = next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").exists())
+sys.path[:0] = [str(root), str(root / "tests")]
+
+import test_sparse_model_inputs as t  # noqa: E402
+
+from deploy_vii.model import dates, history, statements  # noqa: E402
+
+LIMIT = 100  # the fix reaches 12 (was 3204)
+seen = {}
+original = statements.statement_frame
+
+
+def grab(frame, columns, regs):  # type: ignore[no-untyped-def]
+    seen["a"] = (columns, regs)
+    return original(frame, columns, regs)
+
+
+statements.statement_frame = grab
+t._frame(t._PALL, [t._acct(t._LEASE, "Q1_25", -2)], (t._ab("Q1_25", 5),))
+statements.statement_frame = original
+columns, regs = seen["a"]
+
+
+class Counting:
+    parses = 0
+
+    def __init__(self, pattern):  # type: ignore[no-untyped-def]
+        self.pattern = pattern
+
+    def fullmatch(self, value):  # type: ignore[no-untyped-def]
+        Counting.parses += 1
+        return self.pattern.fullmatch(value)
+
+
+clear = getattr(dates.iso_date, "cache_clear", None)
+if clear is not None:
+    clear()
+dates._ISO_DATE = Counting(dates._ISO_DATE)  # type: ignore[assignment]
+cols = history.historical_columns(regs)
+account = history.account_frame(regs, cols)
+history.ltm_frames(regs, cols)
+history.ltm_columns(regs, cols)
+statements.statement_frame(account, cols, regs)
+print(f"iso_date parses for one frame: {Counting.parses} (limit {LIMIT})")
+if Counting.parses > LIMIT:
+    sys.exit(f"FAIL: {Counting.parses} date parses for 10 columns, expected at most {LIMIT}")
