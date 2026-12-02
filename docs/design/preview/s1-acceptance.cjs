@@ -45,7 +45,8 @@
 //     (width 240) and not at rest; the top bar holds neither the symbol nor "Credit OS".
 //   item5-library: no "N issuers . N published" pill and no "State" control on /library.
 //   item6-foundation: no "Periods" heading or region on the Financial foundation page; the
-//     "Debt maturities" tile spans its grid row.
+//     "Debt maturities" tile is a chart card: 6 of the bento grid's 12 tracks above 1024 px, 8 at
+//     1024 (owner O-19, 2026-12-02, S3's sizes approved as built).
 //   item8-downside: Overview's "Cost and rate shock" stressed FCF reads exactly "–$5m"; the page
 //     text holds neither "5.1250" nor "USD 5.13 million"; neither does any aria-label or <title>/<desc>.
 //   item9-used-by: every "Used by" cell on the Evidence sources table is a bare count equal to the
@@ -794,45 +795,65 @@ add("b", "item6-foundation", async (browser, { run }) => {
       headings === 0 && regions === 0,
       `a Periods card is present (${String(headings)} heading, ${String(regions)} region)`,
     );
-    // Pinned at base: <section aria-label="Debt maturities" class="cs-report-tile"> with an h3 of
-    // the same text, inside a div that sits in the `.cs-bento` CSS grid (12 columns, span 12).
-    const tile = page.getByRole("region", {
-      name: "Debt maturities",
-      exact: true,
-    });
-    must(
-      (await tile.count()) === 1,
-      `found ${String(await tile.count())} regions named "Debt maturities"`,
-    );
-    const measure = await tile.evaluate((el) => {
-      let grid = el.parentElement;
-      for (
-        let i = 0;
-        i < 12 && grid && getComputedStyle(grid).display !== "grid";
-        i += 1
-      )
-        grid = grid.parentElement;
-      if (!grid) return null;
-      const cs = getComputedStyle(grid);
-      const box = grid.getBoundingClientRect();
-      const content =
-        box.width -
-        Number.parseFloat(cs.paddingLeft) -
-        Number.parseFloat(cs.paddingRight) -
-        Number.parseFloat(cs.borderLeftWidth) -
-        Number.parseFloat(cs.borderRightWidth);
-      return { tile: el.getBoundingClientRect().width, content };
-    });
-    must(measure !== null, "the Debt maturities tile has no grid ancestor");
-    must(
-      Math.abs(measure.tile - measure.content) <= 2,
-      `the Debt maturities tile is ${measure.tile.toFixed(1)} px wide in a ${measure.content.toFixed(1)} px grid row`,
-    );
-    return `no Periods card; Debt maturities ${measure.tile.toFixed(1)} px of ${measure.content.toFixed(1)} px`;
+    // Debt maturities is a chart card: 6 of the bento grid's 12 tracks above 1024 px, 8 at 1024
+    // (owner O-19, 2026-12-02, S3's sizes approved as built).
+    const expected = await measureTile(page, 6, "1440");
+    const context2 = await open(browser, { scheme: "light", width: 1024 });
+    let narrow;
+    try {
+      await settle(context2.page, `${run}#modules/CP-1`);
+      narrow = await measureTile(context2.page, 8, "1024");
+    } finally {
+      await context2.context.close();
+    }
+    return `no Periods card; Debt maturities ${expected.toFixed(1)} of 6 tracks at 1440, ${narrow.toFixed(1)} of 8 tracks at 1024`;
   } finally {
     await context.close();
   }
 });
+
+// Width of the Debt maturities tile, asserted against N tracks of its grid (+ N-1 gaps).
+async function measureTile(page, n, label) {
+  const tile = page.getByRole("region", {
+    name: "Debt maturities",
+    exact: true,
+  });
+  must(
+    (await tile.count()) === 1,
+    `found ${String(await tile.count())} regions named "Debt maturities" at ${label}`,
+  );
+  const measure = await tile.evaluate((el, span) => {
+    let grid = el.parentElement;
+    for (
+      let i = 0;
+      i < 12 && grid && getComputedStyle(grid).display !== "grid";
+      i += 1
+    )
+      grid = grid.parentElement;
+    if (!grid) return null;
+    const cs = getComputedStyle(grid);
+    const tracks = cs.gridTemplateColumns
+      .split(/\s+/)
+      .map((t) => Number.parseFloat(t));
+    const gap = Number.parseFloat(cs.columnGap) || 0;
+    const sum = tracks.slice(0, span).reduce((a, b) => a + b, 0);
+    return {
+      tile: el.getBoundingClientRect().width,
+      tracks: tracks.length,
+      expected: sum + (span - 1) * gap,
+    };
+  }, n);
+  must(measure !== null, "the Debt maturities tile has no grid ancestor");
+  must(
+    measure.tracks === 12,
+    `the grid has ${String(measure.tracks)} tracks at ${label}, expected 12`,
+  );
+  must(
+    Math.abs(measure.tile - measure.expected) <= 2,
+    `the Debt maturities tile is ${measure.tile.toFixed(1)} px wide at ${label}; expected ${measure.expected.toFixed(1)} px for ${String(n)} of 12 tracks`,
+  );
+  return measure.tile;
+}
 
 // ---- item 8 -------------------------------------------------------------------------------
 add("b", "item8-downside", async (browser, { run }) => {

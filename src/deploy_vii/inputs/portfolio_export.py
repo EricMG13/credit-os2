@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
+import lzma
 import re
 import xml.etree.ElementTree as ET
 import zlib
@@ -40,7 +42,9 @@ from zipfile import BadZipFile, LargeZipFile
 from deploy_vii.contracts import Span
 from deploy_vii.inputs.csv_text import CsvDecodeError, decode_csv_text
 from deploy_vii.inputs.rv_quotes import Issue, ValidationReport, sheet_cells
-from deploy_vii.preparation import xlsx_content
+from deploy_vii.preparation import UNREADABLE_XLSX, Refusal, WorkbookRefused, xlsx_content
+
+_LOG = logging.getLogger(__name__)
 
 EXACT = Context(prec=2000, Emax=9999, Emin=-9999)
 HUNDRED = Decimal(100)
@@ -536,10 +540,56 @@ def _cell(span: Span, date1904: bool, cached: bool) -> Cell:
     )
 
 
+_REFUSAL_CLAUSES = {
+    Refusal.MEMORY: "is over the size budget",
+    Refusal.EXPANDED: "is too large once expanded",
+    Refusal.TEXT: "holds more text than the reader accepts",
+    Refusal.SHARED_STRINGS: "holds more text than the reader accepts",
+    Refusal.STRUCTURE: "is too complex to read",
+    Refusal.MEMBERS: "is too complex to read",
+    Refusal.COLUMNS: "is too complex to read",
+    Refusal.ENCODING: "declares a text encoding other than UTF-8",
+    Refusal.UNPARSABLE: "has a part that cannot be parsed",
+    Refusal.SOURCE_SIZE: "is over the size limit for a workbook",
+}
+
+
+def refusal_reason(error: BaseException) -> str | None:
+    """What a workbook upload was refused for, as a clause to follow its subject ("it ..." or "the
+    workbook ..."), from the typed `WorkbookRefused` `deploy_vii.preparation` raises: one fixed
+    clause per `Refusal` (the cell limit with its count); None for any other error. No path, file
+    content or exception text reaches it."""
+    if not isinstance(error, WorkbookRefused):
+        return None
+    if error.reason is Refusal.CELLS and error.counted is not None and error.limit is not None:
+        return f"is over the cell limit ({error.counted:,} cells counted, limit {error.limit:,})"
+    return _REFUSAL_CLAUSES.get(error.reason)
+
+
+def workbook_refusal(raw: bytes) -> str | None:
+    """`refusal_reason` of the error reading `raw` as a workbook gives, else None (it reads, or
+    it fails for no reason `refusal_reason` names). Within a `reading`, no second parse."""
+    try:
+        book(raw)
+    except _WORKBOOK_ERRORS as error:
+        return refusal_reason(error)
+    return None
+
+
 def workbook_sheets(raw: bytes) -> tuple[str, ...]:
+    """The sheet names of `raw`, or () when the workbook reader refuses it (the documented
+    fail-open: `_WORKBOOK_ERRORS` are the reader's own refusals, and a caller reports an empty
+    result as "not a workbook"). The refusal is logged at WARNING with its class; the message
+    holds no path or file content, the traceback goes to the log only. Any other error is a bug
+    and propagates."""
     try:
         return tuple(book(raw).sheets)
-    except Exception:  # noqa: BLE001 - any reader failure: not a workbook here
+    except _WORKBOOK_ERRORS as error:
+        _LOG.warning(
+            "portfolio export: the workbook is read as having no sheets: %s",
+            type(error).__name__,
+            exc_info=True,
+        )
         return ()
 
 
@@ -843,6 +893,7 @@ _WORKBOOK_ERRORS = (
     RuntimeError,
     NotImplementedError,
     zlib.error,
+    lzma.LZMAError,
 )
 
 
@@ -903,7 +954,15 @@ def _parts(files: Mapping[str, bytes]) -> tuple[list[Part], dict[str, str]]:
                 try:
                     found += _workbook_parts(name, raw)
                 except _WORKBOOK_ERRORS as error:
-                    refused[name] = (str(error), True)
+                    # The analyst is told a fixed sentence (a member name or a path stays out
+                    # of it); the exception goes to the log.
+                    _LOG.warning(
+                        "portfolio export: the workbook reader refuses a file: %s",
+                        type(error).__name__,
+                        exc_info=True,
+                    )
+                    clause = refusal_reason(error)
+                    refused[name] = (f"it {clause}" if clause else UNREADABLE_XLSX, True)
     beside = any(part.role in ("mandate", "constraints") for part in found)
     kept = [part for part in found if beside or part.sheet is not None or part.role != "holdings"]
     return kept, {name: error for name, (error, headed) in refused.items() if headed or beside}
