@@ -82,6 +82,8 @@ from deploy_workflow.owners.period_basis import (
     run_basis,
 )
 from deploy_workflow.research.peer_basis import ISO_4217
+from deploy_workflow.research.peer_basis import currencies as stated_currencies
+from deploy_workflow.research.peer_basis import scales as stated_scales
 
 MODULE_ID = "CP-1D"
 BRIDGE_SOURCE_ID = "bridge"
@@ -512,6 +514,9 @@ def _states_basis(lines: Sequence[str], basis_line: str, currency: str) -> bool:
             or c.casefold().startswith("amounts in")
             for c in clauses[3:]
         ):
+            return False
+        later = "; ".join(clauses[3:])
+        if stated_currencies(later) or stated_scales(later):
             return False
     return bool(stated)
 

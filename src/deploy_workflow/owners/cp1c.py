@@ -77,6 +77,8 @@ from deploy_workflow.owners.period_basis import (
 )
 from deploy_workflow.research.contracts import RESERVED_PREFIX
 from deploy_workflow.research.peer_basis import ISO_4217
+from deploy_workflow.research.peer_basis import currencies as stated_currencies
+from deploy_workflow.research.peer_basis import scales as stated_scales
 from deploy_workflow.research.peers import NotAdmitted, PackUnusable, carries_tdr6, peer_sheet
 from deploy_workflow.research.steps import unread_issues
 
@@ -374,7 +376,8 @@ def _basis(lines: Sequence[str], currency: str) -> tuple[str, str, Decimal]:
     """Currency, unit and scale from the supported clause of the one page:1 Basis line (C3): the
     run's `currency` and the millions clause. A second Basis line could state another currency or
     scale, so more than one is refused (S05-A06); so is a line whose other clauses state an ISO 4217
-    currency or an "amounts in" scale (as cp1d `_states_basis`)."""
+    currency or an "amounts in" scale, or any currency or scale `peer_basis` reads (as cp1d
+    `_states_basis`)."""
     found = [line for line in lines if line.startswith(BASIS_PREFIX)]
     if len(found) == 1:
         parts = [part.strip().rstrip(".") for part in found[0][len(BASIS_PREFIX) :].split(";")]
@@ -382,7 +385,14 @@ def _basis(lines: Sequence[str], currency: str) -> tuple[str, str, Decimal]:
             (i for i, pair in enumerate(pairwise(parts)) if pair == (currency, BASIS_UNIT_CLAUSE)),
             None,
         )
-        if at is not None and not any(_states_other_basis(c) for c in parts[:at] + parts[at + 2 :]):
+        others = parts[:at] + parts[at + 2 :] if at is not None else []
+        joined = "; ".join(others)
+        if (
+            at is not None
+            and not any(_states_other_basis(c) for c in others)
+            and not stated_currencies(joined)
+            and not stated_scales(joined)
+        ):
             return currency, "MILLIONS", Decimal(1_000_000)
     raise PeerTableError(TABLE_NOT_FOUND)
 
