@@ -658,11 +658,18 @@ def _sentence_ends(text: str) -> list[int]:
     ]
 
 
-def _sentence_context(quote: Quote, sources: Sequence[Source]) -> str:
+def _visible(text: str) -> str:
+    """`text` without its invisible characters (zero-width and the like), which break no
+    sentence and hide none: the threshold reader ignores them too."""
+    return "".join(c for c in text if c.isspace() or not prose.is_blank(c))
+
+
+def sentence_context(quote: Quote, sources: Sequence[Source]) -> str:
     """The normalised sentences of the quote's span that the quote lies in, or the quote alone
     when its span or its exact normalised text is not found there. The span is read as written
     and with its hyphenated line wraps joined, and every occurrence of the quote counts
-    (S11-4-4), so a quote across a wrap or repeated in the span reads each sentence it lies in."""
+    (S11-4-4), so a quote across a wrap or repeated in the span reads each sentence it lies in.
+    Invisible characters are dropped first. CP-3 reads the same context (V4-R-07, V4-R-21)."""
     spans = (
         span.text
         for source in sources
@@ -671,8 +678,8 @@ def _sentence_context(quote: Quote, sources: Sequence[Source]) -> str:
         if span.locator == quote.locator
     )
     found: list[str] = []
-    for text in readings(next(spans, "")):
-        for needle in filter(None, needles(quote.quote)):
+    for text in map(_visible, readings(next(spans, ""))):
+        for needle in filter(None, map(_visible, needles(quote.quote))):
             at = text.find(needle)
             while at >= 0:
                 start, stop = _sentence_around(text, at, at + len(needle))
@@ -708,7 +715,7 @@ def _schedule_issues(
         return [f"{found} its governing quote states" + "".join(f" ({w})" for w in why if w)]
     issues: list[str] = []
     for quote in stating:
-        stated, reason = _threshold_values(_sentence_context(quote, sources), unit)
+        stated, reason = _threshold_values(sentence_context(quote, sources), unit)
         if reason is not None:
             issues.append(f"{path}: the governing text around threshold_text {reason}")
         if len(set(stated)) > 1:
