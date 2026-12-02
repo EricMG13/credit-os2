@@ -308,8 +308,10 @@ class _FaultDesk:
     def __init__(self, good: Desk) -> None:
         self.good = good
         self.error: Exception | None = None
+        self.reads = 0
 
     def snapshot(self) -> Snapshot:
+        self.reads += 1
         if self.error is not None:
             raise self.error
         return self.good.snapshot()
@@ -356,7 +358,9 @@ def test_a_repeating_failure_logs_one_error_and_a_new_streak_one_more(
         assert _body(layout, "index", market_desk=desk)["rv"]["desk"] == "unreadable"
     assert len(_library_errors(caplog)) == 1
     desk.error = None
+    desk.reads = 0
     assert _body(layout, "index", market_desk=desk)["rv"]["desk"] == "configured"
+    assert desk.reads == 1  # one desk read per reply, shared by the desk status and both readers
     assert len(_library_errors(caplog)) == 1
     desk.error = error
     assert _body(layout, "index", market_desk=desk)["rv"]["desk"] == "unreadable"
