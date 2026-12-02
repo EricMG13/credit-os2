@@ -1,0 +1,11 @@
+import sys
+from deploy_vii.business_context import prohibited_issues
+from deploy_vii.cp3_relative_value import CP3_PROHIBITED_KINDS
+bad = 0
+for t in ["We recommend the notes to holders.", "We recommended the notes to holders.",
+          "The analyst recommends the bonds.", "Recommending the notes is our view."]:
+    a = prohibited_issues("p", t)
+    b = prohibited_issues("p", t, kinds=("instrument action",))
+    print(t, "| CP-1A:", len(a), "| ACTIONS:", len(b))
+    if not a: bad += 1
+sys.exit(1 if bad else 0)

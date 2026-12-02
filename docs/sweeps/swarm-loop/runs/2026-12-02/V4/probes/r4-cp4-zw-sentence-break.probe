@@ -1,0 +1,27 @@
+"""r4-cp4 F-R4-CP4-1: a zero-width character at a sentence break hides the break in cp4_legal
+_sentence_ends, so a second sentence's threshold is read as a step-down. Exit 1 while wrong."""
+import sys
+from pathlib import Path
+
+root = Path.cwd()
+sys.path.insert(0, str(root / "src"))
+sys.path.insert(0, str(root))
+
+from tests.test_cp4_legal_threshold import _step_issues  # noqa: E402
+
+QUOTE = "The Leverage Ratio shall not exceed 4.50 to 1.00."
+SECOND = "The Interest Cover Ratio shall be at least 2.00 to 1.00."
+bad = 0
+for name, sep in [
+    ("plain", " "),
+    ("zwsp-after-space", " ​"),
+    ("zwsp-before-space", "​ "),
+    ("bom", " ﻿"),
+    ("word-joiner", " ⁠"),
+    ("lrm", " ‎"),
+]:
+    issues = _step_issues(QUOTE + sep + SECOND, QUOTE, "4.50 to 1.00", "4.50", "multiple")
+    print(name, issues)
+    if issues:
+        bad = 1
+sys.exit(bad)
