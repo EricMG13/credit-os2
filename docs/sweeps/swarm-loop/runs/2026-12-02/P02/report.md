@@ -195,7 +195,7 @@ adversarial review of that change also surfaced a pre-existing Low (Q-19), left 
 | `--checks imports` / `lint-imports` | 0 findings / 5 kept, 0 broken |
 | `--checks security` | 0 findings |
 | `tests/test_repo_rules.py` | 33 passed |
-| Six-shard fast suite (`tests proof/test_launcher.py`, known failures deselected) | 16,093 passed, 14 skipped, 4 failed: `test_update_library` x2 (root ignores permission errors) and `test_http_base` IPv6 x2 (no IPv6 in this container). All 4 also fail on base 930f567 in the same container (rerun): environmental, not P02 |
+| Six-shard fast suite (`tests proof/test_launcher.py`, known failures deselected) | 16,092 passed, 14 skipped, 4 failed: `test_update_library` x2 (root ignores permission errors) and `test_http_base` IPv6 x2 (no IPv6 in this container). All 4 also fail on base 930f567 in the same container (rerun): environmental, not P02 |
 | `bash tools/gitleaks_tracked.sh` | not run: gitleaks CLI not installed in this container (`tests/test_gitleaks_tracked.py` skipped for the same reason) |
 | Protected paths (`docs/reuse .importlinter tests/known-failures.txt pyproject.toml uv.lock web/package-lock.json`) | `git diff 930f567...HEAD` empty |
 | Size (non-RUN, excluding locks) | quality 456 (from f6783192e), refactoring 183 (from c4af255b2), optimization 140 (from 45e8ede7f); whole branch 769 |
