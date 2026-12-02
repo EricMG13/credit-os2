@@ -1,0 +1,18 @@
+"""Exits 1 while any of these helper bodies is defined (AST-identical) in more than one owned module."""
+import ast, collections, sys
+D = "src/deploy_vii/"
+FILES = "business_context cp2_synthesis cp3_relative_value cp4_legal cp5_integrity cp6_committee".split()
+WATCH = {"text", "_figures", "_stale_issues", "_bind", "_bound_module"}
+seen = collections.defaultdict(list)
+for f in FILES:
+    for n in ast.walk(ast.parse(open(D + f + ".py").read())):
+        if isinstance(n, ast.FunctionDef) and n.name in WATCH:
+            body = n.body[1:] if isinstance(n.body[0], ast.Expr) and isinstance(n.body[0].value, ast.Constant) else n.body
+            dump = ast.dump(ast.Module(body, []))
+            if n.name == "_bound_module":  # only the module name in the message differs
+                dump = dump.replace("CP-2", "X").replace("CP-3", "X").replace("CP-6", "X")
+            seen[(n.name, dump)].append(f)
+bad = {k[0]: v for k, v in seen.items() if len(v) > 1}
+for name, v in bad.items():
+    print(f"{name}: byte-identical body in {len(v)} modules: {v}")
+sys.exit(1 if bad else 0)

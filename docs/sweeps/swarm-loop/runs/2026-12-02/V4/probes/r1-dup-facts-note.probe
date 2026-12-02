@@ -1,0 +1,10 @@
+"""Exits 1 while the 'no referencable figure' instruction is written as several different strings."""
+import re, sys
+D = "src/deploy_vii/"
+variants = {}
+for f in "business_context cp2_synthesis cp3_relative_value cp6_committee".split():
+    s = open(D + f + ".py").read()
+    m = re.search(r'else (?:"CP-1[^\n]*\n(?:\s+"[^\n]*\n)?)', s)
+    variants[f] = m.group(0).strip() if m else None
+    print(f, "->", variants[f])
+sys.exit(1 if len(set(variants.values())) > 1 else 0)

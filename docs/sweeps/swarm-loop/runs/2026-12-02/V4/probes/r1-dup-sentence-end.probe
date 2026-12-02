@@ -1,0 +1,8 @@
+"""Exits 1 while cp3 and cp4 keep two different sentence-end regexes (drifted abbreviation lists)."""
+import sys
+from deploy_vii import cp3_relative_value as c3, cp4_legal as c4
+cases = ["Sec. Next clause", "Inc. Next clause", "Ltd. Next clause", "approx. Next clause", "Mr. Smith agreed", "Dr. Smith agreed", "No. 5 applies", "e.g. Next"]
+diff = [(t, bool(c3._SENTENCE_END.search(t)), bool(c4._SENTENCE_END.search(t))) for t in cases]
+for t, a, b in diff:
+    print(f"{t!r}: cp3 ends={a} cp4 ends={b}", "DRIFT" if a != b else "")
+sys.exit(1 if any(a != b for _, a, b in diff) else 0)
