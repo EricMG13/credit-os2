@@ -437,7 +437,14 @@ def _strip(folder: Path, keep: tuple[str, ...] = ()) -> None:
 
 
 def _add(store: Store, screen: dict[str, Any], name: str) -> str:
-    record = {**screen, "name": name, "view": "grid", "columns": ["a"], "sort": None, "shared": False}
+    record = {
+        **screen,
+        "name": name,
+        "view": "grid",
+        "columns": ["a"],
+        "sort": None,
+        "shared": False,
+    }
     return str(store.create(1, admin=False, record=record, now=NOW)["id"])
 
 
