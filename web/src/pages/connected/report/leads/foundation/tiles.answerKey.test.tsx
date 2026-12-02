@@ -2,14 +2,28 @@
 // Expected values are worked by hand from proof/handoffs/CP-1.md (e.g. 2.80 - 3.75 = -0.95), not from the build.
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
+import { Modules } from "../../Modules";
 import { leadProps } from "../lead.fixture";
 import { proofHandoff } from "../proof.fixture";
-import { FoundationLead } from "./Foundation";
 
 afterEach(cleanup);
 
 function page() {
-  return render(<FoundationLead {...leadProps(proofHandoff("CP-1"))} />);
+  // The gauge strip is drawn on the Financial foundation module page, so render that page.
+  const entry = proofHandoff("CP-1");
+  const { snapshot, run, view } = leadProps(entry);
+  return render(
+    <Modules
+      view={{
+        ...view,
+        modules: [
+          { id: "CP-1", name: "Financial foundation", state: "Delivered", outputs: [entry] },
+        ],
+      }}
+      run={run}
+      snapshot={{ ...snapshot, chips: {} }}
+    />,
+  );
 }
 
 function badge(text: string): HTMLElement {
@@ -84,9 +98,22 @@ it("Adjusted EBITDA FY24 is not supplied: no badge in its row", () => {
   expect(tiles).toEqual([]);
 });
 
-it("draws none of the retired wording or marks", () => {
+it("draws none of the retired wording or marks in S2's parts of the page", () => {
   const { container } = page();
-  expect(container.textContent).not.toMatch(/up, better|down, worse/);
+  // Scoped to the gauge strip tiles, the Earnings and debt card and the Margins/KPIs table.
+  // InterestCover.tsx (S3's file, reported for S3) still draws "+0.80x, up, better"; that is out of
+  // S2's scope, so the whole page is not searched.
+  const region = (label: RegExp) =>
+    [...container.querySelectorAll<HTMLElement>("*")]
+      .filter((el) => label.test(el.textContent) && el.textContent.length < 4000)
+      .at(-1);
+  const regions = [/Total leverage/, /Earnings and debt/i, /Margins/i].map(region);
+  for (const part of regions) {
+    expect(part).toBeDefined();
+    expect(part?.textContent).not.toMatch(/up, better|down, worse/);
+    expect(part?.textContent).not.toContain("from 3.75x in FY2023");
+    expect(part?.querySelector("[data-margin-change-bar]")).toBeNull();
+  }
   const whole = [...container.querySelectorAll("*")].filter((el) => el.textContent === "Better");
   expect(whole).toEqual([]);
   expect(container.textContent).not.toContain("from 3.75x in FY2023");
