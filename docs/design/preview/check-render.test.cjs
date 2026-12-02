@@ -176,8 +176,8 @@ async function runCheckWithFixture(fixtureSource) {
     let output = "";
     child.stdout.on("data", (chunk) => (output += chunk));
     child.stderr.on("data", (chunk) => (output += chunk));
-    await new Promise((resolve) => child.on("close", resolve));
-    return output;
+    const code = await new Promise((resolve) => child.on("close", resolve));
+    return { output, code };
   } finally {
     server.close();
     fs.rmSync(dir, { recursive: true, force: true });
@@ -185,15 +185,17 @@ async function runCheckWithFixture(fixtureSource) {
 }
 
 test("8. a /connected 404 without a fixture status still reports the console error", async () => {
-  const output = await runCheckWithFixture(
+  const { output, code } = await runCheckWithFixture(
     "module.exports = (url, json) => json;",
   );
   assert.match(output, /console error:/, output);
+  assert.notEqual(code, 0, output);
 });
 
 test("9. a fixture status of 200 for a /connected 404 reports no console error", async () => {
-  const output = await runCheckWithFixture(
+  const { output, code } = await runCheckWithFixture(
     "const f = (url, json) => json; f.status = (url, status) => 200; module.exports = f;",
   );
   assert.doesNotMatch(output, /console error:/, output);
+  assert.equal(code, 0, output);
 });
