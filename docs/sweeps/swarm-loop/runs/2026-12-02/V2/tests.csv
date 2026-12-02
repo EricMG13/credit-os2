@@ -1,0 +1,532 @@
+id,feature_id,risk,scenario,input,expected,oracle_source,status
+T001,F01,happy,Create store for a synthetic 2-module pack in an empty temp dir,"Execution.create(tmp/'run', pack)",read() returns snapshot with attempts=() heads=() and pack_sha256 == sha256 of the canonical pack JSON; no provider call made,AGENTS.md,planned
+T002,F01,error,Directory already exists,"Execution.create(existing_dir, pack)",FileExistsError; existing contents untouched,code-only,planned
+T003,F01,boundary,Pack with the minimum module selection (CP-0 only),"pack.run.requested_modules=('CP-0',)",Store created; current_inputs for CP-0 works with no upstream,code-only,planned
+T004,F01,invalid input,Pack requesting a module id not in the registry,"requested_modules=('CP-ZZ',)",ValueError from plan(); no directory left behind or no snapshot readable (no crash / internally consistent),code-only,planned
+T005,F01,permission,not applicable,,N/A: container runs as root so a read-only parent directory cannot be enforced; platform-only (non-root) check not runnable here,,N/A
+T006,F01,concurrency,Two processes call create on the same new path,"two Execution.create(path, pack) concurrently","Exactly one succeeds, the other raises FileExistsError (mkdir exist_ok=False)",code-only,planned
+T007,F01,interrupted or repeated,create called twice for the same path,second call after first succeeded,Second raises; first store still reads cleanly,code-only,planned
+T008,F01,performance,not applicable,,"N/A: constant-cost operation, no performance surface",,N/A
+T009,F01,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T010,F02,happy,Read after create and after one begin,Execution.read(),no crash / internally consistent: second snapshot parent == first snapshot content_hash(),code-only,planned
+T011,F02,error,Snapshot file bytes altered,flip one byte in snapshots/<digest>.json then read(),ValueError 'Execution snapshot hash mismatch',code-only,planned
+T012,F02,boundary,Snapshot with schema_version execution/4,"write file with that version, point current at it",ValueError mentioning 'Unsupported execution store schema' and 'nothing is migrated'; store files unchanged,AGENTS.md Final Workflow (never mutate historical run directories),planned
+T013,F02,invalid input,current pointer holds non-hex text,current = 'not-a-hash',ValueError from _require_hash; no traceback of other type,code-only,planned
+T014,F02,permission,not applicable,,N/A: container runs as root; unreadable-file case is platform-only,,N/A
+T015,F02,concurrency,Reader while a writer commits,thread reads in a loop while begin() writes,"Reader always sees a complete snapshot (atomic pointer replace), never a hash mismatch",code-only,planned
+T016,F02,interrupted or repeated,Pointer written but process killed before next write,reread after simulated crash,Previous snapshot still valid and readable,code-only,planned
+T017,F02,performance,"1,000 attempts in the snapshot","read() on a snapshot with 1,000 finished attempts",Completes without error in bounded time (no quadratic blow-up observed),code-only,planned
+T018,F02,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T019,F03,happy,Store same text twice,_store('abc') x2,Both return hashlib.sha256(b'abc').hexdigest() = ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad; one file on disk,SHA-256 test vector (FIPS 180-4 'abc'),planned
+T020,F03,error,Blob file deleted,payload(h) after unlink,ValueError 'Execution blob <h> is missing',code-only,planned
+T021,F03,boundary,Empty string payload,_store(''),hash e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855; payload(h)=='' ,SHA-256 test vector (empty),planned
+T022,F03,invalid input,Hash argument not 64 hex,payload('zz'),ValueError from _require_hash,code-only,planned
+T023,F03,permission,not applicable,,N/A: container runs as root; read-only blob dir is platform-only,,N/A
+T024,F03,concurrency,Two writers store same blob,two threads _store(text),No partial or corrupt file; both return same hash (put-once),code-only,planned
+T025,F03,interrupted or repeated,Repeat store of existing blob with different on-disk bytes,tamper then _store(same text),Refuses or repairs consistently; never silently returns hash of corrupt file,code-only,planned
+T026,F03,performance,10 MB payload,_store(10 MB string),Completes; no crash,code-only,planned
+T027,F03,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T028,F04,happy,Fresh begin on CP-0,begin('CP-0'),Attempt number=0 status=pending repair_of=None; inputs begin with prepared-pack,AGENTS.md,planned
+T029,F04,error,Begin while another attempt pending,begin('CP-0') twice,ValueError 'An attempt is pending; resume or explicitly interrupt it first',AGENTS.md,planned
+T030,F04,boundary,Third begin on same input set after two rejections,"begin x3 with rejected, rejected",Third refused: 'Input set is settled or its one repair has been consumed',docs/rulings/2026-11-12-module-output-review-changes.md §Limits,planned
+T031,F04,invalid input,Module not selected for this run,begin('CP-8') on pack without CP-8,ValueError 'Module is not selected for this run',code-only,planned
+T032,F04,permission,Consumer module whose CP-0 command is not 'Run <id>',begin('CP-1') when CP-0 T8 exact_command is 'Do not run CP-1',NotAuthorized raised (a ValueError); no attempt written,docs/rulings/2026-11-11-module-presets-and-changes.md; code-only for command text,planned
+T033,F04,concurrency,Two threads begin the same module,two concurrent begin('CP-0'),Exactly one gets a ticket; other raises pending-attempt ValueError (single writer lock),code-only,planned
+T034,F04,interrupted or repeated,Begin after interrupt of the first attempt,interrupt then begin same module,Second attempt is number 1 with repair_of first ticket and repair_issues from interruption,code-only,planned
+T035,F04,performance,not applicable,,"N/A: constant-cost operation, no performance surface",,N/A
+T036,F04,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T037,F05,happy,"CP-1 accepted, bind for CP-1A","snapshot with CP-0 and CP-1 heads accepted, CP-0 command 'Run CP-1A'","inputs = prepared-pack, CP-0, CP-1 (status accepted)",code-only,planned
+T038,F05,error,Upstream not run,"current_inputs(snapshot with no CP-0 head,'CP-1')","ValueError 'Required upstream is unrun, stale or blocked'",code-only,planned
+T039,F05,boundary,Blocked upstream under restricted edge vs ordinary edge,CP-0 head blocked,Input status 'blocked' only where registry edge_rule is 'restricted'; otherwise ValueError,METHODOLOGY-REVIEW.md (restricted settlement); code-only for edge table,planned
+T040,F05,invalid input,Unknown module id,"current_inputs(snapshot,'CP-XX')",ValueError 'Module is not selected for this run',code-only,planned
+T041,F05,permission,CP-0 head lacks 'Run CP-2' command,"commands=('Run CP-1',)","NotAuthorized(module_id='CP-2', commands=('Run CP-1',)); not a successful bind",docs/rulings/2026-11-11-module-presets-and-changes.md (readiness gates modules); code-only for exact text,planned
+T042,F05,concurrency,not applicable,,N/A: read-only function of an immutable snapshot,,N/A
+T043,F05,interrupted or repeated,Called twice on same snapshot,current_inputs x2,Equal tuples (deterministic),code-only,planned
+T044,F05,performance,not applicable,,"N/A: constant-cost operation, no performance surface",,N/A
+T045,F05,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T046,F06,happy,Valid candidate no limitations,"finish(ticket, valid_json, validator=lambda m: ())","attempt finished, result status accepted, head created with that result hash",AGENTS.md,planned
+T047,F06,error,Validator raises,validator raises RuntimeError,Exception propagates but the payload blob and payload_sha256 are already retained (no catch-all); ticket stays pending,AGENTS.md (no catch-all hiding a failure); code-only,planned
+T048,F06,boundary,Candidate with 20 vs 21 validator issues,validator returns 21 issue strings,limitations has 20 lines + '1 further issues not listed',code-only (see bounded_issues feature),planned
+T049,F06,invalid input,Truncated JSON payload,"finish(ticket, '{""run_id"":', ...)","status rejected (number 0) with a 'Malformed candidate:' line, no input value echoed; no head written",code-only,planned
+T050,F06,permission,not applicable,,N/A: no caller identity in this API; authorization is CP-0 command (see begin),,N/A
+T051,F06,concurrency,Two finish calls on one ticket,"concurrent finish(ticket, same payload)",One settles; the other raises 'Ticket is absent or already finished',code-only,planned
+T052,F06,interrupted or repeated,Finish retried with the same payload after crash in validator,"re-call finish(ticket, same payload)","Uses retained payload, settles once; different payload raises 'Ticket already retains a different response'",code-only,planned
+T053,F06,performance,not applicable,,"N/A: constant-cost operation, no performance surface",,N/A
+T054,F06,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T055,F07,happy,"Synthetic run, clean candidate",run.case_kind='synthetic',"status restricted, limitations contains the synthetic line exactly once",AGENTS.md Final Workflow (label synthetic scope),planned
+T056,F07,error,Payload hash differs from attempt.payload_sha256,"settle(attempt, other_payload)",ValueError 'Settled payload is not the retained response',code-only,planned
+T057,F07,boundary,Interruption reason of 300 vs 301 chars,"interrupt(ticket, 'x'*301)",Stored reason 300 chars ending with an ellipsis; 300 stays whole,code-only,planned
+T058,F07,invalid input,Whitespace-only interruption reason,"interrupt(ticket, '   ')",ValueError 'An interruption requires a reason',code-only,planned
+T059,F07,permission,not applicable,,"N/A: pure function over snapshot, no permission surface",,N/A
+T060,F07,concurrency,not applicable,,N/A: pure function; locking is the caller's (finish),,N/A
+T061,F07,interrupted or repeated,Plain limitation text containing 'Upstream CP-1 blocked',"candidate.limitations=('Upstream CP-1 blocked: x',) with no blocked input",Module is restricted by its own limitation only; blocked_ancestors is empty,code-only,planned
+T062,F07,performance,Input chain with a cycle in corrupted heads,heads referencing each other,blocked_ancestors terminates (seen set),code-only,planned
+T063,F07,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T064,F08,happy,One restricted upstream with limitation 'L1',"attempt.inputs=[prepared-pack, CP-1(restricted)], own=()","('L1',)",AGENTS.md Final Workflow (preserve limitations),planned
+T065,F08,error,load callback raises for a head,load raises ValueError,"Exception propagates, nothing swallowed",AGENTS.md (no catch-all),planned
+T066,F08,boundary,Own limitation equals an inherited one,"own=('L1',), upstream limitation 'L1'",Result excludes 'L1',code-only,planned
+T067,F08,invalid input,Input id with no head,attempt.inputs includes prepared-pack only,"Skipped, empty tuple",code-only,planned
+T068,F08,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T069,F08,concurrency,not applicable,,"N/A: pure function, no shared state",,N/A
+T070,F08,interrupted or repeated,Same limitation from two upstreams,both carry 'L1',Appears once,code-only,planned
+T071,F08,performance,200 upstream limitations,list of 200,"Linear, no crash",code-only,planned
+T072,F08,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T073,F09,happy,Submit financials then narrative in order,"submit_step(t,'CP-1',seq,'financials',p1,v) then 'narrative'","Attempt.steps has two valid steps in order, inputs of step 2 include 'step:financials'",code-only,planned
+T074,F09,error,Validator returns issues for a repairable step,first invalid 'financials',"attempt stays pending, step_repairs has 1 entry, steps empty",code-only,planned
+T075,F09,boundary,Second invalid response to the same repairable step,invalid x2,Attempt finished with status rejected (attempt 0) and head unchanged; at most two tries per step,docs/rulings/2026-11-12-module-output-review-changes.md §Limits,planned
+T076,F09,invalid input,Out-of-order step or empty sequence,step_id='narrative' first; sequence=(),ValueError 'Submit the next module step in order' / 'Step sequence must be nonempty and unique',code-only,planned
+T077,F09,permission,not applicable,,N/A: no caller identity in this API,,N/A
+T078,F09,concurrency,Two concurrent submits of the same step,two threads,"One is retained, the other sees the pending submission and resumes it; no duplicate step",code-only,planned
+T079,F09,interrupted or repeated,Validator crashed after retention; same payload resubmitted,resubmit identical payload,Resumes the pending submission (no second blob); a different payload raises 'Step already retains a different response',code-only,planned
+T080,F09,performance,not applicable,,"N/A: constant-cost operation, no performance surface",,N/A
+T081,F09,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T082,F10,happy,Interrupt pending ticket,"interrupt(ticket, 'operator stop')","attempt finished, issues ('Interrupted: operator stop',), interruption == 'operator stop'",docs/rulings/2026-11-18-parallel-modules.md,planned
+T083,F10,error,Unknown ticket,"interrupt('nope','r')",ValueError 'Ticket is absent or already finished',code-only,planned
+T084,F10,boundary,Reason exactly one character,"interrupt(t,'x')",Accepted,code-only,planned
+T085,F10,invalid input,Blank reason,"interrupt(t,'')",ValueError 'An interruption requires a reason',code-only,planned
+T086,F10,permission,not applicable,,N/A: no caller identity in this API,,N/A
+T087,F10,concurrency,Interrupt races finish,concurrent finish and interrupt on one ticket,Exactly one settles; the other raises absent-or-finished,code-only,planned
+T088,F10,interrupted or repeated,Interrupt twice,"interrupt(t,'a'); interrupt(t,'b')",Second raises; first reason retained,docs/rulings/2026-11-18-parallel-modules.md (nothing sent or charged twice),planned
+T089,F10,performance,not applicable,,"N/A: constant-cost operation, no performance surface",,N/A
+T090,F10,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T091,F11,happy,Replace pack with one extra source,replace_pack(new_pack),"all heads status stale, snapshot.pack_sha256 changes, parent chain extended",code-only,planned
+T092,F11,error,Pending attempt,replace_pack while pending,ValueError 'Cannot change evidence while an attempt is pending',code-only,planned
+T093,F11,boundary,Identical pack,replace_pack(same),No new snapshot written (current pointer unchanged),code-only,planned
+T094,F11,invalid input,Pack with different run identity,pack.run.run_id changed,ValueError 'Run identity and scope are immutable; create a new execution',code-only,planned
+T095,F11,permission,not applicable,,N/A: no caller identity in this API,,N/A
+T096,F11,concurrency,replace_pack racing begin,two threads,"Serialised by the lock; begin either sees old or new pack, never mixed",code-only,planned
+T097,F11,interrupted or repeated,replace twice with the same new pack,second call,No-op; heads keep a single stale note,code-only,planned
+T098,F11,performance,not applicable,,"N/A: constant-cost operation, no performance surface",,N/A
+T099,F11,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T100,F12,happy,"CP-1 re-settled, CP-1A depends on it",finish CP-1 again with changed output,CP-1A head status stale with note naming CP-1,code-only,planned
+T101,F12,error,Head whose blob module_id differs,head_module(head) with tampered head,ValueError 'Execution head does not match its result blob',code-only,planned
+T102,F12,boundary,"Diamond: A->B,A->C,B->D,C->D",invalidate heads changed='A',"B, C, D stale once each, notes not duplicated",code-only,planned
+T103,F12,invalid input,Head of a rejected module,head_of(Module(status='rejected')),"ValueError 'Only an accepted, restricted or blocked module can be a head'",code-only,planned
+T104,F12,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T105,F12,concurrency,not applicable,,N/A: invalidate is a pure function; writes go through the lock,,N/A
+T106,F12,interrupted or repeated,Stale head restored,begin(m) when inputs equal the earlier settled attempt's,HeadRestored raised carrying that attempt; heads show it accepted again; qualification kept only if same result hash,code-only,planned
+T107,F12,performance,Chain of 500 modules,"invalidate(500 heads,'m0')",Terminates; all dependents stale,code-only,planned
+T108,F12,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T109,F13,happy,Qualification(implementation='implemented'),construct,other three statuses 'unrun',code-only,planned
+T110,F13,error,Qualification with bad value,analytical_qualification='great',ValidationError,code-only,planned
+T111,F13,boundary,Blocked result with qualification supplied,"head_of(blocked_module, Qualification(implementation='implemented'))",head.qualification is None,code-only,planned
+T112,F13,invalid input,native_host_qualification='partial',construct,ValidationError (not in allowed set),code-only,planned
+T113,F13,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T114,F13,concurrency,not applicable,,"N/A: pure function, no shared state",,N/A
+T115,F13,interrupted or repeated,Serialise a head with qualification None twice,model_dump_json x2,"Equal, key 'qualification' absent",code-only,planned
+T116,F13,performance,not applicable,,"N/A: constant-cost operation, no performance surface",,N/A
+T117,F13,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T118,F14,happy,Same text,StepValidation(output='abc').retained_as(step with output_sha256=sha256('abc')),True (sha256 abc = ba7816bf...15ad),SHA-256 test vector (FIPS 180-4),planned
+T119,F14,error,Different text,output='abd',False,code-only,planned
+T120,F14,boundary,"output None, step.output_sha256 None","StepValidation(issues=('x',))",True,code-only,planned
+T121,F14,invalid input,output '',StepValidation(output=''),False against a step whose hash is of 'abc'; True against sha256('')=e3b0c442...b855,SHA-256 test vector (empty),planned
+T122,F14,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T123,F14,concurrency,not applicable,,"N/A: pure function, no shared state",,N/A
+T124,F14,interrupted or repeated,not applicable,,"N/A: pure function, a repeated call is the same computation",,N/A
+T125,F14,performance,not applicable,,"N/A: constant-cost operation, no performance surface",,N/A
+T126,F14,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T127,F15,happy,45 plain issues,tuple('issue %d' for 0..44),21 items: issue 0..19 then '25 further issues not listed',arithmetic 45-20=25 (code-only),planned
+T128,F15,error,not applicable,,N/A: no failure mode; total over all string sequences,,N/A
+T129,F15,boundary,Exactly 21 plain issues,21 lines,20 lines + '1 further issues not listed',arithmetic 21-20=1 (code-only),planned
+T130,F15,invalid input,Non-ASCII digit lookalike '٦ further issues not listed' after 20 lines,20 + lookalike,Counted as 1 hidden: '1 further issues not listed',code-only,planned
+T131,F15,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T132,F15,concurrency,not applicable,,"N/A: pure function, no shared state",,N/A
+T133,F15,interrupted or repeated,Rebound the bounded 45-line result,bounded_issues(bounded_issues(x)),Equal to the first result; last line still '25 further issues not listed',arithmetic (code-only),planned
+T134,F15,performance,"1,000 issues of 2,000 chars",list of 1000 long lines,Returns 21 lines each <= 600 chars; count '980 further issues not listed',arithmetic 1000-20=980 (code-only),planned
+T135,F15,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T136,F16,happy,Short parts,"clipped(['ab','cd'], 600)",'abcd',code-only,planned
+T137,F16,error,not applicable,,"N/A: total function, no failure mode",,N/A
+T138,F16,boundary,Exactly limit characters vs limit+1,clipped(['x'*600]) and clipped(['x'*601]),first unchanged (600 chars); second 599 'x' + '…' (600 chars),arithmetic limit-1 (code-only),planned
+T139,F16,invalid input,limit 0,"clipped(['ab'],0)",no crash; documented to return '…' where shortened gives 'a…' (known divergence; no caller passes 0),code-only,planned
+T140,F16,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T141,F16,concurrency,not applicable,,"N/A: pure function, no shared state",,N/A
+T142,F16,interrupted or repeated,not applicable,,"N/A: pure function, a repeated call is the same computation",,N/A
+T143,F16,performance,Generator of 1e6 chars,clipped(iter of huge parts),Stops consuming after limit+1 characters,code-only,planned
+T144,F16,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T145,F17,happy,'abc',text_sha256('abc'),ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad,FIPS 180-4 test vector,planned
+T146,F17,error,Lone surrogate,text_sha256('\ud800'),"UnicodeEncodeError raised, not silently replaced",code-only,planned
+T147,F17,boundary,Empty string,text_sha256(''),e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855,FIPS 180-4 test vector,planned
+T148,F17,invalid input,bytes instead of str,text_sha256(b'abc'),AttributeError/TypeError (no silent coercion),code-only,planned
+T149,F17,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T150,F17,concurrency,not applicable,,"N/A: pure function, no shared state",,N/A
+T151,F17,interrupted or repeated,not applicable,,"N/A: pure function, a repeated call is the same computation",,N/A
+T152,F17,performance,not applicable,,"N/A: constant-cost operation, no performance surface",,N/A
+T153,F17,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T154,F18,happy,One accepted CP-0 head,view(),"CP-0 ModuleView status accepted with its facts; other modules idle status, facts ()",AGENTS.md Final Workflow,planned
+T155,F18,error,Unknown ticket,view('nope'),ValueError 'Unknown candidate ticket',code-only,planned
+T156,F18,boundary,Blocked head,view(),"status blocked, facts (), limitations shown (reason visible)",docs/design/screen-map.md (Blocked shows 'Not assessable' and the reason),planned
+T157,F18,invalid input,Ticket with no payload,view(pending_ticket),ValueError 'Pending attempt has no candidate preview',code-only,planned
+T158,F18,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T159,F18,concurrency,view during begin,reader thread vs writer,"Consistent snapshot, no torn read",code-only,planned
+T160,F18,interrupted or repeated,view twice,view(); view(),Equal results,code-only,planned
+T161,F18,performance,"23 modules each 1,000 facts",view(),Completes without error,code-only,planned
+T162,F18,accessibility,not applicable,,N/A: data only; rendered state belongs to the web sections,,N/A
+T163,F19,happy,Attempt number 0 default,"Attempt(ticket_id='t',module_id='CP-0',inputs=())",valid; model_dump omits 'step_repairs',code-only,planned
+T164,F19,error,Number 2,"Attempt(number=2,...)",ValidationError,code-only,planned
+T165,F19,boundary,Number 1 with repair_of,number=1,valid,code-only,planned
+T166,F19,invalid input,StepSubmission pending with output_sha256,"status='pending', output_sha256=h",ValidationError 'Pending step cannot have a validation result',code-only,planned
+T167,F19,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T168,F19,concurrency,not applicable,,"N/A: pure function, no shared state",,N/A
+T169,F19,interrupted or repeated,Duplicate step_repairs step_id,two invalid entries for 'financials',ValidationError 'A step is repaired at most once per attempt',code-only,planned
+T170,F19,performance,not applicable,,"N/A: constant-cost operation, no performance surface",,N/A
+T171,F19,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T172,F20,happy,20 sequential begin/finish pairs,loop,"Parent chain linear, 20 finished attempts",code-only,planned
+T173,F20,error,Exception inside locked block,validator raises,Lock released (a following begin works),code-only,planned
+T174,F20,boundary,Two threads begin same time,threads=2,"Exactly one ticket, other raises pending error",code-only,planned
+T175,F20,invalid input,not applicable,,N/A: lock takes no input,,N/A
+T176,F20,permission,not applicable,,N/A: container runs as root; lock-file permission failure is platform-only,,N/A
+T177,F20,concurrency,8 threads race begin on distinct modules while readers poll,threads=8 over 100 iterations,No snapshot has two pending attempts; no hash mismatch on any read,docs/rulings/2026-11-18-parallel-modules.md,planned
+T178,F20,interrupted or repeated,Process killed while holding lock,kill holder then begin,OS releases flock; next begin proceeds,code-only,planned
+T179,F20,performance,200 transitions,loop,Completes; lock contention bounded,code-only,planned
+T180,F20,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T181,F21,happy,Run lint-imports,uv run lint-imports,"exit 0, contract kept",code-only,planned
+T182,F21,error,Add a deploy_workflow import to a bindings file,temporary import,lint-imports exit non-zero naming the module,code-only,planned
+T183,F21,boundary,Import under TYPE_CHECKING only,same,Reported by import-linter as a violation (static),code-only,planned
+T184,F21,invalid input,not applicable,,"N/A: static check, no input",,N/A
+T185,F21,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T186,F21,concurrency,not applicable,,"N/A: pure function, no shared state",,N/A
+T187,F21,interrupted or repeated,not applicable,,"N/A: pure function, a repeated call is the same computation",,N/A
+T188,F21,performance,not applicable,,"N/A: constant-cost operation, no performance surface",,N/A
+T189,F21,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T190,F22,happy,Object with float,"'{""a"":1.10}'",{'a': Decimal('1.10')},AGENTS.md,planned
+T191,F22,error,Truncated JSON,"'{""a"":'",None,code-only,planned
+T192,F22,boundary,Nesting 64 vs 65 arrays,'['*64+']'*64 inside object value vs 65,64 parses; 65 returns None before any recursion,code-only (MAX_NESTING=64),planned
+T193,F22,invalid input,NaN and lone surrogate,"'{""a"":NaN}' ; '{""a"":""\\ud800""}'",None for each,code-only,planned
+T194,F22,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T195,F22,concurrency,not applicable,,"N/A: pure function, no shared state",,N/A
+T196,F22,interrupted or repeated,not applicable,,"N/A: pure function, a repeated call is the same computation",,N/A
+T197,F22,performance,"1,000-bracket hostile payload",'['*1000,Returns None quickly with no RecursionError,code-only,planned
+T198,F22,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T199,F23,happy,Parsed object round trip,"exact_json(json_object('{""a"":1.10,""b"":[0.5,null]}'))","'{""a"":1.10,""b"":[0.5,null]}'",AGENTS.md,planned
+T200,F23,error,Unsupported object type,exact_json(object()),TypeError from json.dumps (no silent str),code-only,planned
+T201,F23,boundary,Zero vs missing,"{'a':Decimal('0'),'b':None}","'{""a"":0,""b"":null}' (zero and missing stay distinct)",AGENTS.md,planned
+T202,F23,invalid input,Decimal('NaN'),exact_json(Decimal('NaN')),no crash / internally consistent: output 'NaN' is not valid JSON; json_object refuses it so it should never be reached,code-only,planned
+T203,F23,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T204,F23,concurrency,not applicable,,"N/A: pure function, no shared state",,N/A
+T205,F23,interrupted or repeated,Round trip twice,exact_json(json_object(exact_json(x))),Equal to first output (idempotent),code-only,planned
+T206,F23,performance,not applicable,,"N/A: constant-cost operation, no performance surface",,N/A
+T207,F23,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T208,F24,happy,Defaulted field sent null,"model with 'note: str = """"', payload '{""note"":null}'","payload with note filled with default and paths ('note',) ",code-only,planned
+T209,F24,error,Not JSON,"normalise(M,'oops')","('oops', ()) unchanged; Pydantic reports later",code-only,planned
+T210,F24,boundary,Nothing to resolve,valid payload,returns the identical string object content and empty paths,code-only,planned
+T211,F24,invalid input,Top-level array,'[1]',"unchanged, no paths",code-only,planned
+T212,F24,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T213,F24,concurrency,not applicable,,"N/A: pure function, no shared state",,N/A
+T214,F24,interrupted or repeated,Normalise its own output,"normalise(M, out)",returns out unchanged with no paths,code-only,planned
+T215,F24,performance,Payload 5 MB,large valid,Completes without recursion error,code-only,planned
+T216,F24,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T217,F25,happy,Valid CP-0 readiness submission,"submit_model_payload(store,ticket,'source_readiness',payload,...)",Submitted.composition not None; journal step valid,code-only,planned
+T218,F25,error,Payload not JSON,payload='not json',Submitted.journal step invalid with 'Malformed' style issue; payload retained as received,code-only,planned
+T219,F25,boundary,No prefilled bindings,step without prefill,prefilled == () and prefilled_kinds == (),code-only,planned
+T220,F25,invalid input,Unknown step id,step 'zzz',Refused with an error (no silent success),code-only,planned
+T221,F25,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T222,F25,concurrency,Two submissions of one step,threads,Serialised by the Execution lock (see submit_step),code-only,planned
+T223,F25,interrupted or repeated,Resubmit identical payload,second call,Resumes pending step; same Submitted payload,code-only,planned
+T224,F25,performance,not applicable,,"N/A: constant-cost operation, no performance surface",,N/A
+T225,F25,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T226,F26,happy,"Stage ok, rule finds 1 issue","validate returns output O; rules returns ('R',)","StepValidation(output=O, issues=('R',))",code-only,planned
+T227,F26,error,"Stage rejects, rules clean","validate issues ('S',)","issues ('S',) preserved, output unchanged",code-only,planned
+T228,F26,boundary,Same issue in stage and rules,"('X',) and ('X',)","('X',) once",code-only,planned
+T229,F26,invalid input,rules returns empty and found=(),found=(),"Outcome is the stage's, rules not called",code-only,planned
+T230,F26,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T231,F26,concurrency,not applicable,,"N/A: pure function, no shared state",,N/A
+T232,F26,interrupted or repeated,run called twice,"same pack, attempt",Equal results,code-only,planned
+T233,F26,performance,not applicable,,"N/A: constant-cost operation, no performance surface",,N/A
+T234,F26,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T235,F27,happy,Search scoped to s1,"Seen(searched=('s1',)).searched_source('s1')",True,code-only,planned
+T236,F27,error,Empty Seen,Seen().searched_source('s1'),False,code-only,planned
+T237,F27,boundary,Scope None,"Seen(searched=(None,)).searched_source('anything')",True,code-only,planned
+T238,F27,invalid input,Other source,"Seen(searched=('s2',)).searched_source('s1')",False,code-only,planned
+T239,F27,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T240,F27,concurrency,not applicable,,"N/A: frozen dataclass, immutable",,N/A
+T241,F27,interrupted or repeated,not applicable,,"N/A: pure function, a repeated call is the same computation",,N/A
+T242,F27,performance,not applicable,,"N/A: constant-cost operation, no performance surface",,N/A
+T243,F27,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T244,F28,happy,One unread page,"payload cites s1 page:3, Seen()","('Cited page not read through read_pages: s1 page:3',)",code-only,planned
+T245,F28,error,Payload not a JSON object,'[1]',()  (fail closed; Pydantic refuses it elsewhere),code-only,planned
+T246,F28,boundary,30 unread pages,30 citations page:0..29,20 lines: 19 pages then '... 11 further cited pages not listed',arithmetic 30-19=11 (tests/test_execution_bounded_issues.py),planned
+T247,F28,invalid input,Locator not page form,locator 'sheet:Q3',(),code-only,planned
+T248,F28,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T249,F28,concurrency,not applicable,,"N/A: pure function, no shared state",,N/A
+T250,F28,interrupted or repeated,Page read before the check,"Seen(read={('s1','page:3')})",(),code-only,planned
+T251,F28,performance,"1,000 cited pages","1,000 citations",Returns 20 lines; hidden count 981,arithmetic 1000-19=981 (code-only),planned
+T252,F28,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T253,F29,happy,Valid step build,"build(step_id, pack, ...)",Returns messages without raising,code-only,planned
+T254,F29,error,Unknown step,"build('no-such-step', ...)",PromptError 'no contract is defined for step no-such-step',code-only,planned
+T255,F29,boundary,Source containing reserved delimiter,pack text with the SOURCE marker,PromptError 'input <id> contains the reserved delimiter',code-only,planned
+T256,F29,invalid input,Declared source missing from pack,inputs=['s9'],PromptError 'declared input s9 is not in the prepared pack',code-only,planned
+T257,F29,permission,not applicable,,N/A: no permission surface; paid execution gate lives outside owned code,,N/A
+T258,F29,concurrency,not applicable,,"N/A: pure function, no shared state",,N/A
+T259,F29,interrupted or repeated,Build twice,same args,Equal messages (deterministic),code-only,planned
+T260,F29,performance,Pack with 500 sources,build,Completes; no crash,code-only,planned
+T261,F29,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T262,F30,happy,1/3 under CONTEXT,"CONTEXT.divide(Decimal(1), Decimal(3))",Decimal('0.33333333333333333333333333333333333333') (38 threes),decimal arithmetic spec (38 significant digits),planned
+T263,F30,error,Divide by zero,"CONTEXT.divide(Decimal(1), Decimal(0))",raises decimal.DivisionByZero,AGENTS.md,planned
+T264,F30,boundary,Half-even tie,"Decimal('2.5').quantize(Decimal(1), rounding=ROUND_HALF_EVEN) and 3.5",2 and 4,IEEE 754-2008 roundTiesToEven,planned
+T265,F30,invalid input,0/0,"CONTEXT.divide(Decimal(0), Decimal(0))",raises InvalidOperation (trap enabled),code-only,planned
+T266,F30,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T267,F30,concurrency,not applicable,,N/A: module constant; Context is not mutated by owned code (check: no setattr on CONTEXT),,N/A
+T268,F30,interrupted or repeated,not applicable,,"N/A: pure function, a repeated call is the same computation",,N/A
+T269,F30,performance,not applicable,,"N/A: constant-cost operation, no performance surface",,N/A
+T270,F30,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T271,F31,happy,100 minus 30,"calc([(Cell(Decimal('100')),1),(Cell(Decimal('30')),-1)])","Cell.value == Decimal('70'), basis 'CALCULATED'",AGENTS.md,planned
+T272,F31,error,A part with no value,"calc([(Cell(Decimal('100')),1),(Cell(None,'NOT_SOURCED'),1)])","value None, reason 'COMPONENT_MISSING'",AGENTS.md,planned
+T273,F31,boundary,Parts sum to exactly zero,"calc([(Cell(Decimal('5')),1),(Cell(Decimal('5')),-1)])","value Decimal('0'), not None",AGENTS.md,planned
+T274,F31,invalid input,Empty parts,calc([]),"no crash / internally consistent: value Decimal('0') CALCULATED (empty sum) is reported as zero, not missing; flag if zero is shown as a figure",code-only,planned
+T275,F31,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T276,F31,concurrency,not applicable,,"N/A: pure function, no shared state",,N/A
+T277,F31,interrupted or repeated,Same inputs twice,calc x2,Equal cells,code-only,planned
+T278,F31,performance,"1,000 parts","calc of 1,000 cells",Completes,code-only,planned
+T279,F31,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T280,F32,happy,Label with date,fiscal_year_number('FY2024 / 2024-09-30'),2024,docs/rulings/2026-11-13-cp1-deploy-v-method-and-acceptance-check.md,planned
+T281,F32,error,No year,fiscal_year_number('Q3'),None,code-only,planned
+T282,F32,boundary,Two-year spelling and century,'FY2025/26' ; '2099/00',2026 ; 2100 (no crash),code-only (end-year rule),planned
+T283,F32,invalid input,Non-consecutive pair,'2025/27',2027 (last four-digit run) with no crash; the 2-digit form is not accepted as end year,code-only,planned
+T284,F32,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T285,F32,concurrency,not applicable,,"N/A: pure function, no shared state",,N/A
+T286,F32,interrupted or repeated,not applicable,,"N/A: pure function, a repeated call is the same computation",,N/A
+T287,F32,performance,100 kB string of digits,'1'*100000,returns None (no run of exactly four digits) in bounded time (no catastrophic regex backtracking),code-only,planned
+T288,F32,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T289,F33,happy,Valued cell,Cell(Decimal('70')),"value 70, reason None, equality with same value regardless of arithmetic metadata",AGENTS.md,planned
+T290,F33,error,Mutation attempt,cell.value = Decimal(1),FrozenInstanceError,code-only,planned
+T291,F33,boundary,Zero value,Cell(Decimal('0')),value is 0 and is not None (zero is not missing),AGENTS.md,planned
+T292,F33,invalid input,Value and reason both set,"Cell(Decimal('5'), 'NOT_SOURCED')",no crash / internally consistent: nothing enforces 'never both'; report as defect if accepted,code-only,planned
+T293,F33,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T294,F33,concurrency,not applicable,,N/A: frozen immutable value,,N/A
+T295,F33,interrupted or repeated,not applicable,,"N/A: pure function, a repeated call is the same computation",,N/A
+T296,F33,performance,not applicable,,"N/A: constant-cost operation, no performance surface",,N/A
+T297,F33,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T298,F34,happy,Binding for CP-0 table T1,"Binding(fact_coord=FactCoord(module_id='CP-0', table_id='T1'), block_id='header', cell_slot='run-identity', unit_class='text')","matches('CP-0', fact with table_id T1) True; title 'Run identity'",code-only,planned
+T299,F34,error,Map holds a binding of another module,"BindingMap(module_id='CP-0', entries=(CP-1 binding,))",ValidationError 'A binding map holds bindings for its own module only',code-only,planned
+T300,F34,boundary,Row-only coordinate,"FactCoord(module_id,'row_id'='r1') table None",matches any table with row r1; accepted,code-only,planned
+T301,F34,invalid input,All-wildcard coordinate,FactCoord(module_id='CP-0') only,ValidationError 'An all-wildcard coordinate would bind every fact of the module',code-only,planned
+T302,F34,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T303,F34,concurrency,not applicable,,N/A: frozen contracts,,N/A
+T304,F34,interrupted or repeated,not applicable,,"N/A: pure function, a repeated call is the same computation",,N/A
+T305,F34,performance,not applicable,,"N/A: constant-cost operation, no performance surface",,N/A
+T306,F34,accessibility,not applicable,,N/A: slot title text feeds the UI; rendered accessibility is in the web sections,,N/A
+T307,F35,happy,Run with CP-0 accepted and the shipped map,"validate_bindings(view, SHIPPED_MAPS)",(),code-only,planned
+T308,F35,error,Fact from a table no binding names,CP-0 fact table 'T99',"('unbound fact CP-0/T99/...',) and nothing silently placed",docs/design/screen-map.md (Not assessable shows reason); code-only for text,planned
+T309,F35,boundary,Fact matching two bindings in two composed blocks,two bindings blocks 'fp01' and 'fp02' both composed,'doubly bound fact ...' listing both slots,code-only,planned
+T310,F35,invalid input,Two maps for one module,"maps=(CP0, CP0)",'CP-0 has more than one binding map' and each shared slot 'bound 2 times',code-only,planned
+T311,F35,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T312,F35,concurrency,not applicable,,"N/A: pure function, no shared state",,N/A
+T313,F35,interrupted or repeated,Validate twice,same view and maps,Equal tuples,code-only,planned
+T314,F35,performance,"10,000 facts","view with 10,000 facts",Completes; one pass per fact over its module's bindings,code-only,planned
+T315,F35,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T316,F36,happy,Count and uniqueness,len(SHIPPED_MAPS); Counter of slots,"23 maps, no slot count > 1, module ids unique",code-only,planned
+T317,F36,error,Module in a pathway without a map,registry modules of 'lite_credit_assessment' vs map ids,every shipped-pathway module has a map or an explicit exclusion; flag any gap,docs/rulings/2026-11-25-layer-1-in-all-assessment-pathways.md,planned
+T318,F36,boundary,CP-MEMO,map for CP-MEMO,none exists (retired module),AGENTS.md Final Workflow (CP-MEMO replaced by deliverables),planned
+T319,F36,invalid input,not applicable,,"N/A: constant tuple, no input",,N/A
+T320,F36,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T321,F36,concurrency,not applicable,,N/A: immutable module-level tuple,,N/A
+T322,F36,interrupted or repeated,Import twice,importlib.reload,Equal maps,code-only,planned
+T323,F36,performance,Import time,import deploy_vii.bindings.shipped,Completes under 1 s,code-only,planned
+T324,F36,accessibility,not applicable,,N/A: no rendered surface in owned code,,N/A
+T325,F37,happy,Accepted CP-0 with one fact per named table,"validate_bindings(view, (map,)) with pathway composing its blocks",() (no unbound or doubly bound fact),code-only,planned
+T326,F37,error,Fact from an unnamed table,CP-0 fact table 'T-UNNAMED','unbound fact CP-0/T-UNNAMED/...' reported; never silently placed,code-only,planned
+T327,F37,boundary,Module blocked or stale,CP-0 head blocked,"no facts drawn, nothing validated; reason shown via limitations",docs/design/screen-map.md (Blocked: Not assessable and the reason),planned
+T328,F37,invalid input,All-wildcard Binding added for CP-0,FactCoord(module_id='CP-0') only,ValidationError (cannot bind every fact),code-only,planned
+T329,F37,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T330,F37,concurrency,not applicable,,N/A: immutable data map,,N/A
+T331,F37,interrupted or repeated,Validate twice,same view,Equal results,code-only,planned
+T332,F37,performance,"1,000 facts of one named table","view with 1,000 facts",Completes; no crash,code-only,planned
+T333,F37,accessibility,not applicable,,N/A: data map; rendered labels are covered by the web sections,,N/A
+T334,F38,happy,Accepted CP-1 with one fact per named table,"validate_bindings(view, (map,)) with pathway composing its blocks",() (no unbound or doubly bound fact),code-only,planned
+T335,F38,error,Fact from an unnamed table,CP-1 fact table 'T-UNNAMED','unbound fact CP-1/T-UNNAMED/...' reported; never silently placed,code-only,planned
+T336,F38,boundary,Module blocked or stale,CP-1 head blocked,"no facts drawn, nothing validated; reason shown via limitations",docs/design/screen-map.md (Blocked: Not assessable and the reason),planned
+T337,F38,invalid input,All-wildcard Binding added for CP-1,FactCoord(module_id='CP-1') only,ValidationError (cannot bind every fact),code-only,planned
+T338,F38,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T339,F38,concurrency,not applicable,,N/A: immutable data map,,N/A
+T340,F38,interrupted or repeated,Validate twice,same view,Equal results,code-only,planned
+T341,F38,performance,"1,000 facts of one named table","view with 1,000 facts",Completes; no crash,code-only,planned
+T342,F38,accessibility,not applicable,,N/A: data map; rendered labels are covered by the web sections,,N/A
+T343,F39,happy,Accepted CP-1A with one fact per named table,"validate_bindings(view, (map,)) with pathway composing its blocks",() (no unbound or doubly bound fact),code-only,planned
+T344,F39,error,Fact from an unnamed table,CP-1A fact table 'T-UNNAMED','unbound fact CP-1A/T-UNNAMED/...' reported; never silently placed,code-only,planned
+T345,F39,boundary,Module blocked or stale,CP-1A head blocked,"no facts drawn, nothing validated; reason shown via limitations",docs/design/screen-map.md (Blocked: Not assessable and the reason),planned
+T346,F39,invalid input,All-wildcard Binding added for CP-1A,FactCoord(module_id='CP-1A') only,ValidationError (cannot bind every fact),code-only,planned
+T347,F39,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T348,F39,concurrency,not applicable,,N/A: immutable data map,,N/A
+T349,F39,interrupted or repeated,Validate twice,same view,Equal results,code-only,planned
+T350,F39,performance,"1,000 facts of one named table","view with 1,000 facts",Completes; no crash,code-only,planned
+T351,F39,accessibility,not applicable,,N/A: data map; rendered labels are covered by the web sections,,N/A
+T352,F40,happy,Accepted CP-1B with one fact per named table,"validate_bindings(view, (map,)) with pathway composing its blocks",() (no unbound or doubly bound fact),code-only,planned
+T353,F40,error,Fact from an unnamed table,CP-1B fact table 'T-UNNAMED','unbound fact CP-1B/T-UNNAMED/...' reported; never silently placed,code-only,planned
+T354,F40,boundary,Module blocked or stale,CP-1B head blocked,"no facts drawn, nothing validated; reason shown via limitations",docs/design/screen-map.md (Blocked: Not assessable and the reason),planned
+T355,F40,invalid input,All-wildcard Binding added for CP-1B,FactCoord(module_id='CP-1B') only,ValidationError (cannot bind every fact),code-only,planned
+T356,F40,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T357,F40,concurrency,not applicable,,N/A: immutable data map,,N/A
+T358,F40,interrupted or repeated,Validate twice,same view,Equal results,code-only,planned
+T359,F40,performance,"1,000 facts of one named table","view with 1,000 facts",Completes; no crash,code-only,planned
+T360,F40,accessibility,not applicable,,N/A: data map; rendered labels are covered by the web sections,,N/A
+T361,F41,happy,Accepted CP-1C with one fact per named table,"validate_bindings(view, (map,)) with pathway composing its blocks",() (no unbound or doubly bound fact),code-only,planned
+T362,F41,error,Fact from an unnamed table,CP-1C fact table 'T-UNNAMED','unbound fact CP-1C/T-UNNAMED/...' reported; never silently placed,code-only,planned
+T363,F41,boundary,Module blocked or stale,CP-1C head blocked,"no facts drawn, nothing validated; reason shown via limitations",docs/design/screen-map.md (Blocked: Not assessable and the reason),planned
+T364,F41,invalid input,All-wildcard Binding added for CP-1C,FactCoord(module_id='CP-1C') only,ValidationError (cannot bind every fact),code-only,planned
+T365,F41,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T366,F41,concurrency,not applicable,,N/A: immutable data map,,N/A
+T367,F41,interrupted or repeated,Validate twice,same view,Equal results,code-only,planned
+T368,F41,performance,"1,000 facts of one named table","view with 1,000 facts",Completes; no crash,code-only,planned
+T369,F41,accessibility,not applicable,,N/A: data map; rendered labels are covered by the web sections,,N/A
+T370,F42,happy,Accepted CP-1D with one fact per named table,"validate_bindings(view, (map,)) with pathway composing its blocks",() (no unbound or doubly bound fact),code-only,planned
+T371,F42,error,Fact from an unnamed table,CP-1D fact table 'T-UNNAMED','unbound fact CP-1D/T-UNNAMED/...' reported; never silently placed,code-only,planned
+T372,F42,boundary,Module blocked or stale,CP-1D head blocked,"no facts drawn, nothing validated; reason shown via limitations",docs/design/screen-map.md (Blocked: Not assessable and the reason),planned
+T373,F42,invalid input,All-wildcard Binding added for CP-1D,FactCoord(module_id='CP-1D') only,ValidationError (cannot bind every fact),code-only,planned
+T374,F42,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T375,F42,concurrency,not applicable,,N/A: immutable data map,,N/A
+T376,F42,interrupted or repeated,Validate twice,same view,Equal results,code-only,planned
+T377,F42,performance,"1,000 facts of one named table","view with 1,000 facts",Completes; no crash,code-only,planned
+T378,F42,accessibility,not applicable,,N/A: data map; rendered labels are covered by the web sections,,N/A
+T379,F43,happy,Accepted CP-2 with one fact per named table,"validate_bindings(view, (map,)) with pathway composing its blocks",() (no unbound or doubly bound fact),code-only,planned
+T380,F43,error,Fact from an unnamed table,CP-2 fact table 'T-UNNAMED','unbound fact CP-2/T-UNNAMED/...' reported; never silently placed,code-only,planned
+T381,F43,boundary,Module blocked or stale,CP-2 head blocked,"no facts drawn, nothing validated; reason shown via limitations",docs/design/screen-map.md (Blocked: Not assessable and the reason),planned
+T382,F43,invalid input,All-wildcard Binding added for CP-2,FactCoord(module_id='CP-2') only,ValidationError (cannot bind every fact),code-only,planned
+T383,F43,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T384,F43,concurrency,not applicable,,N/A: immutable data map,,N/A
+T385,F43,interrupted or repeated,Validate twice,same view,Equal results,code-only,planned
+T386,F43,performance,"1,000 facts of one named table","view with 1,000 facts",Completes; no crash,code-only,planned
+T387,F43,accessibility,not applicable,,N/A: data map; rendered labels are covered by the web sections,,N/A
+T388,F44,happy,Accepted CP-2A with one fact per named table,"validate_bindings(view, (map,)) with pathway composing its blocks",() (no unbound or doubly bound fact),code-only,planned
+T389,F44,error,Fact from an unnamed table,CP-2A fact table 'T-UNNAMED','unbound fact CP-2A/T-UNNAMED/...' reported; never silently placed,code-only,planned
+T390,F44,boundary,Module blocked or stale,CP-2A head blocked,"no facts drawn, nothing validated; reason shown via limitations",docs/design/screen-map.md (Blocked: Not assessable and the reason),planned
+T391,F44,invalid input,All-wildcard Binding added for CP-2A,FactCoord(module_id='CP-2A') only,ValidationError (cannot bind every fact),code-only,planned
+T392,F44,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T393,F44,concurrency,not applicable,,N/A: immutable data map,,N/A
+T394,F44,interrupted or repeated,Validate twice,same view,Equal results,code-only,planned
+T395,F44,performance,"1,000 facts of one named table","view with 1,000 facts",Completes; no crash,code-only,planned
+T396,F44,accessibility,not applicable,,N/A: data map; rendered labels are covered by the web sections,,N/A
+T397,F45,happy,Accepted CP-2D with one fact per named table,"validate_bindings(view, (map,)) with pathway composing its blocks",() (no unbound or doubly bound fact),code-only,planned
+T398,F45,error,Fact from an unnamed table,CP-2D fact table 'T-UNNAMED','unbound fact CP-2D/T-UNNAMED/...' reported; never silently placed,code-only,planned
+T399,F45,boundary,Module blocked or stale,CP-2D head blocked,"no facts drawn, nothing validated; reason shown via limitations",docs/design/screen-map.md (Blocked: Not assessable and the reason),planned
+T400,F45,invalid input,All-wildcard Binding added for CP-2D,FactCoord(module_id='CP-2D') only,ValidationError (cannot bind every fact),code-only,planned
+T401,F45,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T402,F45,concurrency,not applicable,,N/A: immutable data map,,N/A
+T403,F45,interrupted or repeated,Validate twice,same view,Equal results,code-only,planned
+T404,F45,performance,"1,000 facts of one named table","view with 1,000 facts",Completes; no crash,code-only,planned
+T405,F45,accessibility,not applicable,,N/A: data map; rendered labels are covered by the web sections,,N/A
+T406,F46,happy,Accepted CP-2E with one fact per named table,"validate_bindings(view, (map,)) with pathway composing its blocks",() (no unbound or doubly bound fact),code-only,planned
+T407,F46,error,Fact from an unnamed table,CP-2E fact table 'T-UNNAMED','unbound fact CP-2E/T-UNNAMED/...' reported; never silently placed,code-only,planned
+T408,F46,boundary,Module blocked or stale,CP-2E head blocked,"no facts drawn, nothing validated; reason shown via limitations",docs/design/screen-map.md (Blocked: Not assessable and the reason),planned
+T409,F46,invalid input,All-wildcard Binding added for CP-2E,FactCoord(module_id='CP-2E') only,ValidationError (cannot bind every fact),code-only,planned
+T410,F46,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T411,F46,concurrency,not applicable,,N/A: immutable data map,,N/A
+T412,F46,interrupted or repeated,Validate twice,same view,Equal results,code-only,planned
+T413,F46,performance,"1,000 facts of one named table","view with 1,000 facts",Completes; no crash,code-only,planned
+T414,F46,accessibility,not applicable,,N/A: data map; rendered labels are covered by the web sections,,N/A
+T415,F47,happy,Accepted CP-2G with one fact per named table,"validate_bindings(view, (map,)) with pathway composing its blocks",() (no unbound or doubly bound fact),code-only,planned
+T416,F47,error,Fact from an unnamed table,CP-2G fact table 'T-UNNAMED','unbound fact CP-2G/T-UNNAMED/...' reported; never silently placed,code-only,planned
+T417,F47,boundary,Module blocked or stale,CP-2G head blocked,"no facts drawn, nothing validated; reason shown via limitations",docs/design/screen-map.md (Blocked: Not assessable and the reason),planned
+T418,F47,invalid input,All-wildcard Binding added for CP-2G,FactCoord(module_id='CP-2G') only,ValidationError (cannot bind every fact),code-only,planned
+T419,F47,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T420,F47,concurrency,not applicable,,N/A: immutable data map,,N/A
+T421,F47,interrupted or repeated,Validate twice,same view,Equal results,code-only,planned
+T422,F47,performance,"1,000 facts of one named table","view with 1,000 facts",Completes; no crash,code-only,planned
+T423,F47,accessibility,not applicable,,N/A: data map; rendered labels are covered by the web sections,,N/A
+T424,F48,happy,Accepted CP-2H with one fact per named table,"validate_bindings(view, (map,)) with pathway composing its blocks",() (no unbound or doubly bound fact),code-only,planned
+T425,F48,error,Fact from an unnamed table,CP-2H fact table 'T-UNNAMED','unbound fact CP-2H/T-UNNAMED/...' reported; never silently placed,code-only,planned
+T426,F48,boundary,Module blocked or stale,CP-2H head blocked,"no facts drawn, nothing validated; reason shown via limitations",docs/design/screen-map.md (Blocked: Not assessable and the reason),planned
+T427,F48,invalid input,All-wildcard Binding added for CP-2H,FactCoord(module_id='CP-2H') only,ValidationError (cannot bind every fact),code-only,planned
+T428,F48,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T429,F48,concurrency,not applicable,,N/A: immutable data map,,N/A
+T430,F48,interrupted or repeated,Validate twice,same view,Equal results,code-only,planned
+T431,F48,performance,"1,000 facts of one named table","view with 1,000 facts",Completes; no crash,code-only,planned
+T432,F48,accessibility,not applicable,,N/A: data map; rendered labels are covered by the web sections,,N/A
+T433,F49,happy,Accepted CP-3 with one fact per named table,"validate_bindings(view, (map,)) with pathway composing its blocks",() (no unbound or doubly bound fact),code-only,planned
+T434,F49,error,Fact from an unnamed table,CP-3 fact table 'T-UNNAMED','unbound fact CP-3/T-UNNAMED/...' reported; never silently placed,code-only,planned
+T435,F49,boundary,Module blocked or stale,CP-3 head blocked,"no facts drawn, nothing validated; reason shown via limitations",docs/design/screen-map.md (Blocked: Not assessable and the reason),planned
+T436,F49,invalid input,All-wildcard Binding added for CP-3,FactCoord(module_id='CP-3') only,ValidationError (cannot bind every fact),code-only,planned
+T437,F49,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T438,F49,concurrency,not applicable,,N/A: immutable data map,,N/A
+T439,F49,interrupted or repeated,Validate twice,same view,Equal results,code-only,planned
+T440,F49,performance,"1,000 facts of one named table","view with 1,000 facts",Completes; no crash,code-only,planned
+T441,F49,accessibility,not applicable,,N/A: data map; rendered labels are covered by the web sections,,N/A
+T442,F50,happy,Accepted CP-3C with one fact per named table,"validate_bindings(view, (map,)) with pathway composing its blocks",() (no unbound or doubly bound fact),code-only,planned
+T443,F50,error,Fact from an unnamed table,CP-3C fact table 'T-UNNAMED','unbound fact CP-3C/T-UNNAMED/...' reported; never silently placed,code-only,planned
+T444,F50,boundary,Module blocked or stale,CP-3C head blocked,"no facts drawn, nothing validated; reason shown via limitations",docs/design/screen-map.md (Blocked: Not assessable and the reason),planned
+T445,F50,invalid input,All-wildcard Binding added for CP-3C,FactCoord(module_id='CP-3C') only,ValidationError (cannot bind every fact),code-only,planned
+T446,F50,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T447,F50,concurrency,not applicable,,N/A: immutable data map,,N/A
+T448,F50,interrupted or repeated,Validate twice,same view,Equal results,code-only,planned
+T449,F50,performance,"1,000 facts of one named table","view with 1,000 facts",Completes; no crash,code-only,planned
+T450,F50,accessibility,not applicable,,N/A: data map; rendered labels are covered by the web sections,,N/A
+T451,F51,happy,Accepted CP-3D with one fact per named table,"validate_bindings(view, (map,)) with pathway composing its blocks",() (no unbound or doubly bound fact),code-only,planned
+T452,F51,error,Fact from an unnamed table,CP-3D fact table 'T-UNNAMED','unbound fact CP-3D/T-UNNAMED/...' reported; never silently placed,code-only,planned
+T453,F51,boundary,Module blocked or stale,CP-3D head blocked,"no facts drawn, nothing validated; reason shown via limitations",docs/design/screen-map.md (Blocked: Not assessable and the reason),planned
+T454,F51,invalid input,All-wildcard Binding added for CP-3D,FactCoord(module_id='CP-3D') only,ValidationError (cannot bind every fact),code-only,planned
+T455,F51,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T456,F51,concurrency,not applicable,,N/A: immutable data map,,N/A
+T457,F51,interrupted or repeated,Validate twice,same view,Equal results,code-only,planned
+T458,F51,performance,"1,000 facts of one named table","view with 1,000 facts",Completes; no crash,code-only,planned
+T459,F51,accessibility,not applicable,,N/A: data map; rendered labels are covered by the web sections,,N/A
+T460,F52,happy,Accepted CP-4 with one fact per named table,"validate_bindings(view, (map,)) with pathway composing its blocks",() (no unbound or doubly bound fact),code-only,planned
+T461,F52,error,Fact from an unnamed table,CP-4 fact table 'T-UNNAMED','unbound fact CP-4/T-UNNAMED/...' reported; never silently placed,code-only,planned
+T462,F52,boundary,Module blocked or stale,CP-4 head blocked,"no facts drawn, nothing validated; reason shown via limitations",docs/design/screen-map.md (Blocked: Not assessable and the reason),planned
+T463,F52,invalid input,All-wildcard Binding added for CP-4,FactCoord(module_id='CP-4') only,ValidationError (cannot bind every fact),code-only,planned
+T464,F52,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T465,F52,concurrency,not applicable,,N/A: immutable data map,,N/A
+T466,F52,interrupted or repeated,Validate twice,same view,Equal results,code-only,planned
+T467,F52,performance,"1,000 facts of one named table","view with 1,000 facts",Completes; no crash,code-only,planned
+T468,F52,accessibility,not applicable,,N/A: data map; rendered labels are covered by the web sections,,N/A
+T469,F53,happy,Accepted CP-4C with one fact per named table,"validate_bindings(view, (map,)) with pathway composing its blocks",() (no unbound or doubly bound fact),code-only,planned
+T470,F53,error,Fact from an unnamed table,CP-4C fact table 'T-UNNAMED','unbound fact CP-4C/T-UNNAMED/...' reported; never silently placed,code-only,planned
+T471,F53,boundary,Module blocked or stale,CP-4C head blocked,"no facts drawn, nothing validated; reason shown via limitations",docs/design/screen-map.md (Blocked: Not assessable and the reason),planned
+T472,F53,invalid input,All-wildcard Binding added for CP-4C,FactCoord(module_id='CP-4C') only,ValidationError (cannot bind every fact),code-only,planned
+T473,F53,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T474,F53,concurrency,not applicable,,N/A: immutable data map,,N/A
+T475,F53,interrupted or repeated,Validate twice,same view,Equal results,code-only,planned
+T476,F53,performance,"1,000 facts of one named table","view with 1,000 facts",Completes; no crash,code-only,planned
+T477,F53,accessibility,not applicable,,N/A: data map; rendered labels are covered by the web sections,,N/A
+T478,F54,happy,Accepted CP-5 with one fact per named table,"validate_bindings(view, (map,)) with pathway composing its blocks",() (no unbound or doubly bound fact),code-only,planned
+T479,F54,error,Fact from an unnamed table,CP-5 fact table 'T-UNNAMED','unbound fact CP-5/T-UNNAMED/...' reported; never silently placed,code-only,planned
+T480,F54,boundary,Module blocked or stale,CP-5 head blocked,"no facts drawn, nothing validated; reason shown via limitations",docs/design/screen-map.md (Blocked: Not assessable and the reason),planned
+T481,F54,invalid input,All-wildcard Binding added for CP-5,FactCoord(module_id='CP-5') only,ValidationError (cannot bind every fact),code-only,planned
+T482,F54,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T483,F54,concurrency,not applicable,,N/A: immutable data map,,N/A
+T484,F54,interrupted or repeated,Validate twice,same view,Equal results,code-only,planned
+T485,F54,performance,"1,000 facts of one named table","view with 1,000 facts",Completes; no crash,code-only,planned
+T486,F54,accessibility,not applicable,,N/A: data map; rendered labels are covered by the web sections,,N/A
+T487,F55,happy,Accepted CP-6 with one fact per named table,"validate_bindings(view, (map,)) with pathway composing its blocks",() (no unbound or doubly bound fact),code-only,planned
+T488,F55,error,Fact from an unnamed table,CP-6 fact table 'T-UNNAMED','unbound fact CP-6/T-UNNAMED/...' reported; never silently placed,code-only,planned
+T489,F55,boundary,Module blocked or stale,CP-6 head blocked,"no facts drawn, nothing validated; reason shown via limitations",docs/design/screen-map.md (Blocked: Not assessable and the reason),planned
+T490,F55,invalid input,All-wildcard Binding added for CP-6,FactCoord(module_id='CP-6') only,ValidationError (cannot bind every fact),code-only,planned
+T491,F55,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T492,F55,concurrency,not applicable,,N/A: immutable data map,,N/A
+T493,F55,interrupted or repeated,Validate twice,same view,Equal results,code-only,planned
+T494,F55,performance,"1,000 facts of one named table","view with 1,000 facts",Completes; no crash,code-only,planned
+T495,F55,accessibility,not applicable,,N/A: data map; rendered labels are covered by the web sections,,N/A
+T496,F56,happy,Accepted CP-8 with one fact per named table,"validate_bindings(view, (map,)) with pathway composing its blocks",() (no unbound or doubly bound fact),code-only,planned
+T497,F56,error,Fact from an unnamed table,CP-8 fact table 'T-UNNAMED','unbound fact CP-8/T-UNNAMED/...' reported; never silently placed,code-only,planned
+T498,F56,boundary,Module blocked or stale,CP-8 head blocked,"no facts drawn, nothing validated; reason shown via limitations",docs/design/screen-map.md (Blocked: Not assessable and the reason),planned
+T499,F56,invalid input,All-wildcard Binding added for CP-8,FactCoord(module_id='CP-8') only,ValidationError (cannot bind every fact),code-only,planned
+T500,F56,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T501,F56,concurrency,not applicable,,N/A: immutable data map,,N/A
+T502,F56,interrupted or repeated,Validate twice,same view,Equal results,code-only,planned
+T503,F56,performance,"1,000 facts of one named table","view with 1,000 facts",Completes; no crash,code-only,planned
+T504,F56,accessibility,not applicable,,N/A: data map; rendered labels are covered by the web sections,,N/A
+T505,F57,happy,Accepted CP-MODEL with one fact per named table,"validate_bindings(view, (map,)) with pathway composing its blocks",() (no unbound or doubly bound fact),code-only,planned
+T506,F57,error,Fact from an unnamed table,CP-MODEL fact table 'T-UNNAMED','unbound fact CP-MODEL/T-UNNAMED/...' reported; never silently placed,code-only,planned
+T507,F57,boundary,Module blocked or stale,CP-MODEL head blocked,"no facts drawn, nothing validated; reason shown via limitations",docs/design/screen-map.md (Blocked: Not assessable and the reason),planned
+T508,F57,invalid input,All-wildcard Binding added for CP-MODEL,FactCoord(module_id='CP-MODEL') only,ValidationError (cannot bind every fact),code-only,planned
+T509,F57,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T510,F57,concurrency,not applicable,,N/A: immutable data map,,N/A
+T511,F57,interrupted or repeated,Validate twice,same view,Equal results,code-only,planned
+T512,F57,performance,"1,000 facts of one named table","view with 1,000 facts",Completes; no crash,code-only,planned
+T513,F57,accessibility,not applicable,,N/A: data map; rendered labels are covered by the web sections,,N/A
+T514,F58,happy,Accepted CP-DR with one fact per named table,"validate_bindings(view, (map,)) with pathway composing its blocks",() (no unbound or doubly bound fact),code-only,planned
+T515,F58,error,Fact from an unnamed table,CP-DR fact table 'T-UNNAMED','unbound fact CP-DR/T-UNNAMED/...' reported; never silently placed,code-only,planned
+T516,F58,boundary,Module blocked or stale,CP-DR head blocked,"no facts drawn, nothing validated; reason shown via limitations",docs/design/screen-map.md (Blocked: Not assessable and the reason),planned
+T517,F58,invalid input,All-wildcard Binding added for CP-DR,FactCoord(module_id='CP-DR') only,ValidationError (cannot bind every fact),code-only,planned
+T518,F58,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T519,F58,concurrency,not applicable,,N/A: immutable data map,,N/A
+T520,F58,interrupted or repeated,Validate twice,same view,Equal results,code-only,planned
+T521,F58,performance,"1,000 facts of one named table","view with 1,000 facts",Completes; no crash,code-only,planned
+T522,F58,accessibility,not applicable,,N/A: data map; rendered labels are covered by the web sections,,N/A
+T523,F59,happy,Accepted CP-L10 with one fact per named table,"validate_bindings(view, (map,)) with pathway composing its blocks",() (no unbound or doubly bound fact),code-only,planned
+T524,F59,error,Fact from an unnamed table,CP-L10 fact table 'T-UNNAMED','unbound fact CP-L10/T-UNNAMED/...' reported; never silently placed,code-only,planned
+T525,F59,boundary,Module blocked or stale,CP-L10 head blocked,"no facts drawn, nothing validated; reason shown via limitations",docs/design/screen-map.md (Blocked: Not assessable and the reason),planned
+T526,F59,invalid input,All-wildcard Binding added for CP-L10,FactCoord(module_id='CP-L10') only,ValidationError (cannot bind every fact),code-only,planned
+T527,F59,permission,not applicable,,"N/A: pure function, no permission surface",,N/A
+T528,F59,concurrency,not applicable,,N/A: immutable data map,,N/A
+T529,F59,interrupted or repeated,Validate twice,same view,Equal results,code-only,planned
+T530,F59,performance,"1,000 facts of one named table","view with 1,000 facts",Completes; no crash,code-only,planned
+T531,F59,accessibility,not applicable,,N/A: data map; rendered labels are covered by the web sections,,N/A
