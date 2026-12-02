@@ -216,7 +216,7 @@ Landings (the names every brief uses):
 | L-S5a | S5 table model and row windowing; not wired | — |
 | L-S6a | S6 panel components and layout model; not wired | — |
 | L-S2a | S2 kit: delta badge, metric tile, source icon look, chips, empty rule, bento, table shape and select (§1.9.2 to §1.9.8) | L-S1a |
-| L-S2b | S2 pages: Overview, tiles on pages, findings, gauge, caveats, toggles, timeline | L-S2a, L-S3a; L-S1b for its one change in `StressRow.tsx` (§5) |
+| L-S2b | S2 pages: Overview, tiles on pages, findings, gauge, caveats, toggles, timeline; `DataTableColumn.help` (S6-Q11) | L-S2a, L-S3a; L-S1b for its one change in `StressRow.tsx` (§5) |
 | L-S7b | S7 web readers for the new fields, landed together with S3-T15 (S3's ladder first-level label) in one landing, S7's commits then S3's (C-S3-1) | L-S1b, L-S7a; S3-T15 ready |
 | L-R16 | R16 with R15, R17 and R17b: PR 308 merged to `main` (`c3c1c967d`), then `origin/main` merged into `design/base` (O-4). **Landed 2026-12-02**, `e4e01d467` | — |
 | L-S4b1 | S4's back end wired into the service and the Coverage reply: T3b, T5a1, T5a2, T6 and T5b, without T8 (L-S4b1's composition, 2026-12-02, replacing C-S4-6's list); its first commit fixes `rv_book.py`'s B405 (§5). Lands when ready | L-R16, L-S4a |
@@ -224,7 +224,8 @@ Landings (the names every brief uses):
 | L-S4b2 | S4's admin page (T7) (C-S4-6) | L-S4b1, L-S1a, L-S2a |
 | L-S3b | S3 module layouts | L-S1b, L-S2b, L-S3a, L-S7b |
 | L-S5b | S5 Library page | L-R16, L-S1b, L-S2a, L-S4b1, L-S5a |
-| L-S6b | S6 Coverage bento | L-R16, L-S1a, L-S2a, L-S4b1, L-S6a (L-S5a if it needs row windowing) |
+| L-S6b | S6 Coverage bento; B1h (header help, S6-Q11) only if L-S2b is in | L-R16, L-S1a, L-S2a, L-S4b1, L-S6a (L-S5a if it needs row windowing); B1h waits on L-S2b |
+| L-S6c | B1h header help, after L-S2b, only if L-S2b lands after L-S6b (S6-Q11) | L-S2b, L-S6b |
 
 The table shape and the select are frozen as §1.9.8 and land in L-S2a (coordinator ruling after
 `/advisor`), so the waits of L-S4b2, L-S5b and L-S6b on L-S2a hold: S4's admin page, S5's
@@ -516,7 +517,7 @@ name, so a new export name is checked with `git grep` before it is added.
    S3-T15 in the same landing (C-S3-1); L-R16 when Wave 4 reports and the owner
    confirms; L-S4b1 when ready (without T8); L-S4b1-T8 on its own once the owner has
    decided on a fifth round (§11); L-S4b2 once L-S4b1, L-S1a and L-S2a are in
-   (C-S4-6); L-S3b and L-S5b; L-S6b last. If L-S1a and L-S1b are both ready, the quick
+   (C-S4-6); L-S3b and L-S5b; L-S6b last (then L-S6c, only if needed, S6-Q11). If L-S1a and L-S1b are both ready, the quick
    wins go first (G-18), but L-S1a is never held for them.
    Two landings are in, out of this order (`landings.md`): L-R16 on 2026-12-02, through `main`
    (O-4), and L-S5a, which landed ahead of L-S1a on the owner's word (2026-12-02). The order
@@ -675,8 +676,8 @@ Still with the owner. The coordinator does not rule on these:
   - L1: parsing the ZIP directory costs CPU outside the budget.
 - C-D3-1, reported to the owner: the owner's `/goal` of 2026-12-02 is taken as the owner's
   word for additive §1.9 amendments only (optional props, new optional fields), so S5 Q12's
-  `rowCount` and `rowIndex` stand; a change that renames, removes or alters a frozen name
-  goes to the owner.
+  `rowCount` and `rowIndex` and S6 Q11's `DataTableColumn.help` stand; a change that renames,
+  removes or alters a frozen name goes to the owner.
 
 Ruled by the owner on 2026-12-02 ("approve O-21 wording and exempt the final PR", relayed by
 the lead coordinator), after the coordinator withdrew its own rulings C-O21 and C-P4:
