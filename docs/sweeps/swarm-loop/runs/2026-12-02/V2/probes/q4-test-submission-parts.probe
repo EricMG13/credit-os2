@@ -1,0 +1,92 @@
+"""Unpinned financials-part split rules (live/submission.py Parts, check_part, assemble), offline, pure.
+
+Oracle: the section comment above `PartKind` in submission.py (code-only: no ruling names the parts)
+and AGENTS.md ("Preserve values, periods ... source references": an assembled payload must keep every
+accepted line, in the one order, and refuse a mis-filed or doubled one). exit 0 when all hold.
+Run: uv run python RUN/probes/q4-test-submission-parts.probe  (SWEEP_SRC=<scratch src> to mutate).
+"""
+import json
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, os.environ.get("SWEEP_SRC", str(ROOT / "src")))
+from deploy_vii.live import submission as s  # noqa: E402
+
+fails: list[str] = []
+
+
+def eq(got, want, what):
+    if got != want:
+        fails.append(f"{what}: got {got!r}, want {want!r}")
+
+
+def line(stmt, lid, pid="P1"):
+    return {"line_id": lid, "statement": stmt, "item_id": f"{stmt}.revenue", "label": lid,
+            "period_id": pid, "display_priority": 1, "line_kind": "detail",
+            "value": {"observation_id": "o" + lid, "status": "missing", "amount": None,
+                      "citations": [], "reason": "n/a"}}
+
+
+def ident(target, pid="P1"):
+    return {"identity_id": "i" + target, "period_id": pid, "target_line_id": target,
+            "components": [{"line_id": target, "coefficient": 1}], "explanation": "e",
+            "citations": [{"source_id": "s1", "source_sha256": "a" * 64, "locator": "page:1", "quote": "q"}]}
+
+
+def part(book="b1", **fields):
+    return json.dumps({"books": [{"book_id": book, **fields}]})
+
+
+# unknown kind
+try:
+    s.check_part("zzz", "{}")
+    fails.append("unknown kind accepted")
+except ValueError as error:
+    eq("frame, IS, CFS, BS, other" in str(error), True, "unknown kind lists the parts")
+eq(s.PART_KINDS, ("frame", "IS", "CFS", "BS", "other"), "part order")
+
+# a mis-filed line, a doubled book, an identity whose target is another period's line
+issues = s.check_part("IS", part(statement_lines=[line("BS", "L1")], statement_identities=[]))
+eq([i for i in issues if "send it in the BS part" in i] != [], True, "a BS line in the IS part is refused")
+issues = s.check_part("IS", json.dumps({"books": [{"book_id": "b", "statement_lines": [], "statement_identities": []}] * 2}))
+eq(issues, ("books.1.book_id: b repeats books.0; a part holds each book once",), "a book once per part")
+issues = s.check_part("IS", part(statement_lines=[line("IS", "L1", "P1")], statement_identities=[ident("L1", "P2")]))
+eq([i for i in issues if "is not a line of book b1 in this IS part" in i] != [], True, "identity target is (line_id AND period_id)")
+issues = s.check_part("IS", part(statement_lines=[line("IS", "L1")], statement_identities=[ident("L1")]))
+eq(issues, (), "a consistent IS part is accepted")
+# fields Python fills are never 'Field required'
+issues = s.check_part("frame", "{}")
+eq(issues, ("financial: Field required", "definition: Field required", "binding: Field required"), "frame: Python-filled fields not demanded")
+
+# Parts: hold, replace, reject, order, listing
+p = s.Parts()
+eq(s.assemble(p), "{}", "no parts assemble to {}")
+eq(p.listing(), "parts held: none; parts not held: frame, IS, CFS, BS, other", "empty listing")
+eq(p.submit("BS", part(statement_lines=[line("BS", "B1")], statement_identities=[])), (), "BS accepted")
+eq(p.submit("IS", part(statement_lines=[line("IS", "L1"), line("IS", "L2")], statement_identities=[])), (), "IS accepted")
+eq(p.submit("CFS", part(statement_lines=[line("CFS", "C1")], statement_identities=[])), (), "CFS accepted")
+doc = json.loads(s.assemble(p))
+lines = doc["financial"]["books"][0]["statement_lines"]
+eq([x["line_id"] for x in lines], ["L1", "L2", "C1", "B1"], "lines: IS, then CFS, then BS whatever the arrival order")
+eq(list(doc["financial"]["books"][0]), ["book_id", "statement_lines", "statement_identities"], "book fields in the contract's order, the absent parts' fields absent")
+eq(p.sizes(), {"IS": 2, "CFS": 1, "BS": 1}, "sizes follow part order")
+eq(p.listing(), "parts held: IS (2 lines), CFS (1 lines), BS (1 lines); parts not held: frame, other", "listing")
+eq(p.unit("other"), "entries", "unit of a book part")
+bad = p.submit("IS", part(statement_lines=[line("BS", "X")], statement_identities=[]))
+eq(bad != (), True, "a rejected part is reported")
+eq([x["line_id"] for x in json.loads(s.assemble(p))["financial"]["books"][0]["statement_lines"]], ["L1", "L2", "C1", "B1"], "a rejected part changes nothing")
+p.submit("IS", part(statement_lines=[line("IS", "L9")], statement_identities=[]))
+eq([x["line_id"] for x in json.loads(s.assemble(p))["financial"]["books"][0]["statement_lines"]], ["L9", "C1", "B1"], "a later part of a kind replaces it")
+# two books keep first-appearance order
+q = s.Parts()
+q.submit("BS", part("bz", statement_lines=[line("BS", "B1")], statement_identities=[]))
+q.submit("IS", part("ba", statement_lines=[line("IS", "L1")], statement_identities=[]))
+eq([b["book_id"] for b in json.loads(s.assemble(q))["financial"]["books"]], ["ba", "bz"], "books in order of first appearance (IS before BS)")
+
+if fails:
+    print("FAIL q4-test-submission-parts:")
+    print("\n".join(f" - {m}" for m in fails))
+    sys.exit(1)
+print("ok")

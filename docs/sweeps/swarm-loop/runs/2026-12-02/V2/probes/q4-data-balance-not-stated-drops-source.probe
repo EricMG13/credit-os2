@@ -1,0 +1,50 @@
+"""A balance (or period-end KPI) row CP-1 states without a figure reads as a bare NOT_STATED cell:
+model.history._balance returns the module-level `_UNSTATED` (no input_sources) instead of the row's own
+cell, while a flow row without a figure (`_reported`) keeps `input_sources` (the observation id).
+calculation_trace / financial_periods / canonical_kpis read `input_sources` to name the source of a blank
+(AGENTS.md: preserve source identities). Exits non-zero while the balance cell loses its source."""
+import sys
+from decimal import Decimal
+
+from deploy_vii.model import history
+from deploy_vii.model.frame import SourceRef
+from deploy_vii.model.registers import AccountRow, Cp1Registers, KpiRow, PeriodRow
+
+END = "2025-12-31"
+
+
+def period(pid, ptype, start="2025-01-01", days=365):
+    return PeriodRow(pid, "FY2025", None, ptype, start, END, days, "USD", "MILLIONS", ())
+
+
+def src(n):
+    return SourceRef(f"OBS-{n}", "financial-observation", "None")
+
+
+def acct(metric, n):
+    return AccountRow(metric, "FY25", None, "VERIFIED", src(n))
+
+
+kpi = KpiRow("heads", "Headcount", 1, "FY25", None, "count", "PERIOD_END", src(9))
+regs = Cp1Registers(
+    (period("FY25", "FY"),),
+    (acct("revenue", 1), acct("cash_and_equivalents", 2), acct("net_accounts_receivable", 3)),
+    (), (), (kpi,), (), (), "USD", "MILLIONS",
+)
+cols = history.historical_columns(regs)
+fy = next(c for c in cols if c.kind == "FY")
+cells = history.account_frame(regs, cols)[fy.column_id]
+
+bad = []
+flow = cells["acct:revenue"]
+assert flow.reason == "NOT_STATED" and [s.source_id for s in flow.input_sources] == ["OBS-1"], "setup: flow keeps its source"
+for key, obs in (("acct:cash_and_equivalents", "OBS-2"), ("acct:net_accounts_receivable", "OBS-3"), ("kpi:heads", "OBS-9")):
+    cell = cells[key]
+    got = [s.source_id for s in cell.input_sources]
+    if cell.reason != "NOT_STATED" or got != [obs]:
+        bad.append(f"{key}: reason={cell.reason} input_sources={got}, expected NOT_STATED naming [{obs}] as the revenue row does")
+if bad:
+    print("FAIL q4-data-balance-not-stated-drops-source:")
+    print("\n".join(f" - {m}" for m in bad))
+    sys.exit(1)
+print("ok")

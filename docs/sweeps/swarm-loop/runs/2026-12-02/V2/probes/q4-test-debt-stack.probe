@@ -124,6 +124,10 @@ eq((f["debt_opening"].reason), "NOT_SOURCED", "rows only before the opening date
 f = run(close, [acct("rcf_commitment", "FY25", D(200)), acct("rcf_drawn", "FY25", D(60))])
 eq(f["undrawn_rcf"].value, D(140), "undrawn = commitment - drawn")
 
+# 7. a negative zero reads as zero
+f = run([fac("A", "FY25", D("-0"))])
+eq(str(f["fac:A"].value), "0", "negative zero carrying value reads 0")
+
 if fails:
     print("FAIL q4-test-debt-stack:")
     print("\n".join(f" - {m}" for m in fails))

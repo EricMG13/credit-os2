@@ -1,0 +1,108 @@
+"""Unpinned sparse-item (add-back) resolution rules (model/history.py), offline, pure; exit 0 when they hold.
+
+Oracle: AGENTS.md ("Preserve exact amounts, missing versus zero, ... periods": a partial sum is never a
+period's figure; a part without a row is not a zero for an unrelated period); module docstring of
+history.py for the cover rule (longest part first, tiling to the end date, gap => unspanned, LTM with
+some of FY/YTD/PYTD stated and another without a row => PARTLY_STATED).
+Run: uv run python RUN/probes/q4-test-history-sparse-cover.probe  (SWEEP_SRC=<scratch src> to mutate).
+"""
+import os
+import sys
+from decimal import Decimal as D
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, os.environ.get("SWEEP_SRC", str(ROOT / "src")))
+from deploy_vii.model import history, periods  # noqa: E402
+from deploy_vii.model._cells import UNSPANNED  # noqa: E402
+from deploy_vii.model.frame import SourceRef  # noqa: E402
+from deploy_vii.model.registers import AddbackRow, Cp1Registers, PeriodRow  # noqa: E402
+
+S = SourceRef("s", "p1", "x")
+fails: list[str] = []
+
+
+def eq(got, want, what):
+    if got != want:
+        fails.append(f"{what}: got {got!r}, want {want!r}")
+
+
+def per(pid, fq, ty, st, en, dc, fy="FY2025", comps=()):
+    return PeriodRow(pid, fy, fq, ty, st, en, dc, "USD", "millions", tuple(comps))
+
+
+def ab(pid, value, na=False):
+    return AddbackRow("a1", "A", "REALIZED", "REALIZED", 1, pid, None if na else D(value), S, na)
+
+
+def cells(ps, rows):
+    regs = Cp1Registers(tuple(ps), (), tuple(rows), (), (), (), (), "USD", "millions")
+    cols = periods.historical_columns(regs)
+    fr = history.account_frame(regs, cols)
+    return {c.column_id: fr[c.column_id]["addback:a1"] for c in cols}
+
+
+Q = [per("Q1", "Q1", "QUARTER", "2025-01-01", "2025-03-31", 90),
+     per("Q2", "Q2", "QUARTER", "2025-04-01", "2025-06-30", 91),
+     per("Q3", "Q3", "QUARTER", "2025-07-01", "2025-09-30", 92),
+     per("Q4", "Q4", "QUARTER", "2025-10-01", "2025-12-31", 92)]
+FY = per("FY", None, "FY", "2025-01-01", "2025-12-31", 365)
+H1 = per("H1", "Q2", "YTD", "2025-01-01", "2025-06-30", 181)
+
+# 1. an FY without a row is the sum of its quarters' rows
+c = cells([*Q, FY], [ab("Q1", 10), ab("Q3", 5)])
+eq(c["FY:FY"].value, D(15), "FY = Q1 + Q3 where Q2 and Q4 have no row (nothing)")
+# 2. the longest part first: H1 row beats the quarters inside it
+c = cells([*Q, FY, H1], [ab("H1", 100), ab("Q1", 40), ab("Q2", 70), ab("Q3", 30), ab("Q4", 20)])
+eq(c["FY:FY"].value, D(150), "FY cover takes the half (100) over its quarters (40 + 70)")
+# 3. a gap: the FY without a row is unspanned, never a partial sum
+c = cells([Q[0], Q[1], Q[3], FY], [ab("Q1", 10), ab("Q2", 20), ab("Q4", 30)])
+eq((c["FY:FY"].value, c["FY:FY"].reason, c["FY:FY"].note), (None, "COMPONENT_MISSING", UNSPANNED), "FY over a gap: unspanned, not 60")
+c = cells([Q[0], Q[1], Q[3], FY], [ab("Q2", 20)])  # Q2 has a row but is inside no tiling; FY keeps the gap
+eq((c["FY:FY"].value, c["FY:FY"].reason), (None, "COMPONENT_MISSING"), "one part with a row over a gap: still unspanned")
+# 4. the period's own row stands over a gap, un-noted; and noted where parts tile and differ
+c = cells([Q[0], Q[1], Q[3], FY], [ab("FY", 99), ab("Q1", 10)])
+eq((c["FY:FY"].value, c["FY:FY"].note), (D(99), None), "own row over a gap stands, un-noted")
+c = cells([*Q, FY], [ab("FY", 99), ab("Q1", 10), ab("Q2", 20), ab("Q3", 30), ab("Q4", 30)])
+eq((c["FY:FY"].value, c["FY:FY"].note), (D(99), "differs from components"), "own row differing from tiling parts: noted")
+c = cells([*Q, FY], [ab("FY", 90), ab("Q1", 10), ab("Q2", 20), ab("Q3", 30), ab("Q4", 30)])
+eq((c["FY:FY"].value, c["FY:FY"].note), (D(90), None), "own row equal to parts: no note")
+# 5. explicit not-applicable
+c = cells([*Q, FY], [ab("FY", 0, na=True)])
+eq((c["FY:FY"].value, c["FY:FY"].reason), (None, "NOT_APPLICABLE"), "an FY marked not applicable stays so (no parts has a row)")
+# 6. an LTM with some of FY/YTD/PYTD stated and another without a row
+FY24 = per("FY24", None, "FY", "2024-01-01", "2024-12-31", 366, fy="FY2024")
+H1_24 = per("H1_24", "Q2", "YTD", "2024-01-01", "2024-06-30", 182, fy="FY2024")
+H1_25 = per("H1_25", "Q2", "YTD", "2025-01-01", "2025-06-30", 181)
+ps = [FY24, H1_24, H1_25]
+c = cells(ps, [ab("FY24", 100), ab("H1_25", 30)])
+eq((c["LTM:H1_25"].value, c["LTM:H1_25"].note), (None, history.PARTLY_STATED), "FY and YTD stated, PYTD has no row: PARTLY_STATED, never a sum")
+c = cells(ps, [ab("FY24", 100)])
+eq(c["LTM:H1_25"].value, D(100), "FY stated, both interims without a row: the LTM is the FY's")
+c = cells(ps, [ab("H1_24", 10)])
+eq((c["LTM:H1_25"].value, c["LTM:H1_25"].note), (None, UNSPANNED), "PYTD stated inside an FY without a row: the FY's cover is unspanned (docstring)")
+c = cells(ps, [ab("FY24", 100), ab("H1_24", 10), ab("H1_25", 30)])
+eq(c["LTM:H1_25"].value, D(120), "all three stated: FY + YTD - PYTD")
+# 7. non-LTM columns are never PARTLY_STATED
+c = cells(ps, [ab("FY24", 100), ab("H1_25", 30)])
+eq(c["YTD:H1_25"].value, D(30), "the YTD column is its own row")
+
+# 8. components: named components must tile the period, else COMPONENT_MISSING UNSPANNED
+H1c = per("H1c", "Q2", "YTD", "2025-01-01", "2025-06-30", 181, comps=("Q1", "Q2"))
+c = cells([Q[0], Q[1], H1c], [ab("Q1", 10), ab("Q2", 20)])
+eq(c["YTD:H1c"].value, D(30), "a YTD naming its quarters is their sum")
+Q2gap = per("Q2", "Q2", "QUARTER", "2025-04-05", "2025-06-30", 87)
+c = cells([Q[0], Q2gap, H1c], [ab("Q1", 10), ab("Q2", 20)])
+eq((c["YTD:H1c"].value, c["YTD:H1c"].note), (None, UNSPANNED), "components that leave a gap: unspanned")
+Q2short = per("Q2", "Q2", "QUARTER", "2025-04-01", "2025-06-29", 90)
+c = cells([Q[0], Q2short, H1c], [ab("Q1", 10), ab("Q2", 20)])
+eq((c["YTD:H1c"].value, c["YTD:H1c"].note), (None, UNSPANNED), "components ending a day short of the period: unspanned")
+H1d = per("H1d", "Q2", "YTD", "2025-01-01", "2025-06-30", 181, comps=("Q1", "Q1"))
+c = cells([Q[0], Q[1], H1d], [ab("Q1", 10)])
+eq(c["YTD:H1d"].value, None, "a repeated component is refused")
+
+if fails:
+    print("FAIL q4-test-history-sparse-cover:")
+    print("\n".join(f" - {m}" for m in fails))
+    sys.exit(1)
+print("ok")

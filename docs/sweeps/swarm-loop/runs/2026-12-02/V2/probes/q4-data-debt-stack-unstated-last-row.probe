@@ -1,0 +1,33 @@
+"""model/debt.py header: a column's stack is the facility rows "at the first of the column's own period, then any
+period ending that day, in register order" with a carrying value, "else at the first with a row". `_stack_at`
+replaces a held row without a figure by every later row, so with no figure anywhere the LAST period's row is
+the one read (and its source named), not the first. Exits non-zero while the later row wins."""
+import sys
+
+from deploy_vii.model import history
+from deploy_vii.model.debt import debt_frame
+from deploy_vii.model.frame import SourceRef
+from deploy_vii.model.registers import Cp1Registers, FacilityRow, PeriodRow
+
+END = "2025-12-31"
+FY = PeriodRow("FY25", "FY2025", None, "FY", "2025-01-01", END, 365, "USD", "MILLIONS", ())
+PE = PeriodRow("PE25", "FY2025", None, "PERIOD_END", None, END, None, "USD", "MILLIONS", ())
+
+
+def fac(period_id, n):
+    return FacilityRow("TLB", "Term loan B", period_id, "TERM LOAN", "USD", None, None, None, "SECURED", "SENIOR",
+                       "NOT_LEASE", None, "n/a", "FIXED", "NONE", None, None, None, None,
+                       SourceRef(f"ROW-{n}", "financial-observation", "None"))
+
+
+regs = Cp1Registers((FY, PE), (), (), (), (), (fac("FY25", 1), fac("PE25", 2)), (), "USD", "MILLIONS")
+cols = history.historical_columns(regs)
+frame = debt_frame(regs, cols, history.account_frame(regs, cols))
+fy = next(c for c in cols if c.kind == "FY")
+cell = frame[fy.column_id]["fac:TLB"]
+got = [s.source_id for s in cell.input_sources]
+if cell.reason != "NOT_STATED" or got != ["ROW-1"]:
+    print("FAIL q4-data-debt-stack-unstated-last-row:")
+    print(f" - fac:TLB on the FY column: reason={cell.reason} input_sources={got}; expected the column's own period's row [ROW-1]")
+    sys.exit(1)
+print("ok")

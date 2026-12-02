@@ -1,0 +1,92 @@
+"""Unpinned evidence-table and projection rules (live/context.py), offline, pure; exit 0 when they hold.
+
+Oracle: AGENTS.md ("Preserve exact amounts, missing versus zero ... source identities"; the evidence
+table is what a narrative/readiness passage names), docs/superpowers/specs/* (task 8 step chains:
+a step sees only the projections the registry names; an unsent upstream is refused, never guessed).
+Run: uv run python RUN/probes/q4-test-context-evidence.probe  (SWEEP_SRC=<scratch src> to mutate).
+"""
+import json
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, os.environ.get("SWEEP_SRC", str(ROOT / "src")))
+from deploy_vii.live import context as c  # noqa: E402
+from deploy_vii.narrative import EvidenceRecord  # noqa: E402
+
+H = "a" * 64
+fails: list[str] = []
+
+
+def eq(got, want, what):
+    if got != want:
+        fails.append(f"{what}: got {got!r}, want {want!r}")
+
+
+def rec(eid, kind, ref, data):
+    return EvidenceRecord(evidence_id=eid, kind=kind, reference=ref, artifact_sha256=H,
+                          record_sha256=H, record_json=json.dumps(data), citations=())
+
+
+def raises(fn, exc):
+    try:
+        fn()
+    except exc as error:
+        return str(error)
+    except Exception as error:  # noqa: BLE001 - the probe reports the wrong type
+        return f"WRONG {type(error).__name__}"
+    return None
+
+
+# _clip: one line, at most `limit` characters, a cut ends in an ellipsis
+eq(c._clip(None, 5), None, "clip of None")
+eq(c._clip("a  b\n c", 20), "a b c", "clip joins whitespace")
+eq(c._clip("abcde", 5), "abcde", "clip: exactly the limit is not cut")
+eq(c._clip("abcdef", 5), "abcd…", "clip: cut to limit with an ellipsis")
+eq(len(c._clip("x" * 500, c.TEXT_LIMIT) or ""), c.TEXT_LIMIT, "clip length is the limit")
+
+# evidence_table
+gap1 = rec("E1", "gap", "G-1", {"severity": "high", "origin": "calc", "metric": "ebitda",
+                                "periods": [{"label": "FY24"}, {"label": "FY25"}],
+                                "description": "ebitda: " + "x" * 200})
+basis = rec("E2", "basis", "B1", {"basis_id": "b1", "label": "FY25", "kind": "FY", "scope": "group",
+                                  "start_date": "2025-01-01", "end_date": "2025-12-31"})
+canon = rec("E3", "canonical_value", "V", {"key": "revenue", "basis_id": "b1", "unit": "millions",
+                                           "currency": "USD",
+                                           "value": {"amount": "1.50", "calculation_status": "OK"}})
+gap2 = rec("E4", "gap", "G-2", {"severity": "low", "origin": "x", "metric": None, "periods": [],
+                                "description": "no metric desc"})
+lines = c.evidence_table([gap1, basis, canon, gap2], gap_ids=True)
+eq(lines[0].startswith("evidence: 4 entries;"), True, "header counts every catalogue entry")
+eq(lines[1], 'kind=gap entries=2 columns=["evidence_id","gap_id","severity","origin","metric","periods","description"]',
+   "gap header names the gap_id column with gap_ids")
+eq(json.loads(lines[2])[:6], ["E1", "G-1", "high", "calc", "ebitda", "FY24,FY25"], "gap row: id, gap_id, fields, period labels")
+eq(json.loads(lines[2])[6], "x" * (c.TEXT_LIMIT - 1) + "…", "gap description: metric prefix removed, clipped")
+eq(json.loads(lines[3]), ["E4", "G-2", "low", "x", None, "", "no metric desc"], "gap row with no metric keeps its description and null metric")
+eq(lines[4].split(" ")[0:2], ["kind=basis", "entries=1"], "groups follow the catalogue's first appearance order")
+eq(json.loads(lines[5]), ["E2", "FY25", "FY", "group", "2025-01-01", "2025-12-31"], "basis row")
+eq(json.loads(lines[7]), ["E3", "revenue", "FY25", "1.50", "millions", "USD", "OK"], "canonical value: exact amount text, period label from its basis")
+plain = c.evidence_table([gap1, basis])
+eq(plain[1].startswith('kind=gap entries=1 columns=["evidence_id","severity"'), True, "no gap_id column without gap_ids")
+eq(json.loads(plain[2])[:2], ["E1", "high"], "no gap_id value without gap_ids")
+eq(json.loads(c.evidence_table([basis], gap_ids=True)[2])[:2], ["E2", "FY25"], "gap_ids adds a column to gap lines only")
+msg = raises(lambda: c.evidence_table([rec("E9", "nonsense", "r", {})]), c.ProjectionError)
+eq(msg is not None and "nonsense" in msg, True, "an unknown kind raises ProjectionError naming it")
+msg = raises(lambda: c.evidence_table([rec("E9", "canonical_value", "r", {"key": "k", "basis_id": "nope", "unit": "u", "currency": "c", "value": {"amount": "1", "calculation_status": "OK"}})]), c.ProjectionError)
+eq(msg is not None and "nope" in msg, True, "an unlabelled basis reference raises ProjectionError")
+
+# projections
+eq(c.upstream_text("financials", "source_context", '{"a": 1}'), '{"a": 1}', "full projection is the retained output verbatim")
+msg = raises(lambda: c.upstream_text("narrative", "source_context", "{}"), c.ProjectionError)
+eq(msg is not None and "not sent" in msg, True, "an omitted upstream is refused")
+msg = raises(lambda: c.upstream_text("quality", "nonexistent", "{}"), c.ProjectionError)
+eq(msg is not None and "no projection" in msg, True, "an undefined pair is refused")
+eq(c.step_sources("financials", ["a", "b"]), ("a", "b"), "a span-checking step is sent every source")
+eq(c.step_sources("readiness", ["a", "b"]), (), "a step that checks no spans is sent none")
+
+if fails:
+    print("FAIL q4-test-context-evidence:")
+    print("\n".join(f" - {m}" for m in fails))
+    sys.exit(1)
+print("ok")

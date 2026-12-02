@@ -1,0 +1,37 @@
+"""evidence_table raises a bare KeyError for a basis/construction record without its id key.
+
+Oracle: the function's own contract (live/context.py `evidence_table`, `ProjectionError`): "a record
+of any other shape raises ProjectionError" -- every other malformed record is refused with
+`evidence <id> (<kind>) does not have its kind's shape`; the label index built before that guard is
+not covered, so a malformed `basis` record escapes as KeyError (a different exception type for the
+same fault, and no evidence id in the message). Code-only oracle (consistency).
+Run: uv run python RUN/probes/q4-test-evidence-basis-keyerror.probe
+"""
+import json
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, os.environ.get("SWEEP_SRC", str(ROOT / "src")))
+from deploy_vii.live import context as c  # noqa: E402
+from deploy_vii.narrative import EvidenceRecord  # noqa: E402
+
+H = "a" * 64
+fails = []
+for kind in ("basis", "construction"):
+    record = EvidenceRecord(evidence_id="E9", kind=kind, reference="r", artifact_sha256=H,
+                            record_sha256=H, record_json=json.dumps({"label": "x"}), citations=())
+    try:
+        c.evidence_table([record])
+        fails.append(f"{kind}: malformed record accepted")
+    except c.ProjectionError as error:
+        if "E9" not in str(error):
+            fails.append(f"{kind}: ProjectionError without the evidence id: {error}")
+    except Exception as error:  # noqa: BLE001
+        fails.append(f"{kind}: evidence_table raised {type(error).__name__}({error}) instead of ProjectionError")
+if fails:
+    print("FAIL q4-test-evidence-basis-keyerror:")
+    print("\n".join(f" - {m}" for m in fails))
+    sys.exit(1)
+print("ok")

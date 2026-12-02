@@ -1,0 +1,42 @@
+"""Reported quarters only (no FY row): the LTM column is unbuilt although the trailing four reported quarters
+are all columns. `history.ltm_frames` (the quarter columns' own twelve months) reads their sum, and
+`historical_columns` builds YTD/PYTD of the same quarters, yet periods._host_ltm builds only
+FY(prior year) + YTD - PYTD, so with no FY row the LTM column is COMPONENT_MISSING with no day count.
+Two answers for one trailing-twelve-month figure at one date in one model (periods.py header: "the LTM is
+FY + YTD - PYTD"; LTM_DAYS twelve months; AGENTS.md "Preserve ... periods"). Exits non-zero while unbuilt."""
+import sys
+from decimal import Decimal
+
+from deploy_vii.model import history
+from deploy_vii.model.frame import SourceRef
+from deploy_vii.model.registers import AccountRow, Cp1Registers, PeriodRow
+
+SRC = SourceRef("S1", "p1", "c1")
+Q = (("Q1", "2024-01-01", "2024-03-31", 91, "FY2024", 5), ("Q2", "2024-04-01", "2024-06-30", 91, "FY2024", 10),
+     ("Q3", "2024-07-01", "2024-09-30", 92, "FY2024", 15), ("Q4", "2024-10-01", "2024-12-31", 92, "FY2024", 20),
+     ("Q1", "2025-01-01", "2025-03-31", 90, "FY2025", 50), ("Q2", "2025-04-01", "2025-06-30", 91, "FY2025", 51),
+     ("Q3", "2025-07-01", "2025-09-30", 92, "FY2025", 52), ("Q4", "2025-10-01", "2025-12-31", 92, "FY2025", 53))
+
+
+def check(rows, anchor_id, want):
+    periods = tuple(PeriodRow(f"{q}_{fy[-2:]}", fy, q, "QUARTER", s, e, d, "USD", "MILLIONS", ()) for q, s, e, d, fy, _ in rows)
+    accounts = tuple(AccountRow("revenue", f"{q}_{fy[-2:]}", Decimal(v), "VERIFIED", SRC) for q, *_r, fy, v in rows)
+    regs = Cp1Registers(periods, accounts, (), (), (), (), (), "USD", "MILLIONS")
+    cols = history.historical_columns(regs)
+    ltm = next(c for c in cols if c.kind == "LTM")
+    cell = history.account_frame(regs, cols)[ltm.column_id]["acct:revenue"]
+    rolling = history.ltm_frames(regs, cols)[f"Q:{anchor_id}"]["acct:revenue"]
+    out = []
+    if rolling.value != Decimal(want):
+        out.append(f"{anchor_id}: setup, ltm_frames reads {rolling.value}, expected {want}")
+    if cell.value != Decimal(want):
+        out.append(f"{anchor_id}: LTM column revenue = {cell.value} ({cell.reason}), days={ltm.days}; ltm_frames reads {rolling.value} for the same date")
+    return out
+
+
+bad = check(Q[:6], "Q2_25", 136) + check(Q[:4] + Q[4:8][:0] + Q[4:8], "Q4_25", 206)
+if bad:
+    print("FAIL q4-data-ltm-from-quarters-unbuilt:")
+    print("\n".join(f" - {m}" for m in bad))
+    sys.exit(1)
+print("ok")

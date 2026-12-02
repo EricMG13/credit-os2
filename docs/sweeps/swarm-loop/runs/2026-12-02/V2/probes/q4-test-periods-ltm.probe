@@ -1,0 +1,140 @@
+"""Unpinned period/LTM construction rules (model/periods.py), offline, pure; exit 0 when all hold.
+
+Oracle: AGENTS.md ("Preserve ... periods"; an LTM is twelve months: Deploy VI `LTM_DAYS`,
+METHODOLOGY-REVIEW.md method selection), the module docstring rules for anchor, PYTD, calculated
+quarters and unspanned LTMs. Expected values are hand-computed from the dates.
+Run: uv run python RUN/probes/q4-test-periods-ltm.probe  (SWEEP_SRC=<scratch src> to mutate).
+"""
+import os
+import sys
+from decimal import Decimal as D
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, os.environ.get("SWEEP_SRC", str(ROOT / "src")))
+from deploy_vii.model import history, periods  # noqa: E402
+from deploy_vii.model.frame import SourceRef  # noqa: E402
+from deploy_vii.model.registers import AccountRow, Cp1Registers, PeriodRow  # noqa: E402
+
+S = SourceRef("s", "p1", "x")
+fails: list[str] = []
+
+
+def eq(got, want, what):
+    if got != want:
+        fails.append(f"{what}: got {got!r}, want {want!r}")
+
+
+def per(pid, fy, fq, ty, st, en, dc, comps=()):
+    return PeriodRow(pid, fy, fq, ty, st, en, dc, "USD", "millions", tuple(comps))
+
+
+def frame(ps, vals=None):
+    regs = Cp1Registers(
+        tuple(ps),
+        tuple(AccountRow("revenue", p, D(v), "REPORTED", S) for p, v in (vals or {}).items()),
+        (), (), (), (), (), "USD", "millions",
+    )
+    cols = periods.historical_columns(regs)
+    fr = history.account_frame(regs, cols)
+    return {c.column_id: (c, fr[c.column_id]["acct:revenue"]) for c in cols}
+
+
+FY24 = per("FY24", "FY2024", None, "FY", "2024-01-01", "2024-12-31", 366)
+H1_24 = per("H1_24", "FY2024", "Q2", "YTD", "2024-01-01", "2024-06-30", 182)
+H1_25 = per("H1_25", "FY2025", "Q2", "YTD", "2025-01-01", "2025-06-30", 181)
+FY25 = per("FY25", "FY2025", None, "FY", "2025-01-01", "2025-12-31", 365)
+VALS = {"FY24": 1000, "H1_24": 400, "H1_25": 450}
+
+# 1. LTM = FY + YTD - PYTD, 365 days
+c = frame([FY24, H1_24, H1_25], VALS)
+eq(c["LTM:H1_25"][1].value, D(1050), "LTM value FY24 + H1_25 - H1_24")
+eq(c["LTM:H1_25"][0].days, 365, "LTM days")
+
+# 2. an FY and a YTD ending the same day: the FY is the anchor (no YTD/PYTD columns; LTM is the FY)
+twelve = per("M12_25", "FY2025", "Q4", "YTD", "2025-01-01", "2025-12-31", 365)
+c = frame([FY24, H1_24, FY25, twelve], {"FY24": 1000, "FY25": 1100, "M12_25": 1100})
+eq(sorted(c), ["FY:FY24", "FY:FY25", "LTM:FY25"], "FY at the anchor: no YTD, no PYTD columns")
+
+# 3. an LTM spanning other than 364..371 days is unbuilt (a stub year)
+for days, ok in ((363, False), (364, True), (371, True), (372, False)):
+    fy = per("FYX", "FY2025", None, "FY", "2025-01-01", "2025-12-31", days)
+    c = frame([fy], {"FYX": 5})
+    cell = c["LTM:FYX"][1]
+    eq((cell.value is not None), ok, f"FY of {days} days as the LTM: built = {ok}")
+    if not ok:
+        eq(cell.reason, "COMPONENT_MISSING", f"{days}-day LTM reason")
+
+# 4. calculated quarter: H1 - Q1 needs the same start and Q1 ending before H1
+q1 = per("Q1_25", "FY2025", "Q1", "QUARTER", "2025-01-01", "2025-03-31", 90)
+h1 = per("H1_25", "FY2025", "Q2", "YTD", "2025-01-01", "2025-06-30", 181)
+c = frame([q1, h1], {"Q1_25": 200, "H1_25": 450})
+eq(c["Q:H1_25-Q1_25"][1].value, D(250), "Q2 = H1 - Q1")
+eq(c["Q:H1_25-Q1_25"][0].days, 91, "Q2 days = 181 - 90")
+q1b = per("Q1_25", "FY2025", "Q1", "QUARTER", "2025-01-01", "2025-06-30", 181)   # ends with H1
+c = frame([q1b, h1], {"Q1_25": 200, "H1_25": 450})
+eq(c["Q:H1_25-Q1_25"][1].value, None, "prefix ending with the whole: no quarter")
+q1c = per("Q1_25", "FY2025", "Q1", "QUARTER", "2024-12-01", "2025-03-31", 121)  # starts a month early
+c = frame([q1c, h1], {"Q1_25": 200, "H1_25": 450})
+eq(c["Q:H1_25-Q1_25"][1].value, None, "prefix starting before the whole: no quarter")
+
+# 5. PYTD by dates where the register does not label the quarter
+bare = lambda p: per(p.period_id, p.fiscal_year, None, p.period_type, p.start_date, p.end_date, p.day_count)  # noqa: E731
+c = frame([FY24, bare(H1_24), bare(H1_25)], VALS)
+eq(sorted(c), ["FY:FY24", "LTM:H1_25", "PYTD:H1_24", "YTD:H1_25"], "unlabelled PYTD found by its dates")
+eq(c["LTM:H1_25"][1].value, D(1050), "LTM with a PYTD by dates")
+# two candidate PYTD periods of the same months: ambiguous, LTM unbuilt
+h1b = per("H1_24b", "FY2024", None, "YTD", "2024-01-01", "2024-06-30", 182)
+c = frame([FY24, bare(H1_24), h1b, bare(H1_25)], {**VALS, "H1_24b": 400})
+eq(c["LTM:H1_25"][1].value, None, "two PYTD candidates: LTM unbuilt")
+eq("PYTD:H1_24" in c, False, "two PYTD candidates: none adopted")
+# an undated YTD in the register leaves the PYTD ambiguous even when one other matches
+und = per("H1_23", "FY2023", None, "YTD", None, None, None)
+c = frame([FY24, bare(H1_24), bare(H1_25), und], {**VALS, "H1_23": 1})
+eq("PYTD:H1_24" in c, False, "an undated YTD: PYTD ambiguous, none adopted")
+eq(c["LTM:H1_25"][1].value, None, "an undated YTD: LTM unbuilt")
+# a PYTD of 11 months shift (starts 11 months before) is not the prior year's
+odd = per("P11", "FY2024", None, "YTD", "2024-02-01", "2024-07-31", 182)
+c = frame([FY24, odd, bare(H1_25)], {"FY24": 1000, "P11": 400, "H1_25": 450})
+eq("PYTD:P11" in c, False, "a YTD starting 11 months before is not the PYTD")
+
+# 6. the PYTD must start with the FY (else LTM unspanned)
+late = per("H1_24", "FY2024", "Q2", "YTD", "2024-02-01", "2024-07-31", 182)
+c = frame([FY24, late, per("H1_25", "FY2025", "Q2", "YTD", "2025-02-01", "2025-07-31", 181)], VALS)
+eq(c["LTM:H1_25"][1].value, None, "PYTD not starting with the FY: LTM unspanned")
+
+# 6b. the YTD starts the day after the FY, but the PYTD starts a month into it: FY + YTD - PYTD is not twelve months
+skew = per("H1_24", "FY2024", "Q2", "YTD", "2024-02-01", "2024-07-31", 182)
+c = frame([FY24, skew, H1_25], VALS)
+eq(c["LTM:H1_25"][1].value, None, "PYTD not starting with the FY (YTD does follow it): LTM unspanned")
+
+# 6c. dates leave the PYTD ambiguous (an undated YTD) but the prior year's quarters exist: PYTD summed, LTM built
+q1_24 = per("Q1_24", "FY2024", "Q1", "QUARTER", "2024-01-01", "2024-03-31", 91)
+q2_24 = per("Q2_24", "FY2024", "Q2", "QUARTER", "2024-04-01", "2024-06-30", 91)
+und2 = per("X", "FY2023", None, "YTD", None, None, None)
+c = frame([FY24, q1_24, q2_24, H1_25, und2], {"FY24": 1000, "Q1_24": 190, "Q2_24": 210, "H1_25": 450, "X": 1})
+eq(c["LTM:H1_25"][1].value, D(1050), "ambiguous dates but summed prior quarters: LTM built from them")
+
+# 6d. an FY with neither dates nor a day count cannot prove twelve months: its LTM is unbuilt
+nodate = per("FYN", "FY2025", None, "FY", None, "2025-12-31", None)
+c = frame([nodate], {"FYN": 5})
+eq(c["LTM:FYN"][1].value, None, "FY with no start and no day count: LTM span unknown, unbuilt")
+
+# 7. a stated LTM row with the right dates: identity kept, span checked to the day
+ltm = per("LTM_H1_25", "FY2025", "Q2", "LTM", "2024-07-01", "2025-06-30", 365)
+c = frame([FY24, H1_24, H1_25, ltm], {**VALS, "LTM_H1_25": 1049})
+eq(c["LTM:LTM_H1_25"][1].value, D(1050), "stated LTM row names the LTM column; host recomputes")
+eq(c["LTM:LTM_H1_25"][1].stated, D(1049), "stated LTM figure kept as stated")
+# an LTM ending after the anchor keeps its own column, flows missing
+late_ltm = per("LTM_Q3_25", "FY2025", "Q3", "LTM", "2024-10-01", "2025-09-30", 365)
+c = frame([FY24, H1_24, H1_25, late_ltm], {**VALS, "LTM_Q3_25": 1200})
+eq((c["LTM:LTM_Q3_25"][1].value, c["LTM:LTM_Q3_25"][1].stated), (None, D(1200)), "later LTM: stated only")
+same_end = per("LTM_Q2b", "FY2025", "Q2", "LTM", "2024-07-01", "2025-06-30", 365)
+c = frame([FY24, H1_24, H1_25, same_end], {**VALS, "LTM_Q2b": 1})
+eq(len([k for k in c if k.startswith("LTM:")]), 1, "an LTM ending at the anchor adds no extra column")
+
+if fails:
+    print("FAIL q4-test-periods-ltm:")
+    print("\n".join(f" - {m}" for m in fails))
+    sys.exit(1)
+print("ok")
