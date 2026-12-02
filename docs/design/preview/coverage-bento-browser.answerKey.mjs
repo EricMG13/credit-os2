@@ -11,6 +11,7 @@
 //      (from the repo root; see docs/design/preview/README.md)
 //   3. run the key:        PREVIEW_ORIGIN=http://127.0.0.1:8792 node docs/design/preview/coverage-bento-browser.answerKey.mjs
 //      (CHROMIUM_PATH=<browser executable> if the installed browser differs from the pinned playwright)
+// Item 8 was added by S6-B7-K (B6b H1, H2).
 // Exit 0: every item passed at 1440, 1280 and 1024 x 900. Exit 1: one `FAIL` line per failure.
 //
 // The Coverage reply is replaced by docs/design/preview/coverage-fixture.cjs; /connected/screens returns
@@ -467,6 +468,146 @@ async function checkWidth(browser, width) {
           width,
           "7",
           `"Close panel" did not return focus to the row's "Open ... panel" button`,
+        );
+    });
+    // Item 8 (S6-B7-K; B6b audit H1 and H2, plan "B6b audit ... task B7"): with the side cards at
+    // rest, the Scatter plot is not squashed by its 240 px hint column (H1: ScatterView.tsx grid
+    // `grid-cols-[minmax(0,1fr)_240px]` left the plot ~40 px wide at 1440), and no text in the
+    // Scatter or Trend card is cut off (H2: `.cs-cov-multiples` clipped the figures to "1.2" at 1024).
+    await item(width, "8", async () => {
+      await load(page);
+      await page.waitForTimeout(300);
+      const scatter = page.locator('section[aria-label="Scatter against DM"]');
+      const plot = scatter.locator('svg[role="img"]').first();
+      await plot.waitFor();
+      const w = (await plot.boundingBox()).width;
+      if (w < 200)
+        fail(
+          width,
+          "8",
+          `(a) the Scatter plot svg is ${String(w)} px wide, under 200`,
+        );
+      const ticks = await scatter
+        .locator('svg text.cs-cov-tick[text-anchor="middle"]')
+        .evaluateAll((els) =>
+          els.map((e) => {
+            const r = e.getBoundingClientRect();
+            return { t: (e.textContent ?? "").trim(), l: r.left, r: r.right };
+          }),
+        );
+      if (ticks.length < 2)
+        fail(width, "8", `(b) found ${String(ticks.length)} x tick labels`);
+      ticks.sort((p, q) => p.l - q.l);
+      for (let i = 1; i < ticks.length; i += 1)
+        if (ticks[i].l < ticks[i - 1].r)
+          fail(
+            width,
+            "8",
+            `(b) x tick "${ticks[i - 1].t}" (right ${String(ticks[i - 1].r)}) overlaps "${ticks[i].t}" (left ${String(ticks[i].l)})`,
+          );
+      for (const name of ["Scatter against DM", "Trend"]) {
+        const bad = await page
+          .locator(`section[aria-label="${name}"]`)
+          .evaluate((card) => {
+            const c = card.getBoundingClientRect();
+            const out = [];
+            const label = (e) =>
+              `<${e.tagName.toLowerCase()}${typeof e.className === "string" && e.className ? "." + e.className.split(" ")[0] : ""}> "${(e.textContent ?? "").trim().slice(0, 24)}"`;
+            for (const e of card.querySelectorAll("*")) {
+              const hasText = [...e.childNodes].some(
+                (n) => n.nodeType === 3 && (n.textContent ?? "").trim() !== "",
+              );
+              const r = e.getBoundingClientRect();
+              // A data table inside a scroll box (the plot's text alternative) is reachable by
+              // scrolling, so its cells are exempt; the scroll box must still lie inside the card
+              // (checked below). Any other text, including text in the card's own scroll body
+              // (where the audit's clipped "1.2" figures sat), must lie inside the card.
+              const scrollsX = (x) =>
+                ["auto", "scroll"].includes(getComputedStyle(x).overflowX);
+              let scrolled = false;
+              if (e.closest("table"))
+                for (
+                  let a = e.parentElement;
+                  a && a !== card;
+                  a = a.parentElement
+                )
+                  if (scrollsX(a)) scrolled = true;
+              if (scrollsX(e) && (r.left < c.left - 1 || r.right > c.right + 1))
+                out.push(
+                  `scroll box ${label(e)} spans ${r.left.toFixed(1)}..${r.right.toFixed(1)} outside the card ${c.left.toFixed(1)}..${c.right.toFixed(1)}`,
+                );
+              if (
+                hasText &&
+                !scrolled &&
+                r.width > 0 &&
+                (r.left < c.left - 1 || r.right > c.right + 1)
+              )
+                out.push(
+                  `${label(e)} spans ${r.left.toFixed(1)}..${r.right.toFixed(1)} outside the card ${c.left.toFixed(1)}..${c.right.toFixed(1)}`,
+                );
+              if (
+                e instanceof HTMLElement &&
+                e.scrollWidth > e.clientWidth + 1
+              ) {
+                const ox = getComputedStyle(e).overflowX;
+                // A name truncated with an ellipsis (TrendView.tsx:187 `truncate`) shows that it is cut;
+                // the audit's defect is a figure cut silently, so only a non-ellipsis clip fails.
+                if (
+                  (ox === "hidden" || ox === "clip") &&
+                  getComputedStyle(e).textOverflow !== "ellipsis"
+                )
+                  out.push(
+                    `${label(e)} is clipped (scrollWidth ${String(e.scrollWidth)} > clientWidth ${String(e.clientWidth)}, overflow-x ${ox})`,
+                  );
+              }
+            }
+            return out;
+          });
+        for (const message of bad)
+          fail(width, "8", `(c) "${name}": ${message}`);
+      }
+    });
+    // Item 9 (S6-B7-K; ruling C-S6-B7): the Issuers card's scroll box ("Coverage grid") fills the
+    // card's height up to its own max-height. The audit saw ~1,100 px of empty card under the grid
+    // at 1440. Pass: box bottom within 24 px of the card's content bottom, or the box is at its
+    // computed max-height.
+    await item(width, "9", async () => {
+      await load(page);
+      await page.waitForTimeout(300);
+      const card = page.locator('section[aria-label="Issuers"]');
+      const grid = card.getByRole("region", { name: "Coverage grid" });
+      await grid.waitFor();
+      const m = await grid.evaluate(
+        (box, cardEl) => {
+          const c = cardEl.getBoundingClientRect();
+          const cs = getComputedStyle(cardEl);
+          const b = box.getBoundingClientRect();
+          const max = parseFloat(getComputedStyle(box).maxHeight);
+          return {
+            contentBottom:
+              c.bottom -
+              parseFloat(cs.paddingBottom) -
+              parseFloat(cs.borderBottomWidth),
+            cardBottom: c.bottom,
+            boxBottom: b.bottom,
+            height: b.height,
+            max: Number.isNaN(max) ? null : max,
+            scrollH: box.scrollHeight,
+            clientH: box.clientHeight,
+          };
+        },
+        await card.elementHandle(),
+      );
+      const filled = m.contentBottom - m.boxBottom <= 24;
+      const atMax = m.max !== null && Math.abs(m.height - m.max) <= 1;
+      // The brief's third pass clause (scrollHeight <= clientHeight, "nothing to fill") is NOT used:
+      // a box sized to its content always satisfies it, which is the very state the audit rejected
+      // (box 368 px high, card 2048 px high at 1440), so it would make this item unable to fail.
+      if (!filled && !atMax)
+        fail(
+          width,
+          "9",
+          `the grid box ends at ${m.boxBottom.toFixed(1)}, ${(m.contentBottom - m.boxBottom).toFixed(1)} px above the Issuers card's content bottom ${m.contentBottom.toFixed(1)} (card bottom ${m.cardBottom.toFixed(1)}); box height ${m.height.toFixed(1)}, max-height ${String(m.max)}, scrollHeight ${String(m.scrollH)}, clientHeight ${String(m.clientH)}`,
         );
     });
   } finally {
