@@ -181,6 +181,36 @@ describe("the clearance decision's count clauses", () => {
       "Minor: 2.5x covenant headroom.",
     );
   });
+  it("cuts comma-joined and bracketed count clauses whole (S3-L3c-1)", () => {
+    expect(withoutCounts("Critical Issues: 1, Material Issues: 2.")).toBe("");
+    expect(withoutCounts("Critical Issues: 1, Material Issues: 2. Committee Use: Blocked.")).toBe(
+      "Committee Use: Blocked.",
+    );
+    expect(withoutCounts("(Critical Issues: 1 (blocking))")).toBe("");
+    expect(withoutCounts("(Critical Issues: 1 (blocking)). Committee Use: Blocked.")).toBe(
+      "Committee Use: Blocked.",
+    );
+    expect(withoutCounts("Cover 3.1x; (Material Issues: 2 (cover 3.1x)); review.")).toBe(
+      "Cover 3.1x; review.",
+    );
+  });
+  it("keeps a count followed by a digit-led sentence whole rather than guess a decimal (S3-L3c-1)", () => {
+    const s = "Critical Issues: 1.2025 review.";
+    expect(withoutCounts(s)).toBe(s);
+    expect(withoutCounts("Critical Issues: 1. 2025 review.")).toBe("2025 review.");
+  });
+  it("removes no digit outside a count clause (S3-L3c-1)", () => {
+    const rest = "Cover 3.1x, 2025 notes (4 of 5); Committee Use: Blocked.";
+    for (const s of [
+      `Critical Issues: 1, Material Issues: 2. ${rest}`,
+      `(Critical Issues: 1 (blocking)) ${rest}`,
+      `${rest} Critical Issues: 1.`,
+    ]) {
+      const kept = withoutCounts(s);
+      const digits = (t: string) => t.replace(/\D/g, "");
+      expect(digits(kept)).toBe(digits(rest));
+    }
+  });
   it("withoutCounts rewrites nothing but the count clauses", () => {
     expect(withoutCounts("Cover is 3.1x.\nCritical Issues: 1.\nCommittee Use: Blocked.")).toBe(
       "Cover is 3.1x.\nCommittee Use: Blocked.",
