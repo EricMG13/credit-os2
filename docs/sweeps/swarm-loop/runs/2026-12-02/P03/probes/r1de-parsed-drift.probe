@@ -1,0 +1,6 @@
+"""The refused-root issue text must agree across sibling `_parsed` copies (cp2a, cp2d vs cp2e)."""
+import sys
+from deploy_workflow.owners import cp2a, cp2d, cp2e
+out = {n: m._parsed("[1,2]")[1] for n, m in (("cp2a", cp2a), ("cp2d", cp2d), ("cp2e", cp2e))}
+for k, v in out.items(): print(k, v)
+sys.exit(0 if len(set(out.values())) == 1 else 1)

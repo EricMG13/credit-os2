@@ -1,0 +1,10 @@
+"""CP-2A clips the refusal text in its stale-inputs issue (MAX_ISSUE_CHARS); CP-2D (sibling copy) does not."""
+import sys
+from deploy_vii.execution import MAX_ISSUE_CHARS
+from deploy_workflow.owners import cp2a, cp2d
+
+long = "x" * (MAX_ISSUE_CHARS * 3)
+a = cp2a._stale_issues(cp2a.Upstream(bound=(), current=long, cp1=()))[0]
+d = cp2d._stale_issues(cp2d.Upstream(bound=(), current=long, cp1=None, inherited=()))[0]
+print("cp2a len", len(a), "cp2d len", len(d), "limit", MAX_ISSUE_CHARS)
+sys.exit(0 if len(d) <= MAX_ISSUE_CHARS + 1 and len(a) == len(d) else 1)
