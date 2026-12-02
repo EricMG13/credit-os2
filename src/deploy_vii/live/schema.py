@@ -787,23 +787,22 @@ def marked_fields(model: type[BaseModel], document: dict[str, Any]) -> tuple[Mar
 MAX_NESTING = 64
 
 
+# A JSON string, or an unterminated one running to the end of the text (a lone trailing backslash
+# included); the alternation is unambiguous, so matching cannot backtrack catastrophically.
+_JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*(?:"|\\?\Z)', re.DOTALL)
+_BRACKET = re.compile(r"[\[\]{}]")
+
+
 def too_deep(payload: str) -> bool:
     """Whether `payload` nests more than `MAX_NESTING` arrays/objects (brackets in strings
     ignored), counted before any parse so no recursion runs on hostile input."""
     depth = 0
-    in_string = escaped = False
-    for char in payload:
-        if in_string:
-            in_string = not (char == '"' and not escaped)
-            escaped = char == "\\" and not escaped
-        elif char == '"':
-            in_string = True
-            escaped = False
-        elif char in "[{":
+    for bracket in _BRACKET.findall(_JSON_STRING.sub("", payload)):
+        if bracket in "[{":
             depth += 1
             if depth > MAX_NESTING:
                 return True
-        elif char in "]}":
+        else:
             depth -= 1
     return False
 
