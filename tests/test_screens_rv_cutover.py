@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+import threading
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -399,3 +400,217 @@ def test_a_screen_with_a_rating_and_a_tenor_filter_needs_every_input_to_be_known
     fresh = _new_store(tmp_path / "f", other)
     assert screens.evaluate_all(fresh, start, {}, NOW) == 0
     assert _baseline(fresh)["known"] == []  # a run-start rating alone does not make it known
+
+
+# ---- fix round 3: C-S4-P7e (two store-wide records; A1 for a feed-less baseline)
+def _marks(store: Store) -> Any:
+    return store.evaluation_inputs()[1]
+
+
+def _forget_marks(folder: Path) -> None:
+    with closing(sqlite3.connect(folder / "screens.db")) as db, db:
+        db.execute("DELETE FROM market_cut_over")
+        db.execute("DELETE FROM market_matched")
+
+
+def _strip(folder: Path, keep: tuple[str, ...] = ()) -> None:
+    with closing(sqlite3.connect(folder / "screens.db")) as db, db:
+        for sid, state in db.execute("SELECT screen_id, state FROM baselines").fetchall():
+            old = {k: v for k, v in json.loads(state).items() if k != "feed" or k in keep}
+            db.execute("UPDATE baselines SET state = ? WHERE screen_id = ?", (json.dumps(old), sid))
+
+
+def _add(store: Store, screen: dict[str, Any], name: str) -> str:
+    record = {**screen, "name": name, "view": "grid", "columns": ["a"], "sort": None, "shared": False}
+    return str(store.create(1, admin=False, record=record, now=NOW)["id"])
+
+
+def _rename(store: Store, name: str) -> None:
+    (item,) = store.to_evaluate()
+    keep = ("periodGroup", "filters", "notify")
+    record = {k: item["screen"][k] for k in keep}
+    record |= {"name": name, "view": "grid", "columns": ["a"], "sort": None, "shared": False}
+    store.update(1, admin=False, screen_id=item["screen"]["id"], record=record, now=NOW)
+
+
+def _pass(store: Store, reply: dict[str, Any]) -> int:
+    return screens.evaluate_all(store, reply, {}, NOW)
+
+
+def test_a_rename_does_not_rearm_an_issuers_silent_first_read(tmp_path: Path) -> None:
+    store = _new_store(tmp_path, _screen(rating=BB_SCREEN))
+    b_out = {"a": "BB", "b": "B"}
+    assert _pass(store, _read(["a", "b"], ["a", "b"], b_out)) == 0
+    assert _pass(store, _read(["a", "b"], ["a"], b_out)) == 0
+    _rename(store, "S renamed")
+    assert _pass(store, _read(["a", "b"], ["a"], b_out)) == 0
+    assert _pass(store, _read(["a", "b"], ["a", "b"], {"a": "BB", "b": "BB"})) == 1
+    assert _told(store) == ["B entered S renamed"]
+
+
+def test_an_issuer_first_published_after_the_cut_over_enters_a_screen_created_later(
+    tmp_path: Path,
+) -> None:
+    store = _new_store(tmp_path, _screen(rating=BB_SCREEN))
+    rated = {"a": "BB", "p": "BB"}
+    assert _pass(store, _read(["a"], ["a"], rated)) == 0
+    _add(store, _screen(rating=BB_SCREEN), "T")
+    assert _pass(store, _read(["a", "p"], ["a"], rated)) == 0
+    assert _pass(store, _read(["a", "p"], ["a", "p"], rated)) == 2
+    assert _told(store) == ["P entered S", "P entered T"]
+
+
+def test_a_screen_created_after_the_cut_over_gives_a_cut_over_issuer_its_silent_first_read(
+    tmp_path: Path,
+) -> None:
+    store = _new_store(tmp_path, _screen(rating=BB_SCREEN))
+    rated = {"a": "BB", "p": "BB"}
+    assert _pass(store, _read(["a", "p"], ["a"], rated)) == 0
+    _add(store, _screen(rating=BB_SCREEN), "T")
+    assert _pass(store, _read(["a", "p"], ["a"], rated)) == 0
+    assert _pass(store, _read(["a", "p"], ["a", "p"], rated)) == 0
+    assert _told(store) == []
+    assert [i["baseline"]["members"] for i in store.to_evaluate()] == [["a", "p"], ["a", "p"]]
+
+
+@pytest.mark.parametrize("round_", range(8))
+def test_two_screens_in_one_pass_both_take_an_issuers_first_matched_read_silently(
+    tmp_path: Path, round_: int
+) -> None:
+    store = _new_store(tmp_path, _screen(rating=BB_SCREEN))
+    _add(store, _screen(rating=BB_SCREEN), "T")
+    both = {"a": "BB", "b": "BB"}
+    assert _pass(store, _read(["a", "b"], ["a"], both)) == 0
+    assert _pass(store, _read(["a", "b"], ["a", "b"], both)) == 0
+    assert _told(store) == []
+    assert _marks(store).matched == {"a", "b"}
+    assert _pass(store, _read(["a", "b"], ["a", "b"], {"a": "BB", "b": "B"})) == 2
+    assert _told(store) == ["B left S", "B left T"]
+
+
+@pytest.mark.parametrize("shape", ["flat file", "fix round 1", "fix round 2"])
+def test_an_upgraded_store_takes_its_cut_over_at_its_first_market_read(
+    tmp_path: Path, shape: str
+) -> None:
+    store = _new_store(tmp_path, _screen(rating=BB_SCREEN))
+    rated = {"a": "BB", "b": "BB", "c": "BB"}
+    _pass(store, _read(["a", "b", "c"], ["a"], rated))
+    with closing(sqlite3.connect(tmp_path / "screens.db")) as db, db:
+        for sid, state in db.execute("SELECT screen_id, state FROM baselines").fetchall():
+            old = json.loads(state)
+            if shape == "flat file":
+                old = {k: v for k, v in old.items() if k != "feed"}
+            else:
+                old["known"] = ["a"]
+                if shape == "fix round 2":
+                    old["pending"] = ["c"]
+            db.execute("UPDATE baselines SET state = ? WHERE screen_id = ?", (json.dumps(old), sid))
+    _forget_marks(tmp_path)
+    assert _pass(store, _read(["a", "b", "c"], ["a", "b"], rated)) == 0
+    assert _marks(store).pending == {"a", "b", "c"}
+    assert _marks(store).matched == {"a", "b"}
+    assert _baseline(store)["members"] == ["a", "b"]
+    assert "known" not in _baseline(store) and "pending" not in _baseline(store)
+    assert _pass(store, _read(["a", "b", "c"], ["a", "b", "c"], rated)) == 0  # c: silent
+    assert _pass(store, _read(["a", "b", "c"], ["a", "b", "c"], {**rated, "b": "B"})) == 1
+    assert _told(store) == ["B left S"]
+
+
+def test_a_store_written_before_the_market_marks_keeps_its_rows(tmp_path: Path) -> None:
+    store = _new_store(tmp_path, _screen(rating=BB_SCREEN))
+    _pass(store, _read(["a"], ["a"], {"a": "BB"}))
+    with closing(sqlite3.connect(tmp_path / "screens.db")) as db, db:
+        db.execute("DROP TABLE market_cut_over")
+        db.execute("DROP TABLE market_matched")
+    before = store.to_evaluate()
+    items, marks = Store(tmp_path).evaluation_inputs()
+    assert items == before
+    assert marks.pending is None and marks.matched == frozenset()
+
+
+def test_a_failed_write_records_no_mark_and_the_next_pass_decides_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = _new_store(tmp_path, _screen(rating=BB_SCREEN))
+    assert _pass(store, _read(["a", "b"], ["a"], {"a": "BB", "b": "B"})) == 0
+
+    def full(*_: Any) -> None:
+        raise sqlite3.OperationalError("disk full")
+
+    monkeypatch.setattr(Store, "_trim", staticmethod(full))  # raises inside the write
+    b_first = _read(["a", "b"], ["a", "b"], {"a": "BB", "b": "B"})
+    stored, failed = screens._evaluate_pass(store, b_first, {}, NOW, False, {})
+    assert (stored, failed) == (0, True)
+    assert _marks(store).matched == {"a"}
+    monkeypatch.undo()
+    assert _pass(store, b_first) == 0  # b's first matched read, decided again: silent
+    assert _marks(store).matched == {"a", "b"}
+    assert _pass(store, _read(["a", "b"], ["a", "b"], {"a": "BB", "b": "BB"})) == 1
+    assert _told(store) == ["B entered S"]
+
+
+def test_a_screen_whose_cut_over_write_failed_still_takes_its_reset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = _new_store(tmp_path, _screen(rating=BB_SCREEN))
+    t = _add(store, _screen(rating=BB_SCREEN), "T")
+    out = {"a": "B", "b": "B"}
+    _pass(store, _read(["a", "b"], ["a", "b"], out))
+    _strip(tmp_path)
+    _forget_marks(tmp_path)
+    real = store.record_evaluation
+
+    def record(screen_id: str, *args: Any, **kwargs: Any) -> bool:
+        if screen_id == t:
+            raise sqlite3.OperationalError("disk full")
+        return real(screen_id, *args, **kwargs)
+
+    monkeypatch.setattr(store, "record_evaluation", record)
+    both = _read(["a", "b"], ["a", "b"], {"a": "BB", "b": "BB"})
+    assert _pass(store, both) == 0
+    monkeypatch.undo()
+    assert _marks(store).matched == {"a", "b"}
+    assert _pass(store, both) == 0  # T's baseline is still the flat file's: its reset
+    assert _told(store) == []
+    assert [i["baseline"]["members"] for i in store.to_evaluate()] == [["a", "b"], ["a", "b"]]
+
+
+@pytest.mark.parametrize("round_", range(10))
+def test_two_evaluators_write_the_cut_over_once_and_the_screen_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, round_: int
+) -> None:
+    one = _new_store(tmp_path, _screen(rating=BB_SCREEN))
+    _pass(one, _read(["a", "b"], ["a"], {"a": "BB", "b": "BB"}))
+    _strip(tmp_path)
+    _forget_marks(tmp_path)
+    two = Store(tmp_path)
+    gate = threading.Barrier(2, timeout=5)
+    real = screens.evaluate
+
+    def gated(*args: Any) -> Any:
+        found = real(*args)
+        gate.wait()
+        return found
+
+    monkeypatch.setattr(screens, "evaluate", gated)
+    reply = _read(["a", "b"], ["a", "b"], {"a": "BB", "b": "B"})  # b's first read: out
+    out: dict[str, int] = {}
+    threads = [
+        threading.Thread(target=lambda n=n, s=s: out.__setitem__(n, _pass(s, reply)))
+        for n, s in (("one", one), ("two", two))
+    ]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join(10)
+    monkeypatch.undo()
+    assert out == {"one": 0, "two": 0}
+    with closing(sqlite3.connect(tmp_path / "screens.db")) as db:
+        assert db.execute("SELECT COUNT(*) FROM market_cut_over").fetchone()[0] == 1
+    assert _marks(one).pending == {"a", "b"}
+    assert _marks(one).matched == {"a", "b"}
+    assert _told(one) == []
+    assert _baseline(one)["members"] == ["a"]
+    assert _pass(two, reply) == 0 and _pass(one, reply) == 0  # nothing new: no second note
+    assert _pass(one, _read(["a", "b"], ["a", "b"], {"a": "BB", "b": "BB"})) == 1
+    assert _told(one) == ["B entered S"]
