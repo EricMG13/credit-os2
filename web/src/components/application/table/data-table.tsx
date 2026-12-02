@@ -21,6 +21,7 @@ export interface DataTableColumn<Row> {
   cell: (row: Row) => ReactNode;
 }
 
+/** Frozen §1.9.8 contract type; consumers land with S3/S5. @public */
 export interface DataTableSort {
   column: string;
   direction: "ascending" | "descending";

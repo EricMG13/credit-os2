@@ -2,6 +2,7 @@ import { Maximize01, Minimize01 } from "@untitledui/icons";
 import { type ReactElement, type ReactNode, useState } from "react";
 import { cx } from "@/utils/cx";
 
+/** Frozen §1.9.8 contract type; consumers land with S3/S5. @public */
 export type BentoSize = "metric" | "list" | "chart" | "table" | "prose";
 
 export interface BentoProps {
