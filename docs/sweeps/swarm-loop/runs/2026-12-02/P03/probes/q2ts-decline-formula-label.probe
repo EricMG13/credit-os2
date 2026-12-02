@@ -1,0 +1,73 @@
+"""q2ts: cp2a.DECLINE_FORMULA strings are asserted by no importer test.
+
+Mutation-survival probe (a missing-test finding, not a product defect). Each mutation is applied to a
+temp copy of the owned module `deploy_workflow.owners.cp2a`, installed under its real name in a child process, and the
+section's importer tests (tests/test_cp4c_page_unit.py, tests/test_owner_display_precision.py, tests/test_downside_follows_forward_model.py) run against it. A mutant whose behaviour differs from the
+original on the oracle input (ORACLE below) yet leaves those tests green SURVIVES. Exit 1 while any
+survives; exit 0 once the tests kill them all. Offline, deterministic, a few seconds.
+ORACLE: docs/sweeps/swarm-loop/runs/2026-12-02/P03/features.csv F15 (decline per kind follows the formula); cp-2a-downside-pathway SKILL.md
+"""
+
+import importlib.util
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+MODULE = "deploy_workflow.owners.cp2a"
+SOURCE = pathlib.Path("src") / (MODULE.replace(".", "/") + ".py")
+TESTS = ['tests/test_cp4c_page_unit.py', 'tests/test_owner_display_precision.py', 'tests/test_downside_follows_forward_model.py']
+MUTATIONS = [('coverage formula drops the level', '"(EBITDA - level x cash interest) / EBITDA"', '"(EBITDA - cash interest) / EBITDA"'), ('total-leverage formula says net debt', '"(level x EBITDA - total debt) / (level x EBITDA)"', '"(level x EBITDA - net debt) / (level x EBITDA)"'), ('fcf formula drops EBITDA', '"Free cash flow / EBITDA"', '"Free cash flow"')]
+
+CHILD = """
+import importlib.util, sys, pytest
+name, path, tests = sys.argv[1], sys.argv[2], sys.argv[3:]
+spec = importlib.util.spec_from_file_location(name, path)
+mod = importlib.util.module_from_spec(spec)
+sys.modules[name] = mod
+spec.loader.exec_module(mod)
+pkg, _, leaf = name.rpartition(".")
+setattr(sys.modules[pkg] if pkg in sys.modules else __import__(pkg, fromlist=["x"]), leaf, mod)
+sys.exit(pytest.main(["-q", "-p", "no:cacheprovider", *tests]))
+"""
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+EXPECT = {
+    "fcf": "Free cash flow / EBITDA",
+    "coverage": "(EBITDA - level x cash interest) / EBITDA",
+    "total_leverage": "(level x EBITDA - total debt) / (level x EBITDA)",
+    "net_leverage": "(level x EBITDA - net debt) / (level x EBITDA)",
+}
+
+
+def behaviour_differs(mutant):
+    return dict(mutant.DECLINE_FORMULA) != EXPECT
+
+original = SOURCE.read_text()
+survivors = []
+with tempfile.TemporaryDirectory() as tmp:
+    for label, old, new in MUTATIONS:
+        assert original.count(old) == 1, (label, original.count(old))
+        path = pathlib.Path(tmp) / "mutant.py"
+        path.write_text(original.replace(old, new))
+        mutant = load("q2ts_mutant", path)
+        sys.modules.pop("q2ts_mutant", None)
+        differs = behaviour_differs(mutant)
+        run = subprocess.run(
+            [sys.executable, "-c", CHILD, MODULE, str(path), *TESTS], capture_output=True, text=True
+        )
+        tail = run.stdout.strip().splitlines()[-1] if run.stdout.strip() else run.stderr[-200:]
+        status = "SURVIVED" if run.returncode == 0 else "killed"
+        print(f"{label}: behaviour differs from oracle={differs}; importer tests: {tail} -> {status}")
+        if run.returncode == 0 and differs:
+            survivors.append(label)
+print("surviving oracle-backed mutants:", survivors)
+sys.exit(1 if survivors else 0)

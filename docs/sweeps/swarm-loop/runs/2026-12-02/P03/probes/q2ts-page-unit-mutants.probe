@@ -1,0 +1,80 @@
+"""q2ts: page_unit.page_unit_issue: negation, dollar-family, yen and ambiguous-code rules are asserted by no importer test.
+
+Mutation-survival probe (a missing-test finding, not a product defect). Each mutation is applied to a
+temp copy of the owned module `deploy_workflow.owners.page_unit`, installed under its real name in a child process, and the
+section's importer tests (tests/test_cp4c_page_unit.py, tests/test_owner_display_precision.py, tests/test_downside_follows_forward_model.py) run against it. A mutant whose behaviour differs from the
+original on the oracle input (ORACLE below) yet leaves those tests green SURVIVES. Exit 1 while any
+survives; exit 0 once the tests kill them all. Offline, deterministic, a few seconds.
+ORACLE: docs/sweeps/swarm-loop/runs/2026-12-02/P03/features.csv F07/F08 (a negated clause states nothing; S$ is SGD; yen is JPY or CNY; 'ALL amounts in millions' is no currency)
+"""
+
+import importlib.util
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+MODULE = "deploy_workflow.owners.page_unit"
+SOURCE = pathlib.Path("src") / (MODULE.replace(".", "/") + ".py")
+TESTS = ['tests/test_cp4c_page_unit.py', 'tests/test_owner_display_precision.py', 'tests/test_downside_follows_forward_model.py']
+MUTATIONS = [('negation lookbehind removed', '(?<!(?i:not) )', ''), ('S$ named USD', '"s$": ("SGD",),', '"s$": ("USD",),'), ('yen sign names JPY only', '"¥": ("JPY", "CNY"),', '"¥": ("JPY",),'), ('ambiguous-code guard emptied', '_AMBIGUOUS_CODES = frozenset({"ALL", "AMD", "TOP", "CUP", "BOB", "SOS", "BAM"})', '_AMBIGUOUS_CODES = frozenset()')]
+
+CHILD = """
+import importlib.util, sys, pytest
+name, path, tests = sys.argv[1], sys.argv[2], sys.argv[3:]
+spec = importlib.util.spec_from_file_location(name, path)
+mod = importlib.util.module_from_spec(spec)
+sys.modules[name] = mod
+spec.loader.exec_module(mod)
+pkg, _, leaf = name.rpartition(".")
+setattr(sys.modules[pkg] if pkg in sys.modules else __import__(pkg, fromlist=["x"]), leaf, mod)
+sys.exit(pytest.main(["-q", "-p", "no:cacheprovider", *tests]))
+"""
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+CASES = [  # (page text, run currency, expected issue is None?)
+    ("Statement of cash flows\nAmounts not in thousands; USD; amounts in millions", "USD", True),
+    ("Statement\nS$ millions", "USD", False),
+    ("Statement\n¥ millions", "CNY", True),
+    ("Statement\nALL amounts in millions", "USD", True),
+]
+
+
+def behaviour_differs(mutant):
+    orig = load("q2ts_orig", SOURCE)
+    sys.modules.pop("q2ts_orig", None)
+    for text, cur, ok in CASES:  # the original must meet the oracle on every case
+        assert (orig.page_unit_issue(text, "p:1", cur) is None) == ok, text
+    return any(
+        orig.page_unit_issue(text, "p:1", cur) != mutant.page_unit_issue(text, "p:1", cur)
+        for text, cur, _ in CASES
+    )
+
+original = SOURCE.read_text()
+survivors = []
+with tempfile.TemporaryDirectory() as tmp:
+    for label, old, new in MUTATIONS:
+        assert original.count(old) == 1, (label, original.count(old))
+        path = pathlib.Path(tmp) / "mutant.py"
+        path.write_text(original.replace(old, new))
+        mutant = load("q2ts_mutant", path)
+        sys.modules.pop("q2ts_mutant", None)
+        differs = behaviour_differs(mutant)
+        run = subprocess.run(
+            [sys.executable, "-c", CHILD, MODULE, str(path), *TESTS], capture_output=True, text=True
+        )
+        tail = run.stdout.strip().splitlines()[-1] if run.stdout.strip() else run.stderr[-200:]
+        status = "SURVIVED" if run.returncode == 0 else "killed"
+        print(f"{label}: behaviour differs from oracle={differs}; importer tests: {tail} -> {status}")
+        if run.returncode == 0 and differs:
+            survivors.append(label)
+print("surviving oracle-backed mutants:", survivors)
+sys.exit(1 if survivors else 0)

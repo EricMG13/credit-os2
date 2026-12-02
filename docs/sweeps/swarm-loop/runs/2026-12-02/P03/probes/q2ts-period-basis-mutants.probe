@@ -1,0 +1,129 @@
+"""q2ts: period_basis.period_basis/run_basis/currency_basis refusals and labels are exercised by no importer test (only DEFAULT_BASIS is read).
+
+Mutation-survival probe (a missing-test finding, not a product defect). Each mutation is applied to a
+temp copy of the owned module `deploy_workflow.owners.period_basis`, installed under its real name in a child process, and the
+section's importer tests (tests/test_cp4c_page_unit.py, tests/test_owner_display_precision.py, tests/test_downside_follows_forward_model.py) run against it. A mutant whose behaviour differs from the
+original on the oracle input (ORACLE below) yet leaves those tests green SURVIVES. Exit 1 while any
+survives; exit 0 once the tests kill them all. Offline, deterministic, a few seconds.
+ORACLE: docs/sweeps/swarm-loop/runs/2026-12-02/P03/features.csv F09-F12; docs/rulings/2026-11-16-reporting-currency-from-sources.md (currency and period read from CP-1 T4.14, a mismatch refuses)
+"""
+
+import importlib.util
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+MODULE = "deploy_workflow.owners.period_basis"
+SOURCE = pathlib.Path("src") / (MODULE.replace(".", "/") + ".py")
+TESTS = ['tests/test_cp4c_page_unit.py', 'tests/test_owner_display_precision.py', 'tests/test_downside_follows_forward_model.py']
+MUTATIONS = [('Q4 may start at the year start', 'if not start < q4_start:', 'if False:'), ('any year length accepted (300..400 days)', 'if not 364 <= days <= 371:', 'if not 300 <= days <= 400:'), ('unit other than MILLIONS accepted', 'fact.text != "MILLIONS"', 'False'), ('a second reported currency accepted', 'if reported != {wanted}:', 'if wanted not in reported:'), ('Q4 end may differ from year end', 'if q4_end != end:', 'if False:'), ('blank base accepted for a non-USD run', 'if context.run.reporting_currency != DEFAULT_CURRENCY.currency:', 'if False:'), ('USD money unit not US$ m', '"US$ m" if code == "USD" else f"{code} m"', 'f"{code} m"'), ('forecast years start at the base year', 'years=(year + 1, year + 2, year + 3)', 'years=(year, year + 1, year + 2)'), ('duplicate period_id accepted', 'if identity.text in register:', 'if False:'), ('LTM tag not zero padded', 'tag = f"LTM Q4 {year % 100:02d}"', 'tag = f"LTM Q4 {year % 100}"')]
+
+CHILD = """
+import importlib.util, sys, pytest
+name, path, tests = sys.argv[1], sys.argv[2], sys.argv[3:]
+spec = importlib.util.spec_from_file_location(name, path)
+mod = importlib.util.module_from_spec(spec)
+sys.modules[name] = mod
+spec.loader.exec_module(mod)
+pkg, _, leaf = name.rpartition(".")
+setattr(sys.modules[pkg] if pkg in sys.modules else __import__(pkg, fromlist=["x"]), leaf, mod)
+sys.exit(pytest.main(["-q", "-p", "no:cacheprovider", *tests]))
+"""
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+from datetime import date
+from types import SimpleNamespace
+
+from deploy_vii.contracts import Fact
+
+REFUSE = "refused"
+
+
+def _facts(pid, ptype, quarter, year, start, end, cur="USD", unit="MILLIONS"):
+    fields = {
+        "period_id": pid, "period_type": ptype, "fiscal_year": f"FY{year}",
+        "start_date": start, "end_date": end, "currency": cur, "unit": unit,
+    }
+    if quarter:
+        fields["fiscal_quarter"] = quarter
+    return [
+        Fact(fact_id=f"{pid}-{k}", label=k, table_id="T4.14", row_id=pid, field=k, text=v)
+        for k, v in fields.items()
+    ]
+
+
+def _register(fy_end="2025-12-31", fy_start="2025-01-01", q4_start="2025-10-01", q4_end="2025-12-31",
+              unit="MILLIONS", extra_currency=None, dup=False):
+    rows = _facts("fy-2025", "FY", None, 2025, fy_start, fy_end, unit=unit)
+    rows += _facts("q4-2025", "QUARTER", "Q4", 2025, q4_start, q4_end, unit=unit)
+    if extra_currency:
+        rows += _facts("fy-2024", "FY", None, 2024, "2024-01-01", "2024-12-31", cur=extra_currency)
+    if dup:
+        rows += _facts("fy-2025", "FY", None, 2025, fy_start, fy_end)[:0]
+        rows += [Fact(fact_id="dup", label="p", table_id="T4.14", row_id="dupe", field="period_id", text="fy-2025")]
+    return rows
+
+
+def _ctx(period="fy-2025", cur="USD"):
+    return SimpleNamespace(run=SimpleNamespace(current_period=period, reporting_currency=cur))
+
+
+# (label, function name, context, register) each must be REFUSED per the ruling, or give the labels
+CASES = [
+    ("q4 starts at the year start", "period_basis", _ctx(), _register(q4_start="2025-01-01")),
+    ("year of 300 days", "period_basis", _ctx(), _register(fy_start="2025-03-07", q4_start="2025-10-01")),
+    ("unit THOUSANDS", "period_basis", _ctx(), _register(unit="THOUSANDS")),
+    ("another currency in the register", "currency_basis", _ctx(), _register(extra_currency="EUR")),
+    ("q4 ends before year end", "period_basis", _ctx(), _register(q4_end="2025-11-30")),
+    ("blank base, EUR run", "run_basis", _ctx(period="", cur="EUR"), []),
+    ("duplicate period_id", "period_basis", _ctx(), _register(dup=True)),
+    ("good USD register", "period_basis", _ctx(), _register()),
+]
+
+
+def _outcome(module, fn, ctx, facts):
+    try:
+        got = getattr(module, fn)(ctx, facts)
+    except module.PeriodRefused:
+        return REFUSE
+    return (got.money_unit, getattr(got, "years", None), getattr(got, "ltm_tag", None))
+
+
+def behaviour_differs(mutant):
+    orig = load("q2ts_orig", SOURCE)
+    sys.modules.pop("q2ts_orig", None)
+    for label, fn, ctx, facts in CASES:
+        expected_refuse = label != "good USD register"
+        assert (_outcome(orig, fn, ctx, facts) == REFUSE) == expected_refuse, label
+    assert _outcome(orig, "period_basis", _ctx(), _register()) == ("US$ m", (2026, 2027, 2028), "LTM Q4 25")
+    return any(_outcome(orig, *c[1:]) != _outcome(mutant, *c[1:]) for c in CASES)
+
+original = SOURCE.read_text()
+survivors = []
+with tempfile.TemporaryDirectory() as tmp:
+    for label, old, new in MUTATIONS:
+        assert original.count(old) == 1, (label, original.count(old))
+        path = pathlib.Path(tmp) / "mutant.py"
+        path.write_text(original.replace(old, new))
+        mutant = load("q2ts_mutant", path)
+        sys.modules.pop("q2ts_mutant", None)
+        differs = behaviour_differs(mutant)
+        run = subprocess.run(
+            [sys.executable, "-c", CHILD, MODULE, str(path), *TESTS], capture_output=True, text=True
+        )
+        tail = run.stdout.strip().splitlines()[-1] if run.stdout.strip() else run.stderr[-200:]
+        status = "SURVIVED" if run.returncode == 0 else "killed"
+        print(f"{label}: behaviour differs from oracle={differs}; importer tests: {tail} -> {status}")
+        if run.returncode == 0 and differs:
+            survivors.append(label)
+print("surviving oracle-backed mutants:", survivors)
+sys.exit(1 if survivors else 0)
