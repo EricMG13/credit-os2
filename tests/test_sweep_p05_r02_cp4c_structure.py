@@ -1,13 +1,19 @@
 """Pin and structure tests of the cp4c T4E.5 / T4E.7 / T4E.9 composers (P05 R02, refactoring).
 
-Oracle: no documented oracle covers these cells, so the expected literals are a characterisation of the
-pre-refactor output, each figure hand-derived from the fixture inputs (waterfall arithmetic, comments
+Oracle: no documented oracle covers these cells, so the expected literals are a characterisation
+of the
+pre-refactor output, each figure hand-derived from the fixture inputs (waterfall arithmetic,
+comments
 below). Fixture: claims c01 = 500 (CP-1 total debt, secured), c02 = 60 (trade payables, closing
 balance); total claims 560. Valuations (EBITDA x multiple): v01 base FY2026 120 x 6 = 720, v02 down
 FY2026 90 x 5 = 450, v03 down FY2027 95 x 2 = 190 (the stress case). All amounts are USD MILLIONS.
 """
 
+import ast
 import hashlib
+import re
+import subprocess
+import sys
 from datetime import date
 from decimal import Decimal as D
 from pathlib import Path
@@ -121,8 +127,10 @@ def _inputs(missing_v02):
         ),
     )
     page = (
-        "NORTHBRIDGE SYNTHETIC GROUP\nUSD; amounts in millions; unaudited.\nCONSOLIDATED BALANCE SHEET\n"
-        f"Period end  Opening 2024-12-31  {B.bs_column}\nTrade payables  17  60\nTerm loan  400  500"
+        "NORTHBRIDGE SYNTHETIC GROUP\nUSD; amounts in millions; unaudited.\n"
+        "CONSOLIDATED BALANCE SHEET\n"
+        f"Period end  Opening 2024-12-31  {B.bs_column}\n"
+        "Trade payables  17  60\nTerm loan  400  500"
     )
     src = Source(
         source_id="financial",
@@ -232,7 +240,7 @@ def _inputs(missing_v02):
 
 
 def _cells(result):
-    """(fact_id, amount, text, unit, period, status, limitation, currency) of the T4E.5/7/9 cells."""
+    """(fact_id, amount, text, unit, period, status, limitation, currency) of the T4E cells."""
     return [
         (
             f.fact_id,
@@ -254,14 +262,20 @@ def _digest(result):
 
 
 # Scenario A, all three valuations settled.
-# T4E.5 recovery: v01 720 covers 560 -> 1 and 1; v02 450: c01 450/500 = 0.9, c02 0; v03 190: c01 190/500 = 0.38, c02 0.
-# vs_first_pp = (recovery - v01 recovery) x 100: v02 c01 (0.9-1)x100 = -10, c02 -100; v03 c01 (0.38-1)x100 = -62, c02 -100.
-# The v01 rows are the base, not_applicable, with the gap period the LTM period (the module's quirk); the equity
+# T4E.5 recovery: v01 720 covers 560 -> 1 and 1; v02 450: c01 450/500 = 0.9, c02 0; v03 190: c01
+# 190/500 = 0.38, c02 0.
+# vs_first_pp = (recovery - v01 recovery) x 100: v02 c01 (0.9-1)x100 = -10, c02 -100; v03 c01
+# (0.38-1)x100 = -62, c02 -100.
+# The v01 rows are the base, not_applicable, with the gap period the LTM period (the module's
+# quirk); the equity
 # rows have no claim amount, so no recovery.
-# T4E.7 ev_cover = EV / total claims: 720/560 = 9/7 = 1.285714...; 450/560 = 0.8035714...; 190/560 = 0.3392857...
-# break_multiple = claims through the fulcrum rank / EBITDA: v02 500/90 = 5.5555...; v03 500/95 = 5.2631578...;
+# T4E.7 ev_cover = EV / total claims: 720/560 = 9/7 = 1.285714...; 450/560 = 0.8035714...; 190/560
+# = 0.3392857...
+# break_multiple = claims through the fulcrum rank / EBITDA: v02 500/90 = 5.5555...; v03 500/95 =
+# 5.2631578...;
 # v01 breaks at equity, so not applicable.
-# T4E.9: ev 720/450/190, total claims 560, creditor distributions 560/450/190, residual to equity 160/0/0,
+# T4E.9: ev 720/450/190, total claims 560, creditor distributions 560/450/190, residual to equity
+# 160/0/0,
 # balance = ev - distributions - residual = 0 each.
 EXPECTED_A = [
     (
@@ -674,8 +688,10 @@ EXPECTED_A = [
     ),
 ]
 
-# Scenario B: the down FY2026 EBITDA is missing, so v02 has no EV: every v02 figure is missing with that
-# reason (never 0), its total claims stay 560, the v01 base still gives not_applicable, and v03 is as in A.
+# Scenario B: the down FY2026 EBITDA is missing, so v02 has no EV: every v02 figure is missing
+# with that
+# reason (never 0), its total claims stay 560, the v01 base still gives not_applicable, and v03 is
+# as in A.
 EXPECTED_B = [
     (
         "T4E.5.v01c01.recovery",
@@ -1142,3 +1158,39 @@ def test_missing_is_distinct_from_zero():
     assert a["T4E.5.v02c02.recovery"][1] == "0" and a["T4E.5.v02c02.recovery"][5] == "known"
     assert b["T4E.5.v02c02.recovery"][1] is None and b["T4E.5.v02c02.recovery"][5] == "missing"
     assert b["T4E.5.v02c02.vs_first_pp"][4] == B.ltm_period  # the gap carries the LTM period
+
+
+_FUNCS = ("_fulcrum_and_totals", "_allocation", "_t4e7_row", "_t4e9_row", "_vs_first")
+
+
+def test_composers_pass_complexity_rules():
+    tree = ast.parse(_SRC.read_text())
+    lines = {
+        n.name: n.lineno
+        for n in ast.walk(tree)
+        if isinstance(n, ast.FunctionDef) and n.name in _FUNCS
+    }
+    assert set(lines) == set(_FUNCS), f"missing functions: {set(_FUNCS) - set(lines)}"
+    out = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "ruff",
+            "check",
+            "--config",
+            "tools/ruff-gate.toml",
+            "--output-format",
+            "concise",
+            str(_SRC),
+        ],
+        capture_output=True,
+        text=True,
+        cwd=_ROOT,
+        check=False,
+    ).stdout
+    bad = []
+    for line in out.splitlines():
+        m = re.match(r".+?:(\d+):\d+: (PLR09\d\d|C901) ", line)
+        if m and int(m.group(1)) in lines.values():
+            bad.append(line)
+    assert not bad, bad
