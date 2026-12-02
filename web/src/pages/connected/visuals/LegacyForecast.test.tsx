@@ -529,6 +529,18 @@ it("keeps the periods only the longer case publishes, the shorter case not publi
   expect(cases.notice).toBeNull();
 });
 
+it("C-P3 draws a negative chart end label with the en dash and its table cell in brackets", () => {
+  const { cashflow } = casesModel(
+    ["FY2026E", "FY2027E"].map((label) => ({ label, group: "Base case" })),
+    ["10", "-1160"].map(valueCell),
+  );
+  const grid = gridOf(cashflow);
+  if (!grid) throw new Error("Unreadable fixture");
+  const [base] = cashProxyCases(grid, null, forecastCaseNames(cashflow)).series;
+  expect(base?.labels).toEqual([null, "–1,160"]);
+  expect(base?.cells).toEqual(["10", "(1,160)"]);
+});
+
 function sameLabelModel() {
   return casesModel(
     ["Base case", "Upside", "Upside case"].flatMap((group) => [

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { publishedTables, rangeTicks, ticks } from "./visualData";
+import { publishedTables, rangeTicks, signedTicks, ticks } from "./visualData";
 
 const values = (series: number[], zero: boolean) => ticks(series, zero).map((t) => t.value);
 const labels = (series: number[], zero: boolean) => ticks(series, zero).map((t) => t.label);
@@ -95,4 +95,12 @@ it("labels range ticks without binary float noise and keeps the value", () => {
 
 it("draws a negative range tick with the display minus (C-P3)", () => {
   expect(rangeTicks([-4, 2]).map((tick) => tick.label)).toEqual(["–4", "–1", "2"]);
+});
+
+it("C-P3 draws a negative signed tick with the en dash, never a hyphen", () => {
+  const axis = signedTicks([-2500, 1000], false);
+  const negatives = axis.filter((tick) => tick.value < 0);
+  expect(negatives.length).toBeGreaterThan(0);
+  for (const tick of negatives) expect(tick.label).toMatch(/^–\d{1,3}(,\d{3})*$/);
+  expect(axis.find((tick) => tick.value === 0)?.label).toBe("0");
 });

@@ -47,7 +47,7 @@ it("gives a year between two stated years a slot with no row, named as the first
   expect(read(["FY 2028", "FY 2026"])).toEqual({
     dated: [
       ["FY 2026", "101"],
-      ["FY27", null], // C-P3: a year with no row is drawn by periodLabel
+      ["FY 2027", null],
       ["FY 2028", "100"],
     ],
     undated: [],
