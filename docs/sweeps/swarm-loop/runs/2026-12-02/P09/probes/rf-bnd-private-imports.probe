@@ -1,0 +1,22 @@
+"""Counts private-name imports (from x import _name) in the 11 owned delivery files and the
+function-level imports that hide a cycle-free edge. Exits 1 while any private import remains."""
+
+import ast
+import pathlib
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[7] / "src" / "deploy_workflow"
+OWNED = (
+    "changes changes_check changes_publication credit_os_catalogue credit_os_chips "
+    "handoff_delivery library_index markdown_delivery model_handoff_delivery reader_summary "
+    "update_library"
+).split()
+found = []
+for name in OWNED:
+    for node in ast.walk(ast.parse((ROOT / f"{name}.py").read_text())):
+        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith(("deploy_vii", "deploy_workflow")):
+            found += [(name, node.lineno, node.module, a.name) for a in node.names if a.name.startswith("_") and not a.name.startswith("__")]
+for f in found:
+    print("private import:", *f)
+print(f"actual {len(found)} private-name imports; expected 0 (cross-module access through a public name)")
+sys.exit(1 if found else 0)
