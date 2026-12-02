@@ -11,12 +11,14 @@ import { forecastTraceContext, RecordedForecastAssumptions } from "./ForecastRec
 
 type View = ReturnType<typeof buildReportView>;
 const caseButton = (name: string | RegExp) =>
+  // G-10: case chips are radios (ToggleChips), not Segmented buttons
   within(screen.getByRole("radiogroup", { name: "Case" })).getByRole("radio", { name });
 /** The selected case's cash proxy figure, drawn in the header under the case switch. */
 const caseFigure = () => screen.getByLabelText("Selected case cash proxy");
 /** The read-only figure of one case, with its description, reason and trace: the case is
  * selected with the switch, and the figure names it. */
 const caseItem = (name: string) => {
+  // G-10: case chips are radios (ToggleChips), not Segmented buttons
   const button = within(screen.getByRole("radiogroup", { name: "Case" }))
     .getAllByRole("radio")
     .find((node) => {
@@ -556,6 +558,7 @@ it("shows the retained unavailable downside in the normal forecast case picker",
     </PublishedTraceProvider>,
   );
   fireEvent.click(caseButton(/^Downside shock/));
+  // G-10: case chips are radios (ToggleChips), not Segmented buttons
   expect(caseButton(/^Downside shock/)).toHaveAttribute("aria-checked", "true");
   const downsideLabel = caseItem("Downside shock");
   expect(downsideLabel.textContent).toContain("No downside scenario was computed.");
@@ -639,6 +642,7 @@ it("sorts forecast labels before choosing the default latest case period", () =>
     if (firstCell && secondCell) row.cells.splice(0, 2, secondCell, firstCell);
   }
   render(<Forecast view={view} run={run} />);
+  // G-10: case chips are radios (ToggleChips), not Segmented buttons
   expect(caseButton(/^Base case/)).toHaveAttribute("aria-checked", "true");
   expect(caseItem("Base case").textContent).toContain("FY2027E");
 });
@@ -683,6 +687,7 @@ it.each(["separate grids", "one grid"])(
     expect(caseItem("Upside case · Upside").textContent).toContain("6");
     expect(caseItem("Upside case · second case").textContent).toContain("20");
     fireEvent.click(second);
+    // G-10: case chips are radios (ToggleChips), not Segmented buttons
     expect(second).toHaveAttribute("aria-checked", "true");
     expect(first).toHaveAttribute("aria-checked", "false");
     traceRevenue();
@@ -980,7 +985,8 @@ it("keeps a missing case empty across the assumptions and model, then restores t
   render(<Forecast view={view} run={run} />);
   expect(screen.queryByRole("group", { name: "Assumption cases" })).toBeNull();
   fireEvent.click(caseButton("Upside: not in this run"));
-  expect(screen.getByText("Hatched: not in this run")).toBeInTheDocument();
+  // G-10: the reason is in the chip name (clicked above); no separate "Hatched:" note.
+  expect(screen.queryByText(/^Hatched/)).toBeNull();
   expect(
     within(screen.getByRole("region", { name: "Forecast grid" })).getByText(
       "Upside · not in this run",

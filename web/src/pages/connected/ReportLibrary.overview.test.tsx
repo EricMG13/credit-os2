@@ -298,7 +298,7 @@ it("keeps run navigation available when no comparison was published", async () =
   expect(within(menu).getAllByRole("menuitem", { name: /Full credit assessment/ })).toHaveLength(2);
 });
 
-it("draws the sections as one segmented control, Calendar included and current where open", async () => {
+it("draws the sections as page tabs, Calendar included and current where open", async () => {
   open("#overview");
   const nav = await screen.findByRole("navigation", { name: "Report sections" });
   const links = within(nav).getAllByRole("link");

@@ -61,9 +61,6 @@ export function ForecastCaseSwitch({
   onSelect: (name: string) => void;
 }) {
   if (cases.length < 2 || current === undefined) return null;
-  const hatchedNote =
-    cases.find(({ key, mode }) => key === current && mode === "missing")?.absent ??
-    cases.find(({ hatched, mode }) => hatched && mode !== "missing")?.absent;
   return (
     <div className="flex min-w-0 flex-col items-start gap-1.5 lg:items-end">
       <ToggleChips
@@ -77,9 +74,6 @@ export function ForecastCaseSwitch({
           label: hatched ? `${name}: ${absent ?? ""}` : name,
         }))}
       />
-      {hatchedNote && (
-        <span className="text-caption text-text-tertiary">{`Hatched: ${hatchedNote}`}</span>
-      )}
     </div>
   );
 }
