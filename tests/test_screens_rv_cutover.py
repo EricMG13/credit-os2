@@ -7,6 +7,7 @@ written by hand."""
 
 from __future__ import annotations
 
+import itertools
 import json
 import logging
 import random
@@ -1221,7 +1222,7 @@ def test_notes_alternate_per_screen_and_issuer_over_a_derandomized_walk(
             lines.setdefault((screen, issuer), []).append(kind)
         for key, line in lines.items():
             told = [(i, k) for i, k in enumerate(line) if k != "silent-left"]
-            for (i, x), (j, y) in zip(told, told[1:], strict=False):
+            for (i, x), (j, y) in itertools.pairwise(told):
                 if x == y:
                     # only the limit (g) mirror: entered, a silent first read out, entered
                     assert x == "entered", (t, key, line)
