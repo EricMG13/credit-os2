@@ -228,7 +228,9 @@ export function drawnCoefficient(rounded: Dec, exact: string): string {
 export function fitLine(points: readonly FitPoint[], yUnit: "bps" | "percent"): Fit | null {
   if (points.length < 5) return null;
   const xs = parseAll(points.map((p) => p.x));
-  const ys = parseAll(points.map((p) => (yUnit === "percent" && p.y.endsWith("%") ? p.y.slice(0, -1) : p.y)));
+  const ys = parseAll(
+    points.map((p) => (yUnit === "percent" && p.y.endsWith("%") ? p.y.slice(0, -1) : p.y)),
+  );
   if (!xs || !ys) return null;
   const scale = Math.max(scaleOf(xs), scaleOf(ys));
   const X = xs.map((v) => raise(v, scale));
@@ -348,7 +350,8 @@ export function marketTooltip(
   const whole = roundedRatio(ratio.n * times, 10n ** BigInt(ratio.scale), 0);
   const sign = compare(distance, "0");
   const magnitude = whole === "0" && sign !== 0 ? "<1" : abs(whole);
-  const shown = sign > 0 ? `+${magnitude}bps` : sign < 0 ? displayMinus(`${magnitude}bps`, "inline") : "0bps";
+  const shown =
+    sign > 0 ? `+${magnitude}bps` : sign < 0 ? displayMinus(`${magnitude}bps`, "inline") : "0bps";
   const short = (Object.hasOwn(TENOR_SHORT, tenor) ? TENOR_SHORT[tenor] : undefined) ?? tenor;
   return `${shown} vs median of ${String(count)} (${seniorityGroup ?? seniority} · ${short} · ${bucket}), computed`;
 }

@@ -204,8 +204,7 @@ has an issue. These are the fixes it can print:
 | Finding | Fix printed |
 | --- | --- |
 | File cannot be read | check the path and that the file is readable |
-| Not an OOXML workbook (for example CSV or legacy `.xls`), too large to prepare, or two sheets with the same name | save the file as an Excel Workbook (.xlsx) and validate again |
-| A damaged ZIP member (corrupt compressed data, a truncated member or an encrypted member) | save the file again as an Excel Workbook (.xlsx) and validate again; prepare would also refuse this file |
+| Not an OOXML workbook (for example CSV or legacy `.xls`), a damaged ZIP member (corrupt compressed data, a truncated member or an encrypted member), too large to prepare, or two sheets with the same name | save the file as an Excel Workbook (.xlsx) and validate again |
 | A sheet that is not in the contract | delete the sheet or move it to another workbook; keep only Mandate, Exposure_Summary, Rating_Distribution, Sector_Exposure, Top_Holdings, Maturity_Profile, Compliance_Monitor, Holdings_Detail (optional) and README (optional) |
 | Sheets out of order | order the sheets as in docs/templates/portfolio.template.xlsx: Mandate, Exposure_Summary, Rating_Distribution, Sector_Exposure, Top_Holdings, Maturity_Profile, Compliance_Monitor, Holdings_Detail (optional) and README (optional) |
 | A required sheet is missing | add the sheet `<sheet>` with its header row, as in docs/templates/portfolio.template.xlsx |

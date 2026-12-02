@@ -50,8 +50,14 @@ const SCREENS_ADDRESS = "/connected/screens";
 /** The saved screens the signed-in account may see; null when the service has none to offer (404). */
 export async function listScreens(signal: AbortSignal): Promise<ScreenRecord[] | null> {
   const response = await fetch(SCREENS_ADDRESS, { cache: "no-store", signal });
-  if (response.status === 404) return null;
-  if (!response.ok) throw new Error("Saved screens could not be loaded.");
+  if (response.status === 404) {
+    await response.body?.cancel();
+    return null;
+  }
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error("Saved screens could not be loaded.");
+  }
   const body = (await response.json()) as unknown;
   // R17a answers `{"screens": [...]}` (react_frontend/screens.py).
   const list = (body as { screens?: unknown } | null)?.screens;
@@ -71,7 +77,9 @@ export function recordOf(name: string, now: ScreenView): Omit<ScreenRecord, "id"
     columns: [...now.columns],
     sort: now.sort,
     filters: {
-      rating: filters.ratings.length ? { basis: filters.ratingBasis, values: [...filters.ratings] } : null,
+      rating: filters.ratings.length
+        ? { basis: filters.ratingBasis, values: [...filters.ratings] }
+        : null,
       sector: [...filters.sectors],
       tenor: [...filters.tenors],
       ranges: Object.fromEntries(
@@ -105,7 +113,11 @@ export function filtersOf(record: ScreenRecord, query: string): Filters {
     ranges: Object.fromEntries(
       Object.entries(filters.ranges).map(([key, range]) => [
         key,
-        { min: range.min ?? "", max: range.max ?? "", ...(range.unit === undefined ? {} : { unit: range.unit }) },
+        {
+          min: range.min ?? "",
+          max: range.max ?? "",
+          ...(range.unit === undefined ? {} : { unit: range.unit }),
+        },
       ]),
     ),
     trend: filters.trend,
@@ -115,12 +127,17 @@ export function filtersOf(record: ScreenRecord, query: string): Filters {
   };
 }
 
-export async function saveScreen(record: Omit<ScreenRecord, "id" | "owner">): Promise<ScreenRecord> {
+export async function saveScreen(
+  record: Omit<ScreenRecord, "id" | "owner">,
+): Promise<ScreenRecord> {
   const response = await fetch(SCREENS_ADDRESS, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(record),
   });
-  if (!response.ok) throw new Error("The screen could not be saved.");
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error("The screen could not be saved.");
+  }
   return (await response.json()) as ScreenRecord;
 }

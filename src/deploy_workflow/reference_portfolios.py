@@ -493,7 +493,9 @@ _NO_HEADER = "{} has no header row naming a holding and its weight, par or marke
 def _workbook_table(file: str, raw: bytes) -> _Table:
     sheets = pe.workbook_sheets(raw)
     if not sheets:
-        raise PortfolioFileError(f"{file} cannot be read as an Excel workbook.")
+        reason = pe.workbook_refusal(raw)
+        said = f": it {reason}" if reason else ""
+        raise PortfolioFileError(f"{file} cannot be read as an Excel workbook{said}.")
     first: PortfolioFileError | None = None
     skipped: list[str] = []
     largest = 0  # data rows of the biggest sheet passed over
@@ -1208,7 +1210,9 @@ def _csv_readable(name: str, raw: bytes) -> None:
             f"{name} cannot be read as a CSV file: a cell is too long or its quotes do not close."
         ) from error
     except CsvDecodeError as error:
-        raise PortfolioFileError(_DAMAGED) from error
+        raise PortfolioFileError(
+            f"{name} cannot be read as a CSV file: its text is neither UTF-8 nor Windows-1252."
+        ) from error
 
 
 def read_clo_pack(

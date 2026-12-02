@@ -148,6 +148,9 @@ _ERROR_CODES = frozenset(
 )
 _NOT_AVAILABLE = re.compile(r"#N/?A(?: (?:N/A|[A-Za-z.]+))*", re.IGNORECASE)
 _MAX_LEXEME = 40  # a longer numeric text is never read as a number or a date
+# The bound a stored number must meet; the store's decoder imports these, so the two agree.
+MAX_NUMBER_TEXT = 40  # longest `str(Decimal)` kept as a number
+MAX_NUMBER_EXPONENT = 999  # largest |Decimal.adjusted()| kept as a number
 _DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]{1,3})?")
 _PARSE_ERRORS = (
     BadZipFile,
@@ -249,7 +252,9 @@ def _at(cells: Sequence[workbook.Cell], position: int) -> workbook.Cell:
     return cells[position] if position < len(cells) else _BLANK
 
 
-def _is_error(text: str) -> bool:
+def is_error(text: str) -> bool:
+    """An error token as Excel or Bloomberg writes it ("#N/A N/A", "#DIV/0!"): the one rule for a
+    cell that is not a value, here and in the rating reader."""
     spaced = " ".join(text.split())
     return spaced.upper() in _ERROR_CODES or _NOT_AVAILABLE.fullmatch(spaced) is not None
 
@@ -257,6 +262,16 @@ def _is_error(text: str) -> bool:
 def _bounded(text: str) -> bool:
     """A plain decimal short enough to read as a number or a date serial."""
     return len(text) <= _MAX_LEXEME and _DECIMAL.fullmatch(text) is not None
+
+
+def number_in_bounds(number: Decimal) -> bool:
+    """The one bound the reader and the store's decoder share: a finite value whose adjusted
+    exponent is within +-`MAX_NUMBER_EXPONENT` and whose `str()` is at most `MAX_NUMBER_TEXT`."""
+    return (
+        number.is_finite()
+        and abs(number.adjusted()) <= MAX_NUMBER_EXPONENT
+        and len(str(number)) <= MAX_NUMBER_TEXT
+    )
 
 
 def _shown(cell: workbook.Cell) -> str:
@@ -272,17 +287,24 @@ def _number(cell: workbook.Cell) -> RvValue:
     if cell.date_format or not _bounded(cell.text):
         return RvValue(None, token=cell.text)
     if not cell.percent_format:
-        return RvValue(Decimal(cell.text))
+        return _within_bounds(cell.text, Decimal(cell.text))
     shown = workbook.percent_text(cell.text, None)
     if not shown.endswith("%"):  # outside a double's range: not a percentage as shown
         return RvValue(None, token=cell.text)
-    return RvValue(Decimal(shown.removesuffix("%")))
+    number = Decimal(shown.removesuffix("%"))
+    # Text would be the stored fraction, 100x off what the sheet shows: a missing value instead.
+    return RvValue(number) if number_in_bounds(number) else RvValue(None, token=cell.text)
+
+
+def _within_bounds(written: str, number: Decimal) -> RvValue:
+    """The number, or the cell's text exactly as written when the store could not hold it."""
+    return RvValue(number) if number_in_bounds(number) else RvValue(written)
 
 
 def _value(name: str, cell: workbook.Cell) -> RvValue:
     if not cell.text:
         return RvValue(None)
-    if _is_error(cell.text):
+    if is_error(cell.text):
         return RvValue(None, token=cell.text)
     if name in _NUMERIC:
         return _number(cell)

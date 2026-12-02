@@ -14,6 +14,8 @@ import {
 } from "./EventLane";
 
 const DAY = 86_400_000;
+/** The plot's default least width; a narrower container scrolls sideways inside its frame (F5e). */
+const DEFAULT_MIN_PLOT_PX = 720;
 /** The plot's width before it is measured. */
 const FALLBACK_PX = 560;
 /** One row of labelled marks; a target is at most this tall (44px on a phone). */
@@ -44,7 +46,8 @@ const MONTH_TICK_RANGE = 2 * 366 * DAY;
 
 type Category = EventRecord["category"];
 
-type Side = "right" | "left" | "inside";
+/** `below`: a period's label drawn whole on its own row under the bar, right-aligned to its end. */
+type Side = "right" | "left" | "inside" | "below";
 
 type Placed = {
   event: EventRecord;
@@ -142,7 +145,7 @@ type Frame = { startPx: number; widthPx: number; period: boolean };
 function extentOf({ startPx, widthPx, period }: Frame, side: Side, label: number): Extent {
   const left = period ? startPx : startPx - HALF_HIT_PX;
   const right = period ? startPx + Math.max(widthPx, 2 * HALF_HIT_PX) : startPx + HALF_HIT_PX;
-  if (side === "inside") return { left, right };
+  if (side === "inside" || side === "below") return { left, right };
   return side === "left"
     ? { left: left - LABEL_GAP_PX - label, right }
     : { left, right: right + LABEL_GAP_PX + label };
@@ -174,6 +177,13 @@ function insideChoice(frame: Frame, wanted: number, rule: number | null): Choice
   return { side: "inside", label: best, max: best, shift };
 }
 
+/** A label under its bar, ending at the bar's end and kept inside the plot; `shift` is its left offset. */
+function belowChoice(frame: Frame, wanted: number, plotPx: number): Choice {
+  const label = Math.min(wanted, plotPx);
+  const left = Math.max(0, frame.startPx + frame.widthPx - label);
+  return { side: "below", label, max: label, shift: Math.round(left - frame.startPx) };
+}
+
 /** The sides a label can take, best first, each with the room it has inside the plot. */
 function choices(frame: Frame, wanted: number, plotPx: number, rule: number | null): Choice[] {
   const hit = extentOf(frame, "inside", 0);
@@ -196,16 +206,17 @@ function choices(frame: Frame, wanted: number, plotPx: number, rule: number | nu
     shift: 0,
   }));
   if (whole.length) return whole;
-  if (within && within.label >= wanted * 0.6) return [within];
+  if (frame.period) return [belowChoice(frame, wanted, plotPx)];
   const [best] = [...sides].sort((a, b) => b.room - a.room);
   if (best && best.room >= MIN_LABEL_PX) {
     return [{ side: best.side, label: best.room, max: best.room, shift: 0 }];
   }
   const side = best?.side ?? "right";
-  return within ? [within] : [{ side, label: MIN_LABEL_PX, max: MIN_LABEL_PX, shift: 0 }];
+  return [{ side, label: MIN_LABEL_PX, max: MIN_LABEL_PX, shift: 0 }];
 }
 
-type Option = Choice & { extent: Extent };
+/** `extra` is the label's extent on the row under the bar, for a `below` label. */
+type Option = Choice & { extent: Extent; extra?: Extent };
 
 /** A placed label with the geometry the packing used. */
 type Slotted = { extent: Extent; frame: Frame; item: Placed };
@@ -213,8 +224,13 @@ type Slotted = { extent: Extent; frame: Frame; item: Placed };
 /** The first row, from the top, where one of the options overlaps nothing. */
 function slot(rows: Slotted[][], options: Option[]) {
   for (let row = 0; ; row += 1) {
-    const option = options.find((candidate) =>
-      (rows[row] ?? []).every((other) => !overlaps(candidate.extent, other.extent)),
+    const option = options.find(
+      (candidate) =>
+        (rows[row] ?? []).every((other) => !overlaps(candidate.extent, other.extent)) &&
+        (!candidate.extra ||
+          (rows[row + 1] ?? []).every(
+            (other) => !overlaps(candidate.extra as Extent, other.extent),
+          )),
     );
     if (option) return { row, option };
   }
@@ -225,7 +241,7 @@ function grow(rows: Slotted[][], plotPx: number) {
   for (const row of rows) {
     for (const entry of row) {
       const { item, frame, extent } = entry;
-      if (item.side === "inside") continue;
+      if (item.side === "inside" || item.side === "below") continue;
       const hit = extentOf(frame, "inside", 0);
       const rest = row.filter((other) => other !== entry);
       if (item.side === "right") {
@@ -272,10 +288,17 @@ function stack(
       const options = choices(frame, wanted, plotPx, rule).map((choice) => ({
         ...choice,
         max:
-          choice.side === "inside" || !Number.isFinite(cap)
+          choice.side === "inside" || choice.side === "below" || !Number.isFinite(cap)
             ? choice.max
             : Math.min(choice.max, wanted),
         extent: extentOf(frame, choice.side, choice.label),
+        extra:
+          choice.side === "below"
+            ? {
+                left: frame.startPx + choice.shift,
+                right: frame.startPx + choice.shift + choice.label,
+              }
+            : undefined,
       }));
       const { row, option } = slot(rows, options);
       const item: Placed = {
@@ -288,13 +311,17 @@ function stack(
         shift: option.shift,
       };
       (rows[row] ??= []).push({ extent: option.extent, frame, item });
+      if (option.extra) (rows[row + 1] ??= []).push({ extent: option.extra, frame, item });
       return item;
     });
   if (Number.isFinite(cap)) grow(rows, plotPx);
   return placed;
 }
 
-const rowCount = (placed: Placed[]) => Math.max(0, ...placed.map(({ row }) => row + 1));
+/** Rows an item takes: its own, and the one under it for a `below` label. */
+const rowsOf = ({ row, side }: Placed) => row + (side === "below" ? 2 : 1);
+
+const rowCount = (placed: Placed[]) => Math.max(0, ...placed.map(rowsOf));
 
 /**
  * Pack a lane with whole labels. When that takes more than a few rows, narrow the names step by
@@ -428,6 +455,7 @@ function EventLabel({
         // lines pass behind its text, not through it.
         side !== "inside" && "bg-surface-card",
         side === "inside" && "top-1/2 left-1.5 -translate-y-1/2 text-caption",
+        side === "below" && "top-[calc(50%+48px)] left-0 -translate-y-1/2 text-left",
         side === "left" && "top-1/2 right-full mr-1.5 -translate-y-1/2 flex-row-reverse text-right",
         side === "right" && "top-1/2 left-full ml-1.5 -translate-y-1/2 text-left",
       )}
@@ -572,6 +600,7 @@ function HorizontalAxis({
   words,
   rowId,
   onSelect,
+  minPlotPx,
 }: {
   events: EventRecord[];
   asOf: AsOf | null;
@@ -581,6 +610,7 @@ function HorizontalAxis({
   words: ReturnType<typeof recordedRange>;
   rowId: (index: number) => string;
   onSelect: (index: number) => void;
+  minPlotPx: number;
 }) {
   const [plot, plotPx] = usePlotWidth();
   const { measure, probes } = useTextWidth();
@@ -597,7 +627,7 @@ function HorizontalAxis({
       measure,
       rule,
     );
-    return { lane, placed, rows: Math.max(...placed.map(({ row }) => row)) + 1 };
+    return { lane, placed, rows: rowCount(placed) };
   });
   const ticks = axisTicks(min, max, plotPx);
   const labelled = tickLabels(ticks, min, range, plotPx, measure);
@@ -616,7 +646,13 @@ function HorizontalAxis({
         tabIndex={0}
       >
         {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
-        <div className="relative min-w-[720px]" onKeyDown={moveBetweenEvents}>
+        <div
+          className={cx("relative", minPlotPx === DEFAULT_MIN_PLOT_PX && "min-w-[720px]")}
+          style={
+            minPlotPx === DEFAULT_MIN_PLOT_PX ? undefined : { minWidth: `${String(minPlotPx)}px` }
+          }
+          onKeyDown={moveBetweenEvents}
+        >
           {probes}
           <div
             aria-hidden="true"
@@ -734,12 +770,15 @@ export function EventAxis({
   asOf,
   rowId,
   onSelect,
+  minPlotPx = DEFAULT_MIN_PLOT_PX,
 }: {
   events: EventRecord[];
   /** The run's as-of date as a timestamp and its text, already validated. */
   asOf: AsOf | null;
   rowId: (index: number) => string;
   onSelect: (index: number) => void;
+  /** The least plot width in px; below it the axis scrolls sideways. 0 follows the container. */
+  minPlotPx?: number;
 }) {
   const [hidden, setHidden] = useState<ReadonlySet<Category>>(new Set());
   const toggle = (category: Category) => {
@@ -778,6 +817,7 @@ export function EventAxis({
         words={ends}
         rowId={rowId}
         onSelect={onSelect}
+        minPlotPx={minPlotPx}
       />
       {words && !ends ? (
         <p data-events-span="" className="text-caption text-text-secondary">
