@@ -11,8 +11,9 @@ The check only raises flags. A returned FIGI never replaces a stored one. A batc
 reason being a status or an exception class name, never the exception's text, and the run goes on
 with the next batch (a logged fail-open). Two statuses end the run: after HTTP 429 (its tries
 spent) or HTTP 401 the remaining FIGIs are not sent, keep their previous flags and are marked
-"check failed: not sent (<reason>)". A malformed key sends nothing. Earlier batches and previous
-results are never altered.
+"check failed: not sent (<reason>)". `CheckOptions.stop`, when it turns true, ends the run the same
+way with the reason "stopped", before each batch and before each retry. A malformed key sends
+nothing. Earlier batches and previous results are never altered.
 
 Standard library only.
 """
@@ -60,7 +61,8 @@ UNKEYED_SPACING: Final = 60 / 25
 MAX_BATCHES: Final = 1000
 MAX_TRIES: Final = 3
 MAX_FIELD_CHARS: Final = 512
-_STOPS: Final = frozenset({"HTTP 429", "HTTP 401"})
+STOPPED: Final = "stopped"
+_STOPS: Final = frozenset({"HTTP 429", "HTTP 401", STOPPED})
 RETRY_CAP: Final = 60
 _CAP_FAILURE: Final = "check failed: not sent (cap)"
 _NOT_A_FIGI: Final = "check failed: not a FIGI"
@@ -104,12 +106,17 @@ class CheckResult:
     sent: tuple[str, ...]  # FIGIs sent, in order
 
 
+def _never() -> bool:
+    return False
+
+
 @dataclass(frozen=True)
 class CheckOptions:
     accepted_types: frozenset[str] | None = None
     transport: Transport | None = None  # None: _post
     sleep: Callable[[float], None] = time.sleep
     clock: Callable[[], float] = time.monotonic
+    stop: Callable[[], bool] = _never  # true: send no further request (checked before each one)
 
 
 class _BatchFailure(Exception):
@@ -118,6 +125,15 @@ class _BatchFailure(Exception):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+class _Stopped(_BatchFailure):
+    """`CheckOptions.stop` turned true before a request. `after_send`: an earlier try of this
+    batch had already gone out (a retry after HTTP 429)."""
+
+    def __init__(self, *, after_send: bool) -> None:
+        super().__init__(STOPPED)
+        self.after_send = after_send
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -222,8 +238,12 @@ def _pace(session: _Session) -> None:
     session.last = now
 
 
-def _send(body: bytes, headers: Mapping[str, str], session: _Session) -> Reply:
-    _pace(session)
+def _send(
+    body: bytes, headers: Mapping[str, str], session: _Session, *, retry: bool = False
+) -> Reply:
+    _pace(session)  # the pause can outlast a stop, so the stop is looked at after it
+    if session.options.stop():
+        raise _Stopped(after_send=retry)
     return session.transport(body, headers)
 
 
@@ -233,7 +253,7 @@ def _attempt(body: bytes, headers: Mapping[str, str], session: _Session) -> Repl
         if reply.status != 429:
             break
         session.options.sleep(_retry_after(reply.headers))
-        reply = _send(body, headers, session)
+        reply = _send(body, headers, session, retry=True)
     return reply
 
 
@@ -341,9 +361,15 @@ def _run_batches(
     sent: list[str] = []
     accepted = session.options.accepted_types
     for number, batch in enumerate(batches[:MAX_BATCHES], start=1):
+        if session.options.stop():
+            return outcomes, failures, sent, _stopped(batches[number - 1 :], STOPPED, failures)
         sent.extend(batch)
         try:
             items = _exchange(batch, session)
+        except _Stopped as error:
+            if not error.after_send:
+                del sent[len(sent) - len(batch) :]
+            return outcomes, failures, sent, _stopped(batches[number - 1 :], STOPPED, failures)
         except (
             OSError,
             http.client.HTTPException,
