@@ -203,21 +203,23 @@ it("keeps action, sizing and the evidence-validation objection distinct in the T
   await closePane();
 
   const findings = region("Findings");
-  // O-20, C-S2-I2: "Committee challenge" is now drawn in full. The three below are still grouped
-  // behind a section-heading <details> by report/leads/kit/slotContent.tsx (not S3's to edit).
+  // C-S2-I3: lead-less sections are drawn in full; no summary to open and no <details> around their paragraphs.
   for (const heading of [
     "Contrary evidence and what would change the view",
     "Portfolio posture",
     "Decision and greatest uncertainty",
   ]) {
-    // C-S2-I (O-20 extended): lead-less sections are drawn in full, so no summary to open.
-    expect(findings.queryByText(heading, { selector: "summary" })).toBeNull();
+    expect(findings.queryByText(heading, { selector: "summary" })).toBeNull(); // C-S2-I3
+    expect(findings.getByText(heading).closest("details")).toBeNull(); // C-S2-I3
   }
   expect(
     findings.getByText(
       /Final Sizing Posture: Requires More Work.*no supported inclusion, resizing or maintenance instruction/,
     ),
   ).toBeVisible();
+  expect(
+    findings.getByText(/Final Sizing Posture: Requires More Work/).closest("details"),
+  ).toBeNull(); // C-S2-I3
   expect(
     findings.getByText(
       /neither Starter Position nor Core Hold survives challenge.*No existing holding is presumed/,
