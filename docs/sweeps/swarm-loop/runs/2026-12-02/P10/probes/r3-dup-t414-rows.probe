@@ -1,0 +1,8 @@
+"""r3-dup F3: T4.14 rows grouped by row_id twice in earnings_workflow.py. Exit 1 while more than one grouping site."""
+import sys
+from pathlib import Path
+ROOT = Path(__file__).resolve().parents[7]
+t = (ROOT / "src/deploy_workflow/earnings_workflow.py").read_text()
+n = t.count('fact.table_id == "T4.14"')
+print("sites:", n)
+sys.exit(1 if n > 1 else 0)

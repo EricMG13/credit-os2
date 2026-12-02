@@ -1,0 +1,8 @@
+"""r3-dup F2: the 'section's tables' lookup is spelled at several sites in handoff_fields.py. Exit 1 while more than one."""
+import sys
+from pathlib import Path
+ROOT = Path(__file__).resolve().parents[7]
+t = (ROOT / "src/deploy_workflow/credit_os/handoff_fields.py").read_text()
+n = t.count('tables = [b for b in section["blocks"] if b["type"] == "table"]')
+print("sites:", n)
+sys.exit(1 if n > 1 else 0)

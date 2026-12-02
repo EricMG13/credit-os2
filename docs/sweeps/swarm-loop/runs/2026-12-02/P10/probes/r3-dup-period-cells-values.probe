@@ -1,0 +1,9 @@
+"""r3-dup F1: _period_cells_ok builds the same (unit, cell) list twice and restates the gap-or-plain-amount test.
+Exit 1 while jscpd (--min-lines 5 --min-tokens 40) reports the 283/295 clone in handoff_fields.py region, 0 when fixed."""
+import re, subprocess, sys
+from pathlib import Path
+ROOT = Path(__file__).resolve().parents[7]
+src = ROOT / "src/deploy_workflow/credit_os/handoff_fields.py"
+n = len(re.findall(r"for c in _value_columns\(heading, table\[\"headers\"\]\)", src.read_text()))
+print("value_columns comprehensions in handoff_fields.py:", n)
+sys.exit(1 if n > 1 else 0)
