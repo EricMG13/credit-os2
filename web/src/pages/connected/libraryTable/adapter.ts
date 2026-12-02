@@ -150,10 +150,10 @@ function rowOf(index: LibraryReply, group: IssuerGroup): LibraryTableRow {
   const found = records[0];
   // Coverage reads the LAST record of the folder: its issuer key, else the folder.
   const last = records.at(-1)?.[1];
-  const coverageKey = last ? (last.issuerKey ?? last.folder) : undefined;
+  const coverageKey = last ? last.issuerKey || last.folder : undefined;
   const [runKey, run] = found ?? [drawn.id, undefined];
   const secured = securedFigure(run?.securedLeverage);
-  const desk = sectorsOf(index, run?.issuerKey ?? undefined);
+  const desk = sectorsOf(index, coverageKey);
   const gaps = [...(secured.gap ? [secured.gap] : []), ...desk.gaps];
   return {
     id: group.key,

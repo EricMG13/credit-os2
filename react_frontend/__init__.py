@@ -58,6 +58,7 @@ from . import (
 from .library_cards import (
     calendar_payload,
     lead_summary,
+    library_rv,
     not_assessable_modules,
     run_secured_leverage,
 )
@@ -140,7 +141,12 @@ def _report_metadata(workspace: dict[str, Any], record: dict[str, Any], key: str
     }
 
 
-def _library_index(layout: Layout) -> http_base.Reply:
+def _library_index(
+    layout: Layout,
+    *,
+    market_desk: market.Desk | None = None,
+    signal_root: Path | None = None,
+) -> http_base.Reply:
     snapshot = admission.published(layout)
     if snapshot is None:
         return http_base.Reply(200, None)
@@ -167,6 +173,7 @@ def _library_index(layout: Layout) -> http_base.Reply:
             "catalogue": {"real": listed},
             "workspace": {"runs": runs},
             "preview": visible.get("preview"),
+            "rv": library_rv(market_desk, visible, signal_root),
         },
         {"Cache-Control": "no-store"},
     )
@@ -374,7 +381,7 @@ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only addi
     if match := RUN_ACTIVITY.fullmatch(path):  # one run by its ID, or the runs in progress
         return run_activity.reply(layout, match[1]) if match[1] else run_activity.listing(layout)
     if path == "/connected/library":
-        return _library_index(layout)
+        return _library_index(layout, market_desk=market_desk, signal_root=signal_root)
     if path == "/connected/snapshot":
         folder = _scope_query(url.query)
         payload, _ = _visible_scope(layout, folder)

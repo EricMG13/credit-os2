@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import functools
+import logging
 import re
+import sqlite3
 from collections.abc import Iterator, Mapping
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, Literal
 
 from deploy_workflow.bics_sectors import UNCLASSIFIED
@@ -13,7 +16,10 @@ from deploy_workflow.changes import custom_lead_order
 from deploy_workflow.credit_os.handoff_fields import reader_fields, report_fields
 from deploy_workflow.credit_os.source import structured
 from deploy_workflow.credit_os_catalogue import is_reported, mixes_dated_and_fiscal, period_order
-from react_frontend import coverage_typed
+from deploy_workflow.signal.store import StoreError
+from react_frontend import coverage_market, coverage_typed
+from react_frontend import market as market_desk
+from react_frontend.failure_streak import FailureStreak
 from react_frontend.market import Snapshot
 
 _METHOD_NOTE = re.compile(
@@ -534,6 +540,8 @@ def calendar_payload(workspace: dict[str, Any], run_key: str) -> dict[str, Any]:
     }
 
 
+_LOG = logging.getLogger(__name__)
+
 DeskStatus = Literal["not configured", "unreadable", "last good", "configured"]
 
 
@@ -576,3 +584,46 @@ def library_sectors(
             key: _library_entry(sector, ratings.get(key, {})) for key, sector in sectors.items()
         },
     }
+
+
+_STORE_ERRORS = (sqlite3.Error, OSError, StoreError, market_desk.MarketStoreCorrupt)
+
+
+def library_rv(
+    desk: market_desk.Desk | None,
+    publication: dict[str, Any],
+    signal_root: Path | None,
+) -> dict[str, Any]:
+    """The Library reply's `rv`: the desk's sectors and index ratings per identity key.
+
+    The desk's snapshot is read once and the same object feeds the desk status and both S4
+    readers; the identities are built once from the admitted `publication` and the route's
+    `signal_root`. Documented fail-open: a failure of the market store or of the Signal store
+    (`sqlite3.Error`, `OSError`, `StoreError`, `MarketStoreCorrupt`) gives `unreadable` with no
+    issuers and the rest of the reply intact. It is logged, not silent: once per failure streak
+    (held on the desk as `library_rv_failures`), with one INFO when reading recovers."""
+    if desk is None:
+        return library_sectors("not configured", {}, {})
+    streak: FailureStreak = vars(desk).setdefault("library_rv_failures", FailureStreak(_LOG))
+    try:
+        snapshot = desk.snapshot()
+    except _STORE_ERRORS as error:
+        streak.failed(error, "Library: the market store could not be read")
+        return library_sectors("unreadable", {}, {})
+    status = library_desk(snapshot)
+    if status == "unreadable":
+        streak.succeeded("Library: the market store is readable again")
+        return library_sectors(status, {}, {})
+    try:
+        identities = market_desk.issuer_identities(publication, signal_root)
+    except _STORE_ERRORS as error:
+        streak.failed(error, "Library: the Signal store could not be read for issuer identities")
+        return library_sectors("unreadable", {}, {})
+    try:
+        sectors = coverage_market.issuer_sectors(snapshot, identities)
+        ratings = coverage_market.issuer_index_ratings(snapshot, identities)
+    except _STORE_ERRORS as error:
+        streak.failed(error, "Library: the market store could not be read")
+        return library_sectors("unreadable", {}, {})
+    streak.succeeded("Library: the market store and the Signal store are readable again")
+    return library_sectors(status, sectors, ratings)
