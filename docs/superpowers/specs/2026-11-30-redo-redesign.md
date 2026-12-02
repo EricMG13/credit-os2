@@ -537,7 +537,10 @@ export interface StatusChipProps {
   onPress?: () => void;
 }
 export function StatusChip(props: StatusChipProps): ReactElement;
-/** G-12. Matching ignores case. A word not on the scale returns `null` (O-8). */
+/**
+ * G-12; O-8 ruled (owner, 2026-12-02). Matching ignores case. A word not on the scale,
+ * "Neutral" included, returns `null`: an outline chip that keeps its word.
+ */
 export function recommendationRole(word: string): PastelRole | null;
 export function relativeValueRole(word: string): PastelRole | null;
 ```
@@ -545,9 +548,11 @@ export function relativeValueRole(word: string): PastelRole | null;
 - `ToggleChips` and `PeriodChips` return `null` when given no option. With one option the group
   is drawn with that chip selected (**proposed**; owner to decide).
 - There is no separate YoY/QoQ control: the caller passes `comparatorFor(kind)` on.
-- Recommendation: OW `green`, modest OW `green-soft`, MW `grey`, modest UW `red-soft`, UW `red`,
-  "Requires more work" `amber`. Relative value: Attractive `green`, Fair `grey`, Unclear `amber`,
-  Expensive `red`.
+- Recommendation (O-8 ruled, owner, 2026-12-02: "as S2 built it"): OW and Strong OW `green`,
+  modest OW `green-soft`, MW `grey`, modest UW `red-soft`, UW and Strong UW `red`, "Requires
+  more work" `amber`. "Neutral" is not on the scale: `recommendationRole` returns `null` for it,
+  as for any other word, and the chip is drawn in outline with its word. Relative value:
+  Attractive `green`, Fair `grey`, Unclear `amber`, Expensive `red`.
 - The card's Figure | Table switch stays `Segmented` in `web/src/components/kit/Segmented.tsx`
   with its present props; S2 restyles it.
 
@@ -973,8 +978,9 @@ RV | Recommendation | ⓘ`. One value per cell. Price to 2 dp; yield to 2 dp wit
 no "rounded" text. Header caption "Prices as of <date>" (`31 Mar 2025`). A missing price is
 `–` and the row's icon is in the gap state. Rank short forms: First lien `1L`, Senior unsecured
 `SU`; **proposed** Second lien `2L`, Subordinated `Sub`; any other rank as written. RV and
-Recommendation are chips (§1.7.5, §1.5); the mapping of module words not on the scale (for
-example "Neutral") is owner to decide (O-8).
+Recommendation are chips (§1.7.5, §1.5). "Strong OW" is green as OW is and "Strong UW" red as
+UW is; a module word not on the scale, "Neutral" for one, is an outline chip that keeps its
+word (O-8, ruled, owner, 2026-12-02; §1.9.5).
 Comparables table (`Comparator | Rank | Moody's | S&P | Fitch |
 Mat | Size | YTM | 3Y DM | Δ vs reference`, the issuer's instrument pinned first, peers then
 benchmarks, Δ as a delta badge in its own column, no bar: G-7, G-11) with a DM-against-maturity
@@ -1092,8 +1098,9 @@ is in the limitation state with the flag in the pane. A failed request records "
 
 ### 6.3 Page (D-7)
 
-A 12-column bento with 32 px rows. It is built from the Coverage page as the Wave 4 session
-finishes R16 (O-4); what R16 settled and G-24 does not change stays.
+A 12-column bento with 32 px rows. It is built from the R16 Coverage page, which landed
+through PR 308 (`c3c1c967d` on `main`; L-R16, `e4e01d467` on `design/base`; O-4 ruled, owner,
+2026-12-01); what R16 settled and G-24 does not change stays.
 
 - **Top strip** (12 columns): saved screens; "RV book · read hh:mm" (with the stale mark);
   period group; the count of issuers with no end date (§6.4); search; filter chips
