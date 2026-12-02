@@ -1,0 +1,23 @@
+"""Desired post-refactor property: the forecast inputs' base-operand reading (the `named` map of
+row/period names and the `cp2g.Operands` built from `inputs.base`) is written once, so the
+published history (cpos_forecast.build) and the acceptance check (cpos_periods.reported_forecast_years)
+cannot read the same block differently. Exit 1 while any copy is repeated."""
+import pathlib
+import sys
+
+root = pathlib.Path("src/deploy_workflow")
+needles = {
+    "named-map": "ByColumn(o.row, o.header) if o.column is not None else (o.row, o.header)",
+    "operands": "cp2g.Val(None if o.amount is None else Decimal(o.amount), o.reason)",
+}
+bad = 0
+for label, needle in needles.items():
+    hits = [
+        f"{p}:{n}"
+        for p in sorted(root.rglob("*.py"))
+        for n, line in enumerate(p.read_text().splitlines(), 1)
+        if needle in line
+    ]
+    print(label, len(hits), hits)
+    bad += len(hits) > 1
+sys.exit(1 if bad else 0)

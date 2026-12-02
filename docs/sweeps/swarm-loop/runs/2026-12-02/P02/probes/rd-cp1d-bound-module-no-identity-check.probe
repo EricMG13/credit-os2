@@ -1,0 +1,20 @@
+"""Desired post-refactor property: cp1d's bound-module reader refuses an input whose settled module
+is another module, as cp1c's does (one shared reader). Offline; the store is a one-method double
+returning a module of the wrong id. Exit 1 while cp1d returns it unchecked."""
+import sys
+from types import SimpleNamespace
+
+from deploy_workflow.owners import cp1c, cp1d
+
+wrong = SimpleNamespace(module_id="CP-9")
+store = SimpleNamespace(result=lambda sha: wrong)
+attempt = SimpleNamespace(inputs=(SimpleNamespace(input_id="CP-1", sha256="0" * 64),))
+failed = 0
+for name, mod in (("cp1c", cp1c), ("cp1d", cp1d)):
+    try:
+        mod._bound_module(store, attempt, "CP-1")
+        print(name, "returned a CP-9 module as CP-1")
+        failed += 1
+    except ValueError as error:
+        print(name, "refused:", error)
+sys.exit(1 if failed else 0)
