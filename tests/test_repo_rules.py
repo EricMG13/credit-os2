@@ -417,6 +417,7 @@ def test_pr_manager_role_is_wired():  # AGENTS.md: PR manager
     assert sorted(tracked(*files)) == sorted(files)
     skill = (REPO / _PR_MANAGER_SKILL).read_text()
     assert _PR_MANAGER_RULING in skill
+    assert "name: credit-os2-pr-manager" in skill
     assert within_cap(skill, 121)
     assert _PR_MANAGER_SKILL in (REPO / _PR_MANAGER_COMMAND).read_text()
     rules = (REPO / "AGENTS.md").read_text()
