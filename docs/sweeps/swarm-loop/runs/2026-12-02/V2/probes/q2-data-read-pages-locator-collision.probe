@@ -1,0 +1,36 @@
+"""PackTools keys a source's pages by int(page number), so two distinct locators `page:1` and
+`page:01` collide: read_pages returns only the later span and never records `page:1` as read.
+The extract_statements path documents and avoids exactly this collision ("By locator as written").
+Run from the repo root. Exits non-zero while read_pages loses the first span."""
+import pathlib
+import sys
+
+sys.path.insert(0, str(pathlib.Path.cwd()))
+import importlib
+
+from deploy_vii.contracts import Span
+from deploy_vii.live.tools import PackTools
+
+fw = importlib.import_module("tests.test_financial_workflow")
+pack = fw.make_pack(False)
+source = next(s for s in pack.sources if s.source_id == "identity")
+spans = (Span(locator="page:1", text="FIRST page text"), Span(locator="page:01", text="SECOND page text"))
+pack = pack.model_copy(
+    update={
+        "sources": tuple(
+            s.model_copy(update={"spans": spans}) if s.source_id == "identity" else s
+            for s in pack.sources
+        )
+    }
+)
+tools = PackTools(pack)
+text = tools.read_pages({"source_id": "identity", "first_page": 1, "last_page": 1})
+bad = []
+if "FIRST page text" not in text:
+    bad.append("read_pages(page 1) never returns the text of locator page:1 (overwritten by page:01)")
+if ("identity", "page:1") not in tools.read:
+    bad.append("locator page:1 is not recorded as read, so a citation of it is 'not read through read_pages'")
+if bad:
+    print("\n".join(bad))
+    sys.exit(1)
+print("ok")

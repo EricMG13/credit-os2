@@ -1,0 +1,55 @@
+"""A failed Execution.create leaves a folder that can be neither re-created nor read cleanly.
+
+Defect while it exists: `create` does mkdir(exist_ok=False), makes snapshots/ and blobs/, stores the
+pack blob and only then writes the first snapshot and the `current` pointer. If that write fails
+(disk full, kill), the directory stays: a retry of `create` on the same path raises FileExistsError,
+and `Execution(path).read()` raises a bare FileNotFoundError for `current`, not an execution-store
+refusal naming the folder as incomplete. Expected (code-only; AGENTS.md "failures explicit",
+docs/rulings/2026-11-05-launcher-live-test.md style retry on the same folder): the failed create
+leaves nothing behind (or the retry succeeds), or read() refuses with a ValueError naming it.
+"""
+import importlib
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path[:0] = [str(ROOT), str(ROOT / "src")]
+from deploy_vii.execution import Execution  # noqa: E402
+
+pack = importlib.import_module("tests.test_financial_workflow").make_pack()
+real_write = Execution._write
+
+
+def failing_write(self, snapshot):  # the first snapshot write fails, as a full disk would
+    raise OSError(28, "No space left on device")
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    folder = Path(tmp) / "run"
+    Execution._write = failing_write
+    try:
+        Execution.create(folder, pack)
+    except OSError:
+        pass
+    finally:
+        Execution._write = real_write
+    if folder.exists():
+        try:
+            Execution.create(folder, pack)  # retry on the same path
+        except FileExistsError:
+            retry = "refused with FileExistsError"
+        else:
+            retry = None
+        try:
+            Execution(folder).read()
+        except ValueError:
+            read = None
+        except OSError as error:
+            read = f"bare {type(error).__name__}"
+        else:
+            read = None
+        assert retry is None and read is None, (
+            f"DEFECT: failed create left a half-built folder; retry {retry}; read() gave {read}"
+        )
+print("ok")
