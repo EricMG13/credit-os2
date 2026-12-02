@@ -1,0 +1,5 @@
+import pathlib, sys
+src = pathlib.Path("src/deploy_workflow/owners/cpos_forecast.py").read_text()
+n = src.count("millions|thousands")
+print("literal money-unit alternations in cpos_forecast:", n)
+sys.exit(1 if n else 0)
