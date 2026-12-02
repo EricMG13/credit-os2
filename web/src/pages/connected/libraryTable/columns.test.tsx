@@ -22,6 +22,7 @@ const full: LibraryTableRow = {
   state: "Delivered",
   asOf: "2025-03-31",
   totalLev: fig("4.10"),
+  securedLev: fig("3.50"),
   netLev: fig("2.25", { prior: { value: "3.00", period: "FY23" }, change: "-0.75" }),
   intCover: fig("6.00"),
   rating: "BB+",
@@ -57,6 +58,7 @@ describe("libraryColumns cells", () => {
       sectorL2: "Software",
       report: "Full credit assessment · FY24S",
       totalLev: "4.10x",
+      securedLev: "3.50x",
       netLev: "2.25xD",
       intCover: "6.00x",
       rating: "BB+",
@@ -75,16 +77,40 @@ describe("libraryColumns cells", () => {
       ...full,
       sectorL2: null,
       totalLev: null,
+      securedLev: null,
       netLev: null,
       intCover: null,
       rating: null,
       nextEvent: null,
     });
-    for (const key of ["sectorL2", "totalLev", "netLev", "intCover", "rating", "nextEvent"]) {
+    for (const key of [
+      "sectorL2",
+      "totalLev",
+      "securedLev",
+      "netLev",
+      "intCover",
+      "rating",
+      "nextEvent",
+    ]) {
       expect(columns.find((c) => c.key === key)?.cell(bare)).toBeNull();
     }
     const runs: LibraryDisplayRow = { kind: "runs", id: "runs:i1", row: full, runs: [] };
     for (const c of columns) expect(c.cell(runs)).toBeNull();
+  });
+
+  it("draws the Secured lev cell with a delta only when change and prior exist", () => {
+    const { columns, delta } = setup();
+    const col = columns.find((c) => c.key === "securedLev");
+    expect(col?.header).toBe("Secured lev");
+    expect(col?.numeric).toBe(true);
+    expect(col?.sortable).toBe(true);
+    expect(text(col?.cell(issuerRow(full)))).toBe("3.50x");
+    expect(delta).not.toHaveBeenCalled();
+    const withDelta = fig("3.50", { prior: { value: "4.00", period: "FY23" }, change: "-0.50" });
+    expect(text(col?.cell(issuerRow({ ...full, securedLev: withDelta })))).toBe("3.50xD");
+    expect(delta).toHaveBeenCalledTimes(1);
+    const unreadable = issuerRow({ ...full, securedLev: fig("n.a.") });
+    expect(col?.cell(unreadable)).toBeNull();
   });
 
   it("calls no delta without a prior and change", () => {
