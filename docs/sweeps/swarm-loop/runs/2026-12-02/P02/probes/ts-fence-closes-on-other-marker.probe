@@ -1,0 +1,46 @@
+"""T326 / T351 / T560 (answer key; docs/rulings/2026-11-13-cp1-deploy-v-method-and-acceptance-check.md Decisions: only `## Findings` outside code fences is read). A fence opened with ``` closes only on ```; mutating the toggle so ANY ``` or ~~~ line closes it (cpos_cp1_statements._findings and the twin in cpos_cp1_check._sites) survives the section tests: the mixed-marker test at tests/test_cpos_cp1_check.py:1323 does not distinguish it."""
+import os, pathlib, shutil, subprocess, sys, tempfile
+
+REPO = pathlib.Path(__file__).resolve().parents[7]
+PY = pathlib.Path(sys.executable)
+
+
+def mutant_survives(owned, old, new, tests):
+    """Copy src/ and tests/ to a temp dir, apply ONE mutation to owned file, run the tests there.
+    True when the tests still pass (the mutant survives)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        d = pathlib.Path(tmp)
+        ign = shutil.ignore_patterns("__pycache__")
+        shutil.copytree(REPO / "src", d / "src", ignore=ign)
+        shutil.copytree(REPO / "tests", d / "tests", ignore=ign)
+        for f in ("pyproject.toml", "conftest.py"):
+            if (REPO / f).exists():
+                shutil.copy(REPO / f, d / f)
+        for n in ("tools", "docs", "prompts", "cases"):
+            if (REPO / n).exists():
+                os.symlink(REPO / n, d / n)
+        p = d / "src/deploy_workflow/owners" / owned
+        s = p.read_text()
+        assert old in s, "mutation site not found: " + old
+        p.write_text(s.replace(old, new, 1))
+        env = dict(os.environ, PYTHONPATH=str(d / "src"))
+        r = subprocess.run(
+            [str(PY), "-m", "pytest", "-q", "-p", "no:cacheprovider", "-x", "-m",
+             "not live and not browser and not slow", *[str(d / "tests" / t) for t in tests]],
+            cwd=d, env=env, capture_output=True, text=True,
+        )
+        tail = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else r.stderr[-200:]
+        print("   tests on mutant:", r.returncode, tail)
+        return r.returncode == 0
+
+
+MUTANTS = [('statements reader: any fence marker closes a fence', 'cpos_cp1_statements.py', 'fence = None if fence == marker else (fence or marker)', 'fence = None if fence else marker', ['test_cpos_cp1_check.py', 'test_cpos_cp1_check_review.py']), ('heading tracker: any fence marker closes a fence', 'cpos_cp1_check.py', 'fence = None if fence == marker else (fence or marker)', 'fence = None if fence else marker', ['test_cpos_cp1_check.py', 'test_cpos_cp1_check_review.py'])]
+
+survivors = []
+for desc, owned, old, new, tests in MUTANTS:
+    print("mutant:", desc)
+    if mutant_survives(owned, old, new, tests):
+        survivors.append(desc)
+print("expected: every mutant above fails the section tests (the behaviour is guarded)")
+print("actual: surviving mutants:", survivors or "none")
+sys.exit(1 if survivors else 0)
