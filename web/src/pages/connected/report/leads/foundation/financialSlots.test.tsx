@@ -4,6 +4,7 @@ import type { OutputEntry } from "../../../publishedReport";
 import { Modules } from "../../Modules";
 import { entry, section, table } from "../../overview/rows.fixture";
 import { leadProps } from "../fixtures/load";
+import { regionNamed } from "../../regionQueries";
 
 afterEach(cleanup);
 
@@ -62,7 +63,7 @@ it("draws the stated year-over-year result and only reconciles complete bridge s
       "Earnings changes",
     ),
   );
-  const results = within(screen.getByRole("region", { name: "Results" }));
+  const results = within(regionNamed("Results")); // G-6
   expect(results.getByRole("columnheader", { name: "Δ YoY" })).toBeVisible();
   expect(results.getByText("$7,940m")).toBeVisible();
   expect(results.getByText("$1,355m; 20.6%")).toBeVisible();
@@ -135,7 +136,7 @@ it("switches between stated leverage cases and groups the written assessment for
       "Earnings quality",
     ),
   );
-  const ladder = within(screen.getByRole("region", { name: "Leverage ladder" }));
+  const ladder = within(regionNamed("Leverage ladder")); // G-6
   expect(ladder.getByText("Carrying debt 24,880")).toBeVisible();
   expect(ladder.queryByText(/0\.57x/)).toBeNull();
   fireEvent.click(
@@ -143,7 +144,7 @@ it("switches between stated leverage cases and groups the written assessment for
   );
   expect(ladder.getByText("6.50x")).toBeVisible();
   expect(ladder.getByText("3,828")).toBeVisible();
-  const addBacks = within(screen.getByRole("region", { name: "Add-backs by support" }));
+  const addBacks = within(regionNamed("Add-backs by support")); // G-6
   expect(addBacks.getByRole("row", { name: /Other.*\$15m.*Challenged/ })).toBeVisible();
   expect(addBacks.getByRole("row", { name: /Cost.*\(\$10m\).*Rejected/ })).toBeVisible();
 });
@@ -177,8 +178,8 @@ it("keeps the peer table in place when a range exists without published peer ent
       "Peer benchmark",
     ),
   );
-  expect(screen.getByRole("region", { name: "Peer range" })).toBeVisible();
-  expect(within(screen.getByRole("region", { name: "Peers" })).getByText("–")).toBeVisible();
+  expect(regionNamed("Peer range")).toBeVisible(); // G-6
+  expect(screen.queryByRole("region", { name: "Peers" })).toBeNull(); // G-6
 });
 
 it("keeps the raw currency when chart pairs supply the results", () => {
@@ -205,7 +206,7 @@ it("keeps the raw currency when chart pairs supply the results", () => {
       "Earnings changes",
     ),
   );
-  const results = within(screen.getByRole("region", { name: "Results" }));
+  const results = within(regionNamed("Results")); // G-6
   expect(results.getByRole("row", { name: /Revenue.*\$2,250m/ })).toBeVisible();
   expect(results.getByRole("row", { name: /Capital spending.*€570m.*\(€30m\)/ })).toBeVisible();
 });

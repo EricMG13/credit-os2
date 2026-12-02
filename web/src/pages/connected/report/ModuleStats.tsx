@@ -1,4 +1,6 @@
+import { DeltaBadge } from "@/components/kit/DeltaBadge";
 import { StatsStrip, type Stat } from "@/components/kit/StatsStrip";
+import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import {
   blocked,
   containsReference,
@@ -8,7 +10,7 @@ import {
   type OutputEntry,
 } from "../publishedReport";
 import { headlineSources, stated, type HeadlineSource } from "../reportView";
-import { changeText, tone } from "../signal";
+import { changeSign, changeText, tone } from "../signal";
 import { GapNote } from "./overview/Tile";
 import { PublishedSource } from "./PublishedTrace";
 
@@ -56,69 +58,6 @@ function gapWords(source: HeadlineSource | undefined) {
   return containsReference(source.reason) ? "Not supplied" : readerText(source.reason);
 }
 
-const plainNumber = (value: string | number) => {
-  const text = String(value).replace(/,/g, "").trim();
-  return /^-?\d+(?:\.\d+)?$/.test(text) ? Number(text) : null;
-};
-
-const POINT = {
-  better: "fill-better-mark",
-  worse: "fill-worse-mark",
-  flat: "fill-chart-1",
-  none: "fill-chart-1",
-} as const;
-
-/**
- * The mockup's two-point mark: the prior and current figures as written, from a zero baseline, the
- * current point in the better or worse mark where the change has a tone. Nothing for a figure that is not a
- * plain non-negative number on both sides.
- */
-function TwoPoint({
-  name,
-  prior,
-  current,
-  direction,
-}: {
-  name: string;
-  prior: { value: string; period: string };
-  current: { value: string | number; period?: string | null };
-  direction: "better" | "worse" | "flat" | "none";
-}) {
-  const before = plainNumber(prior.value);
-  const after = plainNumber(current.value);
-  if (before === null || after === null || before < 0 || after < 0) return null;
-  const top = Math.max(before, after) || 1;
-  const y = (value: number) => 28 - (24 * value) / top;
-  return (
-    <svg
-      viewBox="0 0 56 32"
-      width="56"
-      height="32"
-      role="img"
-      aria-label={`${name} ${prior.value} in ${prior.period} and ${String(current.value)}${current.period ? ` in ${current.period}` : ""}`}
-      className="flex-none"
-    >
-      <line x1="2" y1="28" x2="54" y2="28" className="stroke-border-hairline" />
-      <line
-        x1="6"
-        y1={y(before)}
-        x2="50"
-        y2={y(after)}
-        strokeWidth="1.5"
-        className="stroke-chart-3"
-      />
-      <circle
-        cx="6"
-        cy={y(before)}
-        r="2.5"
-        strokeWidth="1.5"
-        className="fill-surface-card stroke-chart-3"
-      />
-      <circle cx="50" cy={y(after)} r="3" className={POINT[direction]} />
-    </svg>
-  );
-}
-
 function stat(
   key: string,
   label: string,
@@ -131,8 +70,10 @@ function stat(
   if (!stated(figure) || !source || source.reason !== undefined)
     return { label: name, value: null, gap: gapWords(source), trace: trace(name, source) };
   const prior = figure.prior?.value.trim() ? figure.prior : undefined;
-  const direction =
-    prior && figure.change != null ? tone(key, figure.change, figure.value, prior.value) : "none";
+  // The change is one badge (G-7): `changeText` and the owner's tone table on the figures as written.
+  const compared = prior && figure.change != null ? { prior, change: figure.change } : null;
+  const delta = compared ? changeText(compared.change, figure.unit) : null;
+  const sign = compared ? changeSign(compared.change) : null;
   const basis = basisLine(figure);
   return {
     label: name,
@@ -140,12 +81,22 @@ function stat(
     ...(prior && {
       prior: `${withUnit(prior.value, figure.unit)} in ${prior.period}`,
     }),
-    ...(prior && figure.change != null && { delta: changeText(figure.change, figure.unit) }),
-    ...((direction === "better" || direction === "worse") && { tone: direction }),
     mark: (
-      <span className="flex items-end justify-between gap-2">
+      <span className="flex flex-wrap items-center justify-between gap-2">
         {basis && <span className="text-caption text-text-tertiary">{basis}</span>}
-        {prior && <TwoPoint name={name} prior={prior} current={figure} direction={direction} />}
+        {compared && delta !== null && sign !== null && (
+          <DeltaBadge
+            {...deltaBadgeProps({
+              text: delta,
+              sign,
+              tone: tone(key, compared.change, figure.value, compared.prior.value),
+            })}
+          />
+        )}
+        {/* A change whose sign cannot be read is drawn as written, with no arrow, tone or direction. */}
+        {delta !== null && sign === null && (
+          <span className="text-caption text-text-secondary tabular-nums">{delta}</span>
+        )}
       </span>
     ),
     trace: trace(name, source),

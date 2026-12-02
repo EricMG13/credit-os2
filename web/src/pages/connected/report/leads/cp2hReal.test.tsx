@@ -7,6 +7,7 @@ import { afterEach, expect, it } from "vitest";
 import type { OutputEntry } from "../../publishedReport";
 import { ratingsPage } from "./ratings.fixture";
 import { sectionsOf } from "./markdown.fixture";
+import { regionNamed } from "../regionQueries";
 
 afterEach(cleanup);
 
@@ -38,7 +39,7 @@ function real(): OutputEntry {
 
 it("keeps secondary facility labels available with no verified issuer rating inferred", () => {
   render(ratingsPage(real()));
-  const register = within(screen.getByRole("region", { name: "Rating register" }));
+  const register = within(regionNamed("Rating register")); // G-6
   const moodys = within(register.getByRole("region", { name: "Moody's" }));
   expect(moodys.getByText("Value not available")).toBeVisible();
   expect(moodys.queryByText("Ba3")).toBeNull();
@@ -50,7 +51,7 @@ it("keeps secondary facility labels available with no verified issuer rating inf
 
 it("holds the exact written trigger gap in its source pane", () => {
   render(ratingsPage(real()));
-  const trigger = within(screen.getByRole("region", { name: "Rating triggers" }));
+  const trigger = within(regionNamed("Rating triggers")); // G-6
   expect(trigger.getByText("Value not available")).toBeVisible();
   expect(trigger.queryByRole("img")).toBeNull();
   expect(trigger.queryByText(/no agency threshold established/i)).toBeNull();

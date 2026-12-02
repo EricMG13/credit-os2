@@ -206,5 +206,5 @@ it("draws the header's gap and the run charts only when no forecast model was pu
   );
   expect(screen.queryByRole("region", { name: "Net leverage path" })).toBeNull();
   expect(screen.queryByLabelText("Forecast figures")).toBeNull();
-  expect(document.getElementById("forecast-run-charts")).not.toBeNull();
+  expect(document.getElementById("forecast-run-charts")).toBeNull(); // G-31: chart tables moved to Evidence › Audit
 });

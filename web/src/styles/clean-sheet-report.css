@@ -254,7 +254,7 @@
 
   .cs-root [id^="overview-"],
   .cs-root #forecast-report-nav,
-  .cs-root #forecast-run-charts,
+  .cs-root #evidence-run-charts,
   .cs-root [id^="module-"],
   .cs-root #records {
     scroll-margin-top: calc(var(--cs-topbar-h) + var(--cs-gap-label));

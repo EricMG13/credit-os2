@@ -20,6 +20,8 @@
 // Writes one full-page PNG per page and width, prints the failures, exits 1 if there are any.
 // It finds what a look would find; it does not replace looking at the PNGs.
 const path = require("node:path");
+// The browser comes from test-browser.cjs: installed Chrome, then Playwright's bundled
+// Chromium, then the executable named by CHROMIUM_PATH or CHROME_PATH.
 const { launchBrowser } = require("./test-browser.cjs");
 const fs = require("node:fs");
 

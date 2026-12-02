@@ -1021,26 +1021,26 @@ async function checkMacro(report, modules, artifacts, channel, page) {
   await modules.getByRole("link", { name: /^Rates, FX & hedging, Delivered/u }).click();
   // Spec §4 keeps this module's leads on the fixed template; the tile is the "Rate sensitivity" slot.
   const rates = report.getByRole("region", { name: "Rate sensitivity", exact: true });
-  const shocks = rates.getByRole("list", {
-    name: "Added annual interest by rate shock",
-    exact: true,
-  });
+  // S3-T7 (G-14): the list's name now carries the drawn figures after its title, and each shock is
+  // a before/after pair of labelled bars (a label, then its stated figure) with a gap chip in
+  // place of the after bar when no after-hedges figure is written.
+  const shocks = rates.getByRole("list", { name: /^Added annual interest by rate shock/u });
   const shock = (name) => shocks.getByRole("listitem").filter({ hasText: name });
-  const hedges = async (name) => [
-    await shock(name).getByRole("term").allInnerTexts(),
-    await shock(name).getByRole("definition").allInnerTexts(),
-  ];
+  const figureOf = (name, label) =>
+    shock(name)
+      .getByText(label, { exact: true })
+      .locator("xpath=following-sibling::*[1]")
+      .innerText();
   await shock("+100 bp").waitFor();
-  assert.deepEqual(await hedges("+100 bp"), [
-    ["Before hedges", "After hedges"],
-    // D-18: money in whole millions; the Table view below keeps the written cell.
-    ["$8m", "$5m"],
-  ]);
-  // §1.3: the unreported after-hedge result is "–", never zero, with its reason in the source pane.
-  assert.deepEqual(await hedges("+200 bp"), [
-    ["Before hedges", "After hedges"],
-    ["$16m", "–"],
-  ]);
+  // D-18: money in whole millions; the Table view below keeps the written cell.
+  assert.equal(await figureOf("+100 bp", "Before hedges"), "$8m");
+  assert.equal(await figureOf("+100 bp", "After hedges"), "$5m");
+  // §1.3: the unreported after-hedge result is no figure and no bar, never zero: G-14 draws its gap
+  // chip and reason, with the reason also in the source pane.
+  assert.equal(await figureOf("+200 bp", "Before hedges"), "$16m");
+  assert.equal(await shock("+200 bp").getByText("After hedges", { exact: true }).count(), 0);
+  await shock("+200 bp").getByText("Not supplied", { exact: true }).waitFor();
+  await shock("+200 bp").getByText("No hedge sensitivity retained", { exact: true }).waitFor();
   const unreported = rates.getByRole("button", { name: "Show sources for +200 bp", exact: true });
   assert.equal(await unreported.getAttribute("data-trace-state"), "gap");
   await checkTraceFocus(
@@ -1216,12 +1216,6 @@ async function checkCharts(report, artifacts, channel, page, run) {
       .getByRole("navigation", { name: "Report sections" })
       .getByRole("link", { name: name === "Modules" ? /^Modules(?: \d+)?$/u : name, exact: true });
   await section("Overview").click();
-  // 0bda8bca removed the Overview's "Chart index" link; the address it pointed at still lands
-  // focus on the run charts, so the proof goes there by its address.
-  await page.evaluate(() => {
-    window.location.hash = "#forecast/run-charts";
-  });
-  await page.waitForFunction(() => document.activeElement?.id === "forecast-run-charts");
   await section("Changes").click();
   await report.getByText("No earlier run to compare.", { exact: true }).waitFor();
   await section("Modules").click();
@@ -1245,6 +1239,12 @@ async function checkCharts(report, artifacts, channel, page, run) {
   await section("Forecast").click();
   await checkForecastEvidence(report, artifacts, channel, page);
   await checkReadingLayout(report, page, channel);
+  // S3-T2 (G-31): the chart tables are on Evidence > Audit, not Forecast.
+  await section("Evidence").click();
+  await report
+    .getByRole("navigation", { name: "Evidence sections" })
+    .getByRole("link", { name: "Audit", exact: true })
+    .click();
   await checkForecastRunCharts(report, page, sourceHref);
   await checkReportEvidence(report, page, channel, run);
 }
@@ -2030,13 +2030,20 @@ async function checkFinishedReport(page, open, scriptRequests, channel, run) {
   await checkCompanyBand(report, channel);
   if (!desktopOnly) await checkOverviewMobile(report, page, channel);
   await checkOverviewTrace(report, page);
-  // 0bda8bca removed the Overview's "Chart index" link; the address it pointed at still lands
-  // focus on the run charts, so the proof goes there by its address.
-  await page.evaluate(() => {
-    window.location.hash = "#forecast/run-charts";
-  });
-  await page.waitForURL((url) => url.hash === "#forecast/run-charts");
-  await page.waitForFunction(() => document.activeElement?.id === "forecast-run-charts");
+  // S3-T2 (G-31) moved the run-chart tables to Evidence > Audit; "#forecast/run-charts" focuses
+  // nothing now, so the proof opens the Audit tab through the report navigation.
+  await report
+    .getByRole("navigation", { name: "Report sections" })
+    .getByRole("link", { name: "Evidence", exact: true })
+    .click();
+  await report
+    .getByRole("navigation", { name: "Evidence sections" })
+    .getByRole("link", { name: "Audit", exact: true })
+    .click();
+  await page.waitForURL((url) => url.hash === "#evidence/audit");
+  await report.getByRole("region", { name: "Chart tables from this run", exact: true }).waitFor();
+  // G-31 removed the "forecast-run-charts" element the focus check read; nothing in the app
+  // focuses the Evidence tables (ReportLibrary.place.test.tsx:155), so the region's presence is checked.
   await report.getByRole("link", { name: "Overview", exact: true }).click();
   await checkCalendar(report, artifacts, channel, page);
   await checkCharts(report, artifacts, channel, page, run);
