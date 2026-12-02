@@ -15,8 +15,7 @@ import {
   RetainedCoverTile,
   WrittenFigureTile,
 } from "../MacroSensitivity";
-import type { Cell } from "../overview/figureData";
-import { allInCover, currencyShare, hedgeSplit, hedgeTerms } from "./rateShockData";
+import { allInCover, currencyShare, hedgeTerms } from "./rateShockData";
 import { Key } from "../overview/figureParts";
 import { Figure } from "../overview/Tile";
 import { withDraws } from "./draws";
@@ -224,16 +223,7 @@ function sensitivityTable(entry: OutputEntry) {
 const HEDGED = "Hedged and unhedged floating-rate debt";
 
 /** T2F.4's hedged and unhedged floating-rate debt: one bar of the two stated amounts. */
-function HedgedTile({
-  table,
-  unhedgedShare,
-  href,
-}: {
-  table: Table;
-  /** The share the handoff writes for unhedged debt ("62.50%"), or null; no hedged share is drawn. */
-  unhedgedShare: Cell | null;
-  href: Href;
-}) {
+function HedgedTile({ table, href }: { table: Table; href: Href }) {
   const metric = uniqueColumnOf(table, "Metric");
   const amount = uniqueColumnOf(table, "Amount");
   const row = (name: string) => {
@@ -283,8 +273,10 @@ function HedgedTile({
         table={writtenTable(sourceOf(table), href)}
       />
     );
-  const written =
-    unhedgedShare === null ? null : /^(\d+(?:\.\d+)?)%$/.exec(unhedgedShare.text.trim());
+  // The share the handoff writes for unhedged debt ("62.50%"), from this table; no hedged share is drawn.
+  const written = /^(\d+(?:\.\d+)?)%$/.exec(
+    row("Unhedged debt percentage")?.cells[amount]?.trim() ?? "",
+  );
   const shareText = written?.[1] ? displayNumber(written[1], "%") : null;
   const rows = [
     hedged,
@@ -395,15 +387,7 @@ const slots: readonly ModuleSlot[] = [
     read: (lead) => {
       const table = registerTable(lead.entry, "T2F.4", ["Metric", "Amount"]);
       return table?.rows.length
-        ? sourcedTile(
-            lead,
-            [table.line],
-            <HedgedTile
-              table={table}
-              unhedgedShare={hedgeSplit(lead.entry)?.unhedgedShare ?? null}
-              href={leadHref(lead)}
-            />,
-          )
+        ? sourcedTile(lead, [table.line], <HedgedTile table={table} href={leadHref(lead)} />)
         : null;
     },
   },

@@ -216,7 +216,7 @@ it("draws the rate-shock grid first when the handoff carries it, its two steps a
   const tile = regionNamed("Rate sensitivity"); // G-6
   expect(tile.className).toMatch(/lg:col-span-12/);
   // G-14: grouped bars per shock, before and after hedges, the change as a badge.
-  const figure = within(tile).getByRole("list", { name: /^Added annual interest by rate shock/ });
+  const figure = within(tile).getByRole("list", { name: /^Added annual interest by rate shock/ }); // G-14
   const [first, second] = within(figure).getAllByRole("listitem");
   if (!first || !second) throw new Error("rate steps missing");
   expect(within(first).getByText("+100 bp")).toBeVisible();
@@ -592,6 +592,32 @@ it("holds a floating-rate split whose exact stated gross amount conflicts", () =
   expect(debt.getByText(/do not reconcile/)).toBeVisible();
   fireEvent.click(debt.getByRole("button", { name: "Table" }));
   expect(debt.getByRole("cell", { name: "USD 900m" })).toBeVisible();
+});
+
+it("G-14: the unhedged share comes from the table the bar's amounts come from, with no Credit Implication column", () => {
+  const made = entry(
+    "CP-2E",
+    [],
+    [
+      tableSection(
+        "T2F.4 — Floating-rate exposure",
+        table(
+          20,
+          ["Metric", "Amount"],
+          [
+            ["Gross floating-rate debt", "USD 800m"],
+            ["Hedged floating-rate debt", "USD 300m"],
+            ["Unhedged floating-rate debt", "USD 500m"],
+            ["Unhedged debt percentage", "62.50%"],
+          ],
+        ),
+      ),
+    ],
+  );
+  render(macroPage(made));
+  const debt = regionNamed(TITLES[1]);
+  expect(debt.textContent).toMatch(/Unhedged\s*\$500m\s*·\s*62\.5%/);
+  expect(debt.textContent).not.toMatch(/Hedged\s*\$300m[^A-Za-z]{0,12}37\.5%/);
 });
 
 it("keeps a hedge with an unplaced date, together with its trace", () => {
