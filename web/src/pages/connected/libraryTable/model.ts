@@ -35,6 +35,8 @@ export type LibraryTableRow = {
   sectorL1: string;
   /** BICS Industry Group; null when not held (drawn `–`). */
   sectorL2: string | null;
+  /** The drawn run's catalogue sector, carried only when the RV book does not hold the issuer (C-O22); drawn as "Run sector". */
+  runSector?: string;
   pathway: string;
   period: string;
   /** The key `/coverage?issuer=` accepts, from the reply's last run record of the drawn run's folder; absent draws no link. */
