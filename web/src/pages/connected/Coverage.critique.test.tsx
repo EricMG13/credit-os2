@@ -67,8 +67,15 @@ const openChip = async (name: string | RegExp) => {
 const scatterCard = async () =>
   within(await screen.findByRole("region", { name: "Scatter against DM" }));
 const trendCard = async () => within(await screen.findByRole("region", { name: "Trend" }));
-/** Default columns: Issuer, Index rtg, Sector, 3Y DM, Net lev, Int cover, Liquidity, Δ, News. */
-const COL = { dm: 3, net: 4, delta: 7, news: 8 } as const;
+/**
+ * Default columns of `build`'s six fields (G-24, PC-Q18, S6-Q29; no gross or secured field, so no such column):
+ * Issuer, Sector, Composite rating, 3Y DM, Net lev, Δ Net lev YoY, Int cover, Δ Int cover YoY, News.
+ */
+const COL = { dm: 3, net: 4 } as const;
+// G-24: the Δ and News cells are found by heading, not by a position §3.1 can move.
+const headingAt = (name: string) =>
+  screen.getAllByRole("columnheader").indexOf(screen.getByRole("columnheader", { name }));
+const DELTA = "Δ Net lev YoY";
 const dm = (text: string) => ({ dm: { text, unit: "bps" } });
 const visible = (node: Element) => {
   const copy = node.cloneNode(true) as Element;
@@ -120,9 +127,9 @@ describe("R16-18: hollow marks for the median, filled marks for change only", ()
   it("the Δ column draws the badge: a down arrow, the dash form and the words", async () => {
     serve(build(["a"], [fact("a", NET, "5.00", "x", "FY2023", null), fact("a", NET, "4.50", "x")]));
     render(<Coverage />);
-    const badge = within(cellsOf(await rowOf("Issuer A"))[COL.delta] as HTMLElement).getByRole(
-      "img",
-    );
+    const badge = within(
+      cellsOf(await rowOf("Issuer A"))[headingAt(DELTA)] as HTMLElement,
+    ).getByRole("img");
     expect(badge.querySelector('[data-arrow="down"]')).not.toBeNull();
     expect(badge.textContent).toBe("–0.50x YoY");
     expect(badge).toHaveAccessibleName("fell 0.50x year on year, better");
@@ -135,7 +142,7 @@ describe("R16-24: numeric, Δ, date and agency cells do not wrap; Δ cells drop 
   it("the Δ cell draws the badge's dash form, the column header carries YoY", async () => {
     serve(build(["a"], [fact("a", NET, "5.00", "x", "FY2023", null), fact("a", NET, "4.50", "x")]));
     render(<Coverage />);
-    const cell = cellsOf(await rowOf("Issuer A"))[COL.delta] as HTMLElement;
+    const cell = cellsOf(await rowOf("Issuer A"))[headingAt(DELTA)] as HTMLElement;
     expect(visible(cell)).toContain("–0.50x YoY");
     expect(visible(cell)).not.toContain("(0.50x)");
     expect(within(cell).getByRole("img")).toHaveAccessibleName("fell 0.50x year on year, better");
@@ -251,9 +258,21 @@ describe("R16-20 / R16-27 / L-a: the heading help", () => {
     serve(build(["a"], [fact("a", NET, "4.00", "x")]));
     render(<Coverage />);
     const { described, items } = await keyItems();
-    // Each help heading's description is plain text (no paragraph element), and at least six distinct strings.
+    // Each help heading's description is plain text (no paragraph element).
     for (const node of described) expect(node.querySelector("p")).toBeNull();
-    expect(items.length).toBeGreaterThanOrEqual(6);
+    // G-24, §3.1: Liquidity is no longer a default, so the count is not "six". The exact distinct strings of the
+    // default headings for one issuer with NET 4.00x, hand-written from columnHelp's sentences and the bands
+    // of build's reply (net 5.5x-7.0x, cover 2.0x-2.5x): Composite rating, 3Y DM, Net lev, Int cover, and one
+    // Δ sentence shared by the two Δ headings. Issuer, Sector and News have no help.
+    expect([...items].sort()).toEqual(
+      [
+        "c = computed: the composite of the agency ratings.",
+        "Marks count instruments of the same seniority, tenor, rating bucket and currency.",
+        `A dot marks 5.5x–7.0x (amber) or 7.0x and above (red). ${MEDIAN}`,
+        `A dot marks 2.0x–2.5x (amber) or below 2.0x (red). ${MEDIAN}`,
+        "The change from a year earlier, computed. Green better, red worse; grey for a measure the badge colours do not cover, a leverage at or below zero, or a negative cover. Money shows growth, others the difference.",
+      ].sort(),
+    );
   });
 
   it("names the amber and red bands (leverage, cover, FCF / debt), the median marks, c and Δ", async () => {
@@ -529,7 +548,7 @@ describe("R16-29 / R16-33: a news failure is drawn", () => {
   it("shows a page notice, marks the News cell, and says so in the panel", async () => {
     serve(failed());
     render(<Coverage />);
-    const cell = cellsOf(await rowOf("Issuer A"))[COL.news] as HTMLElement;
+    const cell = cellsOf(await rowOf("Issuer A"))[headingAt("News")] as HTMLElement;
     const notice = screen
       .getAllByRole("status")
       .find((node) => node.textContent.includes("News unavailable"));
@@ -625,7 +644,7 @@ describe("R16-34: the open-panel control lives in the pinned Issuer cell", () =>
       name: "Open Issuer A panel",
     });
     expect(opener.getAttribute("data-open-panel")).toBe("a");
-    // Issuer, Index rtg, Sector, 3Y DM, Net lev, Int cover, Liquidity, Δ, News: nine cells, no tenth.
+    // G-24, PC-Q18, S6-Q29: Issuer, Sector, Composite rating, 3Y DM, Net lev, Δ Net lev YoY, Int cover, Δ Int cover YoY, News: nine cells, no tenth.
     expect(cellsOf(row)).toHaveLength(9);
     // G-24: the page holds other tables; the grid's headings are asked of the grid.
     expect(
