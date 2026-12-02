@@ -1,0 +1,23 @@
+"""q3-execute: CP-6 trade terms ("position size", "target price", ...) and instrument action phrases
+match a literal single space, so a whitespace run inside the phrase passes cp6_prohibited_issues.
+Oracle: F-V4-42 (cp6_prohibited_issues flags a buy or sell price or size; CP-6 states an action bias only;
+docs/rulings/2026-11-25-deliverables-and-recommendations.md). Expected: every text yields >= 1 issue."""
+import sys
+from deploy_vii.cp6_committee import cp6_prohibited_issues
+
+CASES = {
+    "single space (control)": "The position size is large.",
+    "double space": "The position  size is large.",
+    "nbsp": "The target price is high.",
+    "newline": "The price\ntarget is high.",
+    "switch into, double space": "Switch  into the secured notes.",
+}
+bad = []
+for label, text in CASES.items():
+    n = len(cp6_prohibited_issues("x", text))
+    print(f"{label!r}: {n} issue(s) (expected >= 1)")
+    if n < 1:
+        bad.append(label)
+if bad:
+    print("EVADED:", bad)
+    sys.exit(1)

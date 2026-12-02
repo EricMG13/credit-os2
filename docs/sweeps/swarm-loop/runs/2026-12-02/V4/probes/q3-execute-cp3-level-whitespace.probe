@@ -1,0 +1,22 @@
+"""q3-execute: CP-3 refuses talk worded as a market level ("trades at"), but the phrase match is a
+literal single space, so a double space, NBSP or newline inside the phrase passes.
+Oracle: F-V4-26 (validate_relative_value refuses 'talk worded as a market level'; cp3 SKILL L55 and
+METHODOLOGY-REVIEW L253). Expected: every text below yields >= 1 issue. Related: V4-Q-05 (other site)."""
+import sys
+import deploy_vii.cp3_relative_value as rv
+
+CASES = {
+    "single space (control)": "The notes trades at a wide level.",
+    "double space": "The notes trades  at a wide level.",
+    "nbsp": "The notes trades at a wide level.",
+    "newline": "The notes trades\nat a wide level.",
+}
+bad = []
+for label, text in CASES.items():
+    n = len(rv._level_issues("x", text))
+    print(f"{label!r}: {n} issue(s) (expected >= 1)")
+    if n < 1:
+        bad.append(label)
+if bad:
+    print("EVADED:", bad)
+    sys.exit(1)

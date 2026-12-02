@@ -1,0 +1,16 @@
+"""q3-execute: cp5_integrity.exact_value documents "amount times its scale (no rounding)" but
+Decimal multiplication rounds to the 28-digit context, so two figures that differ in the 29th digit
+compare equal and identity_groups reports no mismatch.
+Oracle: F-V4-37 (figure identity compares exact value; AGENTS.md: preserve exact amounts) and the
+function's own docstring. Expected: the two exact values differ."""
+import sys
+from decimal import Decimal
+from deploy_vii.contracts import Fact
+from deploy_vii.cp5_integrity import exact_value
+
+a = Fact(fact_id="big", label="b", amount=Decimal("12345678901234567890123456789"), unit="USD", period="FY25")
+b = a.model_copy(update={"amount": Decimal("12345678901234567890123456790")})
+va, vb = exact_value(a), exact_value(b)
+print("exact_value a:", va, "| b:", vb, "| equal:", va == vb, "(expected: differ, as amounts differ by 1)")
+if va == vb:
+    sys.exit(1)
