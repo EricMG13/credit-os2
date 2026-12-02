@@ -54,6 +54,38 @@ const scatterData = (unitOfP5 = "x"): Reply =>
       ),
     },
   );
+// S6-C1b (phase-c-plan.md 3.1, 6.1): with net, gross, secured and cover figures on the five issuers
+// the figure names five measures, in 3.1's axis order (ScatterView.tsx:45-48 today holds two fact axes).
+const GROSS = "cp-1/coverage-data/gross-leverage";
+const SECURED = "cp-1/coverage-data/secured-leverage";
+const COVER = "cp-1/coverage-data/interest-cover";
+const fiveMeasures = (): Reply => {
+  const field = (id: string, label: string) => ({
+    id,
+    module: "CP-1",
+    group: "Coverage data",
+    label,
+    kind: "number" as const,
+    series: "period" as const,
+  });
+  return build(
+    SCATTER_KEYS,
+    SCATTER_KEYS.flatMap((key, at) => [
+      fact(key, NET, String(at + 1), "x"),
+      fact(key, GROSS, String(at + 2), "x"),
+      fact(key, SECURED, String((at + 1) / 2), "x"),
+      fact(key, COVER, String(at + 3), "x"),
+    ]),
+    {
+      instruments: SCATTER_KEYS.map((key, at) =>
+        instrument(key, at + 1, { dm: { text: DM[at] ?? "", unit: "bps" } }),
+      ),
+      extraFields: [field(GROSS, "gross leverage"), field(SECURED, "secured leverage")],
+    },
+  );
+};
+const PARALLEL_FIVE =
+  "5 issuers across 5 measures: Net lev, Total lev, Secured lev, Int cover, 3Y DM. The table view lists every figure.";
 const PARALLEL = "5 issuers across 2 measures: Net lev, 3Y DM. The table view lists every figure."; // ParallelCoordinates.tsx:126-128
 
 describe("K2-7: the scatter body, with its depth", () => {
@@ -71,6 +103,13 @@ describe("K2-7: the scatter body, with its depth", () => {
     expect(screen.getByRole("img", { name: PARALLEL })).toBeTruthy();
     // Measures side by side is the figure's title (plan 3.4).
     expect(screen.getByRole("heading", { name: "Measures side by side" })).toBeTruthy();
+  });
+
+  it("S6-C1b: net, gross, secured and cover figures on five issuers name five measures in order", () => {
+    const data = fiveMeasures();
+    render(<ScatterView data={data} rows={rowsFor(data).rows} depth="detailed" />);
+    expect(screen.getAllByRole("img", { name: /^5 issuers across/ })).toHaveLength(1);
+    expect(screen.getByRole("img", { name: PARALLEL_FIVE })).toBeTruthy();
   });
 
   it.each(["compact", "detailed"] as const)(
