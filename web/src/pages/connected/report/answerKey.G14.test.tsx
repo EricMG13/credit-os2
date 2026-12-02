@@ -37,9 +37,16 @@ describe("G-14 rate shock", () => {
     expect(text.slice(text.indexOf("+200 bp"))).not.toMatch(/vs before hedges/);
   });
 
-  it.todo(
-    "G-14 badge colour (O-10): '–37.5% vs before hedges' is green (better) with a down arrow (browser)",
-  );
+  it("G-14 badge colour (O-10): '–37.5% vs before hedges' is better (green) with a down arrow", () => {
+    const { container } = page();
+    // The innermost element carrying a tone around the figure: the badge itself, not a wrapper.
+    const badge = [...container.querySelectorAll("[data-tone]")].find(
+      (node) => /37\.5%/.test(node.textContent) && node.querySelector("[data-tone]") === null,
+    );
+    expect(badge, "the badge drawn for –37.5% vs before hedges").toBeDefined();
+    expect(badge).toHaveAttribute("data-tone", "better");
+    expect(badge?.querySelector('[data-arrow="down"]')).not.toBeNull();
+  });
 });
 
 describe("G-14 split bar", () => {
