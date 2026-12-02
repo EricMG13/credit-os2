@@ -96,7 +96,7 @@ function StressFlow({
       figure={
         <div className="grid min-w-0 gap-3">
           <section className="rounded-ds-md border border-info-edge bg-info-fill p-3">
-            <h4 className="text-small font-medium text-action">Supports credit</h4>
+            <h4 className="text-small font-medium text-pastel-blue-ink">Supports credit</h4>
             <p className="text-caption text-text-secondary">
               No supporting paths in this stress map.
             </p>
