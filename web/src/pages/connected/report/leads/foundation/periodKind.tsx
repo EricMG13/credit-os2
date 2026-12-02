@@ -46,7 +46,7 @@ export function heldKinds(
 const offered = new WeakMap<OutputEntry, readonly PeriodKind[]>();
 
 /** The held kinds under which at least one of the page's cards draws a figure. */
-export function offeredKinds(lead: LeadProps, page: Page): readonly PeriodKind[] {
+function offeredKinds(lead: LeadProps, page: Page): readonly PeriodKind[] {
   const known = offered.get(lead.entry);
   if (known) return known;
   const kinds = heldKinds(lead.entry, page.labels).filter((kind) => {
