@@ -38,10 +38,10 @@
   ".codex/hooks.json": "6687861f95f32c93d142b1c5fa7468a33cb7e78d",
   ".codex/hooks/lint-edited.sh": "41e53f7f4ef4cddf9c82b9429636d5e9aacdb98b",
   ".gitattributes": "93d6d12f3ec9295b2824bd0dcca2162be3a31247",
-  ".github/workflows/checks.yml": "aa0c8e0e3730aee0c9e3a607a0549d19de93726d",
+  ".github/workflows/checks.yml": "3b6bde0d670ad5cba88e17be16c4afedde0cd743",
   ".github/workflows/weekly-tests.yml": "ee3e0720594f5da29d0d4f48f1d5cea352d7fbcd",
   ".github/workflows/work-pc-pack.yml": "d138cd5cb5ba82b281860b034dcd19c9b1f09a93",
-  ".gitignore": "a54431e2f939a931542af45645161e6bdcdb7979",
+  ".gitignore": "8029ab46d449e358648aa66047dd34292a80959c",
   ".gitleaks.toml": "c7dc70620deee09ee895e96a9fb3c2be8d7c83ef",
   ".impeccable/config.json": "657b336c23612e636278b2fbd349e3d081dd75f3",
   ".impeccable/critique/2026-11-16T02-54-56Z__web-src-pages-connected-report-forecast-tsx.md": "4ecd72b6a46b00a3569877d3751f327612af9a1d",
@@ -92,7 +92,7 @@
   "cases/pricing/sol-long-context.json": "1094e044565fd140c14fd78fcd989c1d401da2c8",
   "conftest.py": "97b0d12c2c403548d35416b72af51f267943c652",
   "docs/COPILOT.md": "8eb4c8d943bc053da6709cc2f28a16a27fbd6d4d",
-  "docs/QUALITY-GATE.md": "625e6f406c599a990e49f9fc87c4ee6a79e667f5",
+  "docs/QUALITY-GATE.md": "48ac825c5fcd4673df75080d9f1af024454b98f4",
   "docs/TODO.md": "b50a6c2997552dc958dbe2c2eae2129cee260661",
   "docs/audit/2026-11-16-final/CLOUD-PROMPT.md": "e30bd59936db2491ff13b7de4bc8e555a5f62aaf",
   "docs/audit/2026-11-16-final/FINDINGS-SCHEMA.md": "dea06b94972a733f85cc2ee94bff3cfacb096a26",
@@ -5169,7 +5169,7 @@
   "web/vite.connected.config.ts": "0b492c1b2438f1694ff4eabca3d3ab0a1d94aa52",
   "web/vitest.config.ts": "7ef0af97263b5492a78d8702d4a5336a7bef98f2"
  },
- "head": "864ab17ece15188fe7d4aa87e82516adc19f0d08",
- "head_date": "2026-12-02T16:56:30Z",
- "last_pack": 116
+ "head": "60567cd2e0517b238eeba49b06ce1931fdb94eb1",
+ "head_date": "2026-12-02T18:03:21Z",
+ "last_pack": 117
 }
