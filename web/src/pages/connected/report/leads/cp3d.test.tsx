@@ -7,6 +7,21 @@ import { regionNamed, tileNamed } from "../regionQueries";
 
 afterEach(cleanup);
 
+/** The yield slot withholds its comparison for different quote bases: the message is drawn. */
+function quoteBasesTile() {
+  const tile = within(regionNamed("Yield against maturity")); // G-6
+  expect(
+    tile.getByText("The yields have different quote bases and cannot be compared here."),
+  ).toBeVisible();
+  return tile;
+}
+
+function withheldYieldTile() {
+  const tile = quoteBasesTile();
+  expect(tile.queryByRole("list", { name: "Instruments by maturity" })).toBeNull();
+  return tile;
+}
+
 const handoff = (markdown: string, output: Record<string, unknown> = {}) =>
   markdownHandoff("CP-3D", markdown, output);
 const lineOf = tableLineOf;
@@ -252,11 +267,7 @@ it("retains meaningful words inside a source-bearing legacy parenthetical", () =
     "(indicative bid from northbridge-filing.txt, lines 3 and 5)",
   );
   render(marketPage(market(markdown)));
-  const tile = within(regionNamed("Yield against maturity")); // G-6
-  expect(
-    tile.getByText("The yields have different quote bases and cannot be compared here."),
-  ).toBeVisible();
-  expect(tile.queryByRole("list", { name: "Instruments by maturity" })).toBeNull();
+  withheldYieldTile();
 });
 
 it.each([
@@ -288,11 +299,7 @@ it.each([
 ])("does not let typed YTM erase %s", (_, before, after, qualification) => {
   const markdown = unsecuredObservation(distinctCitation, before, after);
   render(marketPage(market(markdown)));
-  const tile = within(regionNamed("Yield against maturity")); // G-6
-  expect(
-    tile.getByText("The yields have different quote bases and cannot be compared here."),
-  ).toBeVisible();
-  expect(tile.queryByRole("list", { name: "Instruments by maturity" })).toBeNull();
+  const tile = withheldYieldTile();
   expect(tile.queryByRole("img")).toBeNull();
   fireEvent.click(tile.getByRole("button", { name: "Table" }));
   const row = within(tile.getByRole("row", { name: /^Synthetic unsecured notes/ }));
@@ -313,11 +320,7 @@ it("does not compare a written clean price with a dirty price", () => {
     "Synthetic USD last trade. Clean price (",
   );
   render(marketPage(market(unsecuredObservation(clean, "Clean price", "Dirty price"))));
-  const tile = within(regionNamed("Yield against maturity")); // G-6
-  expect(
-    tile.getByText("The yields have different quote bases and cannot be compared here."),
-  ).toBeVisible();
-  expect(tile.queryByRole("list", { name: "Instruments by maturity" })).toBeNull();
+  withheldYieldTile();
 });
 
 it("does not treat a typed yield-basis difference as citation-only", () => {
@@ -326,11 +329,7 @@ it("does not treat a typed yield-basis difference as citation-only", () => {
       market(unsecuredObservation(distinctCitation, "Yield basis: YTM", "Yield basis: YTC")),
     ),
   );
-  const tile = within(regionNamed("Yield against maturity")); // G-6
-  expect(
-    tile.getByText("The yields have different quote bases and cannot be compared here."),
-  ).toBeVisible();
-  expect(tile.queryByRole("list", { name: "Instruments by maturity" })).toBeNull();
+  withheldYieldTile();
 });
 
 function equivalentChartBasis(input: string) {
@@ -371,10 +370,7 @@ it.each([
       ),
     ),
   );
-  const tile = within(regionNamed("Yield against maturity")); // G-6
-  expect(
-    tile.getByText("The yields have different quote bases and cannot be compared here."),
-  ).toBeVisible();
+  const tile = quoteBasesTile();
   expect(tile.queryByRole("img")).toBeNull();
   expect(tile.queryByRole("list", { name: "Instruments by maturity" })).toBeNull();
   fireEvent.click(tile.getByRole("button", { name: "Table" }));
@@ -408,10 +404,7 @@ it.each([
   ["observation basis", "Yield to maturity from last trades.", "Yield to call."],
 ])("requires the written %s to agree on a legacy handoff", (_, before, after) => {
   render(marketPage(market(MARKET.replace(before, after))));
-  const tile = within(regionNamed("Yield against maturity")); // G-6
-  expect(
-    tile.getByText("The yields have different quote bases and cannot be compared here."),
-  ).toBeVisible();
+  const tile = quoteBasesTile();
   expect(tile.queryByRole("img")).toBeNull();
   expect(tile.queryByRole("list", { name: "Instruments by maturity" })).toBeNull();
 });

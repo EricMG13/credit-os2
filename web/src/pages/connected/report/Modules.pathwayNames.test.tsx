@@ -3,15 +3,10 @@ import { afterEach, expect, it } from "vitest";
 import type { OutputEntry, PublishedRun, Section, Snapshot } from "../publishedReport";
 import type { ReportView } from "../reportView";
 import { Modules } from "./Modules";
+import { text } from "./fixtures/blocks";
 
 afterEach(cleanup);
 
-const text = (line: number, value: string) => ({
-  type: "text" as const,
-  line,
-  end: line,
-  text: value,
-});
 const sections: Section[] = [
   { heading: "Findings", level: 2, line: 1, blocks: [] },
   {

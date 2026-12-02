@@ -17,7 +17,7 @@ export function table(heading: string, headers: string[], rows: string[][], line
   };
 }
 
-export const RATE_HEADS = [
+const RATE_HEADS = [
   "Shock",
   "Rate shock",
   "Added annual interest before hedges",
