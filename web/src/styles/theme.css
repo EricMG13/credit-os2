@@ -465,6 +465,17 @@
   --depth-card-hover: none;
   --shadow-card: none;
   --shadow-card-hover: none;
+  /* Brand text roles follow the link blue (proposed): action draws below 4.5:1 as text here. */
+  --text-color-utility-brand-700: var(--color-text-link);
+  --text-color-utility-brand-500: var(--color-text-link);
+  --text-color-fg-brand-primary: var(--color-text-link);
+  --text-color-brand-tertiary: var(--color-text-link);
+  --text-color-fg-brand-secondary_alt: var(--color-text-link);
+  --text-color-featured-icon-light-fg-brand: var(--color-text-link);
+  --text-decoration-color-fg-brand-secondary_alt: var(--color-text-link);
+  --border-color-fg-brand-primary_alt: var(--color-text-link);
+  --text-color-brand-secondary_hover: var(--color-text-primary);
+  --text-color-fg-brand-secondary_hover: var(--color-text-primary);
 }
 
 :root[data-theme="dim"] {
@@ -559,6 +570,17 @@
   --depth-card-hover: none;
   --shadow-card: none;
   --shadow-card-hover: none;
+  /* Brand text roles follow the link blue (proposed): action draws below 4.5:1 as text here. */
+  --text-color-utility-brand-700: var(--color-text-link);
+  --text-color-utility-brand-500: var(--color-text-link);
+  --text-color-fg-brand-primary: var(--color-text-link);
+  --text-color-brand-tertiary: var(--color-text-link);
+  --text-color-fg-brand-secondary_alt: var(--color-text-link);
+  --text-color-featured-icon-light-fg-brand: var(--color-text-link);
+  --text-decoration-color-fg-brand-secondary_alt: var(--color-text-link);
+  --border-color-fg-brand-primary_alt: var(--color-text-link);
+  --text-color-brand-secondary_hover: var(--color-text-primary);
+  --text-color-fg-brand-secondary_hover: var(--color-text-primary);
 }
 
 /* The printable report paper stays Light in every theme: reportExport.css pins six tokens itself;
