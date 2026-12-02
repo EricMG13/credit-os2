@@ -4,6 +4,26 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill L-S4b1-T8: one workbook budget and a 150,000-cell cap on the upload path (`407c2d31b`)
+
+`design/base` `33d04e6cb` → `407c2d31b`. S4 T8 rounds 1–4 (8 commits, from `1e418e7c` to `76acf94c`), then the coordinator's
+owner-approved rounds on `design/t8-round5`: T14 root cause; round 5 (keys `64ced25ba` restore the round-4 key line
+`__cause__ is None` and add the 150,000 cap, malformed-XML `ParseError`, exact-cap books and the two-tab count; fix
+`1bf6977ca`; stale B314 baseline line dropped `cdbd661e0`); round 6 (keys `f3ea6eddb`; fix `00bc01175`: duplicate worksheet
+targets refused before any part is decompressed, sharedStrings no longer moves the cell refusal); the set follow-up
+`5e3cfe8af`. Every touched file equals `design/t8-round5`. Upload `xlsx_content`: one decoded-byte budget (768 MiB) for the
+whole upload, `MAX_CELLS` 150,000 counted exactly across all sheets before the parse, refusals naming the count and limit;
+invalid UTF-8 → a path-free `ValueError` with no chained cause; tracked workbooks extract byte-identically (13 books).
+Gates: 33 test files 1,467 passed, 2 skipped (`pypdfium2` absent; T19's APFS skip), `-m "not slow"`; quality gate `--base
+33d04e6cb` 0; `--checks security` 0; `lint-imports` 0; gitleaks 0; probes `m2_distinct_cpu`, `m3_dup_cpu`, `m3_precedence`,
+`m1_scaled` (15,000 of 150,000) and `m3_multitab` 0. Reviews: `mx-adversary` on round 5 (two Medium, to the owner), on
+round 6 (M2 and L1 fixed; a new quadratic duplicate check, to the owner); the set fix verified by its probe without a
+round (owner).
+
+- S4-T8: agent=mx-feature+mx-autonomous fix-rounds=7 gates-first-pass=n (rounds 1–3 S4; 4 owner-approved; T14 root cause; 5, 6 and the set fix owner-approved one at a time; above 3, so reported to the owner, who approved each round past 3). model=sonnet effort=medium cost=subscription.
+- Known limits (final PR): M1, a book of inline strings with any non-ASCII character is charged 14x (refused at about 96% of the cap) and an Excel-maximum styles part stays charged (about 198 MiB), so those shapes reach the budget before 150,000 cells; L2, `x:`-prefixed cells are pre-counted 0 (message only).
+- Not verified: a real 150,000-cell book (largest tested 30,000, scaled /10 probes); process RSS against the charges; the parked H1, H3, M4 and L1; CI until written.
+
 ## 2026-12-02 — Design grill L-S4b1: RV desk store, FIGI-first matching and admin actions (`bce0b0d23`)
 
 `design/base` `897fecb5b` → `bce0b0d23`. S4 (16): keys `8440ec8d` (K5a1, K5a2) and `b051db5d` (FIGI) in their own commits,
@@ -908,20 +928,6 @@ Owner: "Yes, land as one batch". Reviews ran on Opus (`opus55-reviewer`) in plac
 - **Changes:** Moved `apps/issuer-library/update_library.py` → `src/deploy_workflow/update_library.py` (`ROOT = HERE.parents[1]`, `PACKAGED = not (ROOT / "pyproject.toml").is_file()`), left thin CLI shim at `apps/issuer-library/update_library.py` preserving `Smoke-test.ps1:13` and `cpos_launch._library_command`, deleted `apps/issuer-library/pyproject.toml` and `apps/issuer-library/credit_os/*.py` (keeping `SOURCE.md`), dropped `"issuer-library"`, `[tool.uv.workspace]`, and `[tool.uv.sources]` from `pyproject.toml`, refreshed `uv.lock` offline (`uv sync --locked --offline` removed `issuer-library`), updated `.importlinter` (dropped `credit_os` root/forbidden, registered `update_library` in Layer 3) and `tests/test_quality_gate.py`, updated `cpos_launch.py`, `react_frontend/preview.py` (typed import, removed dynamic `_LibraryPublisher`/`cast`), `tools/stress_test.py`, `apps/issuer-library/packaging/runtime.py` (`_purge_stale_credit_os`), 9 test files, `tests/test_issuer_library_packaging.py`, and `tests/test_credit_os_store.py`.
 - **Gates & reviews:** `uv lock --check` (`Resolved 47 packages`); `uv run lint-imports` (`4 kept, 0 broken`); `uv run python tools/quality_gate.py --base 0106a5b80` (`0` findings); `uv run mypy` (`6` source files, `0` errors); `uv run pytest` across 22 affected suites (`2,047 + 371` passed, `1` skipped `CPOS_RETAINED_DIRECT_RUN`); `gitleaks git --staged` (`0` leaks); `mx-precise` PASS (`0H/0M/0L/3I`); `confidence-review` & post-edit `rewrite-tournament` completed; fresh whole-branch `mx-architect` `adversarial-reviewer` PASS (`0H/0M/2L/3I`). Ledger: `agent=mx-feature model=flash fix-rounds=0 gates-first-pass=n`.
 - Not verified: full weekly pytest suite (`@pytest.mark.live`/`@pytest.mark.browser`, `tests/test_cpos_launch.py:4257`), real Windows target-host execution of `Smoke-test.ps1` / embeddable `python313._pth` / NTFS junctions, and `tools/stress_test.py` live execution.
-
-## 2026-11-29 — Phase 5B-1: Option A R17 publisher consolidation part 1 (move `credit_os/*` into `deploy_workflow`)
-
-- Base `origin/main` (`91c3d1f9f`), branch `refactor/phase-5b1-consolidate-credit-os` (offline only; move-only waiver for 6 relocated `credit_os` files detected as `R`/`C` by `git diff -B -M`, `125` non-move insertions, net `-2` suppressions; `pyproject.toml`, `uv.lock`, `apps/issuer-library/pyproject.toml`, `apps/issuer-library/packaging/runtime.py` untouched until `5B-2`).
-- **Changes:** Moved `apps/issuer-library/credit_os/{source,evidence,handoff_fields,cashflow,store}.py` and `catalog.json` into `src/deploy_workflow/credit_os/` (updating `store.REPO = HERE.parents[2]`, identical for both repo checkout and Windows `engine/src/deploy_workflow/credit_os/store.py` bundle), left zero-suppression 6-line `sys.modules` transitional aliases in `apps/issuer-library/credit_os/*.py`, registered `credit_os` in `.importlinter` Layer 3, removed `# type: ignore[import-untyped, unused-ignore]` in `react_frontend/coverage.py` and unused `# noqa: F401` in `tests/test_cp2_scorecard.py`, updated all production/tool/script consumers (`credit_snapshot_workbook.py`, `react_frontend/{coverage,library_cards,run_metadata}.py`, `update_library.py`, `build_fixtures.py`, `stress_test.py`) and 19 test files (including `tests/test_cpos_register_scope.py:323-327`), and added causal checkout/bundle/alias-identity tests in `tests/test_credit_os_store.py`.
-- **Gates & reviews:** `uv run lint-imports` (`4 kept, 0 broken`); `uv run python tools/quality_gate.py --base origin/main` (`0` findings, `260` lines in scope); `uv run mypy` (`19` files, `0` errors); `uv run pytest` across 26 affected suites (`1,865 + 94` passed); `prettier --check` on `web/src/pages/connected/report/leads/fixtures/*.json` (`0` diffs); `gitleaks git --staged` (`0` leaks); `mx-precise` PASS (`0H/0M/1L/1I`, `I001` fixed); fresh `mx-architect` caught probe-regenerated fixture JSONs (High), reverted and verified via scoped `mx-architect` re-review PASS (`0H/0M/0L`). Ledger: `agent=mx-feature model=flash fix-rounds=0 gates-first-pass=n`.
-- Not verified: full weekly pytest suite (`@pytest.mark.live`/`@pytest.mark.browser`), Windows target-host `Smoke-test.ps1` execution (simulated via `runtime.bundle()` + `python -I`), and `pyproject.toml`/`uv.lock` workspace drop (Slice `5B-2`).
-
-## 2026-11-29 — Phase 5A: `.importlinter` zero-ignore & `react_frontend` contract (`M-24`)
-
-- Base `origin/main` (`91c3d1f9f`), branch `refactor/phase-5a-importlinter-zero-ignore` (offline only; `517` changed lines `<= 800`, `0` added suppressions).
-- **Changes:** Extracted Layer-5 `src/deploy_workflow/handoff_contract.py` (`HEADINGS`, `HandoffTask`, `_checked_handoff`, `_proceed`, `_unheard`, `request_fingerprint`) and `src/deploy_workflow/method_specs.py` (`ROOT`, `METHOD_MARK`, `_RULE_OPENS`, `without_notes`, `method_sections`, `_method_file`, `method_heading`, `method_text`, `_sections`, `_scoped_sections`), lowered `owners.cpos_launch_methods` to Layer 5 (staying in `owners-listed`), preserved backwards-compatible re-exports & monkeypatch hooks (`cpos_launch.method_text` -> `_sections_fn=method_sections`), removed all 3 `ignore_imports` from `.importlinter`, added `react_frontend` + `core-never-imports-react-frontend` forbidden contract, and updated `tests/test_quality_gate.py` (`_tree` copies `react_frontend/`, `_layer_members`, causal zero-ignore & reverse-import tests) and `tests/test_library_index.py:452,461,471`.
-- **Gates & reviews:** `uv run lint-imports --no-cache` (`5 kept, 0 broken`, `0` ignored imports, `363` files / `1,956` deps); `uv run python tools/quality_gate.py --base origin/main` (`0` findings); `uv run pytest` across 17 affected suites (`1,675 + 130 + 324` passed, `1` skipped `CPOS_RETAINED_DIRECT_RUN`); `gitleaks` (`0` leaks); `mx-precise` PASS (`0H/0M/2L/2I`, 2 Low import-hygiene items fixed); `confidence-review` & post-edit `rewrite-tournament` completed; fresh whole-branch `mx-architect` `adversarial-reviewer` PASS (`0H/0M/3L/1I`). Ledger: `agent=mx-feature model=flash fix-rounds=0 gates-first-pass=n`.
-- Not verified: full weekly pytest suite (`@pytest.mark.live`/`@pytest.mark.browser`, `tests/test_cpos_launch.py:4257`), real Windows host `Smoke-test.ps1` execution (simulated via `python -I` layout probe), and synthetic `credit_os -> react_frontend` mutation inside `_tree()` (deferred to `5B` consolidation).
 
 ## 2026-11-30 — Coverage, Signal and Library desktop critique fixes
 
