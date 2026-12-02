@@ -92,6 +92,7 @@ describe("Library batch findings", () => {
     cleanup();
     render(<ReportLibrary />);
     expect(await screen.findByRole("searchbox")).toHaveValue("North");
+    // G-18: the State entry was removed; Sector and Pathway still restore from the address
     for (const [group, name] of [
       ["Sector", "Industrials"],
       ["Pathway", "Full credit assessment"],

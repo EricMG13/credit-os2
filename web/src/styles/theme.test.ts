@@ -603,7 +603,13 @@ describe("themes", () => {
       "the paper block in theme.css",
     );
     const paper = decls(paperBody);
-    const rootBody = decls(need(/:root\s*\{([^}]*)\}/.exec(theme)?.[1], "plain :root rule"));
+    // Every top-level `:root { … }` rule of a sheet, merged (a later rule wins, as in the cascade).
+    const rootRules = (css: string, what: string): Map<string, string> => {
+      const bodies = [...css.matchAll(/(?:^|\n):root\s*\{([^}]*)\}/g)].map((m) => need(m[1], what));
+      expect(bodies.length, `${what}: at least one top-level :root rule`).toBeGreaterThan(0);
+      return new Map(bodies.flatMap((b) => [...decls(b)]));
+    };
+    const rootBody = rootRules(theme, "theme.css :root rules");
     const settle = (start: string | undefined, look: (n: string) => string | undefined): string => {
       let value = start;
       for (let hops = 0; hops < 8 && value !== undefined; hops++) {
@@ -616,13 +622,9 @@ describe("themes", () => {
 
     // Properties declared on :root with a var() to a themed property are settled on <html>, so the
     // paper must re-declare them too: the dependants of the dark-block names and of the pinned ones.
-    const sheetRoot = decls(
-      need(
-        /(?:^|\n):root\s*\{([^}]*)\}/.exec(
-          lf(readFileSync(path.join(here, "clean-sheet.css"), "utf8")),
-        )?.[1],
-        "clean-sheet :root rule",
-      ),
+    const sheetRoot = rootRules(
+      lf(readFileSync(path.join(here, "clean-sheet.css"), "utf8")),
+      "clean-sheet.css :root rules",
     );
     const atThemeBody = decls(need(/@theme \{([\s\S]*?)\n\}\n/.exec(theme)?.[1], "@theme body"));
     const lightSource = new Map<string, string>([...atThemeBody, ...rootBody, ...sheetRoot]);
@@ -632,7 +634,8 @@ describe("themes", () => {
         grew = false;
         for (const [name, value] of lightSource) {
           if (found.has(name) || !name.startsWith("--")) continue;
-          if ([...found].some((n) => value.includes(`var(${n})`))) {
+          // var(--x) and var(--x, fallback) both depend on --x
+          if ([...found].some((n) => new RegExp(`var\\(${n}[,)]`).test(value))) {
             found.add(name);
             grew = true;
           }
@@ -746,12 +749,14 @@ describe("themes", () => {
         }
       }
     });
-    it.each(THEMES)("reads the selected-tab underline at 3:1 on the card in %s", (t) => {
-      const value = ratio(
-        hexIn(t, "--border-color-fg-brand-primary_alt"),
-        hexIn(t, "--color-surface-card"),
-      );
-      expect(value, `underline on card in ${t}: ${value.toFixed(2)}`).toBeGreaterThanOrEqual(3);
+    it.each(THEMES)("reads the selected-tab underline and mark at 3:1 on the card in %s", (t) => {
+      for (const mark of [
+        "--border-color-fg-brand-primary_alt",
+        "--text-decoration-color-fg-brand-secondary_alt",
+      ]) {
+        const value = ratio(hexIn(t, mark), hexIn(t, "--color-surface-card"));
+        expect(value, `${mark} on card in ${t}: ${value.toFixed(2)}`).toBeGreaterThanOrEqual(3);
+      }
     });
 
     it.each(THEMES)("keeps text-on-action at 4.5:1 on the action colour in %s", (t) => {
