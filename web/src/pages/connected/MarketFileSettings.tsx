@@ -281,6 +281,14 @@ function Tabs({ status }: { status: Status }) {
   );
 }
 
+/** One row per tab the reader read, filled from the stored mapping; a stored tab not read stays. */
+function mappingRows(status: Status): Mapping[] {
+  const stored = new Map(status.mapping.map((row) => [row.tab, row]));
+  const read = status.tabs.map((item) => item.tab);
+  const rows = read.map((tab) => stored.get(tab) ?? { tab, l1: "", l2: "" });
+  return [...rows, ...status.mapping.filter((row) => !read.includes(row.tab))];
+}
+
 function MappingTable({
   status,
   mapping,
@@ -322,7 +330,13 @@ function MappingTable({
         <SelectMenu
           label={`${row.tab} L2`}
           labelHidden
-          options={(status.bics[row.l1] ?? []).map((name) => ({ value: name, label: name }))}
+          options={
+            row.l1
+              ? (status.bics[row.l1] ?? []).map((name) => ({ value: name, label: name }))
+              : // SelectMenu draws nothing without options; PROPOSED copy (C-S4-T7-M1).
+                [{ value: "", label: "Choose an L1 sector first" }]
+          }
+          disabled={!row.l1}
           value={row.l2 || null}
           onChange={(value) => {
             change(row.tab, { l2: value });
@@ -331,7 +345,8 @@ function MappingTable({
       ),
     },
   ];
-  const complete = mapping.every((row) => row.l1 !== "" && row.l2 !== "");
+  const done = mapping.filter((row) => row.l1 !== "" && row.l2 !== "");
+  const incomplete = mapping.filter((row) => row.l1 === "" || row.l2 === "");
   return (
     <div className="grid gap-2">
       <h3 className={HEADING}>Tab sector mapping</h3>
@@ -346,23 +361,24 @@ function MappingTable({
         <Button
           type="button"
           size="sm"
-          isDisabled={pending !== null || !complete}
+          isDisabled={pending !== null}
           onPress={() => {
             void run(
               "mapping",
-              postJson({ action: "mapping", mapping }),
+              postJson({ action: "mapping", mapping: done }),
               "Tab sector mapping saved.",
             ).then((updated) => {
-              if (updated) setMapping(updated.mapping);
+              if (updated) setMapping(mappingRows(updated));
             });
           }}
         >
           {pending === "mapping" ? "Saving…" : "Save mapping"}
         </Button>
-        {!complete && (
+        {incomplete.length > 0 && (
           <span className="text-small text-text-secondary">
-            {/* PROPOSED copy: not yet ruled by the owner. */}
-            Choose an L2 group for every tab to save.
+            {/* PROPOSED copy (C-S4-T7-M1): not yet ruled by the owner. */}
+            Not saved until both an L1 sector and an L2 group are chosen:{" "}
+            {incomplete.map((row) => row.tab).join(", ")}.
           </span>
         )}
         <Feedback message={message} error={error} />
@@ -371,26 +387,112 @@ function MappingTable({
   );
 }
 
-const ALIAS_COLUMNS: DataTableColumn<Alias>[] = [
-  { key: "name", header: "Issuer name", cell: (row) => row.name },
-  { key: "borrower", header: "Borrower name in the RV book", cell: (row) => row.borrower_name },
-];
+const blank = (row: Alias) => row.name.trim() === "" || row.borrower_name.trim() === "";
+
+function AliasEditor({
+  status,
+  aliases,
+  setAliases,
+  sync,
+}: {
+  status: Status;
+  aliases: Alias[];
+  setAliases: (aliases: Alias[]) => void;
+  sync: Sync;
+}) {
+  const { pending, message, error, run } = useAdminAction(sync);
+  const change = (index: number, patch: Partial<Alias>) => {
+    setAliases(aliases.map((row, at) => (at === index ? { ...row, ...patch } : row)));
+  };
+  const hasBlank = aliases.some(blank);
+  return (
+    <div className="grid gap-2">
+      <h3 className={HEADING}>Name aliases</h3>
+      {aliases.length > 0 && (
+        <ul className="grid gap-2">
+          {aliases.map((row, index) => (
+            <li key={index} className="flex flex-wrap items-center gap-3">
+              <input
+                className={`${FIELD} flex-1`}
+                aria-label={`Issuer name, alias ${String(index + 1)}`}
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                value={row.name}
+                onChange={(event) => {
+                  change(index, { name: event.currentTarget.value });
+                }}
+              />
+              <input
+                className={`${FIELD} flex-1`}
+                aria-label={`Borrower name, alias ${String(index + 1)}`}
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                value={row.borrower_name}
+                onChange={(event) => {
+                  change(index, { borrower_name: event.currentTarget.value });
+                }}
+              />
+              <Button
+                type="button"
+                size="sm"
+                color="secondary"
+                aria-label={`Remove alias ${String(index + 1)}`}
+                onPress={() => {
+                  setAliases(aliases.filter((_, at) => at !== index));
+                }}
+              >
+                Remove
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex flex-wrap items-center gap-3">
+        <Button
+          type="button"
+          size="sm"
+          color="secondary"
+          onPress={() => {
+            setAliases([...aliases, { name: "", borrower_name: "" }]);
+          }}
+        >
+          Add alias
+        </Button>
+        {(aliases.length > 0 || status.aliases.length > 0) && (
+          <Button
+            type="button"
+            size="sm"
+            isDisabled={pending !== null || hasBlank}
+            onPress={() => {
+              void run(
+                "aliases",
+                postJson({ action: "aliases", aliases }),
+                "Name aliases saved.",
+              ).then((updated) => {
+                if (updated) setAliases(updated.aliases);
+              });
+            }}
+          >
+            {pending === "aliases" ? "Saving…" : "Save aliases"}
+          </Button>
+        )}
+        {hasBlank && (
+          <span className="text-small text-text-secondary">
+            {/* PROPOSED copy (C-S4-T7-M1): not yet ruled by the owner. */}
+            Enter both names in every row to save.
+          </span>
+        )}
+        <Feedback message={message} error={error} />
+      </div>
+    </div>
+  );
+}
 
 function Matching({ status }: { status: Status }) {
   return (
     <>
-      {status.aliases.length > 0 && (
-        <div className="grid gap-2">
-          <h3 className={HEADING}>Name aliases</h3>
-          <DataTable
-            label="Name aliases"
-            columns={ALIAS_COLUMNS}
-            rows={status.aliases}
-            rowId={(row) => `${row.name}|${row.borrower_name}`}
-            rowHeight={32}
-          />
-        </div>
-      )}
       {status.unmatched.length > 0 && (
         <details className={GROUP}>
           <summary className={SUMMARY}>
@@ -777,14 +879,15 @@ function SettingsForm({ status, sync }: { status: Status; sync: Sync }) {
   );
 }
 
-const sameMapping = (a: Mapping[], b: Mapping[]) => JSON.stringify(a) === JSON.stringify(b);
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 function MarketForm({ initial }: { initial: Status }) {
   const [status, setStatus] = useState(initial);
-  const [mapping, setMapping] = useState(initial.mapping);
+  const [mapping, setMapping] = useState(() => mappingRows(initial));
+  const [aliases, setAliases] = useState(initial.aliases);
   const [polled, setPolled] = useState(0);
   const [pollError, setPollError] = useState("");
-  const seeded = useRef(initial.mapping);
+  const seeded = useRef({ mapping: mappingRows(initial), aliases: initial.aliases });
   const tickets = useRef({ issued: 0, applied: 0 });
   const sync = useMemo<Sync>(
     () => ({
@@ -795,8 +898,10 @@ function MarketForm({ initial }: { initial: Status }) {
         tickets.current.applied = ticket;
         // The mapping table follows the server unless it holds edits that are not saved yet.
         const before = seeded.current;
-        seeded.current = updated.mapping;
-        setMapping((rows) => (sameMapping(rows, before) ? updated.mapping : rows));
+        const next = { mapping: mappingRows(updated), aliases: updated.aliases };
+        seeded.current = next;
+        setMapping((rows) => (same(rows, before.mapping) ? next.mapping : rows));
+        setAliases((rows) => (same(rows, before.aliases) ? next.aliases : rows));
         setStatus(updated);
         setPollError("");
         if (action) setPolled(0);
@@ -813,6 +918,7 @@ function MarketForm({ initial }: { initial: Status }) {
       <MarketReadStatus status={status} />
       <Tabs status={status} />
       <MappingTable status={status} mapping={mapping} setMapping={setMapping} sync={sync} />
+      <AliasEditor status={status} aliases={aliases} setAliases={setAliases} sync={sync} />
       <Matching status={status} />
       <OpenFigiSection status={status} sync={sync} pollError={pollError} stopped={stopped} />
       <Bindings status={status} sync={sync} />
