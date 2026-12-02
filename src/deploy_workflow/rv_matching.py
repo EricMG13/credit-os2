@@ -9,8 +9,8 @@ two issuers"; with no stored-FIGI row in the book the issuer goes through the na
 unbound issuer does (no fall-through to names once a stored-FIGI row is read), (1) rows whose
 Borrower Name equals one of the issuer's names, (2) rows whose Company equals one, (3) the
 issuer's aliases, read as the Borrower Name they stand for. Names are compared with
-`market_file._name` (strip and casefold); there is no fuzzy match. A row whose Borrower Name (steps 1 and 3) or Company (step 2)
-is not supplied never matches at that step.
+`market_file._name` (strip and casefold); there is no fuzzy match. A row
+whose Borrower Name (steps 1 and 3) or Company (step 2) is not supplied never matches at that step.
 A match spanning two RV book issuers, two issuers holding one name, or rows that two given
 issuers both reach (at any step), is left unmatched and says why.
 Claims: a FIGI stored for a given issuer and written in the book is that issuer's claim whether
