@@ -291,7 +291,9 @@ def _number(cell: workbook.Cell) -> RvValue:
     shown = workbook.percent_text(cell.text, None)
     if not shown.endswith("%"):  # outside a double's range: not a percentage as shown
         return RvValue(None, token=cell.text)
-    return _within_bounds(cell.text, Decimal(shown.removesuffix("%")))
+    number = Decimal(shown.removesuffix("%"))
+    # Text would be the stored fraction, 100x off what the sheet shows: a missing value instead.
+    return RvValue(number) if number_in_bounds(number) else RvValue(None, token=cell.text)
 
 
 def _within_bounds(written: str, number: Decimal) -> RvValue:
