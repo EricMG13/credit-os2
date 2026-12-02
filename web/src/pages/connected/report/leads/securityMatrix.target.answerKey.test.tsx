@@ -17,6 +17,8 @@ it("draws every Why summary at the 32 px target minimum", () => {
     expect(cls).toContain("min-h-8");
     expect(cls.some((c) => c === "inline-flex" || c === "flex")).toBe(true);
     expect(cls).toContain("items-center");
-    expect(s.querySelectorAll(".sr-only")[0].textContent.trim()).toBeTruthy();
+    const sr = s.querySelectorAll(".sr-only")[0];
+    expect(sr).toBeDefined();
+    expect(sr?.textContent.trim()).toBeTruthy();
   }
 });
