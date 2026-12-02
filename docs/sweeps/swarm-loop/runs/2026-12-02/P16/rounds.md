@@ -12,3 +12,6 @@ Quality find loop stopped at the round cap (round 4 still produced new valid row
 | refactoring | 2 | Complexity, Boundaries (only lenses not run in round 1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2026-12-02T22:38Z | 2026-12-02T22:41Z | 2 mx-feature finders (no validator: nothing returned) |
 
 Refactoring find loop broke after round 2: new = 0 and every lens has run. Measurements: ruff-gate on OWNED all pass (max-complexity 15); jscpd threshold 3: 0 clones (min-tokens 30/min-lines 4: 10 boilerplate clones, 57 lines); lint-imports 5 contracts kept; quality_gate imports 0.
+| refactoring | 3 (confirm) | Defects, Duplicated truth | 3 (r3defect 2, r3dup 1) | 1 (Q33 Info) | 2 rows (Q33, Q34) | 0 | 1 (r3defect-2 = r3dup-1) | 0 | 1 (Q34) | 2026-12-02T22:51:21Z | 2026-12-02T22:55Z | 2 mx-feature finders, 1 mx-precise validator |
+
+Confirm round found a new valid row (Q33, introduced by the Q30 fix): loop restarts — fix Q33, then confirm again.
