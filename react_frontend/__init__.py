@@ -572,6 +572,10 @@ class _AppRoutes(NamedTuple):
 
 def _library_issuers(layout: Layout) -> list[Any]:
     scope = _admitted_scope(layout, None)
+    # signal_root is None on purpose: these are the Library's own identities, the target Signal's
+    # automatic link (issuers.link_key) matches against, never matched with the RV book. Adding
+    # Signal-linked names would make a link justify itself and break _unlink's "would an automatic
+    # link remain" test.
     return screens.library_issuers(
         market.issuer_identities(scope, None),
         screens.library_details(scope),
