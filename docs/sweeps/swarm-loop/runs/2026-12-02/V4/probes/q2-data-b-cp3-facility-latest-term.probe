@@ -1,0 +1,22 @@
+"""CP-3 facilities(): terms of a facility with rows at two periods come from whichever row is
+first in fact order, not the latest period (financial_series.py reads the latest snapshot)."""
+import sys
+from datetime import date
+
+from deploy_vii.contracts import Fact, Module
+from deploy_vii.cp3_relative_value import facilities
+
+
+def t(row, field, text, period):
+    return Fact(fact_id=f"{row}.{field}", label=field, table_id="T4.18", row_id=row, field=field,
+                text=text, period=period)
+
+
+facts = (
+    t("r1", "facility_id", "F1", "FY2023"), t("r1", "maturity_date", "2027-06-30", "FY2023"),
+    t("r2", "facility_id", "F1", "FY2024"), t("r2", "maturity_date", "2029-06-30", "FY2024"),  # amended
+)
+cp1 = Module(run_id="r1", issuer_id="acme", as_of=date(2026, 6, 30), module_id="CP-1", facts=facts)
+got = dict(facilities(cp1)["F1"].terms).get("maturity_date")
+print("maturity_date shown:", got, "| expected latest period (FY2024): 2029-06-30")
+sys.exit(0 if got == "2029-06-30" else 1)

@@ -1,0 +1,60 @@
+"""CP-1A cp1a.cp_model_snapshot_fields: source_id and source_locator are joined independently
+(deduplicated separately), so which locator belongs to which source is lost.
+Oracle: REF_CP-1A_STEPS.md step 10: "Every value requires a source ID, precise locator" (table
+columns source_id | source_locator, one value row per field)."""
+import sys
+from datetime import date
+
+from deploy_vii import business_context as bc
+from deploy_vii.contracts import Run, Source, Span
+from deploy_vii.preparation import PreparedPack
+
+SHA_A, SHA_B = "a" * 64, "b" * 64
+TEXT = "Acme sells widgets in Germany. Acme is a manufacturing company. Revenue was strong."
+run = Run(run_id="r1", issuer_id="acme", issuer_name="Acme", as_of=date(2026, 6, 30), case_kind="synthetic")
+spans = (Span(locator="p1", text=TEXT), Span(locator="p2", text=TEXT))
+pack = PreparedPack(run=run, sources=(
+    Source(source_id="annual", name="Annual", status="ready", sha256=SHA_A, spans=spans),
+    Source(source_id="other", name="Other", status="ready", sha256=SHA_B, spans=spans),
+))
+q = lambda s, loc, t: bc.Quote(source_id=s, locator=loc, quote=t)
+def company(aspect, text, span, cites=None):
+    return bc.CompanyFact(aspect=aspect, text=text, category="Documentary Fact",
+                          citations=cites or (q("annual", "p1", span),), limitation=None)
+def use(sid):
+    return bc.SourceUse(source_id=sid, source_class="issuer", quality="High", period="FY2025",
+                        entity_covered="Acme", data_supplied="Report", use="Primary",
+                        citations=(q(sid, "p1", "Acme sells widgets"),), limitation=None)
+sub = bc.BusinessContextSubmission(
+    sources=(use("annual"), use("other")),
+    company=(
+        # business_description cited by annual p1, annual p2, other p1
+        company("business_description", "Sells widgets", "x", (
+            q("annual", "p1", "Acme sells widgets"), q("annual", "p2", "Acme is a manufacturing"),
+            q("other", "p1", "Revenue was strong"))),
+        company("country", "Germany", "in Germany"),
+        company("sector", "Manufacturing", "manufacturing company"),
+    ),
+    business_lines=(), owners=(), operating_drivers=(), transactions=(), events=(),
+    governance_and_sponsor=(), capital_allocation=(), acquisitions=(), disclosure_items=(),
+    credit_translations=(bc.CreditTranslation(theme="Revenue Durability", evidence="Revenue was strong",
+        risk_mechanic="Demand cyclicality", credit_implication="Supports servicing", confidence="Medium",
+        countervailing_conflict_ids=(), citations=(q("annual", "p1", "Revenue was strong"),), limitation=None),),
+    conflicts=(), gaps=(),
+    consumers=tuple(bc.Consumer(module_id=m, status="READY", handoff_item="Context", why_it_matters="Needed",
+        gap="None", required_action="None", citations=(), flag_topics=()) for m in bc.cp1a_consumers(pack)),
+)
+issues = bc.validate_business_context(pack, sub)
+if issues:
+    print("fixture invalid:", issues); sys.exit(2)
+report = bc.business_context(pack, sub)
+facts = {f.fact_id: f for f in report.facts}
+src = facts["cp1a.cp_model_snapshot_fields.business_description.source_id"].text
+loc = facts["cp1a.cp_model_snapshot_fields.business_description.source_locator"].text
+print("source_id:", repr(src), "| source_locator:", repr(loc))
+# Expected: one locator per cited (source, locator) pair stays attributable: 3 pairs -> the
+# locator cell must not be shorter than the number of distinct pairs cited (3).
+pairs = len(loc.split("; "))
+if pairs < 3:
+    print(f"FAIL: 3 distinct (source, locator) citations, locator cell lists {pairs}: B's p1 not attributable")
+    sys.exit(1)
