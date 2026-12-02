@@ -2,7 +2,7 @@ import { cx } from "@/utils/cx";
 import { DeltaBadge } from "@/components/kit/DeltaBadge";
 import { Slope } from "../../overview/marks";
 import { Figure, GapNote } from "../../overview/Tile";
-import { FigureTile, GapTile } from "../kit/LeadFrame";
+import { FigureTile, GapTile } from "../parts";
 import {
   Dumbbell,
   GapSlot,
