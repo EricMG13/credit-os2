@@ -967,15 +967,21 @@ describe("R16-15/16: a Δ cell is computed from named figures and its column sor
     expect(within(cell).getByText(/^c$/, { selector: "sup" })).toBeTruthy();
   });
 
-  // G-24, K1-H: the key list's one Δ sentence (columnHelp), not the legend strip's "Δ = ...".
-  it("explains Δ once, in the key", async () => {
+  // S6-Q11, G-24, §3.1: the key list is gone; each Δ heading carries columnHelp's Δ sentence, so it occurs once per
+  // Δ heading and in no body cell.
+  it("explains Δ once per Δ heading, never in a cell", async () => {
     serve(revenue());
     render(<Coverage />);
     await rowOf("Issuer A");
     const text = document.body.textContent;
     const sentence =
       "The change from a year earlier, computed. Green better, red worse; grey for a measure the badge colours do not cover, a leverage at or below zero, or a negative cover.";
-    expect(text.split(sentence).length - 1).toBe(1);
+    const grid = within(screen.getByRole("region", { name: "Coverage grid" }));
+    const deltaHeads = grid.getAllByRole("columnheader", { name: /^Δ .* YoY$/ });
+    expect(deltaHeads.length).toBeGreaterThan(0);
+    expect(text.split(sentence).length - 1).toBe(deltaHeads.length);
+    for (const cell of grid.getAllByRole("gridcell"))
+      expect(cell.textContent).not.toContain(sentence);
   });
 
   it("sorts the Δ revenue YoY header by growth: +5.0%, +20.0%, then the other currency", async () => {
