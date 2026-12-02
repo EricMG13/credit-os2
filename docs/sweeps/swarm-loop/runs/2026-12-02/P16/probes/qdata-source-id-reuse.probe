@@ -1,0 +1,15 @@
+"""A removed source's id is handed to the next proposal, so a stale admin page's pause/resume lands on a different source."""
+import tempfile
+from pathlib import Path
+from deploy_workflow.signal import store
+
+db = store.open_db(Path(tempfile.mkdtemp()))
+a = store.propose_source(db, "A", "news", "https://a.org/f", "o")
+b = store.propose_source(db, "B", "news", "https://b.org/f", "o")
+store.remove_source(db, b, with_stories=False)
+c = store.propose_source(db, "C", "news", "https://c.org/f", "o")
+# a stale page still names B by id; pausing it now pauses C
+store.set_source_state(db, b, "paused")
+state_of_c = db.execute("SELECT state FROM sources WHERE id=?", (c,)).fetchone()[0]
+print(f"removed id {b}, next proposal got id {c}; stale pause of {b} left C {state_of_c!r}; expected a fresh id (ids of removed rows are never given again)")
+raise SystemExit(1 if c == b else 0)

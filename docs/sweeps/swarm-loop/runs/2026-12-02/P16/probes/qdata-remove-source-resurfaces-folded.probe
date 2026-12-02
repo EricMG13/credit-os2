@@ -1,0 +1,24 @@
+"""Removing a source with its stories drops the other sources' folded copies, so their old items come back as brand-new stories."""
+import tempfile
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from deploy_workflow.signal import store
+from deploy_workflow.signal.feeds import Entry
+
+db = store.open_db(Path(tempfile.mkdtemp()))
+ids = {}
+for n in ("A", "B"):
+    s = store.propose_source(db, n, "news", f"https://{n.lower()}.org/f", "o")
+    store.set_source_state(db, s, "approved")
+    ids[n] = s
+long_ago = datetime(2026, 11, 2, 12, tzinfo=UTC)
+now = datetime(2026, 12, 2, 12, tzinfo=UTC)
+title = "Bank raises capital buffer for retail lending"
+store.add_story(db, ids["A"], Entry(title, "https://a.org/1", long_ago, "s"), long_ago)
+b_entry = Entry(title, "https://b.org/1", long_ago, "s")
+first = store.add_story(db, ids["B"], b_entry, long_ago)        # folded into A's story
+store.remove_source(db, ids["A"], with_stories=True)
+again = store.add_story(db, ids["B"], b_entry, now)             # B's feed is read again, same entry
+fetched = db.execute("SELECT fetched_at FROM stories").fetchone()[0]
+print(f"B's entry first {first!r}, after removing A and re-reading B: {again!r} (fetched_at {fetched}); expected 'seen' (B already had it)")
+raise SystemExit(0 if again == "seen" else 1)

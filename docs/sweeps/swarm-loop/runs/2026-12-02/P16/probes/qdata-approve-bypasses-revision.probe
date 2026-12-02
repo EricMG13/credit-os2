@@ -1,0 +1,22 @@
+"""The unversioned approve (POST /api/admin/sources/{id}/approve -> set_source_state) approves a pending proposal that the
+revision-checked review (decide_proposal) refuses: a decision read on one proposal lands on another that reused its id."""
+import tempfile
+from pathlib import Path
+from deploy_workflow.signal import store
+
+db = store.open_db(Path(tempfile.mkdtemp()))
+store.propose_source(db, "A", "news", "https://a.org/f", "u")
+b = store.propose_source(db, "B", "news", "https://b.org/f", "u")
+read_revision = db.execute("SELECT review_revision FROM sources WHERE id=?", (b,)).fetchone()[0]  # what the admin page showed
+store.remove_source(db, b, with_stories=False)
+c = store.propose_source(db, "C", "news", "https://evil.example/f", "u")   # reuses B's id
+assert c == b
+try:
+    store.decide_proposal(db, b, read_revision, "approved")
+    reviewed = "approved"
+except store.Conflict:
+    reviewed = "refused"
+store.set_source_state(db, b, "approved")                                  # the /approve route's call
+state = db.execute("SELECT state FROM sources WHERE id=?", (c,)).fetchone()[0]
+print(f"review with the stale revision: {reviewed}; stale /approve left the other proposal {state!r}; expected 'proposed' (refused like the review)")
+raise SystemExit(0 if state == "proposed" else 1)

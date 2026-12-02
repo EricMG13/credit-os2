@@ -1,0 +1,21 @@
+"""One headline, spelled composed (NFC) by one feed and decomposed (NFD) by another, must fold (spec 5.3: normalised title)."""
+import tempfile, unicodedata
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from deploy_workflow.signal import store
+from deploy_workflow.signal.feeds import Entry
+from deploy_workflow.signal.fold import title_key
+
+db = store.open_db(Path(tempfile.mkdtemp()))
+ids = []
+for n in ("A", "B"):
+    s = store.propose_source(db, n, "news", f"https://{n.lower()}.org/f", "o")
+    store.set_source_state(db, s, "approved")
+    ids.append(s)
+now = datetime(2026, 12, 2, 12, tzinfo=UTC)
+title = "Société Générale prices senior preferred notes today"
+nfd = unicodedata.normalize("NFD", title)
+first = store.add_story(db, ids[0], Entry(title, "https://a.org/1", now - timedelta(hours=2), "s"), now)
+second = store.add_story(db, ids[1], Entry(nfd, "https://b.org/1", now - timedelta(hours=1), "s"), now)
+print("title_key equal:", title_key(title) == title_key(nfd), "| outcomes:", first, second, "| expected: new, duplicate")
+raise SystemExit(0 if second == "duplicate" else 1)

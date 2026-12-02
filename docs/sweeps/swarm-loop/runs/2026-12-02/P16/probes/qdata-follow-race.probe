@@ -1,0 +1,29 @@
+"""A topic deleted between follow()'s existence check and its insert: expected Missing (404), not a raw sqlite error."""
+import sqlite3
+import tempfile
+from pathlib import Path
+from deploy_workflow.signal import store, topics
+
+root = Path(tempfile.mkdtemp())
+a = store.open_db(root)
+b = store.open_db(root)
+tid = topics.add_topic(a, "Rates", ["rates"], [], "owner")
+
+real = topics._require_topic
+fired = []
+def check_then_lose_the_topic(db, topic_id):
+    real(db, topic_id)                 # the check passes ...
+    if not fired:
+        fired.append(1)
+        topics.delete_topic(b, topic_id)   # ... then another request deletes the topic
+topics._require_topic = check_then_lose_the_topic
+outcome = "no error"
+try:
+    topics.follow(a, "ann", tid)
+except store.Missing:
+    outcome = "Missing"
+except Exception as exc:
+    outcome = f"{type(exc).__name__}: {exc}"
+topics._require_topic = real
+print("actual:", outcome, "| expected: Missing (the route answers 404 on StoreError)")
+raise SystemExit(0 if outcome == "Missing" else 1)
