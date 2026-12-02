@@ -162,3 +162,22 @@ it("leaves a user's scroll alone once the window after focus has passed", () => 
   scrolledTo(scroller, 250);
   expect(scroller.scrollLeft).toBe(250);
 });
+
+it.each(["wheel", "pointerdown", "touchstart"])(
+  "stops correcting once the user starts scrolling (%s)",
+  (kind) => {
+    vi.useFakeTimers();
+    const scroller = renderSticky();
+    const cell = screen.getAllByRole("gridcell")[1];
+    if (!cell) throw new Error("no cell");
+    scroller.scrollLeft = 0;
+    act(() => {
+      cell.focus();
+    });
+    act(() => {
+      scroller.dispatchEvent(new Event(kind));
+    });
+    scrolledTo(scroller, 250); // the user's own scroll, covering the focused cell
+    expect(scroller.scrollLeft).toBe(250);
+  },
+);

@@ -3,6 +3,7 @@ import { afterEach, expect, it } from "vitest";
 import { entry, table } from "../overview/rows.fixture";
 import { bottomLine, EVENT_HEADERS, tableSection } from "./lead.fixture";
 import { ratingsPage } from "./ratings.fixture";
+import { regionNamed } from "../regionQueries";
 
 afterEach(cleanup);
 
@@ -109,11 +110,16 @@ const TITLES = [
   "Findings",
   "Statements and records",
 ];
-const slots = () =>
-  screen
-    .getAllByRole("region")
-    .map((region) => region.getAttribute("aria-label"))
-    .filter((title) => title !== null && TITLES.includes(title));
+// G-6: a chart card names its region beside its tile's, so each name is listed once; a slot that
+// read nothing draws no card.
+const slots = () => [
+  ...new Set(
+    screen
+      .getAllByRole("region")
+      .map((region) => region.getAttribute("aria-label"))
+      .filter((title) => title !== null && TITLES.includes(title)),
+  ),
+];
 
 it("draws trigger ladders by agency on the same axis for a shared unit", () => {
   const later = [
@@ -126,8 +132,8 @@ it("draws trigger ladders by agency on the same axis for a shared unit", () => {
     "",
   ];
   render(ratingsPage(ratings({ triggers: [...TRIGGER_ROWS, later] })));
-  expect(slots()).toEqual(TITLES);
-  const trigger = within(screen.getByRole("region", { name: "Rating triggers" }));
+  expect(slots()).toEqual(["Rating triggers", "Statements and records"]); // G-6
+  const trigger = within(regionNamed("Rating triggers")); // G-6
   const agencyA = within(trigger.getByRole("group", { name: "Synthetic Agency A" }));
   const agencyB = within(trigger.getByRole("group", { name: "Synthetic Agency B" }));
   const agencyC = within(trigger.getByRole("group", { name: "Synthetic Agency C" }));
@@ -159,8 +165,8 @@ it("draws trigger ladders by agency on the same axis for a shared unit", () => {
 
 it("places agencies in columns with scope, outlook, date and explicitly stated notches", () => {
   render(ratingsPage(ratings({ triggers: TRIGGER_ROWS, register: REGISTER_ROWS })));
-  expect(slots()).toEqual(TITLES);
-  const register = within(screen.getByRole("region", { name: "Rating register" }));
+  expect(slots()).toEqual(["Rating register", "Rating triggers", "Statements and records"]); // G-6
+  const register = within(regionNamed("Rating register")); // G-6
   const agencyA = within(register.getByRole("region", { name: "Synthetic Agency A" }));
   const agencyB = within(register.getByRole("region", { name: "Synthetic Agency B" }));
   for (const word of ["BB-", "Negative watch", "Synthetic Issuer", "30 Jun 2025"])
@@ -190,7 +196,7 @@ it("keeps superseded and combined secondary ratings out of the agency columns", 
   ];
   const joint = ["Moody's/S&P", "Loan A", "Ba3 / BB-", "", "", "Release", "p.1", "Secondary", ""];
   render(ratingsPage(ratings({ register: [old, joint, ...REGISTER_ROWS] })));
-  const register = within(screen.getByRole("region", { name: "Rating register" }));
+  const register = within(regionNamed("Rating register")); // G-6
   const agencyA = within(register.getByRole("region", { name: "Synthetic Agency A" }));
   expect(agencyA.getByText("BB-")).toBeVisible();
   expect(agencyA.queryByText("B+")).toBeNull();
@@ -208,28 +214,23 @@ it("keeps superseded and combined secondary ratings out of the agency columns", 
   expect(register.getByRole("table")).not.toHaveTextContent(/p\.1|Release/);
 });
 
-it("preserves all slots for absence, a stated gap and a blocked handoff", () => {
+it("draws a slot card only where the handoff fills it, for a stated gap, absence and a blocked handoff", () => {
   const gap = ratings({ gap: "no agency trigger stated" });
   const { rerender } = render(ratingsPage(gap));
-  expect(slots()).toEqual(TITLES);
-  let trigger = within(screen.getByRole("region", { name: "Rating triggers" }));
+  expect(slots()).toEqual(["Rating triggers", "Statements and records"]); // G-6
+  const trigger = within(regionNamed("Rating triggers")); // G-6
   expect(trigger.getByText("Value not available")).toBeVisible();
   expect(trigger.queryByText(/no agency trigger stated/i)).toBeNull();
   fireEvent.click(trigger.getByRole("button", { name: /Sources/ }));
   expect(screen.getByRole("dialog")).toHaveTextContent(/no agency trigger stated/i);
   fireEvent.click(screen.getByRole("button", { name: /Close/ }));
   rerender(ratingsPage(ratings()));
-  expect(slots()).toEqual(TITLES);
-  for (const name of TITLES.slice(0, -1))
-    expect(
-      within(screen.getByRole("region", { name })).getByText("Value not available"),
-    ).toBeVisible();
+  expect(slots()).toEqual(["Statements and records"]); // G-6
   rerender(
     ratingsPage(entry("CP-2H", [], bottomLine("Not assessable: no agency rating was supplied."))),
   );
-  expect(slots()).toEqual(TITLES);
-  trigger = within(screen.getByRole("region", { name: "Rating triggers" }));
-  expect(trigger.queryByRole("img")).toBeNull();
+  expect(slots()).toEqual(["Statements and records"]); // G-6
+  expect(screen.queryByRole("img")).toBeNull();
 });
 
 it("keeps an unplaced rating date with the exact event trace", () => {
@@ -252,7 +253,7 @@ it("keeps an unplaced rating date with the exact event trace", () => {
     ),
   );
   render(ratingsPage(made));
-  const dates = within(screen.getByRole("region", { name: "Rating dates" }));
+  const dates = within(regionNamed("Rating dates")); // G-6
   expect(dates.getByText("Example affirmation")).toBeVisible();
   expect(dates.getByRole("list", { name: /rows not placed/ })).toHaveTextContent(
     "Unplaced observation",
@@ -269,12 +270,13 @@ it("holds compound reporting units and keeps signed or exact source values separ
     ["Synthetic Agency B", "FFO / debt", "12%", "15", "Minimum", "%", "S."],
   ];
   render(ratingsPage(ratings({ triggers })));
-  const trigger = within(screen.getByRole("region", { name: "Rating triggers" }));
+  const trigger = within(regionNamed("Rating triggers")); // G-6
   expect(trigger.getByRole("img", { name: /–12.30x against a threshold of 5.00x/ })).toBeVisible();
   expect(
     trigger.getByRole("img", { name: /FFO \/ debt: 15.0% against a threshold of 12.0%/ }),
   ).toBeVisible();
-  expect(screen.getByRole("region", { name: "Rating triggers" })).not.toHaveTextContent(
+  expect(regionNamed("Rating triggers")).not.toHaveTextContent(
+    // G-6
     /rating_report|%%|xx/,
   );
   fireEvent.click(trigger.getByRole("button", { name: "Table" }));
@@ -300,7 +302,7 @@ it("leaves a trigger without an agency unplotted and keeps the written numbers i
       }),
     ),
   );
-  const trigger = within(screen.getByRole("region", { name: "Rating triggers" }));
+  const trigger = within(regionNamed("Rating triggers")); // G-6
   expect(trigger.getByRole("group", { name: "Agency not stated" })).toBeVisible();
   expect(trigger.queryByRole("img")).toBeNull();
   fireEvent.click(trigger.getByRole("button", { name: "Table" }));

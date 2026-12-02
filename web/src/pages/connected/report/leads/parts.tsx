@@ -1,13 +1,25 @@
 import { ChevronRight } from "@untitledui/icons";
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { FindingParagraph } from "../../ReportContent";
+import { evidencePath } from "../../publishedReport";
+import { traceKey } from "../../reportView";
 import { ChartTable, type TableRowData } from "@/components/chart/ChartTable";
 import { Missing } from "@/components/gap/Missing";
 import { Segmented } from "@/components/kit/Segmented";
 import { cx } from "@/utils/cx";
 import { EventAxis } from "../../visuals/EventAxis";
+import type { LeadProps } from "./types";
 import { PublishedSource } from "../PublishedTrace";
 import { GapNote, Tile, Well } from "../overview/Tile";
-import { GapWayOn } from "./kit/LeadFrame";
+import { FigureTile as KitFigureTile, GapTile as KitGapTile, GapWayOn } from "./kit/LeadFrame";
 import { Legend, MarkSwatch, type LegendKind } from "./kit/marks/Legend";
 import {
   axisAsOf,
@@ -18,9 +30,39 @@ import {
   type MapRead,
   type Paragraph,
   type UnplacedEvent,
+  readerCell,
 } from "./read";
 
 type Span = Parameters<typeof Tile>[0]["span"];
+
+/** The region name of the fixed-slot card around the content, or null outside one or when unnamed. */
+export const NamedCard = createContext<string | null>(null);
+
+/** A tile's region name: none when the card around it already carries that name (G-6). */
+function useTileLabel(label: string) {
+  return useContext(NamedCard) === label ? "" : label;
+}
+
+/**
+ * A tile of a lead. Inside a named fixed-slot card it takes no region name when the card already has that name, so the card
+ * stays the one region of that name (G-6); drawn elsewhere it is the named region it always was.
+ */
+export function LeadTile(props: Parameters<typeof Tile>[0]) {
+  return <Tile {...props} label={useTileLabel(props.label)} />;
+}
+
+/**
+ * The kit's figure tile inside a card. `label` stays as passed, so the Figure / Table switch keeps its name; only the tile's
+ * region is unnamed inside a fixed-slot card of the same name (`regionLabel`, C-S3-12, G-6).
+ */
+export function CardFigureTile(props: Parameters<typeof KitFigureTile>[0]) {
+  return <KitFigureTile {...props} regionLabel={useTileLabel(props.label)} />;
+}
+
+/** The kit's gap tile, named as `LeadTile` is: unnamed inside a fixed-slot card of the same name. */
+export function CardGapTile(props: Parameters<typeof KitGapTile>[0]) {
+  return <KitGapTile {...props} label={useTileLabel(props.label)} />;
+}
 
 /**
  * The one trace control of a figure, row or paragraph. `written` keeps every row of a whole table
@@ -169,7 +211,7 @@ export function Disclosure({
 export function Notes({ notes }: { notes: readonly ReactNode[] }) {
   if (!notes.length) return null;
   return (
-    <ul className="flex flex-col gap-1.5 border-t border-border-hairline pt-3 text-caption text-text-secondary">
+    <ul className="flex flex-col gap-1.5 border-t border-border-hairline pt-3 text-caption text-text-small-strong">
       {notes.map((note, at) => (
         <li key={at} className="wrap-anywhere">
           {note}
@@ -205,7 +247,7 @@ export function KeyValues({
       {items.map(({ key, value }) => (
         <div key={key} className="contents">
           <dt className="wrap-anywhere text-text-tertiary">{key}</dt>
-          <dd className={cx("wrap-anywhere text-text-secondary", stacked && "mb-1.5 last:mb-0")}>
+          <dd className={cx("wrap-anywhere text-text-small-strong", stacked && "mb-1.5 last:mb-0")}>
             {value}
           </dd>
         </div>
@@ -401,7 +443,7 @@ export function LeadFigure({
       </div>
     ) : null;
   return (
-    <Tile span={span} label={label} className={cx("w-full self-start", className)}>
+    <LeadTile span={span} label={label} className={cx("w-full self-start", className)}>
       {/* The tile's own head, wrapping: the subject keeps its width, the controls go under it. */}
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
         <div className="flex min-w-48 flex-1 flex-col gap-1">
@@ -418,7 +460,7 @@ export function LeadFigure({
       )}
       {showing === "table" && table ? <TableRegion label={label} table={table} /> : figure}
       {notes && <Notes notes={notes} />}
-    </Tile>
+    </LeadTile>
   );
 }
 
@@ -465,7 +507,7 @@ export function LeadGap({
   children?: ReactNode;
 }) {
   return (
-    <Tile
+    <LeadTile
       span={span}
       label={label}
       kicker={kicker}
@@ -476,7 +518,7 @@ export function LeadGap({
       <GapNote>{reason}</GapNote>
       {children}
       {!trace && <GapWayOn />}
-    </Tile>
+    </LeadTile>
   );
 }
 
@@ -771,7 +813,7 @@ function MapDrawing({ edges, tones }: { edges: readonly Edge[]; tones?: EdgeTone
           <span
             key={route.key}
             data-route
-            className="absolute flex w-32 -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-0.5 bg-surface-card px-1 text-center text-caption leading-tight text-text-secondary"
+            className="absolute flex w-32 -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-0.5 bg-surface-card px-1 text-center text-caption leading-tight text-text-small-strong"
             style={{ left: route.x, top: route.y }}
           >
             <EdgeWords edge={route.edge} tone={toneOf(tones, route.edge)} />
@@ -851,7 +893,7 @@ export function NodeList({
                       key={edge.line}
                       className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5"
                     >
-                      <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-small text-text-secondary">
+                      <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-small text-text-small-strong">
                         <span aria-hidden="true" className={glyph}>
                           →
                         </span>
@@ -870,7 +912,7 @@ export function NodeList({
                     <li key={edge.line} className="flex min-w-0 flex-col gap-1.5 pl-3">
                       <span
                         className={cx(
-                          "flex flex-wrap items-baseline gap-x-2 gap-y-0.5 pl-3 text-small text-text-secondary",
+                          "flex flex-wrap items-baseline gap-x-2 gap-y-0.5 pl-3 text-small text-text-small-strong",
                           tone
                             ? cx("border-l-2", EDGE_CLASS[tone].rule)
                             : "border-l border-connector",
@@ -1002,7 +1044,9 @@ export function DatedList({
             <Published text={item.published} />
           </span>
           {item.relevance && (
-            <span className="text-caption wrap-anywhere text-text-secondary">{item.relevance}</span>
+            <span className="text-caption wrap-anywhere text-text-small-strong">
+              {item.relevance}
+            </span>
           )}
         </span>
       </li>
@@ -1027,7 +1071,7 @@ export function DatedList({
       )}
       {unplaced.length > 0 && (
         <div className="flex min-w-0 flex-col gap-1 border-t border-border-hairline pt-2">
-          <p className="text-caption text-text-secondary">
+          <p className="text-caption text-text-small-strong">
             {`This page could not place ${String(unplaced.length)} of the ${String(total)} dated rows:`}
           </p>
           <ul aria-label={`${label}, rows not placed by date`} className="flex flex-col">
@@ -1240,5 +1284,42 @@ export function MapTile({
       }
       table={edgeTable(map.edges, href)}
     />
+  );
+}
+
+/** Written sections as headed groups of finding paragraphs, each with its trace control. */
+export function WrittenSections({
+  entry,
+  run,
+  written,
+  className,
+}: {
+  entry: LeadProps["entry"];
+  run: LeadProps["run"];
+  written: readonly {
+    heading: string;
+    line: number;
+    prose: readonly Parameters<typeof FindingParagraph>[0]["block"][];
+  }[];
+  className: string;
+}) {
+  return (
+    <div className={className}>
+      {written.map(({ heading, line, prose }) => (
+        <section key={line} className="grid min-w-0 gap-2">
+          <h4 className="text-small font-medium text-text-primary">{readerCell(heading)}</h4>
+          {prose.map((block) => (
+            <FindingParagraph
+              key={block.line}
+              block={block}
+              trace={traceKey(entry, block.line)}
+              href={evidencePath(run.folder, entry, block.line)}
+              pathway={run.pathway}
+              disclosure={readerCell(heading)}
+            />
+          ))}
+        </section>
+      ))}
+    </div>
   );
 }

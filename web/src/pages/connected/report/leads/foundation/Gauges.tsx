@@ -179,7 +179,10 @@ const BY_KEY = {
 /**
  * One credit gauge figure as the module page reads it (typed Coverage data first, the chart table
  * second): the points of the source actually read, the figure it draws (null when none) and, when
- * none, the reason. Overview's strip reads through this, so the two pages cannot disagree.
+ * none, the reason. Overview's strip reads through this same reader for the same period, while the
+ * module page filters by its period chip (FY by default). On a handoff with several period kinds,
+ * Overview shows the latest written figure of any kind and the module page shows the chosen kind's,
+ * each tile naming its period.
  */
 export function foundationGaugeReading(entry: OutputEntry, key: keyof typeof BY_KEY) {
   const field = BY_KEY[key];
@@ -207,6 +210,15 @@ export function foundationGaugeGaps(entry: OutputEntry) {
 }
 
 const badgeOf = (change: ReturnType<typeof gaugeChange>) => change && deltaBadgeProps(change);
+
+/**
+ * True when at least one of the card's four figures has a place (item U, G-5). Undrawn facilities
+ * is Overview's, not this card's, so it alone leaves the card empty and undrawn.
+ */
+export const foundationGaugeCollected = (entry: OutputEntry) =>
+  (["gross", "net", "cover", "cash"] as const).some(
+    (key) => foundationGaugeReading(entry, key).place !== null,
+  );
 
 export function foundationGauges(lead: LeadProps) {
   const selected = FIELDS.map((field) => {

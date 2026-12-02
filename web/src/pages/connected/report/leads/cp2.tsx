@@ -7,21 +7,21 @@ import { evidencePath, type OutputEntry } from "../../publishedReport";
 import { edgeMap } from "../../visuals/EdgeMap";
 import { namedTable, traceKey } from "../../reportView";
 import { figureSource, moduleSource } from "../overview/figureData";
-import { DeltaBar } from "../overview/marks";
 import { figureShown, lastTwo, periodSeries, type Point, type Series } from "../overview/read";
-import { Bento, Figure, Tile } from "../overview/Tile";
+import { Bento, Figure } from "../overview/Tile";
 import { Bullets, leadTests } from "./bullet";
 import { withDraws } from "./draws";
 import {
+  Beside,
   GapCell,
   LeadFigure,
   LeadGap,
+  LeadTile,
   MapTile,
   Notes,
-  statedGap,
   Trace,
-  Beside,
   edgeTable,
+  statedGap,
 } from "./parts";
 import {
   CELL_IN_EVIDENCE,
@@ -322,7 +322,7 @@ function LedgerTile({
       />
     );
   return (
-    <Tile
+    <LeadTile
       span={8}
       label={alongside ? RANKED : LEDGER}
       title={alongside ? RANKED : LEDGER}
@@ -333,7 +333,7 @@ function LedgerTile({
         <Column title={ledger.words.weaknesses} items={ledger.weaknesses} href={href} />
       </div>
       <Notes notes={ledger.unplaced.map((text) => `Not placed: ${text}`)} />
-    </Tile>
+    </LeadTile>
   );
 }
 
@@ -423,7 +423,7 @@ function seriesCaption(point: Point, unit: string) {
 
 /**
  * One measure of the Financial foundation: its latest figure by period with its period, basis cell
- * and owner in words. "from <prior>" and the before-to-after mark only for the period a year earlier
+ * and owner in words. "from <prior>" and no change or bar, only for the period a year earlier
  * by the handoff's period table, on the same basis; otherwise no comparison. When the periods cannot
  * be ordered, each stated figure with its period and no latest.
  */
@@ -474,7 +474,7 @@ function SeriesStat({
     prior.value !== null &&
     latest.value !== null &&
     basisAt(entry, chart, prior.line) === basis
-      ? { prior, from: prior.value, to: latest.value }
+      ? { prior }
       : null;
   return (
     <Stat
@@ -493,23 +493,7 @@ function SeriesStat({
         <Caption>{`${alongside.name} ${seriesCaption(beside, other?.unit ?? "")}`}</Caption>
       )}
       {basis && <Caption>{basis}</Caption>}
-      {before && (
-        <>
-          <Caption>{`from ${shown(before.prior)} in ${before.prior.period}`}</Caption>
-          <div className="w-52 max-w-full">
-            <DeltaBar
-              from={{
-                label: before.prior.period,
-                value: before.from,
-                text: shown(before.prior),
-              }}
-              to={{ label: latest.period, value: before.to, text: shown(latest) }}
-              tone="none"
-              label={`${name}: ${shown(before.prior)} in ${before.prior.period}, ${shown(latest)} in ${latest.period}.`}
-            />
-          </div>
-        </>
-      )}
+      {before && <Caption>{`from ${shown(before.prior)} in ${before.prior.period}`}</Caption>}
     </Stat>
   );
 }
@@ -561,7 +545,7 @@ export const CreditLead = withDraws(
     // A written ledger passage is the frame's; the lead adds no gap of the same title above it.
     const written = !read && sectionParagraphs(entry, LEDGER).length > 0;
     const measures = (strip: boolean) => (
-      <Tile
+      <LeadTile
         span={strip ? 12 : 4}
         label="Leverage, cover and headroom"
         title="Leverage, cover and headroom"
@@ -583,7 +567,7 @@ export const CreditLead = withDraws(
           />
           <HeadroomStat props={props} />
         </dl>
-      </Tile>
+      </LeadTile>
     );
     const transmission = mapOf(entry, "credit-risk transmission");
     const longMap = "edges" in transmission && transmission.edges.length > 3;
@@ -948,16 +932,27 @@ function findingsSlot(lead: LeadProps) {
       heading,
     ),
   );
-  const findings = sections.flatMap(({ blocks, heading }) =>
-    blocks.flatMap((block) => (block.type === "text" ? [{ block, heading }] : [])),
-  );
+  const findings = sections.flatMap(({ blocks, heading, line }) => {
+    const prose = blocks.filter((block) => block.type === "text");
+    return prose.length ? [{ heading, line, prose }] : [];
+  });
   if (!findings.length) return null;
   return {
     sectionLines: sections.map(({ line }) => line),
     content: (
-      <div className="grid gap-2">
-        {findings.map(({ block, heading }) => (
-          <CreditPassage key={block.line} lead={lead} block={block} heading={heading} />
+      <div className="grid gap-4">
+        {findings.map(({ heading, line, prose }) => (
+          <section key={line} className="grid min-w-0 gap-2">
+            <h4 className="text-small font-medium text-text-primary">{readerCell(heading)}</h4>
+            {prose.map((block) => (
+              <CreditPassage
+                key={block.line}
+                lead={lead}
+                block={block}
+                heading={readerCell(heading)}
+              />
+            ))}
+          </section>
         ))}
       </div>
     ),
@@ -1013,9 +1008,16 @@ function Transmission({
 }
 
 const creditSlots: readonly ModuleSlot[] = [
-  { id: "ranked-findings", title: RANKED, label: "Ranked findings", read: rankedSlot },
+  {
+    id: "ranked-findings",
+    size: "list",
+    title: RANKED,
+    label: "Ranked findings",
+    read: rankedSlot,
+  },
   {
     id: "transmission",
+    size: "chart",
     title: TRANSMISSION,
     label: "Transmission",
     read: (lead) => {
@@ -1029,8 +1031,8 @@ const creditSlots: readonly ModuleSlot[] = [
       };
     },
   },
-  { id: "outlook", title: OUTLOOK, label: OUTLOOK, read: outlookSlot },
-  { id: "findings", title: "Findings", label: "Findings", read: findingsSlot },
+  { id: "outlook", size: "prose", title: OUTLOOK, label: OUTLOOK, read: outlookSlot },
+  { id: "findings", size: "prose", title: "Findings", label: "Findings", read: findingsSlot },
 ];
 
 CreditLead.slots = creditSlots.map((slot) => ({

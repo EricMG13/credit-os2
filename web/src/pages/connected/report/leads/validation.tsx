@@ -1,16 +1,25 @@
-import { useId } from "react";
+import { useId, useState } from "react";
+import { StatusChip, type PastelRole } from "@/components/kit/StatusChip";
+import { TraceDrawer } from "@/pages/library/parts/TraceDrawer";
+import { localTrace } from "@/pages/library/parts/TraceParts";
 import { moduleName } from "../../api";
 import { GapPattern } from "../overview/figureParts";
 import { PublishedSource } from "../PublishedTrace";
-import { Tile } from "../overview/Tile";
-import { gapCounts, readGaps, wroteGapSource } from "../gapReader";
+import {
+  gapCounts,
+  readGaps,
+  registerGapRows,
+  wroteGapSource,
+  type GapReaderSeverity,
+  type RegisterGapRow,
+} from "../gapReader";
 import { slotSections } from "./foundation/financialSlots";
-import { FigureTile, GapTile } from "./kit/LeadFrame";
+
 import { GapChip } from "./kit/marks/GapSlot";
 import { svgId } from "./kit/marks/text";
 import { IN_EVIDENCE } from "./kit/reader";
 import { slotPassages } from "./kit/slotContent";
-import { MapTile, TableRegion, Trace } from "./parts";
+import { CardFigureTile, CardGapTile, LeadTile, MapTile, TableRegion, Trace } from "./parts";
 import { drawsNothing, leadHref, mapOf } from "./read";
 import type { Lead, LeadProps, ModuleSlot, ModuleSlotContent } from "./types";
 import {
@@ -28,30 +37,14 @@ import {
   type Shape,
 } from "./validationData";
 
-const WORD: Record<Shape, string> = {
-  filled: "filled circle",
-  half: "half-filled circle",
-  slash: "struck circle",
-  ring: "empty circle",
-};
-
 /** A status as a shape: the word always sits beside it. */
-function StatusMark({
-  shape,
-  size = 16,
-  named = false,
-}: {
-  shape: Shape;
-  size?: number;
-  /** The mark is the status's only shape: it is an image with the shape's name (not visible text). */
-  named?: boolean;
-}) {
+function StatusMark({ shape, size = 16 }: { shape: Shape; size?: number }) {
   return (
     <svg
       viewBox="0 0 16 16"
       width={size}
       height={size}
-      {...(named ? { role: "img", "aria-label": WORD[shape] } : { "aria-hidden": true })}
+      aria-hidden="true"
       data-shape={shape}
       className="flex-none"
     >
@@ -230,7 +223,7 @@ function IssueList({
   const empty = emptyRegisters(found);
   return (
     <div className="flex flex-col gap-3">
-      {empty && <p className="text-small text-text-secondary">{empty}</p>}
+      {empty && <p className="text-small text-text-small-strong">{empty}</p>}
       {found.groups.length > 0 && (
         <ul className="flex flex-col gap-4" aria-label="Issues and dispositions">
           {found.groups.map((group) => (
@@ -261,7 +254,7 @@ function IssueList({
                         {issueWords(issue.text) ?? "Not stated"}
                       </p>
                       {issueWords(issue.why) && (
-                        <p className="text-caption text-text-secondary text-pretty wrap-anywhere">
+                        <p className="text-caption text-text-small-strong text-pretty wrap-anywhere">
                           {issueWords(issue.why)}
                         </p>
                       )}
@@ -293,7 +286,20 @@ type ClearanceRow = {
 };
 
 const CLEARANCE_TABLE = "Clearance status, issues and module integrity";
-const COUNTED = ["Critical", "Material", "Minor"] as const;
+/** O-7: all four severities, always drawn once a gap source was read; a zero is drawn as 0. */
+const COUNTED: readonly GapReaderSeverity[] = ["Critical", "Material", "Minor", "Scope limit"];
+const SEVERITY_ROLE: Record<GapReaderSeverity, PastelRole> = {
+  Critical: "red",
+  Material: "amber",
+  Minor: "grey",
+  "Scope limit": "grey",
+};
+const STATUS_ROLE: Record<Shape, PastelRole | null> = {
+  filled: "green",
+  half: "amber",
+  slash: "red",
+  ring: null,
+};
 
 /** The severity, kind and written subject, with the register row's source. */
 const issueRows = (found: Issues): ClearanceRow[] =>
@@ -355,7 +361,8 @@ function clearanceSlot(props: LeadProps): ModuleSlotContent {
   const integrity = moduleIntegrity(entry);
   // The counts are the gap reader's rows by severity. A module that wrote no gap source has no
   // count (missing is not zero); a count the module wrote is never drawn.
-  const read = wroteGapSource(entry) ? gapCounts(readGaps([entry])) : null;
+  const gapRows = wroteGapSource(entry) ? readGaps([entry]) : null;
+  const read = gapRows ? gapCounts(gapRows) : null;
   const counts = read
     ? COUNTED.map((severity) => ({ severity, value: String(read[severity]) }))
     : [];
@@ -414,7 +421,7 @@ function clearanceSlot(props: LeadProps): ModuleSlotContent {
       ...(integrity?.map(({ line }) => line) ?? []),
     ]),
     content: (
-      <FigureTile
+      <CardFigureTile
         props={props}
         span={12}
         label="Clearance"
@@ -424,21 +431,16 @@ function clearanceSlot(props: LeadProps): ModuleSlotContent {
         source="the clearance status"
         {...table}
       >
-        {verdict ? (
-          <ClearanceStatus verdict={verdict} href={href} />
-        ) : (
-          <GapChip reason={statusReason} />
-        )}
-        {counts.length > 0 && (
-          <dl className="flex flex-wrap gap-x-6 gap-y-2">
-            {counts.map(({ severity, value }) => (
-              <div key={severity} className="flex items-center gap-2">
-                <dt className="text-small text-text-secondary">{severity}</dt>
-                <dd className="text-small font-medium text-text-primary tabular-nums">{value}</dd>
-              </div>
-            ))}
-          </dl>
-        )}
+        <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-6 gap-y-3">
+          <div className="w-full min-w-0">
+            {verdict ? (
+              <ClearanceStatus verdict={verdict} href={href} />
+            ) : (
+              <GapChip reason={statusReason} />
+            )}
+          </div>
+          {gapRows && read && <SeverityChips rows={registerGapRows(gapRows)} counts={read} />}
+        </div>
         <IssueList found={found} notes={notes} href={href} />
         {integrity && (
           <div className="flex flex-col gap-2 border-t border-border-hairline pt-4">
@@ -447,7 +449,7 @@ function clearanceSlot(props: LeadProps): ModuleSlotContent {
               {integrity.map((item) => (
                 <li
                   key={item.line}
-                  className="flex min-h-8 min-w-0 items-center gap-2 rounded-ds-sm bg-surface-subtle px-3 py-1 text-caption text-text-secondary"
+                  className="flex min-h-8 min-w-0 items-center gap-2 rounded-ds-sm bg-surface-subtle px-3 py-1 text-caption text-text-small-strong"
                   data-module-result={item.result}
                 >
                   <StatusMark shape={item.shape} />
@@ -462,9 +464,54 @@ function clearanceSlot(props: LeadProps): ModuleSlotContent {
             </ul>
           </div>
         )}
-      </FigureTile>
+      </CardFigureTile>
     ),
   };
+}
+
+/** O-7 chips: the gap reader's count by severity; pressing one opens the pane on that severity's gaps. */
+function SeverityChips({
+  rows,
+  counts,
+}: {
+  rows: readonly RegisterGapRow[];
+  counts: Record<GapReaderSeverity, number>;
+}) {
+  const [open, setOpen] = useState<GapReaderSeverity | null>(null);
+  const shown = open === null ? [] : rows.filter(({ severity }) => severity === open);
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2" aria-label="Gaps by severity" role="group">
+        {COUNTED.map((severity) => (
+          // The kit's pressable chip is 24 px tall; the button around the plain chip is the 32 px target.
+          <button
+            key={severity}
+            type="button"
+            className="inline-flex min-h-8 cursor-pointer items-center rounded-ds-full outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2"
+            onClick={() => {
+              setOpen(severity);
+            }}
+          >
+            <StatusChip role={SEVERITY_ROLE[severity]} count={counts[severity]}>
+              {severity}
+            </StatusChip>
+          </button>
+        ))}
+      </div>
+      {open !== null && (
+        <TraceDrawer
+          trace={{
+            ...localTrace(`${open} gaps`, { gaps: shown.map(({ reason }) => reason) }),
+            statement: shown.length ? "" : `No ${open} gaps are listed.`,
+          }}
+          isOpen
+          onClose={() => {
+            setOpen(null);
+          }}
+        />
+      )}
+    </>
+  );
 }
 
 function ClearanceStatus({
@@ -476,33 +523,36 @@ function ClearanceStatus({
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      <div className="flex min-w-0 items-center gap-3">
-        {verdict.shape && <StatusMark shape={verdict.shape} size={32} named />}
-        <div className="flex min-w-0 flex-col">
-          <p className="text-h2 text-text-primary wrap-anywhere" data-clearance={verdict.status}>
-            {verdict.status}
-          </p>
-          {verdict.scope && <p className="text-caption text-text-tertiary">{verdict.scope}</p>}
-        </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        {verdict.status && (
+          <span data-clearance={verdict.status} className="shrink-0">
+            <StatusChip role={verdict.shape ? STATUS_ROLE[verdict.shape] : null}>
+              {verdict.status}
+            </StatusChip>
+          </span>
+        )}
+        {verdict.scope && (
+          <p className="min-w-0 basis-60 flex-1 text-caption text-text-tertiary">{verdict.scope}</p>
+        )}
       </div>
       {verdict.evaluated && (
-        <p className="text-caption text-text-secondary wrap-anywhere">
+        <p className="text-caption text-text-small-strong wrap-anywhere">
           Evaluated set: {verdict.evaluated.text}
         </p>
       )}
       {verdict.notEvaluated && (
-        <p className="text-caption text-text-secondary wrap-anywhere">
+        <p className="text-caption text-text-small-strong wrap-anywhere">
           Not evaluated: {verdict.notEvaluated.text}
         </p>
       )}
       {verdict.limit && (
-        <p className="text-caption text-text-secondary text-pretty wrap-anywhere">
+        <p className="text-caption text-text-small-strong text-pretty wrap-anywhere">
           {verdict.limit.text}
         </p>
       )}
       {verdict.after && (
         <div className="flex max-w-[72ch] items-start gap-3">
-          <p className="min-w-0 text-small text-text-secondary text-pretty wrap-anywhere">
+          <p className="min-w-0 text-small text-text-small-strong text-pretty wrap-anywhere">
             {verdict.after.text}
           </p>
           <Trace href={href(verdict.after.line)} name="the clearance note" />
@@ -527,15 +577,15 @@ function remediationSlot(props: LeadProps): ModuleSlotContent {
       presentation: "tile",
       sectionLines: slotSections(entry, [gaps.line]),
       content: (
-        <Tile
+        <LeadTile
           span={12}
           label={title}
           title={title}
           trace={<Trace href={leadHref(props)(gaps.line)} name="the gap action register" />}
           className="cs-mod-card"
         >
-          <p className="text-small text-text-secondary">No gap actions are listed.</p>
-        </Tile>
+          <p className="text-small text-text-small-strong">No gap actions are listed.</p>
+        </LeadTile>
       ),
     };
 
@@ -550,11 +600,11 @@ function remediationSlot(props: LeadProps): ModuleSlotContent {
     sectionLines: slotSections(entry, [gaps.state === "unreadable" ? gaps.line : undefined]),
     content:
       line === undefined ? (
-        <GapTile span={12} label={title} kicker={title}>
+        <CardGapTile span={12} label={title} kicker={title}>
           {reason}
-        </GapTile>
+        </CardGapTile>
       ) : (
-        <FigureTile
+        <CardFigureTile
           props={props}
           span={12}
           label={title}
@@ -564,7 +614,7 @@ function remediationSlot(props: LeadProps): ModuleSlotContent {
           source="the gap action register"
         >
           <GapChip reason={reason} />
-        </FigureTile>
+        </CardFigureTile>
       ),
   };
 }
@@ -572,7 +622,7 @@ function remediationSlot(props: LeadProps): ModuleSlotContent {
 function RemediationTile({ lead, line, list }: { lead: LeadProps; line: number; list: Issue[] }) {
   const href = leadHref(lead);
   return (
-    <FigureTile
+    <CardFigureTile
       props={lead}
       span={12}
       label={REMEDIATION}
@@ -619,7 +669,7 @@ function RemediationTile({ lead, line, list }: { lead: LeadProps; line: number; 
                 </p>
               )}
               {Array.isArray(issue.affected) && issue.affected.length > 0 && (
-                <p className="text-caption text-text-secondary wrap-anywhere">
+                <p className="text-caption text-text-small-strong wrap-anywhere">
                   Affects: {issue.affected.join(", ")}
                 </p>
               )}
@@ -631,7 +681,7 @@ function RemediationTile({ lead, line, list }: { lead: LeadProps; line: number; 
           </li>
         ))}
       </ol>
-    </FigureTile>
+    </CardFigureTile>
   );
 }
 
@@ -659,11 +709,24 @@ function supportMapSlot(lead: LeadProps): ModuleSlotContent | null {
 }
 
 const SLOTS: readonly ModuleSlot[] = [
-  { id: "clearance", label: "Clearance", title: "Clearance", read: clearanceSlot },
-  { id: "remediation", label: REMEDIATION, title: REMEDIATION, read: remediationSlot },
-  { id: "support-map", label: "Support map", title: MAP_TITLE, read: supportMapSlot },
+  { id: "clearance", size: "list", label: "Clearance", title: "Clearance", read: clearanceSlot },
+  {
+    id: "remediation",
+    size: "table",
+    label: REMEDIATION,
+    title: REMEDIATION,
+    read: remediationSlot,
+  },
+  {
+    id: "support-map",
+    size: "chart",
+    label: "Support map",
+    title: MAP_TITLE,
+    read: supportMapSlot,
+  },
   {
     id: "findings",
+    size: "prose",
     label: "Findings",
     title: "Findings",
     read: (lead) =>

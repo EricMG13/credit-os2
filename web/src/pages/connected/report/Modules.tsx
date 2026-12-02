@@ -19,6 +19,10 @@ import { moduleState, traceKey, type ReportView } from "../reportView";
 import { CompanyProfile, companyProfileContent } from "./CompanyProfile";
 import { ModuleConfidence } from "./Confidence";
 import { leadFor } from "./leads";
+import { unfilledSlotRows } from "./leads/kit/unfilledSlots";
+import { readGaps } from "./gapReader";
+import { gaugeGapRows } from "./overview/creditGaugeData";
+import { BentoGrid } from "@/components/kit/Bento";
 import type { LeadProps, ModuleSlot } from "./leads/types";
 import { LeadEvidence } from "./leads/kit/LeadFrame";
 import { framed, ModuleFigures, moduleFigures } from "./ModuleFigures";
@@ -33,10 +37,12 @@ import {
   type FrameModule,
 } from "./ModuleFrame";
 import { FixedSlot, ProseTiles } from "./ModuleProse";
+import { readModuleSlots, slotRowsBesideGauges } from "./moduleSlotRows";
 import { ModuleRecords } from "./ModuleRecords";
 import { ModuleStats } from "./ModuleStats";
 import { moduleRecords } from "./moduleRecordsModel";
 import { Bento, GapNote, Tile } from "./overview/Tile";
+import { filteredOut, useKindChange } from "./leads/foundation/periodKind";
 import { readerTrace, useCleanSheetDrawer } from "./PublishedTrace";
 import { byStage } from "./stages";
 
@@ -79,6 +85,21 @@ function nextModule(view: ReportView, id: string): FrameModule | undefined {
   return order[order.findIndex((item) => item.id === id) + 1];
 }
 
+/**
+ * The gap reader's rows for the module header's source icon: the module's own, with its unfilled
+ * slots counted (never drawn). A one-module run record and view stand in, as the header's own read does.
+ */
+function headerGaps(
+  entry: OutputEntry,
+  pathway: string | null | undefined,
+  unfilled: ReturnType<typeof unfilledSlotRows>,
+) {
+  const module = entry.output.module;
+  const run = { pathway, modules: { [module]: {} } } as unknown as PublishedRun;
+  const view = { entries: [entry] } as unknown as ReportView;
+  return readGaps([entry], { module, unfilled, limitations: { view, run } });
+}
+
 /** Everything the page draws for one module output, read once per render. */
 function pageOf(props: LeadProps) {
   const { run, entry, snapshot } = props;
@@ -107,6 +128,12 @@ function pageOf(props: LeadProps) {
   const usedSections = fixed
     ? consumedSections(entry, fixed, frame, profileLines(entry, pathway), confidenceTrace)
     : undefined;
+  const gapRows = fixed
+    ? headerGaps(entry, run.pathway, [
+        ...gaugeGapRows(entry),
+        ...slotRowsBesideGauges(entry, fixed),
+      ])
+    : undefined;
   const unshownRows = fixed?.flatMap(({ filled }) => filled?.unshownRows ?? []);
   const records = fixed ? undefined : moduleRecords(entry, pathway);
   const hasRecords = Boolean(records?.tables.length || records?.evidence.length);
@@ -122,16 +149,10 @@ function pageOf(props: LeadProps) {
     fixed,
     usedSections,
     unshownRows,
+    gapRows,
     limitationNotes,
     confidenceTrace,
   };
-}
-
-function readModuleSlots(props: LeadProps, lead: ReturnType<typeof leadFor>) {
-  return lead?.slots?.map((slot) => ({
-    slot,
-    filled: props.entry.output.parseError ? null : slot.read(props),
-  }));
 }
 
 /** The exact fixed sections used when this module output is drawn. */
@@ -187,11 +208,10 @@ function fixedSections(
       label: "Bottom line",
       indicator: bottomPresent ? undefined : "gap",
     },
-    ...slots.map(({ slot, filled }) => ({
-      id: ANCHOR.slot(slot.id),
-      label: slot.label,
-      indicator: filled ? filled.indicator : ("gap" as const),
-    })),
+    // A slot nothing fills is not drawn, so it has no entry: its gap is counted on the source icon.
+    ...slots.flatMap(({ slot, filled }) =>
+      filled ? [{ id: ANCHOR.slot(slot.id), label: slot.label, indicator: filled.indicator }] : [],
+    ),
     { id: ANCHOR.records, label: "Records", indicator: limitCount > 0 ? "limitation" : undefined },
   ];
 }
@@ -300,6 +320,7 @@ function ModulePage({
           pathway={run.pathway}
           basis={frame.basis}
           limitations={page.limitationNotes}
+          gapRows={page.gapRows}
           about={
             current.id === "CP-1A" ? (
               <CompanyProfile entry={entry} folder={run.folder} pathway={run.pathway} />
@@ -318,14 +339,13 @@ function ModulePage({
         />
         {fixed ? (
           <LeadEvidence.Provider value={evidencePath(run.folder, entry)}>
-            {fixed.map(({ slot, filled }) => (
-              <FixedSlot
-                key={slot.id}
-                slot={slot}
-                filled={filled}
-                href={evidencePath(run.folder, entry)}
-              />
-            ))}
+            <div className="min-w-0 empty:hidden lg:col-span-12">
+              <BentoGrid density="module">
+                {fixed.map(({ slot, filled }) => (
+                  <FixedSlot key={slot.id} slot={slot} filled={filled} />
+                ))}
+              </BentoGrid>
+            </div>
           </LeadEvidence.Provider>
         ) : (
           <>
@@ -441,6 +461,14 @@ function UnavailableHandoff({
         owed={false}
         folder=""
         limitations={slots ? { items: [], basis: [] } : undefined}
+        gapRows={
+          slots
+            ? unfilledSlotRows(
+                current.id,
+                slots.map((slot) => ({ slot, filled: null })),
+              )
+            : undefined
+        }
       />
       <Tile
         span={next ? 8 : 12}
@@ -456,9 +484,6 @@ function UnavailableHandoff({
               : "No output was saved for this module."}
         </GapNote>
       </Tile>
-      {slots?.map((slot) => (
-        <FixedSlot key={slot.id} slot={slot} filled={null} />
-      ))}
       {slots && (
         <Tile
           id={ANCHOR.records}
@@ -499,6 +524,8 @@ export function Modules({
   /** The records table the address names (`#modules/<module>/records/<table>`). */
   table?: string;
 }) {
+  // G-28: re-read which following cards the chip leaves empty after each choice.
+  useKindChange();
   const current =
     module === undefined
       ? (view.modules.find(({ id }) => id === "CP-1") ?? view.modules[0])
@@ -512,8 +539,11 @@ export function Modules({
       </Bento>
     );
   const entry = moduleOutput(current, output);
-  const page =
+  const read =
     entry && pageOf({ snapshot, run, view, entry, entryIndex: view.entries.indexOf(entry) });
+  // A card the chip leaves empty is left out of the page and its navigator (§1.9.6); filtered
+  // after the read, so it is neither moved to Records nor counted as a gap.
+  const page = read && { ...read, fixed: read.fixed?.filter(({ filled }) => !filteredOut(filled)) };
   const emptySlots = entry ? undefined : leadFor(current.id, run.pathway)?.slots;
   const sections = page
     ? pageSections(page)

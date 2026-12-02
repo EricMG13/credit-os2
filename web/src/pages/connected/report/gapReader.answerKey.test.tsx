@@ -60,16 +60,19 @@ const WORDS = ["Critical", "Material", "Minor"] as const;
 type Counts = Record<(typeof WORDS)[number], number | null>;
 
 /**
- * controller-owned; S3-T8 replaces the card form.
- * Today the Clearance card draws its counts as a `dl` of label/value rows: a `dt` with the word
- * and a `dd` with the number. The word is matched case-insensitively so a failure is on the number.
+ * controller-owned; ported by S3-T8 to the G-17 chips.
+ * The Clearance card draws its counts as StatusChip buttons ("Critical 0", "Material 1", ...).
+ * This reads, inside the "Clearance" region (or the given container), each button whose
+ * whitespace-normalised text is a severity word then a number; an absent chip is null.
  */
 function clearanceCounts(container: HTMLElement): Counts {
   const found: Counts = { Critical: null, Material: null, Minor: null };
-  for (const dt of container.querySelectorAll("dt")) {
-    const word = WORDS.find((w) => w.toLowerCase() === dt.textContent.trim().toLowerCase());
-    const value = dt.nextElementSibling;
-    if (word && value?.tagName === "DD") found[word] = Number(value.textContent.trim());
+  const region = container.querySelector<HTMLElement>('[role="region"][aria-label="Clearance"]');
+  for (const button of (region ?? container).querySelectorAll("button")) {
+    const match = /^(Critical|Material|Minor)\s*(\d+)$/.exec(
+      button.textContent.replace(/\s+/g, " ").trim(),
+    );
+    if (match) found[match[1] as (typeof WORDS)[number]] = Number(match[2]);
   }
   return found;
 }

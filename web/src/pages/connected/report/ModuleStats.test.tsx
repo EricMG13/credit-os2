@@ -45,18 +45,29 @@ const catalogue = {
   },
 } as unknown as CatalogueRun;
 
-const point = (name: string) => {
+const badge = (name: string) => {
   render(<ModuleStats entry={entry} catalogue={catalogue} folder="r" />);
-  const strip = within(screen.getByLabelText("Headline figures"));
-  return strip.getByRole("img", { name }).querySelector("circle:last-of-type");
+  return within(screen.getByLabelText("Headline figures")).getByRole("img", { name });
 };
 
-it("draws the current point of a worse change in the worse mark", () => {
-  expect(point("Gross leverage 6.27 in FY2023 and 6.53 in FY2024")).toHaveClass("fill-worse-mark");
+// G-7: the change is one badge; its tone is its tint and its accessible name, no drawn word and no two-point mark.
+it("draws a worse change as a worse badge", () => {
+  const worse = badge("rose 0.26x, worse"); // G-7, C-S3-5: name carries direction and tone
+  expect(worse).toHaveAttribute("data-tone", "worse");
+  expect(worse.textContent).toBe("+0.26x");
 });
 
-it("draws the current point of a better change in the better mark", () => {
-  expect(point("Net leverage 5.38 in FY2023 and 4.88 in FY2024")).toHaveClass("fill-better-mark");
+it("draws a better change as a better badge", () => {
+  const better = badge("fell 0.50x, better"); // G-7, C-S3-5
+  expect(better).toHaveAttribute("data-tone", "better");
+  expect(better.textContent).toBe("-0.50x");
+});
+
+it("draws no two-point mark and no better or worse word beside the figures", () => {
+  render(<ModuleStats entry={entry} catalogue={catalogue} folder="r" />);
+  const strip = screen.getByLabelText("Headline figures");
+  expect(strip.querySelector("svg[role=img]")).toBeNull();
+  expect(strip.textContent).not.toMatch(/better|worse/u);
 });
 
 it("retains the headline value and source when the comparison omits the prior figure", () => {
@@ -71,6 +82,23 @@ it("retains the headline value and source when the comparison omits the prior fi
   const card = screen.getByText("Gross leverage").closest("dt")?.parentElement;
   expect(card).toHaveTextContent("6.53x");
   expect(card).not.toHaveTextContent(/FY2023|0.26|worse/u);
-  expect(card?.querySelector("svg[role=img]")).toBeNull();
+  expect(card?.querySelector("[role=img]")).toBeNull(); // G-7: no badge without a prior
   expect(card?.querySelectorAll("a,button")).toHaveLength(1);
 });
+
+it.each(["+0.3", "(0.3)", "+1.2pp", "n/a"])(
+  "draws no badge and no 'unchanged' for the unreadable change %s (G-7, L-1)",
+  (change) => {
+    const leverage = { ...catalogue.metrics.leverage, change };
+    render(
+      <ModuleStats
+        entry={entry}
+        catalogue={{ ...catalogue, metrics: { ...catalogue.metrics, leverage } }}
+        folder="r"
+      />,
+    );
+    const card = screen.getByText("Gross leverage").closest("dt")?.parentElement;
+    expect(card?.querySelector("[role=img]")).toBeNull();
+    expect(card).not.toHaveTextContent(/unchanged|better|worse/u);
+  },
+);

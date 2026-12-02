@@ -4,6 +4,8 @@ import type { OutputEntry } from "../../../publishedReport";
 import { Modules } from "../../Modules";
 import { entry, section, table } from "../../overview/rows.fixture";
 import { cp1Entry, leadProps } from "../fixtures/load";
+import { headerRegion, regionNamed } from "../../regionQueries";
+import { foundationSlots } from "./template";
 
 afterEach(cleanup);
 
@@ -41,13 +43,15 @@ const slots = [
   "module-slot-findings",
 ];
 
-it("keeps the CP-1 template identical across populated and sparse publications", () => {
+it("draws only the CP-1 cards a publication fills, in the template's order", () => {
   const first = render(foundation(cp1Entry()));
-  expect(visibleSlots()).toEqual(slots);
-  const earnings = screen.getByRole("region", { name: "Earnings and debt" });
+  // G-6: a slot that read nothing (here the margins) draws no card.
+  expect(visibleSlots()).toEqual(slots.filter((id) => id !== "module-slot-margins")); // G-6
+  const earnings = regionNamed("Earnings and debt"); // G-6
   expect(within(earnings).queryByText("Total debt / EBITDA", { exact: true })).toBeNull();
-  expect(earnings.parentElement).toHaveAttribute("id", "module-slot-earnings-debt");
-  expect(earnings.parentElement?.tagName).toBe("DIV");
+  // C-S3-11: the card is the one region; the slot's div is inside it, not around a second region.
+  const slot = earnings.querySelector("#module-slot-earnings-debt");
+  expect(slot?.tagName).toBe("DIV");
   first.unmount();
 
   const sparse = entry(
@@ -59,14 +63,20 @@ it("keeps the CP-1 template identical across populated and sparse publications",
     ],
   );
   render(foundation(sparse));
-  expect(visibleSlots()).toEqual(slots);
-  const missing = within(screen.getByRole("region", { name: "Margins and KPIs" }));
-  expect(missing.getByText("–")).toBeVisible();
-  fireEvent.click(missing.getByRole("button", { name: /1 gap/ }));
-  expect(within(screen.getByRole("dialog")).getByText("not in this run")).toBeVisible();
+  expect(visibleSlots()).toEqual([]); // item U: no gauge figure collected, no Credit gauges card
+  expect(screen.queryByRole("region", { name: "Margins and KPIs" })).toBeNull(); // G-6
+  // The header's source icon counts the unfilled slots; it does not draw them.
+  fireEvent.click(
+    within(headerRegion("Financial foundation")).getAllByRole("button", {
+      name: /^Sources · \d+ gaps$/,
+    })[0] as HTMLElement,
+  ); // G-6
+  expect(
+    within(screen.getByRole("dialog")).getByText(/Margins and KPIs: not in this run/),
+  ).toBeVisible(); // G-6
 });
 
-it("uses the typed observation and carries its missing reason without substituting older chart data", () => {
+it("uses the typed observation and carries its missing reason to the header's sources gap list without substituting older chart data", () => {
   const supplied = entry(
     "CP-1",
     [],
@@ -115,7 +125,7 @@ it("uses the typed observation and carries its missing reason without substituti
     ],
   );
   render(foundation(supplied));
-  const gauges = within(screen.getByRole("region", { name: "Credit gauges" }));
+  const gauges = within(regionNamed("Credit gauges")); // G-6
   expect(gauges.getByText("6.53x")).toBeVisible();
   // G-3: temperature is a dot with the band as its name, never the word Warm.
   expect(gauges.getByLabelText(/^warm: /)).toHaveAttribute("data-temperature", "warm");
@@ -125,4 +135,46 @@ it("uses the typed observation and carries its missing reason without substituti
   expect(screen.getByText("Debt is high")).toBeVisible();
   // G-15: a figure the run does not supply draws no tile (MetricTile value null); never a zero.
   expect(gauges.queryByText("Net leverage")).toBeNull();
+  // G-5: the reason the handoff gave is listed in the header's sources pane (gaps), the lead-level
+  // surface that links on to Evidence; Evidence's own What's missing page is not drawn here.
+  fireEvent.click(
+    within(headerRegion("Financial foundation")).getAllByRole("button", {
+      name: /^Sources · \d+ gaps?$/,
+    })[0] as HTMLElement,
+  );
+  expect(
+    within(screen.getByRole("dialog")).getByText(/Not supplied: cash unavailable\./),
+  ).toBeVisible();
+});
+
+it("the findings slot draws Key findings as S2's numbered lead list (ruling 17)", () => {
+  const written = entry(
+    "CP-1",
+    [],
+    [
+      { heading: "Findings", level: 2, line: 1, blocks: [] },
+      {
+        heading: "Key findings",
+        level: 3,
+        line: 40,
+        blocks: [
+          {
+            type: "text",
+            line: 41,
+            end: 42,
+            text: "Lead: Debt is high\nBorrowing outstrips EBITDA.",
+          },
+        ],
+      },
+    ],
+  );
+  render(foundation(written));
+  const slot = document.getElementById("module-slot-findings");
+  expect(slot).not.toBeNull();
+  const list = within(slot as HTMLElement).getByRole("list", { name: /Key findings, leads/ });
+  expect(within(list).getByText("1.")).toBeInTheDocument();
+});
+
+it("S3-T4: the four gauge tiles span the row (G-6)", () => {
+  expect(foundationSlots.find(({ id }) => id === "gauges")?.size).toBe("table");
 });
