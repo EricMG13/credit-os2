@@ -14,6 +14,7 @@ A ``ValueError`` starting "invariant:" marks a state no validated submission rea
 """
 
 import re
+import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -556,6 +557,11 @@ class RecordedSize:
             raise ValueError(f"Not a downside size comparator: {self.comparator}")
 
 
+def _without_cf(text: str, join: str) -> str:
+    """``text`` normalised, each Unicode format (Cf) character replaced by ``join``."""
+    return normalise("".join(join if unicodedata.category(c) == "Cf" else c for c in text))
+
+
 def breached(size: RecordedSize | None, value: Decimal | None) -> bool | None:
     """Python's breach decision; ``None`` without a size or a realized value. Equal is not."""
     if size is None or value is None:
@@ -645,7 +651,9 @@ class _Checker:
 
     def _text(self, path: str, text: str) -> None:
         """Analyst text: non-empty, digit-free, no reference syntax, no prohibited conclusion."""
-        hit = _PROHIBITED.search(text)
+        hit = _PROHIBITED.search(text)  # raw keeps the lookbehind a stripped Cf could defeat
+        for join in ("", " "):  # a Cf inside a word is dropped; one between words is a space
+            hit = hit or _PROHIBITED.search(_without_cf(text, join))
         if is_blank(text):  # round 12 B10: whitespace and Cf characters
             self.found.append(f"{path}: text is empty")
         elif text.strip().lower() in _FORBIDDEN_TEXT:  # the renderer's own null spellings
