@@ -29,14 +29,14 @@ it("Evidence lists each gauge figure's gap once for an empty CP-1 (the Evidence 
 
 it("draws no Credit gauges region for an empty CP-1 module page", () => {
   const entry = empty;
-  const { run, snapshot } = leadProps(entry);
+  const { run, view, snapshot } = leadProps(entry);
   render(
     <Modules
       run={run}
       snapshot={{ ...snapshot, chips: {} }}
       module="CP-1"
       view={{
-        ...({} as never),
+        ...view,
         entries: [entry],
         modules: [
           { id: "CP-1", name: "Financial foundation", state: "Delivered", outputs: [entry] },
