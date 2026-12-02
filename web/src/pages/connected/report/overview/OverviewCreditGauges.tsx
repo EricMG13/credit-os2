@@ -1,10 +1,10 @@
-import { DeltaBadge } from "@/components/kit/DeltaBadge";
+import { Tooltip, TooltipTrigger } from "@/components/base/tooltip/tooltip";
 import { MetricTile } from "@/components/kit/MetricTile";
 import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import { LocalTrace } from "@/pages/library/parts/TraceDrawer";
 import { localTrace, type TraceNotes } from "@/pages/library/parts/TraceParts";
 import { basisTag } from "@/utils/basisTag";
-import { creditTemperature, temperatureMark } from "@/utils/creditColour";
+import { temperatureMark } from "@/utils/creditColour";
 import { periodLabel } from "@/utils/periodLabel";
 import { evidencePath, type OutputEntry } from "../../publishedReport";
 import { PublishedSource } from "../PublishedTrace";
@@ -66,11 +66,14 @@ type Change = NonNullable<Gauges["changes"]["gross"]>;
 
 const badge = (change: Change | undefined) => (change ? deltaBadgeProps(change) : null);
 
-/** The covenant's warm or hot dot: the level comes from the exact headroom, the band text from the frozen bands. */
-function covenantMark(level: "none" | "warm" | "hot") {
-  return level === "none"
-    ? null
-    : temperatureMark("covenantHeadroom", level === "hot" ? "0" : "10");
+const WARM_BAND = /^(.+?)–(.+?) warm band$/u;
+
+/** The dot's accessible name in the kit tile's form: "warm: 5% to 15% band", else "<level>: <band>". */
+function markName({ level, band }: { level: "warm" | "hot"; band: string }) {
+  const [, low, high] = (level === "warm" ? WARM_BAND.exec(band) : null) ?? [];
+  return low !== undefined && high !== undefined
+    ? `warm: ${low} to ${high} band`
+    : `${level}: ${band}`;
 }
 
 /** The tightest covenant is its own element: its limit and the ratio on a scale, the current ratio `–` when none is supplied. */
@@ -79,16 +82,16 @@ function CovenantTest({
   view,
   values,
 }: Pick<RowProps, "run" | "view"> & { values: Gauges["values"] }) {
-  const { entry, line, test, gap, numerator, denominator, qualifiers } = overviewCovenant(view);
+  const { entry, line, test, gap, headroom, qualifiers } = overviewCovenant(view);
+  // §1.9.6: with no covenant table written there is nothing to draw; its gap is on the module's source icon.
+  if (line === undefined) return null;
   const label = "Covenant test";
   const current = test?.current.value ?? null;
   const limit = test?.threshold.value ?? null;
   const base = Math.min(0, limit ?? 0, current ?? 0);
   const extent = Math.max(limit ?? 0, current ?? 0, 1) - base;
   const at = (value: number) => 3 + ((value - base) / (extent * 1.15)) * 94;
-  const mark = covenantMark(
-    creditTemperature("covenantHeadroom", numerator, undefined, denominator),
-  );
+  const mark = temperatureMark("covenantHeadroom", headroom);
   return (
     <div
       data-covenant
@@ -122,14 +125,14 @@ function CovenantTest({
       <div className="flex items-center gap-2">
         <span className="text-h1 tabular-nums">{values.covenant ?? "–"}</span>
         {mark && (
-          <span
-            role="img"
-            data-temperature={mark.level}
-            data-band={mark.band}
-            title={mark.band}
-            aria-label={`${mark.level}: ${mark.band}`}
-            className={`size-2 flex-none rounded-ds-full ${mark.level === "warm" ? "bg-pastel-amber-ink" : "bg-pastel-red-ink"}`}
-          />
+          <Tooltip title={mark.band}>
+            <TooltipTrigger
+              data-temperature={mark.level}
+              data-band={mark.band}
+              aria-label={markName(mark)}
+              className={`size-2 flex-none rounded-ds-full outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 ${mark.level === "warm" ? "bg-pastel-amber-ink" : "bg-pastel-red-ink"}`}
+            />
+          </Tooltip>
         )}
       </div>
       {limit !== null && (
@@ -182,36 +185,31 @@ export function OverviewCreditGauges({ run, view }: RowProps) {
       notes={notes}
     />
   );
-  const cashNote = remarks(cash);
-  const undrawnFigure = undrawn.latest?.cell;
   const period = (reading: Reading) => periodLabel(reading.latest?.period ?? "");
   const basis = (reading: Reading) => basisTag(reading.latest?.basis) || null;
-  const netText = [values.net && `Net ${values.net}`, values.pf && `PF net ${values.pf}`]
-    .filter(Boolean)
-    .join(" · ");
   return (
     <Tile span={12} head="small" title="Credit gauges" label="Credit gauges">
-      <div className="grid grid-cols-4 gap-(--bento-gap)">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(14rem,1fr))] gap-(--bento-gap)">
         <MetricTile
           label="Gross leverage"
           value={values.gross}
-          proForma={netText || undefined}
           period={period(gross)}
           basis={basis(gross)}
           delta={badge(changes.gross)}
           temperature={temperatureMark("grossLeverage", gross.latest?.figure)}
-          source={source("Gross and net leverage", gross, {
-            ...remarks(gross),
-            basis: [
-              ...new Set(
-                [gross.latest?.basis, net.latest?.basis].flatMap((written) =>
-                  written ? [written] : [],
-                ),
-              ),
-            ],
+          source={source("Gross leverage", gross)}
+        />
+        <MetricTile
+          label="Net leverage"
+          value={values.net}
+          proForma={values.pf ? `PF ${values.pf}` : undefined}
+          period={period(net)}
+          basis={basis(net)}
+          delta={badge(changes.net)}
+          source={source("Net leverage", net, {
+            ...remarks(net),
             recorded: [
-              ...(remarks(gross).recorded ?? []),
-              ...(net.latest ? [{ label: "Written net leverage", value: net.latest.cell }] : []),
+              ...(remarks(net).recorded ?? []),
               ...(pf ? [{ label: "Written pro forma net leverage", value: pf }] : []),
             ],
           })}
@@ -226,29 +224,22 @@ export function OverviewCreditGauges({ run, view }: RowProps) {
           source={source("Interest cover", cover)}
         />
         <CovenantTest run={run} view={view} values={values} />
-        <div className="flex flex-col gap-2">
-          <MetricTile
-            label="Liquidity"
-            value={values.cash}
-            period={period(cash)}
-            basis={basis(cash)}
-            delta={badge(changes.cash)}
-            source={source("Liquidity", cash, {
-              ...cashNote,
-              gaps: [...(cashNote.gaps ?? []), ...(undrawn.gap ? [undrawn.gap] : [])],
-              recorded: [
-                ...(cashNote.recorded ?? []),
-                ...(undrawnFigure
-                  ? [{ label: "Written undrawn facilities", value: undrawnFigure }]
-                  : []),
-              ],
-            })}
-          />
-          <div className="flex items-center gap-2 px-1 text-small text-text-secondary">
-            <span>Undrawn {values.undrawn ?? "–"}</span>
-            {changes.undrawn && <DeltaBadge {...deltaBadgeProps(changes.undrawn)} />}
-          </div>
-        </div>
+        <MetricTile
+          label="Liquidity"
+          value={values.cash}
+          period={period(cash)}
+          basis={basis(cash)}
+          delta={badge(changes.cash)}
+          source={source("Liquidity", cash)}
+        />
+        <MetricTile
+          label="Undrawn facilities"
+          value={values.undrawn}
+          period={period(undrawn)}
+          basis={basis(undrawn)}
+          delta={badge(changes.undrawn)}
+          source={source("Undrawn facilities", undrawn)}
+        />
       </div>
     </Tile>
   );

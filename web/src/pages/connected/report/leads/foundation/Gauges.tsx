@@ -1,5 +1,3 @@
-import { LocalTrace } from "@/pages/library/parts/TraceDrawer";
-import { localTrace } from "@/pages/library/parts/TraceParts";
 import { MetricTile } from "@/components/kit/MetricTile";
 import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import { basisTag } from "@/utils/basisTag";
@@ -145,7 +143,6 @@ export function foundationGauges(lead: LeadProps) {
           const reading = readFigure(written, ratio);
           const unitMatches = temperature ? ratio : Boolean(moneyCode(latest?.unit.trim() ?? ""));
           const place = reading.kind === "number" && unitMatches ? reading.text : null;
-          const absent = reading.kind === "gap" ? reading.text : "not in this run";
           return (
             <MetricTile
               key={label}
@@ -158,7 +155,7 @@ export function foundationGauges(lead: LeadProps) {
               }
               temperature={temperature && ratio ? temperatureMark(temperature, place) : null}
               source={
-                latest ? (
+                latest && (
                   <PublishedSource
                     href={href}
                     name={label}
@@ -173,14 +170,11 @@ export function foundationGauges(lead: LeadProps) {
                           { label: "Unit", value: latest.unit },
                         ].filter(({ value }) => value !== ""),
                         basis: latest.basis ? [latest.basis] : [],
-                        gaps: place === null ? [absent] : [],
                       },
                     }}
                   >
                     Source
                   </PublishedSource>
-                ) : (
-                  <LocalTrace trace={localTrace(label, { gaps: [absent] })} evidenceHref={href} />
                 )
               }
             />

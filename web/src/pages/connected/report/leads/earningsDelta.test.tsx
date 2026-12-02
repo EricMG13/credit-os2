@@ -696,6 +696,12 @@ const rowMark = (container: HTMLElement, label: string) =>
   container.querySelector(`g[data-row="${label}"]`)?.parentElement as unknown as SVGGElement;
 // G-7: a change is the kit badge (an img with an arrow icon), so the drawings are the svgs that name a layout.
 const drawingsIn = (scope: HTMLElement) => [...scope.querySelectorAll("svg[data-layout]")];
+const words = (row: Element) =>
+  [...row.querySelectorAll("[data-part=change], [data-part=note]")]
+    .map((part) => part.textContent)
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
 const badgeIn = (row: Element) => row.querySelector("[data-tone]");
 const cx = (element: Element | null) => Number(element?.getAttribute("cx"));
 const spanOf = (row: Element) =>
@@ -896,10 +902,11 @@ describe("EarningsDeltaLead on the retained handoff", () => {
     expect(badgeIn(cash)?.textContent).toContain("–113.2%");
     expect(cash.textContent).not.toMatch(/better|worse/);
     expect(badgeIn(rowMark(container, "Gross profit"))?.getAttribute("data-tone")).toBe("none");
-    // A change the module states as reported is drawn as stated (a badge of its own words).
-    expect(badgeIn(rowMark(container, "Intangible amortization"))?.textContent).toContain(
-      "+22 reported",
-    );
+    // A stated change `changeText` cannot format is its own words in the change column: no badge, colour or arrow (§1.9.2).
+    const reported = rowMark(container, "Intangible amortization");
+    expect(badgeIn(reported)).toBeNull();
+    expect(words(reported)).toBe("+22 reported");
+    expect(reported.querySelector("[data-arrow]")).toBeNull();
     expect(container.textContent).not.toMatch(/derived/);
   });
   it("describes the drawing with every figure in its aria-label", () => {
@@ -937,10 +944,13 @@ describe("EarningsDeltaLead on the retained handoff", () => {
     const gross = rowMark(container, "Gross margin");
     expect(gross.textContent).toContain("58.3%");
     expect(gross.textContent).toContain("58.8%");
-    expect(badgeIn(gross)?.textContent).toBe("+0.5 percentage points");
+    // §1.9.2: a stated change `changeText` cannot format is its own words, no badge.
+    expect(badgeIn(gross)).toBeNull();
+    // The slot may wrap long words onto a second line.
+    expect(words(gross)).toBe("+0.5 percentage points");
     expect(tile.textContent).toMatch(/Axis starts at 40, not at zero/);
     expect(drawingsIn(tile)[0]?.getAttribute("aria-label")).toContain(
-      "Gross margin 58.3% in FY2023 and 58.8% in FY2024, rose 0.5 percentage points",
+      "Gross margin 58.3% in FY2023 and 58.8% in FY2024, +0.5 percentage points",
     );
     expect(tile.textContent).not.toMatch(/derived/);
   });
@@ -1578,8 +1588,7 @@ describe("a stated change written in basis points", () => {
   });
   it("renders each stated change as the handoff cell reads (fidelity check)", () => {
     const { container } = lead(delta(bps));
-    const drawn = (label: string) =>
-      (badgeIn(rowMark(container, label))?.textContent ?? "").replace(/\s+/g, " ").trim();
+    const drawn = (label: string) => words(rowMark(container, label));
     expect(drawn("Gross margin")).toContain("+50 bps");
     expect(drawn("EBITDA margin")).toContain("+100 basis points");
     expect(drawn("Net margin")).toContain("+0.5 percentage points");

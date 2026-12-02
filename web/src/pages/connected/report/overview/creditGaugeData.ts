@@ -115,6 +115,19 @@ function compareRoom(a: RelativeRoom, b: RelativeRoom) {
   );
 }
 
+const HEADROOM_PLACES = 12;
+
+/**
+ * The headroom as a percentage of its limit, rounded down at twelve places. Both band edges
+ * (5 and 15) sit on that grid, so rounding down never moves a value across an edge.
+ */
+function headroomPercent({ numerator, denominator }: RelativeRoom) {
+  const scaled =
+    numerator.n * 10n ** BigInt(denominator.places + HEADROOM_PLACES) -
+    (numerator.n < 0n ? denominator.n * 10n ** BigInt(numerator.places) - 1n : 0n);
+  return decimalText(scaled / (denominator.n * 10n ** BigInt(numerator.places)), HEADROOM_PLACES);
+}
+
 /** Use the closest stated test by relative headroom, or the ordinary maintenance level when
  * current comparisons are absent. Conditional incurrence limits cannot stand in for it. */
 export function overviewCovenant(view: ReportView) {
@@ -144,9 +157,7 @@ export function overviewCovenant(view: ReportView) {
     line: test?.line ?? source.table.line,
     test,
     qualifiers,
-    numerator: closest && decimalText(closest.room.numerator.n, closest.room.numerator.places),
-    denominator:
-      closest && decimalText(closest.room.denominator.n, closest.room.denominator.places),
+    headroom: closest && headroomPercent(closest.room),
     gap: !test
       ? "No comparable covenant headroom was stated."
       : test.current.value === null
@@ -198,6 +209,7 @@ export function overviewGauges(view: ReportView) {
     },
     changes: {
       gross: inMultiple(gross) ? gross.change : undefined,
+      net: inMultiple(net) ? net.change : undefined,
       cover: inMultiple(cover) ? cover.change : undefined,
       cash: inMoney(cash) ? cash.change : undefined,
       undrawn: inMoney(undrawn) ? undrawn.change : undefined,

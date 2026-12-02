@@ -43,8 +43,9 @@ function everything(tile: HTMLElement) {
 // G-7: the change badges (their text and their sentence) are the one place a change is written.
 function withoutBadges(tile: HTMLElement) {
   const copy = tile.cloneNode(true) as HTMLElement;
-  // The table view's change column holds the same badge text, without its period tag.
-  for (const badge of copy.querySelectorAll("[data-tone], table")) badge.remove();
+  for (const badge of copy.querySelectorAll("[data-tone]")) badge.remove();
+  // The table view's last column holds the same badge text, without its period tag.
+  for (const row of copy.querySelectorAll("table tr")) row.lastElementChild?.remove();
   return copy;
 }
 
@@ -176,6 +177,19 @@ describe("Earnings and debt: the accepted handoff, FY2023 and FY2024", () => {
       ["Gross debt", "19,750", "24,880", "+26.0%"],
       ["Total debt / EBITDA", "6.27x", "6.53x", "+0.26x"],
     ]);
+  });
+});
+
+describe("the analysis check keeps its reach (G-7)", () => {
+  it("passes the badges and the change column, and still reads every other table cell", () => {
+    const tile = draw();
+    fireEvent.click(within(tile).getByRole("button", { name: /Table view/ }));
+    noAnalysis(tile);
+    const cell = tile.querySelector("table tbody tr td") as HTMLElement;
+    cell.textContent = "growth of 12%";
+    expect(() => {
+      noAnalysis(tile);
+    }).toThrow();
   });
 });
 

@@ -99,38 +99,38 @@ function ForecastTiles({ props }: { props: LeadProps }) {
     },
     { label: "Interest cover, lowest forecast year", at: pick(cover, (cmp) => cmp < 0) },
   ];
+  const drawn = tiles.flatMap(({ label, at }) => (at ? [{ label, at }] : []));
+  if (drawn.length === 0) return null;
   return (
     <div className="grid grid-cols-3 gap-(--bento-gap) lg:col-span-12">
-      {tiles.map(({ label, at }) =>
-        at ? (
-          <MetricTile
-            key={label}
-            label={label}
-            value={displayNumber(at.text, "x")}
-            period={periodLabel(at.period)}
-            source={
-              <PublishedSource
-                href={evidencePath(props.run.folder, props.entry, at.line)}
-                name={label}
-                context={{
-                  heading: label,
-                  statement: "",
-                  details: [],
-                  notes: {
-                    recorded: [
-                      { label: "Period", value: at.period },
-                      { label: "Written figure", value: at.text },
-                    ],
-                    basis: at.basis ? [at.basis] : [],
-                  },
-                }}
-              >
-                Source
-              </PublishedSource>
-            }
-          />
-        ) : null,
-      )}
+      {drawn.map(({ label, at }) => (
+        <MetricTile
+          key={label}
+          label={label}
+          value={displayNumber(at.text, "x")}
+          period={periodLabel(at.period)}
+          source={
+            <PublishedSource
+              href={evidencePath(props.run.folder, props.entry, at.line)}
+              name={label}
+              context={{
+                heading: label,
+                statement: "",
+                details: [],
+                notes: {
+                  recorded: [
+                    { label: "Period", value: at.period },
+                    { label: "Written figure", value: at.text },
+                  ],
+                  basis: at.basis ? [at.basis] : [],
+                },
+              }}
+            >
+              Source
+            </PublishedSource>
+          }
+        />
+      ))}
     </div>
   );
 }
