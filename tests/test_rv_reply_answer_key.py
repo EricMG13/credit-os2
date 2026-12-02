@@ -146,23 +146,46 @@ def test_an_issuer_with_no_rv_book_row_is_unclassified(tmp_path: Path) -> None:
 
 
 def test_the_alias_and_the_tab_mapping_give_the_issuer_its_sector(tmp_path: Path) -> None:
+    from deploy_workflow.market_file import MarketIssuer
     from react_frontend.coverage_market import issuer_sectors
 
     desk, _ = _desk(tmp_path, Clock())
     snapshot = _snapshot(desk)
-    found = issuer_sectors(snapshot, _identities())
+    identities = (MarketIssuer("id:northbridge", NORTHBRIDGE),)  # alone: Kestrel is not given
+    found = issuer_sectors(snapshot, identities)
+    assert found["id:northbridge"] == KESTREL_SECTOR  # the alias makes it the Kestrel borrower
+    assert issuer_sectors(snapshot, identities) == found  # a pure function of its inputs
+
+
+def test_an_issuer_named_as_the_borrower_gets_the_sector_with_no_alias(tmp_path: Path) -> None:
+    from deploy_workflow.market_file import MarketIssuer
+    from react_frontend.coverage_market import issuer_sectors
+
+    desk, _ = _desk(tmp_path, Clock())
+    found = issuer_sectors(_snapshot(desk, alias=False), (MarketIssuer("id:kestrel", KESTREL),))
     assert found["id:kestrel"] == KESTREL_SECTOR
-    assert found["id:northbridge"] == KESTREL_SECTOR  # the alias makes it the same borrower
-    assert issuer_sectors(snapshot, _identities()) == found  # a pure function of its inputs
+
+
+def test_two_issuers_reaching_the_same_rows_each_match_two_issuers(tmp_path: Path) -> None:
+    from react_frontend.coverage_market import issuer_sectors
+
+    desk, _ = _desk(tmp_path, Clock())
+    found = issuer_sectors(_snapshot(desk), _identities())  # alias and name reach one borrower
+    assert found == {
+        "id:northbridge": {**UNCLASSIFIED, "reason": "matches two issuers"},
+        "id:kestrel": {**UNCLASSIFIED, "reason": "matches two issuers"},
+    }
 
 
 def test_a_tab_without_a_mapping_leaves_the_issuer_unclassified_with_the_sub_sector(
     tmp_path: Path,
 ) -> None:
+    from deploy_workflow.market_file import MarketIssuer
     from react_frontend.coverage_market import issuer_sectors
 
     desk, _ = _desk(tmp_path, Clock())
-    found = issuer_sectors(_snapshot(desk, mapped=False), _identities())["id:kestrel"]
+    identities = (MarketIssuer("id:kestrel", KESTREL),)
+    found = issuer_sectors(_snapshot(desk, mapped=False), identities)["id:kestrel"]
     assert (found["l1"], found["l2"], found["source"]) == ("Unclassified", None, "none")
     assert (found["l3"], found["subGroup"]) == ("Cable", "Broadband")  # the rows' own words
 
