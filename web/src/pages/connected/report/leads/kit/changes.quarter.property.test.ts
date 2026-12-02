@@ -38,15 +38,24 @@ const quarter = fc.record({
   year: fc.integer({ min: 1990, max: 2060 }),
   q: fc.integer({ min: 1, max: 4 }),
 });
-const label = (at: { year: number; q: number }) => `Q${String(at.q)} ${String(at.year)}`;
+type Form = 0 | 1 | 2;
+const form = fc.constantFrom<Form>(0, 1, 2);
+/** One quarter written in one of the three forms: `Q3 2024`, `2024-Q3`, `Q3 FY2024`. */
+const label = (at: { year: number; q: number }, written: Form = 0) => {
+  const [q, year] = [String(at.q), String(at.year)];
+  return written === 0 ? `Q${q} ${year}` : written === 1 ? `${year}-Q${q}` : `Q${q} FY${year}`;
+};
 const next = ({ year, q }: { year: number; q: number }) =>
   q === 4 ? { year: year + 1, q: 1 } : { year, q: q + 1 };
 
 describe("changeBetween on quarters", () => {
   it("is the exact decimal difference of consecutive quarters", () => {
     fc.assert(
-      fc.property(quarter, decimal, decimal, (at, from, to) => {
-        const change = changeBetween(side(label(at), from), side(label(next(at)), to));
+      fc.property(quarter, form, decimal, decimal, (at, written, from, to) => {
+        const change = changeBetween(
+          side(label(at, written), from),
+          side(label(next(at), written), to),
+        );
         expect(change?.text).toBe(expectedDifference(from, to));
         expect(change?.stated).toBe(false);
       }),
@@ -57,16 +66,33 @@ describe("changeBetween on quarters", () => {
     fc.assert(
       fc.property(
         quarter,
+        form,
         fc.constantFrom(2, 3, 5, 6, 7, 8, 9, 10, 11, 12),
         decimal,
         decimal,
-        (at, gap, a, b) => {
+        (at, written, gap, a, b) => {
           let later = at;
           for (let step = 0; step < gap; step += 1) later = next(later);
-          expect(changeBetween(side(label(at), a), side(label(later), b))).toBeNull();
-          expect(changeBetween(side(label(later), a), side(label(at), b))).toBeNull();
+          expect(
+            changeBetween(side(label(at, written), a), side(label(later, written), b)),
+          ).toBeNull();
+          expect(
+            changeBetween(side(label(later, written), a), side(label(at, written), b)),
+          ).toBeNull();
         },
       ),
+    );
+  });
+
+  it("is null for consecutive quarters written in two different forms", () => {
+    fc.assert(
+      fc.property(quarter, form, form, decimal, decimal, (at, first, second, a, b) => {
+        fc.pre(first !== second);
+        expect(
+          changeBetween(side(label(at, first), a), side(label(next(at), second), b)),
+        ).toBeNull();
+        expect(changePeriodLabel(label(at, first), label(next(at), second))).not.toBe("QoQ");
+      }),
     );
   });
 
