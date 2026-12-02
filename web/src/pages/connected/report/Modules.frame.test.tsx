@@ -402,6 +402,8 @@ it("counts the written limitations once in the header icon and lists them in its
     "Only one period was supplied.",
     "The forward case has no refinancing assumptions.",
   ]);
+  // C-S2-T10: the limitation's Basis reference is read in the header's source pane, beside its limitation
+  expect(pane.getByText("annual-report.pdf, page 9")).toBeVisible();
   expect(pane.queryByText("archive.pdf, page 4")).toBeNull();
   expect(pane.getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
     "href",
