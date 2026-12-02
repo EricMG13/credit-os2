@@ -149,6 +149,8 @@ class _Reply:
         market = reply.get("market") or {}
         self.market_issuers: Mapping[str, Any] = market.get("issuers") or {}
         self.instruments: list[Mapping[str, Any]] = market.get("instruments") or []
+        # The classification is read only with a market read (rules 2 and 5 of C9s).
+        self.sectors: Mapping[str, Any] = {} if _no_market(reply) else market.get("sectors") or {}
 
     def _in(self, facts: Sequence[Mapping[str, Any]], group: str | None) -> list[Mapping[str, Any]]:
         return [f for f in facts if group is None or f.get("group") == group]
@@ -338,6 +340,16 @@ def _range_figure(
     return cell[0] if cell is not None and (unit is None or cell[1] == unit) else None
 
 
+def _level_ok(view: _Reply, issuer: str, level: str, wanted: Sequence[str]) -> bool:
+    """A sector level list keeps an issuer only when the read's `sectors` has its entry and the
+    entry's level (`l1` or `l2`, null being in no list), case folded, is in the list. An empty list
+    filters nothing."""
+    if not wanted:
+        return True
+    value = (view.sectors.get(issuer) or {}).get(level)
+    return isinstance(value, str) and value.casefold() in {w.casefold() for w in wanted}
+
+
 def _issuer_ok(
     view: _Reply, issuer: Mapping[str, Any], filters: Mapping[str, Any], news: Mapping[str, Any]
 ) -> bool:
@@ -345,6 +357,9 @@ def _issuer_ok(
     latest = (issuer.get("runs") or [{}])[0]
     sectors = {s.casefold() for s in filters["sector"]}
     checks = (
+        # A record stored before sector levels existed has neither key: that is the only default.
+        _level_ok(view, key, "l1", filters.get("sectorL1", [])),
+        _level_ok(view, key, "l2", filters.get("sectorL2", [])),
         filters["rating"] is None or _rating_ok(view, key, filters["rating"]),
         not sectors or (issuer.get("sector") or "").casefold() in sectors,
         not filters["pathway"] or latest.get("pathway") in filters["pathway"],
@@ -384,10 +399,17 @@ def _side(op: str, value: Decimal, level: Decimal) -> bool:
     return value < level if op == "below" else value > level
 
 
-def _needs_market(filters: Mapping[str, Any]) -> bool:
+def _reads_first(filters: Mapping[str, Any]) -> bool:
+    """True when the screen has a rating, a tenor or a market range: only then is an issuer's
+    first matched read silent (C-S4-P7e, rule 9 of C9s)."""
     return bool(
         filters["rating"] or filters["tenor"] or set(filters["ranges"]) & set(MARKET_MEASURES)
     )
+
+
+def _needs_market(filters: Mapping[str, Any]) -> bool:
+    # A record stored before sector levels existed has neither key (rule 1 of C9s).
+    return _reads_first(filters) or bool(filters.get("sectorL1", []) or filters.get("sectorL2", []))
 
 
 def _no_market(reply: Mapping[str, Any]) -> bool:
@@ -464,7 +486,8 @@ def evaluate(  # noqa: PLR0913 - the store-wide market marks a market screen is 
     first_known: set[str] = set()
     if _needs_market(filters):
         now_members = _market_members(now_members, names, baseline, reply, screen, news)
-        if baseline is not None:
+        # A sector-only screen takes no silent read, so it has no `left_pending` to keep (rule 9).
+        if baseline is not None and _reads_first(filters):
             first_known, state["left_pending"] = _first_reads(
                 names, baseline, reply, marks, before - now_members
             )
@@ -516,12 +539,30 @@ def _known_now(
     market = reply.get("market") or {}
     matched = _matched(reply, names)
     issuers = market.get("issuers") or {}
-    market_only = bool(filters["tenor"] or set(filters["ranges"]) & set(MARKET_MEASURES))
-    if market_only or not filters["rating"]:
-        return matched
-    return matched | {
-        key for key in names if (issuers.get(key) or {}).get("source") not in (None, "market")
-    }
+    ranges = set(filters["ranges"]) & set(MARKET_MEASURES)
+    market_only = bool(filters["tenor"] or ranges - {"spread"})
+    levels = bool(filters.get("sectorL1") or filters.get("sectorL2"))
+    known = set(names)
+    applied = False
+    if "spread" in ranges:  # the RV book writes no spread: nobody's spread is known (C-S4-T5b-L3)
+        known, applied = set(), True
+    if market_only:
+        known, applied = known & matched, True
+    elif filters["rating"]:
+        known &= matched | {
+            key for key in names if (issuers.get(key) or {}).get("source") not in (None, "market")
+        }
+        applied = True
+    if levels:  # known for every issuer the read classifies, matched or not (C3-Q1 (a))
+        known, applied = known & _classified(reply, names), True
+    return known if applied else matched
+
+
+def _classified(reply: Mapping[str, Any], names: Mapping[str, str] | set[str]) -> set[str]:
+    """The listed issuers the read's `market.sectors` has an entry for; nobody without a read."""
+    if _no_market(reply):
+        return set()
+    return set(reply["market"].get("sectors") or ()) & set(names)
 
 
 def _matched(reply: Mapping[str, Any], names: Mapping[str, str] | set[str]) -> set[str]:
@@ -551,14 +592,18 @@ def _market_members(  # noqa: PLR0913 - the pass's reply, news and baseline deci
     held = {key for key in names if key not in known_now} & before
     view = _Reply(reply, screen.get("periodGroup"))
     market_issuers = (reply.get("market") or {}).get("issuers") or {}
+    classified = _classified(reply, names)
     kept = set()
     for issuer in reply.get("issuers", []):
         key = str(issuer["key"])
         if key not in held:
             continue
         rating_known = (market_issuers.get(key) or {}).get("source") not in (None, "market")
+        has_entry = key in classified
         known = {
             **filters,
+            "sectorL1": filters.get("sectorL1", []) if has_entry else [],
+            "sectorL2": filters.get("sectorL2", []) if has_entry else [],
             "tenor": [],
             "ranges": {f: b for f, b in filters["ranges"].items() if f not in MARKET_MEASURES},
             "rating": filters["rating"] if rating_known else None,
