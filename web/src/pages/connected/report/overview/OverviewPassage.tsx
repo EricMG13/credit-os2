@@ -33,8 +33,8 @@ export function OverviewPassage({
       <summary
         className={
           lead
-            ? `cursor-pointer ${className}`
-            : "min-h-8 cursor-pointer text-small font-medium text-text-primary"
+            ? `inline-flex min-h-8 items-center cursor-pointer ${className}`
+            : "inline-flex min-h-8 items-center cursor-pointer text-small font-medium text-text-primary"
         }
       >
         {label}
