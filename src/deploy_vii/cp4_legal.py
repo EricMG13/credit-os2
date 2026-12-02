@@ -47,6 +47,7 @@ from deploy_vii.business_context import (
     _register,
     _trace,
     referencable,
+    screen_text,
     spelled,
 )
 from deploy_vii.contracts import (
@@ -792,19 +793,21 @@ def prohibited_issues_cp4(path: str, text: str) -> tuple[str, ...]:
     """A text that states a prohibited conclusion (instrument recommendation, recovery outcome,
     peer ranking), worded as `business_context.prohibited_issues`; CP-4 rows quote no
     labelled management language, so no quoting exemption applies."""
+    seen = screen_text(text)
     return tuple(
         f'{path}: prohibited conclusion ({kind}): "{phrase}"'
         for kind, phrase, pattern in _PROHIBITED_HERE
-        if pattern.search(text)
+        if pattern.search(seen)
     )
 
 
 def python_owned_issues(path: str, text: str) -> tuple[str, ...]:
     """A text that states compliance or headroom, which only Python's cells state."""
+    seen = screen_text(text)
     return tuple(
         f'{path}: prohibited conclusion (compliance or headroom): "{match[0]}"'
         for pattern in _PYTHON_OWNED
-        if (match := pattern.search(text))
+        if (match := pattern.search(seen))
     )
 
 

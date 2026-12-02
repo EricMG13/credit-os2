@@ -24,6 +24,7 @@ candidate in the same call, as `submit_cp0_review` does for CP-0, recording the 
 """
 
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -49,6 +50,7 @@ from deploy_vii.contracts import (
 )
 from deploy_vii.execution import Attempt, Execution, Qualification, StepValidation, text_sha256
 from deploy_vii.preparation import PreparedPack
+from deploy_vii.quotes import normalise
 from deploy_vii.readiness import (
     Authority,
     Readiness,
@@ -582,6 +584,12 @@ def _populated(value: str) -> bool:
     return not prose.is_blank(value) and value.strip().casefold() not in _PLACEHOLDERS
 
 
+def screen_text(text: str) -> str:
+    """`text` as a phrase screen reads it: format characters (category Cf: zero-width, soft
+    hyphen, BOM) removed, quote marks and dashes mapped, every whitespace run one space."""
+    return normalise("".join(c for c in text if unicodedata.category(c) != "Cf"))
+
+
 def prohibited_issues(
     path: str, text: str, *, quoted: str | None = None, kinds: Collection[str] | None = None
 ) -> tuple[str, ...]:
@@ -600,10 +608,11 @@ def prohibited_issues(
             return True
         return quoted in QUOTING_CATEGORIES and kind in QUOTED_KINDS
 
+    seen = screen_text(text)
     return tuple(
         f'{path}: prohibited conclusion ({kind}): "{phrase}"'
         for kind, phrase, pattern in _PROHIBITED
-        if kind in selected and not exempt(kind, phrase) and pattern.search(text)
+        if kind in selected and not exempt(kind, phrase) and pattern.search(seen)
     )
 
 
