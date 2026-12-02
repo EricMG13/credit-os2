@@ -84,6 +84,19 @@ it("G-31 uses no saturated blue for the current label", () => {
   const button = jump().getByRole("button", { name: /^Bottom line/ });
   fireEvent.click(button);
   expect(button.className).not.toMatch(/text-link|blue-[0-9]|brand-[0-9]/);
+  const mark = document.querySelector("[data-jump-mark]");
+  expect(mark?.className).not.toMatch(/(^|\s)(bg|text)-action/); // O-25
+  expect(mark?.className).toContain("bg-pastel-blue-ink"); // O-25
+});
+
+it("G-31 draws the gap and limitation glyphs at one size", () => {
+  renderJump();
+  const gap = jump().getByRole("button", { name: "Sources · gap" }).querySelector("svg");
+  const limitation = jump()
+    .getByRole("button", { name: "Records · limitation" })
+    .querySelector("svg");
+  expect(gap?.getAttribute("class")).toContain("size-4");
+  expect(limitation?.getAttribute("class")).toContain("size-4");
 });
 
 it("G-31 leaves the Module page's navigator as it was", () => {
