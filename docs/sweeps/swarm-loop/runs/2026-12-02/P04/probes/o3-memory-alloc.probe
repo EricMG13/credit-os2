@@ -1,0 +1,20 @@
+"""o3-memory: allocation sites (gross, during work) by size/count, grouped file:line, owned vs other."""
+import gc, runpy, sys, tracemalloc, collections
+sys.argv = ["x"]
+src = open("/home/user/credit-os2/docs/sweeps/swarm-loop/runs/2026-12-02/P04/probes/o3-memory-fixture.probe").read().split("sigs = []")[0]
+g = {}; exec(compile(src, "fx", "exec"), g)
+work = g["work"]
+for rep in range(2):
+    gc.collect(); tracemalloc.start(1)
+    work()
+    # gross allocation: snapshot at peak is approximated by keeping results alive
+    snap = tracemalloc.take_snapshot(); tracemalloc.stop()
+    st = snap.statistics("lineno")
+    print(f"rep{rep}: total blocks={sum(s.count for s in st)} bytes={sum(s.size for s in st)}")
+    if rep == 0:
+        by = collections.Counter(); byc = collections.Counter()
+        for s in st:
+            f = s.traceback[0].filename; k = f"{f.split('/src/')[-1]}:{s.traceback[0].lineno}"
+            by[k] += s.size; byc[k] += s.count
+        print("top by size"); [print(f"  {v:>8} B {byc[k]:>5} {k}") for k, v in by.most_common(10)]
+        print("top by count"); [print(f"  {byc[k]:>5} {by[k]:>8} B {k}") for k, v in byc.most_common(10)]
