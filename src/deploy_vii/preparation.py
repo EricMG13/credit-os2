@@ -1,5 +1,6 @@
 """Freeze explicitly selected sources; extraction never asserts analytical sufficiency."""
 
+import codecs
 import hashlib
 import io
 import json
@@ -37,11 +38,12 @@ from deploy_vii.pdf_text import (
 MAX_BYTES = 50 * 1024 * 1024
 MAX_EXPANDED_BYTES = 200 * 1024 * 1024
 # Worksheet limits for `xlsx_content`. Cells: the largest workbook the repo parses holds 63,000
-# (tests/test_rv_book.py); 200,000 is 3 times that and holds well inside the memory budget.
-MAX_CELLS = 200_000
+# (tests/test_rv_book.py); the 150,000 cap is about 2.4 times that and holds well inside the
+# memory budget.
+MAX_CELLS = 150_000
 MAX_CELL_CHARS = 32_767  # Excel's own limit on one cell's text
 MAX_TEXT_CHARS = 50_000_000  # all cells' text together: a shared string reused by many cells
-# `<` characters over every part, counted on the bytes before a part is parsed. A stored cell has
+# Start tags (`<`) over every part, counted on the bytes before a part is parsed. A stored cell has
 # 4 to 8, so this holds the cap's worth of cells with room for rows, strings and styles. A coarse
 # format count: memory is bounded by MAX_WORK_BYTES, not by this.
 MAX_ELEMENTS = 8 * MAX_CELLS
@@ -425,18 +427,26 @@ class WorkbookBudget:
         self.elements = 0
         self.attributes = 0
         self.tags = 0
+        self.live = 0
 
     def charge(self, size: int) -> None:
         """Add `size` bytes, or refuse when that would pass the limit."""
-        if self.used + size > MAX_WORK_BYTES:
+        if self.live + size > MAX_WORK_BYTES:
             if self.tags > MAX_CELLS:  # a book over the cell cap is refused for its cells
                 raise ValueError(_cell_message(self.tags))
             raise ValueError("Workbook exceeds the extraction memory limit")
         self.used += size
+        self.live += size
+
+    def release(self, size: int) -> None:
+        """Return `size` bytes charged for a part tree the caller has dropped."""
+        self.live -= size
 
     def part(self, data: bytes) -> None:
         """Count a part's elements from its bytes, then charge what parsing it will hold."""
-        self.elements += data.count(b"<")
+        self.elements += (
+            data.count(b"<") - data.count(b"</") - data.count(b"<!") - data.count(b"<?")
+        )
         self.attributes += data.count(b"=")
         if self.elements > MAX_ELEMENTS or self.attributes > MAX_ATTRIBUTES:
             raise ValueError("Workbook structure exceeds extraction limit")
@@ -446,11 +456,6 @@ class WorkbookBudget:
             + _PIECE_BYTES * (data.count(b"\n") + data.count(b"\r") + data.count(b"&"))
             + _NAMESPACE_BYTES * data.count(b"xmlns")
         )
-
-    def sheet(self, data: bytes) -> None:
-        """Count a worksheet's `<c` start tags from its bytes, before it is parsed. Past the cell
-        cap, the memory refusal that a book's long cells would reach first is the cell count's."""
-        self.tags += sum(1 for _ in _CELL_TAG.finditer(data))
 
     def chunk(self, data: bytes) -> None:
         """Charge the elements and attributes a chunk will make, counted on its bytes, before it
@@ -515,22 +520,23 @@ def _started(
     return first
 
 
-def xml_part(
-    archive: ZipFile, path: str, budget: WorkbookBudget, *, worksheet: bool = False
-) -> ET.Element:
+def xml_part(archive: ZipFile, path: str, budget: WorkbookBudget) -> ET.Element:
     """One part's root element, charged to `budget` before it is read, before it is parsed and
-    before each chunk is fed; a worksheet's cell tags are counted first."""
+    before each chunk is fed; the whole book's cell tags were counted before any part is parsed."""
     budget.charge(2 * archive.getinfo(path).file_size)
     data = archive.read(path)
     _check_part(data)
-    if worksheet:
-        budget.sheet(data)
     budget.part(data)
     parser: ET.XMLPullParser[ET.Element] = ET.XMLPullParser(events=("start",))
     names: set[str] = set()
     root: ET.Element | None = None
     view = memoryview(data)
+    utf8 = codecs.getincrementaldecoder("utf-8")()
     for offset in range(0, len(view), _CHUNK):
+        try:
+            utf8.decode(view[offset : offset + _CHUNK], final=offset + _CHUNK >= len(view))
+        except UnicodeDecodeError:
+            raise ValueError("Workbook part could not be parsed") from None
         budget.chunk(data[offset : offset + _CHUNK])
         parser.feed(view[offset : offset + _CHUNK])
         found = _started(parser, budget, names)
@@ -619,6 +625,8 @@ def _column_hidden(ranges: tuple[list[int], list[int]], index: int) -> bool:
 
 def _shared_strings(root: ET.Element, budget: WorkbookBudget) -> list[str]:
     if len(root) > MAX_CELLS:
+        if budget.tags > MAX_CELLS:  # the whole-book cell count chooses the refusal
+            raise ValueError(_cell_message(budget.tags))
         raise ValueError("Workbook shared strings exceed extraction limit")
     strings: list[str] = []
     for item in root:
@@ -632,13 +640,52 @@ def _shared_strings(root: ET.Element, budget: WorkbookBudget) -> list[str]:
     return strings
 
 
+def _worksheet_path(relationship: ET.Element) -> str:
+    """One worksheet's part path: absolute and relative targets land on one normalised path."""
+    target = relationship.attrib["Target"]
+    path = posixpath.normpath(target.lstrip("/") if target.startswith("/") else "xl/" + target)
+    if not path.startswith("xl/"):
+        raise ValueError("Worksheet relationship escapes workbook")
+    return path
+
+
+def _worksheet_paths(workbook: ET.Element, relationships: dict[str, ET.Element]) -> list[str]:
+    """Every listed worksheet's path, in order; a part listed twice is refused before any
+    worksheet part is opened."""
+    paths: list[str] = []
+    seen: set[str] = set()
+    for sheet in workbook.findall("s:sheets/s:sheet", NS):
+        path = _worksheet_path(relationships[sheet.attrib[REL]])
+        if path in seen:
+            raise ValueError("Worksheet part is referenced more than once")
+        seen.add(path)
+        paths.append(path)
+    return paths
+
+
+def _count_cells(archive: ZipFile, paths: list[str]) -> int:
+    """The `<c` tags over every distinct worksheet part, counted on the bytes before any is
+    parsed."""
+    tags = 0
+    members = set(archive.namelist())
+    for path in paths:
+        if path not in members:
+            continue
+        with archive.open(path) as stream:
+            tail = b""
+            while chunk := stream.read(_CHUNK):
+                data = tail + chunk
+                # a tag is at most 3 bytes: hold back the last 2 so no match straddles a chunk
+                # and none is counted twice (a match ends before the held-back bytes begin)
+                end = max(len(data) - 2, 0)
+                tags += sum(1 for match in _CELL_TAG.finditer(data) if match.start() < end)
+                tail = data[end:]
+    return tags
+
+
 def xlsx_content(raw: bytes, budget: WorkbookBudget | None = None) -> Extraction:
-    """Read OOXML lexemes. A part that is not well-formed is a `ValueError`, as callers' refusal
-    handlers catch that. The ParseError (line and column only, no path) stays as `__cause__`."""
-    try:
-        return _xlsx_content(raw, budget)
-    except ET.ParseError as error:
-        raise ValueError("Workbook part could not be parsed") from error
+    """Read OOXML lexemes."""
+    return _xlsx_content(raw, budget)
 
 
 def _xlsx_content(raw: bytes, budget: WorkbookBudget | None) -> Extraction:  # noqa: C901, PLR0912, PLR0915 - pre-existing (C901 21, 21 branches, 72 statements at base)
@@ -659,9 +706,15 @@ def _xlsx_content(raw: bytes, budget: WorkbookBudget | None) -> Extraction:  # n
         workbook = xml_part(archive, "xl/workbook.xml", budget)
         rels = xml_part(archive, "xl/_rels/workbook.xml.rels", budget)
         relationships = {item.attrib["Id"]: item for item in rels}
+        budget.tags = _count_cells(archive, _worksheet_paths(workbook, relationships))
         strings: list[str] = []
         if "xl/sharedStrings.xml" in archive.namelist():
-            strings = _shared_strings(xml_part(archive, "xl/sharedStrings.xml", budget), budget)
+            mark = budget.live
+            shared = xml_part(archive, "xl/sharedStrings.xml", budget)
+            tree_cost = budget.live - mark
+            strings = _shared_strings(shared, budget)
+            del shared
+            budget.release(tree_cost)
         formats: dict[str, str] = {}
         styles: list[str] = []
         if "xl/styles.xml" in archive.namelist():
@@ -677,7 +730,6 @@ def _xlsx_content(raw: bytes, budget: WorkbookBudget | None) -> Extraction:  # n
                 styles.append(label)
         spans: list[Span] = []
         coverage: list[Coverage] = []
-        paths: set[str] = set()
         limitations = [
             (
                 "Workbook values are raw stored lexemes, not Excel display values. Formula caches "
@@ -702,16 +754,10 @@ def _xlsx_content(raw: bytes, budget: WorkbookBudget | None) -> Extraction:  # n
             relationship = relationships[sheet.attrib[REL]]
             if relationship.get("TargetMode") == "External":
                 raise ValueError("External worksheet relationship is unsupported")
-            target = relationship.attrib["Target"]
-            path = posixpath.normpath(
-                target.lstrip("/") if target.startswith("/") else "xl/" + target
-            )
-            if not path.startswith("xl/"):
-                raise ValueError("Worksheet relationship escapes workbook")
-            if path in paths:
-                raise ValueError("Worksheet part is referenced more than once")
-            paths.add(path)
-            tree = xml_part(archive, path, budget, worksheet=True)
+            path = _worksheet_path(relationship)
+            mark = budget.live
+            tree = xml_part(archive, path, budget)
+            tree_cost = budget.live - mark
             hidden_sheet = sheet.get("state", "visible") != "visible"
             hidden_columns = _hidden_columns(tree.findall("s:cols/s:col", NS))
             before = len(spans)
@@ -787,6 +833,8 @@ def _xlsx_content(raw: bytes, budget: WorkbookBudget | None) -> Extraction:  # n
                         hidden=hidden_sheet,
                     )
                 )
+            del tree
+            budget.release(tree_cost)
             budget.contract(prefix, path)
             coverage.append(Coverage(locator=prefix, status=_sheet_status(spans[before:])))
         # Keep cell comments with their native XML identity; no linked source is fetched.
