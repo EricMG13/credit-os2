@@ -1,4 +1,10 @@
-import type { ComponentProps, ComponentPropsWithRef, ReactElement, ReactNode } from "react";
+import type {
+  ComponentProps,
+  ComponentPropsWithRef,
+  FocusEvent,
+  ReactElement,
+  ReactNode,
+} from "react";
 import { isValidElement, useLayoutEffect, useRef, useState } from "react";
 import type { SortDescriptor } from "react-aria-components";
 import { cx } from "@/utils/cx";
@@ -42,9 +48,9 @@ export interface DataTableProps<Row> {
   /** A data row's height in px (§1.4): 40 report (default), 36 Library, 32 compact or Coverage. */
   rowHeight?: 40 | 36 | 32;
   /**
-   * The header row stays at the top of the scroll box, which the caller then owns. DataTable
-   * cannot see that box, so the caller must give it `scroll-padding-left` equal to the pinned
-   * column's width, or a focused cell can sit under the pinned column (§1.9.8).
+   * The header row stays at the top of the scroll box, which the caller then owns. When focus
+   * enters a cell, DataTable scrolls the nearest sideways-scrolling ancestor so the cell is not
+   * under the pinned column (§1.9.8); the caller adds no padding.
    */
   stickyHeader?: boolean;
   /**
@@ -114,6 +120,35 @@ function pinnedWidth<Row>(box: HTMLElement, columns: readonly DataTableColumn<Ro
     }
   });
   return widest;
+}
+
+function scrollsSideways(element: HTMLElement): boolean {
+  if (element.scrollWidth > element.clientWidth) return true;
+  const overflow = getComputedStyle(element).overflowX;
+  return overflow === "auto" || overflow === "scroll";
+}
+
+/** The nearest ancestor of `from` that scrolls horizontally, or null. */
+function sidewaysScroller(from: HTMLElement): HTMLElement | null {
+  for (let node = from.parentElement; node; node = node.parentElement) {
+    if (scrollsSideways(node)) return node;
+  }
+  return null;
+}
+
+/**
+ * When focus enters a body cell that lies under the pinned column, scrolls the nearest sideways
+ * scrolling ancestor back by the overlap so the cell is clear of it (§1.9.8). A pinned cell, or
+ * one already clear, leaves `scrollLeft` alone.
+ */
+function clearPinnedColumn(table: HTMLElement, cell: HTMLElement): void {
+  const pinned = table.querySelector<HTMLElement>("thead th[class*='sticky'][class*='left-0']");
+  if (!pinned || cell.closest("td, th") !== cell || cell.matches("[class*='left-0']")) return;
+  if (!cell.closest("tbody")) return;
+  const scroller = sidewaysScroller(cell);
+  if (!scroller) return;
+  const overlap = pinned.getBoundingClientRect().right - cell.getBoundingClientRect().left;
+  if (overlap > 0) scroller.scrollLeft -= overlap;
 }
 
 function isEnd<Row>(column: DataTableColumn<Row>): boolean {
@@ -238,13 +273,26 @@ export function DataTable<Row>({
     </Table>
   );
 
-  // The caller owns the scroll box with `stickyHeader`, so no ref or padding is set here.
-  if (stickyHeader) return <div className={WRAPPER}>{table}</div>;
+  const onFocus = (event: FocusEvent<HTMLElement>) => {
+    clearPinnedColumn(event.currentTarget, event.target as HTMLElement);
+  };
+
+  // The caller owns the scroll box with `stickyHeader`: focus moves it, no padding is set here.
+  if (stickyHeader) {
+    // The wrapper only listens to focus that bubbles from cells; it is not itself interactive.
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions
+    return (
+      <div className={WRAPPER} onFocus={onFocus}>
+        {table}
+      </div>
+    );
+  }
 
   return (
     <div
       ref={box}
       style={padding > 0 ? { scrollPaddingLeft: padding } : undefined}
+      onFocus={onFocus}
       role="region"
       aria-label={label}
       // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
