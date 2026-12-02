@@ -1,0 +1,10 @@
+"""THESIS_OPTIONAL must be derived from the thesis field list, not a third literal copy."""
+import ast, sys
+src = open("src/deploy_workflow/owners/cp8.py").read()
+t = ast.parse(src)
+for n in t.body:
+    if isinstance(n, ast.Assign) and any(getattr(x, "id", "") == "THESIS_OPTIONAL" for x in n.targets):
+        lit = isinstance(n.value, ast.Tuple) and all(isinstance(e, ast.Constant) for e in n.value.elts)
+        print("THESIS_OPTIONAL line", n.lineno, "is a literal tuple:", lit)
+        sys.exit(1 if lit else 0)
+print("THESIS_OPTIONAL not found"); sys.exit(0)
