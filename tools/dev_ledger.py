@@ -495,9 +495,20 @@ def revalidate_attempts(
             """INSERT INTO revalidated_attempts(run,attempt,revision)
                SELECT a.run,a.id,? FROM attempts a LEFT JOIN revalidated_attempts r
                ON (r.run,r.attempt)=(a.run,a.id) WHERE a.run=? AND a.id=?
-               AND a.state IN ('active','settled') AND COALESCE(r.revision,a.revision)=?
+               AND a.state IN ('active','settled') AND COALESCE(r.revision,a.revision)<=?
+               AND NOT EXISTS (SELECT 1 FROM decisions d JOIN events e
+                   ON e.run=d.run AND e.id='decision:'||d.id AND e.kind='decision'
+                   WHERE d.run=a.run AND d.revision>COALESCE(r.revision,a.revision)
+                   AND d.revision<=? AND COALESCE(json_extract(d.payload,'$.action'),'')
+                   NOT IN ('pause','resume'))
                ON CONFLICT(run,attempt) DO UPDATE SET revision=excluded.revision""",
-            (args.expected_revision + 1, args.run, attempt, args.expected_revision),
+            (
+                args.expected_revision + 1,
+                args.run,
+                attempt,
+                args.expected_revision,
+                args.expected_revision,
+            ),
         )
         if cursor.rowcount != 1:
             raise ValueError(f"attempt {attempt!r} is ineligible or duplicated")
