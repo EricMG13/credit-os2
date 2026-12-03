@@ -1,0 +1,16 @@
+"""Peak heap (tracemalloc, warm second run) of weblookup.pages_from on a 1.25 MB JSON body (20,000 rows):
+_indented_json keeps one str per token until the 2,000,000-char bound. Run from the repo root:
+uv run python -I <this file>. Exits 1 while the peak is above 12,000,000 bytes (BASE ~18.2 MB, trial ~10.7 MB)."""
+import gc, json, sys, tracemalloc
+sys.path.insert(0, "src")
+from deploy_workflow.research import weblookup as wl
+
+TARGET = 12_000_000
+body = json.dumps({"rows": [{"a": i, "t": "x" * 40} for i in range(20_000)]}).encode()
+peaks = []
+for _ in range(2):
+    gc.collect(); tracemalloc.start(); tracemalloc.reset_peak()
+    pages = wl.pages_from(body, "application/json")
+    peaks.append(tracemalloc.get_traced_memory()[1]); tracemalloc.stop()
+print("body bytes:", len(body), "text chars:", sum(map(len, pages)), "peak bytes (cold, warm):", peaks, "target <=", TARGET)
+sys.exit(1 if peaks[1] > TARGET else 0)

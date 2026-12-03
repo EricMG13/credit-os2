@@ -1,0 +1,32 @@
+"""Peak heap (tracemalloc, warm second run) of web_handoff_issues against one 2,000,000-char retained
+page: _norm_text splits the whole page into one str per word. Run from the repo root:
+uv run python -I <this file>. Exits 1 while the peak is above 8,000,000 bytes (BASE ~19.5 MB, trial ~4.1 MB)."""
+import gc, hashlib, json, sys, tempfile, tracemalloc
+from pathlib import Path
+sys.path.insert(0, "src")
+from deploy_workflow.research import weblookup as wl
+
+TARGET = 8_000_000
+text = ("Revenue was 1,234.5 USD millions in FY2024 and leverage 3.1x. " * 33_000)[:2_000_000]
+sha = hashlib.sha256(text.encode()).hexdigest()
+sid = f"web-{sha[:12]}"
+row = {"source_id": sid, "url": "https://www.fca.org.uk/p", "final_url": "https://www.fca.org.uk/p",
+       "fetched_at": "2025-07-01T00:00:00+00:00", "sha256": sha, "bytes": len(text), "content_type": "text/plain",
+       "page_date": None, "page_date_source": None, "cutoff": "2025-06-30", "status": "undated",
+       "tool": "fetch_page", "module": "cp-dr", "trust_tier": wl.TRUST_TIER_PRIMARY}
+md = ("## Request\nx\n## Sources\n| Source | URL | Publisher | Stated date | Source type |\n|---|---|---|---|---|\n"
+      f"| {sid} | {row['url']} | Example | Undated | Issuer filing |\n## Findings\nNet sales rose.\n"
+      f"## Calculations\nNone\n## Gaps\nThe page states no date.\nBasis: {sid}\n## Next module\nCP-1\n")
+with tempfile.TemporaryDirectory() as d:
+    run = Path(d) / "run"
+    (run / "web").mkdir(parents=True)
+    (run / "web" / f"{sha}.txt").write_text(text, encoding="utf-8")
+    (run / "web" / "index.jsonl").write_text(json.dumps(row) + "\n")
+    known = wl.known_pages(run)
+    peaks = []
+    for _ in range(2):
+        gc.collect(); tracemalloc.start(); tracemalloc.reset_peak()
+        issues = wl.web_handoff_issues(md, known)
+        peaks.append(tracemalloc.get_traced_memory()[1]); tracemalloc.stop()
+print("issues:", issues, "peak bytes (cold, warm):", peaks, "target <=", TARGET)
+sys.exit(1 if peaks[1] > TARGET else 0)
