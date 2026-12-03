@@ -315,12 +315,26 @@ def test_negative_figures_are_bracketed_by_number_format_and_stay_negative(sheet
 
 
 def test_facility_rows_carry_the_carrying_value_on_their_sources_row(sheet):
-    """RC12, RC9: the cell is the principal; the carrying value is a Sources row on the same
-    (block, row), column `Carrying Value`, and is never a drawn cell."""
+    """RC12, RC9, RC33: the Balance-sheet cell is the principal; the carrying value stays a Sources
+    row on the same (block, row), column `Carrying Value`, as context; it is drawn only inside the
+    As reported Debt instruments table, never on a Balance-sheet row."""
+    block_of = {
+        (r["Sheet"], r["Cell"]): r["Block"] for rows in sheet.sources.values() for r in rows
+    }
     for row in sheet.expected["rows"]:
         if "context" not in row:
             continue
+        figure = row["cells"].get("FY2025", {})
+        if figure.get("kind") == "copied":
+            principal = sheet.cell(row["block"], row["row"], "FY2025").value
+            assert float(principal) == float(figure["value"]), row["row"]
         got = sheet.one(row["block"], row["row"], "Carrying Value")
         assert got["Handoff text"] == row["context"]["Carrying Value"], row["row"]
-        drawn = {c.value for r in sheet.ws.iter_rows() for c in r}
-        assert "Carrying Value" not in drawn
+    drawn = [
+        c
+        for r in sheet.ws.iter_rows()
+        for c in r
+        if isinstance(c.value, str) and c.value == "Carrying Value"
+    ]
+    assert drawn, "RC33: the As reported Debt instruments table draws a Carrying Value column"
+    assert {block_of.get(("Model", c.coordinate)) for c in drawn} <= {"As reported"}
