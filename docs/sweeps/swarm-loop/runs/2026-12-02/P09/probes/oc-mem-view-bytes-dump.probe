@@ -1,0 +1,38 @@
+import sys, tracemalloc, hashlib, time, statistics
+sys.argv=["x","300"]
+sys.path.insert(0,"tests"); sys.path.insert(0,"src")
+import deploy_workflow.markdown_delivery as md
+cap={}
+orig=md.with_receipt
+def w(files,record):
+    cap["files"]=files; return orig(files,record)
+md.with_receipt=w
+src=open("/tmp/scratch/oc-mem/bench_md.py").read().replace("for rep in range(2):","for rep in range(1):")
+# capture view objects
+import deploy_vii.contracts as c
+views=[]
+o=c.View.model_dump_json
+def cap_view(self,*a,**k):
+    views.append(self); return o(self,*a,**k)
+c.View.model_dump_json=cap_view
+rp=[]
+oR=md.ReportView.model_dump_json
+def cap_r(self,*a,**k):
+    rp.append(self); return oR(self,*a,**k)
+md.ReportView.model_dump_json=cap_r
+exec(compile(src,"bench","exec"))
+c.View.model_dump_json=o; md.ReportView.model_dump_json=oR
+view=views[-1]; report=rp[-1]
+from pydantic import TypeAdapter
+def cur(m): return m.model_dump_json(indent=2).encode()
+def ta(m): return TypeAdapter(type(m)).dump_json(m,indent=2)
+for name,obj in (("View",view),("Report",report)):
+    for lab,f in (("cur",cur),("ta",ta)):
+        res=[]
+        for _ in range(3):
+            tracemalloc.start(); out=f(obj); c0,p=tracemalloc.get_traced_memory(); tracemalloc.stop()
+            res.append(p//1024)
+        ts=[]
+        for _ in range(6):
+            t=time.perf_counter(); f(obj); ts.append(time.perf_counter()-t)
+        print(name,lab,"peakKiB",res,"len",len(out),hashlib.sha256(out).hexdigest()[:10],"t_med",round(statistics.median(ts[1:]),4))

@@ -1,0 +1,7 @@
+import sys, resource, runpy
+which=sys.argv[1]
+sys.argv=["cmp","300"]
+src=open("/tmp/scratch/oc-mem/cmp.py").read()
+src=src.replace('for name,m in (("cur",cur),("pro",pro)):', f'for name,m in ((("cur",cur),) if "{which}"=="cur" else (("pro",pro),)):').split("    peaks=[]")[0]+"    o=m.markdown_files(req,tmp)\n"
+exec(src)
+print(which,"maxrss MiB",resource.getrusage(resource.RUSAGE_SELF).ru_maxrss//1024)

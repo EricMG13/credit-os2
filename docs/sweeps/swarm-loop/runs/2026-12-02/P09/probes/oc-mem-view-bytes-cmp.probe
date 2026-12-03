@@ -1,0 +1,43 @@
+import sys, tempfile, tracemalloc, hashlib, time, statistics
+SC=sys.argv[1]
+sys.path.insert(0,"tests"); sys.path.insert(0,"src"); sys.path.insert(0,"/tmp/scratch/oc-mem/proto")
+from pathlib import Path
+from test_cpos_launch import answer as cpos_answer, good_task
+from deploy_workflow.handoff_delivery import DeliveryRequest, HandoffInput
+import deploy_workflow.markdown_delivery as cur
+import md_proto as pro
+tmp=Path(tempfile.mkdtemp(dir="/tmp/scratch/oc-mem"))
+prepared,_,context=good_task(tmp,"CP-2")
+raw=cpos_answer(context, list(prepared.plan.layout.routes))
+SCALE=int(SC)
+if SCALE:
+    lines=raw.split("\n")
+    for i,l in enumerate(lines):
+        if l.startswith("|") and i+1<len(lines) and set(lines[i+1].replace("|","").replace(" ",""))<=set("-:"):
+            j=i+2
+            while j<len(lines) and lines[j].startswith("|"): j+=1
+            ncol=l.count("|")-1
+            lines[j:j]=["| "+" | ".join(f"x{k}" for k in range(ncol))+" |"]*SCALE
+            break
+    raw="\n".join(lines)
+(tmp/"h.md").write_text(raw)
+handoff=HandoffInput(path="h.md", sha256=hashlib.sha256(raw.encode()).hexdigest())
+routes=tuple(x for x in prepared.layout.routes if x.module_id=="CP-2")
+blocks=tuple(dict.fromkeys(x.block_id for x in routes))
+own=prepared.layout.model_copy(update={"blocks":blocks,"routes":routes,"front":()})
+req=DeliveryRequest(run=prepared.plan.run, handoffs={"CP-2":handoff}, layout=own)
+def H(o):
+    h=hashlib.sha256()
+    for k,v in o.items(): h.update(k.encode()); h.update(v)
+    return h.hexdigest()[:12]
+print("raw",len(raw))
+for name,m in (("cur",cur),("pro",pro)):
+    m.markdown_files(req,tmp)
+    peaks=[]
+    for _ in range(2):
+        tracemalloc.start(); o=m.markdown_files(req,tmp); _,p=tracemalloc.get_traced_memory(); tracemalloc.stop(); peaks.append(p//1024)
+    ts=[]
+    for _ in range(6):
+        t=time.perf_counter(); m.markdown_files(req,tmp); ts.append(time.perf_counter()-t)
+    ts=ts[1:]; q=statistics.quantiles(ts,n=4)
+    print(name,"peakKiB",peaks,"hash",H(o),"med",round(statistics.median(ts),4),"iqr",round(q[2]-q[0],4))
