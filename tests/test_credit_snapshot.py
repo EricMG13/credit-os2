@@ -1367,7 +1367,11 @@ def test_every_cell_has_a_known_kind_and_sheet_and_copied_cells_carry_provenance
             assert cell.module and cell.section and cell.line and cell.text.strip()
         if cell.kind == "analyst":
             assert cell.text == ""
-    assert set(snapshot.handoff_sha256) == set(FIXTURE) - {"CP-1-without-fx", "CP-DR-none"}
+    # the Model cases' interim handoffs (`MODEL_CASES`) are not part of the every-module run
+    interim = {stem for stem in FIXTURE if "interim" in stem}
+    assert (
+        set(snapshot.handoff_sha256) == set(FIXTURE) - {"CP-1-without-fx", "CP-DR-none"} - interim
+    )
     assert snapshot.handoff_sha256["CP-1"] == cs.sha256(FIXTURE["CP-1"].encode())
 
 

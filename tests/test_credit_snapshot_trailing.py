@@ -25,6 +25,7 @@ no workbook code, never `float`, never raises on data):
     LATEST_ONLY          = "the instrument table gives the latest balance only"
     LTM_ONLY             = "shown in the LTM column only"
     NO_DEFINITION        = "no definition is ruled for this row"
+    PERIOD_UNREADABLE    = "the period could not be read"  (RC30)
 
     class Quarter(NamedTuple):      end: date; value: Decimal | None; unit: str
     window(quarters: Sequence[Quarter], end: date) -> tuple[Quarter, ...] | str
@@ -102,9 +103,11 @@ def test_reasons_are_a_closed_tuple_of_reader_words():
         "the instrument table gives the latest balance only",
         "shown in the LTM column only",
         "no definition is ruled for this row",
+        "the period could not be read",  # RC30
     }
     assert len(set(tr.REASONS)) == len(tr.REASONS)
     assert tr.QUARTER_MISSING == "a quarter of the four is missing"
+    assert tr.PERIOD_UNREADABLE == "the period could not be read"  # RC30
     assert tr.NEEDS_SPLIT == "needs the add-back split for this period"
 
 

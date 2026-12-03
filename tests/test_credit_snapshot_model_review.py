@@ -1,0 +1,445 @@
+"""Answer keys added after the C3 reviews (rulings RC21 to RC30, `.superpowers/sdd/credit-snapshot-
+redesign/rulings-C.md`). SYNTHETIC: each case is one of the invented interim Northbridge handoffs
+(`credit_snapshot_case.MODEL_CASES`) with the fixture rows named below added, or a column
+relabelled,
+as the review probes did. Every expected figure is worked by hand in
+`tests/fixtures/credit_snapshot/expected_workings.md` section 13.9 and repeated in the comments
+here; none comes from running the projection. The projection is `credit_snapshot_model.project`
+(see `test_credit_snapshot_model.py` for its contract). Each test is written to fail against the
+C3 projection of commit a07bed1b1 and to pass once the ruling is built.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+from dataclasses import replace
+from decimal import Decimal as D
+
+import credit_snapshot_case as cs
+import pytest
+from test_credit_snapshot_model import NAMED, NAMED_ADJUSTED
+
+from deploy_workflow import credit_snapshot as snap
+from deploy_workflow import credit_snapshot_model as model
+from deploy_workflow import credit_snapshot_trailing as tr
+from deploy_workflow import credit_snapshot_workbook as writer
+
+FORECAST = "### Forecast inputs (machine-readable)"
+GAP = snap.GAP
+
+
+class Built:
+    """One case projected: `found` and `axis` as the writer gives them, `blocks` and `cells`."""
+
+    def __init__(self, name, tmp_path, edit=None, relabel=None, drop=()):
+        case = cs.MODEL_CASES[name]
+        if edit is not None:
+            path = tmp_path / "CP-1.md"
+            path.write_text(edit(case.handoffs["CP-1"].read_text("utf-8")), encoding="utf-8")
+            case = replace(case, handoffs={**case.handoffs, "CP-1": path})
+        built = cs.build_case(tmp_path / "run", case)
+        self.snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
+        found = {k: v for k, v in writer._blocks(self.snapshot).items() if k[0] == "Model"}
+        found = {
+            k: replace(
+                b,
+                cells=tuple(
+                    replace(c, column=(relabel or {}).get(c.column, c.column))
+                    for c in b.cells
+                    if c.column not in drop
+                ),
+            )
+            for k, b in found.items()
+        }
+        self.found = found
+        self.axis = writer._model_periods(found)
+        self.named = NAMED if name == "interim" else NAMED_ADJUSTED
+        self.blocks = self.project(found)
+        self.cells = {(b.name, c.row, c.column): c for b in self.blocks for c in b.cells}
+
+    def project(self, found):
+        return model.project(found, self.axis, self.named, self.snapshot.bridge_classifications)
+
+    def cell(self, block, row, column):
+        return self.cells[block, row, column]
+
+    def rows(self, block):
+        found = next((b for b in self.blocks if b.name == block), None)
+        return list(dict.fromkeys(c.row for c in found.cells)) if found else []
+
+
+def add_before_forecast(*tables):
+    return lambda text: text.replace(FORECAST, "".join(tables) + FORECAST, 1)
+
+
+def figure(got, kind, text):
+    assert (got.kind, got.text) == (kind, text), (got.row, got.column, got.kind, got.text)
+
+
+def computed(got, value, *used):
+    assert got.kind == snap.COMPUTED and D(got.text) == D(value), (got.row, got.column, got.text)
+    if used:
+        assert got.written == "; ".join(" > ".join(u) for u in used), got.written
+
+
+def gap(got, reason):
+    assert (got.kind, got.text, got.written) == (GAP, "–", reason), (got.row, got.column, got.text)
+
+
+# --- RC21: the T4.9 calculation register ----------------------------------------------------------
+
+T49_HEAD = (
+    "### T4.9 Calculation register\n\n"
+    "| Metric Name | Formula | Numerator Value | Numerator Source | Denominator Value | "
+    "Denominator Source | Period | Currency | Unit | Calculated Value | Calculation Status | "
+    "Evidence Quality Tier | Limitations |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+)
+
+
+def t49_row(row):
+    name, formula, num, den, period, value, status = row
+    return (
+        f"| {name} | {formula} | {num} | p38 | {den} | p41 | {period} | GBP | GBP millions | "
+        f"{value} | {status} | 1 | Synthetic. |\n"
+    )
+
+
+OK = "Calculated"
+T49_ROWS = (
+    ("Total debt / EBITDA", "Debt / reported EBITDA", "1450.0", "308.0", "FY2025", "4.71", OK),
+    ("Net debt / EBITDA", "Net debt / reported EBITDA", "1275.7", "308.0", "FY2025", "4.14", OK),
+    ("EBITDA / cash interest", "Reported EBITDA / interest", "308.0", "66.0", "FY2025", "4.67", OK),
+    ("Total debt / adjusted EBITDA", "Debt / adj. EBITDA", "1450.0", "340.0", "FY2025", "4.26", OK),
+    ("FFO / debt", "FFO / carrying debt", "280.0", "1450.0", "FY2025", "0.19", OK),
+    ("Total debt / EBITDA", "Debt / reported EBITDA", "1380.0", "292.0", "FY2024", "4.73", OK),
+    ("EBITDA / cash interest", "Reported EBITDA / interest", "292.0", "–", "FY2024",
+     "Not calculable: no FY2024 cash interest", "Not Calculable"),
+)  # fmt: skip
+T49 = T49_HEAD + "".join(t49_row(r) for r in T49_ROWS) + "\n"
+
+
+def test_t49_fixed_metrics_beat_computed_figures_where_their_basis_is_adj_ebitda(tmp_path):
+    """RC21, case `interim` (no EBITDA (Adjusted) row: reported EBITDA is Adj. EBITDA, CS-R8 case
+    1). The register's reported-basis figures are the fixed rows' written figures (CS-R7: written
+    beats computed): Total leverage FY2025 4.71 (computed 1,450.0 / 308.0 = 4.707792), Net leverage
+    FY2025 4.14 (computed 1,275.7 / 308.0 = 4.141883), Interest cover FY2025 4.67 (computed
+    308.0 / 66.0 = 4.666667), Total leverage FY2024 4.73 (computed 1,380.0 / 292.0 = 4.726027).
+    FY2024 `EBITDA / cash interest` states no figure, so Interest cover FY2024 stays computed,
+    292.0 / 62.0 = 4.709677, and Net leverage FY2024 (no register row) stays 1,231.0 / 292.0 =
+    4.215753. The other rows go to As reported as written: `FFO / debt` 0.19 and the
+    adjusted-basis `Total debt / adjusted EBITDA` 4.26 (no Adj. EBITDA on that basis here); the
+    three placed metrics are not repeated there."""
+    run = Built("interim", tmp_path, add_before_forecast(T49))
+    figure(run.cell("Credit metrics", "Total leverage", "FY2025"), snap.COPIED, "4.71")
+    figure(run.cell("Credit metrics", "Net leverage", "FY2025"), snap.COPIED, "4.14")
+    figure(run.cell("Credit metrics", "Interest cover", "FY2025"), snap.COPIED, "4.67")
+    figure(run.cell("Credit metrics", "Total leverage", "FY2024"), snap.COPIED, "4.73")
+    computed(run.cell("Credit metrics", "Interest cover", "FY2024"), "4.709677")
+    computed(run.cell("Credit metrics", "Net leverage", "FY2024"), "4.215753")
+    figure(run.cell("As reported", "FFO / debt", "FY2025"), snap.COPIED, "0.19")
+    figure(run.cell("As reported", "Total debt / adjusted EBITDA", "FY2025"), snap.COPIED, "4.26")
+    for placed in ("Total debt / EBITDA", "Net debt / EBITDA"):
+        assert (("As reported", placed, "FY2025")) not in run.cells, placed
+
+
+def test_t49_figures_on_another_ebitda_basis_are_kept_as_reported_not_placed(tmp_path):
+    """RC21 with CS-R8: in case `interim_adjusted` the register's `Total debt / EBITDA` is on
+    reported EBITDA, not on Adj. EBITDA, so Total leverage FY2025 stays computed (1,450.0 / 332.0
+    = 4.367470) and the register's 4.71 is drawn under As reported with the other rows."""
+    run = Built("interim_adjusted", tmp_path, add_before_forecast(T49))
+    computed(run.cell("Credit metrics", "Total leverage", "FY2025"), "4.367470")
+    figure(run.cell("As reported", "Total debt / EBITDA", "FY2025"), snap.COPIED, "4.71")
+    figure(run.cell("As reported", "FFO / debt", "FY2025"), snap.COPIED, "0.19")
+
+
+# --- RC29: the T4.17 perioded add-back register ---------------------------------------------------
+
+T417 = (
+    "### T4.14 Model Period Register\n\n"
+    "| period_id | fiscal_year | fiscal_quarter | period_type | start_date | end_date | currency | "
+    "unit |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n"
+    "| fy24 | 2024 |  | FY | 2024-01-01 | 2024-12-31 | GBP | millions |\n\n"
+    "### T4.17 Adjusted EBITDA Bridge\n\n"
+    "| addback_id | addback_label | addback_classification | realization_status | display_priority "
+    "| period_id | value | status | source_definition | source_id | source_locator |\n"
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
+    "| AB-1 | Restructuring costs | addback | realised | 1 | fy24 | 22.0 | rep | P | s | p.2 |\n"
+    "| AB-2 | Run-rate synergies | addback | realised | 2 | fy24 | 6.0 | rep | S | s | p.2 |\n"
+    "| AB-3 | Pro forma acquisition EBITDA | addback | realised | 3 | fy24 | 4.0 | rep | A | s |"
+    " p.2 |\n\n"
+)  # fmt: skip
+
+
+def test_a_perioded_bridge_register_gives_adj_ebitda_in_a_second_column(tmp_path):
+    """RC29, CS-R8 case 3, RC3. FY2024 has a register with all three add-backs, classified by
+    CP-1D (AB-1 and AB-3 realised, AB-2 unrealised); 292.0 + 22.0 + 6.0 + 4.0 = 324.0 is that
+    year's EBITDA (Adjusted). Add-back rows carry the amounts: 22.0, 4.0, 6.0. Adjustments =
+    22.0 + 4.0 = 26.0. Adj. EBITDA = Structuring 324.0 - unrealised 6.0 = 318.0 (= 292.0 + 26.0).
+    Margin 318.0 / 1,180.0 = 0.269492; LTM Adj. EBITDA FY2024 = its own 318.0; Total leverage
+    1,380.0 / 318.0 = 4.339623; FY2025 YoY 332.0 / 318.0 - 1 = 0.044025. A quarter column still
+    needs the split."""
+    run = Built("interim_adjusted", tmp_path, add_before_forecast(T417))
+    figure(run.cell("Income statement", "Restructuring costs", "FY2024"), snap.COPIED, "22.0")
+    figure(
+        run.cell("Income statement", "Pro forma acquisition EBITDA", "FY2024"), snap.COPIED, "4.0"
+    )
+    figure(run.cell("Income statement", "Run-rate synergies", "FY2024"), snap.COPIED, "6.0")
+    computed(
+        run.cell("Income statement", "Adjustments", "FY2024"), "26.0",
+        ("Income statement", "Restructuring costs", "FY2024"),
+        ("Income statement", "Pro forma acquisition EBITDA", "FY2024"),
+    )  # fmt: skip
+    computed(
+        run.cell("Income statement", "Adj. EBITDA", "FY2024"), "318.0",
+        ("Income statement", "Structuring EBITDA", "FY2024"),
+        ("Income statement", "Run-rate synergies", "FY2024"),
+    )  # fmt: skip
+    computed(run.cell("Income statement", "Adj. EBITDA margin", "FY2024"), "0.269492")
+    computed(run.cell("Credit metrics", "LTM Adj. EBITDA", "FY2024"), "318.0")
+    computed(run.cell("Credit metrics", "Total leverage", "FY2024"), "4.339623")
+    computed(run.cell("Income statement", "Adj. EBITDA YoY", "FY2025"), "0.044025")
+    computed(run.cell("Income statement", "Adj. EBITDA", "FY2025"), "332.0")  # the bridge's year
+    gap(run.cell("Income statement", "Adj. EBITDA", "Q4 2024"), tr.NEEDS_SPLIT)
+
+
+# --- RC22: issuer rows that share a fixed row's name ----------------------------------------------
+
+FACILITY = (
+    "| Total debt | Term loan | loan | 100.0 | 100.0 | 100.0 | Not applicable: term loan | "
+    "First lien | Senior secured | GBP | SOFR + 3.75% | 2031-03-31 | NBG_interim_2025.pdf, p83 |\n"
+)
+KPI = (
+    "### T4.10 Operating KPIs\n\n| KPI | FY2025 | Unit | Basis | Source |\n"
+    "| --- | --- | --- | --- | --- |\n| Net leverage | 3.90 | multiple | Reported | p.4 |\n\n"
+)
+
+
+def with_colliding_issuer_rows(text):
+    anchor = "| 4.50% Senior Notes 2030 |"
+    start = text.index(anchor)
+    end = text.index("\n", start) + 1
+    text = text[:end] + FACILITY + text[end:]
+    return add_before_forecast(KPI)(text)
+
+
+def test_an_issuer_row_named_like_a_fixed_row_is_kept_apart_with_its_kind(tmp_path):
+    """RC22. A facility named `Total debt` and an Operating KPI named `Net leverage`: each is its
+    own row, `Total debt (facility)` and `Net leverage (KPI)`; the fixed rows keep their figures
+    (Total debt FY2025 `1,450.0` copied; Net leverage FY2025 computed 1,275.7 / 308.0 = 4.141883
+    from the written net debt); every row is unique in its section and has one cell per period."""
+    run = Built("interim", tmp_path, with_colliding_issuer_rows)
+    figure(run.cell("Balance sheet", "Total debt (facility)", "FY2025"), snap.COPIED, "100.0")
+    figure(run.cell("Balance sheet", "Total debt", "FY2025"), snap.COPIED, "1,450.0")
+    figure(run.cell("Credit metrics", "Net leverage (KPI)", "FY2025"), snap.COPIED, "3.90")
+    computed(
+        run.cell("Credit metrics", "Net leverage", "FY2025"), "4.141883",
+        ("Balance sheet", "Net debt", "FY2025"), ("Credit metrics", "LTM Adj. EBITDA", "FY2025"),
+    )  # fmt: skip
+    facilities = run.rows("Balance sheet")
+    assert facilities.index("4.50% Senior Notes 2030") + 1 == facilities.index(
+        "Total debt (facility)"
+    )
+    credit = run.rows("Credit metrics")
+    assert credit.index("Capex to revenue") < credit.index("Net leverage (KPI)")
+    assert credit.index("Net leverage (KPI)") < credit.index("LTM Structuring EBITDA")
+    for block in run.blocks:
+        keys = Counter((c.row, c.column) for c in block.cells)
+        assert [k for k, n in keys.items() if n > 1] == [], block.name
+
+
+# --- RC23: facilities on an interim as-of run -----------------------------------------------------
+
+
+def test_facilities_sit_in_the_latest_balance_sheet_column_on_an_interim_run(tmp_path):
+    """RC23. A run as of 2025-09-30: the Q4 2025, FY2025 and LTM columns are removed (the
+    review's simulation; the instrument table is unchanged and is at the latest balance date).
+    The facility principals, revolver size and margin belong to the latest balance-sheet column,
+    the quarterly `Q3 2025` (which ends on the balance date), not to `FY2024`. The revolver
+    printed no principal. `9M 2025` ends on the same date but is a year-to-date view of it: it
+    reads the latest-balance reason like every other column (the key's choice, workings 13.9)."""
+    run = Built("interim", tmp_path, drop={"Q4 2025", "FY2025", "LTM FY2025"})
+    figure(run.cell("Balance sheet", "Term Loan B", "Q3 2025"), snap.COPIED, "600.0")
+    figure(run.cell("Balance sheet", "4.50% Senior Notes 2030", "Q3 2025"), snap.COPIED, "350.0")
+    figure(run.cell("Balance sheet", "Revolver size", "Q3 2025"), snap.COPIED, "150.0")
+    figure(run.cell("Balance sheet", "Revolver margin", "Q3 2025"), snap.COPIED, "SONIA + 2.50%")
+    gap(run.cell("Balance sheet", "Revolving Credit Facility", "Q3 2025"), tr.NOT_IN_HANDOFF)
+    for row in ("Term Loan B", "4.50% Senior Notes 2030", "Revolver size", "Revolver margin"):
+        for column in run.axis.periods:
+            if column != "Q3 2025":
+                gap(run.cell("Balance sheet", row, column), tr.LATEST_ONLY)
+
+
+# --- RC24: one unit, two spellings ----------------------------------------------------------------
+
+
+def in_us_dollars(text):
+    text = text.replace("GBP millions", "USD millions")
+    return text.replace("| USD millions | Carrying value", "| US$m | Carrying value")
+
+
+def test_us_dollar_m_and_usd_millions_are_one_unit(tmp_path):
+    """RC24. The statements say `USD millions`, the Net debt table `US$m`: one unit. Net leverage
+    FY2024 reads the written net debt, 1,231.0 / 292.0 = 4.215753, not `the figures are in
+    different units`; FY2025 is 1,275.7 / 308.0 = 4.141883."""
+    run = Built("interim", tmp_path, in_us_dollars)
+    computed(run.cell("Credit metrics", "Net leverage", "FY2024"), "4.215753")
+    computed(run.cell("Credit metrics", "Net leverage", "FY2025"), "4.141883")
+
+
+# --- RC25: the same line seen twice is one statement ----------------------------------------------
+
+
+def test_a_row_written_once_in_another_case_is_not_stated_twice(tmp_path):
+    """RC25. The handoff writes the method's fixed labels in other case (`Total debt`, `Cash &
+    equivalents`), once each. The canonical reader and the source-financials reader both carry the
+    one line; it is one statement: Total debt FY2025 `1,450.0`, Cash FY2025 `174.3`."""
+
+    def recased(text):
+        return text.replace("| Total Debt |", "| Total debt |").replace(
+            "| Cash & Equivalents |", "| Cash & equivalents |"
+        )
+
+    run = Built("interim", tmp_path, recased)
+    run.named = {
+        **NAMED,
+        "debt": ("Total debt", "FY2025"),
+        "cash": ("Cash & equivalents", "FY2025"),
+    }
+    cells = {(b.name, c.row, c.column): c for b in run.project(run.found) for c in b.cells}
+    figure(cells["Balance sheet", "Total debt", "FY2025"], snap.COPIED, "1,450.0")
+    figure(cells["Balance sheet", "Cash", "FY2025"], snap.COPIED, "174.3")
+
+
+def test_a_genuinely_different_second_line_is_still_stated_twice(tmp_path):
+    """RC25's other half: a second T4.6 line `Total debt` with other figures than `Total Debt` is
+    two statements."""
+
+    def twice(text):
+        line = next(ln for ln in text.splitlines() if ln.startswith("| Total Debt |"))
+        other = line.replace("| Total Debt |", "| Total debt |").replace("1,450.0", "1,451.0")
+        return text.replace(line, line + "\n" + other, 1)
+
+    run = Built("interim", tmp_path, twice)
+    gap(run.cell("Balance sheet", "Total debt", "FY2025"), tr.STATED_TWICE)
+
+
+# --- RC26: expense signs --------------------------------------------------------------------------
+
+
+def test_sg_and_a_and_d_and_a_written_negative_give_the_same_ratios(tmp_path):
+    """RC26. SG&A and D&A as outflows written `-174.0` and `-84.0`: SG&A to revenue FY2025 =
+    |-174.0| / 1,260.0 = 0.138095 and D&A to revenue FY2025 = |-84.0| / 1,260.0 = 0.066667, as when
+    written positive."""
+    run = Built("interim", tmp_path)
+    flipped = {}
+    for key, block in run.found.items():
+        flipped[key] = replace(
+            block,
+            cells=tuple(
+                replace(c, text="-" + c.text)
+                if c.row in {"SG&A", "D&A"}
+                and c.kind == snap.COPIED
+                and re.fullmatch(r"[0-9.,]+", c.text)
+                else c
+                for c in block.cells
+            ),
+        )
+    cells = {(b.name, c.row, c.column): c for b in run.project(flipped) for c in b.cells}
+    computed(cells["Credit metrics", "SG&A to revenue", "FY2025"], "0.138095")
+    computed(cells["Credit metrics", "D&A to revenue", "FY2025"], "0.066667")
+    figure(cells["Income statement", "D&A", "FY2025"], snap.COPIED, "-84.0")  # sign as written
+
+
+# --- RC27: an Adjusted row with no figure ---------------------------------------------------------
+
+
+def adjusted_row_not_supplied(columns):
+    def edit(text):
+        lines = text.splitlines()
+        header = next(ln for ln in lines if ln.startswith("| Line item |"))
+        names = [h.strip() for h in header.strip("|").split("|")]
+        at = next(i for i, ln in enumerate(lines) if ln.startswith("| EBITDA (Adjusted) |"))
+        cells = [c.strip() for c in lines[at].strip("|").split("|")]
+        for column in columns:
+            cells[names.index(column)] = "Not supplied: not stated"
+        lines[at] = "| " + " | ".join(cells) + " |"
+        return "\n".join(lines) + "\n"
+
+    return edit
+
+
+def test_an_adjusted_row_counts_as_stated_only_in_the_columns_where_it_has_a_figure(tmp_path):
+    """RC27, CS-R8 per column. `EBITDA (Adjusted)` reads `Not supplied: not stated` in FY2023 and
+    FY2024 and has a figure in FY2025: in the two columns case 1 applies (Adj. EBITDA = EBITDA
+    (Reported): 280.0 and 292.0), so Total leverage FY2023 = 1,350.0 / 280.0 = 4.821429 and FY2024
+    = 1,380.0 / 292.0 = 4.726027; FY2025 stays the bridge year's 332.0 and a quarter still needs
+    the split."""
+    run = Built("interim_adjusted", tmp_path, adjusted_row_not_supplied(["FY2023", "FY2024"]))
+    computed(run.cell("Income statement", "Adj. EBITDA", "FY2023"), "280.0")
+    computed(run.cell("Income statement", "Adj. EBITDA", "FY2024"), "292.0")
+    computed(run.cell("Credit metrics", "Total leverage", "FY2023"), "4.821429")
+    computed(run.cell("Credit metrics", "Total leverage", "FY2024"), "4.726027")
+    computed(run.cell("Income statement", "Adj. EBITDA", "FY2025"), "332.0")
+    gap(run.cell("Income statement", "Adj. EBITDA", "Q4 2025"), tr.NEEDS_SPLIT)
+
+
+def test_an_adjusted_row_with_no_figure_anywhere_states_none(tmp_path):
+    """RC27 at its limit: the row is `Not supplied` in every column, so the issuer states none
+    (CS-R8 case 1): Adj. EBITDA FY2025 = 308.0 and Total leverage FY2025 = 1,450.0 / 308.0 =
+    4.707792."""
+    every = [
+        "Q1 2024", "Q2 2024", "Q3 2024", "Q4 2024", "Q1 2025", "Q2 2025", "Q3 2025", "Q4 2025",
+        "9M 2025", "9M 2024", "FY2023", "FY2024", "FY2025",
+    ]  # fmt: skip
+    run = Built("interim_adjusted", tmp_path, adjusted_row_not_supplied(every))
+    computed(run.cell("Income statement", "Adj. EBITDA", "FY2025"), "308.0")
+    computed(run.cell("Credit metrics", "Total leverage", "FY2025"), "4.707792")
+
+
+# --- RC28: printed period dates -------------------------------------------------------------------
+
+
+def dates_that_skip_a_quarter(text):
+    for label, old, new in (
+        ("Q2 2025", "| 2025-04-01 | 2025-06-30 |", "| 2025-07-01 | 2025-09-30 |"),
+        ("Q3 2025", "| 2025-07-01 | 2025-09-30 |", "| 2025-10-01 | 2025-12-31 |"),
+        ("Q4 2025", "| 2025-10-01 | 2025-12-31 |", "| 2026-01-01 | 2026-03-31 |"),
+    ):
+        text = text.replace(f"| {label} {old}", f"| {label} {new}", 1)
+    return text
+
+
+def test_printed_dates_that_skip_a_quarter_while_the_labels_run_on_are_not_consecutive(tmp_path):
+    """RC28. The Period dates table prints Q2 2025 as ending 2025-09-30, Q3 2025 2025-12-31 and Q4
+    2025 2026-03-31 (the labels still run Q1, Q2, Q3, Q4). Q4 2025's window ends 2025-03-31,
+    2025-09-30, 2025-12-31, 2026-03-31: the first step is six months, so LTM Adj. EBITDA and Total
+    leverage for Q4 2025 are `the four quarters are not consecutive`. Q1 2025's window (2024-06-30,
+    09-30, 12-31, 2025-03-31) is unaffected: 72.0 + 74.0 + 76.0 + 74.0 = 296.0."""
+    run = Built("interim", tmp_path, dates_that_skip_a_quarter)
+    computed(run.cell("Credit metrics", "LTM Adj. EBITDA", "Q1 2025"), "296.0")
+    gap(run.cell("Credit metrics", "LTM Adj. EBITDA", "Q4 2025"), tr.NOT_CONSECUTIVE)
+    gap(run.cell("Credit metrics", "Total leverage", "Q4 2025"), tr.NOT_CONSECUTIVE)
+
+
+# --- RC30: a header the period parser cannot read -------------------------------------------------
+
+UNREADABLE = "the period could not be read"
+
+
+def test_a_quarter_header_the_axis_accepts_but_the_period_parser_cannot_read_holds_no_metric(
+    tmp_path,
+):
+    """RC30. The headers `4Q25` and `2Q25` are quarters to the axis but not to the period parser:
+    their trailing and ratio cells are gaps `the period could not be read`, never the single
+    quarter's own figure as an 'LTM' (80.0 and 76.0) and leverage ~4x (1,450.0 / 80.0 = 18.125)."""
+    mapping = {"Q4 2025": "4Q25", "Q2 2025": "2Q25"}
+    run = Built("interim", tmp_path, relabel=mapping)
+    for column in ("4Q25", "2Q25"):
+        for row in ("LTM Adj. EBITDA", "Total leverage", "Interest cover"):
+            gap(run.cell("Credit metrics", row, column), UNREADABLE)
+
+
+@pytest.mark.parametrize("name", sorted(cs.MODEL_CASES))
+def test_the_review_cases_build(name, tmp_path):
+    assert Built(name, tmp_path).cells
