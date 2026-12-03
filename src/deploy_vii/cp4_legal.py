@@ -24,6 +24,7 @@ VII's placement, recorded in `methods/cp4.md`, not r14's layout.
 """
 
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -300,6 +301,69 @@ _LEADER = re.compile(r"(?<![0-9])(?:[.\u2026](?: ?[.\u2026]){2,}|[.\u2026]{2,})"
 _RATIO = re.compile(
     rf"{_BEFORE}{_NUMBER}\s*(?:to\s*{_NUMBER}|:\s*(1(?:\.0+)?)){_END}", re.IGNORECASE
 )
+# ponytail: `_SPLIT` refuses a number that a space, a mark or an invisible character splits into
+# a tail that would read as a smaller threshold (`4 . 50x` reads 50). Where two readings are
+# plausible it refuses. Refused by design, because each could be a split decimal: `2. 10 to 1`,
+# `1. 15 to 1.00` and `Year 1. 12:1` (2.10, 1.15, 1.12), `Year 1•5x`, `Tier 2·25%`,
+# `(a) 1. 10 to 1`, `Year 2. 10x` and `Year 2. 10 times` (could be 2.10x). Not caught, because
+# each is ambiguous with an ordinary row: a space before a leading-point decimal
+# (`4 .50 to 1.00`, `5 .0x`, versus `Year 1 .50x`, `FY2026 .75 to 1.00`), `4'50 to 1.00`
+# (versus `Q4'25 to 1 April`), `4-50x` (versus a range such as `3-4x`), `4 · 50x` (versus
+# `Tier 2 · 25%`), a space-only split (`4.5 0x`, `1 5x`), `4, 50x`, a one-digit or non-ratio
+# tail after `N. ` (list numbering), and a split followed by a complete decimal
+# (`FY2026·4.50x` reads 4.50). Each needs a grid reader.
+# It runs on the visible sentence and on the raw quote (`sentence_context` drops invisible
+# characters, so only the raw quote shows them), on `_marked` text, where every invisible
+# character is one NUL; "not followed by a
+# complete decimal" is the lookahead after the tail's first digit.
+_SPLIT = re.compile(
+    r"""
+    # a. an interpunct-like mark between two digits, no gap ("4·50x")
+    [0-9][·⋅∙•‧․．٫・･⸱﹒]
+        [0-9](?![0-9]*\.[0-9])
+    # b1. invisible characters between two digits ("4<ZWSP>50x"); after a one- or two-digit run
+    # even before a complete decimal ("1<ZWSP>2.5%")
+    | [0-9]\x00+[0-9](?![0-9]*\.[0-9])
+    | (?<![0-9])[0-9]{1,2}\x00+[0-9]
+    # b2. invisible characters before or after the separator ("5<ZWSP>.0x", "1<ZWSP>,500 x")
+    | [0-9]\x00+[.,][0-9]
+    # b3. invisible characters after a point inside a number ("1.<ZWSP>50")
+    | [0-9]\.\x00+[0-9]
+    | [.,]\x00+[0-9]+\s*(?:x|×|times|%|per|to\b|:)
+    # c. a point with a space on both sides between digits ("4 . 50x", "4 . . 50x")
+    | [0-9][ ][.\uff0e](?:[ ][.\uff0e])?[ ][0-9](?![0-9]*\.[0-9])
+    # d. a numerator split before a ratio to one or a multiple ("4. 50 to 1.00", "4. 50x")
+    | (?<![0-9.,])[0-9]{1,2}[.·][ ][0-9]{2,}(?![.,][0-9])
+        \s*(?:to\s*1(?![0-9])|:\s*1(?![0-9])|(?:x|×|times)(?![A-Za-z0-9]))
+    # e. a denominator of one split after it ("3.00 to 1. 50", "4.50 to 1 .50")
+    | [0-9]\s*(?:to|:)\s*1(?:[ ]?[.·][ ][0-9]+|·[0-9]+|[ ]\.[0-9]+)
+        (?![0-9]|[.,][0-9]|\s*(?:%|x|×|times|per))
+    # f. an apostrophe between digits before a threshold word ("4'50x")
+    | [0-9]'[0-9]+(?:\s*(?:x|×|times)(?![A-Za-z0-9])|\s*%|:1(?![0-9]))
+    """,
+    re.VERBOSE | re.IGNORECASE,
+)
+_INVISIBLE_FILLERS = "\u115f\u1160\u2800\u3164\uffa0"
+_SPLIT_REASON = (
+    "a number in it is split by a space, mark or invisible character; it cannot be read, "
+    "so set threshold_unit to other"
+)
+
+
+def _marked(text: str) -> str:
+    """`text` with each format, combining or filler character replaced by one NUL, so `_SPLIT`
+    sees where an invisible character stands inside a number."""
+    return "".join(
+        "\x00" if unicodedata.category(c) in ("Cf", "Mn", "Me") or c in _INVISIBLE_FILLERS else c
+        for c in text
+    )
+
+
+def _is_split(plain: str) -> bool:
+    """Whether a normalised text holds a number `_SPLIT` refuses."""
+    return _SPLIT.search(_marked(_LEADER.sub(" ", plain))) is not None
+
+
 _TIMES = re.compile(rf"{_BEFORE}{_NUMBER}\s*(?:x|\u00d7|times){_AFTER}", re.IGNORECASE)
 _PERCENT = re.compile(rf"{_BEFORE}{_NUMBER}\s*(?:%|percent|per cent){_AFTER}", re.IGNORECASE)
 _FRACTION_PERCENT = re.compile(
@@ -342,7 +406,10 @@ def parse_threshold(text: str, unit: str) -> tuple[Decimal | None, str | None]:
     model never wrote. Only the multiple and percent forms are read."""
     if unit not in ("multiple", "percent"):
         return None, f"a {unit} threshold is not parsed"
-    values, issue = _threshold_values(normalise(text), unit)
+    plain = normalise(text)
+    if _is_split(plain):
+        return None, _SPLIT_REASON
+    values, issue = _threshold_values(plain, unit)
     if issue is not None:
         return None, issue
     if not values:
@@ -722,6 +789,13 @@ def _schedule_issues(
         found = f"{path}: threshold_text {row.threshold_text!r} is not a {unit} threshold"
         return [f"{found} its governing quote states"]
     issues: list[str] = []
+    for quote in _threshold_quotes(row):
+        if _is_split(sentence_context(quote, sources)) or _is_split(normalise(quote.quote)):
+            issues.append(
+                f"{path}: the governing text around threshold_text splits a number with a "
+                "space, mark or invisible character, so its threshold cannot be read; "
+                "set threshold_unit to other"
+            )
     for quote in stating:
         stated, _ = _threshold_values(sentence_context(quote, sources), unit)
         if len(set(stated)) > 1:
