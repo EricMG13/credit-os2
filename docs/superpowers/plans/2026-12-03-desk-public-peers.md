@@ -1,15 +1,16 @@
 # Desk public peers: delivery plan
 
-Revision 8 · 3 December 2026 · for
-[`../specs/2026-12-03-desk-public-peers.md`](../specs/2026-12-03-desk-public-peers.md) revision 8
-(owner decisions D88, Bloomberg replaces Yahoo, and PL-9, PR #346 first, recorded below;
+Revision 9 · 3 December 2026 · for
+[`../specs/2026-12-03-desk-public-peers.md`](../specs/2026-12-03-desk-public-peers.md) revision 9
+(Codex's review of revision 8, DP8-01 to DP8-07, and owner decisions D95, D96 and D97, applied
+below; owner decisions D88, Bloomberg replaces Yahoo, and PL-9, PR #346 first, recorded below;
 D-03 to D-08 as recommended, D-05 superseded by D88; D83, the split) ·
 base `origin/main` `86ac2e524f2078c5643a04c37d3626f93246be3c` · run name `desk-peers`. Written by
 `mx-architect` (Fable 5.2). No code, test, ruling or record was changed in writing it.
 
 Decision IDs (D-01 to D-11, D88, D-SEARCH, C-01 to C-13, C-SEARCH-PRIVATE), capabilities (C1 to
-C7), findings and examples are the spec's. This plan adds PL-1 to PL-10. D82, D83 and D88 are
-the run ledger's IDs.
+C7), findings and examples are the spec's. This plan adds PL-1 to PL-10. D82, D83, D88 and D95
+to D97 are the run ledger's IDs.
 
 ## Scope of this approval (D83, D88)
 
@@ -29,6 +30,24 @@ Owner decisions (2026-12-03, chat, as quoted to the drafting agent by the coordi
   worker is dispatched on them.
 - **Until the follow-on plan lands,** Research keeps the search it has today, unchanged, and
   a figure the RV book does not hold stays a worded gap for every peer, US or not.
+
+What revision 9 changed, by Codex finding (review of revision 8, round 1 of 3 on the design
+D88 brought; record: the one `result.json` under
+`~/.agents/xloop-runs/desk-peers-rev8-r1-codex/`, verdict REVISE, `gpt-6.2-astra` at medium
+effort; each finding's evidence was read at the cited line and held, so none is rejected; the
+coordinator's rulings are in `.superpowers/sdd/desk-peers/xloop-rev8-dispositions.md`). No owner
+decision was reopened:
+
+- **DP8-01** (High). S1 checks market capitalisation and enterprise value each on its own, against a value independently identified in the requested currency; pass or standing gap per field.
+- **DP8-02** (High; `run_start/submissions.py` `_place`, line 572, read: with `replace=False` it refuses only on the target name, line 583). P3 gives the peers write its own placement mode; the draft key gains two interleavings.
+- **DP8-03** (High; `rv_book.py` `_number`, lines 286 to 295, read: a percent-formatted cell goes through `percent_text`). P2 adds a peer-money read path; the reader key and the write key gain a percent-styled cell.
+- **DP8-04** (Medium; `EvidenceSources.tsx` lines 351 and 510 to 516, read: every `origin` with a `kind` is drawn as written from answers). P3 carries the book's provenance as its own field; P4 owns the renderer and its component key.
+- **DP8-05** (Medium). P5b: a reserved name is validated in every mode; the instructions and the check apply only under `desk_public` with CP-1C selected. The check key gains the `user_comps` case, three ways.
+- **DP8-06** (Medium). S1 strips one trailing ` Equity` before the exchange code, counts per code the rows meeting the whole pass condition, and stops (D-11) on none after one fresh refresh.
+- **DP8-07** (Medium). S0 freezes a reversible cell encoding before F0a; P2 builds it; the layout and write keys check the bytes and the round trip.
+- **D95, D96, D97 (owner, 2026-12-03).** In the decision table. None holds anything back.
+- **Day table.** Timed again. The parts sum to 9.25 working days, inside the 10-day ceiling by 0.75.
+- **xloop.** The status line under "How the work is run".
 
 What revision 8 changed, by decision:
 
@@ -168,8 +187,8 @@ coordinator's rulings on them are in `.superpowers/sdd/desk-peers/`):
   | `mx-scaffold` (Sonnet, low) | F0: fixtures and answer-key tests, copied from the spec's tables and S0's frozen text |
   | `mx-feature` (Sonnet, medium) | every build slice, the two probes, each fix round, the docs PR's one review |
   | `mx-precise` (Opus, medium) | task review of every slice |
-  | `mx-adversary` (Opus, xhigh) | P2's reader change, P3 and P5b (money figures: missing against zero, exact values, the as-of rule, a figure compared across scales; the routes' access; a file recognised by name), and the two probes. Never P4. (P6 and P7: deferred, D83) |
-  | `mx-invariants` (Opus, high) | No slice of this approval (revision 8). (P6: deferred, D83) |
+  | `mx-adversary` (Opus, xhigh) | P2's reader change, P3 and P5b (money figures: missing against zero, exact values, the as-of rule, a figure compared across scales; the routes' access; a file recognised by name; P3's placement under the upload lock and its interleavings), and the two probes. Never P4. (P6 and P7: deferred, D83) |
+  | `mx-invariants` (Opus, high) | No slice of this approval (revision 8; revision 9's placement mode is one check and one rename inside one lock section, reviewed by `mx-adversary`). (P6: deferred, D83) |
   | `mx-architect` (Fable, high) | S0's ruling and its frozen fixture text, and the pre-merge review of PR-1. (PR-0b's search rules: deferred, D83) |
   | `mx-autonomous` | a third fix round only |
 
@@ -185,7 +204,10 @@ coordinator's rulings on them are in `.superpowers/sdd/desk-peers/`):
     attempt is recorded in the ledger;
   - each code PR gets a cross-vendor code inspection before the `mx-architect` pre-merge review,
     not instead of it. Codex inspects, because Claude builds;
-  - **status at revision 8.** The plan review used its three rounds on revisions 4 to 6
+  - **status at revision 9.** Codex reviewed revision 8 (round 1 of 3 on the new design;
+    verdict REVISE; DP8-01 to DP8-07, all applied here). Revision 9 itself has not been
+    reviewed by Codex; whether it takes round 2 before the card is the coordinator's call.
+  - **status at revision 8 (history).** The plan review used its three rounds on revisions 4 to 6
     (round 3's record:
     `~/.agents/xloop-runs/desk-peers-plan-r3-codex/claudex-4_z9_gdm/result.json`, verdict
     REVISE on revision 6). Revision 7's DP6-01 text and all of revision 8 have not been
@@ -289,12 +311,15 @@ Builder gates before returning:
 | :--- | :--- | :--- |
 | D-03, D-04, D-06 to D-08 | Decided (owner, 2026-12-03) | Nothing. One check remains for D-03: if S1 finds no Public/Private cell that reads `Public`, the coordinator reports to the owner before P2 |
 | D88 (Bloomberg) | Decided (owner, 2026-12-03: "D88 Bloomberg") | Nothing. It supersedes D-05 and D-09 |
+| D95 (the period; was spec C-12's choice) | Decided (owner, 2026-12-03: "D95 fiscal year, D97 write with withheld gaps") | Nothing. One fiscal-year period per peer (`FUND_PER=Y`) |
+| D96 (the licence) | Decided (owner, 2026-12-03: "Confirmed allowed now; record it in the ruling") | Nothing. The peers file may go to a module's model provider in a paid run and Peer benchmark may carry its figures into the issuer library; S0's ruling records it. It does not gate PR-1's merge |
+| D97 (a stale tab; was spec C-13) | Decided (owner, same quote as D95) | Nothing. The file is written with the peer list and every figure a worded "withheld" gap |
 | D83 (the split) | Decided (owner, 2026-12-03: "D83 split as recommended") | PR-0b, F0b, P6, PR-2, F0c, P7 and PR-3, until the follow-on plan is approved |
 | D82 (the ceiling) | Superseded by D83 | Nothing |
 | D-11 (S1 stops) | Raised only if S1 stops | P2 to P5 stop until the owner rules |
 | D-10 (S2 fails) | Applies to S2's recorded outcome only | No build slice in this approval. A stop is reported to the owner as D-10, and the follow-on plan starts from the owner's answer |
 | PL-9 landing order | Decided (owner, 2026-12-03: "PL-9 #346 first") | P5, until PR #346 is on `main` and `main` is merged into the run branch |
-| C-10 to C-13 (spec) | Applied, reversible; on the card by ID | Nothing, unless the owner redirects one before S0's second sitting |
+| C-10, C-11, and C-12's columns (spec) | Applied, reversible; on the card by ID | Nothing, unless the owner redirects one before S0's second sitting. C-12's period and C-13 are the owner's now (D95, D97) |
 
 ## The steps
 
@@ -309,7 +334,7 @@ Builder gates before returning:
 - **Two sittings.** The first is done and committed on the run branch (`59417cdf5`, not
   pushed). It was written for Yahoo. The second, after S1, rewrites the ruling in place as the
   spec's "Rulings" section lists it: D88 in the owner's words with its reason; D-05 and D-09
-  superseded; C-06, C-07 and C-09 withdrawn; C-10 to C-13; the twelve headers with the fields
+  superseded; D95, D96 and D97 in the owner's words; C-06, C-07 and C-09 withdrawn; C-10 to C-13; the twelve headers with the fields
   and formulas S1 proved, the unit word and any standing gap; the constants. It removes every
   Yahoo clause. It rewrites the four dated notes the spec's table marks "Rewritten". D-SEARCH
   and C-SEARCH-PRIVATE belong to the search ruling, which is written under the follow-on plan
@@ -353,6 +378,17 @@ Builder gates before returning:
     unit word, the source type Peer benchmark cites, each measure S1 left as a standing gap
     with its reason, the attribution and limitation texts; and, among the call shapes of (b),
     how a key lands an upload between the write's check and its placement (example 6b).
+  - (g) what revision 9 adds: the cell encoding of spec C2 (`\` to `\\`, `|` to `\|`, a line
+    feed to `\n`), frozen in the layout contract before F0a, with Alder's description and its
+    encoded cell in (a); before freezing it the sitting reads how the reader and the store
+    hold a carriage return or another control character in a cell, and reports to the
+    coordinator if the three rules do not cover one; the percent-styled Peer Revenue cell
+    (stored `0.25`) and its expected `Decimal` and written value; among the call shapes of
+    (b), the peers write's placement mode, how a key interleaves two writes for different
+    dates and lands a carry between the check and the placement, and the book-provenance
+    field on the source row (its name and members, backend payload and web type); the rows
+    of example 8's `user_comps` case; and example 12's lines for a used and an unused
+    source.
   If S1 changed a field, the unit or a standing gap, the freeze restates the rows of the
   spec's example 4 that move, and says so at the top of `f0a-frozen.md`.
   The ruling names the fixture's path and SHA-256 in words. It does not link to the gitignored
@@ -380,48 +416,63 @@ Builder gates before returning:
 - **By hand, before the script, on a COPY of the maintained workbook** kept outside the
   repository. The maintained workbook is not edited by this step.
   1. Add the twelve columns of spec C2 to the issuer table, with the proposed formulas.
-  2. Add two check-only columns, used by this step alone: `Check Market Cap Plain`
-     (the market-capitalisation field with no override) and `Check Quote Currency` (the
-     quote currency field; proposed `CRNCY`, unverified).
+  2. Add three check-only columns, used by this step alone: `Check Market Cap Plain` and
+     `Check Enterprise Value Plain` (each market field with no override) and
+     `Check Quote Currency` (the quote currency field; proposed `CRNCY`, unverified).
   3. For each of the reference exchange codes `US`, `LN`, `FP` and `NO` that no row of the
      book carries, add one row to the copy for a listed company of the owner's choice.
   4. Refresh with Bloomberg signed in, wait until no cell reads a "Requesting Data" text,
      and save.
   5. On the terminal, read the definition, scale and currency of each of the twelve fields
      and tell the coordinator, who records them in the findings.
+  6. The market check, once for Peer Market Cap and once for Peer Enterprise Value. On a row
+     whose quote currency is not its Peer Currency, identify the field's value in the Peer
+     Currency independently on the work PC (for example the plain column times the FX rate
+     the terminal shows, or the terminal's own display in that currency) and compare it with
+     the overridden cell. Each field is recorded on its own as pass or standing gap, with the
+     method used. A field with no such row, or not compared, is a standing gap. Only that
+     word and the counts leave the work PC.
 - **The script,** given the copy's path, reads the saved values through the repository's own
   workbook reader (as `rv_book._workbook_rows` does, cached values) and prints counts only:
-  - for each of the fourteen headers: whether it was found on each tab's issuer table, and
+  - for each of the fifteen headers: whether it was found on each tab's issuer table, and
     over the rows that hold a ticker, how many cells are a value, blank, or each error text
     (Bloomberg's own message, counted by text);
   - the distinct Peer Currency values, the distinct Peer Period End values and the distinct
     Peer Market Date values, each with its count, and whether the date cells are saved as
     date-formatted numbers or as text;
-  - for each exchange code (the last word of the ticker; always `US`, `LN`, `FP` and `NO`,
-    plus the book's own codes): its rows, the rows where Peer Revenue is a value, the rows
-    where Peer EBITDA is a value, and the rows that read an "Invalid Security" text;
+  - for each exchange code (the last word of the ticker after one optional trailing
+    ` Equity` is dropped, so `ALDR US Equity` is `US`; always `US`, `LN`, `FP` and `NO`,
+    plus the book's own codes): its rows; the rows that meet the whole pass condition (Peer
+    Revenue a value and Peer EBITDA a value and a three-capital-letter Peer Currency and a
+    Peer Period End, all on that row); and, for diagnosis, the rows where Peer Revenue is a
+    value, the rows where Peer EBITDA is a value, the rows with such a currency, the rows
+    with a period end, and the rows that read an "Invalid Security" text;
   - how many ticker cells end in ` Equity`;
-  - the market check: among rows whose quote currency equals Peer Currency exactly, how many
-    have Peer Market Cap equal to the plain one and how many differ; among rows where the two
-    currencies differ, the same two counts;
+  - for diagnosis only, for each of the two market fields: among rows whose quote currency
+    equals Peer Currency exactly, how many have the overridden cell equal to the plain one
+    and how many differ; among rows where the two currencies differ, the same two counts.
+    These counts do not decide the market check: a difference does not show which currency
+    the answer is in. Step 6 decides it;
   - the D-03 counts: the distinct Public/Private values, and how many Borrower Names have
     more than one ticker or more than one Sub-Group.
 - **Answer key:** the spec's "Not verified" items for S1. Each ends as a recorded fact or as
   "not established". No name, ticker or figure from the workbook is written to the findings
   or the repository: counts, currency codes, dates and Bloomberg's error texts only.
-- **Passes when** Peer Revenue and Peer EBITDA are values, with a three-letter Peer Currency
-  and a Peer Period End on the same row, for at least one row of each of `US`, `LN`, `FP` and
-  `NO`.
+- **Passes when** the count of rows meeting the whole pass condition is at least one for each
+  of `US`, `LN`, `FP` and `NO`.
 - **A standing gap, not a stop:** any other measure whose field does not resolve, and both
-  market measures if the market date does not resolve or the market check does not show the
-  currency override holding. S0 freezes each with its reason and the coordinator tells the
+  market measures if the market date does not resolve; and each market measure whose own
+  check at step 6 is not a pass. S0 freezes each with its reason and the coordinator tells the
   owner.
-- **Stop (D-11):** Peer Revenue or Peer EBITDA does not resolve for one of the four reference
-  codes after the field has been corrected once from the terminal's definitions; or the
+- **Stop (D-11):** one of the four reference codes has no row meeting the whole pass
+  condition, whatever the cause (a measure, the currency or the period end), after one retry:
+  a fresh refresh and save, with a field corrected from the terminal's definitions first
+  where that is the cause, and the script run again; or the
   Bloomberg licence or the Excel refresh is not available for this workbook. P2 to P5 stop
   until the owner rules.
 - **Not established, not a stop:** cells still read a "Requesting Data" text at the save. The
-  copy is refreshed and saved again.
+  copy is refreshed and saved again; where a reference code had no qualifying row, that
+  refresh is the one retry.
 - **Stop (D-03):** if no Public/Private cell reads `Public`, the coordinator reports to the
   owner before P2 is dispatched.
 - **Parallel:** S2.
@@ -508,10 +559,11 @@ Builder gates before returning:
   - Each Python key imports the code under test inside each test, not at the top of the file.
     The test still fails until its slice lands, but as that one test. An import at the top
     would fail the file at collection, and pytest then stops the whole run it is part of.
-  - The web key is checked with `format:check` and `lint`. It imports `PublicPeers`, which P4
-    writes, and `tsc --noEmit` reads test files (`web/tsconfig.json` includes `src`), so
-    `typecheck` fails on that one file until P4 lands. That failure is expected and no other
-    is.
+  - The web keys are checked with `format:check` and `lint`. One imports `PublicPeers`, which P4
+    writes, and the Evidence key uses the source row's book-provenance field, which P4 adds
+    to the type; `tsc --noEmit` reads test files (`web/tsconfig.json` includes `src`), so
+    `typecheck` fails on those two files until P4 lands. Those failures are expected and no
+    other is.
   - Existing tests that read the changed outcome key or a golden request fail from F0a until
     their slice lands (P5b; P4). Each brief names those tests.
 - **Data is synthetic and labelled so.** The book rows and the workbook of example 4a carry
@@ -522,16 +574,17 @@ Builder gates before returning:
 | Part | When | Files | Examples | Key for |
 | :--- | :--- | :--- | :--- | :--- |
 | F0a | after S0's freeze | `tests/fixtures/desk_public_peers/`: the synthetic RV book rows with example 4's cells, `Public peers 2026-12-01.md` copied from `f0a-frozen.md`, the canned CP-1C and CP-DR handoffs | 1 to 9, 12 | |
-| | | `tests/test_rv_book_peer_columns_answer_key.py` | 4a (the reader: values, blanks, tokens, dates; a tab without the columns; a repeated header) | P2 |
+| | | `tests/test_rv_book_peer_columns_answer_key.py` | 4a (the reader: values, blanks, tokens, dates; a tab without the columns; a repeated header; the percent-styled money cell stored `0.25`, beside an existing percentage column read as today) | P2 |
 | | | `tests/test_public_peers_selection_answer_key.py` | 1, 2, 3, with example 1's two-tab and ` Equity` cases and example 2's two stale cases | P2 |
-| | | `tests/test_public_peers_layout_answer_key.py` | 4 (the file parses to its rows and renders back to its bytes); 7c's file with one cell cut does not parse | P2 |
-| | | `tests/test_public_peers_write_answer_key.py` | 4 with its rows-disagree, currency, stale-tab, no-column and network-refused cases; 5; 12 | P3 |
-| | | `tests/test_public_peers_draft_answer_key.py` | 6, first and second bullets (the two refusals); 6b (review, write, Submit; the refused second write; a name already taken; a name taken between the check and the placement); 7c at the review | P3 |
+| | | `tests/test_public_peers_layout_answer_key.py` | 4 (the file parses to its rows and renders back to its bytes; Alder's description with a pipe, a backslash and a line break: the exact encoded cell and the original text recovered); 7c's file with one cell cut does not parse | P2 |
+| | | `tests/test_public_peers_write_answer_key.py` | 4 with its rows-disagree, currency, stale-tab, no-column, network-refused, encoding and percent-style cases; 5; 12 (the backend's book-provenance field, for a used and an unused source) | P3 |
+| | | `tests/test_public_peers_draft_answer_key.py` | 6, first and second bullets (the two refusals); 6b (review, write, Submit; the refused second write; a name already taken; a name taken between the check and the placement; two writes for different as-of dates interleaved; a different-date carry between the check and the placement, each asserting the refusal and the exact surviving bytes); 7c at the review | P3 |
 | | | `web/src/pages/connected/start/PublicPeers.answerKey.test.tsx` | journey 1's labels, default, carried value, stale line and counts | P4 |
+| | | `web/src/pages/connected/report/EvidenceSources.bookProvenance.answerKey.test.tsx` | 12 on the published page: the file as a used and as an unused source, beside an existing fetched-source row | P4 |
 | | | the 21 files of `web/src/pages/connected/start/requests.golden/`, changed | the peer source value only | P4 |
 | | | `tests/test_desk_peers_launch_scope_answer_key.py` | 7: the first bullet, and the last bullet's CP-DR half | P5a |
 | | | `tests/test_desk_peers_launch_answer_key.py` | 7: the second, third and fourth bullets with the complete CP-1C instructions of each, and the last bullet's CP-1C half and its "no peer set" item; 7b; 7c at a launch prepared offline; 6, third bullet | P5b |
-| | | `tests/test_desk_peers_check_answer_key.py` | 8 with its scale, currency, basis, membership, gap, T4.2, T4.7 and borrower-mark cases, each case's handoff decision, and the one wrong figure through the live-style check, a replay and a resume's check; 9 | P5b |
+| | | `tests/test_desk_peers_check_answer_key.py` | 8 with its scale, currency, basis, membership, gap, T4.2, T4.7 and borrower-mark cases, each case's handoff decision, the one wrong figure through the live-style check, a replay and a resume's check, and the held valid file under `user_comps` with a different analyst peer (no rejection) through the same three; 9 | P5b |
 | | | `tests/fixtures/run-expectations/outcome-key.json`, changed | the `cp1c-no-peer-source` item only | P5b |
 | F0b (deferred, D83) | after S2 passes and PR-0b lands | `tests/model/test_builtin_search_answer_key.py`, `web/src/pages/connected/start/ReviewSheet.builtinSearch.answerKey.test.tsx`, and S2 item 8's ordered envelopes as a fixture under `tests/fixtures/desk_public_peers/`, copied from the probe's output | 11 | P6 |
 | F0c (deferred, D83) | with PR-3 | one recorded SEC company-concept answer, the canned peers file with the gap, `tests/test_desk_peers_fallback_answer_key.py` | 10 | P7 |
@@ -545,9 +598,12 @@ P5b do not edit them.
 - **Owned files:**
   - `src/deploy_workflow/rv_book.py` (the twelve optional headers of spec C2, "What the reader
     takes": read when present, never required, never part of the header test; a repeated one
-    not read, with a note) and the reader's existing test file or files, which the brief
+    not read, with a note; the nine measure cells through a peer-money path that takes the
+    saved numeric text straight to `Decimal` and never through `percent_text`, the existing
+    percentage columns untouched) and the reader's existing test file or files, which the brief
     names;
-  - new `src/deploy_workflow/public_peers.py` (the layout: render and parse; the reserved
+  - new `src/deploy_workflow/public_peers.py` (the layout: render and parse, with the cell
+    encoding S0 froze and its reverse; the reserved
     name; the one function that says whether a named file is the peers file, an ordinary
     document, or a reserved name that does not parse);
   - new `src/deploy_workflow/run_start/public_peers.py` (selection; exactly one tab for the
@@ -564,7 +620,8 @@ P5b do not edit them.
   reports it.
 - **Agent and reviewers:** `mx-feature`; `mx-precise`; `mx-adversary` on the reader change
   only (a blank or an error token never read as a number; the stored text never through a
-  float; every tab without the columns reading as before).
+  float; a percentage style never scaling a money cell; every tab without the columns reading
+  as before).
 - **Answer key:** `tests/test_rv_book_peer_columns_answer_key.py`,
   `tests/test_public_peers_selection_answer_key.py`,
   `tests/test_public_peers_layout_answer_key.py`.
@@ -591,8 +648,9 @@ P5b do not edit them.
     which gives each tab's rows with their cells, its `rows_read_at` and the mark
     `market.tab_stale` gives for it);
   - `src/deploy_workflow/run_start/submissions.py` (the peers file placed through `add_file`
-    with `replace=False`, so the vacancy check and the rename are one step under the upload
-    lock, `_place`, line 572 at the base; the write refused while the draft holds a file under
+    in a placement mode of its own in `_place`, line 572 at the base: inside the one `_LOCK`
+    section it refuses when the draft holds any file under a reserved name, then renames;
+    ordinary uploads and carries keep their semantics; the write refused while the draft holds a file under
     a reserved name; in `_summarise`, the refusals for another as-of date, another issuer, a
     reserved name that does not parse and a second reserved name; the review's line for the
     file);
@@ -600,7 +658,8 @@ P5b do not edit them.
     service);
   - new `proof/public_peers.py` (PL-8);
   - `src/deploy_workflow/credit_os/evidence.py` (the book's provenance under the peers file,
-    read from the file by the one parser; example 12);
+    read from the file by the one parser and carried on the source row as its own optional
+    field, not as `origin`, for a used and an unused source; example 12's backend payload);
   - new `tests/test_run_start_public_peers.py`; additions to `tests/test_run_start_service.py`,
     `tests/test_run_start_submissions.py`, `tests/test_market_desk.py`, and Evidence's
     existing test file, which the brief names.
@@ -608,12 +667,15 @@ P5b do not edit them.
   `inbox/scheduler.py`, `inbox/runs.py`. Nothing is fetched, no record or answer is written,
   and the queued record gains no field.
 - **What is left of "other writers on the draft".** The write is one local step with no
-  wait in it. It takes no lock but the upload lock, inside `_place`. A name taken by an
-  upload or a carry between the write's check and its placement refuses the write and leaves
-  the other file as it was; nothing of the peers file is left behind.
+  wait in it. It takes no lock but the upload lock, inside `_place`. Any reserved name taken
+  by an upload, a carry or another peers write between the write's check and its placement
+  refuses the write and leaves the other file as it was; nothing of the peers file is left
+  behind. The interleavings in the key are deterministic: the key holds the second writer at
+  the point S0's call shape names; no test spawns threads in a loop or waits on a timer.
 - **Agent and reviewers:** `mx-feature`; `mx-precise`, then `mx-adversary` (missing against
   zero; the cell's text written exactly; the order of the seven rules; rows that disagree; a
   date after the as-of date; a stale tab; that the write makes no outside request; the
+  placement mode's check and rename in one lock section, and ordinary uploads unchanged; the
   routes' access; what a file under a reserved name can make the review say).
 - **Answer key:** `tests/test_public_peers_write_answer_key.py`,
   `tests/test_public_peers_draft_answer_key.py`.
@@ -631,7 +693,11 @@ P5b do not edit them.
   - new `start/PublicPeers.tsx` and `start/publicPeersModel.ts`, adapted from the public-filings
     panel; `start/DocumentsStep.tsx`;
   - `start/ReviewSheet.tsx` and `start/ReviewStep.tsx` (the file line only);
-  - `api.ts` (the three calls);
+  - `api.ts` (the three calls; the source row's optional book-provenance field) and
+    `publishedReport.ts` where it reads that row;
+  - `report/EvidenceSources.tsx` (the book's provenance drawn from that field, for used and
+    unused sources; `FetchedOrigin` and its two views unchanged) and its tests
+    `report/EvidenceSources.test.tsx`;
   - `start/goldenFixtures.ts`, and the tests that pin
     `cp_dr_public`: `start/valuation.test.ts`, `start/plain.test.ts`,
     `start/everythingSent.test.tsx`, `start/StartRun.basicAdvanced.test.tsx`,
@@ -640,9 +706,10 @@ P5b do not edit them.
 - **Not owned:** `start/requests.golden/*` (F0a landed them; read-only) and
   `ConnectedApp.sheet.test.tsx` (P5a's). A change P4 needs in either is reported, not made.
 - **Agent and reviewer:** `mx-feature`; `mx-precise`. No `mx-adversary`: this is page code.
-- **Answer key:** `start/PublicPeers.answerKey.test.tsx` and the golden requests as F0a landed
+- **Answer key:** `start/PublicPeers.answerKey.test.tsx`,
+  `report/EvidenceSources.bookProvenance.answerKey.test.tsx` and the golden requests as F0a landed
   them.
-- **Needs:** P3 (the routes).
+- **Needs:** P3 (the routes; the payload's book-provenance field).
 - **Parallel:** none. P5 follows P4 (coordinator's ruling, revision 5: both are `mx-feature`,
   and the ledger binding wants a distinct agent type for each attempt running at once). They
   still share no file: P4 holds no
@@ -684,8 +751,10 @@ Two tasks, in this order, one builder at a time. P5a starts only after P3 and P4
     `owners/cpos_launch_prompts.py` (finding the peers file among the pinned sources by the
     one function of `deploy_workflow/public_peers.py`; the launch refused in words for a
     reserved name that does not parse, a second one, or a file for another issuer or as-of
-    date; the name and hash in the request; Peer benchmark's instructions for a held file and
-    for none). `prepare` takes nothing new, and neither of its call sites in
+    date, whatever the peer source; the name and hash in the request; Peer benchmark's
+    instructions for a held file and for none, and the `public-peers` check entry, only when
+    the peer source is `desk_public` and CP-1C is selected, so a valid held file under
+    `user_list` or `user_comps` changes no instruction and rejects no analyst peer). `prepare` takes nothing new, and neither of its call sites in
     `run_start/submissions.py` changes;
   - the peers wiring, resolved once from the pinned inputs by one function: in
     `src/deploy_workflow/owners/cpos.py` (the request's peers file on `HandoffPlan`, line 118
@@ -833,7 +902,7 @@ brief is written from it under this approval.
 
 ## Order, parallel work and pull requests
 
-1. Approval of this spec and plan pair, on a new card with revision 8's digests. Steps 3's
+1. Approval of this spec and plan pair, on a new card with revision 9's digests. Steps 3's
    PR-0b, 5 and 6 below are deferred (D83) and are not part of the approval.
 2. S0's first sitting is done. S1's field-check script and S2's probe are written and
    reviewed, then run on the work PC (S1 beside S2). S0's second sitting follows S1, with
@@ -936,23 +1005,37 @@ its review, and `/code-review` adds no round. (PR-0b: deferred, D83.)
 
 For the approved parts only (D83).
 
-- **Time:** the ceiling and the backstop are not changed by this revision. The coordinator's
-  brief for revision 8 gives the ceiling as 10 working days; revision 7's text gave "about 9"
-  against a 10-day estimate. The card states the figure the owner approved. The backstop is
+- **Time:** the ceiling and the backstop are not changed by this revision. The ceiling is 10
+  working days, approved on the 2026-12-03 card (as the coordinator states it). The backstop is
   23 December 2026, 18:00 GMT: at whichever comes first the coordinator stops dispatching and
   reports. Waiting for the owner is not counted (answers, the two spike runs on the work PC,
   the workbook's columns, PR #346, merges). One attempt runs for at most three hours.
 
   | Part | Working days |
   | :--- | ---: |
-  | S0's second sitting and its freeze, the S1 script and the S2 probe and their runs, F0a | 1.5 |
-  | P2 and P3 with their reviews | 2.0 |
-  | P4, then P5 (P5a, then P5b) | 2.75 |
+  | S0's second sitting and its freeze, the S1 script and the S2 probe and their runs, F0a | 1.75 |
+  | P2 and P3 with their reviews | 2.5 |
+  | P4, then P5 (P5a, then P5b) | 3.25 |
   | PR-1 finish, with the Codex code inspection and the first write on the work PC | 1.25 |
   | Allowance for fix rounds | 0.5 |
-  | Total | 8 |
+  | Total | 9.25 |
 
-  Timed again at revision 8, from revision 7's figures for the same parts:
+  Timed again at revision 9, from revision 8's figures:
+
+  - **S0, the probes, F0a: 1.75, from 1.5.** The freeze gains item (g); the S1 script gains a
+    column and the per-code count; F0a gains one web key and about ten cases (+0.25). The
+    owner's step 6 on the work PC is waiting, not counted.
+  - **P2 and P3: 2.5, from 2.0.** P2 gains the peer-money path and the encoding (+0.25). P3
+    gains the placement mode with its two interleavings and the provenance field (+0.25).
+  - **P4, then P5: 3.25, from 2.75.** P4 gains the Evidence renderer and its key (+0.25). P5b
+    gains the mode rule and its case three ways (+0.25).
+  - **PR-1 finish: 1.25, unchanged. Fix rounds: 0.5, unchanged.** No reviewer was added.
+
+  The parts sum to 9.25 working days: inside the 10-day ceiling by 0.75, and inside the
+  backstop. The figure was not fitted to the ceiling. The margin is less than one more
+  revision of this size would use.
+
+  Revision 8's timing (history), from revision 7's figures for the same parts:
 
   - **S0, the probes, F0a: 1.5, from 1.75.** The S1 script reads one saved file and has no
     request to pin; S0's second sitting is a rewrite of the ruling and four notes, which
@@ -967,8 +1050,7 @@ For the approved parts only (D83).
     first live fetch.
   - **Fix rounds: 0.5, from 0.75.** No slice has three reviewers now.
 
-  The parts sum to 8 working days, inside the ceiling on either reading of it. The figure was
-  not fitted to the ceiling. The backstop date leaves 14 working days after 3 December.
+  Revision 8's parts summed to 8 working days. The backstop date leaves 14 working days after 3 December.
 
 - **Workers:** at most three at once, of which at most two are builders. A Codex attempt
   counts as one of the three.
@@ -1081,8 +1163,26 @@ coordinator's choice when it writes the S2 brief; this revision does not change 
 - Revision 8: the reader's other consumers (Coverage, Market settings, the OpenFIGI check)
   with rows that carry twelve more cells; whether any open PR touches `rv_book.py`.
 - Revision 8: the day figures are estimates. The 8-day total was not fitted to the ceiling.
-  Which ceiling figure the owner approved (9 or 10) was not established by the drafting
-  agent.
+- Revision 9: the day figures are estimates, each addition a quarter-day by judgement. The
+  10-day ceiling and its approval on the 2026-12-03 card are the coordinator's statement; the
+  card was not read.
+- Revision 9: D95, D96 and D97 reached the drafting agent as the coordinator's messages
+  quoting the owner. The Bloomberg licence was not read.
+- Revision 9: read at the run branch's head, not run: `run_start/submissions.py` lines 560 to
+  640, `rv_book.py` lines 240 to 320, `EvidenceSources.tsx` lines 335 to 365 and 495 to 530.
+  Not read: `workbook.percent_text`; how a key can hold a writer between the check and the
+  placement without a production test switch; `publishedReport.ts` and the other readers of
+  the source row; whether another open PR touches `EvidenceSources.tsx`, `publishedReport.ts`
+  or `api.ts`; where peer-source validation rejects a peer today.
+- Revision 9: no tolerance is ruled for S1's step 6 (how close the independent value must be
+  for a pass). The owner's comparison and its method are recorded; the coordinator rules if
+  the result is in doubt.
+- Revision 9: whether the three-rule encoding covers every character a workbook cell can
+  hold (a carriage return, other control characters). S0 reads it (item (g)).
+- Revision 9: that reserved-name validation in every mode includes the second-file and the
+  issuer and as-of refusals, not only the parse; the disposition names the parse. This
+  revision keeps all four, as revision 8 had them.
+- Revision 9: this revision was not reviewed across vendors.
 - Revision 8: whether the work PC has this repository and `uv` set up so the S1 script can
   run there, and how long the owner needs to add the columns to the copy.
 - Revision 8: this revision was not reviewed across vendors, and `/advisor` did not run on
