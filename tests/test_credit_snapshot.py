@@ -2645,24 +2645,22 @@ def test_saved_pro_forma_figures_keep_their_date_and_exact_sources_basis():
         for r in book["Sources"].values
         if r[0] == "Model" and r[5] == "PF LTM" and r[2] == "copied"
     }
+    lines = set()
     for key, label, expected in (
         (("Cash flow", "Cash interest"), "Pro forma interest", 70),
         (("As reported", "Pro forma interest cover"), "Pro forma interest cover", 5.02),
     ):
         cell = model[key]
+        line = pro_forma_cells(snapshot, label)["Value"].line
         assert book["Model"][cell[1]].value == expected
-        assert (cell[6], cell[7], cell[8]) == (
-            "CP-1",
-            "Pro forma interest and cover",
-            pro_forma_cells(snapshot, label)["Value"].line,
-        )
-        [trace] = [
-            r
-            for r in book["Sources"].values
-            if (r[0], r[3], r[4], r[5])
-            == ("Sources", "Capital structure totals", label, "Row basis")
-        ]
-        assert (trace[6], trace[7], trace[9]) == ("CP-1", "Pro forma interest and cover", basis)
+        assert (cell[6], cell[7], cell[8]) == ("CP-1", "Pro forma interest and cover", line)
+        lines.add(line)
+    # the qualification the table wrote about the figures ("refinancing close only") is a
+    # limitation: it must survive on Sources, exactly as written, on the line it came from (the
+    # Snapshot block that carried it is gone; which Sources block holds it is not ruled)
+    kept = [r for r in book["Sources"].values if r[0] == "Sources" and r[9] == basis]
+    assert kept and {r[8] for r in kept} == lines
+    assert all((r[6], r[7]) == ("CP-1", "Pro forma interest and cover") for r in kept)
 
 
 @pytest.mark.parametrize("reverse", [False, True])

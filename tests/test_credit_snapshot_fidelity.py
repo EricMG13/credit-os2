@@ -50,6 +50,7 @@ pytestmark = pytest.mark.slow
 READER_SHEETS = ("Snapshot", "Model", "Inputs", "Matrix")
 KINDS = ("copied", "gap", "computed", "entered at run start")
 SOURCE_KINDS = (*KINDS, "analyst", "label", "formula", "rule")
+PLACEHOLDER_WORDS = ("FIGI", "bps", "px", "score", "date", "name", "S&P", "Fitch")
 MODEL_REFERENCE = re.compile(r"=(?:Model|'Model')!\$([A-Z]+)\$([1-9][0-9]*)")
 WORDS = {
     "breached": "breached",
@@ -1364,6 +1365,10 @@ def test_every_expected_entry_is_written_with_its_kind_and_value(built, tmp_path
                 # a mirror of a gap or of a shared Model cell has no handoff line of its own
                 assert (origin["Module"], int(origin["Line"])) == (entry["module"], entry["line"])
                 assert origin["Section"] == entry.get("section", origin["Section"]), entry
+        elif entry["kind"] == "analyst":
+            # CS-R11: a blank analyst cell no formula reads shows its placeholder word; which cell
+            # shows which word is pinned in test_credit_snapshot_look.py (PLACEHOLDER_AT)
+            assert cell.value in (None, "", *PLACEHOLDER_WORDS), entry
         else:
             text = cs.shown(cell.value, cell.number_format)
             assert cs.same_figure(text, entry["value"]), entry
@@ -1385,6 +1390,12 @@ def test_nothing_unexpected_is_written(built, tmp_path):
         }
         assert opened.text_of(equity_unit) == "Net debt reporting unit unavailable"
         wanted.add(key_of(equity_unit))
+    # CS-R12: with fewer than two qualifying columns the chart block shows one gap line (its text
+    # is not ruled; test_credit_snapshot_layout.py pins that it is the only one)
+    layout = json.loads((cs.FIXTURES / "expected_layout.json").read_text(encoding="utf-8"))
+    chart = layout["snapshot"]["chart"]
+    if chart["expected"].get(built.case.name, "absent") is None:
+        wanted.add(("Snapshot", chart["gap_line_block"], "Gap", "Text", "gap"))
     for row in opened.on_sheets():
         if row["Sheet"] == "Model":
             continue  # Section 7 adds independently checked lines beyond this Snapshot answer key.
@@ -1429,7 +1440,9 @@ def test_basis_lines_stay_on_sources_beside_their_paragraph(built, tmp_path):
 def test_computed_cells_equal_recommendation_on_the_same_inputs(built, tmp_path):
     opened = open_workbook(built, tmp_path)
     expected = opened.expected
-    computed = [e for e in expected["entries"] if e["kind"] == "computed"]
+    computed = [
+        e for e in expected["entries"] if e["kind"] == "computed" and not gather_only(expected, e)
+    ]
     assert all(cs.same_figure(opened.text_of(e), e["value"]) for e in computed)
     text = opened.built.handoff_text.get("CP-2")
     credit = {e["value"] for e in computed if e["block"] == "Credit Score"}

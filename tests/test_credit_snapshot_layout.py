@@ -381,7 +381,11 @@ def instrument_rows(name: str) -> list[str]:
     expected = cs.expected_cells(case)
     seen: list[str] = []
     for e in expected["entries"]:
-        if (e["sheet"], e["block"]) == ("Snapshot", "Capital structure") and e["row"] not in seen:
+        # an instrument is a row with an `Instrument` cell; the fixed Total debt row's two `–`
+        # multiples are keyed under the same block but name no instrument
+        is_instrument = e["column"] == "Instrument"
+        in_block = (e["sheet"], e["block"]) == ("Snapshot", "Capital structure")
+        if in_block and is_instrument and e["row"] not in seen:
             seen.append(e["row"])
     return seen
 
@@ -847,12 +851,24 @@ def test_no_snapshot_cell_is_computed_beyond_what_gather_computes_today(opened):
     assert {b for b, _, _ in found - tile_line} <= {"Header", "EBITDA bridge"}, opened.name
     found -= tile_line
     if opened.name in cs.CASES:
+        key = cs.expected_cells(ALL_CASES[opened.name])
+        undrawn = key.get("gather_only", [])  # gathered, not drawn (CS-R10): no cell to find
+
+        def drawn(e) -> bool:
+            return not any(
+                u["block"] == e["block"]
+                and (not u.get("rows") or e["row"] in u["rows"])
+                and (u.get("columns") is None or e["column"] in u["columns"])
+                for u in undrawn
+            )
+
         expected = {
             (e["block"], e["row"], e["column"])
-            for e in cs.expected_cells(ALL_CASES[opened.name])["entries"]
-            if e["sheet"] == "Snapshot" and e["kind"] == "computed"
+            for e in key["entries"]
+            if e["sheet"] == "Snapshot" and e["kind"] == "computed" and drawn(e)
         }
-        assert found == expected, opened.name
+        # the tile line is keyed (writer_only) and read by its own test; compare the rest
+        assert found == expected - tile_line, opened.name
 
 
 # --- RC41: growth declines in red, on the Snapshot side and on Inputs ----------------------------

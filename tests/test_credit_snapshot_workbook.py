@@ -1305,7 +1305,12 @@ def test_every_number_has_the_format_the_number_rule_chose_and_never_general(boo
             continue
         seen += 1
         expected = figure.number_format
-        if row["Block"] == "Financials":
+        if row["Block"] == "Financials" or (row["Sheet"], row["Block"]) == (
+            "Snapshot",
+            "EBITDA bridge",
+        ):
+            # Styling table (2026-12-03): negatives in brackets by number format; the bridge's
+            # `Other adjustments` -2.0 is one (test_credit_snapshot_layout.py)
             expected = f"{expected};({expected})"
         if row["Sheet"] == "Model" and row["Block"] in BRACKETED_MODEL_BLOCKS:
             # the template sections and As reported bracket their negatives (plan row C4, RC7); a
@@ -1319,8 +1324,10 @@ def test_every_number_has_the_format_the_number_rule_chose_and_never_general(boo
 
 def test_only_financials_uses_the_bracket_format(book):
     for row in sources(book):
-        brackets = row["Block"] == "Financials" or (
-            row["Sheet"] == "Model" and row["Block"] in BRACKETED_MODEL_BLOCKS
+        brackets = (
+            row["Block"] == "Financials"
+            or (row["Sheet"], row["Block"]) == ("Snapshot", "EBITDA bridge")
+            or (row["Sheet"] == "Model" and row["Block"] in BRACKETED_MODEL_BLOCKS)
         )
         if row["Sheet"] in READER_SHEETS and not brackets:
             cell = book[row["Sheet"]][row["Cell"]]
@@ -1514,7 +1521,7 @@ def test_a_table_wider_than_its_card_is_cut_into_slices_and_loses_nothing(full):
     ]
     assert len(rows) == 60
     assert len({r["Cell"] for r in rows}) == 60
-    assert book["Snapshot"].max_column <= 17
+    assert book["Snapshot"].max_column <= 48  # CS-R1: the grid is 48 columns; no slice widens it
     one = cell_of(book, block="Financials", row="Widget sales", column="P30", sheet="Model")
     assert (one.value, one.number_format) == (1.5, "0.0;(0.0)")
 
@@ -1752,6 +1759,8 @@ def test_put_returns_the_address_of_the_cell_it_wrote(full):
 
 # --- Module codes in copied text (PM-2) -----------------------------------------------------------
 
+# CP-2 line 56, a Strength mechanism the Snapshot draws (the trigger `Why It Matters` is not drawn)
+COVER = "No customer is above 5% of sales, so a single loss cannot break cover"
 CODE_EDITS = {
     "CP-1A": (
         "| Refinancing of the 2027 term loan | Proposed | Extends the maturity wall to 2031. |",
@@ -1761,8 +1770,8 @@ CODE_EDITS = {
         ),
     ),
     "CP-2": (
-        "| Signals a debt-funded step up in borrowing. |",
-        ("| Signals a debt-funded step up in borrowing; CP-2A restates it. |"),
+        f"| {COVER}. |",
+        f"| {COVER}; CP-2A restates it. |",
     ),
 }
 
@@ -1792,7 +1801,7 @@ def test_a_module_code_in_copied_text_reads_as_the_modules_name_and_sources_keep
     event = CODE_EDITS["CP-1A"][1].split("|")[3].strip()
     driver = CODE_EDITS["CP-2"][1].strip(" |")
     assert event.replace(" (CP-1)", "") in values
-    assert "Signals a debt-funded step up in borrowing; Downside restates it." in values
+    assert f"{COVER}; Downside restates it." in values
     assert not [v for v in values if "CP-" in v]
     written = {r["Handoff text"] for r in sources(shown) if r["Column"] == "As written"}
     assert {event, driver} <= written
@@ -1828,8 +1837,8 @@ def test_a_file_name_or_page_locator_in_copied_text_is_not_drawn_and_sources_kee
 ):
     """Ruling PM-k: the reader sheets show a cell's own words without its source reference, and
     `Source reference: see Sources` when none remain; the exact text is an `As written` row."""
-    old = "| Signals a debt-funded step up in borrowing. |"
-    only = "| Signals a debt-funded step up in borrowing (NBG_annual_2025.pdf, page 60). |"
+    old = f"| {COVER}. |"
+    only = f"| {COVER} (NBG_annual_2025.pdf, page 60). |"
     mixed = "| Leverage is high. See NBG_annual_2025.pdf, page 60. |"
     seen = {}
     for name, new in (("only", only), ("mixed", mixed)):
@@ -1925,9 +1934,9 @@ def test_every_as_written_row_is_the_text_of_the_handoff_line_it_names_and_a_rea
     row is the app's own sentence about a gap, so kind computed with no handoff line."""
     edits = {
         "CP-2": (
-            "| Signals a debt-funded step up in borrowing. |",
+            f"| {COVER}. |",
             (
-                "| Signals a step up in borrowing, as Financial foundation (CP-1) shows "
+                "| A single loss cannot break cover, as Financial foundation (CP-1) shows "
                 "(NBG.pdf, p. 3). |"
             ),
         ),
