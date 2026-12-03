@@ -1,16 +1,19 @@
 # Desk public peers
 
-Spec revision 9, 3 December 2026. Revision 9 applies Codex's review of revision 8 (DP8-01 to
-DP8-07, listed below) and records owner decisions D95, D96 and D97. Revision 8 recorded two owner decisions of 2026-12-03: D88
+Spec revision 10, 3 December 2026. Revision 10 applies Codex's review of revision 9 (DP9-01
+and DP9-02, listed below) and changes nothing else. Revision 9 applied Codex's review of revision 8 (DP8-01 to
+DP8-07, listed below) and recorded owner decisions D95, D96 and D97. Revision 8 recorded two owner decisions of 2026-12-03: D88
 (Bloomberg replaces Yahoo Finance as the source of the peer figures; it supersedes D-05 and
 D-09) and PL-9 (PR #346, host mode, lands on `main` first). Earlier revisions: 2 recorded
 D-03 to D-08 as recommended; 3 the owner's acceptance of C-SEARCH-PRIVATE; 4 the `/advisor`
 findings; 5, 6 and 7 the three cross-vendor reviews (Codex, xloop rounds 1 to 3) and owner
 decision D83 (the split). Written by `mx-architect` (Fable 5.2) from the coordinator's brief
 (`.superpowers/sdd/desk-peers/brief-architect-rev8.md`; revision 9 from the coordinator's
-dispositions, `.superpowers/sdd/desk-peers/xloop-rev8-dispositions.md`). Base: `origin/main`
+dispositions, `.superpowers/sdd/desk-peers/xloop-rev8-dispositions.md`; revision 10 from
+`.superpowers/sdd/desk-peers/brief-architect-rev10.md` and
+`.superpowers/sdd/desk-peers/xloop-rev9-dispositions.md`). Base: `origin/main`
 `86ac2e524`. Plan:
-`docs/superpowers/plans/2026-12-03-desk-public-peers.md` (revision 9). No code, test, ruling or
+`docs/superpowers/plans/2026-12-03-desk-public-peers.md` (revision 10). No code, test, ruling or
 record was changed in writing it. The ruling is plan step S0; its first sitting is committed
 (`59417cdf5`, written for Yahoo) and its second sitting rewrites it for this revision.
 
@@ -33,6 +36,15 @@ Owner decision D83 (2026-12-03, chat, as quoted to the drafting agent by the coo
 - **Until the follow-on plan lands,** Research keeps the search it has today, unchanged. A
   figure the RV book does not hold stays a worded gap for every peer, US or not, and Peer
   benchmark states it.
+
+What revision 10 changed, by Codex finding (review of revision 9, the second round on the
+design D88 brought; record:
+`~/.agents/xloop-runs/desk-peers-rev9-r2-codex/claudex-zfwsg4_i/result.json`, verdict REVISE;
+both findings accepted by the coordinator,
+`.superpowers/sdd/desk-peers/xloop-rev9-dispositions.md`):
+
+- **DP9-01** (High). C2: the currency override passes for a market field only on a row that can tell an honoured override from an ignored one, within the ruled 0.5% relative tolerance (plan S1, step 6).
+- **DP9-02** (Medium). C2 and example 12: Evidence builds the book's provenance only from bytes verified against the source row's pinned hash; otherwise the field is absent and the source issue is reported. Example 12 gains a replacement file.
 
 What revision 9 changed, by Codex finding (review of revision 8, the first round on the design
 D88 brought; record: the one `result.json` under
@@ -583,7 +595,13 @@ written (C-11).
     each field then answers, is S1's to establish. S1 checks each of the two fields on its
     own, on a row whose quote currency is not the requested one, against a value independently
     identified in the requested currency on the work PC; a difference from the plain field
-    proves nothing about the currency. Until it is established for a field, that
+    proves nothing about the currency. The tolerance is 0.5% relative (coordinator's ruling,
+    2026-12-03): `x` is inside the band around the independent value `V` when
+    `|x - V| <= 0.005 * |V|`. A row decides only if its cells are nonzero and its plain
+    (unconverted) value lies outside the band around `V`, so that an ignored override could
+    not pass; on such a row the field passes only if the overridden value lies inside the
+    band. A row that cannot decide is passed over for another; a field with no deciding row
+    is not established. Until it is established for a field, that
     measure is a standing gap in this build and the file says so.
   - Peer Market Date is the weakest proposal of the twelve: the field that dates a current
     market capitalisation is not known to the drafting agent. Without a proven market date
@@ -722,6 +740,15 @@ written (C-11).
   `kind` to the written-from-answers view (`EvidenceSources.tsx`, lines 510 to 516), which
   needs a fetch time and answers a book read does not have. Evidence draws the field for a
   used and for an unused source (example 12).
+  - **Only from the pinned bytes.** The field is built from the run's stored bytes for that
+    source only after they are verified against the hash the workflow pins for the source
+    row: the bytes are read once, and the buffer that was hashed is the buffer that is
+    parsed. If the bytes are absent, cannot be read, or hash to anything else, or the pin
+    holds no hash, the row carries no book-provenance field and Evidence reports the source
+    issue in words, naming the file by its name in the run. A sheet row, a column header or
+    an attribution text is never shown under a hash it was not read from. The publication
+    check that clears a mismatched source's download link and sets its warning
+    (`react_frontend/sources.py`, `verified`) is unchanged and does not stand in for this.
 - **The write is one local step.** Selection, the figure rows and the file's bytes are worked
   out from the stored rows the port returns, and the file is placed. Nothing waits on a
   network, so revision 7's rules for a fetch in flight are gone. Two remain:
@@ -1331,6 +1358,14 @@ Business Description is the three-part text `Towers | fibre \ masts`, a line bre
     any of this. The published page's component test asserts these lines for the file as a
     used source and as an unused one, beside an existing fetched-source row that still draws
     as it does today.
+    - The replacement (backend key). The run pins the example 4 file's hash. Its stored
+      bytes are then swapped for a second complete, valid peers file for the same issuer and
+      as-of date whose sheet rows and column headers all differ from the example 4 file's.
+      Evidence built again gives the source row with the original name and hash, no
+      book-provenance field, none of the replacement's sheet rows, headers or texts anywhere
+      in the payload, and one source issue saying the stored bytes do not match the recorded
+      hash. With the stored bytes removed instead: the same row, no field, and one issue
+      saying the file could not be read. Neither issue holds a server path.
 
 Proof scope: no paid run. Examples use synthetic data and are labelled with that scope. No
 Bloomberg value, live SEC answer or live search is part of acceptance. Three owner-watched
@@ -1486,8 +1521,19 @@ book is read as an input, and no workbook is generated.
 - Revision 9: how the stored book and the reader hold a carriage return or another control
   character in a cell, and so whether the three-rule encoding is enough for every cell. S0
   reads it before it freezes the encoding.
-- Revision 9: how close "an independently identified value" must be to the override's answer
-  for S1 to record a pass (plan S1). No tolerance is ruled.
+- Revision 9, amended at revision 10: how close "an independently identified value" must be
+  to the override's answer is ruled, 0.5% relative (coordinator, 2026-12-03; it reached the
+  drafting agent through the brief and the dispositions file, and no ruling file was read).
+  Whether the copy holds a deciding row for each market field is known only when S1 runs.
+- Revision 10: the accuracy of the independent value (the time of the FX rate, the scale
+  read) is the owner's on the work PC and nothing here checks it.
+- Revision 10: read at the run branch's head, not run: `credit_os/evidence.py` lines 338 to
+  440, `react_frontend/sources.py` lines 94 to 121 and 346 to 392. Which stored copy of a
+  source Evidence is to hash (`inputs/<digest>` or the drop folder), and whether the two can
+  differ, was not read; plan P3 reads it first.
+- Revision 10: no web key asserts that a row without the field draws nothing; the field was
+  already optional and the renderer's contract is unchanged.
+- Revision 10: this revision was not reviewed across vendors.
 - Revision 9: this revision was not reviewed across vendors.
 - Revision 8: D88 and PL-9 reached the drafting agent through the coordinator's brief, not
   from the owner directly; so did the wording of Yahoo's terms in D88's reason.

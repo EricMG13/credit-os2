@@ -1,9 +1,9 @@
 # Desk public peers: delivery plan
 
-Revision 9 · 3 December 2026 · for
-[`../specs/2026-12-03-desk-public-peers.md`](../specs/2026-12-03-desk-public-peers.md) revision 9
-(Codex's review of revision 8, DP8-01 to DP8-07, and owner decisions D95, D96 and D97, applied
-below; owner decisions D88, Bloomberg replaces Yahoo, and PL-9, PR #346 first, recorded below;
+Revision 10 · 3 December 2026 · for
+[`../specs/2026-12-03-desk-public-peers.md`](../specs/2026-12-03-desk-public-peers.md) revision 10
+(Codex's review of revision 9, DP9-01 and DP9-02, applied below; Codex's review of revision 8,
+DP8-01 to DP8-07, and owner decisions D95, D96 and D97, applied at revision 9; owner decisions D88, Bloomberg replaces Yahoo, and PL-9, PR #346 first, recorded below;
 D-03 to D-08 as recommended, D-05 superseded by D88; D83, the split) ·
 base `origin/main` `86ac2e524f2078c5643a04c37d3626f93246be3c` · run name `desk-peers`. Written by
 `mx-architect` (Fable 5.2). No code, test, ruling or record was changed in writing it.
@@ -30,6 +30,17 @@ Owner decisions (2026-12-03, chat, as quoted to the drafting agent by the coordi
   worker is dispatched on them.
 - **Until the follow-on plan lands,** Research keeps the search it has today, unchanged, and
   a figure the RV book does not hold stays a worded gap for every peer, US or not.
+
+What revision 10 changed, by Codex finding (review of revision 9, round 2 of 3 on the design
+D88 brought; record:
+`~/.agents/xloop-runs/desk-peers-rev9-r2-codex/claudex-zfwsg4_i/result.json`, verdict REVISE,
+`gpt-6.2-astra` at medium effort; DP8-02 to DP8-07 closed by that review; the coordinator's
+dispositions, both accepted, are in `.superpowers/sdd/desk-peers/xloop-rev9-dispositions.md`).
+No owner decision was reopened and nothing else changed:
+
+- **DP9-01** (High). S1 step 6 uses the coordinator's 0.5% relative tolerance (ruled 2026-12-03) and, for each market field, a nonzero row whose unconverted value lies outside that band around the independently verified value; pass only if the overridden cell lies inside it. "No tolerance is ruled" is withdrawn.
+- **DP9-02** (Medium; `credit_os/evidence.py` line 426 and `react_frontend/sources.py` lines 353 to 392, read). P3: Evidence builds the book-provenance field only from bytes verified against the source row's workflow pin, hashing and parsing one buffer; missing or different bytes omit the field and report the source issue. The write key's example 12 gains a replacement file. P4 is unchanged.
+- **Day table.** Unchanged at 9.25 working days; the reason is under "Ceiling proposed for approval".
 
 What revision 9 changed, by Codex finding (review of revision 8, round 1 of 3 on the design
 D88 brought; record: the one `result.json` under
@@ -204,9 +215,12 @@ coordinator's rulings on them are in `.superpowers/sdd/desk-peers/`):
     attempt is recorded in the ledger;
   - each code PR gets a cross-vendor code inspection before the `mx-architect` pre-merge review,
     not instead of it. Codex inspects, because Claude builds;
-  - **status at revision 9.** Codex reviewed revision 8 (round 1 of 3 on the new design;
-    verdict REVISE; DP8-01 to DP8-07, all applied here). Revision 9 itself has not been
-    reviewed by Codex; whether it takes round 2 before the card is the coordinator's call.
+  - **status at revision 10.** Codex reviewed revision 9 (round 2 of 3 on the new design;
+    verdict REVISE; DP9-01 and DP9-02, both applied here; DP8-02 to DP8-07 closed). Revision
+    10 itself has not been reviewed by Codex; one round remains, and whether it is used
+    before the card is the coordinator's call.
+  - **status at revision 9 (history).** Codex reviewed revision 8 (round 1 of 3 on the new
+    design; verdict REVISE; DP8-01 to DP8-07, all applied at revision 9).
   - **status at revision 8 (history).** The plan review used its three rounds on revisions 4 to 6
     (round 3's record:
     `~/.agents/xloop-runs/desk-peers-plan-r3-codex/claudex-4_z9_gdm/result.json`, verdict
@@ -389,6 +403,11 @@ Builder gates before returning:
     field on the source row (its name and members, backend payload and web type); the rows
     of example 8's `user_comps` case; and example 12's lines for a used and an unused
     source.
+  - (h) what revision 10 adds: example 12's replacement file, a second complete peers file
+    for the same issuer and as-of date whose sheet rows and column headers all differ from
+    the example 4 file's, with its bytes and its hash; and the words of the two source
+    issues Evidence reports (bytes absent; bytes that do not match the recorded hash), which
+    name the file by its name in the run and no server path.
   If S1 changed a field, the unit or a standing gap, the freeze restates the rows of the
   spec's example 4 that move, and says so at the top of `f0a-frozen.md`.
   The ruling names the fixture's path and SHA-256 in words. It does not link to the gitignored
@@ -425,13 +444,27 @@ Builder gates before returning:
      and save.
   5. On the terminal, read the definition, scale and currency of each of the twelve fields
      and tell the coordinator, who records them in the findings.
-  6. The market check, once for Peer Market Cap and once for Peer Enterprise Value. On a row
-     whose quote currency is not its Peer Currency, identify the field's value in the Peer
-     Currency independently on the work PC (for example the plain column times the FX rate
-     the terminal shows, or the terminal's own display in that currency) and compare it with
-     the overridden cell. Each field is recorded on its own as pass or standing gap, with the
-     method used. A field with no such row, or not compared, is a standing gap. Only that
-     word and the counts leave the work PC.
+  6. The market check, once for Peer Market Cap and once for Peer Enterprise Value. The
+     tolerance is 0.5% relative (coordinator's ruling, 2026-12-03, disposition of DP8-01):
+     a value `x` is inside the band around `V` when `|x - V| <= 0.005 * |V|`.
+     - Take a row whose quote currency is not its Peer Currency and whose plain cell and
+       overridden cell for the field are both nonzero values.
+     - Identify the field's value in the Peer Currency independently on the work PC, in the
+       scale the overridden cell uses (for example the plain column times the FX rate the
+       terminal shows, or the terminal's own display in that currency). That is `V`. It is
+       never taken from the overridden cell.
+     - The row can decide only if the plain (unconverted, quote-currency) cell lies outside
+       the band around `V`. If it lies inside, an ignored override would also pass, so the
+       row decides nothing: take another row. Rows where `V` cannot be identified decide
+       nothing either.
+     - On a row that can decide, the field passes only if the overridden cell lies inside
+       the band around `V`. An overridden cell outside the band on such a row is a standing
+       gap for the field; a later row does not turn it into a pass.
+     - If no row of the copy can decide for a field, or the field was not compared, the
+       field is a standing gap.
+     Each field is recorded on its own. What leaves the work PC, per field: pass or standing
+     gap, the name of the method used, how many rows were tried and how many could decide.
+     No value, rate, name or ticker leaves it.
 - **The script,** given the copy's path, reads the saved values through the repository's own
   workbook reader (as `rv_book._workbook_rows` does, cached values) and prints counts only:
   - for each of the fifteen headers: whether it was found on each tab's issuer table, and
@@ -577,7 +610,7 @@ Builder gates before returning:
 | | | `tests/test_rv_book_peer_columns_answer_key.py` | 4a (the reader: values, blanks, tokens, dates; a tab without the columns; a repeated header; the percent-styled money cell stored `0.25`, beside an existing percentage column read as today) | P2 |
 | | | `tests/test_public_peers_selection_answer_key.py` | 1, 2, 3, with example 1's two-tab and ` Equity` cases and example 2's two stale cases | P2 |
 | | | `tests/test_public_peers_layout_answer_key.py` | 4 (the file parses to its rows and renders back to its bytes; Alder's description with a pipe, a backslash and a line break: the exact encoded cell and the original text recovered); 7c's file with one cell cut does not parse | P2 |
-| | | `tests/test_public_peers_write_answer_key.py` | 4 with its rows-disagree, currency, stale-tab, no-column, network-refused, encoding and percent-style cases; 5; 12 (the backend's book-provenance field, for a used and an unused source) | P3 |
+| | | `tests/test_public_peers_write_answer_key.py` | 4 with its rows-disagree, currency, stale-tab, no-column, network-refused, encoding and percent-style cases; 5; 12 (the backend's book-provenance field, for a used and an unused source; with the run's stored bytes swapped for the replacement file, no field, none of the replacement's row references anywhere under the original hash, and the source issue reported; the same with the bytes removed) | P3 |
 | | | `tests/test_public_peers_draft_answer_key.py` | 6, first and second bullets (the two refusals); 6b (review, write, Submit; the refused second write; a name already taken; a name taken between the check and the placement; two writes for different as-of dates interleaved; a different-date carry between the check and the placement, each asserting the refusal and the exact surviving bytes); 7c at the review | P3 |
 | | | `web/src/pages/connected/start/PublicPeers.answerKey.test.tsx` | journey 1's labels, default, carried value, stale line and counts | P4 |
 | | | `web/src/pages/connected/report/EvidenceSources.bookProvenance.answerKey.test.tsx` | 12 on the published page: the file as a used and as an unused source, beside an existing fetched-source row | P4 |
@@ -659,7 +692,20 @@ P5b do not edit them.
   - new `proof/public_peers.py` (PL-8);
   - `src/deploy_workflow/credit_os/evidence.py` (the book's provenance under the peers file,
     read from the file by the one parser and carried on the source row as its own optional
-    field, not as `origin`, for a used and an unused source; example 12's backend payload);
+    field, not as `origin`, for a used and an unused source; example 12's backend payload).
+    The field is built only from verified bytes (DP9-02): the run's stored bytes for that
+    source are read once into one buffer, the buffer's SHA-256 is compared with the hash
+    `workflow.json` pins for the source row, and only if they are equal is that same buffer
+    parsed. The file is not opened a second time between the hash and the parse. Bytes that
+    are absent, unreadable or of another hash, and a pin that holds no hash, give a source
+    row with no book-provenance field and one line in Evidence's `issues`, in the words S0
+    froze (item (h)), naming the file by its name in the run and no server path; the row's
+    other members are as today. Verified bytes that do not parse give the same: no field
+    and a reported issue. No exception is swallowed without its issue line. P3's brief names
+    where the run holds those bytes (publication reads `<folder>/inputs/<digest>`,
+    `react_frontend/sources.py` `_source`, line 95; `fetched_origins` checks the drop
+    folder); P3 reads which copy Evidence is to use before it edits and reports if the two
+    disagree. `react_frontend/sources.py` is not owned and not changed;
   - new `tests/test_run_start_public_peers.py`; additions to `tests/test_run_start_service.py`,
     `tests/test_run_start_submissions.py`, `tests/test_market_desk.py`, and Evidence's
     existing test file, which the brief names.
@@ -902,7 +948,7 @@ brief is written from it under this approval.
 
 ## Order, parallel work and pull requests
 
-1. Approval of this spec and plan pair, on a new card with revision 9's digests. Steps 3's
+1. Approval of this spec and plan pair, on a new card with revision 10's digests. Steps 3's
    PR-0b, 5 and 6 below are deferred (D83) and are not part of the approval.
 2. S0's first sitting is done. S1's field-check script and S2's probe are written and
    reviewed, then run on the work PC (S1 beside S2). S0's second sitting follows S1, with
@@ -1019,6 +1065,12 @@ For the approved parts only (D83).
   | PR-1 finish, with the Codex code inspection and the first write on the work PC | 1.25 |
   | Allowance for fix rounds | 0.5 |
   | Total | 9.25 |
+
+  Revision 10 changes no figure. DP9-01 changes the owner's step 6 on the work PC, which is
+  waiting and not counted; the S1 script is as revision 9 had it. DP9-02 adds one hash
+  comparison to P3's Evidence change and two cases to one F0a key, taken inside the quarter
+  days revision 9 already added to P3 and to F0a for the provenance field. That is a
+  judgement, not a measurement; the margin stays 0.75.
 
   Timed again at revision 9, from revision 8's figures:
 
@@ -1174,9 +1226,27 @@ coordinator's choice when it writes the S2 brief; this revision does not change 
   placement without a production test switch; `publishedReport.ts` and the other readers of
   the source row; whether another open PR touches `EvidenceSources.tsx`, `publishedReport.ts`
   or `api.ts`; where peer-source validation rejects a peer today.
-- Revision 9: no tolerance is ruled for S1's step 6 (how close the independent value must be
-  for a pass). The owner's comparison and its method are recorded; the coordinator rules if
-  the result is in doubt.
+- Revision 9, amended at revision 10: S1's step 6 has a ruled tolerance, 0.5% relative
+  (coordinator, 2026-12-03). The ruling reached the drafting agent through the brief and the
+  dispositions file; no ruling file was read. Whether the copy holds a row that can decide
+  for each market field is not known until S1 runs; a field with none is a standing gap.
+- Revision 10: the independent value's accuracy is the owner's on the work PC. A terminal FX
+  rate taken at another time than the market fields' own, or a scale read wrongly, can put a
+  true answer outside 0.5% (a false standing gap) and is not checked by anything here.
+- Revision 10: read at the run branch's head, not run: `credit_os/evidence.py` lines 338 to
+  440 and `react_frontend/sources.py` lines 94 to 121 and 346 to 392. Not read: which stored
+  copy of a source (`inputs/<digest>` or the drop folder) Evidence should hash, whether the
+  two can differ, and how `EvidenceReads` would hand the builder those bytes; P3 reads this
+  first. Evidence's existing test file was not read.
+- Revision 10: the brief cites `src/credit_os/evidence.py` and
+  `src/deploy_workflow/react_frontend/sources.py`; the files are
+  `src/deploy_workflow/credit_os/evidence.py` and `react_frontend/sources.py` at the
+  repository root. The plan uses the paths that exist.
+- Revision 10: that the unchanged P4 renderer draws nothing for a row without the field
+  rests on the field being optional in revision 9's contract; no web key case was added for
+  it (the brief keeps P4 unchanged).
+- Revision 10: the day total was not re-measured. This revision was not reviewed across
+  vendors.
 - Revision 9: whether the three-rule encoding covers every character a workbook cell can
   hold (a carriage return, other control characters). S0 reads it (item (g)).
 - Revision 9: that reserved-name validation in every mode includes the second-file and the
