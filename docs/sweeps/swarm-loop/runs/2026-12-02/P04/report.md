@@ -24,7 +24,7 @@ Baseline reds: none.
 
 ## Kinds
 
-(filled per kind below)
+The three kinds ran in order, each on the tree the one before it left: quality ended Blocked (round cap), refactoring ended Blocked (round cap), and optimization ended Clean.
 
 ### Quality — Blocked (round cap)
 
@@ -264,4 +264,87 @@ Ledger lines:
 
 Plain summary: P04's modules are a negligible share of test time, and CP-2G figure arithmetic is already fast. Only the analyst-text guard in CP-8 had real waste, and this sweep had partly added that waste itself. Two small, exactly equivalent changes cut that check by about 70% on long text. Neither changes any outcome, and both carry count-based guard tests.
 
-Not verified: everything after the baseline (the sweep is in progress).
+## Final tree (run once, code at 3c807d87e, records at 8bc00c39d)
+
+| Check | Exit | Result |
+|---|---|---|
+| Section tests: own, importer and `tests/test_sweep_p04_*.py`, `-m "not live and not browser and not slow"` | 0 | 418 passed |
+| `tools/quality_gate.py --checks code --base 930f567` | 0 | 0 findings in 17 changed files, 1,402 lines in scope |
+| `tools/quality_gate.py --checks imports` | 0 | 0 findings |
+| `pytest tests/test_repo_rules.py` | 0 | 33 passed |
+| Fast suite, shard 0 of 6 (known failures deselected) | 0 | 2,627 passed, 1 skipped |
+| Fast suite, shard 1 of 6 | 1 | 2,695 passed, 4 skipped, 1 failed |
+| Fast suite, shard 2 of 6 | 1 | 2,710 passed, 3 skipped, 1 failed |
+| Fast suite, shard 3 of 6 | 0 | 2,630 passed, 2 skipped |
+| Fast suite, shard 4 of 6 | 1 | 2,640 passed, 4 skipped, 1 failed |
+| Fast suite, shard 5 of 6 | 1 | 2,784 passed, 1 failed |
+| `tools/quality_gate.py --checks security` | 0 | 0 findings |
+| `bash tools/gitleaks_tracked.sh` | n/a | not run: the gitleaks binary is not installed in this container |
+| `git diff BASE...HEAD -- docs/reuse .importlinter tests/known-failures.txt pyproject.toml uv.lock web/package-lock.json` | 0 | empty |
+
+The four shard failures are environmental. They are not caused by this section, and they fail the same way on the untouched base, 930f567 (4 failed there too, run in a scratch worktree). None is in `tests/known-failures.txt`.
+
+The tests and causes:
+- `tests/test_http_base.py::test_ipv6_uncompressed_bind_accepts_canonical_host_header` and `::test_ipv6_server_serves_requests_and_keeps_class_address_family_af_inet` fail with `OSError: [Errno 97] Address family not supported by protocol`, because the container has no IPv6.
+- `tests/test_update_library.py::test_remove_folder_handles_symlinks_files_and_propagates_errors` reports "DID NOT RAISE OSError", and `::test_update_library_preserves_prior_refusal_when_staging_cleanup_fails` reports an empty cleanup log. The container runs as root, so permission-denied paths do not fail.
+- This branch touches none of those files or the code they test.
+
+Size, excluding the RUN folder: 17 files, +1,126 / -45 over the whole branch.
+- Per kind: quality 795, refactoring 274 and optimization 120, each at or under the 800 cap.
+- The new lines are mostly `tests/test_sweep_p04_*.py` guard tests.
+
+## Overall
+
+| Kind | Stop state | Valid | New | Fixed |
+|---|---|---|---|---|
+| Quality | Blocked (round cap) | 23 (12 High/Medium) | 23 | 9: Q02, Q17-Q21, Q25, Q28, Q33 |
+| Refactoring | Blocked (round cap) | 4 (F34, F35, F37, F38) | 4 | 3: F34, F35, F37, plus the Q02 residue |
+| Optimization | Clean | 2 (G39, G40); 3 candidates rejected | 2 | 2: G39, G40 |
+
+The register reached its 40-row cap at G40; no later round had a row to add.
+
+Rows left open:
+- Q22-Q24 are Blocked: the quality kind reached its PR size limit.
+- Owner decisions: Q03, Q15, Q27, Q29, F36.
+- Cross-section: Q04, Q05, RX1, RX2, RB1, RB2, and the test-path hotspots in cpos_forecast, cpos_periods and launcher/handoff.
+- Open Lows: Q01, Q06-Q08, Q11, Q14, Q16, Q26, Q30-Q32, F38.
+
+All ledger lines (one per fixed row):
+- Q25 agent=mx-feature fix-rounds=0 gates-first-pass=y
+- Q17 agent=mx-feature fix-rounds=0 gates-first-pass=n
+- Q18 agent=mx-feature fix-rounds=0 gates-first-pass=n
+- Q19 agent=mx-feature fix-rounds=0 gates-first-pass=n
+- Q21 agent=mx-feature fix-rounds=0 gates-first-pass=n
+- Q33 agent=mx-feature fix-rounds=1 gates-first-pass=n
+- Q20 agent=mx-feature fix-rounds=1 gates-first-pass=y
+- Q02 agent=mx-feature fix-rounds=1 gates-first-pass=n
+- Q28 agent=mx-feature fix-rounds=0 gates-first-pass=y
+- Q22 agent=mx-feature fix-rounds=0 gates-first-pass=n/a
+- Q23 agent=mx-feature fix-rounds=0 gates-first-pass=n/a
+- Q24 agent=mx-feature fix-rounds=0 gates-first-pass=n/a
+- Q02-residue agent=mx-feature fix-rounds=0 gates-first-pass=n
+- F34 agent=mx-feature fix-rounds=0 gates-first-pass=n
+- F35 agent=mx-feature fix-rounds=0 gates-first-pass=n
+- F37 agent=mx-feature fix-rounds=0 gates-first-pass=n
+- G39 agent=mx-scaffold fix-rounds=0 gates-first-pass=n
+- G40 agent=mx-scaffold fix-rounds=0 gates-first-pass=n
+
+No row went above 3 fix rounds.
+
+Plain summary: the sweep fixed the real correctness gaps it found in CP-2G, CP-2H and CP-8.
+- The worst were in CP-8's prohibited-conclusion guard, which hidden characters could slip past, and in the CP-2G and CP-2H edge cases listed in the Quality section.
+- It tidied CP-8's structure without changing any output.
+- It cut the cost of CP-8's text guard by about 70%.
+
+Every change carries a test written first. Every figure, unit, period and message keeps its meaning. Two kinds stopped at the round cap with only Low rows still open, and the owner decisions and cross-section items are listed for follow-up.
+
+Not verified:
+- Not run by this section controller: confidence-review, rewrite-tournament, `/sweep` (all three kinds, changed-update), the pre-merge review (mx-architect), `/security-review` and `/code-review`. mx-adversary reviewed every CP-8 trust-boundary fix in their place.
+- No PR was opened (by brief), and no merge was done.
+- gitleaks was not run (binary absent).
+- The fast suite has four environmental failures (no IPv6, running as root). They are reproduced on the base and not proven green elsewhere.
+- No browser or Impeccable check was done: P04 owns no rendered surface, and T7.8 rendering was checked at fact level only.
+- No CP-2H or CP-8 end-to-end latency was measured.
+- All timings come from one shared host.
+- The probe `probes/oc2-isnumeric.probe` holds a loop over the 1,000-iteration bound. It was not executed in full.
+- The owner leases cited in module docstrings are absent from the repo.
