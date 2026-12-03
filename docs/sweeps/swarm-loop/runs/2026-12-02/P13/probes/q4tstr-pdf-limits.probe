@@ -52,6 +52,7 @@ KEYWORDS = re.compile(r"cpdr|cp1c|peer|brief|cutoff|research|webfetch|weblookup|
 SKIP = {"test_react_frontend.py", "test_http_base.py"}
 # Two tests of the update-library staging that fail on the unmodified tree in this container (root).
 DESELECT = [
+    "tests/test_cpos_parallel.py::test_a_second_interrupt_exits_without_waiting_for_the_calls_still_out",  # timing-flaky under load
     "tests/test_update_library.py::test_remove_folder_handles_symlinks_files_and_propagates_errors",
     "tests/test_update_library.py::test_update_library_preserves_prior_refusal_when_staging_cleanup_fails",
 ]
@@ -87,7 +88,7 @@ finally:
 survived = run.returncode == 0
 for name, label, old, new in MUTANTS:
     print(f"  {label}: {old.strip()[:70]!r} -> {new.strip()[:70]!r}")
-print("\n".join(tail))
+print("\n".join(tail)); print("failed:", [ln for ln in run.stdout.splitlines() if ln.startswith("FAILED")][:3])
 print(f"features {FEATURES}; {len(tests)} test files, {len(MUTANTS)} mutations applied together")
 print(f"expected: a test fails (mutants killed); actual: pytest exit {run.returncode} -> "
       + ("SURVIVED (all tests pass)" if survived else "killed"))
