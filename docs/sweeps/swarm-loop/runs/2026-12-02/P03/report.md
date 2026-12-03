@@ -100,20 +100,22 @@ Evidence gaps: `cpdr.check_records` (memoised in `host.py`) and `valuation_basis
 Ledger lines: none (no fix).
 Plain summary: the owned modules spend almost no time or memory in any test or CP-OS path, so there was nothing worth optimising. The one measurable saving is in code only the retired chain reaches.
 
-## Final tree (branch tip `17e706eae`, base `930f567`)
+## Final tree (re-run 2026-12-03 on `68e12305b`; `7cfdced81` adds evidence files only)
+
+The first final-tree run on `17e706eae` (before the cap ruling) gave the same results as below for every check it shares (section tests 1287 passed 1 skipped; 16,039 passed, 14 skipped, the same 4 base failures in the shards).
 
 | Check | Exit | Result |
 |---|---|---|
-| Section tests (4 files, `-m "not live and not browser and not slow"`) | 0 | 1287 passed, 1 skipped (`CPOS_RETAINED_DIRECT_RUN` not set), 166 s |
-| `tests/test_sweep_p03_*.py` (7 files) | 0 | 74 passed |
-| `quality_gate.py --checks code --base 930f567` | 0 | 0 findings, 11 changed files |
-| `quality_gate.py --checks imports` | 0 | 0 findings |
+| Section tests (4 files, `-m "not live and not browser and not slow"`), at `68e12305b` | 0 | 1287 passed, 1 skipped (`CPOS_RETAINED_DIRECT_RUN` not set) |
+| `tests/test_sweep_p03_*.py` (12 files), at `68e12305b` | 0 | 88 passed |
+| `quality_gate.py --checks code --base 930f567` | 0 | 0 findings, 19 files |
+| `quality_gate.py --checks imports --base 930f567` | 0 | 0 findings |
 | `quality_gate.py --checks security --base 930f567` | 0 | 0 findings |
 | `tests/test_repo_rules.py` | 0 | 33 passed |
-| Fast suite, 6 shards (`tests proof/test_launcher.py`, `tests/known-failures.txt` ids deselected) | 0,1,1,0,1,1 | 16,039 passed, 14 skipped, 4 failed; all 4 fail identically on base `930f567`, and again on rerun (sandbox: no IPv6, runs as root) |
+| Fast suite, 6 shards (`tests proof/test_launcher.py`, `tests/known-failures.txt` ids deselected) | 0,1,1,0,1,1 | 16,053 passed, 14 skipped, 4 failed; all 4 fail identically on base `930f567` and again on rerun (sandbox: no IPv6, runs as root) |
 | `bash tools/gitleaks_tracked.sh` | 127 | not available (gitleaks not installed in the cloud sandbox) |
 | Protected-files diff (`docs/reuse .importlinter tests/known-failures.txt pyproject.toml uv.lock web/package-lock.json`) | 0 | empty |
-| Size per kind | - | quality 0; refactoring 784 (ceiling 800); optimization 0 |
+| Size per kind | - | quality 0; refactoring 1,188 (cap 1,200); optimization 0 of its own |
 | RUN folder scan for home paths and secrets | 1 (no match) | none |
 
 Environment failures, pre-existing on base, not caused by this branch: `tests/test_update_library.py::test_update_library_preserves_prior_refusal_when_staging_cleanup_fails`, `tests/test_update_library.py::test_remove_folder_handles_symlinks_files_and_propagates_errors`, `tests/test_http_base.py::test_ipv6_uncompressed_bind_accepts_canonical_host_header`, `tests/test_http_base.py::test_ipv6_server_serves_requests_and_keeps_class_address_family_af_inet`.
@@ -123,11 +125,11 @@ Environment failures, pre-existing on base, not caused by this branch: `tests/te
 | Kind | Stop state | Valid | New | Fixed |
 |---|---|---|---|---|
 | quality | Blocked (round cap) | 14 | 14 | 0 |
-| refactoring | Blocked (PR size) | 14 | 14 | 7 |
+| refactoring | Blocked (decision) | 14 | 14 | 12 |
 | optimization | Clean | 0 | 0 | 0 |
 
-Product change: 7 behaviour-preserving refactoring commits in cp2a, cp2d, cp2e, cpl10 (each with a new `tests/test_sweep_p03_*.py` that failed first), 784 lines. No High or Medium finding in any kind. Decisions for the owner: P03-R-002, P03-R-008, P03-R-015, plus the pending Stage-c retired-chain decision that most open rows depend on. Cross-section: P03-Q-009 (research), P03-Q-019 (prompts), P03-R-010 (deploy_vii, financial_workflow). PR bodies: `pr-body-quality.md`, `pr-body-refactoring.md`, `pr-body-optimization.md`. No PR opened, nothing merged.
+Product change: 13 behaviour-preserving refactoring commits (12 rows plus one fix round) in cp2a, cp2d, cp2e, cpl10, period_basis and valuation_basis, each starting from a new `tests/test_sweep_p03_*.py` that failed first; 1,188 lines under the owner's 1,200-line cap (2026-12-03). One High was found and fixed inside the sweep (P03-R-019 broke CP-L10 topic rows; fix round `68e12305b`); no High or Medium finding is open in any kind. Decisions for the owner: P03-R-002, P03-R-008, P03-R-015, plus the pending Stage-c retired-chain decision that most open quality rows depend on. Cross-section: P03-Q-009 (research), P03-Q-019 (prompts), P03-R-010 (deploy_vii, financial_workflow). PR bodies: `pr-body-quality.md`, `pr-body-refactoring.md`, `pr-body-optimization.md`. No PR opened, nothing merged.
 
-Plain summary: the owned CP-2 owner modules had no serious defects. Quality found 14 small issues, mostly missing tests on code only the retired chain uses, and the round cap left them unfixed. Refactoring removed duplicated code and defaults in 7 commits without changing any output, until the 800-line PR limit. Optimization found nothing worth changing, because the owned code costs almost nothing in any test or CP-OS path.
+Plain summary: the owned CP-2 owner modules had no serious defects. Quality found 14 small issues, mostly missing tests on code only the retired chain uses, and the round cap left them unfixed. Refactoring removed duplicated code, defaults and unused fields in 12 rows without changing any output; one of those changes briefly broke CP-L10 and was repaired after review. Optimization found nothing worth changing, because the owned code costs almost nothing in any test or CP-OS path.
 
-Not verified: confidence-review, rewrite-tournament, `/sweep` and the pre-merge review (`mx-architect`) were not run (cloud section controller; the coordinator runs them); GitHub reuse search not run (no new feature, tool or module was created); gitleaks (not installed); slow, live and browser tests; no offline test drives CP-2A/2D/L10 `submit` through a real `Execution`; `cpdr.check_records` and `valuation_basis` function-level cost; cloud loading of `.claude/commands/` (no `/advisor` run on this section's plan); the 1,000-loop bound was checked per probe by each finder and validator, not re-checked in one final pass.
+Not verified: no offline test runs CP-L10 `change_screen` end to end (a reviewer did in scratch); the optimization measurements predate the held-back refactoring rows; confidence-review, rewrite-tournament, `/sweep` and the pre-merge review (`mx-architect`) were not run (cloud section controller; the coordinator runs them); GitHub reuse search not run (no new feature, tool or module was created); gitleaks (not installed); slow, live and browser tests; no offline test drives CP-2A/2D/L10 `submit` through a real `Execution`; `cpdr.check_records` and `valuation_basis` function-level cost; cloud loading of `.claude/commands/` (no `/advisor` run on this section's plan); the 1,000-loop bound was checked per probe by each finder and validator, not re-checked in one final pass.
