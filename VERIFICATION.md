@@ -4,6 +4,21 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-03 — D23: a money Trend filter over a negative or zero prior (`bd1fd3b0d`)
+
+Owner D23: fixed in its own PR after the final PR (#336 merged as `da51b5054`). Base `6801897bc` (in `main`). Coverage's Trend filter
+dropped an issuer whose money prior is zero or negative (no change text over a non-positive base), while the saved screen's service
+kept it. Answer key first, by a separate author: six `c-trend-money-*` cases in `tests/fixtures/coverage/membership.cases.json`
+(`51da9b9f1`; better, worse, zero base, no change, QoQ, a negative control): Python 39 passed; the page failed five. Fix
+(`bd1fd3b0d`): one prior-finding helper `onlyEarlier` serves `deltaOf` and the filter, which now reads the trend word; the Δ cell
+still shows `–` there (coordinator ruling D23-a). Gates: vitest on Coverage, `Coverage*` and `directionRule.answerKey` (59 files,
+981 tests) 0; tsc, unused 0; duplication 3.00 %; pytest membership cases 39 passed. Browser (headless Chromium 1440, reply patched to
+FY2023 -10, FY2024 5 for EBITDA adjusted): "YoY better" lists the issuer, "worse" none. Advisor: go with changes, applied. Review:
+`mx-precise` PASS.
+
+- D23 T0 key: agent=mx-feature fix-rounds=0 gates-first-pass=n/a. D23 T1: agent=mx-feature fix-rounds=0 gates-first-pass=n.
+- Not verified: a live desk book with a negative money prior; the browser check on the base revision (the key shows the failure).
+
 ## 2026-12-03 — Design grill R8: PR #336 reviews and the two `/code-review` nits (`cd0656f33`)
 
 `design/base` `74e7ebb22` → `cd0656f33`. PR #336 (`design/base` → `main`) opened. `/code-review high` (GitHub refuses the PR diff over
@@ -945,29 +960,3 @@ gitleaks 0.
 - S5-T9 Secured lev: agent=mx-feature fix-rounds=0 gates-first-pass=n model=sonnet/Sonnet 5.5 effort=medium/unverified wall=1m cost=subscription.
 - S6-T1b expanded panel order: agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=4m cost=subscription.
 - Not verified: nothing is wired into a page yet (S5, S6 Phase B); browser behaviour.
-
-## 2026-12-02 — Design grill L-S1a (tokens, three themes, theme switch) and L-S3a (G-16 gap reader)
-
-`design/base` `76d993951` → `5dad316f3`. L-S1a: `design/s1-foundation` `e982bacd4`..`1082f73ec` (8) and
-the preview fix `ccc803366`, `b518049a5` (tip `c27957d67`); S1's files tree-equal to `b518049a5`;
-answer keys (`theme.contract.test.ts`, `s1-acceptance.cjs`) unedited since `e982bacd4` (S1's later key
-edit `5bcc6402a` is L-S1b's). L-S3a: `design/s3-module-layouts` `fd1d8d071`..`668a1131c` (8) and
-`6757c70eb` (M1, owner ruling (a)), tip `005cec5de`; files tree-equal to `668a1131c` and `6757c70eb`;
-`CP-5.md` equals `cp5_g16_register.md`; the answer key changed once after its commit, a locator only.
-Landing fix `5dad316f3`: the gate's kit check emulates `prefers-color-scheme: light` (CDP
-`Emulation.setEmulatedMedia`), because L-S1a's System theme follows the OS and this Mac is Dark: before
-it, `test:file:gates` failed two kit focus-colour checks here (CI on Linux was unaffected).
-Gates on `5dad316f3`: `npm --prefix web run gates` 0 (750 files, 11,522 tests); quality gate
-`--base 76d993951` 0; Fallow 0; gitleaks 0; `test_repo_rules.py` 0; proof-handoff Python tests 1,726
-passed, 1 skipped (needs a retained run folder). S1 ran the render check in three themes: 14 failures
-per theme, identical to base (S2's, S3's and S5's targets, assigned). CI run 46794078218 dispatched.
-
-- S1-T1a themes: agent=mx-feature fix-rounds=2 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=49m cost=subscription.
-- S1-T1b switch and Button: agent=mx-feature fix-rounds=2 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=64m cost=subscription.
-- S1-T1d accent text: agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/unverified effort=medium/unverified wall=6m cost=subscription.
-- S1-T6 preview tool: agent=mx-scaffold fix-rounds=1 gates-first-pass=n model=sonnet/unverified effort=low/unverified wall=1m cost=subscription.
-- S3-T0 answer key: agent=mx-feature fix-rounds=0 gates-first-pass=n/a model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=6m cost=subscription.
-- S3-T0b key locator: agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=low/unverified wall=1m cost=subscription.
-- S3-T1 gap reader: agent=mx-feature fix-rounds=3+owner gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=44m cost=subscription (M1 went to the owner after round 3; ruled (a)).
-- Landing fix (gate colour scheme): agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/unverified effort=medium/unverified cost=subscription.
-- Not verified: the render check in Dark and Dim by the coordinator (S1's run only); browser acceptance and Impeccable (end of run); CI result when written.
