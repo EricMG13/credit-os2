@@ -1,0 +1,31 @@
+"""oc: per-step us of cp8 _Checker._text on the longest clean fixture paragraph (N=300); run from a worktree root."""
+import pathlib, re, time
+from deploy_workflow.owners import cp8
+from deploy_workflow.owners.blank import is_blank
+best = ""
+for p in pathlib.Path("tests/fixtures").rglob("*.md"):
+    for para in p.read_text(errors="ignore").split("\n\n"):
+        para = re.sub(r"[0-9\[\]{}]", "", para)
+        if len(para) > len(best) and "|" not in para and not para.lstrip().startswith("#") and not cp8._PROHIBITED.search(para):
+            best = para
+t = best
+def us(f, n=300):
+    f(); s = time.perf_counter()
+    for _ in range(n): f()
+    return round((time.perf_counter() - s) / n * 1e6, 1)
+R = {
+ "raw search": lambda: cp8._PROHIBITED.search(t),
+ "normalise": lambda: cp8.normalise(t),
+ "search on normalised": (lambda n=cp8.normalise(t): cp8._PROHIBITED.search(n)),
+ "_without_cf(join='')": lambda: cp8._without_cf(t, ""),
+ "set(text)": lambda: set(t),
+ "table build": lambda: {ord(c): "" for c in set(t) if not c.isspace() and is_blank(c)},
+ "is_blank(text)": lambda: is_blank(t),
+ "any isnumeric": lambda: any(c.isnumeric() for c in t),
+ "_REFERENCE.search": lambda: cp8._REFERENCE.search(t),
+ "_text total": lambda: object.__new__(cp8._Checker).__dict__.update(found=[]) or None,
+}
+chk = object.__new__(cp8._Checker); chk.found = []
+R["_text total"] = lambda: chk._text("x", t)
+print(len(t), "distinct", len(set(t)))
+for k, f in R.items(): print(f"{k:28s} {us(f)}")

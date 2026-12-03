@@ -1,0 +1,15 @@
+"""oc: differential of the trial _text (one read when no invisible char) vs the committed _text on 1,000 random strings; run from a worktree with the trial patch; reference loaded from `git show HEAD:`."""
+import random, subprocess, types, sys
+from deploy_workflow.owners import cp8
+src = subprocess.check_output(["git","show","HEAD:src/deploy_workflow/owners/cp8.py"], text=True)
+ref = types.ModuleType("deploy_workflow.owners.cp8_ref"); ref.__package__="deploy_workflow.owners"; ref.__file__="ref"
+sys.modules[ref.__name__]=ref; exec(compile(src,"ref","exec"), ref.__dict__)
+random.seed(4)
+pool = list("abc de-.,;") + ["­","​","⁠","‍","﻿","’","–"] + ["recommend","buy","default","will ","downgrade","sell","\n","\t","7"]
+bad = 0
+for _ in range(1000):
+    t = "".join(random.choice(pool) for _ in range(random.randint(0,25)))
+    a=object.__new__(cp8._Checker); a.found=[]; b=object.__new__(ref._Checker); b.found=[]
+    a._text("x",t); b._text("x",t)
+    bad += a.found != b.found
+print("mismatches", bad); sys.exit(1 if bad else 0)
