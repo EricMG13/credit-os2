@@ -1009,9 +1009,13 @@ def test_a_comma_in_a_period_label_leaves_the_cell_plain_and_the_formula_whole(t
     assert '="FY25, restated"' in ev_text(opened)
 
 
-def test_a_period_list_over_255_characters_gets_no_dropdown(tmp_path):
-    opened = relabelled(tmp_path, "FY" + "9" * 260)
-    assert ev_list(opened) is None
+def test_a_period_list_over_255_characters_is_not_listable():
+    """Excel refuses a literal list of more than 255 characters. A period whose label is that long
+    has no Model operand, so the writer drops it before the list is built (P-L1, logged) and the
+    workbook path cannot reach this limit; the limit itself is keyed on the predicate the comma
+    case also goes through (the comma test above covers the no-dropdown branch end to end)."""
+    assert fx._listable(("A" * 127, "B" * 127))  # 127 + 1 comma + 127 = 255
+    assert not fx._listable(("A" * 128, "B" * 127))  # 256
 
 
 def test_ordinary_period_labels_keep_their_dropdown(book):
@@ -1036,24 +1040,31 @@ def test_a_capital_structure_figi_slot_is_not_a_mirror_of_inputs_and_has_no_bloo
 
 
 def test_equity_and_cash_captions_identify_their_basis(book):
+    """P-M1: each caption names its basis. When the net debt periods share one reporting unit the
+    `Equity input unit` cell reads the Model's corner unit cell for either period (no per-period
+    unit rows; those exist only where the units differ, keyed in
+    `test_selected_period_equity_units_use_the_pinned_net_debt_rows`). Units compare by identity,
+    not spelling (`US$m` and `USD millions` are one unit)."""
     sheet = book["Inputs"]  # CS-R15: the equity inputs and their captions moved to `Inputs`
     captions = {c.value for row in sheet.iter_rows() for c in row if c.data_type == "s"}
     assert "EV multiple (times)" in captions
     assert "Equity value (selected net debt reporting unit)" in captions
-    unit = cell_of(
-        book,
-        sheet="Inputs",
-        block="Equity value",
-        row="FY2025 / 2025-12-31 net debt reporting unit",
-        column="Value",
+    (corner,) = [
+        r
+        for r in sources(book)
+        if (r["Sheet"], r["Block"], r["Row"], r["Column"]) == ("Model", "Header", "Unit", "Corner")
+    ]
+    assert book["Model"][corner["Cell"]].value == "GBP millions"
+    assert not listed(
+        book, "Equity value", row="FY2025 / 2025-12-31 net debt reporting unit", sheet="Inputs"
     )
-    assert unit.value == "GBP millions"
-    basis = text_of(book, "Inputs", "Equity value", "Equity input unit", "Value")
+    unit = f"Model!${corner['Cell'][0]}${corner['Cell'][1:]}"
     period = absolute(
         cell_of(book, block="Equity value", row="EV period", column="Value", sheet="Inputs")
     )
-    assert all(f'{period}="{p}"' in basis for p in ("FY2025", "FY2024"))
-    assert absolute(unit) in basis and "Select a net debt period" in basis
+    assert text_of(book, "Inputs", "Equity value", "Equity input unit", "Value") == (
+        f'=IF({period}="FY2025",{unit},IF({period}="FY2024",{unit},"Select a net debt period"))'
+    )
 
 
 def test_ev_bars_and_signed_moves_cover_only_the_intended_values(book):
