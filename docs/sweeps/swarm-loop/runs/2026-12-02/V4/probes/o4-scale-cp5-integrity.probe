@@ -1,0 +1,47 @@
+"""Scale probe: cp5 validate + compose on ~2,000 claims / 1,000 facts over 4 heads, ~60 python findings.
+Prints K=5 median/IQR and prose.bind calls.
+Informational only (finding rejected); exits 0."""
+import hashlib, statistics, sys, time, cProfile, pstats, io
+from datetime import date
+sys.path.insert(0, "src")
+from deploy_vii.contracts import Citation, Claim, Fact, Input, Module, Run, Source, Span
+from deploy_vii import cp5_integrity as c5, prose
+from deploy_vii.preparation import PreparedPack
+HEADS = ("CP-1", "CP-2", "CP-3", "CP-4"); CLAIMS = 500; FACTS = 250; BAD = 15
+span = "Revenue was 100 million in FY2025."
+sha = hashlib.sha256(span.encode()).hexdigest()
+src = Source(source_id="s1", name="s1.txt", status="ready", sha256=sha, media_type="text/plain",
+             spans=(Span(locator="line:1", text=span),), extraction_status="complete")
+run = Run(run_id="r1", issuer_id="acme", issuer_name="Acme", as_of=date(2026, 6, 30), case_kind="synthetic")
+pack = PreparedPack(run=run, sources=(src,))
+def cit(bad): return Citation(source_id="s1", source_sha256=sha, locator="line:1", quote="Revenue was 110 million" if bad else "Revenue was 100 million")
+heads = []; inputs = []; reviews = []
+for m in HEADS:
+    facts = tuple(Fact(fact_id=f"f{i}", label=f"Label {i}", text="x", citations=(cit(i < BAD),)) for i in range(FACTS))
+    claims = tuple(Claim(claim_id=f"c{i}", text="A statement.", citations=(cit(i < BAD),)) for i in range(CLAIMS))
+    h = Module(run_id="r1", issuer_id="acme", as_of=date(2026, 6, 30), module_id=m, status="accepted", facts=facts, claims=claims)
+    heads.append(h); inputs.append(Input(input_id=m, sha256=h.content_hash()))
+    for i in range(CLAIMS):
+        bad = i < BAD
+        reviews.append(c5.ClaimReview(claim_ref=f"c{i}", producer_module=m, support="unsupported" if bad else "supported",
+                                      rationale="Reads as stated.", upstream_refs=() if bad else (f"c{i}#c1",)))
+scope = c5.ReviewScope(pack=pack, inputs=tuple(inputs), heads=tuple(zip(inputs, heads)))
+sub = c5.IntegritySubmission(claim_reviews=tuple(reviews), contradictions=(), gaps=())
+print("python findings:", len(c5.python_checks(scope).findings))
+issues = c5.validate_integrity(scope, sub); print("issues:", issues[:2])
+rep = c5.integrity_review(scope, sub); print("findings:", len(rep.findings), "tables:", len(rep.tables))
+def timed(f):
+    f(); xs = []
+    for _ in range(5):
+        t = time.perf_counter(); f(); xs.append(time.perf_counter() - t)
+    q = statistics.quantiles(xs, n=4); return statistics.median(xs), q[2] - q[0]
+print("validate median/iqr s:", timed(lambda: c5.validate_integrity(scope, sub)))
+print("review   median/iqr s:", timed(lambda: c5.integrity_review(scope, sub)))
+print("python_checks median/iqr s:", timed(lambda: c5.python_checks(scope)))
+n = {"bind": 0}; ob = prose.bind
+def b(*a, **k): n["bind"] += 1; return ob(*a, **k)
+prose.bind = b
+c5.validate_integrity(scope, sub); print("bind calls per validate:", n["bind"])
+pr = cProfile.Profile(); pr.enable(); c5.integrity_review(scope, sub); pr.disable()
+s = io.StringIO(); pstats.Stats(pr, stream=s).sort_stats("cumulative").print_stats(14); print(s.getvalue()[:3500])
+sys.exit(0)  # informational: finding rejected (gain under score threshold)

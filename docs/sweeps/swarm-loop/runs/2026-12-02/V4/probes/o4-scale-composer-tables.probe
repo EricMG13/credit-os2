@@ -1,0 +1,36 @@
+"""Scale probe: cp2/cp3/cp6 _Composer.said + .table on 600 rows x 6 cells (2 figure refs each, 500 bound facts),
+plus business_context.stale_issues over 600 inputs. Prints tracemalloc peak/retained (two identical runs) and K=5 latency."""
+import gc, statistics, sys, time, tracemalloc
+from decimal import Decimal as D
+sys.path.insert(0, "src")
+from deploy_vii.contracts import Fact, Input
+from deploy_vii import prose, cp2_synthesis as c2, cp3_relative_value as c3, cp6_committee as c6
+from deploy_vii.business_context import stale_issues
+from types import SimpleNamespace
+bound = prose.bind(Fact(fact_id=f"f{i}", label=f"L{i}", amount=D(i) + D("0.5"), unit="USD millions", currency="USD", period="FY2025") for i in range(500))
+COLS = tuple((f"c{j}", f"Col {j}") for j in range(6))
+reg = SimpleNamespace(table_id="T9.1", title="T", columns=COLS)
+def build(mod, comp):
+    rows = [mod._Row(f"r{i}", f"Row {i}", tuple(comp.said(f"Revenue {{f{(i*7+j)%500}}} then {{f{(i*3+j)%500}|USD millions}} held.") for j in range(6))) for i in range(600)]
+    comp.table(reg, rows, required=True)
+def mk(mod):
+    comp = mod._Composer.__new__(mod._Composer)
+    comp.bound = bound; comp.tables = []; comp.facts = []; comp.limitations = []; comp.referenced = {}
+    return comp
+bi = tuple(Input(input_id=f"M{i}", sha256="a" * 64) for i in range(600))
+ci = tuple(Input(input_id=f"M{i}", sha256=("b" if i % 3 == 0 else "a") * 64) for i in range(600))
+up = SimpleNamespace(bound=bi, current=ci)
+def run(name, fn):
+    fn(); xs = []
+    for _ in range(5):
+        t = time.perf_counter(); fn(); xs.append(time.perf_counter() - t)
+    q = statistics.quantiles(xs, n=4)
+    mem = []
+    for _ in range(2):
+        gc.collect(); tracemalloc.start(); keep = fn(); cur, peak = tracemalloc.get_traced_memory(); tracemalloc.stop(); mem.append((cur // 1024, peak // 1024)); del keep
+    print(f"{name}: median {statistics.median(xs)*1000:.1f} ms iqr {(q[2]-q[0])*1000:.1f} ms; tracemalloc (retained KiB, peak KiB) x2 {mem}")
+for mod in (c2, c3, c6):
+    def f(mod=mod):
+        c = mk(mod); build(mod, c); return c
+    run(mod.__name__.split(".")[-1], f)
+run("stale_issues(600)", lambda: stale_issues(up))
