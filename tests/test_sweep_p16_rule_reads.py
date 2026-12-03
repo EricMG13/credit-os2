@@ -60,7 +60,7 @@ def test_rule_reads_do_not_grow_with_the_threads(tmp_path: pathlib.Path) -> None
 def test_rules_off_and_archived_threads_read_as_the_store_says(tmp_path: pathlib.Path) -> None:
     db = open_db(tmp_path / "s")
     quiet = _seed(db, "Quiet", 3, old=2)
-    plain = _seed(db, "Plain", 3, old=2)
+    _seed(db, "Plain", 3, old=2)
     groups.set_rule(db, USER, quiet, "archive-quiet", True)
     groups.set_rule(db, USER, quiet, "comments-edited", False)
     reads, snap = _build(db, LATER)
@@ -79,7 +79,6 @@ def test_rules_off_and_archived_threads_read_as_the_store_says(tmp_path: pathlib
     # a fresh own comment is editable while the group's rule is on (Plain's old ones are past the
     # 15 minutes), and not once it is off (Quiet's open threads are the fresh ones)
     assert edit == {"Quiet": {False}, "Plain": {False, True}}
-    assert quiet != plain
 
 
 def test_default_reader_reads_the_store_after_a_rule_change(tmp_path: pathlib.Path) -> None:
@@ -93,3 +92,19 @@ def test_default_reader_reads_the_store_after_a_rule_change(tmp_path: pathlib.Pa
     assert threads.thread_state(db, row, NOW + timedelta(days=91)) == threads.ThreadState(
         True, False, True
     )
+
+
+def test_rule_memo_does_not_outlive_one_build(tmp_path: pathlib.Path) -> None:
+    db = open_db(tmp_path / "m")
+    group = _seed(db, "Desk", 1)
+
+    def read() -> tuple[bool, bool]:
+        snap = snapshot.build(db, USER, LATER, fmt=1)["scenes"][0]["snapshot"]
+        setting = {r["id"]: r["on"] for r in snap["settings"]["groups"][0]["rules"]}[
+            "comments-edited"
+        ]
+        return setting, snap["threads"][0]["comments"][0]["canEdit"]
+
+    assert read() == (True, True)
+    groups.set_rule(db, USER, group, "comments-edited", False)
+    assert read() == (False, False)
