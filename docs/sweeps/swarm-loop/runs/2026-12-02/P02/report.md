@@ -226,3 +226,10 @@ Not verified: confidence-review, rewrite-tournament, `/sweep refactoring discove
 change); retained live payloads and real-size issuer handoffs (timings and the Q-19 reachability for CP-1 handoffs accepted before
 072f09a9e); answer-key rows needing an Execution store (F01-F02, F05-F07, F17-F21, F26-F27) run only partly; byte-for-byte model JSON on a
 retained run before and after R-03 and O-01 (identity rests on moved-verbatim code, the adversarial differential and passing tests).
+
+## Owner ruling 2026-12-03 (per-kind size cap 1,200)
+
+Received after the stop. Nothing in P02 was held back by the size cap: no kind stopped Blocked (PR size), no validated High or Medium row
+was left open for size, and no fix was reverted for size (sizes 456 / 183 / 140, all under the old 800). R-09 (Info, needs-decision) is held
+for an owner decision on a ~170-line cycle split under the finder brief's per-row guidance, not by the per-kind cap. Stop states unchanged:
+quality Blocked (round cap), refactoring Clean, optimization Clean. No new commits to product code.
