@@ -311,6 +311,11 @@ MODEL_RENAMES = {
     ("Financials", "Cash & Equivalents"): ("Balance sheet", "Cash"),
     ("Financials", "Total Debt"): ("Balance sheet", "Total debt"),
     ("Financials", "Senior debt"): ("Balance sheet", "Secured debt"),
+    # RC38: the template row `Net debt` is fixed to the net debt table (expected_workings 13.3
+    # item 20 links the Snapshot to it), so the Financials row is not an As reported row
+    ("Financials", "Net debt"): ("Balance sheet", "Net debt"),
+    # template row `Structuring EBITDA`, fixed to `EBITDA (Adjusted)` (T4.4)
+    ("Financials", "EBITDA (Adjusted)"): ("Income statement", "Structuring EBITDA"),
 }
 _PERIOD = re.compile(r"^(Q[1-4]|FY|H[12]|9M|LTM|PF|Base|Downside|Prior|P[0-9])")
 # One figure per row stands for these old columns (a bridge step, an undated facility balance)
