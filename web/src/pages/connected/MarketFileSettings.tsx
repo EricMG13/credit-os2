@@ -156,6 +156,8 @@ type Sync = {
   apply: (ticket: number, updated: Status, action: boolean) => boolean;
   /** Whether no newer reply has been applied since this ticket was taken. */
   isCurrent: (ticket: number) => boolean;
+  /** Marks an admin action pending; returns the call that marks it finished. */
+  hold: () => () => void;
 };
 
 /** One admin action: the pending key, the words after it and the server's text when refused. */
@@ -168,6 +170,7 @@ function useAdminAction(sync: Sync) {
     setError("");
     setMessage("");
     const ticket = sync.begin();
+    const release = sync.hold();
     try {
       const updated = await request<Status>(API, init);
       sync.apply(ticket, updated, true);
@@ -177,6 +180,7 @@ function useAdminAction(sync: Sync) {
       setError(errorText(failure));
       return null;
     } finally {
+      release();
       setPending(null);
     }
   };
@@ -583,9 +587,12 @@ function Matching({ status }: { status: Status }) {
 /** A flagged row, or the open detail under it (one `fullRow`). */
 type FlagRow = { kind: "flag" | "detail"; flag: Flag };
 
+/** A flag's own identity: the backend sends one flag per RV book row, so a FIGI can repeat. */
+const flagKey = (flag: Flag) => `${flag.figi}|${flag.tab}|${String(flag.line)}`;
+
 function flagColumns(
   opened: ReadonlySet<string>,
-  toggle: (figi: string) => void,
+  toggle: (key: string) => void,
 ): DataTableColumn<FlagRow>[] {
   return [
     { key: "figi", header: "FIGI", cell: (row) => row.flag.figi },
@@ -600,13 +607,13 @@ function flagColumns(
       cell: (row) => (
         <span className="-my-1.5 inline-flex self-center">
           <TraceButton
-            label={`${opened.has(row.flag.figi) ? "Hide" : "Show"} detail for ${row.flag.figi}`}
+            label={`${opened.has(flagKey(row.flag)) ? "Hide" : "Show"} detail for ${row.flag.figi}`}
             status={{ state: "limitation", count: row.flag.flags.length }}
             labelWithState={false}
             opens="inline"
-            expanded={opened.has(row.flag.figi)}
+            expanded={opened.has(flagKey(row.flag))}
             open={() => {
-              toggle(row.flag.figi);
+              toggle(flagKey(row.flag));
             }}
           />
         </span>
@@ -648,13 +655,13 @@ function OpenFigiSection({
   const { pending, message, error, run } = useAdminAction(sync);
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const check = status.openfigi;
-  const toggle = (figi: string) => {
+  const toggle = (key: string) => {
     const next = new Set(opened);
-    if (!next.delete(figi)) next.add(figi);
+    if (!next.delete(key)) next.add(key);
     setOpened(next);
   };
   const rows = check.flags.flatMap((flag): FlagRow[] =>
-    opened.has(flag.figi)
+    opened.has(flagKey(flag))
       ? [
           { kind: "flag", flag },
           { kind: "detail", flag },
@@ -733,7 +740,7 @@ function OpenFigiSection({
           label="Flagged FIGIs"
           columns={flagColumns(opened, toggle)}
           rows={rows}
-          rowId={(row) => `${row.flag.figi}|${row.kind}`}
+          rowId={(row) => `${flagKey(row.flag)}|${row.kind}`}
           rowHeight={32}
           fullRow={(row) => (row.kind === "detail" ? <FlagDetail flag={row.flag} /> : null)}
         />
@@ -928,13 +935,25 @@ function MarketForm({ initial }: { initial: Status }) {
   const [polled, setPolled] = useState(0);
   const [pollError, setPollError] = useState("");
   const seeded = useRef({ mapping: mappingRows(initial), aliases: initial.aliases });
-  const tickets = useRef({ issued: 0, applied: 0 });
+  // `held` counts pending actions; a re-read whose ticket is at or below `fence` started before the
+  // last action finished, so its reply may predate the action's write.
+  const tickets = useRef({ issued: 0, applied: 0, held: 0, fence: 0 });
   const sync = useMemo<Sync>(
     () => ({
       begin: () => (tickets.current.issued += 1),
       isCurrent: (ticket) => ticket >= tickets.current.applied,
+      hold: () => {
+        tickets.current.held += 1;
+        return () => {
+          tickets.current.held -= 1;
+          tickets.current.fence = tickets.current.issued;
+        };
+      },
       apply: (ticket, updated, action) => {
         if (ticket < tickets.current.applied) return false;
+        // While an action is pending, or for a re-read that began before it finished, the action's
+        // own reply is the one to draw.
+        if (!action && (tickets.current.held > 0 || ticket <= tickets.current.fence)) return false;
         tickets.current.applied = ticket;
         // The mapping table follows the server unless it holds edits that are not saved yet.
         const before = seeded.current;
