@@ -88,7 +88,7 @@ function headroom(lead: LeadProps): ModuleSlotContent | null {
   };
 }
 
-const CONNECTOR_ROLES = ["blue", "violet", "teal", "amber"] as const;
+const CONNECTOR_ROLES = ["blue", "violet", "teal"] as const;
 
 /** Each distinct connector word (case-insensitive, sorted) keeps one pastel role. */
 function connectorRoles(links: readonly EntityLink[]) {

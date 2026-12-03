@@ -265,12 +265,13 @@ export function Ladder({
           {ticks.map((tick, index) => (
             <span
               key={tick.at}
+              data-axis-tick
               className={`absolute font-mono text-caption text-text-tertiary tabular-nums ${
                 index === 0
                   ? ""
                   : index === ticks.length - 1
                     ? "-translate-x-full"
-                    : "-translate-x-1/2"
+                    : "-translate-x-1/2 hidden @2xl:block"
               }`}
               style={{ left: share(tick.at) }}
             >
