@@ -1,12 +1,30 @@
 # Desk public peers
 
-Spec revision 3, 3 December 2026. Revision 2 records the owner's decisions D-03 to D-08 as
-recommended; revision 3 records the owner's acceptance of C-SEARCH-PRIVATE as drafted. Nothing
+Spec revision 4, 3 December 2026. Revision 2 records the owner's decisions D-03 to D-08 as
+recommended; revision 3 records the owner's acceptance of C-SEARCH-PRIVATE as drafted; revision 4
+applies the coordinator's rulings on the `/advisor` findings (listed below). Nothing
 else changed from revision 1. Written by `mx-architect` (Fable 5.2) from the coordinator's
-brief (`.superpowers/sdd/cpdr-peers-rv-yahoo/brief-architect-spec-plan.md`) and two coordinator
+brief (`brief-architect-spec-plan.md`, written in an earlier folder,
+`.superpowers/sdd/cpdr-peers-rv-yahoo/`, which is on no branch; this run's briefs are in
+`.superpowers/sdd/desk-peers/`) and two coordinator
 messages of the same day about search. Base: `origin/main` `86ac2e524`. Plan:
-`docs/superpowers/plans/2026-12-03-desk-public-peers.md` (revision 1). No code, test, ruling or
+`docs/superpowers/plans/2026-12-03-desk-public-peers.md` (revision 4). No code, test, ruling or
 record was changed in writing it. The ruling is plan step S0.
+
+What revision 4 changed, by `/advisor` finding (the findings and the coordinator's rulings are in
+`.superpowers/sdd/desk-peers/`):
+
+- **H1.** C5 says which record file a resume's `prepare` is given. Example 7b is new.
+- **H2.** C1's symbol table: S1 always checks `US`, `LN`, `FP` and `NO` as well as the book's
+  codes. C2's layout: the complete file text is frozen at S0 (plan S0 and F0a).
+- **M3.** C7's cost paragraph names the third outcome: billed and reported.
+- **M4.** The search rules (C7's constants and the 2026-11-29 dated note) are written after S2,
+  in the plan's PR-0b. The Rulings section says which parts wait.
+- **M6.** D-09 names the User-Agent strings.
+- **L2, L3.** This header: the plan's revision and the brief folder.
+- **Hedge.** The owner-watched first live fetch moves to PR-1's finish (Proof scope).
+- H1's key, H2's fixture text and call shapes, M1, M2, M5, M7, L1 and L4 to L7 changed the plan
+  only.
 
 Closest precedent: `docs/superpowers/specs/2026-12-02-free-market-sources.md` and its ruling
 (files written at run start by the live application, origin records `public-sources/2`).
@@ -111,7 +129,9 @@ S0 quotes this approval as the owner's acceptance of the aggregator and terms ri
 Two more would be raised only if a spike fails; the plan names the stop conditions:
 
 - **D-09 (only if S1 fails).** Yahoo answers the plain request only with a cookie and crumb, or
-  only to a browser-like User-Agent. Either changes what is sent to Yahoo and is the owner's call.
+  only to a full desktop-browser User-Agent string and not to the fetch's default,
+  `Mozilla/5.0 (compatible; signal-feed/1.0)`. Either changes what is sent to Yahoo and is the
+  owner's call. HTTP 429 is not D-09 (plan S1).
 - **D-10 (only if S2 fails).** The built-in search cannot be shown to the research session alone,
   or the application cannot see its queries and result addresses, or a search is billed and the
   application cannot see the charge. See C7.
@@ -301,7 +321,8 @@ date. Output: the peer list, the group line, and the rows left out with reasons.
   | `AU`, `AT` | `.AX` |
 
   This table is written from general knowledge and is not verified. S1 checks one live symbol for
-  each code that occurs in the owner's book, and S0 freezes only the rows that were checked.
+  each code that occurs in the owner's book, and always for `US`, `LN`, `FP` and `NO`, which
+  examples 1 and 2 use. S0 freezes only the rows that were checked.
   Markets whose symbols need more than a suffix (for example Hong Kong's zero-padded numbers) are
   not in the table in this build.
 
@@ -350,7 +371,9 @@ issuer's name and the as-of date. It never sends a symbol or an address.
   - `Gap: Yahoo Finance has no data for <symbol> (HTTP 404)`.
   - `Gap: could not be fetched (<reason>)`.
   - If no peer's answer is received, no file is stored and the panel says why.
-- **Layout (a contract; the coordinator lands the hand-written file in F0).**
+- **Layout (a contract; the coordinator lands the hand-written file in F0).** The block below
+  is a sketch with placeholders. The complete text of example 4's file, byte for byte, is frozen
+  at S0 after S1 (plan S0), and F0a copies it.
 
   ```
   # Public peers for a run as of 2026-12-01
@@ -440,7 +463,9 @@ API (names proposed; the contract is what each takes and returns):
 
 - **How the launcher finds the file (C-06).** The run-start side passes
   `--origins <engine>/public_sources/<run id>.json` when that file exists. The review's
-  `prepare` is given the draft's record file the same way. The launcher reads it with
+  `prepare` is given the draft's record file the same way. A resume's `prepare` is given the
+  record file of the run being resumed, because the record is copied to the new run id only
+  after that `prepare` and its plan-parity check. The launcher reads it with
   `public_origin.read_file`, keeps the `written` record whose provider is `Public peers` and whose
   name is a pinned source with the same SHA-256, and stores name and hash in the request
   (`HandoffPlan`, so `workflow.json`). A launch without `--origins` has none. The key is the
@@ -517,7 +542,8 @@ API (names proposed; the contract is what each takes and returns):
 - **The review's boundary sentence.** Today the review says, for a private case, that file names
   and private figures "are blocked before any request". With built-in search that is true of page
   fetches and SEC lookups and no longer true of a search. The review must not say a search is
-  blocked before it leaves, for a public or a private case. Proposed text, frozen at S0:
+  blocked before it leaves, for a public or a private case. Proposed text, frozen in the plan's
+  PR-0b once S2's facts are recorded:
   "Searches go through GitHub Copilot's web search and cannot be screened before they leave. The
   research module is told to put no file name and no figure from this run's files in a search,
   and a search that does is recorded. Page fetches and SEC lookups are still screened before any
@@ -525,7 +551,9 @@ API (names proposed; the contract is what each takes and returns):
 - **Cost.** S2 records whether a built-in search adds billed usage and whether the session's
   usage events report it. The run's hold and cap must cover whatever a search costs. If a search
   is billed and the events do not show the charge, the build of C7 stops and D-10 goes to the
-  owner.
+  owner. If a search is billed, the events show the charge and the existing hold does not cover
+  the price, the build of C7 waits until the ruling freezes the price and an example for the
+  hold joins the answer key (plan S2). A change to a pathway's cap is the owner's.
 - **What the host must still see (finding 9).** From the session's events, for each built-in
   search: the query and the result addresses. With them:
   - the result addresses are recorded as discovered, so `fetch_page` may fetch them, as today;
@@ -651,6 +679,10 @@ shape check, with its expected values copied from it by hand.
    - The same file with no origin record: CP-1C's instructions name no peers file and the
      expectations show the "no peer set" item.
    - Peer source `cp_dr_public`: no peer block for either module, and the "no peer set" item.
+
+   7b. **Resume (C5).** A resume of the example 4 run prepares with the same CP-1C instruction
+   hash and the same peers file name and SHA-256 as the run's first `prepare`, and the plan-parity
+   check passes.
 8. **Peer benchmark check (C5).** A canned CP-1C handoff whose T4.1 lists the four peers and
    whose tables state Alder's revenue as `1,840.0` in USD millions for FY 2025-12-31.
    - The check agrees.
@@ -692,8 +724,8 @@ shape check, with its expected values copied from it by hand.
 
 Proof scope: no paid run. Examples use synthetic or retained data and are labelled with that
 scope. No live Yahoo answer, live SEC answer or live search is part of acceptance, except the
-owner-watched spikes S1 and S2 and one owner-watched first live fetch after the last merge, each
-recorded in `VERIFICATION.md` with its scope.
+owner-watched spikes S1 and S2 and one owner-watched first live fetch at PR-1's finish, before
+PR-1 merges, each recorded in `VERIFICATION.md` with its scope.
 
 ## Analyst-visible journeys for browser proof
 
@@ -725,7 +757,12 @@ Impeccable critique, against the examples above.
 - the attribution and limitation texts as constants, copied by the builders without rewording;
 - no new dependency.
 
-**Amended by a dated note in each, written at S0:**
+The search parts wait for S2 (plan PR-0b): the new ruling's search section, which holds C7's
+constants (the boundary sentence, the "search unavailable" line and the built-in tool's name),
+and the dated note on `2026-11-29-cpdr-host-web-search-and-pdf.md`. Until PR-0b lands, the new
+ruling says its search section is pending S2.
+
+**Amended by a dated note in each, written at S0 (the last row at PR-0b):**
 
 | Ruling | What changes |
 | :--- | :--- |
