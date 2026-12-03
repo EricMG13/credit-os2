@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import html
 import io
 import re
 import subprocess
@@ -36,6 +37,9 @@ import pytest
 import test_credit_snapshot_look as look
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell.cell import MergedCell
+from openpyxl.chart import LineChart, Reference
+from openpyxl.formatting.rule import FormulaRule
+from openpyxl.styles import PatternFill
 from openpyxl.utils import column_index_from_string
 
 from deploy_workflow import credit_snapshot as snap
@@ -144,25 +148,40 @@ def test_a_merged_range_is_one_cell_with_colspan_and_rowspan(book, pages):
             assert not covered & set(pages[name].cells), (name, box)
 
 
-def test_a_fill_a_dotted_border_an_italic_font_and_a_colour_survive(book, pages):
+def scratch(tmp_path, build) -> tuple[Path, Page, str]:
+    """A hand-built three-sheet workbook (`build` edits it), drawn by the tool: the Snapshot page
+    and its whole text. Each takes well under a second."""
+    wb = Workbook()
+    wb.active.title = "Snapshot"
+    wb.create_sheet("Model")
+    wb.create_sheet("Inputs")
+    build(wb)
+    path = tmp_path / "scratch.xlsx"
+    wb.save(path)
+    done = run_tool(path, tmp_path / "out")
+    assert done.returncode == 0, done.stderr
+    raw = (tmp_path / "out" / "Snapshot.html").read_text(encoding="utf-8")
+    return path, Page(raw), raw
+
+
+def test_a_solid_fill_on_a_hand_built_cell_is_drawn(tmp_path):
+    def build(wb):
+        wb["Snapshot"]["B2"] = "tint"
+        wb["Snapshot"]["B2"].fill = PatternFill("solid", "F5F8FF", "F5F8FF")
+
+    _, page, _ = scratch(tmp_path, build)
+    style = page.style("B2")
+    assert "f5f8ff" in style.get("background-color", style.get("background", ""))
+
+
+def test_a_dotted_border_an_italic_font_and_a_colour_survive_on_real_cells(book, pages):
     page = pages["Snapshot"]
-    filled = next(
-        c.coordinate
-        for row in book["Snapshot"].iter_rows()
-        for c in row
-        if not isinstance(c, MergedCell)
-        and c.fill.fill_type == "solid"
-        and c.coordinate in page.cells
-    )
-    colour = book["Snapshot"][filled].fill.start_color.rgb[-6:].lower()
-    assert colour in page.style(filled).get(
-        "background-color", page.style(filled).get("background", "")
-    )
     dotted = next(
         c.coordinate
         for row in book["Snapshot"].iter_rows()
         for c in row
         if not isinstance(c, MergedCell)
+        and c.border.bottom is not None
         and c.border.bottom.style == "dotted"
         and c.coordinate in page.cells
     )
@@ -180,6 +199,39 @@ def test_a_fill_a_dotted_border_an_italic_font_and_a_colour_survive(book, pages)
     assert page.style(italic).get("font-style") == "italic"
     ink = book["Snapshot"][italic].font.color.rgb[-6:].lower()
     assert ink in page.style(italic).get("color", "")
+
+
+def test_a_conditional_format_is_listed_below_the_table_and_not_applied(tmp_path):
+    def build(wb):
+        sheet = wb["Snapshot"]
+        sheet["B2"] = 5
+        sheet.conditional_formatting.add(
+            "B2:B4",
+            FormulaRule(formula=["B2>0"], fill=PatternFill("solid", "DCFCE7", "DCFCE7")),
+        )
+
+    _, page, raw = scratch(tmp_path, build)
+    below = raw[raw.rindex("</table>") :]
+    below = html.unescape(below)
+    assert "B2:B4" in below and "B2>0" in below and "not applied" in below
+    assert "dcfce7" not in page.style("B2").get("background-color", "")
+
+
+def test_a_chart_is_a_box_listing_its_series_reference_and_stored_values(tmp_path):
+    def build(wb):
+        sheet = wb["Model"]
+        for n, value in enumerate((3, 5, 8), start=1):
+            sheet.cell(row=n, column=2, value=value)
+        chart = LineChart()
+        chart.add_data(Reference(sheet, min_col=2, min_row=1, max_row=3))
+        wb["Snapshot"].add_chart(chart, "D5")
+
+    _, _, raw = scratch(tmp_path, build)
+    text = html.unescape(raw)
+    hit = re.search(r"'?Model'?!\$B\$1:\$B\$3", text)
+    assert hit, "the series reference is not listed"
+    assert "3, 5, 8" in text
+    assert text.index("</table>") < hit.start()
 
 
 FORMAT = re.compile(r"(?P<comma>#,##)?0(?:\.(?P<dec>0+))?(?P<pct>%)?")
