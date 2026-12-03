@@ -790,6 +790,15 @@ def prepare(manifest: Path) -> tuple[View, ReportView, dict[str, bytes]]:
     return view, report, copies
 
 
+def with_receipt(files: dict[str, bytes], record: dict[str, object]) -> dict[str, bytes]:
+    """Return `files` plus the `delivery.json` receipt: `record` then each file's SHA-256."""
+    hashes = {name: hashlib.sha256(raw).hexdigest() for name, raw in files.items()}
+    return {
+        **files,
+        "delivery.json": (json.dumps({**record, "files": hashes}, indent=2) + "\n").encode(),
+    }
+
+
 def delivery_files(manifest: Path) -> dict[str, bytes]:
     """Build the exact publication bytes without writing or executing analysis."""
     request = DeliveryRequest.model_validate_json(manifest.read_bytes())
@@ -804,15 +813,13 @@ def delivery_files(manifest: Path) -> dict[str, bytes]:
         "view.json": view.model_dump_json(indent=2).encode(),
         "report-view.json": report.model_dump_json(indent=2).encode(),
     }
-    record = {
+    record: dict[str, object] = {
         "kind": "manual_handoff_delivery",
         "scope": (*SECTIONS, "HTML Model", "charts", "calculation JSON") if has_model else SECTIONS,
         "analytical_runtime_executed": False,
         "cp_model_published": has_model,
-        "files": {name: hashlib.sha256(raw).hexdigest() for name, raw in files.items()},
     }
-    files["delivery.json"] = (json.dumps(record, indent=2) + "\n").encode()
-    return files
+    return with_receipt(files, record)
 
 
 def verify_files(destination: Path, expected: dict[str, bytes]) -> Path:
@@ -956,10 +963,8 @@ def comparison_files(run: Run, response: bytes, inputs: dict[str, str]) -> dict[
         "kind": "checked_deliverable_comparison",
         "scope": scope,
         "analytical_runtime_executed": False,
-        "files": {name: hashlib.sha256(raw).hexdigest() for name, raw in files.items()},
     }
-    files["delivery.json"] = (json.dumps(receipt, indent=2) + "\n").encode()
-    return files
+    return with_receipt(files, receipt)
 
 
 def deliver(manifest: Path, destination: Path) -> Path:

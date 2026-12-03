@@ -68,6 +68,7 @@ from deploy_workflow.handoff_delivery import (
     section,
     source_decimal,
     table_row,
+    with_receipt,
 )
 
 CHART_UNITS: dict[str, UnitClass] = {"x": "multiple", "US$m": "amount", "%": "percent"}
@@ -1401,7 +1402,5 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
         "cp_model_published": request.model is not None,
         **({"cp_forecast_published": True} if request.forecast else {}),
         "excel_output": False,
-        "files": {name: hashlib.sha256(raw).hexdigest() for name, raw in files.items()},
     }
-    files["delivery.json"] = (json.dumps(record, indent=2) + "\n").encode()
-    return files
+    return with_receipt(files, record)
