@@ -1093,7 +1093,7 @@ def test_a_loaded_context_fills_ratings_new_issue_and_quotes_by_kind():
 
 def test_an_entered_tranche_size_without_a_currency_is_kept_and_says_so():
     """RD8: currency is optional in a context. An entered size with none is drawn as entered with
-    the missing currency stated in the same cell; only a blank size is `not entered at run start`."""
+    the missing currency stated in the same cell; only a blank size is a gap."""
     base = context()
     terms = (
         base.deal_terms[0].model_copy(update={"currency": "", "size_m": "600"}),
