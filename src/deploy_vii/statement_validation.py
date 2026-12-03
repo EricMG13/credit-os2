@@ -9,6 +9,8 @@ from typing import NamedTuple
 from deploy_vii.financial_contracts import (
     AccountObservation,
     FinancialBook,
+    StatementIdentity,
+    StatementLine,
     statement_dimensions,
 )
 from deploy_vii.model.history import OUTFLOW_METRICS
@@ -158,46 +160,37 @@ ACCOUNT_LINKS: dict[tuple[str, str], str] = {
 }
 
 
-def _identity_issues(book: FinancialBook) -> list[str]:
-    """Reject circular, duplicate and overlapping arithmetic within one statement."""
-    lines = {(r.period_id, r.line_id): r for r in book.statement_lines}
-    identities = {(r.period_id, r.target_line_id): r for r in book.statement_identities}
+def _identity_row_issues(
+    book: FinancialBook, lines: dict[tuple[str, str], StatementLine], row: StatementIdentity
+) -> list[str]:
+    """The checks on one identity row; an unknown line ends them."""
+    target = lines.get((row.period_id, row.target_line_id))
+    keys = [(row.period_id, c.line_id) for c in row.components]
+    if target is None or any(k not in lines for k in keys):
+        return [f"Unknown statement identity line: {row.identity_id}"]
     issues: list[str] = []
-    if len(identities) != len(book.statement_identities):
-        issues.append("Duplicate statement identity target")
-    if len({r.identity_id for r in book.statement_identities}) != len(book.statement_identities):
-        issues.append("Duplicate statement identity ID")
-    references = 0
-    for row in book.statement_identities:
-        references += len(row.components)
-        target = lines.get((row.period_id, row.target_line_id))
-        keys = [(row.period_id, c.line_id) for c in row.components]
-        if target is None or any(k not in lines for k in keys):
-            issues.append(f"Unknown statement identity line: {row.identity_id}")
-            continue
-        if target.line_kind == "detail":
-            issues.append(
-                f"Statement identity target must be a subtotal or total: {row.identity_id}"
-            )
-        if any(lines[k].statement != target.statement for k in keys):
-            issues.append(f"Statement identity mixes statements: {row.identity_id}")
-        target_dimensions = statement_dimensions(book, target)
-        requires_monetary = target_dimensions.kind != "monetary"
-        dimensions_mismatch = False
-        for key in keys:
-            dimensions = statement_dimensions(book, lines[key])
-            requires_monetary |= dimensions.kind != "monetary"
-            dimensions_mismatch |= dimensions != target_dimensions
-        if requires_monetary:
-            issues.append(f"Statement identity requires monetary quantities: {row.identity_id}")
-        elif dimensions_mismatch:
-            issues.append(f"Statement identity mixes quantity dimensions: {row.identity_id}")
-        if len(set(keys)) != len(keys):
-            issues.append(f"Duplicate statement identity component: {row.identity_id}")
-    if issues:
-        return issues
-    if references > 20000:
-        return ["Statement identities exceed 20000 component references"]
+    if target.line_kind == "detail":
+        issues.append(f"Statement identity target must be a subtotal or total: {row.identity_id}")
+    if any(lines[k].statement != target.statement for k in keys):
+        issues.append(f"Statement identity mixes statements: {row.identity_id}")
+    target_dimensions = statement_dimensions(book, target)
+    requires_monetary = target_dimensions.kind != "monetary"
+    dimensions_mismatch = False
+    for key in keys:
+        dimensions = statement_dimensions(book, lines[key])
+        requires_monetary |= dimensions.kind != "monetary"
+        dimensions_mismatch |= dimensions != target_dimensions
+    if requires_monetary:
+        issues.append(f"Statement identity requires monetary quantities: {row.identity_id}")
+    elif dimensions_mismatch:
+        issues.append(f"Statement identity mixes quantity dimensions: {row.identity_id}")
+    if len(set(keys)) != len(keys):
+        issues.append(f"Duplicate statement identity component: {row.identity_id}")
+    return issues
+
+
+def _expansion_issues(identities: dict[tuple[str, str], StatementIdentity]) -> list[str]:
+    """Expand each identity to its leaves; the first cycle, overlap or limit breach is the issue."""
     active: set[tuple[str, str]] = set()
     memo: dict[tuple[str, str], tuple[dict[tuple[str, str], int], int, int]] = {}
     expanded = 0
@@ -244,8 +237,28 @@ def _identity_issues(book: FinancialBook) -> list[str]:
         for key in identities:
             descend(key, 1)
     except ValueError as error:
-        issues.append(str(error))
-    return issues
+        return [str(error)]
+    return []
+
+
+def _identity_issues(book: FinancialBook) -> list[str]:
+    """Reject circular, duplicate and overlapping arithmetic within one statement."""
+    lines = {(r.period_id, r.line_id): r for r in book.statement_lines}
+    identities = {(r.period_id, r.target_line_id): r for r in book.statement_identities}
+    issues: list[str] = []
+    if len(identities) != len(book.statement_identities):
+        issues.append("Duplicate statement identity target")
+    if len({r.identity_id for r in book.statement_identities}) != len(book.statement_identities):
+        issues.append("Duplicate statement identity ID")
+    references = 0
+    for row in book.statement_identities:
+        references += len(row.components)
+        issues.extend(_identity_row_issues(book, lines, row))
+    if issues:
+        return issues
+    if references > 20000:
+        return ["Statement identities exceed 20000 component references"]
+    return _expansion_issues(identities)
 
 
 def _signed_outflow_issues(book: FinancialBook) -> list[str]:
