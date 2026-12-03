@@ -1,16 +1,59 @@
 # Desk public peers: delivery plan
 
-Revision 6 · 3 December 2026 · for
-[`../specs/2026-12-03-desk-public-peers.md`](../specs/2026-12-03-desk-public-peers.md) revision 6
+Revision 7 · 3 December 2026 · for
+[`../specs/2026-12-03-desk-public-peers.md`](../specs/2026-12-03-desk-public-peers.md) revision 7
 (owner decisions D-03 to D-08 recorded as recommended and C-SEARCH-PRIVATE accepted as drafted;
-the dependencies on D-03 to D-08 are met) ·
+the dependencies on D-03 to D-08 are met; owner decision D83, the split, recorded below) ·
 base `origin/main` `86ac2e524f2078c5643a04c37d3626f93246be3c` · run name `desk-peers`. Written by
 `mx-architect` (Fable 5.2). No code, test, ruling or record was changed in writing it. The third
 commit of this plan was still labelled "Revision 2"; the fourth took the spec's number, and so
 does this one.
 
 Decision IDs (D-01 to D-10, D-SEARCH, C-01 to C-09, C-SEARCH-PRIVATE), capabilities (C1 to C7),
-findings and examples are the spec's. This plan adds PL-1 to PL-10.
+findings and examples are the spec's. This plan adds PL-1 to PL-10. D82 and D83 are the run
+ledger's IDs.
+
+## Scope of this approval (D83)
+
+Owner decision D83 (2026-12-03, chat, as quoted to the drafting agent by the coordinator):
+"D83 split as recommended". The work is split in two, and this approval covers the first part
+only.
+
+- **In this approval:** S0 (the peer ruling and `f0a-frozen.md` only), S1, S2 (the spike is
+  run and its findings are recorded, because the follow-on plan needs them; it gates no build
+  slice here), F0a, P2, P3, P4, P5a, P5b, PR-0, PR-1, and the owner-watched first live fetch
+  at PR-1's finish.
+- **Deferred to the follow-on plan; not approved for build:** PR-0b, F0b, P6 and PR-2
+  (search); F0c, P7 and PR-3 (the fallback); and spec C6 and C7 as build contracts. They are
+  planned again after S2's facts are recorded, under their own spec and plan revision, Codex
+  review and approval card. Their blocks below are kept, each marked deferred, as that plan's
+  starting point. Under this approval no brief is written from them and no worker is
+  dispatched on them.
+- **D82** (the 9-day ceiling against revision 6's 15-day estimate) is settled by D83: the
+  ceiling stays about 9 working days, with the backstop of 23 December 2026, 18:00 GMT.
+- **Until the follow-on plan lands,** Research keeps the search it has today, unchanged, and
+  a figure Yahoo does not have stays a worded gap for every peer, US or not.
+
+What revision 7 changed:
+
+- **D83.** The scope statement above. The deferred blocks are marked. The decision table, the
+  order, the shared-file table, the finish list and the ceiling show the approved parts only.
+  Lines in the approved slices that leaned on the deferred work are reworded.
+- **DP6-01** (Codex, xloop round 3 on revision 6, High; applied, peers scope only). Read at the
+  base: `run_start/submissions.py` `_place` (line 572) moves a finished file into place under
+  the upload lock `_LOCK` with `os.replace` (line 585) and replaces a stored name unless it
+  is called with `replace=False`; `add_file` (line 619) passes that only for a carry; the
+  upload route (`run_start/service.py`, `_upload`) calls `add_file` under no other guard; a
+  carry runs under `public_sources.carrying` (the `_CARRYING` set, under the records lock
+  `_MANIFEST_LOCK`). The finding holds. P3 owns the change: the peers file is placed without
+  replacing, and its publication is made under the records lock and refused while a carry
+  runs. The draft key gains three cases. S0's freeze gains item (f).
+- **DP6-02 to DP6-07** (Codex, round 3) are recorded, not applied: see "Carried to the
+  follow-on plan".
+- **Day table.** Only the approved parts, timed again. They sum to 10 working days, one more
+  than the ceiling. The ceiling is not changed here.
+- **xloop.** The status line under "How the work is run". Gemini's review is skipped by the
+  owner; Codex runs on `gpt-6.2-astra` at medium effort from here.
 
 What revision 6 changed, by Codex finding (xloop round 2 on revision 5; each finding's evidence
 was read at the cited line at the base and held, so none is rejected; the coordinator's rulings
@@ -102,9 +145,9 @@ coordinator's rulings on them are in `.superpowers/sdd/desk-peers/`):
   | `mx-scaffold` (Sonnet, low) | F0: fixtures and answer-key tests, copied from the spec's tables and S0's frozen text |
   | `mx-feature` (Sonnet, medium) | every build slice, the two probes, each fix round, the docs PR's one review |
   | `mx-precise` (Opus, medium) | task review of every slice |
-  | `mx-adversary` (Opus, xhigh) | P3, P5b, P6, P7 and the two probes: outside requests, trust boundaries, money figures. Never P4 |
-  | `mx-invariants` (Opus, high) | P3 (the file, its origin and its answers against a review and a Submit in between); P5b (the record's copy against the resume's `prepare`); P6 (the order of search events and page fetches) |
-  | `mx-architect` (Fable, high) | S0's ruling and its frozen fixture text, PR-0b's search rules, and the pre-merge review of each code PR |
+  | `mx-adversary` (Opus, xhigh) | P3, P5b and the two probes: outside requests, trust boundaries, money figures. Never P4. (P6 and P7: deferred, D83) |
+  | `mx-invariants` (Opus, high) | P3 (the file, its origin and its answers against a review and a Submit in between; an upload or a carry against the fetch's publication); P5b (the record's copy against the resume's `prepare`). (P6: deferred, D83) |
+  | `mx-architect` (Fable, high) | S0's ruling and its frozen fixture text, and the pre-merge review of PR-1. (PR-0b's search rules: deferred, D83) |
   | `mx-autonomous` | a third fix round only |
 
 - **Fix rounds.** At most two Sonnet rounds per task; only a round fixing a High or Medium
@@ -114,15 +157,24 @@ coordinator's rulings on them are in `.superpowers/sdd/desk-peers/`):
   coordinator integrates their commits into the run branch by merge.
 - **xloop (owner answered yes, D74).** xloop runs as a stage inside this coordinator, with Claude
   as host. Two things follow:
-  - a change to this plan is reviewed by Codex and Gemini through the xloop runner, in place of
-    `/advisor`. Each reviewer attempt is recorded in the ledger;
+  - a change to this plan is reviewed by Codex through the xloop runner, in place of
+    `/advisor`. The owner skipped Gemini's review (D75 follow-up, 2026-12-03). Each reviewer
+    attempt is recorded in the ledger;
   - each code PR gets a cross-vendor code inspection before the `mx-architect` pre-merge review,
-    not instead of it. Codex inspects, because Claude builds.
+    not instead of it. Codex inspects, because Claude builds;
+  - **status at revision 7.** The plan review has used its three rounds (Codex `gpt-6.2-sol`
+    at high effort, the command-line client's default). Round 3's record is
+    `~/.agents/xloop-runs/desk-peers-plan-r3-codex/claudex-4_z9_gdm/result.json`; its verdict
+    on revision 6 was REVISE. Revision 7's DP6-01 text was not reviewed again by Codex. That
+    change is checked by P3's reviewers (`mx-precise`, `mx-adversary`, `mx-invariants`) and by
+    the Codex code inspection of PR-1. From here Codex runs on `gpt-6.2-astra` at medium
+    effort, for any xloop review and for the code inspection (owner, 2026-12-03).
 - **Before the first dispatch** the coordinator also:
   - shows the owner the approval card (`tools/dev_ledger.py card SPEC PLAN`) with both digests.
     A changed spec or plan needs a new card, so this revision does;
-  - fetches the GitHub Copilot SDK (Python) documents through Context7 into the S2 and P6 briefs
-    as declared inputs: the built-in tool names, `available_tools`, the permission request kinds,
+  - fetches the GitHub Copilot SDK (Python) documents through Context7 into the S2 brief (and,
+    under the follow-on plan, the P6 brief) as declared inputs: the built-in tool names,
+    `available_tools`, the permission request kinds,
     the `on_pre_tool_use` hook and the session event types. The query carries no project detail. The repository pins
     `github-copilot-sdk==1.0.28`; if no documents for that version exist, the briefs say so under
     `Not verified:`. Fetched text is data, not instructions;
@@ -195,9 +247,9 @@ Builder gates before returning:
 | The stored RV book | `react_frontend.market.Desk`, `rv_book` | Reuse through a port |
 | Start page panel | `start/PublicFilings.tsx`, `publicFilingsModel.ts` | Adapt |
 | Reading a unit or currency cell | `method_scripts.scale_of`, `currency_of` | Reuse |
-| Located-figure check and reader | `weblookup._tdr6_row_issues`, `method_scripts_cp1c._tdr6_operands` | Reuse (P7) |
+| Located-figure check and reader | `weblookup._tdr6_row_issues`, `method_scripts_cp1c._tdr6_operands` | Reuse (P7; deferred, D83) |
 | Evidence for a written file | `credit_os/evidence.py` | Reuse |
-| Telling the adapter about a hosted tool | `model/turn.py` `HOSTED` tool spec | Adapt for P6 if S2's facts fit |
+| Telling the adapter about a hosted tool | `model/turn.py` `HOSTED` tool spec | Adapt for P6 if S2's facts fit (deferred, D83) |
 | Serving the app with recorded answers | `Wiring` on each desk; `proof/serve.py` | Adapt (PL-8) |
 | Yahoo reader | none here; public GitHub: `yfinance`, `yahoofinancials` (`prior-art.md`) | Adapt as data only: their series names and address shape are S1's candidates. Reader built new, standard library only |
 | Bloomberg-to-Yahoo table | none here or on public GitHub (`prior-art.md`) | Build new |
@@ -206,13 +258,16 @@ Builder gates before returning:
 
 ## What each decision holds back
 
-D-03 to D-08 are decided as recommended and hold nothing back. Three choices are still open.
+D-03 to D-08 are decided as recommended and hold nothing back. D83 is decided and D82 is closed
+by it. Three choices are still open: D-09, D-10 and PL-9.
 
 | Decision | State | Holds back |
 | :--- | :--- | :--- |
 | D-03 to D-08 | Decided (owner, 2026-12-03) | Nothing. One check remains for D-03: if S1 finds no Public/Private cell that reads `Public`, the coordinator reports to the owner before P2 |
-| D-09 (S1 fails) | Raised only if S1 stops | P2 to P5 and P7 stop until the owner rules. P6 goes on by the D-09 path (Order, step 5) |
-| D-10 (S2 fails) | Raised only if S2 stops | P6 stops. Everything else goes on; P7 uses the "search not available" line, and non-US figures stay gaps |
+| D83 (the split) | Decided (owner, 2026-12-03: "D83 split as recommended") | PR-0b, F0b, P6, PR-2, F0c, P7 and PR-3, until the follow-on plan is approved |
+| D82 (the ceiling against the 15-day estimate) | Superseded by D83: the ceiling stays about 9 working days | Nothing |
+| D-09 (S1 fails) | Raised only if S1 stops | P2 to P5 stop until the owner rules. Revision 6's D-09 path for P6 is the follow-on plan's |
+| D-10 (S2 fails) | Applies to S2's recorded outcome only | No build slice in this approval. S2's outcome (pass, stop, or billed and reported) is recorded in `s2-findings.md`. A stop is reported to the owner as D-10, and the follow-on plan starts from the owner's answer |
 | PL-9 landing order | Owner's choice on the approval card | When P5 is dispatched |
 
 ## The steps
@@ -222,14 +277,15 @@ D-03 to D-08 are decided as recommended and hold nothing back. Three choices are
 - **Owned files:** new `docs/rulings/2026-12-03-desk-public-peers.md`; one dated note in each of
   the first eight rulings in the spec's "Amended" table; `.superpowers/sdd/desk-peers/f0a-frozen.md`
   (gitignored). The ninth note, on `2026-11-29-cpdr-host-web-search-and-pdf.md`, and the search
-  ruling (`docs/rulings/2026-12-03-copilot-builtin-search.md`) are PR-0b's.
+  ruling (`docs/rulings/2026-12-03-copilot-builtin-search.md`) are PR-0b's (deferred, D83).
 - **Agent and reviewer:** `mx-architect` writes. One `mx-feature` review (docs PR rule).
 - **Two sittings.** Opened first, with D-01 and D-02 in the owner's words, the owner's
   answers to D-03 to D-08, C-01 to C-09, and what Yahoo's terms say, read
   that day. Frozen after S1, adding what S1 proved: the host, the address shape, the series
   names, the headers and User-Agent, the symbol table rows that were checked, and the request
-  count per peer. D-SEARCH and C-SEARCH-PRIVATE are in the search ruling, which this ruling
-  names in words and does not link to.
+  count per peer. D-SEARCH and C-SEARCH-PRIVATE belong to the search ruling, which is written
+  under the follow-on plan (D83). This ruling names it in words, as not yet written, and does
+  not link to it.
 - **The freeze also writes `f0a-frozen.md`,** which F0a copies and does not add to:
   - (a) the complete text of `Public peers 2026-12-01.md` for example 4, byte for byte, with its
     SHA-256 and its final newline stated. It fixes what the spec's sketch leaves open: the row
@@ -253,7 +309,12 @@ D-03 to D-08 are decided as recommended and hold nothing back. Three choices are
     second stale case's times (example 2); the fingerprint's exact input, the word `none`
     and the name of the launch argument that carries it; the rows example 8's T4.2, T4.7 and
     borrower-mark cases add; and, for P7, the TDR.6 column that holds a period start and the
-    span that counts as a fiscal year (52- and 53-week years count).
+    span that counts as a fiscal year (52- and 53-week years count). The P7 item is deferred
+    with P7 (D83) and is not frozen at this S0;
+  - (f) what revision 7 adds (DP6-01): the refusal a fetch gives when a carry onto the draft
+    is running as the fetch comes to publish, a constant in the ruling; and, among the call
+    shapes of (b), how a key holds a fetch in flight, so that it can store an upload or run
+    a carry before the fetch's last answer returns.
   The ruling names the fixture's path and SHA-256 in words. It does not link to the gitignored
   file, so every link in the ruling still resolves.
 - **Answer key:** the spec's "Rulings" section, item by item. Every owner quote is exact. Every
@@ -295,7 +356,8 @@ D-03 to D-08 are decided as recommended and hold nothing back. Three choices are
   Yahoo does not carry is recorded as a standing gap, and goes to the owner if it is revenue or
   EBITDA.
 - **Stop (D-09):** only the desktop-browser string works, or only a cookie or crumb works. P2 to
-  P5 and P7 stop until the owner rules. P6 goes on by the D-09 path (Order, step 5).
+  P5 stop until the owner rules. (P6 and P7 are deferred, D83; revision 6's D-09 path for P6
+  is the follow-on plan's.)
 - **HTTP 429:** one retry after 30 seconds, inside the 40-request cap. A second 429 is "not
   established": S1 is run again on another day. It is not D-09.
 - **Stop (D-03):** if no Public/Private cell in the stored book reads `Public`, the coordinator
@@ -307,6 +369,10 @@ D-03 to D-08 are decided as recommended and hold nothing back. Three choices are
 
 ### S2. Built-in search spike
 
+- **In this approval (D83):** the probe is written, reviewed and run, and its findings are
+  recorded. The outcome gates no build slice here. Where the text below says P6 goes on,
+  stops or pauses, read it as what the follow-on plan starts from. A stop is still reported
+  to the owner as D-10.
 - **Owned files:** `.superpowers/sdd/desk-peers/spike/s2_copilot_search_probe.py` and
   its output (gitignored).
 - **Declared input:** the Copilot SDK documents the coordinator fetched (Before the first
@@ -358,7 +424,11 @@ D-03 to D-08 are decided as recommended and hold nothing back. Three choices are
   removes that folder at teardown. If the runtime keeps it anywhere the adapter cannot clear,
   built-in search on private cases goes to the owner before P6 enables it.
 - **Parallel:** S1.
-- **Output:** `s2-findings.md` beside the brief. PR-0b records the facts.
+- **Output:** `s2-findings.md` beside the brief, with the probe's raw event output: every
+  item a recorded fact or "not established", and which of the three outcomes it gives. It is
+  a declared input of the follow-on plan, whose search ruling (PR-0b, deferred) carries the
+  facts into the repository. The run is noted in `VERIFICATION.md` with its scope at PR-1's
+  merge.
 
 ### F0. Fixtures and answer keys
 
@@ -385,7 +455,8 @@ D-03 to D-08 are decided as recommended and hold nothing back. Three choices are
     their slice lands (P5b; P4). Each brief names those tests.
 - **Recorded answers are real or labelled synthetic, never invented as real.** The one SEC answer
   of F0c is fetched once with the contact the owner has already set for SEC requests, by the
-  coordinator where the session's network allows it, else by the owner.
+  coordinator where the session's network allows it, else by the owner. (F0c is deferred,
+  D83: no SEC answer is fetched under this approval.)
 
 | Part | When | Files | Examples | Key for |
 | :--- | :--- | :--- | :--- | :--- |
@@ -393,15 +464,15 @@ D-03 to D-08 are decided as recommended and hold nothing back. Three choices are
 | | | `tests/test_public_peers_selection_answer_key.py` | 1, 2, 3, with example 1's two-tab case and example 2's two stale cases | P2 |
 | | | `tests/test_public_peers_layout_answer_key.py` | 4 (the file parses to its rows and renders back to its bytes) | P2 |
 | | | `tests/test_public_peers_fetch_answer_key.py` | 4, 5, 12 | P3 |
-| | | `tests/test_public_peers_draft_answer_key.py` | 6, first and second bullets (the two refusals); 6b (review before the origin, Submit after; the refused second fetch) | P3 |
+| | | `tests/test_public_peers_draft_answer_key.py` | 6, first and second bullets (the two refusals); 6b (review before the origin, Submit after; the refused second fetch; an upload, and a carry, landing while the fetch is in flight; a carry running as the fetch comes to publish) | P3 |
 | | | `web/src/pages/connected/start/PublicPeers.answerKey.test.tsx` | journey 1's labels, default, carried value and counts | P4 |
 | | | the 21 files of `web/src/pages/connected/start/requests.golden/`, changed | the peer source value only | P4 |
 | | | `tests/test_desk_peers_launch_scope_answer_key.py` | 7: the first bullet, and the fourth bullet's CP-DR half | P5a |
 | | | `tests/test_desk_peers_launch_answer_key.py` | 7: the second and third bullets with the complete CP-1C instructions of each, and the fourth bullet's CP-1C half and its "no peer set" item; 7b; 7c with its removed-record and replaced-record cases; 6, third bullet | P5b |
 | | | `tests/test_desk_peers_check_answer_key.py` | 8 with its scale, currency, basis, membership, gap, T4.2, T4.7 and borrower-mark cases, each case's handoff decision, and the one wrong figure through the live-style check, a replay and a resume's check; 9 | P5b |
 | | | `tests/fixtures/run-expectations/outcome-key.json`, changed | the `cp1c-no-peer-source` item only | P5b |
-| F0b | after S2 passes and PR-0b lands | `tests/model/test_builtin_search_answer_key.py`, `web/src/pages/connected/start/ReviewSheet.builtinSearch.answerKey.test.tsx`, and S2 item 8's ordered envelopes as a fixture under `tests/fixtures/desk_public_peers/`, copied from the probe's output | 11, with the adapter-level case on those envelopes and the flagged-query case (raw reply, normalized response, depth state and events, before and after a resume), the search-state case, the boundary case on S2 item 9's events (N allowed, the next denied) and the folder case if S2 item 10 calls for it; a hold example if S2 ends "billed and reported" | P6 |
-| F0c | with PR-3 | one recorded SEC company-concept answer, the canned peers file with the gap, `tests/test_desk_peers_fallback_answer_key.py` | 10, with its missing-citation, wrong-issuer, wrong-unit, filed-after-cutoff and same-end-date cases, and the search-not-available case through `inbox/runs.py` `command` | P7 |
+| F0b (deferred, D83) | after S2 passes and PR-0b lands | `tests/model/test_builtin_search_answer_key.py`, `web/src/pages/connected/start/ReviewSheet.builtinSearch.answerKey.test.tsx`, and S2 item 8's ordered envelopes as a fixture under `tests/fixtures/desk_public_peers/`, copied from the probe's output | 11, with the adapter-level case on those envelopes and the flagged-query case (raw reply, normalized response, depth state and events, before and after a resume), the search-state case, the boundary case on S2 item 9's events (N allowed, the next denied) and the folder case if S2 item 10 calls for it; a hold example if S2 ends "billed and reported" | P6 |
+| F0c (deferred, D83) | with PR-3 | one recorded SEC company-concept answer, the canned peers file with the gap, `tests/test_desk_peers_fallback_answer_key.py` | 10, with its missing-citation, wrong-issuer, wrong-unit, filed-after-cutoff and same-end-date cases, and the search-not-available case through `inbox/runs.py` `command` | P7 |
 
 For the outcome key and the golden requests, `mx-precise` checks that only the peer source value
 moved in each golden request, and only the `cp1c-no-peer-source` item in the outcome key. P4 and
@@ -440,13 +511,18 @@ P5b do not edit them.
     which gives each tab's `rows_read_at` and the mark `market.tab_stale` gives for it);
   - `src/deploy_workflow/run_start/submissions.py` (the issuer refusal beside
     `refuse_written_for_other_as_of`; the approval digest covers the verified `Public peers`
-    origin, and a draft with none keeps today's digest);
+    origin, and a draft with none keeps today's digest; the peers file placed without
+    replacing: `_place`, line 572 at the base, already refuses a taken name under the upload
+    lock when called with `replace=False`, which `add_file`, line 619, passes only for a carry
+    today, and the peers write takes that path);
   - `src/deploy_workflow/run_start/public_sources.py` (the same refusal in `kept_for_run`, which
     takes the issuer; what `listed` returns for the review; the peers write in
     `carry_records`' order: answers, then the record, then the file, so no review or seal sees
     the file without its origin; the fetch refused while a peers file is held, "Remove the
     Public peers file first.", with no replacement path, and one fetch at a time on a draft,
-    as a carry's guard does it);
+    as a carry's guard does it; the publication under the records lock, refused while a carry
+    runs onto the draft, as `record` refuses at line 797 at the base; see "Other writers"
+    below);
   - `src/deploy_workflow/inbox/scheduler.py` (its call to `kept_for_run`, line 771 at the base,
     passes the validated issuer's name beside the as-of date; Submit stores the approved
     origin's fingerprint, or `none`, in the queued record; `_move_files` and
@@ -463,11 +539,27 @@ P5b do not edit them.
     `tests/test_run_start_submissions.py`, `tests/test_run_start_public_origins.py`,
     `tests/test_run_start_public_sources.py`, `tests/test_market_desk.py`,
     `tests/test_inbox_scheduler.py`, `tests/test_inbox_runs.py`.
+- **Other writers on the draft (DP6-01; spec C2).** The fetch's guard stops a second fetch,
+  not an ordinary upload or a carry that lands while Yahoo is being asked. P3 builds:
+  - no request to Yahoo is made under either lock;
+  - the publication (the vacancy check made again, the answers, the record, the placement) is
+    one step under the records lock `_MANIFEST_LOCK`, so no carry starts inside it. It is
+    refused in words, with nothing written, while a carry is running onto the draft;
+  - the check made again there refuses with "Remove the Public peers file first." when the
+    draft now holds a held `Public peers` origin or any file under the name;
+  - the file is placed without replacing, the check and the rename one step under the upload
+    lock `_LOCK`. If the name was taken since the check, the fetch removes only the record and
+    the answers it wrote in that call: no answer another held record lists, and no file it did
+    not place. It refuses with the same sentence;
+  - the two locks are taken in one order everywhere: the records lock, then the upload lock;
+  - an upload that replaces the peers file after it is placed is today's rule for any fetched
+    file (the record is no longer held) and is not changed.
 - **Agent and reviewers:** `mx-feature`; `mx-precise`, then `mx-adversary` (what leaves the
   machine, the pinned host, the refused redirect, the record and its kept answers, the routes'
   access), then `mx-invariants` (the file, the record and the answers against a review and a
-  Submit that fall between any two of the writes; a second fetch against the first; what the
-  approval digest and the fingerprint cover).
+  Submit that fall between any two of the writes; a second fetch against the first; an
+  ordinary upload and a carry against each point of the publication, and the order the two
+  locks are taken in; what the approval digest and the fingerprint cover).
 - **Answer key:** `tests/test_public_peers_fetch_answer_key.py`,
   `tests/test_public_peers_draft_answer_key.py`.
 - **Needs:** P2.
@@ -557,7 +649,7 @@ Two tasks, in this order, one builder at a time. P5a starts only after P3 and P4
     at the base; the entry given to `_retain_method_checks`), in `owners/cpos_launch.py`
     (`checker`'s call to the method checks) and in `submissions.py` (the task a resume
     rebuilds, `_module_task_inputs` at line 2025 and the `HandoffTask` after it). The entry is
-    not added as a module handoff. P6 follows P5b on `owners/cpos.py`;
+    not added as a module handoff;
   - `src/deploy_workflow/model/handoff.py` (the `public-peers` entry given to the check);
   - `src/deploy_workflow/method_scripts_cp1c.py` (membership across T4.1, T4.2, T4.3 to T4.5
     and T4.8, the registers `BENCHMARKS` and `_find_series` read less T4.9, and T4.7's rows for
@@ -594,7 +686,11 @@ Two tasks, in this order, one builder at a time. P5a starts only after P3 and P4
   its trace drawer) and journey 5 (Credit Snapshot preview), on a canned run built from the F0
   handoffs. Journey 4 (Evidence, example 12) is proved here too, on a run that holds the file.
 
-### P6. Search through Copilot's built-in tool (C7)
+### P6. Search through Copilot's built-in tool (C7): deferred (D83)
+
+**Deferred to the follow-on plan (D83); not approved for build.** The block is kept as that
+plan's starting point, to be read with DP6-02 to DP6-05 ("Carried to the follow-on plan"). No
+brief is written from it under this approval.
 
 - **Owned files:**
   - `src/deploy_workflow/model/copilot_adapter.py` (the session's tools, the one permission kind
@@ -656,7 +752,11 @@ Two tasks, in this order, one builder at a time. P5a starts only after P3 and P4
 - **Browser and Impeccable:** journey 2's search text, for a public and a private case, and the
   "search unavailable" line.
 
-### P7. Filling figures Yahoo does not have (C6; D-07)
+### P7. Filling figures Yahoo does not have (C6; D-07): deferred (D83)
+
+**Deferred to the follow-on plan (D83); not approved for build.** The block is kept as that
+plan's starting point, to be read with DP6-06 and DP6-07 ("Carried to the follow-on plan"). No
+brief is written from it under this approval.
 
 - **Owned files:**
   - `src/deploy_workflow/owners/cpos_launch.py` and `owners/cpos_launch_prompts.py` (the gap rows
@@ -690,14 +790,16 @@ Two tasks, in this order, one builder at a time. P5a starts only after P3 and P4
 
 ## Order, parallel work and pull requests
 
-1. Approval of this spec and plan pair. `/advisor` ran on revision 2; this revision takes the
-   cross-vendor plan review.
+1. Approval of this spec and plan pair, on a new card with revision 7's digests. `/advisor`
+   ran on revision 2; revisions 4 to 6 took the cross-vendor plan review, and revision 7's
+   status is under xloop above. Steps 3's PR-0b, 5 and 6 below are deferred (D83) and are not
+   part of the approval.
 2. S0 opened. S1 and S2 probes written and reviewed, then run (S1 beside S2). S0 frozen after
    S1, with `f0a-frozen.md`.
 3. **PR-0, documents only:** the spec, this plan, the peer ruling and the eight dated
    notes that are not about search. Merged on the owner's instruction; it is the approval of the
    rules.
-   - **PR-0b, documents only:** the search ruling,
+   - **PR-0b, documents only (deferred, D83):** the search ruling,
      `docs/rulings/2026-12-03-copilot-builtin-search.md`, and the dated note on
      `2026-11-29-cpdr-host-web-search-and-pdf.md`. The ruling holds D-SEARCH and
      C-SEARCH-PRIVATE in the owner's words, C7's constants (the boundary sentence, the
@@ -711,15 +813,16 @@ Two tasks, in this order, one builder at a time. P5a starts only after P3 and P4
      from the run branch and stacked on PR-0.
    - **Size.** It will pass the 800-changed-line guide. The project's gate has no line cap. The
      PR body states the exception and PL-2's reason.
-5. **PR-2, "Built-in search":** F0b, then P6. Stacked on PR-1.
+5. **PR-2, "Built-in search" (deferred, D83):** F0b, then P6. Stacked on PR-1.
    - **The D-09 path.** If S1 stops at D-09, PR-1 waits for the owner and PR-2 does not wait
      for it. PR-2's branch is cut from `main` once PR-0b has merged; F0b and P6 run there. When
      the peer work resumes, the run branch takes `main` by merge and the files P6 shares with
      P3, P4, P5 and P7 are reconciled in that merge. The approval card states this path and the
      landing order it gives: PR-0b, then PR-2. PR-0, whose peer ruling is frozen with S1's
      facts, and PR-1 follow the owner's ruling on D-09.
-6. **PR-3, "Missing figures":** F0c, then P7. Stacked on PR-2, or on PR-1 if P6 stopped.
-7. After the last merge: the next weekly full suite's result is read. The owner-watched first
+6. **PR-3, "Missing figures" (deferred, D83):** F0c, then P7. Stacked on PR-2, or on PR-1 if
+   P6 stopped.
+7. After PR-1 merges: the next weekly full suite's result is read. The owner-watched first
    live fetch is no longer here; it is part of PR-1's finish (PL-10).
 
 What may run at the same time: S1 with S2; a reviewer beside the next builder. No two builders
@@ -730,18 +833,19 @@ template moves tests P3 runs. Everything else is ordered by these shared files:
 | File | Slices, in order |
 | :--- | :--- |
 | `run_start/public_peers.py` | P2, P3 |
-| `run_start/submissions.py`, `tests/test_run_start_submissions.py` | P3, P5b, P6, P7 |
-| `inbox/runs.py`, `tests/test_inbox_runs.py` | P3, P5b, P6 |
-| `inbox/scheduler.py`, `tests/test_inbox_scheduler.py` | P3, P6 |
-| `owners/cpos.py` | P5b, P6 |
-| `owners/cpos_launch.py`, `owners/cpos_launch_prompts.py`, `model/handoff.py`, `tests/test_cpos_launch.py` | P5, P6, P7 |
-| `research/weblookup.py`, `research/plan.py`, `tests/test_web_lookup_tools.py`, `tests/test_cpdr_two_pass.py` | P5a, P6, P7 |
-| `method_scripts_cp1c.py`, `tests/test_method_scripts_cp1c.py` | P5b, P7 |
-| `start/ReviewSheet.tsx`, `api.ts`, `start/goldenFixtures.ts` | P4, P6, P7 |
+| `run_start/submissions.py`, `tests/test_run_start_submissions.py` | P3, P5b |
+| `inbox/runs.py`, `tests/test_inbox_runs.py` | P3, P5b |
+| `owners/cpos_launch.py`, `owners/cpos_launch_prompts.py`, `model/handoff.py`, `tests/test_cpos_launch.py` | P5a, P5b |
 | `react_frontend/__init__.py` (reads the template), `cases/context/research-minimal.json` | P3, P5a |
 | `tests/test_deploy_vii_context.py` (reads the template) | P2, P5a |
-| `tests/test_cpos_parallel.py` (reads the template) | P5a, P6 |
 | `start/requests.golden/*`, `tests/fixtures/run-expectations/outcome-key.json` | F0a only |
+
+Revision 7 (D83): the table shows the approved slices only. P6 and P7 are taken out of every
+row, and a row left with one slice is dropped (`inbox/scheduler.py`, `owners/cpos.py`,
+`research/weblookup.py` and `research/plan.py`, `method_scripts_cp1c.py`,
+`start/ReviewSheet.tsx`, `api.ts`, `start/goldenFixtures.ts`, `tests/test_cpos_parallel.py`,
+and their tests). Revision 6's table, in this file's history, is where the follow-on plan
+finds the files P6 and P7 share with these slices. The two notes below are history.
 
 Rechecked at revision 5. The files this revision adds are each held by one slice:
 `inbox/scheduler.py` and `tests/test_inbox_scheduler.py` (P3), `model/copilot.py` and
@@ -769,8 +873,8 @@ coordinator dispatches every one as a task.
    record names the browser and version, viewport, route, fixture, expected and seen result, the
    candidate and base revisions, and a mark that shows the browser served the candidate.
 4. **Fidelity check,** recorded in `VERIFICATION.md` with its scope: the stored file against the
-   F0 answers (PR-1); the Peer benchmark lead and the Snapshot cells against the handoff (PR-1,
-   PR-3); the review's search text against the ruling's constant (PR-2).
+   F0 answers (PR-1); the Peer benchmark lead and the Snapshot cells against the handoff
+   (PR-1). The checks for PR-2 and PR-3 are the follow-on plan's.
    - **4a. PR-1 only, the web copy and the template agree:** the template in
      `ConnectedApp.sheet.test.tsx` is compared, field by field, with
      `cases/context/research-minimal.json` on the integrated candidate. A difference is a
@@ -786,8 +890,8 @@ coordinator dispatches every one as a task.
    WARNING and NOTE read as High, Medium and Low.
 6. **`/code-review` on the PR,** without waiting for the owner. It adds no round: only a High or
    Medium finding is acted on.
-7. **`/security-review` on the PR.** All three code PRs touch sensitive code (an outside fetch
-   and a path argument; what a search can send; figures a model types). It adds no round either.
+7. **`/security-review` on the PR.** PR-1 touches sensitive code (an outside fetch, a path
+   argument, the draft's two locks, the approval digest). It adds no round either.
 8. **The PR body** carries the scoped pre-merge checklist, derived from the diff and verified
    against the current target head, and a `Not verified:` line. A stacked PR carries its
    checklist to the candidate that lands on `main`. PR-1's body also states the 800-line
@@ -804,74 +908,106 @@ Where a skill is absent (this cloud session has no `confidence-review`, `rewrite
 `Not verified:` line. Missing browser or Impeccable evidence leaves the PR's completion pending:
 the coordinator asks the owner for a session that has them. It is not replaced by a unit test.
 
-PR-0 and PR-0b are documents only. They skip steps 2 to 5, 4a to 4c included; one `mx-feature`
-review each is their review, and `/code-review` adds no round.
+PR-0 is documents only. It skips steps 2 to 5, 4a to 4c included; one `mx-feature` review is
+its review, and `/code-review` adds no round. (PR-0b: deferred, D83.)
 
 ## Ceiling proposed for approval
 
-- **Time:** 9 working days of work, not counting time spent waiting for the owner (answers,
-  the two spike runs, merges). A backstop date of 23 December 2026, 18:00 GMT: at whichever comes
-  first the coordinator stops dispatching and reports. One attempt runs for at most three hours.
+For the approved parts only (D83).
+
+- **Time:** about 9 working days of work, not counting time spent waiting for the owner
+  (answers, the two spike runs, merges). A backstop date of 23 December 2026, 18:00 GMT: at
+  whichever comes first the coordinator stops dispatching and reports. One attempt runs for at
+  most three hours. D83 settles D82: this ceiling stands.
 
   | Part | Working days |
   | :--- | ---: |
-  | S0, the two probes, F0a | 1.75 |
-  | P2 and P3 with their reviews | 2.5 |
-  | P4, then P5 | 3.5 |
-  | PR-1 finish | 1.25 |
-  | PR-0b and its review | 0.25 |
-  | F0b, P6 and PR-2 finish | 3 |
-  | F0c, P7 and PR-3 finish | 1.75 |
-  | Allowance for fix rounds | 1 |
-  | Total | 15 |
+  | S0 (the peer ruling and its freeze), the S1 and S2 probes and runs, F0a | 1.75 |
+  | P2 and P3 with their reviews | 2.75 |
+  | P4, then P5 (P5a, then P5b) | 3.5 |
+  | PR-1 finish, with the Codex code inspection and the first live fetch | 1.25 |
+  | Allowance for fix rounds | 0.75 |
+  | Total | 10 |
 
-  Re-timed at revision 6 for everything added since revision 4. The parts sum to 15 working
-  days, against 9.75 at revision 5, which had left its own additions untimed. What was added:
+  Timed again at revision 7, from revision 6's figures for the same parts:
 
-  - **S0, the probes, F0a, +0.5.** S2's items 8 to 10; S0's freeze items (d) and (e); the
-    keys' new cases.
-  - **P2 and P3, +0.75.** P3 gained the scheduler, the approval digest, the record-first
-    write, the refused second fetch, the fingerprint in the queued record and a third
-    reviewer.
-  - **P4, then P5, +1.25.** P5b gained the verified reading on three paths, the fingerprint
-    at launch and resume, the wiring in `owners/cpos.py` and the resume's task, the wider
-    check (registers, match rule, borrower rule) and the two override texts.
-  - **PR-1 finish, +0.25.** The cross-vendor inspection and the first live fetch.
-  - **PR-0b, +0.25.** Not timed before.
-  - **F0b, P6 and PR-2 finish, +1.25.** P6 gained the parser and hold accounting, the hook
-    and its bound, the search state in the approval, the depth state's shape, the redaction
-    and the teardown; F0b gained the envelope and boundary fixtures.
-  - **F0c, P7 and PR-3 finish, +0.5.** The row checks, the filing-date cutoff and the period
-    start.
-  - **Fix rounds, +0.5.** Four slices now carry two or three reviewers each.
+  - **S0, the probes, F0a: 1.75, unchanged.** S0 no longer freezes P7's item; it gains item
+    (f) and the draft key gains three cases. S2 still runs all ten items.
+  - **P2 and P3: 2.75, +0.25.** DP6-01: the publication under the two locks, the placement
+    without replacing, and a wider `mx-invariants` review.
+  - **P4, then P5: 3.5, unchanged.**
+  - **PR-1 finish: 1.25, unchanged.**
+  - **Fix rounds: 0.75, from 1.** Two slices with two or three reviewers each remain (P3 and
+    P5b), where revision 6 allowed for four.
+  - **Taken out:** PR-0b (0.25), F0b, P6 and PR-2's finish (3), F0c, P7 and PR-3's finish
+    (1.75).
 
-  The ceiling above still reads 9 working days. This revision does not change it: it is the
-  owner's decision on the approval card. As estimated, the work does not fit inside it by 6
-  days, and nothing but stopping stands behind the difference: at the ceiling the coordinator
-  stops dispatching and reports. The backstop date leaves 14 working days after 3 December,
-  one fewer than the estimate before any waiting, so the card puts both figures to the owner.
+  The parts sum to 10 working days. That is one day more than the ceiling of about 9. This
+  revision does not change the ceiling: it is the owner's decision (D83). Nothing but
+  stopping stands behind the difference: at the ceiling the coordinator stops dispatching and
+  reports what is done and what is left. The backstop date leaves 14 working days after
+  3 December, so the estimate fits inside it before any waiting.
 
-- **Workers:** at most three at once, of which at most two are builders. A cross-vendor
-  reviewer attempt (Codex or Gemini) counts as one of the three.
-- **Routes:** the `mx-*` agents above on the Claude subscription. If Fable capacity is exhausted,
-  `mx-architect` runs on Opus at xhigh effort and the report says so. The cross-vendor reviews
-  run on Codex and Gemini through the owner's subscription command-line clients.
-- **Money:** USD 0 metered, the cross-vendor reviews included. No paid run. The build calls no
+- **Workers:** at most three at once, of which at most two are builders. A Codex attempt
+  counts as one of the three.
+- **Routes:** the `mx-*` agents above on the Claude subscription, with Fable only for
+  `mx-architect`, at high effort. If Fable capacity is exhausted, `mx-architect` runs on Opus
+  at xhigh effort and the report says so. Codex runs `gpt-6.2-astra` at medium effort, for
+  any xloop review and for the code inspection of PR-1, through the owner's subscription
+  command-line client (owner, 2026-12-03). Gemini's review is skipped by the owner (D75
+  follow-up, 2026-12-03).
+- **Money:** USD 0 metered, the Codex attempts included. No paid run. The build calls no
   model provider. The only outside calls are the two spikes and PR-1's first live fetch, run or
   watched by the owner: S1's Yahoo requests (no account; from the work PC too when PL-10
   applies), S2's few Copilot requests on the owner's seat, and the one live fetch.
 - **Merge:** the owner, per PR.
 
+## Carried to the follow-on plan
+
+Codex's round 3 (on revision 6) raised seven findings. DP6-01 is applied above. The other six
+are about search and the fallback, which D83 defers. They are recorded here as Codex wrote
+them, one line each, and are not applied: the follow-on plan starts from them. Their cited
+code was not read for this revision. Record:
+`~/.agents/xloop-runs/desk-peers-plan-r3-codex/claudex-4_z9_gdm/result.json`.
+
+- **DP6-02** (High; S2 item 9, P6). One denied search does not bound the model requests that
+  follow: the model can ask again after each denial. Needed: a hard bound on every model
+  request in the exchange, repeated denials included, a boundary case where the model tries
+  again after the first denial, and D-10 if the host can neither stop nor reserve for them.
+- **DP6-03** (High; `owners/cpos_launch.py:1928`). One Copilot search reservation rule for
+  preparation, custom and resume budgeting, overlap admission and dispatch, applied whenever
+  search may run, also when the tool is free. Needed: a case with no tool fee and a billed
+  continuation that crosses the old approved hold.
+- **DP6-04** (High; `inbox/scheduler.py:1003`). A run queued before P6 lands has no search
+  state. Needed: a missing state read as a legacy approval that cannot enable built-in search
+  (launch with search off, or a new review), and a case with such a queued private run.
+- **DP6-05** (Medium; `model/copilot_adapter.py:1102`, `inbox/scheduler.py:96`). A child the
+  scheduler kills skips the adapter's teardown and can leave a query on disk. Needed: the
+  canary proved on an interrupted exchange, and left state cleared on recovery, or private
+  search kept with the owner.
+- **DP6-06** (High; spec C6). The fact's filing date is checked against the as-of date, but
+  Research runs to `effective_cutoff(as_of, run.cutoff)`. Needed: the check against that
+  cutoff, live and on retained answers, and a case with a filing between the two dates.
+- **DP6-07** (High; spec C6). A year-long span does not make a fact fiscal-year: a rolling
+  twelve months spans a year too. Needed: evidence of the fiscal-year basis before a
+  fiscal-year claim is resolved, and a year-long rolling observation that stays trailing
+  twelve months or leaves the claim a gap.
+
+DP6-02 and DP6-05 ask S2 for facts its ten items do not gather (a second search after a
+denial; the canary after an interrupted exchange). S2 runs under this approval. If its brief
+does not add them, the follow-on plan needs a second owner run of the probe. That is the
+coordinator's choice when it writes the S2 brief; this revision does not change S2's items.
+
 ## Decisions this plan makes (redirect by ID)
 
 - **PL-1 Slices.** C1 and the layout are P2; C2 and the API are P3; C3 is P4; C4 and C5 are P5;
-  C7 is P6; C6 is P7. There is no P1: the spec names P2 as the first build slice and P7 as the
+  C7 is P6; C6 is P7 (both deferred, D83). There is no P1: the spec names P2 as the first build slice and P7 as the
   last, and F0 comes before both.
 - **PL-2 One PR for P2 to P5.** The page's new default and the launcher that reads the file land
   together, so `main` never offers a peer source no module reads.
 - **PL-3 Search after the launcher slice.** P6 does not depend on the peers in meaning, only in
   files. If the owner wants search first, the order becomes P6 then P2 onward, and PR-2 lands
-  before PR-1.
+  before PR-1. Deferred with P6 (D83): the order is the follow-on plan's.
 - **PL-4 Probes are not shipped.** They live in the gitignored brief folder with their outputs.
 - **PL-5 Answer keys** are written by `mx-scaffold` from the spec's tables and S0's
   `f0a-frozen.md`, and landed by the coordinator, so no implementer writes its own expected
@@ -904,6 +1040,16 @@ review each is their review, and `/code-review` adds no round.
 
 ## Not verified
 
+- Revision 7: `submissions.py` lines 520 to 640 and 799 to 860, `public_sources.py` lines 734
+  to 830 and 880 to 1010 and `service.py` `_upload` and `_carry` were read at the base, not
+  run. Not read: every place the upload lock and the records lock are taken, so that no path
+  takes them in the other order; whether sealing a draft can fall inside the publication;
+  whether a key can hold a fetch in flight without a change to the connector's `Wiring`.
+- Revision 7: DP6-02 to DP6-07 were copied from Codex's record. Their cited code was not read.
+- Revision 7: the day figures are estimates, as before. The 10-day total was not fitted to the
+  ceiling.
+- Revision 7: that revision 6's text for P6, P7, F0b, F0c, PR-0b, PR-2 and PR-3, kept here,
+  still fits the code when the follow-on plan is written.
 - The owned files were read from the tree at the base. A file may turn out to be shared in a way
   only a builder's first read shows; the builder reports it and the coordinator reassigns.
 - Which tests pin the removed blocks, the old default or the retired search beyond those listed.

@@ -1,19 +1,54 @@
 # Desk public peers
 
-Spec revision 6, 3 December 2026. Revision 2 records the owner's decisions D-03 to D-08 as
+Spec revision 7, 3 December 2026. Revision 2 records the owner's decisions D-03 to D-08 as
 recommended; revision 3 records the owner's acceptance of C-SEARCH-PRIVATE as drafted; revision 4
 applies the coordinator's rulings on the `/advisor` findings (listed below); revision 5 applies
 the coordinator's rulings on the cross-vendor review's findings DP-01 to DP-11 (xloop round 1,
 Codex; listed below); revision 6 applies the coordinator's rulings on the second cross-vendor
-review's findings DP5-01 to DP5-11 (xloop round 2, Codex; listed below). No owner decision was
+review's findings DP5-01 to DP5-11 (xloop round 2, Codex; listed below); revision 7 records
+owner decision D83 (the split: desk peers now, search and the fallback under a follow-on plan)
+and applies the third cross-vendor review's finding DP6-01 (xloop round 3, Codex; listed
+below). No earlier owner decision was
 reopened. Nothing
 else changed from revision 1. Written by `mx-architect` (Fable 5.2) from the coordinator's
 brief (`brief-architect-spec-plan.md`, written in an earlier folder,
 `.superpowers/sdd/cpdr-peers-rv-yahoo/`, which is on no branch; this run's briefs are in
 `.superpowers/sdd/desk-peers/`) and two coordinator
 messages of the same day about search. Base: `origin/main` `86ac2e524`. Plan:
-`docs/superpowers/plans/2026-12-03-desk-public-peers.md` (revision 6). No code, test, ruling or
+`docs/superpowers/plans/2026-12-03-desk-public-peers.md` (revision 7). No code, test, ruling or
 record was changed in writing it. The ruling is plan step S0.
+
+## Scope of this approval (D83)
+
+Owner decision D83 (2026-12-03, chat, as quoted to the drafting agent by the coordinator):
+"D83 split as recommended".
+
+- **In this approval:** C1 to C5; examples 1 to 9 and 12; journeys 1, 3, 4 and 5, and journey
+  2 less its search line and its fallback line; the peer ruling (plan S0); the spikes S1 and
+  S2. S2 is run and its findings are recorded, because the follow-on plan needs them; it
+  gates no build here.
+- **Deferred to the follow-on plan (D83); not approved for build:** C6 (the fallback) and C7
+  (search) as build contracts, examples 10 and 11, journey 2's search and fallback lines, the
+  search ruling and the dated note on the 2026-11-29 ruling. They are planned again after
+  S2's facts are recorded, under their own spec and plan revision, Codex review and approval
+  card. Their text is kept below, marked, as that plan's starting point.
+- **The owner's decisions stand.** D-07, D-SEARCH and C-SEARCH-PRIVATE are decided as written.
+  D83 defers their build, not the decisions.
+- **Until the follow-on plan lands,** Research keeps the search it has today, unchanged. A
+  figure Yahoo does not have stays a worded gap for every peer, US or not, and Peer benchmark
+  states it.
+
+What revision 7 changed:
+
+- **D83.** The scope statement above; C6, C7, examples 10 and 11 and the search ruling are
+  marked deferred; C5's two mentions of the fallback are forward notes only; D-10 applies to
+  S2's recorded outcome only.
+- **DP6-01** (Codex, xloop round 3 on revision 6, High; its evidence was read at the cited
+  line at the base and held). C2: "Other writers on the draft". The peers file is placed
+  without replacing, and its publication is made under the records lock and refused while a
+  carry runs. Example 6b gains three cases.
+- **DP6-02 to DP6-07** (Codex, round 3) are about C6 and C7. They change nothing here and are
+  recorded in the plan ("Carried to the follow-on plan").
 
 What revision 6 changed, by Codex finding (xloop round 2 on revision 5; each finding's evidence
 was read at the cited line at the base and held, so none is rejected; the coordinator's rulings
@@ -101,9 +136,11 @@ An analyst starting a run gets the issuer's public peers without research having
   peers are comparable and works out every statistic.
 - Research (CP-DR) keeps its research questions and stops discovering peers.
 - Where Yahoo gives no figure, research may look that one figure up for the named peer: SEC EDGAR
-  for a US peer, the company's investor-relations pages for a non-US peer (last slice).
+  for a US peer, the company's investor-relations pages for a non-US peer (last slice;
+  deferred to the follow-on plan, D83).
 - Research searches the web with GitHub Copilot's own built-in search. The Brave/Tavily search
-  client and its key are retired.
+  client and its key are retired. (Deferred to the follow-on plan, D83. Until then Research's
+  search is unchanged.)
 
 ## Decisions
 
@@ -126,7 +163,13 @@ Reply by ID. "Explain D-04" is read-only.
   Copilot's built-in web search beside its own tools. Every other built-in tool stays hidden, the
   built-in web fetch included. The Brave/Tavily client and the `CREDIT_OS_SEARCH_API_KEY` and
   `CREDIT_OS_SEARCH_PROVIDER` variables are retired. The project's `fetch_page` and its retention
-  stay, so a page can be cited only once it has been fetched and retained. Capability C7.
+  stay, so a page can be cited only once it has been fetched and retained. Capability C7. The
+  decision stands; its build is deferred to the follow-on plan (D83).
+- **D83 The split.** "D83 split as recommended". Approved now: the spikes (S0, S1, S2), PR-0
+  and PR-1, which is the desk peers (C1 to C5). Search (C7) and the fallback (C6) are planned
+  again after S2's facts are recorded, under their own spec and plan revision, Codex review
+  and approval card. D83 also settles D82: the ceiling stays about 9 working days, with the
+  backstop of 23 December 2026, 18:00 GMT (plan, "Ceiling").
 
 ### Decided by the owner as recommended (2026-12-03, chat: "Approve D-03 to D-08 as recommended")
 
@@ -168,7 +211,8 @@ S0 quotes this approval as the owner's acceptance of the aggregator and terms ri
 - **D-07 Filling figures Yahoo does not have.** Recommendation: one fallback, in the run, by
   Research, for named peers and named measures only: its existing SEC tools for a US peer, the
   company's investor-relations pages for a non-US peer. It is the last slice (P7), so everything
-  else can ship without it. This departs from the coordinator's R-E, which put the US half at run
+  else can ship without it. (Under D83 its build is deferred to the follow-on plan.) This
+  departs from the coordinator's R-E, which put the US half at run
   start in code. Reasons:
   - SEC filing data has no EBITDA line, so code could not fill the measure most often missing
     without computing it.
@@ -195,7 +239,9 @@ Two more would be raised only if a spike fails; the plan names the stop conditio
   or the application cannot see its queries and result addresses, or a search is billed and the
   application cannot see the charge, or a model request a search causes cannot be covered by the
   run's hold before it is sent, or the host cannot bound the number of searches in one exchange
-  before they are sent. See C7.
+  before they are sent. See C7. Under D83 it applies to S2's recorded outcome only: no build
+  slice of this approval waits on it, and a stop is reported to the owner for the follow-on
+  plan.
 
 ### Choices applied by the coordinator or this spec (reversible; redirect by ID)
 
@@ -307,8 +353,10 @@ In scope:
 - The start page: the peer-source control, the Documents-step action, the review.
 - The launcher: research stops discovering peers; Peer benchmark reads the file; one new check.
 - The Credit Snapshot peer cells for new and older runs.
-- Research's search through Copilot's built-in tool; the Brave/Tavily client retired.
-- The fallback for missing figures (last slice, subject to D-07).
+- Research's search through Copilot's built-in tool; the Brave/Tavily client retired (deferred
+  to the follow-on plan, D83).
+- The fallback for missing figures (last slice, subject to D-07; deferred to the follow-on
+  plan, D83).
 
 Out of scope:
 - Path B (C-05).
@@ -502,6 +550,32 @@ issuer's name and the as-of date. It never sends a symbol or an address.
   as one carry does (a second while one runs is refused), and the check is made inside that
   guard. A refused fetch sends no request and leaves the file, its origin and its answers as
   they were.
+- **Other writers on the draft (DP6-01).** That guard stops a second fetch. It does not stop
+  an ordinary upload or a carry, which can land while Yahoo is being asked, after the first
+  check. At the base `submissions._place` (line 572) moves a finished file into place under
+  the upload lock with `os.replace` (line 585), and replaces a stored name unless it is called
+  with `replace=False`. `add_file` (line 619) passes that only for a carry, and the upload
+  route (`service._upload`) calls `add_file` under no other guard. A carry runs under its own
+  guard (`public_sources.carrying`, under the records lock), which `public_sources.record`
+  already respects. So:
+  - no request to Yahoo is made under either lock;
+  - the publication (the check made again, the answers, the record, the placement) is one
+    step under the records lock, so no carry starts inside it and the fetch never writes a
+    record over one a running carry wrote. While a carry is running onto the draft the
+    publication is refused in words and writes nothing. That sentence is an S0 constant;
+  - the check made again there refuses with "Remove the Public peers file first." when the
+    draft now holds a held `Public peers` origin or any file under the name, before anything
+    is written;
+  - the file is placed without replacing, the check and the rename one step under the upload
+    lock, so a name taken since is never overwritten. The fetch then removes only the record
+    and the answers it wrote in that call: no answer another held record lists, and no file it
+    did not place. It refuses with the same sentence;
+  - in every case the other writer's file, its origin and its answers are as that writer left
+    them;
+  - an upload that lands after the peers file is placed replaces it, as an upload replaces
+    any stored name today. The record then no longer describes the stored bytes and is not
+    held, the file is an ordinary document, and an approval taken before it no longer
+    matches. That is the existing rule for every fetched file and is unchanged.
 - **The approval binds the origin.** The approval digest covers the verified `Public peers`
   origin record when the draft holds one. A draft that holds none keeps today's digest, which is
   how its absence is bound. A summary approved before the origin was held, or after it changed,
@@ -600,7 +674,8 @@ API (names proposed; the contract is what each takes and returns):
   - it owns inclusion, comparability, normalisation and every statistic, and may leave a peer out
     with its reason;
   - it names no peer that is not in the file and types no peer figure that is not in the file
-    (or, after P7, in the research handoff's located figures);
+    (a forward note only, not part of this approval: once the follow-on plan's fallback lands,
+    a figure in the research handoff's located figures is allowed too);
   - it blocks the benchmark for want of peers only when the file holds no usable peer;
   - it does not discover peers: these instructions override the method's Web Scrape Discovery
     Protocol, which the archived method block still carries and which starts whenever no peer
@@ -644,7 +719,9 @@ API (names proposed; the contract is what each takes and returns):
     no issue and would let the figure reach delivery and the statistics.
   - A raw peer figure stated where the file's row is a gap, or where the file has no row for
     that peer, measure, currency and period end, disagrees, naming the gap or the missing row,
-    unless an accepted fallback row of C6 supplies it. Borrower rows, precedents the analyst
+    unless an accepted fallback row of C6 supplies it (a forward note only: C6 is deferred,
+    D83, so in this approval nothing supplies it and the figure disagrees). Borrower rows,
+    precedents the analyst
     entered and derived metrics keep their existing rules.
   - The readers of TDR.4 (peer names) and TDR.5 (definitions) find no table in a new run and add
     nothing. An older run's tables still read.
@@ -655,6 +732,10 @@ API (names proposed; the contract is what each takes and returns):
   is `desk_public` and the launcher holds no peers file, or when it is `cp_dr_public`.
 
 ### C6. Filling figures Yahoo does not have (last slice; D-07)
+
+**Deferred to the follow-on plan (D83); not approved for build.** The text below and example
+10 are kept as that plan's starting point, to be read with Codex's DP6-06 and DP6-07 (plan,
+"Carried to the follow-on plan").
 
 - The launcher reads the file's gap rows and tells Research which peers and which measures are
   missing, with a fixed id for each peer. Only when Research and Peer benchmark are both in the
@@ -700,6 +781,10 @@ API (names proposed; the contract is what each takes and returns):
   Missing figures for non-US peers stay gaps."
 
 ### C7. Search through Copilot's built-in tool (D-SEARCH)
+
+**Deferred to the follow-on plan (D83); not approved for build.** The text below and example
+11 are kept as that plan's starting point, to be read with Codex's DP6-02 to DP6-05 (plan,
+"Carried to the follow-on plan"). S2 still runs under this approval and records its facts.
 
 - **Sessions.** The research module's session is opened with the built-in web search added to its
   custom tools. Every other module's session stays `["custom:*"]`. No other built-in is exposed
@@ -796,6 +881,8 @@ API (names proposed; the contract is what each takes and returns):
 | Paid runs fetch no new host for peers | Fetched before Submit by an analyst action | The launcher reads a pinned file | Existing lookup tools and budgets | Built-in search only for Research |
 | Inputs pinned for resume | Sealed file pinned by SHA-256; record and answers copied; nothing fetched again | Peers file name and hash in the request | Retained pages pinned as today | n/a |
 | Provenance on Evidence | Written origin: each answer's address, hash and time | The Basis cites the file | Retained page and quote | Only fetched pages are cited |
+
+The Fallback and Search columns describe deferred work (D83).
 
 ## Acceptance examples
 
@@ -898,6 +985,19 @@ shape check, with its expected values copied from it by hand.
      origin and its three answers, is refused with "Remove the Public peers file first." No
      request is sent, and the file's bytes, the origin record and the three answers are
      unchanged.
+   - An upload while the fetch is in flight. On an empty draft the fetch has passed its first
+     check and its last answer has not returned. An ordinary upload stores
+     `Public peers 2026-12-01.md` with other bytes. The fetch then finishes and is refused
+     with "Remove the Public peers file first." The uploaded bytes are unchanged, the draft
+     holds no `Public peers` origin and none of the fetch's answers, and the review lists the
+     upload as an ordinary document.
+   - A carry while the fetch is in flight. In the same state, a carry from an earlier run
+     that holds the example 4 file, its origin and its three answers completes. The fetch
+     then finishes and is refused with the same sentence. The carried file's bytes, its
+     origin record and its three answers are unchanged, and the record still verifies.
+   - A carry still running when the fetch comes to publish: the fetch is refused with the
+     S0 constant for a running carry and writes no answer, no record and no file. The carry
+     completes as it would with no fetch.
 7. **Research and Peer benchmark instructions (C4, C5).** Prepared offline with the example 4
    file and its origin record, peer source `desk_public`, a pathway holding CP-DR and CP-1C.
    - CP-DR's instructions before the method block hold none of "Peer pack:", "Private issuer
@@ -961,7 +1061,8 @@ shape check, with its expected values copied from it by hand.
 9. **Credit Snapshot (C5).** A new run's research handoff with no TDR.4 and a CP-1C T4.1 naming
    the four peers: the peer cells are those four names and no cell reads "could not be read". The
    existing fixture `CP-DR.md` (an older run) still gives its TDR.4 names.
-10. **Fallback (C6).** F0 records one real SEC company-concept answer for a public US registrant
+10. **Fallback (C6; deferred to the follow-on plan, D83; in no key of this approval).** F0
+    records one real SEC company-concept answer for a public US registrant
     of the coordinator's choice and copies one interest-expense value from it by hand. A canned
     peers file names that registrant with an interest-expense gap.
     - Research's instructions name that peer and "Interest expense" and no other.
@@ -989,7 +1090,8 @@ shape check, with its expected values copied from it by hand.
       a non-US peer's missing figure is left a gap.
     - If D-07 is ruled the other way (run-start SEC fill), this example is replaced by: the file's
       row for that measure holds the SEC value with Source "SEC EDGAR".
-11. **Search (C7).** With the fake SDK client:
+11. **Search (C7; deferred to the follow-on plan, D83; in no key of this approval).** With the
+    fake SDK client:
     - the research module's session is opened with its custom tools and the one built-in search
       name S2 pins, and nothing else; CP-1's session is opened with `["custom:*"]`;
     - a permission request of any other kind is refused for every module;
@@ -1038,7 +1140,8 @@ Impeccable critique, against the examples above.
    (example 1), for an unmatched name, and with no desk; the fetch action against the fake
    connector giving example 4's counts; removing the file.
 2. **Review.** The file named among the files read; the as-of and issuer refusals of example 6;
-   the "no peer set" item; the search line of C7; the non-US fallback line of C6.
+   the "no peer set" item; the search line of C7; the non-US fallback line of C6 (those two
+   lines are deferred, D83).
 3. **Peer benchmark lead.** A canned run whose CP-1C handoff was written from the example 4 file:
    the peer range charts and the peer register draw the four peers, the source control on a
    figure opens the trace drawer naming the peers file, and no Yahoo wording appears outside the
@@ -1057,9 +1160,12 @@ Impeccable critique, against the examples above.
 - what Yahoo's terms say, read on the day, and the owner's acceptance of the risk (D-05);
 - the symbol table rows that were checked;
 - the attribution and limitation texts as constants, copied by the builders without rewording;
+- the refusal sentences as constants, with the one a fetch gives while a carry is running onto
+  the draft (DP6-01);
 - no new dependency.
 
-**New, plan PR-0b (written after S2):** `docs/rulings/2026-12-03-copilot-builtin-search.md`.
+**New, plan PR-0b (written after S2; deferred to the follow-on plan, D83):**
+`docs/rulings/2026-12-03-copilot-builtin-search.md`.
 The search rules are their own ruling, so PR-0b can merge from `main` whether or not PR-0 has
 landed. It stands alone and links to nothing PR-0 adds. It holds:
 - D-SEARCH and C-SEARCH-PRIVATE in the owner's words;
@@ -1070,7 +1176,7 @@ landed. It stands alone and links to nothing PR-0 adds. It holds:
 The dated note on `2026-11-29-cpdr-host-web-search-and-pdf.md` lands with it. The peer ruling
 names the search ruling in words and does not link to it.
 
-**Amended by a dated note in each, written at S0 (the last row at PR-0b):**
+**Amended by a dated note in each, written at S0 (the last row at PR-0b, deferred, D83):**
 
 | Ruling | What changes |
 | :--- | :--- |
@@ -1105,7 +1211,10 @@ names the search ruling in words and does not link to it.
 - The symbol table covers the listed exchange codes only.
 - The fetch exists only in the live application.
 - With built-in search, queries cannot be blocked before they leave, results are undated, and
-  availability depends on a policy the application does not control.
+  availability depends on a policy the application does not control. (This applies once the
+  follow-on plan lands; D83.)
+- Until the follow-on plan lands (D83), a figure Yahoo does not have stays a gap for every
+  peer, US or not, and Research's search is the one it has today.
 - No paid run proves that Peer benchmark uses the file well. That needs a new run, a separate
   explicit action by an analyst.
 - A run started before this build cannot be resumed after it (finding 7).
@@ -1148,6 +1257,14 @@ names the search ruling in words and does not link to it.
   state at Submit without a model request (S2 item 5); how a quote on an investor-relations
   page shows a period's start; whether a real SEC company-concept answer holds two facts with
   one end date and two starts for the measure F0c records.
+- Revision 7: DP6-01's cited code was read at the base, not run (`submissions.py` `_place`,
+  `add_file` and `carry`; `public_sources.py` `record`, `carrying` and `carry_records`;
+  `service.py` `_upload` and `_carry`). Not read: every place the upload lock and the records
+  lock are taken, so that no path takes them in the other order; whether sealing a draft can
+  fall inside the publication; whether a key can hold a fetch in flight without a change to
+  the connector's wiring. DP6-02 to DP6-07 were not checked against the code.
+- Revision 7: D83 and D82 reached the drafting agent through the coordinator's brief, not from
+  the owner directly.
 - Which tests that read the start form's template depend on its `cp_dr_public` value.
 - The prior-art search (coordinator, 2026-12-03, `.superpowers/sdd/desk-peers/prior-art.md`)
   found `yfinance` (Apache-2.0) and `yahoofinancials` (MIT), taken as data only (series names
