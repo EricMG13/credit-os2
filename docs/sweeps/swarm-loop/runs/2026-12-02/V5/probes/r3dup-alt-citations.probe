@@ -1,0 +1,7 @@
+import pathlib, re, sys
+paths = pathlib.Path("/tmp/briefs/owned-paths.txt").read_text().split()
+pat = re.compile(r"for (\w+) in \w+\.alternatives for \w+ in \1\.citations")
+hits = [(p, i + 1) for p in paths for i, l in enumerate(pathlib.Path(p).read_text().splitlines()) if pat.search(l)]
+for h in hits: print(*h)
+print(f"copies={len(hits)} target=1 (one Observation citations-with-alternatives helper)")
+sys.exit(1 if len(hits) > 1 else 0)
