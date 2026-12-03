@@ -429,3 +429,43 @@ SNAPSHOT_BALANCE_ROWS: tuple[SnapshotRow, ...] = (
     SnapshotRow("Interest cover", "Credit metrics", "Interest cover", "plain"),
     SnapshotRow("Liquidity", "Balance sheet", "Liquidity", "plain"),
 )
+
+
+# RC40 (owner D71): the display format of a computed ratio, by the quantity its template row is.
+PERCENT_FORMAT = "0.0%;(0.0%)"
+MULTIPLE_FORMAT = '0.00"x";(0.00"x")'
+DAYS_FORMAT = "0;(0)"
+
+
+def _has_segments(block: ModelSection) -> bool:
+    return any(row.issuer == "segment" for row in block.rows)
+
+
+def _quantity_format(row: ModelRow) -> str | None:
+    """The display format of one template row by its source and style, or None."""
+    source = row.source or ""
+    quantity = source.removeprefix("computed:")
+    percent = quantity in ("yoy", "margin") or (
+        quantity.startswith("ratio") and row.style == "ratio"
+    )
+    if percent or source == "no definition ruled" and row.style == "ratio":
+        return PERCENT_FORMAT  # a yoy, a margin, a ratio-style row, Cash tax rate
+    if quantity == "days":
+        return DAYS_FORMAT
+    multiple = quantity.startswith("ratio") or quantity == "LTM column only"
+    return MULTIPLE_FORMAT if multiple and quantity != source else None
+
+
+def display_format(section: str, label: str) -> str | None:
+    """The number format a computed cell of this template row shows, or None when the row is not a
+    ratio: percent for a yoy, margin or `ratio`-style row, days for a days row, a multiple for the
+    other ratio rows and the LTM-only multiples. Display only; the stored value is not rescaled."""
+    for block in MODEL_SECTIONS:
+        if block.title != section:
+            continue
+        fixed = {row.label: row for row in block.rows}
+        if label in fixed:
+            return _quantity_format(fixed[label])
+        if label.endswith(" YoY") and _has_segments(block):
+            return PERCENT_FORMAT  # a segment's year-on-year row
+    return None

@@ -409,6 +409,10 @@ class _Page:
             first.number_format = _bracketed(fmt) if bracketed else fmt
         if item is not None and item.number_format is not None and figure is not None:
             first.number_format = item.number_format
+        if figure is not None and spec.kind == snap.COMPUTED and self.layout.sheet == MODEL:
+            ruled = tpl.display_format(spec.block, spec.row)  # RC40: a ratio's display only
+            if ruled is not None:
+                first.number_format = ruled
         shown = spec.text if spec.shown is None else spec.shown
         self._height(row, "" if spec.kind == FORMULA else shown, col, span)
         if item is not None and item.written is not None:
