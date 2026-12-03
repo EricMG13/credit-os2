@@ -9,6 +9,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, ValidationError
 
+from deploy_vii.audit_basis import BASIS_DIFFERENCE_PREFIX
 from deploy_vii.contracts import PREFILLED_MARKER, Citation, Contract, Hash, Identifier, Text
 from deploy_vii.facility_fx import FacilityNormalization, normalize_facilities
 from deploy_vii.financial_contracts import (
@@ -460,7 +461,7 @@ def conflicting_observation_ids(book: FinancialBook) -> frozenset[str]:
 # financial_reconciliation.py:172 and period_reconciliation.py:138 (child BLOCK with a difference).
 CHILD_DIFFERENCE_BLOCKER = "Difference exceeds reporting-precision tolerance; unresolved"
 # financial_reconciliation.py:704 and period_reconciliation.py:476 (child WARN with a difference).
-CHILD_BASIS_DIFFERENCE_BLOCKER = "Audited FY / unaudited quarter basis difference: "
+CHILD_BASIS_DIFFERENCE_BLOCKER = BASIS_DIFFERENCE_PREFIX
 # period_reconciliation.py:310 on claude/s8-vii (arrives with the s8-vii merge): a cash-scope
 # mismatch across source periods is a scope defect, not an absent input.
 CASH_SCOPE_BLOCKER = "Cash scope differs across source periods: "

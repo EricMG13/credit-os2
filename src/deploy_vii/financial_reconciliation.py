@@ -13,7 +13,7 @@ from typing import Literal, Self
 
 from pydantic import model_validator
 
-from deploy_vii.audit_basis import annual_warning
+from deploy_vii.audit_basis import annual_warning, with_basis_warning
 from deploy_vii.contracts import Citation, Contract, Hash, Identifier, Text
 from deploy_vii.facility_fx import FacilityNormalization, normalize_facilities
 from deploy_vii.financial_adapter import facility_issued_after
@@ -808,19 +808,7 @@ def _year(book: FinancialBook, period: FinancialPeriod) -> tuple[Reconciliation,
             check.difference,
             check.tolerance,
         )
-        if explanation is not None:
-            check = check.model_copy(
-                update={
-                    "status": "WARN",
-                    "explanation": "Audited FY / unaudited quarter basis difference: "
-                    + explanation.explanation,
-                    "audit_basis_explanation": explanation,
-                    "context_citations": tuple(
-                        dict.fromkeys((*check.context_citations, *explanation.citations))
-                    ),
-                }
-            )
-        checks.append(check)
+        checks.append(with_basis_warning(check, explanation))
     return tuple(checks)
 
 

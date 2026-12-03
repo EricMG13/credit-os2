@@ -8,7 +8,7 @@ from decimal import Decimal, localcontext
 from itertools import pairwise
 from typing import Literal
 
-from deploy_vii.audit_basis import annual_warning
+from deploy_vii.audit_basis import annual_warning, with_basis_warning
 from deploy_vii.contracts import Citation, Contract, Identifier, Text
 from deploy_vii.financial_contracts import (
     AuditBasisExplanation,
@@ -550,19 +550,7 @@ def _years(
                 check.difference if check.independent else None,
                 check.tolerance,
             )
-            if explanation is not None:
-                check = check.model_copy(
-                    update={
-                        "status": "WARN",
-                        "explanation": "Audited FY / unaudited quarter basis difference: "
-                        + explanation.explanation,
-                        "audit_basis_explanation": explanation,
-                        "context_citations": tuple(
-                            dict.fromkeys((*check.context_citations, *explanation.citations))
-                        ),
-                    }
-                )
-            checks.append(check)
+            checks.append(with_basis_warning(check, explanation))
     return tuple(checks)
 
 
