@@ -1355,10 +1355,13 @@ def test_every_expected_entry_is_written_with_its_kind_and_value(built, tmp_path
     for entry in opened.expected["entries"]:
         if gather_only(opened.expected, entry):
             continue  # gathered, kept on the Model or Sources, not drawn (CS-R10, CS-R15)
+        if entry.get("model_only"):
+            continue  # RD14: the Snapshot draws no cell for it; the Model's own key checks it
         cell, origin = opened.value_of(entry)
         if entry["kind"] == "copied":
             assert holds(cell, entry["value"]), entry
-            if origin is not None:
+            if origin is not None and origin["Line"] is not None:
+                # a mirror of a gap or of a shared Model cell has no handoff line of its own
                 assert (origin["Module"], int(origin["Line"])) == (entry["module"], entry["line"])
                 assert origin["Section"] == entry.get("section", origin["Section"]), entry
         else:

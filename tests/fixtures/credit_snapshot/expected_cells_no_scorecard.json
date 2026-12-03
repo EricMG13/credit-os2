@@ -511,7 +511,8 @@
    "kind": "copied",
    "value": "4.64",
    "module": "CP-1",
-   "line": 59
+   "line": 59,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -531,7 +532,8 @@
    "kind": "copied",
    "value": "GBP m",
    "module": "CP-1",
-   "line": 59
+   "line": 59,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -551,7 +553,8 @@
    "kind": "copied",
    "value": "GBP",
    "module": "CP-1",
-   "line": 59
+   "line": 59,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -571,7 +574,8 @@
    "kind": "copied",
    "value": "4.08",
    "module": "CP-1",
-   "line": 60
+   "line": 60,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -591,7 +595,8 @@
    "kind": "copied",
    "value": "GBP m",
    "module": "CP-1",
-   "line": 60
+   "line": 60,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -611,7 +616,8 @@
    "kind": "copied",
    "value": "GBP",
    "module": "CP-1",
-   "line": 60
+   "line": 60,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -631,7 +637,8 @@
    "kind": "copied",
    "value": "5.10",
    "module": "CP-1",
-   "line": 61
+   "line": 61,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -651,7 +658,8 @@
    "kind": "copied",
    "value": "GBP m",
    "module": "CP-1",
-   "line": 61
+   "line": 61,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -671,7 +679,8 @@
    "kind": "copied",
    "value": "GBP",
    "module": "CP-1",
-   "line": 61
+   "line": 61,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -691,7 +700,8 @@
    "kind": "copied",
    "value": "4.13",
    "module": "CP-1",
-   "line": 62
+   "line": 62,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -711,7 +721,8 @@
    "kind": "copied",
    "value": "GBP m",
    "module": "CP-1",
-   "line": 62
+   "line": 62,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -731,7 +742,8 @@
    "kind": "copied",
    "value": "GBP",
    "module": "CP-1",
-   "line": 62
+   "line": 62,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -751,7 +763,8 @@
    "kind": "copied",
    "value": "3.63",
    "module": "CP-1",
-   "line": 63
+   "line": 63,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -771,7 +784,8 @@
    "kind": "copied",
    "value": "GBP m",
    "module": "CP-1",
-   "line": 63
+   "line": 63,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -791,7 +805,8 @@
    "kind": "copied",
    "value": "GBP",
    "module": "CP-1",
-   "line": 63
+   "line": 63,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -811,7 +826,8 @@
    "kind": "copied",
    "value": "5.74",
    "module": "CP-1",
-   "line": 64
+   "line": 64,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -831,7 +847,8 @@
    "kind": "copied",
    "value": "GBP m",
    "module": "CP-1",
-   "line": 64
+   "line": 64,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -851,7 +868,8 @@
    "kind": "copied",
    "value": "GBP",
    "module": "CP-1",
-   "line": 64
+   "line": 64,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -871,7 +889,8 @@
    "kind": "copied",
    "value": "4.63",
    "module": "CP-1",
-   "line": 65
+   "line": 65,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -891,7 +910,8 @@
    "kind": "copied",
    "value": "4.13",
    "module": "CP-1",
-   "line": 66
+   "line": 66,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -911,7 +931,8 @@
    "kind": "copied",
    "value": "Not calculable: no FY2024 cash interest",
    "module": "CP-1",
-   "line": 67
+   "line": 67,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -931,7 +952,8 @@
    "kind": "copied",
    "value": "4.18",
    "module": "CP-1",
-   "line": 68
+   "line": 68,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -951,7 +973,8 @@
    "kind": "copied",
    "value": "3.73x",
    "module": "CP-1",
-   "line": 69
+   "line": 69,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -971,7 +994,8 @@
    "kind": "copied",
    "value": "Not calculable: no FY2024 cash interest",
    "module": "CP-1",
-   "line": 70
+   "line": 70,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1001,7 +1025,8 @@
    "kind": "copied",
    "value": "1,450.0",
    "module": "CP-1",
-   "line": 77
+   "line": 77,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1021,7 +1046,8 @@
    "kind": "copied",
    "value": "174.3",
    "module": "CP-1",
-   "line": 77
+   "line": 77,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1041,7 +1067,8 @@
    "kind": "copied",
    "value": "1,275.7",
    "module": "CP-1",
-   "line": 77
+   "line": 77,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1061,7 +1088,8 @@
    "kind": "copied",
    "value": "1,380.0",
    "module": "CP-1",
-   "line": 78
+   "line": 78,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1081,7 +1109,8 @@
    "kind": "copied",
    "value": "150.0",
    "module": "CP-1",
-   "line": 78
+   "line": 78,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1101,7 +1130,8 @@
    "kind": "copied",
    "value": "1,230.0",
    "module": "CP-1",
-   "line": 78
+   "line": 78,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1117,7 +1147,8 @@
    "row": "Gross debt",
    "column": "Unit",
    "kind": "gap",
-   "value": "unit not in handoff"
+   "value": "unit not in handoff",
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1133,7 +1164,8 @@
    "row": "Cash",
    "column": "Unit",
    "kind": "gap",
-   "value": "unit not in handoff"
+   "value": "unit not in handoff",
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1149,7 +1181,8 @@
    "row": "Net debt",
    "column": "Unit",
    "kind": "gap",
-   "value": "unit not in handoff"
+   "value": "unit not in handoff",
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1179,7 +1212,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 11
+   "line": 11,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1209,7 +1243,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 13
+   "line": 13,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1219,7 +1254,8 @@
    "kind": "copied",
    "value": "312.4",
    "module": "CP-1",
-   "line": 15
+   "line": 15,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1229,7 +1265,8 @@
    "kind": "copied",
    "value": "298.12345678901234567",
    "module": "CP-1",
-   "line": 15
+   "line": 15,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1239,7 +1276,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 15
+   "line": 15,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1269,7 +1307,8 @@
    "kind": "copied",
    "value": "351.2",
    "module": "CP-1",
-   "line": 16
+   "line": 16,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1279,7 +1318,8 @@
    "kind": "copied",
    "value": "330.0",
    "module": "CP-1",
-   "line": 16
+   "line": 16,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1289,7 +1329,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 16
+   "line": 16,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1339,7 +1380,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 22
+   "line": 22,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1349,7 +1391,8 @@
    "kind": "copied",
    "value": "212.0m",
    "module": "CP-1",
-   "line": 23
+   "line": 23,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1359,7 +1402,8 @@
    "kind": "copied",
    "value": "198.4",
    "module": "CP-1",
-   "line": 23
+   "line": 23,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1369,7 +1413,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 23
+   "line": 23,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1379,7 +1424,8 @@
    "kind": "copied",
    "value": "-85.2",
    "module": "CP-1",
-   "line": 25
+   "line": 25,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1389,7 +1435,8 @@
    "kind": "copied",
    "value": "-70.4",
    "module": "CP-1",
-   "line": 25
+   "line": 25,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1399,7 +1446,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 25
+   "line": 25,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1409,7 +1457,8 @@
    "kind": "copied",
    "value": "-102.5",
    "module": "CP-1",
-   "line": 26
+   "line": 26,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1419,7 +1468,8 @@
    "kind": "copied",
    "value": "(40.0)",
    "module": "CP-1",
-   "line": 26
+   "line": 26,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1429,7 +1479,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 26
+   "line": 26,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1439,7 +1490,8 @@
    "kind": "copied",
    "value": "0.0",
    "module": "CP-1",
-   "line": 27
+   "line": 27,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1449,7 +1501,8 @@
    "kind": "copied",
    "value": "0.0",
    "module": "CP-1",
-   "line": 27
+   "line": 27,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1459,7 +1512,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 27
+   "line": 27,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1469,7 +1523,8 @@
    "kind": "copied",
    "value": "24.3",
    "module": "CP-1",
-   "line": 28
+   "line": 28,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1479,7 +1534,8 @@
    "kind": "copied",
    "value": "88.0",
    "module": "CP-1",
-   "line": 28
+   "line": 28,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1489,7 +1545,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 28
+   "line": 28,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1499,7 +1556,8 @@
    "kind": "copied",
    "value": "150.0",
    "module": "CP-1",
-   "line": 29
+   "line": 29,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1509,7 +1567,8 @@
    "kind": "copied",
    "value": "62.0",
    "module": "CP-1",
-   "line": 29
+   "line": 29,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1519,7 +1578,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 29
+   "line": 29,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1529,7 +1589,8 @@
    "kind": "copied",
    "value": "174.3",
    "module": "CP-1",
-   "line": 30
+   "line": 30,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1539,7 +1600,8 @@
    "kind": "copied",
    "value": "150.0",
    "module": "CP-1",
-   "line": 30
+   "line": 30,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1549,7 +1611,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 30
+   "line": 30,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1559,7 +1622,8 @@
    "kind": "copied",
    "value": "61.2",
    "module": "CP-1",
-   "line": 31
+   "line": 31,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1569,7 +1633,8 @@
    "kind": "copied",
    "value": "–",
    "module": "CP-1",
-   "line": 31
+   "line": 31,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1579,7 +1644,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 31
+   "line": 31,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1589,7 +1655,8 @@
    "kind": "copied",
    "value": "174.3",
    "module": "CP-1",
-   "line": 37
+   "line": 37,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1599,7 +1666,8 @@
    "kind": "copied",
    "value": "150.0",
    "module": "CP-1",
-   "line": 37
+   "line": 37,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1609,7 +1677,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 37
+   "line": 37,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1619,7 +1688,8 @@
    "kind": "copied",
    "value": "2,980.0",
    "module": "CP-1",
-   "line": 38
+   "line": 38,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1629,7 +1699,8 @@
    "kind": "copied",
    "value": "2,850.0",
    "module": "CP-1",
-   "line": 38
+   "line": 38,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1639,7 +1710,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 38
+   "line": 38,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1649,7 +1721,8 @@
    "kind": "copied",
    "value": "1,980.0",
    "module": "CP-1",
-   "line": 39
+   "line": 39,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1659,7 +1732,8 @@
    "kind": "copied",
    "value": "1,890.0",
    "module": "CP-1",
-   "line": 39
+   "line": 39,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1669,7 +1743,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 39
+   "line": 39,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1679,7 +1754,8 @@
    "kind": "copied",
    "value": "1,000.0",
    "module": "CP-1",
-   "line": 40
+   "line": 40,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1689,7 +1765,8 @@
    "kind": "copied",
    "value": "960.0",
    "module": "CP-1",
-   "line": 40
+   "line": 40,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1699,7 +1776,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 40
+   "line": 40,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1709,7 +1787,8 @@
    "kind": "copied",
    "value": "1,450.0",
    "module": "CP-1",
-   "line": 41
+   "line": 41,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1719,7 +1798,8 @@
    "kind": "copied",
    "value": "1,380.0",
    "module": "CP-1",
-   "line": 41
+   "line": 41,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1729,7 +1809,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 41
+   "line": 41,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
