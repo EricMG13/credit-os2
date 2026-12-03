@@ -66,3 +66,66 @@ V5-Q21 agent=mx-feature fix-rounds=1 gates-first-pass=y
 V5-Q22 agent=mx-feature fix-rounds=2 gates-first-pass=y
 
 Plain summary: the quality pass found no wrong figure in the owned financial modules. It found 22 issues: two ties that may need to bind (owner decision), a silent extraction drop (owner decision), parsing and import gaps that belong to other sections, small Low defects (negative zero, duplicate labels, CRLF verify, a PERIOD_END flow account, an unnamed id), and many places where the tests would not notice a broken money or period rule. All 12 Medium test gaps now have tests that kill the mutants that showed them.
+
+### Refactoring: Blocked (PR size)
+
+KIND_START `b4c4d1b33` (the quality kind's final tree). Four FIND rounds, then a confirm round after the fixes. The loop broke cleanly: round 4 (complexity, boundaries) returned 0 new and every lens had run. The kind stops Blocked (PR size) because six valid rows could not be fixed inside the 800-line cap (decisions D-R1 to D-R3 below). No commit went over the cap; nothing was reverted for size.
+
+Counts (validator verdicts):
+- valid: 13 rows (V5-R01..R05, R07..R10, R14..R17); new per round 6 / 8 / 3 / 0, confirm 0 inside owned
+- fixed: 7 (V5-R01, R02, R03, R04, R05, R07, R08), plus V5-Q01 closed by V5-R04 (its root cause)
+- open, not fixed for the PR-size cap: 6 (V5-R09, R10, R14, R15, R16, R17)
+- needs-decision: 3 (V5-R06, R11, R12); cross-section: 2 (V5-R13, R18); invalid: 2 (round 3 report-header and period-prologue clones); duplicate: 2 (round 2 B5 -> V5-Q03; the confirm round's two finders hit one root cause)
+- High: 0; Medium: 0 (one Medium from a fix review, V5-R02's leftover `source_citations` lookup, was fixed in round 2)
+
+Before and after (owned files):
+| Measurement | Before (KIND_START) | After (HEAD) |
+|---|---|---|
+| jscpd clones / duplicated lines | 8 / 78 | 4 / 35 |
+| ruff-gate errors (`tools/ruff-gate.toml`) | 68 | 56 |
+| C901/PLR0912/PLR0915 functions | 5 | 3 (canonical_audit, _calculation_gaps, validate_downstream_review: V5-R10, R09, R06) |
+| `copy_abs().copy_negate()` copies | 9 | 1 (the helper) |
+| "Unknown financial book" guard copies / bare `next()` book lookups | 5 / 11 | 1 / 0 |
+| audit-basis prefix literal copies | 3 | 1 |
+| dead currency clause | 2 | 0 |
+
+Behaviour: every pure refactoring row was compared HEAD-parent vs commit on real fixtures and generated inputs (book_issues 7,784 books; identity checks 3,083 books and graphs; reconcile dumps byte-identical; 10 book-taking entry points byte-identical). Two intended behaviour changes, each a defect fix with a test that failed first: a known zero outflow is now an unsigned zero (V5-R04/Q01; JSON `"0"` not `"-0"`; 15 hash-derived `computation_id`s change for zero-outflow computations), and an unknown book id raises `ValueError("Unknown financial book: <id>")` instead of `StopIteration` on the `regs=`/`historical=` paths and `source_citations` (V5-R02).
+
+Gates after the fixes (tree `0c9e65ce8`):
+| Command | Exit | Result |
+|---|---|---|
+| own tests + `tests/test_sweep_v5_*.py` | 0 | 454 passed |
+| importer tests | 0 | 27 passed, 8 deselected |
+| `uv run python tools/quality_gate.py --checks code --base 930f567` | 0 | 0 findings in 34 changed files |
+| `uv run python tools/quality_gate.py --checks imports` | 0 | 0 findings |
+| PR size (`git diff --numstat b4c4d1b33...HEAD`, RUN excluded) | 0 | 773 lines (cap 800) |
+| protected paths diff (`docs/reuse .importlinter tests/known-failures.txt pyproject.toml uv.lock web/package-lock.json`) | 0 | empty |
+
+Decisions (controller, reversible; recorded, not waited on):
+- D-R1: V5-R09 (`_calculation_gaps` split) parked: two attempts cost 596 and 330 lines. Patch kept outside the repo.
+- D-R2: V5-R16 (unit-scale vocabulary) parked: 42 lines against 37 left, and the `model_interface` site sits in `_Tables.row`, whose existing PLR0913 enters gate scope when touched.
+- D-R3: V5-R10, R14, R15, R17 not fixed: the 800-line cap was reached. V5-R14 (contracts/validation import cycle) was also judged poor value (~190 lines for an Info item with no failure).
+- V5-R02 round 2: the round-1 brief carved `source_citations` out (V5-R06); the controller ruled its unknown-book error belongs to V5-R02 and does not decide V5-R06.
+
+Decisions for the owner:
+- V5-R06: 14 public recompute validators (`validate_*`) have no caller, although `financial_reconciliation.py:886` says "Recompute before consuming a supplied artifact". Wire them into the consumers of supplied artifacts (feature work), or retire them and amend answer-key rows V5-F09/F28/F29/F31/F32/F37/F38/F39/F43? `source_citations` (V5-F36) is in the same position.
+- V5-R11, V5-R12: adopt a rule against cross-module private imports (for example enable PLC2701)? Without it, the 15 importers of `financial_periods._id` and 24 owned-to-owned private imports stay as they are.
+
+Cross-section findings:
+- V5-R13: owned modules import `deploy_vii.model.periods` private internals; public names must be added in `model/periods.py`.
+- V5-R18: `deploy_workflow/statement_compose._as_read` (line 698) still open-codes the outflow flip; it should call `deploy_vii.statement_validation.outflow_amount` (no visible text changes today).
+- V5-Q03 gained evidence: `liquidity_series` also imports `report_view`; that edge is lazy on the `report_view` side.
+
+Evidence gaps: no fixture carries `audit_basis_explanations`, so V5-R03 was characterised with `annual_warning` patched to return a real explanation; the probes for V5-R07 and V5-R08 match a fixed line number, so the whole-file ruff-gate run is the real AFTER; the slow suite and the browser were not run; CP-8 comparison of a retained run made before V5-R04 (old `"-0"` text and computation ids) was not exercised.
+
+Ledger lines:
+V5-R01 agent=mx-feature fix-rounds=1 gates-first-pass=n
+V5-R02 agent=mx-feature fix-rounds=2 gates-first-pass=n
+V5-R03 agent=mx-feature fix-rounds=1 gates-first-pass=y
+V5-R04 agent=mx-feature fix-rounds=1 gates-first-pass=y
+V5-Q01 agent=mx-feature fix-rounds=1 gates-first-pass=y
+V5-R05 agent=mx-feature fix-rounds=1 gates-first-pass=y
+V5-R07 agent=mx-feature fix-rounds=1 gates-first-pass=y
+V5-R08 agent=mx-feature fix-rounds=1 gates-first-pass=y
+
+Plain summary: the refactoring pass removed most duplicated money logic in the owned financial modules. One outflow-sign helper replaces nine copies and fixes the stray "-0". One book-lookup helper replaces eleven copies and turns a crash into a clear error. One audit-basis warning helper replaces two copies. Two of the most complex validation functions are split into ordered parts with identical output. A dead currency check is gone. Six further clean-ups are valid but did not fit in the 800-line change limit, and three need an owner decision.
