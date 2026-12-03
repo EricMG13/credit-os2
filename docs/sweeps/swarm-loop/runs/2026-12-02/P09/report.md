@@ -63,3 +63,85 @@ Ledger lines:
 - P09-Q13 agent=mx-feature,mx-scaffold fix-rounds=2 gates-first-pass=n
 - P09-Q15 agent=mx-scaffold fix-rounds=1 gates-first-pass=n
 - P09-Q18 agent=mx-scaffold fix-rounds=1 gates-first-pass=n
+
+## REFACTORING — Blocked (PR size)
+
+KIND_START `0f0edb1729cb6bf1b8b2504b607cf4fcdd1724da` (the tree QUALITY left). The answer key is unchanged.
+
+The find loop ran four rounds over six lenses: ledger reconciliation, defects, duplicated truth, dead and unreachable, complexity, and boundaries (rounds.md). Round 4 found no new valid row, and every lens had run, so the loop broke. Fixes then went in by root cause: the Medium row (R01) first, then the Low and Info rows in file-disjoint groups. After each group:
+- the controller re-ran the section and importer batches and both gates;
+- each fix was committed on its own;
+- the size check ran.
+
+After P09-R16 the kind stood at 788 of its 800 changed lines (product code plus tests; the lock files and RUN are excluded). The four remaining Info fixes need more than the 12 lines left, so they were not attempted. That makes the stop state **Blocked (PR size)**. No commit was reverted, and no confirm round ran.
+
+Row cap: I read the 40-row cap as per kind, because the brief lists it under "ROUND, per kind". Refactoring used 22 rows.
+
+Counts (validator verdicts, rows R01 to R22):
+- valid: 19 rows. 17 in owned files: R01, R03-R09, R11-R17, R19, R21, R22. Of those, R13 is deferred because its fix (splitting the roughly 450-line markdown_files) cannot fit the cap. R18 is valid but its fix belongs to another section, so it is deferred. R10 was already fixed at base.
+- new per round: 10, 5, 7, 0.
+- invalid: 3 candidates.
+  - N4: the deferred imports bridge a real import cycle.
+  - Y2: test seams; an importer test uses them.
+  - W1: nothing consumes `changes.__all__`.
+- duplicate: 4 candidates (L2 = H3, L3 = H2, N2 = N1, W2 = R14 siblings).
+- needs-decision: 2 (R02, R20).
+- fixed: 13. R01 (Medium); R03, R04, R05, R07, R11, R12, R16 (Low); R08, R09, R19, R21, R22 (Info).
+- open: R06, R14, R15 and R17, all Info, left open by the size cap. No High or Medium row is open.
+
+Before and after measurements, per fixed row (commands and figures are in the register's checks column):
+
+| row | change | before | after |
+|---|---|---|---|
+| R01 | an overflowing `settled_usd` charge counts as unknown | a probe hit decimal.Overflow and no library was built | the probe exits 0; the total keeps every other charge exactly |
+| R03 | one public `reader_summary.cells` | 4 copies of the pipe splitter | 1 definition |
+| R04 | `handoff_delivery.source_decimal` | jscpd 4 clones, 33 lines | 3 clones, 26 lines; 1 grep hit |
+| R05 | `handoff_delivery.model_inputs` | jscpd pair 724-732 ~ 1085-1093 | the pair is gone |
+| R07 | the whole-file gate findings | ruff exit 1: E501 x4, PLR0912 | exit 0; the probe exits 0 |
+| R08 | `reader_summary.crlf_lines` | 7 inline copies | 0 |
+| R09 | `upstream_chips(row)` | ARG001 | clean |
+| R11 | `_map_cp1a` and `_map_cp2` out of `mapped_module` | C901 and PLR0915 behind a noqa | gone; the noqa is removed |
+| R12 | `_read_inputs` and `_history_tables` out of `build_model` | PLR0912 14, PLR0915 73 behind a noqa | gone; the noqa is removed |
+| R16 | `handoff_delivery.with_receipt` | 3 receipt tails | 1; the receipt sha256 is pinned for 2 kinds |
+| R19 | `library_index.workflow_run` | 2 copies of the read | 1 |
+| R21 | `checked_bytes` drops its unused `root` | dead keyword | gone |
+| R22 | defaults every caller overrides, and a branch that cannot run | 4 defaulted parameters | required |
+
+Gates on the group 4 tree (`a46cebb2e`):
+- A, own plus sweep tests: exit 1. The only 2 failures are the root-only P09-B01/B02; 1672 passed, 2 skipped.
+- B1 exit 0 (1270 passed); B2 exit 0 (492 passed); C exit 0 (562 passed).
+- quality gate `--checks code --base 930f567`: exit 0, 0 findings in 27 files.
+- quality gate `--checks imports`: exit 0.
+
+Reviews:
+- mx-precise on groups 1 and 2: 8 commits approved, 0 High or Medium.
+- mx-precise on group 3: 3 commits approved. Two Lows: the R11 and R22 tests are structural or non-literal, not literal characterisation.
+- mx-precise on R08 (3b3571adc): approved with no findings. Its test failed before the fix (6 of 6) in a worktree at the parent commit.
+- R16_REVIEW
+
+Cross-section: R18 is deferred to the section that owns its home.
+
+Decisions for the owner:
+- R02: the issuer identity is compared casefolded in CP-8 history and in the listing match, but exactly in `mark_latest`. Which comparison is right?
+- R20: the catalogue keys that nothing reads. Keep them or drop them?
+
+Ledger lines. `gates-first-pass` is the controller's first gate and regression run on the fix commit.
+- P09-R01 agent=mx-feature fix-rounds=1 gates-first-pass=y
+- P09-R03 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
+- P09-R04 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
+- P09-R05 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
+- P09-R07 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
+- P09-R08 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
+- P09-R09 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
+- P09-R11 agent=mx-feature fix-rounds=1 gates-first-pass=y
+- P09-R12 agent=mx-feature fix-rounds=1 gates-first-pass=y
+- P09-R16 agent=mx-feature fix-rounds=1 gates-first-pass=y
+- P09-R19 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
+- P09-R21 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
+- P09-R22 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
+
+Not verified (refactoring):
+- No confirm FIND + VALIDATE round ran, because the kind stopped on PR size.
+- Several fix agents did not capture the failing-first run directly, and nobody re-ran it on the parent tree. The R05, R16 and R19 tests fail on import before the fix, and the R11 and R12 tests are structural checks that a reviewer observed failing on the parent tree for group 3.
+- The manual-handoff receipt bytes are equal by construction only.
+- There was no browser check; the refactors change nothing a reader sees.
