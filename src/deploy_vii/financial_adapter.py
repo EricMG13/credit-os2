@@ -38,7 +38,7 @@ from deploy_vii.model.registers import (
     SegmentRow,
 )
 from deploy_vii.preparation import PreparedPack
-from deploy_vii.statement_validation import account_outflow, effective_accounts
+from deploy_vii.statement_validation import account_outflow, effective_accounts, outflow_amount
 
 
 def _ref(value: Observation | None) -> SourceRef | None:
@@ -97,7 +97,7 @@ def _accounts(book: FinancialBook) -> tuple[AccountRow, ...]:
                 # Keep SourceRef.cell_text as the original observation. The
                 # statement normalization register records this extra convention;
                 # standard outflows remain normalized by the existing kernel.
-                value = value.copy_abs().copy_negate()
+                value = outflow_amount(value)
             if _is_conflicted(conflicted, metric, period):
                 value = None
             status = "VERIFIED" if value is not None else "PARTIAL"
@@ -107,7 +107,7 @@ def _accounts(book: FinancialBook) -> tuple[AccountRow, ...]:
             if metric == "opex_including_da" and (observation is None or value is not None):
                 calculation = opex_composition(book, period.period_id)
                 if calculation is not None:
-                    if value is not None and value.copy_abs().copy_negate() != calculation.value:
+                    if value is not None and outflow_amount(value) != calculation.value:
                         raise ValueError("OPEX disagrees with source expense composition")
                     value, status = calculation.value, "CALCULATED"
             result.append(

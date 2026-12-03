@@ -26,7 +26,7 @@ from deploy_vii.financial_periods import _id
 from deploy_vii.financial_validation import validate_financial_review
 from deploy_vii.model_readiness import ModelReadinessReport, assess_model_readiness
 from deploy_vii.preparation import PreparedPack
-from deploy_vii.statement_validation import account_outflow, effective_accounts
+from deploy_vii.statement_validation import account_outflow, effective_accounts, outflow_amount
 
 # Exact r14 interface fields; these tables are emitted once, under their own headings.
 SCHEMAS: dict[str, tuple[str, str, tuple[str, ...]]] = {
@@ -199,7 +199,7 @@ def _observed(
 ) -> _Cell:
     amount = value.amount if value else None
     # an outflow is shown negative; a zero keeps its source lexeme ("0", "0.00"), never "-0"
-    normalized = amount.copy_abs().copy_negate() if outflow and amount else amount
+    normalized = outflow_amount(amount) if outflow and amount is not None else amount
     return _Cell(
         normalized,
         _citations(value) if value else (),

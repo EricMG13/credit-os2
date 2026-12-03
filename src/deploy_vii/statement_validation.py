@@ -418,7 +418,7 @@ def statement_issues(  # noqa: C901, PLR0912, PLR0915 - pre-existing (C901 27, 2
         amount = account.value.amount
         if amount is not None:
             normalized = (
-                amount.copy_abs().copy_negate()
+                outflow_amount(amount)
                 if account_outflow(book, account.period_id, account.metric_id)
                 else amount
             )
@@ -433,9 +433,7 @@ def statement_issues(  # noqa: C901, PLR0912, PLR0915 - pre-existing (C901 27, 2
             )
         if metric is not None and amount is not None:
             normalized = (
-                amount.copy_abs().copy_negate()
-                if account_outflow(book, line.period_id, metric)
-                else amount
+                outflow_amount(amount) if account_outflow(book, line.period_id, metric) else amount
             )
             linked.setdefault((line.period_id, metric), set()).add(normalized)
     for (period_id, metric), linked_values in linked.items():
@@ -531,6 +529,11 @@ def statement_accounts(book: FinancialBook) -> tuple[AccountObservation, ...]:
         for row in book.statement_lines
         if (metric := ACCOUNT_LINKS.get((row.statement, row.item_id))) is not None
     )
+
+
+def outflow_amount(amount: Decimal) -> Decimal:
+    """An outflow is shown negative; a known zero stays an unsigned zero, its exponent kept."""
+    return amount if amount.is_zero() else amount.copy_abs().copy_negate()
 
 
 def account_outflow(book: FinancialBook, period_id: str, metric: str) -> bool:

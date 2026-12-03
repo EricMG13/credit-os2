@@ -37,7 +37,12 @@ from deploy_vii.statement_output import (
     statement_quantity_unit,
     statement_report,
 )
-from deploy_vii.statement_validation import ACCOUNT_LINKS, account_outflow, statement_accounts
+from deploy_vii.statement_validation import (
+    ACCOUNT_LINKS,
+    account_outflow,
+    outflow_amount,
+    statement_accounts,
+)
 
 
 class DefinitionAssessment(Contract):
@@ -398,7 +403,7 @@ def _normalizations(
                     observation_id=value.observation_id,
                     period_id=movement.period_id,
                     before=value.amount,
-                    after=value.amount.copy_abs().copy_negate(),
+                    after=outflow_amount(value.amount),
                     rationale="Explicit source balance-movement outflow sign",
                     citations=tuple(dict.fromkeys((*value.citations, *movement.sign_citations))),
                 )
@@ -416,7 +421,7 @@ def _normalizations(
                     observation_id=value.observation_id,
                     period_id=account.period_id,
                     before=value.amount,
-                    after=value.amount.copy_abs().copy_negate(),
+                    after=outflow_amount(value.amount),
                     rationale="Canonical account outflow sign; original source amount retained",
                     citations=tuple(
                         dict.fromkeys(

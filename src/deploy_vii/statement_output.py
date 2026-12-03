@@ -18,7 +18,7 @@ from deploy_vii.financial_contracts import (
 from deploy_vii.financial_validation import validate_financial_review
 from deploy_vii.model.history import OUTFLOW_METRICS
 from deploy_vii.preparation import PreparedPack
-from deploy_vii.statement_validation import ACCOUNT_LINKS, REQUIRED_ITEMS
+from deploy_vii.statement_validation import ACCOUNT_LINKS, REQUIRED_ITEMS, outflow_amount
 
 
 def statement_quantity_unit(dimensions: EffectiveStatementDimensions) -> str:
@@ -100,7 +100,7 @@ def _cell(  # noqa: PLR0913 - pre-existing
         or ACCOUNT_LINKS.get((statement, item)) in OUTFLOW_METRICS
     )
     changed = outflow and raw is not None and raw > 0
-    amount = raw.copy_abs().copy_negate() if raw is not None and outflow else raw
+    amount = outflow_amount(raw) if raw is not None and outflow else raw
     table: Literal["T4.4", "T4.5", "T4.6"] = (
         "T4.4" if statement == "IS" else "T4.5" if statement == "CFS" else "T4.6"
     )

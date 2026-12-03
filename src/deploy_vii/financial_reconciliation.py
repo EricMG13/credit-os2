@@ -33,7 +33,7 @@ from deploy_vii.model._cells import CONTEXT, half_unit
 from deploy_vii.model.dates import fiscal_year_number
 from deploy_vii.model.history import FLOW_METRICS, SPARSE_ACCOUNTS
 from deploy_vii.preparation import PreparedPack
-from deploy_vii.statement_validation import account_outflow, metric_accounts
+from deploy_vii.statement_validation import account_outflow, metric_accounts, outflow_amount
 
 CheckType = Literal[
     "SEGMENT_REVENUE",
@@ -130,7 +130,7 @@ def _term(
         label=label,
         observation_id=value.observation_id if value else None,
         original_amount=amount,
-        amount=amount.copy_abs().copy_negate() if outflow and amount is not None else amount,
+        amount=outflow_amount(amount) if outflow and amount is not None else amount,
         coefficient=coefficient,
         reason=None if amount is not None else (value.reason if value else "Not supplied"),
         citations=citations,
