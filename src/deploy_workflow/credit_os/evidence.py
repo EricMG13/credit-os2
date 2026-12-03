@@ -17,6 +17,7 @@ from deploy_workflow.credit_os.source import (
     sha256,
     strict_loads,
 )
+from deploy_workflow.library_index import completion_records
 
 SHA_TEXT = re.compile(r"[0-9a-f]{64}")
 EXTENSION_WORDS = re.compile(r"((?:\.[A-Za-z]+)+)$")
@@ -297,6 +298,36 @@ def attempt_records(paths: list[Path], run_folder: str, issues: list[str]) -> li
     return [r for path in distinct.values() if (r := check_record(path, run_folder, issues))]
 
 
+RESPONSE_PATH = re.compile(r"requests/([^/]+)/([^/]+)/(\d+)\.response\.md")
+
+
+def completed_responses(
+    run_dir: Path, run_folder: str, issues: list[str]
+) -> dict[str, tuple[int, str]] | None:
+    """For a run whose one completion record is a host session's: each module's accepted write,
+    as (attempt, request folder name) from the path the record names. None for any other run,
+    read as before (other runs' records sit in folders the record does not always name). A record
+    that cannot be read gives an empty map, so nothing is shown from a run whose accepted writes
+    are unknown (a documented fail-closed, with an issue)."""
+    try:
+        records = completion_records(run_dir)
+    except (ValueError, OSError) as error:
+        issues.append(f"{run_folder}: completion record could not be read ({describe(error)})")
+        return {}
+    if (
+        len(records) != 1
+        or records[0][1].get("execution") != "host-session"
+        or not isinstance(records[0][1].get("modules"), dict)
+    ):
+        return None
+    named: dict[str, tuple[int, str]] = {}
+    for module, path in records[0][1]["modules"].items():
+        found = RESPONSE_PATH.fullmatch(path) if isinstance(path, str) else None
+        if found and found[1] == module:
+            named[module] = (int(found[3]), found[2])
+    return named
+
+
 def run_script_checks(
     run_dir: Path, run: dict[str, Any], outputs: dict[str, Any], issues: list[str]
 ) -> list[dict[str, Any]]:
@@ -305,13 +336,18 @@ def run_script_checks(
     records match none (a rejected attempt's record is never shown for the accepted one) shows
     nothing and is named in the issues, as does one whose delivered attempt was rechecked with a
     differing record (the files do not say which was acted on); a module with no record, and a
-    run with none, give nothing."""
+    run with none, give nothing. A host-session run reads only the records beside the response its
+    completion record names for the module (a record in any other request folder is not read)."""
     found: list[dict[str, Any]] = []
+    completed = completed_responses(run_dir, run["folder"], issues)
     for module, entry in run["modules"].items():
         delivered = {outputs[name]["sha256"] for name in entry["outputs"] if name in outputs}
         accepted: list[tuple[int, dict[str, Any]]] = []
         seen = rechecked = False
-        for (attempt, _), paths in sorted(check_files(run_dir / "requests" / module).items()):
+        files = check_files(run_dir / "requests" / module)
+        if completed is not None:
+            files = {key: paths for key, paths in files.items() if key == completed.get(module)}
+        for (attempt, _), paths in sorted(files.items()):
             records = attempt_records(paths, run["folder"], issues)
             seen = seen or bool(records)
             mine = [r for r in records if r["response"] in delivered]

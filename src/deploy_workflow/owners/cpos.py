@@ -1148,17 +1148,22 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
     )
     directory.mkdir(parents=True, exist_ok=True)
     with contextlib.nullcontext() if _locked else _single_writer(directory):
+        # A finished host folder is answered, and a replay or synthetic run refused, before
+        # anything is written: neither may put an identity.json back (host-mode-port, F7).
+        if (
+            request.execution != "live-provider"
+            and (delivered := _recorded_delivery(directory)) is not None
+        ):
+            if request.execution == "host-session":
+                return _host_delivered(directory, workflow_raw, delivered)
+            # A replay checks bytes by delivering them; a finished folder cannot take it.
+            raise ValueError(
+                "cpos_delivered: the folder already holds its delivery; replay into a new "
+                "folder to check the bytes"
+            )
         _put(directory / "identity.json", json.dumps(identity, sort_keys=True).encode())
         delivered = _recorded_delivery(directory)  # after the identity: same request, or refused
         if delivered is not None:
-            if request.execution == "host-session":
-                return _host_delivered(directory, workflow_raw, delivered)
-            if request.execution != "live-provider":
-                # A replay checks bytes by delivering them; a finished folder cannot take it.
-                raise ValueError(
-                    "cpos_delivered: the folder already holds its delivery; replay into a new "
-                    "folder to check the bytes"
-                )
             print(
                 f"Delivered: {delivered.relative_to(directory)} (recorded by the earlier launch of "
                 "this run; no new call, the delivery is left as it is)",
@@ -1350,9 +1355,9 @@ def _host_delivered(directory: Path, workflow_raw: bytes, delivered: Path) -> Pa
         if record.get("workflow_sha256") != _sha(workflow_raw):
             raise ValueError("the manifest is not the one the delivery was made from")
         manifest = directory / f"delivery-{record['delivery_manifest_sha256']}.json"
-        rebuilt = verify_delivery(manifest, delivered.parent)
-        if rebuilt != delivered:
-            raise ValueError("the delivery the record names is not the folder's delivery")
+        if _sha(manifest.read_bytes()) != record["delivery_manifest_sha256"]:
+            raise ValueError("the delivery manifest is not the one the record names")
+        verify_delivery(manifest, delivered.parent)
     except (ValueError, OSError, KeyError) as error:  # Refused is a ValueError
         raise ValueError(
             f"cpos_delivered: {error}; the folder is finished, start a new run"

@@ -158,6 +158,7 @@ from deploy_workflow.owners.cpos import (
 from deploy_workflow.owners.cpos_cp1_check import cp1_issues as _cp1_issues
 from deploy_workflow.owners.cpos_cp1_check import money_unit
 from deploy_workflow.owners.cpos_launch_host import (
+    ANSWER_NEEDED,
     HOST,
     HOST_ATTEMPTS,
     HOST_MODULES,
@@ -167,6 +168,7 @@ from deploy_workflow.owners.cpos_launch_host import (
     MODULE_SETS,
     expand_modules,
     for_host,
+    host_request,
     host_review_lines,
     run_host,
 )
@@ -309,6 +311,7 @@ log = logging.getLogger(__name__)
 # Names moved to the cpos_launch_* modules that callers and tests still import from here. Patch
 # a moved name in its own module: a patch here does not reach the moved code that reads it.
 __all__ = [
+    "ANSWER_NEEDED",
     "APPENDIX_HEADING_NOTE",
     "CHART_BLOCKS",
     "CHART_NOTE_RULE",
@@ -335,6 +338,9 @@ __all__ = [
     "EVENT_LANES",
     "EVENT_STATUS",
     "FORECAST_BLOCK",
+    "HOST",
+    "HOST_ATTEMPTS",
+    "HOST_MODULES",
     "HOST_READING",
     "LAYER1_FORECAST_BLOCK",
     "LIVE_READING",
@@ -388,6 +394,7 @@ __all__ = [
     "expand_modules",
     "for_host",
     "has_scope",
+    "host_request",
     "host_review_lines",
     "method_heading",
     "method_sections",
@@ -585,7 +592,7 @@ def _source_pages(key: str, readable: bytes, *, is_html: bool, cover_only: bool)
 
 
 def _issuer_files(
-    folder: Path, context: Path, directory: Path, *, cover_only: bool = False
+    folder: Path, context: Path, directory: Path, *, cover_only: bool = False, host: bool = False
 ) -> tuple[dict[str, HandoffInput], dict[str, bytes], tuple[str, ...], dict[str, Cover]]:
     """Every readable file in ``folder``, the converted texts to write, the files left out and each
     pinned source's name and first pages (for the offline document guess). A
@@ -603,6 +610,10 @@ def _issuer_files(
         parts = path.relative_to(folder).parts
         if any(part.startswith(".") for part in parts) or not path.is_file() or path == context:
             continue
+        if host and not name.isprintable():
+            # A host session reads this name in the request block it is shown: a line break or
+            # control character could forge a line of it.
+            raise LaunchRefused(f"--sources: {name!r} has a character that is not printable")
         # "~$" marks Office's lock file beside a document someone has open.
         if path.suffix.lower() not in SOURCE_SUFFIXES or any(
             p.startswith(("_", "~$")) for p in parts
@@ -1929,7 +1940,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         requested_modules=requested,
         phase_selection=phase_selection,
     )
-    pinned, converted, ignored, covers = _issuer_files(folder, context_path, directory)
+    pinned, converted, ignored, covers = _issuer_files(folder, context_path, directory, host=host)
     if clash := [name for name in pinned if name.startswith(PRIOR_PREFIX)]:
         raise LaunchRefused(
             f"--sources: {', '.join(clash)} would be taken for an earlier run's handoff; rename it"
@@ -2979,6 +2990,9 @@ def _web_host(text: str) -> str:
     return text.lower()
 
 
+DEFAULT_MAX_TURNS = 32  # model turns per module when --max-turns is not given
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m deploy_workflow.owners.cpos_launch",
@@ -2997,7 +3011,12 @@ def _parser() -> argparse.ArgumentParser:
         help="USD ceiling for this run folder: at most, and by default, the pathway's cap",
     )
     parser.add_argument("--modules", nargs="+", help="default: the context's pathway preset")
-    parser.add_argument("--max-turns", type=int, default=32, help="model turns per module")
+    parser.add_argument(
+        "--max-turns",
+        type=int,
+        default=None,
+        help=f"model turns per module (default {DEFAULT_MAX_TURNS})",
+    )
     parser.add_argument("--out", type=Path, help="run folder; default runs/<run id>")
     parser.add_argument("--live", action="store_true", help="make paid provider calls")
     parser.add_argument(
@@ -3196,6 +3215,7 @@ def _refuse_host_options(args: argparse.Namespace) -> None:
             "--reading-notes": args.reading_notes is not None,
             "--approved-history": args.approved_history is not None,
             "--test-assume-distress": args.test_assume_distress,
+            "--max-turns": args.max_turns is not None,
         }
     )
 
@@ -3311,7 +3331,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
             prepared.directory,
             ruling=args.ruling,
             check=checker(prepared.layout),
-            max_turns=args.max_turns,
+            max_turns=DEFAULT_MAX_TURNS if args.max_turns is None else args.max_turns,
             max_output_tokens=output_limit(args.config),
             on_handoff=lambda task, _: print(f"Accepted: {task.module_id}", flush=True),
             config=args.config,

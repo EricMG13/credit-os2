@@ -185,18 +185,41 @@ def _unanswered(directory: Path) -> list[Path]:
 
 def _print_request(plan: HandoffPlan, manifest: Path, directory: Path) -> int:
     """Print the one request that waits for its answer. CP-OS writes a request before it asks for
-    the answer and stops at the first one unanswered, so exactly one waits; any other state is a
-    stopped run, not a guess."""
+    the answer and stops at the first one unanswered, so exactly one waits; any other state, or a
+    request that cannot be read or resolved, is a stopped run, not a guess."""
     waiting = _unanswered(directory)
     if len(waiting) != 1:
-        print(
-            f"Stopped: cpos_host_state: {len(waiting)} requests wait for an answer, not one\n"
-            f"Retained work is in {directory}",
-            file=sys.stderr,
+        return _stopped(
+            f"cpos_host_state: {len(waiting)} requests wait for an answer, not one", directory
         )
-        return 1
-    print(host_request(plan, directory, manifest, waiting[0]))
+    try:
+        block = host_request(plan, directory, manifest, waiting[0])
+    except (ValueError, OSError, KeyError, TypeError) as error:  # reported, never swallowed
+        return _stopped(
+            f"cpos_host_state: the request {waiting[0]} cannot be printed: {error!r}", directory
+        )
+    print(block)
     return ANSWER_NEEDED
+
+
+def _stopped(reason: object, directory: Path) -> int:
+    print(f"Stopped: {reason}\nRetained work is in {directory}", file=sys.stderr)
+    return 1
+
+
+def _refuse_foreign_state(directory: Path) -> None:
+    """Refuse a folder whose files CP-OS did not write in order: an answer with no request of its
+    own (written before it was asked, so never shown to the host with its feedback), or a delivery
+    with no completion record."""
+    for answer in sorted(directory.glob("requests/*/*/*.response.md")):
+        request = answer.with_name(answer.name.removesuffix(".response.md") + ".request.json")
+        if not request.exists():
+            raise ValueError(f"cpos_host_state: {answer} has no request beside it")
+    if any((directory / "deliveries").glob("*")) and not completion_records(directory):
+        raise ValueError(
+            "cpos_host_state: deliveries/ holds a delivery but the folder has no completion "
+            "record; start a new run"
+        )
 
 
 def run_host(
@@ -211,6 +234,7 @@ def run_host(
     run returns its delivery only under ``cpos._host_delivered``. Returns the exit status."""
     plan = HandoffPlan.model_validate_json(manifest.read_bytes())
     try:
+        _refuse_foreign_state(directory)
         receipt = run_handoffs(
             manifest,
             directory,
@@ -221,12 +245,11 @@ def run_host(
         )
     except HostAnswerNeeded:
         return _print_request(plan, manifest, directory)
-    except (ValueError, RuntimeError) as error:
+    except (ValueError, RuntimeError, OSError) as error:
         # The relaunch of a request that has no answer yet: CP-OS refuses it as interrupted.
         if str(error).startswith("cpos_interrupted:"):
             return _print_request(plan, manifest, directory)
-        print(f"Stopped: {with_notes(error)}\nRetained work is in {directory}", file=sys.stderr)
-        return 1
+        return _stopped(with_notes(error), directory)
     print(f"Delivery: {receipt}\nCharged:  none; no provider was called")
     for line in finished_review(manifest, directory):
         print(line)
