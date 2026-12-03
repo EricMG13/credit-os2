@@ -1963,7 +1963,7 @@ def _bridge_totals(
     opening = table.rows[0] if table.rows else None
     cells: list[SnapshotCell] = []
     unrealised, unrealised_reason = _unrealised_adjustments(layout, values, classifications)
-    for row_name in ("Structuring EBITDA", "Less unrealised add-backs", "House EBITDA"):
+    for row_name in ("Structuring EBITDA", "Less unrealised add-backs", "Adj. EBITDA"):
         if structuring is None or opening is None:
             cells.append(mk.gap(row_name, "Value", BRIDGE_RECONCILIATION_GAP))
             continue
@@ -1972,7 +1972,7 @@ def _bridge_totals(
         if row_name == "Less unrealised add-backs":
             value = unrealised.copy_negate() if unrealised is not None else None
             reason = None if unrealised is not None else unrealised_reason
-        elif row_name == "House EBITDA":
+        elif row_name == "Adj. EBITDA":
             value = (
                 _exact_sum([structuring[0], unrealised.copy_negate()])
                 if unrealised is not None

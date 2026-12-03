@@ -1983,7 +1983,7 @@ def _model_bridge_cells(bridge: snap.Block) -> list[snap.SnapshotCell]:
             result.append(replace(cell, sheet=MODEL, block=BRIDGE, column=column))
         elif cell.column == "Classification" or (
             cell.column == "Value"
-            and cell.row in {"Structuring EBITDA", "Less unrealised add-backs", "House EBITDA"}
+            and cell.row in {"Structuring EBITDA", "Less unrealised add-backs", "Adj. EBITDA"}
         ):
             column = "Add-back status" if cell.column == "Classification" else "Bridge"
             result.append(replace(cell, sheet=MODEL, block=BRIDGE, column=column))
