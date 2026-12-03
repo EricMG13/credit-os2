@@ -87,6 +87,11 @@ const COL = {
   },
 };
 const DELTA = "Δ Net lev YoY";
+// R5: the four Δ YoY columns are choosable, not default; a test of the Δ column turns it on in the chooser.
+const showDelta = async () => {
+  fireEvent.click(await screen.findByText("Columns"));
+  fireEvent.click(screen.getByRole("checkbox", { name: DELTA }));
+};
 const dm = (text: string) => ({ dm: { text, unit: "bps" } });
 const visible = (node: Element) => {
   const copy = node.cloneNode(true) as Element;
@@ -138,6 +143,7 @@ describe("R16-18: hollow marks for the median, filled marks for change only", ()
   it("the Δ column draws the badge: a down arrow, the dash form and the words", async () => {
     serve(build(["a"], [fact("a", NET, "5.00", "x", "FY2023", null), fact("a", NET, "4.50", "x")]));
     render(<Coverage />);
+    await showDelta();
     const badge = within(
       cellsOf(await rowOf("Issuer A"))[headingAt(DELTA)] as HTMLElement,
     ).getByRole("img");
@@ -153,6 +159,7 @@ describe("R16-24: numeric, Δ, date and agency cells do not wrap; Δ cells drop 
   it("the Δ cell draws the badge's dash form, the column header carries YoY", async () => {
     serve(build(["a"], [fact("a", NET, "5.00", "x", "FY2023", null), fact("a", NET, "4.50", "x")]));
     render(<Coverage />);
+    await showDelta();
     const cell = cellsOf(await rowOf("Issuer A"))[headingAt(DELTA)] as HTMLElement;
     expect(visible(cell)).toContain("–0.50x YoY");
     expect(visible(cell)).not.toContain("(0.50x)");
@@ -268,6 +275,7 @@ describe("R16-20 / R16-27 / L-a: the heading help", () => {
   it("one help string per heading", async () => {
     serve(build(["a"], [fact("a", NET, "4.00", "x")]));
     render(<Coverage />);
+    await showDelta();
     const { described, items } = await keyItems();
     // Each help heading's description is plain text (no paragraph element).
     for (const node of described) expect(node.querySelector("p")).toBeNull();
@@ -291,6 +299,7 @@ describe("R16-20 / R16-27 / L-a: the heading help", () => {
     render(<Coverage />);
     fireEvent.click(await screen.findByText("Columns"));
     fireEvent.click(screen.getByRole("checkbox", { name: "FCF / debt" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: DELTA }));
     const { items } = await keyItems();
     // K1-H (G-3 form, one decimal): the bounds as the key draws them, R16's own numbers (5.5, 7; 2.5, 2; 5, 0).
     expect(items).toContain(`A dot marks 5.5x–7.0x (amber) or 7.0x and above (red). ${MEDIAN}`);
@@ -656,12 +665,12 @@ describe("R16-34: the open-panel control lives in the pinned Issuer cell", () =>
     });
     expect(opener.getAttribute("data-open-panel")).toBe("a");
     // G-24 (L1/L2 in the Sector column's place), PC-Q9/§3.5: Issuer, L1/L2, Composite rating, 3Y DM, Δ 1M, YTM,
-    // Net lev, Δ Net lev YoY, Int cover, Δ Int cover YoY, News: eleven cells, no twelfth.
-    expect(cellsOf(row)).toHaveLength(11);
+    // Net lev, Int cover, News: nine cells, no tenth (R5: the four Δ YoY columns are not default).
+    expect(cellsOf(row)).toHaveLength(9);
     // G-24: the page holds other tables; the grid's headings are asked of the grid.
     expect(
       within(screen.getByRole("region", { name: "Coverage grid" })).getAllByRole("columnheader"),
-    ).toHaveLength(11);
+    ).toHaveLength(9);
     expect(screen.queryByRole("columnheader", { name: "Details" })).toBeNull();
   });
 

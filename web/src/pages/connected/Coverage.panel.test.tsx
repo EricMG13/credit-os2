@@ -956,6 +956,9 @@ describe("R16-15/16: a Δ cell is computed from named figures and its column sor
   it("labels the Δ cell computed, with both figures in the title and for a screen reader", async () => {
     serve(build(["a"], [fact("a", NET, "5.00", "x", "FY2023", null), fact("a", NET, "4.50", "x")]));
     render(<Coverage />);
+    // R5: the Δ YoY columns are choosable, not default.
+    fireEvent.click(await screen.findByText("Columns"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Δ Net lev YoY" }));
     const row = await rowOf("Issuer A");
     // S6-Q11 / G-24: heading names, not textContent (the hidden help is in the heading).
     const heads = screen.getAllByRole("columnheader");
@@ -972,6 +975,9 @@ describe("R16-15/16: a Δ cell is computed from named figures and its column sor
   it("explains Δ once per Δ heading, never in a cell", async () => {
     serve(revenue());
     render(<Coverage />);
+    // R5: the Δ YoY columns are choosable, not default.
+    fireEvent.click(await screen.findByText("Columns"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Δ revenue YoY" }));
     await rowOf("Issuer A");
     const text = document.body.textContent;
     const sentence =
