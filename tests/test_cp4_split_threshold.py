@@ -205,3 +205,42 @@ def test_a_second_step_with_a_split_denominator_is_refused(tail: str) -> None:
     )
     issues = _step_issues(span, "4.50 to 1.00", "4.50 to 1.00", "4.50", "multiple")
     assert any("split" in issue for issue in issues)
+
+
+_RAW_LEAD = "The Leverage Ratio shall not exceed "
+
+
+def _raw_issues(quote: str, text: str, value: str) -> list[str]:
+    span = quote + ". The Borrower shall deliver a Compliance Certificate."
+    return _step_issues(span, quote, text, value, "multiple")
+
+
+@pytest.mark.parametrize(
+    ("token", "text", "value"),
+    [
+        ("5\u200b.0x", ".0x", "0.0"),
+        ("4\u200b50x", "50x", "50"),
+        ("4\u200b.50 to 1.00", ".50 to 1.00", "0.50"),
+        ("4\u2060.50 to 1.00", ".50 to 1.00", "0.50"),
+        ("4\ufeff.50x", ".50x", "0.50"),
+    ],
+)
+def test_an_invisible_character_split_in_the_raw_quote_is_refused(
+    token: str, text: str, value: str
+) -> None:
+    issues = _raw_issues(_RAW_LEAD + token, text, value)
+    assert any("split" in issue for issue in issues)
+
+
+@pytest.mark.parametrize(
+    ("quote", "text"),
+    [
+        ("The Leverage\u200bRatio shall not exceed 4.50x", "4.50x"),
+        ("\ufeffThe Leverage Ratio shall not exceed 4.50x", "4.50x"),
+        ("The Leverage Ratio shall not exceed\u200b 4.50x", "4.50x"),
+        ("The Leverage Ratio shall not exceed \u20604.50 to 1.00", "4.50 to 1.00"),
+        ("The Leverage Ratio shall not exceed 4.50x\u200b", "4.50x"),
+    ],
+)
+def test_an_invisible_character_away_from_a_number_is_no_split(quote: str, text: str) -> None:
+    assert _raw_issues(quote, text, "4.50") == []

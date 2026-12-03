@@ -312,7 +312,9 @@ _RATIO = re.compile(
 # `Tier 2 · 25%`), a space-only split (`4.5 0x`, `1 5x`), `4, 50x`, a one-digit or non-ratio
 # tail after `N. ` (list numbering), and a split followed by a complete decimal
 # (`FY2026·4.50x` reads 4.50). Each needs a grid reader.
-# It runs on `_marked` text, where every invisible character is one NUL; "not followed by a
+# It runs on the visible sentence and on the raw quote (`sentence_context` drops invisible
+# characters, so only the raw quote shows them), on `_marked` text, where every invisible
+# character is one NUL; "not followed by a
 # complete decimal" is the lookahead after the tail's first digit.
 _SPLIT = re.compile(
     r"""
@@ -788,7 +790,7 @@ def _schedule_issues(
         return [f"{found} its governing quote states"]
     issues: list[str] = []
     for quote in _threshold_quotes(row):
-        if _is_split(sentence_context(quote, sources)):
+        if _is_split(sentence_context(quote, sources)) or _is_split(normalise(quote.quote)):
             issues.append(
                 f"{path}: the governing text around threshold_text splits a number with a "
                 "space, mark or invisible character, so its threshold cannot be read; "
