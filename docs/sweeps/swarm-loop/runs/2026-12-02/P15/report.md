@@ -129,6 +129,10 @@ The 4 fast-suite failures are platform-only (this container). None of them is a 
 
 All four also fail when run from a worktree of the base `930f567`. That run used the main checkout's environment; the branch diff touches neither module, so the result stands.
 
+## Size-cap ruling (owner, 2026-12-03: 1,200 changed lines per kind)
+
+No P15 row was held back by the old 800-line cap. No kind stopped Blocked (PR size); no validated High or Medium row was left open for size; no fix was reverted for size. R-007 was reverted because its fix needs an edit of a read-only importer test, not for size. Kind sizes measured with the brief's command: quality 118, refactoring 371, optimization 0. Nothing was fixed under the new cap, and no stop state changed.
+
 ## Summary
 
 - **Quality — Blocked (round cap).** 27 valid findings in 4 rounds. 2 Medium fixed (Q-002 market year-1 isolation, Q-029 malformed logo address isolation). 18 Low and 7 Info open; 2 cross-section; 7 owner decisions.
