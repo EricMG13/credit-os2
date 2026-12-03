@@ -25,3 +25,5 @@ Quality find loop stopped at the round cap (round 4 new = 9 > 0). Per contract: 
 | optimization | 2 (confirm) | Deterministic work counts, Offline latency (re-measured on the fixed tree; timed lens alone) | 1 | 1 (O08) | 1 | 0 | 0 | 0 | 0 | 22:58 | 23:14 | 2 mx-feature finders + 1 mx-precise validator (validator re-run after a container restart); also reviewer Lows O06, O07 from V2-O03 reviews |
 | optimization | 3 (confirm) | Deterministic work counts, Offline latency (timed lens alone) | 1 | 1 (O09) | 1 | 0 | 0 | 0 | 0 | 23:20 | 23:32 | 2 mx-feature finders + 1 mx-precise validator |
 | optimization | 4 (confirm, last) | Deterministic work counts, Offline latency (timed lens alone) | 2 | 2 (O10, O11) | 2 | 0 | 0 | 0 | 0 | 23:44 | 00:00 | 2 mx-feature finders + 1 mx-precise validator (validator re-run after a container restart); round cap reached with new rows |
+
+After round 4: the V2-O10 guard test was compacted to keep the kind within its 800-line size cap (917 -> 800; 214eb92eb, 6e760c5c4; test-only; mx-precise rerun of all four mutants, Low only). Final regress and final-tree checks ran 00:25–00:50Z on 2026-12-03.
