@@ -136,6 +136,14 @@ class _Viewer:
     members_of: frozenset[int]
     switches: dict[str, tuple[bool, bool]]
     stories: str | None = None  # the delivered stories (an SQL condition over `s`); None: all
+    rules: dict[tuple[int, str], bool] = field(default_factory=dict)  # rule reads of this build
+
+    def rule_on(self, db: sqlite3.Connection, group_id: int, rule: str) -> bool:
+        """The group's rule, read from the store once per build (a viewer lives for one build)."""
+        key = (group_id, rule)
+        if key not in self.rules:
+            self.rules[key] = groups.rule_on(db, group_id, rule)
+        return self.rules[key]
 
     @property
     def delivered(self) -> str:
@@ -223,7 +231,7 @@ def build(  # noqa: PLR0913 -- the store, viewer and time; keyword-only focus, c
     managed = (
         _all_group_ids(db) if groups.is_manager(user) else groups.visible_group_ids(db, user.name)
     )
-    parts.settings_groups = [_settings_group(db, row) for row in _ordered(db, managed)]
+    parts.settings_groups = [_settings_group(db, row, viewer) for row in _ordered(db, managed)]
     seen = _ordered(db, groups.visible_group_ids(db, user.name))
     pages = [_page(db, group) for group in seen]
     picking = _Picking(story_cost)
@@ -264,7 +272,7 @@ def _members(db: sqlite3.Connection, group_id: int) -> Json:
     }
 
 
-def _settings_group(db: sqlite3.Connection, row: sqlite3.Row) -> Json:
+def _settings_group(db: sqlite3.Connection, row: sqlite3.Row, viewer: _Viewer) -> Json:
     return {
         "id": str(row["id"]),
         "name": row["name"],
@@ -273,7 +281,7 @@ def _settings_group(db: sqlite3.Connection, row: sqlite3.Row) -> Json:
         "visibilityOptions": list(SETTINGS_VISIBILITY.values()),
         # The topics whose new stories post into the group, as settings.topics names them (by id).
         "topics": [str(n) for n in groups.group_topic_ids(db, row["id"])],
-        "rules": rules(db, row["id"]),
+        "rules": rules(db, row["id"], viewer.rule_on),
     }
 
 
@@ -559,7 +567,7 @@ def _add_group(
     page["more"] = _more(db, gid, len(mine), viewer)
     parts.threads += [one.thread for one in mine]
     parts.groups.append(page)
-    cut = _archive_before(db, gid, viewer.now)
+    cut = _archive_before(db, gid, viewer)
     badge = _badge(db, (gid, [int(one.row["id"]) for one in mine]), viewer, cut)
     parts.channels.append(
         {"id": page["id"], "name": page["name"], "unread": str(badge) if badge else None}
@@ -582,11 +590,11 @@ def _more(db: sqlite3.Connection, group_id: int, delivered: int, viewer: _Viewer
     return " ".join(said) or None
 
 
-def _archive_before(db: sqlite3.Connection, group_id: int, now: datetime) -> str | None:
+def _archive_before(db: sqlite3.Connection, group_id: int, viewer: _Viewer) -> str | None:
     """Threads whose last activity is at or before this stamp are archived; None: none is."""
-    if not groups.rule_on(db, group_id, "archive-quiet"):
+    if not viewer.rule_on(db, group_id, "archive-quiet"):
         return None
-    return _utc_text(now - threads.QUIET)
+    return _utc_text(viewer.now - threads.QUIET)
 
 
 # The unread tests of one thread `t` for viewer :u, read mark `r` (LEFT JOINed).
@@ -676,12 +684,8 @@ def _shared_by(db: sqlite3.Connection, row: sqlite3.Row, viewer: _Viewer) -> Jso
     return {"initials": initials(by), "label": label}
 
 
-def _archived(db: sqlite3.Connection, row: sqlite3.Row, now: datetime) -> datetime | None:
-    return threads.archived_at(db, row, now)
-
-
 def _summary(db: sqlite3.Connection, row: sqlite3.Row, viewer: _Viewer, count: int) -> Json:
-    archived = _archived(db, row, viewer.now) is not None
+    archived = threads.archived_at(db, row, viewer.now, viewer.rule_on) is not None
     last = datetime.fromisoformat(row["last_activity_at"])
     return {
         "id": str(row["id"]),
@@ -720,7 +724,7 @@ def _thread(db: sqlite3.Connection, one: _Shown, viewer: _Viewer, limit: int) ->
     """The thread with its newest comments within `limit` bytes; True when every comment the
     bounds admit fits."""
     tops = _top_comments(db, one.row["id"])
-    state = threads.thread_state(db, one.row, viewer.now)
+    state = threads.thread_state(db, one.row, viewer.now, viewer.rule_on)
     comments, shown, whole = _comment_records(db, tops, viewer, limit, state)
     subline = f"{one.group_name}, {_comments_text(one.comments) or 'no comments yet'}"
     if one.comments > shown:
@@ -873,10 +877,12 @@ def engagement(
     return found
 
 
-def rules(db: sqlite3.Connection, group_id: int) -> list[Json]:
+def rules(
+    db: sqlite3.Connection, group_id: int, rule_on: threads.RuleReader = groups.rule_on
+) -> list[Json]:
     """The group's thread rules, in the order Settings lists them."""
     return [
-        {"id": key, "label": rule.label, "hint": rule.hint, "on": groups.rule_on(db, group_id, key)}
+        {"id": key, "label": rule.label, "hint": rule.hint, "on": rule_on(db, group_id, key)}
         for key, rule in groups.RULES.items()
     ]
 

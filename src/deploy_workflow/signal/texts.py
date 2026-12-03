@@ -1,4 +1,4 @@
-"""Display-text helpers every Signal view module shares: dates, ages, counts, initials, monograms.
+"""Display-text helpers Signal views share: dates, ages, counts, initials, monograms, error text.
 
 A leaf module (it imports nothing from the Signal package), so ``snapshot`` and the view modules
 it calls can all import it. Dates and the day boundaries behind "yesterday" are UTC.
@@ -10,6 +10,7 @@ import unicodedata
 from datetime import UTC, datetime
 
 __all__ = [
+    "ERROR_TEXT_LIMIT",
     "SOURCE_KIND_LABELS",
     "ago",
     "capital",
@@ -18,10 +19,12 @@ __all__ = [
     "initials",
     "monogram",
     "plural",
+    "short_error",
     "shortened",
     "utc",
 ]
 
+ERROR_TEXT_LIMIT = 200
 SOURCE_KIND_LABELS = {
     "news": "News",
     "regulator": "Regulatory cases",
@@ -110,3 +113,8 @@ def monogram(name: str) -> str:
     if len(words) > 1 and words[0].casefold() in _ARTICLES:
         words = words[1:]
     return _first_marks(words) or "?"
+
+
+def short_error(error: object) -> str:
+    """An error's text on one line, at most ERROR_TEXT_LIMIT characters."""
+    return " ".join(str(error).split())[:ERROR_TEXT_LIMIT]
