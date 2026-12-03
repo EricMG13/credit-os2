@@ -693,7 +693,8 @@ def metered_settlement_block(
     if row["open_requests"]:
         return (
             f"attempt has {row['open_requests']} unaccounted metered requests; "
-            "their holds stay reserved until reconciled"
+            "their holds stay reserved until reconciled; the owner may run "
+            "charge-held <run> <attempt> <reason> to charge each full hold"
         )
     if actual is not None and actual < row["accounted"]:
         return f"actual {actual} is below the accounted metered spend {row['accounted']}"
@@ -721,6 +722,51 @@ def settle_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
         db.rollback()
         raise
     emit({"ok": True, "attempt": args.id, "actual": args.actual})
+
+
+def charge_held(db: sqlite3.Connection, args: argparse.Namespace) -> None:
+    """Owner exit for unknown usage: charge each unaccounted request its full hold.
+
+    A failed or usage-less provider call may still have been billed, so the worst case
+    (max_cost) is booked and never lowered later. The attempt stays active; the owner then
+    runs ``settle`` with an actual at or above the accounted spend to free the worker slot.
+    """
+    reason = str(args.reason).strip()
+    if not reason:
+        raise ValueError("charge-held requires the owner's reason")
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        state = db.execute(
+            "SELECT state FROM attempts WHERE run=? AND id=?", (args.run, args.id)
+        ).fetchone()
+        if state is None or state["state"] != "active":
+            raise ValueError("unknown or not active attempt")
+        rows = db.execute(
+            """SELECT request_id, max_cost FROM metered_requests
+               WHERE run=? AND attempt=? AND accounted_for=0 ORDER BY request_id""",
+            (args.run, args.id),
+        ).fetchall()
+        if not rows:
+            raise ValueError("attempt has no unaccounted metered request")
+        db.execute(
+            """UPDATE metered_requests SET actual=max_cost, accounted_for=1
+               WHERE run=? AND attempt=? AND accounted_for=0""",
+            (args.run, args.id),
+        )
+        requests = [{"request_id": r["request_id"], "charged": int(r["max_cost"])} for r in rows]
+        total = sum(int(r["max_cost"]) for r in rows)
+        event(
+            db,
+            args.run,
+            f"charge-held:{args.id}",
+            "charge-held",
+            {"attempt": args.id, "requests": requests, "total": total, "reason": reason},
+        )
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+    emit({"ok": True, "attempt": args.id, "charged": total, "requests": requests})
 
 
 def recover_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
@@ -991,6 +1037,10 @@ def add_settlement_commands(sub: argparse._SubParsersAction[argparse.ArgumentPar
     settle.add_argument("run")
     settle.add_argument("id")
     settle.add_argument("actual", type=int)
+    charge = sub.add_parser("charge-held")
+    charge.add_argument("run")
+    charge.add_argument("id")
+    charge.add_argument("reason")
     reconcile = sub.add_parser("reconcile")
     reconcile.add_argument("run")
     reconcile.add_argument("id")
@@ -1061,6 +1111,7 @@ def main() -> int:
         "note": decision_run,
         "launch": launch_run,
         "settle": settle_run,
+        "charge-held": charge_held,
         "reconcile": reconcile_run,
         "recover": recover_run,
         "status": status_run,
