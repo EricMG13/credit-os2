@@ -70,6 +70,7 @@ _REGISTER_RATIOS = {
     "net debt / ebitda": "Net leverage",
     "ebitda / cash interest": "Interest cover",
 }
+_NO_ADJUSTMENTS_TABLE = "the handoff has no T4.17 register"  # the reader's words (absent)
 _PERIOD_ROWS = frozenset({"Period start", "Period end"})
 _METADATA_ROWS = frozenset({"Period dates"})
 # A fixed row's source: its label, the forecast-inputs key naming it, ruled labels, app model key.
@@ -140,9 +141,25 @@ def _amount(entry: _Entry) -> Decimal | None:
     return _decimal(entry.amount.text) if entry.amount is not None else None
 
 
+def _found_row(cell: snap.SnapshotCell) -> str:
+    """The row as the reader found it: its block, its line and its occurrence key."""
+    return f"row:{cell.block}:{cell.row}:{cell.row_key!r}"
+
+
 def _addback_key(cell: snap.SnapshotCell) -> str:
-    """The add-back's id where the reader kept it, else its label."""
-    return cell.row_key[0].casefold() if cell.row_key else f"label:{cell.row.casefold()}"
+    """The add-back's id where the reader kept a valid one, else the row it was found as."""
+    if cell.row_key is not None and cell.row_key[0]:
+        return cell.row_key[0].casefold()
+    return _found_row(cell)
+
+
+@dataclass
+class _RegisterRow:
+    """One T4.17 row as found: its amounts and classifications by period, and its unit."""
+
+    amounts: dict[str, snap.SnapshotCell] = field(default_factory=dict)
+    status: dict[str, str] = field(default_factory=dict)
+    unit: str = ""
 
 
 @dataclass(frozen=True)
@@ -384,30 +401,36 @@ class _Source:
                 rows.setdefault(cell.row, {})[cell.column] = cell
         return rows
 
-    def register_addbacks(self) -> dict[str, dict[str, _Entry]]:
-        """The T4.17 perioded register (CS-R8 case 3): each add-back, by id and period."""
+    def _register_rows(self) -> list[_RegisterRow]:
         block = self.found.get((MODEL, "EBITDA adjustments"))
-        entries: dict[str, dict[str, _Entry]] = {}
         suffix = " linked realization"
-        status: dict[tuple[str, str], str] = {}
-        units: dict[str, str] = {}
+        rows: dict[tuple[str, tuple[str, str, int] | None], _RegisterRow] = {}
         for cell in block.cells if block is not None else ():
             if cell.row in _PERIOD_ROWS or cell.row == "Gap":
                 continue
-            key = _addback_key(cell)
+            row = rows.setdefault((cell.row, cell.row_key), _RegisterRow())
             if cell.column.endswith(suffix):
-                status[key, self.axis.label(cell.column.removesuffix(suffix))] = cell.text
+                row.status[self.axis.label(cell.column.removesuffix(suffix))] = cell.text
             elif cell.column == "Unit":
-                units[key] = cell.text
+                row.unit = cell.text
             elif (period := self.period(cell)) is not None:
-                entries.setdefault(key, {})[period] = _Entry(cell.row, cell, "", "")
-        return {
-            key: {
-                p: _Entry(e.label, e.amount, status.get((key, p), ""), units.get(key, ""))
-                for p, e in by_period.items()
-            }
-            for key, by_period in entries.items()
-        }
+                row.amounts[period] = cell
+        return list(rows.values())
+
+    def register_addbacks(self) -> dict[str, dict[str, _Entry]]:
+        """The T4.17 perioded register (CS-R8 case 3): each add-back, by id and period. A row
+        without a valid id, or a second row with an id already taken in the period, keeps the
+        row it was found as: no row overwrites another."""
+        entries: dict[str, dict[str, _Entry]] = {}
+        for row in self._register_rows():
+            for period, amount in row.amounts.items():
+                key = _addback_key(amount)
+                if period in entries.get(key, {}):
+                    key = _found_row(amount)
+                entries.setdefault(key, {})[period] = _Entry(
+                    amount.row, amount, row.status.get(period, ""), row.unit
+                )
+        return entries
 
     def bridge(self) -> _Bridge | None:
         rows = self.attributes("EBITDA bridge")
@@ -726,6 +749,7 @@ class _Builder:
         bridge = self.src.bridge() if self.adjusted_stated else None
         period = self._bridge_period(bridge)
         entries = self._entries(bridge, period) if self.adjusted_stated else {}
+        self._adjustments_gap()
         display = self._addback_rows(entries)
         reported = self._copy_of((IS, "EBITDA"))
         adjustments: dict[str, _Fig] = {}
@@ -742,6 +766,22 @@ class _Builder:
         self._put(IS, "Adjustments", adjustments)
         self._put(IS, "Adj. EBITDA", adjusted)
         self._put(CF, "Adj. EBITDA", dict(adjusted))
+
+    def _adjustments_gap(self) -> None:
+        """A T4.17 table the handoff has but the reader refused keeps its one-sentence gap line
+        after the add-back rows, as an unreadable Operating KPIs table does (AGENTS.md: a gap
+        stays explicit). A handoff without a T4.17 register (the reader's `has no`) has nothing
+        to say, and the key draws no line for it."""
+        block = self.src.found.get((MODEL, "EBITDA adjustments"))
+        lines = [
+            c
+            for c in (block.cells if block is not None else ())
+            if c.row == "Gap" and c.written != _NO_ADJUSTMENTS_TABLE
+        ]
+        if lines:
+            self.lines[(IS, "unrealised add-back")] = [
+                replace(cell, sheet=MODEL, block=IS) for cell in lines
+            ]
 
     def _addback_rows(self, entries: dict[str, dict[str, _Entry]]) -> dict[str, str]:
         """The add-back rows, realised first, then the unrealised, then those classified neither
@@ -1200,7 +1240,7 @@ class _Builder:
             if source is not None and (source, period) in self.placed:
                 continue
             fig = _stated(cells, group.unit)
-            if fig.kind == snap.GAP:
+            if fig.kind == snap.GAP and fig.reason != tr.STATED_TWICE:
                 reason = cells[0].written or (
                     cells[0].text if cells[0].kind != snap.GAP and len(cells[0].text) > 1 else None
                 )

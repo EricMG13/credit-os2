@@ -583,6 +583,101 @@ def test_a_register_amount_that_differs_from_the_bridges_gives_the_reconciliatio
     gap(run.cell("Income statement", "Adj. EBITDA", "FY2025"), snap.BRIDGE_RECONCILIATION_GAP)
 
 
+def t417_for_fy24(rows):
+    """The T4.17 register for FY2024 from `(id, label, amount)` rows."""
+    body = "".join(
+        f"| {i} | {label} | addback | realised | {n} | fy24 | {amount} | rep | D | s | p.2 |\n"
+        for n, (i, label, amount) in enumerate(rows, 1)
+    )
+    return (
+        "### T4.14 Model Period Register\n\n"
+        "| period_id | fiscal_year | fiscal_quarter | period_type | start_date | end_date | "
+        "currency | unit |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n"
+        "| fy24 | 2024 |  | FY | 2024-01-01 | 2024-12-31 | GBP | millions |\n\n"
+        "### T4.17 Adjusted EBITDA Bridge\n\n"
+        "| addback_id | addback_label | addback_classification | realization_status | "
+        "display_priority | period_id | value | status | source_definition | source_id | "
+        "source_locator |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
+        + body
+        + "\n"
+    )
+
+
+@pytest.mark.parametrize("ids", [("ab-1", "ab-2", "ab-3"), ("AB1", "AB2", "AB3")])
+def test_register_add_backs_without_an_ab_n_id_each_keep_their_own_row(tmp_path, ids):
+    """Round 3. A register whose ids are not `AB-<n>` (`ab-1`, `AB1`) identifies no add-back, so
+    its three FY2024 rows (22.0, 6.0, 4.0) are three unclassified add-backs, each on its own row
+    with its own amount; none overwrites another. Without a classification the split is not
+    known: FY2024 Adjustments and Adj. EBITDA are `needs the split`. FY2025 is the bridge's:
+    Adjustments 20.0 + 4.0 = 24.0, Adj. EBITDA 340.0 - 8.0 = 332.0."""
+    rows = zip(ids, BRIDGE_LABELS, ("22.0", "6.0", "4.0"), strict=True)
+    run = Built("interim_adjusted", tmp_path, add_before_forecast(t417_for_fy24(rows)))
+    income = "Income statement"
+    figure(run.cell(income, "Restructuring costs (unclassified)", "FY2024"), snap.COPIED, "22.0")
+    figure(run.cell(income, "Run-rate synergies (unclassified)", "FY2024"), snap.COPIED, "6.0")
+    figure(
+        run.cell(income, "Pro forma acquisition EBITDA (unclassified)", "FY2024"),
+        snap.COPIED,
+        "4.0",
+    )
+    gap(run.cell(income, "Adjustments", "FY2024"), tr.NEEDS_SPLIT)
+    gap(run.cell(income, "Adj. EBITDA", "FY2024"), tr.NEEDS_SPLIT)
+    computed(run.cell(income, "Adjustments", "FY2025"), "24.0")
+    computed(run.cell(income, "Adj. EBITDA", "FY2025"), "332.0")
+    figure(run.cell(income, "Restructuring costs", "FY2025"), snap.COPIED, "20.0")
+    figure(run.cell(income, "Run-rate synergies", "FY2025"), snap.COPIED, "8.0")
+
+
+def test_a_second_register_row_with_the_same_id_in_a_period_keeps_its_own_row(tmp_path):
+    """Round 3. AB-1 is written twice for FY2024 (Restructuring costs 22.0, `Restructuring,
+    other` 6.0): the second is not the first's amount rewritten. The first keeps AB-1 (22.0, its
+    FY2025 20.0 from the bridge), the second is its own unclassified row (6.0), and with an
+    unclassified add-back the FY2024 Adj. EBITDA needs the split."""
+    rows = (
+        ("AB-1", "Restructuring costs", "22.0"),
+        ("AB-1", "Restructuring, other", "6.0"),
+        ("AB-3", "Pro forma acquisition EBITDA", "4.0"),
+    )
+    run = Built("interim_adjusted", tmp_path, add_before_forecast(t417_for_fy24(rows)))
+    income = "Income statement"
+    figure(run.cell(income, "Restructuring costs", "FY2024"), snap.COPIED, "22.0")
+    figure(run.cell(income, "Restructuring costs", "FY2025"), snap.COPIED, "20.0")
+    figure(run.cell(income, "Restructuring, other (unclassified)", "FY2024"), snap.COPIED, "6.0")
+    figure(run.cell(income, "Pro forma acquisition EBITDA", "FY2024"), snap.COPIED, "4.0")
+    gap(run.cell(income, "Adj. EBITDA", "FY2024"), tr.NEEDS_SPLIT)
+
+
+def test_a_metric_stated_twice_for_one_period_keeps_the_reason_stated_twice(tmp_path):
+    """Round 3 (ride-along). `FFO / debt` written twice for FY2025 with 0.19 and 0.21 (the
+    second under another case, `FFO / Debt`): As reported draws a gap whose reason is `stated
+    twice`, not one of the figures."""
+    run = Built("interim_adjusted", tmp_path)
+    extra = [
+        snap.SnapshotCell("Model", "Financials", "FFO / debt", "FY2025", snap.COPIED, "0.19",
+                          "CP-1", "T4.9 Calculation register", 1),
+        snap.SnapshotCell("Model", "Source financials", "FFO / Debt", "FY2025", snap.COPIED,
+                          "0.21", "CP-1", "T4.9 Calculation register", 2),
+    ]  # fmt: skip
+    block = run.found[("Model", "Financials")]
+    found = {**run.found, ("Model", "Financials"): replace(block, cells=(*block.cells, *extra))}
+    cells = {(b.name, c.row, c.column): c for b in run.project(found) for c in b.cells}
+    gap(cells["As reported", "FFO / debt", "FY2025"], tr.STATED_TWICE)
+
+
+def test_an_unreadable_adjustments_table_draws_its_gap_line_on_the_model(tmp_path):
+    """Round 3 (ride-along). A T4.17 table whose rows have no id cell is refused by the reader;
+    the Model keeps its one-sentence line (row `Gap`, column `Text`, `The EBITDA adjustments
+    table could not be read.`) instead of saying nothing."""
+    rows = (("", "Restructuring costs", "22.0"), ("", "Run-rate synergies", "6.0"))
+    run = Built("interim_adjusted", tmp_path, add_before_forecast(t417_for_fy24(rows)))
+    lines = [
+        c for b in run.blocks for c in b.cells if c.row == "Gap" and "EBITDA adjustments" in c.text
+    ]
+    assert [(c.kind, c.column, c.text) for c in lines] == [
+        (GAP, "Text", "The EBITDA adjustments table could not be read.")
+    ]
+
+
 # --- RC21b, RC21c: where a written register ratio is placed ---------------------------------------
 
 
