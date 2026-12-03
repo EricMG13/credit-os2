@@ -1,0 +1,20 @@
+# o1count: prints sha256 of the JSON of snapshot fmt 1/2, feed pages (all views) at a fixed clock, for before/after byte comparison.
+# Usage: PYTHONPATH=<tree>/src uv run python <this file> [N]   (run from any dir; the tree under test is on PYTHONPATH)
+import sys, hashlib, json, pathlib, dataclasses
+src = pathlib.Path(__file__).with_name("o1count-sql-per-request.probe").read_text().replace("\nmain()\n", "\n")
+ns = {"__name__": "o1c", "__file__": __file__}
+exec(compile(src, "o1count-sql-per-request.probe", "exec"), ns)
+from deploy_workflow.signal import snapshot, feedview
+n = int(sys.argv[1]) if len(sys.argv) > 1 else 400
+root, db, user = ns["seed"](n, 30)
+NOW = ns["NOW"]
+def h(x): return hashlib.sha256(json.dumps(x, sort_keys=False, default=str).encode()).hexdigest()[:16]
+print("snapshot fmt1", h(snapshot.build(db, user, NOW, fmt=1)))
+print("snapshot fmt2", h(snapshot.build(db, user, NOW, fmt=2)))
+tids = [r[0] for r in db.execute("SELECT DISTINCT topic_id FROM topic_stories ORDER BY 1")]
+print("topics with stories", tids, "cards with topics", sum(1 for c in feedview.feed(db, "Mara L", "latest").cards if c.topics))
+for v in ["foryou", "latest", "saved"] + [f"topic:{t}" for t in tids]:
+    page = feedview.feed(db, "Mara L", v)
+    print("feed", v, len(page.cards), h(dataclasses.asdict(page)))
+    if page.next_before:
+        print("feed", v, "p2", h(dataclasses.asdict(feedview.feed(db, "Mara L", v, before=page.next_before))))

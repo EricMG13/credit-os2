@@ -1,0 +1,100 @@
+# o1count: SQL statements and json.dumps calls per request on a seeded store, at two sizes.
+# Usage: export PATH=/usr/local/bin:$PATH PYTHONDONTWRITEBYTECODE=1; uv run python <this file> [N_SMALL N_LARGE] [top]
+# Prints counts twice (identical-run check), plus top repeated statements for the large size with `top`.
+import sys, tempfile, pathlib, json, collections, re
+from datetime import UTC, datetime, timedelta
+from deploy_workflow.signal import snapshot, feedview, threads, groups, topics, service, store
+from deploy_workflow.signal.feeds import Entry
+from deploy_workflow.signal.identity import User
+from deploy_workflow.signal.store import open_db, propose_source, set_source_state, add_story
+from deploy_workflow.accounts.store import Account
+from deploy_workflow.signal.routing import Incoming
+
+NOW = datetime(2026, 11, 13, 9, tzinfo=UTC)
+ACC = Account(id=2, tenant_id="00000000-0000-4000-8000-000000000001", object_id="00000000-0000-4000-8000-000000000003",
+              display_name="Mara L", email="m@example.org", given_name=None, family_name=None,
+              profile_type="analyst", created_at=datetime(2026, 11, 26), disabled=False)
+
+def seed(n_stories, n_threads):
+    root = pathlib.Path(tempfile.mkdtemp())
+    db = open_db(root)
+    user = User("Mara L", "writer")
+    srcs = []
+    for i in range(8):
+        s = propose_source(db, f"Src{i}", "news", f"https://s{i}.example.org/f", "x")
+        set_source_state(db, s, "approved"); srcs.append(s)
+    for n in range(n_stories):
+        add_story(db, srcs[n % 8], Entry(f"Headline {n} word{n % 6} bond rating alpha{n % 5}",
+                  f"https://s{n % 8}.example.org/{n}", NOW - timedelta(minutes=n), f"summary {n} " * 8), NOW)
+    for n in range(0, n_stories, 3):  # the same story from a second and third source: folded duplicates
+        for k in (1, 2):
+            add_story(db, srcs[(n + k) % 8], Entry(f"Headline {n} word{n % 6} bond rating alpha{n % 5}",
+                      f"https://s{n % 8}.example.org/{n}", NOW - timedelta(minutes=n), f"summary {n} " * 8), NOW)
+    for t in range(6):
+        topics.add_topic(db, f"Topic{t}", [f"word{t}", f"alpha{t}"], ["news"], "Mara L")
+    topics.add_topic(db, "TOPIC1", ["word1"], ["news"], "Mara L")  # a second spelling of Topic1
+    for tid_ in [r[0] for r in db.execute("SELECT id FROM topics ORDER BY id LIMIT 3")]:
+        topics.follow(db, "Mara L", tid_)
+    gid = groups.create_group(db, user, "Desk", "everyone")
+    ids = [r[0] for r in db.execute("SELECT id FROM stories ORDER BY id LIMIT ?", (n_threads,))]
+    for sid in ids:
+        tid, _ = threads.share(db, user, gid, threads.Item(sid, "note"), NOW)
+        threads.comment(db, user, tid, "a comment", NOW)
+    return root, db, user
+
+class Counter:
+    def __init__(self): self.sql = collections.Counter(); self.dumps = 0
+    @property
+    def n(self): return sum(self.sql.values())
+
+def norm(s): return re.sub(r"\s+", " ", re.sub(r"\?(,\s*\?)*", "?", s))[:110]
+
+def run_counted(label, fn):
+    c = Counter()
+    real_open = store.open_db
+    real_dumps = json.dumps
+    def open_traced(root):
+        d = real_open(root)
+        d.set_trace_callback(lambda s: c.sql.update([norm(s)]))
+        return d
+    def dumps(*a, **k):
+        c.dumps += 1
+        return real_dumps(*a, **k)
+    store.open_db = open_traced; json.dumps = dumps
+    try:
+        out = fn()
+    finally:
+        store.open_db = real_open; json.dumps = real_dumps
+    return c, out
+
+def request(root, path, query=""):
+    def go():
+        try:
+            return service.answer(root, None, Incoming("GET", path, query, ACC, lambda: {}, lambda: {}))
+        except Exception as reply:  # a refusal is raised as a Reply
+            return reply
+    return go
+
+def main():
+    small, large = (int(sys.argv[1]), int(sys.argv[2])) if len(sys.argv) > 2 and sys.argv[1].isdigit() else (100, 400)
+    for size in (small, large):
+        root, db, user = seed(size, max(5, size // 13))
+        db.close()
+        print(f"== stories={size} threads={max(5, size // 13)}")
+        for rep in (1, 2):
+            for label, path, q in [("snapshot fmt1", "/api/snapshot", ""), ("snapshot fmt2", "/api/snapshot", "format=2"),
+                                   ("feed foryou", "/api/feed", "view=foryou"), ("feed all", "/api/feed", "view=latest"),
+                                   ("feed/new", "/api/feed/new", "view=foryou&after=1"), ("topics", "/api/topics", ""),
+                                   ("me", "/api/me", ""), ("status", "/api/status", ""),
+                                   ("admin pending-count", "/api/admin/sources/pending-count", "")]:
+                c, out = run_counted(label, request(root, path, q))
+                print(f"run{rep} {label}: sql={c.n} json.dumps={c.dumps} status={getattr(out, 'status', '?')}")
+        # open_db alone
+        c, _ = run_counted("open_db", lambda: store.open_db(root).close())
+        print(f"open_db alone: sql={c.n}")
+        if "top" in sys.argv and size == large:
+            for label, path, q in [("snapshot fmt2", "/api/snapshot", "format=2"), ("feed foryou", "/api/feed", "view=foryou")]:
+                c, _ = run_counted(label, request(root, path, q))
+                print(f"-- top statements {label} (total {c.n})")
+                for s, k in c.sql.most_common(14): print(f"{k:5d} {s}")
+main()

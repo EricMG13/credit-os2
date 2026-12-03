@@ -1,0 +1,16 @@
+# o1count: function call counts of one snapshot.build (fmt 2) at 400 stories / 30 threads via cProfile; run twice.
+# Usage: export PATH=/usr/local/bin:$PATH PYTHONDONTWRITEBYTECODE=1; uv run python <this file>
+import cProfile, pstats, sys, importlib.util, pathlib
+from datetime import UTC, datetime
+src = pathlib.Path(__file__).with_name("o1count-sql-per-request.probe").read_text().replace("\nmain()\n", "\n")
+ns = {"__name__": "o1c", "__file__": __file__}
+exec(compile(src, "o1count-sql-per-request.probe", "exec"), ns)
+root, db, user = ns["seed"](400, 30)
+from deploy_workflow.signal import snapshot
+for rep in (1, 2):
+    p = cProfile.Profile(); p.enable(); snapshot.build(db, user, ns["NOW"], fmt=2); p.disable()
+    st = pstats.Stats(p)
+    rows = [(v[0], k) for k, v in st.stats.items() if "signal" in k[0] or k[2] in ("dumps", "execute", "casefold", "fromisoformat")]
+    rows.sort(reverse=True)
+    print(f"-- run{rep}")
+    for n, (f, l, name) in rows[:28]: print(f"{n:6d} {pathlib.Path(f).name}:{name}")
