@@ -215,7 +215,8 @@ although the reports are titled "Full credit assessment"; no CP-DR, peers are we
 comparables, not checked against filings; no forecast and no comparison with an earlier run
 (CP-8); rejected attempts are included beside accepted ones; the sha256 values the answers cite
 are of the launcher's converted page text, not of SECData's `.htm` files, so they cannot be
-matched against SECData; the result table; issuers withheld and why.
+matched against SECData; `workflow.json` names the context by its path at run time, which is
+the `context.json` beside it; the result table; issuers withheld and why.
 
 ## Acceptance examples
 
@@ -261,7 +262,7 @@ Written by hand; the plan's answer key gives each as a test.
 | :--- | :--- | :--- |
 | D-01 | Peers | Ruled, 2026-12-03: "skip cp-dr and just use regular web search". Built as the section above |
 | D-02 | Port `tools/swarm/` now or after the pilot | Open. Recommended: after. Three issuers run from the launcher directly |
-| D-03 | Sampled independent review (the 2026-11-17 protocol: one Opus reviewer per issuer, 8 claims and 3 recomputed figures per module) | Open. Recommended and written into the plan: it gates publication |
+| D-03 | Sampled independent review (the 2026-11-17 protocol: one Opus reviewer per issuer, 8 claims and 3 recomputed figures per module) | Open. Recommended and written into the plan: it gates publication. If declined, nothing is published |
 | D-04 | What is published | Open. Recommended: the allowlist above |
 | D-05 | Approve this spec and plan, the slices, the ceiling and the routes; accept the pilot's scope ("handoffs and library view, seven modules, not `AGENTS.md` completion") and one web-search agent per issuer; the owner authorises the merge | Open |
 
@@ -285,6 +286,10 @@ Choices already applied, reversible:
 
 - A host answer is format- and arithmetic-checked by the launcher. Content is checked only by
   the pilot's sampled review.
+- The host can write to its run folder. The launcher trusts only what it can rebuild (rule 9
+  and the recheck of earlier answers); it does not defend against a host that forges the
+  launcher's own records. The pilot does: a folder snapshot around every analyst, and a replay
+  of the accepted answers in a folder no analyst touched (plan, P11 and P9).
 - The comparables hold enterprise value and EBITDA only, from web pages. CP-1C's other peer
   metrics will be gaps. Pages found today mostly show current values, and a row dated after
   2026-11-05 is refused, so an issuer may end with too few peers.
@@ -299,7 +304,8 @@ Choices already applied, reversible:
 Not verified: no host run has been made on credit-os2; a CP-1C answer built on `user_comps`
 rows has not been put through the checker; whether web pages give enterprise values dated on or
 before 2026-11-05; that a module analyst's web tools can be withheld in this session (the rule
-is an instruction, and only the write rule is enforced, by the folder snapshot); the browser
+is an instruction, and only the write rule is enforced, by the folder snapshot); that a replay of accepted
+answers delivers the same files when a module was accepted on a later attempt; the browser
 view of a host run; whether the library lists a run whose issuer was never registered through
 the app; token use per module; public GitHub was not searched (the source is the owner's own
 fork of this repository).
