@@ -19,7 +19,8 @@ prettier on the two test files 0; Coverage vitest (58 files, 871 tests) 0 three 
 mx-feature PASS (Lows fixed in E6c); E9 mx-feature PASS (Info: the per-card tests no longer check one card while another's Detailed state shows).
 
 - E6: agent=mx-architect then mx-feature fix-rounds=0 gates-first-pass=n/a. E8: agent=mx-feature fix-rounds=0 gates-first-pass=n. E9: agent=mx-feature fix-rounds=0 gates-first-pass=y.
-- Not verified: that E9 clears shard 2 (CI until written); docs not rendered.
+- Not verified: docs not rendered.
+- CI: run 47004851959 on `6ffd37866`, all 16 jobs success (web shard 2 included).
 
 ## 2026-12-03 — Design grill end batch E1 to E7: the open Lows, the ConnectedApp test split, the synthetic-run driver (`91947a667`)
 
