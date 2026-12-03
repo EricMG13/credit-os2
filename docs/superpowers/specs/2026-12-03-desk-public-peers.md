@@ -676,7 +676,8 @@ shape check, with its expected values copied from it by hand.
       that matches a file name is recorded as an event with a hash and no text;
     - the review's search text, for a public and for a private case, is the boundary sentence of
       C7 and does not hold "blocked before any request" about a search;
-    - no instruction names `web_search`;
+    - every search tool an instruction names is the built-in one, by the name S2 pins; the
+      retired project tool is named nowhere;
     - a session that reports the tool absent gives the "search unavailable" line of C7.
 12. **Evidence.** After a run holding the example 4 file, Evidence shows under it: provider
     `Public peers`, the as-of date, the fetch time, and each answer's address and SHA-256. No
