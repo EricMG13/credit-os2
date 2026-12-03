@@ -769,11 +769,16 @@ def settle_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
 def record_overrun(
     db: sqlite3.Connection, run: str, attempt: str, request_id: str, reported: int
 ) -> None:
-    """Keep a provider-reported cost above a request's max_cost; the request stays unaccounted.
+    """Keep a provider-reported cost above a request's max_cost.
 
-    The figure lives in an event, not in ``metered_requests.actual``, so every reader of
-    ``actual IS NULL`` still sees an open hold that cannot be released or settled; only
-    ``charge-held`` reads it, and books the larger of max_cost and this figure.
+    An open request stays unaccounted: the figure lives in an event, not in
+    ``metered_requests.actual``, so every reader of ``actual IS NULL`` still sees a hold
+    that cannot be released or settled; ``charge-held`` later books the larger of max_cost
+    and this figure. If the owner already charged the request while it was in flight
+    (accounted_for=1, booked at its hold), the booked actual is raised to the reported cost,
+    and the attempt's settled figure and settlement record by the same difference, so the
+    billed cost is never booked below what the provider reported. The event key makes a
+    repeat raise ``IntegrityError`` and roll everything back, so the raise happens once.
     """
     db.execute("BEGIN IMMEDIATE")
     try:
@@ -784,10 +789,45 @@ def record_overrun(
             "overrun",
             {"request_id": request_id, "reported": reported},
         )
+        row = db.execute(
+            "SELECT actual, accounted_for FROM metered_requests "
+            "WHERE run=? AND attempt=? AND request_id=?",
+            (run, attempt, request_id),
+        ).fetchone()
+        if row is not None and row["accounted_for"] == 1 and int(row["actual"]) < reported:
+            delta = reported - int(row["actual"])
+            db.execute(
+                """UPDATE metered_requests SET actual=?
+                   WHERE run=? AND attempt=? AND request_id=? AND accounted_for=1 AND actual<?""",
+                (reported, run, attempt, request_id, reported),
+            )
+            db.execute(
+                "UPDATE attempts SET settled = settled + ? "
+                "WHERE run=? AND id=? AND state IN ('settled','accepted')",
+                (delta, run, attempt),
+            )
+            db.execute(
+                "UPDATE attempt_settlements SET actual = actual + ? WHERE run=? AND attempt=?",
+                (delta, run, attempt),
+            )
         db.commit()
     except BaseException:
         db.rollback()
         raise
+
+
+def charged_by_owner(db: sqlite3.Connection, run: str, attempt: str, request_id: str) -> bool:
+    """Whether a charge-held event booked this request; read only, caller holds the transaction."""
+    return (
+        db.execute(
+            """SELECT 1 FROM events e, json_each(e.result, '$.requests') j
+               WHERE e.run=? AND e.kind='charge-held'
+                 AND json_extract(e.result, '$.attempt')=?
+                 AND json_extract(j.value, '$.request_id')=?""",
+            (run, attempt, request_id),
+        ).fetchone()
+        is not None
+    )
 
 
 def reported_overrun(db: sqlite3.Connection, run: str, attempt: str, row: sqlite3.Row) -> int:

@@ -35,7 +35,7 @@ from tools.dev_meter import (
     cost_snapshot,
     load_metered_policy,
     reserve,
-    settle_request,
+    settle_request_after_charge,
 )
 from tools.dev_meter_sol import MODEL as SOL_MODEL
 from tools.dev_meter_sol import StandardBilling, pin_request
@@ -466,7 +466,7 @@ def _settle_completion(
                 record_overrun(db, cfg.run, cfg.attempt, request_id, actual)
         return 200, data
     with connect(cfg.db) as db:
-        settle_request(db, cfg.run, cfg.attempt, request_id, actual)
+        settle_request_after_charge(db, cfg.run, cfg.attempt, request_id, actual)
     return 200, data
 
 
