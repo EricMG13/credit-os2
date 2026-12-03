@@ -1,0 +1,31 @@
+"""Counts _sentence_ends calls/regex scans per _threshold_issues over the threshold-test rows, and times K=5."""
+import hashlib, statistics, sys, time
+sys.path.insert(0, "tests")
+import deploy_vii.cp4_legal as c
+from deploy_vii.business_context import Quote
+from deploy_vii.contracts import Source, Span
+import test_cp4_legal_threshold as t
+
+span = " ".join(
+    f"Clause {i}. The Borrower shall provide notice of event {i} to the Agent within ten Business Days." for i in range(40)
+) + " " + t._TNLR + " " + t._FCCR
+calls = {"ends": 0, "thr": 0}
+oe, ot = c._sentence_ends, c._threshold_values
+def ce(*a, **k): calls["ends"] += 1; return oe(*a, **k)
+def ctv(*a, **k): calls["thr"] += 1; return ot(*a, **k)
+c._sentence_ends, c._threshold_values = ce, ctv
+src = Source(source_id="D1", name="FA", status="ready", sha256=hashlib.sha256(span.encode()).hexdigest(),
+             spans=(Span(locator="p1", text=span),), extraction_status="complete")
+row = t._row(t._TNLR, "4.50 to 1.00", "4.50", "<=")
+def run(): return c._threshold_issues("c", row, [src])
+issues = run()
+print("issues", issues, "calls", calls)
+ts = []
+for i in range(6):
+    s = time.perf_counter()
+    for _ in range(200): run()
+    ts.append((time.perf_counter() - s) / 200 * 1000)
+ts = ts[1:]
+q = statistics.quantiles(ts, n=4)
+print(f"median {statistics.median(ts):.3f} ms IQR {q[2]-q[0]:.3f}")
+sys.exit(1 if calls["ends"] > 2 else 0)

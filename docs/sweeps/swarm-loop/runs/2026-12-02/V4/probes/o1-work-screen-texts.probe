@@ -1,0 +1,13 @@
+"""Deterministic: prose.is_blank calls per screen_texts / cp4 _visible on a fixed text. Target: <= distinct characters."""
+import sys
+import deploy_vii.prose as p
+from deploy_vii.business_context import screen_texts
+from deploy_vii.cp4_legal import _visible
+t = "The Borrower's leverage ratio is covered by headroom of 0.8x against the 4.50x test, which management describes as comfortable. " * 4
+n = [0]; o = p.is_blank
+def w(x): n[0] += 1; return o(x)
+p.is_blank = w
+screen_texts(t); a = n[0]; n[0] = 0
+_visible(t); b = n[0]
+print(f"chars={len(t)} distinct={len(set(t))} screen_texts is_blank calls={a} _visible calls={b}")
+sys.exit(1 if a > len(set(t)) * 2 or b > len(set(t)) * 2 else 0)
