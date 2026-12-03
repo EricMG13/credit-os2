@@ -1,0 +1,13 @@
+# o1test: time the slowest own test with and without an lru_cache on store.canonical_url.
+# Usage: run from a repo root (HEAD copy), then from a scratch `git archive` copy patched with
+#   @functools.lru_cache(maxsize=4096) above `def canonical_url` (plus `import functools`).
+# export PATH=/usr/local/bin:$PATH PYTHONDONTWRITEBYTECODE=1
+import re, subprocess, statistics, sys
+T = "tests/test_signal_formats.py::test_the_worst_store_with_issuers_at_their_limits_stays_under_the_cap"
+times = []
+for _ in range(6):  # first is the warm-up
+    out = subprocess.run(["uv", "run", "pytest", "-q", "-p", "no:cacheprovider", T],
+                         capture_output=True, text=True).stdout
+    times.append(float(re.search(r" in ([0-9.]+)s", out).group(1)))
+t = sorted(times[1:])
+print("median", statistics.median(t), "IQR", t[3] - t[1], "runs", times)
