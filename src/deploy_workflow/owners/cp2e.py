@@ -1397,8 +1397,15 @@ def _t2f2(s: Sensitivity, c: _Cites) -> list[tuple[str, str, Sequence[_Spec]]]:
             "r06",
             "Foreign-currency debt share of total debt",
             [
-                _derived(s.foreign_debt_share, "PERCENT", 1, c.debt_ccy + c.ccy + c.debt,
-                         "cp2e.foreign_debt_share", "foreign-currency debt / total debt", c.per.bal),
+                _derived(
+                    s.foreign_debt_share,
+                    "PERCENT",
+                    1,
+                    c.debt_ccy + c.ccy + c.debt,
+                    "cp2e.foreign_debt_share",
+                    "foreign-currency debt / total debt",
+                    c.per.bal,
+                ),
                 _txt("Share of total debt"),
             ],
         ),

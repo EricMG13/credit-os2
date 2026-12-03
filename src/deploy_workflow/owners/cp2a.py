@@ -816,7 +816,10 @@ DECLINE_FORMULA: Mapping[BreakKind, str] = {
 }
 
 ANALYST_SHOCKS = "Scenario shock sizes are analyst assumptions without a source citation."
-WATCH_LEVELS = "Break-point watch levels are analyst assumptions, not covenants; no covenant owner is an input."
+WATCH_LEVELS = (
+    "Break-point watch levels are analyst assumptions, not covenants; "
+    "no covenant owner is an input."
+)
 STATIC = (
     "Stress is applied to the base period's flows with debt and cash held at their reported "
     "closing balances; no forward cash build, refinancing or mitigating action is modelled."
@@ -1373,7 +1376,8 @@ def _claims(
     for run in runs:
         r = run.row
         text = (
-            f"Under the {run.name} scenario, stressed EBITDA is {out.ref(f'T2B.3.{r}.ebitda', out.money_unit)} "
+            f"Under the {run.name} scenario, stressed EBITDA is "
+            f"{out.ref(f'T2B.3.{r}.ebitda', out.money_unit)} "
             f"against {out.ref('T2B.3.s00.ebitda', out.money_unit)} at base, free cash flow is "
             f"{out.ref(f'T2B.3.{r}.fcf', out.money_unit)}, net leverage is "
             f"{out.ref(f'T2B.4.{r}.net_leverage', 'x')} and interest coverage is "
