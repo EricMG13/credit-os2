@@ -27,7 +27,7 @@ import re
 from collections import Counter
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal, get_args
+from typing import Literal, Protocol, get_args
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -1126,17 +1126,11 @@ def _trace(citations: tuple[Citation, ...]) -> str:
     return "; ".join(dict.fromkeys(f"{c.source_id} {c.locator}" for c in citations))
 
 
-class _Composer:
-    """Writes the registers: cells from validated rows, tables, facts and own limitations."""
+class ComposerText:
+    """Shared by each module's `_Composer`: text with its figure references spelled."""
 
-    def __init__(self, pack: PreparedPack, binding: _Bound, bound: Mapping[str, Fact]) -> None:
-        self.pack = pack
-        self.binding = binding
-        self.bound = bound
-        self.tables: list[ReportTable] = []
-        self.facts: list[Fact] = []
-        self.limitations: list[str] = []
-        self.referenced: dict[str, Fact] = {}
+    bound: Mapping[str, Fact]
+    referenced: dict[str, Fact]
 
     def text(self, value: str) -> str:
         """Validated run text with each figure reference spelled by Python (`spelled`)."""
@@ -1149,6 +1143,54 @@ class _Composer:
             self.referenced.setdefault(fact.fact_id, fact)
             out.append(spelled(fact))
         return "".join(out)
+
+
+class _StaleView(Protocol):
+    """What `stale_issues` reads of a module's `Upstream`."""
+
+    @property
+    def bound(self) -> tuple[Input, ...]: ...
+
+    @property
+    def current(self) -> tuple[Input, ...] | str: ...
+
+
+def stale_issues(upstream: _StaleView) -> list[str]:
+    """One issue per bound input that is no longer the current one (or the refusal text)."""
+    if isinstance(upstream.current, str):
+        return [f"Stale inputs: {upstream.current}"]
+    bound = {item.input_id: item for item in upstream.bound}
+    current = {item.input_id: item for item in upstream.current}
+
+    def state(item: Input | None) -> str:
+        return "absent" if item is None else f"{item.status} {item.sha256[:12]}"
+
+    return [
+        f"Stale input {key}: bound {state(bound.get(key))}, current {state(current.get(key))}"
+        for key in dict.fromkeys((*bound, *current))
+        if bound.get(key) != current.get(key)
+    ]
+
+
+def bound_module(store: Execution, attempt: Attempt, module_id: str, *, module: str) -> Module:
+    """The settled module bound as `module_id` by `attempt` of `module` (e.g. "CP-2")."""
+    item = next((i for i in attempt.inputs if i.input_id == module_id), None)
+    if item is None:
+        raise ValueError(f"The {module} attempt binds no {module_id} input")
+    return store.result(item.sha256)
+
+
+class _Composer(ComposerText):
+    """Writes the registers: cells from validated rows, tables, facts and own limitations."""
+
+    def __init__(self, pack: PreparedPack, binding: _Bound, bound: Mapping[str, Fact]) -> None:
+        self.pack = pack
+        self.binding = binding
+        self.bound = bound
+        self.tables: list[ReportTable] = []
+        self.facts: list[Fact] = []
+        self.limitations: list[str] = []
+        self.referenced: dict[str, Fact] = {}
 
     def said(self, value: str, row: BaseModel | None = None) -> Cell:
         """Model text, cited by its row."""

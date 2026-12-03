@@ -40,6 +40,7 @@ from deploy_vii.business_context import (
     NO_EVIDENCE,
     NONE_STATED,
     Cell,
+    ComposerText,
     Gap,
     Quote,
     Register,
@@ -1080,7 +1081,7 @@ _RATIO_KINDS = frozenset({"maintenance", "incurrence"})
 CellLike = Cell | Fact
 
 
-class _Composer:
+class _Composer(ComposerText):
     """Writes the tables: cells from validated rows (text, or a numeric `Fact` Python computed or
     copied), table facts and own limitations."""
 
@@ -1092,18 +1093,6 @@ class _Composer:
         self.facts: list[Fact] = []
         self.limitations: list[str] = []
         self.referenced: dict[str, Fact] = {}
-
-    def text(self, value: str) -> str:
-        """Validated run text with each figure reference spelled by Python (`spelled`)."""
-        out: list[str] = []
-        for run in prose.tokenize(value):
-            if run.kind == "text":
-                out.append(run.text)
-                continue
-            fact = self.bound[run.text]
-            self.referenced.setdefault(fact.fact_id, fact)
-            out.append(spelled(fact))
-        return "".join(out)
 
     def said(self, value: str, row: BaseModel | None = None) -> Cell:
         return Cell(self.text(value), self.binding.of(row) if row is not None else (), judged=True)
