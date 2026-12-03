@@ -51,6 +51,7 @@ REASONS: tuple[str, ...] = (
     NO_DEFINITION,
 )
 
+_STEP_TOLERANCE_DAYS = 7
 _SIX = Decimal("0.000001")
 _DAYS = Decimal(365)
 _ONE = Decimal(1)
@@ -66,34 +67,48 @@ class Quarter(NamedTuple):
     unit: str
 
 
-def _is_quarter_end(d: date) -> bool:
-    return d.month % 3 == 0 and d.day == calendar.monthrange(d.year, d.month)[1]
+def _months_later(d: date, months: int) -> date:
+    """`d` plus whole calendar months, the day clamped to the month's end (30 Nov + 3 = 28 Feb)."""
+    index = d.year * 12 + d.month - 1 + months
+    year, month = divmod(index, 12)
+    month += 1
+    return date(year, month, min(d.day, calendar.monthrange(year, month)[1]))
+
+
+def _consecutive(a: date, b: date) -> bool:
+    return abs((b - _months_later(a, 3)).days) <= _STEP_TOLERANCE_DAYS
 
 
 def window(quarters: Sequence[Quarter], end: date) -> tuple[Quarter, ...] | str:
-    """The four latest quarters ending on or before `end`, ascending; the last must end on `end`."""
-    four = tuple(sorted((q for q in quarters if q.end <= end), key=lambda q: q.end)[-4:])
+    """The four latest quarters ending on or before `end`, ascending; the last must end on `end`.
+
+    Consecutive means each end falls three calendar months after the previous, within seven days
+    (RC20). Two quarters with one end date are `STATED_TWICE`, checked before the window is cut.
+    """
+    upto = sorted((q for q in quarters if q.end <= end), key=lambda q: q.end)
+    if len({q.end for q in upto}) != len(upto):
+        return STATED_TWICE
+    four = tuple(upto[-4:])
     if len(four) < 4 or four[-1].end != end:
         return QUARTER_MISSING
-    months = [q.end.year * 12 + q.end.month for q in four]
-    if not all(_is_quarter_end(q.end) for q in four) or any(
-        b - a != 3 for a, b in itertools.pairwise(months)
-    ):
+    if not all(_consecutive(a.end, b.end) for a, b in itertools.pairwise(four)):
         return NOT_CONSECUTIVE
     return four
 
 
 def trailing_sum(four: Sequence[Quarter]) -> Decimal | str:
     """The exact sum of four quarters; a reason when it cannot be written exactly."""
-    if len(four) != 4 or any(q.value is None for q in four):
+    if len(four) != 4:
         return QUARTER_MISSING
     if len({q.unit for q in four}) != 1:
         return UNITS
     total = Decimal(0)
     try:
         for q in four:
-            if q.value is None or not q.value.is_finite():
+            if q.value is None:
                 return QUARTER_MISSING
+            if not q.value.is_finite():
+                return NOT_EXACT
             total = _EXACT.add(total, q.value)
     except (Inexact, Overflow, InvalidOperation):
         return NOT_EXACT
@@ -112,8 +127,16 @@ def _usable(x: Decimal) -> bool:
 
 def _six(value: Decimal) -> Decimal | str:
     try:
-        return _ROUNDED.quantize(value, _SIX)
-    except InvalidOperation:
+        # adding zero turns a negative zero into a positive one
+        return _ROUNDED.add(_ROUNDED.quantize(value, _SIX), 0)
+    except (InvalidOperation, Overflow):
+        return NOT_EXACT
+
+
+def _quotient(top: Decimal, bottom: Decimal) -> Decimal | str:
+    try:
+        return _six(_ROUNDED.divide(top, bottom))
+    except Overflow:
         return NOT_EXACT
 
 
@@ -127,7 +150,7 @@ def ratio(numerator: Figure, denominator: Figure) -> Decimal | str:
         return NOT_EXACT
     if bottom <= 0:
         return DENOMINATOR
-    return _six(_ROUNDED.divide(top, bottom))
+    return _quotient(top, bottom)
 
 
 def magnitude(value: Figure) -> Decimal | str:
@@ -136,7 +159,7 @@ def magnitude(value: Figure) -> Decimal | str:
         return x
     if not _usable(x):
         return NOT_EXACT
-    return _ROUNDED.abs(x)
+    return x.copy_abs()
 
 
 def change(figure: Figure, year_earlier: Figure) -> Decimal | str:
@@ -150,7 +173,10 @@ def change(figure: Figure, year_earlier: Figure) -> Decimal | str:
         return NOT_EXACT
     if bottom <= 0:
         return DENOMINATOR
-    return _six(_ROUNDED.subtract(_ROUNDED.divide(top, bottom), _ONE))
+    try:
+        return _six(_ROUNDED.subtract(_ROUNDED.divide(top, bottom), _ONE))
+    except Overflow:
+        return NOT_EXACT
 
 
 def days(balance: Figure, flow: Figure) -> Decimal | str:
@@ -164,4 +190,8 @@ def days(balance: Figure, flow: Figure) -> Decimal | str:
         return NOT_EXACT
     if bottom <= 0:
         return DENOMINATOR
-    return _six(_ROUNDED.divide(_ROUNDED.multiply(top, _DAYS), bottom))
+    try:
+        scaled = _ROUNDED.multiply(top, _DAYS)
+    except Overflow:
+        return NOT_EXACT
+    return _quotient(scaled, bottom)
