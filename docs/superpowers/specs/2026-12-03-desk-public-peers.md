@@ -1,42 +1,64 @@
 # Desk public peers
 
-Spec revision 7, 3 December 2026. Revision 2 records the owner's decisions D-03 to D-08 as
-recommended; revision 3 records the owner's acceptance of C-SEARCH-PRIVATE as drafted; revision 4
-applies the coordinator's rulings on the `/advisor` findings (listed below); revision 5 applies
-the coordinator's rulings on the cross-vendor review's findings DP-01 to DP-11 (xloop round 1,
-Codex; listed below); revision 6 applies the coordinator's rulings on the second cross-vendor
-review's findings DP5-01 to DP5-11 (xloop round 2, Codex; listed below); revision 7 records
-owner decision D83 (the split: desk peers now, search and the fallback under a follow-on plan)
-and applies the third cross-vendor review's finding DP6-01 (xloop round 3, Codex; listed
-below). No earlier owner decision was
-reopened. Nothing
-else changed from revision 1. Written by `mx-architect` (Fable 5.2) from the coordinator's
-brief (`brief-architect-spec-plan.md`, written in an earlier folder,
-`.superpowers/sdd/cpdr-peers-rv-yahoo/`, which is on no branch; this run's briefs are in
-`.superpowers/sdd/desk-peers/`) and two coordinator
-messages of the same day about search. Base: `origin/main` `86ac2e524`. Plan:
-`docs/superpowers/plans/2026-12-03-desk-public-peers.md` (revision 7). No code, test, ruling or
-record was changed in writing it. The ruling is plan step S0.
+Spec revision 8, 3 December 2026. Revision 8 records two owner decisions of 2026-12-03: D88
+(Bloomberg replaces Yahoo Finance as the source of the peer figures; it supersedes D-05 and
+D-09) and PL-9 (PR #346, host mode, lands on `main` first). Earlier revisions: 2 recorded
+D-03 to D-08 as recommended; 3 the owner's acceptance of C-SEARCH-PRIVATE; 4 the `/advisor`
+findings; 5, 6 and 7 the three cross-vendor reviews (Codex, xloop rounds 1 to 3) and owner
+decision D83 (the split). Written by `mx-architect` (Fable 5.2) from the coordinator's brief
+(`.superpowers/sdd/desk-peers/brief-architect-rev8.md`). Base: `origin/main` `86ac2e524`. Plan:
+`docs/superpowers/plans/2026-12-03-desk-public-peers.md` (revision 8). No code, test, ruling or
+record was changed in writing it. The ruling is plan step S0; its first sitting is committed
+(`59417cdf5`, written for Yahoo) and its second sitting rewrites it for this revision.
 
-## Scope of this approval (D83)
+## Scope of this approval (D83, D88)
 
 Owner decision D83 (2026-12-03, chat, as quoted to the drafting agent by the coordinator):
-"D83 split as recommended".
+"D83 split as recommended". Owner decision D88 (2026-12-03, chat, as quoted the same way):
+"D88 Bloomberg".
 
 - **In this approval:** C1 to C5; examples 1 to 9 and 12; journeys 1, 3, 4 and 5, and journey
-  2 less its search line and its fallback line; the peer ruling (plan S0); the spikes S1 and
-  S2. S2 is run and its findings are recorded, because the follow-on plan needs them; it
-  gates no build here.
+  2 less its search line and its fallback line; the peer ruling (plan S0); the spikes S1 (now
+  a Bloomberg field check on the work PC) and S2. S2 is run and its findings are recorded,
+  because the follow-on plan needs them; it gates no build here.
 - **Deferred to the follow-on plan (D83); not approved for build:** C6 (the fallback) and C7
   (search) as build contracts, examples 10 and 11, journey 2's search and fallback lines, the
-  search ruling and the dated note on the 2026-11-29 ruling. They are planned again after
-  S2's facts are recorded, under their own spec and plan revision, Codex review and approval
-  card. Their text is kept below, marked, as that plan's starting point.
-- **The owner's decisions stand.** D-07, D-SEARCH and C-SEARCH-PRIVATE are decided as written.
-  D83 defers their build, not the decisions.
+  search ruling and the dated note on the 2026-11-29 ruling. Their text is kept below, marked,
+  as that plan's starting point.
+- **The owner's decisions stand,** except D-05 and D-09, which D88 supersedes. D-07, D-SEARCH
+  and C-SEARCH-PRIVATE are decided as written; D83 defers their build, not the decisions.
 - **Until the follow-on plan lands,** Research keeps the search it has today, unchanged. A
-  figure Yahoo does not have stays a worded gap for every peer, US or not, and Peer benchmark
-  states it.
+  figure the RV book does not hold stays a worded gap for every peer, US or not, and Peer
+  benchmark states it.
+
+What revision 8 changed, by decision:
+
+- **D88 (owner).** The peer figures are Bloomberg's, read from the desk's stored RV book:
+  cached values of BDP formulas the desk refreshes in licensed Excel on the work PC. The
+  application makes no outside request for them, generates no workbook and writes no formula.
+  Yahoo is dropped entirely: no host, request, header, User-Agent, terms clause, symbol table
+  or kept answer. Changed: Intended outcome, D-04's wording, D-05 (superseded), D-06
+  (restated), D-09 (withdrawn), C-01, C-06, C-07 and C-09 (the last three withdrawn), findings
+  1, 2 and 8, new finding 10, Scope, C1 (no symbol table), C2 (rewritten), C3 (the panel and
+  the action), C5 (how the launcher finds the file; the labels), the invariants table,
+  examples 1, 2, 4, 5, 6, 6b, 7, 7c, 8 and 12, the journeys, Rulings, Known limitations and
+  Not verified.
+- **New choices of this spec (reversible; redirect by ID):** C-10 (the stored desk book
+  carries the figure columns), C-11 (the file is a pinned source with its provenance inside;
+  no origin record), C-12 (one fiscal-year period per peer; the proposed columns and formulas)
+  and C-13 (a stale tab withholds every figure).
+- **D-11 (new, raised only if S1 stops).** A required Bloomberg field does not resolve, or
+  the licence or the refresh path is not available.
+- **PL-9 (owner).** Recorded in the plan: P5 is dispatched only after PR #346 is on `main`
+  and `main` is merged into the run branch.
+- **What went with the network fetch.** The pinned host, the headers, the redirect rule, the
+  request and answer caps, the kept answers, the origin record with its fingerprint in the
+  queued record, the `--origins` carrier, and the fetch-in-flight rules of DP-01, DP5-01,
+  DP5-02 and DP6-01. What an instant local write still needs is kept: the file is placed
+  without replacing, and the write is refused while the draft holds a file of that name.
+
+Revisions 4 to 7 below are history. Where they name Yahoo, a fetch, an origin record, kept
+answers, a fingerprint or `--origins`, D88 and C-11 supersede them.
 
 What revision 7 changed:
 
@@ -120,8 +142,8 @@ What revision 4 changed, by `/advisor` finding (the findings and the coordinator
 - H1's key, H2's fixture text and call shapes, M1, M2, M5, M7, L1 and L4 to L7 changed the plan
   only.
 
-Closest precedent: `docs/superpowers/specs/2026-12-02-free-market-sources.md` and its ruling
-(files written at run start by the live application, origin records `public-sources/2`).
+Closest precedent: the 2026-11-30 redo-review ruling, under which Coverage reads the desk's RV
+book workbook as saved (`rv_book`, cached values, nothing recalculated or written).
 
 ## Intended analyst outcome
 
@@ -129,14 +151,16 @@ An analyst starting a run gets the issuer's public peers without research having
 
 - The peer list is the public companies in the issuer's group in the desk's RV book. Code picks
   it. No model chooses a peer.
-- Each peer's figures come from Yahoo Finance, fetched by code before Submit and stored in the run
-  as one source file, "Public peers". Every figure carries its currency, unit, period end, basis,
-  retrieval time and address. Every missing figure is a gap in words.
+- Each peer's figures are Bloomberg's, as the desk's RV book held them at its last read: the
+  cached values of Bloomberg formulas on the same rows that carry the peer's ticker. Code
+  writes them into the run as one source file, "Public peers", before Submit. Every figure
+  carries its currency, unit, period end, basis, and the tab, row and column it was read from.
+  Every missing figure is a gap in words.
 - Peer benchmark (CP-1C) takes the peer set and the figures from that file. It still decides which
   peers are comparable and works out every statistic.
 - Research (CP-DR) keeps its research questions and stops discovering peers.
-- Where Yahoo gives no figure, research may look that one figure up for the named peer: SEC EDGAR
-  for a US peer, the company's investor-relations pages for a non-US peer (last slice;
+- Where the book holds no figure, research may look that one figure up for the named peer: SEC
+  EDGAR for a US peer, the company's investor-relations pages for a non-US peer (last slice;
   deferred to the follow-on plan, D83).
 - Research searches the web with GitHub Copilot's own built-in search. The Brave/Tavily search
   client and its key are retired. (Deferred to the follow-on plan, D83. Until then Research's
@@ -152,11 +176,19 @@ Reply by ID. "Explain D-04" is read-only.
   peers for most issuers. might be overly strict on qualified peers." "all the data it need should
   be on yahoo finance, so search does not even need to read fillings". "over complicating again. we
   need public peers, we have data Yahoo, the RV book is already grouped and has public/private and
-  descriptions, and EDGAR or search IR for public no-US."
+  descriptions, and EDGAR or search IR for public no-US." The outcome stands. The source the
+  owner named here, Yahoo, is replaced by D88.
 - **D-02 Bloomberg column.** "yes Bloomberg is the equity ticker, go ahead with /dev". The RV
   book's Bloomberg column holds the company's equity ticker (for example `VOD LN`). The CP-3
   schema reference calls Bloomberg and FIGI "exact instrument identifiers"; for this column the
   owner's word governs and S0 records it.
+- **D88 Bloomberg.** "D88 Bloomberg", accepting the coordinator's recommendation: "Bloomberg:
+  peer figures from BDP formulas refreshed on the work PC (tickers already in the RV book);
+  re-plan C2, replace S1 with a field check". The reason, as the coordinator recorded it:
+  Yahoo's Terms of Service (read 2026-12-03, "Last updated: 1 November 2026",
+  legal.yahoo.com/us/en/yahoo/terms/otos/index.html) bar collecting data "using any automated
+  means … for any purpose without our express, prior permission", commercial use, and building
+  a database from its content. D88 supersedes D-05 and D-09. Yahoo is dropped entirely.
 - **D-SEARCH Search.** "check github co-pilot setting regarding this. i think this
   overcomplicated. the work pc VS code and co-pilot can do search already, why am i adding
   external dependencies." Then: "use copilot built-in search, drop brave/tavily". Research sees
@@ -168,73 +200,59 @@ Reply by ID. "Explain D-04" is read-only.
 - **D83 The split.** "D83 split as recommended". Approved now: the spikes (S0, S1, S2), PR-0
   and PR-1, which is the desk peers (C1 to C5). Search (C7) and the fallback (C6) are planned
   again after S2's facts are recorded, under their own spec and plan revision, Codex review
-  and approval card. D83 also settles D82: the ceiling stays about 9 working days, with the
-  backstop of 23 December 2026, 18:00 GMT (plan, "Ceiling").
+  and approval card. D83 also settles D82 (plan, "Ceiling").
 
 ### Decided by the owner as recommended (2026-12-03, chat: "Approve D-03 to D-08 as recommended")
 
-In each item below, the recommendation is the owner's decision. The analysis and the alternatives
-are kept for the record. For D-03, plan step S1 still lists the distinct Public/Private values in
-the stored book (counts only), so the coordinator can confirm the rule matches the real data. If no
-cell reads `Public`, the coordinator reports that to the owner before P2 is dispatched. For D-05(a),
-S0 quotes this approval as the owner's acceptance of the aggregator and terms risk.
+In each item below, the recommendation is the owner's decision, except D-05, which D88
+supersedes. For D-03, plan step S1 still lists the distinct Public/Private values in the book
+(counts only), so the coordinator can confirm the rule matches the real data. If no cell reads
+`Public`, the coordinator reports that to the owner before P2 is dispatched.
 
-- **D-03 Which Public/Private values mean public.** Nothing reads this column today and the values
-  in the owner's book are not known to the build. Recommendation: a row is public only when the
-  cell reads `Public` (spaces trimmed, letter case ignored). Anything else is not public: blank,
-  `Private`, an error token. Needed before P2 is dispatched. Plan step S1 lists the distinct values
-  in the stored book (counts only) so the owner can answer from the real data.
-- **D-04 Group, fallback and cap.** Recommendation:
+- **D-03 Which Public/Private values mean public.** A row is public only when the cell reads
+  `Public` (spaces trimmed, letter case ignored). Anything else is not public: blank,
+  `Private`, an error token.
+- **D-04 Group, fallback and cap.**
   - The group is the issuer's Sub-Group on the issuer's own sector tab.
-  - When that gives fewer than three public peers with a Yahoo symbol, the group widens to the
-    issuer's Sub-Sector on the same tab: the Sub-Group's peers first, then the rest.
+  - When that gives fewer than three public peers with a Bloomberg ticker, the group widens to
+    the issuer's Sub-Sector on the same tab: the Sub-Group's peers first, then the rest. (The
+    owner approved this as "with a Yahoo symbol"; under D88 the ticker itself is what the
+    figures are keyed on, so the count is of peers with a ticker.)
   - At most 10 peers, in the book's own row order. A peer left out by the cap is named in the file.
-  - The alternative is a group that spans every tab. It is not recommended: the same Sub-Group
-    word on two sector tabs would mix sectors.
-- **D-05 Yahoo Finance as the default figure source.** Three parts.
-  - (a) Risk. Yahoo is an aggregator and its data addresses are not a documented public service.
-    S0 reads Yahoo's terms of use on the day and quotes what they say about automated access and
-    about storing its data. The run keeps each Yahoo answer beside the origin record (an origin
-    record is only valid while its answers are kept). Recommendation: accept the risk as the owner
-    did for the ICE BofA series, recorded in the owner's words in the S0 ruling. If the owner does
-    not accept it, the peer build stops after S0. Search (C7) does not depend on it.
-  - (b) Citation label. Recommendation: in the file and on Evidence the source reads
-    "Yahoo Finance (aggregator, not the company's filing)". Peer benchmark cites the file with
-    Source type `Other` and a limitation, as the 2026-11-17 amendment already rules for Yahoo pages.
-  - (c) EBITDA. The EBITDA written is Yahoo's own figure, labelled so. It is not the issuer's
-    adjusted EBITDA and Peer benchmark must say so wherever it compares the two.
-- **D-06 Runs with a past as-of date.** Yahoo's series give each figure the date its period ended,
-  not the date it was published. Recommendation: write only figures whose period ended on or
-  before the as-of date, and state in the file that a period ending shortly before the as-of date
-  may not have been public on it. The alternative, refusing the fetch when the as-of date is more
-  than a set number of days in the past, leaves older cases with no peers.
-- **D-07 Filling figures Yahoo does not have.** Recommendation: one fallback, in the run, by
-  Research, for named peers and named measures only: its existing SEC tools for a US peer, the
-  company's investor-relations pages for a non-US peer. It is the last slice (P7), so everything
-  else can ship without it. (Under D83 its build is deferred to the follow-on plan.) This
-  departs from the coordinator's R-E, which put the US half at run
-  start in code. Reasons:
-  - SEC filing data has no EBITDA line, so code could not fill the measure most often missing
-    without computing it.
-  - Total debt and interest expense each have several possible SEC tags, so code would need a
-    ranked tag table and one request per tag.
-  - Each SEC answer must be kept with the file, and an origin record holds at most 30 answers.
-  - Research already has the SEC lookup, page retention and a check that every typed figure is
-    inside a quote copied from the retained page.
-  - Alternatives: R-E as briefed (run-start SEC fill for US peers, about one more slice), or no
-    fallback (gaps stay gaps and Peer benchmark states them).
-- **D-08 Precedent M&A discovery (TDR.7).** The owner's words are about peers. The coordinator's
-  R-D also removes TDR.7, the table where Research records precedent transactions for private
-  issuers. That is a reduction in method scope the owner has not been asked about. Recommendation:
-  remove it with the pack. Precedents the analyst types on the start page stay. If the owner wants
-  discovery kept, TDR.7 and its checks stay as they are and only TDR.4 to TDR.6 go.
+  - The alternative, a group that spans every tab, is not taken: the same Sub-Group word on two
+    sector tabs would mix sectors.
+- **D-05 Yahoo Finance as the default figure source. Superseded by D88.** Its three parts are
+  restated for the new source:
+  - (a) Risk. The figures come under the desk's own Bloomberg licence, through the Excel
+    add-in the desk already uses for this workbook. No terms of an outside website are relied
+    on. The file carries a limitation line: internal desk use under the desk's Bloomberg
+    licence, not for redistribution outside the run.
+  - (b) Citation label. In the file and on Evidence the source reads "Bloomberg (desk RV
+    book)". Peer benchmark cites the file with the source type S0 freezes (proposed `Other`,
+    as the 2026-11-17 amendment rules for a figure that is not from the company's filing) and
+    the limitation.
+  - (c) EBITDA. The EBITDA written is Bloomberg's field definition, labelled so. It is not the
+    issuer's adjusted EBITDA and Peer benchmark must say so wherever it compares the two.
+- **D-06 Runs with a past as-of date (restated for D88).** A BDP formula returns the latest
+  figure at the time Excel refreshed it, not a figure for a chosen date. A figure is written
+  only when its own date in the book (its period end, or its market date) is on or before the
+  run's as-of date. Otherwise it is a worded gap. So a run with an as-of date in the past
+  mostly gets gaps, and the file says a period ending shortly before the as-of date may not
+  have been public on it. No history formula (BDH) is used in this build.
+- **D-07 Filling figures the book does not have.** One fallback, in the run, by Research, for
+  named peers and named measures only: its existing SEC tools for a US peer, the company's
+  investor-relations pages for a non-US peer. It is the last slice (P7). Under D83 its build
+  is deferred to the follow-on plan. The owner approved it as "figures Yahoo does not have";
+  the follow-on plan restates it for the book. The reasons recorded in revision 7 stand (SEC
+  filing data has no EBITDA line; several possible tags per measure; Research already has the
+  SEC lookup, page retention and the quote check).
+- **D-08 Precedent M&A discovery (TDR.7).** Removed with the peer pack. Precedents the analyst
+  types on the start page stay.
 
-Two more would be raised only if a spike fails; the plan names the stop conditions:
+Two more would be raised only if a spike stops; the plan names the stop conditions:
 
-- **D-09 (only if S1 fails).** Yahoo answers the plain request only with a cookie and crumb, or
-  only to a full desktop-browser User-Agent string and not to the fetch's default,
-  `Mozilla/5.0 (compatible; signal-feed/1.0)`. Either changes what is sent to Yahoo and is the
-  owner's call. HTTP 429 is not D-09 (plan S1).
+- **D-09 (withdrawn).** It covered Yahoo answering only with a cookie or a browser User-Agent.
+  D88 removes the request it was about. The ID is not reused.
 - **D-10 (only if S2 fails).** The built-in search cannot be shown to the research session alone,
   or the application cannot see its queries and result addresses, or a search is billed and the
   application cannot see the charge, or a model request a search causes cannot be covered by the
@@ -242,14 +260,18 @@ Two more would be raised only if a spike fails; the plan names the stop conditio
   before they are sent. See C7. Under D83 it applies to S2's recorded outcome only: no build
   slice of this approval waits on it, and a stop is reported to the owner for the follow-on
   plan.
+- **D-11 (only if S1 stops).** On the work PC, a required field does not resolve (revenue or
+  EBITDA, for any of the four reference exchange codes `US`, `LN`, `FP` and `NO`), or the
+  Bloomberg licence or the Excel refresh path is not available to the desk for this workbook.
+  P2 to P5 stop until the owner rules.
 
 ### Choices applied by the coordinator or this spec (reversible; redirect by ID)
 
-- **C-01 Where and when (R-A).** Selection and the Yahoo fetch happen before Submit, in the live
-  application, by one analyst action on the Documents step. No module fetches peer figures. The
-  standalone run-start service, synthetic mode and the preview have no desk: they say "no desk:
-  no public peers" and offer no action. The alternative, fetching silently when the review is
-  asked for, would put up to ten outside requests inside the review.
+- **C-01 Where and when (R-A).** Selection and the write of the file happen before Submit, in
+  the live application, by one analyst action on the Documents step. The action reads the
+  stored book and makes no outside request. No module fetches peer figures. The standalone
+  run-start service, synthetic mode and the preview have no desk: they say "no desk: no public
+  peers" and offer no action.
 - **C-02 Selection is by code (R-B).** One entry per Borrower Name, the issuer left out, the
   book's row order, nothing guessed. Peer benchmark may leave a peer out with a reason.
 - **C-03 New peer source (R-C).** The value `desk_public`, label "Public peers from the RV book
@@ -267,16 +289,43 @@ Two more would be raised only if a spike fails; the plan names the stop conditio
   `deploy_vii/methods/cpdr.md`, `deploy_vii/bindings/cpdr.py`, `methodology.json`) is not the
   analyst path. It is left as it is, with one forced change: `owners/cp1c.PUBLIC_GAPS` gains a
   `desk_public` entry so that path states a gap, not "not applicable", for the new value.
-- **C-06 The carrier to the launcher** is the origin record, passed as `--origins`, exactly as the
-  free-market-sources spec defines it. That carrier is not on `main` at this base (see Checked
-  against `main`, 1). Whichever plan reaches it first builds it. The other reuses it.
-- **C-07 Provider label.** The origin record's provider is `Public peers` (as `Reference rates`
-  names a file kind that spans several publishers). Each figure row names its own source.
+- **C-06 (withdrawn, C-11).** The `--origins` carrier is not built by this plan. The launcher
+  finds the file among the run's pinned sources.
+- **C-07 (withdrawn, C-11).** There is no origin record and so no provider label for it. The
+  file's own Source column names the source.
 - **C-08 Coverage's nearest-peer panel is untouched.** It reads Peer benchmark's T4.1, which keeps
   its shape.
-- **C-09 Symbol table.** The Bloomberg exchange code to Yahoo suffix table is fixed in code and
-  frozen in the S0 ruling. A code not in the table leaves that peer out, by name, with the reason.
-  No admin screen in this build.
+- **C-09 (withdrawn, D88).** The Bloomberg-to-Yahoo symbol table is gone. A peer's ticker is
+  used as the book writes it; whether Bloomberg knows it shows in the figure cells.
+- **C-10 Which workbook carries the figures (this spec).** The desk's stored RV book, the one
+  C1 already selects from (`react_frontend.market.Desk`), on the same rows that carry the
+  Bloomberg ticker. It is not the run's own Sector RV workbook (finding 8). Reasons: selection
+  and figures come from one read; the stored book is at hand on the Documents step, before
+  Submit, where the run's own workbook is refreshed only at launch; and it needs no second
+  workbook path or reader. The alternative is the run's Sector RV source, read at launch from
+  the refreshed copy; it would move the file's writing after Submit, where the review cannot
+  show it.
+- **C-11 The file is a pinned source with its provenance inside (this spec).** No origin
+  record is written for it. The existing `written` record cannot describe it: it requires
+  between 1 and 30 kept answers, each with an `https` address on a host listed for the
+  provider (finding 1), and a book read has neither. Changing that rule, or adding a record
+  kind, would touch the record schema, the kept-answers checks, the carry, Submit's
+  `kept_for_run` and Evidence, to carry facts the file already states. The file is recognised
+  by its reserved name and its layout (C2). Cost, stated plainly: a file a person writes by
+  hand in that layout and uploads under that name is read as the peers file, with the
+  provenance it claims. The alternative is a new record kind `book` (name, SHA-256, tab, read
+  time, as-of) with the launcher carrier of revision 7.
+- **C-12 One period per peer, and the proposed columns (this spec).** Twelve columns on the
+  book's issuer rows: nine measures, the currency, the period end and the market date (C2).
+  The fundamentals are asked for the latest fiscal year, so every flow and balance on a row
+  refers to the one period end beside it. The alternative, one line: trailing-twelve-months
+  fields for the flows, with the period end of the latest reported period. Every field
+  mnemonic and formula is proposed and unverified until S1.
+- **C-13 A stale tab withholds every figure (this spec).** When the issuer's tab is stale by
+  the desk's own rule, the file is still written with the peer list, and every figure reads
+  as a worded gap that says the figures are withheld. This is the rule TODO item 26 states
+  for the Sector RV input ("withhold stale values when refresh fails"), applied to the desk
+  book. The alternative is to refuse the action.
 - **C-SEARCH-PRIVATE (coordinator, applied, reversible; accepted by the owner 2026-12-03, chat:
   "accept C-SEARCH-PRIVATE as drafted").** Built-in search stays on for private
   cases. The prompt tells the model to put no file name and no figure from the run's files in a
@@ -292,17 +341,25 @@ Two more would be raised only if a spike fails; the plan names the stop conditio
 
 Corrections and findings a builder must know.
 
-1. **Only part of free-market-sources is on `main`.** Present: the `public-sources/2` schema and
-   the `Written` record (`public_origin.py`), `public_sources.record` with kept answers, the as-of
-   and missing-answer refusals in `submissions._summarise`, `kept_for_run`, the resume copy, and
-   Evidence drawing a written origin. Absent: any writer of a written file, any non-SEC desk, the
-   `--origins` argument and the launcher's reading of origin records. This build cannot assume a
-   rate-file writer to copy.
-2. **`signal.fetch` sends five headers, not three.** `_follow` sends `Host`, `User-Agent`,
-   `Accept`, `Accept-Encoding: identity` and `Connection: close`, and follows redirects to any
-   public https host unless the caller pins the host (`public_sources._only`). The "exactly three
-   headers" clause of 2026-11-13 describes the research module's fetch (`research/webfetch`), a
-   different client. S0 states what the run-start fetch sends, and S1 proves Yahoo answers it.
+1. **The `written` origin record does not fit a book read (C-11).** `public_origin.py`:
+   `WRITTEN_HOSTS` (lines 57 to 62) lists the hosts of each provider; `_written_ok` (lines 171
+   to 189) needs a provider with hosts, between 1 and `MAX_ANSWERS` (30, line 63) answers, and
+   every answer's address on one of those hosts over `https`; `_written` (lines 210 to 224)
+   refuses a row with no answer; `_answers_held` (lines 319 to 324) holds a written record
+   only while every answer's bytes are kept. A file written from the stored book has no
+   answer and no address. Also unchanged from revision 7: no writer of a written file, no
+   `--origins` argument and no launcher reading of origin records is on `main`.
+2. **The book's reader takes only the columns it lists.** `rv_book.py`: `ISSUER_HEADERS`
+   (lines 30 to 56) are all required; `_issuer_rows` (lines 466 to 475) keeps only the columns
+   in `_TABLE_NAMES` (line 111); `_header_problem` (lines 455 to 463) fails a tab whose listed
+   header is missing or repeated. So a figure column is not read today, and it cannot simply
+   join `ISSUER_HEADERS`: every tab without it would stop reading. `_value` (lines 304 to 315)
+   already gives what C2 needs for a cell: blank is not supplied, an Excel or Bloomberg error
+   keeps its text as a token (`is_error`, lines 255 to 259), a numeric column is read as a
+   `Decimal` from the cell's stored text, never through a float. `_workbook_rows` (line 511)
+   reads each cell's saved value (`reading(cached_formulas=True)`). The store keeps each row's
+   cells by name (`react_frontend/market.py`, `_tab_values`, lines 608 to 621), so a new name
+   needs no new table.
 3. **Which of the owner's complaints apply to Path A.**
    - The quote rules the owner called too strict (`cp1c.AMOUNT` with no thousands separator,
      `research/peer_basis.py`, `research/peers.py`) are Path B. They never ran on the analyst path.
@@ -332,27 +389,51 @@ Corrections and findings a builder must know.
    as after any instruction change. "Readable" for an earlier run therefore means: its context
    loads, the Library and Evidence draw it, CP-8 reads its handoffs, and the Snapshot reads its
    TDR.4.
-8. **The run's own RV workbook is a different file.** A run may carry a Sector RV workbook as a
-   source (`sector_rv_refresh`). The peer list comes from the desk's stored RV book
-   (`react_frontend.market.Desk`), which `.importlinter` keeps out of `owners` and `research`.
-   `run_start` sits in the same layer as `rv_book` and `rv_matching` and may import them, but
-   `deploy_workflow` never imports `react_frontend`, so the live application hands the stored
-   rows to the run-start code through a port.
+8. **The stored desk book and the run's Sector RV workbook are two inputs (C-10).** Nothing in
+   the code ties them, even when both are copies of the desk's one maintained workbook.
+   - The stored desk book is the workbook at the path an admin sets in Market settings
+     (`react_frontend/market.py`, `Options.path`, line 71). The live application reads it on
+     an interval (`Desk._read_book`, line 1761, calling `rv_book.read_rv_book`), as saved,
+     read-only, and keeps the last good rows of each tab in its own store. C1 selects from it.
+     `.importlinter` keeps `react_frontend` out of `owners` and `research`; `run_start` sits
+     in the same layer as `rv_book` and `rv_matching` and may import them, but
+     `deploy_workflow` never imports `react_frontend`, so the live application hands the
+     stored rows to the run-start code through a port.
+   - The Sector RV refresh input is an `.xlsx` source pinned to one run
+     (`sector_rv_refresh.py`). At launch, after Submit, `owners/cpos_launch.py`
+     `_sector_rv_check` (line 753, called at line 1842) finds a source with Bloomberg formulas
+     (`inspect_sources`, line 588), has the work PC's command refresh a staged copy
+     (`refresh_workbook`, line 786; the command is named by `CREDIT_OS_SECTOR_RV_REFRESH_CMD`,
+     line 38) and keeps the verified snapshot for that run with a receipt. The module never
+     writes a workbook (its docstring, lines 1 to 6). `run_expectations.py`
+     `_sector_rv_pending_item` (line 838) tells the analyst a refresh is pending.
+   - The peer-figure columns go on the stored desk book.
 9. **Search.** `copilot_adapter.py:1180` passes `available_tools=["custom:*"]` and
    `reject_permission` refuses every permission request, so every Copilot built-in is hidden.
    Three things depend on the host seeing each search today (`model/handoff.py`, `web_search`):
    the leak blocker screens the query, the result addresses are recorded so `fetch_page` may fetch
    them (`weblookup._provenance_problem`), and the query is counted by the depth and bear-case
    gate (`research/plan.py`, `record_search`). C7 says what happens to each.
+10. **The desk's stale mark is about the application's read, not Excel's refresh.**
+    `_file_stale` (`react_frontend/market.py`, lines 762 to 770) is true when the stored read
+    is older than the interval, when the latest attempt failed, or when the path changed;
+    `tab_stale` (lines 825 to 834) adds a tab kept from an earlier read. Neither knows when
+    Excel last refreshed the Bloomberg formulas: a workbook saved a month ago and read a
+    minute ago is not stale. So the time of the Bloomberg refresh is not known to the
+    application. What it does know, and what C2 relies on: each figure's own date in the book
+    (its period end or its market date), each cell's error token when a refresh failed, and
+    the tab's read time and stale mark.
 
 ## Scope
 
 In scope:
 - Peer selection from the desk's stored RV book, by code.
-- Yahoo figures fetched at run start and written as one source file with its origin record.
+- Reading twelve optional peer-figure columns of that book, as saved.
+- Bloomberg figures written at run start, from the stored book, as one source file.
 - The start page: the peer-source control, the Documents-step action, the review.
 - The launcher: research stops discovering peers; Peer benchmark reads the file; one new check.
 - The Credit Snapshot peer cells for new and older runs.
+- One work-PC task in `docs/TODO.md`: adding the columns to the maintained workbook.
 - Research's search through Copilot's built-in tool; the Brave/Tavily client retired (deferred
   to the follow-on plan, D83).
 - The fallback for missing figures (last slice, subject to D-07; deferred to the follow-on
@@ -362,18 +443,22 @@ Out of scope:
 - Path B (C-05).
 - Coverage's nearest-peer panel (C-08).
 - Private peers. A private row in the group is counted in the file and not listed.
-- An admin screen for the symbol table or the public values.
+- An admin screen for the public values or the figure columns.
 - Any change to how Peer benchmark decides comparability or computes statistics.
-- Yahoo's page endpoints, its quote summary endpoint, any cookie or crumb, any new package.
+- Any outside request for peer figures, any Bloomberg API or terminal connection from the
+  application, any history formula (BDH), any new package.
+- Generating a workbook or writing a formula. The desk adds the columns in Excel. Excel is an
+  input format (`AGENTS.md`).
+- Having the application refresh the desk book. It is read as saved. The per-run refresh of
+  `sector_rv_refresh` is for the run's own Sector RV source and is not changed.
+- LibreOffice. Formula values are the ones Excel saved.
 - OpenAI's hosted search under the `web-search` ruling (`web_search_run`, provider `openai`). It
   is a different path from the Brave/Tavily client and is untouched.
 - A paid run. Nothing here calls a model provider.
 
-**No external dependency for the figures.** The Yahoo fetch uses the fetch code already in the
-repository (`deploy_workflow.signal.fetch`) and the standard library, and a host that is already
-on the research allowlist as a subdomain of `finance.yahoo.com`. It adds no package, no key and no
-account. It does call an outside service, which can change or refuse without notice. The
-limitations say so.
+**No external dependency and no outside request for the figures.** The figures are read from
+the stored book with the reader already in the repository (`rv_book`). The build adds no
+package, no key, no account and no host.
 
 ## The capabilities
 
@@ -403,6 +488,8 @@ the rows left out with reasons. No network.
   for that tab (`react_frontend.market.tab_stale`: the file is stale, or the tab's rows are
   `kept`). The port hands that mark over for each tab; it is not worked out again here. So a tab
   read successfully (`kept` false) under an expired book or a failed whole-book read is stale.
+  The selection uses a stale tab as it stands and shows the mark; the figures of a stale tab
+  are withheld (C2, C-13).
 - **The group (D-04).** The issuer's rows must give exactly one Sub-Group, compared trimmed and
   case-folded. If they give none or more than one, the Sub-Sector is tried on the same rule. If
   that fails too there is no list and the reason is stated.
@@ -412,115 +499,158 @@ the rows left out with reasons. No network.
 - **Left out, by name and reason:**
   - its rows disagree on Public/Private;
   - no Bloomberg ticker on any row;
-  - its rows give more than one Bloomberg ticker;
-  - the ticker is not `<ticker> <exchange code>` (a trailing ` Equity` is dropped first);
-  - the exchange code is not in the symbol table;
+  - its rows give more than one Bloomberg ticker (a trailing ` Equity` is dropped before the
+    comparison);
   - it is past the cap of 10.
+- **The ticker is used as the book writes it.** There is no symbol table and no check of its
+  form (C-09 withdrawn). A ticker Bloomberg does not know shows as error tokens in that
+  peer's figure cells, which are gaps.
 - **Fallback.** Fewer than three usable peers in the Sub-Group widens the group to the Sub-Sector.
   Order: Sub-Group peers first, then the others, each in book order. The group line says which
   group was used and why.
 - **Private rows** in the group are counted in one sentence and not named.
-- **Symbol table (C-09), proposed, frozen at S0.** Bloomberg ticker to Yahoo symbol: `/` becomes
-  `-`, a trailing `/` is dropped, then the suffix for the exchange code is added.
 
-  | Bloomberg exchange code | Yahoo suffix |
-  | :--- | :--- |
-  | `US`, `UN`, `UW`, `UQ`, `UR`, `UA`, `UP` | none |
-  | `LN` | `.L` |
-  | `GR`, `GY` | `.DE` |
-  | `FP` | `.PA` |
-  | `NA` | `.AS` |
-  | `IM` | `.MI` |
-  | `SM` | `.MC` |
-  | `SW`, `SE` | `.SW` |
-  | `SS` | `.ST` |
-  | `DC` | `.CO` |
-  | `NO` | `.OL` |
-  | `FH` | `.HE` |
-  | `BB` | `.BR` |
-  | `CN`, `CT` | `.TO` |
-  | `AU`, `AT` | `.AX` |
+### C2. Bloomberg figures and the "Public peers" file
 
-  This table is written from general knowledge and is not verified. S1 checks one live symbol for
-  each code that occurs in the owner's book, and always for `US`, `LN`, `FP` and `NO`, which
-  examples 1 and 2 use. S0 freezes only the rows that were checked.
-  Markets whose symbols need more than a suffix (for example Hong Kong's zero-padded numbers) are
-  not in the table in this build.
+**Contract.** One analyst action writes `Public peers <as-of>.md` into the draft, from the
+stored book's last read, through the existing `submissions.add_file`. The browser sends the
+issuer's name and the as-of date. It sends no ticker and no figure. No outside request is
+made, no workbook is opened by the action (the stored rows are used), and no origin record is
+written (C-11).
 
-### C2. Yahoo figures and the "Public peers" file
+- **Where the figures live (C-10, finding 8).** On the desk's maintained, formula-bearing RV
+  workbook, in twelve columns on the issuer table, on the same rows that carry the Bloomberg
+  ticker. The desk refreshes the formulas in licensed Excel on the work PC and saves. The
+  application reads the saved values and never the formulas. Adding the columns is a work-PC
+  task for the desk (`docs/TODO.md`, plan S0), not something the build does.
+- **Columns, fields and formulas (C-12). Every mnemonic and formula below is proposed and
+  unverified:** written from general knowledge, not from Bloomberg's field definitions. S1
+  proves them on the work PC and S0 freezes what S1 proved. In the formulas `$G2` stands for
+  the row's Bloomberg cell and `$X2` for its Peer Currency cell; the real letters are the
+  workbook's.
 
-**Contract.** One analyst action fetches the figures and stores `Public peers <as-of>.md` in the
-draft, with a `written` origin record (provider `Public peers`) and each answer's bytes kept beside
-it, through the existing `submissions.add_file` and the draft's records in `public_sources`, in
-the order "Published together" gives below. The browser sends the
-issuer's name and the as-of date. It never sends a symbol or an address.
+  | Header in the book | Key | Kind | Field (proposed, unverified) | Formula (proposed, unverified) |
+  | :--- | :--- | :--- | :--- | :--- |
+  | Peer Currency | | text | `EQY_FUND_CRNCY` | `=BDP($G2&" Equity","EQY_FUND_CRNCY")` |
+  | Peer Period End | | date | `LATEST_PERIOD_END_DT_FULL_RECORD` | `=BDP($G2&" Equity","LATEST_PERIOD_END_DT_FULL_RECORD","FUND_PER=Y")` |
+  | Peer Market Date | | date | `LAST_UPDATE_DT` | `=BDP($G2&" Equity","LAST_UPDATE_DT")` |
+  | Peer Revenue | `revenue` | flow | `SALES_REV_TURN` | `=BDP($G2&" Equity","SALES_REV_TURN","FUND_PER=Y")` |
+  | Peer EBITDA | `ebitda` | flow | `EBITDA` | `=BDP($G2&" Equity","EBITDA","FUND_PER=Y")` |
+  | Peer Total Debt | `debt` | balance | `SHORT_AND_LONG_TERM_DEBT` | `=BDP($G2&" Equity","SHORT_AND_LONG_TERM_DEBT","FUND_PER=Y")` |
+  | Peer Interest Expense | `interest` | flow | `IS_INT_EXPENSE` | `=BDP($G2&" Equity","IS_INT_EXPENSE","FUND_PER=Y")` |
+  | Peer Operating Cash Flow | `operating_cash_flow` | flow | `CF_CASH_FROM_OPER` | `=BDP($G2&" Equity","CF_CASH_FROM_OPER","FUND_PER=Y")` |
+  | Peer Change in Working Capital | `working_capital_change` | flow | `CF_CHNG_NON_CASH_WORK_CAP` | `=BDP($G2&" Equity","CF_CHNG_NON_CASH_WORK_CAP","FUND_PER=Y")` |
+  | Peer Cash | `cash` | balance | `BS_CASH_NEAR_CASH_ITEM` | `=BDP($G2&" Equity","BS_CASH_NEAR_CASH_ITEM","FUND_PER=Y")` |
+  | Peer Market Cap | `market_cap` | market | `CUR_MKT_CAP` | `=BDP($G2&" Equity","CUR_MKT_CAP","EQY_FUND_CRNCY="&$X2)` |
+  | Peer Enterprise Value | `enterprise_value` | market | `CURR_ENTP_VAL` | `=BDP($G2&" Equity","CURR_ENTP_VAL","EQY_FUND_CRNCY="&$X2)` |
 
-- **Host and request.** One pinned host on `finance.yahoo.com` (proposed
-  `query2.finance.yahoo.com`, the fundamentals time-series address), `https`, GET, no cookie, no
-  body. A redirect to any other host is refused. Each address is built in code from the symbol,
-  a fixed list of series names and the as-of date. S1 pins the exact address, series names, answer
-  shape and the User-Agent Yahoo accepts, and S0 records them. One request at a time. At most
-  three requests per peer, so at most 30 answers, the origin record's limit.
-- **What Yahoo sees.** The peers' symbols, the machine's network address and the five headers of
-  finding 2. Not the issuer's name, no document and no figure. The peer set does point to the
-  issuer's group. The panel and the review say this.
-- **Measures (proposed, pinned at S1).** The file's labels and keys:
+  - The formulas assume the Bloomberg cell holds the ticker without ` Equity` (D-02's
+    `VOD LN`). S1 counts the cells that already end in ` Equity`; if any do, S0 freezes a
+    formula that suits both.
+  - `FUND_PER=Y` asks for the latest fiscal year, so the seven fundamentals on a row refer to
+    the Peer Period End on that row (C-12).
+  - The currency override on the two market fields is there so one currency cell governs
+    every figure on the row. Whether Bloomberg honours it, and in which currency and scale
+    each field then answers, is S1's to establish. Until it is established for a field, that
+    measure is a standing gap in this build and the file says so.
+  - Peer Market Date is the weakest proposal of the twelve: the field that dates a current
+    market capitalisation is not known to the drafting agent. Without a proven market date
+    the two market measures are standing gaps.
+  - Bloomberg has no FFO line here. The file gives operating cash flow and the change in
+    working capital as Bloomberg defines them. Peer benchmark states FFO from them by its own
+    method, or states a gap.
+- **What the reader takes (`rv_book`, finding 2).** The twelve headers are optional columns of
+  the issuer table, matched as the reader matches its other headers.
+  - A tab without them reads exactly as it does today. They never make a tab's header
+    "changed", and they are not part of the test for an issuer table.
+  - The nine measure cells are read as the reader's numeric columns are: the cell's saved
+    text as a `Decimal`, a blank as not supplied, an Excel or Bloomberg error as its token, any
+    other text as its token. The two date cells are read as the Maturity column is. The
+    currency cell is read as text.
+  - A header that appears twice on one issuer table is not read on that tab, and the tab's
+    notes say so. The other columns are read.
+  - The stored book keeps the new cells under their names. A book stored before this build
+    has none until the desk's next read.
+- **Labels and keys in the file:**
 
-  | Label in the file | Key | Kind |
-  | :--- | :--- | :--- |
-  | Revenue | `revenue` | flow |
-  | EBITDA (Yahoo's definition) | `ebitda` | flow |
-  | Total debt | `debt` | balance |
-  | Interest expense | `interest` | flow |
-  | Operating cash flow | `operating_cash_flow` | flow |
-  | Change in working capital | `working_capital_change` | flow |
-  | Cash and cash equivalents | `cash` | balance |
-  | Market capitalisation | `market_cap` | market |
-  | Enterprise value | `enterprise_value` | market |
+  | Label in the file | Key | Kind | Basis word |
+  | :--- | :--- | :--- | :--- |
+  | Revenue | `revenue` | flow | Fiscal year |
+  | EBITDA (Bloomberg's definition) | `ebitda` | flow | Fiscal year |
+  | Total debt | `debt` | balance | Fiscal year end |
+  | Interest expense | `interest` | flow | Fiscal year |
+  | Operating cash flow | `operating_cash_flow` | flow | Fiscal year |
+  | Change in working capital | `working_capital_change` | flow | Fiscal year |
+  | Cash and cash equivalents | `cash` | balance | Fiscal year end |
+  | Market capitalisation | `market_cap` | market | Market |
+  | Enterprise value | `enterprise_value` | market | Market |
 
-  Yahoo has no FFO line. The file gives operating cash flow and the change in working capital as
-  Yahoo labels them. Peer benchmark states FFO from them by its own method, or states a gap.
-- **Which observation (D-06).** For each measure and each basis Yahoo gives (fiscal year,
-  trailing twelve months, quarter-end for balance and market lines), the latest observation dated
-  on or before the as-of date. One row per basis that has one. Nothing dated after the as-of date
-  is written.
-- **Values.** The number in Yahoo's answer, written in plain decimal notation with no exponent,
-  read as text or `Decimal`, never through a float. No rounding, no conversion, no scaling. The
-  Unit cell is `units` (single currency units, the word `method_scripts.scale_of` already reads).
-  The currency is the one Yahoo states for that series. A zero Yahoo states is written `0`.
-- **Gaps, in words, never blank and never `0`:**
-  - `Gap: Yahoo Finance's answer holds no <label> dated on or before <as-of>`.
-  - `Gap: Yahoo Finance has no data for <symbol> (HTTP 404)`.
-  - `Gap: could not be fetched (<reason>)`.
-  - If no peer's answer is received, no file is stored and the panel says why.
+- **A peer with several rows.** A Borrower Name can have one row per instrument, each with
+  the same ticker and so the same formulas. For each column, the peer's value is the one its
+  rows agree on: the supplied values, compared exactly, must be one value, and a row whose
+  cell is blank is passed over. If two rows supply different values, or one a value and
+  another an error token, the figure is a gap that names the rows. The row cited is the first
+  that supplies the value.
+- **Which figure is written (D-06, C-13).** For each peer and each of the nine measures, in
+  this order; the first rule that applies decides:
+  1. the issuer's tab is stale: a gap, withheld;
+  2. the tab has no column for the measure, or S0 froze the measure as a standing gap: a gap;
+  3. the measure's cell is blank, an error token or not a number: a gap, naming the token
+     where there is one;
+  4. the peer's Peer Currency is not three capital letters as written: a gap;
+  5. the figure's date is missing or unreadable: a gap. The date is Peer Period End for a
+     flow or a balance and Peer Market Date for a market measure;
+  6. that date is after the run's as-of date: a gap, naming both dates;
+  7. otherwise the figure is written, with that date as its period end.
+- **Values.** The number as the workbook's cell stores it, written in plain decimal notation
+  with no exponent, as text or `Decimal`, never through a float. No rounding, no conversion, no
+  scaling. The Unit cell is one fixed word for the scale Bloomberg answers in, proposed
+  `millions`, frozen at S0 from the field definitions S1 records and written as a word
+  `method_scripts.scale_of` reads. The currency is the row's Peer Currency. A zero the book
+  holds is written `0`.
+- **Gaps, in words, never blank and never `0`.** The sentences are S0 constants; proposed:
+  - `Gap: withheld. The RV book's <tab> tab is stale (rows read <time>)`.
+  - `Gap: the RV book's <tab> tab has no <header> column`.
+  - `Gap: not available in this build (<reason frozen at S0>)`.
+  - `Gap: the RV book's <header> cell is blank`.
+  - `Gap: Bloomberg returned <token>`.
+  - `Gap: the RV book's <header> cell is not a number`.
+  - `Gap: the RV book's rows for this peer disagree on <header>`.
+  - `Gap: the RV book gives no currency for this peer`.
+  - `Gap: the RV book gives no <Peer Period End or Peer Market Date> for this peer`.
+  - `Gap: the RV book's figure is dated <date>, after <as-of>`.
+  A file whose every figure is a gap is still written when there is a peer list: the gaps say
+  why. With no peer list there is no action and no file.
 - **Layout (a contract; the coordinator lands the hand-written file in F0).** The block below
   is a sketch with placeholders. The complete text of example 4's file, byte for byte, is frozen
-  at S0 after S1 (plan S0), and F0a copies it.
+  at S0 after S1 (plan S0), and F0a copies it. The file holds no clock time of its own: it is
+  the same bytes for the same book read, issuer and as-of date.
 
   ```
   # Public peers for a run as of 2026-12-01
 
   Issuer: Meridian Towers Holdings. Group: Sub-Group "Towers" on the Telecoms tab of the RV book
-  (read 2026-12-01 06:00 UTC). Fetched 2026-12-02 04:00 UTC.
+  (rows read 2026-12-01 06:00 UTC).
 
   The peer list was drawn by code from the RV book: the public companies in the issuer's group.
-  The figures are Yahoo Finance's, an aggregator, not the companies' filings. EBITDA is Yahoo's
-  definition, not the issuer's adjusted EBITDA. Each figure's date is its period end; Yahoo does
-  not say when it was published, so a period ending shortly before 2026-12-01 may not have been
-  public on that date. Values are copied from Yahoo's answers and arranged into these tables.
+  The figures are Bloomberg's, as the desk's RV book held them when it was read; they are not
+  the companies' filings. EBITDA is Bloomberg's field definition, not the issuer's adjusted
+  EBITDA. Each figure's date is its period end or its market date; the book does not say when a
+  figure was published, so a period ending shortly before 2026-12-01 may not have been public
+  on that date. Values are copied from the book's cells and arranged into these tables.
 
   ## Peers
 
-  | Peer | Bloomberg | Yahoo symbol | Group | Description |
-  | :--- | :--- | :--- | :--- | :--- |
-  | Alder Tower Corp | ALDR US | ALDR | Sub-Group: Towers | <as the book writes it> |
+  | Peer | Bloomberg | Group | Description |
+  | :--- | :--- | :--- | :--- |
+  | Alder Tower Corp | ALDR US | Sub-Group: Towers | <as the book writes it> |
 
   ## Figures
 
-  | Peer | Measure | Basis | Period end | Value | Currency | Unit | Source | Retrieved | Address |
+  | Peer | Measure | Basis | Period end | Value | Currency | Unit | Source | Book row | Book column |
   | :--- | :--- | :--- | :--- | ---: | :--- | :--- | :--- | :--- | :--- |
-  | Alder Tower Corp | Revenue | Fiscal year | 2025-12-31 | 1840000000 | USD | units | Yahoo Finance | 2026-12-02T04:00:05Z | <address> |
-  | Elm Wireless Infrastructure | Interest expense | | | Gap: Yahoo Finance's answer holds no Interest expense dated on or before 2026-12-01 | | | Yahoo Finance | 2026-12-02T04:00:11Z | <address> |
+  | Alder Tower Corp | Revenue | Fiscal year | 2025-12-31 | 1840 | USD | millions | Bloomberg (desk RV book) | Telecoms, row 4 | Peer Revenue |
+  | Elm Wireless Infrastructure | Interest expense | | | Gap: the RV book's Peer Interest Expense cell is blank | | | Bloomberg (desk RV book) | Telecoms, rows 8 and 9 | Peer Interest Expense |
 
   ## Not included
 
@@ -528,75 +658,50 @@ issuer's name and the as-of date. It never sends a symbol or an address.
 
   ## Attribution
 
-  <the S0 ruling's text for Yahoo Finance>
+  <the S0 ruling's text: Bloomberg, internal desk use under the desk's Bloomberg licence, not
+  for redistribution outside the run>
   ```
 
-- **One parser.** `deploy_workflow/public_peers.py` (bottom layer, beside `public_origin`) owns
-  the layout: it renders the file from selected peers and read figures, and parses it back. The
-  run-start writer, the launcher and the Peer benchmark check all use it. The writer must produce
-  the F0 file's bytes from the F0 answers.
-- **Published together.** `public_sources.record` is called after `add_file` today, so a review
-  between the two calls sees the file as an ordinary document. The peers write uses the order
-  `public_sources.carry_records` already uses for a carry: the answers are kept, then the record
-  is written under the records lock, then the file is placed. A record whose file is not yet
-  placed is not held (`public_origin.still_held`), so a review or a seal sees none of the three
-  or all of them. If the file cannot be placed, the record and the answers that call wrote are
-  removed, and the refusal says so.
-- **No replacement.** `submissions.add_file` replaces a stored file of the same name, so a
-  second fetch could leave the old file under a new record, or lose the old record when the new
-  file cannot be placed. The fetch is therefore refused while the draft holds a `Public peers`
-  origin whose file is held, or any file under the name the fetch would write: "Remove the
-  Public peers file first." There is no replacement path. One fetch runs on a draft at a time,
-  as one carry does (a second while one runs is refused), and the check is made inside that
-  guard. A refused fetch sends no request and leaves the file, its origin and its answers as
-  they were.
-- **Other writers on the draft (DP6-01).** That guard stops a second fetch. It does not stop
-  an ordinary upload or a carry, which can land while Yahoo is being asked, after the first
-  check. At the base `submissions._place` (line 572) moves a finished file into place under
-  the upload lock with `os.replace` (line 585), and replaces a stored name unless it is called
-  with `replace=False`. `add_file` (line 619) passes that only for a carry, and the upload
-  route (`service._upload`) calls `add_file` under no other guard. A carry runs under its own
-  guard (`public_sources.carrying`, under the records lock), which `public_sources.record`
-  already respects. So:
-  - no request to Yahoo is made under either lock;
-  - the publication (the check made again, the answers, the record, the placement) is one
-    step under the records lock, so no carry starts inside it and the fetch never writes a
-    record over one a running carry wrote. While a carry is running onto the draft the
-    publication is refused in words and writes nothing. That sentence is an S0 constant;
-  - the check made again there refuses with "Remove the Public peers file first." when the
-    draft now holds a held `Public peers` origin or any file under the name, before anything
-    is written;
-  - the file is placed without replacing, the check and the rename one step under the upload
-    lock, so a name taken since is never overwritten. The fetch then removes only the record
-    and the answers it wrote in that call: no answer another held record lists, and no file it
-    did not place. It refuses with the same sentence;
-  - in every case the other writer's file, its origin and its answers are as that writer left
-    them;
-  - an upload that lands after the peers file is placed replaces it, as an upload replaces
-    any stored name today. The record then no longer describes the stored bytes and is not
-    held, the file is an ordinary document, and an approval taken before it no longer
-    matches. That is the existing rule for every fetched file and is unchanged.
-- **The approval binds the origin.** The approval digest covers the verified `Public peers`
-  origin record when the draft holds one. A draft that holds none keeps today's digest, which is
-  how its absence is bound. A summary approved before the origin was held, or after it changed,
-  does not match at Submit: "the documents or answers changed after approval; review the summary
-  again". Submit never launches with desk peers the review did not show.
-- **The fingerprint.** The origin is bound by its fingerprint: the SHA-256 of the verified
-  `Public peers` record as `public_origin.dumps` writes that one record. Submit stores it in
-  the queued record, or the word `none` when the approved draft held no such origin. A record
-  queued before this build has no such field and reads as `none`. The scheduler's two checks
-  (the sealed folder before it is moved, and the run's drop before launch) each work out the
-  fingerprint from the records and answers where they are then stored (the draft's, then the
-  run's own under `public_sources/`), and fail the run as changed when it is missing or
-  different. So a record file removed after approval is not a run approved without one, and
-  another valid origin that names the same Markdown hash is not the approved one.
-- **Draft checks at the review** (beside `refuse_written_for_other_as_of`, called from the same
-  place in `_summarise`, and repeated by `kept_for_run` at Submit, which the scheduler gives the
-  validated issuer's name beside the as-of date):
-  - the existing refusal when the file was written for another as-of date;
-  - the existing refusal when a kept answer is missing;
-  - new: a refusal when the file's Issuer line is not the draft's issuer (compared with
-    `issuer_key`). It names the file and says to remove it and add it again.
+  The Book row cell is the tab and the sheet row number the reader recorded. The Book column
+  cell is the header as the workbook writes it.
+- **One parser, and how the file is recognised (C-11).** `deploy_workflow/public_peers.py`
+  (bottom layer) owns the layout: it renders the file from the selected peers and the read
+  cells, and parses it back. The run-start writer, the review, the launcher, the Peer
+  benchmark check and Evidence all use it. The writer must produce the F0 file's bytes from
+  the F0 book rows.
+  - The reserved name is `Public peers <YYYY-MM-DD>.md`.
+  - A file under a reserved name that parses completely is the peers file, wherever it came
+    from. One that does not parse is refused, never read as an ordinary document and never
+    passed over: the review names it and says to remove it and add it again, and a launch or
+    a resume that holds one among its pinned sources is refused in words. A draft or a run
+    holds at most one file under a reserved name; a second is refused the same way.
+  - A file under any other name is an ordinary document, whatever it holds.
+- **The write is one local step.** Selection, the figure rows and the file's bytes are worked
+  out from the stored rows the port returns, and the file is placed. Nothing waits on a
+  network, so revision 7's rules for a fetch in flight are gone. Two remain:
+  - **No replacement.** The write is refused while the draft holds any file under a reserved
+    name: "Remove the Public peers file first." There is no replacement path. A refused write
+    leaves the stored file as it was.
+  - **Placed without replacing.** `submissions.add_file` replaces a stored file of the same
+    name unless it is called with `replace=False`, which makes the vacancy check and the
+    rename one step under the upload lock (`submissions._place`). The peers write takes that
+    path, so an upload or a carry that takes the name between the check above and the
+    placement is never overwritten: the write is refused with the same sentence and the
+    other writer's file is as that writer left it. An upload that lands after the peers file
+    is placed replaces it, as an upload replaces any stored name today; it is then whatever
+    it parses as, by the rule above.
+- **The approval binds the file as it binds every document.** The review lists the peers file
+  among the files read, and the existing approval covers the draft's documents. A peers file
+  added, removed or replaced after the review does not match at Submit: "the documents or
+  answers changed after approval; review the summary again". Submit never launches with desk
+  peers the review did not show. This plan adds nothing to the approval digest; P3's first
+  step is to read that the digest covers each document's bytes, the issuer and the as-of
+  date, and to stop and report if it does not (plan P3).
+- **Draft checks at the review** (in `submissions._summarise`, on the parsed file):
+  - a refusal when the file was written for another as-of date than the draft's;
+  - a refusal when the file's Issuer line is not the draft's issuer (compared with
+    `issuer_key`). It names the file and says to remove it and add it again;
+  - the refusal above for a reserved name that does not parse, or a second one.
 
 ### C3. Start page
 
@@ -604,24 +709,24 @@ issuer's name and the as-of date. It never sends a symbol or an address.
   "I'll name the peers", "I'll give peer figures", "No peers". "Research finds public peers" is
   gone. A draft carried from an earlier run that held `cp_dr_public` opens on the new default.
 - **Documents step, "Public peers" panel.** Shown when the peer source is `desk_public`.
-  - With a desk: the group line, the peer list with symbols, the companies left out with reasons,
-    the issuer's tab's read time and stale mark, and what Yahoo will see. One action: "Fetch
-    figures and
-    add the file". Afterwards: the file's name, its as-of date, the count of figures and gaps, and
+  - With a desk: the group line, the peer list with tickers, the companies left out with reasons,
+    and the issuer's tab's read time and stale mark. A stale tab is said in words: the
+    figures will be withheld until the book is read again. One action: "Add the Public peers
+    file". Afterwards: the file's name, its as-of date, the count of figures and gaps, and
     a way to remove it.
   - Unmatched issuer: `rv_matching`'s reason and the two ways forward.
   - No desk: "no desk: no public peers".
-- **Review.** The file is named among the files read, with "written from Yahoo Finance answers
-  for as-of <date>". When the peer source is `desk_public`, Peer benchmark is in the run and no
-  held peers file is in the draft, the review shows the existing "no peer set" item with the new
-  remedy: "Add public peers on the Documents step, or choose another peer source." It is an item
-  the analyst approves, not a refusal.
+- **Review.** The file is named among the files read, with "written from the RV book's <tab>
+  tab, rows read <time>, for as-of <date>". When the peer source is `desk_public`, Peer
+  benchmark is in the run and no peers file is in the draft, the review shows the existing
+  "no peer set" item with the new remedy: "Add public peers on the Documents step, or choose
+  another peer source." It is an item the analyst approves, not a refusal.
 
 API (names proposed; the contract is what each takes and returns):
 - `GET /api/public-peers/status`: whether a desk is held, and the book's read time and stale mark.
 - `GET /api/public-peers/preview?issuer=<name>&as_of=<date>`: the selection of C1, with the
   chosen tab's read time and stale mark. No network.
-- `POST /api/submissions/<id>/public-peers` with the issuer's name and the as-of date: the fetch
+- `POST /api/submissions/<id>/public-peers` with the issuer's name and the as-of date: the write
   of C2. Returns the stored name and the counts, or a refusal in words.
 
 ### C4. Research stops discovering peers
@@ -641,36 +746,23 @@ API (names proposed; the contract is what each takes and returns):
 
 ### C5. Peer benchmark reads the file
 
-- **How the launcher finds the file (C-06).** The run-start side passes
-  `--origins <engine>/public_sources/<run id>.json` whenever the queued record's fingerprint is
-  not `none`, whether or not that file still exists, with the fingerprint beside it (the
-  argument's name is frozen at S0). The review's
-  `prepare` is given the draft's record file the same way. A resume's `prepare` is given the
-  record file of the run being resumed, because the record is copied to the new run id only
-  after that `prepare` and its plan-parity check. The launcher keeps the `written` record whose
-  provider is `Public peers` and whose
-  name is a pinned source with the same SHA-256, and stores name and hash in the request
-  (`HandoffPlan`, so `workflow.json`). A launch without `--origins` has none. The key is the
-  origin record, never a file name: the same file uploaded by hand is an ordinary source.
-- **Verified, not only read.** `public_origin.read_file` alone does not check the kept answers
-  and returns nothing for a record file it cannot read. So each of the three paths is also given
-  the folder that holds that record's answers (the draft's for the review, the run's own for a
-  fresh launch, the resumed run's for a resume), and a record counts only when every answer it
-  lists is held there with its recorded bytes (`public_origin.still_held`). At a fresh launch and
-  at a resume the record file passed is the one approved for the run: if it is a link or cannot
-  be read, if its `Public peers` record no longer matches the pinned file, or if an answer is
-  missing or changed, the launch or the resume is refused in words. It does not go on as a run
-  with no peers file. The launcher also works out the record's fingerprint and refuses when it
-  is not the one passed, or when one was passed and no record is there. A resume's approval
-  binds the resumed run's fingerprint (a run without one keeps today's resume digest), and
-  after staging the record copied to the new run id is checked against it in the same way.
+- **How the launcher finds the file (C-11).** Among the run's pinned sources, by the reserved
+  name and the one parser (C2, "how the file is recognised"). It stores the file's name and
+  SHA-256 in the request (`HandoffPlan`, so `workflow.json`). The review's `prepare`, a fresh
+  launch's and a resume's all read the same pinned sources they read today, so they find the
+  same file; no new argument is passed and `prepare` takes nothing new.
+- **Refused, not passed over.** A pinned source under a reserved name that does not parse, a
+  second such file, or a peers file whose Issuer line or as-of date is not the run's, refuses
+  the launch or the resume in words (S0 constants). It does not go on as a run with no peers
+  file. A launch made by hand outside the start page meets the same check.
 - **Instructions.** When the peer source is `desk_public`, Peer benchmark is in the run and the
   launcher holds a peers file, Peer benchmark is told:
   - the file's name and SHA-256;
   - the peer set is the companies in it, chosen by the desk's code;
   - it takes each figure from the file, keeping value, currency, unit and period end, and cites
     the file in Basis and Source;
-  - the figures are an aggregator's, EBITDA is Yahoo's definition, and each needs the limitation;
+  - the figures are Bloomberg's as the desk's RV book held them, EBITDA is Bloomberg's field
+    definition, and each needs the limitation;
   - it owns inclusion, comparability, normalisation and every statistic, and may leave a peer out
     with its reason;
   - it names no peer that is not in the file and types no peer figure that is not in the file
@@ -707,16 +799,18 @@ API (names proposed; the contract is what each takes and returns):
     enterprise-value cross-checks. A file row matches a stated figure on peer, measure, basis,
     currency and exact period end. The existing lookup takes the first operand whose period and
     unit fit, carries no basis and needs equal scales; that is not enough here. Values are
-    compared across the scale each side declares, with `Decimal`, never a float: `1,840.0` in
-    USD millions equals `1840000000` in USD units. T4.2's raw peer observations (its peer
+    compared across the scale each side declares, with `Decimal`, never a float: `1,840,000`
+    in USD thousands equals `1840` in USD millions. T4.2's raw peer observations (its peer
     value and period cells) are stated figures under these rules.
   - A stated figure with one matching file row must equal it. Otherwise it disagrees, naming
     both values.
   - A stated figure that two file rows could match (the row states no basis and the file holds
-    a fiscal-year and a trailing-twelve-months value for that period end) is `disagreed`, the
-    checker's existing status that sends a handoff back (`method_scripts.SENT_BACK`), naming
-    both candidates and asking for the basis or a gap. It is never `not checked`, which raises
-    no issue and would let the figure reach delivery and the statistics.
+    two bases for that measure and period end) is `disagreed`, the checker's existing status
+    that sends a handoff back (`method_scripts.SENT_BACK`), naming both candidates and asking
+    for the basis or a gap. It is never `not checked`, which raises no issue and would let the
+    figure reach delivery and the statistics. The writer of C2 gives one basis per measure, so
+    this arises only for a file that reached the run another way (C-11); the rule stays
+    because the check reads the layout, not the writer.
   - A raw peer figure stated where the file's row is a gap, or where the file has no row for
     that peer, measure, currency and period end, disagrees, naming the gap or the missing row,
     unless an accepted fallback row of C6 supplies it (a forward note only: C6 is deferred,
@@ -731,7 +825,7 @@ API (names proposed; the contract is what each takes and returns):
 - **Expectations rule `cp1c-no-peer-source`.** It fires when the peer source is `none`, when it
   is `desk_public` and the launcher holds no peers file, or when it is `cp_dr_public`.
 
-### C6. Filling figures Yahoo does not have (last slice; D-07)
+### C6. Filling figures the book does not have (last slice; D-07)
 
 **Deferred to the follow-on plan (D83); not approved for build.** The text below and example
 10 are kept as that plan's starting point, to be read with Codex's DP6-06 and DP6-07 (plan,
@@ -876,41 +970,44 @@ API (names proposed; the contract is what each takes and returns):
 | Invariant | Selection and file (C1, C2) | Launcher (C4, C5) | Fallback (C6) | Search (C7) |
 | :--- | :--- | :--- | :--- | :--- |
 | Delivery adds no analysis | A source file; delivery draws it on Evidence only | Peer benchmark writes; the check checks; delivery copies | Research writes located figures | No delivery change |
-| Missing versus zero | Gaps in words; a stated zero is `0` | A gap row is never read as a figure | A figure not found stays a gap | n/a |
-| Exact amounts, currency, dates | Values as text; currency and period end from the answer | Equality with the file after stated scale | Amount inside the quote | n/a |
-| Paid runs fetch no new host for peers | Fetched before Submit by an analyst action | The launcher reads a pinned file | Existing lookup tools and budgets | Built-in search only for Research |
-| Inputs pinned for resume | Sealed file pinned by SHA-256; record and answers copied; nothing fetched again | Peers file name and hash in the request | Retained pages pinned as today | n/a |
-| Provenance on Evidence | Written origin: each answer's address, hash and time | The Basis cites the file | Retained page and quote | Only fetched pages are cited |
+| Missing versus zero | Gaps in words; a zero the book holds is `0`; a blank or an error token is never a number | A gap row is never read as a figure | A figure not found stays a gap | n/a |
+| Exact amounts, currency, dates | The cell's stored text; the row's own currency and dates | Equality with the file after stated scale | Amount inside the quote | n/a |
+| No outside request for peers | The stored book only; written before Submit by an analyst action | The launcher reads a pinned file | Existing lookup tools and budgets | Built-in search only for Research |
+| Inputs pinned for resume | The file is a pinned source, by SHA-256; the book is not read again | Peers file name and hash in the request | Retained pages pinned as today | n/a |
+| Provenance on Evidence | The file's own lines: source, tab, read time, and each figure's row and column | The Basis cites the file | Retained page and quote | Only fetched pages are cited |
+| Excel is an input format | The book is read as saved; no workbook or formula is written | n/a | n/a | n/a |
 
 The Fallback and Search columns describe deferred work (D83).
 
 ## Acceptance examples
 
 Expected values are written by hand. The coordinator lands the fixtures first (plan F0), read-only
-to tasks. No test reaches the network. The Yahoo answers used in examples 1 to 6 are synthetic
-files in the shape S1 pins, labelled synthetic. One real recorded answer from S1 is kept as a
-shape check, with its expected values copied from it by hand.
+to tasks. No test reaches the network and none needs Bloomberg, Excel or LibreOffice. The book
+rows used in examples 1 to 6 and 12 are synthetic, labelled synthetic: they carry the cell
+values and error tokens a saved workbook would. No real Bloomberg value is kept in the
+repository.
 
-**The synthetic RV book** (one tab, `Telecoms`; rows in this order; other columns blank):
+**The synthetic RV book** (one tab, `Telecoms`, its header on sheet row 1 and its rows from
+sheet row 2 in this order; other columns blank unless example 4 fills them):
 
-| Borrower Name | Sub-Sector | Sub-Group | Public/Private | Bloomberg |
-| :--- | :--- | :--- | :--- | :--- |
-| Meridian Towers Holdings (two rows) | Infrastructure | Towers | Private | |
-| Alder Tower Corp | Infrastructure | Towers | Public | `ALDR US` |
-| Birch Masts plc | Infrastructure | Towers | Public | `BRCH LN` |
-| Cedar Cell Sites SA | Infrastructure | Towers | Public | `CDR FP` |
-| Dune Towers GmbH | Infrastructure | Towers | Private | |
-| Elm Wireless Infrastructure (two rows) | Infrastructure | Towers | Public | `ELMW US` |
-| Juniper Fibre Co | Infrastructure | Fibre | Private | |
-| Fjord Fibre AS | Infrastructure | Fibre | Public | `FJRD NO` |
-| Gorse Fibre Networks | Infrastructure | Fibre | Public | `GRSE XX` |
-| Heath Datacentres Inc | Infrastructure | Fibre | Public | |
-| Kestrel Mobile | Operators | Mobile | Private | |
-| Operator 01 to Operator 12 (twelve rows) | Operators | Mobile | Public | `OP01 US` to `OP12 US` |
+| Sheet row | Borrower Name | Sub-Sector | Sub-Group | Public/Private | Bloomberg |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| 2, 3 | Meridian Towers Holdings (two rows) | Infrastructure | Towers | Private | |
+| 4 | Alder Tower Corp | Infrastructure | Towers | Public | `ALDR US` |
+| 5 | Birch Masts plc | Infrastructure | Towers | Public | `BRCH LN` |
+| 6 | Cedar Cell Sites SA | Infrastructure | Towers | Public | `CDR FP` |
+| 7 | Dune Towers GmbH | Infrastructure | Towers | Private | |
+| 8, 9 | Elm Wireless Infrastructure (two rows) | Infrastructure | Towers | Public | `ELMW US` |
+| 10 | Juniper Fibre Co | Infrastructure | Fibre | Private | |
+| 11 | Fjord Fibre AS | Infrastructure | Fibre | Public | `FJRD NO` |
+| 12 | Gorse Fibre Networks | Infrastructure | Fibre | Public | `GRSE XX` |
+| 13 | Heath Datacentres Inc | Infrastructure | Fibre | Public | |
+| 14 | Kestrel Mobile | Operators | Mobile | Private | |
+| 15 to 26 | Operator 01 to Operator 12 (twelve rows) | Operators | Mobile | Public | `OP01 US` to `OP12 US` |
 
 1. **Selection in a Sub-Group (C1).** Issuer "Meridian Towers Holdings".
-   - Peers, in order: Alder Tower Corp (`ALDR`), Birch Masts plc (`BRCH.L`), Cedar Cell Sites SA
-     (`CDR.PA`), Elm Wireless Infrastructure (`ELMW`).
+   - Peers, in order: Alder Tower Corp (`ALDR US`), Birch Masts plc (`BRCH LN`), Cedar Cell
+     Sites SA (`CDR FP`), Elm Wireless Infrastructure (`ELMW US`).
    - Group line: Sub-Group "Towers". One private company is counted and not named. Nothing is
      left out. Elm appears once.
    - Issuer "meridian towers holdings " (other case, trailing space) gives the same list.
@@ -918,14 +1015,16 @@ shape check, with its expected values copied from it by hand.
      `no RV book row`.
    - The same book with a second tab, `Media`, holding one more row for Meridian Towers Holdings
      (Sub-Group "Towers"): no list, and the reason names both tabs.
+   - With Elm's second row holding `ELMW US Equity`: the same list; Elm is not left out for
+     two tickers.
 2. **Fallback to the Sub-Sector (C1).** Issuer "Juniper Fibre Co".
-   - The Sub-Group "Fibre" has one usable public peer, fewer than three.
-   - Peers, in order: Fjord Fibre AS (`FJRD.OL`), Alder Tower Corp, Birch Masts plc, Cedar Cell
-     Sites SA, Elm Wireless Infrastructure.
-   - Left out: Gorse Fibre Networks (exchange code `XX` is not in the symbol table); Heath
-     Datacentres Inc (no Bloomberg ticker).
-   - Group line: Sub-Sector "Infrastructure", because the Sub-Group "Fibre" has 1 public peer with
-     a symbol. Two private companies are counted and not named.
+   - The Sub-Group "Fibre" has two usable public peers, fewer than three.
+   - Peers, in order: Fjord Fibre AS (`FJRD NO`), Gorse Fibre Networks (`GRSE XX`), Alder Tower
+     Corp, Birch Masts plc, Cedar Cell Sites SA, Elm Wireless Infrastructure. Gorse's ticker is
+     used as written; no table of exchange codes is consulted.
+   - Left out: Heath Datacentres Inc (no Bloomberg ticker).
+   - Group line: Sub-Sector "Infrastructure", because the Sub-Group "Fibre" has 2 public peers
+     with a ticker. Two private companies are counted and not named.
    - With the book read at 2026-12-01 06:00 UTC and the `Telecoms` tab kept from the read of
      2026-11-28 06:00 UTC: the preview and the group line give 2026-11-28 06:00 UTC and the
      stale mark, not the book's time. The peers are the same.
@@ -934,118 +1033,147 @@ shape check, with its expected values copied from it by hand.
      the group line give 2026-12-01 06:00 UTC and the stale mark. The peers are the same.
 3. **The cap (C1).** Issuer "Kestrel Mobile". Peers: Operator 01 to Operator 10. Left out:
    Operator 11 and Operator 12, over the cap of 10. No private company is counted.
-4. **Figures and gaps (C2).** Issuer "Meridian Towers Holdings", as-of 2026-12-01, synthetic
-   answers. Every row's Unit is `units`. "none" means the answer holds no observation.
+4. **Figures and gaps (C2).** Issuer "Meridian Towers Holdings", as-of 2026-12-01, the
+   `Telecoms` tab read at 2026-12-01 06:00 UTC and not stale. The synthetic rows carry these
+   cells ("blank" is an empty cell; a text in backticks beginning `#` is the cell's saved error
+   text). Elm's two rows hold the same cells except where the table gives both.
+
+   | Column | Alder (row 4) | Birch (row 5) | Cedar (row 6) | Elm (rows 8, 9) |
+   | :--- | :--- | :--- | :--- | :--- |
+   | Peer Currency | `USD` | `GBP` | `#N/A Invalid Security` | `USD` |
+   | Peer Period End | 2025-12-31 | 2026-03-31 | `#N/A Invalid Security` | 2025-12-31 |
+   | Peer Market Date | 2026-11-28 | 2026-12-02 | `#N/A Invalid Security` | blank |
+   | Peer Revenue | `1840` | `655` | `#N/A Invalid Security` | `912.4` |
+   | Peer EBITDA | `1104` | `371` | `#N/A Invalid Security` | `#N/A N/A` |
+   | Peer Total Debt | `6210` | `2480` | `#N/A Invalid Security` | `3105` |
+   | Peer Interest Expense | `298` | `#N/A Field Not Applicable` | `#N/A Invalid Security` | blank |
+   | Peer Operating Cash Flow | `812` | `301` | `#N/A Invalid Security` | `355.2` |
+   | Peer Change in Working Capital | `-21` | `0` | `#N/A Invalid Security` | `-4.1` |
+   | Peer Cash | `143` | `88` | `#N/A Invalid Security` | row 8 `60.3`; row 9 blank |
+   | Peer Market Cap | `9870` | `5120` | `#N/A Invalid Security` | `2210` |
+   | Peer Enterprise Value | `16064` | `#N/A Requesting Data...` | `#N/A Invalid Security` | `#N/A N/A` |
+
+   Expected, with every written row's Unit `millions` and Source "Bloomberg (desk RV book)":
 
    | Measure | Alder (USD) | Birch (GBP) | Cedar | Elm (USD) |
    | :--- | :--- | :--- | :--- | :--- |
-   | Revenue | FY 2025-12-31 `1840000000`; TTM 2026-09-30 `1912000000` | FY 2026-03-31 `655000000` | HTTP 404 | FY 2025-12-31 `912400000` |
-   | EBITDA | FY 2025-12-31 `1104000000`; TTM 2026-09-30 `1150000000` | FY 2026-03-31 `371000000` | HTTP 404 | none |
-   | Total debt | 2025-12-31 `6210000000` | 2026-03-31 `2480000000` | HTTP 404 | 2025-12-31 `3105000000` |
-   | Interest expense | FY 2025-12-31 `298000000` | none | HTTP 404 | none |
-   | Operating cash flow | FY 2025-12-31 `812000000` | FY 2026-03-31 `301000000` | HTTP 404 | FY 2025-12-31 `355200000` |
-   | Change in working capital | FY 2025-12-31 `-21000000` | FY 2026-03-31 `0` | HTTP 404 | FY 2025-12-31 `-4100000` |
-   | Cash and cash equivalents | 2025-12-31 `143000000` | 2026-03-31 `88000000` | HTTP 404 | 2025-12-31 `60300000` |
-   | Market capitalisation | 2026-09-30 `9870000000`; an observation dated 2026-12-02 is not written | none | HTTP 404 | none |
-   | Enterprise value | 2026-09-30 `16064000000` | none | HTTP 404 | none |
+   | Revenue | 2025-12-31 `1840` | 2026-03-31 `655` | gap: token | 2025-12-31 `912.4` |
+   | EBITDA | 2025-12-31 `1104` | 2026-03-31 `371` | gap: token | gap: token `#N/A N/A` |
+   | Total debt | 2025-12-31 `6210` | 2026-03-31 `2480` | gap: token | 2025-12-31 `3105` |
+   | Interest expense | 2025-12-31 `298` | gap: token `#N/A Field Not Applicable` | gap: token | gap: blank |
+   | Operating cash flow | 2025-12-31 `812` | 2026-03-31 `301` | gap: token | 2025-12-31 `355.2` |
+   | Change in working capital | 2025-12-31 `-21` | 2026-03-31 `0` | gap: token | 2025-12-31 `-4.1` |
+   | Cash and cash equivalents | 2025-12-31 `143` | 2026-03-31 `88` | gap: token | 2025-12-31 `60.3`, citing row 8 |
+   | Market capitalisation | 2026-11-28 `9870` | gap: dated 2026-12-02, after 2026-12-01 | gap: token | gap: no Peer Market Date |
+   | Enterprise value | 2026-11-28 `16064` | gap: token `#N/A Requesting Data...` | gap: token | gap: token `#N/A N/A` |
 
-   - The stored file equals the F0 hand-written file byte for byte.
-   - Each "none" cell reads `Gap: Yahoo Finance's answer holds no <label> dated on or before
-     2026-12-01`.
-   - Each Cedar row reads `Gap: Yahoo Finance has no data for CDR.PA (HTTP 404)`. Cedar is a
-     non-US peer and stays a worded gap.
-   - Birch's change in working capital is `0`, not a gap. Alder's is `-21000000`, sign kept.
+   - The stored file equals the F0 hand-written file byte for byte. It holds 36 figure rows:
+     20 figures and 16 gaps (Alder 9 and 0, Birch 6 and 3, Cedar 0 and 9, Elm 5 and 4).
+   - Each of Cedar's nine rows reads `Gap: Bloomberg returned #N/A Invalid Security`. Cedar
+     stays in the peer list.
+   - Birch's change in working capital is `0`, not a gap. Alder's is `-21`, sign kept.
    - No cell is empty where a value or a gap is due, and no gap reads `0`.
-   - The origin record has provider `Public peers`, as-of `2026-12-01` and three answers (Alder,
-     Birch, Elm), each on the pinned host. The 404 is not an answer.
-   - Recorded requests: one per peer, in list order, none to any other host. A fake that
-     redirects to `consent.yahoo.com` gives `Gap: could not be fetched (...)` and no request to
-     that host.
-   - If S1 pins more than one request per peer, the S0 ruling restates the request and answer
-     counts above before F0 lands. No other expected value here depends on that.
-5. **A past as-of date (C2, D-06).** The same answers, which also hold Alder FY 2024-12-31
-   revenue `1705000000` and Birch FY 2025-03-31 revenue `610000000`, with as-of 2025-06-30.
-   - Alder's revenue row is FY 2024-12-31 `1705000000`. No trailing-twelve-months row is written.
-   - Birch's revenue row is FY 2025-03-31 `610000000`.
-   - Elm's revenue reads `Gap: Yahoo Finance's answer holds no Revenue dated on or before
-     2025-06-30`.
+   - Each written row cites its tab, sheet row and column header: Alder's revenue cites
+     `Telecoms, row 4` and `Peer Revenue`. A gap for Elm cites `Telecoms, rows 8 and 9`.
+   - Rows disagree: with Elm's row 9 holding Peer Revenue `913`, Elm's revenue reads
+     `Gap: the RV book's rows for this peer disagree on Peer Revenue`.
+   - Currency: with Birch's Peer Currency cell holding `GBp`, each of Birch's nine rows reads
+     `Gap: the RV book gives no currency for this peer`, except the rows whose own cell is a
+     token or blank, which keep that gap.
+   - A stale tab (C-13): with the `Telecoms` tab kept from the read of 2026-11-28 06:00 UTC,
+     the file is written, its Peers table is unchanged, and all 36 figure rows read
+     `Gap: withheld. The RV book's Telecoms tab is stale (rows read 2026-11-28 06:00 UTC)`.
+   - No column: on a book read before the columns were added (no `Peer` header on the tab),
+     the file is written and each row reads the "has no <header> column" gap for its measure.
+   - No outside request: the write runs with the network refused and gives the same bytes.
+   - If S0 freezes a measure as a standing gap, or a unit word other than `millions`, the
+     ruling restates the rows above that it changes before F0 lands.
+
+   4a. **The reader (C2, `rv_book`).** A synthetic workbook, built as the reader's existing
+   tests build theirs, with example 4's cells as cached formula values on the `Telecoms` tab.
+   - The rows read hold the twelve cells of each peer as above: `1840` a `Decimal`, the blank
+     not supplied, `#N/A Invalid Security` a token with no value, 2025-12-31 a date.
+   - The same workbook without the twelve columns reads exactly as before: the same rows, the
+     same result, no note.
+   - With `Peer Revenue` on two columns of the tab: the tab reads, Peer Revenue is on no row,
+     the note names it, and the other eleven are read.
+   - A second tab with no issuer table, and a tab whose required header is missing, give
+     today's results.
+5. **A past as-of date (C2, D-06).** The example 4 rows.
+   - As-of 2026-02-15: Alder's seven fundamentals are written at 2025-12-31; Alder's two market
+     rows read `Gap: the RV book's figure is dated 2026-11-28, after 2026-02-15`; each of
+     Birch's rows that held a value reads `Gap: the RV book's figure is dated 2026-03-31, after
+     2026-02-15` (its market capitalisation: dated 2026-12-02).
+   - As-of 2025-06-30: no figure is written. Alder's and Elm's fundamentals read the "dated
+     2025-12-31, after 2025-06-30" gap. The file is still written, with the four peers.
 6. **Draft checks (C2, C3).** With the example 4 file in the draft:
    - changing the as-of date to 2026-11-20 refuses the review, naming the file;
    - changing the issuer to "Juniper Fibre Co" refuses the review, naming the file and both names;
    - removing the file with the peer source still `desk_public` gives the "no peer set" item with
      the new remedy, and no refusal.
 
-   6b. **Review before the origin, Submit after (C2).** A draft holds the example 4 file's bytes
-   and no origin record. The review is taken: the file is an ordinary document and the item is
-   "no peer set". The origin record and its answers are then written. Submit with that approval
-   is refused with "the documents or answers changed after approval; review the summary again",
-   and no run is queued. A new review names the file as written from Yahoo Finance answers, and
-   Submit with its approval is accepted.
-   - A second fetch for the same as-of date, on a draft that holds the example 4 file, its
-     origin and its three answers, is refused with "Remove the Public peers file first." No
-     request is sent, and the file's bytes, the origin record and the three answers are
-     unchanged.
-   - An upload while the fetch is in flight. On an empty draft the fetch has passed its first
-     check and its last answer has not returned. An ordinary upload stores
-     `Public peers 2026-12-01.md` with other bytes. The fetch then finishes and is refused
-     with "Remove the Public peers file first." The uploaded bytes are unchanged, the draft
-     holds no `Public peers` origin and none of the fetch's answers, and the review lists the
-     upload as an ordinary document.
-   - A carry while the fetch is in flight. In the same state, a carry from an earlier run
-     that holds the example 4 file, its origin and its three answers completes. The fetch
-     then finishes and is refused with the same sentence. The carried file's bytes, its
-     origin record and its three answers are unchanged, and the record still verifies.
-   - A carry still running when the fetch comes to publish: the fetch is refused with the
-     S0 constant for a running carry and writes no answer, no record and no file. The carry
-     completes as it would with no fetch.
+   6b. **The write against the draft's other files (C2).**
+   - Review, then the write, then Submit: a draft with no peers file is reviewed (the item is
+     "no peer set"). The peers file is then written. Submit with that approval is refused with
+     "the documents or answers changed after approval; review the summary again", and no run
+     is queued. A new review names the file as written from the RV book, and Submit with its
+     approval is accepted.
+   - A second write for the same as-of date, on a draft that holds the example 4 file, is
+     refused with "Remove the Public peers file first." The file's bytes are unchanged.
+   - A name already taken: on a draft where an ordinary upload has stored
+     `Public peers 2026-12-01.md` with other bytes, the write is refused with the same
+     sentence and the uploaded bytes are unchanged.
+   - A name taken between the check and the placement: with an upload of that name landing
+     after the write's check and before its placement, the write is refused with the same
+     sentence, the uploaded bytes are unchanged, and no part of the peers file is left in the
+     draft.
 7. **Research and Peer benchmark instructions (C4, C5).** Prepared offline with the example 4
-   file and its origin record, peer source `desk_public`, a pathway holding CP-DR and CP-1C.
+   file among the pinned sources, peer source `desk_public`, a pathway holding CP-DR and CP-1C.
    - CP-DR's instructions before the method block hold none of "Peer pack:", "Private issuer
-     peer discovery" and, if D-08 removes it, "TDR.7". The archived method's own PEER PACK section
+     peer discovery" and "TDR.7" (D-08). The archived method's own PEER PACK section
      is still sent, unedited. The register scope names TDR.4, TDR.5 and TDR.6 as not written, and
      the handoff check does not require them. Its plan is accepted with no `peer_targets`.
    - CP-1C's instructions name `Public peers 2026-12-01.md` and its SHA-256. The complete text
      sent to CP-1C is frozen: it holds the method block's Web Scrape Discovery Protocol line,
      unedited, and the override for a held file.
-   - The same file with no origin record: CP-1C's instructions name no peers file and the
-     expectations show the "no peer set" item. The complete text is frozen here too: the same
-     method line and the override for no file ("no peer set", no discovery, state the gap).
+   - With no peers file among the pinned sources: CP-1C's instructions name no peers file and
+     the expectations show the "no peer set" item. The complete text is frozen here too: the
+     same method line and the override for no file ("no peer set", no discovery, state the gap).
+   - The example 4 file's bytes under the name `peers.md`: an ordinary document. The same as
+     the bullet above.
    - Peer source `cp_dr_public`: no peer block for either module, and the "no peer set" item.
 
    7b. **Resume (C5).** A resume of the example 4 run prepares with the same CP-1C instruction
    hash and the same peers file name and SHA-256 as the run's first `prepare`, and the plan-parity
    check passes.
 
-   7c. **An approved origin that no longer verifies (C5).** The example 4 run, queued with its
-   record and three answers kept. Each case is tried at a fresh launch and at a resume, and each
-   is refused in words, with no model call and no run started as "no peers file":
-   - one kept answer is removed;
-   - one kept answer's bytes are changed;
-   - the run's record file is made unreadable;
-   - the run's record file is removed. The queued record holds the approved fingerprint, so
-     this is not a run approved without an origin;
-   - the record is replaced by another well-formed `Public peers` record, its own answers
-     kept, that names the same file and the same Markdown SHA-256.
+   7c. **A reserved name that is not the run's peers file (C2, C5).** Each case is tried at the
+   review and at a launch prepared offline, and each is refused in words, with no model call
+   and no run started as "no peers file":
+   - the example 4 file with one cell cut from one Figures row;
+   - the example 4 file beside a second file named `Public peers 2026-11-20.md`;
+   - the example 4 file in a run whose issuer is "Juniper Fibre Co";
+   - the example 4 file in a run whose as-of date is 2026-11-20.
 8. **Peer benchmark check (C5).** A canned CP-1C handoff whose T4.1 lists the four peers and
    whose tables state Alder's revenue as `1,840.0` in USD millions for FY 2025-12-31.
-   - The check agrees.
+   - The check agrees: `1,840.0` and the file's `1840` are equal.
    - With a fifth T4.1 entity "Zephyr Towers", it disagrees, naming "Zephyr Towers".
-   - With Alder's revenue stated as `1,850.0`, it disagrees, naming `1,850.0` and `1840000000`.
+   - With Alder's revenue stated as `1,850.0`, it disagrees, naming `1,850.0` and `1840`.
    - With no peers file in the run, it gives no new outcome.
-   - Scale: the first bullet is the scale case. `1,840.0` in USD millions agrees with the file's
-     `1840000000` in units.
+   - Scale: Alder's revenue stated as `1,840,000` in USD thousands agrees with the file's
+     `1840` in millions.
    - Currency: Alder's revenue stated as `1,840.0` in EUR millions disagrees, naming EUR and the
      file's USD.
-   - Basis, on a variant of the file that also holds, for Alder, EBITDA on the trailing twelve
-     months to 2025-12-31 of `1120000000` (synthetic) beside the fiscal-year `1104000000`:
+   - Basis, on a hand-made variant of the file that also holds, for Alder, EBITDA on the
+     trailing twelve months to 2025-12-31 of `1120` (synthetic) beside the fiscal-year `1104`:
      a row stating `1,120.0` and "TTM" agrees; a row stating `1,120.0` and "FY" disagrees,
-     naming `1104000000`; a row stating `1,120.0` and no basis is `disagreed`, naming both.
+     naming `1104`; a row stating `1,120.0` and no basis is `disagreed`, naming both.
    - Membership: with "Zephyr Towers" in T4.3 only, marked comparable, and T4.1 unchanged, it
      disagrees, naming "Zephyr Towers" and T4.3.
    - A figure for a gap: with Elm's EBITDA stated as `500.0` in USD millions for FY 2025-12-31,
      where the file's row is a gap, it disagrees, naming the gap.
    - T4.2: with T4.2 alone stating Alder's revenue as `1,850.0` in USD millions for FY
-     2025-12-31, it disagrees, naming `1,850.0`, `1840000000` and T4.2.
+     2025-12-31, it disagrees, naming `1,850.0`, `1840` and T4.2.
    - T4.7: with "Zephyr Towers" as a T4.7 outlier for a T4.3 metric, it disagrees, naming
      "Zephyr Towers" and T4.7.
    - A peer marked as the borrower: with a T4.3 row "Zephyr Towers (borrower)", it disagrees,
@@ -1122,14 +1250,17 @@ shape check, with its expected values copied from it by hand.
       events);
     - only if S2 found the canary kept in the exchange's `.copilot-home`: after an exchange is
       torn down, that folder does not exist.
-12. **Evidence.** After a run holding the example 4 file, Evidence shows under it: provider
-    `Public peers`, the as-of date, the fetch time, and each answer's address and SHA-256. No
-    other page draws any of this.
+12. **Evidence.** After a run holding the example 4 file, Evidence shows under it, read from
+    the file by the one parser: the source "Bloomberg (desk RV book)", the `Telecoms` tab, the
+    rows' read time (2026-12-01 06:00 UTC) and that the tab was not stale, the as-of date, the
+    attribution text, and for each figure its sheet row and column header. No other page draws
+    any of this.
 
-Proof scope: no paid run. Examples use synthetic or retained data and are labelled with that
-scope. No live Yahoo answer, live SEC answer or live search is part of acceptance, except the
-owner-watched spikes S1 and S2 and one owner-watched first live fetch at PR-1's finish, before
-PR-1 merges, each recorded in `VERIFICATION.md` with its scope.
+Proof scope: no paid run. Examples use synthetic data and are labelled with that scope. No
+Bloomberg value, live SEC answer or live search is part of acceptance. Three owner-watched
+steps are recorded in `VERIFICATION.md` with their scope: the spikes S1 (on a copy of the
+maintained workbook, on the work PC) and S2, and one first write from the maintained workbook
+on the work PC at PR-1's finish, before PR-1 merges.
 
 ## Analyst-visible journeys for browser proof
 
@@ -1137,32 +1268,34 @@ Each runs in a real browser on the candidate revision, at 1440, 1280 and 1024 px
 Impeccable critique, against the examples above.
 
 1. **Start page, peer source and panel.** The new default and its label; the panel for Meridian
-   (example 1), for an unmatched name, and with no desk; the fetch action against the fake
-   connector giving example 4's counts; removing the file.
+   (example 1), for an unmatched name, with a stale tab, and with no desk; the action on the
+   synthetic book giving example 4's counts (20 figures, 16 gaps); removing the file.
 2. **Review.** The file named among the files read; the as-of and issuer refusals of example 6;
    the "no peer set" item; the search line of C7; the non-US fallback line of C6 (those two
    lines are deferred, D83).
 3. **Peer benchmark lead.** A canned run whose CP-1C handoff was written from the example 4 file:
    the peer range charts and the peer register draw the four peers, the source control on a
-   figure opens the trace drawer naming the peers file, and no Yahoo wording appears outside the
-   drawer and Evidence.
+   figure opens the trace drawer naming the peers file, and neither the source label nor a
+   tab, row or column reference appears outside the drawer and Evidence.
 4. **Evidence.** Example 12.
 5. **Credit Snapshot preview.** Example 9's peer cells on the Deliverables page.
 
 ## Rulings
 
-**New, plan step S0 (frozen before any build slice):**
-`docs/rulings/2026-12-03-desk-public-peers.md`, holding:
-- D-01 and D-02 in the owner's words, and D-03 to D-08 as the owner answers them;
-- C-01 to C-09;
-- the host, the exact address shape, the series names, the five headers and the User-Agent, as S1
-  proved them;
-- what Yahoo's terms say, read on the day, and the owner's acceptance of the risk (D-05);
-- the symbol table rows that were checked;
-- the attribution and limitation texts as constants, copied by the builders without rewording;
-- the refusal sentences as constants, with the one a fetch gives while a carry is running onto
-  the draft (DP6-01);
-- no new dependency.
+**Plan step S0, second sitting (frozen before any build slice):**
+`docs/rulings/2026-12-03-desk-public-peers.md`. Its first sitting was written for Yahoo and is
+committed on the run branch, not pushed. The second sitting rewrites it. It then holds:
+- D-01, D-02 and D88 in the owner's words, with D88's reason as the coordinator recorded it;
+  D-03, D-04, D-06 (restated), D-07 and D-08; D-05 and D-09 marked superseded by D88;
+- C-01 to C-05, C-08 and C-10 to C-13; C-06, C-07 and C-09 marked withdrawn;
+- the twelve headers, and for each the field and the formula as S1 proved them, with the unit
+  word and any measure frozen as a standing gap;
+- the labels, the Basis words, the attribution and limitation texts, the gap sentences and
+  the refusal sentences as constants, copied by the builders without rewording;
+- that nothing leaves the machine for the peer figures, and no new dependency.
+No clause about Yahoo remains in it: no terms summary, host, header or symbol table.
+
+`docs/TODO.md` gains one work-PC item at the same sitting (plan S0).
 
 **New, plan PR-0b (written after S2; deferred to the follow-on plan, D83):**
 `docs/rulings/2026-12-03-copilot-builtin-search.md`.
@@ -1176,44 +1309,61 @@ landed. It stands alone and links to nothing PR-0 adds. It holds:
 The dated note on `2026-11-29-cpdr-host-web-search-and-pdf.md` lands with it. The peer ruling
 names the search ruling in words and does not link to it.
 
-**Amended by a dated note in each, written at S0 (the last row at PR-0b, deferred, D83):**
+**Amended by a dated note in each.** The first eight notes were written at S0's first sitting
+and are rewritten at the second where the table says so (the last row at PR-0b, deferred, D83):
 
 | Ruling | What changes |
 | :--- | :--- |
-| `2026-11-13-cpdr-web-lookup.md` | "cp-dr needs to look online for peer data" no longer describes peer discovery. The Yahoo clause's three headers describe the research module's fetch only; the run-start fetch is described in the new ruling. The 2026-11-17 rule that a Yahoo page is cited with Source type `Other` and a limitation extends to the peers file. |
+| `2026-11-13-cpdr-web-lookup.md` | "cp-dr needs to look online for peer data" no longer describes peer discovery. Rewritten: the note's Yahoo clause goes; the peers file is cited as the new ruling says. |
 | `2026-11-13-appendix-and-routing-scope.md` | The scope file now cuts TDR.4 to TDR.6 for CP-DR under the new ruling. TDR.2 stays for its own gap rows, no longer for the peer pack's. |
 | `2026-11-25-layer-1-in-all-assessment-pathways.md` (lines 82 to 87, 138 to 139) | Peers come from the desk's file by default, not from CP-DR's peer pack. |
 | `2026-11-15-pathway-tiers-and-caps.md` (line 138) | The same. |
 | `2026-11-15-method-script-checks.md` (lines 266 to 270) | "CP-DR's peer pack carries no multiple" becomes history; the outside operands are the peers file's. |
-| `2026-11-26-coverage-analytics.md` ("A second source: the RV book") | Notes a third use of the desk's RV book: choosing public peers at run start. Coverage itself is unchanged. |
-| `2026-11-30-redo-review.md` (D-5, D-6, D-8; D-14) | D-5/6/8: the stored book is also read at run start for peer selection. D-14 is unchanged and says so. |
-| `2026-12-02-free-market-sources.md` (O-1, O-2, O-5, R-1) | R-1's provider table gains `Public peers` and its host. O-1, O-2 and O-5 apply to it as written. |
+| `2026-11-26-coverage-analytics.md` ("A second source: the RV book") | Rewritten: a third use of the desk's RV book, choosing public peers and reading their Bloomberg figure columns at run start. Coverage itself is unchanged. |
+| `2026-11-30-redo-review.md` (D-5, D-6, D-8; D-14) | Rewritten: the stored book is also read at run start, for peer selection and for the twelve optional figure columns, as saved. D-14 is unchanged and says so. |
+| `2026-12-02-free-market-sources.md` (O-1, O-2, O-5, R-1) | Rewritten: the note written at the first sitting (a `Public peers` provider and its host) is withdrawn. The peers file has no origin record and that ruling is not amended. |
 | `2026-11-29-cpdr-host-web-search-and-pdf.md` | Item 1: host search through Brave or Tavily is replaced by Copilot's built-in search (D-SEARCH), with the trade-offs of C7. Item 2: result addresses are recorded from session events. Item 3: the blocker still screens `fetch_page` and the SEC tools; for built-in search it becomes detection after the fact and an instruction (C-SEARCH-PRIVATE). Item 4: the gate counts built-in queries from events. |
 
-`AGENTS.md` needs no change: nothing in it names the peer pack or the search provider.
+`AGENTS.md` needs no change: nothing in it names the peer pack or the search provider, the
+book is read as an input, and no workbook is generated.
 
 ## Known limitations
 
-- Yahoo Finance is an aggregator. Its data addresses are undocumented and can change, slow or
-  refuse without notice. When they do, the figures are gaps and the analyst can name peers or give
-  figures instead.
-- A figure's date is its period end. Yahoo does not say when it was published (D-06).
-- EBITDA is Yahoo's definition, not the issuer's adjusted EBITDA. Yahoo has no FFO line.
-- Yahoo's history is short: about four fiscal years, and the latest trailing twelve months. An
-  as-of date further back has gaps.
-- Figures are in each peer's reporting currency and in single units. Nothing is converted.
+- The figures are only in the book once the desk has added the twelve columns to the
+  maintained workbook, refreshed it in Excel and saved it, and the application has read it
+  again. Until then every figure is a gap that says the column is missing.
+- The application does not know when Excel last refreshed the Bloomberg formulas (finding
+  10). It relies on each figure's own date in the book. A saved workbook whose formulas were
+  not refreshed gives older figures under their true dates, not a warning.
+- A BDP formula gives the latest figure only. A run with a past as-of date mostly gets gaps
+  (D-06). There is no history in this build.
+- A figure's date is its period end or its market date. The book does not say when it was
+  published, and Bloomberg may have restated it since.
+- The fundamentals are the latest fiscal year's (C-12), which can be up to a year old or
+  more. There is no trailing-twelve-months figure in this build.
+- EBITDA is Bloomberg's field definition, not the issuer's adjusted EBITDA. There is no FFO
+  line.
+- Figures are in each peer's own currency as Bloomberg reports its fundamentals, at the scale
+  S0 freezes. Nothing is converted.
+- Bloomberg data is for internal desk use under the desk's Bloomberg licence. The file says
+  so and is not for redistribution outside the run. The build adds that line and no control:
+  the file is a run source, so a module's model provider receives it as it receives every
+  source, and Peer benchmark's handoff carries its figures into the issuer library.
+- A file written by hand in the layout, under the reserved name, is read as the peers file
+  (C-11).
 - Private peers are excluded. An issuer whose group has no public company gets no desk peers.
 - The peer list is only as good as the RV book's grouping, its Public/Private column and its
-  Bloomberg column. A stale tab is used as it stands, with its own read time and stale mark shown.
-  An issuer whose rows are on more than one tab gets no desk peers.
+  Bloomberg column. A stale tab is used for the list as it stands, with its own read time and
+  stale mark shown, and its figures are withheld (C-13). An issuer whose rows are on more than
+  one tab gets no desk peers.
+- A ticker Bloomberg does not know gives a peer with nine gaps, not a peer left out.
 - The issuer is found by exact name, Company or admin alias. A new issuer the book spells
   differently needs an alias first.
-- The symbol table covers the listed exchange codes only.
-- The fetch exists only in the live application.
+- The action exists only in the live application.
 - With built-in search, queries cannot be blocked before they leave, results are undated, and
   availability depends on a policy the application does not control. (This applies once the
   follow-on plan lands; D83.)
-- Until the follow-on plan lands (D83), a figure Yahoo does not have stays a gap for every
+- Until the follow-on plan lands (D83), a figure the book does not hold stays a gap for every
   peer, US or not, and Research's search is the one it has today.
 - No paid run proves that Peer benchmark uses the file well. That needs a new run, a separate
   explicit action by an analyst.
@@ -1221,13 +1371,38 @@ names the search ruling in words and does not link to it.
 
 ## Not verified
 
-- That Yahoo's fundamentals time-series address answers the plain five-header request from the run
-  machine, its series names, its answer shape, how it answers an unknown symbol, and how many
-  series one request may carry. All are S1's to prove; every Yahoo detail above is proposed.
-- Yahoo's terms of use. Not read for this revision.
-- The symbol table, written from general knowledge.
-- The Public/Private values and the exchange codes in the owner's RV book, and whether a Borrower
-  Name's rows always share one Bloomberg ticker and one Sub-Group.
+- Revision 8: every Bloomberg field mnemonic, every formula, the `FUND_PER=Y` override, the
+  currency override on the two market fields, the field that dates a market capitalisation,
+  the scale and currency each field answers in, and the error texts Bloomberg writes. All are
+  written from general knowledge. No Bloomberg documentation was read and none is available
+  to this session. S1 proves them on the work PC or they stay unproven.
+- Revision 8: that `method_scripts.scale_of` reads the words `millions` and `thousands`
+  (revision 7 said only that it reads `units`), and which source type Peer benchmark's
+  registers allow for a Bloomberg figure. Neither file was read for this revision; S0 reads
+  both before it freezes the unit word and the source type.
+- Revision 8: that the approval digest covers each document's bytes, the issuer and the as-of
+  date, so that a peers file added or changed after the review, or a change of issuer or date,
+  fails at Submit. `submissions.py` was not read for this revision. P3 reads it first (plan).
+- Revision 8: that a pinned source whose bytes changed is already refused at launch and at
+  resume, and that a carry copies a draft's documents so a carried peers file meets the
+  review's as-of check. Not read.
+- Revision 8: that adding optional cells to the stored rows changes nothing for Coverage,
+  Market settings, the OpenFIGI check or any test that pins a row's keys. `rv_book.py` and
+  `react_frontend/market.py` were read at the base, not run; their other readers were not read.
+- Revision 8: how the reader's existing tests build a workbook with cached formula values,
+  and whether a date a BDP formula returns is saved as a date-formatted number or as text.
+- Revision 8: the code lines cited in findings 1, 2, 8 and 10 were read at the run branch's
+  head, which holds only document commits on the base; nothing was run.
+- Revision 8: whether the desk's Bloomberg licence allows the figures to be sent to a model
+  provider inside a run, or to appear in a deliverable that leaves the desk. That is the
+  owner's and the desk's question, not established here.
+- Revision 8: D88 and PL-9 reached the drafting agent through the coordinator's brief, not
+  from the owner directly; so did the wording of Yahoo's terms in D88's reason.
+- Revision 8: no prior-art search was made for this revision. The change is inside the
+  existing reader and run-start code; revision 7's search was for a Yahoo reader and a symbol
+  table, both now unused.
+- The Public/Private values in the owner's RV book, and whether a Borrower Name's rows always
+  share one Bloomberg ticker and one Sub-Group. S1 counts them.
 - Whether the Copilot SDK (pinned at 1.0.28, not installed in this session) accepts a built-in
   tool name beside `custom:*`, what that name is, whether the built-in search raises a permission
   request, whether session events carry its query and result addresses, whether the SDK can report
@@ -1236,38 +1411,16 @@ names the search ruling in words and does not link to it.
   custom tool call and how many model requests it causes, whether an `on_pre_tool_use` hook can
   deny a built-in search before it is sent and what the continuation costs, whether the runtime
   keeps a query in `.copilot-home` or anywhere else, and whether the web-search policy
-  applies to SDK sessions. All are S2's to prove. The coordinator's two facts about the adapter
-  were checked in
-  the code; the rest were not.
+  applies to SDK sessions. All are S2's to prove.
 - The owner's quotes. They reached the drafting agent through the coordinator's brief and
   messages, not from the owner directly.
-- Whether the free-market-sources plan's `--origins` step is in flight on another branch.
 - That a retained SEC company-concept answer's page text can be quoted verbatim by the existing
-  row check (example 10 tests it).
+  row check (example 10 tests it; deferred).
 - That nothing re-runs the method checks on an older run's stored handoffs.
-- That `inbox/runs.py` `command` is the only place the launch argv is built.
-- Revision 5: each finding's cited code was read at the base, not run. Not read: whether an
-  existing test pins an approval digest value; how a quote on an investor-relations page can
-  show which company it is about (example 10 tests the SEC fact only).
-- Revision 6: each finding's cited code was read at the base, not run. Not read: that
-  `public_origin.dumps` gives the same bytes for one record in the draft, in the run and in a
-  resume's copy; whether an existing test pins a resume digest or a request fingerprint;
-  that a record left in the draft after its file was removed never blocks a new fetch (such a
-  record is not held, by `file_held`); how the review can know the search
-  state at Submit without a model request (S2 item 5); how a quote on an investor-relations
-  page shows a period's start; whether a real SEC company-concept answer holds two facts with
-  one end date and two starts for the measure F0c records.
-- Revision 7: DP6-01's cited code was read at the base, not run (`submissions.py` `_place`,
-  `add_file` and `carry`; `public_sources.py` `record`, `carrying` and `carry_records`;
-  `service.py` `_upload` and `_carry`). Not read: every place the upload lock and the records
-  lock are taken, so that no path takes them in the other order; whether sealing a draft can
-  fall inside the publication; whether a key can hold a fetch in flight without a change to
-  the connector's wiring. DP6-02 to DP6-07 were not checked against the code.
-- Revision 7: D83 and D82 reached the drafting agent through the coordinator's brief, not from
-  the owner directly.
+- Revisions 5 to 7: what those revisions listed as not read about the origin record, the
+  fingerprint, the two locks and a fetch in flight no longer applies (C-11). Their notes on
+  C6 and C7 stand for the follow-on plan: DP6-02 to DP6-07 were not checked against the code;
+  how a quote on an investor-relations page shows which company and which period start it is
+  about; whether a real SEC company-concept answer holds two facts with one end date and two
+  starts.
 - Which tests that read the start form's template depend on its `cp_dr_public` value.
-- The prior-art search (coordinator, 2026-12-03, `.superpowers/sdd/desk-peers/prior-art.md`)
-  found `yfinance` (Apache-2.0) and `yahoofinancials` (MIT), taken as data only (series names
-  and an address shape for S1 to confirm; no code copied, no package added), and no symbol
-  table. An empty search does not prove none exists, and the two libraries' current behaviour
-  against Yahoo's address was not checked.
