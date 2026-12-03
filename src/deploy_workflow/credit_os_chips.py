@@ -34,8 +34,6 @@ NUMBERS = (
 )
 ITEM = re.compile(r"(\d+)(?:\s*[-–]\s*(\d+))?")
 MAX_PAGE_DIGITS = 9  # a longer number is no page (and int() refuses thousands of digits)
-# A capitalised word and a comma right before a bare page: a source key the inventory does not hold.
-UNKNOWN_KEY = re.compile(r"\b[A-Z]\w*\s*,\s*$")
 # A web source of the research module is keyed ``web-`` and hex digits; no inventory lists it.
 WEB_KEY = r"web-[0-9a-f]{6,}"
 SOURCE_ID_HEADERS = ("source_id", "source id", "source key")
@@ -344,6 +342,23 @@ def basis_locators(
     return result
 
 
+def _after_unknown_key(text: str, end: int) -> bool:
+    """A capitalised word and a comma right before ``end``: a source key the inventory does not
+    hold. The linear form of ``\\b[A-Z]\\w*\\s*,\\s*$`` searched in ``text[:end]``."""
+    j = end
+    while j and text[j - 1].isspace():
+        j -= 1
+    if not j or text[j - 1] != ",":
+        return False
+    j -= 1
+    while j and text[j - 1].isspace():
+        j -= 1
+    i = j
+    while i and (text[i - 1].isalnum() or text[i - 1] == "_"):
+        i -= 1
+    return i < j and "A" <= text[i] <= "Z"
+
+
 def scan(
     text: str,
     index: KeyIndex | None = None,
@@ -376,7 +391,7 @@ def scan(
         last_key = written or last_key
         previous = m.end()
         # A bare page after an unknown capitalised key ("X, page:3") is a gap, not the last key's.
-        stray = written is None and UNKNOWN_KEY.search(text, 0, begin)
+        stray = written is None and _after_unknown_key(text, begin)
         key = written or (None if stray else last_key or row_key)
         found.extend((begin, loc) for loc in page_locators(m, key))
     if (at := text.find(NOT_SUPPLIED)) >= 0:
