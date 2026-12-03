@@ -165,3 +165,57 @@ Regress on `efe49bf47`:
 Size: 61 changed lines (limit 800) outside RUN and lock files.
 
 Evidence gaps: no measurement on a real issuer library or a long-lived server process (tracked fixtures only); Chrome DevTools MCP harness not available in this session; production workloads named in CONTRACT section 5 outside OWNED were not in scope.
+
+## Final tree (`ca72937bd`; product source `efe49bf47`)
+
+| Command | Exit | Result |
+|---|---|---|
+| own tests + `tests/test_sweep_p10_*.py` | 0 | 386 passed, 8 deselected |
+| importer batch 1 | 0 | 930 passed, 2 skipped |
+| importer batch 2 | 1 | 2 failed (B-1, B-2 platform-only), 322 passed |
+| `uv run python tools/quality_gate.py --checks code --base 930f567` | 0 | 0 findings, 17 files, 930 lines in scope |
+| `uv run python tools/quality_gate.py --checks imports --base 930f567` | 0 | 0 findings |
+| `uv run python tools/quality_gate.py --checks security --base 930f567` | 0 | 0 findings |
+| `uv run pytest -q -p no:cacheprovider tests/test_repo_rules.py` | 0 | 33 passed |
+| fast suite shard 0/6 (`-m "not live and not browser and not slow"`, `tests proof/test_launcher.py`, known-failures deselected) | 0 | 2621 passed, 1 skipped |
+| shard 1/6 | 1 | 1 failed (B-2), 2692 passed, 4 skipped |
+| shard 2/6 | 1 | 1 failed (B-3), 2710 passed, 3 skipped |
+| shard 3/6 | 0 | 2622 passed, 2 skipped |
+| shard 4/6 | 1 | 1 failed (B-1), 2631 passed, 4 skipped |
+| shard 5/6 | 1 | 1 failed (B-4), 2777 passed |
+| `bash tools/gitleaks_tracked.sh` | 127 | not available: `gitleaks` is not installed in this container |
+| `git diff 930f567...HEAD -- docs/reuse .importlinter tests/known-failures.txt pyproject.toml uv.lock web/package-lock.json` | - | empty (0 lines) |
+
+The four fast-suite failures are all platform-only and fail identically at base: B-1 and B-2 (`tests/test_update_library.py`, the container runs as uid 0, so chmod does not stop removal) and B-3 and B-4 (`tests/test_http_base.py` IPv6 tests, `OSError: [Errno 97] Address family not supported by protocol`; reproduced on a base `930f567` worktree). None is in `tests/known-failures.txt`, so the weekly suite on GitHub Actions is the authority for them.
+
+## Summary
+
+| Kind | Stop state | Valid (owned) | New per round | Fixed | Open owned | Decisions | Cross-section | PR size | Agent runs |
+|---|---|---|---|---|---|---|---|---|---|
+| quality | Blocked (round cap) | 25 | 12, 9, 6, 4 | 10 (all Medium) | 15 Low/Info | 4 | 2 | 528 | 34 |
+| refactoring | Blocked (round cap) | 19 | 10, 6, 7, 2 | 1 (the Medium) | 18 Low/Info | 6 | 3 | 136 | 22 |
+| optimization | Clean | 1 | 1, confirm 0 | 1 | 0 | 0 | 0 | 61 | 13 |
+
+Total agent runs: 69 (plus this controller). No High finding in any kind. Every fixed row has a failing-first test in `tests/test_sweep_p10_*.py` (or, for optimization, a deterministic guard) and passed its reviews; R-05 needed two fix rounds, every other fix one.
+
+Ledger lines (all kinds):
+```
+Q-01 agent=mx-feature fix-rounds=1 gates-first-pass=n
+Q-05 agent=mx-feature fix-rounds=1 gates-first-pass=y
+Q-06 agent=mx-feature fix-rounds=1 gates-first-pass=y
+Q-07 agent=mx-feature fix-rounds=1 gates-first-pass=y
+Q-08 agent=mx-feature fix-rounds=1 gates-first-pass=n
+Q-10 agent=mx-feature fix-rounds=1 gates-first-pass=y
+Q-22 agent=mx-feature fix-rounds=1 gates-first-pass=n
+Q-24 agent=mx-feature fix-rounds=1 gates-first-pass=n
+Q-25 agent=mx-feature fix-rounds=1 gates-first-pass=y
+Q-30 agent=mx-feature fix-rounds=1 gates-first-pass=n
+R-05 agent=mx-feature fix-rounds=2 gates-first-pass=y
+O-02 agent=mx-feature fix-rounds=1 gates-first-pass=y
+```
+
+PRs: the coordinator builds one PR per kind from the `fix(P10): <row id> <title>` commits on `claude/swarm-p10`. Quality: Q-30 `82b8e0dde`, Q-22 `0eba45b8f`, Q-08 `bae92f607`, Q-06 `19ec2d4c5`, Q-07 `a7867e835`, Q-01 `e809c7501`, Q-10 `ce8fe99cb`, Q-24 `096d5416d`, Q-05 `6c0d4f3c3`, Q-25 `f31605974` (body `pr-body-quality.md`). Refactoring: R-05 `b1822fc25`, `fc1a4ddcf` (body `pr-body-refactoring.md`). Optimization: O-02 `efe49bf47` (body `pr-body-optimization.md`). The kinds touch disjoint lines except that R-05 sits in `cashflow.py` next to Q-30's `TABLE_NUMBER` (line 169 vs 171), so the refactoring PR must land after, or on top of, the quality PR.
+
+Plain summary: the section's library store, cash flow reader, evidence readers, transport and earnings delta now refuse or name malformed inputs they used to misread (overflowing JSON numbers, malformed thousands and carrying figures, minus-signed negatives, deep JSON, FIFO and linked run folders, a model directory inside the run store), with tests pinning each case and the earnings delta arithmetic. Repeated table cell text is shared, cutting the parsed-handoff memory by about a fifth to a third. Eighteen refactoring rows and fifteen quality rows (all Low/Info) stay open because both kinds hit the four-round cap, and ten owner decisions and five cross-section findings are listed in the kind sections above.
+
+Not verified: no real-browser or Impeccable check of the visible changes (Q-25 Modules charts, Q-30 Forecast history cells, R-05 senior secured multiple) — completion of those analyst-visible changes stays pending a browser run; slow, live and browser test markers were not run, nor the genuine CP-1 fixture (over 300 s per run), so the `_verify*` receipt refusals rest on fast tests and validator mutation runs; gitleaks was not available; confidence-review, rewrite-tournament, `/sweep refactoring discover changed-update`, the pre-merge `mx-architect` review and `/code-review` and `/security-review` on the PRs are coordinator steps not run in this section session; the GitHub reuse search does not apply (bug fixes only); memory and latency were measured on tracked fixtures only, not a real issuer library or a long-lived server; Windows junction behaviour was not testable on Linux.
