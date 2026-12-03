@@ -19,9 +19,10 @@ the comment on its level cell.
 
 A figure is stored as a number only when `credit_snapshot.figure` says so (the plain-decimal rule),
 with the number format it returns, so the cell shows the handoff's digits; everything else is text.
-Analyst cells are blank, pale yellow, and the only cells filled yellow: no conditional format uses
-yellow. A formula cell holds no cached value (openpyxl stores none), so a program that does not
-calculate shows it empty; the plain values the app computed (Credit Score, medians) stay beside.
+Analyst cells are blank, with a dotted blue bottom border and no fill; nothing on any sheet is
+filled or conditionally formatted yellow. A formula cell holds no cached value (openpyxl stores
+none), so a program that does not calculate shows it empty; the plain values the app computed
+(Credit Score, medians) stay beside.
 The function is pure in the sense that cell values, styles and `Sources` rows are a function of the
 snapshot; the zip and document timestamps are not promised identical.
 
@@ -46,6 +47,7 @@ from typing import Any
 from deploy_vii.period_order import PeriodClass, parse_period
 from deploy_workflow import credit_snapshot as snap
 from deploy_workflow import credit_snapshot_formulas as fx
+from deploy_workflow import credit_snapshot_template as tpl
 from deploy_workflow.cp2_scorecard import level_text
 from deploy_workflow.credit_os import cashflow as _cashflow
 from deploy_workflow.credit_os_catalogue import period_order
@@ -73,10 +75,11 @@ SOURCES_HEADER = (
 SOURCES_WIDTHS = (10, 8, 20, 26, 32, 24, 9, 24, 6, 70, 22, 30, 12)
 TEXT_COLUMN = SOURCES_HEADER.index("Handoff text") + 1
 
-# The app's blue accent and neutrals (DESIGN.md). Yellow is the analyst fill and nothing else.
+# The app's blue accent and neutrals (DESIGN.md). An analyst cell has no fill: a dotted blue bottom
+# border marks it.
 INK, QUIET, GAP_INK = "0A0A0A", "6B6B74", "52525B"
-BLUE, BLUE_DARK, BLUE_TINT, HAIRLINE, GAP_EDGE = "1D4ED8", "1E3A8A", "EFF6FF", "D4D4D8", "8E8E96"
-ANALYST_FILL = "FFF2CC"
+BLUE, BLUE_DARK, BLUE_TINT, HAIRLINE, GAP_EDGE = "1D4ED8", "1E3A8A", "EFF6FF", "E4E4E7", "8E8E96"
+MARKET_INK = "1E40AF"
 HEAT = ("BFDBFE", "F4F4F5", "FDBA74")  # level 1 (strongest), 3, 5 (weakest): blue, neutral, orange
 
 TITLE_ROWS = 2
@@ -135,7 +138,7 @@ LAYOUTS = (
         17,
         10.0,
         "Credit Snapshot",
-        "Yellow cells are for the analyst. Every cell is listed on the Sources sheet.",
+        "Dotted cells are for the analyst. Every cell is listed on the Sources sheet.",
         (
             ((HEADER_BLOCK, 5), ("Corporate ratings", 6), ("Equity value", 6)),
             ((fx.KEY_FIGURES, 7), (fx.RECOMMENDATION, 10)),
@@ -179,7 +182,7 @@ LAYOUTS = (
         12,
         14.0,
         "Inputs",
-        "Yellow cells are for the analyst. Values the app computed are shown for reference.",
+        "Dotted cells are for the analyst. Values the app computed are shown for reference.",
         (
             (("Credit Score", 3), (fx.CREDIT_SCORE, 3), (CONFIRMATION, 3), (REFERENCE_UNIT, 3)),
             ((INSTRUMENTS, 12),),
@@ -223,7 +226,7 @@ class _Look:
 
 
 def _font(color: str = INK, *, bold: bool = False, italic: bool = False, size: int = 9) -> Any:
-    return _styles.Font(name="Calibri", size=size, bold=bold, italic=italic, color=color)
+    return _styles.Font(name="Arial", size=size, bold=bold, italic=italic, color=color)
 
 
 def _fill(color: str | None) -> Any:
@@ -235,24 +238,41 @@ def _box(style: str, color: str) -> Any:
     return _styles.Border(left=side, right=side, top=side, bottom=side)
 
 
+def _rule(style: str, color: str) -> Any:
+    """A border with only a bottom side."""
+    return _styles.Border(bottom=_styles.Side(style=style, color=color))
+
+
+def _analyst_box() -> Any:
+    """Hairline on three sides and a dotted accent line below: no fill marks an analyst cell."""
+    side = _styles.Side(style="thin", color=HAIRLINE)
+    dotted = _styles.Side(style="dotted", color=BLUE)
+    return _styles.Border(left=side, right=side, top=side, bottom=dotted)
+
+
 _BOX, _GAP_BOX = _box("thin", HAIRLINE), _box("dashed", GAP_EDGE)
+_ANALYST_BOX = _analyst_box()
 _LOOKS = {
-    "banner": _Look(_font("FFFFFF", bold=True, size=14), _fill(BLUE), _BOX),
+    "banner": _Look(_font(bold=True, size=14), _fill(None), _rule("medium", BLUE)),
     "note": _Look(_font(QUIET, italic=True), _fill(None), _styles.Border()),
-    "title": _Look(_font("FFFFFF", bold=True, size=10), _fill(BLUE), _BOX),
-    "header": _Look(_font(BLUE_DARK, bold=True), _fill(BLUE_TINT), _BOX),
-    "blank": _Look(_font(), _fill(BLUE_TINT), _BOX),
+    "title": _Look(_font(bold=True), _fill(None), _rule("thin", INK)),
+    "header": _Look(_font(QUIET, bold=True), _fill(None), _rule("thin", HAIRLINE)),
+    "blank": _Look(_font(), _fill(None), _rule("thin", HAIRLINE)),
     LABEL: _Look(_font(QUIET), _fill(None), _BOX),
     snap.COPIED: _Look(_font(), _fill(None), _BOX),
     snap.ENTERED: _Look(_font(), _fill(None), _BOX),
     snap.COMPUTED: _Look(_font(BLUE_DARK), _fill(None), _BOX),
     snap.GAP: _Look(_font(GAP_INK, italic=True), _fill(None), _GAP_BOX),
-    snap.ANALYST: _Look(_font(), _fill(ANALYST_FILL), _BOX),
+    snap.ANALYST: _Look(_font(), _fill(None), _ANALYST_BOX),
+    "market": _Look(_font(MARKET_INK), _fill(None), _ANALYST_BOX),
+    "placeholder": _Look(_font(GAP_EDGE, italic=True), _fill(None), _ANALYST_BOX),
     FORMULA: _Look(_font(BLUE_DARK, bold=True), _fill(None), _BOX),
     RULE: _Look(_font(), _fill(None), _BOX),
 }
 # The colour of a recommendation chip by the name it shows, strongest overweight first: blue for
 # overweight, neutral for market weight, orange for underweight; none of them yellow.
+# The columns a terminal fills (CS-R11): an analyst cell with the `market` look, left empty.
+MARKET_COLUMNS = frozenset({"Facility rating", "Bid", "Ask", "Mid", "1M move", "YTD move", "3Y DM"})
 CHIP_COLOURS = ("93C5FD", "DBEAFE", "F4F4F5", "FED7AA", "FDBA74")
 _LEFT = _styles.Alignment(horizontal="left", vertical="top", wrap_text=True)
 _RIGHT = _styles.Alignment(horizontal="right", vertical="top", wrap_text=True)
@@ -303,7 +323,11 @@ def _lines(text: str, chars: float) -> int:
 def _cell_value(spec: _Put, figure: snap.Figure | None) -> int | float | str | None:
     if figure is not None:
         return figure.value
-    if spec.kind in (snap.ANALYST, FORMULA):
+    if spec.kind == snap.ANALYST:
+        if spec.look == "placeholder":
+            return tpl.PLACEHOLDERS.get((spec.block, spec.column))
+        return None
+    if spec.kind == FORMULA:
         return None
     item = spec.item
     if (
@@ -552,7 +576,13 @@ def _is_gap_line(cells: Sequence[snap.SnapshotCell]) -> bool:
 
 
 def _as_put(cell: snap.SnapshotCell) -> _Put:
-    return _Put(cell.block, cell.row, cell.column, cell.kind, cell.text, cell.kind, cell)
+    look = cell.kind
+    if cell.kind == snap.ANALYST:
+        if cell.column in MARKET_COLUMNS:
+            look = "market"
+        elif (cell.block, cell.column) in tpl.PLACEHOLDERS:
+            look = "placeholder"
+    return _Put(cell.block, cell.row, cell.column, cell.kind, cell.text, look, cell)
 
 
 @dataclass(frozen=True)
