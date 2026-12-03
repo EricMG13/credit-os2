@@ -565,11 +565,17 @@ class RecordedSize:
             raise ValueError(f"Not a downside size comparator: {self.comparator}")
 
 
-def _without_cf(text: str, join: str) -> str:
-    """``text`` normalised; each invisible character (a non-space ``is_blank`` treats as
-    blank) is replaced by ``join`` (the predicate runs once per distinct character)."""
-    table = {ord(c): join for c in set(text) if not c.isspace() and is_blank(c)}
-    return normalise(text.translate(table))
+def _invisible(text: str) -> list[int]:
+    """The code point of each distinct invisible character in ``text`` (a non-space ``is_blank``
+    treats as blank); the predicate runs once per distinct character."""
+    return [ord(c) for c in set(text) if not c.isspace() and is_blank(c)]
+
+
+def _without_cf(text: str, join: str, invisible: Sequence[int] | None = None) -> str:
+    """``text`` normalised; each invisible character (``invisible``, else ``_invisible(text)``)
+    is replaced by ``join``."""
+    found = _invisible(text) if invisible is None else invisible
+    return normalise(text.translate(dict.fromkeys(found, join)))
 
 
 def breached(size: RecordedSize | None, value: Decimal | None) -> bool | None:
@@ -656,8 +662,10 @@ class _Checker:
     def _text(self, path: str, text: str) -> None:
         """Analyst text: non-empty, digit-free, no reference syntax, no prohibited conclusion."""
         hit = _PROHIBITED.search(text)  # raw keeps the lookbehind a stripped character could defeat
-        for join in ("", " "):  # invisible inside a word: dropped; between words: a space
-            hit = hit or _PROHIBITED.search(_without_cf(text, join))
+        invisible = [] if hit else _invisible(text)
+        # invisible inside a word: dropped; between words: a space (none: one reading, the same)
+        for join in ("", " ") if invisible else ("",):
+            hit = hit or _PROHIBITED.search(_without_cf(text, join, invisible))
         if is_blank(text):  # round 12 B10: whitespace and invisible characters
             self.found.append(f"{path}: text is empty")
         elif text.strip().lower() in _FORBIDDEN_TEXT:  # the renderer's own null spellings
