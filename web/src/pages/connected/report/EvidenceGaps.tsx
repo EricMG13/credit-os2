@@ -255,11 +255,12 @@ function GapLedger({
 function ModuleLimitations({ run, entries, module, view }: GapProps) {
   // The reader's `limitation` rows, and nothing read from a Limitations section here (§1.9.9).
   // With the run's view, the rows are the run's, the ones Overview's "N limitations" counts
-  // (selected handoffs, blocked modules skipped, CP-8 dropped). The app always gives the view;
-  // without one (callers that give no run selection) each entry's own passage is read instead.
+  // (selected handoffs, blocked modules skipped, CP-8 dropped). The app always gives the view and
+  // a run with its module table; without them (callers that give no run selection) each entry's
+  // own passage is read instead.
   const rows = readGaps(
     entries,
-    view
+    view && run.modules
       ? { module, limitations: { view, run } }
       : { module, ownLimitations: { pathway: run.pathway } },
   ).filter((row) => row.kind === "limitation" && row.entry !== null);
