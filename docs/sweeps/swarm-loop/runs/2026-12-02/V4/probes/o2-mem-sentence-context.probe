@@ -1,0 +1,23 @@
+"""Memory: tracemalloc peak/retained and _sentence_ends call count of sentence_context on a long span with a repeated quote. Deterministic; loops small."""
+import sys, tracemalloc, gc
+from deploy_vii import cp4_legal as c
+from deploy_vii.business_context import Quote
+from deploy_vii.contracts import Source, Span
+sent = "The Borrower shall maintain leverage not exceeding 4.50x at each test date. "
+filler = "Management notes that trading was in line with the prior period. " * 40
+text = (sent + filler) * 12   # ~ 30 KB, 12 occurrences
+src = Source(source_id="s1", name="x", status="ready", sha256="a"*64, spans=(Span(locator="p1", text=text),))
+q = Quote(source_id="s1", locator="p1", quote="not exceeding 4.50x")
+calls = [0]; o = c._sentence_ends
+def w(*a, **k): calls[0] += 1; return o(*a, **k)
+c._sentence_ends = w
+res = []
+for _ in range(2):
+    calls[0] = 0; gc.collect(); tracemalloc.start(25); tracemalloc.reset_peak()
+    out = c.sentence_context(q, [src])
+    cur, peak = tracemalloc.get_traced_memory()
+    snap = tracemalloc.take_snapshot(); tracemalloc.stop()
+    res.append((len(text), len(out), calls[0], cur, peak))
+    print(res[-1])
+for s in snap.statistics("lineno")[:6]: print(s)
+sys.exit(1 if res[0][2] > 2 else 0)
