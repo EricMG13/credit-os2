@@ -4,6 +4,23 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-03 — Design grill end batch E6, E8, E9: docs pass, two test-timing fixes (`1c2e511a5`)
+
+`design/base` `c5396e305` → `1c2e511a5`, six commits. E6 (docs, `01`, `02`, `03` and the redo spec; drafted by mx-architect, applied by
+mx-feature because the architect had no Edit tool): C-R13's "proposed" markers outside §1.9 removed and the built values recorded (O-19
+closed), a table of 55 built colour tokens in three themes checked row by row against `theme.css`, S2-Q1's Net leverage tile, C-S3-6's §5 row;
+D-1b, C-R14, C-R15, C-R17, C-R18 confirmed; E6c fixed the review's three text Lows. Owner items left as written: cp4's amber connector role,
+Overview's "Undrawn facilities" tile, §1.7.2's zero-change arrow, the `DESIGN.md` direction rows. E8: `FilterChips.test.tsx` waits for the
+dialog to close after Escape (three tests; was a click before the modal unmounted, and two fixed 50 ms sleeps): 25/30 → 30/30 alone. E9 (D27):
+Coverage K4-12 split into one test per card state, every check kept (structure-only key amendment), after CI 47001645895 timed it out twice
+in web shard 2 (5,418 and 5,683 ms; E4's split put `ConnectedApp.options` and `.leaving` in that shard, test time 417 s → 658 s); not
+reproduced locally (1.07 s under load). Gates on `1c2e511a5`: repo rules 0; quality gate `--base c5396e305` 0; gitleaks 0; `tsc` 0; eslint and
+prettier on the two test files 0; Coverage vitest (58 files, 871 tests) 0 three times; unused, duplication, Fallow 0. Reviews: E6 and E8
+mx-feature PASS (Lows fixed in E6c); E9 mx-feature PASS (Info: the per-card tests no longer check one card while another's Detailed state shows).
+
+- E6: agent=mx-architect then mx-feature fix-rounds=0 gates-first-pass=n/a. E8: agent=mx-feature fix-rounds=0 gates-first-pass=n. E9: agent=mx-feature fix-rounds=0 gates-first-pass=y.
+- Not verified: that E9 clears shard 2 (CI until written); docs not rendered.
+
 ## 2026-12-03 — Design grill end batch E1 to E7: the open Lows, the ConnectedApp test split, the synthetic-run driver (`91947a667`)
 
 `design/base` `2f7c42813` → `91947a667`, 31 commits replayed from `design/ei-e1`, `-e2`, `-e3a`, `-e3b`, `-e5`, `-e4` and `-e7` (agents in
@@ -29,7 +46,8 @@ mx-feature PASS; E7 mx-feature PASS.
 
 - E1: agent=mx-feature fix-rounds=0 gates-first-pass=y. E2: agent=mx-feature fix-rounds=1 gates-first-pass=n. E3a: agent=mx-feature fix-rounds=0 gates-first-pass=n. E3b: agent=mx-feature fix-rounds=0 gates-first-pass=y. E4: agent=mx-feature fix-rounds=0 gates-first-pass=n. E5: agent=mx-scaffold fix-rounds=0 gates-first-pass=n. E7: agent=mx-scaffold fix-rounds=0 gates-first-pass=n (the pre-existing flake below).
 - Pre-existing flake: `coverage/FilterChips.test.tsx` "S6-C9a: a saved spread range keeps its bounds read-only" (two "Dismiss" popovers open, "Remove filter 3Y spread" not found): 10/12 alone at `2f7c42813`, 12/12 at `91947a667`; fixed separately.
-- Not verified: the cause of the CI `ConnectedApp` timeouts; E1's row in dark and dim; the end-of-run reviews; CI until written.
+- Not verified: the cause of the CI `ConnectedApp` timeouts; E1's row in dark and dim; the end-of-run reviews.
+- CI: run 47001645895 on `c5396e305`, 14 of 16 jobs success; web shard 2 failed twice on K4-12 (E9 above).
 
 ## 2026-12-02 — Design grill L-S6c2: the RV book on Coverage, sector levels in screens (`387278202`)
 
@@ -920,31 +938,3 @@ unedited since their commits. CI dispatched on `design/base`. Landed ahead of L-
 - S5-T2 `useRowWindow`: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet/unverified effort=medium/unverified wall=8m cost=subscription.
 - S5-T3 columns and parts: agent=mx-feature fix-rounds=0 gates-first-pass=n model=sonnet/Sonnet 5.5 effort=medium/unverified wall=11m cost=subscription.
 - Not verified: browser behaviour (36 px rows, real scrolling; S5 Phase B); confidence-review, rewrite-tournament, sweep and Impeccable (run on `design/base` at the end); one Low open (run ids with spaces), fixed in `3c38ffd0c`, not yet landed.
-
-## 2026-12-01 — Design grill S0 ledger (docs on `design/base`, before S1–S7)
-
-Docs only on `design/base` (`fa18b0081`, `e025093e0`, this commit); landing log
-`docs/superpowers/design-grill/landings.md`. Requested `mx-architect` Fable 5.2 high, observed
-unverified; cost: subscription. Gate: `tests/test_repo_rules.py` exit 0 each round.
-
-- S0-T1 documents copied, plan records, `VERIFICATION.md` trim: agent=mx-architect fix-rounds=0 gates-first-pass=y (a first `mx-scaffold` attempt was stopped when the owner routed docs to Fable).
-- S0-T2 spec revision 2: agent=mx-architect fix-rounds=0 gates-first-pass=y.
-- S0-T3a spec contracts §1.9.8–§1.9.9 and rulings: agent=mx-architect fix-rounds=1 gates-first-pass=y.
-- S0-T3b plan and briefs after `/advisor` (`mx-advisor` Opus 5.5 high: 4 High, 7 Medium, 5 Low, all ruled): agent=mx-architect fix-rounds=1 gates-first-pass=y.
-- S0-T4 batched `mx-feature` docs review (0 High, 3 Medium, 9 Low) fixed: agent=mx-architect fix-rounds=1 gates-first-pass=y.
-- `AGENTS.md` delivery exception: Coverage's market-file clause replaced by the RV book, BICS mapping and OpenFIGI wording the owner approved (2026-12-01), other permissions kept; applied by the lead coordinator.
-- Not verified: Markdown rendering; spec contracts against code; cloud `/goal`; 21st.dev from the cloud (refused by the container's network policy, S1).
-## 2026-12-02 — PR manager follow-ups: no `--auto` merges; #327 closed (`claude/pr-manager-no-auto`)
-
-- Scope: one bullet each in `.agents/skills/pr-manager/SKILL.md` and the PR-manager ruling (merge only after every check passes; never `gh pr merge --auto`, which merged #330 at once because the repo has `allow_auto_merge: false` and no required checks), one phrase in `test_pr_manager_role_is_wired`. #327 closed as a duplicate of merged #326. #330's CI finished after its merge: all checks passed except the connected-application build, still running when last read.
-- Ledger: `agent=mx-scaffold fix-rounds=0 gates-first-pass=y`. Review: one `mx-feature` PASS (`0H/0M/3L`, parked); coordinator D12 took the docs/config review path. Gates: `tests/test_repo_rules.py` 33 passed; quality gate 0 findings.
-- Not verified: `--auto` behaviour re-run (inferred from settings and the #330 incident).
-
-## 2026-12-02 — PR manager role, cross-client (`claude/pr-manager-agent-1d0531`)
-
-- Scope: ruling `docs/rulings/2026-12-02-pr-manager.md` (owner D5–D8, D10; coordinator D9), skill `.agents/skills/pr-manager/SKILL.md`, command `.claude/commands/pr-manager.md`, 5-line `AGENTS.md` section (199/200 lines), `test_pr_manager_role_is_wired`. No runtime code.
-- Plan: `mx-architect` ruling and plan; `mx-advisor` 3H/5M/5L, all ruled; scoped re-check 2M fixed. Clean-env pre-flight: `env -i PATH HOME TMPDIR` repo-rules 32 passed, `tsc --version` 0.
-- Ledger: Task 1 `agent=mx-scaffold fix-rounds=0 gates-first-pass=n/a` (test red by design until Task 3; ruff 0); Task 2 `agent=mx-feature fix-rounds=3 gates-first-pass=n` (`mx-precise` 1M one-coordinator line → probe 0); Task 3 `agent=mx-scaffold fix-rounds=0 gates-first-pass=y`; Task 4 `agent=mx-scaffold fix-rounds=0 gates-first-pass=y` (`mx-feature` PASS, 2L parked).
-- Gates: `tests/test_repo_rules.py` 33 passed; advisor drift check 0; `quality_gate.py --base origin/main` 0 findings.
-- Finish: `confidence-review` 1 fixed (Task 1 flag); `rewrite-tournament` nothing to compare; `/sweep refactoring discover changed-update` no defects (S1–S3 structural). Pre-merge `mx-architect` (Fable 5.2) `adversarial-reviewer` FAIL (`2M/7L`: merge not bound to SHAs; clean env not covering gates) → Fix Round 2 (Task 2 `fix-rounds=2`) → scoped re-review PASS (`0H/0M/3L`) → Lows batched. `/code-review` (high) 3 important/5 nits (hooks load outside `env -i`; one-coordinator line lost; rule-file docs routed to `mx-adversary`) → Fix Round 3 via `mx-autonomous` plan + fresh `mx-feature` (skill 120→114 lines, points to ruling sections; test guards safety phrases); owner D11 kept PR-manager-only merges. `/security-review`, `mx-adversary` not required (no sensitive code).
-- Not verified: Codex and Antigravity loading the skill by name; browser proof under `env -i`; `range-diff --remerge-diff` on a real conflict resolution; file-held logins under `HOME` stay reachable to proofs.
