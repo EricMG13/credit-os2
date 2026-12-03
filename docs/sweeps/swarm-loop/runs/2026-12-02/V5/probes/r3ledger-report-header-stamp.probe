@@ -1,0 +1,13 @@
+"""Structural: the 10-line report header stamp is copied between
+financial_reconciliation.py and statement_output.py (jscpd clone). Exits non-zero while it exists.
+Oracle: code-only (docs/QUALITY-GATE.md duplication; refactoring kind)."""
+import re, subprocess, sys
+owned = open("/tmp/briefs/owned-paths.txt").read().split()
+out = subprocess.run(["node", "web/node_modules/jscpd/run-jscpd.js", "--threshold", "3", "--format", "python", *owned],
+                     capture_output=True, text=True).stdout
+out = re.sub(r"\x1b\[[0-9;]*m", "", out)
+pairs = re.findall(r"- (\w+\.py) \[(\d+):\d+ - (\d+):\d+\].*\n\s+(\w+\.py) \[(\d+):", out)
+hits = [p for p in pairs if {p[0], p[3]} == {"financial_reconciliation.py", "statement_output.py"}
+        and p[0] == "financial_reconciliation.py" and int(p[1]) > 850]
+print("header-stamp clones:", hits, "expected: 0")
+sys.exit(1 if hits else 0)

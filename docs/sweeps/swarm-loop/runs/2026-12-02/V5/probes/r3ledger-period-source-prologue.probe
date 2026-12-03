@@ -1,0 +1,10 @@
+"""Structural: jscpd clone between period_reconciliation.py and period_reconciliation.py (lines 200-260 of the first). Exits non-zero while it exists. Oracle: code-only (refactoring kind)."""
+import re, subprocess, sys
+owned = open("/tmp/briefs/owned-paths.txt").read().split()
+out = subprocess.run(["node", "web/node_modules/jscpd/run-jscpd.js", "--threshold", "3", "--format", "python", *owned],
+                     capture_output=True, text=True).stdout
+out = re.sub(r"\x1b\[[0-9;]*m", "", out)
+pairs = re.findall(r"- (\w+\.py) \[(\d+):\d+ - (\d+):\d+\].*\n\s+(\w+\.py) \[(\d+):", out)
+hits = [p for p in pairs if p[0] == "period_reconciliation.py" and p[3] == "period_reconciliation.py" and 200 <= int(p[1]) <= 260]
+print("clones:", hits, "expected: 0")
+sys.exit(1 if hits else 0)
