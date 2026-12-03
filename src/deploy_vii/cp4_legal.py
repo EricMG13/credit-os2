@@ -35,10 +35,8 @@ from pydantic import BaseModel, ValidationError
 
 from deploy_vii import prose
 from deploy_vii.business_context import (
-    _GAP,
     _PROHIBITED,
     DEFAULT_KINDS,
-    INSTRUMENT_NOUN,
     NO_EVIDENCE,
     NONE_STATED,
     Cell,
@@ -450,30 +448,23 @@ _SIZE = (
     r"adequate|enough|considerable|meaningful|modest|thin|narrow|wide|large|small|healthy|"
     r"good|minimal|little|no|some|plenty of|more|less)"
 )
-# CP-1A's prohibited conclusions (`business_context.PROHIBITED`, `NEAR_INSTRUMENT`, `_SENTENCE`),
-# less the entries that are contract mechanics in a legal reading (confidence review): "the notes
-# must be repaid in full upon a change of control" is a repayment term, not a recovery outcome, and
-# "Noteholders must sell their notes in a drag-along" is an obligation, not advice (V4-R-22 r3).
-_LEGAL_MECHANICS = frozenset({"repaid in full", "buy/sell/hold by the reader's side"})
+# CP-1A's prohibited conclusions (`business_context.PROHIBITED`, `NEAR_INSTRUMENT`), less the
+# phrases that are contract mechanics in a legal reading (confidence review): "the notes must be
+# repaid in full upon a change of control" is a repayment term, not a recovery outcome.
+_LEGAL_MECHANICS = frozenset({"repaid in full"})
 _PROHIBITED_HERE = tuple(
     item for item in _PROHIBITED if item[0] in DEFAULT_KINDS and item[1] not in _LEGAL_MECHANICS
 )
-# An instrument action is a recommendation (F-V4-31) only as advice or a rating: an imperative
-# switch, "is/as a buy", or the reader's side with an advice modal ("should", "may want to",
-# "are advised to", "could consider") or a first-person view; a bare, obligatory or permissive
-# action ("Holders sell into the tender", "must sell", "could sell", "may switch into a fixed
-# rate", "a buy-back") is contract mechanics (CP-4A runbook: buybacks, disposals).
-_ACT = r"(?:buy|buying|sell|selling|switch|switching|hold|holding|overweight|underweight)"
+# An instrument action used as advice or a rating is a recommendation (F-V4-31); the same verbs in
+# contract mechanics ("may not sell", "assets sold", "share buy-back") are not.
 _ADVICE = (
-    r"(?:^|(?<=[.!?] ))(?:consider )?switch(?:ing)? (?:into|out of)",
-    r"(?:is|are|as) an? (?:buy|sell|overweight|underweight)(?!-)",
+    r"switch(?:ing|es|ed)? (?:into|out of)",
+    r"(?:is|are|as) an? (?:buy|sell|overweight|underweight)",
     (
-        r"(?:we|i|you|investors?|holders?|lenders?|creditors?|noteholders?|bondholders?)"
-        r" (?:should|ought to|(?:is|are) advised to"
-        r"|(?:may|might|could|would) (?:want to|wish to|consider))"
-        rf"(?: not)?(?: consider)? {_ACT}"
+        r"(?:we|you|investors?|holders?|lenders?|creditors?|noteholders?|bondholders?)"
+        r"(?: (?:should|must|would|could|may want to|might))?(?: consider)?"
+        r" (?:buy|buying|sell|selling|switch|overweight|underweight)"
     ),
-    rf"(?:we|i) (?:would|will)(?: not)? (?:buy|sell|hold){_GAP}{INSTRUMENT_NOUN}",
 )
 _ADVICE_HERE = tuple(
     ("instrument recommendation", re.compile(rf"(?<![A-Za-z])(?:{p})(?![A-Za-z])", re.IGNORECASE))
