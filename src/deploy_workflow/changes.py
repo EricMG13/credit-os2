@@ -731,8 +731,8 @@ def _compare(
     key: str,
     prior: Observation | None,
     current: Observation | None,
-    prior_why: str | None = None,
-    current_why: str | None = None,
+    prior_why: str | None,
+    current_why: str | None,
 ) -> dict[str, Any]:
     stated = current if current is not None else prior
     if stated is None:

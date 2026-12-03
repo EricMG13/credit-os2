@@ -648,7 +648,7 @@ def _alnum(text: str) -> str:
 
 
 def _issuer_issues(
-    rows: list[list[str]], pack: Mapping[str, Any], held: frozenset[Decimal] = frozenset()
+    rows: list[list[str]], pack: Mapping[str, Any], held: frozenset[Decimal]
 ) -> list[str]:
     issues: list[str] = []
     if not rows:
@@ -1652,9 +1652,7 @@ def _name_issue(item: str, code: str, name: str, earlier: bool, pathway: str) ->
     return f"{issue} For `{code}` write `{listed} ({code}){', earlier run' if earlier else ''}`."
 
 
-def _basis_item_issue(
-    item: str, ran: Mapping[str, tuple[bool, bool]], pathway: str = ""
-) -> str | None:
+def _basis_item_issue(item: str, ran: Mapping[str, tuple[bool, bool]], pathway: str) -> str | None:
     """Why a Basis item is refused, or None: `Run comparison`, `<plain module name> (<code>)` for a
     handoff of this run, or the same with `, earlier run` for a handoff of the earlier run."""
     if item == BASIS_COMPARISON:

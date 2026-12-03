@@ -317,13 +317,13 @@ def method_difference(
     block: str,
     module: str,
     headings: MethodHeadings,
-    pathway: str | None = None,
-    phases: tuple[str, ...] = (),
+    pathway: str,
+    phases: tuple[str, ...],
 ) -> str:
     """Which method sections differ between what was sent and what is selected today (for
     ``pathway``, when it selects a method of its own for the module)."""
     sent = set(_HEADING.findall(block))
-    own = None if pathway is None else pathway_method(module, pathway, phases)
+    own = pathway_method(module, pathway, phases)
     current = headings(module) if own is None else own[1]
     changed = [name for name, heading in current if heading not in block]
     dropped = sorted(sent - {name for name, _ in current})
