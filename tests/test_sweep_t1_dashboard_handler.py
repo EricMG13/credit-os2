@@ -1,7 +1,8 @@
 """Serve the real dashboard handler: Host guard, path prefix and security headers.
 
 Oracle: spec "Running the coordinator locally" (private loopback URL with an unguessable
-path); the guard's contract in tools/dev_dashboard.py (refuse with 404 "Not found").
+path) names only that a wrong Host or path is refused; the 404 status and the exact header
+values are code-only (no spec or ruling names them).
 """
 
 import http.client
@@ -53,8 +54,9 @@ def test_wrong_host_is_refused(server: DashboardServer, host: str) -> None:
     assert get(server, server.path, host).status == 404
 
 
-def test_wrong_path_prefix_is_refused(server: DashboardServer) -> None:
-    assert get(server, "/other/", server.host).status == 404
+@pytest.mark.parametrize("target", ["/other/", "?run=x", "dashboard.css"])
+def test_wrong_path_prefix_is_refused(server: DashboardServer, target: str) -> None:
+    assert get(server, target, server.host).status == 404
 
 
 @pytest.mark.parametrize("name", sorted(HEADERS))
