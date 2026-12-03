@@ -170,4 +170,98 @@ Plain summary: the refactoring pass found that P04's three modules were already 
 
 Several issues reach into other sections' files and are handed to them. One question about keeping unused result fields goes to the owner.
 
+### Optimization: Clean
+
+The kind started at `209aedcf8`, the final refactored tree (code `ff84b3a06`). Code ended at `3c807d87e`; records follow it.
+
+Rounds:
+- O-R1: test critical path, offline latency, memory and deterministic work counts. Finders ran one at a time and each one measured.
+- O-RC: confirm round, which found G40.
+- O-RC2: confirm round 2, which found 0 new valid rows.
+
+The kind is Clean because O-RC2 found nothing new after the G40 fix. The register row cap (40 of 40) was reached at G40. It stopped no work, since O-RC2 had nothing to register.
+
+All four lenses ran in O-R1, so the confirm rounds necessarily re-ran them. They re-measured the changed path and the protected dimensions; they did not open a new lens.
+
+Measurement method (CONTRACT §5):
+- Timed figures: 1 warm-up, then K=5 fresh processes; median and IQR (P75-P25).
+- Deterministic counts: two identical runs.
+- Floors: timed >= 10% (>= 15% for the CI path) AND >= 2 x max IQR; work count >= 15%; Confidence >= 2 and score >= 2.0.
+
+Baselines (final refactored tree):
+
+| Dimension | Workload | Baseline |
+|---|---|---|
+| Test critical path | section batch (682 tests), K=5 wall | median 17.61 s, IQR 0.62 s; OWNED code < 1% (launcher/handoff and cpos_forecast/cpos_periods dominate) |
+| Offline latency | CP-2G fixture `tests/fixtures/tdg_sol_high_2026_11_13`, 4 forecasts + test_breaks (o2-latency-harness.probe 1000) | median 178.5 us, IQR 6.1 per case |
+| Memory | same fixture (o3-memory-fixture.probe) | peak 61,156 B, retained 54,204 B |
+| Work counts | cp8 `_Checker._text` x100 on the longest clean fixture paragraph (5,448 chars) (o4-work-text.probe) | is_blank 950,900; normalise 200; search 300 |
+| Latency | same, timed (o4-work-time.probe) | long text 4,626.9 us, IQR 204.4; 200 chars 145.8 us, IQR 1.6 |
+
+Accepted and fixed:
+
+| Row | Change | Before | After | Score | Commit |
+|---|---|---|---|---|---|
+| G39 | cp8 `_without_cf` tests `is_blank` once per distinct character (str.translate), not once per character | is_blank 950,900; 4,626.9 us | 10,900 (-98.85%); 2,476 us (-46%, IQR 204) | I5 x C3 / R5 = 3.0 | 9f6e529c6 |
+| G40 | cp8 `_Checker._text` reads a text once when it holds no invisible character (the two joins are identical then) | normalise 200, search 300, is_blank 10,900; 2,505 us (IQR 128.5) | 100, 200, 5,500; 1,435 us (IQR 61) (-43%) | I5 x C3 / R5 = 3.0 | 3c807d87e |
+
+Overall, `_text` on the long fixture went from about 4,627 us to about 1,435 us (-69%). The is_blank count went from 950,900 to 5,500.
+
+The cost G39 removes came from this sweep's own quality fix Q02, which added `_without_cf`. Neither change alters a message, issue, order or public entry point.
+
+Guard tests use work counts only, with no wall clock:
+- `tests/test_sweep_p04_cp8_without_cf_work.py` pins the exact is_blank count and 12 literal exactness rows.
+- `tests/test_sweep_p04_cp8_text_single_reading.py` pins exact normalise and is_blank counts and 10 literal behaviour rows.
+
+Rejected:
+- O1, `cp2g._exact` with a prebuilt Context: -14.5%, Impact 3, Confidence 3, Risk 5, score 1.8. The simple patch is also not exact under `_EXACT` for inputs over 80 digits; an exact variant scores the same.
+- `Val` slots=True: retained -15.05% but peak -13.3% and no time gain. Impact 1, Risk 5, score 0.6.
+- The `isnumeric` map swap in `_text`: about 5%, below the floor.
+
+Confirm numbers on the final tree (O-RC2, then validator):
+- o4-work-text: 100 / 200 / 5,500, identical twice.
+- `_text` long text: median 1,435 us, IQR 61.
+- CP-2G harness: 177.4 us, IQR 14.0, against baseline 178.5 / 6.1. No regression.
+- Memory: 54,204 / 61,156 B, unchanged.
+- Section batch: 17.68 s median over K=3, against 17.61. No regression.
+- Validator rerun (fresh mx-precise, alone on the host), which ruled **0 new valid**:
+  - Counts confirmed exactly, twice.
+  - `_text` long text: median 1,465.1 us, IQR 87.3. That is +2.1% against the finder's figure, inside 2 × IQR.
+  - CP-2G harness: 177.8 us, IQR 8.6.
+  - Memory: first reading 54,204 / 61,156 B in two fresh processes.
+  - The isnumeric swap was re-measured: 74.0 us of 1,472.7 us (5.0%), below 2 × IQR (110.8 us). It has no work-count gain and scores 2 × 2 / 5 = 0.8, so it is rejected.
+- The memory probe's second in-process reading (60,984 / 53,988 B, `identical: False`) is an artefact of the probe's own reporting allocations. The pre-G39 base prints the same thing.
+- Deviation: the committed `probes/oc2-isnumeric.probe` ends with an equivalence sweep over every code point (about 1.1M iterations). That breaks the brief's limit of at most 1,000 iterations per probe loop. The validator ran the probe without that sweep. The probe file is left as committed, because probes are not edited. The swap was rejected, so nothing rests on that sweep.
+
+Reviews:
+- G39: mx-precise PASS (1,000-input differential). mx-adversary found no High or Medium: a full code-point sweep U+0000..U+10FFFF with both joins was identical, and 1,000 guard decisions were identical.
+- G40: mx-precise PASS (1,000-input differential, 0 mismatches). mx-adversary found nothing: 12,937 texts and 1,000 real-prose lines gave 0 mismatches, and its mutants were detected.
+- Lows left open:
+  - G39: the expected value for the lone-surrogate test row was learned from the code (documented in the test).
+  - G40: the loop and its comment are compact.
+
+Gates on the kind end, with exit codes:
+- section, sweep and CP-module tests: 708 passed, exit 0;
+- `quality_gate.py --checks code --base 930f567`: 0 findings, 17 files, 1,402 lines, exit 0;
+- kind size: 120 of 800, exit 0.
+
+Cross-section follow-ups (the test critical path lies outside OWNED):
+- `cpos_forecast._tables`;
+- `cpos_periods` `_number` (million-digit test);
+- launcher and handoff plumbing (`cpos_launch.main`, `handoff_contract._checked_handoff`, `model/redact._spans`, fsync).
+
+Observation, not registered: cp2g `_exact` silently rounds a default-context input above 80 significant digits. Raw CP-1/CP-1D amounts reach it via `b.num`. The behaviour is the same before and after every patch considered, and whether such an input can arrive is unverified.
+
+Evidence gaps:
+- CP-2H and CP-8 end-to-end latency were not measured: no retained full submission fixture exists, and building one would invent data.
+- CP-2G compose path memory was not measured.
+- All timings come from one shared cloud host.
+- No Chrome DevTools or browser measurement: P04 owns no rendered surface.
+
+Ledger lines:
+- G39 agent=mx-scaffold fix-rounds=0 gates-first-pass=n
+- G40 agent=mx-scaffold fix-rounds=0 gates-first-pass=n
+
+Plain summary: P04's modules are a negligible share of test time, and CP-2G figure arithmetic is already fast. Only the analyst-text guard in CP-8 had real waste, and this sweep had partly added that waste itself. Two small, exactly equivalent changes cut that check by about 70% on long text. Neither changes any outcome, and both carry count-based guard tests.
+
 Not verified: everything after the baseline (the sweep is in progress).

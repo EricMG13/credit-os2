@@ -63,3 +63,11 @@ Optimization notes:
 - Memory (o3): CP-2G fixture peak 61,156 B, retained 54,204 B (reproduced across fresh processes). Trial `Val` slots=True: retained -15.05%, peak -13.3%, no time gain; Impact 1, Confidence 3, Risk 5 (validator; finder said 3) -> score 0.6, REJECTED.
 - Work counts (o4): G39 ACCEPTED (validator rerun above). cp2h parsing: single pass, precompiled regexes, tiny inputs: no candidate.
 - Observation (pre-existing, not registered, reachability unverified): cp2g `_exact` silently rounds a default-context input above 80 significant digits (raw CP-1/CP-1D amounts reach it via `b.num`); identical before and after any patch considered.
+
+| O-RC | optimization (confirm) | Deterministic work counts, Offline latency, Memory, Test critical path (re-measure on the G39 tree) | 1 (mx-feature) | 1 (mx-precise) | 1 candidate | 1 (G40) | 1 | 0 | 0 | 0 | 0 | 2026-12-02T23:58Z | 2026-12-03T00:05Z |
+| O-RC2 | optimization (confirm 2) | same four, re-measured on the G40 tree | 1 (mx-feature) | 1 (mx-precise) | 1 candidate (isnumeric map swap) | 0 | 0 | 1 (below floor, score 0.8) | 0 | 0 | 0 | 2026-12-03T00:08Z | 2026-12-03T00:21Z |
+
+Confirm notes:
+- O-RC: G40 accepted (normalise 200 -> 100, search 300 -> 200, is_blank 10,900 -> 5,500; `_text` long text 2,505 us IQR 128.5 -> 1,435 us IQR 61, -43%; score 3.0). Fixed in 3c807d87e, mx-precise PASS, mx-adversary no finding.
+- O-RC2: validator reran o4-work-text (exact, twice), o4-work-time (median 1,465.1 us, IQR 87.3), o2-latency-harness (177.8 us, IQR 8.6; baseline 178.5 / 6.1), o3-memory-fixture (54,204 / 61,156 B) and oc2-isnumeric (5.0% gain, under 2 x IQR, score 0.8). 0 new valid, no regression: the optimization kind is Clean.
+- Deviation: `probes/oc2-isnumeric.probe` ends with a full code-point equivalence sweep (~1.1M iterations), over the 1,000-iteration probe bound; the validator ran it without that sweep; the probe is left as committed (probes are not edited) and nothing rests on the sweep.
