@@ -3439,16 +3439,6 @@
    "line": 48
   },
   {
-   "sheet": "Inputs",
-   "block": "Assessments",
-   "row": "Credit Direction",
-   "column": "View",
-   "kind": "copied",
-   "value": "Stable",
-   "module": "CP-2",
-   "line": 49
-  },
-  {
    "sheet": "Snapshot",
    "block": "Monitoring triggers",
    "row": "Net leverage above 5.0x",

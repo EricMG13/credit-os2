@@ -189,7 +189,7 @@ def test_each_block_sits_on_its_side_of_the_grid(opened):
         elif spec["side"] == "right":
             assert first > HALF, where
         else:
-            assert first <= 2 and last >= 40, where
+            assert first == 1 and last == 2 * HALF, where  # columns 1 to 48
 
 
 def present(o: Opened, names):
@@ -479,11 +479,14 @@ def test_a_joined_instrument_shows_the_worksheet_figi_as_a_copied_cell_and_the_r
 
 
 def test_the_total_debt_row_mirrors_the_models_balance_sheet_and_the_two_multiples(opened):
-    """CS-R9, CS-R10: Total debt, Cash (and Finance leases when the template row is drawn) show
-    Outstanding as `=Model!` of the Model's Balance sheet row in the column that holds the facility
+    """CS-R9, CS-R10: Total debt and Cash show Outstanding as `=Model!` of the Model's Balance sheet
+    row in the column that holds the facility
     balances (the latest balance date, RC23b); the Structuring multiple and Multiple on Total debt
     mirror the Model's two memo rows in the LTM column, or read `–` (a gap) when the Model has no
-    LTM column. No Snapshot cell here is computed. Fails until D2."""
+    LTM column. No Snapshot cell here is computed. CS-R9 names no mirror for the other three fixed
+    rows: Equity (implied) and Enterprise value are formulas on the analyst's inputs (CS-R10) and
+    Finance leases is an instrument row; their order is keyed in
+    `test_capital_structure_lists_the_instruments_then_the_fixed_rows`. Fails until D2."""
     if opened.name not in cs.CASES:
         pytest.skip("this case has no readable T4.18")
     column = SNAP["outstanding_column"][opened.name]
@@ -683,6 +686,21 @@ def test_the_leverage_and_cover_tiles_mirror_the_models_ltm_column(opened):
         ), (opened.name, tile)
 
 
+def test_the_credit_score_tile_second_line_is_the_factor_count_and_direction(opened):
+    """CS-R15 (RD2): `Assessments: Credit direction` is the Credit Score tile's second line, `17
+    factors · stable` (the count of the handoff's Levels, the direction lower-cased), one text cell
+    kind `computed` that carries its handoff line; there is no arrow row and `Inputs` holds no
+    Credit Direction. Fails until D1 and D3."""
+    assert not opened.pick(block="Key figures", row="Direction")
+    assert not opened.pick(sheet="Inputs", block="Assessments", row="Credit Direction")
+    want = SNAP["credit_score_second_line"].get(opened.name)
+    if want is None:
+        pytest.skip("no CP-2 in this case: the key pins no second line")
+    found = opened.one(block="Key figures", row="Reading", column="Credit Score")
+    assert found["Kind"] == "computed", opened.name
+    assert opened.book["Snapshot"][found["Cell"]].value == want, opened.name
+
+
 def test_the_liquidity_tile_mirrors_the_models_liquidity_row_or_cash_and_says_which(opened):
     """CS-R9: Liquidity mirrors the Model's Liquidity memo row for the latest period; when that
     cell is `–` it mirrors the Cash row and its second line says `cash only`; either way the
@@ -698,6 +716,7 @@ def test_the_liquidity_tile_mirrors_the_models_liquidity_row_or_cash_and_says_wh
         assert (target["Row"], target["Column"]) == ("Liquidity", "LTM FY2025")
     else:
         assert target["Row"] == "Cash" and "cash only" in str(reading).lower()
+        assert target["Column"] == SNAP["periods"][opened.name][-1], opened.name  # latest period
 
 
 # --- CS-R9: Financials and Balance sheet and credit metrics are mirrors --------------------------
@@ -819,7 +838,12 @@ def test_no_snapshot_cell_is_computed_beyond_what_gather_computes_today(opened):
     figures); the answer key lists them for the cases it covers. A guard: it holds today and must
     keep holding once D2 mirrors the Model (it is not a missing-feature test)."""
     found = {(r["Block"], r["Row"], r["Column"]) for r in opened.pick(kind="computed")}
-    assert {b for b, _, _ in found} <= {"Header", "EBITDA bridge"}, opened.name
+    # RD2: the one new text of the Snapshot is the Credit Score tile's second line, `17 factors ·
+    # stable`, a count and a direction read from the handoff (a literal text cell, not Excel
+    # arithmetic); it exists only where CP-2 ran.
+    tile_line = {("Key figures", "Reading", "Credit Score")}
+    assert {b for b, _, _ in found - tile_line} <= {"Header", "EBITDA bridge"}, opened.name
+    found -= tile_line
     if opened.name in cs.CASES:
         expected = {
             (e["block"], e["row"], e["column"])

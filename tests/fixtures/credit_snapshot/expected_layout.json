@@ -681,7 +681,11 @@
    "Cedar Controls AG",
    "Dune Hydraulics Ltd",
    "Elm Fluid Systems"
-  ]
+  ],
+  "credit_score_second_line": {
+   "full": "17 factors · stable",
+   "note": "CS-R15 (RD2): the Credit Score tile's second line; factor count (CP-2's 17 Levels) and direction (Credit Direction Stable, lower-cased) from the handoff. Cases without CP-2 have no pinned second line."
+  }
  },
  "inputs": {
   "order": [
@@ -728,8 +732,7 @@
   "assessment_rows": [
    "Management",
    "Sector Outlook",
-   "Sponsor Quality",
-   "Credit Direction"
+   "Sponsor Quality"
   ],
   "operating_model_rows": [
    "Order backlog",

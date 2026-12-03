@@ -213,14 +213,82 @@ def joined(*parts: str) -> str:
     return "".join(parts)
 
 
+def ref(book, sheet, block, row, column) -> str:
+    """`Sheet!$C$60` for the one figure or analyst cell the Sources sheet files under that name
+    (the layout may move a block; the key never names an absolute address)."""
+    found = [
+        r
+        for r in sources(book)
+        if (r["Sheet"], r["Block"], r["Row"], r["Column"]) == (sheet, block, row, column)
+        and r["Kind"] not in ("label", "context")
+    ]
+    assert len(found) == 1, (sheet, block, row, column, found)
+    match = re.fullmatch(r"([A-Z]+)([0-9]+)", found[0]["Cell"])
+    return f"{sheet}!${match[1]}${match[2]}"
+
+
+def span(first: str, last: str) -> str:
+    """`Snapshot!$A$34:$Q$34` from two `ref`s."""
+    return f"{first}:{last.split('!')[1]}"
+
+
+def model_ref(book, block, row, column) -> str:
+    return ref(book, "Model", block, row, column)
+
+
+def enterprise_value_text(book) -> str:
+    """CS-R15, RD3: the enterprise-value formula as it was, reading the analyst's inputs on `Inputs`
+    and the Model's own Net debt and EBITDA cells (same measure and period) by `=Model!$col$row`.
+    Written from the text pinned before PR D; only the addresses changed."""
+    equity, multiple, period, currency = (
+        ref(book, "Inputs", "Equity value", row, "Value")
+        for row in ("Equity value", "EV multiple", "EV period", "EV currency")
+    )
+    debt = {
+        year: model_ref(book, "Balance sheet", "Net debt", f"{year} / {year[2:]}-12-31")
+        for year in ("FY2025", "FY2024")
+    }
+    ebitda = {y: model_ref(book, "Income statement", "EBITDA", y) for y in ("FY2025", "FY2024")}
+    return joined(
+        f'=IF({period}="","",IF(ISNUMBER({equity}),IF({period}="FY2025",',
+        f'IF(AND(ISNUMBER({debt["FY2025"]}),{currency}="GBP"),{equity}+{debt["FY2025"]},""),',
+        f'IF({period}="FY2024",',
+        f'IF(AND(ISNUMBER({debt["FY2024"]}),{currency}="GBP"),{equity}+{debt["FY2024"]},""),"")),',
+        f'IF(ISNUMBER({multiple}),IF({period}="FY2025",',
+        f'IF(AND(ISNUMBER({ebitda["FY2025"]}),{currency}="GBP"),{multiple}*{ebitda["FY2025"]},""),',
+        f'IF({period}="FY2024",',
+        f'IF(AND(ISNUMBER({ebitda["FY2024"]}),{currency}="GBP"),{multiple}*{ebitda["FY2024"]},""),"")),"")))',
+    )
+
+
+def rec_ref(book, column) -> str:
+    return ref(book, "Snapshot", "Recommendation", "CLO portfolio", column)
+
+
+def cap_ref(book, column) -> str:
+    return ref(book, "Snapshot", "Capital structure", "Term Loan B", column)
+
+
+def score_text(book) -> str:
+    """The Credit Score formula over the scorecard strip (17 factor cells in one row, Scale first,
+    Financial policy last); Liquidity and Maturity profile are the two the floor rule reads."""
+
+    def factor(name: str) -> str:
+        return ref(book, "Snapshot", "Scorecard", name, "Level")
+
+    strip = span(factor("Scale"), factor("Financial policy"))
+    liquidity, maturity = factor("Liquidity"), factor("Maturity profile")
+    return joined(
+        f'=IF(COUNT({strip})<Matrix!$G$72,"",',
+        f"MAX(INT((2*SUM({strip})+COUNT({strip}))/(2*COUNT({strip}))),",
+        f"IF(OR({liquidity}=5,{maturity}=5),Matrix!$G$73,0)))",
+    )
+
+
 PINNED = [
     (
         ("Inputs", "Credit Score from factors", "Credit Score", "Value"),
-        joined(
-            '=IF(COUNT(Snapshot!$A$34:$Q$34)<Matrix!$G$72,"",',
-            "MAX(INT((2*SUM(Snapshot!$A$34:$Q$34)+COUNT(Snapshot!$A$34:$Q$34))/(2*COUNT(Snapshot!$A$34:$Q$34))),",
-            "IF(OR(Snapshot!$H$34=5,Snapshot!$O$34=5),Matrix!$G$73,0)))",
-        ),
+        lambda book: score_text(book),
     ),
     (
         ("Matrix", "Eligible", "Term Loan B", "CLO portfolio"),
@@ -297,13 +365,17 @@ PINNED = [
     ),
     (
         ("Snapshot", "Recommendation", "CLO portfolio", "Recommendation"),
-        '=IF(Snapshot!$O$15<>"",Snapshot!$O$15,Snapshot!$M$15)',
+        lambda book: (
+            f'=IF({rec_ref(book, "Analyst view")}<>"",{rec_ref(book, "Analyst view")},'
+            f"{rec_ref(book, 'Proposed')})"
+        ),
     ),
     (
         ("Snapshot", "Recommendation", "CLO portfolio", "Status"),
-        joined(
-            '=IF(Snapshot!$J$15="","",IF(Snapshot!$J$15="n/a","",IF(Snapshot!$P$15<>"",',
-            '"confirmed","proposed")))',
+        lambda book: (
+            f'=IF({rec_ref(book, "Recommendation")}="","",'
+            f'IF({rec_ref(book, "Recommendation")}="n/a","",'
+            f'IF({rec_ref(book, "Confirm")}<>"","confirmed","proposed")))'
         ),
     ),
     (
@@ -320,16 +392,7 @@ PINNED = [
     ),
     (
         ("Inputs", "Equity value", "Enterprise value", "Value"),
-        joined(
-            '=IF(Snapshot!$P$8="","",IF(ISNUMBER(Snapshot!$P$5),IF(Snapshot!$P$8="FY2025",',
-            'IF(AND(ISNUMBER(Snapshot!$D$66),Snapshot!$P$9="GBP"),Snapshot!$P$5+Snapshot!$D$66,""),',
-            'IF(Snapshot!$P$8="FY2024",',
-            'IF(AND(ISNUMBER(Snapshot!$G$66),Snapshot!$P$9="GBP"),Snapshot!$P$5+Snapshot!$G$66,""),"")),',
-            'IF(ISNUMBER(Snapshot!$P$6),IF(Snapshot!$P$8="FY2025",',
-            'IF(AND(ISNUMBER(Snapshot!$M$105),Snapshot!$P$9="GBP"),Snapshot!$P$6*Snapshot!$M$105,""),',
-            'IF(Snapshot!$P$8="FY2024",',
-            'IF(AND(ISNUMBER(Snapshot!$O$105),Snapshot!$P$9="GBP"),Snapshot!$P$6*Snapshot!$O$105,""),"")),"")))',
-        ),
+        enterprise_value_text,
     ),
     (
         ("Snapshot", "Capital structure", "Term Loan B", "% EV"),
@@ -337,26 +400,15 @@ PINNED = [
     ),
     (
         ("Snapshot", "Key figures", "Value", "Net leverage"),
-        "=Snapshot!$D$59",
+        lambda book: f"={model_ref(book, 'Credit metrics', 'Net leverage', 'FY2025')}",
     ),
     (
-        ("Snapshot", "Key figures", "Direction", "Credit Score"),
-        joined(
-            '=IF(Snapshot!$D$41="Improving","▲",IF(Snapshot!$D$41="Stable","►",',
-            'IF(Snapshot!$D$41="Deteriorating","▼","")))',
-        ),
+        ("Snapshot", "Key figures", "Value", "Interest cover"),
+        lambda book: f"={model_ref(book, 'Credit metrics', 'Interest cover', 'FY2025')}",
     ),
     (
         ("Snapshot", "Key figures", "Value", "Valuation"),
         '=IF(COUNT(Matrix!$I$94:$K$98)=0,"",MIN(Matrix!$I$94:$K$98))',
-    ),
-    (
-        ("Snapshot", "Relative value: loans", "Term Loan B", "Price"),
-        '=IF(Inputs!$B$11="loan",IF(Inputs!$E$11="","",Inputs!$E$11),"")',
-    ),
-    (
-        ("Snapshot", "Relative value: loans", "Term Loan B", "Valuation"),
-        '=IF(Inputs!$B$11="loan",Matrix!$K$94,"")',
     ),
     (
         ("Matrix", "Held by", "Term Loan B", CLO),
@@ -413,7 +465,10 @@ PINNED = [
     ),
     (
         ("Snapshot", "Capital structure", "Term Loan B", "Status"),
-        '=IF(Snapshot!$L$50="","",IF(Snapshot!$N$50<>"","confirmed","proposed"))',
+        lambda book: (
+            f'=IF({cap_ref(book, "Proposed recommendation")}="","",'
+            f'IF({cap_ref(book, "Confirm")}<>"","confirmed","proposed"))'
+        ),
     ),
 ]
 
@@ -421,7 +476,7 @@ PINNED = [
 @pytest.mark.parametrize(("where", "text"), PINNED, ids=[" / ".join(w[1:]) for w, _ in PINNED])
 def test_each_kind_of_formula_is_written_exactly_so(book, where, text):
     sheet, block, row, column = where
-    assert text_of(book, sheet, block, row, column) == text
+    assert text_of(book, sheet, block, row, column) == (text(book) if callable(text) else text)
 
 
 def test_the_formula_cells_of_a_row_follow_the_instrument_not_a_neighbour(book):
@@ -430,21 +485,21 @@ def test_the_formula_cells_of_a_row_follow_the_instrument_not_a_neighbour(book):
     assert "Matrix!$E$94" not in first
 
 
-def test_a_relative_value_row_names_itself_only_when_its_type_matches(book):
-    loans = text_of(book, "Snapshot", "Relative value: loans", "Term Loan B", "Instrument")
-    bonds = text_of(book, "Snapshot", "Relative value: bonds", "Term Loan B", "Instrument")
-    assert loans == '=IF(Inputs!$B$11="loan",Inputs!$A$11,"")'
-    assert bonds == '=IF(Inputs!$B$11="bond",Inputs!$A$11,"")'
-    rows = listed(book, "Relative value: loans", column="Row label")
-    assert rows == []  # the row's own formula is its name
+# The old `Relative value: loans` / `bonds` blocks are gone (CS-R10, CS-R15; `absent_blocks`): their
+# formula pins and card tests are removed. The one Peers and relative value table is pinned by
+# `test_credit_snapshot_layout.py`.
 
 
-def test_only_the_credit_score_tile_has_an_arrow_and_only_where_the_handoff_states_a_direction(
-    book, bare
-):
-    arrows = listed(book, "Key figures", row="Direction", kind="formula")
-    assert [r["Column"] for r in arrows] == ["Credit Score"]
-    assert not [r for r in sources(bare) if r["Block"] == "Key figures" and r["Row"] == "Direction"]
+def test_the_credit_score_tile_reads_factor_count_and_direction_on_its_second_line(book, bare):
+    """CS-R15 (RD2): `Assessments: Credit direction` is the Credit Score tile's second line,
+    `17 factors · stable`: the factor count and the direction from the handoff (the `full` case's
+    CP-2 holds 17 Levels and Credit Direction `Stable`). No arrow row remains; the direction is not
+    on `Inputs` (`Inputs` carries Management, Sector Outlook and Sponsor Quality only)."""
+    for opened in (book, bare):
+        assert not listed(opened, "Key figures", row="Direction")
+    reading = cell_of(book, block="Key figures", row="Reading", column="Credit Score")
+    assert reading.value == "17 factors · stable"
+    assert not listed(book, "Assessments", row="Credit Direction", sheet="Inputs")
 
 
 # --- A run with no scorecard ----------------------------------------------------------------------
@@ -492,7 +547,7 @@ def test_the_instrument_dropdowns_offer_the_types_and_the_reference_buckets(book
     assert "Unrated" in rp.BUCKET_NAMES and found[buckets].count("Unrated") == 1
     units = addresses(book, "Reference unit", "Unit", "Inputs", "analyst")
     assert found[units] == '"basis points,percent"'
-    assert len(found) == 3
+    assert len(found) == 4  # and the EV period (CS-R15 moved it here)
 
 
 def test_the_recommendation_dropdowns_offer_the_five_names_from_the_matrix_cells(book):
@@ -501,7 +556,7 @@ def test_the_recommendation_dropdowns_offer_the_five_names_from_the_matrix_cells
     proposals = addresses(
         book, "Capital structure", "Proposed recommendation", "Snapshot", "formula"
     )
-    assert len(found) == 3 and found[views] == found[proposals]  # and the EV period
+    assert len(found) == 2 and found[views] == found[proposals]  # the EV period is on `Inputs`
     first = cell_of(book, block="Scales", row="Recommendation 1", column="Name", sheet="Matrix")
     last = cell_of(book, block="Scales", row="Recommendation 5", column="Name", sheet="Matrix")
     assert (
@@ -616,8 +671,11 @@ def test_an_emphasised_level_or_view_is_the_value_cp2_read_with_its_text_kept_on
         ("copied", "**5**", "Sources")
     ]
     assert written[0]["Module"] == "CP-2" and written[0]["Line"] == row["Line"]
-    (view,) = listed(opened, "Assessments", row="Credit Direction", column="View", sheet="Inputs")
-    assert view["Kind"] == "computed" and opened["Snapshot"][view["Cell"]].value == "Stable"
+    # RD2: the emphasised direction is read as `Stable` and shows on the tile's second line
+    (second,) = listed(opened, "Key figures", row="Reading", column="Credit Score")
+    assert second["Kind"] == "computed"
+    assert opened["Snapshot"][second["Cell"]].value == "17 factors · stable"
+    assert not listed(opened, "Assessments", row="Credit Direction", sheet="Inputs")
     maturity = cell_of(opened, block="Scorecard", row="Maturity profile", column="Level")
     assert maturity.value == 3
     # A plain one is still the handoff's own text.
@@ -626,61 +684,34 @@ def test_an_emphasised_level_or_view_is_the_value_cp2_read_with_its_text_kept_on
     assert not [r for r in sources(opened) if (r["Row"], r["Column"]) == ("Scale", "As written")]
 
 
-def test_the_tiles_show_one_period_the_latest_by_its_stated_end_date(tmp_path):
+def test_the_tiles_mirror_the_models_latest_period(tmp_path):
+    """CS-R9 (RD1 item 3): in the retained TransDigm case the latest period of the Model's
+    selection is FY2024 (the handoff lists FY2023 first); Liquidity is `=Model!` of the Cash row
+    there (the Liquidity row is `–`) and says so on its second line; Net leverage is `=Model!` of
+    the Credit metrics row in that column."""
     built = cs.build_case(tmp_path, cs.CASES["tdg_cp1"])
     opened = opened_from(snap.gather(snap.load_run(built.folder, built.stores.both())))
     liquidity = cell_of(opened, block="Key figures", row="Value", column="Liquidity")
-    assert opened["Snapshot"][liquidity.coordinate].value.startswith("=Snapshot!")
-    target = opened["Snapshot"][liquidity.value[len("=Snapshot!") :].replace("$", "")]
-    assert target.value == 6261  # FY2024 cash; the handoff lists FY2023 first
-    for tile, row in (("Liquidity", "Cash"), ("Net leverage", "Net debt / EBITDA")):
-        reading = cell_of(opened, block="Key figures", row="Reading", column=tile).value
-        assert reading == f"{row}, FY2024 / 2024-09-30"
+    assert liquidity.value == f"={model_ref(opened, 'Balance sheet', 'Cash', 'FY2024')}"
+    assert opened["Model"][liquidity.value[len("=Model!") :].replace("$", "")].value == 6261
+    leverage = cell_of(opened, block="Key figures", row="Value", column="Net leverage")
+    assert leverage.value == f"={model_ref(opened, 'Credit metrics', 'Net leverage', 'FY2024')}"
+    reading = cell_of(opened, block="Key figures", row="Reading", column="Liquidity").value
+    assert "cash only" in reading.lower() and "FY2024" in reading
 
 
-def snapshot_edited(full, edit):
-    blocks = tuple(replace_cells(b, edit) if b.sheet == "Snapshot" else b for b in full.blocks)
-    from dataclasses import replace
-
-    return replace(full, blocks=blocks)
-
-
-def replace_cells(block, edit):
-    from dataclasses import replace
-
-    return replace(block, cells=tuple(c for cell in block.cells for c in edit(cell)))
-
-
-def test_a_period_with_no_readable_end_date_leaves_every_tile_a_gap(full):
-    from dataclasses import replace
-
-    def edit(cell):
-        if cell.block == "Capital structure totals" and cell.column.startswith("FY2024 / "):
-            return [replace(cell, column="FY2024")]
-        return [cell]
-
-    opened = opened_from(snapshot_edited(full, edit))
-    for tile in ("Net leverage", "Interest cover", "Liquidity"):
-        (row,) = listed(opened, "Key figures", row="Value", column=tile)
-        assert (row["Kind"], row["Handoff text"]) == ("gap", "period order not stated")
-        assert opened["Snapshot"][row["Cell"]].value == "period order not stated"
-
-
-def test_a_tile_whose_source_row_is_absent_is_a_gap_not_a_label(full):
-    def edit(cell):
-        return [] if cell.block == "Capital structure totals" and cell.row == "Cash" else [cell]
-
-    opened = opened_from(snapshot_edited(full, edit))
-    (row,) = listed(opened, "Key figures", row="Value", column="Liquidity")
-    assert (row["Kind"], row["Handoff text"]) == ("gap", "not in handoff")
-    cover = cell_of(opened, block="Key figures", row="Value", column="Interest cover")
-    assert cover.value.startswith("=Snapshot!")
+def test_a_tile_is_a_mirror_of_the_model_not_the_handoffs_own_net_debt_to_ebitda_row(book):
+    """CS-R9: Net leverage mirrors the Model's Credit metrics row, never today's copied `Net debt /
+    EBITDA` row of the handoff (4.08 in `full`); whatever the Model shows there, the tile shows."""
+    tile = cell_of(book, block="Key figures", row="Value", column="Net leverage")
+    assert tile.value == f"={model_ref(book, 'Credit metrics', 'Net leverage', 'FY2025')}"
+    assert not listed(book, "Capital structure totals")
 
 
 def test_the_enterprise_value_reads_the_period_the_analyst_picks(book):
     (period,) = listed(book, "Equity value", row="EV period", kind="analyst", sheet="Inputs")
-    assert book["Snapshot"][period["Cell"]].value is None
-    found = lists(book, "Snapshot")
+    assert book["Inputs"][period["Cell"]].value is None
+    found = lists(book, "Inputs")
     assert found[frozenset({period["Cell"]})] == '"FY2025,FY2024"'
     text = text_of(book, "Inputs", "Equity value", "Enterprise value", "Value")
     assert text.count('="FY2024"') == 2 and text.count('="FY2025"') == 2
@@ -755,14 +786,6 @@ BONDS = [
             'IF(Inputs!$B$14="bond",IF(Matrix!$K$97="","",INDEX(Matrix!$K$66:$K$70,',
             'INDEX(Matrix!$B$56:$F$60,Inputs!$F$5,Matrix!$K$97))),"")))',
         ),
-    ),
-    (
-        ("Snapshot", "Relative value: bonds", "4.50% Senior Notes 2030", "Index median (bp)"),
-        '=IF(Inputs!$B$14="bond",Matrix!$K$89,"")',
-    ),
-    (
-        ("Snapshot", "Relative value: bonds", "4.50% Senior Notes 2030", "Valuation"),
-        '=IF(Inputs!$B$14="bond",Matrix!$K$97,"")',
     ),
     (
         ("Matrix", "Median (bp)", "4.50% Senior Notes 2030", "High-yield bond fund (JNK)"),
@@ -921,76 +944,8 @@ def test_held_names_are_never_cut(sixty):
     assert ["".join(m.group(1, 2)) for m in named] == expected
 
 
-# --- Index and peer rows of the relative value cards (PM-3, ruling PM-h) -------------------------
-
-CARDS = ("Relative value: loans", "Relative value: bonds")
-INDEX_ONLY = ("Rating bucket", "Level (bp)", "Price", "1M move", "YTD move")
-PEER_COLUMNS = ("Rating bucket", "Level (bp)", "Price", "FIGI", "Facility rating")
-PEER_COLUMNS += ("Bid", "Ask", "1M move", "YTD move")
-
-
-def card_rows(opened, block):
-    """The card's row names in sheet order (top to bottom), read from the file's own cells."""
-    rows = [r for r in sources(opened) if r["Sheet"] == "Snapshot" and r["Block"] == block]
-    placed = {}
-    for r in rows:
-        number = int(re.sub(r"[A-Z]+", "", r["Cell"]))
-        if not r["Row"].startswith("("):  # the writer's own title and header cells
-            placed.setdefault(r["Row"], number)
-    return [name for name, _ in sorted(placed.items(), key=lambda item: item[1])]
-
-
-def test_each_card_starts_with_an_index_row_labelled_index_and_five_analyst_cells(book, bare):
-    for opened in (book, bare):
-        for card in CARDS:
-            (label,) = listed(opened, card, row="Index", column="Instrument")
-            assert (label["Kind"], label["Handoff text"]) == ("label", "Index")
-            index = [r for r in sources(opened) if r["Block"] == card and r["Row"] == "Index"]
-            assert [r["Column"] for r in index if r["Kind"] == "analyst"] == list(INDEX_ONLY)
-            assert len(index) == 1 + len(INDEX_ONLY)
-            assert card_rows(opened, card)[0] == "Index"
-
-
-def test_each_peer_row_draws_that_peers_issuer_cell_and_has_nine_analyst_cells(full, book):
-    peers = [c.row for c in full.cells() if c.block == "Peers" and c.column == "Peer issuer"]
-    assert peers == [f"Peer {n}" for n in range(1, 6)]
-    for card in CARDS:
-        for name in peers:
-            drawn = cell_of(book, block="Peers", row=name, column="Peer issuer", sheet="Snapshot")
-            where = f"=Snapshot!${drawn.column_letter}${drawn.row}"
-            assert text_of(book, "Snapshot", card, name, "Instrument") == where
-            mine = [r for r in sources(book) if r["Block"] == card and r["Row"] == name]
-            analyst = [r["Column"] for r in mine if r["Kind"] == "analyst"]
-            assert sorted(analyst) == sorted(PEER_COLUMNS)
-            assert {r["Column"] for r in mine} == {
-                "Instrument",
-                *PEER_COLUMNS,
-            }  # no median, no valuation
-
-
-def test_a_peer_row_names_the_peer_of_its_own_number_not_a_neighbour(book):
-    first = cell_of(book, block="Peers", row="Peer 1", column="Peer issuer", sheet="Snapshot")
-    second = cell_of(book, block="Peers", row="Peer 2", column="Peer issuer", sheet="Snapshot")
-    assert first.coordinate != second.coordinate
-    card = "Relative value: bonds"
-    assert text_of(book, "Snapshot", card, "Peer 1", "Instrument") == (
-        f"=Snapshot!${first.column_letter}${first.row}"
-    )
-    assert text_of(book, "Snapshot", card, "Peer 2", "Instrument").endswith(f"${second.row}")
-
-
-def test_each_card_lists_the_index_then_the_own_instruments_then_the_peers(full, book):
-    own = list(dict.fromkeys(c.row for c in full.cells() if c.block == "Instruments"))
-    assert own  # the case has instruments, or the order below would prove nothing
-    for card in CARDS:
-        assert card_rows(book, card) == ["Index", *own, *(f"Peer {n}" for n in range(1, 6))]
-
-
-def test_a_run_with_no_peers_has_the_index_row_and_the_own_rows_only(bare):
-    for card in CARDS:
-        rows = card_rows(bare, card)
-        assert rows[0] == "Index"
-        assert not [name for name in rows if name.startswith("Peer ")]
+# The relative value cards (index and peer rows) are gone with `Relative value: loans` and `bonds`
+# (CS-R10, CS-R15). Their tests are removed; the one Peers table is keyed in the layout file.
 
 
 def test_with_no_readable_instrument_every_portfolio_result_is_blank_never_n_a(tmp_path):
@@ -1031,7 +986,7 @@ def ev_text(opened):
 
 def ev_list(opened):
     (period,) = listed(opened, "Equity value", row="EV period", kind="analyst", sheet="Inputs")
-    return lists(opened, "Snapshot").get(frozenset({period["Cell"]}))
+    return lists(opened, "Inputs").get(frozenset({period["Cell"]}))
 
 
 def test_a_double_quote_in_a_period_label_is_doubled_in_the_formula_and_gets_no_dropdown(
@@ -1081,12 +1036,17 @@ def test_capital_identifiers_mirror_the_existing_inputs_including_joined_blank(b
 
 
 def test_equity_and_cash_captions_identify_their_basis(book):
-    sheet = book["Snapshot"]
+    sheet = book["Inputs"]  # CS-R15: the equity inputs and their captions moved to `Inputs`
     captions = {c.value for row in sheet.iter_rows() for c in row if c.data_type == "s"}
     assert "EV multiple (times)" in captions
-    assert "Liquidity (cash)" in captions
     assert "Equity value (selected net debt reporting unit)" in captions
-    unit = cell_of(book, block="Capital structure totals", row="Net debt", column="Unit")
+    unit = cell_of(
+        book,
+        sheet="Inputs",
+        block="Equity value",
+        row="FY2025 / 2025-12-31 net debt reporting unit",
+        column="Value",
+    )
     assert unit.value == "GBP millions"
     basis = text_of(book, "Inputs", "Equity value", "Equity input unit", "Value")
     period = absolute(
@@ -1109,42 +1069,13 @@ def test_ev_bars_and_signed_moves_cover_only_the_intended_values(book):
                 (bar,) = [rule.dataBar for rule in rules if rule.type == "dataBar"]
                 assert [(v.type, v.val) for v in bar.cfvo] == [("num", 0), ("num", 1)]
                 assert bar.showValue is True and book[sheet][cell].number_format == "0.0%"
-            elif row["Column"] in ("1M move", "YTD move"):
+            elif row["Column"] in ("1M move", "YTD move", "1M change", "YTD change"):
                 # Styling table: green text for positive, red for negative; no fill.
                 assert [(r.formula, r.dxf.font.color.rgb[-6:]) for r in rules] == [
                     ([f"AND(ISNUMBER({cell}),{cell}>0)"], "15803D"),
                     ([f"AND(ISNUMBER({cell}),{cell}<0)"], "DC2626"),
                 ]
                 assert all(r.dxf.fill is None for r in rules)
-
-
-def test_reference_role_rows_survive_own_instruments_named_index_and_peer(tmp_path):
-    files = dict(cs.CASES["full"].handoffs)
-    text = files["CP-1"].read_text()
-    files["CP-1"] = tmp_path / "source.md"
-    files["CP-1"].write_text(
-        text.replace("Term Loan B", "Index").replace("Revolving Credit Facility", "Peer 1")
-    )
-    built = cs.build_case(tmp_path / "case", replace(cs.CASES["full"], handoffs=files))
-    opened = opened_from(snap.gather(snap.load_run(built.folder, built.stores.both())))
-    rows = sources(opened)
-    for block in CARDS:
-        names = [r for r in rows if r["Block"] == block and r["Column"] == "Instrument"]
-        for own in ("Index", "Peer 1"):
-            source = cell_of(
-                opened, sheet="Inputs", block="Instruments", row=own, column="Instrument"
-            )
-            assert source.value == own
-            (copied,) = [r for r in names if absolute(source) in (r["Handoff text"] or "")]
-            peer = cell_of(opened, block="Peers", row="Peer 1", column="Peer issuer")
-            ref_text = "Index" if own == "Index" else f"={absolute(peer)}"
-            (reference,) = [r for r in names if r["Handoff text"] == ref_text]
-            assert copied["Row"] != reference["Row"]
-            assert (
-                opened["Snapshot"][copied["Cell"]].row != opened["Snapshot"][reference["Cell"]].row
-            )
-            assert cell_of(opened, block=block, row=copied["Row"], column="Price").data_type == "f"
-            assert cell_of(opened, block=block, row=reference["Row"], column="Price").value is None
 
 
 def test_market_value_weight_keeps_all_28_digits_and_its_percentage_units(tmp_path):
@@ -1246,7 +1177,7 @@ def test_selected_period_equity_units_use_the_pinned_net_debt_rows(tmp_path):
             column="Value",
             sheet="Inputs",
         )
-        amount = listed(book, "Capital structure totals", row="Net debt", kind="copied")
+        amount = listed(book, "Balance sheet", row="Net debt", kind="copied", sheet="Model")
         (source,) = [r for r in amount if r["Column"].startswith(label)]
         assert (entry["Module"], entry["Section"], entry["Line"], entry["Handoff sha256"]) == (
             "CP-1",
@@ -1254,7 +1185,7 @@ def test_selected_period_equity_units_use_the_pinned_net_debt_rows(tmp_path):
             source["Line"],
             shot.handoff_sha256["CP-1"],
         )
-        target = book["Snapshot"][entry["Cell"]]
+        target = book["Inputs"][entry["Cell"]]
         assert target.value == written
         assert f'{period}="{label}",{absolute(target)}' in basis
     ev = ev_text(book)
@@ -1263,13 +1194,10 @@ def test_selected_period_equity_units_use_the_pinned_net_debt_rows(tmp_path):
     )
     assert f'{currency}="EUR"' in ev and f'{currency}="GBP"' in ev
     # FY2024 debt is EUR thousands and reported EBITDA is GBP millions. Only the equity route fits.
-    ebitda = cell_of(book, block="EBITDA measures", row="EBITDA (Reported)", column="FY2024")
+    ebitda = cell_of(book, sheet="Model", block="Income statement", row="EBITDA", column="FY2024")
     assert absolute(ebitda) not in ev
     other = opened_from(replace(shot, model_handoffs={"CP-1": cs.ALL_MODULES["CP-1"].read_bytes()}))
     assert not listed(other, "Equity value", kind="copied", sheet="Inputs")
-    assert "unit differs by period" == text_of(
-        other, "Snapshot", "Capital structure totals", "Net debt", "Unit"
-    )
 
 
 @pytest.mark.parametrize("debt_unit", ["GBP thousands", "unit not in handoff"])
@@ -1282,9 +1210,9 @@ def test_ebitda_multiple_requires_compatible_scale_and_known_reporting_unit(tmp_
         tmp_path,
     )
     formula = ev_text(book)
-    ebitda = cell_of(book, block="EBITDA measures", row="EBITDA (Reported)", column="FY2025")
+    ebitda = cell_of(book, sheet="Model", block="Income statement", row="EBITDA", column="FY2025")
     amount = cell_of(
-        book, block="Capital structure totals", row="Net debt", column="FY2025 / 2025-12-31"
+        book, sheet="Model", block="Balance sheet", row="Net debt", column="FY2025 / 2025-12-31"
     )
     assert absolute(ebitda) not in formula
     assert (absolute(amount) in formula) == (debt_unit == "GBP thousands")
@@ -1332,19 +1260,19 @@ def test_percent_ev_requires_documented_comparable_principal_units(tmp_path, boo
             "Net debt data",
             "Reporting unit",
             "GBP thousands",
-            ("Capital structure totals", "Net debt", "FY2025 / 2025-12-31"),
+            ("Balance sheet", "Net debt", "FY2025 / 2025-12-31"),
         ),
         (
             "T4.4 Income statement",
             "Unit",
             "GBP thousands",
-            ("EBITDA measures", "EBITDA (Reported)", "FY2025"),
+            ("Income statement", "EBITDA", "FY2025"),
         ),
         (
             "T4.4 Income statement",
             "FY2025",
             "299.8",
-            ("EBITDA measures", "EBITDA (Reported)", "FY2025"),
+            ("Income statement", "EBITDA", "FY2025"),
         ),
     ],
 )
@@ -1370,10 +1298,10 @@ def test_ev_does_not_use_a_source_with_ambiguous_columns(
         lines[index] = "|".join(cells)
     opened = cp1_book(prefix + title + "\n".join(lines) + "\n" + following + suffix, tmp_path)
     block, row, period = location
-    amount = cell_of(opened, block=block, row=row, column=period)
+    amount = cell_of(opened, sheet="Model", block=block, row=row, column=period)
     assert absolute(amount) not in ev_text(opened)
     if header == "FY2025":
-        unique = cell_of(opened, block=block, row=row, column="FY2024")
+        unique = cell_of(opened, sheet="Model", block=block, row=row, column="FY2024")
         assert absolute(unique) in ev_text(opened)
 
 
@@ -1386,11 +1314,11 @@ def test_ev_uses_no_net_debt_operand_for_two_amounts_on_the_same_date(tmp_path):
     text = text.replace(row, row + "\n" + row.replace("1,275.7", "1,199.0"), 1)
     opened = cp1_book(text, tmp_path)
     amount = cell_of(
-        opened, block="Capital structure totals", row="Net debt", column="FY2025 / 2025-12-31"
+        opened, sheet="Model", block="Balance sheet", row="Net debt", column="FY2025 / 2025-12-31"
     )
     assert absolute(amount) not in ev_text(opened)
     unique = cell_of(
-        opened, block="Capital structure totals", row="Net debt", column="FY2024 / 2024-12-31"
+        opened, sheet="Model", block="Balance sheet", row="Net debt", column="FY2024 / 2024-12-31"
     )
     assert absolute(unique) in ev_text(opened)
 
@@ -1414,7 +1342,7 @@ def test_ev_same_short_period_preserves_distinct_dated_amounts_and_units(tmp_pat
         ("LTM / 2024-12-31", "GBP thousands"),
     ):
         amount = absolute(
-            cell_of(opened, block="Capital structure totals", row="Net debt", column=dated)
+            cell_of(opened, sheet="Model", block="Balance sheet", row="Net debt", column=dated)
         )
         assert f'="{dated}",IF(AND(ISNUMBER({amount})' in ev_text(opened)
         (source,) = listed(
@@ -1424,7 +1352,7 @@ def test_ev_same_short_period_preserves_distinct_dated_amounts_and_units(tmp_pat
             column="Value",
             sheet="Inputs",
         )
-        assert opened["Snapshot"][source["Cell"]].value == unit
+        assert opened["Inputs"][source["Cell"]].value == unit
 
 
 def test_distinct_explicit_dates_on_debt_and_ebitda_keep_separate_ev_choices(tmp_path):
@@ -1517,7 +1445,7 @@ def test_single_dated_operand_precedes_bare_alias_in_same_table(tmp_path, undate
     lines[start : start + 1] = [bare, dated] if undated_first else [dated, bare]
     book = cp1_book("\n".join(lines), tmp_path)
     cells = {
-        name: cell_of(book, block="Capital structure totals", row="Net debt", column=name)
+        name: cell_of(book, sheet="Model", block="Balance sheet", row="Net debt", column=name)
         for name in ("FY2025", "FY2025 / 2025-12-31")
     }
     ev = ev_text(book)

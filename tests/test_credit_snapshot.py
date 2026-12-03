@@ -2615,20 +2615,38 @@ def test_saved_pro_forma_figures_keep_their_date_and_exact_sources_basis():
     reported = REPORTED.replace("Reported EBITDA; the press release.", basis)
     snapshot = snap.gather(run_of(with_pro_forma(reported)))
     book = load_workbook(BytesIO(writer.workbook_bytes(snapshot)))
-    sources = tuple(row for row in book["Sources"].values if row[3] == "Capital structure totals")
-    for label, expected in (("Pro forma interest", 70), ("Pro forma interest cover", 5.02)):
-        [value, as_of] = [
-            book["Snapshot"][row[1]]
-            for row in sources
-            if (row[0], row[4]) == ("Snapshot", label) and row[5] in {"Value", "As of"}
-        ]
-        assert (value.value, as_of.value, value.row) == (expected, "2026-03-31", as_of.row)
-        assert value.comment is None
+    # CS-R15 (G2): the Snapshot draws no `Capital structure totals`. The saved pro forma figures
+    # sit in the Model's `PF LTM` column (interest on the Cash flow `Cash interest` row, the cover
+    # under `As reported`, workings 13.x item 21), copied from the saved table's line, with the
+    # basis on Sources.
+    assert not [
+        r
+        for r in book["Sources"].values
+        if (r[0], r[3]) == ("Snapshot", "Capital structure totals")
+    ]
+    model = {
+        (r[3], r[4]): r
+        for r in book["Sources"].values
+        if r[0] == "Model" and r[5] == "PF LTM" and r[2] == "copied"
+    }
+    for key, label, expected in (
+        (("Cash flow", "Cash interest"), "Pro forma interest", 70),
+        (("As reported", "Pro forma interest cover"), "Pro forma interest cover", 5.02),
+    ):
+        cell = model[key]
+        assert book["Model"][cell[1]].value == expected
+        assert (cell[6], cell[7], cell[8]) == (
+            "CP-1",
+            "Pro forma interest and cover",
+            pro_forma_cells(snapshot, label)["Value"].line,
+        )
         [trace] = [
-            row for row in sources if (row[0], row[4], row[5]) == ("Sources", label, "Row basis")
+            r
+            for r in book["Sources"].values
+            if (r[0], r[3], r[4], r[5])
+            == ("Sources", "Capital structure totals", label, "Row basis")
         ]
         assert (trace[6], trace[7], trace[9]) == ("CP-1", "Pro forma interest and cover", basis)
-        assert trace[8] == pro_forma_cells(snapshot, label)["Value"].line
 
 
 @pytest.mark.parametrize("reverse", [False, True])
