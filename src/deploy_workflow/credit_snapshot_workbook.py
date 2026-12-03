@@ -3314,11 +3314,12 @@ def _is_placed(
                 return True
             if found.row == cell.row and cell.text.strip() in ("", pm.DASH):
                 return True
-            if _fold_name(_folded_row(found.row)) == _fold_name(_folded_row(cell.row)) and (
-                found.text == cell.text
-                or (found.kind == snap.GAP and cell.text.casefold().startswith(_STATES_NOTHING))
-            ):
-                return True
+            same_name = _fold_name(_folded_row(found.row)) == _fold_name(_folded_row(cell.row))
+            says_nothing = found.kind == snap.GAP and cell.text.casefold().startswith(
+                _STATES_NOTHING
+            )
+            if same_name and (found.text == cell.text or says_nothing):
+                return True  # the template row shows the same text, or the stated one itself
     return False
 
 
@@ -3439,7 +3440,7 @@ def _shared_unit(units: Mapping[_Origin, snap.SnapshotCell]) -> snap.SnapshotCel
     no template row states one."""
     pool = [u for (title, _), u in units.items() if title != pm.AS_REPORTED] or list(units.values())
     counts = Counter(_unit_key(u.text) for u in pool)
-    return max(pool, key=lambda u: counts[_unit_key(u.text)], default=None)
+    return max(reversed(pool), key=lambda u: counts[_unit_key(u.text)], default=None)
 
 
 def _add_siblings(
@@ -3537,8 +3538,7 @@ def _model_sheet(
     for block in blocks:
         for cell in block.cells:
             twin = _twin(index, cell) if cell.kind == snap.COPIED else None
-            text_gap = twin is not None and twin[1].text.casefold().startswith(_STATES_NOTHING)
-            written = twin[1].column if twin is not None and not text_gap else None
+            written = twin[1].column if twin is not None else None  # RC1, RC37
             written = written or undated.get(cell.column, cell.column)
             columns[block.name, cell.row, cell.column] = written
             grid[block.name, cell.row, cell.column] = cell
