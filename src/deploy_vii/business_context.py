@@ -24,7 +24,6 @@ candidate in the same call, as `submit_cp0_review` does for CP-0, recording the 
 """
 
 import re
-import unicodedata
 from collections import Counter
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -443,7 +442,7 @@ PROHIBITED: Mapping[str, tuple[str, ...]] = {
 # ("visitation will recover", "management would prefer the regional plan").
 # Entries here are regular expressions (word-bounded), not literal phrases.
 NEAR_INSTRUMENT: Mapping[str, tuple[str, ...]] = {
-    "instrument recommendation": ("prefer the", "recommend", "recommendation"),
+    "instrument recommendation": ("prefer the", "recommend(?:s|ed|ing)?", "recommendation"),
     "recovery conclusion": (
         "full recovery",
         "will recover",
@@ -615,9 +614,10 @@ def _populated(value: str) -> bool:
 
 
 def screen_text(text: str) -> str:
-    """`text` as a phrase screen reads it: format characters (category Cf: zero-width, soft
-    hyphen, BOM) removed, quote marks and dashes mapped, every whitespace run one space."""
-    return normalise("".join(c for c in text if unicodedata.category(c) != "Cf"))
+    """`text` as a phrase screen reads it: every invisible character (`prose.is_blank` and not
+    whitespace: Cf, Cc, U+034F, U+FE0F, U+3164, U+180B and the like) removed, quote marks and
+    dashes mapped, every whitespace run one space."""
+    return normalise("".join(c for c in text if c.isspace() or not prose.is_blank(c)))
 
 
 def prohibited_issues(
