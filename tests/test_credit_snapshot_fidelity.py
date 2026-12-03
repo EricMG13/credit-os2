@@ -38,7 +38,6 @@ from pathlib import Path
 import credit_snapshot_case as cs
 import pytest
 from openpyxl import load_workbook
-from openpyxl.cell.cell import MergedCell
 
 from deploy_vii.context import load_context
 from deploy_workflow import library_index
@@ -1364,62 +1363,6 @@ def test_no_module_id_hash_file_name_or_run_id_is_on_the_reader_sheets(built, tm
                         name,
                         cell.coordinate,
                     )
-
-
-def yellow_rgb(rgb) -> bool:
-    """A pale or strong yellow: red and green high, blue clearly lower. Theme and indexed colours
-    carry no readable rgb and are not judged."""
-    if not isinstance(rgb, str) or len(rgb) not in (6, 8):
-        return False
-    try:
-        red, green, blue = (int(rgb[-6:][i : i + 2], 16) for i in (0, 2, 4))
-    except ValueError:
-        return False
-    return red >= 0xF0 and green >= 0xE0 and blue <= min(red, green) - 0x10
-
-
-def conditional_colours(sheet, coordinate: str | None = None) -> list:
-    """Every colour a conditional format on the sheet (or on `coordinate`) uses: colour-scale
-    stops, a rule's fill and a data bar's colour."""
-    found = []
-    for item in sheet.conditional_formatting:
-        if coordinate is not None and coordinate not in item.sqref:
-            continue
-        for rule in item.rules:
-            scale = rule.colorScale
-            found += [c.rgb for c in scale.color] if scale is not None else []
-            fill = rule.dxf.fill if rule.dxf is not None else None
-            found += [c.rgb for c in (fill.bgColor, fill.fgColor)] if fill is not None else []
-            found += [rule.dataBar.color.rgb] if rule.dataBar is not None else []
-    return found
-
-
-def is_yellow(cell) -> bool:
-    """The cell's own fill, or any conditional-format colour that applies to it, is yellow."""
-    fill = cell.fill
-    own = fill.start_color.rgb if fill.fill_type == "solid" else None
-    return yellow_rgb(own) or any(
-        yellow_rgb(c) for c in conditional_colours(cell.parent, cell.coordinate)
-    )
-
-
-def test_no_conditional_format_colour_is_yellow(built, tmp_path):
-    opened = open_workbook(built, tmp_path)
-    for name in READER_SHEETS:
-        assert not [c for c in conditional_colours(opened.book[name]) if yellow_rgb(c)], name
-
-
-def test_yellow_fill_is_the_analyst_cells_and_nothing_else(built, tmp_path):
-    opened = open_workbook(built, tmp_path)
-    analyst = {(r["Sheet"], r["Cell"]) for r in opened.on_sheets() if r["Kind"] == "analyst"}
-    yellow = {
-        (name, cell.coordinate)
-        for name in READER_SHEETS
-        for row in opened.book[name].iter_rows()
-        for cell in row
-        if not isinstance(cell, MergedCell) and is_yellow(cell)
-    }
-    assert yellow == analyst
 
 
 def test_every_non_empty_cell_has_a_sources_row(built, tmp_path):

@@ -3306,7 +3306,7 @@
   {
    "sheet": "Snapshot",
    "block": "EBITDA bridge",
-   "row": "House EBITDA",
+   "row": "Adj. EBITDA",
    "column": "Value",
    "kind": "gap",
    "value": "needs add-back ids in the bridge"
@@ -3314,7 +3314,7 @@
   {
    "sheet": "Snapshot",
    "block": "EBITDA bridge",
-   "row": "House EBITDA",
+   "row": "Adj. EBITDA",
    "column": "Reporting unit",
    "kind": "copied",
    "value": "US$m",

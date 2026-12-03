@@ -450,12 +450,15 @@ def test_only_the_credit_score_tile_has_an_arrow_and_only_where_the_handoff_stat
 # --- A run with no scorecard ----------------------------------------------------------------------
 
 
-def test_with_no_scorecard_the_credit_score_is_a_yellow_cell_the_analyst_fills(bare):
+def test_with_no_scorecard_the_credit_score_is_an_empty_dotted_cell_the_analyst_fills(bare):
+    """CS-2, CS-R11: the analyst's cell has no fill and a dotted `1D4ED8` bottom border; a formula
+    reads it, so it holds no placeholder word."""
     (row,) = listed(
         bare, "Credit Score from factors", sheet="Inputs", row="Credit Score", kind="analyst"
     )
     cell = bare[row["Sheet"]][row["Cell"]]
-    assert cell.value is None and cell.fill.start_color.rgb[-6:] == writer.ANALYST_FILL
+    assert cell.value is None and cell.fill.fill_type is None
+    assert cell.border.bottom.style == "dotted" and cell.border.bottom.color.rgb[-6:] == "1D4ED8"
     tile = text_of(bare, "Snapshot", "Key figures", "Value", "Credit Score")
     here = f"Inputs!${cell.column_letter}${cell.row}"
     assert tile == f'=IF({here}="","",{here})'
@@ -707,10 +710,16 @@ def test_a_unit_that_differs_by_period_is_a_gap_not_the_first_periods_unit(tmp_p
     assert units["Financials", "Cash"] == ("gap", "unit differs by period")
 
 
-def test_each_proposal_has_a_yellow_confirm_cell_and_a_proposed_tag(book):
+def test_each_proposal_has_a_dotted_confirm_cell_and_a_proposed_tag(book):
+    """CS-2, CS-R11: the confirm cell is an analyst cell (no fill, dotted bottom border)."""
     (confirm,) = listed(book, "Capital structure", row="Term Loan B", column="Confirm")
     assert confirm["Kind"] == "analyst"
     assert len(listed(book, "Capital structure", column="Confirm", kind="analyst")) == 5
+    for row in listed(book, "Capital structure", column="Confirm", kind="analyst"):
+        cell = book[row["Sheet"]][row["Cell"]]
+        assert cell.value is None and cell.fill.fill_type is None
+        assert cell.border.bottom.style == "dotted"
+        assert cell.border.bottom.color.rgb[-6:] == "1D4ED8"
     status = text_of(book, "Snapshot", "Capital structure", "Term Loan B", "Status")
     assert '"confirmed","proposed"' in status
 

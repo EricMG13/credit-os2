@@ -440,7 +440,7 @@ def test_the_bridge_always_names_what_it_cannot_say():
     snapshot = snap.gather(run_of(full()))
     structuring = one(snapshot, "EBITDA bridge", "Structuring EBITDA", "Value")
     assert (structuring.kind, structuring.text) == ("computed", "351.2")
-    for row in ("Less unrealised add-backs", "House EBITDA"):
+    for row in ("Less unrealised add-backs", "Adj. EBITDA"):
         cell = one(snapshot, "EBITDA bridge", row, "Value")
         assert (cell.kind, cell.text) == ("gap", "needs add-back ids in the bridge")
 
@@ -486,7 +486,7 @@ def test_bridge_classification_joins_exact_ids_and_computes_structuring_and_hous
     }
     assert one(snapshot, "EBITDA bridge", "Structuring EBITDA", "Value").text == "145"
     assert one(snapshot, "EBITDA bridge", "Less unrealised add-backs", "Value").text == "-30"
-    assert one(snapshot, "EBITDA bridge", "House EBITDA", "Value").text == "115"
+    assert one(snapshot, "EBITDA bridge", "Adj. EBITDA", "Value").text == "115"
     source = one(snapshot, "EBITDA bridge", "Different description", "Classification")
     assert (source.module, source.section) == ("CP-1D", "T1D.2 Achievability Assessment")
 
@@ -503,7 +503,7 @@ def test_legacy_bridge_without_ids_keeps_linkage_gap_and_does_not_infer_by_descr
         for step in middle
     )
     assert one(snapshot, "EBITDA bridge", "Structuring EBITDA", "Value").text == "351.2"
-    house = one(snapshot, "EBITDA bridge", "House EBITDA", "Value")
+    house = one(snapshot, "EBITDA bridge", "Adj. EBITDA", "Value")
     assert (house.kind, house.text) == ("gap", snap.NEEDS_ADD_BACK_IDS)
 
 
@@ -546,7 +546,7 @@ def test_bridge_aggregates_require_valid_boundaries_reconciliation_and_money_uni
 | AB-1 | 20 | 20 | Supported | USD millions |
 """
     snapshot = snap.gather(run_of(full(**{"CP-1": cp1, "CP-1D": cp1d})))
-    for row in ("Structuring EBITDA", "Less unrealised add-backs", "House EBITDA"):
+    for row in ("Structuring EBITDA", "Less unrealised add-backs", "Adj. EBITDA"):
         assert one(snapshot, "EBITDA bridge", row, "Value").kind == "gap"
 
 
@@ -597,7 +597,7 @@ def test_ambiguous_bridge_and_cp1d_columns_cannot_classify_or_hide_structuring()
     snapshot = snap.gather(run_of(full(**{"CP-1": prefix + chart, "CP-1D": cp1d})))
     assert one(snapshot, "EBITDA bridge", "Structuring EBITDA", "Value").text == "120"
     assert one(snapshot, "EBITDA bridge", "Adjustment", "Classification").text == snap.UNCLASSIFIED
-    assert one(snapshot, "EBITDA bridge", "House EBITDA", "Value").kind == "gap"
+    assert one(snapshot, "EBITDA bridge", "Adj. EBITDA", "Value").kind == "gap"
 
 
 def test_explicit_cp1d_currency_mismatch_blocks_house_calculation():
@@ -629,7 +629,7 @@ def test_explicit_cp1d_currency_mismatch_blocks_house_calculation():
     snapshot = snap.gather(run_of(full(**{"CP-1": cp1, "CP-1D": cp1d})))
     assert one(snapshot, "EBITDA bridge", "Adjustment", "Classification").text == snap.UNCLASSIFIED
     assert one(snapshot, "EBITDA bridge", "Structuring EBITDA", "Value").text == "120"
-    assert one(snapshot, "EBITDA bridge", "House EBITDA", "Value").kind == "gap"
+    assert one(snapshot, "EBITDA bridge", "Adj. EBITDA", "Value").kind == "gap"
 
 
 def test_relative_chart_money_unit_blocks_id_classification_when_cp1d_has_no_unit():
@@ -759,7 +759,7 @@ def test_only_closed_assessment_values_can_classify(assessment, expected):
     )
     snapshot = snap.gather(run_of(full(**{"CP-1": cp1, "CP-1D": cp1d})))
     assert one(snapshot, "EBITDA bridge", "Restructuring costs", "Classification").text == expected
-    house = one(snapshot, "EBITDA bridge", "House EBITDA", "Value")
+    house = one(snapshot, "EBITDA bridge", "Adj. EBITDA", "Value")
     assert (house.kind, house.text) == (
         ("computed", "120") if expected == "realised" else ("gap", "unclassified")
     )
@@ -2185,7 +2185,7 @@ def test_new_cp1_shape_keeps_amounts_and_gaps_when_the_ids_have_no_matching_asse
     row = "Restructuring costs"
     assert one(new_snapshot, "EBITDA bridge", row, "Classification").text == snap.UNCLASSIFIED
     assert one(new_snapshot, "EBITDA bridge", "Structuring EBITDA", "Value").text == "351.2"
-    assert one(new_snapshot, "EBITDA bridge", "House EBITDA", "Value").kind == "gap"
+    assert one(new_snapshot, "EBITDA bridge", "Adj. EBITDA", "Value").kind == "gap"
     assert [cell for cell in new_snapshot.cells() if cell.block != "EBITDA bridge"] == [
         cell for cell in old_snapshot.cells() if cell.block != "EBITDA bridge"
     ]

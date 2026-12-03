@@ -94,11 +94,17 @@ def assert_facility_assumptions(book):
 
 
 def test_snapshot_sheet_is_a_one_page_wide_landscape_page_with_a_frozen_title_band(book):
+    """CS-R14: A3 landscape, 0.25 in margins, centred, one page wide; one page tall unless the
+    60% floor makes the writer let the height run (fit height 0)."""
     sheet = book["Snapshot"]
     assert sheet.sheet_view.showGridLines is False
     assert sheet.freeze_panes == "A3"
     assert sheet.page_setup.orientation == "landscape"
-    assert (sheet.page_setup.fitToWidth, sheet.page_setup.fitToHeight) == (1, 0)
+    assert sheet.page_setup.paperSize == 8
+    margins = sheet.page_margins
+    assert (margins.left, margins.right, margins.top, margins.bottom) == (0.25,) * 4
+    assert sheet.print_options.horizontalCentered is True
+    assert sheet.page_setup.fitToWidth == 1 and sheet.page_setup.fitToHeight in (0, 1)
     assert sheet.sheet_properties.pageSetUpPr.fitToPage is True
     assert sheet.print_title_rows == "$1:$2"
 
@@ -217,7 +223,7 @@ def test_synthetic_add_back_ids_drive_snapshot_and_model_classification_and_tota
             cell_of(
                 book,
                 block="EBITDA bridge",
-                row="House EBITDA",
+                row="Adj. EBITDA",
                 column="Value" if sheet == "Snapshot" else "Bridge",
                 sheet=sheet,
             ).value
@@ -1267,9 +1273,11 @@ def test_only_financials_uses_the_bracket_format(book):
 # --- Analyst cells and Sources --------------------------------------------------------------------
 
 
-def test_the_investment_thesis_is_a_blank_yellow_analyst_cell(book):
+def test_the_investment_thesis_is_a_blank_dotted_analyst_cell(book):
+    """CS-2, CS-R11: no fill, a dotted `1D4ED8` bottom border, and no placeholder word."""
     cell = cell_of(book, block="Investment thesis", row="Thesis", column="Value")
-    assert cell.value is None and cell.fill.start_color.rgb[-6:] == writer.ANALYST_FILL
+    assert cell.value is None and cell.fill.fill_type is None
+    assert cell.border.bottom.style == "dotted" and cell.border.bottom.color.rgb[-6:] == "1D4ED8"
     assert len(listed(book, "Investment thesis", row="Thesis", kind="analyst")) == 1
 
 
