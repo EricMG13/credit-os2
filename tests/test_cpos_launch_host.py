@@ -36,7 +36,16 @@ RUN_ID = "example-2025-04-30-credit_snapshot-host"
 CLOSING = "Automated checks only: review the handoffs against the sources before relying on this."
 COVERS = "--config host covers CP-0, CP-1, CP-1A, CP-1B, CP-1C, CP-1D and CP-2 only"
 NEEDS_NONE = "--config host needs --prior none"
-KEYS = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "COPILOT_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN")
+KEYS = (
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "OPENROUTER_API_KEY",
+    "CREDIT_OS_SEARCH_API_KEY",
+    "OPENFIGI_API_KEY",
+    "COPILOT_GITHUB_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_TOKEN",
+)
 
 # Typed out from the spec, "Instructions for a host session" (the key's own text).
 LIVE_TEXT = (
@@ -159,7 +168,7 @@ def canned(ask: Ask) -> str:
         "sources": ask.request["sources"],
         "handoffs": {m: {"sha256": d} for m, d in ask.request["handoffs"].items()},
     }
-    return canned_handoff(context, CASE, gated=True)
+    return canned_handoff(context, CASE)
 
 
 @dataclass
@@ -245,6 +254,14 @@ def test_ak03_a_host_prepare_plans_the_seven_with_no_provider(tmp_path):
 
 @pytest.mark.parametrize("module", SEVEN)
 def test_ak04_each_covered_module_is_planned_alone_inside_the_seven(tmp_path, module):
+    """Key amendment D-06: CP-0 alone fills no section of the Full credit assessment report, so
+    the existing refusal stands for it; the other six are planned."""
+    if module == "CP-0":
+        with pytest.raises(LaunchRefused) as refused:
+            host_prepare(tmp_path, modules=(module,))
+        assert "fills no Full credit assessment report section" in str(refused.value)
+        assert not (tmp_path / "out").exists()
+        return
     prepared = host_prepare(tmp_path, modules=(module,))
     assert module in prepared.ordered
     assert set(prepared.ordered) <= set(SEVEN)
@@ -291,7 +308,7 @@ def test_ak06_a_host_prepare_refuses_every_provider_setting(tmp_path, setting, n
     kwargs.update(settings)
     with pytest.raises(LaunchRefused) as refused:
         prepare(context, drop, tmp_path / "out", **kwargs)
-    assert NO + name in str(refused.value)
+    assert str(refused.value) == NO + name
     assert not (tmp_path / "out").exists()
 
 
@@ -389,12 +406,13 @@ def test_ak10_the_first_launch_asks_for_cp0_and_records_a_host_manifest(
     ask = asked_of(step, out)
     workflow = json.loads((out / "workflow.json").read_text())
     assert {name for name, _, _ in ask.sources} == set(ask.request["sources"])
+    assert len(ask.sources) == len(ask.request["sources"])
     for name, digest, path in ask.sources:
         assert hashlib.sha256(path.read_bytes()).hexdigest() == digest
         assert ask.request["sources"][name] == digest
         assert workflow["sources"][name]["sha256"] == digest
     assert workflow["execution"] == "host-session"
-    assert str(workflow["provider_cap_usd"]) == "0"
+    assert workflow["provider_cap_usd"] == "0"
     assert workflow["max_attempts"] == 3
     assert not (out / "live").exists()
     assert not (out / "events.jsonl").exists()
@@ -663,5 +681,6 @@ def test_ak24_the_existing_replay_into_a_delivered_folder_test_passes_unedited()
         check=False,
     )
     assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
-    assert re.search(r"\d+ passed", result.stdout)  # the base parametrizes it over two providers
+    assert "2 passed" in result.stdout  # the base parametrizes it over two providers
+    assert "skipped" not in result.stdout
     assert "failed" not in result.stdout
