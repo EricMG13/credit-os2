@@ -314,6 +314,10 @@ MODEL_RENAMES = {
     # RC38: the template row `Net debt` is fixed to the net debt table (expected_workings 13.3
     # item 20 links the Snapshot to it), so the Financials row is not an As reported row
     ("Financials", "Net debt"): ("Balance sheet", "Net debt"),
+    # RC39, expected_workings 13.3 item 20: the Net debt table's `Cash` and `Gross debt` measures
+    # repeat Balance sheet `Cash` and `Total debt` and are not drawn again
+    ("Financials", "Gross debt"): ("Balance sheet", "Total debt"),
+    ("Financials", "Cash"): ("Balance sheet", "Cash"),
     # template row `Structuring EBITDA`, fixed to `EBITDA (Adjusted)` (T4.4)
     ("Financials", "EBITDA (Adjusted)"): ("Income statement", "Structuring EBITDA"),
 }

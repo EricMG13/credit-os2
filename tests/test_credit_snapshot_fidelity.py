@@ -471,6 +471,9 @@ class Opened:
         unit = entry["column"] in ("Unit", "Currency")
         block, row = cs.model_cell_name(entry["block"], entry["row"])
         where = {**entry, "sheet": "Model", "block": block, "row": row}
+        if (block, row) in (("Balance sheet", "Cash"), ("Balance sheet", "Total debt")):
+            # RC39: a long-table period (`FY2025 / 2025-12-31`) is the Balance sheet's `FY2025`
+            where["column"] = entry["column"].split(" / ")[0]
         if unit:
             where = {**entry, "sheet": "Model", "block": "Header", "row": "Unit"}
             where["column"], where["kind"] = "Corner", "label"
