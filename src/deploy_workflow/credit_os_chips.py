@@ -724,7 +724,7 @@ def row_source(row: Row, pages: Pages) -> Resolved | None:
     return pages.index.lookup(row.cells[0].strip())
 
 
-def upstream_chips(row: Row, module: str) -> list[dict[str, Any]]:
+def upstream_chips(row: Row) -> list[dict[str, Any]]:
     """What a claim row cites when it names only upstream modules ("Financial foundation (CP-1)"):
     one chip per module, labelled by the module's name as the row writes it."""
     result = []
@@ -765,7 +765,7 @@ def chips_for_cells(row: Row, module: str, pages: Pages) -> list[dict[str, Any]]
                 result.append(other_chip(loc, row.line, module, bool(pages.inv)))
     result = drop_not_supplied(result)
     if row.claim and not result:
-        result = upstream_chips(row, module)
+        result = upstream_chips(row)
     if row.claim and not result:
         result.append(
             chip(
