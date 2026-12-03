@@ -150,7 +150,9 @@ it("C1-014 C5-005 names the Evidence page and hides its ineffective source switc
   const { snapshot } = fixture();
   reader(snapshot, "#evidence/sources");
   await screen.findByRole("heading", { name: "Sources" });
-  expect(document.title).toBe("Evidence: Sources — Acme — Credit OS");
+  await waitFor(() => {
+    expect(document.title).toBe("Evidence: Sources — Acme — Credit OS");
+  });
   expect(screen.queryByRole("switch")).toBeNull();
 });
 
