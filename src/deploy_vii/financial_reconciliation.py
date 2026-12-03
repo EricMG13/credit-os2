@@ -13,7 +13,7 @@ from typing import Literal, Self
 
 from pydantic import model_validator
 
-from deploy_vii.audit_basis import annual_warning
+from deploy_vii.audit_basis import annual_warning, with_basis_warning
 from deploy_vii.contracts import Citation, Contract, Hash, Identifier, Text
 from deploy_vii.facility_fx import FacilityNormalization, normalize_facilities
 from deploy_vii.financial_adapter import facility_issued_after
@@ -28,12 +28,12 @@ from deploy_vii.financial_contracts import (
     StatementIdentity,
     opening_day,
 )
-from deploy_vii.financial_validation import validate_financial_review
+from deploy_vii.financial_validation import validated_book
 from deploy_vii.model._cells import CONTEXT, half_unit
 from deploy_vii.model.dates import fiscal_year_number
 from deploy_vii.model.history import FLOW_METRICS, SPARSE_ACCOUNTS
 from deploy_vii.preparation import PreparedPack
-from deploy_vii.statement_validation import account_outflow, metric_accounts
+from deploy_vii.statement_validation import account_outflow, metric_accounts, outflow_amount
 
 CheckType = Literal[
     "SEGMENT_REVENUE",
@@ -130,7 +130,7 @@ def _term(
         label=label,
         observation_id=value.observation_id if value else None,
         original_amount=amount,
-        amount=amount.copy_abs().copy_negate() if outflow and amount is not None else amount,
+        amount=outflow_amount(amount) if outflow and amount is not None else amount,
         coefficient=coefficient,
         reason=None if amount is not None else (value.reason if value else "Not supplied"),
         citations=citations,
@@ -808,19 +808,7 @@ def _year(book: FinancialBook, period: FinancialPeriod) -> tuple[Reconciliation,
             check.difference,
             check.tolerance,
         )
-        if explanation is not None:
-            check = check.model_copy(
-                update={
-                    "status": "WARN",
-                    "explanation": "Audited FY / unaudited quarter basis difference: "
-                    + explanation.explanation,
-                    "audit_basis_explanation": explanation,
-                    "context_citations": tuple(
-                        dict.fromkeys((*check.context_citations, *explanation.citations))
-                    ),
-                }
-            )
-        checks.append(check)
+        checks.append(with_basis_warning(check, explanation))
     return tuple(checks)
 
 
@@ -828,13 +816,7 @@ def reconcile_financials(
     pack: PreparedPack, review: FinancialReview, book_id: str
 ) -> ReconciliationReport:
     """Reconcile supplied periods only; no inferred source rows or readiness promotion."""
-    issues = validate_financial_review(pack, review)
-    if issues:
-        raise ValueError("; ".join(issues))
-    review = FinancialReview.model_validate_json(review.model_dump_json())
-    book = next((b for b in review.books if b.book_id == book_id), None)
-    if book is None:
-        raise ValueError(f"Unknown financial book: {book_id}")
+    review, book = validated_book(pack, review, book_id)
     normalized = {
         (n.facility_id, n.period_id): n
         for n in normalize_facilities(book)
@@ -869,12 +851,18 @@ def reconcile_financials(
         accounting_basis=book.accounting_basis,
         checks=tuple(checks),
         limitations=(
-            "Source-register checks only; derived-period calculation and full statement "
-            "coverage remain separate",
-            "CFO identity requires a complete source statement "
-            "and an independent component identity",
-            "Only exact-scope sourced audited-FY explanations permit annual WARN; "
-            "unexplained differences, missing inputs and cash/FX differences remain BLOCK",
+            (
+                "Source-register checks only; derived-period calculation and full statement "
+                "coverage remain separate"
+            ),
+            (
+                "CFO identity requires a complete source statement "
+                "and an independent component identity"
+            ),
+            (
+                "Only exact-scope sourced audited-FY explanations permit annual WARN; "
+                "unexplained differences, missing inputs and cash/FX differences remain BLOCK"
+            ),
             *book.limitations,
         ),
     )
