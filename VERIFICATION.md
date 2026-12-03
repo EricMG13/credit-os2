@@ -4,6 +4,31 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-03 — Design grill end-of-run R7: pre-merge review and its two fixes (`fceb29933`)
+
+`design/base` `5b172e2d3` → `fceb29933`. R6c gates on `5b172e2d3`: quality gate `--base 930f56724` code, security and imports 0; gitleaks
+0; repo rules 0; web gates 0 (935 files, 13,020 tests); audit, unused, duplication, build, `test:scripts` 0; `test:file:gates` 0 on rerun
+(its first separate run's log stopped mid-run with no failure line; it passed inside the web gates of the same run); Fallow 0;
+`proof:connected` 2/2; `react_performance` 0; `checks.yml` run 47020694260 success.
+R7, `mx-architect` (Fable 5.2) running `adversarial-reviewer` on the PR diff at `5b172e2d3` in two passes, each NOT PASS with one Medium
+and no High (coordinator rulings R7a M1, R7b F1, D55):
+(a) an empty row inside an RV-book issuer table stopped `rv_book._body` with no note, so a desk spacer row unmatched every issuer below it
+while the book read fresh; the stop is kept and the tab notes "rows below empty line N not read" (`fca20100f` test, `738cda537` fix).
+Re-review: fixed (reviewer probes p1, p2, p5 exit 0). L1 (OpenFIGI groups Borrower Names exactly) was not landed: its fix made
+`figi_current` never read a two-case borrower's FIGI current (probe p6), worse than the Low; L1, p6 and the Infos go to the owner list.
+(b) Overview's "N limitations" (the run's rows) and Evidence › What's missing (every handoff's rows, since R4) disagreed whenever CP-8 ran
+(18 against 19); What's missing now lists the run's rows, module page headers keep their own handoff's rows (R4 attribution key amended,
+`3c90123b3`, `35069655f`). Library change badges use the reader's notation (`–0.95x YoY`; Low, rode with it). Re-review: PASS (probes B1 and B3, the blocked-module,
+non-selected alternate and CP-8 variants, exit 1 on base and 0 on the fix); its process Low, the fix commit `f83034e04` raising the
+attribution key's count to 2 without a key-amendment commit, ruled on record (2 is §1.9.9's count and matches Overview).
+Gates on `fceb29933`: lint, format, typecheck, unused, Fallow 0; vitest on report, libraryTable, Library and ReportLibrary (401 files,
+4,445 tests) 0; duplication 3.00 % (gate 3 %, exit 0, no headroom); quality gate `--base 930f56724` code, security and imports 0;
+gitleaks 0; pytest on `rv_book`, `rv_matching`, market desk, `openfigi_check`, `coverage_market` and repo rules (244 tests) 0.
+
+- R7-fix-1: agent=mx-feature fix-rounds=0 gates-first-pass=n. R7-fix-2: agent=mx-feature fix-rounds=0 gates-first-pass=y.
+- Not verified: the real desk book's layout (spacer rows, text-typed numbers); F1's blocked-module and non-selected alternate variants
+  beyond the reviewer's reading; the What's missing change by a render; the full web suite and the weekly Python suite on `fceb29933`.
+
 ## 2026-12-03 — Design grill end-of-run R5: Impeccable critique and its fixes (`131a4a7f0`)
 
 `design/base` `26cfb4fd5` → `131a4a7f0`. Candidate served on a copy of the live-desk test data (one synthetic issuer run, the test RV
@@ -920,28 +945,3 @@ per theme, identical to base (S2's, S3's and S5's targets, assigned). CI run 467
 - S3-T1 gap reader: agent=mx-feature fix-rounds=3+owner gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=44m cost=subscription (M1 went to the owner after round 3; ruled (a)).
 - Landing fix (gate colour scheme): agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/unverified effort=medium/unverified cost=subscription.
 - Not verified: the render check in Dark and Dim by the coordinator (S1's run only); browser acceptance and Impeccable (end of run); CI result when written.
-
-## 2026-12-02 — Design grill L-S7a: G-29 cash bridge contract and flag, G-28 period kinds (not drawn)
-
-`design/base` `987f8f3b5` → `b316e8af8`. Cherry-picked `design/s7-module-data` `a4b185951`..`bdb6c068d`
-(13, tip `11813f783`); one conflict in `owners/cpos.py`'s imports, resolved keeping both sides. Files
-owned by S7 tree-equal to `bdb6c068d`; the three shared files (`cpos.py`, `cpos_launch.py`,
-`run_start/submissions.py`) carry the same change. Landing fix `3bcf3c8d8`: `tests/test_coverage_typed.py`
-(R15) followed S7's CP-1 proof (line pin 202→209; its gap case now supplies its own gap row, since
-S7 filled capex). S1's `ccc803366` was not landed (its proof path resolves to `docs/proof`).
-Gates: `npm --prefix web run gates` 0 (746 files, 11,388 tests; a first run during the Python suite
-failed one load-sensitive Settings test that passes alone); quality gate `--base 987f8f3b5` 0;
-`lint-imports` 5 kept; Fallow 0; gitleaks 0; the 95 Python files S7's files touch: 7,181 passed, 4
-failed, then all four files 210 passed after the fix (three were load-sensitive); answer keys edited
-after their commits only for typing and lint (no value). Docs in the same push: rulings D-2 to D-2d
-(`a2c70c106`..`b316e8af8`), `AGENTS.md` O-21 (`248a3dc7c`, owner), `.gitignore` (`8af648c4d`). CI run
-46789192275 dispatched.
-
-- S7-T0 answer keys: agent=mx-feature fix-rounds=0 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=15m cost=subscription.
-- S7-T1 CP-1 contract and bridge flag: agent=mx-feature fix-rounds=2 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/medium wall=62m cost=subscription.
-- S7-T2 `periodKinds`: agent=mx-feature fix-rounds=0 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=6m cost=subscription.
-- S7-T3 methodology record: agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=low/unverified wall=1m cost=subscription.
-- S7-T4 proof handoff rows: agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=low/unverified wall=16m cost=subscription.
-- Landing fixes (coverage test, `.gitignore`): agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/unverified effort=low/unverified cost=subscription.
-- Rulings D-2..D-2d (docs): agent=mx-architect fix-rounds=0 gates-first-pass=y model=fable/Fable 5.2 effort=high/unverified cost=subscription.
-- Not verified: no live model has read the new CP-1 instructions (no provider call); the reconciliation flag on a real launch; render with `--theme` (L-S1a not landed); browser and Impeccable (end of run).
