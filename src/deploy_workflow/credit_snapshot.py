@@ -1105,10 +1105,13 @@ def _new_issue(run: _Run, mk: _Maker) -> list[SnapshotCell]:
     cells = []
     for term in terms:
         row = term.instrument or term.facility_id
+        # RD8: currency is optional; an entered size without one is kept and says so
         size = (
-            f"{term.currency} {term.size_m}"
-            if term.currency.strip() and term.size_m.strip()
-            else ""
+            ""
+            if not term.size_m.strip()
+            else f"{term.currency} {term.size_m}"
+            if term.currency.strip()
+            else f"{term.size_m} (currency not entered)"
         )
         fields = (
             ("Instrument", term.instrument),
