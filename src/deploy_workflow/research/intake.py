@@ -431,7 +431,7 @@ def _assess_row(
     return _assess(row, row.path, source, item_id, window), None
 
 
-def intake(
+def intake(  # noqa: PLR0913 - public signature, unchanged from base (9 arguments)
     rows: Sequence[ManifestRow],
     *,
     base_dir: Path,
