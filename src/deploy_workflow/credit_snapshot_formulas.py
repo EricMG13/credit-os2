@@ -189,6 +189,8 @@ class ModelView:
     periods: tuple[Period, ...] = ()
     cells: Mapping[tuple[str, str, str], tuple[At, bool]] = field(default_factory=dict)
     operands: Mapping[At, At] = field(default_factory=dict)
+    unit: At | None = None  # the Model's shared unit cell (its corner)
+    suffixes: Mapping[tuple[str, str], str] = field(default_factory=dict)  # RC2b, by (section, row)
 
     def target(self, section: str, row: str, period: Period) -> tuple[At, bool] | None:
         return self.cells.get((section, row, period.axis))
@@ -924,6 +926,17 @@ class _Builder:
             for column in TOTAL_DEBT_MULTIPLES
         ]
 
+    def _row_unit(self, at: At, row: str) -> snap.SnapshotCell:
+        """The unit the Model states for a mirrored Balance sheet row (RC11, RD12): its shared
+        unit, or a gap saying so where the row is stated in another (RC2b)."""
+        other = self.model.suffixes.get(("Balance sheet", row))
+        if other is not None:
+            return _gap(at, f"{DASH} (the Model states this row in {other})")
+        if self.model.unit is None:
+            return _gap(at, DASH)
+        d = _Draft()
+        return self.formula(at, d, f"={d(self.model.unit)}", mirror=self.model.unit)
+
     def _fixed_rows(self, instruments: Sequence[str]) -> list[snap.SnapshotCell]:
         """The fixed rows that mirror the Model (CS-R9, CS-R10): Total debt and Cash show the
         Model's Balance sheet figure in the column the tiles read, and Total debt's two multiples
@@ -936,6 +949,7 @@ class _Builder:
             if row not in instruments:
                 at = At(SNAPSHOT, CAPITAL, row, "Principal")
                 cells.append(self._mirror(at, "Balance sheet", row, period))
+                cells.append(self._row_unit(At(SNAPSHOT, CAPITAL, row, "Currency"), row))
         if "Total debt" not in instruments:
             for column, memo in TOTAL_DEBT_MULTIPLES.items():
                 at = At(SNAPSHOT, CAPITAL, "Total debt", column)
@@ -1009,6 +1023,10 @@ class _Builder:
                 out = f"IF({period}={_literal(label)},{value},{out})"
             return out
 
+        unread = self._unread_periods(
+            (("net debt", debt, debt_basis), ("EBITDA", ebitda, earnings_units))
+        )
+        labels = [label for label in labels if label not in unread]
         added = pick(debt, debt_basis, equity + "+{}")
         times = pick(ebitda, earnings_units, multiple + "*{}")
         template = (
@@ -1023,7 +1041,9 @@ class _Builder:
         ]
         extra.append(self._equity_unit(debt_units))
         self.add(INPUTS, EQUITY, extra)
-        if _listable(labels):
+        if not labels:
+            pass
+        elif _listable(labels):
             self.dropdown(INPUTS, EQUITY, "Value", tuple(labels), "EV period")
         else:
             _LOG.warning(
@@ -1036,21 +1056,46 @@ class _Builder:
             for label in labels
         }
 
+    def _unread_periods(
+        self,
+        measures: Sequence[tuple[str, dict[str, At], Mapping[str, tuple[str, str] | None]]],
+    ) -> set[str]:
+        """The periods whose operand the Model does not hold (RD3). Each is logged and left out of
+        the period list and `% EV`, so no period offered gives a blank without a reason."""
+        unread: set[str] = set()
+        for name, cells, units in measures:
+            for label, operand in cells.items():
+                if units.get(label) is not None and operand not in self.model.operands:
+                    _LOG.warning(
+                        "credit snapshot: no Model %s cell for period %s; "
+                        "the enterprise value does not offer it",
+                        name,
+                        label,
+                    )
+                    unread.add(label)
+        return unread
+
     def _debt_units(
         self, doc: snap._Doc | None, debt: dict[str, At]
     ) -> dict[str, snap.SnapshotCell]:
+        """The cell holding the unit each period's net debt is read in. Where the periods share
+        one unit it is the shared unit cell (read from the Model); where they differ, each
+        period's own verified unit, kept on `Inputs` (P-M1)."""
         amounts = {c.column: c for c in self._cells(SNAPSHOT, TOTALS) if c.row == "Net debt"}
         common = amounts.get("Unit")
         if common is None or doc is None:
             return {}
         verified = self._period_units(doc, {at.column: amounts[at.column] for at in debt.values()})
-        self.add(INPUTS, EQUITY, verified.values())  # the unit each period's net debt is read in
-        agreed = common.text == snap.UNIT_DIFFERS
-        return {
-            label: verified[at.column]
-            for label, at in debt.items()
-            if at.column in verified and (agreed or verified[at.column].text == common.text)
-        }
+        # A shared unit the Model does not state (its corner differs) is kept on Inputs, as for
+        # periods that differ, so the formula still has a unit cell to read.
+        if common.text != snap.UNIT_DIFFERS and _at(common) in self.model.operands:
+            return {
+                label: common
+                for label, at in debt.items()
+                if at.column in verified and verified[at.column].text == common.text
+            }
+        self.add(INPUTS, EQUITY, verified.values())
+        return {label: verified[at.column] for label, at in debt.items() if at.column in verified}
 
     def _reported_earnings(
         self, doc: snap._Doc | None
@@ -1115,7 +1160,10 @@ class _Builder:
         period = d(At(INPUTS, EQUITY, "EV period", "Value"))
         selected = '"Select a net debt period"'
         for label, source in reversed(units.items()):
-            selected = f"IF({period}={_literal(label)},{d(_at(source))},{selected})"
+            there = self.model.operands.get(
+                _at(source), _at(source)
+            )  # the shared unit: the Model's
+            selected = f"IF({period}={_literal(label)},{d(there)},{selected})"
         return self.formula(at, d, f"={selected}")
 
     def _period_units(
@@ -1354,7 +1402,7 @@ class _Builder:
         period = self.model.tile_period
         found = None if period is None else self.model.target("Balance sheet", "Liquidity", period)
         shown = "Liquidity" if found is not None and found[1] else "Cash"
-        label = f"{shown} only" if shown == "Cash" else shown
+        label = "Cash and undrawn revolver" if shown == "Liquidity" else "Cash only"
         return [
             *self._tile_mirror("Net leverage", "Credit metrics", "Net leverage", "{p}"),
             *self._tile_mirror("Interest cover", "Credit metrics", "Interest cover", "{p}"),

@@ -686,8 +686,7 @@ def _part_header(page: _Page, frame: _Frame, part: _Part, spans: list[int]) -> N
         col, offset = col + spans[0], 1
     for i, span in zip(part.indexes, spans[offset:], strict=True):
         column = part.table.columns[i]
-        caption = "Liquidity (cash)" if (block, column) == (fx.KEY_FIGURES, "Liquidity") else column
-        page.put(frame.top, col, span, _Put(block, name, column, LABEL, caption, "header"))
+        page.put(frame.top, col, span, _Put(block, name, column, LABEL, column, "header"))
         col += span
 
 
@@ -711,6 +710,7 @@ def _part(page: _Page, frame: _Frame, part: _Part, spans: list[int] | None = Non
                 if block == fx.EQUITY
                 else fx.RULE_CAPTIONS.get((block, label), label)
             )
+            caption = page.book.labels.get((block, label), caption)  # a mirrored row's RC2b unit
             spec = _Put(block, label, "Row label", LABEL, caption, LABEL)
             page.put(row, col, spans[0], spec)
             col, offset = col + spans[0], 1
@@ -3794,9 +3794,19 @@ def _model_view(blocks: Mapping[tuple[str, str], snap.Block], model: _ModelSheet
     for name in GATHERED_TOTALS:
         for cell in blocks[SNAPSHOT, name].cells if (SNAPSHOT, name) in blocks else ():
             target = None if cell.kind == snap.GAP else model.mirror(cell)
+            if (
+                target is None
+                and cell.column == "Unit"
+                and model.unit is not None
+                and cell.kind != snap.GAP
+                and _unit_key(cell.text) == _unit_key(model.unit.text)
+            ):  # the same unit written another way (`US$m` and `USD millions`, RC24)
+                target = fx.At(MODEL, HEADER_NAME, UNIT_ROW, CORNER)
             if target is not None:
                 operands[fx.At(cell.sheet, cell.block, cell.row, cell.column)] = target
-    return fx.ModelView(_selection(model.axis), cells, operands)
+    corner = fx.At(MODEL, HEADER_NAME, UNIT_ROW, CORNER) if model.unit is not None else None
+    suffixes = {key: text for key, text in model.suffixes.items() if text}
+    return fx.ModelView(_selection(model.axis), cells, operands, corner, suffixes)
 
 
 # --- The book -------------------------------------------------------------------------------------
@@ -3812,6 +3822,7 @@ class _Book:
         self.plan = fx.Plan({}, (), (), ())
         self.formula_text: dict[tuple[str, str], str] = {}
         self.places: dict[tuple[str, str, str, str], str] = {}  # cells with no Sources row
+        self.labels: dict[tuple[str, str], str] = {}  # a mirrored row's drawn label (RD10)
 
     def add_source(self, sheet: str, cell: str, spec: _Put) -> None:
         self.sources.append((sheet, cell, spec))
@@ -3867,6 +3878,9 @@ class _Book:
         ):
             cells = []
             for item in rows:
+                suffix = view.suffixes.get((item.section, item.row))
+                if suffix:  # RD10: the Snapshot has no Unit column, so the label carries the unit
+                    self.labels[name, item.row] = f"{item.row} ({suffix})"
                 for period in view.periods:
                     found_cell = view.cells.get((item.section, item.row, period.axis))
                     if found_cell is None:

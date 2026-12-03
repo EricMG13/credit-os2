@@ -2096,7 +2096,7 @@ def test_snapshot_financial_figures_stay_model_mirrors_whose_target_exists(book)
             assert r in units and r["Kind"] == "copied" and cell.value != shared, where
 
 
-# --- D2 round 1: a mirrored row keeps its Model unit suffix (A-M1, RD10) ---------------------------
+# --- D2 round 1: a mirrored row keeps its Model unit suffix (A-M1, RD10) ---------------------
 
 
 def test_a_mirrored_row_whose_model_row_states_another_unit_says_so_in_its_label(tmp_path):

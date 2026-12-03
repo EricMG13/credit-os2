@@ -1453,7 +1453,7 @@ def test_single_dated_operand_precedes_bare_alias_in_same_table(tmp_path, undate
     assert absolute(cells["FY2025"]) not in ev
 
 
-# --- D2 round 1: review findings (P-M1, A-M2) ------------------------------------------------------
+# --- D2 round 1: review findings (P-M1, A-M2) ------------------------------------------------
 
 
 def built_book(tmp_path, name):
@@ -1468,7 +1468,7 @@ def test_agreeing_net_debt_units_add_no_inputs_rows_and_the_unit_is_the_models(
 ):
     """P-M1 (review probe `d2-review/unexpected_cells.py`: the key lists no per-period unit row when
     the periods agree): the per-period `... net debt reporting unit` rows exist only where the units
-    differ; otherwise `Equity input unit` reads the Model's shared unit cell, which holds the unit."""
+    differ; otherwise `Equity input unit` reads the Model's shared unit cell."""
     book = built_book(tmp_path, name)
     rows = [
         r
@@ -1478,7 +1478,8 @@ def test_agreeing_net_debt_units_add_no_inputs_rows_and_the_unit_is_the_models(
     assert rows == [], name
     text = text_of(book, "Inputs", "Equity value", "Equity input unit", "Value")
     (corner,) = re.findall(r"Model!\$([A-Z]+)\$([0-9]+)", text)[:1]
-    assert book["Model"][f"{corner[0]}{corner[1]}"].value == unit
+    shown = book["Model"][f"{corner[0]}{corner[1]}"].value
+    assert snap._money_unit_parts(shown) == snap._money_unit_parts(unit)  # `US$m` is `USD millions`
     assert set(re.findall(r"Model!\$([A-Z]+)\$([0-9]+)", text)) == {corner}
 
 
