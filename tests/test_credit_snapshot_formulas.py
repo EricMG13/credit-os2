@@ -1108,10 +1108,12 @@ def test_ev_bars_and_signed_moves_cover_only_the_intended_values(book):
                 assert [(v.type, v.val) for v in bar.cfvo] == [("num", 0), ("num", 1)]
                 assert bar.showValue is True and book[sheet][cell].number_format == "0.0%"
             elif row["Column"] in ("1M move", "YTD move"):
-                assert [(r.formula, r.dxf.fill.fgColor.rgb[-6:]) for r in rules] == [
-                    ([f"AND(ISNUMBER({cell}),{cell}>0)"], "DCFCE7"),
-                    ([f"AND(ISNUMBER({cell}),{cell}<0)"], "FEE2E2"),
+                # Styling table: green text for positive, red for negative; no fill.
+                assert [(r.formula, r.dxf.font.color.rgb[-6:]) for r in rules] == [
+                    ([f"AND(ISNUMBER({cell}),{cell}>0)"], "15803D"),
+                    ([f"AND(ISNUMBER({cell}),{cell}<0)"], "DC2626"),
                 ]
+                assert all(r.dxf.fill is None for r in rules)
 
 
 def test_reference_role_rows_survive_own_instruments_named_index_and_peer(tmp_path):
