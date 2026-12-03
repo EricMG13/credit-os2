@@ -28,6 +28,8 @@ from deploy_workflow.library_index import (
     read_inside,
     read_pinned,
 )
+from deploy_workflow.owners.cpos_cp1_statements import money_unit
+from deploy_workflow.reader_summary import cells, crlf_lines
 
 SEGMENT_SAFE = "$&+:=@"  # What url.PathEscape keeps in one path segment.
 LISTED = {".md", ".txt", ".pdf", ".html", ".htm", ".json", ".csv", ".xlsx"}
@@ -66,10 +68,6 @@ def pathway_title(pathway: str) -> str:
     from deploy_vii.report_view import pathways
 
     return next((item.title for item in pathways() if item.id == pathway), pathway)
-
-
-def cells(line: str) -> list[str]:
-    return [cell.strip() for cell in re.split(r"(?<!\\)\|", line.strip()[1:-1])]
 
 
 def period_order(cell: str) -> tuple[int, ...] | None:
@@ -338,7 +336,7 @@ def handoff_metrics(
     """Metrics quoted from the CP-1 chart tables' latest rows; a cell not supplied gives no key.
     A metric whose row a year earlier states the same column in the same unit also carries that
     ``prior`` and the exact ``change``."""
-    lines = text.replace("\r\n", "\n").split("\n")
+    lines = crlf_lines(text)
     metrics: dict[str, dict[str, Any]] = {}
     unordered: set[str] = set()
     for chart, key, column in _METRICS:
@@ -486,9 +484,6 @@ def cp1_currency(text: str) -> str:
     """The ISO code of the currency CP-1's statements are printed in, from CP-1's money unit
     (`US$m` is USD, `GBPm` is GBP); empty when CP-1 states no single currency. Never the context's
     `reporting_currency` (docs/rulings/2026-11-16-reporting-currency-from-sources.md)."""
-    # Imported here: cpos_cp1_check imports this module (period_order), so a top-level import loops.
-    from deploy_workflow.owners.cpos_cp1_check import money_unit
-
     unit = money_unit(text)
     if unit is None:
         return ""
