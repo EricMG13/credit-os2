@@ -343,6 +343,15 @@ class ExtraGap(Contract):
     follow_up: str
 
 
+_GAP_FIELDS: tuple[str, ...] = (  # the ExtraGap text fields, in T7.8 column order
+    "gap",
+    "missing_item",
+    "why_it_matters",
+    "impact_on_output",
+    "follow_up",
+)
+
+
 class Synthesis(Contract):
     text: str
 
@@ -556,6 +565,19 @@ class RecordedSize:
             raise ValueError(f"Not a downside size comparator: {self.comparator}")
 
 
+def _invisible(text: str) -> list[int]:
+    """The code point of each distinct invisible character in ``text`` (a non-space ``is_blank``
+    treats as blank); the predicate runs once per distinct character."""
+    return [ord(c) for c in set(text) if not c.isspace() and is_blank(c)]
+
+
+def _without_cf(text: str, join: str, invisible: Sequence[int] | None = None) -> str:
+    """``text`` normalised; each invisible character (``invisible``, else ``_invisible(text)``)
+    is replaced by ``join``."""
+    found = _invisible(text) if invisible is None else invisible
+    return normalise(text.translate(dict.fromkeys(found, join)))
+
+
 def breached(size: RecordedSize | None, value: Decimal | None) -> bool | None:
     """Python's breach decision; ``None`` without a size or a realized value. Equal is not."""
     if size is None or value is None:
@@ -597,14 +619,8 @@ class _Checker:
         self._attributions(compared)
         self._lessons(compared)
         for i, gap in enumerate(self.sub.extra_gaps):
-            for field, text in (
-                ("gap", gap.gap),
-                ("missing_item", gap.missing_item),
-                ("why_it_matters", gap.why_it_matters),
-                ("impact_on_output", gap.impact_on_output),
-                ("follow_up", gap.follow_up),
-            ):
-                self._text(f"extra_gaps[{i}].{field}", text)
+            for field in _GAP_FIELDS:
+                self._text(f"extra_gaps[{i}].{field}", getattr(gap, field))
         self._text("synthesis.text", self.sub.synthesis.text)
         return tuple(self.found)
 
@@ -645,8 +661,12 @@ class _Checker:
 
     def _text(self, path: str, text: str) -> None:
         """Analyst text: non-empty, digit-free, no reference syntax, no prohibited conclusion."""
-        hit = _PROHIBITED.search(text)
-        if is_blank(text):  # round 12 B10: whitespace and Cf characters
+        hit = _PROHIBITED.search(text)  # raw keeps the lookbehind a stripped character could defeat
+        invisible = [] if hit else _invisible(text)
+        # invisible inside a word: dropped; between words: a space (none: one reading, the same)
+        for join in ("", " ") if invisible else ("",):
+            hit = hit or _PROHIBITED.search(_without_cf(text, join, invisible))
+        if is_blank(text):  # round 12 B10: whitespace and invisible characters
             self.found.append(f"{path}: text is empty")
         elif text.strip().lower() in _FORBIDDEN_TEXT:  # the renderer's own null spellings
             self.found.append(f"{path}: text is a null spelling")
@@ -790,31 +810,39 @@ class _Checker:
 
     def _observation(self, path: str, obs: ObservationEntry) -> list[str]:
         found = self._observation_source(path, obs)
-        value, quote = obs.value_text, _norm(obs.quote.quote)
-        as_of = parse_date(obs.as_of_text) if obs.as_of_text in quote else None
         if found:
             return found
+        quote = _norm(obs.quote.quote)
+        as_of = parse_date(obs.as_of_text) if obs.as_of_text in quote else None
+        refusal = self._observation_refusal(path, obs, quote, as_of)
+        return [] if refusal is None else [refusal]
+
+    def _observation_refusal(
+        self, path: str, obs: ObservationEntry, quote: str, as_of: date | None
+    ) -> str | None:
+        """The first rule an observation breaks (value, label, date), else ``None``."""
+        value = obs.value_text
         if (
             not _FIGURE.match(value)
             or not _token_once(value, quote)
             or not _on_page(value, obs.quote.quote, self._page(obs.quote))
         ):
-            return [f"{path}: value_text {value} does not occur in the quote"]
+            return f"{path}: value_text {value} does not occur in the quote"
         if not _labelled(obs.metric, value, quote):
-            return [
+            return (
                 f"{path}: {obs.metric} value_text {value} is not labelled {obs.metric} in the quote"
-            ]
+            )
         if as_of is None:
-            return [f"{path}: as_of_text {obs.as_of_text} does not occur in the quote"]
+            return f"{path}: as_of_text {obs.as_of_text} does not occur in the quote"
         if not _only_date(obs.as_of_text, quote):  # round 9 item 2, both sides
-            return [f"{path}: as_of_text {obs.as_of_text} is not the only date in the quote"]
+            return f"{path}: as_of_text {obs.as_of_text} is not the only date in the quote"
         if (
             obs.side == "realized"
             and self.decision_date is not None
             and as_of <= self.decision_date
         ):
-            return [f"{path}: realized as_of {obs.as_of_text} is not after the decision date"]
-        return []
+            return f"{path}: realized as_of {obs.as_of_text} is not after the decision date"
+        return None
 
     def _observation_source(self, path: str, obs: ObservationEntry) -> list[str]:
         if obs.side == "expected":
@@ -1973,18 +2001,12 @@ class _Composer:
 
     # T7.8
 
-    def _gap_row(
+    def _gap_row(  # noqa: PLR0913 -- one T7.8 row: the five text cells
         self, row_id: str, label: str, item: str, why: str, impact: str, follow_up: str
     ) -> None:
         cells = self.cells
         cells.row("T7.8", row_id, label)
-        for field, text in (
-            ("gap", label),
-            ("missing_item", item),
-            ("why_it_matters", why),
-            ("impact_on_output", impact),
-            ("follow_up", follow_up),
-        ):
+        for field, text in zip(_GAP_FIELDS, (label, item, why, impact, follow_up), strict=True):
             cells.text(field, text)
 
     def _not_compared(self, metric: str) -> None:
@@ -2108,14 +2130,8 @@ class _Composer:
         )
         for i, gap in enumerate(self.sub.extra_gaps, 1):
             self.cells.row("T7.8", f"extra_{i:02d}", gap.gap)
-            for field, text in (
-                ("gap", gap.gap),
-                ("missing_item", gap.missing_item),
-                ("why_it_matters", gap.why_it_matters),
-                ("impact_on_output", gap.impact_on_output),
-                ("follow_up", gap.follow_up),
-            ):
-                self.cells.text(field, text, value_class="analyst_judgment")
+            for field in _GAP_FIELDS:
+                self.cells.text(field, getattr(gap, field), value_class="analyst_judgment")
 
     # claims and the what-changed rails table
 
@@ -2273,11 +2289,10 @@ STEP_IDS = (STEP_ID,)
 SCHEMAS: Mapping[str, type[Contract]] = {STEP_ID: DecisionLedgerSubmission}
 SUBMISSION_INPUT = STEP_ID.replace("_", "-") + "-submission"  # the tail input id of a settled head
 NOT_AN_OBJECT = "(root): the payload is not a JSON object"
-THESIS_OPTIONAL = (
-    "exit_trigger",
-    "expected_spread_return",
-    "expected_rating_path",
-    "expected_hold",
+THESIS_OPTIONAL: tuple[str, ...] = tuple(
+    name
+    for name, field in Thesis.model_fields.items()
+    if field.annotation is ThesisField and name not in THESIS_REQUIRED
 )
 
 
