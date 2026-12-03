@@ -13,3 +13,4 @@
 | refactoring | 5 (confirm) | defects, duplicated truth (on the fixed tree) | 2 finders, 2 findings (1 group) | 0 inside owned | 1 row (V5-R18, cross-section) | 0 | 1 (same root cause from both finders) | 1 (V5-R18) | 0 | 00:33 | 00:38 | finders 2, validator 1 |
 | optimization | 1 | work counts, test critical path, offline latency, memory (one measuring finder at a time) | 4 finders, 4 findings | 4 | 4 rows (V5-O01..O04) | 0 | 0 | 0 | 0 | 00:40 | 01:30 | finders 4 (memory finder relaunched after a container restart), validator 1 |
 | optimization | 2 (confirm 1, on the fixed tree) | work counts, memory | 2 finders, 1 finding | 1 | 1 row (V5-O05) | 0 | 0 | 0 | 0 | 01:42 | 01:55 | finders 2, validator 1 |
+| optimization | 3 (confirm 2, on the final tree) | test critical path, offline latency (one measuring finder) | 1 finder, 0 findings | 0 | 0 | 0 | 0 | 0 | 0 | 02:49 | 02:58 | finder 1 |

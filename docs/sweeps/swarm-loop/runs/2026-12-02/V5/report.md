@@ -135,3 +135,67 @@ V5-R07 agent=mx-feature fix-rounds=1 gates-first-pass=y
 V5-R08 agent=mx-feature fix-rounds=1 gates-first-pass=y
 
 Plain summary: the refactoring pass removed most duplicated money logic in the owned financial modules. One outflow-sign helper replaces nine copies and fixes the stray "-0". One book-lookup helper replaces eleven copies and turns a crash into a clear error. One audit-basis warning helper replaces two copies. Three of the most complex functions (book and identity validation, and the calculation-gap builder) are split into ordered parts with identical output. A dead currency check is gone. Five further Low/Info clean-ups are valid but did not fit in the change limit, even after it was raised to 1,200 lines, and three need an owner decision.
+
+### Optimization: Clean
+
+KIND_START `738566800` (the refactoring kind's final tree, product code identical to `2af0a97b5`). The first optimization start `b9a357c45` was moved here because, under the raised cap, V5-R09 landed after it (decision D-O1); the round-1 probes are deterministic and were rerun on the moved start. Rounds: round 1 (all four lenses: work counts, test critical path, offline latency, memory; one measuring finder at a time), confirm 1 on the fixed tree (work counts, memory), confirm 2 on the final tree (test critical path, offline latency). Three rounds of the four allowed. Confirm 2 returned 0 new with every lens run, so the loop broke; every valid row is fixed or closed below the contract threshold, so the kind stops Clean.
+
+Counts (validator verdicts):
+- valid: 5 rows (V5-O01..O05); new per round 4 / 1 / 0
+- fixed: 4 (V5-O01, O03, O04, O05); closed below the contract threshold: 1 (V5-O02, Info: a merged tree walk saves 5.5% of call events, under 15%)
+- invalid, duplicate, cross-section, needs-decision: 0
+- High: 0; Medium: 4 (all fixed). One fix review reopened a row on a Medium (V5-O04: its guard test failed after other tests in the same process); fixed in round 2.
+
+Acceptance per CONTRACT §5 (deterministic dimension unless stated):
+| Row | Measure | Before | After | Change | Score (I x C / R) |
+|---|---|---|---|---|---|
+| V5-O01 | `book_issues` runs for one review, small fixture / promoted_case validations of 1 distinct content | 4 / 200 | 1 / 1 | -75% / -99.5% | 5 x 3 / 4 = 3.75 |
+| V5-O05 | `FinancialReview` parses, promoted_case (quality_ready_case) | 363 (156) | 95 (44) | -73.8% (-71.8%) | 5 x 2 / 4 = 2.5 |
+| V5-O03 | duplicate-row guard list visits, 1,000 rows (trace events in `model_interface`) | 499,500 (2,487,500) | 0 (960,000) | quadratic -> linear | 5 x 2 / 3 = 3.33 |
+| V5-O04 | stray live `Fact` objects at `Module` construction | 38,469 | 38 | -99.9% | 5 x 2 / 3 = 3.33 |
+| V5-O04 | `canonical_tables` tracemalloc peak, median of 5 (IQR) | 308,121,689 B (217 B) | 190,311,727 B (538 B) | -38.2%, >> 2 x IQR | timed |
+| all | `records()` generator calls, promoted_case | 2,205,700 | 1,484,922 | -32.7% (rest mostly in non-owned narrative and context_binding) | context |
+| fixes together | `canonical_tables` wall clock on the captured args, median of 5 (IQR), KIND_START vs final | 4.020 s (0.15) | 2.880 s (0.12) | -28.4%, > 2 x IQR: meets the 10% latency bar | timed (context for the rows above) |
+| fixes together | slowest section test (`test_financial_workflow::test_a_missing_basis_date_reads_null...`), median of 5 (IQR) | 32.25 s (0.67) | 28.20 s (0.73) | -12.6%: below the 15% test-path bar, not claimed | timed |
+| lead, not registered | `Fact.model_copy` in `canonical_tables` (40.7k calls) | upper bound with copies free: about 6% | | below the 10% bar; no output-preserving change clears it | |
+
+Output identity: every fix was compared parent vs commit by its reviewer on real fixtures with their own scripts (model_interface, canonical_tables, narrative projection, statement_history, historical_report, reconcile_periods, model_report and nine more entry points; quality_ready_case, promoted_case, sparse absent / not_applicable / partial / missing_q2 modes); every hash identical. Public signatures unchanged; two private signatures changed to clear an existing PLR0913 without noqa: `model_interface._Tables.row` (the `references` parameter folded into a private `_Optional(citations, fields)` evidence argument) and `canonical_tables._row` (`table, identity` -> one `key` tuple); `narrative_projection.py` (not owned) still calls `row()` with five positional arguments.
+
+Shared state added (bounded, reviewed by mx-adversary): two `functools.lru_cache(maxsize=4)` caches in `financial_validation.py`, keyed on the exact JSON text the code already produced: `_validated` (the review checks) and `_parsed_review` (one shared parse of a frozen review). Exceptions are not cached; serialisation still runs per call. Adversary runs: 8 threads x 100 iterations with 6 distinct reviews over 4 slots, 0 errors; 25 nested contract types frozen with no mutable containers.
+
+Gates after the fixes (tree `4bca74479`, product final):
+| Command | Exit | Result |
+|---|---|---|
+| own tests + `tests/test_sweep_v5_*.py` | 0 | 472 passed |
+| importer tests | 0 | 27 passed, 8 deselected |
+| `uv run python tools/quality_gate.py --checks code --base 930f567` | 0 | 0 findings in 41 changed files |
+| `--checks imports` / `--checks security` | 0 / 0 | 0 findings |
+| `tests/test_repo_rules.py` | 0 | 33 passed |
+| PR size (`git diff --numstat 738566800...HEAD`, RUN excluded) | 0 | 366 lines (cap 1,200) |
+| protected paths diff | 0 | empty |
+
+Decisions (controller, reversible): D-C1 and D-O1 above (cap raise; KIND_START moved after V5-R09); V5-O02 closed below threshold; V5-O05 accepted from the confirm round (the brief's loop counts a confirm-round finding as new work, so it was validated, fixed and reviewed like a round-1 row).
+
+Evidence gaps: memory and latency were measured on one captured offline fixture (`quality_ready_case`); no real-size issuer pack is kept in the repo, so the retained size of the two caches at production size is estimated (about 5.35 x the review JSON per parsed entry, up to 4 entries) not measured; free-threaded Python was not run; wall-clock figures are context, not acceptance.
+
+Ledger lines:
+V5-O01 agent=mx-feature fix-rounds=1 gates-first-pass=y
+V5-O03 agent=mx-feature fix-rounds=1 gates-first-pass=y
+V5-O04 agent=mx-feature fix-rounds=2 gates-first-pass=y
+V5-O05 agent=mx-feature fix-rounds=1 gates-first-pass=y
+
+Plain summary: the optimization pass removed repeated work in the owned financial modules without changing any output. The financial review is now checked once per distinct content instead of up to 200 times, and parsed once instead of 363 times in the promoted case. The duplicate-row check in the model interface no longer slows down quadratically with table size. `canonical_tables` stops keeping 38,000 superseded facts alive, which cuts its peak memory by about 38%. Together they make `canonical_tables` about 28% faster on the captured fixture; the slowest section test is about 13% faster, short of the 15% bar for test-path claims.
+
+## Final tree (run once, tree `4bca74479`)
+
+| Command | Exit | Result |
+|---|---|---|
+| fast suite, 6 shards (`PYTEST_SHARD_INDEX=0..5 PYTEST_SHARD_TOTAL=6`, `-m "not live and not browser and not slow"`, `tests proof/test_launcher.py`, known failures deselected) | 0,1,1,0,1,1 | 16,061 passed, 14 skipped, 4 failed. All 4 failures also fail at BASE `930f567` in this container (root user: permission errors not raised; no IPv6): `test_update_library.py::test_update_library_preserves_prior_refusal_when_staging_cleanup_fails`, `test_update_library.py::test_remove_folder_handles_symlinks_files_and_propagates_errors`, `test_http_base.py::test_ipv6_uncompressed_bind_accepts_canonical_host_header`, `test_http_base.py::test_ipv6_server_serves_requests_and_keeps_class_address_family_af_inet`. Not new; not in `tests/known-failures.txt` (environment-specific). |
+| section tests (own + sweep / importers) | 0 / 0 | 472 passed / 27 passed, 8 deselected |
+| `tools/quality_gate.py --checks code`, `imports`, `security` (base `930f567`) | 0, 0, 0 | 0 findings |
+| `tests/test_repo_rules.py` | 0 | 33 passed |
+| `bash tools/gitleaks_tracked.sh` | not run | the `gitleaks` CLI is not installed in this container (`tests/test_gitleaks_tracked.py` skipped for the same reason) |
+| protected paths diff (`docs/reuse .importlinter tests/known-failures.txt pyproject.toml uv.lock web/package-lock.json`) | 0 | empty |
+| every probe in `probes/` (66) | see note | fixed-row probes exit 0; open-by-decision, cross-section, owner-decision and original mutation probes exit 1 as before; `regress-V5-Q10.probe` exits 1 by design (`regress-V5-Q10-after-R05` exits 0, 7/7 killed); `q4mut-audit-quality-gaps.probe` hit its 900 s timeout, as in quality round 4, where it was ruled invalid for not finishing (no row); `r2complexity-canonical-audit.probe` now exits 0 only because it is line-pinned and the function moved (whole-file ruff still shows C901 26 at `canonical_audit.py:551`: V5-R10 stays open); `r3ledger-report-header-stamp.probe` (an invalid round-3 finding) exits 0 |
+
+Not verified (whole section): confidence-review, rewrite-tournament, `/sweep refactoring discover changed-update`, the pre-merge review (`mx-architect`), `/code-review` and `/security-review` on a PR were not run (no PR is opened by this cloud section session; those skills run at the coordinator); the slow, live and browser suites were not run; gitleaks was not run (CLI absent); memory and latency were measured on one captured offline fixture only; no real-size issuer data was used; the 4 fast-suite failures were shown to fail at BASE in this container but not run on a non-root, IPv6-capable host.
