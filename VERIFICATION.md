@@ -4,6 +4,33 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-03 — Design grill end batch E1 to E7: the open Lows, the ConnectedApp test split, the synthetic-run driver (`91947a667`)
+
+`design/base` `2f7c42813` → `91947a667`, 31 commits replayed from `design/ei-e1`, `-e2`, `-e3a`, `-e3b`, `-e5`, `-e4` and `-e7` (agents in
+harness-made isolated worktrees, D25); no conflict; every file equals its branch. E1: the admin flag row's trace control is the kit's inline
+toggle (`aria-expanded`, no `aria-haspopup`) and holds the 32 px row (40 px before, measured at 1440). E2: `library_rv` keeps one failure
+streak per store (market and Signal), `sector_rv_refresh.py` gives a fixed clause and logs the error, CP-1B records the G-28 pin, the uid-0
+cleanup test simulates the failure. E3a: the count-clause capital check in a `replace` callback (no `(?-i` modifier); `sectorStated` shared;
+`CatalogueRun.sector` optional; an empty `regionLabel` already drew no attribute (test only); `FigureMark.tsx` no longer exists. E3b: the
+shell writes the title in a layout effect, the report's reset runs in a layout cleanup, so neither overwrites the other (three red-first tests).
+E4: `ConnectedApp.test.tsx` split by describe into five files and one support file, 232 names and bodies unchanged; 29 s for all eleven
+`ConnectedApp.*` files in parallel against 96 s for the old file; the CI timeouts and the late "More context" heading did not reproduce
+under load (3 runs), so their cause is not known. E5: `drive-synthetic-run.cjs` launches through `test-browser.cjs` (Playwright from `web/`,
+`CHROMIUM_PATH`). E7 (landing fix): `sectorStated` in its own module, so Fallow no longer pairs the two `Row` exports.
+Gates on `93adb965b`: 30 affected Python test files 3,475 passed, 1 skipped; `test_react_performance.py` 0; quality gate `--base 2f7c42813` 0,
+security 0, imports 0; `lint-imports` 0; gitleaks 0; repo rules 0; compare_1_9 0; web gates 0 (929 files, 12,997 tests); audit, unused,
+duplication, build, test:scripts, test:file:gates 0; `proof:connected` 0; Fallow 1 (the `Row` pair), then on `91947a667`: Fallow 0, quality gate 0,
+unused, duplication, build 0, coverage/libraryTable/libraryRows vitest 1,435 passed twice and once 1 failed (below). Render: the new driver ran
+the synthetic run without `NODE_PATH`; `/`, the report Overview and the `/coverage` fixture with `--stress` in light, dark and dim at 1440/1280/1024, 0;
+K1-B 0, K4-B 0; K-N-B 0 on `91947a667` (a first run on `93adb965b` never reached its viewers, a scratch script's PATH).
+Reviews: E1, E3a, E3b mx-precise PASS (Lows: E3b's report-to-help title, fixed in `59ab6c439`; E3a's first red test failed for a URL error, its
+final form is red for the cause); E2 mx-precise one Medium (the market streak kept through a Signal failure), fixed, re-review PASS; E4 and E5
+mx-feature PASS; E7 mx-feature PASS.
+
+- E1: agent=mx-feature fix-rounds=0 gates-first-pass=y. E2: agent=mx-feature fix-rounds=1 gates-first-pass=n. E3a: agent=mx-feature fix-rounds=0 gates-first-pass=n. E3b: agent=mx-feature fix-rounds=0 gates-first-pass=y. E4: agent=mx-feature fix-rounds=0 gates-first-pass=n. E5: agent=mx-scaffold fix-rounds=0 gates-first-pass=n. E7: agent=mx-scaffold fix-rounds=0 gates-first-pass=n (the pre-existing flake below).
+- Pre-existing flake: `coverage/FilterChips.test.tsx` "S6-C9a: a saved spread range keeps its bounds read-only" (two "Dismiss" popovers open, "Remove filter 3Y spread" not found): 10/12 alone at `2f7c42813`, 12/12 at `91947a667`; fixed separately.
+- Not verified: the cause of the CI `ConnectedApp` timeouts; E1's row in dark and dim; the end-of-run reviews; CI until written.
+
 ## 2026-12-02 — Design grill L-S6c2: the RV book on Coverage, sector levels in screens (`387278202`)
 
 `design/base` `548c62acb` → `387278202`. S6's 79 commits (`38e20394a`..`a5d9010a2`; S6's ready line named the last 42 and left out the
@@ -921,24 +948,3 @@ unverified; cost: subscription. Gate: `tests/test_repo_rules.py` exit 0 each rou
 - Gates: `tests/test_repo_rules.py` 33 passed; advisor drift check 0; `quality_gate.py --base origin/main` 0 findings.
 - Finish: `confidence-review` 1 fixed (Task 1 flag); `rewrite-tournament` nothing to compare; `/sweep refactoring discover changed-update` no defects (S1–S3 structural). Pre-merge `mx-architect` (Fable 5.2) `adversarial-reviewer` FAIL (`2M/7L`: merge not bound to SHAs; clean env not covering gates) → Fix Round 2 (Task 2 `fix-rounds=2`) → scoped re-review PASS (`0H/0M/3L`) → Lows batched. `/code-review` (high) 3 important/5 nits (hooks load outside `env -i`; one-coordinator line lost; rule-file docs routed to `mx-adversary`) → Fix Round 3 via `mx-autonomous` plan + fresh `mx-feature` (skill 120→114 lines, points to ruling sections; test guards safety phrases); owner D11 kept PR-manager-only merges. `/security-review`, `mx-adversary` not required (no sensitive code).
 - Not verified: Codex and Antigravity loading the skill by name; browser proof under `env -i`; `range-diff --remerge-diff` on a real conflict resolution; file-held logins under `HOME` stay reachable to proofs.
-
-## 2026-12-02 — Free market sources: S0/F0, S2a, S3 (#319, #320, #322) and the BoE User-Agent fix (#328)
-
-- Scope: spec revision 3 (`docs/superpowers/specs/2026-12-02-free-market-sources.md`), owner-approved 2026-12-02 ("approved"); rulings `docs/rulings/2026-12-02-free-market-sources.md` and `2026-12-02-ice-bofa-series-kept.md` (D-02, owner: "Approved - except do not remove ICE BofA"). F0 fixtures: NY Fed, ECB, BoE and GLEIF answers captured 2026-12-02, with hand-written contracts. Offline; no provider run; USD 0.
-- S0/F0 (#319, docs/data): `mx-architect` on Opus xhigh (Fable limited) drafted; `mx-feature` docs review 1M (R-1 missing, fixed). CI fix `da55f1f83` (ruff I001 from the merged S3 branch).
-- S2a-1 (#320, cloud session): agent=mx-feature fix-rounds=2 gates-first-pass=n.
-- S3-1 (#322, then #329 merged `620e093b7`): agent=mx-feature fix-rounds=6 gates-first-pass=n (rounds 4–6 owner-approved beyond the 3-round limit, a process breach for the owner's record; round 3 via `mx-autonomous`, C1 root fix one carry per draft; reviews in #329). S3-2: agent=mx-feature fix-rounds=1 gates-first-pass=n. CI fix `520995e69` (knip unused export).
-- BoE fix (#328): live `BOE:IUDSOIA` got HTTP 403 with `Python-urllib`; BoE now gets Signal's feed User-Agent, other hosts unchanged. TDD (2 tests fail on main for the cause); live after the fix BoE/FRED/ECB 200; `mx-precise` PASS (1L). agent=mx-feature fix-rounds=0 gates-first-pass=y.
-- Post-merge checks on main `c6f2566e9` (the checklists were not verified before merge): #319 fixture hashes, repo rules, links and attribution constants pass; #320 four Signal test files 281 passed, quality gate 0 findings, lint-imports 5 kept, notices equal the ruling's text, CLI round trip on a temp root, live ECB GETs return CSV; #322 three pytest files 180 passed, Evidence vitest 36 passed, the review sheet's SEC list excludes written records (`tests/test_run_start_public_origins.py:651`); `proof:connected` 2/2 (Chrome, Edge), browser-marked tests 17/17.
-- Not verified: browser and Impeccable on the Evidence written-origin lines and the backdrop table at 1440 px (S2b acceptance); `tests/signal_reader_check.py` on ECB/BoE/ICE snapshots; the cloud sessions' pre-merge steps beyond their PR bodies; BoE's own confirmation of the 403 cause; weekly full suite.
-
-## 2026-12-02 — Codex agent labels and drift check (#323, `chore/codex-agent-labels`, merged `b932e3d4f`)
-
-- Scope: docs/config only (six `.codex/agents/mx-*.toml` descriptions, `CLAUDE.md`). Quality gate 0; `tests/test_repo_rules.py` 32 passed; new Codex drift check 0 on the PR head; CI green. One `mx-feature` review PASS. Ledger: `agent=mx-scaffold fix-rounds=0 gates-first-pass=y`. Not verified: no Codex session used these agent files; `~/.agents/RULES.md` is machine-local.
-
-## 2026-12-02 — Decision Maker mod; `mx-*` agents get its tool (`claude/decision-maker-mod-849be3`)
-
-- Scope: the repo change is the eight `.claude/agents/mx-*.md` tool lists (`mcp__decision-maker__LogDecision`), copied from `~/.claude/agents` (drift check exit 0). The mod itself lives outside the repo (`~/.claude/mods/decision-maker`, commit `666185c`).
-- Mod gates: `claude plugin validate` 0, `tsc` 0, `claude plugin test` 70 pass / 0 fail; a fresh `claude -p` session listed `mcp__decision-maker__LogDecision`.
-- Reviews & Ledger: `mx-precise` PASS (`2L`), `mx-adversary` FAIL (`3M`) → Fix Round 1 → Re-Review PASS; fresh `mx-architect` `adversarial-reviewer` FAIL (`2M`) → Fix Round 2 → Re-Review PASS. Ledger: `agent=mx-feature fix-rounds=2 gates-first-pass=y`.
-- Not verified: cards, band and clicks in the desktop app; live auto-answer detection; same-millisecond ID race across sessions; subagent receipt of the prompt section; `confidence-review`, `rewrite-tournament` and the `/sweep` discover step did not run on the mod.

@@ -71,3 +71,4 @@ A landing a session waits for has landed when its row is here. The SHA is the ti
 | main merge | `c43771500` | 2026-12-02 | Coordinator: `origin/main` `930f56724` merged (#319 to #334: free market sources, sweep #321, PR manager, sharded web CI). |
 | L-S5c | `009fb5d96` | 2026-12-02 | S5 (16): the Library reply's `rv` (desk status, sectors, index rating), StaleMark, NoteMark inline toggle (C-D3-6), run sector for an unheld issuer (R2-Q1). |
 | L-S6c2 | `387278202` | 2026-12-02 | S6 (79): the RV book on Coverage (L1/L2, Δ 1M, YTM, Sector averages and Index statistics cards, read line, desk and stale states, Sector chip), `filters.sectorL1`/`sectorL2` in screens (C9s). |
+| E1 to E7 | `91947a667` | 2026-12-03 | End batch (31): admin trace toggle, library_rv streaks, sector refresh reason, CP-1B pin, count-clause regex, shared `sectorStated`, title effects, ConnectedApp test split, synthetic-run driver. |
