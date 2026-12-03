@@ -4,6 +4,20 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-03 — Design grill R8: PR #336 reviews and the two `/code-review` nits (`cd0656f33`)
+
+`design/base` `74e7ebb22` → `cd0656f33`. PR #336 (`design/base` → `main`) opened. `/code-review high` (GitHub refuses the PR diff over
+300 files, so the checked-out head was reviewed, the code changed after the area reviews read): two nits, no High or Medium.
+`/security-review` (`mx-adversary` on the server-side diff; web unsafe-sink grep): no findings. The owner asked for both nits applied:
+a refused admin action no longer drops a market re-read that started while it was pending (the re-read fence rises only when the
+action's own reply was applied; test first, `0c525a0c4`, fix `bfe47c107`); `limitationParts` is the one reader of a Limitations
+passage's tables and written text for the module page's span and its tile (`cd0656f33`, no render change).
+Gates on `cd0656f33`: eslint and prettier on the changed files, tsc, unused 0; duplication 3.00 % (exit 0); vitest on
+`src/pages/connected` (621 files, 7,968 tests) 0. Review: `mx-feature` scoped PASS.
+
+- R8-fix: agent=mx-feature fix-rounds=0 gates-first-pass=y.
+- Not verified: the new test's failure on the base source was observed by the fixer, not rerun by the coordinator; no browser run.
+
 ## 2026-12-03 — Design grill R6b: O-23, briefs and landing log removed; work-PC pack moved (`eb04d742d`)
 
 `design/base` `515dcb155` → `eb04d742d`, docs only. O-23 (owner, 2026-12-01): `docs/superpowers/design-grill/briefs/` (8 files) and
