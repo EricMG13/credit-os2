@@ -96,8 +96,8 @@ it("toggles tenors and report states in their editors", async () => {
   fireEvent.click(box.getByRole("button", { name: "over 5 years" }));
   expect(seen.filters.tenors).toEqual(["over 5 years"]);
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 50));
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
   box = await open("Report state");
   fireEvent.click(box.getByRole("button", { name: "Partial" }));
@@ -112,8 +112,8 @@ it("the Trend editor picks a measure, a span and a word, and removal clears it",
   fireEvent.click(box.getByRole("button", { name: "better" }));
   expect(seen.filters.trend?.word).toBe("better");
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 50));
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
   fireEvent.click(screen.getByRole("button", { name: "Remove filter Trend" }));
   expect(seen.filters.trend).toBeNull();
