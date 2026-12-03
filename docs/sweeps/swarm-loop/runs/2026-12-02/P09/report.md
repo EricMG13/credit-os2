@@ -212,3 +212,40 @@ Not verified (optimization):
 - Real-issuer handoff sizes; all fixtures are the repo's own, scaled with loops of 1,000 or fewer.
 - A 25-prior CP-8 history build was not profiled for time or memory.
 - The round-1 O01 probe no longer runs on the fixed tree (it reads the deleted `UNKNOWN_KEY`); O01 was re-confirmed by direct timing instead.
+
+## FINAL TREE checks
+
+Product tree `b79039a4f` (later commits are RUN evidence only). Exit codes read directly.
+
+| check | exit | result |
+|---|---|---|
+| A, own plus sweep tests | 1 | 2 failed (P09-B01/B02, root-only), 1716 passed, 2 skipped |
+| B1 importers 1-6 | 0 | 1270 passed, 1 skipped |
+| B2 importers 7-11 | 0 | 492 passed |
+| C importers 12-21 | 0 | 562 passed |
+| six CI shards (`PYTEST_SHARD_INDEX=0..5 PYTEST_SHARD_TOTAL=6`, CI markers, `tests proof/test_launcher.py`, known failures deselected) | 0, 1, 1, 0, 1, 1 | 16,074 passed, 14 skipped, 4 failed: the 2 root-only reds (P09-B01/B02, shards 1 and 4) and 2 IPv6 tests in test_http_base.py (shards 2 and 5) |
+| quality gate `--checks code --base 930f567` | 0 | 0 findings in 33 changed files |
+| quality gate `--checks imports` | 0 | |
+| quality gate `--checks security` | 0 | 0 findings |
+| tests/test_repo_rules.py | 0 | 33 passed |
+| protected diff (docs/reuse, .importlinter, tests/known-failures.txt, pyproject.toml, uv.lock, web/package-lock.json) | - | empty |
+| files changed outside OWNED, new tests/test_sweep_p09_*.py and RUN | - | none |
+
+The 2 IPv6 failures are environmental: this container cannot create an AF_INET6 socket (`socket.socket(AF_INET6)` raises errno 97 in a plain interpreter), and neither src/deploy_workflow/http_base.py nor tests/test_http_base.py differs from base. gitleaks is not installed in this container; CI's secrets job runs it.
+
+## Summary
+
+| kind | stop state | rows fixed | open |
+|---|---|---|---|
+| QUALITY | Blocked (round cap) | 5 High/Medium (Q03, Q13, Q14, Q15, Q18) | Lows Q01, Q05, Q06, Q08, Q09, Q11, Q16, Q19; needs-decision Q02, Q07, Q17; cross-section Q04, Q10 |
+| REFACTORING | Blocked (PR size) | 17 | deferred R13 (size), R18 (cross-section); needs-decision R02, R20 |
+| OPTIMIZATION | Clean | 4 (O01-O04) | none |
+
+No High or Medium row is open in any kind. No merge, no PR, no paid or live provider call, no workbook, no dependency change.
+
+Not verified:
+- The 1,200-line cap ruling arrived by coordinator relay and was not confirmed with the owner by this controller.
+- confidence-review, rewrite-tournament, `/sweep`, the pre-merge review, `/code-review` and `/security-review` were not run (skills absent in this cloud session, or they belong to the coordinator and the PR).
+- gitleaks was not run locally.
+- The 2 root-only reds and the 2 IPv6 tests could not pass in this container and were not run elsewhere.
+- No browser check: no fix changes rendered output.
