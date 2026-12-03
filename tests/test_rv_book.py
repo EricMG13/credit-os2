@@ -145,6 +145,35 @@ def test_a_second_issuer_table_on_a_tab_becomes_a_note():
     assert tab.notes == ("second issuer table at line 4 not read",)
 
 
+def test_rows_below_an_empty_line_are_named_as_not_read():
+    """R7a M1 (probe p1): the stop at an empty row stays, but says what it left unread."""
+    rows = [
+        *table(
+            {**SAMPLE, "Company": "Alpha", "Borrower Name": "Alpha Holdings"},
+            {**SAMPLE, "Company": "Beta", "Borrower Name": "Beta Holdings"},
+        ),
+        [None],
+        *table({**SAMPLE, "Company": "Gamma", "Borrower Name": "Gamma Holdings"})[1:],
+    ]
+    tab = parse_rv_book(mini({"tab": rows}), read_at=ONE).tab("tab")
+    assert tab.result == READ
+    assert [row.line for row in tab.rows] == [2, 3]
+    assert tab.notes == ("rows below empty line 4 not read",)
+
+
+def test_an_empty_line_with_nothing_below_it_adds_no_note():
+    rows = [*table(SAMPLE), [None], [None]]
+    tab = parse_rv_book(mini({"tab": rows}), read_at=ONE).tab("tab")
+    assert tab.result == READ
+    assert tab.notes == ()
+
+
+def test_a_second_table_below_an_empty_line_is_not_also_a_rows_note():
+    rows = [*table(SAMPLE), [None], *table({**SAMPLE, "Company": "Other"})]
+    tab = parse_rv_book(mini({"tab": rows}), read_at=ONE).tab("tab")
+    assert tab.notes == ("second issuer table at line 4 not read",)
+
+
 def test_a_tab_without_a_table_is_no_issuer_table():
     tab = parse_rv_book(mini({"tab": [["just a note"]]}), read_at=ONE).tab("tab")
     assert (tab.result, tab.rows) == (NO_ISSUER_TABLE, ())

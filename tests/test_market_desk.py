@@ -125,3 +125,76 @@ def test_actual_http_gate_keeps_market_options_admin_only(tmp_path: Path) -> Non
         assert call(app.server, ADMIN_PATH)[0] == 401
         origin = {**admin_cookie, "Origin": "https://foreign.invalid"}
         assert call(app.server, ADMIN_PATH, "POST", headers=origin, body=body)[0] == 403
+
+
+def _spaced_book(path: Path, rows: list[list[object] | None]) -> None:
+    from datetime import date
+
+    from openpyxl import Workbook
+
+    from deploy_workflow.rv_book import ISSUER_HEADERS
+
+    written = [
+        "Bloomberg ID" if n == "Bloomberg" else "Ratings" if n == "Rating" else n
+        for n in ISSUER_HEADERS
+    ]
+    book = Workbook()
+    book.remove(book.active)
+    sheet = book.create_sheet("Software")
+    for line, cells in enumerate([written, *rows], 1):
+        for column, value in enumerate(cells or [], 1):
+            if value is None:
+                continue
+            cell = sheet.cell(row=line, column=column, value=value)
+            if isinstance(value, date):
+                cell.number_format = "dd-mmm-yy"
+    book.save(path)
+
+
+def test_a_desk_spacer_row_is_named_in_the_admin_tab_notes(tmp_path: Path) -> None:
+    # R7a M1 (probe p2): rows under an empty line stay unread, and the admin status says so.
+    from datetime import date
+
+    from deploy_workflow.rv_book import ISSUER_HEADERS
+
+    names = ["Alpha", "Beta", "Gamma", "Delta"]
+    written = [
+        "Bloomberg ID" if n == "Bloomberg" else "Ratings" if n == "Rating" else n
+        for n in ISSUER_HEADERS
+    ]
+
+    def row(name: str, i: int) -> list[object]:
+        base: dict[str, object] = {
+            "Company": name,
+            "Borrower Name": name + " Holdings",
+            "Bloomberg ID": f"SYN{i}",
+            "FIGI": f"SYN01AAAAAA{i}",
+            "Ratings": "B1 / B+",
+            "Ranking": "1L Sr. Secd",
+            "Loan Type": "B",
+            "Size": 1000,
+            "Margin": 300,
+            "Maturity": date(2030, 6, 30),
+            "Bid": 99.5,
+            "Ask": 100.5,
+            "Mid YTM": 7.5,
+            "Mid 3Y DM": 400,
+        }
+        return [base.get(h) for h in written]
+
+    data = [row(n, i) for i, n in enumerate(names)]
+    now = datetime(2026, 12, 3, 9, tzinfo=UTC)
+    desk = Desk(tmp_path / "root", lambda: now)
+    source = tmp_path / "rv.xlsx"
+    _spaced_book(source, data)
+    desk.configure(Options(str(source), 60, True))
+    desk.refresh_due()
+    assert desk.admin_status()["tabs"][0]["notes"] == []
+
+    _spaced_book(source, [*data[:2], None, *data[2:]])
+    now += timedelta(minutes=61)
+    desk.refresh_due()
+    tab = desk.admin_status()["tabs"][0]
+    assert tab["result"] == "rows"
+    assert tab["rows"] == 2
+    assert tab["notes"] == ["rows below empty line 4 not read"]
