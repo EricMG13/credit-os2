@@ -3,19 +3,24 @@
 Oracle: characterisation of the pre-refactor output (no documented oracle covers these cells).
 Each figure is hand-derived from the fixture: claims c01 = 500 (CP-1 total debt), c02 = 60 (trade
 payables), total claims 560; valuations v01 base FY2026 120 x 6 = 720, v02 down FY2026 90 x 5 = 450,
-v03 down FY2027 95 x 2 = 190; amounts are USD MILLIONS. Scenario B: the down FY2026 EBITDA is missing.
+v03 down FY2027 95 x 2 = 190; USD MILLIONS. Scenario B: the down FY2026 EBITDA is missing.
 """
 
+import ast
 import dataclasses
 import hashlib
-from decimal import Decimal as D
+import re
+import subprocess
+import sys
 from pathlib import Path
+
+from test_sweep_p05_cp4c import _claim, _ctx, _fact, _submission
 
 from deploy_workflow.owners import cp4c as c
 from deploy_workflow.owners.period_basis import DEFAULT_BASIS as B
-from test_sweep_p05_cp4c import _claim, _ctx, _fact, _submission
 
-_SRC = Path(__file__).resolve().parents[1] / "src/deploy_workflow/owners/cp4c.py"
+_ROOT = Path(__file__).resolve().parents[1]
+_SRC = _ROOT / "src/deploy_workflow/owners/cp4c.py"
 _MISSING = "Not calculable: EBITDA was not reported"
 LTM, F6, F7 = B.ltm_period, "FY2026: 2026-01-01 to 2026-12-31", "FY2027: 2026-01-01 to 2026-12-31"
 _C = ("c01", "c02", "equity")
@@ -73,7 +78,7 @@ _NA, _KN, _MS = "not_applicable", "known", "missing"
 _M = "MILLIONS"
 # (cell id, amount, unit, period, status). T4E.5 vs_first_pp = (recovery - v01 recovery) x 100:
 # v02 c01 (450/500 = 0.9) -> -10, c02 0 -> -100; v03 c01 (190/500 = 0.38) -> -62, c02 -> -100.
-# v01 is the base (not_applicable, gap period = the LTM period, the module's quirk); equity has no claim.
+# v01 is the base (not_applicable, gap period = the LTM period, the quirk); equity has no claim.
 _T5_A = [
     ("T4E.5.v01c01.vs_first_pp", None, "pp", LTM, _NA),
     ("T4E.5.v01c02.vs_first_pp", None, "pp", LTM, _NA),
@@ -85,7 +90,7 @@ _T5_A = [
     ("T4E.5.v03c02.vs_first_pp", "-100", "pp", F7, _KN),
     ("T4E.5.v03eq.vs_first_pp", None, "pp", F7, _NA),
 ]
-# T4E.7 ev_cover = EV / total claims: 720/560 = 9/7; 450/560 = 0.80357142857...; 190/560 = 0.339285714...
+# T4E.7 ev_cover = EV / total claims: 720/560 = 9/7; 450/560 = 0.8035714; 190/560 = 0.3392857;
 # break_multiple = claims through the fulcrum / EBITDA: 500/90 = 5.5555...; 500/95 = 5.263157894...;
 # v01 breaks at equity, so none is impaired (not_applicable).
 _T7_A = [
@@ -171,3 +176,26 @@ def test_t4e_cells_pinned_all_settled() -> None:
 
 def test_t4e_cells_pinned_one_ebitda_missing() -> None:
     _check(True, EXPECTED_B, _HASH_B)
+
+
+_FUNCS = ("_fulcrum_and_totals", "_allocation", "_t4e7_row", "_t4e9_row", "_vs_first")
+
+
+def test_composers_pass_complexity_rules() -> None:
+    lines = {
+        n.name: n.lineno
+        for n in ast.walk(ast.parse(_SRC.read_text()))
+        if isinstance(n, ast.FunctionDef) and n.name in _FUNCS
+    }
+    assert set(lines) == set(_FUNCS), f"missing functions: {set(_FUNCS) - set(lines)}"
+    cmd = [sys.executable, "-m", "ruff", "check", "--config", "tools/ruff-gate.toml"]
+    out = subprocess.run(
+        [*cmd, "--output-format", "concise", str(_SRC)],
+        capture_output=True,
+        text=True,
+        cwd=_ROOT,
+        check=False,
+    ).stdout
+    hits = (re.match(r".+?:(\d+):\d+: (PLR09\d\d|C901) ", x) for x in out.splitlines())
+    bad = [m.group(0) for m in hits if m and int(m.group(1)) in lines.values()]
+    assert not bad, bad

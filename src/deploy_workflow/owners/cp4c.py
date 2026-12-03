@@ -2124,9 +2124,41 @@ def _multiple_of(
         )
 
 
+def _vs_first(b: _Book, run: _Run, r0: str, k: ClassClaim, period: str) -> None:
+    """T4E.5 vs_first_pp: the recovery's change from the first valuation, in percentage points."""
+    first_case = run.sub.valuation[0].case_id
+    r = f"{r0}{k.class_id}"
+    x = run.falls[r0].classes[k.class_id]
+    base = run.falls[first_case].classes[k.class_id].recovery
+    change = ("T4E.5", r, "vs_first_pp")
+    change_label = "Change from first valuation"
+    if r0 == first_case:
+        b.gap(
+            change,
+            change_label,
+            "pp",
+            FIRST_BASE,
+            period=run.basis.ltm_period,
+            status="not_applicable",
+        )
+    elif x.recovery.amount is None or base.amount is None:
+        reason = x.recovery.reason or base.reason
+        assert reason is not None
+        b.gap(change, change_label, "pp", reason, period=run.basis.ltm_period)
+    else:
+        b.num(
+            change,
+            change_label,
+            _pp(x.recovery.amount, base.amount),
+            "pp",
+            "(recovery - first-valuation recovery) x 100, percentage points",
+            period=period,
+            derives=(f"T4E.5.{r}.recovery", f"T4E.5.{first_case}{k.class_id}.recovery"),
+        )
+
+
 def _allocation(b: _Book, run: _Run) -> None:
     """T4E.4, T4E.5, T4E.6 and T4E.8, valuation by valuation, class by class, then equity."""
-    first_case = run.sub.valuation[0].case_id
     treat = {p.case_id: {t.class_id: t.treatment for t in p.treatments} for p in run.sub.plan}
     classes = run.classes
     for v in run.sub.valuation:
@@ -2188,32 +2220,7 @@ def _allocation(b: _Book, run: _Run) -> None:
                 (f"T4E.4.{r}.distribution", f"T4E.4.{r}.claim"),
                 period=period,
             )
-            base = run.falls[first_case].classes[k.class_id].recovery
-            change = ("T4E.5", r, "vs_first_pp")
-            change_label = "Change from first valuation"
-            if r0 == first_case:
-                b.gap(
-                    change,
-                    change_label,
-                    "pp",
-                    FIRST_BASE,
-                    period=run.basis.ltm_period,
-                    status="not_applicable",
-                )
-            elif x.recovery.amount is None or base.amount is None:
-                reason = x.recovery.reason or base.reason
-                assert reason is not None
-                b.gap(change, change_label, "pp", reason, period=run.basis.ltm_period)
-            else:
-                b.num(
-                    change,
-                    change_label,
-                    _pp(x.recovery.amount, base.amount),
-                    "pp",
-                    "(recovery - first-valuation recovery) x 100, percentage points",
-                    period=period,
-                    derives=(f"T4E.5.{r}.recovery", f"T4E.5.{first_case}{k.class_id}.recovery"),
-                )
+            _vs_first(b, run, r0, k, period)
             b.row("T4E.5", r, lab, ("recovery", "vs_first_pp"))
             b.value(
                 ("T4E.6", r, "claims_ahead"),
@@ -2353,151 +2360,163 @@ _FIELDS_T4E7 = ("value_break", "analyst_fulcrum", "agreement", "ev_cover", "brea
 _FIELDS_T4E9 = ("ev", "total_claims", "creditor_distributions", "equity_residual", "balance")
 
 
-def _fulcrum_and_totals(b: _Book, run: _Run) -> None:
+def _t4e7_row(b: _Book, run: _Run, v: Valuation) -> None:
+    """T4E.7 of one valuation: the break, the analyst fulcrum, the cover and the break multiple."""
     names = {c.class_id: c.name for c in run.sub.claims}
     ids = [k.class_id for k in run.classes]
     named = {f.case_id: f.class_ids for f in run.sub.fulcrum}
+    r, w, val = v.case_id, run.falls[v.case_id], run.values[v.case_id]
+    period = str(val.source.fact.period)
+    brk = w.value_break
+    if brk is None:
+        assert w.break_reason is not None
+        b.unsettled_text(
+            ("T4E.7", r, "value_break"), "Where value breaks", w.break_reason, "missing"
+        )
+    elif brk == (EQUITY,):
+        b.text(
+            ("T4E.7", r, "value_break"),
+            "Where value breaks",
+            EQUITY_BREAK,
+            derives=tuple(f"T4E.5.{r}{i}.recovery" for i in ids),
+        )
+    else:
+        b.text(
+            ("T4E.7", r, "value_break"),
+            "Where value breaks",
+            _joined([names[i] for i in brk]),
+            derives=tuple(f"T4E.5.{r}{i}.recovery" for i in brk),
+        )
+    judged = named[r]
+    b.text(
+        ("T4E.7", r, "analyst_fulcrum"),
+        "Fulcrum named by the analyst",
+        _joined(["Equity" if i == EQUITY else names[i] for i in judged])
+        if judged
+        else "None named",
+        value_class="analyst_judgment",
+    )
+    agrees = brk is not None and sorted(judged) == sorted(brk)
+    if brk is not None and not agrees:  # content_issues refuses this before composition
+        raise ValueError(f"CP-4C: the analyst's fulcrum of {r} disagrees with the waterfall")
+    b.text(
+        ("T4E.7", r, "agreement"),
+        "Agreement",
+        "Agrees with the waterfall" if agrees else "Value break not determinable",
+        derives=(f"T4E.7.{r}.value_break", f"T4E.7.{r}.analyst_fulcrum") if brk is not None else (),
+    )
+    ev, total = val.ev, w.total_claims
+    if ev.amount is None or total.amount is None:
+        cover = ev if ev.amount is None else total
+    else:
+        cover = Val(_div(ev.amount, total.amount))
+    b.value(
+        ("T4E.7", r, "ev_cover"),
+        "Enterprise value / total claims",
+        cover,
+        "multiple",
+        "Enterprise value / total claims",
+        (f"T4E.3.{r}.ev", f"T4E.9.{r}.total_claims"),
+        period=period,
+    )
+    at, label = (
+        ("T4E.7", r, "break_multiple"),
+        "EBITDA multiple needed to cover the fulcrum class",
+    )
+    if brk == (EQUITY,):
+        b.gap(at, label, "multiple", NOT_IMPAIRED, period=period, status="not_applicable")
+    elif brk is None:
+        assert w.break_reason is not None
+        b.gap(at, label, "multiple", w.break_reason, period=period)
+    else:
+        assert w.break_through is not None
+        _multiple_of(
+            at,
+            label,
+            b,
+            Val(w.break_through),
+            val.ebitda,
+            "Claims through the fulcrum rank / EBITDA",
+            (f"T4E.6.{r}{brk[0]}.detach_multiple",),
+            period,
+        )
+    b.row("T4E.7", r, v.label, _FIELDS_T4E7)
+
+
+def _t4e9_row(b: _Book, run: _Run, v: Valuation) -> None:
+    """T4E.9 of one valuation: the balance of enterprise value, distributions and residual."""
+    ids = [k.class_id for k in run.classes]
+    r, w, val = v.case_id, run.falls[v.case_id], run.values[v.case_id]
+    period = str(val.source.fact.period)
+    ev, total = val.ev, w.total_claims
+    dists = [w.classes[i].distribution for i in ids]
+    blocked = next((d for d in dists if d.amount is None), None)
+    if blocked is None:  # summed exactly, never in the rounding context (round 8 A-1 #5)
+        paid = Val(_exact_sum([a for d in dists if (a := d.amount) is not None]))
+    else:
+        paid = blocked
+    b.value(
+        ("T4E.9", r, "ev"),
+        "Enterprise value",
+        ev,
+        "amount",
+        "From T4E.3",
+        (f"T4E.3.{r}.ev",),
+        period=period,
+    )
+    b.value(
+        ("T4E.9", r, "total_claims"),
+        "Total creditor claims",
+        total,
+        "amount",
+        "Sum of the claims of the creditor classes",
+        tuple(f"T4E.2.{i}.claim" for i in ids),
+        period=period,
+    )
+    b.value(
+        ("T4E.9", r, "creditor_distributions"),
+        "Distributions to creditors",
+        paid,
+        "amount",
+        "Sum of creditor distributions",
+        tuple(f"T4E.4.{r}{i}.distribution" for i in ids),
+        period=period,
+    )
+    b.value(
+        ("T4E.9", r, "equity_residual"),
+        "Residual to equity",
+        w.residual,
+        "amount",
+        "From T4E.4",
+        (f"T4E.4.{r}eq.distribution",),
+        period=period,
+    )
+    e, dsum, left = ev.amount, paid.amount, w.residual.amount
+    if e is None or left is None:
+        balance = ev if e is None else w.residual
+    elif dsum is None:  # a blocked share blocks the residual too
+        raise ValueError(f"CP-4C: {r} has a residual but a missing share; invariant broken")
+    else:
+        gap = _exact_sum([e, dsum.copy_negate(), left.copy_negate()])
+        if gap != 0:  # the exact allocation conserves the enterprise value (round 8 A-1 #5)
+            raise AssertionError(f"CP-4C: T4E.9 of {r} is off by {gap}; conservation broken")
+        balance = Val(gap)
+    b.value(
+        ("T4E.9", r, "balance"),
+        "Balance",
+        balance,
+        "amount",
+        "Enterprise value - creditor distributions - residual",
+        (f"T4E.9.{r}.ev", f"T4E.9.{r}.creditor_distributions", f"T4E.9.{r}.equity_residual"),
+        period=period,
+    )
+    b.row("T4E.9", r, v.label, _FIELDS_T4E9)
+
+
+def _fulcrum_and_totals(b: _Book, run: _Run) -> None:
     for v in run.sub.valuation:
-        r, w, val = v.case_id, run.falls[v.case_id], run.values[v.case_id]
-        period = str(val.source.fact.period)
-        brk = w.value_break
-        if brk is None:
-            assert w.break_reason is not None
-            b.unsettled_text(
-                ("T4E.7", r, "value_break"), "Where value breaks", w.break_reason, "missing"
-            )
-        elif brk == (EQUITY,):
-            b.text(
-                ("T4E.7", r, "value_break"),
-                "Where value breaks",
-                EQUITY_BREAK,
-                derives=tuple(f"T4E.5.{r}{i}.recovery" for i in ids),
-            )
-        else:
-            b.text(
-                ("T4E.7", r, "value_break"),
-                "Where value breaks",
-                _joined([names[i] for i in brk]),
-                derives=tuple(f"T4E.5.{r}{i}.recovery" for i in brk),
-            )
-        judged = named[r]
-        b.text(
-            ("T4E.7", r, "analyst_fulcrum"),
-            "Fulcrum named by the analyst",
-            _joined(["Equity" if i == EQUITY else names[i] for i in judged])
-            if judged
-            else "None named",
-            value_class="analyst_judgment",
-        )
-        agrees = brk is not None and sorted(judged) == sorted(brk)
-        if brk is not None and not agrees:  # content_issues refuses this before composition
-            raise ValueError(f"CP-4C: the analyst's fulcrum of {r} disagrees with the waterfall")
-        b.text(
-            ("T4E.7", r, "agreement"),
-            "Agreement",
-            "Agrees with the waterfall" if agrees else "Value break not determinable",
-            derives=(f"T4E.7.{r}.value_break", f"T4E.7.{r}.analyst_fulcrum")
-            if brk is not None
-            else (),
-        )
-        ev, total = val.ev, w.total_claims
-        if ev.amount is None or total.amount is None:
-            cover = ev if ev.amount is None else total
-        else:
-            cover = Val(_div(ev.amount, total.amount))
-        b.value(
-            ("T4E.7", r, "ev_cover"),
-            "Enterprise value / total claims",
-            cover,
-            "multiple",
-            "Enterprise value / total claims",
-            (f"T4E.3.{r}.ev", f"T4E.9.{r}.total_claims"),
-            period=period,
-        )
-        at, label = (
-            ("T4E.7", r, "break_multiple"),
-            "EBITDA multiple needed to cover the fulcrum class",
-        )
-        if brk == (EQUITY,):
-            b.gap(at, label, "multiple", NOT_IMPAIRED, period=period, status="not_applicable")
-        elif brk is None:
-            assert w.break_reason is not None
-            b.gap(at, label, "multiple", w.break_reason, period=period)
-        else:
-            assert w.break_through is not None
-            _multiple_of(
-                at,
-                label,
-                b,
-                Val(w.break_through),
-                val.ebitda,
-                "Claims through the fulcrum rank / EBITDA",
-                (f"T4E.6.{r}{brk[0]}.detach_multiple",),
-                period,
-            )
-        b.row("T4E.7", r, v.label, _FIELDS_T4E7)
-        dists = [w.classes[i].distribution for i in ids]
-        blocked = next((d for d in dists if d.amount is None), None)
-        if blocked is None:  # summed exactly, never in the rounding context (round 8 A-1 #5)
-            paid = Val(_exact_sum([a for d in dists if (a := d.amount) is not None]))
-        else:
-            paid = blocked
-        b.value(
-            ("T4E.9", r, "ev"),
-            "Enterprise value",
-            ev,
-            "amount",
-            "From T4E.3",
-            (f"T4E.3.{r}.ev",),
-            period=period,
-        )
-        b.value(
-            ("T4E.9", r, "total_claims"),
-            "Total creditor claims",
-            total,
-            "amount",
-            "Sum of the claims of the creditor classes",
-            tuple(f"T4E.2.{i}.claim" for i in ids),
-            period=period,
-        )
-        b.value(
-            ("T4E.9", r, "creditor_distributions"),
-            "Distributions to creditors",
-            paid,
-            "amount",
-            "Sum of creditor distributions",
-            tuple(f"T4E.4.{r}{i}.distribution" for i in ids),
-            period=period,
-        )
-        b.value(
-            ("T4E.9", r, "equity_residual"),
-            "Residual to equity",
-            w.residual,
-            "amount",
-            "From T4E.4",
-            (f"T4E.4.{r}eq.distribution",),
-            period=period,
-        )
-        e, dsum, left = ev.amount, paid.amount, w.residual.amount
-        if e is None or left is None:
-            balance = ev if e is None else w.residual
-        elif dsum is None:  # a blocked share blocks the residual too
-            raise ValueError(f"CP-4C: {r} has a residual but a missing share; invariant broken")
-        else:
-            gap = _exact_sum([e, dsum.copy_negate(), left.copy_negate()])
-            if gap != 0:  # the exact allocation conserves the enterprise value (round 8 A-1 #5)
-                raise AssertionError(f"CP-4C: T4E.9 of {r} is off by {gap}; conservation broken")
-            balance = Val(gap)
-        b.value(
-            ("T4E.9", r, "balance"),
-            "Balance",
-            balance,
-            "amount",
-            "Enterprise value - creditor distributions - residual",
-            (f"T4E.9.{r}.ev", f"T4E.9.{r}.creditor_distributions", f"T4E.9.{r}.equity_residual"),
-            period=period,
-        )
-        b.row("T4E.9", r, v.label, _FIELDS_T4E9)
+        _t4e7_row(b, run, v)
+        _t4e9_row(b, run, v)
 
 
 def _t4e10(b: _Book, run: _Run) -> None:
