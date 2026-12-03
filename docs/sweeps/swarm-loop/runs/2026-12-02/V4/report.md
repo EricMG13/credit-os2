@@ -18,7 +18,9 @@ Reds at base: none. The one skip needs a retained live run folder (`CPOS_RETAINE
 
 Stop state: **Blocked (round cap)**. Four find rounds ran (KIND_START `97d8704a2`); fixes for validated High and Medium rows were made after round 4, then regression was run. The kind diff is 796 of 800 lines.
 
-Counts: 22 valid rows (21 from the four rounds, 1 found by the adversary review of a fix); 22 new (none was already in a ledger as an open item); 8 fixed (V4-Q-01, 02, 05, 12, 15, 17, 18, 19). The rest: 6 decision (V4-Q-03, 04, 08, 13, 16, 20), 3 cross-section (V4-Q-06, 07, 14), 3 Low left open (V4-Q-09, 10, 11; only High and Medium are fixed at the round cap), 1 deferred (V4-Q-21), 1 open High for the owner (V4-Q-22). 3 more finder reports were invalid.
+Counts: 22 valid rows (21 from the four rounds, 1 found by the adversary review of a fix); 22 new (none was already in a ledger as an open item); 9 fixed (V4-Q-01, 02, 05, 12, 15, 17, 18, 19, 22). The rest: 6 decision (V4-Q-03, 04, 08, 13, 16, 20), 3 cross-section (V4-Q-06, 07, 14), 3 Low left open (V4-Q-09, 10, 11; only High and Medium are fixed at the round cap), 1 deferred (V4-Q-21). 3 more finder reports were invalid.
+
+Size cap ruling: the coordinator session relayed an owner ruling (2026-12-02 23:40 UTC) raising the V4 per-kind cap from 800 to 1,200 changed lines and asking for V4-Q-22 to be fixed as a quality fix. Quality size after V4-Q-22, counted as the sum of `git show --numstat` over the `fix(V4): V4-Q-*` commits since KIND_START `97d8704a2` (RUN and lockfiles excluded): 991 lines before V4-Q-22 round 2, 1,033 after (an upper bound: lines touched by several V4-Q-04 rounds count more than once). The plain `97d8704a2...HEAD` diff can no longer separate quality from refactoring commits. Within 1,200.
 
 ### Regression (tree `4179d686a`)
 
@@ -30,7 +32,7 @@ Counts: 22 valid rows (21 from the four rounds, 1 found by the adversary review 
 | `uv run python tools/quality_gate.py --checks imports` | 0 | 0 findings |
 | all 25 probes, `uv run python` | see below | fixed rows exit 0 |
 
-Probes still exiting 1 match open rows only: q1-execute-cp4-negated-compliance (prints only "The covenant was breached in Q3.", decision V4-Q-03), q1-hostile-cp0-blank-entity (V4-Q-06), q1-hostile-cp0-lone-surrogate (V4-Q-07), q2-data-b-cp4-headroom-precision (V4-Q-09), q2-data-a-snapshot-source-locator (V4-Q-10), q2-operations-envelope-partial-write (V4-Q-11), q3-inventory-spelled-sign-subunit (V4-Q-14), and three probes whose findings were invalid (q2-data-b-cp4-facility-name, q3-hostile-cp3-crossed-quote, q3-execute-cp5-exact-value-rounding).
+Probes still exiting 1 match open rows or invalid probe lines only: q1-hostile-prohibited-evasion (only its two `prohibited_issues_cp4` compliance lines, judged invalid as written in round 1: compliance status belongs to `python_owned_issues`; every CP-1A line passes), q1-execute-cp4-negated-compliance (prints only "The covenant was breached in Q3.", decision V4-Q-03), q1-hostile-cp0-blank-entity (V4-Q-06), q1-hostile-cp0-lone-surrogate (V4-Q-07), q2-data-b-cp4-headroom-precision (V4-Q-09), q2-data-a-snapshot-source-locator (V4-Q-10), q2-operations-envelope-partial-write (V4-Q-11), q3-inventory-spelled-sign-subunit (V4-Q-14), and three probes whose findings were invalid (q2-data-b-cp4-facility-name, q3-hostile-cp3-crossed-quote, q3-execute-cp5-exact-value-rounding).
 
 ### Cross-section findings
 
@@ -42,7 +44,7 @@ Probes still exiting 1 match open rows only: q1-execute-cp4-negated-compliance (
 
 - V4-Q-03: should CP-4 prose refuse a passive past-tense status ("The covenant was breached in Q3.")? The probe still reports it. Reversible choice applied: left accepted.
 - V4-Q-04 (High, three fix rounds, `518a1c6cf`, `401ed3269`, `85232a1cc`): round 3 stops a threshold being read through an invisible or unexpected character, but its review found that legitimate grid rows are now refused (for example "3/31/2026 4.50:1.00", "Q4'25 5.00x", "year 1 4.50x"; the label rule at `cp4_legal.py:320`), and that "Year 1 4 50x" is still read as 50. No fourth round. Options: keep round 3 (safer, more refusals), drop the three commits (base behaviour), or authorize a further round. A second item: the review's proposal P-M2 conflicts with an assertion in `tests/test_sweep_v4_threshold_r2.py`, which this sweep may not weaken.
-- V4-Q-22 (High, present at base): the CP-4 step check accepts a quote cut from inside a longer number ("50x" from "4.50x", "5 per cent" from "12.5 per cent"). It was found during the V4-Q-04 round 3 review, after the round cap and with the kind at 796/800 lines, so it is not fixed here. The likely fix is a word-boundary check on the quote's start and end.
+- V4-Q-22 (High, present at base) was fixed after the coordinator's ruling: CP-4 now refuses a threshold quote whose edge cuts a number of its governing text (`085f12c6b`, round 2 `8c40ec1da` after a review Medium on footnote marks; round 2 review PASS). Low left: "4.50:1.00.22.2" with quote "4.50:1.00" stays refused (ambiguous).
 - V4-Q-08: which CP-3 facility term is "latest" when two rows share a date.
 - V4-Q-13: the `call_scale` values have no documented oracle.
 - V4-Q-16: CP-6 requires every thesis point to be challenged; confirm that is the rule.
@@ -65,7 +67,8 @@ Probes still exiting 1 match open rows only: q1-execute-cp4-negated-compliance (
 - V4-Q-17 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
 - V4-Q-18 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
 - V4-Q-19 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
+- V4-Q-22 agent=mx-feature fix-rounds=2 gates-first-pass=y
 
-Plain summary: quality found 22 real problems in the CP-0 to CP-6 engine modules. 8 were fixed with tests first: phrase screens that could be bypassed with invisible characters or negation, CP-1A conclusion wording, shared CP-3 facility names, and missing test oracles. The covenant threshold reader (V4-Q-04) got three rounds and is still not right, so it goes to the owner along with a related High (V4-Q-22) and six other decisions.
+Plain summary: quality found 22 real problems in the CP-0 to CP-6 engine modules. 8 were fixed with tests first: phrase screens that could be bypassed with invisible characters or negation, CP-1A conclusion wording, shared CP-3 facility names, and missing test oracles. The covenant threshold reader (V4-Q-04) got three rounds and is still not right, so it goes to the owner with six other decisions; the related cut-quote High (V4-Q-22) was fixed under the coordinator's ruling.
 
 Not verified (quality): the fast suite and final-tree checks have not been run yet (they run once at the end); confidence-review, rewrite-tournament, `/sweep` and the pre-merge review were not run by this controller; the GitHub reuse search was skipped (bug fixes only); live model behaviour after the stricter screens was not checked.
