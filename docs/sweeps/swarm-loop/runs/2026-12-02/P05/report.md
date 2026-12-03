@@ -213,10 +213,21 @@ back were fixed. No new FIND round ran in the stopped kind.
   cp3/cp4/cp5/cp6 entry points, and every `view`/`view_body`/`report` path, were not timed or heap-measured (no in-process
   fixture built); measurements used minimal synthetic fixtures, not a production-size issuer pack.
 - Ledger lines: none (no optimization fix).
+- Note (2026-12-03): optimization was measured on e6a3ce768. The later refactoring fixes R01 and R02 (963bfa346) changed
+  owned code after that measurement and were not re-measured, because the ruling allows no new FIND round in a stopped
+  kind. Both are byte-identical helper extractions and deletions, so they are not expected to change the measurements;
+  this is an evidence gap, not a measurement.
 
-## Final tree (e949e5226; product tree unchanged since 71ee76db9)
+## Final tree
 
-Run once, sequentially, with no agent active.
+First run on e949e5226 (product tree as of 71ee76db9), sequentially, with no agent active (table below). After the
+2026-12-03 ruling changed the tree (R01, R02), the final tree was re-run on 963bfa346: section tests exit 0 (1140 passed,
+1 skipped; 271 passed), `--checks code`/`imports`/`security` exit 0 (0 findings), `tests/test_repo_rules.py` 33 passed,
+forbidden-path diff empty, fast suite in 6 shards exit 0,1,1,0,1,1 (shard 0: 2605 passed; 1: 1 failed, 2691 passed;
+2: 1 failed, 2697 passed; 3: 2616 passed; 4: 1 failed, 2632 passed; 5: 1 failed, 2771 passed), the same 4 platform-only
+failures as below and no other.
+
+First run (e949e5226):
 
 | Command | Exit | Result |
 |---|---|---|
@@ -244,10 +255,10 @@ files they exercise changed on this branch:
 | Kind | Stop state | Valid | New rows | Fixed | Deferred | Decision | Cross-section | Open High/Medium |
 |---|---|---|---|---|---|---|---|---|
 | quality | Blocked (row budget, D-P05-02) | 31 (24 owned + 2 cross-section + 5 decision) | 31 | 6 (all Medium) | 18 Low/Info | 5 | 2 | 0 |
-| refactoring | Blocked (PR size) | 5 root causes | 4 (R01-R04) | 2 (R03, R04) | 2 (R01 not attempted; R02 reverted) | 0 | 0 (RB1's deploy_vii/pins parts noted below, not registered) | 0 |
+| refactoring | Blocked (PR size; all rows final under the 2026-12-03 ruling, no CONFIRM round) | 5 root causes | 4 (R01-R04) | 4 (R01 narrowed, R02, R03, R04) | 0 | 0 | 0 (RB1's deploy_vii/pins parts noted below, not registered) | 0 |
 | optimization | Clean | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 
-Register: 36 rows (cap 40). Diff since BASE (excluding RUN): owned code cp3c, cp3d, cp4 and cp4c, plus 7 new
+Register: 36 rows (cap 40). Diff since BASE (excluding RUN): owned code cp3c, cp3d, cp4 and cp4c, plus 8 new
 `tests/test_sweep_p05_*.py` files.
 
 Cross-section findings for the coordinator:
@@ -268,8 +279,8 @@ Decisions for the owner:
 - D-P05-Q07, Q09, Q10, Q29, Q30.
 - The Q28 follow-ons.
 - Q21 is display-affecting: it needs browser and Impeccable evidence and a VERIFICATION.md fidelity entry at merge.
-- Whether to redo R02 (the cp4c composer split, proven byte-identical) with a shorter pin test in a later kind or PR.
-- Whether to do R01 (unread members) there as well.
+- R01 and R02 were done under the 2026-12-03 ruling. Whether the cp3c/cp4c members kept by R01 (read only by register
+  reproducers) should go once those rows close.
 
 Evidence gaps:
 - No CONFIRM round in any kind (row budget, PR size, or a Clean break).
@@ -287,7 +298,8 @@ Ledger lines (all kinds):
 - P05-Q24 agent=mx-feature fix-rounds=1 gates-first-pass=y
 - P05-Q12 agent=mx-feature fix-rounds=1 gates-first-pass=y
 - P05-Q28 agent=mx-feature fix-rounds=2 gates-first-pass=y
-- P05-R02 agent=mx-feature fix-rounds=1 gates-first-pass=y (reverted: PR size)
+- P05-R01 agent=mx-scaffold fix-rounds=2 gates-first-pass=y (first attempt mx-feature 4357a69eb, reverted)
+- P05-R02 agent=mx-feature fix-rounds=2 gates-first-pass=y (first attempt reverted for size)
 - P05-R03 agent=mx-feature fix-rounds=1 gates-first-pass=y
 - P05-R04 agent=mx-feature fix-rounds=1 gates-first-pass=n
 
@@ -303,8 +315,10 @@ Quality: six real defects were fixed, each starting from a test that failed for 
 - cp3d accepts third-party sources whose id contains a dot.
 - cp4's same-definition check catches the "…thereto in the <Document>" wording.
 
-Refactoring: two over-complex validator functions were split, with identical outputs. A larger split of the cp4c money
-composer was proven identical but reverted, because its test pushed the change past the 800-line cap.
+Refactoring: three over-complex functions were split with identical outputs, two validators and the cp4c recovery
+composer, and an unread cp3d property and re-export were removed. No complexity finding remains in the owned files. The
+cp4c split was first reverted under the old 800-line cap and redone with a shorter test under the owner's 1,200-line
+ruling. A wider dead-member removal was reverted because frozen register evidence reads those members.
 
 Optimization: nothing was changed. These modules take about 0% of test time and a few milliseconds per run.
 

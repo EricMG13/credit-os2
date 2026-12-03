@@ -40,7 +40,7 @@ CONFIRM round has run, so the kind is not Clean. See `docs/sweeps/swarm-loop/run
 | `--checks security` | 0 | 0 findings |
 | `tests/test_repo_rules.py` | 0 | 33 passed |
 
-The final-tree fast-suite shards are recorded in report.md.
+Final tree fast suite (963bfa346), 6 shards: 4 failures, platform-only and also failing at BASE (root user; no IPv6); see report.md.
 
 Not verified: gitleaks (binary absent); confidence-review, rewrite-tournament and `/sweep refactoring discover
 changed-update` (skills absent in the cloud container); the mx-architect pre-merge review, `/code-review` and
