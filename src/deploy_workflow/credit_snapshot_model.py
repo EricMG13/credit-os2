@@ -49,6 +49,7 @@ _APP_KEYS = {
     "EBITDA": "ebitda",
     "Interest": "interest",
     "Capital expenditure": "capex",
+    "Model cash from operations": "cfo",
     "Closing debt (carrying value)": "debt",
     "Closing debt": "debt",
     "Closing cash": "cash",
@@ -201,6 +202,9 @@ def _states_nothing(cell: snap.SnapshotCell) -> bool:
 
 def _from_cell(cell: snap.SnapshotCell, unit: str) -> _Fig:
     """The handoff's cell as written, or the gap a cell that states nothing is."""
+    if cell.kind == snap.GAP and cell.written and cell.module == "Model output":
+        # the module's own stated reason (a forecast value it could not give), with its source
+        return _Fig(snap.GAP, DASH, reason=cell.written, unit=unit, source=cell)
     if _states_nothing(cell):
         return _gap(tr.NOT_IN_HANDOFF, unit)
     return _Fig(snap.COPIED, cell.text, value=_decimal(cell.text), unit=unit, source=cell)
@@ -397,7 +401,7 @@ class _Source:
         block = self.found.get((MODEL, name))
         rows: dict[str, dict[str, snap.SnapshotCell]] = {}
         for cell in block.cells if block is not None else ():
-            if cell.row != "Gap":
+            if cell.row != "Gap" and cell.row not in _PERIOD_ROWS:
                 rows.setdefault(cell.row, {})[cell.column] = cell
         return rows
 
@@ -743,7 +747,22 @@ class _Builder:
                     entries[key][p] = entry
                 elif _amount(have) != _amount(entry):
                     entries[key][p] = replace(have, conflict=True)
-        return entries
+        return self._by_currency(entries)
+
+    def _by_currency(self, entries: dict[str, dict[str, _Entry]]) -> dict[str, dict[str, _Entry]]:
+        """RC2b: an add-back whose periods are stated in different units keeps the latest
+        period's unit on its own row and each other unit on a row of its own, so no row mixes
+        currencies unmarked."""
+        split: dict[str, dict[str, _Entry]] = {}
+        for key, by_period in entries.items():
+            known = [p for p in self.periods if p in by_period and by_period[p].unit]
+            latest = _unit_key(by_period[known[-1]].unit) if known else ""
+            for p in self.periods:
+                if p not in by_period:
+                    continue
+                unit = _unit_key(by_period[p].unit) if by_period[p].unit else latest
+                split.setdefault(key if unit == latest else f"{key}|{unit}", {})[p] = by_period[p]
+        return split
 
     def _adjusted(self) -> None:
         bridge = self.src.bridge() if self.adjusted_stated else None
@@ -792,21 +811,26 @@ class _Builder:
         for key, by_period in entries.items():
             kinds = [by_period[p].status for p in self.periods if p in by_period]
             groups[next((k for k in kinds if k in ("realised", "unrealised")), "")].append(key)
-        for status, kind in (
-            ("realised", "realised add-back"),
-            ("unrealised", "unrealised add-back"),
-            ("", "unrealised add-back"),
-        ):
-            for key in groups[status]:
-                suffix = "" if status else " (unclassified)"
-                label = next(iter(entries[key].values())).label
-                shown[key] = self._unique(IS, f"{label}{suffix}", "add-back")
-                figs = {p: _gap(tr.NEEDS_SPLIT) for p in self.periods}
-                for p, entry in entries[key].items():
-                    amount = entry.amount
-                    figs[p] = _from_cell(amount, entry.unit) if amount else _gap(tr.NOT_IN_HANDOFF)
-                self._put(IS, shown[key], figs)
-                self._issuer(IS, kind, shown[key])
+        order = [
+            (key, status, kind)
+            for status, kind in (
+                ("realised", "realised add-back"),
+                ("unrealised", "unrealised add-back"),
+                ("", "unrealised add-back"),
+            )
+            for key in groups[status]
+        ]
+        # an add-back kept apart for its unit comes after the others, so the others keep the names
+        for key, status, kind in sorted(order, key=lambda o: "|" in o[0]):
+            suffix = "" if status else " (unclassified)"
+            label = next(iter(entries[key].values())).label
+            shown[key] = self._unique(IS, f"{label}{suffix}", "add-back")
+            figs = {p: _gap(tr.NEEDS_SPLIT) for p in self.periods}
+            for p, entry in entries[key].items():
+                amount = entry.amount
+                figs[p] = _from_cell(amount, entry.unit) if amount else _gap(tr.NOT_IN_HANDOFF)
+            self._put(IS, shown[key], figs)
+            self._issuer(IS, kind, shown[key])
         return shown
 
     def _split_reason(
@@ -870,13 +894,15 @@ class _Builder:
     def _unique(self, section: str, label: str, kind: str) -> str:
         """An issuer row's display: its own name, or with its kind in brackets when a fixed row
         or another issuer row of the section already has that name (RC22)."""
-        taken = self._fixed_labels(section) | {
+        fixed = self._fixed_labels(section)
+        taken = fixed | {
             name for (title, _), names in self.issuer.items() if title == section for name in names
         }
-        shown, number = label, 1
-        while shown in taken:
+        shown = f"{label} ({kind})" if label in fixed else label
+        base, number = shown, 1
+        while shown in taken:  # a repeated caption: the second is `name (2)`
             number += 1
-            shown = f"{label} ({kind})" if number == 2 else f"{label} ({kind} {number - 1})"
+            shown = f"{base} ({number})"
         return shown
 
     def _segments(self) -> None:
@@ -921,7 +947,7 @@ class _Builder:
             self._app_only("tax_wc", tr.NO_ROW, tr.NOT_IN_HANDOFF),
         )
         rest: tuple[_Spec, ...] = (
-            ("CFO", None, ("Net Cash from Operating Activities",), None),
+            ("CFO", None, ("Net Cash from Operating Activities",), "cfo"),
             ("Capex and intangibles", "capex", (), "capex"),
             ("FCF", "fcf", (), None),
             ("Acquisitions", None, ("Acquisitions",), None),
@@ -1294,8 +1320,18 @@ class _Builder:
     @staticmethod
     def _cell(section: str, row: str, period: str, fig: _Fig) -> snap.SnapshotCell:
         if fig.kind == snap.GAP:
+            source = fig.source
             return snap.SnapshotCell(
-                MODEL, section, row, period, snap.GAP, DASH, written=fig.reason
+                MODEL,
+                section,
+                row,
+                period,
+                snap.GAP,
+                DASH,
+                module=source.module if source else None,
+                section=source.section if source else None,
+                line=source.line if source else None,
+                written=fig.reason,
             )
         if fig.kind == snap.COMPUTED:
             written = "; ".join(fig.used)
