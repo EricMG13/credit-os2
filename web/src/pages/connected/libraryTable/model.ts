@@ -33,7 +33,7 @@ export type LibraryTableRow = {
   issuer: string;
   /** BICS Sector; "Unclassified" when the RV book does not hold the issuer (O-22 default). */
   sectorL1: string;
-  /** BICS Industry Group; null when not held (drawn `–`). */
+  /** BICS Industry Group; "Unclassified" when the RV book does not hold the issuer (O-22), null when the book gives none (drawn `–`). */
   sectorL2: string | null;
   /** The drawn run's catalogue sector, carried only when the RV book does not hold the issuer (C-O22); drawn as "Run sector". */
   runSector?: string;
@@ -54,6 +54,8 @@ export type LibraryTableRow = {
     date: string;
     label: string;
     status?: string;
+    /** Start of the event as the Calendar reads it (ms since epoch); the column sorts by it, not the written date. */
+    from?: number;
     withinRecordedPeriod?: boolean;
     unplaced?: boolean;
     href?: string;
@@ -236,8 +238,18 @@ function comparatorFor({ column, direction }: LibrarySort): Comparator {
     case "rating":
       return ratingComparator(sign);
     case "nextEvent":
-      return withMissingLast((row) => row.nextEvent?.date ?? null, compareIso, sign);
+      return nextEventComparator(sign);
   }
+}
+
+/** By the event's start when both rows carry it (day, month, quarter and year dates alike); else by the written ISO date. */
+function nextEventComparator(sign: 1 | -1): Comparator {
+  return withMissingLast<NonNullable<LibraryTableRow["nextEvent"]>>(
+    (row) => row.nextEvent,
+    (a, b) =>
+      a.from !== undefined && b.from !== undefined ? a.from - b.from : compareIso(a.date, b.date),
+    sign,
+  );
 }
 
 /** Stable (Array.prototype.sort is stable); descending negates the comparator, so ties keep input order. */
@@ -284,10 +296,15 @@ export function filterLibraryRows(
 }
 
 /** Collator order with "Unclassified" last. */
-const compareSector = (a: string, b: string) =>
-  Number(a === UNCLASSIFIED) - Number(b === UNCLASSIFIED) || compareText(a, b);
+const compareSector = (a: string, b: string, sign: 1 | -1 = 1) =>
+  Number(a === UNCLASSIFIED) - Number(b === UNCLASSIFIED) || sign * compareText(a, b);
 
-export function groupLibraryRows(rows: readonly LibraryTableRow[]): LibraryGroup[] {
+/** Groups run A to Z, or Z to A when the table is sorted by Sector L1 descending; "Unclassified" is last either way. */
+export function groupLibraryRows(
+  rows: readonly LibraryTableRow[],
+  direction: LibrarySort["direction"] = "ascending",
+): LibraryGroup[] {
+  const sign = direction === "descending" ? -1 : 1;
   const byL1 = new Map<string, LibraryTableRow[]>();
   for (const row of rows) {
     const held = byL1.get(row.sectorL1);
@@ -295,7 +312,7 @@ export function groupLibraryRows(rows: readonly LibraryTableRow[]): LibraryGroup
     else byL1.set(row.sectorL1, [row]);
   }
   return [...byL1.entries()]
-    .sort(([a], [b]) => compareSector(a, b))
+    .sort(([a], [b]) => compareSector(a, b, sign))
     .map(([l1, held]) => ({ l1, count: held.length, rows: held }));
 }
 
@@ -336,7 +353,7 @@ export function libraryFilterChoices(rows: readonly LibraryTableRow[]) {
   return {
     sectorL1: distinct(
       rows.map((row) => row.sectorL1),
-      compareSector,
+      (a, b) => compareSector(a, b),
     ),
     sectorL2: distinct(rows.map((row) => row.sectorL2)),
     pathway: distinct(rows.map((row) => row.pathway)),

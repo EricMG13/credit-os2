@@ -99,6 +99,7 @@ function nextEventOf(
     nextEvent: {
       date: found.date,
       label: found.name,
+      from: found.from,
       status: found.status,
       withinRecordedPeriod: found.withinRecordedPeriod,
       unplaced: found.unplaced,

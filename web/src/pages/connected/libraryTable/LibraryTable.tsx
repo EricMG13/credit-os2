@@ -320,7 +320,13 @@ export function LibraryTable({
 
   const display = useMemo(
     () =>
-      libraryDisplayRows(groupLibraryRows(sortLibraryRows(rows, sort)), { collapsed, expanded }),
+      libraryDisplayRows(
+        groupLibraryRows(
+          sortLibraryRows(rows, sort),
+          sort?.column === "sectorL1" ? sort.direction : "ascending",
+        ),
+        { collapsed, expanded },
+      ),
     [rows, sort, collapsed, expanded],
   );
   const heightOf = useCallback(

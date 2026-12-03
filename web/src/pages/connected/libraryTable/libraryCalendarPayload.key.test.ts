@@ -584,6 +584,7 @@ describe("the expected values are fixed independently of the reduction", () => {
     const expected = {
       date: "2025-03-31",
       name: "Synthetic note",
+      from: Date.UTC(2025, 2, 31),
       status: "Scheduled — matures",
       withinRecordedPeriod: false,
       unplaced: false,

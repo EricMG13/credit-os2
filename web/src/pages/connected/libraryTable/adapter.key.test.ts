@@ -212,6 +212,7 @@ const HELD: RvIssuer = {
 const NEXT_EVENT = {
   date: "2025-03-31",
   label: "Synthetic note",
+  from: Date.UTC(2025, 2, 31),
   status: "Scheduled — matures",
   withinRecordedPeriod: false,
   unplaced: false,

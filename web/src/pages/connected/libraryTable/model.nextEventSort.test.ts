@@ -57,7 +57,9 @@ describe("Sector L1 sort", () => {
     row("b", null, "Utilities"),
   ];
   const order = (direction: "ascending" | "descending") =>
-    groupLibraryRows(sortLibraryRows(rows, { column: "sectorL1", direction })).map((g) => g.l1);
+    groupLibraryRows(sortLibraryRows(rows, { column: "sectorL1", direction }), direction).map(
+      (g) => g.l1,
+    );
   it("ascending runs A to Z, Unclassified last", () => {
     expect(order("ascending")).toEqual(["Energy", "Utilities", "Unclassified"]);
   });
