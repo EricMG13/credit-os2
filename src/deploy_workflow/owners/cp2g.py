@@ -35,6 +35,7 @@ from deploy_vii.business_context import (
     Severity,
     prohibited_issues,
     referencable,
+    screen_texts,
     spelled,
 )
 from deploy_vii.contracts import (
@@ -833,13 +834,13 @@ def _run_text_issues(path: str, text: str) -> list[str]:
 def _guard_issues(path: str, text: str) -> list[str]:
     """The prohibited-conclusion guard of analyst text: CP-1A's default kinds, then this core's
     probability-weighting phrases (ruling L11), a phrase guard and not a semantic check."""
-    low = text.lower()
+    seen = tuple(s.lower() for s in screen_texts(text))
     return [
         *prohibited_issues(path, text),
         *(
             f'{path}: prohibited conclusion (probability weighting): "{phrase}"'
             for phrase in PROBABILITY_PHRASES
-            if phrase in low
+            if any(phrase in s for s in seen)
         ),
     ]
 

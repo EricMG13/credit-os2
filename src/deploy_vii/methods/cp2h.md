@@ -21,7 +21,7 @@ Agency-adjusted metric definitions; sustained-period breach conditions; outlook 
 
 ## Guard limits (Stage 2)
 
-- **B8 known limit (parse rule).** Fields split on two or more spaces, so a malformed last row of a block written with single tabs or single spaces cannot be told from a one-field note: it ends the block and is dropped (4 of 5 terms in the pinned probe, `test_malformed_last_row_is_the_known_limit`). Any later line on that page with two or more fields makes the source invalid ("any later line", not only the page's last: `terms_row_then_trailing_note`). Closing the limit would move the frozen `parse_rule`.
+- **B8 known limit (parse rule).** Fields split on two or more spaces, so a malformed last row of a block written with single spaces cannot be told from a one-field note: it ends the block and is dropped. A row written with single tabs is not dropped: for the breach test alone a tab also separates fields, so a tab-separated row ending a block (or any later line with two or more such fields, or a block-ending line holding text and a tab) refuses the source (`test_tab_separated_row_is_refused`). Any later line on that page with two or more fields makes the source invalid ("any later line", not only the page's last: `terms_row_then_trailing_note`). Closing the limit would move the frozen `parse_rule`.
 - **Blank quote.** A citation quote that is blank (whitespace, zero-width or soft-hyphen only) gets `<path>: empty text` at the citation step, before the page check.
 
 ## Connection notes (Stage 2)

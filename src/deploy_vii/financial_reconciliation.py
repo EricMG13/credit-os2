@@ -18,6 +18,7 @@ from deploy_vii.contracts import Citation, Contract, Hash, Identifier, Text
 from deploy_vii.facility_fx import FacilityNormalization, normalize_facilities
 from deploy_vii.financial_adapter import facility_issued_after
 from deploy_vii.financial_contracts import (
+    DEBT_ADJUSTMENT,
     AuditBasisExplanation,
     BalanceMovementBridge,
     CashMovementBridge,
@@ -356,7 +357,7 @@ def _debt(
     context: list[Citation] = []
     for fid, template in templates.items():
         context.extend(citations_by_id.get(fid, ()))
-        if template.facility_type != "DEBT ADJUSTMENT" and template.lease_classification in {
+        if template.facility_type != DEBT_ADJUSTMENT and template.lease_classification in {
             "OPERATING_LEASE",
             "FINANCE_LEASE",
         }:

@@ -265,6 +265,18 @@ METERED_POLICY_FIELDS = {
 }
 
 
+UNMETERED_AUTHORISATION = "unmetered_authorised"
+
+
+def _refuse_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """`object_pairs_hook` that refuses a repeated key: the owner is shown the bytes, a parser
+    keeps one value of the two."""
+    keys = [key for key, _ in pairs]
+    if len(keys) != len(set(keys)):
+        raise ValueError("metered policy repeats a key")
+    return dict(pairs)
+
+
 def metered_policy_json(args: argparse.Namespace) -> str:
     """Validate a metered route policy and return its canonical JSON."""
     if args.client != "openchamber":
@@ -272,8 +284,11 @@ def metered_policy_json(args: argparse.Namespace) -> str:
     raw = args.policy.read_bytes()
     if hashlib.sha256(raw).hexdigest() != args.shown_policy:
         raise ValueError("metered policy differs from the approved card")
-    policy = json.loads(raw)
-    if not isinstance(policy, dict) or set(policy) != METERED_POLICY_FIELDS:
+    policy = json.loads(raw, object_pairs_hook=_refuse_duplicate_keys)
+    if (
+        not isinstance(policy, dict)
+        or set(policy) - {UNMETERED_AUTHORISATION} != METERED_POLICY_FIELDS
+    ):
         raise ValueError("invalid metered policy fields")
     if not all(
         isinstance(policy[f], str) and policy[f].strip()
@@ -288,8 +303,20 @@ def metered_policy_json(args: argparse.Namespace) -> str:
         raise ValueError("token bounds must be strictly positive")
     if policy["admission"] != "responses-v1":
         raise ValueError("admission must bind the Responses transport")
-    _positive_int("input_usd_per_million", policy["input_usd_per_million"])
-    _positive_int("output_usd_per_million", policy["output_usd_per_million"])
+    prices = (
+        _positive_int("input_usd_per_million", policy["input_usd_per_million"]),
+        _positive_int("output_usd_per_million", policy["output_usd_per_million"]),
+    )
+    authorised = policy.get(UNMETERED_AUTHORISATION)
+    if UNMETERED_AUTHORISATION in policy and authorised is not True:
+        raise ValueError(f"{UNMETERED_AUTHORISATION} must be true when present")
+    if prices == (0, 0) and authorised is not True:
+        raise ValueError(
+            "a metered policy priced zero for input and output is unmetered; "
+            f"it needs an explicit {UNMETERED_AUTHORISATION}: true"
+        )
+    if prices != (0, 0) and authorised is True:
+        raise ValueError(f"{UNMETERED_AUTHORISATION} applies only to a policy priced zero")
     return json.dumps(policy, sort_keys=True)
 
 
@@ -532,6 +559,16 @@ def validate_progress(db: sqlite3.Connection, run: str, payload: dict[str, Any])
         raise ValueError("progress must identify an existing attempt in this run")
 
 
+def supersedes_decision(db: sqlite3.Connection, run: str, target: object) -> bool:
+    """True when `target` names a decision event (one that advanced the revision)."""
+    if not isinstance(target, str):
+        return False
+    row = db.execute(
+        "SELECT kind FROM events WHERE run=? AND id=?", (run, f"decision:{target}")
+    ).fetchone()
+    return row is not None and row["kind"] == "decision"
+
+
 def decision_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     kind = getattr(args, "command", "decision")
     payload = json.loads(args.payload)
@@ -559,6 +596,11 @@ def decision_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     action = payload.get("action")
     if kind == "note" and action is not None:
         raise ValueError("a milestone note cannot change the run")
+    if kind == "note" and supersedes_decision(db, args.run, payload.get("supersedes")):
+        raise ValueError(
+            "a note cannot supersede a decision, which would leave its work acceptable; "
+            "record the redirect with the decision command"
+        )
     if "revalidated_attempts" in payload:
         if kind == "note" or action in ("pause", "resume"):
             raise ValueError("only a redirect can revalidate attempts")

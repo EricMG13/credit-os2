@@ -46,6 +46,7 @@ from deploy_vii.report_view import (
     build,
     pathways,
 )
+from deploy_workflow.credit_os.cashflow import CARRYING_STATED, strict_carrying
 from deploy_workflow.handoff_contract import HEADINGS
 from deploy_workflow.handoff_delivery import (
     FENCE,
@@ -421,7 +422,6 @@ def _annual_cells(reader: _AnnualReader) -> dict[str, dict[str, Cell]]:
 SECURITIZATION = "trade receivable securitization"
 TERM_LOANS = "term loans aggregate"
 SECURED_NOTES = re.compile(r"(?<![a-z])secured notes", re.ASCII)
-CARRYING = re.compile(r"carrying\s+(\d[\d,]*(?:\.\d+)?)", re.ASCII)
 REGISTER_DATE = re.compile(r"\b([A-Z][a-z]{2}) (\d{1,2}), (\d{4})\b", re.ASCII)
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 UNCLASSIFIED_PHRASE = "the debt register has a row that cannot be classified"
@@ -493,7 +493,7 @@ def _secured_register(reader: _AnnualReader, anchor: str) -> _Register:
         label = values[0]
         low = _plain(label)
         kind = _total_kind(low)
-        carrying = CARRYING.search(values[1]) if len(values[1]) <= CELL_LIMIT else None
+        carrying = CARRYING_STATED.search(values[1]) if len(values[1]) <= CELL_LIMIT else None
         if low in seen and carrying is not None and repeated is None:
             repeated = label[:LABEL_LIMIT]
         seen.add(low)
@@ -510,7 +510,10 @@ def _secured_register(reader: _AnnualReader, anchor: str) -> _Register:
             if carrying is not None and not unsecured and unclassified is None:
                 unclassified = label[:LABEL_LIMIT]
             continue
-        if carrying is None:
+        strict = strict_carrying(carrying, values[1])
+        if (
+            carrying is None or strict is None
+        ):  # absent or malformed: never summed, no later figure read
             incomplete = True
             continue
         locator = f"line {number}"
@@ -518,7 +521,7 @@ def _secured_register(reader: _AnnualReader, anchor: str) -> _Register:
             source_id="annual", source_sha256=reader.spec.sha256, locator=locator, quote=quote
         )
         ref = SourceRef("annual", locator, carrying.group(0))
-        amount = no_negative_zero(Decimal(carrying.group(1).replace(",", "")))
+        amount = no_negative_zero(Decimal(strict.group(1).replace(",", "")))
         parts.append((Cell(amount, basis="REPORTED", sources=(ref,)), 1))
         named.add(low)
     if repeated is not None:

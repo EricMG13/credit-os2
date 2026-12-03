@@ -66,6 +66,17 @@ from deploy_vii.registry import modules
 from deploy_vii.report_view import _FORBIDDEN_TEXT, fact_spelling, figure_unit
 from deploy_workflow.owners.blank import is_blank
 from deploy_workflow.owners.cp1a import probe_one_step
+from deploy_workflow.prose_checks import (
+    _CURRENCY_BEFORE,
+    CODE,
+    DATE,
+    NUMBER,
+    PERIOD_WORD,
+    _ends_at,
+    _is_note_on,
+    _is_real_figure,
+    _unit,
+)
 
 MODULE_ID = "CP-8"
 STEP_ID = "decision_ledger"
@@ -140,7 +151,15 @@ _FIGURE = re.compile(r"^[0-9]{1,3}\.[0-9]{2}$")  # a quoted figure or level: N.N
 # the figure's directly or one space before it, and each parenthesis may hold one space inside
 # (normalisation makes any whitespace run, a line break included, one space).
 _SIGN = r"(?<![A-Za-z0-9])-"
-_MULTIPLE = re.compile(rf"(?:{_SIGN} ?)?[0-9]+\.[0-9]+x|\( ?[0-9]+\.[0-9]+ ?\)x")
+# `(N.NNx)` is the bracketed multiple, the same negative as `(N.NN)x`, unless a real amount
+# directly precedes the bracket: that is a note read as written (reader ruling 2026-11-11,
+# Amendment item 2). `_notes_plain` blanks the brackets of such notes before any of these patterns
+# read the text, so a bracket still in the text is an accounting negative. A note also needs only
+# spaces or tabs before the bracket in the raw text: the reading makes a line break one space.
+_MULTIPLE = re.compile(
+    rf"(?:{_SIGN} ?)?[0-9]+\.[0-9]+x|\( ?[0-9]+\.[0-9]+ ?\)x|\( ?[0-9]+\.[0-9]+x ?\)"
+)
+_BRACKETED_MULTIPLE = re.compile(r"\( ?[0-9]+\.[0-9]+x ?\)")
 _DECIMAL = re.compile(rf"(?:{_SIGN} ?)?[0-9]+\.[0-9]+|\( ?[0-9]+\.[0-9]+ ?\)")
 # rule W: a minus one space before its figure, with a character of the value before it (the
 # lookbehind must not pass at index 0, where the page character before the "-" is unseen)
@@ -434,20 +453,74 @@ def _only_date(at: str, quote: str) -> bool:
     return all(match.group(0) == at for match in _DATE_IN_QUOTE.finditer(quote))
 
 
+def _gap_is_spaces(raw: str, origin: tuple[int, ...], end: int, start: int) -> bool:
+    """Only spaces or tabs lie in ``raw`` between reading characters ``end - 1`` and ``start``
+    (reader ruling 2026-11-11, Amendment item 2, condition (1)); a line break or other whitespace
+    the reading made one space does not."""
+    return raw[origin[end - 1] + 1 : origin[start]].strip(" \t") == ""
+
+
+def _notes_plain(raw: str, *, join_wraps: bool = False) -> str:
+    """The reading of ``raw`` (wraps joined when asked) with the two brackets of each note replaced
+    by spaces (same length as the reading, so offsets hold). A bracketed multiple is a note, read
+    as written, only when the figure directly before it is a real amount by
+    `prose_checks._is_real_figure` (not part of a date or period label, a bare year, a glued token,
+    a Note or page reference, a unitless whole number below 100, or a figure itself in brackets,
+    even with a space inside), is not signed or itself a multiple (`2.10x (2.10x)` restates the
+    figure before it and adds no second reading), and only spaces or tabs lie before the bracket
+    in ``raw``. Any other bracketed multiple is left in place: an accounting negative, which the
+    patterns here refuse."""
+    text = reading(raw, join_wraps=True).text if join_wraps else normalise(raw)
+    if _BRACKETED_MULTIPLE.search(text) is None:
+        return text
+    origin = reading(raw, join_wraps=join_wraps).origin
+    base = CODE.sub(lambda m: " " * len(m[0]), text)
+    labels = [m.span() for pattern in (DATE, PERIOD_WORD) for m in pattern.finditer(base)]
+    ends = {m.end(): m for m in NUMBER.finditer(base)}
+    out = list(text)
+    for bracket in _BRACKETED_MULTIPLE.finditer(text):
+        before = ends.get(len(text[: bracket.start()].rstrip(" \t")))
+        found = NUMBER.search(base, bracket.start())
+        if (
+            before is not None
+            and found is not None
+            and not before["minus"]
+            and not _signed_before(base, before.start("n"))
+            and not text[: before.start("n")].rstrip(" ").endswith("(")
+            and _unit(before["u1"] or before["u2"]) != "x"
+            and _is_real_figure(before, base, labels)
+            and _is_note_on(found, before)
+            and _gap_is_spaces(raw, origin, before.end(), bracket.start())
+        ):
+            out[bracket.start()] = out[bracket.end() - 1] = " "
+    return "".join(out)
+
+
+def _signed_before(base: str, start: int) -> bool:
+    """A minus sign stands before the figure that starts at ``start`` in ``base``: directly, past
+    a space, or past a currency sign or code (`-3.29`, `- 3.29`, `-$3.29`, `-USD 3.29`; round 12
+    rule W reads `- ` before a digit as a minus). A hyphen ending a word is not one."""
+    currency = _ends_at(_CURRENCY_BEFORE, base, start)
+    head = base[: start if currency is None else currency.start()].rstrip(" ")
+    return head.endswith("-") and not (len(head) > 1 and (head[-2].isalnum() or head[-2] in "_)"))
+
+
 def _whole(value: str) -> re.Pattern[str]:
     """``value`` as a whole unsigned number: a minus-signed or parenthesised printing is another
-    figure (round 10 item 1), with the sign directly or one space away (round 12 rule W). A digit
+    figure (round 10 item 1), with the sign directly or one space away (round 12 rule W); a multiple
+    printed inside the brackets, `(2.10x)`, is the same negative as `(2.10)x`. A digit
     and a comma (with or without one space) join the run, before and after (round 13 item 8)."""
     v = re.escape(value)
     return re.compile(
         rf"(?<![0-9.])(?<![0-9],)(?<![0-9], )(?<!{_SIGN})(?<!{_SIGN} )"
-        rf"(?!(?:(?<=\()|(?<=\( )){v} ?\)){v}(?![0-9]|[.,][0-9]|, [0-9])"
+        rf"(?!(?:(?<=\()|(?<=\( )){v}x? ?\))"
+        rf"{v}(?![0-9]|[.,][0-9]|, [0-9])"
     )
 
 
 def _token_once(value: str, quote: str) -> bool:
-    """``value`` occurs exactly once in the normalised ``quote`` as a whole unsigned number."""
-    return len(_whole(value).findall(quote)) == 1
+    """``value`` occurs exactly once in the reading of the raw ``quote`` as a whole number."""
+    return len(_whole(value).findall(_notes_plain(quote))) == 1
 
 
 def _on_page(value: str, quote: str, page: str) -> bool:
@@ -459,23 +532,33 @@ def _on_page(value: str, quote: str, page: str) -> bool:
     or only ``.`` after it): elsewhere every character the test reads lies inside the quote, which
     the quote reader has already judged. False when the quote is not on the page."""
     whole = _whole(value)
-    needles = [normalise(quote)]
+    needles = [_read_pair(quote)]
     if hyphen_wrapped(quote):
-        needles.append(reading(quote, join_wraps=True).text)
-    readings = [normalise(page)]
+        needles.append(_read_pair(quote, join_wraps=True))
+    readings = [_read_pair(page)]
     if hyphen_wrapped(page):
-        readings.append(reading(page, join_wraps=True).text)
+        readings.append(_read_pair(page, join_wraps=True))
     seen = False
-    for needle in needles:
+    for plain_needle, needle in needles:
         for figure in whole.finditer(needle):
-            for text in readings:
-                at = text.find(needle)
+            for plain_text, text in readings:
+                at = plain_text.find(plain_needle)
                 while at >= 0:
                     seen = True
-                    if not whole.match(text, at + figure.start()):
+                    # An occurrence the notes are laid out differently in is checked, not skipped.
+                    if text[at : at + len(needle)] != needle or not whole.match(
+                        text, at + figure.start()
+                    ):
                         return False
-                    at = text.find(needle, at + 1)
+                    at = plain_text.find(plain_needle, at + 1)
     return seen
+
+
+def _read_pair(raw: str, *, join_wraps: bool = False) -> tuple[str, str]:
+    """The reading of ``raw`` and the same reading with its notes' brackets blanked
+    (`_notes_plain`); the two have one length, so an offset in one is the offset in the other."""
+    plain = reading(raw, join_wraps=True).text if join_wraps else normalise(raw)
+    return plain, _notes_plain(raw, join_wraps=join_wraps)
 
 
 def _wrap_split(value: str, quote: str) -> bool:
@@ -497,8 +580,9 @@ def _in_quote(text: str, quote: str, *, whole_word: bool) -> bool:
 
 def _labelled(metric: str, value: str, quote: str) -> bool:
     """``value`` is the figure bound to the measure's label (a multiple for leverage/cover), and
-    the only one: every occurrence of the label that binds a figure binds this one (S10-A01)."""
-    text = _norm(quote)
+    the only one: every occurrence of the label that binds a figure binds this one (S10-A01).
+    ``quote`` is raw."""
+    text = _notes_plain(quote)
     if metric in MEASURE_LABEL:
         label, figure, shown = MEASURE_LABEL[metric], _MULTIPLE, value + "x"
     else:
@@ -761,7 +845,7 @@ class _Checker:
             self.found.append(f"{path}.quote: not a span of the recorded downside paths")
         elif (
             not _FIGURE.match(level)
-            or not _token_once(level, quote)
+            or not _token_once(level, size.quote.quote)
             or not _on_page(level, size.quote.quote, self._page(size.quote))
         ):
             self.found.append(f"{path}: level_text {level} does not occur in the quote")
@@ -824,11 +908,11 @@ class _Checker:
         value = obs.value_text
         if (
             not _FIGURE.match(value)
-            or not _token_once(value, quote)
+            or not _token_once(value, obs.quote.quote)
             or not _on_page(value, obs.quote.quote, self._page(obs.quote))
         ):
             return f"{path}: value_text {value} does not occur in the quote"
-        if not _labelled(obs.metric, value, quote):
+        if not _labelled(obs.metric, value, obs.quote.quote):
             return (
                 f"{path}: {obs.metric} value_text {value} is not labelled {obs.metric} in the quote"
             )

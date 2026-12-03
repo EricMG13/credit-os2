@@ -55,7 +55,7 @@ from deploy_vii.execution import (
     current_inputs,
     inherited_limitations,
 )
-from deploy_vii.financial_contracts import STATEMENT_UNIT_FACTORS, Number
+from deploy_vii.financial_contracts import STATEMENT_UNIT_FACTORS, Number, validate_json_exact
 from deploy_vii.live.schema import exact_json, json_object, normalise
 from deploy_vii.live.submission import Submitted
 from deploy_vii.model._cells import CONTEXT as CP1_CONTEXT
@@ -2832,7 +2832,7 @@ def _parsed(payload: str) -> tuple[LiquidityBridgeSubmission | None, tuple[str, 
         if document is None:
             LiquidityBridgeSubmission.model_validate_json(payload)  # for its shape issue only
             return None, ("(root): not a bounded JSON object",)
-        return LiquidityBridgeSubmission.model_validate_json(exact_json(document)), ()
+        return validate_json_exact(LiquidityBridgeSubmission, exact_json(document)), ()
     except ValidationError as error:
         return None, shape_issues(error)
 

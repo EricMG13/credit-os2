@@ -41,7 +41,7 @@ from deploy_vii.execution import (
     current_inputs,
     text_sha256,
 )
-from deploy_vii.financial_contracts import FinancialReview
+from deploy_vii.financial_contracts import ExactDecimals, FinancialReview
 from deploy_vii.financial_model import ModelReport, model_report
 from deploy_vii.interface_view import write_interface_preview
 from deploy_vii.narrative import (
@@ -69,7 +69,7 @@ CP1_PROMOTION = step_chain("CP-1").steps
 CP1_STEPS = CP1_PROMOTION[:-1]
 
 
-class FinancialSubmission(Contract):
+class FinancialSubmission(ExactDecimals, Contract):
     schema_version: Literal["cp1-financial-submission/1"] = "cp1-financial-submission/1"
     # Task 7.0i: Python fills it from the retained source step (`live.submission`); never sent.
     context_step_sha256: Hash = Field(json_schema_extra={PREFILLED_MARKER: "context-step"})

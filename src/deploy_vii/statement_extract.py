@@ -43,11 +43,12 @@ Rules (docs/development/live-runner.md, "Statement extraction"):
   last token is a numeric cell, or a printed number the cell rules do not read (a leading ASCII
   or Unicode minus `-1,234` `\u221245`, a percent `12.5%`, a decimal comma or dotted thousands
   `1.234,5`; a last lone `)` or `%` is read with the token before it, so `(250 )` and
-  `12.5 %` count), and which holds a letter or digit (a row of only nil dashes and pipes is a
-  separator), that is neither a returned data line, a returned header line nor a
-  header-shaped line ending in a four-digit year (`2025`, `31,2025`: a second table's period
-  row). A lone token (a page number) is never a candidate. Such numbers are never read as
-  values here.
+  `12.5 %` count; so do a trailing sign or footnote mark `1,234-` `1,234*` `(1,234)*`, a
+  trailing currency sign `1,234 \u20ac` and a spaced negative `( 567 )`), and which holds a
+  letter or digit (a row of only nil dashes and pipes is a separator), that is neither a
+  returned data line, a returned header line nor a header-shaped line ending in a four-digit
+  year (`2025`, `31,2025`: a second table's period row). A lone token (a page number) is never
+  a candidate. Such numbers are never read as values here.
 
 Flags (task 8.10b, review risks 1-2) inform the model and never drop a line:
 
@@ -109,6 +110,10 @@ _GROUP_SPACE = re.compile(r"(?<=\d)[\u00a0\u2009\u202f](?=\d{3}(?!\d))")
 # `\u221245`), a percent (`12.5%`), a decimal comma or dotted thousands (`1.234,5`, `1.234.567`).
 _DIGITS = r"[-\u2212]?[$\u00a3\u20ac]?\d(?:[\d,.]*\d)?"
 _UNREAD_NUMBER = re.compile(rf"[-\u2212+]?[$\u00a3\u20ac]?(?:\({_DIGITS}\)|{_DIGITS})%?")
+# A printed number closed by a mark the cell rules do not read: a trailing sign or footnote mark
+# (`1,234-`, `1,234*`, `(1,234)*`, `1,234\u2020`) or a closing parenthesis left of a spaced opener
+# (`( 567 )` joins to `567)`). Such a last cell is listed in `omitted`, never read as a value.
+_MARKED_NUMBER = re.compile(rf"\(?{_DIGITS}\)?[*\u2020\u2021\u00a7+\u2212-]+|{_DIGITS}\)")
 _MINUS_NUMBER = re.compile(r"[-\u2212][$\u00a3\u20ac]?\d(?:[\d,.]*\d)?")
 # A dot followed by exactly three digits (`1.234`): a decimal point, or a thousands separator
 # (a leading group never starts with zero: `0.123` is a decimal).
@@ -429,12 +434,27 @@ def _joined(tokens: list[str]) -> list[str]:
     return tokens
 
 
+def _sign_after_number(tokens: list[str]) -> bool:
+    """A lone currency sign printed after the number it belongs to (`1,234 \u20ac`)."""
+    return (
+        len(tokens) >= 3
+        and tokens[-1] in _SIGNS
+        and (_NUMERIC_CELL.fullmatch(tokens[-2]) or _UNREAD_NUMBER.fullmatch(tokens[-2]))
+        is not None
+    )
+
+
 def _is_omitted_candidate(line: str) -> bool:
     tokens = _joined((_PIPE.sub("  ", line) if "|" in line else line).split())
     if not any(c.isalnum() for c in line):
         return False  # a separator row of nil dashes and pipes
     last = tokens[-1] if len(tokens) >= 2 else ""
-    if not (_NUMERIC_CELL.fullmatch(last) or _UNREAD_NUMBER.fullmatch(last)):
+    if not (
+        _NUMERIC_CELL.fullmatch(last)
+        or _UNREAD_NUMBER.fullmatch(last)
+        or _MARKED_NUMBER.fullmatch(last)
+        or _sign_after_number(tokens)
+    ):
         return False
     # A second table's period row (`June 30, 2026 | December 31,2025`) is not a lost value.
     return not (_is_header(line) and _YEAR_END.search(last))

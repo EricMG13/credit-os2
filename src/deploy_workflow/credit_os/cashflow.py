@@ -12,6 +12,7 @@ from collections.abc import Callable
 from typing import Any, NamedTuple, NotRequired, TypedDict
 
 from deploy_vii.markdown_comments import inline_comments
+from deploy_vii.prose import is_blank
 from deploy_workflow.credit_os.source import (
     MONTHS,
     describe,
@@ -173,8 +174,17 @@ SEPARATOR_CELL = re.compile(r":?-+:?")
 # number cannot backtrack to a shorter one).
 CARRYING_STATED = re.compile(r"carrying\s+(\d[\d,]*(?:\.\d+)?)", re.ASCII)
 CARRYING = re.compile(
-    r"carrying\s+((?>(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?))(?![\d,.]*\d)", re.ASCII
+    r"carrying\s+((?>(?:[1-9]\d{0,2}(?:,\d{3})+|\d+)(?:\.\d+)?))(?![\d,.]*\d)", re.ASCII
 )
+# A figure whose digits go on after it is malformed, not a shorter figure: after it, any run of
+# whitespace and invisible characters (`prose.is_blank`), at most one separator mark, then another
+# such run, and a digit of any script follows. A full stop ends a sentence, so after one only
+# invisible characters count, not spaces ("1,000. 2029" is a figure then a year). (R-11; no
+# thousands separator but the comma.)
+CARRYING_SEPARATORS = frozenset(
+    ",.'_\u2018\u2019\u02bc\uff07\u2032\u00b7\u066b\u066c\uff0c\uff0e\ufe50\ufe52"
+)
+CARRYING_FULL_STOPS = frozenset(".\uff0e\ufe52")
 REGISTER_DATE = re.compile(r"\b([A-Z][a-z]{2}) (\d{1,2}), (\d{4})\b", re.ASCII)
 
 
@@ -454,8 +464,37 @@ def holds_carrying_value(row: list[str]) -> bool:
 
 def carrying_amount(stated: re.Match[str] | None, cell: str) -> decimal.Decimal | None:
     """The first stated figure as an amount, None when it is absent or malformed (no later read)."""
-    strict = CARRYING.match(cell, stated.start()) if stated is not None else None
+    strict = strict_carrying(stated, cell)
     return decimal.Decimal(strict.group(1).replace(",", "")) if strict is not None else None
+
+
+def strict_carrying(stated: re.Match[str] | None, cell: str) -> re.Match[str] | None:
+    """The stated figure read strictly: well formed to its end, no digit group continuing it."""
+    if stated is None:
+        return None
+    strict = CARRYING.match(cell, stated.start())
+    if strict is None or carrying_continues(cell, strict.end()):
+        return None
+    return strict
+
+
+def carrying_continues(cell: str, end: int) -> bool:
+    """Whether a digit group goes on after the figure ending at `end`: whitespace and invisible
+    characters, at most one separator mark (`CARRYING_SEPARATORS`), more of the first, then a digit
+    of any script."""
+    at = _past_blank(cell, end)
+    if at < len(cell) and cell[at] in CARRYING_SEPARATORS:
+        stop = cell[at] in CARRYING_FULL_STOPS
+        at = _past_blank(cell, at + 1, spaces=not stop)
+    return at < len(cell) and cell[at].isdecimal()
+
+
+def _past_blank(text: str, start: int, *, spaces: bool = True) -> int:
+    """The index of the first character from `start` that is neither whitespace nor invisible
+    (`spaces` False: whitespace counts as a character)."""
+    while start < len(text) and is_blank(text[start]) and (spaces or not text[start].isspace()):
+        start += 1
+    return start
 
 
 def markdown_table(lines: list[str], file: str) -> Table:

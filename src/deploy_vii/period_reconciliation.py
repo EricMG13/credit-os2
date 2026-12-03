@@ -11,6 +11,7 @@ from typing import Literal
 from deploy_vii.audit_basis import annual_warning, with_basis_warning
 from deploy_vii.contracts import Citation, Contract, Identifier, Text
 from deploy_vii.financial_contracts import (
+    DEBT_ADJUSTMENT,
     AuditBasisExplanation,
     CashMovementBridge,
     FinancialBook,
@@ -404,7 +405,7 @@ def _bridges(
         for fid, row in facilities.items()
         if fid not in other_scenarios
         and (
-            row.facility_type == "DEBT ADJUSTMENT"
+            row.facility_type == DEBT_ADJUSTMENT
             or row.lease_classification not in {"FINANCE_LEASE", "OPERATING_LEASE"}
         )
     )
