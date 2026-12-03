@@ -635,6 +635,9 @@ def _news(
     (preview) every failure is logged, as before."""
     streak = FailureStreak(_LOG) if desk is None else _streak(desk, "news_failures")
     try:
+        # signal_root None on purpose: News links Signal issuers to the Library's own identities
+        # (issuers.link_key); Signal-linked names would make a link justify itself. Nothing here
+        # is matched with the RV book, so the market reply's names are not in play.
         library = screen_service.library_issuers(market_desk.issuer_identities(snapshot, None))
         found = screen_service.signal_news(signal_root, library, datetime.now(UTC))
     except (sqlite3.Error, OSError, StoreError) as error:

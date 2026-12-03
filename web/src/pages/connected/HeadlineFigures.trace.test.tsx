@@ -8,43 +8,19 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ConnectedApp } from "./ConnectedApp";
 import { HeadlineFigures } from "./HeadlineFigures";
-import type { CatalogueRun, Snapshot } from "./publishedReport";
+import type { CatalogueRun } from "./publishedReport";
+import { chart, gaugeCharts, northbridge, openSnapshot } from "./report/fixtures/headlineFigures";
 
 // The first render of the whole reader can pass the 1 s default on a busy machine, and a test
 // that renders it and opens drawers can pass the 5 s one: the reader tests state their own limit.
 configure({ asyncUtilTimeout: 5000 });
 const READER = { timeout: 30000 };
 
-const EVIDENCE = {
-  sources: [],
-  unused: [],
-  unrecorded: [],
-  noSourcesModules: [],
-  handoffs: [],
-  zip: null,
-  downloads: [],
-  record: { hashes: [], instructions: [], calls: [], cap: null },
-};
 const NOT_STATED = "Not supplied: the measure is not stated";
 /** Delivery's own words for a tile whose figure is not quoted: they say nothing about the module. */
 const NOT_SHOWN = "Not shown here";
-const SHA = "e".repeat(64);
-
-const chart = (title: string, line: number, headers: string[], rows: [number, ...string[]][]) => ({
-  heading: `Chart data: ${title}`,
-  level: 3,
-  line,
-  blocks: [
-    {
-      type: "table",
-      line: line + 2,
-      headers: ["Period", ...headers, "Reporting unit", "Basis and limitation"],
-      rows: rows.map(([at, ...cells]) => ({ line: at, cells })),
-    },
-  ],
-});
+const UNORDERED = "The reported periods could not be ordered.";
 
 /** The handoff's period table: when each period starts and ends (calendar years, or to its date). */
 function periodTable(periods: [string, string]) {
@@ -81,7 +57,6 @@ type Variant = {
 
 /** A run whose CP-1 states the five headline figures and says Adjusted EBITDA FY2024 is not stated. */
 function snapshot({ cash = "275", periods = ["FY2023", "FY2024"], omit = [] }: Variant = {}) {
-  const id = "northbridge-2026/outputs/CP-1.md";
   const figure = (value: string, unit: string) => ({ value, unit, period: periods[1] });
   const metrics: CatalogueRun["metrics"] = Object.fromEntries(
     Object.entries({
@@ -92,101 +67,37 @@ function snapshot({ cash = "275", periods = ["FY2023", "FY2024"], omit = [] }: V
       cash: figure("275", "US$m"),
     }).filter(([key]) => !omit.includes(key)),
   );
-  return {
-    catalogue: {
-      real: [
-        {
-          id: "northbridge-2026",
-          name: "Northbridge",
-          issuer: "Northbridge",
-          title: "Full credit assessment",
-          date: "2025-03-31",
-          sector: "Industrials",
-          period: "FY2024",
-          metrics,
-        },
-      ],
-    },
-    workspace: {
-      runs: {
-        north: {
-          folder: "northbridge-2026",
-          issuer: "Northbridge",
-          issuerKey: "northbridge-2026",
-          title: "Full credit assessment",
-          period: "FY2024",
-          asOf: "2025-03-31",
-          pathway: "credit_snapshot",
-          modules: { "CP-1": { outputs: [id], default: id } },
-          changes: { first_run: true },
-          evidence: EVIDENCE,
-        },
+  return northbridge(
+    [
+      {
+        id: "northbridge-2026",
+        name: "Northbridge",
+        issuer: "Northbridge",
+        title: "Full credit assessment",
+        date: "2025-03-31",
+        sector: "Industrials",
+        period: "FY2024",
+        metrics,
       },
-      outputs: {
-        [id]: {
-          id,
-          run: "north",
-          module: "CP-1",
-          label: "Financial foundation",
-          href: id,
-          sha256: SHA,
-          state: { established: true, declared: null },
-        },
-      },
-      handoffs: {
-        [SHA]: [
-          periodTable(periods),
-          chart(
-            "leverage",
-            20,
-            ["Total debt / EBITDA", "Net debt / EBITDA"],
-            [
-              [24, periods[0], "3.75", "3.00", "x", "Synthetic."],
-              [25, periods[1], "2.80", "2.25", "x", "Synthetic."],
-            ],
-          ),
-          chart(
-            "interest cover",
-            30,
-            ["EBITDA / cash interest"],
-            [
-              [34, periods[0], "3.20", "x", "Synthetic."],
-              [35, periods[1], "4.00", "x", "Synthetic."],
-            ],
-          ),
-          chart(
-            "liquidity",
-            40,
-            ["Cash"],
-            [
-              [44, periods[0], "300", "US$m", "Synthetic."],
-              [45, periods[1], cash, "US$m", "Synthetic."],
-            ],
-          ),
-          chart(
-            "revenue and EBITDA",
-            50,
-            ["Revenue", "Adjusted EBITDA"],
-            [
-              [54, "FY2023", "2,100", "410", "US$m", "Synthetic."],
-              [55, "FY2024", "2,250", NOT_STATED, "US$m", "Synthetic."],
-            ],
-          ),
+    ],
+    [
+      periodTable(periods),
+      ...gaugeCharts(periods, cash),
+      chart(
+        "revenue and EBITDA",
+        50,
+        ["Revenue", "Adjusted EBITDA"],
+        [
+          [54, "FY2023", "2,100", "410", "US$m", "Synthetic."],
+          [55, "FY2024", "2,250", NOT_STATED, "US$m", "Synthetic."],
         ],
-      },
-      models: [],
-    },
-    chips: {},
-  } as unknown as Snapshot;
+      ),
+    ],
+  );
 }
 
-function openOverview(variant?: Variant) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(() => Promise.resolve(Response.json(snapshot(variant)))),
-  );
-  window.history.replaceState(null, "", "/report/northbridge-2026#overview");
-  render(<ConnectedApp path="/report/northbridge-2026" mode="synthetic" />);
+function openOverview(variant?: Variant, hash = "overview") {
+  openSnapshot(snapshot(variant), hash);
 }
 
 /** One tile of the catalogue's headline figures (the Library's), by its term. */
@@ -210,7 +121,8 @@ afterEach(() => {
 describe("the credit gauges on Overview", () => {
   function gauge(name: string) {
     const strip = within(screen.getByRole("region", { name: "Credit gauges" }));
-    const parent = strip.getByText(name, { selector: "dt" }).parentElement;
+    // G-3: a kit MetricTile writes its label in a span inside a header row, not a dt; the tile is that row's parent.
+    const parent = strip.getByText(name).parentElement?.parentElement;
     if (!parent) throw new Error(`No gauge for ${name}`);
     return within(parent);
   }
@@ -246,7 +158,10 @@ describe("the credit gauges on Overview", () => {
     async () => {
       await opened({ periods: ["FY2023 / 2023-09-30", "FY2024 / 2024-09-30"] });
       expect(gauge("Gross leverage").getByText("2.80x")).toBeVisible();
-      expect(gauge("Gross leverage").getByText(/FY24 · Net 2\.25x/)).toBeVisible();
+      // G-3: period and basis sit on one line and the change is a badge.
+      // S2 report open item (net beside gross: frozen MetricTile has no second figure; sent for ruling)
+      expect(gauge("Gross leverage").getByText("FY24")).toBeVisible();
+      expect(gauge("Net leverage").getByText("2.25x")).toBeVisible();
       expect(gauge("Gross leverage").getByText("–0.95x YoY")).toBeVisible();
       const drawer = await openGauge("Gross leverage");
       expect(drawer).toHaveTextContent("FY2023 / 2023-09-30");
@@ -260,23 +175,39 @@ describe("the credit gauges on Overview", () => {
     READER,
     async () => {
       await opened({ periods: ["First half", "Second half"] });
-      expect(gauge("Gross leverage").getByText("–", { exact: true })).toBeVisible();
-      expect(gauge("Gross leverage").queryByText("2.80x")).toBeNull();
-      expect(await openGauge("Gross leverage")).toHaveTextContent(
-        "The reported periods could not be ordered",
-      );
+      // G-5: a gauge with no figure is not drawn (no "–" tile); its gap is on the module's source icon.
+      const strip = within(screen.getByRole("region", { name: "Credit gauges" }));
+      expect(strip.queryByText("Gross leverage")).toBeNull();
+      expect(strip.queryByText("2.80x")).toBeNull();
+      // G-5: the reason, exactly as the reader computes it, is in Evidence > What's missing, under the module.
+      cleanup();
+      openOverview({ periods: ["First half", "Second half"] }, "evidence/missing");
+      const missing = await screen.findByRole("region", { name: "Figures not drawn" }, READER);
+      // G-5: labelled as the module page's tile
+      expect(within(missing).getByText(`Total leverage: ${UNORDERED}`)).toBeVisible();
     },
   );
 
-  it("keeps the written liquidity gap and its reference inside the pane", READER, async () => {
-    const gap = "Not supplied: not stated in northbridge-filing.txt page 4 [E3]";
-    await opened({ cash: gap });
-    expect(gauge("Liquidity").getByText("–", { exact: true })).toBeVisible();
-    expect(gauge("Liquidity").queryByText(/northbridge-filing|\$0m/)).toBeNull();
-    const drawer = await openGauge("Liquidity");
-    expect(drawer).toHaveTextContent("northbridge-filing.txt");
-    expect(drawer).toHaveTextContent("Source table row 45");
-  });
+  it(
+    "lists the written cash gap, its file name and its row, in What's missing",
+    READER,
+    async () => {
+      const gap = "Not supplied: not stated in northbridge-filing.txt page 4 [E3]";
+      await opened({ cash: gap });
+      // G-5: a gauge with no figure is not drawn; nothing of the gap is drawn as a figure on the strip.
+      const strip = within(screen.getByRole("region", { name: "Credit gauges" }));
+      expect(strip.queryByText("Liquidity")).toBeNull();
+      expect(strip.queryByText(/northbridge-filing|\$0m/)).toBeNull();
+      // G-5: the written gap is in Evidence > What's missing, exactly.
+      cleanup();
+      openOverview({ cash: gap }, "evidence/missing");
+      const missing = await screen.findByRole("region", { name: "Figures not drawn" }, READER);
+      // G-5: labelled as the module page's tile
+      expect(within(missing).getByText(`Cash: ${gap}`)).toBeVisible();
+      fireEvent.click(within(missing).getByRole("button", { name: "Show sources for Cash" }));
+      expect(screen.getByRole("dialog")).toHaveTextContent("Source table row 45");
+    },
+  );
 });
 
 describe("a headline figure the catalogue does not carry", () => {

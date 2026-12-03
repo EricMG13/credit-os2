@@ -1206,28 +1206,21 @@ def test_update_library_preserves_prior_refusal_when_staging_cleanup_fails(
     tmp_path, monkeypatch, caplog
 ):
     make_run(tmp_path, "run-a")
-    created_ro: list[Path] = []
 
     def failing_build_into(folder: Path, workspace: Path, library: object) -> None:
-        locked = folder / "ro"
-        locked.mkdir()
-        (locked / "f.txt").write_text("x", encoding="utf-8")
-        locked.chmod(0o555)
-        created_ro.append(locked)
         raise Refused("original refusal from build_into")
 
+    def failing_remove_folder(folder: Path) -> None:
+        raise OSError(f"cannot remove {folder}")
+
     monkeypatch.setattr(update_library, "build_into", failing_build_into)
-    try:
-        with (
-            caplog.at_level("WARNING", logger=update_library.__name__),
-            pytest.raises(Refused, match="original refusal from build_into"),
-        ):
-            update_library.update_library(tmp_path)
-        assert "Could not remove staging" in caplog.text
-    finally:
-        for locked in created_ro:
-            if locked.exists():
-                locked.chmod(0o755)
+    monkeypatch.setattr(update_library, "remove_folder", failing_remove_folder)
+    with (
+        caplog.at_level("WARNING", logger=update_library.__name__),
+        pytest.raises(Refused, match="original refusal from build_into"),
+    ):
+        update_library.update_library(tmp_path)
+    assert "Could not remove staging" in caplog.text
 
 
 def test_cp8_verdicts_refuses_symlinked_runs_root_and_run_dir(tmp_path):

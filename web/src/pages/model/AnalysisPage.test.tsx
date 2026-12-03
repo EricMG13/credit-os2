@@ -164,11 +164,14 @@ describe("Analysis page", () => {
     expect(
       within(chart).getByText("Latest twelve months; the dashed line is the level that matters"),
     ).toBeInTheDocument();
+    // G-8: the chart note is read from the chart's source control, not under the chart.
+    fireEvent.click(within(chart).getByRole("button", { name: /^Sources ·/ }));
     expect(
-      within(chart).getByText(
+      within(screen.getByRole("dialog")).getByText(
         "Secured net leverage could not be measured, so no bar is drawn against its covenant.",
       ),
     ).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /close/i }));
     for (const text of [
       "5.9x of 7.0x",
       "2.9x against 2.0x",
@@ -215,11 +218,14 @@ describe("Analysis page", () => {
         .closest<HTMLElement>("figure"),
     );
     expect(within(chart).getByText("FY24 against the latest twelve months")).toBeInTheDocument();
+    // G-8: the chart note is read from the chart's source control, not under the chart.
+    fireEvent.click(within(chart).getByRole("button", { name: /^Sources ·/ }));
     expect(
-      within(chart).getByText(
+      within(screen.getByRole("dialog")).getByText(
         "The acquired businesses were not owned in FY24: only the latest mark is drawn.",
       ),
     ).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /close/i }));
     for (const text of ["55.8% to 57.5%", "51.9% to 53.4%", "41.2% to 38.6%", "n.a. to 44.0%"]) {
       expect(within(chart).getByText(text)).toBeInTheDocument();
     }

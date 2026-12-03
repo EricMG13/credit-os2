@@ -1,3 +1,4 @@
+import { displayNumber } from "@/utils/displayNumber";
 import { parsePeriod } from "@/utils/periodOrder";
 import { latestReported, periodPlace } from "../reportView";
 import { gridOf, type Grid } from "./LegacyForecast";
@@ -59,13 +60,13 @@ export function actualForWritten(
 
 const ACTUAL_GAP = {
   status: "na",
-  display: "n.a.",
+  display: displayNumber(null),
   reason: "No comparable last-twelve-month figure is published for this line.",
 };
 
 const COORDINATE_GAP = {
   status: "na",
-  display: "n.a.",
+  display: displayNumber(null),
   reason: "The calculated model supplies no unique ratio for this case and recorded date span.",
 };
 

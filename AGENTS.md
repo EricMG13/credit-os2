@@ -37,8 +37,9 @@ plans, staff roles, pauses and approval records are evidence, not inherited auth
   narrative sentences. The issuer library draws them only on its Evidence page and trace drawer
   (source references, file names, hashes, ids, registers, gap ledgers, run codes); every other page shows
   findings and one trace control per paragraph, row or figure, and text written for another module is
-  drawn nowhere. The exception is the Deliverables page, which is tiles only (a file download, or
-  a purpose report opened in the print dialog) and shows no contents of the files.
+  drawn nowhere. The exception is the Deliverables page, which is tiles (a file download, or a
+  purpose report opened in the print dialog) and the Thesis composer: the analyst's own thesis
+  text and a preview of the Credit Snapshot filled from the run; other files' contents are not shown. The Thesis export is the Credit Snapshot workbook, not a second workbook.
 - Analytical modules own analysis and inter-module Markdown communication.
   Markdown handoffs are intermediate artifacts, not completion of the user task.
 - CP-8 runs last when the issuer has eligible completed history. D-01/R2 admits earlier listed
@@ -70,14 +71,14 @@ plans, staff roles, pauses and approval records are evidence, not inherited auth
   the unit. A third exception (`docs/rulings/2026-11-30-redo-review.md`): outside Evidence and
   the trace drawer, delivery may draw a period in compact notation and round a figure for
   display, the written value kept in the trace drawer; a module page has a fixed layout whatever
-  the shape of its handoff; Coverage may also read the admin's market file, group periods by the
-  calendar quarter they end in, and draw a composite rating and one fitted line, each labelled
-  computed; and Legal & covenants may mark Financial foundation's reported leverage against its
-  tests, labelled as not the tested ratio.
+  the shape of its handoff; Coverage may also read the desk's RV book workbook as saved, map its
+  sector tabs to BICS by an admin-edited table, and record OpenFIGI flags without changing any
+  identifier, group periods by the calendar quarter they end in, and draw a composite rating
+  and one fitted line, each labelled computed; and Legal & covenants may mark Financial foundation's reported leverage against its tests, labelled as not the tested ratio.
 - Completion requires the issuer library's Overview, Changes, Modules, Forecast and Evidence
   pages for the run populated from its actual module handoffs and checked against
   them, not just successful handoff generation. Once the Deliverables page is built,
-  completion also requires that page (tiles only, no contents shown), not any workbook export. The HTML Model, charts and calculation
+  completion also requires that page (tiles and the Thesis composer; no other file's contents shown), not any workbook export. The HTML Model, charts and calculation
   JSON are parts of that issuer report; the separately delivered HTML report is retired.
   CP-OS owns this end-to-end completion condition, including delivery.
 - A presentation change needs a fidelity check, recorded in VERIFICATION.md with its scope.

@@ -2,7 +2,6 @@ import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import {
   AlertTriangle,
   ChevronDown,
-  Diamond01,
   Flag01,
   InfoCircle,
   LayersThree01,
@@ -18,6 +17,7 @@ import { Select } from "@/components/base/select/select";
 import { STATUS_SETS } from "@/components/status/sets";
 import { StatusShape } from "@/components/status/shapes";
 import { cx } from "@/utils/cx";
+import { DiamondGlyph } from "./TraceControl";
 import type { ModuleState } from "../slice";
 import { modulesHref } from "./links";
 
@@ -34,7 +34,8 @@ const ENTRY =
   "flex w-full cursor-pointer items-center gap-2 border-l-[3px] border-transparent px-4 text-left text-small font-medium text-text-tertiary outline-hidden hover:bg-surface-subtle hover:text-text-secondary focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-inset";
 const NAV_HEADING =
   "shrink-0 px-4 pt-3 pb-1 pl-4.75 text-caption font-medium text-text-tertiary min-[1001px]:pt-1 min-[1001px]:leading-4";
-const CURRENT = "border-action bg-surface-selected text-action hover:bg-surface-selected";
+const CURRENT =
+  "border-pastel-blue-ink bg-surface-selected text-pastel-blue-ink hover:bg-surface-selected";
 
 /** The icon of each section a delivered module can have, in the mock's 20px slot. */
 const ICON = {
@@ -337,7 +338,7 @@ export function ModuleNav({
 const STAGE_LINK =
   "flex min-h-8 w-full items-center gap-2 rounded-ds-md border border-transparent px-2 py-1 text-caption text-text-secondary outline-hidden hover:bg-surface-subtle focus-visible:ring-2 focus-visible:ring-brand max-[480px]:min-h-11";
 const STAGE_LINK_CURRENT =
-  "border-action bg-surface-selected text-text-link hover:bg-surface-selected";
+  "border-pastel-blue-ink bg-surface-selected text-text-link hover:bg-surface-selected";
 const DESKTOP = "(min-width: 1024px)";
 
 function SlashCircle({ className }: { className?: string }) {
@@ -449,33 +450,49 @@ function SectionList({
     };
   }, [sections, track]);
   return (
-    <ul aria-label="On this page" className="mt-0.5 mb-1 ml-5 flex flex-col">
-      {sections.map((section) => (
-        <li key={section.id}>
-          <button
-            type="button"
-            aria-current={section.id === active ? "location" : undefined}
-            aria-label={section.indicator ? `${section.label} · ${section.indicator}` : undefined}
-            onClick={() => {
-              setActive(section.id);
-              goToSection(section.id);
-              onPressed();
-            }}
-            className={cx(
-              "flex min-h-8 w-full cursor-pointer items-center gap-1.5 rounded-ds-md px-2 text-left text-caption text-text-secondary outline-hidden hover:bg-surface-subtle focus-visible:ring-2 focus-visible:ring-brand max-[480px]:min-h-11",
-              section.id === active && "font-medium text-text-link",
+    <ul
+      aria-label="On this page"
+      className="mt-0.5 mb-1 ml-5 flex flex-col border-l border-border-subtle"
+    >
+      {sections.map((section) => {
+        const current = section.id === active;
+        return (
+          <li key={section.id} className="relative">
+            {current && (
+              <span
+                aria-hidden="true"
+                data-jump-mark
+                className="absolute inset-y-1 -left-px w-0.5 rounded-full bg-pastel-blue-ink"
+              />
             )}
-          >
-            <span className="min-w-0 flex-1">{section.label}</span>
-            {section.indicator === "gap" && (
-              <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0 text-trace-gap" />
-            )}
-            {section.indicator === "limitation" && (
-              <Diamond01 aria-hidden="true" className="size-3.5 shrink-0 text-trace-limitation" />
-            )}
-          </button>
-        </li>
-      ))}
+            <button
+              type="button"
+              aria-current={current ? "location" : undefined}
+              aria-label={section.indicator ? `${section.label} · ${section.indicator}` : undefined}
+              onClick={() => {
+                setActive(section.id);
+                goToSection(section.id);
+                onPressed();
+              }}
+              className={cx(
+                "flex min-h-8 w-full cursor-pointer items-center gap-1.5 rounded-ds-md px-3 text-left text-caption text-text-secondary outline-hidden hover:bg-surface-subtle hover:text-text-primary focus-visible:ring-2 focus-visible:ring-brand max-[480px]:min-h-11",
+                current && "bg-surface-subtle font-medium text-text-primary",
+              )}
+            >
+              <span className="min-w-0 flex-1">{section.label}</span>
+              {section.indicator === "gap" && (
+                <AlertTriangle aria-hidden="true" className="size-4 shrink-0 text-trace-gap" />
+              )}
+              {section.indicator === "limitation" && (
+                <DiamondGlyph
+                  aria-hidden="true"
+                  className="size-4 shrink-0 text-pastel-amber-ink"
+                />
+              )}
+            </button>
+          </li>
+        );
+      })}
     </ul>
   );
 }

@@ -132,7 +132,10 @@ describe("published evidence gaps", () => {
 
     expect(screen.getByRole("heading", { name: "Recorded gaps" })).toBeVisible();
     const ledger = within(screen.getByRole("table", { name: "Recorded gaps" }));
-    expect(ledger.getAllByRole("row")).toHaveLength(2);
+    // G-6: unfilled-slot rows are listed beside the register's own; these count the register's.
+    expect(
+      ledger.getAllByRole("row").filter((row) => !/not in this run/.test(row.textContent)), // G-6
+    ).toHaveLength(2);
     expect(ledger.getByRole("row", { name: /Refinancing data unavailable/ })).toHaveTextContent(
       "Material",
     );
@@ -166,7 +169,10 @@ describe("published evidence gaps", () => {
     expect(ledger.getByRole("row", { name: /Missing covenant schedule/ })).toHaveTextContent(
       "Critical",
     );
-    expect(ledger.getAllByRole("row")).toHaveLength(2);
+    // G-6: unfilled-slot rows are listed beside the register's own; these count the register's.
+    expect(
+      ledger.getAllByRole("row").filter((row) => !/not in this run/.test(row.textContent)), // G-6
+    ).toHaveLength(2);
     expect(screen.queryByText("G-02")).toBeNull();
   });
 

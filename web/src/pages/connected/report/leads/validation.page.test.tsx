@@ -3,6 +3,7 @@ import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { fixtureEntry, sectionsOf } from "./markdown.fixture";
 import { renderValidationPage } from "./validation.fixture";
+import { regionNamed } from "../regionQueries";
 
 afterEach(cleanup);
 
@@ -20,7 +21,15 @@ const proof = () =>
     identity,
   );
 
-const region = (name: string) => screen.getByRole("region", { name });
+// G-16: these two tests read the tracked CP-5 as it was before O-5 (no verdict, no register).
+const oldTracked = () =>
+  fixtureEntry(
+    "CP-5",
+    path.resolve(import.meta.dirname, "fixtures", "cp5_tracked_pre_g16.md"),
+    identity,
+  );
+
+const region = (name: string) => regionNamed(name); // G-6
 const records = () => within(region("Statements and records"));
 const navLabels = () =>
   within(screen.getByRole("list", { name: "On this page" }))
@@ -52,9 +61,7 @@ it("keeps the clearance counts, open exceptions and separately preserved disposi
   const { container } = renderValidationPage(replay());
   const clearance = region("Clearance");
   expect(clearance.querySelector("[data-clearance]")).toHaveTextContent(/^Fail$/);
-  expect(clearance).toHaveTextContent(
-    "Critical Issues: 1. Material Issues: 1. Minor Issues: 1. Committee Use: Blocked.",
-  );
+  expect(clearance).toHaveTextContent("Committee Use: Blocked."); // G-16: O-6, the written counts are not drawn
   expect(clearance).toHaveTextContent("it does not establish an issuer covenant breach");
   expect(clearance.querySelectorAll("[data-issue]")).toHaveLength(3);
   expect(clearance.querySelectorAll("[data-disposition]")).toHaveLength(4);
@@ -76,7 +83,7 @@ it("keeps the clearance counts, open exceptions and separately preserved disposi
 });
 
 it("preserves the Northbridge register gap and written 3.1x without inferring clearance", () => {
-  renderValidationPage(proof());
+  renderValidationPage(oldTracked()); // G-16: proof() now has a verdict and a register
   const clearance = region("Clearance");
   expect(clearance.querySelector("[data-clearance]")).toBeNull();
   expect(clearance.querySelector("[data-issue]")).toBeNull();
@@ -95,18 +102,25 @@ it("preserves the Northbridge register gap and written 3.1x without inferring cl
   fireEvent.keyDown(register, { key: "Escape" });
 
   const findings = within(region("Findings"));
-  fireEvent.click(findings.getByText("Interest cover is thin at 3.1x", { selector: "summary" }));
+  // G-4: Key findings leads are always open; "Read more" opens the full paragraphs.
+  expect(findings.getByText("Interest cover is thin at 3.1x")).toBeVisible();
+  // C-S2-I (O-20 extended): the Contrary evidence paragraph has a Lead line too, so the finding's
+  // own item is the scope of its single Read more.
+  const item = within(
+    findings.getByText("Interest cover is thin at 3.1x").closest("li") as HTMLElement,
+  );
+  const more = item.getAllByRole("button", { name: "Read more" });
+  expect(more).toHaveLength(1);
+  fireEvent.click(more[0] as HTMLElement);
   expect(findings.getByText("The synthetic issuer's cover is thin at 3.1x.")).toBeVisible();
-  const minor = within(clearance).getByRole("button", {
-    name: "Show sources for the recorded minor count",
-  });
-  expect(minor.parentElement).toHaveTextContent("Minor1");
-  fireEvent.click(minor);
-  expect(screen.getByRole("dialog")).toHaveTextContent("MINOR");
+  // G-16: the count is the reader's (an explicit "None." gap section: 0), not the written Minor 1
+  // G-17: the count is the Minor chip
+  expect(within(clearance).getByRole("button", { name: /^Minor\s*0$/ })).toBeVisible(); // G-16: was the written Minor 1
 });
 
-it("keeps unavailable clearance, the written register gap and authored counts in Table view", () => {
-  renderValidationPage(proof());
+it("keeps unavailable clearance, the written register gap and reader counts in Table view", () => {
+  // G-16: title was "…and authored counts…"
+  renderValidationPage(oldTracked()); // G-16: proof() now has a verdict and a register
   const clearance = within(region("Clearance"));
   fireEvent.click(clearance.getByRole("button", { name: /Table view: Clearance status/ }));
   const table = within(clearance.getByRole("table"));
@@ -127,24 +141,10 @@ it("keeps unavailable clearance, the written register gap and authored counts in
   );
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
 
-  for (const [severity, value, line] of [
-    ["Critical", "0", 45],
-    ["Material", "0", 46],
-    ["Minor", "1", 47],
-  ] as const) {
+  for (const severity of ["Critical", "Material", "Minor"]) {
+    // G-16: was written counts 0, 0, 1 with traces
     const row = within(table.getByRole("row", { name: new RegExp(severity) }));
-    expect(row.getByRole("cell", { name: value })).toBeVisible();
-    fireEvent.click(
-      row.getByRole("button", {
-        name: `Show sources for the recorded ${severity.toLowerCase()} count`,
-      }),
-    );
-    const drawer = within(screen.getByRole("dialog"));
-    expect(drawer.getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
-      "href",
-      `/report/run#evidence/fixture%2FCP-5~${identity.sha256}-${String(line)}`,
-    );
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(row.getByRole("cell", { name: "0" })).toBeVisible(); // G-16: reader count, no written trace
   }
 });
 
@@ -179,10 +179,10 @@ it("links the replay's Clearance Scope row to the complete decision on line 155"
   renderValidationPage(replay());
   const clearance = within(region("Clearance"));
   fireEvent.click(clearance.getByRole("button", { name: /Table view: Clearance status/ }));
-  const scope = within(clearance.getByRole("row", { name: /^Scope\b/ }));
+  const scope = within(clearance.getByRole("row", { name: /^Scope\b(?! limit)/ })); // O-7
   expect(
     scope.getByRole("cell", {
-      name: /Critical Issues: 1.*Material Issues: 1.*Minor Issues: 1.*Committee Use: Blocked/,
+      name: /^Committee Use: Blocked\.$/, // G-16: O-6, the written counts are not drawn
     }),
   ).toBeVisible();
   fireEvent.click(scope.getByRole("button", { name: "Show sources for Scope" }));

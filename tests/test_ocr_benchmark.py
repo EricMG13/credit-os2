@@ -577,12 +577,12 @@ def test_run_repo_checks_on_handoffs_passes_bytes_upstream(
     real_record = ocr_benchmark_compare.method_scripts.record
 
     def spy_record(
-        module: str, raw: bytes, upstream: dict[str, bytes] | None = None
+        module: str, raw: bytes, upstream: dict[str, bytes] | None = None, **kwargs: Any
     ) -> dict[str, Any] | None:
         assert isinstance(raw, bytes)
         assert upstream is not None and all(isinstance(v, bytes) for v in upstream.values())
         seen.append((module, type(raw), {k: type(v) for k, v in upstream.items()}))
-        return real_record(module, raw, upstream)
+        return real_record(module, raw, upstream, **kwargs)
 
     monkeypatch.setattr(ocr_benchmark_compare.method_scripts, "record", spy_record)
 
@@ -591,6 +591,46 @@ def test_run_repo_checks_on_handoffs_passes_bytes_upstream(
     assert any(mod == "CP-1B" and "CP-1" in ups for mod, _, ups in seen)
     assert "CP-1B" in res["method_script_summary"]
     assert sum(res["method_script_summary"]["CP-1B"].values()) >= 1
+
+
+@pytest.mark.parametrize(
+    ("instructions", "expected"),
+    [
+        ("Note.\n\nPeriod columns contract G28 v1. Write quarterly columns.", True),
+        ("Instructions without the period columns pin.", False),
+        (None, False),  # no retained request: today's behaviour, the pin is not assumed
+    ],
+)
+def test_cp1b_record_carries_the_pin_its_request_held(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    instructions: str | None,
+    expected: bool,
+) -> None:
+    run_dir = tmp_path / "run_pin"
+    _write_synthetic_run(run_dir)
+    req_dir = run_dir / "requests" / "CP-1B" / "fp1"
+    req_dir.mkdir(parents=True, exist_ok=True)
+    (req_dir / "1.response.md").write_text("# CP-1B\n\n## Findings\nOK\n", encoding="utf-8")
+    (req_dir / "1.review.json").write_text(json.dumps({"issues": []}), encoding="utf-8")
+    retained = instructions is not None
+    if retained:
+        (req_dir / "1.request.json").write_text(
+            json.dumps({"instructions": instructions}), encoding="utf-8"
+        )
+    seen: dict[str, Any] = {}
+
+    def spy_record(
+        module: str, raw: bytes, upstream: dict[str, bytes] | None = None, **kwargs: Any
+    ) -> dict[str, Any] | None:
+        seen[module] = kwargs.get("fy_pairs")
+        return None
+
+    monkeypatch.setattr(ocr_benchmark_compare.method_scripts, "record", spy_record)
+    run_repo_checks_on_handoffs(run_dir, ("CP-1B",))
+    assert seen["CP-1B"] is expected
+    assert ("no retained request" in capsys.readouterr().out) is (not retained)
 
 
 def test_priority1_and_option1_staging_and_priority2_offline(tmp_path: Path) -> None:

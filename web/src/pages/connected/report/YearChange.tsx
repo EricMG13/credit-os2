@@ -1,8 +1,8 @@
-import { ArrowDown, ArrowUp } from "@untitledui/icons";
-import { ToneMark } from "./ToneMark";
-import { changeText, movedColour } from "../signal";
+import { DeltaBadge } from "@/components/kit/DeltaBadge";
+import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
+import { changeSign, changeText, tone } from "../signal";
 
-/** A dated comparison; the arrow and its word carry the direction as well as its colour. */
+/** A dated comparison as one badge: the arrow is the direction, the tint the better or worse tone, the name says both in words. */
 export function YearChange({
   metricKey,
   change,
@@ -20,15 +20,16 @@ export function YearChange({
   currentPeriod?: string | null;
   priorValue?: string | number | null;
 }) {
-  const display = changeText(change, unit, { priorPeriod: prior, currentPeriod, priorValue });
-  if (!display) return null;
-  const { tone, mark, direction } = movedColour(metricKey, change, current, priorValue);
-  const Arrow = direction === "up" ? ArrowUp : ArrowDown;
+  const text = changeText(change, unit, { priorPeriod: prior, currentPeriod, priorValue });
+  if (!text) return null;
+  const sign = changeSign(change);
+  // A change whose sign cannot be read is drawn as its text alone: no arrow, no tone, never "unchanged".
+  if (sign === null) return <p className="cs-num min-w-0 text-caption tabular-nums">{text}</p>;
   return (
-    <p className="cs-num flex min-w-0 flex-wrap items-center gap-x-1 text-sm tabular-nums">
-      {direction && <Arrow aria-hidden className={`size-4 shrink-0 ${mark}`} />}
-      {display}
-      {tone === "none" ? direction && <span>{direction}</span> : <ToneMark tone={tone} />}
+    <p className="cs-num flex min-w-0 flex-wrap items-center gap-x-1">
+      <DeltaBadge
+        {...deltaBadgeProps({ text, sign, tone: tone(metricKey, change, current, priorValue) })}
+      />
     </p>
   );
 }

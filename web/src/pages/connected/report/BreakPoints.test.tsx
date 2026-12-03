@@ -389,3 +389,42 @@ it("names the break legend without a basis when the module wrote one basis", () 
   ).toEqual(["Fall in EBITDA at the break"]);
   expect(container.querySelector("[data-decline]")).toHaveClass("bg-category-3");
 });
+
+it("C-P3 keeps the words 'not stated' in the figure's accessible name for a missing label", () => {
+  const data = breakPointView(
+    entry(
+      "T2B.7 First-break ranking",
+      ["Rank", "Break point", "Required EBITDA decline"],
+      [
+        ["Rank 1", "Cover falls to 1.25x", "10%"],
+        ["Rank 2", "FCF reaches zero", ""],
+      ],
+    ),
+  );
+  if (!data) throw new Error("ranking was rejected");
+  render(<BreakPoints data={data} href={() => "#evidence"} />);
+  expect(within(tile()).getByRole("img").getAttribute("aria-label")).toContain("not stated");
+});
+
+it("keeps only the first and last axis tick label below the width that fits them all", () => {
+  const data = breakPointView(
+    entry(
+      "First-break ranking",
+      ["Break point", "Required EBITDA decline"],
+      [
+        ["Cash flow reaches zero", "32%"],
+        ["Cover below one", "15%"],
+      ],
+    ),
+  );
+  if (!data) throw new Error("ranking was rejected");
+  render(<BreakPoints data={data} href={() => "#evidence"} />);
+  const ticks = [...within(tile()).getByRole("img").querySelectorAll("[data-axis-tick]")];
+  expect(ticks.length).toBeGreaterThan(2);
+  expect(ticks[0]?.className).not.toMatch(/(^|\s)hidden(\s|$)/);
+  expect(ticks.at(-1)?.className).not.toMatch(/(^|\s)hidden(\s|$)/);
+  for (const middle of ticks.slice(1, -1)) {
+    expect(middle.className).toMatch(/(^|\s)hidden(\s|$)/);
+    expect(middle.className).toContain("@2xl:block");
+  }
+});

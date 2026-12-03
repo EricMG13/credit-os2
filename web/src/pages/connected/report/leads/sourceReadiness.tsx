@@ -3,9 +3,9 @@ import { PublishedTable } from "../../ReportContent";
 import { evidencePath } from "../../publishedReport";
 import { traceKey } from "../../reportView";
 import { slotSections } from "./foundation/financialSlots";
-import { FigureTile } from "./kit/LeadFrame";
+
 import { datedSlot, slotPassages } from "./kit/slotContent";
-import { LeadFigure, Trace } from "./parts";
+import { CardFigureTile, LeadFigure, Trace } from "./parts";
 import { drawsNothing, leadHref } from "./read";
 import {
   MARKS,
@@ -150,7 +150,7 @@ function overallSlot(lead: LeadProps): ModuleSlotContent | null {
     presentation: "tile",
     sectionLines: slotSections(lead.entry, [result.line]),
     content: (
-      <FigureTile
+      <CardFigureTile
         props={lead}
         span={12}
         label={OVERALL}
@@ -166,7 +166,7 @@ function overallSlot(lead: LeadProps): ModuleSlotContent | null {
           <span className="font-medium">{result.word}</span>
           {result.context && <span className="text-text-secondary">{result.context}</span>}
         </div>
-      </FigureTile>
+      </CardFigureTile>
     ),
   };
 }
@@ -229,17 +229,19 @@ function evidenceSlot(lead: LeadProps): ModuleSlotContent | null {
 }
 
 const SLOTS: readonly ModuleSlot[] = [
-  { id: "overall", label: "Overall", title: OVERALL, read: overallSlot },
-  { id: "readiness", label: "By area", title: AREAS, read: areaSlot },
-  { id: "source-evidence", label: "Evidence", title: EVIDENCE, read: evidenceSlot },
+  { id: "overall", size: "metric", label: "Overall", title: OVERALL, read: overallSlot },
+  { id: "readiness", size: "table", label: "By area", title: AREAS, read: areaSlot },
+  { id: "source-evidence", size: "list", label: "Evidence", title: EVIDENCE, read: evidenceSlot },
   {
     id: "source-dates",
+    size: "list",
     label: "Dates",
     title: "Source dates",
     read: (lead) => datedSlot(lead, "Sources", "Source dates"),
   },
   {
     id: "findings",
+    size: "prose",
     label: "Findings",
     title: "Findings",
     read: (lead) =>

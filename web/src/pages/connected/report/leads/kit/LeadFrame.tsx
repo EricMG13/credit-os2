@@ -16,7 +16,7 @@ import { TraceMetadata } from "@/pages/library/parts/TraceCitations";
 import { cx } from "@/utils/cx";
 import { moduleName } from "../../../api";
 import { moduleSource } from "../../overview/figureData";
-import { FigureNotes, FigureSourceControl, Key } from "../../overview/figureParts";
+import { FigureSourceControl, Key } from "../../overview/figureParts";
 import { Bento, GapNote, Tile } from "../../overview/Tile";
 import { evidencePath } from "../../../publishedReport";
 import { PublishedSource } from "../../PublishedTrace";
@@ -60,6 +60,7 @@ export function GapWayOn() {
 export function GapTile({
   span,
   label,
+  regionLabel,
   kicker,
   className,
   children,
@@ -67,6 +68,8 @@ export function GapTile({
 }: {
   span: ComponentProps<typeof Tile>["span"];
   label: string;
+  /** The region's accessible name when it differs from `label`, e.g. "" inside a BentoCard of the same name (as FigureTile's). */
+  regionLabel?: string;
   /** The figure's subject, drawn as the tile's title. */
   kicker: string;
   className?: string;
@@ -84,7 +87,7 @@ export function GapTile({
   return (
     <Tile
       span={span}
-      label={label}
+      label={regionLabel ?? label}
       title={kicker}
       className={cx("cs-mod-card self-start", className)}
     >
@@ -110,7 +113,7 @@ export function LeadFrame({ props, children }: { props: LeadProps; children: Rea
   return reason ? null : <Bento>{children}</Bento>;
 }
 
-const NUMERIC = /^[−-]?[\d,]+(?:\.\d+)?[x%]?$/;
+const NUMERIC = /^[−-]?[\d,]+(?:\.\d+)?[x%]?(?: (?:Reported|Adjusted|Covenant|PF|RR))?$/;
 
 export type TableViewData = {
   caption: string;
@@ -273,6 +276,7 @@ export function FigureTile({
   props,
   span,
   label,
+  regionLabel,
   kicker,
   title,
   line,
@@ -288,6 +292,11 @@ export function FigureTile({
   props: LeadProps;
   span: ComponentProps<typeof Tile>["span"];
   label: string;
+  /**
+   * The region's accessible name when it differs from `label`, e.g. "" inside a BentoCard of the
+   * same name to avoid a duplicate landmark. The Figure / Table switch keeps `label`.
+   */
+  regionLabel?: string;
   kicker: string;
   title: string;
   line?: number;
@@ -328,7 +337,7 @@ export function FigureTile({
     </TableScroll>
   );
   return (
-    <Tile span={span} label={label} className="cs-mod-card">
+    <Tile span={span} label={regionLabel ?? label} className="cs-mod-card">
       {/* One head for every lead tile: the subject, its basis under it, then the Figure / Table
           switch and the one trace control, in that order. */}
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
@@ -353,7 +362,7 @@ export function FigureTile({
               onSelect={setView}
             />
           )}
-          {inPane ? (
+          {inPane || notes.length ? (
             <PublishedSource
               href={evidencePath(props.run.folder, props.entry, line)}
               name={source}
@@ -404,7 +413,6 @@ export function FigureTile({
           {wrapTable ? wrapTable(tableView) : tableView}
         </div>
       )}
-      {!inPane && <FigureNotes notes={notes} />}
     </Tile>
   );
 }

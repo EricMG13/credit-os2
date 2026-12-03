@@ -3,13 +3,24 @@
 from __future__ import annotations
 
 import functools
+import logging
 import re
-from collections.abc import Iterator
-from typing import Any
+import sqlite3
+from collections.abc import Iterator, Mapping
+from decimal import Decimal
+from pathlib import Path
+from typing import Any, Literal
 
+from deploy_workflow.bics_sectors import UNCLASSIFIED
 from deploy_workflow.changes import custom_lead_order
 from deploy_workflow.credit_os.handoff_fields import reader_fields, report_fields
 from deploy_workflow.credit_os.source import structured
+from deploy_workflow.credit_os_catalogue import is_reported, mixes_dated_and_fiscal, period_order
+from deploy_workflow.signal.store import StoreError
+from react_frontend import coverage_market, coverage_typed
+from react_frontend import market as market_desk
+from react_frontend.failure_streak import FailureStreak
+from react_frontend.market import Snapshot
 
 _METHOD_NOTE = re.compile(
     r"^(?:Module status|Two method texts)\b|^Confidence is \d|qa_status|committee_status"
@@ -300,3 +311,326 @@ def response_assessment(raw: bytes) -> str:
     sections, problem = structured(raw, strict=False)
     fields = report_fields(sections, reader_fields(sections)["summary"])
     return "not-assessable" if problem or _blocked(fields, sections) else "readable"
+
+
+def _unplaced(facts: list[dict[str, Any]], reason: str) -> dict[str, Any]:
+    """A written figure that cannot be placed: an explicit gap, never a silent None."""
+    units = {fact["unit"] for fact in facts}
+    return {
+        "key": "secured_leverage",
+        "period": None,
+        "unit": units.pop() if len(units) == 1 else None,
+        "gap": reason,
+    }
+
+
+def _reported_facts(facts: list[dict[str, Any]]) -> list[dict[str, Any]] | dict[str, Any]:
+    """The reported (actual, YTD, LTM) facts oldest first, or the gap that stops their ordering."""
+    keyed = [(period_order(fact["period"]), fact) for fact in facts]
+    for key, fact in keyed:
+        if key is None:
+            return _unplaced(facts, f"periods cannot be ordered: {fact['period']}")
+    placed = [(key, fact) for key, fact in keyed if key is not None]
+    seen: set[tuple[int, ...]] = set()
+    for key, fact in placed:
+        if key in seen:
+            return _unplaced(facts, f"two rows for {fact['period']}")
+        seen.add(key)
+    if mixes_dated_and_fiscal(fact["period"] for _, fact in placed):
+        return _unplaced(facts, "reported periods mix dated and fiscal-labelled forms")
+    reported = sorted((pair for pair in placed if is_reported(pair[0])), key=lambda pair: pair[0])
+    if not reported:
+        return _unplaced(facts, "no reported period")
+    return [fact for _, fact in reported]
+
+
+def _exact_change(current: str, prior: str) -> str | None:
+    """current - prior in exact decimal text, places kept; None if either is not a plain amount."""
+    if coverage_typed.number(current) is None or coverage_typed.number(prior) is None:
+        return None
+    return str(Decimal(current.replace(",", "")) - Decimal(prior.replace(",", "")))
+
+
+def secured_leverage(sections: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """CP-1's "secured leverage" through coverage_typed.read("CP-1", sections), as written.
+
+    Rulings O-18 (revised: Secured lev is drawn, from Financial foundation's "secured leverage")
+    and Q7b (read through coverage_typed here; credit_os_catalogue is untouched). Current is the
+    latest reported period (actual, YTD or LTM, never pro forma or forecast), prior the reported
+    period before it; prior and the exact Decimal change are drawn only when the prior is supplied
+    and its unit equals the current's. A stated gap in the current period is returned with its
+    reason, never a zero. A table that is unreadable, periods that cannot be ordered, a period
+    written twice, no reported period, or reported periods mixing dated and fiscal-labelled forms
+    return an explicit gap with period None. None only when the run has no Coverage data section
+    or the table has no unqualified secured leverage row."""
+    typed = coverage_typed.read("CP-1", sections)
+    if typed.state == coverage_typed.UNREADABLE:
+        return {
+            "key": "secured_leverage",
+            "period": None,
+            "unit": None,
+            "gap": typed.reason,
+        }
+    facts = [
+        fact
+        for field, fact in coverage_typed.facts("CP-1", typed)
+        if field["label"] == "secured leverage" and fact["row"] is None
+    ]
+    if typed.state != coverage_typed.TYPED or not facts:
+        return None
+    ordered = _reported_facts(facts)
+    if isinstance(ordered, dict):
+        return ordered
+    current = ordered[-1]
+    head = {
+        "key": "secured_leverage",
+        "unit": current["unit"],
+        "period": current["period"],
+        "line": current["line"],
+    }
+    if current["gap"]:
+        return {**head, "gap": current["reason"]}
+    result: dict[str, Any] = {"key": "secured_leverage", "value": current["text"]}
+    result.update(unit=current["unit"], period=current["period"], line=current["line"])
+    if len(ordered) > 1 and not ordered[-2]["gap"] and ordered[-2]["unit"] == current["unit"]:
+        prior = ordered[-2]
+        result["prior"] = {"value": prior["text"], "period": prior["period"]}
+        if (change := _exact_change(current["text"], prior["text"])) is not None:
+            result["change"] = change
+    return result
+
+
+def _unreadable_cp1(reason: str) -> dict[str, Any]:
+    return {"key": "secured_leverage", "period": None, "unit": None, "gap": reason}
+
+
+def run_secured_leverage(
+    workspace: dict[str, Any], record: dict[str, Any], key: str
+) -> dict[str, Any] | None:
+    """`secured_leverage` over the run's CP-1 default output's handoff; an unreadable output or a
+    missing handoff is an explicit gap, None only when the run has no CP-1 default output."""
+    output = _designated_output(workspace, record, key, "CP-1")
+    if output is None:
+        return None
+    if output.get("parseError"):
+        return _unreadable_cp1("CP-1 output could not be read")
+    sha256 = output.get("sha256")
+    if not isinstance(sha256, str) or sha256 not in workspace.get("handoffs", {}):
+        return _unreadable_cp1("CP-1 handoff missing")
+    result = secured_leverage(workspace["handoffs"][sha256])
+    if result is not None and "line" in result:
+        identifier = record["modules"]["CP-1"]["default"]
+        result["source"] = {"output": identifier, "sha256": sha256}
+    return result
+
+
+def _calendar_output(
+    workspace: dict[str, Any], record: dict[str, Any], key: str, code: str
+) -> dict[str, Any] | None:
+    """The module's default output as the Calendar reader selects it, with its event descriptors."""
+    output = _designated_output(workspace, record, key, code)
+    if output is None or output.get("parseError") or not output.get("events"):
+        return None
+    return output
+
+
+def _carried_output(code: str, identifier: str, output: dict[str, Any]) -> dict[str, Any]:
+    """The fields the reader reads: id, module, sha256, established state and event descriptors."""
+    carried: dict[str, Any] = {"id": identifier, "module": code}
+    if "sha256" in output:
+        carried["sha256"] = output["sha256"]
+    state = output.get("state")
+    if isinstance(state, dict) and "established" in state:
+        carried["state"] = {"established": state["established"]}
+    carried["events"] = [
+        {name: event[name] for name in ("table", "lane", "gap") if name in event}
+        for event in output["events"]
+        if isinstance(event, dict)
+    ]
+    return carried
+
+
+def _event_lines(outputs: list[dict[str, Any]]) -> set[int]:
+    """The positive-integer table lines the outputs' event descriptors name."""
+    return {
+        event["table"]
+        for output in outputs
+        for event in output["events"]
+        if isinstance(event.get("table"), int)
+        and not isinstance(event["table"], bool)
+        and event["table"] > 0
+    }
+
+
+def _event_tables(section: dict[str, Any], lines: set[int]) -> list[dict[str, Any]]:
+    return [
+        block
+        for block in section["blocks"]
+        if block.get("type") == "table" and block.get("line") in lines
+    ]
+
+
+def _reduced_handoff(sections: list[dict[str, Any]], lines: set[int]) -> list[dict[str, Any]]:
+    """Sections the Calendar reader needs: the decider (first level-3 section with blocks) whole,
+    the sections before it as skeletons (`blocked()` reads their headings and levels), and every
+    section holding an event table, reduced to those tables."""
+    decider = next((i for i, s in enumerate(sections) if s["level"] == 3 and s["blocks"]), None)
+    kept = []
+    for index, section in enumerate(sections):
+        tables = _event_tables(section, lines)
+        if index == decider:
+            blocks = section["blocks"]
+        elif tables or (decider is not None and index < decider):
+            blocks = tables
+        else:
+            continue
+        kept.append(
+            {
+                "heading": section["heading"],
+                "level": section["level"],
+                "line": section["line"],
+                "blocks": blocks,
+            }
+        )
+    return kept
+
+
+def _tables_of(
+    outputs: list[dict[str, Any]], handoffs: dict[str, Any]
+) -> dict[str, list[dict[str, Any]]]:
+    reduced = {}
+    for sha256 in dict.fromkeys(o["sha256"] for o in outputs if "sha256" in o):
+        if sha256 not in handoffs:
+            continue
+        lines = _event_lines([o for o in outputs if o.get("sha256") == sha256])
+        if sections := _reduced_handoff(handoffs[sha256], lines):
+            reduced[sha256] = sections
+    return reduced
+
+
+def calendar_payload(workspace: dict[str, Any], run_key: str) -> dict[str, Any]:
+    """What the Library's one Calendar reader (`nextDatedEvent`) reads of a run, and no more.
+
+    Ruling C-D3-2: the run's folder, as-of date, pathway, the module defaults the reader selects,
+    those outputs' event fields, and per handoff the decider and event tables (never a whole
+    handoff, never the run folder's `files`). Raises KeyError for an unknown run key."""
+    record = workspace["runs"][run_key]
+    selected = {
+        code: output
+        for code in record.get("modules", {})
+        if (output := _calendar_output(workspace, record, run_key, code)) is not None
+    }
+    outputs = [
+        _carried_output(code, record["modules"][code]["default"], output)
+        for code, output in selected.items()
+    ]
+    return {
+        "folder": record["folder"],
+        "asOf": record.get("asOf") or None,
+        "pathway": record.get("pathway") or None,
+        "modules": {
+            code: {
+                "outputs": [record["modules"][code]["default"]],
+                "default": record["modules"][code]["default"],
+            }
+            for code in selected
+        },
+        "outputs": {output["id"]: output for output in outputs},
+        "handoffs": _tables_of(outputs, workspace.get("handoffs", {})),
+    }
+
+
+_LOG = logging.getLogger(__name__)
+
+DeskStatus = Literal["not configured", "unreadable", "last good", "configured"]
+
+
+def library_desk(snapshot: Snapshot | None) -> DeskStatus:
+    """The desk's state: no snapshot is not configured; never read is unreadable (even when
+    stale); a stale book is the last good read."""
+    if snapshot is None:
+        return "not configured"
+    if snapshot.read_at is None:
+        return "unreadable"
+    return "last good" if snapshot.stale else "configured"
+
+
+def _library_entry(sector: Mapping[str, Any], rating: Mapping[str, str]) -> dict[str, Any]:
+    entry: dict[str, Any] = {}
+    level_one = sector["l1"]
+    entry["sectorL1"] = level_one
+    level_two = UNCLASSIFIED if level_one == UNCLASSIFIED else sector["l2"]
+    if level_two is not None:
+        entry["sectorL2"] = level_two
+    if sector["reason"] is not None:
+        entry["sectorReason"] = sector["reason"]
+    for key in ("indexRating", "ratingReason"):
+        if key in rating:
+            entry[key] = rating[key]
+    return entry
+
+
+def library_sectors(
+    desk: DeskStatus,
+    sectors: Mapping[str, Mapping[str, Any]],
+    ratings: Mapping[str, Mapping[str, str]],
+) -> dict[str, Any]:
+    """The Library's desk fields per issuer; none when the desk is not configured or unreadable."""
+    if desk in ("not configured", "unreadable"):
+        return {"desk": desk, "issuers": {}}
+    return {
+        "desk": desk,
+        "issuers": {
+            key: _library_entry(sector, ratings.get(key, {})) for key, sector in sectors.items()
+        },
+    }
+
+
+_STORE_ERRORS = (sqlite3.Error, OSError, StoreError, market_desk.MarketStoreCorrupt)
+
+
+def library_rv(
+    desk: market_desk.Desk | None,
+    publication: dict[str, Any],
+    signal_root: Path | None,
+) -> dict[str, Any]:
+    """The Library reply's `rv`: the desk's sectors and index ratings per identity key.
+
+    The desk's snapshot is read once and the same object feeds the desk status and both S4
+    readers; the identities are built once from the admitted `publication` and the route's
+    `signal_root`. Documented fail-open: a failure of the market store or of the Signal store
+    (`sqlite3.Error`, `OSError`, `StoreError`, `MarketStoreCorrupt`) gives `unreadable` with no
+    issuers and the rest of the reply intact. It is logged, not silent: once per failure streak
+    per store, the market store and the Signal store each with their own streak (held on the desk as
+    `library_rv_market_failures` and `library_rv_signal_failures`), with one INFO per store when
+    its reading recovers."""
+    if desk is None:
+        return library_sectors("not configured", {}, {})
+    held = vars(desk)
+    market: FailureStreak = held.setdefault("library_rv_market_failures", FailureStreak(_LOG))
+    signal: FailureStreak = held.setdefault("library_rv_signal_failures", FailureStreak(_LOG))
+    try:
+        snapshot = desk.snapshot()
+    except _STORE_ERRORS as error:
+        market.failed(error, "Library: the market store could not be read")
+        return library_sectors("unreadable", {}, {})
+    status = library_desk(snapshot)
+    if status == "unreadable":
+        market.succeeded("Library: the market store is readable again")
+        return library_sectors(status, {}, {})
+    try:
+        identities = market_desk.issuer_identities(publication, signal_root)
+    except _STORE_ERRORS as error:
+        # The market snapshot was read on this call, so that store's streak recovers here.
+        market.succeeded("Library: the market store is readable again")
+        signal.failed(error, "Library: the Signal store could not be read for issuer identities")
+        return library_sectors("unreadable", {}, {})
+    signal.succeeded("Library: the Signal store is readable again")
+    try:
+        sectors = coverage_market.issuer_sectors(snapshot, identities)
+        ratings = coverage_market.issuer_index_ratings(snapshot, identities)
+    except _STORE_ERRORS as error:
+        market.failed(error, "Library: the market store could not be read")
+        return library_sectors("unreadable", {}, {})
+    market.succeeded("Library: the market store is readable again")
+    return library_sectors(status, sectors, ratings)

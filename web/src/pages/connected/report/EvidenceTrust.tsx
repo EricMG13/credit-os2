@@ -122,7 +122,7 @@ export function EvidenceTrust({
       <Tile span={12} label="Source coverage" title="Source coverage" className="cs-mod-card">
         <a
           href={`#evidence/sources${module ? `/${module}` : ""}`}
-          className="w-fit text-small text-text-link underline"
+          className="inline-flex min-h-8 w-fit items-center text-small text-text-link underline underline-offset-2 max-[480px]:min-h-11"
         >
           View supplied files
         </a>
@@ -179,7 +179,7 @@ export function EvidenceTrust({
         )}
         <a
           href={`#evidence/checks${module ? `/${module}` : ""}`}
-          className="w-fit text-small text-text-link underline"
+          className="inline-flex min-h-8 w-fit items-center text-small text-text-link underline underline-offset-2 max-[480px]:min-h-11"
         >
           Review checks
         </a>

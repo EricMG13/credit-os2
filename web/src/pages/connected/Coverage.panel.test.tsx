@@ -96,9 +96,14 @@ afterEach(() => {
   window.history.replaceState(null, "", "/coverage");
 });
 
-const rowOf = async (name: string) =>
-  (await screen.findByRole("link", { name })).closest("tr") as HTMLElement;
-const cellsOf = (row: HTMLElement) => within(row).getAllByRole("cell");
+// G-24: every card is on one page and the Trend card links each issuer too, so a row is asked of the grid.
+const gridRegion = () => within(screen.getByRole("region", { name: "Coverage grid" }));
+const rowOf = async (name: string) => {
+  await screen.findByRole("region", { name: "Coverage grid" });
+  return (await gridRegion().findByRole("link", { name })).closest("tr") as HTMLElement;
+};
+// §1.9.8: the row's children in column order (the DataTable's `tr` children).
+const cellsOf = (row: HTMLElement) => [...row.children] as HTMLElement[];
 const rating = (
   composite: string,
   bucket: string,
@@ -112,11 +117,39 @@ const rating = (
   agencies,
   unmapped: [],
 });
+// G-24, K2-10: the panel is the card region "Quartiles and peers", its heading level 3 naming the issuer.
 const openPanel = async (name: string) => {
   window.history.replaceState(null, "", `/coverage?issuer=${name}`);
   render(<Coverage />);
-  return within(
-    await screen.findByRole("complementary", { name: `Issuer ${name.toUpperCase()} panel` }),
+  const card = within(await screen.findByRole("region", { name: "Quartiles and peers" }));
+  await card.findByRole("heading", { level: 3, name: `Issuer ${name.toUpperCase()}` });
+  return card;
+};
+// S6-Q15: Ratings and Latest stories sit behind the card's Detailed depth.
+const detailed = () => {
+  fireEvent.click(
+    within(screen.getByRole("region", { name: "Quartiles and peers" })).getByRole("radio", {
+      name: "Detailed",
+    }),
+  );
+};
+// G-24, chips: a filter control is reached by pressing its chip (focused first, as a keyboard user does).
+const openChip = async (name: string | RegExp) => {
+  const chip = within(screen.getByRole("group", { name: "Filters" })).getByRole("button", { name });
+  act(() => {
+    chip.focus();
+  });
+  fireEvent.click(chip);
+  return within(await screen.findByRole("dialog"));
+};
+const closeChip = async () => {
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  // explicit timeout: the modal popover can outlive the default 1 s wait under load
+  await waitFor(
+    () => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    },
+    { timeout: 5000 },
   );
 };
 
@@ -206,7 +239,8 @@ describe("R16-5: nearest peers state their basis and their figure", () => {
     expect((await section()).textContent).toContain("This issuer: net leverage 7.10x");
     cleanup();
     serve(data(null));
-    expect((await section()).textContent).toContain("This issuer: no net leverage stated");
+    // M6 (C-O4r): an issuer with no net leverage reads "not written", not "no net leverage stated".
+    expect((await section()).textContent).toContain("This issuer: net leverage not written");
     expect((await section()).textContent).not.toContain("No net leverage for this issuer");
   });
 
@@ -282,6 +316,8 @@ describe("R16-6: each agency rating is drawn as written with its date", () => {
       ),
     );
     const panel = await openPanel("a");
+    // S6-Q15: Ratings is behind Detailed.
+    detailed();
     const ratings = panel.getByRole("region", { name: "Ratings" }).textContent;
     expect(ratings).toContain("B1");
     expect(ratings).toContain("28 Feb 2025");
@@ -291,6 +327,8 @@ describe("R16-6: each agency rating is drawn as written with its date", () => {
   it("shows market-held agency dates in the panel too", async () => {
     serve(withAgencies([{ agency: "S&P", rating: "BB-", date: "2024-03-15" }]));
     const panel = await openPanel("a");
+    // S6-Q15: Ratings is behind Detailed.
+    detailed();
     expect(panel.getByRole("region", { name: "Ratings" }).textContent).toContain("15 Mar 2024");
   });
 });
@@ -307,7 +345,9 @@ describe("R16-7: every scroll box is named and focusable", () => {
     serve(build(["a"], [fact("a", NET, "5.00", "x")]));
     render(<Coverage />);
     await rowOf("Issuer A");
-    fireEvent.click(screen.getByRole("button", { name: "Trend" }));
+    // G-24: the Trend card is on the page; its table is open at Detailed (S6-Q15 depth, K2-7).
+    const trend = within(await screen.findByRole("region", { name: "Trend" }));
+    fireEvent.click(trend.getByRole("radio", { name: "Detailed" }));
     const box = screen.getByRole("region", { name: "Trend table" });
     expect(box.tabIndex).toBe(0);
     expect(box.className).toContain("cs-cov-table-wrap");
@@ -321,7 +361,8 @@ describe("R16-7: every scroll box is named and focusable", () => {
     );
     render(<Coverage />);
     await rowOf("Issuer A");
-    fireEvent.click(screen.getByRole("button", { name: "Scatter" }));
+    // G-24: the scatter card is on the page.
+    await screen.findByRole("region", { name: "Scatter against DM" });
     expect(screen.getByRole("region", { name: "Scatter table" }).tabIndex).toBe(0);
   });
 });
@@ -341,11 +382,20 @@ describe("R16-8: a figure in another unit is not compared with the group", () =>
         ...liquid("d", "250", "EURm"),
       ],
     );
-  const LIQ = 6;
+  // G-24: Liquidity is no longer a default column; the test adds it and reads its index by heading.
+  const liqAt = async () => {
+    await rowOf("Issuer A");
+    fireEvent.click(screen.getByText("Columns"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Liquidity" }));
+    return screen
+      .getAllByRole("columnheader")
+      .indexOf(screen.getByRole("columnheader", { name: "Liquidity" }));
+  };
 
   it("marks a member against the median and none for the other unit", async () => {
     serve(data());
     render(<Coverage />);
+    const LIQ = await liqAt();
     expect(cellsOf(await rowOf("Issuer A"))[LIQ]?.textContent).toContain(
       "below group median $200m, computed",
     );
@@ -387,9 +437,11 @@ describe("R16-8: a figure in another unit is not compared with the group", () =>
     await rowOf("Issuer A");
     fireEvent.click(screen.getByText("Columns"));
     fireEvent.click(screen.getByRole("checkbox", { name: "FCF / debt" }));
-    const at = screen
-      .getAllByRole("columnheader")
-      .findIndex((head) => head.textContent.startsWith("FCF / debt"));
+    // S6-Q11 / G-24: a heading holds its hidden help, so the column is found by accessible name.
+    const heads = screen.getAllByRole("columnheader");
+    const at = heads.findIndex(
+      (head) => head === screen.getByRole("columnheader", { name: "FCF / debt" }),
+    );
     const text = cellsOf(await rowOf("Issuer D"))[at]?.textContent;
     expect(text).toContain("5.0%");
     expect(text).not.toMatch(/group median/);
@@ -415,7 +467,8 @@ describe("L1: the never-drawn words are absent with the panel open and the fitte
     const words =
       /\b(score|weight|cheap|rich|attractive|improving|deteriorating|recommendation)\b/i;
     expect(document.body.textContent).not.toMatch(words);
-    fireEvent.click(screen.getByRole("button", { name: "Scatter" }));
+    // G-24: the scatter card is on the page beside the panel.
+    await screen.findByRole("region", { name: "Scatter against DM" });
     fireEvent.click(screen.getByRole("checkbox", { name: "Fitted line" }));
     expect(screen.getByText(/fitted line, computed/)).toBeTruthy();
     expect(document.body.textContent).not.toMatch(words);
@@ -458,16 +511,21 @@ describe("L2: the page's states", () => {
   });
 
   it("draws a module code in a field's label as the module's name", async () => {
-    const d = build(["a"], []);
+    // G-24: the Trend card draws only a field the data holds, so the issuer states the field.
+    const d = build(["a"], [fact("a", NET, "4.00", "x")]);
     d.fields = d.fields.map((item) =>
       item.id === NET ? { ...item, label: "net leverage per CP-2" } : item,
     );
     serve(d);
     render(<Coverage />);
     await rowOf("Issuer A");
-    fireEvent.click(screen.getByText("Columns"));
+    // G-24: the chooser shows this field as 'Net lev' (columnLabel); the field's label is drawn in the Trend card's Measure select.
+    const trend = within(await screen.findByRole("region", { name: "Trend" }));
+    const options = [...(await trend.findByLabelText("Measure")).querySelectorAll("option")].map(
+      (option) => option.textContent,
+    );
+    expect(options).toContain("net leverage per Fundamental credit");
     expect(document.body.textContent).not.toMatch(/CP-\d/);
-    expect(document.body.textContent).toContain("net leverage per Fundamental credit");
   });
 });
 
@@ -487,11 +545,10 @@ describe("L4: scatter tick labels are drawn from exact decimals", () => {
       ),
     );
     render(<Coverage />);
-    await screen.findByRole("link", { name: "Issuer P0" });
-    fireEvent.click(screen.getByRole("button", { name: "Scatter" }));
-    const ticks = [...document.querySelectorAll("text.cs-cov-tick")].map(
-      (node) => node.textContent,
-    );
+    await rowOf("Issuer P0");
+    // G-24: the scatter card is on the page; its ticks are asked of that card.
+    const scatter = await screen.findByRole("region", { name: "Scatter against DM" });
+    const ticks = [...scatter.querySelectorAll("text.cs-cov-tick")].map((node) => node.textContent);
     expect(ticks.slice(0, 5)).toEqual(["1.01x", "1.26x", "1.51x", "1.76x", "2.01x"]);
     expect(ticks.slice(5)).toEqual(["100bps", "200bps", "300bps", "400bps", "500bps"]);
   });
@@ -513,9 +570,14 @@ describe("R16-10: a range states its unit and saves it", () => {
     serve(data());
     render(<Coverage />);
     await rowOf("Issuer A");
-    fireEvent.change(screen.getByLabelText(`${NAME} minimum`), { target: { value: "500" } });
-    expect(screen.getByRole("link", { name: "Issuer A" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Issuer C" })).toBeTruthy();
+    // G-24, chips: the range is in the Liquidity chip's editor; the editor closes before the grid is read.
+    fireEvent.change((await openChip("Liquidity")).getByLabelText(`${NAME} minimum`), {
+      target: { value: "500" },
+    });
+    await closeChip();
+    expect(gridRegion().getByRole("link", { name: "Issuer A" })).toBeTruthy();
+    expect(gridRegion().getByRole("link", { name: "Issuer C" })).toBeTruthy();
+    // negative checks stay page-wide: an issuer filtered out must appear nowhere, Trend card included (G-24)
     expect(screen.queryByRole("link", { name: "Issuer B" })).toBeNull();
   });
 
@@ -523,7 +585,11 @@ describe("R16-10: a range states its unit and saves it", () => {
     const posts = serve(data());
     render(<Coverage />);
     await rowOf("Issuer A");
-    fireEvent.change(screen.getByLabelText(`${NAME} minimum`), { target: { value: "500" } });
+    // G-24, chips: the range is in the Liquidity chip's editor.
+    fireEvent.change((await openChip("Liquidity")).getByLabelText(`${NAME} minimum`), {
+      target: { value: "500" },
+    });
+    await closeChip();
     fireEvent.change(screen.getByLabelText("Name for this screen"), {
       target: { value: "Cash rich" },
     });
@@ -541,11 +607,16 @@ describe("L6: a bound that is not a number is said", () => {
     serve(build(["a"], [fact("a", NET, "6.53", "x")]));
     render(<Coverage />);
     await rowOf("Issuer A");
-    fireEvent.change(screen.getByLabelText("Net leverage (x) maximum"), {
+    // G-24, chips: the bound is in the Net leverage chip's editor; the editor closes before the grid is read.
+    fireEvent.change((await openChip("Net leverage")).getByLabelText("Net leverage (x) maximum"), {
       target: { value: "5x" },
     });
     expect(screen.getByText("not a number")).toBeTruthy();
+    await closeChip();
+    // negative checks stay page-wide: an issuer filtered out must appear nowhere, Trend card included (G-24)
     expect(screen.queryByRole("link", { name: "Issuer A" })).toBeNull();
+    // G-24: the filter leaves no issuer, so the empty-state sentence is shown.
+    expect(screen.getByText("No issuer in this group matches these filters.")).toBeTruthy();
   });
 });
 
@@ -554,7 +625,10 @@ describe("Info: legend and saved-screen fall-back", () => {
     serve(build(["a"], []));
     render(<Coverage />);
     await rowOf("Issuer A");
-    expect(document.body.textContent).toContain("3Y DM marks count instruments");
+    // G-24, K1-H: the key list draws columnHelp's sentence for the 3Y DM column.
+    expect(document.body.textContent).toContain(
+      "Marks count instruments of the same seniority, tenor, rating bucket and currency.",
+    );
   });
 
   it("says when a saved screen's period group is no longer there", async () => {
@@ -634,12 +708,16 @@ describe("R17-18/19/31: report state and pathway filters, and a market range's r
     serve(data());
     render(<Coverage />);
     await rowOf("Issuer A");
-    expect(screen.queryByRole("button", { name: "Complete" })).toBeNull();
+    // G-24, chips: the state words are in the Report state chip's editor.
+    const editor = await openChip("Report state");
+    expect(editor.queryByRole("button", { name: "Complete" })).toBeNull();
     for (const word of ["Delivered", "Partial", "Test preview"]) {
-      expect(screen.getByRole("button", { name: word })).toBeTruthy();
+      expect(editor.getByRole("button", { name: word })).toBeTruthy();
     }
-    fireEvent.click(screen.getByRole("button", { name: "Delivered" }));
-    expect(screen.getByRole("link", { name: "Issuer A" })).toBeTruthy();
+    fireEvent.click(editor.getByRole("button", { name: "Delivered" }));
+    await closeChip();
+    expect(gridRegion().getByRole("link", { name: "Issuer A" })).toBeTruthy();
+    // negative checks stay page-wide: an issuer filtered out must appear nowhere, Trend card included (G-24)
     expect(screen.queryByRole("link", { name: "Issuer B" })).toBeNull();
   });
 
@@ -647,16 +725,25 @@ describe("R17-18/19/31: report state and pathway filters, and a market range's r
     serve(data());
     render(<Coverage />);
     await rowOf("Issuer A");
-    fireEvent.click(screen.getByRole("button", { name: "Lite Credit Assessment" }));
+    // G-24, chips: the pathway's title is in the Pathway chip's editor.
+    fireEvent.click(
+      (await openChip("Pathway")).getByRole("button", { name: "Lite Credit Assessment" }),
+    );
+    await closeChip();
+    // negative checks stay page-wide: an issuer filtered out must appear nowhere, Trend card included (G-24)
     expect(screen.queryByRole("link", { name: "Issuer A" })).toBeNull();
-    expect(screen.getByRole("link", { name: "Issuer B" })).toBeTruthy();
+    expect(gridRegion().getByRole("link", { name: "Issuer B" })).toBeTruthy();
   });
 
   it("saves the pathway's id, not its title", async () => {
     const posts = serve(data());
     render(<Coverage />);
     await rowOf("Issuer A");
-    fireEvent.click(screen.getByRole("button", { name: "Lite Credit Assessment" }));
+    // G-24, chips: the pathway's title is in the Pathway chip's editor.
+    fireEvent.click(
+      (await openChip("Pathway")).getByRole("button", { name: "Lite Credit Assessment" }),
+    );
+    await closeChip();
     const { filters } = await save(posts);
     expect(filters.pathway).toEqual(["lite_credit_assessment"]);
   });
@@ -665,7 +752,9 @@ describe("R17-18/19/31: report state and pathway filters, and a market range's r
     const posts = serve(data());
     render(<Coverage />);
     await rowOf("Issuer A");
-    fireEvent.click(screen.getByRole("button", { name: "Partial" }));
+    // G-24, chips: the state word is in the Report state chip's editor.
+    fireEvent.click((await openChip("Report state")).getByRole("button", { name: "Partial" }));
+    await closeChip();
     const { filters } = await save(posts);
     expect(filters.state).toEqual(["Partial"]);
   });
@@ -674,7 +763,11 @@ describe("R17-18/19/31: report state and pathway filters, and a market range's r
     const posts = serve(data());
     render(<Coverage />);
     await rowOf("Issuer A");
-    fireEvent.change(screen.getByLabelText(/^3Y DM.* minimum$/), { target: { value: "100" } });
+    // G-24, chips: the range is in the 3Y DM chip's editor.
+    fireEvent.change((await openChip("3Y DM")).getByLabelText(/^3Y DM.* minimum$/), {
+      target: { value: "100" },
+    });
+    await closeChip();
     const body = (await save(posts)) as {
       filters: { ranges: Record<string, unknown> };
       notify: { levels: unknown[] };
@@ -684,29 +777,21 @@ describe("R17-18/19/31: report state and pathway filters, and a market range's r
   });
 });
 
-describe("R16-11: below 1440 the drawer takes focus, closes on Escape and gives focus back", () => {
+// G-24: the panel is a card of the side stack at every width, never a drawer. Tests of drawer-only rules
+// (a modal dialog, inert page, backdrop, Escape or Cmd/Ctrl+K closing it, the resize across 1440) are deleted,
+// rule retired by G-24; the one test below holds that nothing of them is drawn when matchMedia matches
+// (max-width: 1439px). Kept, re-pointed: focus to the heading, Close returns focus, a column that Escape and
+// Cmd+K leave open.
+describe("R16-11: the panel takes focus and gives it back", () => {
   it("moves focus to the panel's heading on open", async () => {
     stubWidth(true);
     serve(build(["a", "b"], []));
     render(<Coverage />);
     fireEvent.click(await screen.findByRole("button", { name: "Open Issuer A panel" }));
-    const panel = await screen.findByLabelText("Issuer A panel");
+    const panel = await screen.findByRole("region", { name: "Quartiles and peers" });
     await waitFor(() => {
       expect(document.activeElement).toBe(within(panel).getByRole("heading", { name: "Issuer A" }));
     });
-  });
-
-  it("closes on Escape and gives focus back to the row's button", async () => {
-    stubWidth(true);
-    serve(build(["a", "b"], []));
-    render(<Coverage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Open Issuer A panel" }));
-    await screen.findByLabelText("Issuer A panel");
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    expect(screen.queryByLabelText("Issuer A panel")).toBeNull();
-    expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "Open Issuer A panel" }),
-    );
   });
 
   it("gives focus back to the row's button when the close button is used", async () => {
@@ -725,35 +810,47 @@ describe("R16-11: below 1440 the drawer takes focus, closes on Escape and gives 
     serve(build(["a", "b"], []));
     render(<Coverage />);
     fireEvent.click(await screen.findByRole("button", { name: "Open Issuer A panel" }));
-    const panel = await screen.findByRole("complementary", { name: "Issuer A panel" });
+    const panel = await screen.findByRole("region", { name: "Quartiles and peers" });
+    // G-24, K2-10 (S-M1): the card names Issuer A.
+    const heading = await within(panel).findByRole("heading", { level: 3, name: "Issuer A" });
     // R16-23 (critique M6): opening the column moves focus to its heading; it was left on the row's button.
-    expect(document.activeElement).toBe(within(panel).getByRole("heading", { level: 2 }));
+    expect(document.activeElement).toBe(heading);
     fireEvent.keyDown(document.body, { key: "Escape" });
-    expect(screen.getByRole("complementary", { name: "Issuer A panel" })).toBeTruthy();
+    // G-24, K2-10 (S-M1): after Escape the card still names Issuer A.
+    within(screen.getByRole("region", { name: "Quartiles and peers" })).getByRole("heading", {
+      level: 3,
+      name: "Issuer A",
+    });
   });
 });
 
-describe("R16-14: below 1440 the drawer is a modal dialog; at 1440 and over it is a column", () => {
-  const FOCUSABLE = "a[href], button, input, select, textarea, summary, [tabindex]";
-
-  it("is a named modal dialog and leaves nothing outside it reachable by Tab or Shift+Tab", async () => {
+describe("G-24: below 1440 the panel is the same card, not a drawer", () => {
+  it("draws no dialog, no backdrop, nothing inert; Escape and Cmd+K close nothing; Close hands focus back", async () => {
     stubWidth(true);
+    focusIgnoresInert();
     serve(build(["a", "b"], []));
     const { container } = render(<Coverage />);
     fireEvent.click(await screen.findByRole("button", { name: "Open Issuer A panel" }));
-    const panel = await screen.findByRole("dialog", { name: "Issuer A panel" });
-    expect(panel.getAttribute("aria-modal")).toBe("true");
-    expect(panel.closest("[inert]")).toBeNull();
-    const outside = [...container.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-      (node) => !panel.contains(node),
+    const panel = await screen.findByRole("region", { name: "Quartiles and peers" });
+    expect(panel.getAttribute("aria-modal")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(container.querySelector("[inert]")).toBeNull();
+    expect(document.querySelector(".cs-cov-backdrop")).toBeNull();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    fireEvent.keyDown(document.body, { key: "k", metaKey: true });
+    fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+    expect(screen.getByRole("region", { name: "Quartiles and peers" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
+    expect(screen.queryByRole("region", { name: "Quartiles and peers" })).toBeNull();
+    expect(container.querySelector("[inert]")).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Open Issuer A panel" }),
     );
-    expect(outside.length).toBeGreaterThan(0);
-    for (const node of outside) expect(node.closest("[inert]")).not.toBeNull();
-    // the rows' buttons, which Shift+Tab from the heading used to reach
-    expect(outside.some((node) => node.hasAttribute("data-open-panel"))).toBe(true);
   });
+});
 
-  it("makes the page reachable again when the drawer closes", async () => {
+describe("R16-14: the panel leaves the page reachable; at 1440 and over it is a side column", () => {
+  it("makes the page reachable again when the panel closes", async () => {
     stubWidth(true);
     serve(build(["a", "b"], []));
     const { container } = render(<Coverage />);
@@ -767,7 +864,9 @@ describe("R16-14: below 1440 the drawer is a modal dialog; at 1440 and over it i
     serve(build(["a", "b"], []));
     const { container } = render(<Coverage />);
     fireEvent.click(await screen.findByRole("button", { name: "Open Issuer A panel" }));
-    const panel = await screen.findByRole("complementary", { name: "Issuer A panel" });
+    const panel = await screen.findByRole("region", { name: "Quartiles and peers" });
+    // G-24, K2-10 (S-M1): the side column is Issuer A's card.
+    await within(panel).findByRole("heading", { level: 3, name: "Issuer A" });
     expect(panel.getAttribute("role")).toBeNull();
     expect(panel.getAttribute("aria-modal")).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -775,100 +874,48 @@ describe("R16-14: below 1440 the drawer is a modal dialog; at 1440 and over it i
   });
 });
 
-describe("R16-14 (third round): the drawer hands focus on in a browser, has a backdrop and is named by its heading", () => {
+describe("R16-14 (third round): the panel hands focus on in a browser", () => {
   const openA = async () => {
     focusIgnoresInert();
     const result = render(<Coverage />);
     fireEvent.click(await screen.findByRole("button", { name: "Open Issuer A panel" }));
-    const dialog = await screen.findByRole("dialog", { name: "Issuer A panel" });
-    return { ...result, dialog };
+    const panel = await screen.findByRole("region", { name: "Quartiles and peers" });
+    // G-24, K2-10 (S-M1): the card names Issuer A.
+    await within(panel).findByRole("heading", { level: 3, name: "Issuer A" });
+    return { ...result, panel };
   };
   const opener = () => screen.getByRole("button", { name: "Open Issuer A panel" });
+  // Escape, a click on the backdrop, Cmd+K and Ctrl+K closed the drawer: rule retired by G-24 (no drawer;
+  // the G-24 test above holds that none of them closes the card).
   const closers: [string, () => void][] = [
     [
       "the Close button",
       () => fireEvent.click(screen.getByRole("button", { name: "Close panel" })),
     ],
-    ["Escape", () => fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" })],
-    [
-      "a click on the backdrop",
-      () => fireEvent.click(document.querySelector(".cs-cov-backdrop") as Element),
-    ],
-    [
-      "Cmd+K",
-      () => fireEvent.keyDown(document.activeElement ?? document.body, { key: "k", metaKey: true }),
-    ],
-    [
-      "Ctrl+K",
-      () => fireEvent.keyDown(document.activeElement ?? document.body, { key: "k", ctrlKey: true }),
-    ],
   ];
 
   it.each(closers)(
-    "%s closes the drawer, releases the page and leaves focus on the row's button",
+    "%s closes the panel, leaves the page reachable and leaves focus on the row's button",
     async (_name, close) => {
       stubWidth(true);
       serve(build(["a", "b"], []));
       const { container } = await openA();
       close();
-      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByRole("region", { name: "Quartiles and peers" })).toBeNull();
       expect(container.ownerDocument.querySelector("[inert]")).toBeNull();
       expect(document.activeElement).toBe(opener());
     },
   );
-
-  it("moves focus to the heading when the window narrows across 1440 with the panel open", async () => {
-    const resize = stubWidth(false);
-    serve(build(["a", "b"], []));
-    focusIgnoresInert();
-    render(<Coverage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Open Issuer A panel" }));
-    await screen.findByRole("complementary", { name: "Issuer A panel" });
-    opener().focus();
-    expect(document.activeElement).toBe(opener());
-    resize(true);
-    const dialog = await screen.findByRole("dialog", { name: "Issuer A panel" });
-    expect(document.activeElement).toBe(within(dialog).getByRole("heading", { name: "Issuer A" }));
-  });
-
-  it("widening to 1440 with the drawer open releases the page and does not steal focus back to the row", async () => {
-    const resize = stubWidth(true);
-    serve(build(["a", "b"], []));
-    const { container, dialog } = await openA();
-    const heading = within(dialog).getByRole("heading", { name: "Issuer A" });
-    resize(false);
-    expect(container.ownerDocument.querySelector("[inert]")).toBeNull();
-    expect(document.activeElement).toBe(heading);
-  });
-
-  it("has one backdrop below 1440, outside the inert part and hidden from assistive technology", async () => {
-    stubWidth(true);
-    serve(build(["a", "b"], []));
-    await openA();
-    const backdrops = document.querySelectorAll(".cs-cov-backdrop");
-    expect(backdrops).toHaveLength(1);
-    const [backdrop] = backdrops;
-    expect(backdrop?.closest("[inert]")).toBeNull();
-    expect(backdrop?.getAttribute("aria-hidden")).toBe("true");
-  });
 
   it("has no backdrop at 1440 and over", async () => {
     stubWidth(false);
     serve(build(["a", "b"], []));
     render(<Coverage />);
     fireEvent.click(await screen.findByRole("button", { name: "Open Issuer A panel" }));
-    await screen.findByRole("complementary", { name: "Issuer A panel" });
+    // G-24, K2-10 (S-M1): the card names Issuer A.
+    const panel = await screen.findByRole("region", { name: "Quartiles and peers" });
+    await within(panel).findByRole("heading", { level: 3, name: "Issuer A" });
     expect(document.querySelector(".cs-cov-backdrop")).toBeNull();
-  });
-
-  it("names the dialog by its heading, with the hidden word panel after it", async () => {
-    stubWidth(true);
-    serve(build(["a", "b"], []));
-    const { dialog } = await openA();
-    const heading = within(dialog).getByRole("heading", { name: "Issuer A" });
-    expect(dialog.getAttribute("aria-labelledby")?.split(" ")).toContain(heading.id);
-    expect(dialog.getAttribute("aria-label")).toBeNull();
-    expect(screen.getByRole("dialog", { name: "Issuer A panel" })).toBe(dialog);
   });
 
   it("at 1440 and over: Close returns focus to the row's button; Escape and Cmd+K leave the column open", async () => {
@@ -877,12 +924,17 @@ describe("R16-14 (third round): the drawer hands focus on in a browser, has a ba
     focusIgnoresInert();
     render(<Coverage />);
     fireEvent.click(await screen.findByRole("button", { name: "Open Issuer A panel" }));
-    await screen.findByRole("complementary", { name: "Issuer A panel" });
+    // G-24, K2-10 (S-M1): the card names Issuer A, before and after Escape and Cmd+K.
+    const panel = await screen.findByRole("region", { name: "Quartiles and peers" });
+    await within(panel).findByRole("heading", { level: 3, name: "Issuer A" });
     fireEvent.keyDown(document.body, { key: "Escape" });
     fireEvent.keyDown(document.body, { key: "k", metaKey: true });
-    expect(screen.getByRole("complementary", { name: "Issuer A panel" })).toBeTruthy();
+    within(screen.getByRole("region", { name: "Quartiles and peers" })).getByRole("heading", {
+      level: 3,
+      name: "Issuer A",
+    });
     fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
-    expect(screen.queryByRole("complementary", { name: "Issuer A panel" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Quartiles and peers" })).toBeNull();
     expect(document.activeElement).toBe(opener());
   });
 });
@@ -904,23 +956,38 @@ describe("R16-15/16: a Δ cell is computed from named figures and its column sor
   it("labels the Δ cell computed, with both figures in the title and for a screen reader", async () => {
     serve(build(["a"], [fact("a", NET, "5.00", "x", "FY2023", null), fact("a", NET, "4.50", "x")]));
     render(<Coverage />);
+    // R5: the Δ YoY columns are choosable, not default.
+    fireEvent.click(await screen.findByText("Columns"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Δ Net lev YoY" }));
     const row = await rowOf("Issuer A");
-    const headers = screen.getAllByRole("columnheader").map((item) => item.textContent);
-    const cell = cellsOf(row)[
-      headers.findIndex((item) => item.startsWith("Δ Net lev YoY"))
-    ] as HTMLElement;
+    // S6-Q11 / G-24: heading names, not textContent (the hidden help is in the heading).
+    const heads = screen.getAllByRole("columnheader");
+    const delta = screen.getByRole("columnheader", { name: "Δ Net lev YoY" });
+    const cell = cellsOf(row)[heads.indexOf(delta)] as HTMLElement;
     const words = "computed from FY24 4.50x and FY23 5.00x";
     expect(cell.querySelector("[title]")?.getAttribute("title")).toContain(words);
     expect(cell.textContent).toContain(words);
     expect(within(cell).getByText(/^c$/, { selector: "sup" })).toBeTruthy();
   });
 
-  it("explains Δ once, in the legend", async () => {
+  // S6-Q11, G-24, §3.1: the key list is gone; each Δ heading carries columnHelp's Δ sentence, so it occurs once per
+  // Δ heading and in no body cell.
+  it("explains Δ once per Δ heading, never in a cell", async () => {
     serve(revenue());
     render(<Coverage />);
+    // R5: the Δ YoY columns are choosable, not default.
+    fireEvent.click(await screen.findByText("Columns"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Δ revenue YoY" }));
     await rowOf("Issuer A");
     const text = document.body.textContent;
-    expect(text.split("Δ = the change from a year earlier").length - 1).toBe(1);
+    const sentence =
+      "The change from a year earlier, computed. Green better, red worse; grey for a measure the badge colours do not cover, a leverage at or below zero, or a negative cover.";
+    const grid = within(screen.getByRole("region", { name: "Coverage grid" }));
+    const deltaHeads = grid.getAllByRole("columnheader", { name: /^Δ .* YoY$/ });
+    expect(deltaHeads.length).toBeGreaterThan(0);
+    expect(text.split(sentence).length - 1).toBe(deltaHeads.length);
+    for (const cell of grid.getAllByRole("gridcell"))
+      expect(cell.textContent).not.toContain(sentence);
   });
 
   it("sorts the Δ revenue YoY header by growth: +5.0%, +20.0%, then the other currency", async () => {
@@ -928,8 +995,10 @@ describe("R16-15/16: a Δ cell is computed from named figures and its column sor
     render(<Coverage />);
     fireEvent.click(await screen.findByText("Columns"));
     fireEvent.click(screen.getByRole("checkbox", { name: "Δ revenue YoY" }));
-    fireEvent.click(screen.getByRole("button", { name: /^Δ revenue YoY/ }));
-    const names = screen
+    // §1.9.8: a sort is a press on the heading's text; G-24: the page holds other cards, so the grid is asked.
+    const grid = within(screen.getByRole("region", { name: "Coverage grid" }));
+    fireEvent.click(grid.getByText("Δ revenue YoY"));
+    const names = grid
       .getAllByRole("link")
       .map((item) => item.textContent)
       .filter((text) => text.startsWith("Issuer"));
@@ -955,7 +1024,8 @@ describe("B5: the scatter caption counts what it plots, what is in another unit 
       ),
     );
     render(<Coverage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Scatter" }));
+    // G-24: the scatter card is on the page.
+    await screen.findByRole("region", { name: "Scatter against DM" });
     expect(
       await screen.findByText(
         // R16-22: with fewer than three plotted points the caption also says why no plot is drawn.
@@ -975,8 +1045,13 @@ describe("B6: one agency's chips follow its scale", () => {
       }),
     );
     render(<Coverage />);
-    fireEvent.change(await screen.findByLabelText("Rating basis"), { target: { value: "moodys" } });
-    const chips = within(screen.getByRole("group", { name: "Rating" })).getAllByRole("button");
+    await rowOf("Issuer A");
+    // G-24, chips: "Rating basis" is a SelectMenu in the Rating chip's editor (press the button, press the
+    // option); the rating chips are the editor's pressable toggles.
+    const editor = await openChip("Rating");
+    fireEvent.click(editor.getByRole("button", { name: /Rating basis/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "Moody's" }));
+    const chips = within(screen.getByRole("dialog")).getAllByRole("button", { pressed: false });
     expect(chips.map((item) => item.textContent)).toEqual(["Ba1", "Ba3", "B1", "B3"]);
   });
 });
@@ -995,9 +1070,10 @@ describe("B7: Trend opens on the most common unit", () => {
       ),
     );
     render(<Coverage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Trend" }));
-    fireEvent.change(await screen.findByLabelText("Measure"), { target: { value: REVENUE } });
-    const panels = screen
+    // G-24: the Trend card is on the page; its measure and cards are asked of that card.
+    const trend = within(await screen.findByRole("region", { name: "Trend" }));
+    fireEvent.change(await trend.findByLabelText("Measure"), { target: { value: REVENUE } });
+    const panels = trend
       .getAllByRole("img")
       .map((item) => item.getAttribute("aria-label") ?? "")
       .filter((label) => label.includes("revenue"));

@@ -1,10 +1,11 @@
+import { DeltaBadge } from "@/components/kit/DeltaBadge";
 import { MissingMark } from "@/components/gap/MissingValue";
+import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import { cx } from "@/utils/cx";
-import { Ruler } from "../overview/marks";
 import { slotSections } from "./foundation/financialSlots";
-import { FigureTile, GapTile, LeadFrame } from "./kit/LeadFrame";
+import { LeadFrame } from "./kit/LeadFrame";
 import { slotPassages } from "./kit/slotContent";
-import { LeadFigure, Trace } from "./parts";
+import { CardFigureTile, CardGapTile, LeadFigure, Trace } from "./parts";
 import { drawsNothing, leadHref } from "./read";
 import {
   readChangeScreen,
@@ -32,7 +33,6 @@ const signed = (sign: -1 | 0 | 1, size: string) =>
   sign === 1 ? `+${size}` : sign === -1 ? `\u2212${size}` : size;
 
 const amount = (figure: Figure) => (figure.kind === "gap" ? "–" : snapshotAmount(figure.text));
-const TONE_TEXT = { better: "text-better-mark", worse: "text-worse-mark" } as const;
 
 function FigureTrace({
   measure,
@@ -46,19 +46,18 @@ function FigureTrace({
   return <Trace href={href(figure.line)} name={`${measure}, ${snapshotPeriod(figure.period)}`} />;
 }
 
-/** Label, value, change and ruler share row heights across the strip. */
+/** Label, value and change share row heights across the strip. */
 function KeyFigureCell({ item, href }: { item: KeyFigure; href: ReturnType<typeof leadHref> }) {
-  const { measure, current, prior, change, marks } = item;
+  const { measure, current, prior, change } = item;
   const currentPeriod = snapshotPeriod(current.period);
   const priorPeriod = prior ? snapshotPeriod(prior.period) : "";
   const currentValue = amount(current);
   const priorValue = prior ? amount(prior) : "";
-  const word = change && (change.tone === "better" || change.tone === "worse") ? change.tone : null;
   const label = `${measure}, ${currentPeriod}`;
   return (
     <li
       data-figure={label}
-      className="row-span-4 grid min-w-0 grid-rows-subgrid gap-y-1.5 border-t border-l border-border-hairline p-4 -mt-px -ml-px"
+      className="row-span-3 grid min-w-0 grid-rows-subgrid gap-y-1.5 border-t border-l border-border-hairline p-4 -mt-px -ml-px"
     >
       <p className="text-caption text-text-tertiary">{label}</p>
       <div className="flex min-w-0 items-center justify-between gap-1">
@@ -69,9 +68,14 @@ function KeyFigureCell({ item, href }: { item: KeyFigure; href: ReturnType<typeo
       </div>
       <div className="text-caption text-text-secondary">
         {change && (
-          <span data-part="change" className={cx("tabular-nums", word && TONE_TEXT[word])}>
-            {change.growth ? change.growth.inline : signed(change.sign, change.size)}
-            {word ? ` ${word}` : ""}
+          <span data-part="change">
+            <DeltaBadge
+              {...deltaBadgeProps({
+                text: change.growth ? change.growth.inline : signed(change.sign, change.size),
+                sign: change.sign,
+                tone: change.tone,
+              })}
+            />
           </span>
         )}
         {prior && (
@@ -81,17 +85,6 @@ function KeyFigureCell({ item, href }: { item: KeyFigure; href: ReturnType<typeo
             </span>
             <FigureTrace measure={measure} figure={prior} href={href} />
           </div>
-        )}
-      </div>
-      <div className="w-[184px] max-w-full">
-        {prior && marks && change && (
-          <Ruler
-            from={{ label: priorPeriod, value: marks.prior, text: priorValue }}
-            to={{ label: currentPeriod, value: marks.current, text: currentValue }}
-            tone={change.tone}
-            suffix={marks.suffix}
-            label={`${measure}: ${priorValue} in ${priorPeriod}, ${currentValue} in ${currentPeriod}`}
-          />
         )}
       </div>
     </li>
@@ -157,9 +150,9 @@ function gapSlot(title: string, reason: string): ModuleSlotContent {
     indicator: "gap",
     presentation: "tile",
     content: (
-      <GapTile span={12} label={title} kicker={title}>
+      <CardGapTile span={12} label={title} kicker={title}>
         {reason}
-      </GapTile>
+      </CardGapTile>
     ),
   };
 }
@@ -233,7 +226,7 @@ function ScreenTile({
   screen: Extract<Screen, { state: "ready" }>;
 }) {
   return (
-    <FigureTile
+    <CardFigureTile
       props={props}
       span={12}
       label={screen.title}
@@ -277,7 +270,7 @@ function ScreenTile({
           );
         })}
       </ul>
-    </FigureTile>
+    </CardFigureTile>
   );
 }
 
@@ -287,9 +280,9 @@ function Screens({ props }: { props: LeadProps }) {
     <>
       {readScreens(props.entry, props.run.pathway).map((screen) =>
         screen.state === "gap" ? (
-          <GapTile key={screen.title} span={12} label={screen.title} kicker={screen.title}>
+          <CardGapTile key={screen.title} span={12} label={screen.title} kicker={screen.title}>
             {screen.reason}
-          </GapTile>
+          </CardGapTile>
         ) : (
           <ScreenTile key={screen.title} props={props} screen={screen} />
         ),
@@ -307,10 +300,23 @@ export const CreditScreeningLead: Lead = (props) => (
 CreditScreeningLead.draws = [];
 
 const SLOTS: readonly ModuleSlot[] = [
-  { id: "key-figures", title: "Key figures", label: "Key figures", read: keyFiguresSlot },
-  { id: "change-screen", title: "Change screen", label: "Change screen", read: changeScreenSlot },
+  {
+    id: "key-figures",
+    size: "metric",
+    title: "Key figures",
+    label: "Key figures",
+    read: keyFiguresSlot,
+  },
+  {
+    id: "change-screen",
+    size: "table",
+    title: "Change screen",
+    label: "Change screen",
+    read: changeScreenSlot,
+  },
   {
     id: "findings",
+    size: "prose",
     title: "Findings",
     label: "Findings",
     read: (lead) =>

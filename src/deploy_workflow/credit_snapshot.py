@@ -2714,7 +2714,12 @@ def _rv_workbook_tabs(raw: bytes) -> list[tuple[str | None, Cells]]:
     sheets: list[tuple[str | None, Cells]] = []
     refused = None
     with pe.reading(cached_formulas=True):  # a formula is its stored value, blank when none
-        for name in pe.workbook_sheets(raw):
+        names = pe.workbook_sheets(raw)
+        if not names and (reason := pe.workbook_refusal(raw)):
+            raise ValueError(
+                f"the workbook {reason}"
+            )  # said in the skip's log, not lost as "no RV tab"
+        for name in names:
             rows = pe.sheet_rows(raw, name, exact=True)
             if rows is None or not _has_rv_head(rows):
                 continue

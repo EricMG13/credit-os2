@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { ConnectedApp } from "./ConnectedApp";
 
@@ -47,7 +47,8 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-it("draws one sector legend and one tint legend, in words, above the list", async () => {
+// G-19: the table draws no sector colours and no tint legend; "Colour key" went with the shelf.
+it("draws no colour key, sector legend or tint legend above the table", async () => {
   serve(
     [
       entry("a", "Alpha", "Food", BETTER_LEVERAGE),
@@ -57,45 +58,24 @@ it("draws one sector legend and one tint legend, in words, above the list", asyn
     ["a", "b", "c"],
   );
   render(<ConnectedApp path="/" mode="synthetic" />);
-  fireEvent.click(await screen.findByText("Colour key"));
-  const sectors = await screen.findByLabelText("Sector colours");
-  const entries = within(sectors).getAllByRole("listitem");
-  expect(entries.map((item) => item.textContent)).toEqual(["Food", "Tech"]);
-  expect(entries[0]?.querySelector("circle")).toHaveClass("fill-category-3");
-  expect(entries[1]?.querySelector("circle")).toHaveClass("fill-category-4");
-  // The filter chips are the one group named Sector.
-  expect(screen.getAllByRole("group", { name: "Sector" })).toHaveLength(1);
-  const tint = screen.getByLabelText("Tint colours");
-  for (const words of ["Green: better", "Orange: worse", "Grey arrow: no better or worse is drawn"])
-    expect(within(tint).getByText(words)).toBeVisible();
-  const dots = document.querySelectorAll<HTMLElement>("[data-sector-dot]");
-  expect([...dots].map((dot) => dot.getAttribute("data-sector-slot"))).toEqual(["3", "4"]);
-  expect([...dots].every((dot) => (dot.getAttribute("style") ?? "") === "")).toBe(true);
-});
-
-it("keeps a sector's colour under a filter and lists only the shown rows' sectors", async () => {
-  serve([entry("a", "Alpha", "Food"), entry("b", "Beta", "Tech")], ["a", "b"]);
-  window.history.replaceState(null, "", "/?sector=Tech");
-  render(<ConnectedApp path="/" mode="synthetic" />);
-  fireEvent.click(await screen.findByText("Colour key"));
-  const sectors = await screen.findByLabelText("Sector colours");
-  expect(
-    within(sectors)
-      .getAllByRole("listitem")
-      .map((item) => item.textContent),
-  ).toEqual(["Tech"]);
-  expect(sectors.querySelector("circle")).toHaveClass("fill-category-4");
-});
-
-it("draws neither legend when no row has a sector or a change", async () => {
-  serve([entry("a", "Alpha", "")], ["a"]);
-  render(<ConnectedApp path="/" mode="synthetic" />);
-  await screen.findByRole("heading", { name: "Alpha" });
+  await screen.findByRole("rowheader", { name: /Alpha/ });
+  expect(screen.queryByText("Colour key")).toBeNull();
   expect(screen.queryByLabelText("Sector colours")).toBeNull();
   expect(screen.queryByLabelText("Tint colours")).toBeNull();
+  expect(document.querySelectorAll("[data-sector-dot]")).toHaveLength(0);
 });
 
-it("draws no tint legend for a row whose only change is not a number", async () => {
+it("draws a better change as a delta badge named for the figure and its periods", async () => {
+  serve([entry("a", "Alpha", "Food", BETTER_LEVERAGE)], ["a"]);
+  render(<ConnectedApp path="/" mode="synthetic" />);
+  const row = within(await screen.findByRole("row", { name: /Alpha/ }));
+  const badge = row.getByRole("img", { name: /^Net lev change, FY2025 to FY2026/ });
+  expect(badge).toHaveAttribute("data-tone", "better");
+  expect(badge.querySelector("[data-arrow='down']")).not.toBeNull();
+  expect(badge).toHaveAccessibleName(/better$/);
+});
+
+it("draws no delta for a change that is not a number", async () => {
   serve(
     [
       entry("a", "Alpha", "", {
@@ -111,74 +91,16 @@ it("draws no tint legend for a row whose only change is not a number", async () 
     ["a"],
   );
   render(<ConnectedApp path="/" mode="synthetic" />);
-  await screen.findByRole("heading", { name: "Alpha" });
-  expect(screen.queryByLabelText("Tint colours")).toBeNull();
-});
-
-it("draws the tint legend as a group around a real list", async () => {
-  serve([entry("a", "Alpha", "", BETTER_LEVERAGE)], ["a"]);
-  render(<ConnectedApp path="/" mode="synthetic" />);
-  fireEvent.click(await screen.findByText("Colour key"));
-  const tint = await screen.findByLabelText("Tint colours");
-  expect(tint.tagName).toBe("DIV");
-  expect(tint).toHaveAttribute("role", "group");
-  const items = within(tint).getAllByRole("listitem");
-  expect(items).toHaveLength(3);
-  for (const li of items) {
-    expect(li.parentElement?.tagName).toBe("UL");
-    expect(li.parentElement).not.toHaveAttribute("role");
-  }
-  const grey = items[2]?.querySelector("svg");
-  expect(grey).toHaveAttribute("aria-hidden", "true");
-  expect(grey).toHaveClass("text-text-secondary");
-});
-
-it("draws no tint legend for a figure that is not stated, even with a prior and a change", async () => {
-  serve(
-    [
-      entry("a", "Alpha", "", {
-        net_leverage: {
-          value: "",
-          unit: "x",
-          period: "FY2026",
-          prior: { value: "3.00", period: "FY2025" },
-          change: "-0.75",
-        },
-      }),
-    ],
-    ["a"],
-  );
-  render(<ConnectedApp path="/" mode="synthetic" />);
-  await screen.findByRole("heading", { name: "Alpha" });
-  expect(screen.queryByLabelText("Tint colours")).toBeNull();
-});
-
-it("collapses more than 6 sectors in the legend into a summary dot and uses zero inline styles", async () => {
-  const sectors = ["Auto", "Bank", "Chem", "Energy", "Food", "Media", "Retail", "Tech"];
-  serve(
-    sectors.map((sector, index) => entry(`r${String(index)}`, `Issuer ${sector}`, sector)),
-    sectors.map((_, index) => `r${String(index)}`),
-  );
-  const view = render(<ConnectedApp path="/" mode="synthetic" />);
-  fireEvent.click(await screen.findByText("Colour key"));
-  const legend = await screen.findByLabelText("Sector colours");
-  const items = within(legend).getAllByRole("listitem");
-  expect(items.map((item) => item.textContent)).toEqual([
-    "Auto",
-    "Bank",
-    "Chem",
-    "Energy",
-    "Food",
-    "+3 more sectors",
-  ]);
-  expect(view.container.querySelectorAll("[style]")).toHaveLength(0);
+  const row = within(await screen.findByRole("row", { name: /Alpha/ }));
+  expect(row.queryByRole("img", { name: /change/ })).toBeNull();
+  expect(row.getByText("2.25x")).toBeVisible();
 });
 
 it("allows the filter bar to wrap at 1024px and keeps clean-sheet CSS tokens refined without raw hexes", async () => {
   serve([entry("a", "Alpha", "Consumer Discretionary & Retail", BETTER_LEVERAGE)], ["a"]);
   render(<ConnectedApp path="/" mode="synthetic" />);
-  await screen.findByRole("heading", { name: "Alpha" });
-  const search = screen.getByRole("searchbox", { name: "Search issuers" });
+  await screen.findByRole("rowheader", { name: /Alpha/ });
+  const search = screen.getByRole("searchbox", { name: "Search the library" });
   expect(search.parentElement).toHaveClass("min-w-[16rem]", "max-w-full", "flex-1");
   const css = readFileSync(
     path.resolve(import.meta.dirname, "../../styles/clean-sheet.css"),

@@ -305,7 +305,11 @@ it("draws every measure the handoff states, in its order and as written, each on
     "EBITDA / cash interest (x)",
   ]);
   expect(downsideTile()).not.toHaveTextContent(/states no stressed/);
-  expect(drawnTexts(downsideTile())).toContain("-5.1250 (−USD 5.13 million)");
+  expect(drawnTexts(downsideTile())).toContain("–$5m");
+  expect(downsideTile()).not.toHaveTextContent(/-5\.1250|USD 5\.13 million/);
+  expect(downsideTile().querySelector("svg")?.getAttribute("aria-label") ?? "").not.toMatch(
+    /-5\.1250|USD 5\.13 million/,
+  );
   // Each panel on its own scale from zero: in proportion within a panel, not across panels.
   const width = (name: string, text: string) =>
     x(downsideTile().querySelector(`[data-panel="${name}"] [data-bar="${text}"]`) ?? null, "width");
@@ -650,9 +654,10 @@ it("gives other pages the base fixture's panels, cases and notes in this shape",
   expect(data?.line).toBe(106);
 });
 
-// Verbatim from the replayed TDG CP-2A stressed-metrics table: FCF / debt is stated as a unitless
-// fraction under no unit bracket, so it is stated and not drawn.
-it("says a stated unitless fraction is stated and not drawn, with no empty axis", () => {
+// Verbatim from the replayed TDG CP-2A stressed-metrics table: "FCF / debt, fraction" declares its
+// unit, so it is drawn on its own scale as the Downside page draws it. A bare number under a
+// label with no unit stays "Stated, not drawn" (StressRow.round1.test.tsx, C4-1).
+it("draws a fraction the handoff declares, as the Downside page does", () => {
   render(
     <StressRow
       {...rowProps([
@@ -672,18 +677,23 @@ it("says a stated unitless fraction is stated and not drawn, with no empty axis"
   const tile = downsideTile();
   const panel = tile.querySelector('[data-panel="FCF / debt, fraction"]');
   expect(panel).not.toBeNull();
-  expect(panel).not.toHaveTextContent("No figure");
-  expect(panel).toHaveTextContent("Stated, not drawn");
+  expect(panel).not.toHaveTextContent(/No figure|Stated, not drawn/);
   const readings = within(tile)
     .getAllByRole("img")
     .map((figure) => figure.getAttribute("aria-label") ?? "")
     .join(" ");
-  expect(readings).toContain("FCF / debt, fraction stated, not drawn");
-  expect(readings).not.toMatch(/FCF \/ debt, fraction no figure/);
-  // The full value stays in the note beneath.
-  expect(tile).toHaveTextContent("0.075562700964630225080385852090032154341");
-  // No scale is drawn for a panel with nothing placed on it.
-  expect(panel?.querySelectorAll("[data-axis] text")).toHaveLength(0);
+  expect(readings).not.toMatch(/FCF \/ debt, fraction (?:stated, not drawn|no figure)/);
+  // Drawn as the Downside page draws a fraction (utils/displayNumber.cases.json: 7.6%, –0.3%);
+  // the full written value stays in the trace drawer.
+  expect(panel).toHaveTextContent("7.6%");
+  expect(panel).toHaveTextContent("4.4%");
+  expect(panel).toHaveTextContent("–0.3%");
+  expect(panel).not.toHaveTextContent("0.0755627");
+  expect(readings).toContain("FCF / debt, fraction 7.6%");
+  // The axis reads in percent too, so it matches the bar labels.
+  const axis = [...(panel?.querySelectorAll("[data-axis] text") ?? [])].map((t) => t.textContent);
+  expect(axis.length).toBeGreaterThan(0);
+  expect(axis.every((label) => /%$/.test(label))).toBe(true);
 });
 
 it("S17-2-1 says why a case named in the key has no figure", () => {
@@ -768,4 +778,102 @@ it("colours a bar by its case, so a gap in the middle case leaves the other two 
     "var(--color-category-4)",
   ]);
   expect(panel("Net leverage (x)")).toEqual(["var(--color-category-1)", "var(--color-category-4)"]);
+});
+
+// Delivery may round a figure for display but keeps every qualification the module wrote.
+const fcfNotes = (cell: string) => {
+  render(
+    <StressRow
+      {...rowProps([downsideWith([["Stressed FCF (USD millions)", "10.00", "0.00", cell, "F"]])])}
+    />,
+  );
+  return downsideTile().textContent;
+};
+
+it("lists a money cell with a bracketed qualification in the notes with its words", () => {
+  expect(fcfNotes("-5.1250 (estimate, before disposal)")).toContain("estimate, before disposal");
+});
+
+it("keeps a money cell with a semicolon qualification as stated, a gap with its written words and no bar", () => {
+  render(
+    <StressRow
+      {...rowProps([
+        downsideWith([
+          [
+            "Stressed FCF (USD millions)",
+            "10.00",
+            "0.00",
+            "-5.1250; before disposal proceeds",
+            "F",
+          ],
+        ]),
+      ])}
+    />,
+  );
+  const tile = downsideTile();
+  const panel = tile.querySelector('[data-panel="Stressed FCF (USD millions)"]');
+  expect(panel?.querySelectorAll("[data-bar]")).toHaveLength(2);
+  expect(tile).toHaveTextContent("No figure");
+  expect(tile).toHaveTextContent("-5.1250; before disposal proceeds");
+});
+
+const fractionNotes = (cell: string) => {
+  render(
+    <StressRow
+      {...rowProps([downsideWith([["FCF / debt, fraction", "0.0500", "0.0400", cell, "F"]])])}
+    />,
+  );
+  return downsideTile().textContent;
+};
+
+it("lists a worded fraction cell in the notes with its words, drawn as a percentage", () => {
+  const text = fractionNotes("0.0756 (on gross debt only)");
+  expect(text).toContain("0.0756 (on gross debt only)");
+  expect(text).toContain("7.6%");
+});
+
+it("adds no note for a bare-decimal fraction cell", () => {
+  expect(fractionNotes("0.0756")).not.toMatch(/Cost and rate shock, FCF \/ debt/);
+});
+
+it("adds no note for a money cell whose brackets hold only a citation", () => {
+  expect(fcfNotes("-5.1250 (CP-1C-3, p. 88)")).not.toMatch(/Cost and rate shock, Stressed FCF/);
+});
+
+const axisLabels = (cells: string[]) => {
+  render(
+    <StressRow
+      {...rowProps([
+        downsideWith([
+          ["FCF / debt, fraction", cells[0] ?? "", cells[1] ?? "", cells[2] ?? "", "F"],
+        ]),
+      ])}
+    />,
+  );
+  const panel = downsideTile().querySelector('[data-panel="FCF / debt, fraction"]');
+  return [...(panel?.querySelectorAll("[data-axis] text") ?? [])].map((t) => t.textContent);
+};
+
+it.each([
+  ["a narrow range", ["0.0004", "0.0001", "-0.0002"]],
+  ["a tiny range", ["0.0000001", "0.0000002", "0.0000003"]],
+])("labels a fraction axis on %s with distinct percentages and no exponent", (_, cells) => {
+  const labels = axisLabels(cells);
+  expect(labels.length).toBeGreaterThan(1);
+  expect(new Set(labels).size).toBe(labels.length);
+  expect(labels.every((label) => /%$/.test(label) && !/e/i.test(label))).toBe(true);
+});
+
+it("adds no note for a money cell that holds only its rounded companion", () => {
+  expect(fcfNotes("-5.1250 (−USD 5.13 million)")).not.toMatch(/Cost and rate shock, Stressed FCF/);
+});
+
+it("draws a negative fraction axis tick with the en-dash minus, as the bar labels do", () => {
+  const labels = axisLabels(["0.0400", "0.0100", "-0.0200"]);
+  const negative = labels.filter(
+    (label) => /\d/.test(label) && !/^0%$/.test(label.trim()) && /^[-–]/.test(label),
+  );
+  expect(negative.length).toBeGreaterThan(0);
+  expect(negative.every((label) => label.startsWith("–"))).toBe(true);
+  expect(labels.some((label) => label.includes("-"))).toBe(false);
 });

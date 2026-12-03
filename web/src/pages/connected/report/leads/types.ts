@@ -1,4 +1,5 @@
 import type { FC, ReactNode } from "react";
+import type { BentoSize } from "@/components/kit/Bento";
 import type { OutputEntry, PublishedRun, Snapshot } from "../../publishedReport";
 import type { ReportView } from "../../reportView";
 
@@ -31,7 +32,8 @@ export interface ModuleSlot {
   id: string;
   title: string;
   label: string;
-  span?: 6 | 12;
+  /** The card's size in the module's bento grid (§1.9.7), by what the slot draws. */
+  size: BentoSize;
   /** Use the typed field or the module's older-handoff reader. Null leaves the slot in place. */
   read: (props: LeadProps) => ModuleSlotContent | null;
 }

@@ -55,7 +55,13 @@ from . import (
     signal_host,
     sources,
 )
-from .library_cards import lead_summary, not_assessable_modules
+from .library_cards import (
+    calendar_payload,
+    lead_summary,
+    library_rv,
+    not_assessable_modules,
+    run_secured_leverage,
+)
 
 PROJECT = Path(__file__).resolve().parent.parent
 RUN_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z._-]{0,79}")
@@ -135,7 +141,12 @@ def _report_metadata(workspace: dict[str, Any], record: dict[str, Any], key: str
     }
 
 
-def _library_index(layout: Layout) -> http_base.Reply:
+def _library_index(
+    layout: Layout,
+    *,
+    market_desk: market.Desk | None = None,
+    signal_root: Path | None = None,
+) -> http_base.Reply:
     snapshot = admission.published(layout)
     if snapshot is None:
         return http_base.Reply(200, None)
@@ -146,6 +157,9 @@ def _library_index(layout: Layout) -> http_base.Reply:
             field: record[field] for field in ("folder", "issuerKey", "pathway") if field in record
         }
         kept.update(_report_metadata(visible["workspace"], record, key))
+        kept["calendar"] = calendar_payload(visible["workspace"], key)
+        if (secured := run_secured_leverage(visible["workspace"], record, key)) is not None:
+            kept["securedLeverage"] = secured
         runs[key] = kept
     # Without each run's ``files``: every file of its run folder (about 40 kB a run, 95% of this
     # reply), which no page of the library reads.
@@ -159,6 +173,7 @@ def _library_index(layout: Layout) -> http_base.Reply:
             "catalogue": {"real": listed},
             "workspace": {"runs": runs},
             "preview": visible.get("preview"),
+            "rv": library_rv(market_desk, visible, signal_root),
         },
         {"Cache-Control": "no-store"},
     )
@@ -366,7 +381,7 @@ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only addi
     if match := RUN_ACTIVITY.fullmatch(path):  # one run by its ID, or the runs in progress
         return run_activity.reply(layout, match[1]) if match[1] else run_activity.listing(layout)
     if path == "/connected/library":
-        return _library_index(layout)
+        return _library_index(layout, market_desk=market_desk, signal_root=signal_root)
     if path == "/connected/snapshot":
         folder = _scope_query(url.query)
         payload, _ = _visible_scope(layout, folder)
@@ -564,6 +579,10 @@ class _AppRoutes(NamedTuple):
 
 def _library_issuers(layout: Layout) -> list[Any]:
     scope = _admitted_scope(layout, None)
+    # signal_root is None on purpose: these are the Library's own identities, the target Signal's
+    # automatic link (issuers.link_key) matches against, never matched with the RV book. Adding
+    # Signal-linked names would make a link justify itself and break _unlink's "would an automatic
+    # link remain" test.
     return screens.library_issuers(
         market.issuer_identities(scope, None),
         screens.library_details(scope),

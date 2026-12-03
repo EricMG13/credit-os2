@@ -9,6 +9,7 @@ import { Modules } from "../Modules";
 import { PortfolioBasisProvider } from "../PortfolioBasis";
 import { PublishedTraceProvider } from "../PublishedTrace";
 import { fixtureEntry, sectionsOf } from "./markdown.fixture";
+import { regionNamed } from "../regionQueries";
 
 const FIXTURE = (name: string) => path.resolve(import.meta.dirname, "fixtures", name);
 const REPLAY = "cp6_tdg_replay.md";
@@ -104,7 +105,7 @@ function renderPage(entry: OutputEntry, asOf = "2024-09-30", enablePortfolioBasi
   );
 }
 
-const region = (name: string) => within(screen.getByRole("region", { name }));
+const region = (name: string) => within(regionNamed(name)); // G-6
 const navLabels = () =>
   within(screen.getByRole("list", { name: "On this page" }))
     .getAllByRole("button")
@@ -148,6 +149,26 @@ it.each([
   expect(bytes.toString("utf8")).toContain(scope);
 });
 
+it("labels each Findings section after Key findings with a visible subheading in written order", () => {
+  renderPage(replay());
+  const findings = region("Findings");
+  const names = [
+    "Contrary evidence and what would change the view",
+    "Portfolio posture",
+    "Committee challenge",
+    "Decision and greatest uncertainty",
+  ];
+  const drawn = names.map((name) => findings.getByRole("heading", { level: 4, name }));
+  for (const [at, heading] of drawn.entries()) {
+    expect(heading).toBeVisible();
+    expect(heading.closest("summary")).toBeNull();
+    const next = drawn[at + 1];
+    if (next) {
+      expect(heading.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  }
+});
+
 it("keeps action, sizing and the evidence-validation objection distinct in the TransDigm retrospective replay", async () => {
   renderPage(replay());
   expect(navLabels()).toEqual(ORDER);
@@ -166,30 +187,39 @@ it("keeps action, sizing and the evidence-validation objection distinct in the T
   );
   await closePane();
   expect(stanceButton).toHaveFocus();
-  const limitations = inspect(screen.getByRole("button", { name: /4 limitations/i }));
-  expect(limitations.getByText(/legal objection remains open/)).toBeVisible();
-  expect(
-    limitations.getByText(
-      /fund-specific eligibility, holdings and risk capacity were not supplied/,
-    ),
-  ).toBeVisible();
+  // G-8: the limitations are read in the header's source icon, not in a button on the page.
+  const limitations = inspect(
+    within(screen.getByRole("region", { name: "Committee decision" })) // G-6
+      .getByRole("button", { name: /^Sources · \d+ gaps?$/ }),
+  );
+  // G-8: the four limitations are listed in the pane, each word for word.
+  for (const text of [
+    "This debate can challenge the thesis but cannot authorize investment approval while Evidence validation's legal objection remains open. Omitting the challenged conclusions from this assessment contains their influence; it does not reverse the outstanding committee-use restriction.",
+    "The Chair cannot promote the Bull's demonstrated payment capacity into a higher-conviction investment action without matched compensation and loss protection. Consequently, the debate winner remains Neither wins overall despite the stronger narrow cash-service case.",
+    "The portfolio debate cannot distinguish initiation, maintaining an existing position or resizing because fund-specific eligibility, holdings and risk capacity were not supplied. Requires More Work therefore expresses an implementation barrier, not a numerical allocation or a proven mandate breach.",
+    "The Bear's operating shock and the Bull's annual liquidity bridge are different analytical cases. Their cash results are not combined into a newly asserted stressed runway, so the debate establishes a causal refinancing vulnerability rather than a dated liquidity-failure forecast.",
+  ])
+    expect(limitations.getByText(text)).toBeVisible();
   await closePane();
 
   const findings = region("Findings");
+  // C-S2-I3: lead-less sections are drawn in full; no summary to open and no <details> around their paragraphs.
   for (const heading of [
-    "Key findings",
     "Contrary evidence and what would change the view",
     "Portfolio posture",
-    "Committee challenge",
     "Decision and greatest uncertainty",
   ]) {
-    fireEvent.click(findings.getByText(heading, { selector: "summary" }));
+    expect(findings.queryByText(heading, { selector: "summary" })).toBeNull(); // C-S2-I3
+    expect(findings.getByText(heading).closest("details")).toBeNull(); // C-S2-I3
   }
   expect(
     findings.getByText(
       /Final Sizing Posture: Requires More Work.*no supported inclusion, resizing or maintenance instruction/,
     ),
   ).toBeVisible();
+  expect(
+    findings.getByText(/Final Sizing Posture: Requires More Work/).closest("details"),
+  ).toBeNull(); // C-S2-I3
   expect(
     findings.getByText(
       /neither Starter Position nor Core Hold survives challenge.*No existing holding is presumed/,
@@ -276,9 +306,18 @@ it("traces the retrospective replay's challenge and watch rows, with other regis
 
 it("keeps the Northbridge synthetic handoff thin despite its sizing posture and dated events", async () => {
   renderPage(synthetic(), "2025-03-31");
-  expect(navLabels()).toEqual(ORDER);
+  // G-5: an unfilled slot has no navigator entry (its gap is counted on the source icon).
+  expect(navLabels()).toEqual([
+    "Bottom line",
+    "Challenged points",
+    "Findings",
+    "Portfolio limits",
+    "Decision and watch",
+    "Records",
+  ]); // G-5
   expect(screen.getByText("The synthetic issuer shows one observed item.")).toBeVisible();
-  expect(region("Committee stance").queryByText("Requires More Work")).toBeNull();
+  // G-6: the thin handoff fills no stance, so no stance card is drawn.
+  expect(screen.queryByRole("region", { name: "Committee stance" })).toBeNull(); // G-6
   const challenge = inspect(
     region("Challenged points").getByRole("button", { name: /sources.*gap/i }),
   );
@@ -362,7 +401,7 @@ The conclusion is limited.
 | Second | Second response | Second basis | Second contrary evidence | Second condition |
 `);
   renderPage(entry);
-  expect(navLabels()).toEqual(ORDER);
+  expect(navLabels()).toEqual(["Bottom line", "Challenged points", "Records"]); // G-5
   expect(region("Challenged points").queryByText(/First response|Second response/)).toBeNull();
 });
 

@@ -23,7 +23,15 @@ function catalogueMetric(snapshot: Snapshot, id: string, key: string) {
   return matches.length === 1 ? matches[0]?.metrics[key] : undefined;
 }
 
-function resolveFigureSource(snapshot: Snapshot, catalogue: CatalogueRun, key: string) {
+/** A source the reply names itself (Secured lev): the evidence address of its row. */
+export type DirectSource = { href: string };
+
+function resolveFigureSource(
+  snapshot: Snapshot,
+  catalogue: CatalogueRun,
+  key: string,
+  direct?: DirectSource,
+) {
   const matches = Object.entries(snapshot.workspace.runs).filter(
     ([, run]) => run.folder === catalogue.id,
   );
@@ -32,21 +40,27 @@ function resolveFigureSource(snapshot: Snapshot, catalogue: CatalogueRun, key: s
   const [routeKey, run] = match;
   const entries = outputEntries(snapshot, run, routeKey);
   const foundations = entries.filter((entry) => entry.selected && entry.output.module === "CP-1");
-  if (foundations.length !== 1) return null;
-  const source = headlineSources(foundations[0], catalogue, run.folder)[key];
+  if (!direct && foundations.length !== 1) return null;
+  const source = direct ?? headlineSources(foundations[0], catalogue, run.folder)[key];
   return source ? { entries, source, folder: run.folder } : null;
 }
 
 /** The handoff row a library figure is read from, in the run's own report (read once per row). */
-async function figureSource(catalogue: CatalogueRun, key: string, load: LoadSnapshot) {
+async function figureSource(
+  catalogue: CatalogueRun,
+  key: string,
+  load: LoadSnapshot,
+  direct?: DirectSource,
+) {
   const snapshot = await load(catalogue.id);
   if (!snapshot) return null;
   if (
+    !direct &&
     metricIdentity(catalogueMetric(snapshot, catalogue.id, key)) !==
-    metricIdentity(catalogue.metrics[key])
+      metricIdentity(catalogue.metrics[key])
   )
     return null;
-  const result = resolveFigureSource(snapshot, catalogue, key);
+  const result = resolveFigureSource(snapshot, catalogue, key, direct);
   if (!result) return null;
   const { entries, source, folder } = result;
   const prefix = evidenceHref(folder, "");
@@ -78,8 +92,10 @@ const NO_ROW =
 const NOT_LOADED = "Sources for this figure could not be loaded. Try its source control again.";
 
 /**
- * One trace lookup for a run's row figures. `button(key, name)` is the figure's single source
- * control; `notes` draws the loading or failure sentence and the drawer once for the row.
+ * One trace lookup for a run's row figures. `button(key, name, owner)` is the figure's single source
+ * control; `notes` draws the loading or failure sentence and the drawer once for the row. A caller
+ * with its own control (the Library's TraceButton) calls `request(key, name)` and sets `triggerRef`
+ * to the control, which regains focus when the drawer closes.
  */
 export function useFigureTrace(catalogue: CatalogueRun, load: LoadSnapshot) {
   const scope = `${catalogue.id}:${JSON.stringify(catalogue.metrics)}`;
@@ -94,13 +110,13 @@ export function useFigureTrace(catalogue: CatalogueRun, load: LoadSnapshot) {
     [scope],
   );
   const request = useCallback(
-    async (key: string, name: string) => {
+    async (key: string, name: string, direct?: DirectSource) => {
       controller.current?.abort();
       const own = new AbortController();
       controller.current = own;
       setLookup({ scope, key, name });
       try {
-        const found = await figureSource(catalogue, key, load);
+        const found = await figureSource(catalogue, key, load, direct);
         if (own.signal.aborted) return;
         setLookup(
           found
@@ -123,7 +139,7 @@ export function useFigureTrace(catalogue: CatalogueRun, load: LoadSnapshot) {
         triggerRef.current = event.currentTarget;
         void request(key, name);
       }}
-      className="flex size-9 min-h-9 min-w-9 flex-none cursor-pointer items-center justify-center rounded-ds-sm border border-transparent text-text-tertiary outline-focus-ring hover:border-border-control hover:bg-action-subtle hover:text-action focus-visible:outline-2 focus-visible:outline-offset-2 max-[480px]:size-11"
+      className="flex size-9 min-h-9 min-w-9 flex-none cursor-pointer items-center justify-center rounded-ds-sm border border-transparent text-text-tertiary outline-focus-ring hover:border-border-control hover:bg-action-subtle hover:text-pastel-blue-ink focus-visible:outline-2 focus-visible:outline-offset-2 max-[480px]:size-11"
     >
       <FileSearch02 aria-hidden="true" className="size-4" />
     </button>
@@ -136,7 +152,7 @@ export function useFigureTrace(catalogue: CatalogueRun, load: LoadSnapshot) {
     <>
       {statusMessage && (
         <div className="border-t border-[var(--cs-border)] px-3.5 py-2">
-          <p role="status" className="text-caption text-text-secondary">
+          <p role="status" className="text-caption text-text-small-strong">
             {statusMessage}
           </p>
         </div>
@@ -154,5 +170,5 @@ export function useFigureTrace(catalogue: CatalogueRun, load: LoadSnapshot) {
       )}
     </>
   );
-  return { button, notes };
+  return { button, notes, request, triggerRef };
 }

@@ -54,7 +54,7 @@ export type Side = {
 type Change = {
   /** The change in the unit's own words with its sign (`+1,355`, `−0.5 percentage points`), or the stated cell as written. */
   text: string;
-  /** `stated`: the module wrote the change; `computed`: the exact difference of the same kind of period a year apart. */
+  /** `stated`: the module wrote the change; `computed`: the exact difference of the same kind of period a year apart or of two consecutive actual quarters. */
   basis: "stated" | "computed";
   /** The change's direction where it is known: words with no sign carry none. */
   sign: -1 | 0 | 1 | null;
@@ -215,7 +215,7 @@ const MISSING_UNIT = /^(?:[-–—]|0|n\/a|n\.a\.|not (?:applicable|available|st
 /**
  * The one change this page prints (kit `changeBetween`): the cell the module states for the change,
  * as written; else the exact difference of one measure between two periods of the same kind a
- * year apart, on one unit. Anything else is two stated figures and no change.
+ * year apart or two consecutive actual quarters, on one unit. Anything else is two stated figures and no change.
  */
 function changeOf(
   prior: Side,

@@ -228,7 +228,9 @@ export function drawnCoefficient(rounded: Dec, exact: string): string {
 export function fitLine(points: readonly FitPoint[], yUnit: "bps" | "percent"): Fit | null {
   if (points.length < 5) return null;
   const xs = parseAll(points.map((p) => p.x));
-  const ys = parseAll(points.map((p) => (yUnit === "percent" && p.y.endsWith("%") ? p.y.slice(0, -1) : p.y)));
+  const ys = parseAll(
+    points.map((p) => (yUnit === "percent" && p.y.endsWith("%") ? p.y.slice(0, -1) : p.y)),
+  );
   if (!xs || !ys) return null;
   const scale = Math.max(scaleOf(xs), scaleOf(ys));
   const X = xs.map((v) => raise(v, scale));
@@ -277,7 +279,8 @@ export type MarketPoint = {
   /** Tenor bucket as sent, e.g. "3 to 5 years". */
   tenor: string;
   bucket: string;
-  currency: string;
+  /** Null, "" or blank: no stated currency, so in no market group (3.10). */
+  currency: string | null;
   measure: string;
   /** Written value; null or a non-figure leaves the instrument out (never zero). */
   value: string | null;
@@ -288,6 +291,10 @@ export type MarketGroup = {
   /** Exact distance from the median for each instrument in the group. */
   members: { key: string; value: Dec; distance: Dec }[];
 };
+
+/** True where a currency is stated: not null, not empty, not blank (3.10). */
+export const statesCurrency = (currency: string | null): currency is string =>
+  currency !== null && currency.trim() !== "";
 
 /**
  * `unit` is the measure's written unit ("%" accepts one trailing percent sign on each value). Median and
@@ -302,6 +309,8 @@ export function marketGroup(
   target: Omit<MarketPoint, "key" | "value">,
   unit: MeasureUnit = "bps",
 ): MarketGroup | null {
+  // 3.10: an instrument that states no currency is in no group, as a member or as the target.
+  if (!statesCurrency(target.currency)) return null;
   const same = (p: MarketPoint) =>
     (p.seniorityGroup ?? p.seniority) === (target.seniorityGroup ?? target.seniority) &&
     p.tenor === target.tenor &&
@@ -348,7 +357,8 @@ export function marketTooltip(
   const whole = roundedRatio(ratio.n * times, 10n ** BigInt(ratio.scale), 0);
   const sign = compare(distance, "0");
   const magnitude = whole === "0" && sign !== 0 ? "<1" : abs(whole);
-  const shown = sign > 0 ? `+${magnitude}bps` : sign < 0 ? displayMinus(`${magnitude}bps`, "inline") : "0bps";
+  const shown =
+    sign > 0 ? `+${magnitude}bps` : sign < 0 ? displayMinus(`${magnitude}bps`, "inline") : "0bps";
   const short = (Object.hasOwn(TENOR_SHORT, tenor) ? TENOR_SHORT[tenor] : undefined) ?? tenor;
   return `${shown} vs median of ${String(count)} (${seniorityGroup ?? seniority} · ${short} · ${bucket}), computed`;
 }

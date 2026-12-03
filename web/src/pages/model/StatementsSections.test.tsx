@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { App } from "@/App";
 import type { LoadResult } from "@/data";
-import { fixtureSlice, must } from "./slice/test-fixture";
+import { chartNote, fixtureSlice, must } from "./slice/test-fixture";
 
 const ADDRESS = "#/library/transdigm/2025-06-30/evidence";
 
@@ -77,19 +77,18 @@ describe("Model page: bridges", () => {
     renderAt(fixtureSlice());
     const walk = figure("EBITDA bridge");
     expect(within(walk).getByText("FY24 to FY25E, US$m")).toBeInTheDocument();
-    expect(
-      within(walk).getByText("Costs include the first full year of the 2024 acquisitions."),
-    ).toBeInTheDocument();
+    // G-8: the chart note is read from its source control.
+    chartNote(walk, "Costs include the first full year of the 2024 acquisitions.");
     expect(
       within(walk)
         .getAllByRole("listitem")
         .map((li) => li.textContent),
     ).toEqual(["Total", "Increase (plus)", "Decrease (minus)"]);
-    expect(
-      within(figure("Net debt walk")).getByText(
-        "Free cash flow reduces net debt and is shown as a negative contribution. Acquisitions are assumed at zero (0). Shareholder returns were not forecast (n.a.) and are not counted as zero.",
-      ),
-    ).toBeInTheDocument();
+    // G-8: the chart note is read from its source control.
+    chartNote(
+      figure("Net debt walk"),
+      "Free cash flow reduces net debt and is shown as a negative contribution. Acquisitions are assumed at zero (0). Shareholder returns were not forecast (n.a.) and are not counted as zero.",
+    );
   });
 
   it("follows the chosen case: the base walk, then the downside walk", () => {
@@ -232,11 +231,11 @@ describe("Model page: the two cases side by side", () => {
     expect(last.querySelectorAll("[data-bar]")).toHaveLength(1);
     expect(last.querySelector("[data-missing]")).toHaveTextContent("n.a.");
     expect(chart.querySelectorAll("[data-missing]")).toHaveLength(1);
-    expect(
-      within(chart).getByText(
-        "Lowest cash balance was not worked out for the downside case because the revolver terms are withheld.",
-      ),
-    ).toBeInTheDocument();
+    // G-8: the chart note is read from its source control.
+    chartNote(
+      chart,
+      "Lowest cash balance was not worked out for the downside case because the revolver terms are withheld.",
+    );
   });
 
   it("holds the same strings in its table, with a control for each row", () => {
@@ -282,11 +281,8 @@ describe("Model page: debt and recovery", () => {
       "Senior subordinated notes7,30025%",
       "Receivables facility6502%",
     ]);
-    expect(
-      within(chart).getByText(
-        "Ranked by size. Term loans and secured notes share the same security.",
-      ),
-    ).toBeInTheDocument();
+    // G-8: the chart note is read from its source control.
+    chartNote(chart, "Ranked by size. Term loans and secured notes share the same security.");
     showTable("Debt by instrument");
     expect(rowsOf("Debt by instrument")).toEqual([
       ["Term loans", "11,300", "38%"],
@@ -310,11 +306,11 @@ describe("Model page: debt and recovery", () => {
     const rows = rowsOf("Maturities by year");
     expect(rows[0]).toEqual(["2026", "n.a.", "0", "0"]);
     expect(rows[5]).toEqual(["2031 on", "3,200", "4,150", "4,100"]);
-    expect(
-      within(chart).getByText(
-        "Nothing falls due in 2026 on the notes (0). Loan repayments for 2026 were not established (n.a.).",
-      ),
-    ).toBeInTheDocument();
+    // G-8: the chart note is read from its source control.
+    chartNote(
+      chart,
+      "Nothing falls due in 2026 on the notes (0). Loan repayments for 2026 were not established (n.a.).",
+    );
   });
 
   it("draws recovery with n.a. for the receivables facility under the downside case", () => {
@@ -338,11 +334,11 @@ describe("Model page: debt and recovery", () => {
       ["Senior subordinated notes", "62%", "31%"],
       ["Receivables facility", "100%", "n.a."],
     ]);
-    expect(
-      within(chart).getByText(
-        "Recovery on the receivables facility was not worked out for the downside case.",
-      ),
-    ).toBeInTheDocument();
+    // G-8: the chart note is read from its source control.
+    chartNote(
+      chart,
+      "Recovery on the receivables facility was not worked out for the downside case.",
+    );
   });
 });
 

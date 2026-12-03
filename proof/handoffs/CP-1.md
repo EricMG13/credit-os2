@@ -57,13 +57,18 @@ The synthetic issuer shows one observed item.
 
 | Line item | FY2023 | FY2024 | Unit | Basis | Source |
 | --- | --- | --- | --- | --- | --- |
-| Net Cash from Operating Activities | Not supplied: synthetic | Not supplied: synthetic | USD millions | Synthetic. | annual.txt |
+| Net Cash from Operating Activities | 250 | 275 | USD millions | Synthetic. | annual.txt |
 | Net Cash from Investing Activities | Not supplied: synthetic | Not supplied: synthetic | USD millions | Synthetic. | annual.txt |
 | Net Cash from Financing Activities | Not supplied: synthetic | Not supplied: synthetic | USD millions | Synthetic. | annual.txt |
 | Net Cash Change | Not supplied: synthetic | Not supplied: synthetic | USD millions | Synthetic. | annual.txt |
 | Opening Cash | Not supplied: synthetic | Not supplied: synthetic | USD millions | Synthetic. | annual.txt |
 | Closing Cash | Not supplied: synthetic | Not supplied: synthetic | USD millions | Synthetic. | annual.txt |
 | Cash Interest Paid | 125 | 125 | USD millions | Synthetic. | annual.txt |
+| Cash Taxes Paid | 45 | 60 | USD millions | Synthetic. | annual.txt |
+| Change in Working Capital | 20 | (40) | USD millions | Synthetic. | annual.txt |
+| Other Operating Items | (10) | (20) | USD millions | Synthetic. | annual.txt |
+| Capital Expenditures | (80) | (90) | USD millions | Synthetic. | annual.txt |
+| Free Cash Flow | 170 | 185 | USD millions | Synthetic. | annual.txt |
 
 ### T4.6 Balance sheet
 
@@ -177,8 +182,9 @@ The synthetic issuer shows one observed item.
 | EBITDA reported | FY2023 | 400 | US$m | Income statement |
 | EBITDA adjusted | FY2023 | 410 | US$m | Revenue and EBITDA table |
 | EBITDA margin | FY2023 | Not supplied: no EBITDA margin is stated in this module | % | Income statement |
-| capex | FY2023 | Not supplied: no capex is stated in the cash flow statement | US$m | Cash flow statement |
-| FCF | FY2023 | Not supplied: no period-specific FCF is stated | US$m | Cash flow statement |
+| capex | FY2023 | 80 | US$m | Cash flow statement |
+| FCF | FY2023 | 170 | US$m | Cash flow statement |
+| working capital | FY2023 | 20 | US$m | Cash flow statement |
 | total debt | FY2023 | 1500 | US$m | Balance sheet carrying value |
 | net debt | FY2023 | 1200 | US$m | Net debt data |
 | gross leverage | FY2023 | 3.75 | x | Leverage table |
@@ -194,8 +200,9 @@ The synthetic issuer shows one observed item.
 | EBITDA reported | FY2024 | 500 | US$m | Income statement |
 | EBITDA adjusted | FY2024 | Not supplied: adjusted EBITDA is not stated in the results table | US$m | Revenue and EBITDA table |
 | EBITDA margin | FY2024 | Not supplied: no EBITDA margin is stated in this module | % | Income statement |
-| capex | FY2024 | Not supplied: no capex is stated in the cash flow statement | US$m | Cash flow statement |
-| FCF | FY2024 | Not supplied: no period-specific FCF is stated | US$m | Cash flow statement |
+| capex | FY2024 | 90 | US$m | Cash flow statement |
+| FCF | FY2024 | 185 | US$m | Cash flow statement |
+| working capital | FY2024 | -40 | US$m | Cash flow statement |
 | total debt | FY2024 | 1400 | US$m | Balance sheet carrying value |
 | net debt | FY2024 | 1125 | US$m | Net debt data |
 | gross leverage | FY2024 | 2.80 | x | Leverage table |
@@ -207,6 +214,14 @@ The synthetic issuer shows one observed item.
 | fiscal year end | FY2024 | 2024-09-30 | date | Period table |
 | period kind | FY2024 | FY | text | Period table |
 | period end date | FY2024 | 2024-09-30 | date | Period table |
+| enterprise value | FY2024 | Not supplied: no enterprise value or equity value is stated in the synthetic sources | US$m | Not stated |
+| enterprise value basis | FY2024 | Not supplied: no enterprise value or equity value is stated in the synthetic sources | text | Not stated |
+| enterprise value date | FY2024 | Not supplied: no enterprise value or equity value is stated in the synthetic sources | date | Not stated |
+| equity value | FY2024 | Not supplied: no enterprise value or equity value is stated in the synthetic sources | US$m | Not stated |
+| equity value basis | FY2024 | Not supplied: no enterprise value or equity value is stated in the synthetic sources | text | Not stated |
+| share of EV (Senior secured term loan) | FY2024 | Not supplied: no enterprise value or equity value is stated in the synthetic sources | % | Debt stack table |
+| share of EV (Senior notes) | FY2024 | Not supplied: no enterprise value or equity value is stated in the synthetic sources | % | Debt stack table |
+| share of EV (Subordinated notes) | FY2024 | Not supplied: no enterprise value or equity value is stated in the synthetic sources | % | Debt stack table |
 
 ## Calculations
 
