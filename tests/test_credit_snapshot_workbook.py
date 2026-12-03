@@ -2138,12 +2138,13 @@ def test_a_mirrored_row_whose_model_row_states_another_unit_says_so_in_its_label
     assert opened["Snapshot"][plain["Cell"]].value == "Revenue"
 
 
-def test_a_joined_instrument_row_in_the_peers_table_copies_the_worksheets_figi_ratings_and_margin(
+def test_a_joined_instrument_row_in_the_peers_table_copies_the_worksheets_figi_and_margin(
     tmp_path,
 ):
     """RD19, CS-9, CS-R10 (M11): where the RV book's exact join has the revolver, the Peers and
-    relative value row for it shows FIGI, ratings and margin as copied cells traced to the
-    worksheet line; an instrument with no join keeps analyst cells. D3 review M1."""
+    relative value row for it shows FIGI and margin as copied cells traced to the worksheet
+    line (the reader keeps nine worksheet columns, Ratings not among them: that slot stays the
+    analyst's); an instrument with no join keeps analyst cells. D3 review M1."""
     import csv
 
     header = next(csv.reader((cs.FIXTURES / cs.RV_NAME).read_text("utf-8").splitlines()))
@@ -2154,7 +2155,6 @@ def test_a_joined_instrument_row_in_the_peers_table_copies_the_worksheets_figi_r
         "FIGI": "ABCDEFGHIJK1",
         "Loan Type": "B",
         "Ranking": "1L Gtd Sr. Secd",
-        "Ratings": "B1/B+",
         "Size ($Mn)": "150",
         "Margin": "250",
         "Maturity": "30-Jun-29",
@@ -2182,10 +2182,12 @@ def test_a_joined_instrument_row_in_the_peers_table_copies_the_worksheets_figi_r
         ]
         return found, shot["Snapshot"][found["Cell"]].value
 
-    for column, text in (("FIGI", "ABCDEFGHIJK1"), ("Ratings", "B1/B+"), ("Margin", "250")):
+    for column, text in (("FIGI", "ABCDEFGHIJK1"), ("Margin", "250")):
         found, value = cell("Revolving Credit Facility", column)
-        assert found["Kind"] == "copied" and value == text, column
+        assert found["Kind"] == "copied" and str(value).removesuffix(".0") == text, column
         assert (found["Module"], found["Section"], found["Line"]) == (cs.RV_MODULE, "rv.csv", 2)
+    found, value = cell("Revolving Credit Facility", "Ratings")
+    assert found["Kind"] == "analyst"
     found, value = cell("Term Loan B", "FIGI")
     assert found["Kind"] == "analyst" and value == "FIGI"
 

@@ -1359,13 +1359,45 @@ _PEER_SLOTS = ("FIGI", "Ratings", "Margin", "Mid", "1M change", "YTD change", "3
 _PEER_GAPS = ("Net leverage", "EBITDA margin", "Position vs issuer")
 
 
+def _joined_instrument_cells(run: _Run, mk: _Maker) -> list[SnapshotCell]:
+    """The FIGI, ratings and margin of each T4.18 instrument that `_joined_rows` joins to a sheet
+    row with a usable FIGI (CS-9, M11), copied and traced to the worksheet line. A figure the sheet
+    row does not hold (the reader keeps nine worksheet columns, Ratings not among them) or an
+    instrument it does not join has no cell here: the writer draws the analyst's cell. With no
+    readable T4.18 there are no instrument rows to join; the Capital structure block carries that
+    gap."""
+    try:
+        table = run.register("CP-1", "T4.18")
+        labels = _instrument_labels(table, table.index("Instrument"))
+        joined = _joined_rows(run, table, labels)
+    except (ValueError, _Absent):
+        return []
+    cells = []
+    for label, found in joined:
+        if found is None:
+            continue
+        sheet, row = found
+        if "FIGI" not in _present(row):
+            continue  # a Bloomberg ID alone: the Capital structure FIGI is the analyst's too
+        at = _At(RV_MODULE, sheet.section, row.line)
+        held = {**_present(row), **{c: row.cells.get(c, "") for c in ("Ratings", "Margin")}}
+        cells += [
+            mk.copied(at, label, column, held[column])
+            for column in _PEER_SLOTS[:3]
+            if held.get(column, "").strip()
+        ]
+    return cells
+
+
 def _peer_market(run: _Run, mk: _Maker) -> list[SnapshotCell]:
-    """The Peers and relative value cells for each named peer (CS-R10): FIGI, ratings, margin and
-    the four market cells are the analyst's (the RV book has no rule that joins a peer to a
-    row); the three figures the module does not write are `–` gaps (G9). A source that could not be
-    read is the Peers block's gap line."""
+    """The Peers and relative value cells (CS-R10): the issuer's joined instruments' FIGI, ratings
+    and margin copied from the RV worksheet; for each named peer, FIGI, ratings, margin and the
+    four market cells are the analyst's (the RV book has no rule that joins a peer to a row); the
+    three figures the module does not write are `–` gaps (G9). A source that could not be read is
+    the Peers block's gap line."""
     found, _ = _named_peers(run, mk)
     return [
+        *_joined_instrument_cells(run, mk),
         *(
             cell
             for number in range(1, len(found) + 1)
@@ -1373,7 +1405,7 @@ def _peer_market(run: _Run, mk: _Maker) -> list[SnapshotCell]:
                 *(mk.analyst(f"Peer {number}", column) for column in _PEER_SLOTS),
                 *(mk.gap(f"Peer {number}", column, "–") for column in _PEER_GAPS),
             )
-        )
+        ),
     ]
 
 

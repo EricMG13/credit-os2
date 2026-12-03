@@ -970,7 +970,7 @@ class _Builder:
                 continue
             d = _Draft()
             value = d(read)
-            cells.append(self.formula(at, d, f'=IF({value}="","",{value})', "#,##0.0"))
+            cells.append(self.formula(at, d, f'=IF({value}="","",{value})', "#,##0.0;(#,##0.0)"))
         return cells
 
     def _ev_operands(self) -> tuple[dict[str, At], dict[str, At]]:

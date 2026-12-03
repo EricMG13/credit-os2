@@ -374,6 +374,7 @@ _LOOKS = {
     "band_note": _Look(_font(QUIET, italic=True), _fill(None), _rule("medium", BLUE)),
     "tile_head": _Look(_font(QUIET, bold=True), _fill(None), _rule("thin", HAIRLINE)),
     "tile_value": _Look(_font(BLUE_DARK, bold=True, size=14), _fill(None), _BOX),
+    "tile_gap": _Look(_font(GAP_INK, italic=True, size=14), _fill(None), _BOX),
     "tile_note": _Look(_font(QUIET, italic=True), _fill(None), _BOX),
     "strip_name": _Look(_font(QUIET, bold=True), _fill(None), _rule("thin", HAIRLINE)),
     "strip_short": _Look(_font(QUIET), _fill(None), _rule("thin", HAIRLINE)),
@@ -415,6 +416,7 @@ _ALIGNED = {
     "band_note": _styles.Alignment(horizontal="right", vertical="center", wrap_text=True),
     "tile_head": _LEFT,
     "tile_value": _MIDDLE,
+    "tile_gap": _MIDDLE,
     "tile_note": _LEFT,
     "strip_name": _UP,
     "strip_short": _SMALL,
@@ -1233,7 +1235,8 @@ def _tiles(page: _Page, frame: _Frame, blocks: Sequence[snap.Block]) -> int:
         page.put(
             top, col, span, _Put(block.name, name, cell.column, LABEL, cell.column, "tile_head")
         )
-        page.put(top + 1, col, span, replace(_as_put(cell), look="tile_value"))
+        look = "tile_gap" if cell.kind == snap.GAP else "tile_value"
+        page.put(top + 1, col, span, replace(_as_put(cell), look=look))
         line = reading.get(cell.column)
         if line is None:
             page.blank(top + 2, col, span, "tile_note")
@@ -1395,11 +1398,6 @@ def _peers(page: _Page, frame: _Frame, blocks: Sequence[snap.Block]) -> int:
     return end
 
 
-def _chart_place(page: _Page, frame: _Frame, blocks: Sequence[snap.Block]) -> int:
-    """The chart's block (CS-R12): its head and, until the chart is drawn, its one gap line."""
-    return _render(page, frame, blocks[0])
-
-
 _CARDS = {
     HEADER_BLOCK: _profile,
     fx.KEY_FIGURES: _tiles,
@@ -1408,7 +1406,6 @@ _CARDS = {
     BRIDGE: _bridge,
     "Near-term events": _catalysts,
     PEERS_RV: _peers,
-    CHART_BLOCK: _chart_place,
 }
 
 
@@ -1476,17 +1473,23 @@ def _gap_block(name: str, text: str) -> snap.Block:
 def _peers_block(found: Mapping[tuple[str, str], snap.Block]) -> snap.Block:
     """The one Peers and relative value table (CS-R10): the reference index row, a row for each
     of the issuer's instruments, then the peer rows `gather` made. Every slot is the analyst's or a
-    terminal's (the RV book has no rule that joins a row to a figure here)."""
+    terminal's, except the FIGI, ratings and margin of an instrument the RV book's exact join has
+    (RD19: copied and traced to the worksheet)."""
     capital = found.get((SNAPSHOT, CAPITAL))
     names = []
     if capital is not None:
         names = list(dict.fromkeys(c.row for c in capital.cells if c.column == "Instrument"))
     own = ("FIGI", "Ratings", "Margin", "Mid", "1M change", "YTD change", "3Y DM")
     peers = found.get((SNAPSHOT, PEERS_RV))
+    held = {(c.row, c.column): c for c in peers.cells if c.row in names} if peers else {}
     cells = (
         *(_analyst(SNAPSHOT, PEERS_RV, PEER_INDEX_ROW, c) for c in INDEX_SLOTS),
-        *(_analyst(SNAPSHOT, PEERS_RV, name, c) for name in names for c in own),
-        *(peers.cells if peers is not None else ()),
+        *(
+            held.get((name, c)) or _analyst(SNAPSHOT, PEERS_RV, name, c)
+            for name in names
+            for c in own
+        ),
+        *(c for c in (peers.cells if peers else ()) if c.row not in names),
     )
     return snap.Block(SNAPSHOT, PEERS_RV, cells)
 
@@ -4878,7 +4881,7 @@ class _Book:
             ws.append(self._source_row(sheet, address, spec))
         for line in self.snapshot.basis_lines:
             ws.append(self._basis_row(ws.max_row + 1, line))
-        for item in self.bases:
+        for item in (*self.bases, *self._undrawn_bases()):
             ws.append(self._row_basis(ws.max_row + 1, item, "Row basis", item.basis))
         for item in self.writtens:
             column = "Reason" if item.kind == snap.GAP else "As written"
@@ -4892,6 +4895,18 @@ class _Book:
                     cell.data_type = "s"  # exact text: never a formula or an error value
         ws.freeze_panes = "A2"
         ws.auto_filter.ref = ws.dimensions
+
+    def _undrawn_bases(self) -> list[snap.SnapshotCell]:
+        """The saved pro forma figures' basis (RD17): the Snapshot no longer draws `Capital
+        structure totals` (CS-R15) and the Model's cells hold the figures, but a limitation the
+        handoff wrote is never dropped, so its exact text is a Sources row."""
+        return [
+            c
+            for b in self.snapshot.blocks
+            if (b.sheet, b.name) == (SNAPSHOT, "Capital structure totals")
+            for c in b.cells
+            if c.basis
+        ]
 
     def _source_row(self, sheet: str, address: str, spec: _Put) -> list[Any]:
         item = spec.item
