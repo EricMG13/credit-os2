@@ -2,6 +2,7 @@
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { OutputEntry, PublishedRun, Snapshot } from "../publishedReport";
+import type { ReportView } from "../reportView";
 import { EvidenceGaps } from "./EvidenceGaps";
 
 afterEach(cleanup);
@@ -35,7 +36,12 @@ it("each limitation links to the handoff that wrote it", () => {
     record: { steps: [{ module: "CP-1" }, { module: "CP-3" }] },
   } as unknown as PublishedRun;
   render(
-    <EvidenceGaps run={run} entries={entries} snapshot={{ chips: {} } as unknown as Snapshot} />,
+    <EvidenceGaps
+      run={run}
+      entries={entries}
+      view={{ entries } as unknown as ReportView}
+      snapshot={{ chips: {} } as unknown as Snapshot}
+    />,
   );
   const tile = [...document.querySelectorAll("section")].filter((s) => s.querySelector("h4"));
   const groups = tile.map((s) => ({
@@ -45,7 +51,11 @@ it("each limitation links to the handoff that wrote it", () => {
       href: li.querySelector("a")?.getAttribute("href"),
     })),
   }));
-  const thin = groups.flatMap((g) => g.items).find((i) => i.text?.includes("Peer set is thin"));
-  // answer key: the saved output's limitation, if drawn, links to cp1-saved at line 9
-  expect(thin === undefined || /cp1-saved/.test(thin.href ?? "")).toBe(true);
+  const listed = groups.flatMap((g) => g.items);
+  const thin = listed.find((i) => i.text?.includes("Peer set is thin"));
+  // answer key (R7b F1): What's missing lists the run's rows, so the saved output's limitation is
+  // not listed; every listed row links to the handoff that wrote it (the first of two equal ones)
+  expect(thin).toBeUndefined();
+  expect(listed).toHaveLength(1);
+  expect(listed[0]?.href).toMatch(/cp1-used/);
 });
