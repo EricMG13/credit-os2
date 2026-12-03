@@ -45,6 +45,41 @@ describe("an action reply is not dropped for a re-read that started after it", (
     await flush(5000);
     expect(screen.queryByRole("button", { name: /clear binding for kestrel/i })).toBeNull();
   });
+
+  it("draws a re-read that started while an action was pending and returned after it was refused", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const before = status({ bindings: [KESTREL] }, "running");
+    const after = status({ bindings: [] }, "idle");
+    let releasePost: (reply: Reply) => void = () => undefined;
+    let releaseRead: (reply: Reply) => void = () => undefined;
+    let posting = false;
+    let holdRead = false;
+    stubFetch((call) => {
+      if (call.method === "POST")
+        return new Promise<Reply>((resolve) => {
+          releasePost = resolve;
+        });
+      if (posting && holdRead)
+        return new Promise<Reply>((resolve) => {
+          holdRead = false;
+          releaseRead = resolve;
+        });
+      return { body: before };
+    });
+    render(<MarketFileSettings />);
+    await flush();
+    await flush(5000);
+    posting = true;
+    fireEvent.click(screen.getByRole("button", { name: /clear binding for kestrel/i }));
+    holdRead = true;
+    await flush(5000);
+    releasePost({ status: 409, body: { detail: "Refused." } });
+    await flush();
+    releaseRead({ body: after });
+    await flush();
+    expect(screen.queryByRole("button", { name: /clear binding for kestrel/i })).toBeNull();
+  });
 });
 
 describe("one FIGI written on two RV book rows (the two-issuers flag)", () => {
