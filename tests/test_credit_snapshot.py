@@ -1091,6 +1091,21 @@ def test_a_loaded_context_fills_ratings_new_issue_and_quotes_by_kind():
     assert (blank.kind, blank.text, blank.sheet) == ("entered at run start", "", "Inputs")
 
 
+def test_an_entered_tranche_size_without_a_currency_is_kept_and_says_so():
+    """RD8: currency is optional in a context. An entered size with none is drawn as entered with
+    the missing currency stated in the same cell; only a blank size is `not entered at run start`."""
+    base = context()
+    terms = (
+        base.deal_terms[0].model_copy(update={"currency": "", "size_m": "600"}),
+        base.deal_terms[1].model_copy(update={"currency": "EUR", "size_m": ""}),
+    )
+    snapshot = snap.gather(run_of(full(), context=base.model_copy(update={"deal_terms": terms})))
+    kept = one(snapshot, "New issue", terms[0].instrument, "Tranche size, m")
+    assert (kept.kind, kept.text) == ("entered at run start", "600 (currency not entered)")
+    blank = one(snapshot, "New issue", terms[1].instrument, "Tranche size, m")
+    assert (blank.kind, blank.text) == ("gap", "not entered at run start")
+
+
 def test_an_absent_context_gives_analyst_cells_for_ratings_and_hides_the_deal_blocks():
     snapshot = snap.gather(run_of(full(), context=None))
     ratings = where(snapshot, "Corporate ratings")
