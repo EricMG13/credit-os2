@@ -257,7 +257,7 @@ def refuse_structural_tail(tail: str, number: int, name: str) -> None:
         )
 
 
-_CODE_OR_COMMENT = re.compile(r"(`+).+?\1|<!--.*?-->")
+CODE_OR_COMMENT = re.compile(r"(`+).+?\1|<!--.*?-->")
 
 
 def _strip_inline(line: str, number: int, name: str) -> str:
@@ -265,7 +265,7 @@ def _strip_inline(line: str, number: int, name: str) -> str:
     first_tail: str | None = None
     out: list[str] = []
     pos = 0
-    for match in _CODE_OR_COMMENT.finditer(line):
+    for match in CODE_OR_COMMENT.finditer(line):
         if match[0][0] == "`":
             continue
         out.append(line[pos : match.start()])

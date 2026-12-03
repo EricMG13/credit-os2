@@ -47,6 +47,7 @@ from deploy_vii.report_view import (
     pathways,
 )
 from deploy_workflow.handoff_delivery import (
+    FENCE,
     HEADINGS,
     SOURCE_NUMBER,
     DerivedRows,
@@ -187,7 +188,6 @@ class _NoTable(ValueError):
 
 
 CODE_SPAN = re.compile(r"(`+).+?\1")
-FENCE_LINE = re.compile(r"[ \t]*(?:`{3,}|~{3,})")
 HEADING_START = re.compile(r" {0,3}(#{1,6})(?:[ \t]|$)")
 
 
@@ -204,7 +204,7 @@ def _shown(lines: list[str], source: str) -> list[str]:
             continue
         found = HEADING_START.match(line)
         fenced = fenced and not (found and len(found[1]) == 2)
-        toggled = FENCE_LINE.match(line) is not None
+        toggled = FENCE.match(line) is not None
         fenced ^= toggled
         if fenced or toggled:
             shown.append("")

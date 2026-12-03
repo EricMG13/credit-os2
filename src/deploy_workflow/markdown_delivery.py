@@ -53,6 +53,7 @@ from deploy_vii.report_view import (
     pathways,
 )
 from deploy_workflow.handoff_delivery import (
+    CODE_OR_COMMENT,
     FENCE,
     SOURCE_NUMBER,
     DeliveryRequest,
@@ -71,6 +72,11 @@ from deploy_workflow.handoff_delivery import (
     with_receipt,
 )
 
+CHART_TYPED = {
+    "x": ("MULTIPLE", Decimal(1)),
+    "US$m": ("MILLIONS", Decimal(1000000)),
+    "%": ("PERCENT", Decimal(1)),
+}
 CHART_UNITS: dict[str, UnitClass] = {"x": "multiple", "US$m": "amount", "%": "percent"}
 # CP-1's money figures state the issuer's own currency: `US$m` or its code and `m` (`GBPm`).
 MONEY_UNIT = re.compile(r"US\$m|[A-Z]{3}m", re.ASCII)
@@ -94,12 +100,11 @@ STRIP_FIGURES = {
 
 LIST_ITEM = re.compile(r"[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t]")
 # A complete `<!-- ... -->` span on one line; inline code spans are matched first and kept.
-COMMENT_SPAN = re.compile(r"(`+).+?\1|<!--.*?-->")
 
 
 def visible(line: str) -> str:
     """The line without its complete HTML comment spans (inline code is left as written)."""
-    return COMMENT_SPAN.sub(lambda m: m[0] if m[0][0] == "`" else "", line)
+    return CODE_OR_COMMENT.sub(lambda m: m[0] if m[0][0] == "`" else "", line)
 
 
 @dataclass(frozen=True)
@@ -763,12 +768,10 @@ def _numeric_observations(
             amount = source.amount
             missing = source.status != "known"
             if amount is not None or module.module_id == "CP-MODEL":
-                expected = {"x": "MULTIPLE", "US$m": "MILLIONS", "%": "PERCENT"}[
-                    route.chart_unit or ""
-                ]
+                expected, scale = CHART_TYPED[route.chart_unit or ""]
                 if (
                     source.unit != expected
-                    or source.scale != (Decimal(1000000) if expected == "MILLIONS" else Decimal(1))
+                    or source.scale != scale
                     or (expected == "MILLIONS" and source.currency != "USD")
                     or (amount is not None and not amount.is_finite())
                 ):
@@ -802,10 +805,8 @@ def _numeric_observations(
                     label=source.label,
                     amount=amount,
                     status="missing" if missing else "known",
-                    unit={"x": "MULTIPLE", "US$m": "MILLIONS", "%": "PERCENT"}[
-                        route.chart_unit or ""
-                    ],
-                    scale=Decimal(1000000) if route.chart_unit == "US$m" else Decimal(1),
+                    unit=CHART_TYPED[route.chart_unit or ""][0],
+                    scale=CHART_TYPED[route.chart_unit or ""][1],
                     currency=(
                         _currency_of(figure_unit or money or None) if _is_money(route) else "USD"
                     )
