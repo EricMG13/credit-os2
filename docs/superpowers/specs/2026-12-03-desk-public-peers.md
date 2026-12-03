@@ -1,15 +1,44 @@
 # Desk public peers
 
-Spec revision 4, 3 December 2026. Revision 2 records the owner's decisions D-03 to D-08 as
+Spec revision 5, 3 December 2026. Revision 2 records the owner's decisions D-03 to D-08 as
 recommended; revision 3 records the owner's acceptance of C-SEARCH-PRIVATE as drafted; revision 4
-applies the coordinator's rulings on the `/advisor` findings (listed below). Nothing
+applies the coordinator's rulings on the `/advisor` findings (listed below); revision 5 applies
+the coordinator's rulings on the cross-vendor review's findings DP-01 to DP-11 (xloop round 1,
+Codex; listed below). No owner decision was reopened. Nothing
 else changed from revision 1. Written by `mx-architect` (Fable 5.2) from the coordinator's
 brief (`brief-architect-spec-plan.md`, written in an earlier folder,
 `.superpowers/sdd/cpdr-peers-rv-yahoo/`, which is on no branch; this run's briefs are in
 `.superpowers/sdd/desk-peers/`) and two coordinator
 messages of the same day about search. Base: `origin/main` `86ac2e524`. Plan:
-`docs/superpowers/plans/2026-12-03-desk-public-peers.md` (revision 4). No code, test, ruling or
+`docs/superpowers/plans/2026-12-03-desk-public-peers.md` (revision 5). No code, test, ruling or
 record was changed in writing it. The ruling is plan step S0.
+
+What revision 5 changed, by Codex finding (each finding's evidence was read at the cited line at
+the base and held; the coordinator's rulings are in
+`.superpowers/sdd/desk-peers/xloop-r1-dispositions.md`):
+
+- **DP-01.** C2: the file, its origin and its answers are published together, and the approval
+  binds the peers origin; Submit's check is given the issuer. Example 6b is new.
+- **DP-02.** C5: review, launch and resume read the origin with its answers verified, and an
+  approved origin that no longer verifies refuses the launch or resume. Example 7c is new.
+- **DP-03.** C5: Peer benchmark is told not to discover peers, with a file and without one.
+  Example 7 freezes its complete instructions.
+- **DP-04.** C5's match rule: peer, measure, basis, currency and exact period end, compared
+  across declared scales; two candidates are unverified. Example 8 gains three cases.
+- **DP-05.** C5's membership check covers T4.1, T4.3 to T4.5 and T4.8, and a figure stated where
+  the file has a gap or no row disagrees. Example 8 gains two cases.
+- **DP-06.** C7: the built-in search inside the exchange and its hold; D-10 gains the budget
+  boundary. Example 11 gains the adapter-level case.
+- **DP-07.** C7: a flagged query is screened before anything is stored and is kept as a hash
+  everywhere. Example 11's flagged-query bullet names the four places and the resume.
+- **DP-08.** C6: every fallback row cites a retained page and is checked against it, with the
+  filing-date cutoff for an SEC fact. Example 10 gains four cases.
+- **DP-09.** C1: exactly one tab for the issuer, and that tab's own read time and stale mark.
+  Examples 1 and 2 gain one case each.
+- **DP-10.** Changed the plan only (the D-09 path).
+- **DP-11.** C6: without search a non-US peer's missing figure stays a gap; the review's sentence
+  is replaced. Example 10 gains the launch-argument case.
+- **Lows** (the prior-art result, P4 before P5, the keys and owned files) changed the plan only.
 
 What revision 4 changed, by `/advisor` finding (the findings and the coordinator's rulings are in
 `.superpowers/sdd/desk-peers/`):
@@ -134,7 +163,8 @@ Two more would be raised only if a spike fails; the plan names the stop conditio
   owner's call. HTTP 429 is not D-09 (plan S1).
 - **D-10 (only if S2 fails).** The built-in search cannot be shown to the research session alone,
   or the application cannot see its queries and result addresses, or a search is billed and the
-  application cannot see the charge. See C7.
+  application cannot see the charge, or a model request a search causes cannot be covered by the
+  run's hold before it is sent. See C7.
 
 ### Choices applied by the coordinator or this spec (reversible; redirect by ID)
 
@@ -270,8 +300,9 @@ limitations say so.
 ### C1. Peer selection from the RV book
 
 **Contract.** Pure code in `run_start/public_peers.py`. Input: the stored book's rows, the admin's
-alias table and tab mapping, the book's read time and stale mark, the issuer's name, and the as-of
-date. Output: the peer list, the group line, and the rows left out with reasons. No network.
+alias table and tab mapping, each tab's own read time and stale mark, the issuer's name, and the
+as-of date. Output: the peer list, the group line, the chosen tab's read time and stale mark, and
+the rows left out with reasons. No network.
 
 - **The port.** The live application gives the run-start service a callable that returns the
   desk's current stored book (rows, aliases, tab mapping, read time, stale mark) or nothing. The
@@ -282,6 +313,13 @@ date. Output: the peer list, the group line, and the rows left out with reasons.
   unmatched issuer returns the reason in `rv_matching`'s own words (`no RV book row`,
   `matches two issuers`) and no peer list. The panel says to add an alias in Market settings or
   choose another peer source.
+- **One tab.** `rv_matching` widens a match to every row of the Borrower Name across the whole
+  book, so the issuer's rows can sit on more than one tab. The issuer's rows must all be on one
+  tab. When they are on several, no rule selects one: there is no list, and the reason says so
+  in words, naming the tabs (the sentence is an S0 constant).
+- **Read time and stale mark.** A tab can keep rows from an earlier read while the book's read is
+  fresh (`rv_book.merge_last_good`). The preview, the group line and the stored file carry the
+  chosen tab's own `rows_read_at` and its stale mark (`kept`), not the book's read time.
 - **The group (D-04).** The issuer's rows must give exactly one Sub-Group, compared trimmed and
   case-folded. If they give none or more than one, the Sub-Sector is tried on the same rule. If
   that fails too there is no list and the reason is stated.
@@ -330,7 +368,8 @@ date. Output: the peer list, the group line, and the rows left out with reasons.
 
 **Contract.** One analyst action fetches the figures and stores `Public peers <as-of>.md` in the
 draft, with a `written` origin record (provider `Public peers`) and each answer's bytes kept beside
-it, through the existing `submissions.add_file` and `public_sources.record`. The browser sends the
+it, through the existing `submissions.add_file` and the draft's records in `public_sources`, in
+the order "Published together" gives below. The browser sends the
 issuer's name and the as-of date. It never sends a symbol or an address.
 
 - **Host and request.** One pinned host on `finance.yahoo.com` (proposed
@@ -413,8 +452,21 @@ issuer's name and the as-of date. It never sends a symbol or an address.
   the layout: it renders the file from selected peers and read figures, and parses it back. The
   run-start writer, the launcher and the Peer benchmark check all use it. The writer must produce
   the F0 file's bytes from the F0 answers.
+- **Published together.** `public_sources.record` is called after `add_file` today, so a review
+  between the two calls sees the file as an ordinary document. The peers write uses the order
+  `public_sources.carry_records` already uses for a carry: the answers are kept, then the record
+  is written under the records lock, then the file is placed. A record whose file is not yet
+  placed is not held (`public_origin.still_held`), so a review or a seal sees none of the three
+  or all of them. If the file cannot be placed, the record and the answers that call wrote are
+  removed, and the refusal says so.
+- **The approval binds the origin.** The approval digest covers the verified `Public peers`
+  origin record when the draft holds one. A draft that holds none keeps today's digest, which is
+  how its absence is bound. A summary approved before the origin was held, or after it changed,
+  does not match at Submit: "the documents or answers changed after approval; review the summary
+  again". Submit never launches with desk peers the review did not show.
 - **Draft checks at the review** (beside `refuse_written_for_other_as_of`, called from the same
-  place in `_summarise`, and repeated by `kept_for_run` at Submit):
+  place in `_summarise`, and repeated by `kept_for_run` at Submit, which the scheduler gives the
+  validated issuer's name beside the as-of date):
   - the existing refusal when the file was written for another as-of date;
   - the existing refusal when a kept answer is missing;
   - new: a refusal when the file's Issuer line is not the draft's issuer (compared with
@@ -427,7 +479,8 @@ issuer's name and the as-of date. It never sends a symbol or an address.
   gone. A draft carried from an earlier run that held `cp_dr_public` opens on the new default.
 - **Documents step, "Public peers" panel.** Shown when the peer source is `desk_public`.
   - With a desk: the group line, the peer list with symbols, the companies left out with reasons,
-    the book's read time and stale mark, and what Yahoo will see. One action: "Fetch figures and
+    the issuer's tab's read time and stale mark, and what Yahoo will see. One action: "Fetch
+    figures and
     add the file". Afterwards: the file's name, its as-of date, the count of figures and gaps, and
     a way to remove it.
   - Unmatched issuer: `rv_matching`'s reason and the two ways forward.
@@ -440,7 +493,8 @@ issuer's name and the as-of date. It never sends a symbol or an address.
 
 API (names proposed; the contract is what each takes and returns):
 - `GET /api/public-peers/status`: whether a desk is held, and the book's read time and stale mark.
-- `GET /api/public-peers/preview?issuer=<name>&as_of=<date>`: the selection of C1. No network.
+- `GET /api/public-peers/preview?issuer=<name>&as_of=<date>`: the selection of C1, with the
+  chosen tab's read time and stale mark. No network.
 - `POST /api/submissions/<id>/public-peers` with the issuer's name and the as-of date: the fetch
   of C2. Returns the stored name and the counts, or a refusal in words.
 
@@ -465,11 +519,20 @@ API (names proposed; the contract is what each takes and returns):
   `--origins <engine>/public_sources/<run id>.json` when that file exists. The review's
   `prepare` is given the draft's record file the same way. A resume's `prepare` is given the
   record file of the run being resumed, because the record is copied to the new run id only
-  after that `prepare` and its plan-parity check. The launcher reads it with
-  `public_origin.read_file`, keeps the `written` record whose provider is `Public peers` and whose
+  after that `prepare` and its plan-parity check. The launcher keeps the `written` record whose
+  provider is `Public peers` and whose
   name is a pinned source with the same SHA-256, and stores name and hash in the request
   (`HandoffPlan`, so `workflow.json`). A launch without `--origins` has none. The key is the
   origin record, never a file name: the same file uploaded by hand is an ordinary source.
+- **Verified, not only read.** `public_origin.read_file` alone does not check the kept answers
+  and returns nothing for a record file it cannot read. So each of the three paths is also given
+  the folder that holds that record's answers (the draft's for the review, the run's own for a
+  fresh launch, the resumed run's for a resume), and a record counts only when every answer it
+  lists is held there with its recorded bytes (`public_origin.still_held`). At a fresh launch and
+  at a resume the record file passed is the one approved for the run: if it is a link or cannot
+  be read, if its `Public peers` record no longer matches the pinned file, or if an answer is
+  missing or changed, the launch or the resume is refused in words. It does not go on as a run
+  with no peers file.
 - **Instructions.** When the peer source is `desk_public`, Peer benchmark is in the run and the
   launcher holds a peers file, Peer benchmark is told:
   - the file's name and SHA-256;
@@ -481,16 +544,36 @@ API (names proposed; the contract is what each takes and returns):
     with its reason;
   - it names no peer that is not in the file and types no peer figure that is not in the file
     (or, after P7, in the research handoff's located figures);
-  - it blocks the benchmark for want of peers only when the file holds no usable peer.
+  - it blocks the benchmark for want of peers only when the file holds no usable peer;
+  - it does not discover peers: these instructions override the method's Web Scrape Discovery
+    Protocol, which the archived method block still carries and which starts whenever no peer
+    list is given.
+- **No file held.** When the peer source is `desk_public`, Peer benchmark is in the run and the
+  launcher holds no peers file, Peer benchmark is told: there is no peer set; do not discover
+  peers (the same override of the method's discovery protocol); state the gap. Both override
+  texts are S0 constants. Under "I'll name the peers" and "I'll give peer figures" nothing
+  changes.
 - **Check (`method_scripts_cp1c`).** The file's text reaches the check as an extra upstream entry
   under the reserved key `public-peers`, present only when the launcher holds a peers file.
-  - Every peer entity in T4.1 that is not the borrower must be a peer named in the file. One that
-    is not disagrees, naming it.
+  - Every peer entity that is not the borrower, in T4.1 and in each public-peer register the
+    statistics and delivery read (T4.3, T4.4, T4.5 and T4.8), must be a peer named in the file.
+    One that is not disagrees, naming it and the register. T4.9 (precedent M&A) is not a
+    public-peer register and keeps its rules.
   - The file's figures replace TDR.4 and TDR.6 as the outside operands of the existing
-    enterprise-value cross-checks, matched by peer, measure, period end and unit as those checks
-    already match. A figure Peer benchmark states for a peer, measure and period the file also
-    states must equal the file's value after the scale the row states. Otherwise it disagrees,
-    naming both values.
+    enterprise-value cross-checks. A file row matches a stated figure on peer, measure, basis,
+    currency and exact period end. The existing lookup takes the first operand whose period and
+    unit fit, carries no basis and needs equal scales; that is not enough here. Values are
+    compared across the scale each side declares, with `Decimal`, never a float: `1,840.0` in
+    USD millions equals `1840000000` in USD units.
+  - A stated figure with one matching file row must equal it. Otherwise it disagrees, naming
+    both values.
+  - A stated figure that two file rows could match (the row states no basis and the file holds
+    a fiscal-year and a trailing-twelve-months value for that period end) is "unverified",
+    naming both candidates. It is not a pass.
+  - A raw peer figure stated where the file's row is a gap, or where the file has no row for
+    that peer, measure, currency and period end, disagrees, naming the gap or the missing row,
+    unless an accepted fallback row of C6 supplies it. Borrower rows, precedents the analyst
+    entered and derived metrics keep their existing rules.
   - The readers of TDR.4 (peer names) and TDR.5 (definitions) find no table in a new run and add
     nothing. An older run's tables still read.
   - A run with no peers file gets no new outcome.
@@ -511,17 +594,28 @@ API (names proposed; the contract is what each takes and returns):
   enterprise value are not asked for and stay gaps.
 - Research writes one table, TDR.6, with rows for those peers and measures only. A US peer: its
   existing SEC tools. A non-US peer: the company's investor-relations pages, found by search where
-  search is available (C7), else only on hosts named for the case.
+  search is available (C7). Where it is not, that figure stays a gap and Research is told so:
+  Start Run passes no case hosts (`runs.command` passes no `--web-host`) and none is added.
 - **The scope line.** The register scope still lists TDR.6 as not written (C4), so it is never
   required. The fallback instruction says in words that it overrides that line for the rows it
   names. The scope file is not edited again.
-- The existing row check stays as it is: the row cites a retained page, the quote is in the page,
+- The existing row check stays: the row cites a retained page, the quote is in the page,
   and the amount is inside the quote as written. That check already accepts ordinary report text
   (finding 3). Added: a TDR.6 row for a peer or measure that was not asked for is sent back,
   whatever its measure is called.
-- Peer benchmark reads those rows through the existing `_tdr6_operands` reader.
+- **Every fallback row is tied to its page.** Today a row that cites no page is passed without a
+  quote check and its amount can still be read. Added:
+  - a fallback row that cites no retained page is sent back, whether or not it was asked for;
+  - the row's peer, measure, amount, currency, scale and period are checked against the cited
+    quote, or against the cited fact when the page is an SEC company-concept answer. One that
+    differs sends the row back, naming it;
+  - for an SEC company-concept fact, the fact's own filing date must be on or before the as-of
+    date. A fact filed after it is refused even when its period ended earlier.
+- Peer benchmark reads those rows through the existing `_tdr6_operands` reader, and only the rows
+  that check accepted. The same accepted rows are used in live validation, in replay and by
+  Peer benchmark's check.
 - When search is not available, the review says: "Web search is not available in this run.
-  Missing figures for non-US peers are looked up only on the hosts named for this case."
+  Missing figures for non-US peers stay gaps."
 
 ### C7. Search through Copilot's built-in tool (D-SEARCH)
 
@@ -554,12 +648,25 @@ API (names proposed; the contract is what each takes and returns):
   owner. If a search is billed, the events show the charge and the existing hold does not cover
   the price, the build of C7 waits until the ruling freezes the price and an example for the
   hold joins the answer key (plan S2). A change to a pathway's cap is the owner's.
+- **Inside the exchange.** Today the parser reads every `tool.execution_start` as a call the
+  host must answer (`model/copilot.py`, `parse_events`), the adapter needs a waiting handler for
+  each parsed call, and a call that held more than one model request is settled as ended. So a
+  built-in search's start must be read as seen by the host and not answered by it, a custom
+  `fetch_page` in the same turn must still be answered, and every model request in the exchange
+  must be covered by the run's hold before it is sent. S2 records the ordered events that show
+  whether this can be kept (plan S2). If it cannot, the build of C7 stops and D-10 goes to the
+  owner.
 - **What the host must still see (finding 9).** From the session's events, for each built-in
   search: the query and the result addresses. With them:
   - the result addresses are recorded as discovered, so `fetch_page` may fetch them, as today;
   - the query is counted by the depth and bear-case gate, as today;
-  - the query is screened after the fact with `check_outgoing_query`. A match is recorded as an
+  - the query is screened after the fact with `check_outgoing_query`, on the event as it
+    arrives and before anything is stored. A match is recorded as an
     event with the query's hash and no text, and named in the run's gaps. It cannot be blocked.
+  - a flagged query's text is stored nowhere. The depth state keeps its hash and whether it
+    counted for the bear case, which is all the duplicate check and the gate need. The
+    adapter's stored raw reply and the normalized response hold the hash in its place. The same
+    holds after a resume.
   If S2 shows the events do not carry them, the build of C7 stops and D-10 goes to the owner: the
   provenance rule and the depth gate are owner rulings (2026-11-29, items 2 and 4) and cannot be
   kept without them.
@@ -619,6 +726,8 @@ shape check, with its expected values copied from it by hand.
    - Issuer "meridian towers holdings " (other case, trailing space) gives the same list.
    - Issuer "Meridian Towers" (no such name, no alias) gives no list and the reason
      `no RV book row`.
+   - The same book with a second tab, `Media`, holding one more row for Meridian Towers Holdings
+     (Sub-Group "Towers"): no list, and the reason names both tabs.
 2. **Fallback to the Sub-Sector (C1).** Issuer "Juniper Fibre Co".
    - The Sub-Group "Fibre" has one usable public peer, fewer than three.
    - Peers, in order: Fjord Fibre AS (`FJRD.OL`), Alder Tower Corp, Birch Masts plc, Cedar Cell
@@ -627,6 +736,9 @@ shape check, with its expected values copied from it by hand.
      Datacentres Inc (no Bloomberg ticker).
    - Group line: Sub-Sector "Infrastructure", because the Sub-Group "Fibre" has 1 public peer with
      a symbol. Two private companies are counted and not named.
+   - With the book read at 2026-12-01 06:00 UTC and the `Telecoms` tab kept from the read of
+     2026-11-28 06:00 UTC: the preview and the group line give 2026-11-28 06:00 UTC and the
+     stale mark, not the book's time. The peers are the same.
 3. **The cap (C1).** Issuer "Kestrel Mobile". Peers: Operator 01 to Operator 10. Left out:
    Operator 11 and Operator 12, over the cap of 10. No private company is counted.
 4. **Figures and gaps (C2).** Issuer "Meridian Towers Holdings", as-of 2026-12-01, synthetic
@@ -669,26 +781,55 @@ shape check, with its expected values copied from it by hand.
    - changing the issuer to "Juniper Fibre Co" refuses the review, naming the file and both names;
    - removing the file with the peer source still `desk_public` gives the "no peer set" item with
      the new remedy, and no refusal.
+
+   6b. **Review before the origin, Submit after (C2).** A draft holds the example 4 file's bytes
+   and no origin record. The review is taken: the file is an ordinary document and the item is
+   "no peer set". The origin record and its answers are then written. Submit with that approval
+   is refused with "the documents or answers changed after approval; review the summary again",
+   and no run is queued. A new review names the file as written from Yahoo Finance answers, and
+   Submit with its approval is accepted.
 7. **Research and Peer benchmark instructions (C4, C5).** Prepared offline with the example 4
    file and its origin record, peer source `desk_public`, a pathway holding CP-DR and CP-1C.
    - CP-DR's instructions before the method block hold none of "Peer pack:", "Private issuer
      peer discovery" and, if D-08 removes it, "TDR.7". The archived method's own PEER PACK section
      is still sent, unedited. The register scope names TDR.4, TDR.5 and TDR.6 as not written, and
      the handoff check does not require them. Its plan is accepted with no `peer_targets`.
-   - CP-1C's instructions name `Public peers 2026-12-01.md` and its SHA-256.
+   - CP-1C's instructions name `Public peers 2026-12-01.md` and its SHA-256. The complete text
+     sent to CP-1C is frozen: it holds the method block's Web Scrape Discovery Protocol line,
+     unedited, and the override for a held file.
    - The same file with no origin record: CP-1C's instructions name no peers file and the
-     expectations show the "no peer set" item.
+     expectations show the "no peer set" item. The complete text is frozen here too: the same
+     method line and the override for no file ("no peer set", no discovery, state the gap).
    - Peer source `cp_dr_public`: no peer block for either module, and the "no peer set" item.
 
    7b. **Resume (C5).** A resume of the example 4 run prepares with the same CP-1C instruction
    hash and the same peers file name and SHA-256 as the run's first `prepare`, and the plan-parity
    check passes.
+
+   7c. **An approved origin that no longer verifies (C5).** The example 4 run, queued with its
+   record and three answers kept. Each case is tried at a fresh launch and at a resume, and each
+   is refused in words, with no model call and no run started as "no peers file":
+   - one kept answer is removed;
+   - one kept answer's bytes are changed;
+   - the run's record file is made unreadable.
 8. **Peer benchmark check (C5).** A canned CP-1C handoff whose T4.1 lists the four peers and
    whose tables state Alder's revenue as `1,840.0` in USD millions for FY 2025-12-31.
    - The check agrees.
    - With a fifth T4.1 entity "Zephyr Towers", it disagrees, naming "Zephyr Towers".
    - With Alder's revenue stated as `1,850.0`, it disagrees, naming `1,850.0` and `1840000000`.
    - With no peers file in the run, it gives no new outcome.
+   - Scale: the first bullet is the scale case. `1,840.0` in USD millions agrees with the file's
+     `1840000000` in units.
+   - Currency: Alder's revenue stated as `1,840.0` in EUR millions disagrees, naming EUR and the
+     file's USD.
+   - Basis, on a variant of the file that also holds, for Alder, EBITDA on the trailing twelve
+     months to 2025-12-31 of `1120000000` (synthetic) beside the fiscal-year `1104000000`:
+     a row stating `1,120.0` and "TTM" agrees; a row stating `1,120.0` and "FY" disagrees,
+     naming `1104000000`; a row stating `1,120.0` and no basis is unverified, naming both.
+   - Membership: with "Zephyr Towers" in T4.3 only, marked comparable, and T4.1 unchanged, it
+     disagrees, naming "Zephyr Towers" and T4.3.
+   - A figure for a gap: with Elm's EBITDA stated as `500.0` in USD millions for FY 2025-12-31,
+     where the file's row is a gap, it disagrees, naming the gap.
 9. **Credit Snapshot (C5).** A new run's research handoff with no TDR.4 and a CP-1C T4.1 naming
    the four peers: the peer cells are those four names and no cell reads "could not be read". The
    existing fixture `CP-DR.md` (an older run) still gives its TDR.4 names.
@@ -700,6 +841,18 @@ shape check, with its expected values copied from it by hand.
       accepted, and the Peer benchmark reader returns the value.
     - The same row with one digit of the amount changed is sent back.
     - A row for a peer not in the file is sent back.
+    - The accepted row with its citation removed is sent back, and the Peer benchmark reader
+      returns nothing for it.
+    - The accepted row under another peer's id (wrong issuer) is sent back.
+    - The accepted row with its unit changed (thousands for the fact's unit) is sent back.
+    - A row citing a fact in the same answer whose period ended before the as-of date and whose
+      filing date is after it is sent back. F0c picks that fact from the recorded answer by hand
+      and sets the as-of date between the two dates; if the recorded answer holds no such fact,
+      F0c reports BLOCKED and the coordinator records another answer. No fact is made up.
+    - Search not available, through the real launch argument builder (`inbox/runs.py`,
+      `command`): the argv holds no `--web-host`; the review reads "Web search is not available
+      in this run. Missing figures for non-US peers stay gaps."; and Research's instructions say
+      a non-US peer's missing figure is left a gap.
     - If D-07 is ruled the other way (run-start SEC fill), this example is replaced by: the file's
       row for that measure holds the SEC value with Source "SEC EDGAR".
 11. **Search (C7).** With the fake SDK client:
@@ -712,7 +865,13 @@ shape check, with its expected values copied from it by hand.
       `fetch_page` and counts the query for the depth gate; an address that no search returned and
       that is not allowlisted is still refused;
     - a private case's instructions hold the sentence about file names and figures, and a query
-      that matches a file name is recorded as an event with a hash and no text;
+      that matches a file name is recorded as an event with a hash and no text; its text is in
+      none of the stored raw reply, the normalized response, the depth state and the events,
+      before and after a resume, and the duplicate check and the bear-case gate still count it;
+    - with the ordered events S2 recorded for one turn (a built-in search, then a custom
+      `fetch_page`, with `assistant.usage` and the completion boundaries), the adapter answers
+      the `fetch_page` call, treats the search's start as seen and not answered, and every model
+      request in the exchange is covered by a hold before it is sent;
     - the review's search text, for a public and for a private case, is the boundary sentence of
       C7 and does not hold "blocked before any request" about a search;
     - every search tool an instruction names is the built-in one, by the name S2 pins; the
@@ -790,7 +949,8 @@ ruling says its search section is pending S2.
 - Figures are in each peer's reporting currency and in single units. Nothing is converted.
 - Private peers are excluded. An issuer whose group has no public company gets no desk peers.
 - The peer list is only as good as the RV book's grouping, its Public/Private column and its
-  Bloomberg column. A stale book is used as it stands, with its read time and stale mark shown.
+  Bloomberg column. A stale tab is used as it stands, with its own read time and stale mark shown.
+  An issuer whose rows are on more than one tab gets no desk peers.
 - The issuer is found by exact name, Company or admin alias. A new issuer the book spells
   differently needs an alias first.
 - The symbol table covers the listed exchange codes only.
@@ -814,8 +974,10 @@ ruling says its search section is pending S2.
   tool name beside `custom:*`, what that name is, whether the built-in search raises a permission
   request, whether session events carry its query and result addresses, whether the SDK can report
   a session's tools without a model request, whether a built-in search is billed and reported in
-  the session's usage events, and whether the web-search policy applies to SDK sessions. All are
-  S2's to prove. The coordinator's two facts about the adapter were checked in
+  the session's usage events, whether a built-in search's events can sit in one exchange with a
+  custom tool call and how many model requests it causes, and whether the web-search policy
+  applies to SDK sessions. All are S2's to prove. The coordinator's two facts about the adapter
+  were checked in
   the code; the rest were not.
 - The owner's quotes. They reached the drafting agent through the coordinator's brief and
   messages, not from the owner directly.
@@ -824,6 +986,10 @@ ruling says its search section is pending S2.
   row check (example 10 tests it).
 - That nothing re-runs the method checks on an older run's stored handoffs.
 - That `inbox/runs.py` `command` is the only place the launch argv is built.
+- Revision 5: each finding's cited code was read at the base, not run. Not read: whether an
+  existing test pins an approval digest value; how a quote on an investor-relations page can
+  show which company it is about (example 10 tests the SEC fact only); whether a record file
+  removed outright after approval can be told from a run that never had one.
 - Which tests that read the start form's template depend on its `cp_dr_public` value.
 - No search of GitHub for similar code was made: `gh` is absent in this session. `yfinance` is
   known from general knowledge only; it adds packages and uses a cookie and crumb, which this
