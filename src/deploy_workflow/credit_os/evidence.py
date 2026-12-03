@@ -5,7 +5,7 @@ Part of the library's store (`credit_os.store`, which re-exports every name here
 
 import re
 from collections import Counter
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
@@ -305,15 +305,18 @@ def completed_responses(
     run_dir: Path, run_folder: str, issues: list[str]
 ) -> dict[str, tuple[int, str]] | None:
     """For a run whose one completion record is a host session's: each module's accepted write,
-    as (attempt, request folder name) from the path the record names. None for any other run,
-    read as before (other runs' records sit in folders the record does not always name). A record
-    that cannot be read gives an empty map, so nothing is shown from a run whose accepted writes
-    are unknown (a documented fail-closed, with an issue)."""
+    as (attempt, request folder name) from the path the record names, read with either path
+    separator (a record written on Windows holds backslashes). None for any other run, read as
+    before (other runs' records sit in folders the record does not always name). A record that
+    cannot be read gives None as well, with an issue: whether the run is a host session cannot be
+    known, so it is read as before (a documented fail-open, logged in the issues); only a run known
+    to be host-session is narrowed. A named module whose path does not parse is left out and named
+    in the issues."""
     try:
         records = completion_records(run_dir)
     except (ValueError, OSError) as error:
         issues.append(f"{run_folder}: completion record could not be read ({describe(error)})")
-        return {}
+        return None
     if (
         len(records) != 1
         or records[0][1].get("execution") != "host-session"
@@ -322,9 +325,15 @@ def completed_responses(
         return None
     named: dict[str, tuple[int, str]] = {}
     for module, path in records[0][1]["modules"].items():
-        found = RESPONSE_PATH.fullmatch(path) if isinstance(path, str) else None
+        found = (
+            RESPONSE_PATH.fullmatch(PureWindowsPath(path).as_posix())
+            if isinstance(path, str)
+            else None
+        )
         if found and found[1] == module:
             named[module] = (int(found[3]), found[2])
+        else:
+            issues.append(f"{run_folder}: the completion record's path for {module} does not parse")
     return named
 
 

@@ -12,6 +12,7 @@ imports it and re-exports its names; the launcher passes in the checker and the 
 
 import hashlib
 import json
+import logging
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -25,6 +26,8 @@ from deploy_workflow.owners.cpos import (
     with_notes,
 )
 from deploy_workflow.owners.cpos_launch_tables import CASH_BRIDGE_PIN, cash_bridge_flags
+
+log = logging.getLogger(__name__)
 
 __all__ = [
     "ANSWER_NEEDED",
@@ -100,6 +103,14 @@ def _answer_of(request: Path) -> Path:
     return request.with_name(request.name.removesuffix(".request.json") + ".response.md")
 
 
+def _escaped(text: str) -> str:
+    """``text`` with each non-printable character as its ``\\x..``/``\\u....`` escape, so a
+    checker's issue cannot add a line to the request block."""
+    return "".join(
+        c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in text
+    )
+
+
 def host_request(plan: HandoffPlan, directory: Path, manifest: Path, path: Path) -> str:
     """The request block for the retained request at ``path``: the files it names, each with its
     sha256, and the checker's feedback on the attempt before. A source is resolved from the plan;
@@ -134,7 +145,7 @@ def host_request(plan: HandoffPlan, directory: Path, manifest: Path, path: Path)
             f"Answer:   {_answer_of(path)}",
             *source_lines,
             *handoff_lines,
-            *(f"Feedback: {issue}" for issue in request["feedback"]),
+            *(f"Feedback: {_escaped(str(issue))}" for issue in request["feedback"]),
             "Write the answer as UTF-8 Markdown at the Answer path, then run the same command.",
         )
     )
@@ -251,7 +262,20 @@ def run_host(
             return _print_request(plan, manifest, directory)
         return _stopped(with_notes(error), directory)
     print(f"Delivery: {receipt}\nCharged:  none; no provider was called")
-    for line in finished_review(manifest, directory):
+    try:
+        review = finished_review(manifest, directory)
+    except Exception as error:  # documented fail-open, reported below; never swallowed
+        # Mirrors `cpos._retain_cash_bridge` (the S7 T1 interim rule): the review is an aid, so a
+        # fault in it must not fail a delivered run or skip the library refresh. It is logged with
+        # its traceback and named on stderr, and the run goes on without review lines.
+        log.exception("CP-1 cash bridge review failed; no review lines for this delivery")
+        print(
+            f"Notice: the CP-1 cash bridge review could not be computed ({error!r}); "
+            "the delivery is unaffected",
+            file=sys.stderr,
+        )
+        review = ()
+    for line in review:
         print(line)
     if refresh_library is not None:
         refresh_library(directory)

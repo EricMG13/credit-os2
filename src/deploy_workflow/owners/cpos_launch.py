@@ -610,16 +610,16 @@ def _issuer_files(
         parts = path.relative_to(folder).parts
         if any(part.startswith(".") for part in parts) or not path.is_file() or path == context:
             continue
-        if host and not name.isprintable():
-            # A host session reads this name in the request block it is shown: a line break or
-            # control character could forge a line of it.
-            raise LaunchRefused(f"--sources: {name!r} has a character that is not printable")
         # "~$" marks Office's lock file beside a document someone has open.
         if path.suffix.lower() not in SOURCE_SUFFIXES or any(
             p.startswith(("_", "~$")) for p in parts
         ):
             ignored.append(name)
             continue
+        if host and not name.isprintable():
+            # A host session reads this name in the request block it is shown: a line break or
+            # control character could forge a line of it.
+            raise LaunchRefused(f"--sources: {name!r} has a character that is not printable")
         raw = path.read_bytes()
         is_html = path.suffix.lower() in CONVERTED_SUFFIXES
         key = f"{name}.jsonl" if is_html else name
@@ -1830,6 +1830,12 @@ def _target_directory(
     directory = (ROOT / "runs" / run_id if out is None else Path(out)).expanduser().resolve()
     if directory.is_relative_to(folder):
         raise LaunchRefused(f"--out {directory}: must be outside the issuer folder")
+    if config == HOST:
+        # A host session reads these paths in the request block it is shown (`Source:`, `Answer:`):
+        # a line break or control character in either could forge a line of it.
+        for flag, path in (("--out", directory), ("--sources", folder)):
+            if not str(path).isprintable():
+                raise LaunchRefused(f"{flag}: {str(path)!r} has a character that is not printable")
     return context_path, folder, raw_context, settings, directory
 
 
