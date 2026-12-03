@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { FilterChips } from "./FilterChips";
 import { BUCKETS, groupOf, NO_FILTERS, rowsOf, type Filters } from "./model";
@@ -216,7 +216,8 @@ it("S6-C9a: a saved spread range keeps its bounds read-only, described by the RV
   expect(dialog.queryByText("An issuer with no figure is not in a range.")).toBeNull();
   expect(min).toHaveAccessibleDescription(expect.stringContaining(note));
   expect(max).toHaveAccessibleDescription(expect.stringContaining(note));
-  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   fireEvent.click(screen.getByRole("button", { name: "Remove filter 3Y spread" }));
   expect(screen.getByRole("group", { name: "Filters" }).textContent).not.toContain(note);
 });
