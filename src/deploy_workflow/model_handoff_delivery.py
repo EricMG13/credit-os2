@@ -133,7 +133,10 @@ FORMULAS = {
     "cfo_less_capex": "cfo + capex_signed",
     "carrying_debt": "BS long-term debt + current portion + separate securitization",
     "net_carrying_debt": "carrying_debt - cash",
-    "issuer_bridge_check": "issuer ordinary EBITDA + acquisition/integration + stock/deferred compensation + refinancing + other net",
+    "issuer_bridge_check": (
+        "issuer ordinary EBITDA + acquisition/integration + stock/deferred compensation "
+        "+ refinancing + other net"
+    ),
     "operating_vs_issuer_basis": "operating_ebitda - issuer_ordinary_ebitda",
     **{key: f"{num} / {den}" for key, num, den in RATIOS},
 }
@@ -143,7 +146,9 @@ LABELS = {
     "issuer_ordinary_ebitda": "Issuer ordinary EBITDA — retained reported bridge",
     "issuer_as_defined": "Issuer EBITDA As Defined — management measure",
     "issuer_bridge_check": "Sum of issuer ordinary base and its own adjustments",
-    "operating_vs_issuer_basis": "Operating-based less issuer ordinary EBITDA — definition difference",
+    "operating_vs_issuer_basis": (
+        "Operating-based less issuer ordinary EBITDA — definition difference"
+    ),
     "cfo_less_capex": "Reported CFO less gross cash capex — cash proxy only",
     "carrying_debt": "BS carrying borrowing categories plus separate securitization",
     "net_carrying_debt": "Mechanical carrying debt less reported cash — access unverified",
@@ -285,11 +290,13 @@ class _AnnualReader:
             raise ValueError("model_rows: unknown source table")
         for row in self.layout.rows.values():
             if re.search(
-                r"\bper\s+(?:common\s+)?share\b|usd\s*/\s*share|\bmillions?\s+(?:of\s+)?shares\b|\(\s*individual\b",
+                r"\bper\s+(?:common\s+)?share\b|usd\s*/\s*share"
+                r"|\bmillions?\s+(?:of\s+)?shares\b|\(\s*individual\b",
                 row.label.casefold(),
             ):
                 raise ValueError(
-                    "model_quantity_family: selected monetary row has explicit share/per-share units"
+                    "model_quantity_family: selected monetary row has explicit "
+                    "share/per-share units"
                 )
         _, normalization = self.selected("normalization")
         normal = [row[2] for row in normalization if row[2][0] == "T4.3 normalization"]
@@ -297,6 +304,9 @@ class _AnnualReader:
             plain(normal[0][1]).casefold().split()
         ):
             raise ValueError("model_units: this selected layout requires explicit USD millions")
+        self._validate_periods()
+
+    def _validate_periods(self) -> None:
         headers, rows = self.selected("periods")
         balance_headers, _ = self.selected("balance")
         previous_end = None

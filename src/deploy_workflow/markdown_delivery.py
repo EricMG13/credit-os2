@@ -514,7 +514,10 @@ def _yield_observations(
                 decimals=decimals,
                 citations=source.citations,
                 limitation=source.limitation,
-                basis="Conditional model yield copied from Markdown; percentage points / 100 for display, no repricing.",
+                basis=(
+                    "Conditional model yield copied from Markdown; "
+                    "percentage points / 100 for display, no repricing."
+                ),
                 value_class="source",
             )
         )
