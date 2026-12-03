@@ -30,8 +30,9 @@ no workbook code, never `float`, never raises on data):
     window(quarters: Sequence[Quarter], end: date) -> tuple[Quarter, ...] | str
         the four quarters of `quarters` (any order) with the latest end dates not after `end`,
         ascending; the last must end on `end` (else QUARTER_MISSING); fewer than four give
-        QUARTER_MISSING; four whose end dates are not consecutive quarter ends give
-        NOT_CONSECUTIVE. A quarter whose value is None is still returned (see trailing_sum).
+        QUARTER_MISSING; four whose end dates are not consecutive give NOT_CONSECUTIVE
+        (RC20: each end falls 3 calendar months after the previous one, within 7 days; two
+        quarters with one end date give STATED_TWICE). A quarter whose value is None is still returned (see trailing_sum).
     trailing_sum(four: Sequence[Quarter]) -> Decimal | str
         exact sum; QUARTER_MISSING when not four quarters or any value is None; UNITS when the
         units differ; NOT_EXACT when the sum does not fit 38 digits. Never annualises or scales.
@@ -49,7 +50,7 @@ no workbook code, never `float`, never raises on data):
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal as D
 from fractions import Fraction
 
@@ -332,3 +333,120 @@ def test_a_window_with_a_missing_quarter_is_never_a_partial_sum(position, value)
     four = [tr.Quarter(end, v, GBP) for end, v in zip(ENDS[4:], values, strict=True)]
     four[position] = four[position]._replace(value=None)
     assert tr.trailing_sum(four) == tr.QUARTER_MISSING
+
+
+# --- RC20: consecutive means three calendar months apart, within seven days -----------------------
+
+
+def q(end, value):
+    return tr.Quarter(end, D(value), GBP)
+
+
+def total(series, end):
+    """The trailing sum over the window ending `end`, or the reason the window or sum gave."""
+    four = tr.window(series, end)
+    return four if isinstance(four, str) else tr.trailing_sum(four)
+
+
+def test_a_31_january_fiscal_year_is_four_consecutive_quarters():
+    # ends 2024-04-30, 2024-07-31, 2024-10-31, 2025-01-31 (steps of 92, 92 and 92 days)
+    # 10.5 + 11.5 + 12.5 + 13.5 = 48.0
+    series = [
+        q(date(2024, 4, 30), "10.5"),
+        q(date(2024, 7, 31), "11.5"),
+        q(date(2024, 10, 31), "12.5"),
+        q(date(2025, 1, 31), "13.5"),
+    ]
+    assert total(series, date(2025, 1, 31)) == D("48.0")
+
+
+def test_a_31_august_fiscal_year_is_four_consecutive_quarters():
+    # ends 2024-11-30, 2025-02-28 (3 months after Nov 30 clamps to Feb 28), 2025-05-31, 2025-08-31
+    # 20.0 + 21.0 + 22.0 + 23.0 = 86.0
+    series = [
+        q(date(2024, 11, 30), "20.0"),
+        q(date(2025, 2, 28), "21.0"),
+        q(date(2025, 5, 31), "22.0"),
+        q(date(2025, 8, 31), "23.0"),
+    ]
+    assert total(series, date(2025, 8, 31)) == D("86.0")
+
+
+def test_thirteen_week_quarter_ends_as_the_transdigm_handoff_dates_them_are_consecutive():
+    # 2024-03-30, 2024-06-29, 2024-09-28, 2024-12-28: each one day short of three months after
+    # the one before (91 days apart; 2024-03-30 + 3 months = 2024-06-30, and so on)
+    # 100.0 + 110.0 + 120.0 + 130.0 = 460.0
+    series = [
+        q(date(2024, 3, 30), "100.0"),
+        q(date(2024, 6, 29), "110.0"),
+        q(date(2024, 9, 28), "120.0"),
+        q(date(2024, 12, 28), "130.0"),
+    ]
+    assert total(series, date(2024, 12, 28)) == D("460.0")
+
+
+@pytest.mark.parametrize(("days_off", "accepted"), [(-7, True), (7, True), (-8, False), (8, False)])
+def test_a_step_seven_days_off_three_months_is_accepted_and_eight_is_refused(days_off, accepted):
+    # 2025-09-30 + 3 months = 2025-12-30; the last end is that date moved by `days_off`
+    # accepted: 1.0 + 2.0 + 3.0 + 4.0 = 10.0
+    last = date(2025, 12, 30) + timedelta(days=days_off)
+    series = [
+        q(date(2025, 3, 31), "1.0"),
+        q(date(2025, 6, 30), "2.0"),
+        q(date(2025, 9, 30), "3.0"),
+        q(last, "4.0"),
+    ]
+    got = total(series, last)
+    assert got == (D("10.0") if accepted else tr.NOT_CONSECUTIVE)
+
+
+# --- a duplicate end date is stated twice, wherever it falls and in whatever order ----------------
+
+BASE = [
+    q(date(2024, 12, 31), "70.0"),
+    q(date(2025, 3, 31), "74.0"),
+    q(date(2025, 6, 30), "76.0"),
+    q(date(2025, 9, 30), "78.0"),
+    q(date(2025, 12, 31), "80.0"),
+]
+E = date(2025, 12, 31)
+
+
+@pytest.mark.parametrize("position", [4, 3, 2, 1])  # E, E-3m, E-6m, E-9m
+@pytest.mark.parametrize("restated_first", [False, True])
+def test_two_quarters_with_the_same_end_date_are_stated_twice(position, restated_first):
+    restated = BASE[position]._replace(value=BASE[position].value + D("10.0"))
+    series = [restated, *BASE] if restated_first else [*BASE, restated]
+    assert tr.window(series, E) == tr.STATED_TWICE
+
+
+@KEYS
+@given(st.permutations(range(6)), st.sampled_from([1, 2, 3, 4, None]))
+def test_shuffling_the_input_never_changes_the_window(order, duplicate):
+    series = list(BASE)
+    if duplicate is not None:
+        series.append(BASE[duplicate]._replace(value=BASE[duplicate].value + D("10.0")))
+    series = [series[i] for i in order if i < len(series)]
+    want = tr.window(BASE, E) if duplicate is None else tr.STATED_TWICE
+    assert tr.window(series, E) == want
+
+
+# --- lows -----------------------------------------------------------------------------------------
+
+
+def test_magnitude_of_a_forty_digit_value_is_exact():
+    digits = "1234567890123456789012345678901234567890"
+    got = tr.magnitude(D("-" + digits))
+    assert isinstance(got, D) and got.as_tuple().digits == tuple(map(int, digits))
+    assert not got.is_signed()
+
+
+def test_a_ratio_whose_quotient_overflows_is_not_exact_and_never_raises():
+    # 1E+40 / 1E-10 = 1E+50, which needs 57 digits at six decimals
+    assert tr.ratio(D("1E+40"), D("1E-10")) == tr.NOT_EXACT
+
+
+@pytest.mark.parametrize("top", ["-0", "-0.0000001"])
+def test_a_negative_zero_result_is_returned_as_positive_zero(top):
+    got = tr.ratio(D(top), D(5))
+    assert isinstance(got, D) and got == 0 and not got.is_signed()
