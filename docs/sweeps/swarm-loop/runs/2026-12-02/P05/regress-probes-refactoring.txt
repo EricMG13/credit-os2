@@ -1,4 +1,4 @@
-# REGRESS probes on 71ee76db9 (refactoring), 2026-12-02T22:17:29Z
+# REGRESS probes on 3e06bbc30 (refactoring, after R01/R02 under the 1,200-line ruling), 2026-12-03T01:34:07Z
 q1-exec-cp3c-guard-lme-phrases.probe 1
 q1-exec-cp3c-spelled-figure.probe 1
 q1-exec-cp3d-trailing-newline.probe 1
@@ -21,7 +21,7 @@ q2-data-cp4c-cp4head-duplicate-coordinate.probe 1
 q2-data-cp4c-latest-period-not-run-period.probe 1
 q2-data-cp4c-upstream-unit-unchecked.probe 0
 q2-ops-cp3d-upstream-module-id.probe 1
-q2-test-cp3c-compose.probe 0
+q2-test-cp3c-compose.probe 1
 q2-test-cp3c-submission-issues.probe 0
 q2-test-cp3d-compose.probe 0
 q2-test-cp4-semantic-gate.probe 0
@@ -44,6 +44,6 @@ q3-jour-cp4c-decline-period-relabelled.probe 1
 r1-dead-dead-code.probe 1
 r1-dup-rows-reader.probe 1
 r2-bound-private-imports.probe 1
-r2-cx-allocation.probe 1
-r2-cx-fulcrum-totals.probe 1
+r2-cx-allocation.probe 0
+r2-cx-fulcrum-totals.probe 0
 r2-cx-validators.probe 0
