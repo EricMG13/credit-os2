@@ -129,16 +129,8 @@ def _series_issues(
     return issues
 
 
-def book_issues(book: FinancialBook) -> tuple[str, ...]:
-    issues = [
-        *period_issues(book.periods),
-        *statement_issues(book),
-        *audit_explanation_issues(book),
-        *cash_bridge_issues(book),
-        *balance_movement_issues(book),
-        *fx_conversion_issues(book),
-    ]
-    periods = {period.period_id: period for period in book.periods}
+def _dimension_issues(book: FinancialBook) -> list[str]:
+    issues: list[str] = []
     dimensions = book.currency, book.unit, book.accounting_basis, book.entity_perimeter
     for declared_period in book.periods:
         if (
@@ -150,6 +142,11 @@ def book_issues(book: FinancialBook) -> tuple[str, ...]:
             issues.append(
                 f"Mixed units, currency, accounting basis or perimeter: {declared_period.period_id}"
             )
+    return issues
+
+
+def _register_issues(book: FinancialBook, periods: dict[str, FinancialPeriod]) -> list[str]:
+    issues: list[str] = []
     for rows, identity, stable in (
         (book.accounts, "metric_id", ()),
         (book.addbacks, "addback_id", ("addback_label", "classification", "display_priority")),
@@ -173,6 +170,11 @@ def book_issues(book: FinancialBook) -> tuple[str, ...]:
         (book.pro_forma, "adjustment_id", ()),
     ):
         issues.extend(_series_issues(rows, identity, stable, set(periods)))
+    return issues
+
+
+def _account_issues(book: FinancialBook, periods: dict[str, FinancialPeriod]) -> list[str]:
+    issues: list[str] = []
     balance_values: dict[tuple[str, object], set[object]] = defaultdict(set)
     for account in (*book.accounts, *statement_accounts(book)):
         period = periods.get(account.period_id)
@@ -201,6 +203,12 @@ def book_issues(book: FinancialBook) -> tuple[str, ...]:
     for (metric, day), values in balance_values.items():
         if len(values) > 1:
             issues.append(f"Unresolved same-date account balances: {metric} {day}")
+    return issues
+
+
+def _facility_dates(
+    book: FinancialBook, periods: dict[str, FinancialPeriod]
+) -> tuple[dict[str, set[date]], dict[tuple[str, object, str], set[object]]]:
     facility_values: dict[tuple[str, object, str], set[object]] = defaultdict(set)
     issuance: dict[str, set[date]] = defaultdict(set)
     for facility_row in book.facilities:
@@ -213,6 +221,12 @@ def book_issues(book: FinancialBook) -> tuple[str, ...]:
             value = getattr(facility_row, field).amount
             if value is not None and period.end_date:
                 facility_values[facility_row.facility_id, period.end_date, field].add(value)
+    return issuance, facility_values
+
+
+def _facility_issues(book: FinancialBook, periods: dict[str, FinancialPeriod]) -> list[str]:
+    issues: list[str] = []
+    issuance, facility_values = _facility_dates(book, periods)
     for facility_id, dates in issuance.items():
         if len(dates) > 1:
             issues.append(f"Conflicting facility issuance dates: {facility_id}")
@@ -231,6 +245,11 @@ def book_issues(book: FinancialBook) -> tuple[str, ...]:
     for (facility, day, field), values in facility_values.items():
         if len(values) > 1:
             issues.append(f"Unresolved same-date facility balances: {facility} {day} {field}")
+    return issues
+
+
+def _segment_issues(book: FinancialBook) -> list[str]:
+    issues: list[str] = []
     segments = {row.segment_id for row in book.segments}
     allocated = [
         segment for slot in book.segment_allocation for segment in slot.component_segment_ids
@@ -251,6 +270,11 @@ def book_issues(book: FinancialBook) -> tuple[str, ...]:
             corporate[segment.period_id] += 1
     if any(count > 1 for count in corporate.values()):
         issues.append("At most one corporate/elimination segment per period")
+    return issues
+
+
+def _pro_forma_issues(book: FinancialBook, periods: dict[str, FinancialPeriod]) -> list[str]:
+    issues: list[str] = []
     events: dict[tuple[str, str], list[str]] = defaultdict(list)
     facilities = {row.facility_id for row in book.facilities}
     for adjustment in book.pro_forma:
@@ -284,7 +308,25 @@ def book_issues(book: FinancialBook) -> tuple[str, ...]:
             )
         ):
             issues.append(f"Double-counted pro forma event: {event} {period_id}")
-    return tuple(issues)
+    return issues
+
+
+def book_issues(book: FinancialBook) -> tuple[str, ...]:
+    periods = {period.period_id: period for period in book.periods}
+    return (
+        *period_issues(book.periods),
+        *statement_issues(book),
+        *audit_explanation_issues(book),
+        *cash_bridge_issues(book),
+        *balance_movement_issues(book),
+        *fx_conversion_issues(book),
+        *_dimension_issues(book),
+        *_register_issues(book, periods),
+        *_account_issues(book, periods),
+        *_facility_issues(book, periods),
+        *_segment_issues(book),
+        *_pro_forma_issues(book, periods),
+    )
 
 
 def validate_financial_review(pack: PreparedPack, review: FinancialReview) -> tuple[str, ...]:
