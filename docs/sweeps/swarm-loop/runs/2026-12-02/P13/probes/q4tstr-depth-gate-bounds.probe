@@ -1,0 +1,82 @@
+"""P13 q4tstr (quality, lens Test strength): plan.DepthTracker gaps coverage and plan peer-target cap are not guarded by any test
+
+DepthTracker.check_handoff counts ## Gaps as coverage of a planned question only when a search was run (src/deploy_workflow/research/plan.py:549, P3), and ResearchPlan caps peer_targets at 10 (:205, P16). Both mutations pass every test. Oracle: docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md#WM-4 and #PR 1b.
+
+Method: copy the repository to a temp directory (never the real tree), apply EVERY mutation below
+to the copy's src/deploy_workflow/research/, run the section's own and importer tests plus every
+tests/*.py whose text matches cpdr|cp1c|peer|brief|cutoff|research|webfetch|weblookup|web_lookup
+(minus test_react_frontend.py and test_http_base.py, the latter failing on this container's
+IPv6 before any mutation) against the copy, and report SURVIVED when the whole set still passes.
+The mutations are applied together, so one surviving run means each of them survives alone.
+Exit 1 while the mutants survive (no test guards the behaviour); exit 0 once a test kills the
+combined mutant. Offline: no network, no credentials; the tests use their own fakes.
+Takes about 12 minutes (the full set must pass for a mutant to survive).
+"""
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path.cwd()
+MOD = "src/deploy_workflow/research"
+FEATURES = "F15, F16"
+MUTANTS = [
+    [
+        "plan.py",
+        "P3 gaps always count",
+        "gaps_target = gaps_text if self.search_queries else \"\"",
+        "gaps_target = gaps_text"
+    ],
+    [
+        "plan.py",
+        "P16 peer targets cap 10->50",
+        "max_length=10)",
+        "max_length=50)"
+    ]
+]  # (file, label, old text, new text)
+KEYWORDS = re.compile(r"cpdr|cp1c|peer|brief|cutoff|research|webfetch|weblookup|web_lookup", re.I)
+SKIP = {"test_react_frontend.py", "test_http_base.py"}
+# Two tests of the update-library staging that fail on the unmodified tree in this container (root).
+DESELECT = [
+    "tests/test_update_library.py::test_remove_folder_handles_symlinks_files_and_propagates_errors",
+    "tests/test_update_library.py::test_update_library_preserves_prior_refusal_when_staging_cleanup_fails",
+]
+
+tests = sorted(
+    p.relative_to(ROOT).as_posix() for p in ROOT.glob("tests/test_*.py")
+    if p.name not in SKIP and KEYWORDS.search(p.read_text(encoding="utf-8", errors="ignore"))
+)
+work = Path(tempfile.mkdtemp(prefix="q4tstr-"))
+try:
+    ignore = shutil.ignore_patterns("__pycache__", ".venv", "node_modules", ".hypothesis")
+    shutil.copytree(ROOT, work / "repo", ignore=ignore, symlinks=True)
+    copy = work / "repo"
+    if (ROOT / "web" / "node_modules").exists():
+        (copy / "web" / "node_modules").symlink_to(ROOT / "web" / "node_modules")
+    for name, label, old, new in MUTANTS:
+        path = copy / MOD / name
+        text = path.read_text(encoding="utf-8")
+        if text.count(old) != 1:
+            print(f"{label}: mutation target found {text.count(old)} times in {name}; probe is stale")
+            sys.exit(2)
+        path.write_text(text.replace(old, new), encoding="utf-8")
+    import os
+    env = dict(os.environ, PYTHONPATH=str(copy / "src"))
+    cmd = [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "-m",
+           "not live and not browser and not slow"]
+    for d in DESELECT:
+        cmd += ["--deselect", d]
+    run = subprocess.run(cmd + tests, cwd=copy, env=env, capture_output=True, text=True)
+    tail = [ln for ln in run.stdout.splitlines() if ln.strip()][-3:]
+finally:
+    shutil.rmtree(work, ignore_errors=True)
+survived = run.returncode == 0
+for name, label, old, new in MUTANTS:
+    print(f"  {label}: {old.strip()[:70]!r} -> {new.strip()[:70]!r}")
+print("\n".join(tail))
+print(f"features {FEATURES}; {len(tests)} test files, {len(MUTANTS)} mutations applied together")
+print(f"expected: a test fails (mutants killed); actual: pytest exit {run.returncode} -> "
+      + ("SURVIVED (all tests pass)" if survived else "killed"))
+sys.exit(1 if survived else 0)

@@ -69,7 +69,7 @@ DESELECT = [
 ]
 
 tests = sorted(
-    p.as_posix() for p in ROOT.glob("tests/test_*.py")
+    p.relative_to(ROOT).as_posix() for p in ROOT.glob("tests/test_*.py")
     if p.name not in SKIP and KEYWORDS.search(p.read_text(encoding="utf-8", errors="ignore"))
 )
 work = Path(tempfile.mkdtemp(prefix="q4tstr-"))
