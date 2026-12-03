@@ -3241,6 +3241,11 @@ class _ModelSheet:
         twin = self.legacy.by_name.get((cell.row, label))
         if twin is None:
             return None
+        repeat = self._balance_sheet_repeat(twin[1], label)
+        if repeat is not None:
+            return fx.At(
+                MODEL, "Balance sheet", repeat, self.columns["Balance sheet", repeat, label]
+            )
         section, name = self.homes.get(twin[0], (pm.AS_REPORTED, twin[1].row))
         found = self.grid.get((section, name, label))
         if found is None or not self._same_text(found, twin[1]):
@@ -3249,6 +3254,24 @@ class _ModelSheet:
         if found is None or not self._same_text(found, twin[1]):
             return None
         return fx.At(MODEL, section, name, self.columns[section, name, label])
+
+    def _balance_sheet_repeat(self, twin: snap.SnapshotCell, label: str) -> str | None:
+        """The Balance sheet row a Net debt table cell repeats and the Model shows only there
+        (13.3 item 20, RC39): the row name, or None."""
+        if twin.section != "Net debt data":
+            return None
+        target = _NET_DEBT_REPEATS.get(_fold_name(twin.row))
+        found = self.grid.get(("Balance sheet", target, label)) if target else None
+        if (
+            target is None
+            or found is None
+            or (pm.AS_REPORTED, twin.row, label) in self.grid
+            or found.kind != snap.COPIED
+            or (value := _decimal(twin.text)) is None
+            or _decimal(found.text) != value
+        ):
+            return None
+        return target
 
     @staticmethod
     def _same_text(found: snap.SnapshotCell, twin: snap.SnapshotCell) -> bool:
@@ -3299,11 +3322,63 @@ def _with_unplaced(
     return (*rest, snap.Block(MODEL, pm.AS_REPORTED, joined))
 
 
+# 13.3 item 20, RC39: the Net debt table repeats the Balance sheet's total debt and cash; the
+# repeat is not a second figure, so the Model shows it once, on the Balance sheet.
+_NET_DEBT_REPEATS = {"gross debt": "Total debt", "cash": "Cash"}
+
+
+def _decimal(text: str) -> Decimal | None:
+    """The cell's figure as a Decimal, or None when it is not a plain figure (never zero)."""
+    return Decimal(text.replace(",", "")) if snap.figure(text) is not None else None
+
+
+def _row_unit(index: _Legacy, origin: _Origin) -> snap.SnapshotCell | None:
+    """The unit cell the reader gave a row, when it states one."""
+    return next(
+        (c for c in index.cells.get(origin, []) if c.column == "Unit" and _is_unit(c)), None
+    )
+
+
+def _balance_sheet_repeat(
+    index: _Legacy, blocks: Sequence[snap.Block], cell: snap.SnapshotCell, label: str
+) -> snap.SnapshotCell | None:
+    """The Balance sheet cell a Net debt table's Gross debt or Cash repeats (13.3 item 20, RC39):
+    the same period, a copied figure equal as a Decimal, and no clash of units (a missing unit is
+    not a clash). None when the figures differ, so the table's own figure stays in As reported."""
+    if cell.section != "Net debt data" or cell.kind != snap.COPIED:
+        return None
+    target = _NET_DEBT_REPEATS.get(_fold_name(cell.row))
+    value = _decimal(cell.text)
+    if target is None or value is None:
+        return None
+    for block in blocks:
+        if block.name != "Balance sheet":
+            continue
+        for found in block.cells:
+            if (
+                found.row != target
+                or found.column != label
+                or found.kind != snap.COPIED
+                or _decimal(found.text) != value
+            ):
+                continue
+            mine = _row_unit(index, (FINANCIALS, cell.row))
+            twin = _twin(index, found)
+            theirs = _row_unit(index, twin[0]) if twin else None
+            if mine and theirs and _unit_key(mine.text) != _unit_key(theirs.text):
+                return None
+            return found
+    return None
+
+
 def _is_placed(
     index: _Legacy, blocks: Sequence[snap.Block], cell: snap.SnapshotCell, label: str
 ) -> bool:
     """Whether a projected cell of the same period reads this reader's cell: from the same handoff
-    line, or (for a cell stating no figure) any projected cell of its row name."""
+    line, or (for a cell stating no figure) any projected cell of its row name, or the Balance
+    sheet cell a Net debt table repeats."""
+    if _balance_sheet_repeat(index, blocks, cell, label) is not None:
+        return True
     for block in blocks:
         for found in block.cells:
             if found.column != label:
