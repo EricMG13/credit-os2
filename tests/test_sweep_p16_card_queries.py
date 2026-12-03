@@ -165,3 +165,26 @@ def test_cards_beyond_the_first_chunk_keep_topics_and_other_sources(tmp_path: pa
     assert found[516].title == "Story 515 bond"
     assert found[516].topics == ("Rates",) and found[516].other_sources == 3
     assert found[520].topics == ("Credit", "Rates") and found[520].other_sources == 0
+
+
+def test_the_id_list_reads_agree_for_many_missing_and_no_ids(tmp_path: pathlib.Path) -> None:
+    db = _seed(tmp_path / "idlist", 10)  # story n has id n + 1
+    # an empty list reads nothing
+    assert feedview._topic_names_many(db, [], "Mara L") == {}
+    assert feedview.other_sources_many(db, []) == {}
+    assert feedview.cards(db, "Mara L", []) == {}
+    # ids that do not exist: no topics, no other sources, no card
+    missing = [900_000 + n for n in range(3)]
+    assert feedview._topic_names_many(db, missing, "Mara L") == {n: () for n in missing}
+    assert feedview.other_sources_many(db, missing) == {}
+    assert feedview.cards(db, "Mara L", missing) == {}
+    # more than 500 ids, mostly missing: the real stories keep their rows
+    ids = list(range(1, 11)) + [900_000 + n for n in range(600)]
+    names = feedview._topic_names_many(db, ids, "Mara L")
+    assert len(names) == 610
+    assert names[1] == ("Credit", "Rates") and names[2] == ("Rates",)
+    assert names[900_000] == ()
+    others = feedview.other_sources_many(db, ids)
+    assert others[1] == ((2, "Wire Service"), (3, "Edgar Filings"), (4, "Daily Market"))
+    assert 2 not in others
+    assert not any(n >= 900_000 for n in others)

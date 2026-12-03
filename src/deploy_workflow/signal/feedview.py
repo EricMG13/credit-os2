@@ -215,22 +215,24 @@ def _fold_topics(rows: list[sqlite3.Row]) -> tuple[str, ...]:
     return tuple(name for _, _, name in ordered)
 
 
+def _json_ids(ids: list[int]) -> str:
+    """The ids as one JSON array text, bound as a single parameter for `json_each`."""
+    return "[" + ",".join(str(int(n)) for n in ids) + "]"
+
+
 def _topic_names_many(
     db: sqlite3.Connection, story_ids: list[int], user_name: str
 ) -> dict[int, tuple[str, ...]]:
-    """`_fold_topics` of each story's topics, read in one query per chunk of ids."""
+    """`_fold_topics` of each story's topics, read in one query (the ids bound as one JSON list)."""
     rows_of: dict[int, list[sqlite3.Row]] = {n: [] for n in story_ids}
-    for start in range(0, len(story_ids), _CHUNK):
-        part = story_ids[start : start + _CHUNK]
-        marks = ", ".join("?" * len(part))
-        for row in db.execute(
-            "SELECT ts.story_id, t.id, t.name, f.user_name IS NOT NULL AS followed"
-            " FROM topic_stories ts JOIN topics t ON t.id = ts.topic_id"
-            " LEFT JOIN topic_follows f ON f.topic_id = t.id AND f.user_name = ?"
-            f" WHERE ts.story_id IN ({marks}) ORDER BY t.id",
-            [user_name, *part],
-        ):
-            rows_of[int(row["story_id"])].append(row)
+    for row in db.execute(
+        "SELECT ts.story_id, t.id, t.name, f.user_name IS NOT NULL AS followed"
+        " FROM topic_stories ts JOIN topics t ON t.id = ts.topic_id"
+        " LEFT JOIN topic_follows f ON f.topic_id = t.id AND f.user_name = ?"
+        " WHERE ts.story_id IN (SELECT value FROM json_each(?)) ORDER BY t.id",
+        [user_name, _json_ids(story_ids)],
+    ):
+        rows_of[int(row["story_id"])].append(row)
     return {n: _fold_topics(rows) for n, rows in rows_of.items()}
 
 
@@ -524,21 +526,19 @@ def other_sources_many(
 ) -> dict[int, tuple[tuple[int, str], ...]]:
     """The other sources each story (of `story_ids`) was folded from, as (id, name), in the order
     they were first seen; only sources of the kinds `reading` delivers (format 1 names no filing
-    or market source). A story with none is absent. One query per chunk of ids."""
+    or market source). A story with none is absent. One query, the ids bound as one JSON list."""
     kept = kind_condition(reading.kinds, "d.duplicate_source_id")
     found: dict[int, list[tuple[int, str]]] = {}
-    for start in range(0, len(story_ids), _CHUNK):
-        part = story_ids[start : start + _CHUNK]
-        marks = ", ".join("?" * len(part))
-        for row in db.execute(
-            "SELECT d.story_id, src.id, src.name FROM story_duplicates d"
-            " JOIN sources src ON src.id = d.duplicate_source_id"
-            f" WHERE d.story_id IN ({marks}){'' if kept is None else ' AND ' + kept}"
-            " GROUP BY d.story_id, d.duplicate_source_id"
-            " ORDER BY d.story_id, MIN(d.seen_at), d.duplicate_source_id",
-            part,
-        ):
-            found.setdefault(int(row["story_id"]), []).append((int(row["id"]), str(row["name"])))
+    for row in db.execute(
+        "SELECT d.story_id, src.id, src.name FROM story_duplicates d"
+        " JOIN sources src ON src.id = d.duplicate_source_id"
+        " WHERE d.story_id IN (SELECT value FROM json_each(?))"
+        f"{'' if kept is None else ' AND ' + kept}"
+        " GROUP BY d.story_id, d.duplicate_source_id"
+        " ORDER BY d.story_id, MIN(d.seen_at), d.duplicate_source_id",
+        (_json_ids(story_ids),),
+    ):
+        found.setdefault(int(row["story_id"]), []).append((int(row["id"]), str(row["name"])))
     return {n: tuple(rows) for n, rows in found.items()}
 
 
