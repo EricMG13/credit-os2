@@ -420,7 +420,12 @@ describe("K4-11: a group nobody matches is a page-level state", () => {
 });
 
 describe("K4-12: the words", () => {
-  it("draws no never-drawn word and no temperature word, at rest and with each card expanded and Detailed", async () => {
+  it.each([
+    ["at rest", null],
+    [SCATTER, SCATTER],
+    [QUARTILES, QUARTILES],
+    [TREND, TREND],
+  ] as const)("draws no never-drawn word and no temperature word, %s", async (_state, title) => {
     window.history.replaceState(null, "", "/coverage?issuer=p3");
     await page();
     const words = () => {
@@ -428,7 +433,7 @@ describe("K4-12: the words", () => {
       expect(document.body.textContent).not.toMatch(TEMPERATURE_WORD);
     };
     words();
-    for (const title of [SCATTER, QUARTILES, TREND]) {
+    if (title !== null) {
       press(`Expand ${title}`);
       fireEvent.click(radio(`${title} depth`, "Detailed"));
       words();
