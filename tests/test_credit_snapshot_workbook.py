@@ -1327,6 +1327,12 @@ def test_only_financials_uses_the_bracket_format(book):
         brackets = (
             row["Block"] == "Financials"
             or (row["Sheet"], row["Block"]) == ("Snapshot", "EBITDA bridge")
+            # RD20: the two formula rows bracket their negatives (Styling, negatives by format)
+            or (row["Sheet"], row["Block"], row["Row"])
+            in {
+                ("Snapshot", "Capital structure", "Equity (implied)"),
+                ("Snapshot", "Capital structure", "Enterprise value"),
+            }
             or (row["Sheet"] == "Model" and row["Block"] in BRACKETED_MODEL_BLOCKS)
         )
         if row["Sheet"] in READER_SHEETS and not brackets:
