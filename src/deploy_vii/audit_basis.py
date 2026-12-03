@@ -6,11 +6,36 @@ It is not an override for source identities, cash differences or missing inputs.
 
 from decimal import Decimal
 from itertools import pairwise
+from typing import Protocol, Self
 
-from deploy_vii.financial_contracts import AuditBasisExplanation, FinancialBook
+from deploy_vii.financial_contracts import AuditBasisExplanation, FinancialBook, Located
 from deploy_vii.model.dates import fiscal_year_number
 from deploy_vii.model.history import FLOW_METRICS
 from deploy_vii.statement_validation import effective_accounts
+
+BASIS_DIFFERENCE_PREFIX = "Audited FY / unaudited quarter basis difference: "
+
+
+class _Checked(Protocol):
+    context_citations: Located
+
+    def model_copy(self, *, update: dict[str, object]) -> Self: ...
+
+
+def with_basis_warning[C: _Checked](check: C, explanation: AuditBasisExplanation | None) -> C:
+    """Rewrite a numeric FY-versus-quarters check as a WARN carrying its audit explanation."""
+    if explanation is None:
+        return check
+    return check.model_copy(
+        update={
+            "status": "WARN",
+            "explanation": BASIS_DIFFERENCE_PREFIX + explanation.explanation,
+            "audit_basis_explanation": explanation,
+            "context_citations": tuple(
+                dict.fromkeys((*check.context_citations, *explanation.citations))
+            ),
+        }
+    )
 
 
 def audit_explanation_issues(book: FinancialBook) -> tuple[str, ...]:

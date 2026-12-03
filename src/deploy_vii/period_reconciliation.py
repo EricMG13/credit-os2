@@ -8,9 +8,10 @@ from decimal import Decimal, localcontext
 from itertools import pairwise
 from typing import Literal
 
-from deploy_vii.audit_basis import annual_warning
+from deploy_vii.audit_basis import annual_warning, with_basis_warning
 from deploy_vii.contracts import Citation, Contract, Identifier, Text
 from deploy_vii.financial_contracts import (
+    DEBT_ADJUSTMENT,
     AuditBasisExplanation,
     CashMovementBridge,
     FinancialBook,
@@ -37,6 +38,7 @@ from deploy_vii.financial_reconciliation import (
     _statement_check,
     cash_scope,
 )
+from deploy_vii.financial_validation import find_book
 from deploy_vii.model._cells import CONTEXT, half_unit
 from deploy_vii.model.dates import fiscal_year_number
 from deploy_vii.model.history import FLOW_METRICS, SPARSE_ACCOUNTS
@@ -403,7 +405,7 @@ def _bridges(
         for fid, row in facilities.items()
         if fid not in other_scenarios
         and (
-            row.facility_type == "DEBT ADJUSTMENT"
+            row.facility_type == DEBT_ADJUSTMENT
             or row.lease_classification not in {"FINANCE_LEASE", "OPERATING_LEASE"}
         )
     )
@@ -549,19 +551,7 @@ def _years(
                 check.difference if check.independent else None,
                 check.tolerance,
             )
-            if explanation is not None:
-                check = check.model_copy(
-                    update={
-                        "status": "WARN",
-                        "explanation": "Audited FY / unaudited quarter basis difference: "
-                        + explanation.explanation,
-                        "audit_basis_explanation": explanation,
-                        "context_citations": tuple(
-                            dict.fromkeys((*check.context_citations, *explanation.citations))
-                        ),
-                    }
-                )
-            checks.append(check)
+            checks.append(with_basis_warning(check, explanation))
     return tuple(checks)
 
 
@@ -594,8 +584,7 @@ def reconcile_periods(
     """The period reconciliation of one book. `historical` is the book's `historical_report`,
     when the caller already built it from this pack and review."""
     historical = historical or historical_report(pack, review, book_id)
-    review = FinancialReview.model_validate_json(review.model_dump_json())
-    book = next(b for b in review.books if b.book_id == book_id)
+    review, book = find_book(review, book_id)
     rows = {(v.construction_id, v.series_key): v for v in historical.values}
     checks = tuple(
         check

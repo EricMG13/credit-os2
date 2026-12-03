@@ -50,8 +50,8 @@ from deploy_vii.execution import (
     StepValidation,
     clipped,
     inherited_limitations,
-    text_sha256,
 )
+from deploy_vii.financial_contracts import STATEMENT_UNIT_FACTORS
 from deploy_vii.live.schema import exact_json, json_object, normalise
 from deploy_vii.live.submission import Submitted
 from deploy_vii.preparation import PreparedPack
@@ -63,7 +63,9 @@ from deploy_vii.report_view import fact_spelling, status_display
 from deploy_workflow.context import ContextRefused, RunContext, context_facts
 from deploy_workflow.context_periods import quarters_ending_at, resolve
 from deploy_workflow.owners.blank import is_blank, one_per_page
-from deploy_workflow.owners.cp1a import probe_one_step
+from deploy_workflow.owners.cp0_attachments import CONTEXT_REFUSED
+from deploy_workflow.owners.cp1a import OneStep, probe_one_step
+from deploy_workflow.owners.cp2a import settle_one_step, settled_module
 from deploy_workflow.owners.period_basis import (
     DEFAULT_CURRENCY,
     CurrencyBasis,
@@ -96,7 +98,7 @@ PROHIBITED = ("recommend", "recovery", "covenant")  # CP-1A's prohibited conclus
 BAD_PAYLOAD = "(root): not a JSON object within the payload bounds"
 INSUFFICIENT = "Insufficient Information"
 OVERALL = "overall"  # the gap target that is not a topic
-_MILLION = Decimal(1000000)
+_MILLION = STATEMENT_UNIT_FACTORS["MILLIONS"]
 _DIGIT = re.compile(r"\d")
 
 
@@ -357,9 +359,7 @@ def context_quarters(current_period: str, facts: Iterable[Fact]) -> tuple[Quarte
     return tuple(quarters)
 
 
-def bind_operands(
-    facts: Iterable[Fact], quarters: tuple[Quarter, ...] = QUARTERS
-) -> dict[str, Fact]:
+def bind_operands(facts: Iterable[Fact], quarters: tuple[Quarter, ...]) -> dict[str, Fact]:
     """The 28 T4.10 operands by label; zero or several matches refuse (never zero, never first)."""
     labels = tuple(f"{q.column} · {t.cp1_metric}" for t in TOPICS for q in quarters)
     found: dict[str, list[Fact]] = {}
@@ -616,7 +616,6 @@ class Cell:
 
     fact: Fact
     derives_from: tuple[str, ...] = ()
-    copied_from_cp1: str | None = None
 
 
 @dataclass(frozen=True)
@@ -648,7 +647,6 @@ class ScreenResult:
     from_period: str
     to_period: str
     topics: tuple[TopicResult, ...]  # register order
-    required_assessments: tuple[str, ...]
     counts: Mapping[str, int]
     cells: tuple[Cell, ...]
     tables: tuple[TableRecord, ...]
@@ -673,7 +671,11 @@ class _Cells:
     """Collects the cells of one table row, in column order."""
 
     def __init__(
-        self, table: str, row: str, cp1: Mapping[str, Fact], currency: str = "USD"
+        self,
+        table: str,
+        row: str,
+        cp1: Mapping[str, Fact],
+        currency: str = DEFAULT_CURRENCY.currency,
     ) -> None:
         self.table, self.row_id, self.cp1, self.cells = table, row, cp1, list[Cell]()
         self.currency = currency
@@ -738,7 +740,7 @@ class _Cells:
             value_class=cp1.value_class,
             limitation=cp1.limitation,
         )
-        self.cells.append(Cell(fact, (), cp1.label))
+        self.cells.append(Cell(fact, ()))
 
     def row(self, label: str) -> RowRecord:
         fields = tuple(c.fact.field for c in self.cells)
@@ -759,9 +761,7 @@ def _cp1_limitation(r: TopicResult) -> str | None:
     return missing.limitation
 
 
-def _topic_row(
-    r: TopicResult, pair_period: str, cp1: Mapping[str, Fact], currency: str = "USD"
-) -> _Cells:
+def _topic_row(r: TopicResult, pair_period: str, cp1: Mapping[str, Fact], currency: str) -> _Cells:
     """TL10.2: the copied CP-1 cells, the exact change, its rating, rank and pointers."""
     t, s = r.topic, r.screen
     cells = _Cells("TL10.2", t.topic_id, cp1, currency)
@@ -1132,9 +1132,7 @@ def _parse(
         return shape_issues(error)
 
 
-def _comparison_issues(
-    comparison: Comparison, quarters: tuple[Quarter, ...] = QUARTERS
-) -> list[str]:
+def _comparison_issues(comparison: Comparison, quarters: tuple[Quarter, ...]) -> list[str]:
     periods = tuple(q.period for q in quarters)
     issues = [
         f"comparison.{name}: not an offered period"
@@ -1300,9 +1298,6 @@ def change_screen(
         from_period=sub.comparison.from_period,
         to_period=sub.comparison.to_period,
         topics=composed.rows,
-        required_assessments=tuple(
-            r.topic.topic_id for r in composed.rows if r.screen.materiality in ("Material", "Watch")
-        ),
         counts=composed.counts,
         cells=cells,
         tables=tuple(
@@ -1387,7 +1382,7 @@ def cpl10_upstream(store: Execution, attempt: Attempt) -> Upstream:
     try:
         context = context_facts(store.pack(snapshot))
     except ContextRefused as error:
-        raise UpstreamError(clipped(("Context refused: ", str(error)))) from error
+        raise UpstreamError(clipped((CONTEXT_REFUSED, str(error)))) from error
     current = "" if context is None else context.run.current_period
     context_issue = None
     try:
@@ -1521,19 +1516,7 @@ def screen_report(
 
 def cpl10_module(report: ScreenReport, *, inputs: tuple[Input, ...], attempt: int) -> Module:
     """The candidate: the report's body bound to `inputs` plus the submission digest (the tail)."""
-    run = report.run
-    return Module(
-        run_id=run.run_id,
-        issuer_id=run.issuer_id,
-        as_of=run.as_of,
-        module_id=MODULE_ID,
-        inputs=(*inputs, Input(input_id=SUBMISSION_INPUT, sha256=report.submission_sha256)),
-        facts=report.facts,
-        tables=report.tables,
-        claims=report.claims,
-        limitations=report.limitations,
-        attempt=attempt,
-    )
+    return settled_module(MODULE_ID, SUBMISSION_INPUT, report, inputs=inputs, attempt=attempt)
 
 
 def _validate_step(store: Execution, pack: PreparedPack, attempt: Attempt) -> StepValidation:
@@ -1582,31 +1565,8 @@ def submit(
     if rules is not None:
         raise ValueError("CP-L10 has no tool-loop rules")
     normalised, resolved = normalise(ChangeScreenSubmission, payload)
-    attempt = next((a for a in store.read().attempts if a.ticket_id == ticket_id), None)
-    if attempt is None or attempt.module_id != MODULE_ID or attempt.status != "pending":
-        raise ValueError("Ticket is absent, finished or belongs to another module")
-    if attempt.steps and attempt.steps[0].payload_sha256 != text_sha256(normalised):
-        raise ValueError("Ticket already retains a different response; resume or interrupt")
-    if not attempt.steps or attempt.steps[0].status == "pending":
-        attempt = store.submit_step(
-            ticket_id,
-            MODULE_ID,
-            STEP_IDS,
-            STEP_ID,
-            normalised,
-            lambda pack, current: _validate_step(store, pack, current),
-        )
-    if attempt.status != "finished":
-        outcome = _validate_step(store, store.pack(), attempt)
-        if outcome.issues or outcome.output is None or not outcome.retained_as(attempt.steps[0]):
-            raise ValueError("Retained CP-L10 output differs from trusted validation")
-        candidate = _candidate(outcome.output, attempt)
-        attempt = store.finish(
-            ticket_id,
-            candidate.model_dump_json(),
-            lambda supplied: () if supplied == candidate else ("CP-L10 candidate differs",),
-            qualification=QUALIFICATION,
-        )
+    step = OneStep(MODULE_ID, STEP_ID, _validate_step, _candidate, QUALIFICATION)
+    attempt = settle_one_step(store, ticket_id, step, normalised, require_output=True)
     return Submitted(attempt, normalised, resolved, (), (), None)
 
 

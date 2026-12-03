@@ -29,6 +29,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 from typing import Literal
 
 from pydantic import BaseModel, ValidationError
@@ -39,6 +40,7 @@ from deploy_vii.business_context import (
     NO_EVIDENCE,
     NONE_STATED,
     Cell,
+    ComposerText,
     Gap,
     Quote,
     Register,
@@ -47,6 +49,7 @@ from deploy_vii.business_context import (
     _register,
     _trace,
     referencable,
+    screen_texts,
     spelled,
 )
 from deploy_vii.contracts import (
@@ -458,7 +461,7 @@ _UNIT_OF: Mapping[str, frozenset[str]] = {
 # "a cushion of") and a compliance status ("is in compliance", "has breached") are refused.
 # Finite verbs only (confidence review): "must remain in compliance" and "subject to the issuer
 # being in compliance" are obligations and conditions a clause sets, not a status.
-_STATUS = r"(?:is|was|are|were|remains|remained|stays|stayed|been)"
+_STATUS = r"(?:(?:is|was|are|were|remains|remained|stays|stayed|been)(?: not|n't)?)"
 _ROOM = r"(?:headroom|cushion)"
 _SIZE = (
     r"(?:ample|sufficient|insufficient|limited|tight|comfortable|significant|substantial|"
@@ -476,7 +479,7 @@ _PYTHON_OWNED = tuple(
         rf"(?<![A-Za-z]){_SIZE} (?:covenant )?{_ROOM}(?![A-Za-z])",
         rf"(?<![A-Za-z]){_ROOM} (?:of|{_STATUS})(?![A-Za-z])",
         rf"(?<![A-Za-z]){_STATUS} (?:in compliance|compliant|in breach|non-?compliant)(?![A-Za-z])",
-        r"(?<![A-Za-z])(?:has|have|had) (?:complied|breached)(?![A-Za-z])",
+        r"(?<![A-Za-z])(?:has|have|had)(?: not|n't)? (?:complied|breached)(?![A-Za-z])",
     )
 )
 
@@ -652,53 +655,116 @@ _ABBREVIATIONS = (
     *("Inc", "Corp", "Co", "Ltd", "No", "Nos", "Sec", "Art", "St", "Mr", "Ms", "Dr"),
     *("i.e", "I.e", "e.g", "E.g", "approx", "Approx", "c", "no", "Sect"),
 )
-_SENTENCE_END = re.compile(
-    r"(?<!\b[A-Z])"
-    + "".join(rf"(?<!\b{re.escape(a)})" for a in _ABBREVIATIONS)
-    + r"[.!?](?=\s+[A-Z(\"']|\s*$)"
-)
+_NOT_ABBREVIATION = r"(?<!\b[A-Z])" + "".join(rf"(?<!\b{re.escape(a)})" for a in _ABBREVIATIONS)
+_SENTENCE_END = re.compile(_NOT_ABBREVIATION + r"[.!?](?=\s+[A-Z(\"']|\s*$)")
+# CP-3's end rule (S08-cp3-A08): a stop before any whitespace or the end, so a neighbouring
+# sentence is never read as the quote's own (V4-R-07 round 2).
+SENTENCE_END_ANY_SPACE = re.compile(_NOT_ABBREVIATION + r"[.!?](?=\s|$)")
 _PERCENT_STOP = re.compile(
     r"\b(?:per cent|percent)\.(?=\s+\((?![A-Za-z0-9]{1,5}\)))", re.IGNORECASE
 )
 
 
-def _sentence_ends(text: str) -> list[int]:
+def _sentence_ends(text: str, end: re.Pattern[str] = _SENTENCE_END) -> list[int]:
     """The end offsets of the sentences of a normalised text (`_SENTENCE_END`)."""
     leaders = [m.span() for m in _LEADER.finditer(text)]
     kept = {m.end() for m in _PERCENT_STOP.finditer(text)}
     return [
         m.end()
-        for m in _SENTENCE_END.finditer(text)
+        for m in end.finditer(text)
         if m.end() not in kept and not any(a <= m.start() < b for a, b in leaders)
     ]
 
 
-def _sentence_context(quote: Quote, sources: Sequence[Source]) -> str:
+@lru_cache(maxsize=4096)
+def _shown(c: str) -> bool:
+    # Pure per character, so caching is safe.
+    return c.isspace() or not prose.is_blank(c)
+
+
+def _visible(text: str) -> str:
+    """`text` without its invisible characters (zero-width and the like), which break no
+    sentence and hide none. (`parse_threshold` does not use it.)"""
+    return "".join(filter(_shown, text))
+
+
+def _span_text(quote: Quote, sources: Sequence[Source]) -> str:
+    """The text of the span the quote cites, or "" when there is none."""
+    return next(
+        (
+            span.text
+            for source in sources
+            if source.source_id == quote.source_id
+            for span in source.spans
+            if span.locator == quote.locator
+        ),
+        "",
+    )
+
+
+def _in_number(text: str, at: int, step: int) -> bool:
+    """Whether the character at `at` is a digit, or a `.` or `,` joined to a digit on its
+    `step` side: it belongs to a number."""
+    if not 0 <= at < len(text):
+        return False
+    far = at + step
+    return text[at].isdigit() or (text[at] in ".," and 0 <= far < len(text) and text[far].isdigit())
+
+
+def _number_edge(text: str, own: int, step: int) -> bool:
+    """Whether a quote edge at index `own` (`step` -1 for its start, +1 for its end) cuts a
+    number: its own character and the neighbour just beyond it both belong to one number. A
+    letter beside a digit is a boundary (`4.50x1`), as in `quotes._cuts_token`."""
+    return _in_number(text, own, -step) and _in_number(text, own + step, step)
+
+
+def _cut_in_number(quote: Quote, sources: Sequence[Source]) -> bool:
+    """V4-Q-22: the quote is found in its span, but every occurrence starts or ends inside a
+    number of it (`50x` from `4.50x`). A quote not found there is refused elsewhere."""
+    found = False
+    for text in map(_visible, readings(_span_text(quote, sources))):
+        for needle in filter(None, map(_visible, needles(quote.quote))):
+            at = text.find(needle)
+            while at >= 0:
+                found = True
+                if not (_number_edge(text, at, -1) or _number_edge(text, at + len(needle) - 1, 1)):
+                    return False
+                at = text.find(needle, at + 1)
+    return found
+
+
+def _cut_issues(path: str, row: Covenant, sources: Sequence[Source]) -> list[str]:
+    held = _threshold_quotes(row)
+    if held and all(_cut_in_number(q, sources) for q in held):
+        said = "the quote of threshold_text starts or ends inside a number of its governing text"
+        return [f"{path}: {said}"]
+    return []
+
+
+def sentence_context(
+    quote: Quote, sources: Sequence[Source], *, rule: re.Pattern[str] = _SENTENCE_END
+) -> str:
     """The normalised sentences of the quote's span that the quote lies in, or the quote alone
     when its span or its exact normalised text is not found there. The span is read as written
     and with its hyphenated line wraps joined, and every occurrence of the quote counts
-    (S11-4-4), so a quote across a wrap or repeated in the span reads each sentence it lies in."""
-    spans = (
-        span.text
-        for source in sources
-        if source.source_id == quote.source_id
-        for span in source.spans
-        if span.locator == quote.locator
-    )
+    (S11-4-4), so a quote across a wrap or repeated in the span reads each sentence it lies in.
+    Invisible characters are dropped first. CP-3 reads the same context (V4-R-07, V4-R-21)."""
     found: list[str] = []
-    for text in readings(next(spans, "")):
-        for needle in filter(None, needles(quote.quote)):
+    for text in map(_visible, readings(_span_text(quote, sources))):
+        for needle in filter(None, map(_visible, needles(quote.quote))):
             at = text.find(needle)
             while at >= 0:
-                start, stop = _sentence_around(text, at, at + len(needle))
+                start, stop = _sentence_around(text, at, at + len(needle), rule)
                 found.append(text[start:stop])
                 at = text.find(needle, at + 1)
     return " ".join(dict.fromkeys(found)) or normalise(quote.quote)
 
 
-def _sentence_around(text: str, at: int, end: int) -> tuple[int, int]:
+def _sentence_around(
+    text: str, at: int, end: int, rule: re.Pattern[str] = _SENTENCE_END
+) -> tuple[int, int]:
     """The (start, stop) offsets of the sentences of normalised `text` holding `text[at:end]`."""
-    ends = _sentence_ends(text)
+    ends = _sentence_ends(text, rule)
     start = max((stop for stop in ends if stop <= at), default=0)
     return start, min((stop for stop in ends if stop >= end), default=len(text))
 
@@ -729,7 +795,7 @@ def _schedule_issues(
                 "set threshold_unit to other"
             )
     for quote in stating:
-        stated, _ = _threshold_values(_sentence_context(quote, sources), unit)
+        stated, _ = _threshold_values(sentence_context(quote, sources), unit)
         if len(set(stated)) > 1:
             listed = ", ".join(str(value) for value in dict.fromkeys(stated))
             issues.append(
@@ -780,6 +846,7 @@ def _threshold_issues(path: str, row: Covenant, sources: Sequence[Source]) -> li
             f"{path}: threshold_text is not part of a quote of its governing document "
             f"{row.document_id}"
         )
+    issues.extend(_cut_issues(path, row, sources))
     if unit == "other":
         if row.threshold_value is not None:
             issues.append(f"{path}: an other threshold is not parsed, so threshold_value is null")
@@ -853,19 +920,24 @@ def prohibited_issues_cp4(path: str, text: str) -> tuple[str, ...]:
     """A text that states a prohibited conclusion (instrument recommendation, recovery outcome,
     peer ranking), worded as `business_context.prohibited_issues`; CP-4 rows quote no
     labelled management language, so no quoting exemption applies."""
+    seen = screen_texts(text)
     return tuple(
         f'{path}: prohibited conclusion ({kind}): "{phrase}"'
         for kind, phrase, pattern in _PROHIBITED_HERE
-        if pattern.search(text)
+        if any(pattern.search(s) for s in seen)
     )
 
 
 def python_owned_issues(path: str, text: str) -> tuple[str, ...]:
     """A text that states compliance or headroom, which only Python's cells state."""
+    seen = screen_texts(text)
     return tuple(
-        f'{path}: prohibited conclusion (compliance or headroom): "{match[0]}"'
-        for pattern in _PYTHON_OWNED
-        if (match := pattern.search(text))
+        dict.fromkeys(
+            f'{path}: prohibited conclusion (compliance or headroom): "{match[0]}"'
+            for pattern in _PYTHON_OWNED
+            for s in seen
+            if (match := pattern.search(s))
+        )
     )
 
 
@@ -1020,7 +1092,7 @@ _RATIO_KINDS = frozenset({"maintenance", "incurrence"})
 CellLike = Cell | Fact
 
 
-class _Composer:
+class _Composer(ComposerText):
     """Writes the tables: cells from validated rows (text, or a numeric `Fact` Python computed or
     copied), table facts and own limitations."""
 
@@ -1032,18 +1104,6 @@ class _Composer:
         self.facts: list[Fact] = []
         self.limitations: list[str] = []
         self.referenced: dict[str, Fact] = {}
-
-    def text(self, value: str) -> str:
-        """Validated run text with each figure reference spelled by Python (`spelled`)."""
-        out: list[str] = []
-        for run in prose.tokenize(value):
-            if run.kind == "text":
-                out.append(run.text)
-                continue
-            fact = self.bound[run.text]
-            self.referenced.setdefault(fact.fact_id, fact)
-            out.append(spelled(fact))
-        return "".join(out)
 
     def said(self, value: str, row: BaseModel | None = None) -> Cell:
         return Cell(self.text(value), self.binding.of(row) if row is not None else (), judged=True)

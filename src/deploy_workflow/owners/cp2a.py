@@ -23,7 +23,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Context, Decimal, Inexact, InvalidOperation, Overflow, localcontext
 from fractions import Fraction
-from typing import Literal, get_args
+from typing import Literal, Protocol, get_args
 
 from pydantic import Field, ValidationError
 
@@ -59,7 +59,9 @@ from deploy_vii.execution import (
     clipped,
     current_inputs,
     inherited_limitations,
+    text_sha256,
 )
+from deploy_vii.financial_contracts import STATEMENT_UNIT_FACTORS
 from deploy_vii.live.schema import exact_json, json_object, normalise
 from deploy_vii.live.submission import Submitted
 from deploy_vii.model._cells import CONTEXT
@@ -68,7 +70,8 @@ from deploy_vii.readiness import shape_issues
 from deploy_vii.report_view import figure_unit
 from deploy_workflow.context import ContextRefused, context_facts
 from deploy_workflow.owners.blank import is_blank, one_per_page
-from deploy_workflow.owners.cp1a import probe_one_step
+from deploy_workflow.owners.cp0_attachments import CONTEXT_REFUSED
+from deploy_workflow.owners.cp1a import OneStep, probe_one_step
 from deploy_workflow.owners.period_basis import (
     DEFAULT_CURRENCY,
     PeriodRefused,
@@ -85,6 +88,7 @@ from deploy_workflow.owners.pins import (
 from deploy_workflow.trailing_period import states_trailing_period
 
 MODULE_ID = "CP-2A"
+_MILLION = STATEMENT_UNIT_FACTORS["MILLIONS"]
 STEP_ID = "downside_pathway"
 
 DECLINE_PATTERN = r"^(0|1|0\.\d{1,4}|1\.0{1,4})$"
@@ -622,7 +626,8 @@ class Inputs:
     offered_periods: tuple[str, ...]
     names: tuple[str, ...]
     pinned: bool = False
-    currency: str = "USD"  # the run's reporting currency (`currency_basis`); USD without a context
+    # the run's reporting currency (`currency_basis`); USD without a context
+    currency: str = DEFAULT_CURRENCY.currency
 
 
 def _bad_name(text: str) -> bool:
@@ -813,7 +818,10 @@ DECLINE_FORMULA: Mapping[BreakKind, str] = {
 }
 
 ANALYST_SHOCKS = "Scenario shock sizes are analyst assumptions without a source citation."
-WATCH_LEVELS = "Break-point watch levels are analyst assumptions, not covenants; no covenant owner is an input."
+WATCH_LEVELS = (
+    "Break-point watch levels are analyst assumptions, not covenants; "
+    "no covenant owner is an input."
+)
 STATIC = (
     "Stress is applied to the base period's flows with debt and cash held at their reported "
     "closing balances; no forward cash build, refinancing or mitigating action is modelled."
@@ -876,21 +884,19 @@ def _ratio_lineage(ratio: str, increase: Decimal) -> tuple[str, ...]:
 @dataclass(frozen=True)
 class Result:
     """The composed module content: facts and tables (T2B.1-T2B.9, then cp1_references), claims
-    and own limitations, with the intermediate stressed rows, break register and ranking."""
+    and own limitations, with the break register and ranking."""
 
     base: BaseOperands
     facts: tuple[Fact, ...]
     tables: tuple[ReportTable, ...]
     claims: tuple[Claim, ...]
     limitations: tuple[str, ...]
-    stressed: Mapping[str, StressedRow]
     breaks: tuple[BreakPoint, ...]
     ranking: tuple[BreakPoint, ...]
-    crossings: Mapping[str, Mapping[str, str]]
 
 
 class _Composer:
-    def __init__(self, base: BaseOperands, currency: str = "USD") -> None:
+    def __init__(self, base: BaseOperands, currency: str = DEFAULT_CURRENCY.currency) -> None:
         self.base = base
         self.currency = currency
         self.money_unit = currency_of(currency).money_unit
@@ -910,7 +916,7 @@ class _Composer:
             )
         )
 
-    def number(
+    def number(  # noqa: PLR0913 -- one fact: coordinate, value, unit, formula, class, derives
         self,
         coordinate: tuple[str, str, str, str],
         value: Decimal,
@@ -933,7 +939,7 @@ class _Composer:
                 amount=value,
                 unit=_UNITS[unit_class],
                 currency=self.currency if amount else None,
-                scale=Decimal(1000000) if amount else Decimal(1),
+                scale=_MILLION if amount else Decimal(1),
                 decimals=2 if amount else None,
                 period=self.base.period,
                 citations=lineage(self.base, derives) if calculated else (),
@@ -1207,9 +1213,8 @@ def _crossings(
     runs: Sequence[_Run],
     stressed: Mapping[str, StressedRow],
     points: Sequence[BreakPoint],
-) -> tuple[dict[str, dict[str, str]], bool]:
+) -> bool:
     """T2B.8; also whether a metric is not calculable against a break that has an `s*`."""
-    crossings: dict[str, dict[str, str]] = {p.break_id: {} for p in points}
     unreached = False
     for run in runs:
         row = stressed[run.row]
@@ -1232,11 +1237,10 @@ def _crossings(
                 out.calc(coordinate, value, unit_class, "From T2B.3 or T2B.4", derives)
             _level(out, ("T2B.8", r, "level", "Level"), p, copy=True)
             out.text("T2B.8", r, "result", "Result", result, False)
-            crossings[p.break_id][run.row] = result
             out.register(
                 "T2B.8", r, f"{run.name} · {p.test}", ("stressed_value", "level", "result")
             )
-    return crossings, unreached
+    return unreached
 
 
 def _gaps(
@@ -1370,7 +1374,8 @@ def _claims(
     for run in runs:
         r = run.row
         text = (
-            f"Under the {run.name} scenario, stressed EBITDA is {out.ref(f'T2B.3.{r}.ebitda', out.money_unit)} "
+            f"Under the {run.name} scenario, stressed EBITDA is "
+            f"{out.ref(f'T2B.3.{r}.ebitda', out.money_unit)} "
             f"against {out.ref('T2B.3.s00.ebitda', out.money_unit)} at base, free cash flow is "
             f"{out.ref(f'T2B.3.{r}.fcf', out.money_unit)}, net leverage is "
             f"{out.ref(f'T2B.4.{r}.net_leverage', 'x')} and interest coverage is "
@@ -1458,7 +1463,7 @@ def _composed(inputs: Inputs) -> Result:
     _breaks(out, points)
     ranked = rank(points)
     _ranking(out, ranked)
-    crossings, unreached = _crossings(out, runs[1:], stressed, points)
+    unreached = _crossings(out, runs[1:], stressed, points)
     limits = _limitations(sub, base, stressed, points, unreached)
     _gaps(out, sub, limits, bound)
     claims = _claims(out, sub, runs[1:], ranked, bound)
@@ -1473,10 +1478,8 @@ def _composed(inputs: Inputs) -> Result:
         tables=(*out.tables(), references),
         claims=tuple(claims),
         limitations=tuple(limits),
-        stressed=stressed,
         breaks=points,
         ranking=ranked,
-        crossings=crossings,
     )
 
 
@@ -1555,11 +1558,11 @@ def _in_millions(fact: Fact, currency: str) -> bool:
     """The core stamps every amount `currency` millions (lease, Facts), so a known operand in any
     other unit, currency or scale would be stamped wrong. An unsettled one carries no amount."""
     return fact.status != "known" or (
-        fact.unit == "MILLIONS" and fact.currency == currency and fact.scale == 1000000
+        fact.unit == "MILLIONS" and fact.currency == currency and fact.scale == _MILLION
     )
 
 
-def offered_bases(cp1: Iterable[Fact], currency: str = "USD") -> tuple[OfferedBase, ...]:
+def offered_bases(cp1: Iterable[Fact], currency: str) -> tuple[OfferedBase, ...]:
     """The base periods of a CP-1 head, in the order the head first states them.
 
     A period is offered only if its label parses (`period_kind`, `_column`) and CP-1 holds exactly
@@ -1612,7 +1615,10 @@ def _run_currency(pack: PreparedPack, cp1: Iterable[Fact]) -> str:
 
 
 def _inputs(
-    pack: PreparedPack, submission: DownsideSubmission, upstream: Upstream, currency: str = "USD"
+    pack: PreparedPack,
+    submission: DownsideSubmission,
+    upstream: Upstream,
+    currency: str = DEFAULT_CURRENCY.currency,
 ) -> Inputs:
     """The store adapter: the settled CP-1 head's offered T4.10 facts (in the head's order), the
     offered periods and the issuer name, as the Stage 1 `Inputs` the core reads. Submit, probe and
@@ -1642,7 +1648,7 @@ def _pin_lines(pack: PreparedPack, submission: DownsideSubmission) -> tuple[str,
     try:
         return pin_issues(MODULE_ID, pack, submitted)
     except ContextRefused as error:
-        return (clipped(("Context refused: ", str(error))),)
+        return (clipped((CONTEXT_REFUSED, str(error))),)
 
 
 def _stale_issues(upstream: Upstream) -> list[str]:
@@ -1709,22 +1715,53 @@ def _report(pack: PreparedPack, submission: DownsideSubmission, inputs: Inputs) 
     )
 
 
-def cp2a_module(report: DownsideReport, *, inputs: Sequence[Input], attempt: int) -> Module:
-    """The CP-2A candidate: the report's tables and claims bound to `inputs`, then the
-    submission's content hash (the owner-only settled tail, protocol §2 `SCHEMAS`)."""
+class SettledReport(Protocol):
+    """What a one-step module's retained report offers `settled_module`."""
+
+    @property
+    def run(self) -> Run: ...
+    @property
+    def submission_sha256(self) -> str: ...
+    @property
+    def facts(self) -> tuple[Fact, ...]: ...
+    @property
+    def tables(self) -> tuple[ReportTable, ...]: ...
+    @property
+    def claims(self) -> tuple[Claim, ...]: ...
+    @property
+    def limitations(self) -> tuple[str, ...]: ...
+
+
+def settled_module(
+    module_id: str,
+    submission_input: str,
+    report: SettledReport,
+    *,
+    inputs: Sequence[Input],
+    attempt: int,
+) -> Module:
+    """The candidate of a one-step module (CP-2A, CP-2D, CP-2E, CP-L10): the report's records
+    bound to `inputs`, then the submission's content hash as the owner-only settled tail
+    (protocol §2 `SCHEMAS`)."""
     run = report.run
     return Module(
         run_id=run.run_id,
         issuer_id=run.issuer_id,
         as_of=run.as_of,
-        module_id=MODULE_ID,
-        inputs=(*inputs, Input(input_id=SUBMISSION_INPUT, sha256=report.submission_sha256)),
+        module_id=module_id,
+        inputs=(*inputs, Input(input_id=submission_input, sha256=report.submission_sha256)),
         facts=report.facts,
         tables=report.tables,
         claims=report.claims,
         limitations=report.limitations,
         attempt=attempt,
     )
+
+
+def cp2a_module(report: DownsideReport, *, inputs: Sequence[Input], attempt: int) -> Module:
+    """The CP-2A candidate: the report's tables and claims bound to `inputs`, then the
+    submission's content hash."""
+    return settled_module(MODULE_ID, SUBMISSION_INPUT, report, inputs=inputs, attempt=attempt)
 
 
 def _parsed(payload: str) -> tuple[DownsideSubmission | None, tuple[str, ...]]:
@@ -1759,39 +1796,50 @@ def _validate_step(store: Execution, pack: PreparedPack, attempt: Attempt) -> St
 ENTRY_VALIDATOR = _validate_step
 
 
-def _submit_step(store: Execution, ticket_id: str, payload: str) -> Attempt:
-    """Retain the one `downside_pathway` response, validate it, then settle CP-2A with the Python
-    candidate (as `cp2_synthesis.submit_cp2_step`). An invalid step finishes the attempt rejected
-    (blocked on the repair): there is no within-attempt repair. A crash after the step resumes
-    from the retained step."""
+def settle_one_step(
+    store: Execution,
+    ticket_id: str,
+    module: OneStep,
+    payload: str,
+    *,
+    require_output: bool = False,
+) -> Attempt:
+    """Retain the one step's `payload`, validate it, then settle the module with the Python
+    candidate (as `cp2_synthesis.submit_cp2_step`; CP-2A, CP-2D and CP-L10 share it). An invalid
+    step finishes the attempt rejected (blocked on the repair): there is no within-attempt repair.
+    A crash after the step resumes from the retained step. Unlike `cp1a.submit_one_step`, the
+    ticket's retained step is compared with `payload` whatever its status, and the refusals keep
+    these modules' texts. `require_output` refuses a validation with no output (CP-L10)."""
     attempt = next((a for a in store.read().attempts if a.ticket_id == ticket_id), None)
-    if attempt is None or attempt.module_id != MODULE_ID or attempt.status != "pending":
+    if attempt is None or attempt.module_id != module.module_id or attempt.status != "pending":
         raise ValueError("Ticket is absent, finished or belongs to another module")
-    if (
-        attempt.steps
-        and attempt.steps[0].payload_sha256 != hashlib.sha256(payload.encode()).hexdigest()
-    ):
+    if attempt.steps and attempt.steps[0].payload_sha256 != text_sha256(payload):
         raise ValueError("Ticket already retains a different response; resume or interrupt")
     if not attempt.steps or attempt.steps[0].status == "pending":
         attempt = store.submit_step(
             ticket_id,
-            MODULE_ID,
-            STEP_IDS,
-            STEP_ID,
+            module.module_id,
+            (module.step_id,),
+            module.step_id,
             payload,
-            lambda pack, current: _validate_step(store, pack, current),
+            lambda pack, current: module.validate(store, pack, current),
         )
     if attempt.status == "finished":
         return attempt
-    outcome = _validate_step(store, store.pack(), attempt)
-    if outcome.issues or not outcome.retained_as(attempt.steps[0]):
-        raise ValueError("Retained CP-2A output differs from trusted validation")
-    candidate = _candidate(outcome.output or "", attempt)
+    outcome = module.validate(store, store.pack(), attempt)
+    if (
+        outcome.issues
+        or (require_output and outcome.output is None)
+        or not outcome.retained_as(attempt.steps[0])
+    ):
+        raise ValueError(f"Retained {module.module_id} output differs from trusted validation")
+    candidate = module.build(outcome.output or "", attempt)
+    differs = (f"{module.module_id} candidate differs",)
     return store.finish(
         ticket_id,
         candidate.model_dump_json(),
-        lambda supplied: () if supplied == candidate else ("CP-2A candidate differs",),
-        qualification=QUALIFICATION,
+        lambda supplied: () if supplied == candidate else differs,
+        qualification=module.qualification,
     )
 
 
@@ -1809,7 +1857,8 @@ def submit(
     if step_id != STEP_ID:
         raise ValueError(f"CP-2A has one step, {STEP_ID}")
     normalised, resolved = normalise(DownsideSubmission, payload)
-    journal = _submit_step(store, ticket_id, normalised)
+    step = OneStep(MODULE_ID, STEP_ID, _validate_step, _candidate, QUALIFICATION)
+    journal = settle_one_step(store, ticket_id, step, normalised)
     return Submitted(journal, normalised, resolved, (), (), None)
 
 
@@ -1847,7 +1896,7 @@ def _offered(pack: PreparedPack, upstream: Upstream) -> tuple[tuple[OfferedBase,
     except PeriodRefused as error:
         return (), clipped(("Currency refused: ", str(error)))
     except ContextRefused as error:
-        return (), clipped(("Context refused: ", str(error)))
+        return (), clipped((CONTEXT_REFUSED, str(error)))
     return offered_bases(upstream.cp1, currency), None
 
 

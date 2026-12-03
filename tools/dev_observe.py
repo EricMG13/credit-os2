@@ -699,6 +699,11 @@ def process_trial_reviews(
             store_notice(db, message[0], message[1], {context.policy.run_id})
 
 
+def trial_artifact_bytes(trial: dict[str, object]) -> bytes:
+    """The one canonical trial serialisation; export and the observer hash these bytes."""
+    return (json.dumps(trial, indent=2, sort_keys=True) + "\n").encode()
+
+
 def process_one_trial(
     db: sqlite3.Connection,
     context: ObserverContext,
@@ -709,12 +714,17 @@ def process_one_trial(
     )
     trial_model = Trial.model_validate(trial)
     outcome = assess_trial(trial_model)
-    trial_bytes = json.dumps(trial, indent=2, sort_keys=True).encode()
+    trial_bytes = trial_artifact_bytes(trial)
     digest = hashlib.sha256(trial_bytes).hexdigest()
     prefix = (
         "D-route-" + hashlib.sha256(f"{context.policy.run_id}:{trial_id}".encode()).hexdigest()[:12]
     )
-    applied = applied_trial_action(context.registry, cohort_key(context.policy.cohort), digest)
+    cohort = cohort_key(context.policy.cohort)
+    # Rows the observer recorded before the trailing newline was canonical used the bare digest.
+    legacy = hashlib.sha256(trial_bytes.rstrip(b"\n")).hexdigest()
+    applied = applied_trial_action(context.registry, cohort, digest) or applied_trial_action(
+        context.registry, cohort, legacy
+    )
     if applied is not None:
         record_assessment(db, context.policy.run_id, trial_id, outcome, prefix)
         suffix, message = route_notice(prefix, applied)
@@ -1042,7 +1052,7 @@ def run_export(args: argparse.Namespace, db: sqlite3.Connection) -> None:
         args.registry,
         effective,
     )
-    args.output.write_text(json.dumps(trial, indent=2, sort_keys=True) + "\n")
+    args.output.write_bytes(trial_artifact_bytes(trial))
     manifest["trial_sha256"] = hashlib.sha256(args.output.read_bytes()).hexdigest()
     args.manifest.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     print(json.dumps({"ok": True, "trial": str(args.output), "manifest": str(args.manifest)}))
