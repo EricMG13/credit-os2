@@ -1826,6 +1826,7 @@ def test_an_unreadable_table_is_a_reader_sentence_on_the_sheet_and_its_reason_is
     opened = load_workbook(io.BytesIO(writer.workbook_bytes(shot)))
     (gap,) = [r for r in sources(opened) if r["Block"] == "Peers" and r["Kind"] == "gap"]
     assert gap["Handoff text"] == "The Peer benchmark peer table could not be read."
+    assert opened["Snapshot"][gap["Cell"]].value == "Not available for this run."  # RD23, RD34c
     (reason,) = [r for r in sources(opened) if r["Block"] == "Peers" and r["Column"] == "Reason"]
     assert reason["Sheet"] == "Sources" and "`Entity Name` column" in reason["Handoff text"]
     shown = [
@@ -1922,7 +1923,11 @@ def test_a_missing_pinned_context_puts_no_path_or_hash_on_the_reader_sheets(tmp_
     ]
     assert not [v for v in shown if re.search(r"inputs/|[0-9a-f]{64}|sha256", v, re.IGNORECASE)]
     sentence = "The run's inputs at run start could not be read."
-    assert sum(v == sentence for v in shown) == 3  # ratings, new issue, quotes
+    # ratings and new issue are Snapshot blocks: the plain sentence (RD23, RD34c); quotes are on
+    # `Inputs`, whose text is unchanged; the reason for all three is on Sources below
+    on_snapshot = [c.value for row in opened["Snapshot"].iter_rows() for c in row]
+    assert sum(v == "Not available for this run." for v in on_snapshot) >= 2
+    assert sum(v == sentence for v in shown) == 1 and sentence not in on_snapshot
     reasons = [
         r
         for r in sources(opened)

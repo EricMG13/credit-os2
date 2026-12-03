@@ -345,8 +345,8 @@ def test_computed_ratios_show_as_percent_multiple_and_days_with_the_values_uncha
     """RC40 (owner D71): display only. A computed percent quantity reads `0.0%;(0.0%)`, a multiple
     `0.00"x";(0.00"x")`, a day count `0;(0)`, on the Model and on the Snapshot mirror of it. The
     stored value is not rescaled: interim Gross profit margin Q1 2024 stays a fraction below 1. A
-    written figure keeps its written format (`Total leverage` and `Interest cover`
-    `0.00;(0.00)`)."""
+    written Total leverage or Interest cover figure takes its row's ratio format too (RD28, RD34a:
+    written or computed; the value is unchanged)."""
     checked = 0
     for name, book in model_cases(tmp_path):
         ruled = {}
@@ -360,7 +360,7 @@ def test_computed_ratios_show_as_percent_multiple_and_days_with_the_values_uncha
                     ruled[found["Cell"]] = cell.number_format
                     checked += 1
                 elif found["Kind"] == "copied" and row in ("Total leverage", "Interest cover"):
-                    assert cell.number_format == "0.00;(0.00)", (name, block, row)  # as written
+                    assert cell.number_format == MULTIPLE, (name, block, row)  # RD28, RD34a
         assert ruled, name
         for row in book.book["Snapshot"].iter_rows():
             for cell in row:
@@ -491,15 +491,26 @@ def test_an_unperioded_instrument_table_keeps_its_principals_on_the_model():
 
 
 def test_absent_segment_and_adjustment_tables_keep_their_one_sentence_gap_lines(full):
-    """RC35 (M2), CS-R2: `full` has no T4.10, T4.16 or T4.17 register; the Model draws each gap line
-    in reader words (the Operating KPIs line already is)."""
-    drawn = full.strings()
-    for line in (
-        "The Operating KPIs table could not be read.",
-        "The Segment data table could not be read.",
-        "The EBITDA adjustments table could not be read.",
-    ):
-        assert line in drawn, line
+    """RC35 (M2), CS-R2, RD23, RD34c: `full` has no T4.10, T4.16 or T4.17 register; the Model draws
+    one gap line for each, `Not available for this run.`, and its reason (the register missing) is
+    a `Reason` row on Sources."""
+    lines = [
+        found["Cell"]
+        for rows in full.sources.values()
+        for found in rows
+        if found["Kind"] == "gap" and found["Column"] in ("Text", "Bridge")
+    ]
+    assert len(lines) == 3, lines
+    assert {full.ws[cell].value for cell in lines} == {"Not available for this run."}
+    book = full.book["Sources"]
+    head = [c.value for c in book[1]]
+    reasons = [
+        dict(zip(head, (c.value for c in row), strict=True))["Handoff text"]
+        for row in book.iter_rows(min_row=2)
+        if row[head.index("Column")].value == "Reason"
+    ]
+    for register in ("T4.10", "T4.16", "T4.17"):
+        assert [r for r in reasons if isinstance(r, str) and register in r], register
 
 
 def test_tdg_rows_carry_no_unit_suffix_when_the_units_are_one_unit_and_none_is_a_gap_reason(tdg):
