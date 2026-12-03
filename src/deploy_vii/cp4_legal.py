@@ -702,13 +702,20 @@ def _span_text(quote: Quote, sources: Sequence[Source]) -> str:
     )
 
 
-def _number_edge(text: str, at: int, step: int) -> bool:
-    """Whether the character at `at` (just beyond a quote edge, `step` -1 before or +1 after)
-    is a digit, or a `.` or `,` joined to a digit on its far side: the quote cuts a number."""
+def _in_number(text: str, at: int, step: int) -> bool:
+    """Whether the character at `at` is a digit, or a `.` or `,` joined to a digit on its
+    `step` side: it belongs to a number."""
     if not 0 <= at < len(text):
         return False
     far = at + step
     return text[at].isdigit() or (text[at] in ".," and 0 <= far < len(text) and text[far].isdigit())
+
+
+def _number_edge(text: str, own: int, step: int) -> bool:
+    """Whether a quote edge at index `own` (`step` -1 for its start, +1 for its end) cuts a
+    number: its own character and the neighbour just beyond it both belong to one number. A
+    letter beside a digit is a boundary (`4.50x1`), as in `quotes._cuts_token`."""
+    return _in_number(text, own, -step) and _in_number(text, own + step, step)
 
 
 def _cut_in_number(quote: Quote, sources: Sequence[Source]) -> bool:
@@ -720,7 +727,7 @@ def _cut_in_number(quote: Quote, sources: Sequence[Source]) -> bool:
             at = text.find(needle)
             while at >= 0:
                 found = True
-                if not (_number_edge(text, at - 1, -1) or _number_edge(text, at + len(needle), 1)):
+                if not (_number_edge(text, at, -1) or _number_edge(text, at + len(needle) - 1, 1)):
                     return False
                 at = text.find(needle, at + 1)
     return found
