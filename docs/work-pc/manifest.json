@@ -61,7 +61,7 @@
   "PRODUCT.md": "a722bda31cacb81eadaba3d8b37347ff336be4be",
   "README.md": "65a0370fc09c671d14b0ea498306f73938cae6b3",
   "Run-React-Proof.cmd": "2d1eb15245dcb4fcbebf043e31bd59ae322f2a91",
-  "VERIFICATION.md": "754cd6f4c2a850d712ac09770f364d36e64b3454",
+  "VERIFICATION.md": "861b8df1b20d0737089a8d756de7d3e750cad4f2",
   "apps/issuer-library/README.md": "c6b82e59fdf959bc0c6a6ca83a124b295c1e1fa7",
   "apps/issuer-library/credit_os/SOURCE.md": "8482616e80d277b249c146accbe20ca5053508af",
   "apps/issuer-library/engine/run_workflow.py": "56f39bb92ff81c784ed30203494b8c0313d2abf0",
@@ -2753,7 +2753,7 @@
   "src/deploy_vii/cp1_workflow.py": "bf05940a1e17aa49646f8f5b17b1200cc8ac029b",
   "src/deploy_vii/cp2_synthesis.py": "525ace3cc19516f12e9478297f48ea566d953d21",
   "src/deploy_vii/cp3_relative_value.py": "d57e2d4f86050664a79a3ea32283563d250a441d",
-  "src/deploy_vii/cp4_legal.py": "efa8ed9460bc11a478a1d78ead9e1e25400240f7",
+  "src/deploy_vii/cp4_legal.py": "7a59d505af13a8246f55877a6d5fb1707e634aa5",
   "src/deploy_vii/cp5_integrity.py": "551466e147f6bafdeaeee25d860c59278f360d6d",
   "src/deploy_vii/cp6_committee.py": "cb18f84e3135d85818ccec564126fdcdc628032d",
   "src/deploy_vii/cp_model_workflow.py": "1cd1bd6e1ef49095fcd7b78588342b204499b0f3",
@@ -3327,6 +3327,7 @@
   "tests/test_cp2_scorecard.py": "e4ae3b31d03a760c49955138147f58e39b2ae68e",
   "tests/test_cp3_ev_metric_unit.py": "dd801b24508fd00a4d6b6ce6aa43c4a121b096a0",
   "tests/test_cp4_legal_threshold.py": "32fd56d4656b8585da63040bb4567d39e3bbd70e",
+  "tests/test_cp4_split_threshold.py": "2af8d7cd918074161ec930c6535f4908e13d63cf",
   "tests/test_cp4c_page_unit.py": "d79d87539238d7326f806ea78cb3819e547fd7d9",
   "tests/test_cp8_comparison.py": "aba944f58c8321c4a75783d243b288721ad661af",
   "tests/test_cp8_history_launch_publish.py": "c10c8884b59a4e9376a177a9f464302bd4e49f94",
@@ -5715,7 +5716,7 @@
   "web/vite.connected.config.ts": "0b492c1b2438f1694ff4eabca3d3ab0a1d94aa52",
   "web/vitest.config.ts": "7ef0af97263b5492a78d8702d4a5336a7bef98f2"
  },
- "head": "ed65fa000212d1b84da6ba819746413fb1c3bf0a",
- "head_date": "2026-12-03T15:18:48Z",
- "last_pack": 123
+ "head": "17a51c82898c552269b97eafeb43cdef3bbfacf2",
+ "head_date": "2026-12-03T16:22:51Z",
+ "last_pack": 124
 }
