@@ -130,3 +130,49 @@ Last-Modified is stored and sent back (fetch checks printable text and length on
 Evidence gaps: fakes only (no real feed server, no network); interleavings simulated in one process, not two OS
 processes; the Go comparison used the local Go standard library in-process; no browser check (no analyst-visible
 change in this kind: refusal and check-reason texts keep their meaning and are bounded as before).
+
+## Kind 3: optimization — Clean
+
+Kind start `74d8a7e51` (final refactoring tree). One finder measured at a time (sequential; no concurrent suites during timed
+runs). Lenses: test critical path, offline latency, memory, deterministic work counts. Round 1 ran all four; round 2 re-measured
+work counts on the Q37 tree; confirm round 3 ran all four on the final tree d852771a1 with a regression check against the kind
+start and found new = 0.
+
+Candidates (CONTRACT §5 scoring, score = Impact x Confidence / Risk):
+| Candidate | Measure | Before | After (trial or fix) | Gain | I/C/R = score | Verdict |
+|---|---|---|---|---|---|---|
+| Q37 batch topic names and other sources per card load | SQL statements, 400 stories: snapshot fmt1 / fmt2 / feed page | 805 / 879 / 34 | 525 / 599 / 5 | -34.8% / -31.9% / -85% | 4/3/2 = 6.0 | fixed 0eca2f58d |
+| Q39 read each group rule once per build | thread_rules reads per group; SQL fmt1 / fmt2 (on the Q37 tree) | 124; 525 / 599 | 3; 404 / 478 | -97%; -23% / -20% | 3/3/3 = 3.0 | fixed d852771a1 |
+| Q38 WAL synchronous=NORMAL | ingest.run_due 8x40 median ms | 129.6-205.5 (IQR up to 32) | 50.0-62.0 (IQR <= 6.8) | 57-74% | 5/3/5 = 3.0 | needs-decision (durability) |
+| O-test-1 cache store.canonical_url | one test, median s (K=5) | 10.71 (IQR 0.02) | 10.08 (IQR ~0.06) | 5.9% (0.4% of batch) | 1/3/3 = 1.0 | below threshold |
+| O-count-2 on the base tree | SQL fmt2 | 879 | 762 | 13.3% | 3/2/3 = 2.0 | below 15% there; re-measured as Q39 |
+| O-count-3 preload thread stories | SQL fmt1 / fmt2; cards loaded at 900 threads | 525 / 599; 186 | 440 / 456; 900 | -16% / -24%; +384% cards | 3/3/4 = 2.25 | rejected as trialled (hidden unbounded work); a capped variant is unmeasured |
+| feeds.parse streaming (iterparse) | peak bytes | 1,412,195 | not trialled | unmeasured | - | not pursued (touches the DTD refusal, Risk 5) |
+
+Guards (deterministic, no wall clock): `tests/test_sweep_p16_card_queries.py` (feed page <= 6 statements at every size; snapshot
+growth 0; crosses the 500-id chunk), `tests/test_sweep_p16_rule_reads.py` (<= 3 thread_rules reads per group per build; write
+paths read the store; the memo resets between builds).
+
+Regression check on the final tree vs 74d8a7e51: SQL per snapshot 805/879 -> 404/478, feed page 34 -> 5, other routes unchanged;
+22 output digests identical; snapshot and feed timings equal or faster (K=25 alternating pairs); ingest timing within IQR; memory:
+snapshot retained -1 to -2%, group_view.build retained +4.2 KB (+3.1%), ingest.run_due retained +4.5 KB (+5-6%), both below the 15%
+retained-heap bar and under 10 KiB, cause not traced.
+
+| Row | Status | Commits | Ledger line |
+|---|---|---|---|
+| Q37 | fixed | 0eca2f58d, 61b986089 (test) | `Q37 agent=mx-feature fix-rounds=1 gates-first-pass=n` |
+| Q39 | fixed | d852771a1, test commit below | `Q39 agent=mx-feature fix-rounds=1 gates-first-pass=y` |
+
+Reviews: Q37 and Q39 each had mx-precise (pass; Lows only, all in the new guard tests, fixed test-only). No mx-adversary: both
+are read-path query batching with byte-identical output; Q39's reviewer listed every write path (threads.py:121, 234, 377) and
+confirmed each still reads the store through the default reader.
+
+Kind diff size (excluding RUN, locks): see Final tree below (cap 1,200 lines under the owner ruling of 2026-12-03; it was
+800 when the sweep started; no P16 row was ever held back by size).
+
+Decision for the owner: Q38 (synchronous=NORMAL store-wide; an ingest-only setting is unmeasured).
+Cross-section: P15 `issuers.add_issuer` dominates the slowest own test (cProfile: `_unclaimed` recomputes `tokens` 91.7k calls;
+`_link_source` re-canonicalises every source); unmeasured as a change.
+
+Evidence gaps: container fsync and timings only (no SSD or Work PC); counts measured on seeded fixtures (400 stories, up to 3
+groups, 900 threads), not live data; no browser check (API output byte-identical on the probe fixtures).
