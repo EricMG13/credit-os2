@@ -32,7 +32,8 @@ no workbook code, never `float`, never raises on data):
         ascending; the last must end on `end` (else QUARTER_MISSING); fewer than four give
         QUARTER_MISSING; four whose end dates are not consecutive give NOT_CONSECUTIVE
         (RC20: each end falls 3 calendar months after the previous one, within 7 days; two
-        quarters with one end date give STATED_TWICE). A quarter whose value is None is still returned (see trailing_sum).
+        quarters with one end date give STATED_TWICE).
+        A quarter whose value is None is still returned (see trailing_sum).
     trailing_sum(four: Sequence[Quarter]) -> Decimal | str
         exact sum; QUARTER_MISSING when not four quarters or any value is None; UNITS when the
         units differ; NOT_EXACT when the sum does not fit 38 digits. Never annualises or scales.
