@@ -1,0 +1,20 @@
+"""oc2: share of cp8 _Checker._text spent in any(char.isnumeric()...) vs any(map(str.isnumeric,...)); run from worktree root."""
+import pathlib,re,time,random
+from deploy_workflow.owners import cp8
+best=""
+for p in pathlib.Path("tests/fixtures").rglob("*.md"):
+    for para in p.read_text(errors="ignore").split("\n\n"):
+        para=re.sub(r"[0-9\[\]{}]","",para)
+        if len(para)>len(best) and "|" not in para and not para.lstrip().startswith("#") and not cp8._PROHIBITED.search(para): best=para
+def t(f,n=500):
+    f(); s=time.perf_counter()
+    for _ in range(n): f()
+    return round((time.perf_counter()-s)/n*1e6,1)
+a=lambda: any(c.isnumeric() for c in best)
+b=lambda: any(map(str.isnumeric,best))
+chk=object.__new__(cp8._Checker); chk.found=[]
+full=lambda: chk._text("x",best)
+print("full",t(full),"genexpr",t(a),"map",t(b))
+# equivalence over all code points
+allcp="".join(chr(i) for i in range(0x110000) if not 0xD800<=i<0xE000)
+print("equiv", a.__code__ and (any(c.isnumeric() for c in allcp)==any(map(str.isnumeric,allcp))), [c for c in allcp if c.isnumeric()]==[c for c in allcp if str.isnumeric(c)])

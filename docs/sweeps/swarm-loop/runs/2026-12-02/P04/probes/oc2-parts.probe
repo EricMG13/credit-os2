@@ -1,0 +1,18 @@
+"""oc2: per-step us of cp8 _Checker._text on the longest clean fixture paragraph; run from worktree root."""
+import pathlib,re,time
+from deploy_workflow.owners import cp8
+import deploy_workflow.owners.blank as bl
+best=""
+for p in pathlib.Path("tests/fixtures").rglob("*.md"):
+    for para in p.read_text(errors="ignore").split("\n\n"):
+        para=re.sub(r"[0-9\[\]{}]","",para)
+        if len(para)>len(best) and "|" not in para and not para.lstrip().startswith("#") and not cp8._PROHIBITED.search(para): best=para
+def t(f,n=500):
+    f(); s=time.perf_counter()
+    for _ in range(n): f()
+    return round((time.perf_counter()-s)/n*1e6,1)
+n=cp8.normalise(best)
+for name,f in [("search raw",lambda:cp8._PROHIBITED.search(best)),("search norm",lambda:cp8._PROHIBITED.search(n)),
+  ("_invisible",lambda:cp8._invisible(best)),("normalise",lambda:cp8.normalise(best)),("is_blank",lambda:cp8.is_blank(best)),
+  ("_REFERENCE",lambda:cp8._REFERENCE.search(best)),("strip.lower",lambda:best.strip().lower() in cp8._FORBIDDEN_TEXT)]:
+    print(name,t(f))
