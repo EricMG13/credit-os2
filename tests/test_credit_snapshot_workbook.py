@@ -2136,3 +2136,84 @@ def test_a_mirrored_row_whose_model_row_states_another_unit_says_so_in_its_label
     # a row with no suffix keeps its plain label
     (plain,) = listed(opened, "Financials", row="Revenue", column="Row label")
     assert opened["Snapshot"][plain["Cell"]].value == "Revenue"
+
+
+def test_a_joined_instrument_row_in_the_peers_table_copies_the_worksheets_figi_ratings_and_margin(
+    tmp_path,
+):
+    """RD19, CS-9, CS-R10 (M11): where the RV book's exact join has the revolver, the Peers and
+    relative value row for it shows FIGI, ratings and margin as copied cells traced to the
+    worksheet line; an instrument with no join keeps analyst cells. D3 review M1."""
+    import csv
+
+    header = next(csv.reader((cs.FIXTURES / cs.RV_NAME).read_text("utf-8").splitlines()))
+    row = {
+        "Company": cs.ISSUER_NAME,
+        "Borrower Name": "Holdco Ltd",
+        "Bloomberg ID": "SYN1",
+        "FIGI": "ABCDEFGHIJK1",
+        "Loan Type": "B",
+        "Ranking": "1L Gtd Sr. Secd",
+        "Ratings": "B1/B+",
+        "Size ($Mn)": "150",
+        "Margin": "250",
+        "Maturity": "30-Jun-29",
+    }
+    path = tmp_path / "rv.csv"
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        out = csv.writer(handle)
+        out.writerow(header)
+        out.writerow([row.get(h, "") for h in header])
+    case = replace(cs.CASES["full"], sources=(("rv.csv", path),))
+    built = cs.build_case(tmp_path / "run", case)
+    shot = load_workbook(
+        io.BytesIO(
+            writer.workbook_bytes(snap.gather(snap.load_run(built.folder, built.stores.both())))
+        )
+    )
+    rows = sources(shot)
+
+    def cell(name, column):
+        [found] = [
+            r
+            for r in rows
+            if (r["Sheet"], r["Block"], r["Row"], r["Column"])
+            == ("Snapshot", "Peers and relative value", name, column)
+        ]
+        return found, shot["Snapshot"][found["Cell"]].value
+
+    for column, text in (("FIGI", "ABCDEFGHIJK1"), ("Ratings", "B1/B+"), ("Margin", "250")):
+        found, value = cell("Revolving Credit Facility", column)
+        assert found["Kind"] == "copied" and value == text, column
+        assert (found["Module"], found["Section"], found["Line"]) == (cs.RV_MODULE, "rv.csv", 2)
+    found, value = cell("Term Loan B", "FIGI")
+    assert found["Kind"] == "analyst" and value == "FIGI"
+
+
+def test_a_gap_kpi_tile_keeps_the_gap_ink_and_not_the_tile_value_blue(tmp_path_factory):
+    """CS-R2, Styling: a tile that is a gap `–` is drawn in the gap ink #52525B. D3 review L1."""
+    built = cs.build_case(tmp_path_factory.mktemp("tiles"), cs.CASES["no_scorecard"])
+    run = snap.load_run(built.folder, built.stores.both())
+    shot = load_workbook(io.BytesIO(writer.workbook_bytes(snap.gather(run))))
+    gaps = [
+        r
+        for r in sources(shot)
+        if (r["Sheet"], r["Block"], r["Row"]) == ("Snapshot", "Key figures", "Value")
+        and r["Kind"] == "gap"
+    ]
+    assert gaps
+    for r in gaps:
+        assert shot["Snapshot"][r["Cell"]].font.color.rgb[-6:] == "52525B", r["Column"]
+
+
+def test_equity_implied_and_enterprise_value_show_negatives_in_brackets(full):
+    """Styling: the two formula rows' number format has a bracket section. D3 review L2."""
+    book = load_workbook(io.BytesIO(writer.workbook_bytes(full[1])))
+    for name in ("Equity (implied)", "Enterprise value"):
+        [found] = [
+            r
+            for r in sources(book)
+            if (r["Sheet"], r["Block"], r["Row"]) == ("Snapshot", "Capital structure", name)
+            and r["Kind"] == "formula"
+        ]
+        assert ";(" in book["Snapshot"][found["Cell"]].number_format, name
