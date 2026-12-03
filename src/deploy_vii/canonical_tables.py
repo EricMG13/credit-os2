@@ -895,16 +895,16 @@ def canonical_tables(  # noqa: PLR0913 - pre-existing
         for f in tables.facts
         if f.field == ("field_1" if f.table_id == "T4.10" else "field_0")
     }
-    projected_facts = tuple(
-        f.model_copy(
+    # Replace in place: the un-relabelled originals must not stay alive beside their copies.
+    for index, f in enumerate(tables.facts):
+        tables.facts[index] = f.model_copy(
             update={
                 "label": column_labels[f.table_id, f.field]
                 + " · "
                 + ((row_labels.get((f.table_id, f.row_id)) or f.table_id)[:160]),
             }
         )
-        for f in tables.facts
-    )
+    projected_facts = tuple(tables.facts)
     interface_facts = tuple(f for f in interface.module.facts if f.table_id != "model-readiness")
     interface_tables = tuple(t for t in interface.module.tables if t.table_id != "model-readiness")
     analysis = project_narrative(book, downstream.inputs.narrative, pack.run.issuer_name)
