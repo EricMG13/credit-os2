@@ -5109,6 +5109,33 @@
    "column": "Position vs issuer",
    "kind": "gap",
    "value": "–"
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Key figures",
+   "row": "Reading",
+   "column": "Credit Score",
+   "kind": "computed",
+   "value": "17 factors · stable",
+   "writer_only": true
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "Total debt",
+   "column": "Structuring multiple",
+   "kind": "gap",
+   "value": "–",
+   "writer_only": true
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "Total debt",
+   "column": "Multiple",
+   "kind": "gap",
+   "value": "–",
+   "writer_only": true
   }
  ],
  "blank_cells": [

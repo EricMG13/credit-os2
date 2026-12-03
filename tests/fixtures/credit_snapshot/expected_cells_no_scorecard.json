@@ -2894,6 +2894,33 @@
    "column": "Date",
    "kind": "analyst",
    "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Key figures",
+   "row": "Value",
+   "column": "Valuation",
+   "kind": "gap",
+   "value": "–",
+   "writer_only": true
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "Total debt",
+   "column": "Structuring multiple",
+   "kind": "gap",
+   "value": "–",
+   "writer_only": true
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "Total debt",
+   "column": "Multiple",
+   "kind": "gap",
+   "value": "–",
+   "writer_only": true
   }
  ],
  "blank_cells": [],
