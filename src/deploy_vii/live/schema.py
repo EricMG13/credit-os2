@@ -57,6 +57,7 @@ import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from decimal import Decimal
+from json.encoder import encode_basestring, encode_basestring_ascii
 from typing import Any
 
 from pydantic import BaseModel
@@ -862,14 +863,21 @@ def json_object(payload: str) -> dict[str, Any] | None:
     return payload_document(payload, exact=True)
 
 
+def _encode_key(key: object) -> str:
+    return encode_basestring_ascii(key) if isinstance(key, str) else json.dumps(key)
+
+
 def exact_json(value: object) -> str:
-    """JSON text that keeps every parsed number's exact digits (floats were parsed as Decimal)."""
+    """JSON text that keeps every parsed number's exact digits (floats were parsed as Decimal);
+    strings are encoded as json.dumps does."""
     if isinstance(value, dict):
-        return "{" + ",".join(f"{json.dumps(k)}:{exact_json(v)}" for k, v in value.items()) + "}"
+        return "{" + ",".join(f"{_encode_key(k)}:{exact_json(v)}" for k, v in value.items()) + "}"
     if isinstance(value, list):
         return "[" + ",".join(exact_json(item) for item in value) + "]"
     if isinstance(value, Decimal):
         return str(value)
+    if isinstance(value, str):
+        return encode_basestring(value)
     return json.dumps(value, ensure_ascii=False)
 
 
