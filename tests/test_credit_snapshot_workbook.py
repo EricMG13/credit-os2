@@ -2094,3 +2094,36 @@ def test_snapshot_financial_figures_stay_model_mirrors_whose_target_exists(book)
             assert value is not None, where
         else:
             assert r in units and r["Kind"] == "copied" and cell.value != shared, where
+
+
+# --- D2 round 1: a mirrored row keeps its Model unit suffix (A-M1, RD10) ---------------------------
+
+
+def test_a_mirrored_row_whose_model_row_states_another_unit_says_so_in_its_label(tmp_path):
+    """RD10 (review probe `d2-adversary/unit_variant.py`): T4.5 `Cash Interest Paid` stated in GBP
+    thousands while every other line is GBP millions. The Model draws the row as `Cash interest
+    (GBP k)`; the Snapshot mirrors 61,200 and has no Unit column, so its row label carries the
+    same suffix and the figure never sits unlabelled beside GBP millions."""
+    text = (cs.HANDOFFS / "CP-1.md").read_text(encoding="utf-8")
+    old = "| Cash Interest Paid | 61.2 | – | GBP millions |"
+    assert old in text
+    path = tmp_path / "CP-1-interest-thousands.md"
+    path.write_text(text.replace(old, "| Cash Interest Paid | 61,200.0 | – | GBP thousands |"))
+    case = replace(cs.CASES["full"], handoffs={**cs.CASES["full"].handoffs, "CP-1": path})
+    built = cs.build_case(tmp_path / "case", case)
+    opened = load_workbook(
+        io.BytesIO(
+            writer.workbook_bytes(snap.gather(snap.load_run(built.folder, built.stores.both())))
+        )
+    )
+    (model_label,) = [
+        r
+        for r in listed(opened, "Cash flow", row="Cash interest", column="Row label", sheet="Model")
+    ]
+    shown = opened["Model"][model_label["Cell"]].value
+    assert shown == "Cash interest (GBP k)"
+    (snapshot_label,) = listed(opened, "Financials", row="Cash interest", column="Row label")
+    assert opened["Snapshot"][snapshot_label["Cell"]].value == shown
+    # a row with no suffix keeps its plain label
+    (plain,) = listed(opened, "Financials", row="Revenue", column="Row label")
+    assert opened["Snapshot"][plain["Cell"]].value == "Revenue"

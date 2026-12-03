@@ -1451,3 +1451,56 @@ def test_single_dated_operand_precedes_bare_alias_in_same_table(tmp_path, undate
     ev = ev_text(book)
     assert absolute(cells["FY2025 / 2025-12-31"]) in ev
     assert absolute(cells["FY2025"]) not in ev
+
+
+# --- D2 round 1: review findings (P-M1, A-M2) ------------------------------------------------------
+
+
+def built_book(tmp_path, name):
+    cases = {**cs.CASES, **cs.MODEL_CASES}
+    built = cs.build_case(tmp_path, cases[name])
+    return opened_from(snap.gather(snap.load_run(built.folder, built.stores.both())))
+
+
+@pytest.mark.parametrize(("name", "unit"), [("full", "GBP millions"), ("tdg_cp1", "US$m")])
+def test_agreeing_net_debt_units_add_no_inputs_rows_and_the_unit_is_the_models(
+    tmp_path, name, unit
+):
+    """P-M1 (review probe `d2-review/unexpected_cells.py`: the key lists no per-period unit row when
+    the periods agree): the per-period `... net debt reporting unit` rows exist only where the units
+    differ; otherwise `Equity input unit` reads the Model's shared unit cell, which holds the unit."""
+    book = built_book(tmp_path, name)
+    rows = [
+        r
+        for r in sources(book)
+        if r["Sheet"] == "Inputs" and str(r["Row"]).endswith("net debt reporting unit")
+    ]
+    assert rows == [], name
+    text = text_of(book, "Inputs", "Equity value", "Equity input unit", "Value")
+    (corner,) = re.findall(r"Model!\$([A-Z]+)\$([0-9]+)", text)[:1]
+    assert book["Model"][f"{corner[0]}{corner[1]}"].value == unit
+    assert set(re.findall(r"Model!\$([A-Z]+)\$([0-9]+)", text)) == {corner}
+
+
+@pytest.mark.parametrize(
+    ("name", "heading", "line"),
+    [
+        ("interim", "Liquidity", "Cash and undrawn revolver, LTM FY2025"),
+        ("full", "Liquidity", "Cash only, FY2025"),
+    ],
+)
+def test_the_liquidity_tile_heading_never_says_cash_and_its_second_line_names_the_row(
+    tmp_path, name, heading, line
+):
+    """A-M2 (RD11; review probe `d2-adversary/liquidity_header.py`): a tile mirroring the Model's
+    Liquidity row (324.3 in the interim case) is not headed as cash."""
+    book = built_book(tmp_path, name)
+    (head,) = [
+        r
+        for r in sources(book)
+        if (r["Sheet"], r["Block"], r["Row"], r["Column"])
+        == ("Snapshot", "Key figures", "(header)", "Liquidity")
+    ]
+    assert book["Snapshot"][head["Cell"]].value == heading
+    second = cell_of(book, block="Key figures", row="Reading", column="Liquidity")
+    assert second.value == line
