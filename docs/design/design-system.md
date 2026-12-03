@@ -648,11 +648,11 @@ values at 3:1 or more on the card (O-19).
 | `scale-neutral-3`         | `#D4D4D8` | `#45454D` | `#66625B` | Signal scale step (text-primary on it)                                                              |
 | `scale-diverging-1`       | `#DBEAFE` | `#1E3A8A` | `#44527A` | Signal scale step (text-primary on it)                                                              |
 | `scale-diverging-2`       | `#FFEDD5` | `#7C2D12` | `#77573A` | Signal scale step (text-primary on it)                                                              |
-| `scale-amount-1`          | `#FEF3C7` | `#3A2F0A` | `#5E5430` | Signal scale step (text-primary on it)                                                              |
-| `scale-amount-2`          | `#FDE68A` | `#5C4A0B` | `#6E6130` | Signal scale step (text-primary on it)                                                              |
-| `scale-amount-3`          | `#FCD34D` | `#854D0E` | `#7E6D2C` | Signal scale step (text-primary on it)                                                              |
-| `scale-amount-4`          | `#F59E0B` | `#975A06` | `#8A6A20` | Signal scale step (text-primary on it)                                                              |
-| `scale-amount-5`          | `#D97706` | `#B45309` | `#7C5A18` | Signal scale step (text-primary on it)                                                              |
+| `scale-amount-1`          | `#FEF3C7` | `#3A2F0A` | `#634C1A` | Signal scale step (text-primary on it)                                                              |
+| `scale-amount-2`          | `#FDE68A` | `#5C4A0B` | `#6C531D` | Signal scale step (text-primary on it)                                                              |
+| `scale-amount-3`          | `#FCD34D` | `#854D0E` | `#75591F` | Signal scale step (text-primary on it)                                                              |
+| `scale-amount-4`          | `#F59E0B` | `#975A06` | `#7E6021` | Signal scale step (text-primary on it)                                                              |
+| `scale-amount-5`          | `#D97706` | `#B45309` | `#876724` | Signal scale step (text-primary on it)                                                              |
 
 Accent as text (proposed): `action` stays `#1D4ED8` as the background under white text in every theme, but
 that blue cannot be read as text on the Dark and Dim grounds (1.65:1 to 2.19:1 on the accent tint). In Dark and

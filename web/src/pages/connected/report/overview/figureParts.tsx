@@ -91,7 +91,7 @@ export function AmountKey() {
           />
         ))}
       </span>
-      Amount due: darker is larger
+      Amount due: stronger colour is larger
     </span>
   );
 }
