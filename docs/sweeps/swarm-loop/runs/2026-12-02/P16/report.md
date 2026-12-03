@@ -141,7 +141,7 @@ start and found new = 0.
 Candidates (CONTRACT §5 scoring, score = Impact x Confidence / Risk):
 | Candidate | Measure | Before | After (trial or fix) | Gain | I/C/R = score | Verdict |
 |---|---|---|---|---|---|---|
-| Q37 batch topic names and other sources per card load | SQL statements, 400 stories: snapshot fmt1 / fmt2 / feed page | 805 / 879 / 34 | 525 / 599 / 5 | -34.8% / -31.9% / -85% | 4/3/2 = 6.0 | fixed 0eca2f58d |
+| Q37 batch topic names and other sources per card load | SQL statements, 400 stories: snapshot fmt1 / fmt2 / feed page | 805 / 879 / 34 | 525 / 599 / 5 | -34.8% / -31.9% / -85% | 4/3/2 = 6.0 | fixed 0eca2f58d, 973f4c7e0 |
 | Q39 read each group rule once per build | thread_rules reads per group; SQL fmt1 / fmt2 (on the Q37 tree) | 124; 525 / 599 | 3; 404 / 478 | -97%; -23% / -20% | 3/3/3 = 3.0 | fixed d852771a1 |
 | Q38 WAL synchronous=NORMAL | ingest.run_due 8x40 median ms | 129.6-205.5 (IQR up to 32) | 50.0-62.0 (IQR <= 6.8) | 57-74% | 5/3/5 = 3.0 | needs-decision (durability) |
 | O-test-1 cache store.canonical_url | one test, median s (K=5) | 10.71 (IQR 0.02) | 10.08 (IQR ~0.06) | 5.9% (0.4% of batch) | 1/3/3 = 1.0 | below threshold |
@@ -160,15 +160,15 @@ retained-heap bar and under 10 KiB, cause not traced.
 
 | Row | Status | Commits | Ledger line |
 |---|---|---|---|
-| Q37 | fixed | 0eca2f58d, 61b986089 (test) | `Q37 agent=mx-feature fix-rounds=1 gates-first-pass=n` |
-| Q39 | fixed | d852771a1, test commit below | `Q39 agent=mx-feature fix-rounds=1 gates-first-pass=y` |
+| Q37 | fixed | 0eca2f58d, 61b986089 (test), 973f4c7e0 (round 2: the final-tree security gate found bandit B608 13 vs 12 in feedview.py) | `Q37 agent=mx-feature fix-rounds=2 gates-first-pass=n` |
+| Q39 | fixed | d852771a1, 9c0c52311 (test) | `Q39 agent=mx-feature fix-rounds=1 gates-first-pass=y` |
 
-Reviews: Q37 and Q39 each had mx-precise (pass; Lows only, all in the new guard tests, fixed test-only). No mx-adversary: both
+Reviews: Q37 (both rounds) and Q39 each had mx-precise (pass; Lows only, all in the new guard tests, fixed test-only). No mx-adversary: both
 are read-path query batching with byte-identical output; Q39's reviewer listed every write path (threads.py:121, 234, 377) and
 confirmed each still reads the store through the default reader.
 
-Kind diff size (excluding RUN, locks): see Final tree below (cap 1,200 lines under the owner ruling of 2026-12-03; it was
-800 when the sweep started; no P16 row was ever held back by size).
+Kind diff size (excluding RUN, locks): 446 lines (cap 1,200 under the owner ruling of 2026-12-03, relayed by the coordinator;
+800 when the sweep started). No P16 row was held back by size in any kind, so the ruling changed nothing here.
 
 Decision for the owner: Q38 (synchronous=NORMAL store-wide; an ingest-only setting is unmeasured).
 Cross-section: P15 `issuers.add_issuer` dominates the slowest own test (cProfile: `_unclaimed` recomputes `tokens` 91.7k calls;
@@ -176,3 +176,63 @@ Cross-section: P15 `issuers.add_issuer` dominates the slowest own test (cProfile
 
 Evidence gaps: container fsync and timings only (no SSD or Work PC); counts measured on seeded fixtures (400 stories, up to 3
 groups, 900 threads), not live data; no browser check (API output byte-identical on the probe fixtures).
+
+## Final tree (f8bf117ac; product code as of 973f4c7e0)
+
+| Command | Exit | Result |
+|---|---|---|
+| section own tests + `tests/test_sweep_p16_*.py` | 1 | 1758 passed, 1 failed: Q40 (pre-existing, fails on BASE with the same saved Hypothesis example) |
+| section importer tests | 0 | 761 passed, 2 skipped |
+| `tests/test_repo_rules.py` | 0 | 33 passed |
+| fast suite shard 0 (`PYTEST_SHARD_INDEX=0 PYTEST_SHARD_TOTAL=6`, markers `not live and not browser and not slow`, `tests proof/test_launcher.py`, known failures deselected) | 1 | 2609 passed, 1 skipped, 1 failed: Q40 |
+| shard 1 | 1 | 2686 passed, 4 skipped, 1 failed: `tests/test_update_library.py::test_update_library_preserves_prior_refusal_when_staging_cleanup_fails` (platform-only) |
+| shard 2 | 1 | 2711 passed, 3 skipped, 1 failed: `tests/test_http_base.py::test_ipv6_uncompressed_bind_accepts_canonical_host_header` (platform-only) |
+| shard 3 | 0 | 2625 passed, 2 skipped |
+| shard 4 | 1 | 2632 passed, 4 skipped, 1 failed: `tests/test_update_library.py::test_remove_folder_handles_symlinks_files_and_propagates_errors` (platform-only) |
+| shard 5 | 1 | 2779 passed, 1 failed: `tests/test_http_base.py::test_ipv6_server_serves_requests_and_keeps_class_address_family_af_inet` (platform-only) |
+| `tools/quality_gate.py --checks code --base 930f567` | 0 | 0 findings, 19 files, 1371 lines |
+| `tools/quality_gate.py --checks imports --base 930f567` | 0 | 0 findings |
+| `tools/quality_gate.py --checks security --base 930f567` | 0 | 0 findings (it found bandit B608 13 vs 12 in feedview.py on the first final-tree run; fixed as Q37 round 2) |
+| `bash tools/gitleaks_tracked.sh` | not run | gitleaks is not installed in this container (no network to fetch it) |
+| `git diff 930f567...HEAD -- docs/reuse .importlinter tests/known-failures.txt pyproject.toml uv.lock web/package-lock.json` | - | empty |
+
+Platform-only failures (no register row: the 40-row cap is reached): the four non-Signal failures above fail identically with
+BASE's product code. The two `test_update_library.py` tests expect permission errors that root never gets (this container runs
+as uid 0: "DID NOT RAISE OSError", "assert 'Could not remove staging' in ''"); the two `test_http_base.py` tests need IPv6, which this
+container lacks ("[Errno 97] Address family not supported by protocol"). None touches P16 code.
+
+Q40 (pre-existing, open): `tests/test_signal_group_bounds.py::test_identical_groups_get_the_same_floor_whatever_their_names_sort_to`
+fails with a Hypothesis example found in this container (count=4, per_group=3, 176-character notes, extra=2849: delivered thread
+counts 2 and 0). It fails with the product code of BASE, the optimization kind start and every later revision checked. CI starts
+without this container's example database, so it passes there unless it draws the same case. Not fixed: the quality kind had
+stopped and the row cap is reached.
+
+Kind diff sizes (excluding RUN, locks): quality 109, refactoring 430, optimization 446; whole branch vs BASE 985 lines.
+
+## Stop states
+
+| Kind | Stop state | Rows | Fixed | Decisions | Open |
+|---|---|---|---|---|---|
+| quality | Blocked (round cap) | Q01-Q27 | 2 (Q11, Q22) | 8 | 14 Low/Info; Q20 deferred to P15; Q40 (found by the final-tree check, pre-existing) |
+| refactoring | Blocked (round cap) | Q28-Q36 | 5 (Q30, Q31, Q33, Q35, Q36) | 3 | 0 rows; review Lows on Q35 recorded; Q29 deferred to P15 |
+| optimization | Clean | Q37-Q39 | 2 (Q37, Q39) | 1 (Q38) | 0 |
+
+Ledger lines (for VERIFICATION.md at merge; the coordinator writes them):
+`Q22 agent=mx-feature fix-rounds=1 gates-first-pass=n`
+`Q11 agent=mx-feature fix-rounds=1 gates-first-pass=n`
+`Q30 agent=mx-feature fix-rounds=1 gates-first-pass=n`
+`Q31 agent=mx-feature fix-rounds=2 gates-first-pass=n`
+`Q33 agent=mx-scaffold fix-rounds=2 gates-first-pass=n`
+`Q35 agent=mx-feature fix-rounds=2 gates-first-pass=n`
+`Q36 agent=mx-feature fix-rounds=1 gates-first-pass=y`
+`Q37 agent=mx-feature fix-rounds=2 gates-first-pass=n`
+`Q39 agent=mx-feature fix-rounds=1 gates-first-pass=y`
+
+Wall clock: start 2026-12-02T20:37:56Z; records closed about 2026-12-03T01:55Z (inside the 8-hour limit). Rows: 40 of 40.
+
+Not verified: confidence-review, rewrite-tournament, /sweep refactoring discover changed-update, the pre-merge review
+(mx-architect), /code-review and /security-review were not run in this cloud section (coordinator steps; fetch/ingest/identity are
+trust-boundary code, so /security-review applies); gitleaks (not installed); no browser or Impeccable run for the Q11 rail-mark
+change or any Signal page; behaviour against real feed servers (fakes only, no network); interleavings simulated in one process;
+timings are this container's only; Q40 left open; 14 quality Low/Info rows and the Q35 review Lows left open by the round caps;
+refactoring round 5 ran past the 4-round cap (evidence only); the security gate was first run on the final tree, not per kind.
