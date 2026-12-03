@@ -1151,6 +1151,8 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
         _put(directory / "identity.json", json.dumps(identity, sort_keys=True).encode())
         delivered = _recorded_delivery(directory)  # after the identity: same request, or refused
         if delivered is not None:
+            if request.execution == "host-session":
+                return _host_delivered(directory, workflow_raw, delivered)
             if request.execution != "live-provider":
                 # A replay checks bytes by delivering them; a finished folder cannot take it.
                 raise ValueError(
@@ -1335,6 +1337,27 @@ def _recorded_delivery(directory: Path) -> Path | None:
             f"cpos_delivered: {error}; the folder is finished, start a new run"
         ) from error
     return directory / folder / "delivery.json"
+
+
+def _host_delivered(directory: Path, workflow_raw: bytes, delivered: Path) -> Path:
+    """The delivery of a finished host-session folder, returned only when it is still this run's:
+    the folder's one completion record names the manifest read (``workflow_sha256``) and the
+    delivery rebuilds byte for byte from the retained answers (``verify_delivery``). Otherwise
+    ``cpos_delivered`` with the reason: an answer or the manifest changed after delivery. Writes
+    nothing. A replay or synthetic run is never admitted to a finished folder (`run_handoffs`)."""
+    [(_, record)] = completion_records(directory)  # `_recorded_delivery` found exactly one
+    try:
+        if record.get("workflow_sha256") != _sha(workflow_raw):
+            raise ValueError("the manifest is not the one the delivery was made from")
+        manifest = directory / f"delivery-{record['delivery_manifest_sha256']}.json"
+        rebuilt = verify_delivery(manifest, delivered.parent)
+        if rebuilt != delivered:
+            raise ValueError("the delivery the record names is not the folder's delivery")
+    except (ValueError, OSError, KeyError) as error:  # Refused is a ValueError
+        raise ValueError(
+            f"cpos_delivered: {error}; the folder is finished, start a new run"
+        ) from error
+    return delivered
 
 
 def _module_execution(

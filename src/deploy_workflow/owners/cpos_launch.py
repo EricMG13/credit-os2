@@ -8,6 +8,10 @@ The generic check here covers handoff structure, issuer/date/source/upstream anc
 selectors. It has no independent expected values, so a passing run is not analytical review; every
 report says so in its scope. CP-1 fills the chart strip from fixed tables. ponytail: the HTML Model
 needs issuer-specific row selectors; add it when a run can derive those from CP-1's actual tables.
+
+``--config host`` calls no provider: the session that launched it writes each module's answer
+(`cpos_launch_host`). Each launch does one step: exit 3 prints the request to answer, 0 the
+delivery, 1 a stopped run, 2 a refusal before anything is written.
 """
 
 import argparse
@@ -153,6 +157,19 @@ from deploy_workflow.owners.cpos import (
 )
 from deploy_workflow.owners.cpos_cp1_check import cp1_issues as _cp1_issues
 from deploy_workflow.owners.cpos_cp1_check import money_unit
+from deploy_workflow.owners.cpos_launch_host import (
+    HOST,
+    HOST_ATTEMPTS,
+    HOST_MODULES,
+    HOST_READING,
+    HOST_USING,
+    LIVE_READING,
+    MODULE_SETS,
+    expand_modules,
+    for_host,
+    host_review_lines,
+    run_host,
+)
 from deploy_workflow.owners.cpos_launch_methods import (
     _APPENDIX,
     _SCORE,
@@ -318,12 +335,15 @@ __all__ = [
     "EVENT_LANES",
     "EVENT_STATUS",
     "FORECAST_BLOCK",
+    "HOST_READING",
     "LAYER1_FORECAST_BLOCK",
+    "LIVE_READING",
     "MAPS",
     "MAP_TEXT_RULE",
     "METHODS",
     "METHOD_MARK",
     "MODULE_NAMES",
+    "MODULE_SETS",
     "MONEY",
     "NET_DEBT",
     "NO_MONEY",
@@ -365,7 +385,10 @@ __all__ = [
     "_selector",
     "chart_issues",
     "cp2_scorecard_block",
+    "expand_modules",
+    "for_host",
     "has_scope",
+    "host_review_lines",
     "method_heading",
     "method_sections",
     "methods_for",
@@ -464,7 +487,10 @@ def sent_at_high(
     config: str, high_modules: Sequence[str], ordered: Sequence[str]
 ) -> frozenset[str]:
     """The planned modules the live run sends at high effort: all of them on a config whose own
-    effort is high, else the named ones (`main`'s ``--balanced`` and ``--high-modules``)."""
+    effort is high, else the named ones (`main`'s ``--balanced`` and ``--high-modules``). A host
+    session sends nothing at an effort."""
+    if config == HOST:
+        return frozenset()
     if CONFIGS[config].effort == "high":
         return frozenset(ordered)
     return frozenset(m for m in high_modules if m in ordered)
@@ -914,9 +940,10 @@ def _layout(
             f"--modules {' '.join(ordered)}: fills no {preset.title} report section"
         )
     scope = (
-        f"User-launched {preset.title} run for {run.issuer_name} as of {run.as_of}, using {config} "
-        "on the selected issuer folder. Automated checks cover handoff structure, issuer and date "
-        "anchors, source and upstream references and issuer-report section selectors; analytical "
+        f"User-launched {preset.title} run for {run.issuer_name} as of {run.as_of}, using "
+        f"{HOST_USING if config == HOST else config} on the selected issuer folder. Automated "
+        "checks cover handoff structure, issuer and date anchors, source and upstream references "
+        "and issuer-report section selectors; analytical "
         "accuracy has not been independently reviewed. "
         + (
             HTML_MODEL_SCOPE
@@ -1237,9 +1264,7 @@ def _instructions(
         f"Source `{CONTEXT_SOURCE_ID}` gives dated run settings and inputs, never issuer evidence. "
         "A blank input is missing.\n\n"
         + (f"{_SOURCE_GATE}\n\n" if module == "CP-4" and no_legal_documents(context) else "")
-        + "Use search_source, then read only relevant pages. Whole filings can exhaust context. "
-        "Use calculate for all new arithmetic. Preserve exact amounts, units, currencies, periods, "
-        "source locators and limitations. State explicit evidence gaps.\n\n"
+        + LIVE_READING
         + TRANSPORT_RULES
         + ROUTING_RULES
         + scope
@@ -1565,6 +1590,64 @@ def _with_test_scope(
 TEST_ADAPTATIONS = (TEST_DISTRESS_GRANT,)
 
 
+def _refuse_provider_settings(given: Mapping[str, bool]) -> None:
+    """Host mode calls no provider: refuse each given setting, all named in one message, in the
+    order of ``given``."""
+    if named := [name for name, on in given.items() if on]:
+        raise LaunchRefused(f"--config host calls no provider and does not take {', '.join(named)}")
+
+
+def _host_modules(
+    modules: Sequence[str] | None, prior: str | None, given: Mapping[str, bool]
+) -> tuple[str, ...]:
+    """The host run's modules, after the refusals of `prepare` for ``config="host"``."""
+    _refuse_provider_settings(given)
+    expanded = expand_modules(modules)
+    if not expanded or not set(expanded) <= set(HOST_MODULES):
+        raise LaunchRefused(
+            "--config host covers CP-0, CP-1, CP-1A, CP-1B, CP-1C, CP-1D and CP-2 only"
+        )
+    if prior != NO_PRIOR:
+        raise LaunchRefused("--config host needs --prior none")
+    return expanded
+
+
+def _first_call_hold(  # noqa: PLR0913 - the run and the pricing inputs
+    config: str,
+    run: Run,
+    texts: Mapping[str, bytes],
+    sources: Mapping[str, HandoffInput],
+    *,
+    high: frozenset[str],
+    web_search: bool,
+) -> Decimal:
+    """What one call of the largest module counts against the cap while in flight. CP-0 can be
+    sized now; later modules are estimated from their instructions, whose upstream handoffs are
+    not yet available (the executor prices every request before sending). A host run is not
+    priced: it makes no call."""
+    if config == HOST:
+        return Decimal(0)
+    later_hold = max(
+        request_reservation_usd(price_of(config), len(text) + 4096, output_limit(config))
+        + (
+            web_search_usd(WEB_SEARCH_CALLS_PER_TURN)
+            if web_search_offered(web_search, module, run.case_kind)
+            else 0
+        )
+        for module, text in texts.items()
+        if module != "CP-8"
+    )
+    first_hold = first_handoff_reservation(
+        run,
+        texts["CP-0"],
+        {name: spec.sha256 for name, spec in sources.items()},
+        config=config,
+        max_output=output_limit(config),
+        effort="high" if "CP-0" in high else CONFIGS[config].effort,
+    )
+    return max(later_hold, first_hold)
+
+
 def prepare(  # noqa: PLR0913 - one keyword per run setting
     context: Path,
     sources: Path,
@@ -1606,7 +1689,25 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     A custom run (``cap`` None, or exactly its computed cap) is completed by the registry's rules
     (`cpos_custom.complete`), priced with the modules in ``high_modules`` at high effort (all of
     them on a config whose own effort is high), and launched at the cap that estimate gives; any
-    other cap is refused. A preset pathway ignores ``high_modules`` and needs ``cap``."""
+    other cap is refused. A preset pathway ignores ``high_modules`` and needs ``cap``.
+
+    ``config="host"`` plans a run a host session answers: `_host_modules` refuses every provider
+    setting, expands a module set and refuses anything outside `HOST_MODULES` or a comparison."""
+    if config == HOST:
+        modules = _host_modules(
+            modules,
+            prior,
+            {
+                "cap": cap is not None,
+                "web_search": web_search,
+                "approved_history": approved_history is not None,
+                "test_adaptations": bool(test_adaptations),
+                "reading_notes": reading_notes is not None,
+                "high_modules": bool(high_modules),
+                "refresh_rv": refresh_rv,
+                "web_lookup": web_lookup != "default",
+            },
+        )
     if unknown := [t for t in test_adaptations if t not in TEST_ADAPTATIONS]:
         raise LaunchRefused(f"test adaptation {', '.join(unknown)}: not one of {TEST_ADAPTATIONS}")
     if prior is not None and prior != NO_PRIOR and not _RUN_NAME.fullmatch(prior):
@@ -1762,6 +1863,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     """`prepare`; ``left_out`` is the note of a run planned without CP-8 because its call did not
     fit the cap."""
     context_path, folder, raw_context, settings, directory = target
+    host = config == HOST
     chosen = tuple(modules) if modules else tuple(PATHWAY_MODULES[settings.run.pathway])
     # CP-MODEL means "publish the forecast" (owner, 2026-11-11); it makes no model call. A custom
     # run always plans it (owner, 2026-11-26), so CP-1 gets Deep's period block and the forecast is
@@ -1873,7 +1975,8 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         (
             "CP-DR",
             CPDR_TWO_PASS_BLOCK,
-            CONFIGS[config].provider == "copilot"
+            not host
+            and CONFIGS[config].provider == "copilot"
             and settings.run.case_kind in WEB_SEARCH_CASE_KINDS
             and web_lookup_offered(effective_lookup, "CP-DR", settings.run.case_kind),
         ),
@@ -1916,6 +2019,8 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
             texts[module] = head + block.encode() + mark + method
     guesses, documents = _documents(covers)
     _add_reading_notes(texts, reading_notes, pinned, documents)
+    if host:
+        texts = {m: for_host(text) for m, text in texts.items()}
     own_sources = {
         **pinned,
         CONTEXT_SOURCE_ID: HandoffInput(
@@ -1923,27 +2028,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         ),
     }
     high = sent_at_high(config, high_modules, ordered)
-    # CP-0 can be sized now. Keep the instruction-based estimate for later modules, whose
-    # upstream handoffs are not yet available. The executor prices every request before sending.
-    later_hold = max(
-        request_reservation_usd(price_of(config), len(text) + 4096, output_limit(config))
-        + (
-            web_search_usd(WEB_SEARCH_CALLS_PER_TURN)
-            if web_search_offered(web_search, module, settings.run.case_kind)
-            else 0
-        )
-        for module, text in texts.items()
-        if module != "CP-8"
-    )
-    first_hold = first_handoff_reservation(
-        run,
-        texts["CP-0"],
-        {name: spec.sha256 for name, spec in own_sources.items()},
-        config=config,
-        max_output=output_limit(config),
-        effort="high" if "CP-0" in high else CONFIGS[config].effort,
-    )
-    hold = max(later_hold, first_hold)
+    hold = _first_call_hold(config, run, texts, own_sources, high=high, web_search=web_search)
     frozen = held is not None or approved is not None
     if prior is not None and history.runs:
         # The pack is part of CP-8's first request. Its hold joins the largest one here, before a
@@ -1964,7 +2049,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         high=high,
         hold=hold,
     )
-    provider_cap = _provider_cap(cap, estimate)
+    provider_cap = Decimal(0) if host else _provider_cap(cap, estimate)
     items = expectations(
         ordered,
         tuple(guesses.values()),
@@ -1998,8 +2083,8 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         preset_requested_modules=pathway_modules(settings)
         if held is None
         else held.preset_requested_modules,
-        execution="live-provider",
-        max_attempts=1,
+        execution="host-session" if host else "live-provider",
+        max_attempts=HOST_ATTEMPTS if host else 1,
         provider_cap_usd=provider_cap,
     )
     if request.provider_cap_usd < hold:
@@ -2800,16 +2885,12 @@ def _readiness(
     web_lookup: str = "default",
     web_hosts: Sequence[str] = (),
 ) -> str:
-    selected = CONFIGS[config]
     run = prepared.plan.run
     names = (n for n in prepared.plan.sources if n != CONTEXT_SOURCE_ID)
-    recorded = recorded_web_lookup(prepared.directory / "live" / "loop.json")
     return "\n".join(
         (
             f"Run:      {run.run_id}",
-            f"Model:    {config} = {selected.provider} {selected.model}, effort {selected.effort}",
-            f"Cap:      USD {prepared.plan.provider_cap_usd} (hold per call: {prepared.hold:.2f})",
-            *_estimate_lines(prepared.estimate),
+            *_model_lines(prepared, config),
             f"Modules:  {', '.join(prepared.ordered)}",
             f"Sources:  {', '.join(names)}",
             f"Ignored:  {', '.join(prepared.ignored) or 'none'}",
@@ -2819,15 +2900,40 @@ def _readiness(
             f"Omitted:  {', '.join(prepared.omitted) or 'none'}",
             f"Changes:  {prepared.changes.removeprefix('changes: ') or 'not recorded'}",
             f"Manifest: {prepared.manifest}",
-            *_web_line(prepared, config, ruling, os.environ, web_lookup=web_lookup),
-            *_lookup_lines(
-                prepared,
-                web_lookup,
-                web_hosts,
-                os.environ,
-                recorded,
-            ),
+            *_provider_lines(prepared, config, ruling, web_lookup, web_hosts),
         )
+    )
+
+
+def _model_lines(prepared: Prepared, config: str) -> tuple[str, ...]:
+    """The readiness lines for the model, its cap and the estimate; a host run names no model."""
+    if config == HOST:
+        return (
+            "Model:    host = this session writes each module's answer; no provider call",
+            "Cap:      none; nothing is charged",
+        )
+    selected = CONFIGS[config]
+    return (
+        f"Model:    {config} = {selected.provider} {selected.model}, effort {selected.effort}",
+        f"Cap:      USD {prepared.plan.provider_cap_usd} (hold per call: {prepared.hold:.2f})",
+        *_estimate_lines(prepared.estimate),
+    )
+
+
+def _provider_lines(
+    prepared: Prepared,
+    config: str,
+    ruling: Path | None,
+    web_lookup: str,
+    web_hosts: Sequence[str],
+) -> tuple[str, ...]:
+    """The readiness lines for web search and lookups; a host run does neither."""
+    if config == HOST:
+        return ()
+    recorded = recorded_web_lookup(prepared.directory / "live" / "loop.json")
+    return (
+        *_web_line(prepared, config, ruling, os.environ, web_lookup=web_lookup),
+        *_lookup_lines(prepared, web_lookup, web_hosts, os.environ, recorded),
     )
 
 
@@ -2876,11 +2982,15 @@ def _web_host(text: str) -> str:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m deploy_workflow.owners.cpos_launch",
-        description="Prepare a CP-OS run; add --live and --ruling to start the paid run.",
+        description="Prepare a CP-OS run; add --live and --ruling to start the paid run. "
+        "With --config host no provider is called: exit 3 names the request to answer, and the "
+        "same command run again checks it.",
     )
     parser.add_argument("--context", type=Path, required=True, help="context/1 JSON file")
     parser.add_argument("--sources", type=Path, required=True, help="folder of issuer files")
-    parser.add_argument("--config", choices=tuple(CONFIGS), required=True, help="model and effort")
+    parser.add_argument(
+        "--config", choices=(*CONFIGS, HOST), required=True, help="model and effort, or host"
+    )
     parser.add_argument(
         "--cap",
         type=_cap,
@@ -3069,6 +3179,57 @@ def _test_adaptations(args: argparse.Namespace, *, allow_live: bool) -> tuple[st
     return (TEST_DISTRESS_GRANT,)
 
 
+def _refuse_host_options(args: argparse.Namespace) -> None:
+    """``--config host`` calls no provider, so every option that configures one is refused, all
+    named in one message."""
+    _refuse_provider_settings(
+        {
+            "--live": args.live,
+            "--ruling": args.ruling is not None,
+            "--cap": args.cap is not None,
+            "--balanced": args.balanced,
+            "--high-modules": bool(args.high_modules),
+            "--web-lookup": args.web_lookup != "default",
+            "--web-host": bool(args.web_host),
+            "--signal-root": args.signal_root is not None,
+            "--parallel-modules": args.parallel_modules is not None,
+            "--reading-notes": args.reading_notes is not None,
+            "--approved-history": args.approved_history is not None,
+            "--test-assume-distress": args.test_assume_distress,
+        }
+    )
+
+
+def _main_host(args: argparse.Namespace, *, allow_live: bool) -> int:
+    """``--config host``: prepare, then one step of the host loop (`cpos_launch_host.run_host`).
+    Reads no key, ruling or `PARALLEL_VARIABLE` and builds no adapter."""
+    try:
+        if not allow_live:
+            raise LaunchRefused("the embedded Windows launcher supports offline preparation only")
+        _refuse_host_options(args)
+        context = load_context(Path(args.context).expanduser().read_bytes())
+        refuse_deactivated(context.run.pathway)
+        prepared = prepare(
+            args.context,
+            args.sources,
+            args.out,
+            config=HOST,
+            cap=None,
+            modules=args.modules,
+            prior=args.prior,
+        )
+    except (ValueError, OSError, LivePauseInForce) as error:
+        print(error, file=sys.stderr)
+        return 2
+    print(_readiness(prepared, HOST), flush=True)
+    return run_host(
+        prepared.manifest,
+        prepared.directory,
+        check=checker(prepared.layout),
+        refresh_library=None if args.no_library else _refresh_library,
+    )
+
+
 def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
     try:  # first: a run that cannot be tracked must not start
         _record_own_pid()
@@ -3076,6 +3237,8 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
         print(f"cannot record this run's process ID: {error}", file=sys.stderr)
         return 2
     args = _parser().parse_args(argv)
+    if args.config == HOST:
+        return _main_host(args, allow_live=allow_live)
     try:
         if args.live and not allow_live:
             raise LaunchRefused("the embedded Windows launcher supports offline preparation only")
