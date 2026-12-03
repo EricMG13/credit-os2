@@ -51,6 +51,7 @@ from deploy_vii.execution import (
     clipped,
     inherited_limitations,
 )
+from deploy_vii.financial_contracts import STATEMENT_UNIT_FACTORS
 from deploy_vii.live.schema import exact_json, json_object, normalise
 from deploy_vii.live.submission import Submitted
 from deploy_vii.preparation import PreparedPack
@@ -97,7 +98,7 @@ PROHIBITED = ("recommend", "recovery", "covenant")  # CP-1A's prohibited conclus
 BAD_PAYLOAD = "(root): not a JSON object within the payload bounds"
 INSUFFICIENT = "Insufficient Information"
 OVERALL = "overall"  # the gap target that is not a topic
-_MILLION = Decimal(1000000)
+_MILLION = STATEMENT_UNIT_FACTORS["MILLIONS"]
 _DIGIT = re.compile(r"\d")
 
 

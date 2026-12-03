@@ -41,6 +41,7 @@ from deploy_vii.execution import (
     StepValidation,
     clipped,
 )
+from deploy_vii.financial_contracts import STATEMENT_UNIT_FACTORS
 from deploy_vii.live.schema import exact_json, json_object
 from deploy_vii.live.schema import normalise as normalise_payload
 from deploy_vii.live.submission import Submitted, _with_rules
@@ -1009,7 +1010,7 @@ def validate_macro_fx(
 
 
 # --- cells, tables and claims ----------------------------------------------------------------
-MILLIONS_SCALE = Decimal(1000000)
+MILLIONS_SCALE = STATEMENT_UNIT_FACTORS["MILLIONS"]
 # An unsettled cell's G# is bound at render time (expected.json#cell_notation.gap).
 GAP_SHOWN = {"missing": "∅ G#", "not_applicable": "∅ G# n.m."}
 ValueClass = Literal["source", "calculated", "analyst_judgment"]

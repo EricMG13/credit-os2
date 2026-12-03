@@ -61,6 +61,7 @@ from deploy_vii.execution import (
     inherited_limitations,
     text_sha256,
 )
+from deploy_vii.financial_contracts import STATEMENT_UNIT_FACTORS
 from deploy_vii.live.schema import exact_json, json_object, normalise
 from deploy_vii.live.submission import Submitted
 from deploy_vii.model._cells import CONTEXT
@@ -87,6 +88,7 @@ from deploy_workflow.owners.pins import (
 from deploy_workflow.trailing_period import states_trailing_period
 
 MODULE_ID = "CP-2A"
+_MILLION = STATEMENT_UNIT_FACTORS["MILLIONS"]
 STEP_ID = "downside_pathway"
 
 DECLINE_PATTERN = r"^(0|1|0\.\d{1,4}|1\.0{1,4})$"
@@ -916,7 +918,7 @@ class _Composer:
             )
         )
 
-    def number(
+    def number(  # noqa: PLR0913 -- one fact: coordinate, value, unit, formula, class, derives
         self,
         coordinate: tuple[str, str, str, str],
         value: Decimal,
@@ -939,7 +941,7 @@ class _Composer:
                 amount=value,
                 unit=_UNITS[unit_class],
                 currency=self.currency if amount else None,
-                scale=Decimal(1000000) if amount else Decimal(1),
+                scale=_MILLION if amount else Decimal(1),
                 decimals=2 if amount else None,
                 period=self.base.period,
                 citations=lineage(self.base, derives) if calculated else (),
@@ -1562,7 +1564,7 @@ def _in_millions(fact: Fact, currency: str) -> bool:
     """The core stamps every amount `currency` millions (lease, Facts), so a known operand in any
     other unit, currency or scale would be stamped wrong. An unsettled one carries no amount."""
     return fact.status != "known" or (
-        fact.unit == "MILLIONS" and fact.currency == currency and fact.scale == 1000000
+        fact.unit == "MILLIONS" and fact.currency == currency and fact.scale == _MILLION
     )
 
 

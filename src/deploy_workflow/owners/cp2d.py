@@ -56,7 +56,7 @@ from deploy_vii.execution import (
     current_inputs,
     inherited_limitations,
 )
-from deploy_vii.financial_contracts import Number
+from deploy_vii.financial_contracts import STATEMENT_UNIT_FACTORS, Number
 from deploy_vii.live.schema import exact_json, json_object, normalise
 from deploy_vii.live.submission import Submitted
 from deploy_vii.model._cells import CONTEXT as CP1_CONTEXT
@@ -2099,7 +2099,7 @@ def _usd_millions(name: str, fact: Fact, basis: PeriodBasis) -> None:
         if name in _RATIO_NAMES
         else fact.unit in ("currency", "MILLIONS")
         and fact.currency == basis.currency
-        and fact.scale == Decimal(1000000)
+        and fact.scale == STATEMENT_UNIT_FACTORS["MILLIONS"]
     )
     if not ok:
         raise ValueError(
@@ -2223,7 +2223,7 @@ def _facility_of(
         fact = row[field]
         if fact.amount is None:
             continue
-        if fact.unit != "MILLIONS" or fact.scale != Decimal(1000000):
+        if fact.unit != "MILLIONS" or fact.scale != STATEMENT_UNIT_FACTORS["MILLIONS"]:
             raise ValueError(f"CP-2D: T4.18 {field} is not in millions")
         if currency is not None and fact.currency != currency:
             raise ValueError(
@@ -2513,7 +2513,7 @@ def _citations(*groups: Sequence[Fact]) -> tuple[Citation, ...]:
 
 def _shape(unit: str | None, currency: str) -> dict[str, Any]:
     if unit == "MILLIONS":
-        return {"unit": unit, "currency": currency, "scale": Decimal(1000000)}
+        return {"unit": unit, "currency": currency, "scale": STATEMENT_UNIT_FACTORS["MILLIONS"]}
     return {} if unit is None else {"unit": unit}
 
 
