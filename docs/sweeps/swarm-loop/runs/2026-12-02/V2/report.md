@@ -132,7 +132,7 @@ Fixes (each with a test that failed first and a deterministic guard; outputs pin
 
 Production change: 60 lines in two files (`live/schema.py`, `model/dates.py`). Exact amounts, missing versus zero, units, periods, dates and source identities are untouched: every fix is pinned to the pre-fix output.
 
-Size cap: V2-O10 took the kind to 917 lines against 800. The whole overflow was its 186-line guard test. As a reversible choice I kept the fix and compacted that test to 69 lines (214eb92eb, 6e760c5c4; test-only). The kind is now exactly 800. Kept: the work guard, the pinned digest and count, the scalar and container behaviour checks, and an exact toy visit count. A fresh mx-precise rerun all four mutants (dict-skip, item-skip, list-of-list-skip, whole fix reverted); each fails at least one test. It reported one Low: the toy cases were trimmed beyond the brief's list, with no loss of mutant sensitivity. The alternative, reverting V2-O10, is open to the owner.
+Size cap: V2-O10 took the kind to 917 lines against 800. The whole overflow was its 186-line guard test. As a reversible choice I kept the fix and compacted that test to 69 lines (214eb92eb, 6e760c5c4; test-only). The kind is now exactly 800. Kept: the work guard, the pinned digest and count, the scalar and container behaviour checks, and an exact toy visit count. A fresh mx-precise rerun all four mutants (dict-skip, item-skip, list-of-list-skip, whole fix reverted); each fails at least one test. It reported one Low: the toy cases were trimmed beyond the brief's list, with no loss of mutant sensitivity. Owner ruling (2026-12-03): the per-kind size cap is now 1,200 lines. Under it, V2-O10 would have fitted uncompacted (917), so the keep-or-revert question is moot and no row was held back by size.
 
 Before / after (FinancialReview payload, 334 KB; K=5 after one warm-up; median and IQR; base 930f567 against final HEAD, same container, run alone):
 
@@ -207,7 +207,7 @@ Stop states:
 Owner decisions:
 - quality: V2-Q02, Q04, Q05, Q21, Q22, Q27.
 - refactoring: V2-R03, R05, R10, R11, R28, R31, R32, R33, R34, R35.
-- optimization: keep V2-O10 with its compacted guard (applied) or revert it.
+- optimization: none (the V2-O10 keep-or-revert question is moot under the 2026-12-03 cap of 1,200 lines).
 
 Cross-section findings for other sections' owners:
 - V2-Q02b (`contracts.py`).
@@ -234,3 +234,5 @@ Gaps: the container restarted three times. Each restart lost one running agent (
 Plain summary: across three kinds, 11 Medium defects in the owned engine code were fixed, each with a test that failed first and a review. The fixes cover a wrong fiscal year for 2000–2011 dates, a parser crash on huge numbers, a pro forma balance standing in for a reported one, one duplicated "no row" rule, and seven performance fixes that make model-answer checking about four times faster with byte-identical output. Nothing was merged and no PR was opened. The remaining items are Low or Info, owner decisions, or other sections' code.
 
 Not verified: confidence-review, rewrite-tournament, `/sweep` and the pre-merge mx-architect review are not run by a section controller. Browser, slow and live tests were not run, and there is no display change. gitleaks is not installed here. The four shard failures were not run on a non-root, IPv6-enabled host, so file-permission and IPv6 behaviour there is unchecked. The GitHub reuse search does not apply (no new feature or module). Timings come from one container, with gains far above the noise. The `exact_json` gain was measured only at fix time.
+
+Cap ruling (owner, 2026-12-03; per-kind size cap 1,200): checked against this section's register. No kind stopped Blocked (PR size); every kind stopped Blocked (round cap). No validated High or Medium row was left open for size, and no fix was reverted for size. Nothing was re-fixed; stop states are unchanged, and no new ledger lines.

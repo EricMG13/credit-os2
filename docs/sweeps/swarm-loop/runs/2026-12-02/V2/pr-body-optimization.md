@@ -11,7 +11,7 @@ Section V2-live (`src/deploy_vii/{bindings,live,model}/*.py`, `execution.py`), b
 - `fix(V2): V2-O08` (13c55f04c): one `model_json_schema()` per model class (bounded private cache); `strict_copy` still deep-copies.
 - `fix(V2): V2-O09` (79869b32e): `_Walker.fill` skips scalar leaves.
 - `fix(V2): V2-O11` (682907562): `exact_json` uses json's own string encoders, byte-identical.
-- `fix(V2): V2-O10` (9dc0c618c): `marked_fields.visit` skips scalar leaves. Its guard test was compacted to keep the kind within its 800-line cap (6e760c5c4).
+- `fix(V2): V2-O10` (9dc0c618c): `marked_fields.visit` skips scalar leaves. Its guard test was compacted to keep the kind within the then 800-line cap (6e760c5c4); the cap is now 1,200 (owner, 2026-12-03).
 
 Every change has a deterministic guard (a work count or memory bound, no wall-clock assertion) and outputs pinned to literals from the unfixed code.
 
@@ -37,7 +37,6 @@ Every change has a deterministic guard (a work count or memory bound, no wall-cl
 - [ ] Section tests and `tests/test_sweep_v2_*.py` on the merged candidate against current main
 - [ ] `tools/quality_gate.py --checks code` on the candidate
 - [ ] Optimization probes on the candidate: 7 exit 0, `o1-lat-storable-walk` exits 1
-- [ ] Owner: keep V2-O10 with its compacted guard, or revert it
 - [ ] `test_http_base` IPv6 and `test_update_library` tests on a non-root, IPv6 host
 
 Not verified: confidence-review, rewrite-tournament, `/sweep` and the pre-merge mx-architect review are not run by a section controller. Browser and slow tests were not run, and there is no display change. gitleaks is not installed. Timings are from one container.
