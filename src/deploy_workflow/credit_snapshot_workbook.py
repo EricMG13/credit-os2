@@ -160,7 +160,13 @@ EQUITY_CAPTIONS = {
 }
 GLYPHS = (("Strength", "▲", "Strengths"), ("Weakness", "▼", "Weaknesses"))
 CAPITAL, PEERS_RV, PEERS = "Capital structure", "Peers and relative value", "Peers"
-CHART_BLOCK = "Net leverage and interest cover"  # the chart's block; the chart itself is D4
+CHART_BLOCK = "Net leverage and interest cover"  # the chart's block (CS-R12)
+CHART_SERIES = (  # the Model rows the chart plots, and each line's colour (DESIGN.md)
+    ("Credit metrics", "Net leverage", "1D4ED8"),
+    ("Credit metrics", "Interest cover", "8E8E96"),
+)
+CHART_ROWS = 16  # grid rows the drawn chart takes under its head
+CHART_COLUMN_CM = 36.5 / 37.8  # a grid column's width in centimetres: (4.5 * 7 + 5) pixels
 GRID_COLUMNS, HALF = 48, 24  # the Snapshot's fixed grid (CS-1): two halves of 24 equal columns
 # The text a card shows as its head where it is not the block's name (CS-1, CS-R10).
 HEADS = {
@@ -182,7 +188,9 @@ REQUIRED_BLOCKS = (
     BALANCE_CREDIT,
 )
 MISSING_BLOCK = "{head} is not available for this run."
-CHART_GAP = "No chart is drawn."  # D4 draws it, or says why it cannot (CS-R12)
+CHART_GAP = (
+    "Chart not drawn: fewer than two periods report both net leverage and interest cover."  # RD18
+)
 MIRRORED_BLOCKS = (FINANCIALS, BALANCE_CREDIT)
 PROFILE_LABEL = 5  # grid columns of a profile line's label
 RATING_LABEL, RATING_COLUMN = 3, "Rating and outlook"
@@ -1398,7 +1406,19 @@ def _peers(page: _Page, frame: _Frame, blocks: Sequence[snap.Block]) -> int:
     return end
 
 
+def _chart(page: _Page, frame: _Frame, blocks: Sequence[snap.Block]) -> int:
+    """The chart's block (CS-R12): its head, then room for the chart, which `_Book` draws once
+    the Model sheet is written; the block's one gap line instead when no chart is drawn."""
+    block = blocks[0]
+    if block.cells:
+        return _render(page, frame, block)
+    top = _title(page, frame, block.name)
+    page.book.chart_frame = _Frame(top, frame.left, frame.width)
+    return top + CHART_ROWS
+
+
 _CARDS = {
+    CHART_BLOCK: _chart,
     HEADER_BLOCK: _profile,
     fx.KEY_FIGURES: _tiles,
     "Transaction summary": _transaction,
@@ -1494,7 +1514,9 @@ def _peers_block(found: Mapping[tuple[str, str], snap.Block]) -> snap.Block:
     return snap.Block(SNAPSHOT, PEERS_RV, cells)
 
 
-def _arranged(found: dict[tuple[str, str], snap.Block]) -> dict[tuple[str, str], snap.Block]:
+def _arranged(
+    found: dict[tuple[str, str], snap.Block], chart: bool
+) -> dict[tuple[str, str], snap.Block]:
     """The Snapshot's blocks as layout A-prime holds them (CS-1, CS-R10, CS-R15): the old relative
     value blocks gone, the Recommendation's analyst name and date, the one Peers table, the chart's
     block, and a gap line in the place of any block every Snapshot has that the run lacks."""
@@ -1508,7 +1530,10 @@ def _arranged(found: dict[tuple[str, str], snap.Block]) -> dict[tuple[str, str],
         )
         found[SNAPSHOT, fx.RECOMMENDATION] = replace(rec, cells=rec.cells + analyst)
     found[SNAPSHOT, PEERS_RV] = _peers_block(found)
-    found[SNAPSHOT, CHART_BLOCK] = _gap_block(CHART_BLOCK, CHART_GAP)
+    # a drawn chart's block holds no cell: `_chart` leaves its room and `_Book` draws the chart
+    found[SNAPSHOT, CHART_BLOCK] = (
+        snap.Block(SNAPSHOT, CHART_BLOCK, ()) if chart else _gap_block(CHART_BLOCK, CHART_GAP)
+    )
     for name in REQUIRED_BLOCKS:
         if (SNAPSHOT, name) not in found:
             found[SNAPSHOT, name] = _gap_block(
@@ -4432,6 +4457,43 @@ def _selection(axis: _ModelAxis) -> tuple[fx.Period, ...]:
     return tuple(fx.Period(shown[p], p, _GROUPS[n]) for n, found in chosen for p in found)
 
 
+def _chart_periods(model: _ModelSheet) -> tuple[str, ...]:
+    """The columns the chart plots (CS-R12): fiscal years oldest first, then LTM, then PF (never
+    a part-year column), where the Model holds a figure for both Net leverage and Interest cover.
+    Fewer than two: none."""
+    groups = _period_groups(model.axis)
+    order = [p for n in (2, 3, 4) for p in model.axis.periods if groups[p] == n]
+
+    def has_figure(block: str, row: str, period: str) -> bool:
+        cell = model.grid.get((block, row, period))
+        return cell is not None and cell.kind != snap.GAP and cell.figure is not None
+
+    found = tuple(p for p in order if all(has_figure(b, r, p) for b, r, _ in CHART_SERIES))
+    return found if len(found) >= 2 else ()
+
+
+def _model_ref(cells: Sequence[str]) -> str:
+    """A chart reference to Model cells: each run of adjacent cells in one row is a range, and a
+    gap between runs makes a union (`(Model!$B$7:$D$7,Model!$F$7)`)."""
+    parts: list[list[str]] = []
+    last = None
+    for address in cells:
+        column = _utils.column_index_from_string(re.sub(r"[0-9]+", "", address))
+        if last is not None and column == last + 1:
+            parts[-1].append(address)
+        else:
+            parts.append([address])
+        last = column
+
+    def absolute(a: str) -> str:
+        return re.sub(r"([A-Z]+)([0-9]+)", r"$\1$\2", a)
+
+    runs = [
+        f"{MODEL}!{absolute(p[0])}" + (f":{absolute(p[-1])}" if len(p) > 1 else "") for p in parts
+    ]
+    return runs[0] if len(runs) == 1 else f"({','.join(runs)})"
+
+
 def _model_view(blocks: Mapping[tuple[str, str], snap.Block], model: _ModelSheet) -> fx.ModelView:
     """Where the Model holds what the Snapshot mirrors: the selected periods, every Model cell by
     (section, row, period) with whether it holds a figure, and the Model cell of each Snapshot
@@ -4474,6 +4536,7 @@ class _Book:
         self.places: dict[tuple[str, str, str, str], str] = {}  # cells with no Sources row
         self.labels: dict[tuple[str, str], str] = {}  # a mirrored row's drawn label (RD10)
         self.styles: dict[tuple[str, str], str] = {}  # a mirrored row's template style
+        self.chart_frame: _Frame | None = None  # where the Snapshot left room for the chart
 
     def add_source(self, sheet: str, cell: str, spec: _Put) -> None:
         self.sources.append((sheet, cell, spec))
@@ -4495,7 +4558,8 @@ class _Book:
         found |= {(MODEL, block.name): block for block in model.blocks}
         for name in GATHERED_TOTALS:  # the Model holds these now; the Snapshot mirrors it (CS-R9)
             found.pop((SNAPSHOT, name), None)
-        self.plan = replace(self.plan, found=_arranged(found))
+        periods = _chart_periods(model)
+        self.plan = replace(self.plan, found=_arranged(found, chart=bool(periods)))
         self._link_financials_to_model(view)
         first = True
         for layout in LAYOUTS:
@@ -4507,12 +4571,65 @@ class _Book:
                 self._model_page(page, model)
             else:
                 self._sheet(_Page(self, ws, layout), self.plan.found)
+        self._draw_chart(model, periods)
         self._finish()
         self._sources(self.workbook.create_sheet(SOURCES))
         self.workbook.properties.creator = "Credit Snapshot"
         buffer = io.BytesIO()
         self.workbook.save(buffer)
         return buffer.getvalue()
+
+    def _draw_chart(self, model: _ModelSheet, periods: tuple[str, ...]) -> None:
+        """CS-R12: one line chart on the Snapshot, in the room `_chart` left, whose two series and
+        categories are Model cells. A column the Model leaves out of the candidates, or whose
+        figure is not a number there, is not plotted; a gap between plotted columns is a
+        non-adjacent reference. Nothing is computed for it."""
+        frame = self.chart_frame
+        if not periods:
+            return
+        if frame is None:
+            raise ValueError("the chart has no room on the Snapshot")
+        where = {
+            (spec.block, spec.row, spec.column): address
+            for sheet, address, spec in self.sources
+            if sheet == MODEL
+        }
+        ws = self.workbook[MODEL]
+        chart_mod = importlib.import_module("openpyxl.chart")
+        series_mod = importlib.import_module("openpyxl.chart.series")
+        data = importlib.import_module("openpyxl.chart.data_source")
+        marker_mod = importlib.import_module("openpyxl.chart.marker")
+        drawing_mod = importlib.import_module("openpyxl.chart.shapes")
+        chart = chart_mod.LineChart()
+        chart.display_blanks = "gap"
+        chart.legend.position = "b"
+        chart.x_axis.delete = chart.y_axis.delete = False
+        chart.y_axis.number_format = '0.0"x"'
+        chart.width = frame.width * CHART_COLUMN_CM
+        chart.height = CHART_ROWS * 13.5 / 72 * 2.54
+        for number, (block, row, colour) in enumerate(CHART_SERIES):
+            cells = [where[block, row, model.columns[block, row, p]] for p in periods]
+            for address in cells:
+                if not isinstance(ws[address].value, int | float):
+                    raise TypeError(f"Model {address} is not a number: the chart cannot plot it")
+            line = series_mod.Series(idx=number, order=number, smooth=False)
+            line.tx = series_mod.SeriesLabel(
+                strRef=data.StrRef(f=_model_ref([f"A{re.sub(r'[A-Z]+', '', cells[0])}"]))
+            )
+            line.val = data.NumDataSource(numRef=data.NumRef(f=_model_ref(cells)))
+            line.cat = data.AxDataSource(
+                strRef=data.StrRef(
+                    f=_model_ref([f"{re.sub(r'[0-9]+', '', a)}{_PERIOD_ROW_NUMBER}" for a in cells])
+                )
+            )
+            line.graphicalProperties.line.solidFill = colour
+            line.graphicalProperties.line.width = 22225  # 1.75 pt, in EMU
+            line.marker = marker_mod.Marker(symbol="circle", size=6)
+            line.marker.graphicalProperties = drawing_mod.GraphicalProperties(solidFill=colour)
+            line.marker.graphicalProperties.line.solidFill = colour
+            chart.series.append(line)
+        anchor = f"{_utils.get_column_letter(frame.left)}{frame.top}"
+        self.workbook[SNAPSHOT].add_chart(chart, anchor)
 
     def _link_financials_to_model(self, view: fx.ModelView) -> None:
         """Make the Snapshot a view of the same figures the Model shows (CS-R9): Financials and
