@@ -15,7 +15,9 @@ from deploy_workflow.signal.store import add_story, open_db, propose_source, set
 NOW = datetime(2026, 11, 13, 9, tzinfo=UTC)
 USER = User("Mara L", "writer")
 FEED_BOUND = 6  # the page, its topic names, its newest id, the transaction's begin and end: <= 6
-SNAPSHOT_GROWTH = 0  # measured: 51 (format 1), 72 (format 2) statements at 10 to 300 stories
+# the statements per snapshot were 51 (format 1) and 72 (format 2) at every size from 10 to 300
+# stories, so the growth allowed is 0
+SNAPSHOT_GROWTH = 0
 
 
 def _source(db: sqlite3.Connection, name: str, kind: str) -> int:
@@ -142,3 +144,24 @@ def test_cards_over_the_chunk_boundary_keep_their_topics(tmp_path: pathlib.Path)
     found = feedview.cards(db, "Mara L", ids)
     assert sorted(found) == list(range(1, len(found) + 1))
     assert all(card.topics for card in found.values())
+
+
+def test_cards_beyond_the_first_chunk_keep_topics_and_other_sources(tmp_path: pathlib.Path) -> None:
+    db = _seed(tmp_path / "beyond", 520)  # story n has id n + 1; ids 1 to 520 span two chunks
+    ids = list(range(1, 521))
+    # story 510 (id 511, past the 500th) matches Credit and Rates and was seen by the wire, the
+    # filing and the market source; story 515 (id 516) matches Rates alone, same three sources
+    assert ids.index(511) >= 500 and ids.index(516) >= 500
+    names = feedview._topic_names_many(db, ids, "Mara L")
+    assert names[511] == ("Credit", "Rates")
+    assert names[516] == ("Rates",)
+    others = feedview.other_sources_many(db, ids)
+    three = ((2, "Wire Service"), (3, "Edgar Filings"), (4, "Daily Market"))
+    assert others[511] == three and others[516] == three
+    assert 512 not in others
+    found = feedview.cards(db, "Mara L", ids)
+    assert found[511].title == "Story 510 bond rating"
+    assert found[511].topics == ("Credit", "Rates") and found[511].other_sources == 3
+    assert found[516].title == "Story 515 bond"
+    assert found[516].topics == ("Rates",) and found[516].other_sources == 3
+    assert found[520].topics == ("Credit", "Rates") and found[520].other_sources == 0
