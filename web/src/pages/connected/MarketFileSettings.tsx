@@ -156,8 +156,8 @@ type Sync = {
   apply: (ticket: number, updated: Status, action: boolean) => boolean;
   /** Whether no newer reply has been applied since this ticket was taken. */
   isCurrent: (ticket: number) => boolean;
-  /** Marks an admin action pending; returns the call that marks it finished. */
-  hold: () => () => void;
+  /** Marks an admin action pending; returns the call that marks it finished, told whether its reply was applied. */
+  hold: () => (applied: boolean) => void;
 };
 
 /** One admin action: the pending key, the words after it and the server's text when refused. */
@@ -171,16 +171,17 @@ function useAdminAction(sync: Sync) {
     setMessage("");
     const ticket = sync.begin();
     const release = sync.hold();
+    let applied = false;
     try {
       const updated = await request<Status>(API, init);
-      sync.apply(ticket, updated, true);
+      applied = sync.apply(ticket, updated, true);
       setMessage(done);
       return updated;
     } catch (failure) {
       setError(errorText(failure));
       return null;
     } finally {
-      release();
+      release(applied);
       setPending(null);
     }
   };
@@ -936,7 +937,8 @@ function MarketForm({ initial }: { initial: Status }) {
   const [pollError, setPollError] = useState("");
   const seeded = useRef({ mapping: mappingRows(initial), aliases: initial.aliases });
   // `held` counts pending actions; a re-read whose ticket is at or below `fence` started before the
-  // last action finished, so its reply may predate the action's write.
+  // last applied action finished, so its reply may predate the action's write. A refused action
+  // wrote nothing, so it leaves the fence where it was.
   const tickets = useRef({ issued: 0, applied: 0, held: 0, fence: 0 });
   const sync = useMemo<Sync>(
     () => ({
@@ -944,9 +946,9 @@ function MarketForm({ initial }: { initial: Status }) {
       isCurrent: (ticket) => ticket >= tickets.current.applied,
       hold: () => {
         tickets.current.held += 1;
-        return () => {
+        return (applied) => {
           tickets.current.held -= 1;
-          tickets.current.fence = tickets.current.issued;
+          if (applied) tickets.current.fence = tickets.current.issued;
         };
       },
       apply: (ticket, updated, action) => {
