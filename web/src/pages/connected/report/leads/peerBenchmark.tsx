@@ -246,22 +246,18 @@ function Axis({ axis, width }: { axis: NiceAxis; width: number }) {
       data-axis
       className="block"
     >
-      {kept.map((tick) => {
-        const at = axis.place(tick.value, PAD, width - PAD);
-        const half = textWidth(tick.label, SIZE.tick) / 2;
-        return (
-          <text
-            key={tick.label}
-            x={Math.min(Math.max(at, half), width - half)}
-            y="14"
-            textAnchor="middle"
-            fontSize={SIZE.tick}
-            className="fill-text-tertiary font-mono"
-          >
-            {tick.label}
-          </text>
-        );
-      })}
+      {kept.map((tick, i) => (
+        <text
+          key={tick.label}
+          x={axis.place(tick.value, PAD, width - PAD)}
+          y="14"
+          textAnchor={i === 0 ? "start" : i === kept.length - 1 ? "end" : "middle"}
+          fontSize={SIZE.tick}
+          className="fill-text-tertiary font-mono"
+        >
+          {tick.label}
+        </text>
+      ))}
     </svg>
   );
 }
