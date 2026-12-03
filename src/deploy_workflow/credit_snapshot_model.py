@@ -117,6 +117,7 @@ class _Group:
 
 @dataclass(frozen=True)
 class _AddBack:
+    key: str
     label: str
     amount: snap.SnapshotCell | None
     status: str
@@ -125,11 +126,23 @@ class _AddBack:
 
 @dataclass(frozen=True)
 class _Entry:
-    """One add-back in one period: its amount cell, its classification and its unit."""
+    """One add-back in one period: its amount cell, its classification and its unit; `conflict`
+    when the register and the bridge give it two amounts (RC29b)."""
 
+    label: str
     amount: snap.SnapshotCell | None
     status: str
     unit: str
+    conflict: bool = False
+
+
+def _amount(entry: _Entry) -> Decimal | None:
+    return _decimal(entry.amount.text) if entry.amount is not None else None
+
+
+def _addback_key(cell: snap.SnapshotCell) -> str:
+    """The add-back's id where the reader kept it, else its label."""
+    return cell.row_key[0].casefold() if cell.row_key else f"label:{cell.row.casefold()}"
 
 
 @dataclass(frozen=True)
@@ -163,7 +176,9 @@ def _states_nothing(cell: snap.SnapshotCell) -> bool:
     return (
         cell.kind == snap.GAP
         or text in {"", "–", "-", "—", "n.a.", "n/a", "na"}
-        or text.startswith(("not supplied", "not stated", "not applicable", "not in handoff"))
+        or text.startswith(
+            ("not supplied", "not stated", "not applicable", "not calculable", "not in handoff")
+        )
     )
 
 
@@ -370,7 +385,7 @@ class _Source:
         return rows
 
     def register_addbacks(self) -> dict[str, dict[str, _Entry]]:
-        """The T4.17 perioded register (CS-R8 case 3): each add-back, by period."""
+        """The T4.17 perioded register (CS-R8 case 3): each add-back, by id and period."""
         block = self.found.get((MODEL, "EBITDA adjustments"))
         entries: dict[str, dict[str, _Entry]] = {}
         suffix = " linked realization"
@@ -379,19 +394,19 @@ class _Source:
         for cell in block.cells if block is not None else ():
             if cell.row in _PERIOD_ROWS or cell.row == "Gap":
                 continue
+            key = _addback_key(cell)
             if cell.column.endswith(suffix):
-                base = self.axis.label(cell.column.removesuffix(suffix))
-                status[cell.row, base] = cell.text
+                status[key, self.axis.label(cell.column.removesuffix(suffix))] = cell.text
             elif cell.column == "Unit":
-                units[cell.row] = cell.text
+                units[key] = cell.text
             elif (period := self.period(cell)) is not None:
-                entries.setdefault(cell.row, {})[period] = _Entry(cell, "", "")
+                entries.setdefault(key, {})[period] = _Entry(cell.row, cell, "", "")
         return {
-            label: {
-                p: _Entry(e.amount, status.get((label, p), ""), units.get(label, ""))
+            key: {
+                p: _Entry(e.label, e.amount, status.get((key, p), ""), units.get(key, ""))
                 for p, e in by_period.items()
             }
-            for label, by_period in entries.items()
+            for key, by_period in entries.items()
         }
 
     def bridge(self) -> _Bridge | None:
@@ -406,7 +421,8 @@ class _Source:
             if status is None or label in _BRIDGE_TOTALS or status.text == "not applicable":
                 continue
             amount, unit = cells.get("Bridge"), cells.get("Unit")
-            addbacks.append(_AddBack(label, amount, status.text, unit.text if unit else ""))
+            key = _addback_key(status)
+            addbacks.append(_AddBack(key, label, amount, status.text, unit.text if unit else ""))
         total = rows.get("Adj. EBITDA", {}).get("Bridge")
         reason = total.text if total is not None and total.kind == snap.GAP else None
         opening = _decimal(first.text) if first is not None and first.kind != snap.GAP else None
@@ -433,8 +449,9 @@ class _Builder:
         self.named_reported = self._named_is("ebitda", "ebitda (reported)")
 
     def _adjusted_columns(self) -> tuple[bool, frozenset[str]]:
-        """CS-R8 per column (RC27): whether the issuer states Adjusted EBITDA anywhere, and the
-        columns where it states none (case 1: Adj. EBITDA is reported EBITDA)."""
+        """CS-R8 per column (RC27, RC27b): whether Adjusted EBITDA or add-backs are stated, and the
+        columns that are case 1 (Adj. EBITDA is reported EBITDA). A column is case 1 only when
+        the issuer has no add-backs at all, and Adjusted EBITDA is not stated in that column."""
         groups = [g for g in self.src.statement("T4.4") if _fold(g.label) == "ebitda (adjusted)"]
         figures = {
             p
@@ -442,6 +459,9 @@ class _Builder:
             for p, cells in g.cells.items()
             if any(not _states_nothing(c) for c in cells)
         }
+        bridge = self.src.bridge()
+        if (bridge is not None and bridge.addbacks) or self.src.register_addbacks():
+            return True, frozenset()
         if not figures:
             return False, frozenset(self.periods)
         return True, frozenset(p for g in groups for p in g.cells if p not in figures)
@@ -467,13 +487,19 @@ class _Builder:
         return "OWN" if period.startswith(("LTM", "PF", "Prior LTM")) else "UNREADABLE"
 
     def _end_of(self, period: str) -> date | None:
-        """The date the handoff prints for the period, else its fiscal year and quarter (RC28)."""
+        """The date the handoff prints for the period, else its fiscal year and quarter (RC28);
+        a year-to-date column with none ends with its last quarter (RC28b)."""
         printed = self.src.ends.get(period.partition(" / ")[0])
         if printed is not None:
             return printed
         key = _pkey(period)
         if key is not None and key[0] == "FY":
             return date(key[1], 12, 31)
+        if key is not None and key[0] == "YTD":
+            quarter = ("QUARTER", key[1], key[2])
+            last = next((p for p in self.periods if _pkey(p) == quarter), None)
+            if last is not None:
+                return self._end_of(last)
         return _end(key)
 
     def _quarters(self, row: tuple[str, str]) -> list[tuple[tr.Quarter, str]]:
@@ -679,16 +705,21 @@ class _Builder:
         return found[0] if len(found) == 1 else None
 
     def _entries(self, bridge: _Bridge | None, period: str | None) -> dict[str, dict[str, _Entry]]:
-        """Every add-back by period: the chart bridge's (in its period), then the perioded
-        register's (CS-R8 case 3); where both state a period, the bridge wins."""
+        """Every add-back by id and period: the chart bridge's (in its period), then the perioded
+        register's (CS-R8 case 3). An id both give is one add-back, the bridge's amount, flagged
+        when the register's differs (RC29b)."""
         entries: dict[str, dict[str, _Entry]] = {}
         if bridge is not None and period is not None:
             for addback in bridge.addbacks:
-                entry = _Entry(addback.amount, addback.status, addback.unit)
-                entries.setdefault(addback.label, {})[period] = entry
-        for label, by_period in self.src.register_addbacks().items():
+                entry = _Entry(addback.label, addback.amount, addback.status, addback.unit)
+                entries.setdefault(addback.key, {})[period] = entry
+        for key, by_period in self.src.register_addbacks().items():
             for p, entry in by_period.items():
-                entries.setdefault(label, {}).setdefault(p, entry)
+                have = entries.setdefault(key, {}).get(p)
+                if have is None:
+                    entries[key][p] = entry
+                elif _amount(have) != _amount(entry):
+                    entries[key][p] = replace(have, conflict=True)
         return entries
 
     def _adjusted(self) -> None:
@@ -714,26 +745,28 @@ class _Builder:
 
     def _addback_rows(self, entries: dict[str, dict[str, _Entry]]) -> dict[str, str]:
         """The add-back rows, realised first, then the unrealised, then those classified neither
-        way (RC10); a row's group is the first classification its periods give."""
+        way (RC10); a row's group is the first classification its periods give, its name the
+        first wording (the bridge's)."""
         shown: dict[str, str] = {}
         groups: dict[str, list[str]] = {"realised": [], "unrealised": [], "": []}
-        for label, by_period in entries.items():
+        for key, by_period in entries.items():
             kinds = [by_period[p].status for p in self.periods if p in by_period]
-            groups[next((k for k in kinds if k in ("realised", "unrealised")), "")].append(label)
+            groups[next((k for k in kinds if k in ("realised", "unrealised")), "")].append(key)
         for status, kind in (
             ("realised", "realised add-back"),
             ("unrealised", "unrealised add-back"),
             ("", "unrealised add-back"),
         ):
-            for label in groups[status]:
+            for key in groups[status]:
                 suffix = "" if status else " (unclassified)"
-                shown[label] = self._unique(IS, f"{label}{suffix}", "add-back")
+                label = next(iter(entries[key].values())).label
+                shown[key] = self._unique(IS, f"{label}{suffix}", "add-back")
                 figs = {p: _gap(tr.NEEDS_SPLIT) for p in self.periods}
-                for p, entry in entries[label].items():
+                for p, entry in entries[key].items():
                     amount = entry.amount
                     figs[p] = _from_cell(amount, entry.unit) if amount else _gap(tr.NOT_IN_HANDOFF)
-                self._put(IS, shown[label], figs)
-                self._issuer(IS, kind, shown[label])
+                self._put(IS, shown[key], figs)
+                self._issuer(IS, kind, shown[key])
         return shown
 
     def _split_reason(
@@ -749,15 +782,17 @@ class _Builder:
             return bridge.reason if bridge.reason in _READER_REASONS else tr.NEEDS_SPLIT
         if any(e.status not in ("realised", "unrealised") for e in here):
             return tr.NEEDS_SPLIT
-        if bridge_period:
-            return None
-        return self._reconciliation(period, here) if here else tr.NEEDS_SPLIT
+        if not here:
+            return None if bridge_period else tr.NEEDS_SPLIT
+        if any(e.conflict for e in here):
+            return snap.BRIDGE_RECONCILIATION_GAP
+        return self._reconciliation(period, here)
 
     def _reconciliation(self, period: str, here: list[_Entry]) -> str | None:
-        """Reported EBITDA plus every add-back must equal Structuring EBITDA (CS-R8 case 3)."""
+        """Reported EBITDA plus every add-back must equal Structuring EBITDA (CS-R8, RC29b)."""
         reported = self.rows[(IS, "EBITDA")][period].value
         structuring = self.rows[(IS, "Structuring EBITDA")][period].value
-        amounts = [_decimal(e.amount.text) if e.amount else None for e in here]
+        amounts = [_amount(e) for e in here]
         if reported is None or structuring is None or any(a is None for a in amounts):
             return tr.NEEDS_SPLIT
         total = _exact(_EXACT.add, [reported, *(a for a in amounts if a is not None)])
@@ -769,20 +804,19 @@ class _Builder:
         self, period: str, entries: dict[str, dict[str, _Entry]], display: dict[str, str]
     ) -> tuple[_Fig, _Fig]:
         """Adjustments and Adj. EBITDA of a column where every add-back is classified (CS-R7)."""
-        realised = [
-            self._own((IS, display[label]), period)
-            for label, by_period in entries.items()
-            if period in by_period and by_period[period].status == "realised"
-        ]
-        unrealised = [
-            self._own((IS, display[label]), period)
-            for label, by_period in entries.items()
-            if period in by_period and by_period[period].status == "unrealised"
-        ]
+
+        def of(status: str) -> list[_Op]:
+            return [
+                self._own((IS, display[key]), period)
+                for key, by_period in entries.items()
+                if period in by_period and by_period[period].status == status
+            ]
+
+        realised = of("realised")
         adjustments = _combine(realised, 1) if realised else _gap(tr.NO_ADD_BACKS)
         base = self._own((IS, "Structuring EBITDA"), period)
         unit = self.rows[(IS, "Structuring EBITDA")][period].unit
-        return adjustments, _combine([base, *unrealised], -1, unit)
+        return adjustments, _combine([base, *of("unrealised")], -1, unit)
 
     def _fixed_labels(self, section: str) -> set[str]:
         return {
@@ -911,15 +945,14 @@ class _Builder:
         return kind is not None and _fold(kind.text) == "revolver"
 
     def _balance_column(self) -> str | None:
-        """The latest balance-sheet column (RC23): the latest quarter or fiscal year that holds a
-        Total debt figure, the fiscal year where it ends on the same date as a quarter."""
-        debt = self.rows[(BS, "Total debt")]
+        """The facility column (RC23b): the column of any kind whose end is the latest printed (or
+        fallback) end, the instrument table being at the latest balance date; at equal dates the
+        fiscal year, then the year to date, then the quarter."""
+        rank = {"FY": 2, "YTD": 1, "QUARTER": 0}
         found = [
-            (end, self._kind(p) == "FY", p)
+            (end, rank[self._kind(p)], p)
             for p in self.periods
-            if self._kind(p) in ("QUARTER", "FY")
-            and debt[p].kind != snap.GAP
-            and (end := self._end_of(p)) is not None
+            if self._kind(p) in rank and (end := self._end_of(p)) is not None
         ]
         return max(found)[2] if found else None
 
@@ -1019,19 +1052,23 @@ class _Builder:
         if self.named_reported:
             for label, group in self.src.app.items():
                 if _APP_RATIOS.get(label) == row:
-                    self._place(placed, label, group)
+                    self._place(placed, label, group, app=True)
         return self._written_pro_forma(row, placed)
 
-    def _place(self, figs: dict[str, _Fig], source: str, group: _Group) -> None:
-        """Put the figures of `group` on the row in the columns where Adj. EBITDA is reported
-        EBITDA; every cell of such a column counts as shown there (a gap is computed over)."""
+    def _place(self, figs: dict[str, _Fig], source: str, group: _Group, app: bool = False) -> None:
+        """Put the figures of `group` on the row where they are drawn: a column where Adj. EBITDA
+        is reported EBITDA and that is not a part-year one (RC21b). Only a drawn cell counts as
+        placed (RC21c); the app's gaps in such a column are computed over, so they count too."""
         for period, cells in group.cells.items():
             if period not in self.case1:
                 continue
-            self.placed.add((source, period))
             fig = _stated(cells, group.unit)
             if fig.kind == snap.COPIED and fig.value is not None:
-                figs[period] = fig
+                if self._kind(period) in ("FY", "OWN", "SCENARIO"):
+                    figs[period] = fig
+                    self.placed.add((source, period))
+            elif app and fig.kind == snap.GAP:
+                self.placed.add((source, period))
 
     def _written_pro_forma(self, row: str, figs: dict[str, _Fig]) -> dict[str, _Fig]:
         cell = self.src.pro_forma.get("Pro forma interest cover")
@@ -1163,8 +1200,11 @@ class _Builder:
             if source is not None and (source, period) in self.placed:
                 continue
             fig = _stated(cells, group.unit)
-            if fig.kind == snap.GAP and cells[0].written:
-                fig = _gap(cells[0].written, group.unit)
+            if fig.kind == snap.GAP:
+                reason = cells[0].written or (
+                    cells[0].text if cells[0].kind != snap.GAP and len(cells[0].text) > 1 else None
+                )
+                fig = _gap(reason or tr.NOT_IN_HANDOFF, group.unit)
             figs[period] = fig
         if figs:
             self.reported[label] = figs

@@ -77,7 +77,12 @@ from deploy_workflow.owners.cpos_cp1_check import (
     stated_asset_type,
 )
 from deploy_workflow.owners.cpos_cp1_statements import STATEMENTS, StatementSpec
-from deploy_workflow.owners.cpos_periods import period_dates, period_label, period_tables
+from deploy_workflow.owners.cpos_periods import (
+    period_dates,
+    period_label,
+    period_of,
+    period_tables,
+)
 from deploy_workflow.prose_checks import without_lead_lines
 
 _LOG = logging.getLogger(__name__)
@@ -1666,14 +1671,22 @@ def _model_pro_forma(run: _Run, mk: _Maker) -> list[SnapshotCell]:
 
 
 def _model_period_ends(run: _Run, mk: _Maker) -> list[SnapshotCell]:
-    """The end date CP-1's Period table prints for each period it dates (CS-R5, RC28): the
-    Model's quarter windows are consecutive by these dates. A period the table dates twice,
-    differently, is undated (the CP-1 check refuses it)."""
-    dates, _ = period_dates(period_tables(run.doc("CP-1").text))
-    return [
-        replace(mk.computed(period_label(period), "End", end.isoformat()), module="CP-1")
-        for period, (_, end) in dates.items()
-    ]
+    """The end date CP-1's Period table prints for each period it dates, copied with the table's
+    section and the row's line (CS-R5, RC28, RC31). A period the table dates twice, differently,
+    is undated (the CP-1 check refuses it)."""
+    doc = run.doc("CP-1")
+    dates, _ = period_dates(period_tables(doc.text))
+    cells: list[SnapshotCell] = []
+    in_table = False
+    for number, line in enumerate(doc.lines, 1):
+        parts = [c.strip() for c in line.strip().strip("|").split("|")] if "|" in line else []
+        in_table = (parts == ["Period", "Start", "End"]) or (in_table and bool(parts))
+        period = period_of(parts[0]) if in_table and len(parts) == 3 else None
+        if period is not None and period in dates and parts[2] == dates[period][1].isoformat():
+            label = period_label(period)
+            if not any(c.row == label for c in cells):
+                cells.append(mk.copied(_At("CP-1", "Period dates", number), label, "End", parts[2]))
+    return cells
 
 
 def _totals(run: _Run, mk: _Maker) -> list[SnapshotCell]:
@@ -1874,8 +1887,9 @@ def _bridge_source_cells(
 ) -> list[SnapshotCell]:
     table, step, amount, unit = layout.table, layout.step, layout.amount, layout.unit
     id_index, id_counts = layout.id_index, layout.id_counts
-    cells = []
+    cells: list[SnapshotCell] = []
     for position, row in enumerate(table.rows):
+        first = len(cells)
         label, at = row.cells[step], table.at(row.line)
         cells.append(mk.copied(at, label, "Step", row.cells[step]))
         for column, index in (("Amount", amount), ("Reporting unit", unit)):
@@ -1904,6 +1918,15 @@ def _bridge_source_cells(
                     status,
                 )
             )
+        if (
+            key
+            and _valid_add_back_id(key)
+            and id_counts[key] == 1
+            and not _bridge_endpoint(layout, position)
+        ):  # the add-back's id, so a register that names it differently is the same add-back
+            cells[first:] = [
+                replace(cell, row_key=(key, row.cells[unit], 1)) for cell in cells[first:]
+            ]
     return cells
 
 
