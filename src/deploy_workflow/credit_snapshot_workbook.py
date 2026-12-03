@@ -4033,7 +4033,22 @@ class _Book:
             ]
             self._chips(sheet, where_chips)
 
+    def _growth_formatting(self, sheet: str, address: str, spec: _Put) -> None:
+        """RC41: a growth figure (a YoY row, the revenue-growth driver) shows a decline in red by
+        the `1M move` rule: font colour only, no green; the value and its format are unchanged."""
+        growth = spec.row.endswith("YoY") or (
+            spec.block == "Assumptions" and spec.row == "Revenue growth"
+        )
+        value = self.workbook[sheet][address].value
+        if sheet == MODEL and growth and isinstance(value, int | float):
+            guard = f"AND(ISNUMBER({address}),{address}<0)"
+            self.workbook[sheet].conditional_formatting.add(
+                address,
+                _rules.FormulaRule(formula=[guard], font=_styles.Font(color="DC2626")),
+            )
+
     def _market_formatting(self, sheet: str, address: str, spec: _Put) -> None:
+        self._growth_formatting(sheet, address, spec)
         if spec.kind not in (FORMULA, snap.ANALYST):
             return
         formats = self.workbook[sheet].conditional_formatting
