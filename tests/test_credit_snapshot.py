@@ -2013,13 +2013,21 @@ def test_a_control_character_in_a_row_label_is_a_gap_and_the_workbook_still_writ
     assert all((c.kind, c.text) == ("gap", snap.CONTROL_CHARACTER) for c in bad)
     assert all(c.row != "Instrument 1 (name unavailable)" for c in bad)
     book = load_workbook(BytesIO(wb.workbook_bytes(snapshot)))
-    for sheet, block in (("Snapshot", "Capital structure"), ("Model", "Debt instruments")):
+    # RC6: the Model's facility balances are Balance-sheet facility rows, one figure column
+    # for an undated table; the Principal column is the Snapshot's Capital structure
+    for sheet, block, column in (
+        ("Snapshot", "Capital structure", "Principal"),
+        ("Model", "Balance sheet", None),
+    ):
         rows = set()
         for written, line, amount in (("600.0", loan_line, 600), ("350.0", notes_line, 350)):
             [source] = [
                 raw
                 for raw in book["Sources"].values
-                if (raw[0], raw[3], raw[5], raw[8]) == (sheet, block, "Principal", line)
+                if (raw[0], raw[3], raw[8]) == (sheet, block, line)
+                and (column is None or raw[5] == column)
+                and str(raw[7]).startswith("T4.18")
+                and raw[2] == "copied"
             ]
             assert (source[2], source[9], source[10]) == (
                 "copied",

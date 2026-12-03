@@ -455,24 +455,42 @@ class Opened:
     def value_of(self, entry: dict):
         """Resolve a Snapshot Financials link back to the independently expected value."""
         if (entry["sheet"], entry["block"]) == ("Snapshot", "Financials"):
-            linked_rows = self.find({**entry, "kind": "formula"})
-            origins = self.find({**entry, "sheet": "Model"})
-            assert len(linked_rows) == 1, (entry, "Snapshot formula", linked_rows)
-            assert len(origins) == 1, (entry, "Model value", origins)
-            linked, origin = linked_rows[0], origins[0]
-            formula = self.cell("Snapshot", linked["Cell"])
-            model = self.cell("Model", origin["Cell"])
-            assert formula.data_type == "f", entry
-            match = MODEL_REFERENCE.fullmatch(formula.value)
-            assert match is not None, entry
-            assert "".join(match.groups()) == origin["Cell"], entry
-            assert linked["Handoff text"] == formula.value, entry
-            assert model.data_type != "f" and formula.number_format == model.number_format, entry
-            return model, origin
+            return self.mirror_origin(entry)
         found = self.find(entry)
         assert len(found) == 1, (entry, found)
         row = found[0]
         return self.cell(row["Sheet"], row["Cell"]), row
+
+    def mirror_origin(self, entry: dict):
+        """Resolve a Snapshot Financials link back to the independently expected value. RC7: the
+        origin is the Model cell the template names for the row (`cs.model_cell_name`: a template
+        section and row, or `As reported`); a unit or currency is the Model's corner cell when it
+        is the shared unit, and a copied Snapshot text (its Model home is the row's Sources row,
+        RC2) when it is not."""
+        linked_rows = self.find({**entry, "kind": "formula"})
+        unit = entry["column"] in ("Unit", "Currency")
+        block, row = cs.model_cell_name(entry["block"], entry["row"])
+        where = {**entry, "sheet": "Model", "block": block, "row": row}
+        if unit:
+            where = {**entry, "sheet": "Model", "block": "Header", "row": "Unit"}
+            where["column"], where["kind"] = "Corner", "label"
+        origins = self.find(where) if not unit or linked_rows else []
+        if unit and not linked_rows:  # RC2: a unit that differs stays a copied Snapshot text
+            copied = self.find({**entry, "kind": "copied"})
+            assert len(copied) == 1, (entry, "Snapshot unit", copied)
+            return self.cell("Snapshot", copied[0]["Cell"]), copied[0]
+        assert len(linked_rows) == 1, (entry, "Snapshot formula", linked_rows)
+        assert len(origins) == 1, (entry, "Model value", origins)
+        linked, origin = linked_rows[0], origins[0]
+        formula = self.cell("Snapshot", linked["Cell"])
+        model = self.cell("Model", origin["Cell"])
+        assert formula.data_type == "f", entry
+        match = MODEL_REFERENCE.fullmatch(formula.value)
+        assert match is not None, entry
+        assert "".join(match.groups()) == origin["Cell"], entry
+        assert linked["Handoff text"] == formula.value, entry
+        assert model.data_type != "f" and formula.number_format == model.number_format, entry
+        return model, origin
 
     def text_of(self, entry: dict) -> str:
         cell, _ = self.value_of(entry)
@@ -553,20 +571,27 @@ def test_synthetic_model_periods_share_one_ordered_axis_even_with_sparse_rows(fu
     workbook = load_workbook(BytesIO(writer.workbook_bytes(modified)))
     rows = iter(workbook["Sources"].values)
     headings = next(rows)
-    model_headers = [
+    # RC7: the two header rows. Row 2 is the Sources rows of Block `Header`, Row `Period`, one per
+    # period label as written, in the axis order; every Model cell of a period sits in its column
+    header = [
         dict(zip(headings, values, strict=True))
         for values in rows
-        if values[0] == "Model" and values[2] == "label" and str(values[4]).startswith("(header")
+        if values[0] == "Model" and values[2] == "label" and values[3:5] == ("Header", "Period")
     ]
-    periods = [row for row in model_headers if row["Column"] in expected]
-    financials = [row for row in periods if row["Block"] == "Financials"]
-    source = [row for row in periods if row["Block"] == "Source financials"]
-    assert {row["Row"] for row in [*financials, *source]} == {"(header)"}
-    assert tuple(row["Column"] for row in financials) == expected
-    assert tuple(row["Column"] for row in source) == expected
-    financial_columns = [workbook["Model"][row["Cell"]].column for row in financials]
-    source_columns = [workbook["Model"][row["Cell"]].column for row in source]
-    assert financial_columns == source_columns
+    periods = [row for row in header if row["Column"] in expected]
+    assert tuple(row["Column"] for row in periods) == expected
+    letters = {row["Column"]: workbook["Model"][row["Cell"]].column for row in periods}
+    workbook_rows = [
+        dict(zip(headings, values, strict=True)) for values in workbook["Sources"].values
+    ][1:]
+    drawn = [
+        r
+        for r in workbook_rows
+        if r["Sheet"] == "Model" and r["Column"] in letters and r["Kind"] != "label"
+    ]
+    assert {r["Block"] for r in drawn} >= {"Income statement", "Balance sheet"}
+    for r in drawn:
+        assert workbook["Model"][r["Cell"]].column == letters[r["Column"]], r
 
 
 @pytest.mark.parametrize(
@@ -588,7 +613,7 @@ def test_model_aligns_the_same_fiscal_year_across_statements_and_ratios(
         for entry in expected
         if (entry["block"], entry["row"], entry["column"])
         == ("Financials", statement_row, "FY2024")
-    )
+    )  # RC7: its Model home is the template row `cs.model_cell_name` names
     ratio = next(
         entry
         for entry in expected
@@ -601,8 +626,8 @@ def test_model_aligns_the_same_fiscal_year_across_statements_and_ratios(
     (heading,) = opened.find(
         {
             "sheet": "Model",
-            "block": "Financials",
-            "row": "(header)",
+            "block": "Header",
+            "row": "Period",
             "column": visible_period,
             "kind": "label",
         }
@@ -853,24 +878,22 @@ def test_synthetic_model_register_keeps_quarter_and_ytd_values_and_their_date_so
     rows = [
         dict(zip(headings, row, strict=True))
         for row in sources
-        if (row[0], row[3]) == ("Model", "Segment data")
-    ]
+        if (row[0], row[3]) in {("Model", "Income statement"), ("Model", "Header")}
+    ]  # RC4 segment revenue is an Income-statement row; RC1 period dates are Header rows
     physical = raw.decode().splitlines()
     columns = {}
     for period, marker, _, start, amount in markers:
         saved = {row["Row"]: row for row in rows if row["Column"] == period}
         value = saved["Controls · Revenue (USD millions)"]
+        dates_row = saved["Period"]  # RC1: the header cell's Sources row holds start to end
         assert model[value["Cell"]].value == amount
         columns[marker] = model[value["Cell"]].column
         assert value["Section"] == "T4.16 Segment Revenue Schedule"
         assert value["Line"] == physical.index(amounts[marker]) + 1
-        for row_name, expected in (("Period start", start), ("Period end", end_date[marker])):
-            origin = saved[row_name]
-            assert model[origin["Cell"]].value == expected
-            assert origin["Handoff text"] == expected
-            assert origin["Section"] == "T4.14 Model Period Register"
-            assert origin["Line"] == physical.index(dates[marker]) + 1
-            assert origin["Handoff sha256"] == cs.sha256(raw)
+        assert dates_row["Handoff text"] == f"{start} to {end_date[marker]}"
+        assert dates_row["Section"] == "T4.14 Model Period Register"
+        assert dates_row["Line"] == physical.index(dates[marker]) + 1
+        assert dates_row["Handoff sha256"] == cs.sha256(raw)
     assert columns["q2_long"] < columns["q2"] < columns["q2_late"]
     assert columns["q2_late"] < columns["sixmonth"] < columns["year"]
 
@@ -911,7 +934,7 @@ def test_synthetic_retained_model_formats_the_declared_fraction_on_every_measure
         row[5]: dict(zip(heading, row, strict=True))
         for row in sources
         if (row[0], row[3], row[4], row[7])
-        == ("Model", "Financials", "Revenue growth", "calculation.json")
+        == ("Model", "As reported", "Revenue growth", "calculation.json")
     }
     short = book["Model"][rows["FY2024"]["Cell"]]
     exact = book["Model"][rows["FY2025"]["Cell"]]
@@ -958,30 +981,31 @@ def test_synthetic_debt_facility_terms_use_registered_periods_on_one_model_row()
     sources = [
         dict(zip(headings, row, strict=True))
         for row in raw_rows
-        if (row[0], row[3]) == ("Model", "Debt instruments")
-    ]
+        if (row[0], row[3]) in {("Model", "Balance sheet"), ("Model", "Header")}
+    ]  # RC6 facility balances are Balance-sheet rows; RC1 period dates are Header rows
     terms = {row["Column"]: row for row in sources if row["Row"] == "Revolver"}
-    expected = {
-        "FY2024": 120,
-        "FY2025": 100,
+    balances = {"FY2024": 120, "FY2025": 100}
+    attributes = {  # RC6: not drawn on the Model; the row's Sources text
         "FY2024 / margin or coupon": "200 bps",
         "FY2025 / margin or coupon": "250 bps",
         "FY2024 / currency": "USD",
         "FY2025 / currency": "EUR",
     }
-    assert {label: model[terms[label]["Cell"]].value for label in expected} == expected
-    assert {terms[label]["Section"] for label in expected} == {"T4.18 Debt Facility Register"}
-    assert len({model[terms[label]["Cell"]].row for label in expected}) == 1
-    assert model[terms["Amount basis"]["Cell"]].value == "principal"
+    assert {label: model[terms[label]["Cell"]].value for label in balances} == balances
+    assert {label: terms[label]["Handoff text"] for label in attributes} == attributes
+    assert {terms[label]["Section"] for label in (*balances, *attributes)} == {
+        "T4.18 Debt Facility Register"
+    }
+    assert len({model[terms[label]["Cell"]].row for label in balances}) == 1
+    assert terms["Amount basis"]["Handoff text"] == "principal"
     assert not any(label.endswith(" / reporting unit") for label in terms)
     (start,) = [
-        row for row in sources if row["Row"] == "Period start" and row["Column"] == "FY2024"
+        row
+        for row in sources
+        if row["Block"] == "Header" and row["Row"] == "Period" and row["Column"] == "FY2024"
     ]
-    assert (model[start["Cell"]].value, start["Section"], start["Line"]) == (
-        "2024-01-01",
-        "T4.14 Model Period Register",
-        7,
-    )
+    assert start["Handoff text"].startswith("2024-01-01 to ")
+    assert (start["Section"], start["Line"]) == ("T4.14 Model Period Register", 7)
     (missing,) = [row for row in sources if row["Row"] == "Other facility" and row["Kind"] == "gap"]
     assert missing["Column"] == "Period not stated"
     assert not any(
@@ -1093,13 +1117,13 @@ def test_tagged_adjustments_keep_written_amount_when_linkage_is_unresolved(confl
     got = {
         (raw[4], raw[5]): dict(zip(fields, raw, strict=True))
         for raw in source_rows
-        if (raw[0], raw[3]) == ("Model", "EBITDA adjustments")
-    }
+        if (raw[0], raw[3]) == ("Model", "Income statement")
+    }  # RC3: add-back rows are Income-statement rows
     for label, (value, status, module) in expected.items():
         written = got[label, "FY2025"]
         linked = got[label, "FY2025 linked realization"]
         assert model[written["Cell"]].value == value
-        assert model[linked["Cell"]].value == status
+        assert linked["Handoff text"] == status  # RC3: the status is the row's Sources text
         assert linked["Module"] == module
         if module == "CP-1D":
             assert linked["Section"] == "T1D.2 Achievability Assessment"
@@ -1173,7 +1197,7 @@ def test_model_keeps_each_adjustment_with_the_same_written_label(second_id, prio
     sources = [
         dict(zip(headings, raw, strict=True))
         for raw in source_values
-        if (raw[0], raw[3], raw[4]) == ("Model", "EBITDA adjustments", "Savings")
+        if (raw[0], raw[3], raw[4]) == ("Model", "Income statement", "Savings")
     ]
     amounts = {
         model[source["Cell"]].value: source
@@ -1184,8 +1208,8 @@ def test_model_keeps_each_adjustment_with_the_same_written_label(second_id, prio
     same_row = model[amounts[18]["Cell"]].row == model[amounts[20]["Cell"]].row
     assert same_row == (prior_currency == "USD")
     assert model[amounts[20]["Cell"]].row != model[amounts[30]["Cell"]].row
-    units = {
-        model[source["Cell"]].row: model[source["Cell"]].value
+    units = {  # RC2: a row whose unit differs carries it on its own Sources row
+        model[source["Cell"]].row: source["Handoff text"]
         for source in sources
         if source["Column"] == "Unit"
     }
@@ -1207,17 +1231,21 @@ def test_model_keeps_each_adjustment_with_the_same_written_label(second_id, prio
             if source["Column"] == "FY2025 linked realization"
             and model[source["Cell"]].row == model[written["Cell"]].row
         ]
-        assert model[linked["Cell"]].value == status
+        assert linked["Handoff text"] == status
         assert linked["Line"] == line
         assert linked["Handoff sha256"] == cs.sha256(
             cp1d if status in {"realised", "unrealised"} else cp1
         )
     if second_id == "AB-2":
-        for sheet, column in (("Snapshot", "Amount"), ("Model", "Bridge")):
+        for sheet, block, column in (
+            ("Snapshot", "EBITDA bridge", "Amount"),
+            ("Model", "Income statement", None),  # RC3: the step amounts are the rows' cells
+        ):
             chart = [
                 book[sheet][cell]
-                for source_sheet, cell, _, block, label, field, *_ in book["Sources"].values
-                if (source_sheet, block, field) == (sheet, "EBITDA bridge", column)
+                for source_sheet, cell, kind, found, label, field, *_ in book["Sources"].values
+                if (source_sheet, found) == (sheet, block)
+                and (field == column if column else kind == "copied" and field == "FY2025")
                 and label in {"Savings", "Savings (2)"}
             ]
             assert {cell.value for cell in chart} == {20, 30}

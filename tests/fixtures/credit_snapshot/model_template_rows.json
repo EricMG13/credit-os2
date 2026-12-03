@@ -69,6 +69,7 @@
    {"label": "DPO", "display": "DPO, days", "style": "plain", "source": "computed:days"},
    {"label": "Cash tax rate", "display": "Cash tax rate", "style": "ratio", "source": "no definition ruled"},
    {"label": "Capex to revenue", "display": "Capex to revenue", "style": "ratio", "source": "computed:ratio"},
+   {"issuer": "operating KPI", "style": "plain", "when": "RC5: one row per operating KPI of the Operating KPIs table, as written; a wholly absent table keeps its one-sentence gap line (row Gap, column Text)"},
    {"label": "LTM Structuring EBITDA", "display": "LTM Structuring EBITDA", "style": "memo", "source": "computed:window sum or own column"},
    {"label": "Total leverage on Structuring EBITDA", "display": "Total leverage", "style": "memo", "source": "computed:ratio"},
    {"label": "Net leverage on Structuring EBITDA", "display": "Net leverage", "style": "memo", "source": "computed:ratio"},

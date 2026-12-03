@@ -260,33 +260,74 @@ def model_file_bytes(cp1_sha256: str, adjusted: bool) -> dict[str, bytes]:
     return {"calculation.json": calculation, "forecast_exact.json": forecast}
 
 
-# --- Model cell names after PR C4 (C0) --------------------------------------------------------
+# --- Model cell names after PR C4 (C0, rulings RC1 to RC7) ---------------------------------------
 # PR C replaces the Model's blocks `Financials`, `Source financials`, `EBITDA bridge`,
-# `Segment data`, `EBITDA adjustments`, `Debt instruments` by the template's `Income statement`,
-# `Cash flow`, `Balance sheet`, `Credit metrics`, `Assumptions` and `As reported`
-# (`tests/fixtures/credit_snapshot/model_template_rows.json`). An older test reads a Model cell by
-# its old (block, row); `model_cell_name` gives the new pair for the rows listed in
-# expected_workings.md section 13.6. Rows with no pair there keep their old name and are named in
-# that section as still to be ruled.
+# `Segment data`, `EBITDA adjustments`, `Operating KPIs`, `Debt instruments` by the template's
+# `Income statement`, `Cash flow`, `Balance sheet`, `Credit metrics`, `Assumptions` and
+# `As reported` (`tests/fixtures/credit_snapshot/model_template_rows.json`). An older test reads a
+# Model cell by its old (block, row); `model_cell_name` gives the new pair (expected_workings.md
+# section 13.6). Conventions the rulings imply for C4's Sources rows (the key's choice):
+#   header cells: Block `Header`; row 2 is Row `Period`, Column the period label, `Handoff text`
+#     the period dates as written (RC1); the corner cell is Row `Unit`, Column `Corner`, `Handoff
+#     text` the shared unit (RC2); an `As reported` row always has its own `Unit` Sources row;
+#   context of a row (a unit that differs, a reported basis, a trend direction, an add-back
+#     status, an instrument's type, rank or maturity): a Sources row of the same (block, row)
+#     whose Column is the old column name and whose `Handoff text` is the text; never a cell.
 MODEL_RENAMES = {
     ("Financials", "Revenue"): ("Income statement", "Revenue"),
+    ("Financials", "Revenue (GBP millions)"): ("Income statement", "Revenue (GBP millions)"),
     ("Financials", "Gross profit"): ("Income statement", "Gross profit"),
     ("Financials", "EBITDA (Reported)"): ("Income statement", "EBITDA"),
     ("Financials", "Interest"): ("Cash flow", "Cash interest"),
     ("Source financials", "Cost of sales"): ("Income statement", "Cost of sales"),
+    ("Financials", "Net Cash from Operating Activities"): ("Cash flow", "CFO"),
+    ("Financials", "Cash Interest Paid"): ("Cash flow", "Cash interest"),
+    ("Financials", "Net Cash Change"): ("Cash flow", "Net cash flow"),
+    ("Financials", "Capital expenditures"): ("Cash flow", "Capex and intangibles"),
+    ("Financials", "FFO"): ("Cash flow", "FFO"),
+    ("Financials", "Cash & Equivalents"): ("Balance sheet", "Cash"),
+    ("Financials", "Total Debt"): ("Balance sheet", "Total debt"),
+    ("Financials", "Senior debt"): ("Balance sheet", "Secured debt"),
 }
-# Financials rows with no template home: the period dates are the header row's, on Sources
-MODEL_NO_NEW_HOME = {("Financials", "Period dates")}
+_PERIOD = re.compile(r"^(Q[1-4]|FY|H[12]|9M|LTM|PF|Base|Downside|Prior|P[0-9])")
+# One figure per row stands for these old columns (a bridge step, an undated facility balance)
+SINGLE_FIGURE_COLUMNS = {"Bridge", "Principal"}
+
+
+def is_model_context(column: str | None) -> bool:
+    """An old Model column that is not a period: its text is kept on Sources, not drawn."""
+    return column is not None and (
+        _PERIOD.match(column) is None or column.endswith("linked realization")
+    )
+
+
+_BLOCK_OF = {  # RC3, RC5, RC6: the old block of a row to its template section
+    "EBITDA bridge": "Income statement",
+    "EBITDA adjustments": "Income statement",
+    "Operating KPIs": "Credit metrics",
+    "Debt instruments": "Balance sheet",
+}
 
 
 def model_cell_name(block: str | None, row: str | None) -> tuple[str | None, str | None]:
-    """The new (block, row) of an old Model cell. A statement or module row no fixed row takes is
-    kept as written in `As reported` (CS-R4)."""
-    if (block, row) in MODEL_RENAMES:
-        return MODEL_RENAMES[block, row]
-    if block in ("Financials", "Source financials") and row is not None:
-        return (block, row) if (block, row) in MODEL_NO_NEW_HOME else ("As reported", row)
-    return block, row
+    """The new (block, row) of an old Model cell (RC1 to RC6). A statement or module row no fixed
+    row takes is kept as written in `As reported`."""
+    folded = {(b, r.casefold()): new for (b, r), new in MODEL_RENAMES.items()}
+    result: tuple[str | None, str | None] = (block, row)
+    if row is None:
+        pass
+    elif (block, row.casefold()) in folded:  # a ruled label ignores case
+        result = folded[block, row.casefold()]
+    elif block == "Financials" and row == "Period dates":
+        result = ("Header", "Period")
+    elif block in _BLOCK_OF:
+        result = (_BLOCK_OF[block], row)
+    elif block == "Segment data":  # RC4: segment revenue is a row, other metrics are as reported
+        revenue = " · " not in row or any(w in row.casefold() for w in ("revenue", "net sales"))
+        result = ("Income statement", row) if revenue else ("As reported", row.replace(" · ", " "))
+    elif block in ("Financials", "Source financials"):
+        result = ("As reported", row)
+    return result
 
 
 def expected_cells(case: Case) -> dict:

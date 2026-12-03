@@ -41,6 +41,9 @@ API chosen by the key author (the plan's section 3 fixes the names, not the shap
                    GAP: `text` the en dash `–` and `written` the reason, one of
                      `credit_snapshot_trailing.REASONS` (an "As reported" gap keeps the module's own
                      reason text).
+  A wholly absent Operating KPIs table keeps its one-sentence gap line in Credit metrics (RC5): one
+  GAP cell, row `Gap`, column `Text`, `text` the sentence, `written` the technical reason as read.
+  Operating KPI rows (a T4.10 table) are issuer rows at the slot after `Capex to revenue`.
   The Cash-flow `Adj. EBITDA` row repeats the Income-statement cell (same kind, text, `written`).
   Choices the ruling leaves open and this key makes (each reversible, listed in the workings):
   where the Adj. EBITDA bridge sits (the one fiscal-year column whose EBITDA equals the bridge's
@@ -93,6 +96,7 @@ ISSUER_ROWS = {
         "realised add-back": [],
         "unrealised add-back": [],
         "facility": ["Revolving Credit Facility", "Term Loan B", "4.50% Senior Notes 2030"],
+        "operating KPI": ["Gap"],  # RC5: no T4.10 table, so its one-sentence gap line
         "driver": [],
     },
     "interim_adjusted": {
@@ -100,6 +104,7 @@ ISSUER_ROWS = {
         "realised add-back": ["Restructuring costs", "Pro forma acquisition EBITDA"],
         "unrealised add-back": ["Run-rate synergies"],
         "facility": ["Revolving Credit Facility", "Term Loan B", "4.50% Senior Notes 2030"],
+        "operating KPI": ["Gap"],
         "driver": [],
     },
 }
@@ -201,6 +206,11 @@ def test_every_template_cell_equals_the_hand_worked_key(run):
     cells = run.cells(run.blocks)
     checked = 0
     for row in expected["rows"]:
+        if "line" in row:  # RC5: a gap line is one cell, row `Gap`, column `Text`
+            want = row["line"]
+            got = cells[row["block"], row["row"], want["column"]]
+            assert (got.kind, got.text, got.written) == (want["kind"], want["text"], want["reason"])
+            continue
         for column, want in row["cells"].items():
             got = cells.get((row["block"], row["row"], column))
             where = (run.name, row["block"], row["row"], column)
@@ -215,9 +225,10 @@ def test_every_template_cell_equals_the_hand_worked_key(run):
                 assert "e" not in got.text.lower(), where
                 assert operands(got) == [tuple(u) for u in want["used"]], where
             checked += 1
-    assert checked == len(expected["rows"]) * len(expected["columns"])
+    lines = sum("line" in r for r in expected["rows"])
+    assert checked == (len(expected["rows"]) - lines) * len(expected["columns"])
     drawn = {k for k in cells if k[0] != "As reported"}
-    assert len(drawn) == checked  # no cell the key does not list
+    assert len(drawn) == checked + lines  # no cell the key does not list
 
 
 def test_the_rows_of_every_section_are_in_the_template_order(run):
@@ -235,7 +246,7 @@ def test_every_row_has_a_cell_for_every_period_and_only_one(run):
             continue
         keys = [(c.row, c.column) for c in block.cells]
         assert len(keys) == len(set(keys)), block.name
-        for row in dict.fromkeys(r for r, _ in keys):
+        for row in dict.fromkeys(r for r, _ in keys if r != "Gap"):
             assert [c for r, c in keys if r == row] == list(run.axis.periods), (block.name, row)
 
 
@@ -410,7 +421,7 @@ def test_every_computed_cell_lists_figure_cells_it_used(run):
 def test_every_gap_has_a_reason_in_reader_words(run):
     for block in run.blocks:
         for got in block.cells:
-            if got.kind == snap.GAP:
+            if got.kind == snap.GAP and got.row != "Gap":
                 assert got.text == "–"
                 ok = got.written in tr.REASONS or (
                     block.name == "As reported" and got.written == cs.PART_YEAR
@@ -421,7 +432,7 @@ def test_every_gap_has_a_reason_in_reader_words(run):
 def test_missing_is_never_zero_in_any_cell(run):
     for block in run.blocks:
         for got in block.cells:
-            if got.kind == snap.GAP:
+            if got.kind == snap.GAP and got.row != "Gap":
                 assert got.text != "0" and got.text == "–"
 
 

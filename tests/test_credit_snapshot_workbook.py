@@ -55,16 +55,60 @@ def listed(book, block, **where) -> list[dict]:
     sheet = where.pop("sheet", "Snapshot")
     if (
         sheet == "Model"
-    ):  # PR C (C0): the Model's blocks are the template's, see expected_workings.md
-        block, where["row"] = cs.model_cell_name(block, where.get("row"))
-        if where["row"] is None:
-            del where["row"]
+    ):  # PR C (C0): the Model's blocks are the template's (expected_workings 13.6)
+        block, row = cs.model_cell_name(block, where.get("row"))
+        if row is None:
+            where.pop("row", None)
+        else:
+            where["row"] = row
     want = {"Sheet": sheet, "Block": block}
     want |= {key.title(): value for key, value in where.items()}
     return [r for r in sources(book) if all(r[k] == v for k, v in want.items())]
 
 
+class Seen:
+    """A text kept on a Sources row, not drawn as a cell (rulings RC1 to RC6)."""
+
+    data_type = "s"
+
+    def __init__(self, value):
+        self.value = value
+
+
+def model_context(book, where):
+    """RC1 to RC6 for a Model cell an older test names by its old block: the header's period dates,
+    a unit (the row's own Sources row, else the corner cell), a context column (basis, trend,
+    status, an instrument's attribute) as the text of that Sources row, and the one figure of a
+    row a bridge step or an undated facility balance now sits in. None when the cell is an
+    ordinary period cell."""
+    block, row, column = where.get("block"), where.get("row"), where.get("column")
+    rest = {k: v for k, v in where.items() if k not in ("block", "row", "column")}
+    if block == "Financials" and row == "Period dates":  # RC1
+        (found,) = listed(book, "Header", row="Period", column=column, **rest)
+        return Seen(found["Handoff text"])
+    if column == "Unit":  # RC2: the row's own Sources row, else the corner cell
+        own = listed(book, block, row=row, column="Unit", **rest)
+        (found,) = own or listed(book, "Header", row="Unit", column="Corner", **rest)
+        return Seen(found["Handoff text"])
+    if cs.is_model_context(column):  # RC3, RC4, RC5, RC6
+        (found,) = listed(book, block, row=row, column=column, **rest)
+        return Seen(found["Handoff text"])
+    if column in cs.SINGLE_FIGURE_COLUMNS:
+        figures = [
+            r
+            for r in listed(book, block, row=row, **rest)
+            if r["Kind"] in ("copied", "computed") and not cs.is_model_context(r["Column"])
+        ]
+        (found,) = figures
+        return book[found["Sheet"]][found["Cell"]]
+    return None
+
+
 def cell_of(book, **where):
+    if where.get("sheet") == "Model":
+        found = model_context(book, where)
+        if found is not None:
+            return found
     (row,) = listed(book, **where)
     return book[row["Sheet"]][row["Cell"]]
 
@@ -155,7 +199,9 @@ def test_synthetic_add_back_amount_is_shown_with_a_linkage_gap(full):
         sheet="Model",
     )
     assert amount.value == 20 and status.value == snap.NEEDS_ADD_BACK_IDS
-    assert status.font.italic and status.data_type == "s"
+    # RC3: the status is the row's Sources text; the italic status cell is replaced by the reason
+    # in the amount cell's comment (CS-R2: a reason with no module id is in the cell comment)
+    assert amount.comment is not None and snap.NEEDS_ADD_BACK_IDS in amount.comment.text
 
 
 def test_synthetic_add_back_ids_drive_snapshot_and_model_classification_and_totals():
@@ -236,16 +282,20 @@ def test_synthetic_add_back_ids_drive_snapshot_and_model_classification_and_tota
             ).value
             == 115
         )
-        assert (
-            cell_of(
+        if sheet == "Snapshot":
+            less = cell_of(
+                book, block="EBITDA bridge", row="Less unrealised add-backs", column="Value"
+            )
+            assert less.value == -30
+        else:  # RC3: the unrealised add-back is a grey memo row; its amount is the 30 taken off
+            unrealised = cell_of(
                 book,
                 block="EBITDA bridge",
-                row="Less unrealised add-backs",
-                column="Value" if sheet == "Snapshot" else "Bridge",
+                row="Different description",
+                column="Bridge",
                 sheet=sheet,
-            ).value
-            == -30
-        )
+            )
+            assert unrealised.value == 30
         assert (
             cell_of(
                 book,
@@ -456,7 +506,7 @@ def test_synthetic_pinned_model_json_is_copied_as_history_and_forecast_values(fu
     assert cover_unit.value == "multiple"
     assert cash_proxy.value == 0.49 and cash_proxy.number_format == "0.00%"
     assert cash_proxy_unit.value == "percent"
-    assert forecast_gap.value == "n.a." and forecast_gap.data_type == "s"
+    assert forecast_gap.value == "–" and forecast_gap.data_type == "s"
     gap_source = listed(
         book,
         "Financials",
@@ -497,7 +547,7 @@ def test_synthetic_pinned_model_json_is_copied_as_history_and_forecast_values(fu
     interest_gap = cell_of(
         book, block="Financials", row="Interest", column="LTM 2025", sheet="Model"
     )
-    assert interest_gap.value == "n.a."
+    assert interest_gap.value == "–"
     assert (
         listed(
             book,
@@ -545,7 +595,13 @@ def test_synthetic_unbound_forecast_json_is_not_drawn(full):
     book = load_workbook(
         io.BytesIO(writer.workbook_bytes(replace(snapshot, model_files=model_files)))
     )
-    assert not listed(book, "Financials", row="Revenue", column="Base FY2026", sheet="Model")
+    assert (
+        not [  # CS-R2: a missing figure is a `–` gap cell, never a figure
+            r
+            for r in listed(book, "Financials", row="Revenue", column="Base FY2026", sheet="Model")
+            if r["Kind"] != "gap"
+        ]
+    )
 
 
 def test_synthetic_bound_forecast_with_foreign_handoff_pin_is_rejected(full):
@@ -576,7 +632,13 @@ def test_synthetic_bound_forecast_with_foreign_handoff_pin_is_rejected(full):
         },
     )
     book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
-    assert not listed(book, "Financials", row="Revenue", column="Base FY2026", sheet="Model")
+    assert (
+        not [  # CS-R2: a missing figure is a `–` gap cell, never a figure
+            r
+            for r in listed(book, "Financials", row="Revenue", column="Base FY2026", sheet="Model")
+            if r["Kind"] != "gap"
+        ]
+    )
 
 
 def test_synthetic_bound_forecast_requires_cp1_consumed_pin(full):
@@ -607,7 +669,13 @@ def test_synthetic_bound_forecast_requires_cp1_consumed_pin(full):
         },
     )
     book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
-    assert not listed(book, "Financials", row="Revenue", column="Base FY2026", sheet="Model")
+    assert (
+        not [  # CS-R2: a missing figure is a `–` gap cell, never a figure
+            r
+            for r in listed(book, "Financials", row="Revenue", column="Base FY2026", sheet="Model")
+            if r["Kind"] != "gap"
+        ]
+    )
 
 
 def test_synthetic_unbound_modern_history_does_not_guess_the_scaled_unit(full):
@@ -739,7 +807,7 @@ def test_synthetic_retained_model_schema_uses_its_own_values_units_and_input_pin
     missing = cell_of(
         book, block="Financials", row="Model cash from operations", column="FY2024", sheet="Model"
     )
-    assert missing.value == "n.a." and missing.data_type == "s"
+    assert missing.value == "–" and missing.data_type == "s"
     quarter = cell_of(book, block="Financials", row="Interest", column="Q4 FY2024", sheet="Model")
     assert quarter.value == 42.5 and quarter.data_type == "n"
     source = listed(book, "Financials", sheet="Model", row="Opening debt", column="FY2024")[0]
@@ -934,8 +1002,11 @@ def test_synthetic_t44_model_source_rows_include_reported_lines_and_bridge_has_s
     )
     snapshot_unit = cell_of(book, block="Financials", row="EBITDA (Reported)", column="Unit")
     assert reported.value == "GBP millions"
-    assert snapshot_unit.data_type == "f"
-    assert snapshot_unit.value == f"=Model!${reported.column_letter}${reported.row}"
+    # RC2: the Model's unit is its corner cell; the Snapshot's unit mirrors a Model cell that
+    # holds the same text
+    target = re.fullmatch(r"=Model!\$([A-Z]+)\$([0-9]+)", str(snapshot_unit.value))
+    assert snapshot_unit.data_type == "f" and target is not None
+    assert book["Model"][f"{target[1]}{target[2]}"].value == reported.value
 
 
 def test_real_tdg_2024_cp1_t45_t46_and_t49_lines_are_retained(full):
@@ -1022,10 +1093,12 @@ def test_retained_tdg_bridge_endpoints_keep_their_reported_status(tmp_path):
     built = cs.build_case(tmp_path, case)
     snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
     book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
-    for endpoint in ("EBITDA (Reported)", "EBITDA (Adjusted)"):
+    # RC3: the endpoints are the template's EBITDA and Structuring EBITDA rows, not add-back rows:
+    # neither carries a gap status
+    for endpoint in ("EBITDA", "Structuring EBITDA"):
         assert not listed(
             book,
-            "EBITDA bridge",
+            "Income statement",
             sheet="Model",
             row=endpoint,
             column="Add-back status",
@@ -1450,10 +1523,9 @@ def test_a_table_wider_than_its_card_is_cut_into_slices_and_loses_nothing(full):
         for b in snapshot.blocks
     )
     book = load_workbook(io.BytesIO(writer.workbook_bytes(replace(snapshot, blocks=blocks))))
-    rows = [
-        r
-        for r in listed(book, "Financials", sheet="Model")
-        if r["Kind"] == "copied" and r["Row"] in {"Revenue", "EBITDA"}
+    rows = [  # `Revenue` is a template row; `EBITDA` as written is kept under As reported
+        *listed(book, "Financials", sheet="Model", row="Revenue", kind="copied"),
+        *listed(book, "Financials", sheet="Model", row="EBITDA", kind="copied"),
     ]
     assert len(rows) == 60
     assert len({r["Cell"] for r in rows}) == 60
@@ -1925,7 +1997,7 @@ def test_dated_damaged_facility_names_keep_distinct_stable_rows_and_source_lines
     book = model_debt_book(text)
     records = [
         r
-        for r in listed(book, "Debt instruments", sheet="Model", kind="copied")
+        for r in listed(book, "Balance sheet", sheet="Model", kind="copied")
         if r["Column"] in ("FY2024", "FY2025") and r["Section"] == "T4.18 Debt facilities"
     ]
     cells = {book["Model"][r["Cell"]].value: (book["Model"][r["Cell"]].row, r) for r in records}
@@ -1982,7 +2054,7 @@ def test_generated_dated_names_reserve_authored_captions_and_prefer_a_readable_n
     book = model_debt_book(text)
     records = [
         r
-        for r in listed(book, "Debt instruments", sheet="Model", kind="copied")
+        for r in listed(book, "Balance sheet", sheet="Model", kind="copied")
         if r["Section"] == "T4.18 Debt facilities"
     ]
     by_amount = {book["Model"][r["Cell"]].value: r for r in records}
