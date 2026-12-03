@@ -45,7 +45,7 @@ from deploy_workflow.signal.store import FILING, MARKET, _utc_text, _write_trans
 
 log = logging.getLogger(__name__)
 
-BATCH = 20
+BATCH = ai_tries.FULL_BATCH
 PASS_LIMIT = 100
 NEW_FOR = timedelta(days=7)
 RETRY_AFTER = timedelta(minutes=30)

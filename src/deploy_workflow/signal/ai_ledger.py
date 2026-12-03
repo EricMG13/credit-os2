@@ -66,6 +66,7 @@ DIGESTS_PER_NAME = 5  # the digest writer's calls a UTC day for one name's diges
 MAX_DIGESTS_PER_DAY = 1000  # the most either limit may be set to
 NOT_SENT_KEPT = timedelta(days=1)
 PRUNE_SPAN = timedelta(days=30)
+OUTCOME_MAX = 80  # the most characters of a call's outcome text the ledger keeps
 _CAP = "ai_cap_usd"
 _OFF = "ai_switched_off"
 _PER_DAY = "ai_digests_per_day"
@@ -479,7 +480,7 @@ def settle(
 def relabel(db: sqlite3.Connection, call_id: int, outcome: str) -> None:
     """Replace a settled call's outcome text (the pass names a reply it could not read)."""
     with _write_transaction(db):
-        db.execute("UPDATE ai_usage SET outcome=? WHERE id=?", (outcome[:80], call_id))
+        db.execute("UPDATE ai_usage SET outcome=? WHERE id=?", (outcome[:OUTCOME_MAX], call_id))
 
 
 __all__ = [
@@ -487,6 +488,7 @@ __all__ = [
     "CURRENCY",
     "DIGESTS_PER_DAY",
     "DIGESTS_PER_NAME",
+    "OUTCOME_MAX",
     "STALE_AFTER",
     "Month",
     "NameFull",
