@@ -1,0 +1,11 @@
+"""Property: the per-page extracted-text cap has one definition inside research/ (duplicated truth)."""
+import ast, pathlib, sys
+defs = []
+for p in sorted(pathlib.Path("src/deploy_workflow/research").glob("*.py")):
+    for n in ast.parse(p.read_text()).body:
+        if isinstance(n, ast.Assign) and any(getattr(t, "id", "") == "MAX_TEXT_CHARS" for t in n.targets) \
+                and isinstance(n.value, ast.Constant):
+            defs.append((p.name, n.lineno, n.value.value))
+print("literal definitions of MAX_TEXT_CHARS:", defs)
+print("expected: exactly 1 literal definition (the other module imports it)")
+sys.exit(1 if len(defs) > 1 else 0)

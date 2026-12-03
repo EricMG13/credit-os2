@@ -1,0 +1,14 @@
+"""Property: the header-sending body of the two pinned-connection request() methods is written once."""
+import ast, pathlib, sys
+tree = ast.parse(pathlib.Path("src/deploy_workflow/research/webfetch.py").read_text())
+bodies = {}
+for c in tree.body:
+    if isinstance(c, ast.ClassDef) and c.name in ("PinnedHTTPSConnection", "_PinnedJSONPostConnection"):
+        for f in c.body:
+            if isinstance(f, ast.FunctionDef) and f.name == "request":
+                bodies[c.name] = {ast.dump(s) for s in f.body[1:]}
+a, b = bodies.values()
+shared = len(a & b)
+print("identical statements shared by the two request() methods:", shared)
+print("expected: 0 (one shared helper sends the headers)")
+sys.exit(1 if shared >= 3 else 0)
