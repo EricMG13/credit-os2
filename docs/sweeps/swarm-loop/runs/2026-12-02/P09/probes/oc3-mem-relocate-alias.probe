@@ -1,0 +1,45 @@
+import sys, tempfile, types, gc
+sys.path.insert(0,"tests"); sys.path.insert(0,"src")
+from pathlib import Path
+from library_fixtures import make_run
+from deploy_workflow import update_library as ul
+ws=Path(tempfile.mkdtemp(dir="/tmp/scratch/oc3-mem"))
+for i in range(3): make_run(ws,f"run-{i:02d}")
+seen={}
+def inplace(value, hits):
+    if isinstance(value,str):
+        return ul.relative_href(value) if value.startswith(ul.FILES) else value
+    if isinstance(value,(list,dict)):
+        hits.append(id(value))
+        if isinstance(value,list):
+            for i,item in enumerate(value): value[i]=inplace(item,hits)
+        else:
+            for k,item in value.items(): value[k]=inplace(item,hits)
+    return value
+def probe(v):
+    hits=[]
+    # ids of all containers
+    r=inplace(v,hits)
+    ids=set(hits)
+    # module-level containers reachable from deploy_workflow modules
+    import sys as s
+    roots=[]
+    for name,m in list(s.modules.items()):
+        if name.startswith("deploy_workflow") or name.startswith("deploy_vii"):
+            for k,x in vars(m).items():
+                if isinstance(x,(list,dict)): roots.append((name,k,x))
+    shared=[]
+    def walk(x,path,depth=0):
+        if depth>6: return
+        if id(x) in ids: shared.append(path)
+        if isinstance(x,dict):
+            for k,y in x.items():
+                if isinstance(y,(list,dict)): walk(y,path+"/"+str(k)[:20],depth+1)
+        elif isinstance(x,list):
+            for y in x:
+                if isinstance(y,(list,dict)): walk(y,path+"[]",depth+1)
+    for n,k,x in roots: walk(x,n+"."+k)
+    print("containers",len(ids),"module-level aliases:",shared[:10],len(shared))
+    return r
+ul.relocate=probe
+ul.update_library(ws)

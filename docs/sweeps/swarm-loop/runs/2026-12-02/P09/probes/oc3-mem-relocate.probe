@@ -1,0 +1,31 @@
+import sys, tempfile, tracemalloc, hashlib, statistics, time
+sys.path.insert(0,"tests"); sys.path.insert(0,"src")
+from pathlib import Path
+from library_fixtures import make_run
+from deploy_workflow import update_library as ul
+rows=int(sys.argv[1]); n=int(sys.argv[2])
+extra="\n### Data\n\n| Item | Value | Basis |\n| --- | --- | --- |\n"+"".join(f"| Row {i} observed text of some length here | {i}.5 | filing p{i} |\n" for i in range(rows))
+ws=Path(tempfile.mkdtemp(dir="/tmp/scratch/oc3-mem"))
+for i in range(n): make_run(ws,f"run-{i:02d}",cp1_extra=extra)
+orig=ul.relocate
+def inplace(value):
+    if isinstance(value,str):
+        return ul.relative_href(value) if value.startswith(ul.FILES) else value
+    if isinstance(value,list):
+        for i,item in enumerate(value): value[i]=inplace(item)
+        return value
+    if isinstance(value,dict):
+        for k,item in value.items(): value[k]=inplace(item)
+        return value
+    return value
+def run(label):
+    ul.update_library(ws)
+    tracemalloc.start(); t=time.perf_counter()
+    ul.update_library(ws)
+    peak=tracemalloc.get_traced_memory()[1]; tracemalloc.stop()
+    h=hashlib.sha256((ws/"library"/"data.js").read_bytes()).hexdigest()[:12]
+    return peak//1024, h
+for rep in range(2):
+    ul.relocate=orig; a=run("cur")
+    ul.relocate=inplace; b=run("pro")
+    print("cur",a,"pro",b)
