@@ -884,17 +884,15 @@ def _ratio_lineage(ratio: str, increase: Decimal) -> tuple[str, ...]:
 @dataclass(frozen=True)
 class Result:
     """The composed module content: facts and tables (T2B.1-T2B.9, then cp1_references), claims
-    and own limitations, with the intermediate stressed rows, break register and ranking."""
+    and own limitations, with the break register and ranking."""
 
     base: BaseOperands
     facts: tuple[Fact, ...]
     tables: tuple[ReportTable, ...]
     claims: tuple[Claim, ...]
     limitations: tuple[str, ...]
-    stressed: Mapping[str, StressedRow]
     breaks: tuple[BreakPoint, ...]
     ranking: tuple[BreakPoint, ...]
-    crossings: Mapping[str, Mapping[str, str]]
 
 
 class _Composer:
@@ -1215,9 +1213,8 @@ def _crossings(
     runs: Sequence[_Run],
     stressed: Mapping[str, StressedRow],
     points: Sequence[BreakPoint],
-) -> tuple[dict[str, dict[str, str]], bool]:
+) -> bool:
     """T2B.8; also whether a metric is not calculable against a break that has an `s*`."""
-    crossings: dict[str, dict[str, str]] = {p.break_id: {} for p in points}
     unreached = False
     for run in runs:
         row = stressed[run.row]
@@ -1240,11 +1237,10 @@ def _crossings(
                 out.calc(coordinate, value, unit_class, "From T2B.3 or T2B.4", derives)
             _level(out, ("T2B.8", r, "level", "Level"), p, copy=True)
             out.text("T2B.8", r, "result", "Result", result, False)
-            crossings[p.break_id][run.row] = result
             out.register(
                 "T2B.8", r, f"{run.name} · {p.test}", ("stressed_value", "level", "result")
             )
-    return crossings, unreached
+    return unreached
 
 
 def _gaps(
@@ -1467,7 +1463,7 @@ def _composed(inputs: Inputs) -> Result:
     _breaks(out, points)
     ranked = rank(points)
     _ranking(out, ranked)
-    crossings, unreached = _crossings(out, runs[1:], stressed, points)
+    unreached = _crossings(out, runs[1:], stressed, points)
     limits = _limitations(sub, base, stressed, points, unreached)
     _gaps(out, sub, limits, bound)
     claims = _claims(out, sub, runs[1:], ranked, bound)
@@ -1482,10 +1478,8 @@ def _composed(inputs: Inputs) -> Result:
         tables=(*out.tables(), references),
         claims=tuple(claims),
         limitations=tuple(limits),
-        stressed=stressed,
         breaks=points,
         ranking=ranked,
-        crossings=crossings,
     )
 
 

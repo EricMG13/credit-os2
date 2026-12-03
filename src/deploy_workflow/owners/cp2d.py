@@ -1057,7 +1057,6 @@ class Cell:
     unit: str | None = None
     value_class: str | None = None
     cp1_operand: str | None = None
-    cp1_unit: str | None = None
     reason: str | None = None
     # Round 13 (R1 M1): set in _num for a known numeric cell only. ``differing_periods`` holds
     # the operand periods of a sum or difference that disagree; _number raises on it (the cell's
@@ -1127,8 +1126,6 @@ class Cp2dResult:
 # --- cells ------------------------------------------------------------------------------------
 
 _UNIT_CLASS: dict[str, UnitClass] = {"MILLIONS": "amount", "PERCENT": "percent"}
-# CP-1 T4.5 / T4.6 facts carry unit "currency"; copies normalise it to MILLIONS (lease).
-_CP1_CURRENCY = "currency"
 
 
 _COPY_STATE: dict[OperandStatus, CellState] = {
@@ -1144,12 +1141,11 @@ def _gap_cell(
     unit: str | None,
     value_class: str,
     cp1_operand: str | None = None,
-    cp1_unit: str | None = None,
     *,
     copied: bool = False,
 ) -> Cell:
     """A gap or not_applicable cell carries its known twin's class, and a copied gap its
-    ``cp1_operand`` and ``cp1_unit`` (round 13, R1 M1). A copy of a CP-1 operand keeps CP-1's
+    ``cp1_operand`` (round 13, R1 M1). A copy of a CP-1 operand keeps CP-1's
     status and limitation (R1 M3); every other cell takes the dependants' reason."""
     if copied and isinstance(gap, OperandGap):
         return Cell(
@@ -1159,7 +1155,6 @@ def _gap_cell(
             unit=unit,
             value_class=value_class,
             cp1_operand=cp1_operand,
-            cp1_unit=cp1_unit,
             reason=gap.limitation,
         )
     state: CellState = "gap" if gap.applicable else "not_applicable"
@@ -1170,18 +1165,16 @@ def _gap_cell(
         unit=unit,
         value_class=value_class,
         cp1_operand=cp1_operand,
-        cp1_unit=cp1_unit,
         reason=gap.reason,
     )
 
 
-def _num(
+def _num(  # noqa: PLR0913 -- one cell: value, unit, class, balance, operand, periods
     value: Num,
     unit: str,
     value_class: str,
     balance: str,
     cp1_operand: str | None = None,
-    cp1_unit: str | None = None,
     periods: tuple[str, ...] = (),
     *,
     copied: bool = False,
@@ -1189,7 +1182,7 @@ def _num(
     """A numeric cell. Its ``period`` (round 13, R1 M1): the one period its CP-1 operands share
     (``periods``; a copy keeps it verbatim), else the balance date ``balance``."""
     if isinstance(value, Gap):
-        return _gap_cell(value, unit, value_class, cp1_operand, cp1_unit, copied=copied)
+        return _gap_cell(value, unit, value_class, cp1_operand, copied=copied)
     value = _ZERO if value == 0 else value
     shown = format_value(value, _UNIT_CLASS[unit], "known")
     shared = sorted(set(periods))
@@ -1201,7 +1194,6 @@ def _num(
         unit,
         value_class,
         cp1_operand,
-        cp1_unit,
         period=shared[0] if len(shared) == 1 else balance if not shared else None,
         differing_periods=tuple(shared) if len(shared) > 1 else (),
     )
@@ -1223,8 +1215,7 @@ def _copy(o: Operands, value: Num, value_class: str, operand: str, balance: str)
         value_class,
         balance,
         operand,
-        _CP1_CURRENCY,
-        _periods(o, operand),
+        periods=_periods(o, operand),
         copied="+" not in operand,
     )
 

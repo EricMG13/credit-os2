@@ -182,7 +182,6 @@ class FxShock:
     debt_change: Value
     debt_after: Value
     ebitda_change: Value
-    ebitda_after: Value
     lev_after: Value
 
 
@@ -192,7 +191,6 @@ class Sensitivity:
     floating_share: Value
     cov_base: Value
     lev_base: Value
-    hedge: Value
     floating_after_hedge: Value
     rate: tuple[RateShock, ...]
     foreign_debt: Value
@@ -264,7 +262,6 @@ def _fx_shock(
         debt_change=debt_change,
         debt_after=debt_after,
         ebitda_change=ebitda_change,
-        ebitda_after=ebitda_after,
         lev_after=_ratio(debt_after, ebitda_after, "EBITDA after the shock"),
     )
 
@@ -329,7 +326,6 @@ def derive_sensitivity(
             floating_share=_ratio(floating, debt, "total debt"),
             cov_base=cov_base,
             lev_base=_ratio(debt, ebitda, "EBITDA"),
-            hedge=hedge,
             floating_after_hedge=_combine(floating, hedge, lambda f, h: f * (1 - h)),
             rate=rate,
             foreign_debt=foreign_debt,

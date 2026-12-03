@@ -616,7 +616,6 @@ class Cell:
 
     fact: Fact
     derives_from: tuple[str, ...] = ()
-    copied_from_cp1: str | None = None
 
 
 @dataclass(frozen=True)
@@ -648,7 +647,6 @@ class ScreenResult:
     from_period: str
     to_period: str
     topics: tuple[TopicResult, ...]  # register order
-    required_assessments: tuple[str, ...]
     counts: Mapping[str, int]
     cells: tuple[Cell, ...]
     tables: tuple[TableRecord, ...]
@@ -1300,9 +1298,6 @@ def change_screen(
         from_period=sub.comparison.from_period,
         to_period=sub.comparison.to_period,
         topics=composed.rows,
-        required_assessments=tuple(
-            r.topic.topic_id for r in composed.rows if r.screen.materiality in ("Material", "Watch")
-        ),
         counts=composed.counts,
         cells=cells,
         tables=tuple(
