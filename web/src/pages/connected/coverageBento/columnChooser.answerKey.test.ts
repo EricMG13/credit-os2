@@ -19,22 +19,18 @@ const DEFAULTS: readonly (readonly [string, string])[] = [
   ["rv:delta-1m", "Δ 1M"],
   ["mkt:yield", "YTM"],
   [`fact:${NET}`, "Net lev"],
-  [`delta:${NET}`, "Δ Net lev YoY"],
   [`fact:${GROSS}`, "Total lev"],
-  [`delta:${GROSS}`, "Δ Total lev YoY"],
   [`fact:${SECURED}`, "Secured lev"],
-  [`delta:${SECURED}`, "Δ Secured lev YoY"],
   [`fact:${COVER}`, "Int cover"],
-  [`delta:${COVER}`, "Δ Int cover YoY"],
   ["news", "News"],
 ];
 
 const column = (id: string) => COVERAGE_COLUMNS.find((c) => c.key === id);
 
 describe("columnChooser answer key", () => {
-  it("1. the fifteen default columns, ids and headings, in order", () => {
+  it("1. the eleven default columns, ids and headings, in order", () => {
     expect(DEFAULT_COLUMN_KEYS).toEqual(DEFAULTS.map(([id]) => id));
-    expect(DEFAULT_COLUMN_KEYS).toHaveLength(15);
+    expect(DEFAULT_COLUMN_KEYS).toHaveLength(11);
     expect(DEFAULT_COLUMN_KEYS.map((id) => column(id)?.header)).toEqual(
       DEFAULTS.map(([, heading]) => heading),
     );

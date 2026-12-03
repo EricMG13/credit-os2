@@ -337,7 +337,7 @@ describe("K4-8: a saved screen changes neither the layout nor the depth (brief)"
 });
 
 describe("K4-9: saving writes the view the service still requires (S6-Q19)", () => {
-  it("posts view grid, the group and the fifteen default columns (plan §3.5, re-keyed at C6)", async () => {
+  it("posts view grid, the group and the eleven default columns (plan §3.5, re-keyed at C6)", async () => {
     const { posts } = await page();
     fireEvent.change(screen.getByRole("textbox", { name: "Name for this screen" }), {
       target: { value: "Mine" },
@@ -350,7 +350,7 @@ describe("K4-9: saving writes the view the service still requires (S6-Q19)", () 
     expect(saved.view).toBe("grid");
     expect(saved.periodGroup).toBe("FY/2024-Q3");
     // plan §3.5 "Defaults, in order": issuer, rv:bics, rating, mkt:dm, rv:delta-1m, mkt:yield, then the
-    // eight credit ids of §3.1, then news (re-keyed at C6; was thirteen with `sector`).
+    // four credit ids of §3.1 (R5: the four Δ YoY columns left the defaults), then news (re-keyed at C6; was thirteen with `sector`).
     expect(saved.columns).toEqual([
       "issuer",
       "rv:bics",
@@ -359,13 +359,9 @@ describe("K4-9: saving writes the view the service still requires (S6-Q19)", () 
       "rv:delta-1m",
       "mkt:yield",
       `fact:${NET}`,
-      `delta:${NET}`,
       `fact:${GROSS}`,
-      `delta:${GROSS}`,
       `fact:${SECURED}`,
-      `delta:${SECURED}`,
       `fact:${COVER}`,
-      `delta:${COVER}`,
       "news",
     ]);
   });
