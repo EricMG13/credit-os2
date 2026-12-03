@@ -29,13 +29,13 @@ from deploy_vii.contracts import (
     TableRow,
     View,
 )
+from deploy_vii.markdown_comments import inline_comments as _inline_comments
 from deploy_vii.model._cells import CONTEXT, calc, no_negative_zero
 from deploy_vii.model.frame import Cell, SourceRef
 from deploy_vii.model.metrics import _ratio
 from deploy_vii.model.periods import LTM_DAYS
-from deploy_vii.markdown_comments import inline_comments as _inline_comments
-from deploy_vii.render import render
 from deploy_vii.period_order import order_periods
+from deploy_vii.render import render
 from deploy_vii.report_view import (
     FactCoord,
     Figure,
@@ -60,6 +60,7 @@ from deploy_workflow.handoff_delivery import (
     physical_lines,
     plain,
     refuse_structural_tail,
+    source_decimal,
     table,
     table_row,
 )
@@ -353,9 +354,7 @@ class _AnnualReader:
             )
         if not SOURCE_NUMBER.fullmatch(lexeme):
             raise ValueError(f"model_number: unsupported source spelling {lexeme}")
-        value = no_negative_zero(
-            Decimal(lexeme.replace(",", "").replace("(", "-").replace(")", ""))
-        )
+        value = source_decimal(lexeme)
         if not value.is_finite():
             raise ValueError("model_number: nonfinite input")
         return Cell(value, basis="REPORTED", sources=(ref,))
@@ -615,7 +614,7 @@ def _quarter_cell(number: int, cells: list[str], column: int, source: str = "qua
         return Cell(None, "NOT_STATED", note="Source missing/dash retained, never zero")
     if not SOURCE_NUMBER.fullmatch(lexeme):
         raise ValueError(f"model_number: unsupported source spelling {lexeme}")
-    value = no_negative_zero(Decimal(lexeme.replace(",", "").replace("(", "-").replace(")", "")))
+    value = source_decimal(lexeme)
     return Cell(value, basis="REPORTED", sources=(SourceRef(source, f"line {number}", lexeme),))
 
 

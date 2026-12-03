@@ -16,6 +16,7 @@ import hashlib
 import json
 import re
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -37,6 +38,7 @@ from deploy_vii.contracts import (
     TableRow,
     View,
 )
+from deploy_vii.model._cells import no_negative_zero
 from deploy_vii.registry import modules
 from deploy_vii.report_view import FactCoord, ReportView, build, pathways
 from deploy_workflow.handoff_contract import HEADINGS
@@ -169,6 +171,11 @@ SOURCE_NUMBER = re.compile(
     r"(?:-?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?"
     r"|\((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?\))"
 )
+
+
+def source_decimal(lexeme: str) -> Decimal:
+    """A SOURCE_NUMBER spelling as its exact Decimal; a bracketed or signed zero is zero."""
+    return no_negative_zero(Decimal(lexeme.replace(",", "").replace("(", "-").replace(")", "")))
 
 
 def is_gap(token: str) -> bool:

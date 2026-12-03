@@ -30,7 +30,6 @@ from deploy_vii.contracts import (
     View,
 )
 from deploy_vii.display import UnitClass
-from deploy_vii.model._cells import no_negative_zero
 from deploy_vii.period_order import order_periods
 from deploy_vii.registry import modules
 from deploy_vii.report_view import (
@@ -66,6 +65,7 @@ from deploy_workflow.handoff_delivery import (
     physical_lines,
     plain,
     section,
+    source_decimal,
     table_row,
 )
 
@@ -778,9 +778,7 @@ def _numeric_observations(
                             "markdown_chart: selected value must be an exact finite number "
                             "or explicit gap"
                         )
-                    amount = no_negative_zero(
-                        Decimal(token.replace(",", "").replace("(", "-").replace(")", ""))
-                    )
+                    amount = source_decimal(token)
             series, category = (
                 (row.label, column)
                 if route.orientation == "period-columns"
