@@ -646,7 +646,7 @@ def test_ak24_the_existing_replay_into_a_delivered_folder_test_passes_unedited()
     """Guards the live side of the shared finished-folder rule: that test, as it is on the base."""
     project = Path(__file__).resolve().parents[1]
     name = "test_a_replay_into_a_delivered_folder_is_refused_not_passed_unchecked"
-    result = subprocess.run(  # noqa: S603 - fixed argv, this interpreter, a test of this repository
+    result = subprocess.run(
         [
             sys.executable,
             "-m",
