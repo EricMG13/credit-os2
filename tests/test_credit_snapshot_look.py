@@ -33,8 +33,21 @@ ALL_SHEETS = (*READER_SHEETS, "Sources")
 ACCENT, MARKET_TEXT, PLACEHOLDER_TEXT = "1D4ED8", "1E40AF", "8E8E96"
 # CS-R11: the words an analyst cell may show in grey italic.
 PLACEHOLDERS = frozenset({"FIGI", "bps", "px", "score", "date", "name", "S&P", "Fitch"})
-# CS-R11, data gap G14: the columns a terminal fills.
+# CS-R11, data gap G14: the columns a terminal fills. "Mid" and "3Y DM" are not in today's layout
+# (L1); PR D's D0 key adds them to REQUIRED_MARKET.
 MARKET_COLUMNS = frozenset({"Facility rating", "Bid", "Ask", "Mid", "1M move", "YTD move", "3Y DM"})
+REQUIRED_MARKET = frozenset({"Facility rating", "Bid", "Ask"})
+# CS-R11 as today's layout holds them: (block, column) -> the placeholder word of a blank analyst
+# cell no formula reads. Written from the ruling's CS-R10 and CS-R11: talk spread in basis points
+# (`bps`), talk OID as a price (`px`), a commit date (`date`), a covenant score (`score`). The
+# ruling does not say which of `name`, `S&P`, `Fitch` sits in which cell, so those are not pinned
+# here (PR D's D0 key pins them with the new layout); FIGI slots stay empty until D0 as well.
+PLACEHOLDER_AT = {
+    ("New issue", "Guidance"): "bps",
+    ("New issue", "OID"): "px",
+    ("New issue", "Commit date"): "date",
+    ("New issue", "Covenant score"): "score",
+}
 # CS-R13: the owner-supplied asset, hashed by hand from the file the owner supplied.
 LOGO_SHA256 = "2f981a69a476462d7a414b809a4cc559bfef4880ac7d0e24821573e843f8b2ee"
 LOGO_NAME = "ssim-logo-blue.png"
@@ -52,9 +65,15 @@ NS = {
 }
 
 
+@pytest.fixture(scope="module", params=sorted(cs.CASES))
+def case(request):
+    """Every case the key builds (each takes a second or two): the look holds for all of them."""
+    return request.param
+
+
 @pytest.fixture(scope="module")
-def data(tmp_path_factory):
-    built = cs.build_case(tmp_path_factory.mktemp("look"), cs.CASES["full"])
+def data(tmp_path_factory, case):
+    built = cs.build_case(tmp_path_factory.mktemp("look"), cs.CASES[case])
     return writer.workbook_bytes(snap.gather(snap.load_run(built.folder, built.stores.both())))
 
 
@@ -137,7 +156,7 @@ def test_no_conditional_format_colour_on_any_sheet_is_yellow(book):
 def test_every_analyst_cell_has_no_fill_and_a_dotted_blue_bottom_border(book, sources):
     """CS-2, CS-R11."""
     found = analyst_cells(book, sources)
-    assert len(found) > 100
+    assert len(found) > 10
     for row, cell in found:
         where = (row["Sheet"], row["Cell"], row["Block"], row["Row"], row["Column"])
         assert cell.fill.fill_type is None, where
@@ -151,7 +170,7 @@ def test_a_market_cell_is_empty_and_its_text_is_dark_blue(book, sources):
     market = [
         (row, cell) for row, cell in analyst_cells(book, sources) if row["Column"] in MARKET_COLUMNS
     ]
-    assert {row["Column"] for row, _ in market} >= {"Facility rating", "Bid", "Ask"}
+    assert {row["Column"] for row, _ in market} >= REQUIRED_MARKET
     for row, cell in market:
         where = (row["Sheet"], row["Cell"], row["Column"])
         assert cell.value is None, where
@@ -208,7 +227,8 @@ def test_a_placeholder_word_is_only_in_an_analyst_cell_in_grey_italic(book, sour
                 if isinstance(cell.value, str) and cell.value in PLACEHOLDERS:
                     shown.append((name, cell.coordinate))
     in_analyst = [where for where in shown if where in analyst]
-    assert in_analyst, "no placeholder word is shown in any analyst cell"
+    if any(row["Block"] == "New issue" for row, _ in analyst_cells(book, sources)):
+        assert in_analyst, "no placeholder word is shown in any analyst cell"
     for name, address in in_analyst:
         cell = book[name][address]
         assert cell.font.italic is True, (name, address)
@@ -286,16 +306,31 @@ def test_the_1m_and_ytd_change_rules_colour_the_text_and_fill_nothing(book, sour
 # --- Type and title band (Styling) ----------------------------------------------------------------
 
 
-def test_every_cell_with_a_value_on_a_reader_sheet_is_set_in_arial(book):
-    """Styling table: Arial 9 (title 14, section heads 9 bold)."""
+def test_every_cell_with_a_value_on_a_reader_sheet_is_set_in_arial_9_and_the_title_in_14(
+    book, case
+):
+    """Styling table: Arial 9 (title 14, section heads 9 bold). The title is the issuer name's cell
+    in the title band; every other valued cell is size 9."""
+    issuer = cs.CASES[case].issuer_name
     for name in READER_SHEETS:
-        wrong = {
-            cell.font.name
+        fonts = {
+            (
+                cell.font.name,
+                cell.font.size,
+                issuer in cell.value if isinstance(cell.value, str) else False,
+            )
             for row in book[name].iter_rows()
             for cell in row
             if not isinstance(cell, MergedCell) and cell.value is not None
-        } - {"Arial"}
-        assert not wrong, (name, wrong)
+        }
+        names = {n for n, _, _ in fonts}
+        assert names == {"Arial"}, (name, names)
+        for _, size, _ in fonts:
+            assert size in (9, 14), (name, size)
+    for name in ("Snapshot", "Model"):
+        title = issuer_cell(book, name, issuer)
+        assert title is not None and title.font.size == 14, name
+        assert title.font.bold is True, name
 
 
 @pytest.mark.parametrize("name", ["Snapshot", "Model"])
@@ -372,50 +407,59 @@ def drawings_with_images(pkg: zipfile.ZipFile) -> dict[str, list[tuple[str, str]
     return found
 
 
-def test_the_package_holds_exactly_one_png_and_it_is_the_asset(data):
-    """CS-3, CS-R13: one media part, byte for byte the owner's asset (463 by 69 pixels)."""
+def test_each_drawing_has_its_own_media_part_and_each_is_the_asset(data):
+    """CS-3, CS-R13: openpyxl 3.1.5 writes one media part per drawing, so exactly two (Snapshot
+    and Model), each byte for byte the owner's asset (463 by 69 pixels); no part is missing."""
     pkg = package(data)
-    media = [n for n in pkg.namelist() if n.startswith("xl/media/") and n.endswith(".png")]
-    assert len(media) == 1, media
-    png = pkg.read(media[0])
-    assert hashlib.sha256(png).hexdigest() == provenance_entry()["sha256"] == LOGO_SHA256
-    assert png[:8] == b"\x89PNG\r\n\x1a\n"
-    assert (int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")) == LOGO_PIXELS
+    media = sorted(n for n in pkg.namelist() if n.startswith("xl/media/"))
+    assert len(media) == 2, media
+    assert len(set(pkg.namelist())) == len(pkg.namelist()), "duplicate part names in the package"
+    for part in media:
+        png = pkg.read(part)
+        assert hashlib.sha256(png).hexdigest() == provenance_entry()["sha256"] == LOGO_SHA256, part
+        assert png[:8] == b"\x89PNG\r\n\x1a\n"
+        size = (int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big"))
+        assert size == LOGO_PIXELS, part
 
 
 def test_the_snapshot_and_the_model_draw_the_logo_and_no_other_sheet_draws_an_image(data):
-    """CS-3: the firm's logo on the Snapshot and the Model only; the drawing relationship files
-    point to the one media part."""
+    """CS-3: the firm's logo on the Snapshot and the Model only; each drawing's relationship file
+    points to an existing media part, and the two drawings point to different parts."""
     pkg = package(data)
     media = {n for n in pkg.namelist() if n.startswith("xl/media/")}
     drawn = drawings_with_images(pkg)
     for name in ("Snapshot", "Model"):
         assert len(drawn[name]) == 1, (name, drawn[name])
-        assert {drawn[name][0][1]} == media, name
+        assert drawn[name][0][1] in media, (name, drawn[name][0][1], sorted(media))
+    assert drawn["Snapshot"][0][1] != drawn["Model"][0][1]
     assert {n: d for n, d in drawn.items() if d and n not in ("Snapshot", "Model")} == {}
 
 
-def issuer_cell(book, name: str):
+def issuer_cell(book, name: str, issuer: str):
     """The cell in the sheet's first two rows that holds the issuer's name."""
     for row in book[name].iter_rows(min_row=1, max_row=2):
         for cell in row:
-            if isinstance(cell.value, str) and cs.ISSUER_NAME in cell.value:
+            if isinstance(cell.value, str) and issuer in cell.value:
                 return cell
     return None
 
 
 @pytest.mark.parametrize("name", ["Snapshot", "Model"])
-def test_the_logo_is_anchored_in_the_title_band_left_of_the_issuer_name(data, book, name):
+def test_the_logo_is_anchored_in_the_title_band_left_of_the_issuer_name(data, book, name, case):
     """CS-3, CS-R13: left of the issuer name, 139 by 21 points."""
     pkg = package(data)
-    (drawing, _) = drawings_with_images(pkg)[name][0]
+    own = drawings_with_images(pkg)[name]
+    assert own, f"{name}: no drawing with an image"
+    (drawing, _) = own[0]
     root = ElementTree.fromstring(pkg.read(drawing))
-    (pic,) = root.findall(".//xdr:pic", NS)
+    pics = root.findall(".//xdr:pic", NS)
+    assert len(pics) == 1, f"{name}: {len(pics)} pictures in {drawing}"
+    pic = pics[0]
     anchor = next(a for a in root if pic in list(a.iter()))
     start = anchor.find("xdr:from", NS)
     col = int(start.findtext("xdr:col", namespaces=NS))
     row = int(start.findtext("xdr:row", namespaces=NS))
-    issuer = issuer_cell(book, name)
+    issuer = issuer_cell(book, name, cs.CASES[case].issuer_name)
     assert issuer is not None, f"{name}: the issuer name is not in the title band"
     assert row + 1 <= 2
     assert (col + 1) < issuer.column
@@ -432,3 +476,73 @@ def test_the_logo_is_the_only_picture_in_each_drawing(data):
         for drawing, _ in items:
             root = ElementTree.fromstring(pkg.read(drawing))
             assert len(root.findall(".//xdr:pic", NS)) == 1, (name, drawing)
+
+
+# --- The reverse of the analyst look, the placeholder mapping, the title rule ---------------------
+
+
+def test_no_cell_that_is_not_an_analyst_cell_has_the_dotted_blue_border(book, sources):
+    """CS-R11, the reverse: the dotted `1D4ED8` bottom border marks an analyst cell and nothing
+    else, on every sheet."""
+    analyst = {(row["Sheet"], row["Cell"]) for row in sources if row["Kind"] == "analyst"}
+    for name in ALL_SHEETS:
+        stray = [
+            cell.coordinate
+            for row in book[name].iter_rows()
+            for cell in row
+            if not isinstance(cell, MergedCell)
+            and cell.border.bottom is not None
+            and cell.border.bottom.style == "dotted"
+            and rgb6(cell.border.bottom.color) == ACCENT
+            and (name, cell.coordinate) not in analyst
+        ]
+        assert not stray, (name, stray[:5])
+
+
+def test_the_placeholder_mapping_of_todays_layout(book, sources):
+    """CS-R10, CS-R11: a talk spread shows `bps`, a talk OID `px`, a commit date `date`, a covenant
+    score `score`, in the blank analyst cells of each transaction row no formula reads."""
+    rows = [r for r in sources if r["Sheet"] == "Snapshot" and r["Block"] == "New issue"]
+    if not rows:
+        pytest.skip("this case has no deal terms, so no transaction rows")
+    pinned = [
+        r for r in rows if (r["Block"], r["Column"]) in PLACEHOLDER_AT and r["Kind"] != "label"
+    ]
+    assert pinned
+    for row in pinned:
+        cell = book["Snapshot"][row["Cell"]]
+        assert row["Kind"] == "analyst", row
+        assert cell.value == PLACEHOLDER_AT[row["Block"], row["Column"]], row
+
+
+def test_a_placeholder_cell_is_listed_on_sources_as_analyst_with_no_handoff_text(book, sources):
+    """CS-R11: the analyst cell is blank on `Sources` (kind `analyst`), even with a word."""
+    holding = {
+        (name, cell.coordinate)
+        for name in READER_SHEETS
+        for row in book[name].iter_rows()
+        for cell in row
+        if isinstance(cell.value, str) and cell.value in PLACEHOLDERS
+    }
+    listed = {(r["Sheet"], r["Cell"]): r for r in sources}
+    for where in holding:
+        row = listed.get(where)
+        if row is None or row["Kind"] in ("label", "rule"):
+            continue
+        assert row["Kind"] == "analyst", (where, row["Kind"])
+        assert row["Handoff text"] in (None, ""), (where, row["Handoff text"])
+
+
+@pytest.mark.parametrize("name", ["Snapshot", "Model"])
+def test_the_title_band_carries_the_accent_rule_under_it(book, name):
+    """Styling table: the title rule is accent `1D4ED8` (solid, not the analyst's dotted)."""
+    rules = [
+        cell
+        for row in book[name].iter_rows(min_row=1, max_row=2)
+        for cell in row
+        if not isinstance(cell, MergedCell)
+        and cell.border.bottom is not None
+        and cell.border.bottom.style not in (None, "dotted")
+        and rgb6(cell.border.bottom.color) == ACCENT
+    ]
+    assert rules, f"{name}: no accent bottom rule in the title band"

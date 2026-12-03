@@ -26,12 +26,14 @@ import re
 import subprocess
 import sys
 import zipfile
+from decimal import ROUND_HALF_UP, Decimal
 from html.parser import HTMLParser
 from pathlib import Path
 from xml.etree import ElementTree
 
 import credit_snapshot_case as cs
 import pytest
+import test_credit_snapshot_look as look
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell.cell import MergedCell
 from openpyxl.utils import column_index_from_string
@@ -180,27 +182,82 @@ def test_a_fill_a_dotted_border_an_italic_font_and_a_colour_survive(book, pages)
     assert ink in page.style(italic).get("color", "")
 
 
-def test_a_negative_number_shown_in_brackets_stays_negative_in_the_file(book, pages):
+FORMAT = re.compile(r"(?P<comma>#,##)?0(?:\.(?P<dec>0+))?(?P<pct>%)?")
+
+
+def shown(cell) -> str:
+    """What Excel shows for a stored cell, worked from its number format, for the few formats the
+    writer uses: `0`, `0.0` ... `0.0000`, `#,##0.0`, `0.0%`, each with an optional second section
+    that wraps a negative in brackets, and General. Anything else is a failure of this key."""
+    value = cell.value
+    if isinstance(value, str):
+        return value
+    first, *rest = cell.number_format.split(";")
+    exact = Decimal(str(value))
+    if first == "General":
+        return format(exact.normalize(), "f")
+    hit = FORMAT.fullmatch(first)
+    assert hit, f"{cell.coordinate}: the key does not know the format {cell.number_format!r}"
+    places = len(hit["dec"] or "")
+    magnitude = abs(exact) * (100 if hit["pct"] else 1)
+    rounded = magnitude.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
+    body = f"{rounded:,f}" if hit["comma"] else f"{rounded:f}"
+    body += "%" if hit["pct"] else ""
+    if exact >= 0:
+        return body
+    return f"({body})" if rest and "(" in rest[0] else f"-{body}"
+
+
+def test_the_key_formatter_is_worked_by_hand():
+    """The formatter below is right on four cells worked by hand."""
+    wb = Workbook()
+    sheet = wb.active
+    for address, value, fmt, text in (
+        ("A1", -102.5, "0.0;(0.0)", "(102.5)"),
+        ("A2", 1234.5, "#,##0.0;(#,##0.0)", "1,234.5"),
+        ("A3", 0.125, "0.0%", "12.5%"),
+        ("A4", -0.005, "0.00;(0.00)", "(0.01)"),
+    ):
+        sheet[address] = value
+        sheet[address].number_format = fmt
+        assert shown(sheet[address]) == text, address
+
+
+def test_a_negative_number_shown_in_brackets_is_the_stored_number_in_brackets(book, pages):
+    """The stored number stays negative; its digits are its magnitude per its own format."""
     seen = 0
     for name in ("Model", "Snapshot"):
         for row in book[name].iter_rows():
             for cell in row:
-                bracketed = isinstance(cell.value, int | float) and cell.value < 0
-                if not (
-                    bracketed and "(" in cell.number_format and cell.coordinate in pages[name].cells
-                ):
+                negative = isinstance(cell.value, int | float) and cell.value < 0
+                if not (negative and "(" in cell.number_format):
+                    continue
+                if cell.coordinate not in pages[name].cells:
                     continue
                 text = pages[name].cells[cell.coordinate]["text"].strip()
-                assert text.startswith("(") and ")" in text and "-" not in text, (
-                    name,
-                    cell.coordinate,
-                    text,
-                )
+                assert text == shown(cell), (name, cell.coordinate, text, cell.value)
+                assert text.startswith("(") and text.endswith(")")
                 seen += 1
     assert seen > 0, "the sample holds no bracketed negative; the key's case changed"
 
 
-def test_a_mirror_formula_shows_the_model_cells_value(book, pages):
+def test_the_stored_minus_102_5_in_zero_point_one_brackets_shows_102_5_in_brackets(book, pages):
+    """By hand: -102.5 under `0.0;(0.0)` is `(102.5)`."""
+    cells = [
+        cell
+        for name in ("Model",)
+        for row in book[name].iter_rows()
+        for cell in row
+        if cell.value == -102.5 and cell.number_format == "0.0;(0.0)"
+    ]
+    assert cells, "the sample holds no -102.5 in that format; the key's case changed"
+    for cell in cells:
+        assert pages["Model"].cells[cell.coordinate]["text"].strip() == "(102.5)"
+
+
+def test_a_mirror_formula_shows_the_model_cells_stored_value(book, pages):
+    """The text equals the Model cell's stored value formatted by that cell's own format, read
+    through openpyxl, not the Model page's drawing."""
     checked = 0
     for row in book["Snapshot"].iter_rows():
         for cell in row:
@@ -212,9 +269,8 @@ def test_a_mirror_formula_shows_the_model_cells_value(book, pages):
                 isinstance(target.value, str) and target.value.startswith("=")
             ):
                 continue
-            there = pages["Model"].cells[target.coordinate]["text"].strip()
             here = pages["Snapshot"].cells[cell.coordinate]["text"].strip()
-            assert here == there != "", (cell.coordinate, target.coordinate)
+            assert here == shown(target), (cell.coordinate, target.coordinate, target.value)
             checked += 1
     assert checked > 5
 
@@ -254,22 +310,24 @@ def test_an_unknown_number_format_raises_and_writes_nothing(tmp_path):
 
 
 def test_the_logo_is_taken_from_the_package_and_placed_at_its_anchor(sample, pages):
+    """Each page's logo is its own sheet's drawing's picture (one media part per drawing), at the
+    cell its own drawing anchors it to."""
     _, data, _, _ = sample
     pkg = zipfile.ZipFile(io.BytesIO(data))
-    (media,) = [n for n in pkg.namelist() if n.startswith("xl/media/") and n.endswith(".png")]
-    digest = hashlib.sha256(pkg.read(media)).hexdigest()
+    drawn = look.drawings_with_images(pkg)
     for name in ("Snapshot", "Model"):
+        assert len(drawn[name]) == 1, f"{name}: drawings with an image: {drawn[name]}"
+        drawing, media = drawn[name][0]
+        digest = hashlib.sha256(pkg.read(media)).hexdigest()
         anchors = []
-        for part in pkg.namelist():
-            if part.startswith("xl/drawings/drawing") and part.endswith(".xml"):
-                root = ElementTree.fromstring(pkg.read(part))
-                for anchor in root:
-                    start = anchor.find(f"{XDR}from")
-                    if start is not None and anchor.find(f".//{XDR}pic") is not None:
-                        col = int(start.findtext(f"{XDR}col")) + 1
-                        row = int(start.findtext(f"{XDR}row")) + 1
-                        anchors.append((col, row))
-        assert anchors
+        root = ElementTree.fromstring(pkg.read(drawing))
+        for anchor in root:
+            start = anchor.find(f"{XDR}from")
+            if start is not None and anchor.find(f".//{XDR}pic") is not None:
+                anchors.append(
+                    (int(start.findtext(f"{XDR}col")) + 1, int(start.findtext(f"{XDR}row")) + 1)
+                )
+        assert len(anchors) == 1, f"{name}: picture anchors in {drawing}: {anchors}"
         found = []
         for cell in pages[name].cells.values():
             for img in cell["img"]:
@@ -284,7 +342,7 @@ def test_the_logo_is_taken_from_the_package_and_placed_at_its_anchor(sample, pag
         assert len(found) == 1, (name, found)
         assert found[0][1] == digest
         letters = re.match(r"([A-Z]+)(\d+)", found[0][0])
-        assert (column_index_from_string(letters[1]), int(letters[2])) in anchors, (
+        assert (column_index_from_string(letters[1]), int(letters[2])) == anchors[0], (
             name,
             found[0][0],
             anchors,
