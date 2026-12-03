@@ -603,6 +603,16 @@ def run_execution_mode(completion: Mapping[str, Any]) -> str | None:
     return execution if isinstance(execution, str) and execution in _EXECUTION_MODES else None
 
 
+def workflow_run(folder: Path) -> tuple[bytes, dict[str, Any], dict[str, Any]]:
+    """The folder's workflow.json bytes, its object and its run object, or ``Refused``."""
+    raw = read_inside(folder, "workflow.json")
+    workflow = json_object(raw, "workflow.json")
+    run = workflow.get("run")
+    if not isinstance(run, dict):
+        raise Refused("workflow.json names no run")
+    return raw, workflow, run
+
+
 def admit_run(
     folder: Path,
     page_dir: Path,
@@ -614,11 +624,7 @@ def admit_run(
     When ``deliveries`` is given, the verified delivery of an admitted run is kept in it."""
     if not os.path.lexists(folder / "workflow.json"):
         raise Refused("not a CP-OS launcher run (no workflow.json)")
-    workflow_raw = read_inside(folder, "workflow.json")
-    workflow = json_object(workflow_raw, "workflow.json")
-    run = workflow.get("run")
-    if not isinstance(run, dict):
-        raise Refused("workflow.json names no run")
+    workflow_raw, workflow, run = workflow_run(folder)
     identity = run_identity(run)
     completion = report_completion(folder)
     workflow_pin = completion.get("workflow_sha256")

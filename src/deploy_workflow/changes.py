@@ -107,12 +107,11 @@ from deploy_workflow.library_index import (
     Refused,
     admit_run,
     current_method,
-    json_object,
     module_titles,
-    read_inside,
     read_pinned,
     reader_summary,
     sha256,
+    workflow_run,
 )
 from deploy_workflow.owners.cpos_cp1_check import ADJUSTED_TWIN
 from deploy_workflow.prose_checks import (
@@ -327,11 +326,7 @@ class _HistoryQuery:
 def _candidate(
     path: Path, query: _HistoryQuery, method: tuple[MethodText, MethodHeadings]
 ) -> PriorHandoffs | None:
-    workflow_raw = read_inside(path, "workflow.json")
-    workflow = json_object(workflow_raw, "workflow.json")
-    run = workflow.get("run")
-    if not isinstance(run, dict):
-        raise Refused("workflow.json names no run")
+    workflow_raw, workflow, run = workflow_run(path)
     if not query.includes(run):
         return None
     deliveries: dict[str, dict[str, Any]] = {}
