@@ -17,7 +17,6 @@ into a ``Module`` (`liquidity_bridge`, `cp2d_module`) and the consumer reader `c
 
 import hashlib
 import json
-from calendar import monthrange
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from dataclasses import fields as dataclasses_fields
@@ -72,6 +71,7 @@ from deploy_workflow.owners.period_basis import (
     DEFAULT_BASIS,
     PeriodBasis,
     PeriodRefused,
+    add_months,
 )
 from deploy_workflow.owners.period_basis import (
     run_basis as shared_run_basis,
@@ -404,14 +404,6 @@ def _ratio(numerator: Num, denominator: Num) -> Num:
     if denominator < 0:
         return Gap(NEGATIVE_DEBT, applicable=False)
     return CP1_CONTEXT.divide(numerator, denominator)
-
-
-def add_months(start: date, months: int) -> date:
-    """Calendar month arithmetic, the day clamped to the end of the target month."""
-    year, index = divmod(start.month - 1 + months, 12)
-    year += start.year
-    month = index + 1
-    return date(year, month, min(start.day, monthrange(year, month)[1]))
 
 
 def months_between(start: date, end: date) -> int:

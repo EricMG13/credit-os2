@@ -5,7 +5,6 @@ Pure arithmetic, no I/O. Every operation runs in CP-1C's 38-digit half-even cont
 returns zero (or any other amount) in place of a value that cannot be calculated.
 """
 
-import calendar
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -13,6 +12,7 @@ from decimal import ROUND_HALF_UP, Decimal, localcontext
 
 from deploy_workflow.context import IssuerMarket, UserMultiple
 from deploy_workflow.owners import cp1c
+from deploy_workflow.owners.period_basis import add_months
 
 CTX = cp1c.CTX
 MIN_ADMITTED = cp1c.MIN_INCLUDED_PEERS
@@ -86,11 +86,7 @@ class Selection:
 
 def window_start(as_of: date, months: int) -> date:
     """as_of counted back by calendar months, same day, clamped to the month end."""
-    index = as_of.year * 12 + (as_of.month - 1) - months
-    year, month = divmod(index, 12)
-    month += 1
-    day = min(as_of.day, calendar.monthrange(year, month)[1])
-    return date(year, month, day)
+    return add_months(as_of, -months)
 
 
 def _value_refusal(record: AdmittedRecord) -> str | None:
