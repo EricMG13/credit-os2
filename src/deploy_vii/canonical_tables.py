@@ -28,6 +28,7 @@ from deploy_vii.model_interface import (
     Scalar,
     TableSchemas,
     _Cell,
+    _Optional,
     _Tables,
     model_interface,
 )
@@ -151,21 +152,25 @@ def _keys(table: str) -> tuple[str, ...]:
 
 def _row(
     tables: _Tables,
-    table: str,
-    identity: str,
+    key: tuple[str, str],
     period: str,
     cells: tuple[Scalar | _Cell, ...],
     citations: tuple[Citation, ...] = (),
 ) -> None:
+    table, identity = key
     fields = dict(zip(tables.schemas[table][2], cells, strict=True))
     tables.row(
         table,
         (identity,),
         period,
         fields,
-        citations,
-        frozenset(
-            k for k, v in fields.items() if isinstance(v, _Cell) and v.status == "not_applicable"
+        _Optional(
+            citations,
+            frozenset(
+                k
+                for k, v in fields.items()
+                if isinstance(v, _Cell) and v.status == "not_applicable"
+            ),
         ),
     )
 
@@ -186,8 +191,10 @@ def _context(tables: _Tables, report: DownstreamReport) -> None:
             )
             _row(
                 tables,
-                "T4.1",
-                _id("source-scope", source.source_id, scope.scope_id if scope else "unscoped"),
+                (
+                    "T4.1",
+                    _id("source-scope", source.source_id, scope.scope_id if scope else "unscoped"),
+                ),
                 period,
                 (
                     source.filename,
@@ -217,8 +224,7 @@ def _context(tables: _Tables, report: DownstreamReport) -> None:
             scope = scopes[scope_id] if scope_id else None
             _row(
                 tables,
-                "T4.2",
-                _id("entity-scope", row.entity.entity_id, scope_id or "unscoped"),
+                ("T4.2", _id("entity-scope", row.entity.entity_id, scope_id or "unscoped")),
                 scope.period_label if scope else "Unspecified entity coverage",
                 (
                     row.entity.name,
@@ -255,8 +261,7 @@ def _normalizations(tables: _Tables, report: DownstreamReport) -> None:
         )
         _row(
             tables,
-            "T4.3",
-            row.normalization_id,
+            ("T4.3", row.normalization_id),
             row.period_id,
             (
                 row.observation_id,
@@ -288,8 +293,7 @@ def _normalizations(tables: _Tables, report: DownstreamReport) -> None:
         )
         _row(
             tables,
-            "T4.3",
-            fx.normalization_id,
+            ("T4.3", fx.normalization_id),
             fx.period_id,
             (
                 f"{fx.facility_id} / {fx.field}",
@@ -362,8 +366,7 @@ def _constructed(tables: _Tables, history: StatementHistoryReport) -> None:
         )
         _row(
             tables,
-            "T4.8",
-            row.value_id,
+            ("T4.8", row.value_id),
             period_text,
             (
                 f"{row.table_id} / {row.item_id}",
@@ -478,8 +481,7 @@ def _calculations(
             )
             _row(
                 tables,
-                "T4.9",
-                _id("graph-scope", *key),
+                ("T4.9", _id("graph-scope", *key)),
                 period,
                 (
                     metric if is_root else identity,
@@ -566,8 +568,7 @@ def _calculations(
             )
         _row(
             tables,
-            "T4.9",
-            metric_row.calculation_id,
+            ("T4.9", metric_row.calculation_id),
             period,
             (
                 metric_row.key,
@@ -658,8 +659,7 @@ def _dashboard(tables: _Tables, report: DownstreamReport) -> None:
             )
         _row(
             tables,
-            "T4.10",
-            key,
+            ("T4.10", key),
             "Exact period stated by each column",
             (
                 _category(key),
@@ -693,8 +693,7 @@ def _decisions(tables: _Tables, report: DownstreamReport) -> None:
             )
         _row(
             tables,
-            "T4.11",
-            row.row_id,
+            ("T4.11", row.row_id),
             _join(row.period_ids) or "Unspecified period",
             (
                 row.metric,
@@ -712,8 +711,7 @@ def _decisions(tables: _Tables, report: DownstreamReport) -> None:
     for gap in narrative.gaps:
         _row(
             tables,
-            "T4.12",
-            gap.gap_id,
+            ("T4.12", gap.gap_id),
             _join(tuple(p.label for p in gap.periods)) or "Unspecified gap scope",
             (
                 f"{gap.gap_id}: {gap.description}",
@@ -733,8 +731,7 @@ def _decisions(tables: _Tables, report: DownstreamReport) -> None:
     for consumer in report.consumers:
         _row(
             tables,
-            "T4.13",
-            consumer.entry,
+            ("T4.13", consumer.entry),
             "Consumer-specific scope",
             (
                 consumer.entry,
@@ -753,8 +750,7 @@ def _decisions(tables: _Tables, report: DownstreamReport) -> None:
     model = report.model
     _row(
         tables,
-        "T4.13",
-        "CP-MODEL",
+        ("T4.13", "CP-MODEL"),
         model.scope,
         (
             model.entry,
@@ -777,8 +773,7 @@ def _projection_gap_rows(tables: _Tables) -> None:
             continue
         _row(
             tables,
-            "T4.12",
-            _id("projection-gap", gap.table_id, gap.row_id, gap.field),
+            ("T4.12", _id("projection-gap", gap.table_id, gap.row_id, gap.field)),
             "See referenced row",
             (
                 f"{gap.table_id}/{gap.row_id}/{gap.field}: {gap.reason}",
@@ -841,7 +836,7 @@ def canonical_tables(  # noqa: PLR0913 - pre-existing
             "explanation": _join((*model.actions, *model.blocking_gap_ids))
             or "Selected historical quarters pass their input gate; HTML Model publication is separate",  # noqa: E501 - pre-existing
         },
-        references=frozenset({"missing_metric_ids", "conflict_refs"}),
+        _Optional((), frozenset({"missing_metric_ids", "conflict_refs"})),
     )
     statements = next(
         m for m in statement_view(pack, financial, book.book_id).modules if m.module_id == "CP-1"

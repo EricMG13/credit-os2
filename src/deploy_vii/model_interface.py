@@ -7,7 +7,7 @@ FX conversions and derived model periods remain separate calculation artifacts.
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
-from typing import Literal
+from typing import Literal, NamedTuple
 
 from deploy_vii.contracts import (
     Citation,
@@ -225,6 +225,13 @@ def _sources(citations: tuple[Citation, ...]) -> dict[str, _Cell]:
     }
 
 
+class _Optional(NamedTuple):
+    """Row evidence plus the fields whose absence means not applicable, not a source gap."""
+
+    citations: tuple[Citation, ...]
+    fields: frozenset[str]
+
+
 @dataclass
 class _Tables:
     book: FinancialBook
@@ -232,6 +239,9 @@ class _Tables:
     facts: list[Fact] = field(default_factory=list)
     rows: dict[str, list[TableRow]] = field(default_factory=dict)
     gaps: list[InterfaceGap] = field(default_factory=list)
+    _row_ids: dict[str, set[str]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
 
     def row(
         self,
@@ -239,15 +249,18 @@ class _Tables:
         keys: tuple[str, ...],
         period: str,
         values: dict[str, Scalar | _Cell],
-        citations: tuple[Citation, ...] = (),
-        references: frozenset[str] = frozenset(),
+        evidence: tuple[Citation, ...] | _Optional = (),
     ) -> None:
         """Preserve every cell's coordinates, null state, units and exact evidence."""
+        citations, references = (
+            evidence if isinstance(evidence, _Optional) else (evidence, frozenset())
+        )
         columns = self.schemas[table][2]
         if set(values) != set(columns):
             raise ValueError(f"Interface row fields differ from {table} schema")
         identity = _id("interface-row", table, *keys)
-        if any(row.row_id == identity for row in self.rows.get(table, [])):
+        seen = self._row_ids.setdefault(table, set())
+        if identity in seen:
             raise ValueError("Duplicate interface row identity")
         ids = []
         for name in columns:
@@ -280,9 +293,7 @@ class _Tables:
                     scale=cell.scale
                     if cell.scale is not None
                     else Decimal(
-                        {"UNITS": 1, "THOUSANDS": 1000, "MILLIONS": 1000000}.get(
-                            cell.unit or "", 1
-                        )
+                        {"UNITS": 1, "THOUSANDS": 1000, "MILLIONS": 1000000}.get(cell.unit or "", 1)
                     ),
                     period=cell.period or period,
                     basis=f"{self.book.accounting_basis} · {self.book.entity_perimeter}",
@@ -297,6 +308,7 @@ class _Tables:
                 )
             )
             ids.append(fid)
+        seen.add(identity)
         self.rows.setdefault(table, []).append(
             TableRow(row_id=identity, label=" / ".join(keys), fact_ids=tuple(ids))
         )
@@ -343,10 +355,12 @@ def _period_accounts(tables: _Tables) -> None:
                 **_sources(p.citations),
                 "component_period_ids": ";".join(p.component_period_ids) or None,
             },
-            p.citations,
-            frozenset(
-                {"component_period_ids"}
-                | ({"fiscal_quarter"} if p.period_type != "QUARTER" else set())
+            _Optional(
+                p.citations,
+                frozenset(
+                    {"component_period_ids"}
+                    | ({"fiscal_quarter"} if p.period_type != "QUARTER" else set())
+                ),
             ),
         )
         for metric in ACCOUNT_FIELDS:
@@ -383,8 +397,7 @@ def _period_accounts(tables: _Tables) -> None:
                     if observation and observation.reason
                     else None,
                 },
-                citations,
-                frozenset({"conflict_refs", "limitation_refs"}),
+                _Optional(citations, frozenset({"conflict_refs", "limitation_refs"})),
             )
 
 
@@ -512,8 +525,7 @@ def _facilities(tables: _Tables) -> None:
             (row.facility_id, row.period_id),
             row.period_id,
             values,
-            row.terms_citations,
-            frozenset(optional),
+            _Optional(row.terms_citations, frozenset(optional)),
         )
 
 
@@ -585,7 +597,7 @@ def model_interface(
             "conflict_refs": ";".join(ready.conflict_refs) or None,
             "explanation": ready.explanation,
         },
-        references=frozenset({"missing_metric_ids", "conflict_refs"}),
+        _Optional((), frozenset({"missing_metric_ids", "conflict_refs"})),
     )
     module = Module(
         run_id=review.run_id,
