@@ -1971,9 +1971,6 @@ class _Handoff:
             found |= self.keyed.get(token, set()) if token else set()
         return found
 
-    def tdr6_pages(self, number: int) -> set[str]:
-        return self.cited_pages(number)
-
     def later(self, pages: set[str]) -> list[str]:
         return sorted(sid for sid in pages if self.status.get(sid) == STATUS_LATER)
 

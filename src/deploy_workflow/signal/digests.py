@@ -1249,17 +1249,15 @@ def _run_one(
         log.error("digest %s: not left due, its claim stays for recovery (%s)", digest_id, held)
         results.held.append(digest_id)
         return
-    except sqlite3.OperationalError as error:
-        if _passing(error):
-            log.exception("digest %s could not run now (database busy or locked)", digest_id)
-            results.left_due.append(digest_id)
-            return
-        log.exception("digest %s failed (a lasting database fault)", digest_id)
-        if not _fail(db, digest_id, now, error, planned_scopes[0] if planned_scopes else None):
-            (results.held if planned_scopes else results.left_due).append(digest_id)
-        return
     except Exception as error:
-        log.exception("digest %s failed", digest_id)
+        if isinstance(error, sqlite3.OperationalError):
+            if _passing(error):
+                log.exception("digest %s could not run now (database busy or locked)", digest_id)
+                results.left_due.append(digest_id)
+                return
+            log.exception("digest %s failed (a lasting database fault)", digest_id)
+        else:
+            log.exception("digest %s failed", digest_id)
         if not _fail(db, digest_id, now, error, planned_scopes[0] if planned_scopes else None):
             (results.held if planned_scopes else results.left_due).append(digest_id)
         return

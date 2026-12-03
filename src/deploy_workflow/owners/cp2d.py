@@ -17,7 +17,6 @@ into a ``Module`` (`liquidity_bridge`, `cp2d_module`) and the consumer reader `c
 
 import hashlib
 import json
-from calendar import monthrange
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from dataclasses import fields as dataclasses_fields
@@ -55,9 +54,8 @@ from deploy_vii.execution import (
     clipped,
     current_inputs,
     inherited_limitations,
-    text_sha256,
 )
-from deploy_vii.financial_contracts import Number
+from deploy_vii.financial_contracts import STATEMENT_UNIT_FACTORS, Number, validate_json_exact
 from deploy_vii.live.schema import exact_json, json_object, normalise
 from deploy_vii.live.submission import Submitted
 from deploy_vii.model._cells import CONTEXT as CP1_CONTEXT
@@ -66,11 +64,14 @@ from deploy_vii.readiness import shape_issues
 from deploy_vii.report_view import figure_unit
 from deploy_workflow.context import ContextRefused, context_facts
 from deploy_workflow.owners.blank import is_blank, one_per_page
-from deploy_workflow.owners.cp1a import probe_one_step
+from deploy_workflow.owners.cp0_attachments import CONTEXT_REFUSED
+from deploy_workflow.owners.cp1a import OneStep, probe_one_step
+from deploy_workflow.owners.cp2a import settle_one_step, settled_module
 from deploy_workflow.owners.period_basis import (
     DEFAULT_BASIS,
     PeriodBasis,
     PeriodRefused,
+    add_months,
 )
 from deploy_workflow.owners.period_basis import (
     run_basis as shared_run_basis,
@@ -79,6 +80,7 @@ from deploy_workflow.owners.pins import pin_issues, pinned_line, pins_of
 
 MODULE_ID = "CP-2D"
 HORIZON_BOUNDS = (1, 60)
+HORIZON_ISSUE = f"horizon_months must be between {HORIZON_BOUNDS[0]} and {HORIZON_BOUNDS[1]}"
 
 Section = Literal["liquidity_runway", "maturity_wall", "funding_gap"]
 SECTIONS: tuple[Section, ...] = ("liquidity_runway", "maturity_wall", "funding_gap")
@@ -404,14 +406,6 @@ def _ratio(numerator: Num, denominator: Num) -> Num:
     return CP1_CONTEXT.divide(numerator, denominator)
 
 
-def add_months(start: date, months: int) -> date:
-    """Calendar month arithmetic, the day clamped to the end of the target month."""
-    year, index = divmod(start.month - 1 + months, 12)
-    year += start.year
-    month = index + 1
-    return date(year, month, min(start.day, monthrange(year, month)[1]))
-
-
 def months_between(start: date, end: date) -> int:
     """Ruling A1 (round 6): the largest n with ``add_months(start, n) <= end``, so months below
     the horizon mean inside it and months above it mean outside."""
@@ -432,7 +426,7 @@ def _ordered(facilities: tuple[Facility, ...]) -> tuple[Facility, ...]:
     )
 
 
-def _currency_gap(f: Facility, base: str = DEFAULT_BASIS.currency) -> Gap | None:
+def _currency_gap(f: Facility, base: str) -> Gap | None:
     if f.currency is None:
         return Gap(CURRENCY_UNSTATED.format(fid=f.facility_id))
     if f.currency != base:
@@ -465,7 +459,7 @@ def _principal(f: Facility) -> Num:
     return f.principal
 
 
-def _usd_principal(f: Facility, base: str = DEFAULT_BASIS.currency) -> Num:
+def _usd_principal(f: Facility, base: str) -> Num:
     """The principal in the run currency: missing when unstated or in another currency."""
     principal = _principal(f)
     if isinstance(principal, Gap):
@@ -494,13 +488,13 @@ def _schedule_gap(operands: Operands) -> Gap | None:
     return Gap(SCHEDULE_EMPTY)
 
 
-def _schedule(
+def _schedule(  # noqa: PLR0913 -- the horizon, its dates, the gap and the currency, all passed
     ordered: tuple[Facility, ...],
     horizon_months: int,
     balance_date: date,
     horizon_end: date,
     absent: Gap | None,
-    base: str = DEFAULT_BASIS.currency,
+    base: str,
 ) -> tuple[Num, Num]:
     """(maturities, amortisation) inside the horizon, each missing at its first gap."""
     if absent is not None:
@@ -521,9 +515,7 @@ def _schedule(
     return maturities, amortisation
 
 
-def _undrawn_term(
-    ordered: tuple[Facility, ...], absent: Gap | None, base: str = DEFAULT_BASIS.currency
-) -> Num:
+def _undrawn_term(ordered: tuple[Facility, ...], absent: Gap | None, base: str) -> Num:
     """Undrawn term commitment: the sum of commitment less drawn (shown, not counted)."""
     if absent is not None:
         return absent
@@ -566,7 +558,7 @@ def _wall(
     balance_date: date,
     horizon_end: date,
     total_debt: Num,
-    base: str = DEFAULT_BASIS.currency,
+    base: str,
 ) -> tuple[WallRow, ...]:
     """One row per facility in wall order. A row whose share or date is missing makes its own
     and every later cumulative share missing with the first reason."""
@@ -675,6 +667,18 @@ class Bridge:
     basis: PeriodBasis = DEFAULT_BASIS
 
 
+def _checked_minimum(horizon_months: int, minimum_cash: Decimal | None) -> Decimal | None:
+    """Refuse a horizon outside HORIZON_BOUNDS or a negative minimum cash; "-0" is unsigned."""
+    low, high = HORIZON_BOUNDS
+    if not low <= horizon_months <= high:
+        raise ValueError(HORIZON_ISSUE)
+    if minimum_cash is not None and minimum_cash < 0:
+        raise ValueError("minimum_cash.amount must not be negative")
+    if minimum_cash is not None and minimum_cash == 0:
+        return _ZERO
+    return minimum_cash
+
+
 def compose_bridge(
     *,
     operands: Operands,
@@ -684,13 +688,7 @@ def compose_bridge(
     basis: PeriodBasis = DEFAULT_BASIS,
 ) -> Bridge:
     """Method items 1-6, pure Decimal. A missing operand makes its dependants gaps."""
-    low, high = HORIZON_BOUNDS
-    if not low <= horizon_months <= high:
-        raise ValueError("horizon_months must be between 1 and 60")
-    if minimum_cash is not None and minimum_cash < 0:
-        raise ValueError("minimum_cash.amount must not be negative")
-    if minimum_cash is not None and minimum_cash == 0:
-        minimum_cash = _ZERO  # "-0" is stored unsigned
+    minimum_cash = _checked_minimum(horizon_months, minimum_cash)
     o = operands
     horizon_end = add_months(balance_date, horizon_months)
     ordered = _ordered(o.facilities or ())
@@ -849,15 +847,15 @@ def check_cp1_totals(*, operands: Operands, bridge: Bridge) -> tuple[tuple[str, 
 # --- spelling ---------------------------------------------------------------------------------
 
 
-def amount_text(value: Decimal, unit: str = DEFAULT_BASIS.money_unit) -> str:
+def amount_text(value: Decimal, unit: str) -> str:
     """Money prose spelling in the run's unit: 0 dp half-up, negatives in brackets (display.py)."""
     return format_value(value, "amount", "known") + f" {unit}"
 
 
-def exact_amount_text(value: Decimal, unit: str = DEFAULT_BASIS.money_unit) -> str:
+def exact_amount_text(value: Decimal, unit: str) -> str:
     """Ruling L3: a difference spelled exactly (normalised, negatives in brackets, no
-    rounding), in the run's unit. Trailing zeros are stripped from the text: ``Decimal.normalize`` would
-    round to the context precision."""
+    rounding), in the run's unit. Trailing zeros are stripped from the text:
+    ``Decimal.normalize`` would round to the context precision."""
     body = format(value.copy_abs(), "f")
     if "." in body:
         body = body.rstrip("0").rstrip(".")
@@ -925,9 +923,7 @@ def _known_nonzero(value: Num) -> Decimal | None:
     return value if not isinstance(value, Gap) and value != 0 else None
 
 
-def _facility_limitations(
-    f: Facility, balance_date: date, base: str = DEFAULT_BASIS.currency
-) -> list[tuple[str, str, str]]:
+def _facility_limitations(f: Facility, balance_date: date, base: str) -> list[tuple[str, str, str]]:
     out: list[tuple[str, str, str]] = []
     fid = f.facility_id
     if f.currency is not None and f.currency != base:
@@ -1061,7 +1057,6 @@ class Cell:
     unit: str | None = None
     value_class: str | None = None
     cp1_operand: str | None = None
-    cp1_unit: str | None = None
     reason: str | None = None
     # Round 13 (R1 M1): set in _num for a known numeric cell only. ``differing_periods`` holds
     # the operand periods of a sum or difference that disagree; _number raises on it (the cell's
@@ -1131,8 +1126,6 @@ class Cp2dResult:
 # --- cells ------------------------------------------------------------------------------------
 
 _UNIT_CLASS: dict[str, UnitClass] = {"MILLIONS": "amount", "PERCENT": "percent"}
-# CP-1 T4.5 / T4.6 facts carry unit "currency"; copies normalise it to MILLIONS (lease).
-_CP1_CURRENCY = "currency"
 
 
 _COPY_STATE: dict[OperandStatus, CellState] = {
@@ -1148,12 +1141,11 @@ def _gap_cell(
     unit: str | None,
     value_class: str,
     cp1_operand: str | None = None,
-    cp1_unit: str | None = None,
     *,
     copied: bool = False,
 ) -> Cell:
     """A gap or not_applicable cell carries its known twin's class, and a copied gap its
-    ``cp1_operand`` and ``cp1_unit`` (round 13, R1 M1). A copy of a CP-1 operand keeps CP-1's
+    ``cp1_operand`` (round 13, R1 M1). A copy of a CP-1 operand keeps CP-1's
     status and limitation (R1 M3); every other cell takes the dependants' reason."""
     if copied and isinstance(gap, OperandGap):
         return Cell(
@@ -1163,7 +1155,6 @@ def _gap_cell(
             unit=unit,
             value_class=value_class,
             cp1_operand=cp1_operand,
-            cp1_unit=cp1_unit,
             reason=gap.limitation,
         )
     state: CellState = "gap" if gap.applicable else "not_applicable"
@@ -1174,18 +1165,16 @@ def _gap_cell(
         unit=unit,
         value_class=value_class,
         cp1_operand=cp1_operand,
-        cp1_unit=cp1_unit,
         reason=gap.reason,
     )
 
 
-def _num(
+def _num(  # noqa: PLR0913 -- one cell: value, unit, class, balance, operand, periods
     value: Num,
     unit: str,
     value_class: str,
     balance: str,
     cp1_operand: str | None = None,
-    cp1_unit: str | None = None,
     periods: tuple[str, ...] = (),
     *,
     copied: bool = False,
@@ -1193,7 +1182,7 @@ def _num(
     """A numeric cell. Its ``period`` (round 13, R1 M1): the one period its CP-1 operands share
     (``periods``; a copy keeps it verbatim), else the balance date ``balance``."""
     if isinstance(value, Gap):
-        return _gap_cell(value, unit, value_class, cp1_operand, cp1_unit, copied=copied)
+        return _gap_cell(value, unit, value_class, cp1_operand, copied=copied)
     value = _ZERO if value == 0 else value
     shown = format_value(value, _UNIT_CLASS[unit], "known")
     shared = sorted(set(periods))
@@ -1205,7 +1194,6 @@ def _num(
         unit,
         value_class,
         cp1_operand,
-        cp1_unit,
         period=shared[0] if len(shared) == 1 else balance if not shared else None,
         differing_periods=tuple(shared) if len(shared) > 1 else (),
     )
@@ -1227,8 +1215,7 @@ def _copy(o: Operands, value: Num, value_class: str, operand: str, balance: str)
         value_class,
         balance,
         operand,
-        _CP1_CURRENCY,
-        _periods(o, operand),
+        periods=_periods(o, operand),
         copied="+" not in operand,
     )
 
@@ -1551,7 +1538,7 @@ GAP_NOT_ASSESSED = "The funding gap is not calculated: the minimum cash has not 
 class _Claims:
     """Writes claims with ``{id|<money unit>}`` slots for known cells and ``[id]`` chips for gaps."""
 
-    def __init__(self, tables: tuple[Table, ...], unit: str = DEFAULT_BASIS.money_unit) -> None:
+    def __init__(self, tables: tuple[Table, ...], unit: str) -> None:
         self.cells = {c.fact_id: c for t in tables for r in t.rows for c in r.cells}
         self.unit = unit
 
@@ -1589,9 +1576,7 @@ def _currency_facility(b: Bridge) -> Facility | None:
     return next((f for f in b.ordered_facilities if _currency_gap(f, base) is not None), None)
 
 
-def _facility_cause(
-    f: Facility, balance_date: date, horizon_end: date, base: str = DEFAULT_BASIS.currency
-) -> str | None:
+def _facility_cause(f: Facility, balance_date: date, horizon_end: date, base: str) -> str | None:
     """Ruling D-2 form 3: what a facility lacks for the funding gap, in the ruled order (FX,
     currency, maturity date (unstated, or before D0: round 11), principal; annual amortisation
     when it matures after the horizon)."""
@@ -1812,7 +1797,6 @@ def _computed(inputs: Cp2dInputs) -> Cp2dResult:
 
 # --- calculation-level validation (lease "Refusals"; wording expected.json#refusals) -----------
 
-HORIZON_ISSUE = "horizon_months must be between 1 and 60"
 NEGATIVE_MINIMUM_ISSUE = "minimum_cash.amount must not be negative"
 # S06-A05: a minimum cash is held to the bound of every CP-1 amount (`financial_contracts.Number`:
 # below 1e18, 28 digits, 10 places). A finite amount outside it (1e300, 1E-999999999 or 130 digits)
@@ -1977,15 +1961,15 @@ class FactBinding:
     label: str
 
 
-def bind45(label: str, basis: PeriodBasis = DEFAULT_BASIS) -> FactBinding:
+def bind45(label: str, basis: PeriodBasis) -> FactBinding:
     return FactBinding("T4.5", basis.t45_period, f"{label} · {basis.ltm_tag}")
 
 
-def bind46(label: str, basis: PeriodBasis = DEFAULT_BASIS) -> FactBinding:
+def bind46(label: str, basis: PeriodBasis) -> FactBinding:
     return FactBinding("T4.6", basis.t46_period, f"{label} · {basis.schedule_period}")
 
 
-def bind410(metric: str, basis: PeriodBasis = DEFAULT_BASIS) -> FactBinding:
+def bind410(metric: str, basis: PeriodBasis) -> FactBinding:
     return FactBinding("T4.10", basis.ltm_period, f"{basis.ltm_column} · {metric}")
 
 
@@ -2022,7 +2006,7 @@ _T46_LABELS = (
 )
 
 
-def fact_bindings(basis: PeriodBasis = DEFAULT_BASIS) -> Mapping[str, FactBinding]:
+def fact_bindings(basis: PeriodBasis) -> Mapping[str, FactBinding]:
     """The CP-1 fact each name selects, for the run's periods. Name order is the manifest's. Each
     predicate selects exactly one fact ("zero or several fail")."""
     return MappingProxyType(
@@ -2088,7 +2072,7 @@ def _currency_words(code: str) -> str:
     return "US dollars" if code == DEFAULT_BASIS.currency else code
 
 
-def _usd_millions(name: str, fact: Fact, basis: PeriodBasis = DEFAULT_BASIS) -> None:
+def _usd_millions(name: str, fact: Fact, basis: PeriodBasis) -> None:
     """A money fact must be the run currency in millions (CP-1: scale 1e6, or `MILLIONS`); a
     ratio must be a PERCENT fraction. Anything else cannot be read as the Stage 1 amount."""
     if fact.amount is None:
@@ -2098,7 +2082,7 @@ def _usd_millions(name: str, fact: Fact, basis: PeriodBasis = DEFAULT_BASIS) -> 
         if name in _RATIO_NAMES
         else fact.unit in ("currency", "MILLIONS")
         and fact.currency == basis.currency
-        and fact.scale == Decimal(1000000)
+        and fact.scale == STATEMENT_UNIT_FACTORS["MILLIONS"]
     )
     if not ok:
         raise ValueError(
@@ -2108,7 +2092,7 @@ def _usd_millions(name: str, fact: Fact, basis: PeriodBasis = DEFAULT_BASIS) -> 
         )
 
 
-def _operand_of(name: str, fact: Fact, basis: PeriodBasis = DEFAULT_BASIS) -> Operand:
+def _operand_of(name: str, fact: Fact, basis: PeriodBasis) -> Operand:
     """The Stage 1 operand of a CP-1 fact: its status, amount, own period and, when it is not
     known, CP-1's limitation verbatim. A known fact is never defaulted and a non-known one never
     becomes an amount."""
@@ -2222,7 +2206,7 @@ def _facility_of(
         fact = row[field]
         if fact.amount is None:
             continue
-        if fact.unit != "MILLIONS" or fact.scale != Decimal(1000000):
+        if fact.unit != "MILLIONS" or fact.scale != STATEMENT_UNIT_FACTORS["MILLIONS"]:
             raise ValueError(f"CP-2D: T4.18 {field} is not in millions")
         if currency is not None and fact.currency != currency:
             raise ValueError(
@@ -2340,7 +2324,7 @@ def _inputs_of(
 
 def _stale_issues(upstream: Upstream) -> list[str]:
     if isinstance(upstream.current, str):
-        return [f"Stale inputs: {upstream.current}"]
+        return [clipped(("Stale inputs: ", upstream.current))]
     bound = {item.input_id: item for item in upstream.bound}
     current = {item.input_id: item for item in upstream.current}
 
@@ -2381,11 +2365,11 @@ def _amount_text(amount: Decimal) -> str:
 
 
 def _period_issue(error: PeriodRefused) -> str:
-    return f"Period basis refused: {error}"
+    return clipped(("Period basis refused: ", str(error)))
 
 
 def _context_issue(error: ContextRefused) -> str:
-    return clipped(("Context refused: ", str(error)))
+    return clipped((CONTEXT_REFUSED, str(error)))
 
 
 def _pin_lines(pack: PreparedPack, submission: LiquidityBridgeSubmission) -> tuple[str, ...]:
@@ -2510,9 +2494,9 @@ def _citations(*groups: Sequence[Fact]) -> tuple[Citation, ...]:
     return tuple(dict.fromkeys(c for group in groups for fact in group for c in fact.citations))
 
 
-def _shape(unit: str | None, currency: str = DEFAULT_BASIS.currency) -> dict[str, Any]:
+def _shape(unit: str | None, currency: str) -> dict[str, Any]:
     if unit == "MILLIONS":
-        return {"unit": unit, "currency": currency, "scale": Decimal(1000000)}
+        return {"unit": unit, "currency": currency, "scale": STATEMENT_UNIT_FACTORS["MILLIONS"]}
     return {} if unit is None else {"unit": unit}
 
 
@@ -2757,19 +2741,7 @@ def _report(
 def cp2d_module(*, report: LiquidityBridgeReport, inputs: Sequence[Input], attempt: int) -> Module:
     """The CP-2D candidate: the report bound to `inputs` and, as the settled tail (G1-X section
     2), the digest of the retained submission."""
-    run = report.run
-    return Module(
-        run_id=run.run_id,
-        issuer_id=run.issuer_id,
-        as_of=run.as_of,
-        module_id=MODULE_ID,
-        inputs=(*inputs, Input(input_id=SUBMISSION_INPUT, sha256=report.submission_sha256)),
-        facts=report.facts,
-        tables=report.tables,
-        claims=report.claims,
-        limitations=report.limitations,
-        attempt=attempt,
-    )
+    return settled_module(MODULE_ID, SUBMISSION_INPUT, report, inputs=inputs, attempt=attempt)
 
 
 # --- the read view ----------------------------------------------------------------------------
@@ -2860,7 +2832,7 @@ def _parsed(payload: str) -> tuple[LiquidityBridgeSubmission | None, tuple[str, 
         if document is None:
             LiquidityBridgeSubmission.model_validate_json(payload)  # for its shape issue only
             return None, ("(root): not a bounded JSON object",)
-        return LiquidityBridgeSubmission.model_validate_json(exact_json(document)), ()
+        return validate_json_exact(LiquidityBridgeSubmission, exact_json(document)), ()
     except ValidationError as error:
         return None, shape_issues(error)
 
@@ -2909,32 +2881,8 @@ def submit(
     if rules is not None:
         raise ValueError("CP-2D has no tool-loop rules")
     normalised, resolved = normalise(LiquidityBridgeSubmission, payload)
-    attempt = next((a for a in store.read().attempts if a.ticket_id == ticket_id), None)
-    if attempt is None or attempt.module_id != MODULE_ID or attempt.status != "pending":
-        raise ValueError("Ticket is absent, finished or belongs to another module")
-    if attempt.steps and attempt.steps[0].payload_sha256 != text_sha256(normalised):
-        raise ValueError("Ticket already retains a different response; resume or interrupt")
-    if not attempt.steps or attempt.steps[0].status == "pending":
-        attempt = store.submit_step(
-            ticket_id,
-            MODULE_ID,
-            STEP_IDS,
-            STEP_ID,
-            normalised,
-            lambda pack, current: _validate_step(store, pack, current),
-        )
-    if attempt.status == "finished":
-        return Submitted(attempt, normalised, resolved, (), (), None)
-    outcome = _validate_step(store, store.pack(), attempt)
-    if outcome.issues or not outcome.retained_as(attempt.steps[0]):
-        raise ValueError("Retained CP-2D output differs from trusted validation")
-    candidate = _candidate(outcome.output or "", attempt)
-    journal = store.finish(
-        ticket_id,
-        candidate.model_dump_json(),
-        lambda supplied: () if supplied == candidate else ("CP-2D candidate differs",),
-        qualification=QUALIFICATION,
-    )
+    step = OneStep(MODULE_ID, STEP_ID, _validate_step, _candidate, QUALIFICATION)
+    journal = settle_one_step(store, ticket_id, step, normalised)
     return Submitted(journal, normalised, resolved, (), (), None)
 
 

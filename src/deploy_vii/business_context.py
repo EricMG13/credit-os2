@@ -27,7 +27,8 @@ import re
 from collections import Counter
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal, get_args
+from functools import lru_cache
+from typing import Literal, Protocol, get_args
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -49,6 +50,7 @@ from deploy_vii.contracts import (
 )
 from deploy_vii.execution import Attempt, Execution, Qualification, StepValidation, text_sha256
 from deploy_vii.preparation import PreparedPack
+from deploy_vii.quotes import normalise
 from deploy_vii.readiness import (
     Authority,
     Readiness,
@@ -429,6 +431,7 @@ PROHIBITED: Mapping[str, tuple[str, ...]] = {
     "recovery conclusion": (
         "recovery conclusion",
         "expected recovery",
+        "expected recoveries",
         "recovery rate",
         "recovery estimate",
         "recovery value of",
@@ -454,6 +457,56 @@ INSTRUMENT_NOUN = (
     r"(?:creditors?|lenders?|noteholders?|bondholders?|holders?|investors|claims?|bonds?|notes?|"
     r"loans?|instruments?|debts?|tranches?|securities|facility|revolver|lien)"
 )
+
+
+# Sentence-shaped conclusions (regular expressions, case-insensitive): an imperative, a modal or
+# a first-person rating of an instrument, and a stated recovery figure. Narrow by design: the
+# subject is the reader's side ("we", investors, creditors, lenders, holders), so "The issuer
+# would sell the notes" and "Management will hold an investor call" stay clean.
+def _near(phrase: str) -> str:
+    bounded = rf"(?<![A-Za-z])(?:{phrase})(?![A-Za-z])"
+    gap = r"(?:\W+\w+){0,4}?\W+"
+    return rf"{bounded}{gap}{INSTRUMENT_NOUN}\b|\b{INSTRUMENT_NOUN}{gap}{bounded}"
+
+
+_GAP = r"(?:\W+(?!(?:with|to|from|for|in|of|at|on|by)\b)\w+){0,4}?\W+"
+_AUX = (
+    r"(?:have|has|had|am|are|is|was|were|been|would|will|do|does|did|not|also|still|"
+    r"therefore|strongly|now|continue to|continues to)"
+)
+_SIDE = r"(?:we|i|investors|creditors|lenders|(?:note|bond)?holders)"
+_SENTENCE: Mapping[str, tuple[tuple[str, str], ...]] = {
+    "instrument recommendation": (
+        (
+            "imperative buy/sell/hold",
+            rf"(?:^|[.!?]\s+)(?:buy|sell|hold)(?=\s+(?:(?:the|our|its|these|those|this|an?)\b|\d)){_GAP}{INSTRUMENT_NOUN}\b",
+        ),
+        (
+            "buy/sell/hold by the reader's side",
+            rf"\b(?:{_SIDE}\s+(?:should|must)|(?:we|i)\s+(?:would|will))\s+(?:not\s+)?(?:buy|sell|hold)\b{_GAP}{INSTRUMENT_NOUN}\b",
+        ),
+        (
+            "we/analyst recommend(s/ed/ing) ... instrument",
+            (
+                r"(?<![A-Za-z])(?:we|i|analysts?|the analyst|the desk)\s+"
+                rf"(?:{_AUX}\s+){{0,2}}recommend(?:s|ed|ing)?(?![A-Za-z]){_GAP}{INSTRUMENT_NOUN}\b"
+            ),
+        ),
+        (
+            "recommending ... instrument",
+            rf"(?:^|[.!?]\s+)recommending(?![A-Za-z]){_GAP}{INSTRUMENT_NOUN}\b",
+        ),
+        ("we rate ... buy/hold/sell", r"\bwe\s+rate\b(?:\W+\w+){0,5}?\W+an?\s+(?:buy|hold|sell)\b"),
+    ),
+    "recovery conclusion": (
+        (
+            "recovery will be",
+            _near(
+                r"recovery\s+(?:will|would)\s+be\b(?:\W+\w+){0,3}?\W+\d+(?:\.\d+)?\s*(?:%|percent)"
+            ),
+        ),
+    ),
+}
 # Task 8.3 (CP-3, ruling 3): explicit action phrases, the narrowed instrument recommendation a
 # relative-value ordering may not state (buy, sell, overweight, underweight, recommend, switch
 # into or out of). Not a CP-1A kind: `prohibited_issues` checks it only when a caller selects it.
@@ -497,17 +550,15 @@ def _word(phrase: str) -> str:
     return rf"(?<![A-Za-z]){re.escape(phrase)}(?![A-Za-z])"
 
 
-def _near(phrase: str) -> str:
-    bounded = rf"(?<![A-Za-z])(?:{phrase})(?![A-Za-z])"
-    gap = r"(?:\W+\w+){0,4}?\W+"
-    return rf"{bounded}{gap}{INSTRUMENT_NOUN}\b|\b{INSTRUMENT_NOUN}{gap}{bounded}"
-
-
 _PROHIBITED = tuple(
     (kind, phrase, re.compile(pattern(phrase), re.IGNORECASE))
     for table, pattern in ((PROHIBITED, _word), (NEAR_INSTRUMENT, _near), (ACTIONS, _word))
     for kind, phrases in table.items()
     for phrase in phrases
+) + tuple(
+    (kind, label, re.compile(pattern, re.IGNORECASE))
+    for kind, entries in _SENTENCE.items()
+    for label, pattern in entries
 )
 # The kinds checked when a caller selects none: CP-1A's three, exactly as before task 8.3.
 DEFAULT_KINDS = frozenset(PROHIBITED)
@@ -582,6 +633,24 @@ def _populated(value: str) -> bool:
     return not prose.is_blank(value) and value.strip().casefold() not in _PLACEHOLDERS
 
 
+@lru_cache(maxsize=4096)
+def _invisible(c: str) -> bool:
+    # Pure per character, so caching is safe.
+    return not c.isspace() and prose.is_blank(c)
+
+
+def screen_texts(text: str) -> tuple[str, ...]:
+    """`text` as a phrase screen reads it, in two readings (one when they agree): every invisible
+    character (`prose.is_blank` and not whitespace: Cf, Cc, U+034F, U+FE0F, U+3164, U+180B and
+    the like) removed ("pri\u034fce"), and each replaced by a space ("We\u3164recommend"); quote
+    marks and dashes mapped, every whitespace run one space. A screen refuses on either."""
+    return tuple(
+        dict.fromkeys(
+            normalise("".join(fill if _invisible(c) else c for c in text)) for fill in ("", " ")
+        )
+    )
+
+
 def prohibited_issues(
     path: str, text: str, *, quoted: str | None = None, kinds: Collection[str] | None = None
 ) -> tuple[str, ...]:
@@ -600,10 +669,11 @@ def prohibited_issues(
             return True
         return quoted in QUOTING_CATEGORIES and kind in QUOTED_KINDS
 
+    seen = screen_texts(text)
     return tuple(
         f'{path}: prohibited conclusion ({kind}): "{phrase}"'
         for kind, phrase, pattern in _PROHIBITED
-        if kind in selected and not exempt(kind, phrase) and pattern.search(text)
+        if kind in selected and not exempt(kind, phrase) and any(pattern.search(s) for s in seen)
     )
 
 
@@ -1087,17 +1157,11 @@ def _trace(citations: tuple[Citation, ...]) -> str:
     return "; ".join(dict.fromkeys(f"{c.source_id} {c.locator}" for c in citations))
 
 
-class _Composer:
-    """Writes the registers: cells from validated rows, tables, facts and own limitations."""
+class ComposerText:
+    """Shared by each module's `_Composer`: text with its figure references spelled."""
 
-    def __init__(self, pack: PreparedPack, binding: _Bound, bound: Mapping[str, Fact]) -> None:
-        self.pack = pack
-        self.binding = binding
-        self.bound = bound
-        self.tables: list[ReportTable] = []
-        self.facts: list[Fact] = []
-        self.limitations: list[str] = []
-        self.referenced: dict[str, Fact] = {}
+    bound: Mapping[str, Fact]
+    referenced: dict[str, Fact]
 
     def text(self, value: str) -> str:
         """Validated run text with each figure reference spelled by Python (`spelled`)."""
@@ -1110,6 +1174,54 @@ class _Composer:
             self.referenced.setdefault(fact.fact_id, fact)
             out.append(spelled(fact))
         return "".join(out)
+
+
+class _StaleView(Protocol):
+    """What `stale_issues` reads of a module's `Upstream`."""
+
+    @property
+    def bound(self) -> tuple[Input, ...]: ...
+
+    @property
+    def current(self) -> tuple[Input, ...] | str: ...
+
+
+def stale_issues(upstream: _StaleView) -> list[str]:
+    """One issue per bound input that is no longer the current one (or the refusal text)."""
+    if isinstance(upstream.current, str):
+        return [f"Stale inputs: {upstream.current}"]
+    bound = {item.input_id: item for item in upstream.bound}
+    current = {item.input_id: item for item in upstream.current}
+
+    def state(item: Input | None) -> str:
+        return "absent" if item is None else f"{item.status} {item.sha256[:12]}"
+
+    return [
+        f"Stale input {key}: bound {state(bound.get(key))}, current {state(current.get(key))}"
+        for key in dict.fromkeys((*bound, *current))
+        if bound.get(key) != current.get(key)
+    ]
+
+
+def bound_module(store: Execution, attempt: Attempt, module_id: str, *, module: str) -> Module:
+    """The settled module bound as `module_id` by `attempt` of `module` (e.g. "CP-2")."""
+    item = next((i for i in attempt.inputs if i.input_id == module_id), None)
+    if item is None:
+        raise ValueError(f"The {module} attempt binds no {module_id} input")
+    return store.result(item.sha256)
+
+
+class _Composer(ComposerText):
+    """Writes the registers: cells from validated rows, tables, facts and own limitations."""
+
+    def __init__(self, pack: PreparedPack, binding: _Bound, bound: Mapping[str, Fact]) -> None:
+        self.pack = pack
+        self.binding = binding
+        self.bound = bound
+        self.tables: list[ReportTable] = []
+        self.facts: list[Fact] = []
+        self.limitations: list[str] = []
+        self.referenced: dict[str, Fact] = {}
 
     def said(self, value: str, row: BaseModel | None = None) -> Cell:
         """Model text, cited by its row."""

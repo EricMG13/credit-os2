@@ -35,6 +35,7 @@ from deploy_vii.business_context import (
     Severity,
     prohibited_issues,
     referencable,
+    screen_texts,
     spelled,
 )
 from deploy_vii.contracts import (
@@ -259,6 +260,8 @@ NC_EBITDA = "Not calculable: EBITDA is zero or negative (ZERO_OR_NEGATIVE_DENOMI
 NC_INTEREST = "Not calculable: cash interest is zero or negative (ZERO_OR_NEGATIVE_DENOMINATOR)"
 NC_DEBT = "Not calculable: debt is zero or negative (ZERO_OR_NEGATIVE_DENOMINATOR)"
 NC_LIQUIDITY = "Not calculable: minimum liquidity was not assessed"
+# Same text as cpos_forecast.NEGATIVE_CASH (it imports this module, so it is defined here too).
+NC_NEGATIVE_CASH = "Not calculable: cash is negative before funding"
 NC_REVENUE = "Not calculable: revenue is zero or negative (ZERO_OR_NEGATIVE_DENOMINATOR)"  # G-4
 
 
@@ -831,13 +834,13 @@ def _run_text_issues(path: str, text: str) -> list[str]:
 def _guard_issues(path: str, text: str) -> list[str]:
     """The prohibited-conclusion guard of analyst text: CP-1A's default kinds, then this core's
     probability-weighting phrases (ruling L11), a phrase guard and not a semantic check."""
-    low = text.lower()
+    seen = tuple(s.lower() for s in screen_texts(text))
     return [
         *prohibited_issues(path, text),
         *(
             f'{path}: prohibited conclusion (probability weighting): "{phrase}"'
             for phrase in PROBABILITY_PHRASES
-            if phrase in low
+            if any(phrase in s for s in seen)
         ),
     ]
 
@@ -1885,6 +1888,14 @@ _T2H5_LABEL = {
 }
 
 
+def _net_of_cash(y: Year, value: Val) -> Val:
+    """Ruling 2026-11-13-negative-cash-not-calculable: a forecast year whose closing cash is known
+    and below zero publishes the figures that net or add to cash as missing. The computed year
+    (and so the roll-forward and break tests) is not changed."""
+    cash = y.closing_cash.amount
+    return Val(None, NC_NEGATIVE_CASH) if cash is not None and cash < 0 else value
+
+
 def _t2h5_row(b: _Book, run: _Run, case: str, t: int, y: Year) -> None:
     rows = _rows(case)
     r, fy, pr = rows[t], f"fy{t + 1}", fy_periods(run.basis)[t]
@@ -1947,7 +1958,7 @@ def _t2h5_row(b: _Book, run: _Run, case: str, t: int, y: Year) -> None:
     put("undrawn_revolver", y.undrawn, "CP-1 undrawn revolver, held", ["cp1:undrawn_rcf"])
     put(
         "accessible_liquidity",
-        y.liquidity,
+        _net_of_cash(y, y.liquidity),
         "Closing cash + undrawn revolver",
         [f"T2H.5.{r}.closing_cash", f"T2H.5.{r}.undrawn_revolver"],
     )
@@ -2030,7 +2041,7 @@ def _t2h6(b: _Book, run: _Run) -> None:
                 r,
                 {
                     "total_leverage": y.total_leverage,
-                    "net_leverage": y.net_leverage,
+                    "net_leverage": _net_of_cash(y, y.net_leverage),
                     "interest_coverage": y.coverage,
                     "fcf_to_debt": y.fcf_to_debt,
                 },
@@ -2047,9 +2058,13 @@ def _t2h6(b: _Book, run: _Run) -> None:
                 pr,
             )
             if run.min_liq is None:
-                headroom = Val(None, NC_LIQUIDITY)
+                headroom = _net_of_cash(y, Val(None, NC_LIQUIDITY))
             else:
-                headroom = _apply(lambda liq, floor: liq - floor, y.liquidity, _known(run.min_liq))
+                headroom = _apply(
+                    lambda liq, floor: liq - floor,
+                    _net_of_cash(y, y.liquidity),
+                    _known(run.min_liq),
+                )
             b.value(
                 ("T2H.6", r, "liquidity_headroom"),
                 _HEADROOM[0],

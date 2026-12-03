@@ -128,7 +128,9 @@ def _reader_summary(section: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-PLAIN_AMOUNT = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
+# Thousands are grouped in threes or not at all, as the launcher's PLAIN_NUMBER (the store imports
+# the standard library only, so the grouping is written here).
+PLAIN_AMOUNT = re.compile(r"-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")
 # CP-1's money tables state the issuer's own currency: `US$m`, or its code and `m` (`GBPm`).
 MONEY_UNIT = re.compile(r"US\$m|[A-Z]{3}m", re.ASCII)
 # docs/rulings/2026-11-16-reporting-currency-from-sources.md: CP-1's money tables and the liquidity
@@ -289,7 +291,16 @@ def _period_cells_ok(section: dict[str, Any], table: dict[str, Any]) -> bool:
             and all(map(MONEY_UNIT.fullmatch, stated))
             and all(STATED_GAP.match(c) or PLAIN_AMOUNT.fullmatch(c) for _, c in values)
         )
-    return not fixed or all(
+    if not fixed:  # Any other Period table: plain amounts or gaps, in one unit across stated cells.
+        values = [
+            (r["cells"][-2], r["cells"][c])
+            for r in table["rows"]
+            for c in _value_columns(heading, table["headers"])
+        ]
+        return len({u for u, c in values if not STATED_GAP.match(c)}) <= 1 and all(
+            STATED_GAP.match(c) or PLAIN_AMOUNT.fullmatch(c) for _, c in values
+        )
+    return all(
         STATED_GAP.match(c) or (PLAIN_AMOUNT.fullmatch(c) and r["cells"][-2] == "US$m")
         for r in table["rows"]
         for c in (r["cells"][i] for i in _value_columns(heading, table["headers"]))

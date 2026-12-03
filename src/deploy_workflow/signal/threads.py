@@ -53,6 +53,7 @@ WORDS = ("Agree", "Disagree", "Seen")
 EDIT_WINDOW = timedelta(minutes=groups.EDIT_MINUTES)
 QUIET = timedelta(days=groups.QUIET_DAYS)
 _KEPT_CONTROLS = {"\n", "\t"}
+RuleReader = Callable[[sqlite3.Connection, int, str], bool]  # `groups.rule_on`, or a memo of it
 Moment = datetime | Callable[[], datetime]  # a write's time, or the clock read under its lock
 
 
@@ -102,9 +103,15 @@ def thread_row(db: sqlite3.Connection, user_name: str, thread_id: int) -> sqlite
     return row
 
 
-def archived_at(db: sqlite3.Connection, thread: sqlite3.Row, at: datetime) -> datetime | None:
-    """When the thread was archived, or None while it is open."""
-    if not groups.rule_on(db, thread["group_id"], "archive-quiet"):
+def archived_at(
+    db: sqlite3.Connection,
+    thread: sqlite3.Row,
+    at: datetime,
+    rule_on: RuleReader = groups.rule_on,
+) -> datetime | None:
+    """When the thread was archived, or None while it is open. `rule_on` reads a group's rule;
+    a read-only build passes one that holds what it has read, every write reads the store."""
+    if not rule_on(db, thread["group_id"], "archive-quiet"):
         return None
     since = datetime.fromisoformat(thread["last_activity_at"]) + QUIET
     return since if since <= at else None
@@ -307,12 +314,17 @@ class ThreadState:
     removing: bool  # the "authors-remove" rule
 
 
-def thread_state(db: sqlite3.Connection, thread: sqlite3.Row, at: datetime) -> ThreadState:
+def thread_state(
+    db: sqlite3.Connection,
+    thread: sqlite3.Row,
+    at: datetime,
+    rule_on: RuleReader = groups.rule_on,
+) -> ThreadState:
     group = thread["group_id"]
     return ThreadState(
-        archived_at(db, thread, at) is not None,
-        groups.rule_on(db, group, "comments-edited"),
-        groups.rule_on(db, group, "authors-remove"),
+        archived_at(db, thread, at, rule_on) is not None,
+        rule_on(db, group, "comments-edited"),
+        rule_on(db, group, "authors-remove"),
     )
 
 

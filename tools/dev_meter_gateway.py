@@ -29,8 +29,14 @@ from typing import Any
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools.dev_ledger import connect, project_database
-from tools.dev_meter import Price, cost_snapshot, load_metered_policy, reserve, settle_request
+from tools.dev_ledger import connect, project_database, record_overrun
+from tools.dev_meter import (
+    Price,
+    cost_snapshot,
+    load_metered_policy,
+    reserve,
+    settle_request_after_charge,
+)
 from tools.dev_meter_sol import MODEL as SOL_MODEL
 from tools.dev_meter_sol import StandardBilling, pin_request
 
@@ -125,6 +131,7 @@ def _option_refusal(body: dict[str, Any]) -> str | None:
             "previous_response_id",
             "previous_response_id is not priced by the approved metered policy",
         ),
+        ("prompt", "a stored prompt is server-side context outside the input bound"),
     ):
         if body.get(key) is not None:
             return reason
@@ -168,6 +175,77 @@ def _single_tool_refusal(tool: object) -> str | None:
     return f"tool type {tool.get('type')!r} is not an approved local function"
 
 
+def _item_type_refusal(item: dict[str, Any]) -> str | None:
+    itype = item.get("type")
+    if itype is None and not ("role" in item and "content" in item):
+        return "an input item without a type must carry its own role and content"
+    if itype not in (
+        None,
+        "message",
+        "input_text",
+        "function_call",
+        "function_call_output",
+        "output_text",
+        "reasoning",
+        "reasoning_text",
+        "summary_text",
+    ):
+        return f"input type {itype!r} is not priced by the metered policy"
+    if (
+        itype == "reasoning"
+        and item.get("id") is not None
+        and not _is_text(item.get("encrypted_content"))
+    ):
+        return "a reasoning item by id resolves stored reasoning the gateway cannot size"
+    return _id_item_refusal(item) or _content_part_refusal(item.get("content"))
+
+
+TEXT_PART_TYPES = ("input_text", "output_text", "summary_text", "reasoning_text")
+# The field of an id-bearing item that carries the content the provider bills.
+BILLED_FIELD = {"function_call": "arguments", "function_call_output": "output"}
+NO_CONTENT = "an item with an id and no content may resolve stored content the gateway cannot size"
+
+
+def _is_text(value: object) -> bool:
+    """A string with something other than whitespace in it."""
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _has_content(value: object) -> bool:
+    """Billable content: text, or a list that holds something (its parts are checked apart)."""
+    return _is_text(value) or (isinstance(value, list) and bool(value))
+
+
+def _id_item_refusal(item: dict[str, Any]) -> str | None:
+    """A refusal when an item with an id carries none of the content the provider bills."""
+    if item.get("id") is None:
+        return None
+    itype = item.get("type")
+    if itype in TEXT_PART_TYPES:
+        return None if _is_text(item.get("text")) else NO_CONTENT
+    if itype in BILLED_FIELD:
+        return None if _has_content(item.get(BILLED_FIELD[itype])) else NO_CONTENT
+    if itype in (None, "message") and not _has_content(item.get("content")):
+        return NO_CONTENT
+    return None
+
+
+def _content_part_refusal(content: object) -> str | None:
+    """A refusal for a content part that only names stored content: an item reference, a
+    reasoning item, or a text part with an id and no text."""
+    if not isinstance(content, list):
+        return None
+    for part in content:
+        if not isinstance(part, dict):
+            continue
+        if part.get("type") in ("item_reference", "reasoning"):
+            return "a content part may not reference stored items the gateway cannot size"
+        refused = _id_item_refusal(part)
+        if refused:
+            return refused
+    return None
+
+
 def _input_refusal(input_field: object) -> str | None:
     def scan(value: object) -> str | None:
         if isinstance(value, dict):
@@ -196,19 +274,9 @@ def _input_refusal(input_field: object) -> str | None:
         refused = scan(item)
         if refused:
             return refused
-        itype = item.get("type")
-        if itype not in (
-            None,
-            "message",
-            "input_text",
-            "function_call",
-            "function_call_output",
-            "output_text",
-            "reasoning",
-            "reasoning_text",
-            "summary_text",
-        ):
-            return f"input type {itype!r} is not priced by the metered policy"
+        refused = _item_type_refusal(item)
+        if refused:
+            return refused
     return None
 
 
@@ -296,20 +364,14 @@ def _prepare_request(
     sol = None
     if body["model"] == SOL_MODEL:
         pin_request(outgoing, max_input)
-        # Count all forwarded fields, including structured text schemas and tool definitions.
-        billable = outgoing
         maximum = StandardBilling(price, max_input, max_output).maximum()
         sol = StandardBilling(price, max_input, outgoing["max_output_tokens"])
     else:
-        billable = {
-            key: body[key]
-            for key in ("input", "instructions", "tools")
-            if body.get(key) is not None
-        }
         _, maximum = cost_snapshot(
             price, 0, 0, max_input_tokens=max_input, max_output_tokens=max_output
         )
-    if len(json.dumps(billable).encode()) + FRAMING_OVERHEAD_TOKENS > max_input:
+    # Count all forwarded fields (text schemas, tool definitions, metadata) on both branches.
+    if len(json.dumps(outgoing).encode()) + FRAMING_OVERHEAD_TOKENS > max_input:
         raise RequestRefused(403, "request context exceeds the approved data bound")
     return outgoing, RequestBilling(price, maximum, sol)
 
@@ -399,9 +461,12 @@ def _settle_completion(
     actual = billing.actual(response)
     if actual is None or actual > billing.maximum:
         _LOG.warning("Metered completion not settled; reservation retained for %s", request_id)
+        if actual is not None:
+            with connect(cfg.db) as db:
+                record_overrun(db, cfg.run, cfg.attempt, request_id, actual)
         return 200, data
     with connect(cfg.db) as db:
-        settle_request(db, cfg.run, cfg.attempt, request_id, actual)
+        settle_request_after_charge(db, cfg.run, cfg.attempt, request_id, actual)
     return 200, data
 
 

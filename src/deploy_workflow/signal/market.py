@@ -391,6 +391,7 @@ def row_of(series: Series, body: bytes, today: date | None = None) -> Row:
     failure to read the CSV is this series' row only: the other series still post."""
     try:
         observed, note = _until(parse_csv(body, series.id), today)
+        row = table_row(series, observed)  # its date arithmetic can leave the calendar (year 1)
     except MarketError as error:
         return Row(series, None, (), f"Could not be read: {error}")
     except (csv.Error, ValueError, ArithmeticError) as error:  # one series' failure, in its row
@@ -400,7 +401,7 @@ def row_of(series: Series, body: bytes, today: date | None = None) -> Row:
             (),
             f"Could not be read: the CSV could not be parsed ({type(error).__name__})",
         )
-    return replace(table_row(series, observed), note=note)
+    return replace(row, note=note)
 
 
 def _plain(amount: Decimal) -> str:
@@ -837,6 +838,10 @@ def _news(rows: Sequence[Row], posted: dict[str, str]) -> bool:
     )
 
 
+def _written_already(story: int) -> str:
+    return f"today's market post is written already: story {story}"
+
+
 def _write(
     db: sqlite3.Connection, held: sqlite3.Row, rows: Sequence[Row], now: datetime
 ) -> Outcome:
@@ -847,7 +852,7 @@ def _write(
     with _write_transaction(db):
         written = _today(db, held, now)
         if written is not None:
-            return Outcome(None, f"today's market post is written already: story {written}")
+            return Outcome(None, _written_already(written))
         story = fresh_id(db, "stories")
         db.execute(
             "INSERT INTO stories(id, source_id, title, link, link_key, title_key, published_at,"
@@ -888,7 +893,7 @@ def _unread(rows: Sequence[Row]) -> str:
 def _decide(db: sqlite3.Connection, held: sqlite3.Row, now: datetime, fetch_fn: Fetch) -> Outcome:
     written = _today(db, held, now)
     if written is not None:
-        return Outcome(None, f"today's market post is written already: story {written}")
+        return Outcome(None, _written_already(written))
     rows = _fetch_rows(db, fetch_fn, now)
     if not rows:
         return Outcome(None, NO_SERIES, ok=False)
@@ -932,5 +937,5 @@ def post_now(db: sqlite3.Connection, now: datetime, fetch_fn: Fetch) -> Outcome:
         raise StoreError("no approved market source: propose it and have the owner approve it")
     written = _today(db, held, now)
     if written is not None:
-        raise Conflict(f"today's market post is written already: story {written}")
+        raise Conflict(_written_already(written))
     return attempt(db, now, fetch_fn)

@@ -41,6 +41,7 @@ from deploy_vii.execution import (
     StepValidation,
     clipped,
 )
+from deploy_vii.financial_contracts import STATEMENT_UNIT_FACTORS
 from deploy_vii.live.schema import exact_json, json_object
 from deploy_vii.live.schema import normalise as normalise_payload
 from deploy_vii.live.submission import Submitted, _with_rules
@@ -52,7 +53,9 @@ from deploy_vii.readiness import shape_issues
 from deploy_vii.report_view import fact_spelling, figure_unit
 from deploy_workflow.context import ContextRefused, context_facts
 from deploy_workflow.owners.blank import is_blank
+from deploy_workflow.owners.cp0_attachments import CONTEXT_REFUSED
 from deploy_workflow.owners.cp1a import probe_one_step
+from deploy_workflow.owners.cp2a import settled_module
 from deploy_workflow.owners.page_unit import page_unit_issue
 from deploy_workflow.owners.period_basis import DEFAULT_CURRENCY
 from deploy_workflow.owners.pins import pin_issues, pinned_line, pins_of
@@ -179,7 +182,6 @@ class FxShock:
     debt_change: Value
     debt_after: Value
     ebitda_change: Value
-    ebitda_after: Value
     lev_after: Value
 
 
@@ -189,7 +191,6 @@ class Sensitivity:
     floating_share: Value
     cov_base: Value
     lev_base: Value
-    hedge: Value
     floating_after_hedge: Value
     rate: tuple[RateShock, ...]
     foreign_debt: Value
@@ -261,7 +262,6 @@ def _fx_shock(
         debt_change=debt_change,
         debt_after=debt_after,
         ebitda_change=ebitda_change,
-        ebitda_after=ebitda_after,
         lev_after=_ratio(debt_after, ebitda_after, "EBITDA after the shock"),
     )
 
@@ -326,7 +326,6 @@ def derive_sensitivity(
             floating_share=_ratio(floating, debt, "total debt"),
             cov_base=cov_base,
             lev_base=_ratio(debt, ebitda, "EBITDA"),
-            hedge=hedge,
             floating_after_hedge=_combine(floating, hedge, lambda f, h: f * (1 - h)),
             rate=rate,
             foreign_debt=foreign_debt,
@@ -712,7 +711,10 @@ class _Check:
     """Accumulates the validator's issues in rule order over one pack's financial pages."""
 
     def __init__(
-        self, pages: Mapping[str, str], header: re.Pattern[str], currency: str = "USD"
+        self,
+        pages: Mapping[str, str],
+        header: re.Pattern[str],
+        currency: str = DEFAULT_CURRENCY.currency,
     ) -> None:
         self.currency = currency  # the book's reporting currency
         self.pages = pages
@@ -964,8 +966,8 @@ def validate_macro_fx(
     *,
     submission: Mapping[str, Any],
     pages: Mapping[str, str],
-    periods: Periods = DEFAULT_PERIODS,
-    currency: str = DEFAULT_CURRENCY.currency,
+    periods: Periods,
+    currency: str,
 ) -> tuple[str, ...]:
     """Issues of a macro_fx submission against the pack's financial pages (locator -> text); the
     statement rows must sit under the `periods` fiscal-year column, and a page unit statement may
@@ -1004,7 +1006,7 @@ def validate_macro_fx(
 
 
 # --- cells, tables and claims ----------------------------------------------------------------
-MILLIONS_SCALE = Decimal(1000000)
+MILLIONS_SCALE = STATEMENT_UNIT_FACTORS["MILLIONS"]
 # An unsettled cell's G# is bound at render time (expected.json#cell_notation.gap).
 GAP_SHOWN = {"missing": "∅ G#", "not_applicable": "∅ G# n.m."}
 ValueClass = Literal["source", "calculated", "analyst_judgment"]
@@ -1392,8 +1394,15 @@ def _t2f2(s: Sensitivity, c: _Cites) -> list[tuple[str, str, Sequence[_Spec]]]:
             "r06",
             "Foreign-currency debt share of total debt",
             [
-                _derived(s.foreign_debt_share, "PERCENT", 1, c.debt_ccy + c.ccy + c.debt,
-                         "cp2e.foreign_debt_share", "foreign-currency debt / total debt", c.per.bal),
+                _derived(
+                    s.foreign_debt_share,
+                    "PERCENT",
+                    1,
+                    c.debt_ccy + c.ccy + c.debt,
+                    "cp2e.foreign_debt_share",
+                    "foreign-currency debt / total debt",
+                    c.per.bal,
+                ),
                 _txt("Share of total debt"),
             ],
         ),
@@ -2010,7 +2019,7 @@ def _pin_lines(pack: PreparedPack, submission: MacroFxSubmission) -> tuple[str, 
         }
         return pin_issues(MODULE_ID, pack, submitted)
     except ContextRefused as error:
-        return (clipped(("Context refused: ", str(error))),)
+        return (clipped((CONTEXT_REFUSED, str(error))),)
 
 
 # --- the report: Stage 1 cells with their quotes ----------------------------------------------------
@@ -2077,19 +2086,7 @@ def macro_fx(*, pack: PreparedPack, submission: MacroFxSubmission) -> MacroFxRep
 
 def cp2e_module(*, report: MacroFxReport, inputs: Sequence[Input], attempt: int) -> Module:
     """The CP-2E candidate: the report's records bound to `inputs` and the submission tail."""
-    run = report.run
-    return Module(
-        run_id=run.run_id,
-        issuer_id=run.issuer_id,
-        as_of=run.as_of,
-        module_id=MODULE_ID,
-        inputs=(*inputs, Input(input_id=SUBMISSION_INPUT, sha256=report.submission_sha256)),
-        facts=report.facts,
-        tables=report.tables,
-        claims=report.claims,
-        limitations=report.limitations,
-        attempt=attempt,
-    )
+    return settled_module(MODULE_ID, SUBMISSION_INPUT, report, inputs=inputs, attempt=attempt)
 
 
 # --- the journal seams ------------------------------------------------------------------------------

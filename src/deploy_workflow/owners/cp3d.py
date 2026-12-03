@@ -69,7 +69,6 @@ from deploy_workflow.owners.blank import is_blank
 from deploy_workflow.owners.cp1a import probe_one_step
 from deploy_workflow.owners.pins import (
     PIN_LABEL_FORGED,
-    _normalised,  # noqa: F401  re-exported as cp3d._normalised
     pin_issues,
     pin_label_forged,
     pinned_line,
@@ -908,36 +907,50 @@ def _label_ok(o: Observation, path: str, out: _Issues) -> bool:
     return _firm_ok(o, path, out) and _priced_ok(o, path, out)
 
 
-def _observation_level(o: Observation, path: str, out: _Issues) -> Decimal | None:
-    """The level of one observation, or None after recording its first issue."""
+def _source_gate(o: Observation, path: str, out: _Issues) -> bool:
+    """Whether the observation's kind and source may carry a sheet level: a known kind, not the
+    context source nor a non-third_party one for an unlisted observation, and quoted on its page;
+    else the first issue."""
     if o.kind not in KINDS:
         out.add(f"{path}: kind {o.kind} is not one of bid, offer, indicative_talk")
-        return None
+        return False
     unlisted = o.context_row is None  # a listed context row is Python's, not the sheet's
     if unlisted and o.source_id == CONTEXT_SOURCE_ID:  # whatever CP-0 classes the source
         out.add(f"{path}: {BY_PYTHON}")
-        return None
+        return False
     if unlisted and o.source_id in out.context.pages and o.source_id not in out.context.third_party:
         out.add(f"{path}: source {o.source_id} is not a third_party source (CP-0 T3)")
-        return None
-    if not out.on_page(o.source_id, o.locator, o.quote, path):
-        return None
+        return False
+    return out.on_page(o.source_id, o.locator, o.quote, path)
+
+
+def _text_gate(o: Observation, path: str, out: _Issues) -> bool:
+    """Whether the level text is a decimal numeral the quote holds, in the ruled order: decimal,
+    occurrence (ruling 6b C2), no leading zero (ruling 6g), label for an unlisted observation
+    (`_label_ok`), at most four decimals; else the first issue. Only after `_source_gate`."""
     lt = o.level_text
     if not _DECIMAL.match(lt):  # keeps pinned refusals[1] ("ninety")
         out.add(f"{path}: level_text {lt} is not a decimal number")
-        return None
+        return False
     if not out.occurs(lt, o.source_id, o.locator, o.quote):  # ruling 6b C2: occurrence first
         out.add(f"{path}: level_text {lt} does not occur in the quote")
-        return None
+        return False
     if _LEADING_ZERO.match(lt):  # ruling 6g: after occurrence, before decimals and bound
         out.add(f"{path}: level_text {lt} {_NO_LEADING_ZERO}")
-        return None
-    if unlisted and not _label_ok(o, path, out):
-        return None
+        return False
+    if o.context_row is None and not _label_ok(o, path, out):
+        return False
     if "." in lt and len(lt.split(".")[1]) > 4:
         out.add(f"{path}: level_text {lt} must have at most four decimal places")
+        return False
+    return True
+
+
+def _observation_level(o: Observation, path: str, out: _Issues) -> Decimal | None:
+    """The level of one observation, or None after recording its first issue."""
+    if not _source_gate(o, path, out) or not _text_gate(o, path, out):
         return None
-    value = Decimal(lt)
+    value = Decimal(o.level_text)
     if not 0 < value <= 200:  # also every level of more than three integer digits
         out.add(f"{path}: level must be above 0 and at most 200")
         return None
@@ -1614,12 +1627,6 @@ class _Composer:
 
     def cites_of(self, *kinds: str) -> tuple[_Located, ...]:
         return tuple(self.obs[k] for k in kinds if k in self.obs)
-
-    @property
-    def terms_refs(self) -> tuple[QuoteRef, ...]:
-        """The margin, amortisation and maturity quotes every spread figure rests on."""
-        t = self.sub.terms
-        return tuple(r for r in (t.margin.quote, t.amortisation.quote, t.maturity.quote) if r)
 
     def point_refs(self, n: str) -> tuple[_Located, ...]:
         return self.cites_of("bid", "offer") if n == "mid" else self.cites_of(n)
@@ -2457,16 +2464,11 @@ class Upstream:
 
 def _third_party(cp0: Module) -> frozenset[str]:
     """The sources whose CP-0 T3 authority fact reads `third_party`."""
-    out: set[str] = set()
-    for fact in cp0.facts:
-        parts = fact.fact_id.split(".")
-        if (
-            len(parts) == 3
-            and (parts[0], parts[2]) == ("T3", "authority")
-            and fact.text == "third_party"
-        ):
-            out.add(parts[1])
-    return frozenset(out)
+    return frozenset(
+        fact.row_id
+        for fact in cp0.facts
+        if fact.table_id == "T3" and fact.field == "authority" and fact.text == "third_party"
+    )
 
 
 def upstream_of(*, pack: PreparedPack, cp0: Module) -> Upstream:

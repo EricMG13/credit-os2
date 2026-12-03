@@ -51,11 +51,13 @@ relaxations applied (`schema_relaxations`).
 """
 
 import copy
+import functools
 import json
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from decimal import Decimal
+from json.encoder import encode_basestring, encode_basestring_ascii
 from typing import Any
 
 from pydantic import BaseModel
@@ -190,9 +192,15 @@ def _strip_defaults(node: object) -> None:
             _strip_defaults(item)
 
 
+@functools.lru_cache(maxsize=64)
+def _model_schema(model: type[BaseModel]) -> dict[str, Any]:
+    # One schema per model class; callers only read it (strict_copy deep-copies before editing).
+    return model.model_json_schema()
+
+
 def strict_copy(model: type[BaseModel]) -> dict[str, Any]:
     """A strict-mode copy of `model.model_json_schema()`; the model's own schema is untouched."""
-    schema = copy.deepcopy(model.model_json_schema())
+    schema = copy.deepcopy(_model_schema(model))
     tags = _tags(schema)
     _strip_defaults(schema)
     done: set[int] = set()
@@ -724,11 +732,12 @@ class _Walker:
                 ):
                     value[name] = copy.deepcopy(prop["default"])
                     self.paths.append(f"{path}{name}")
-                else:
+                elif isinstance(value[name], (dict, list)):  # a scalar has nothing to fill
                     self.fill(prop, value[name], f"{path}{name}.")
         elif isinstance(value, list) and "items" in schema:
             for index, item in enumerate(value):
-                self.fill(schema["items"], item, f"{path}{index}.")
+                if isinstance(item, (dict, list)):  # a scalar has nothing to fill
+                    self.fill(schema["items"], item, f"{path}{index}.")
         elif "anyOf" in schema or "oneOf" in schema:
             chosen = self.branch(schema, value)
             if chosen is not None:
@@ -755,7 +764,7 @@ class Marked:
 def marked_fields(model: type[BaseModel], document: dict[str, Any]) -> tuple[Marked, ...]:
     """Every marked property of `document`, walked with `model`'s own schema as `normalise`
     walks it (a union branch only where it is determined), in document order."""
-    schema = model.model_json_schema()
+    schema = _model_schema(model)
     walker = _Walker(schema)
     found: list[Marked] = []
 
@@ -769,11 +778,12 @@ def marked_fields(model: type[BaseModel], document: dict[str, Any]) -> tuple[Mar
                 kind = prefilled_kind(prop)
                 if kind is not None:
                     found.append(Marked(f"{path}{key}", value, key, kind, within))
-                elif key in value:
+                elif isinstance(value.get(key), (dict, list)):  # a scalar holds no marked field
                     visit(prop, value[key], f"{path}{key}.", within)
         elif isinstance(value, list) and "items" in spec:
             for index, item in enumerate(value):
-                visit(spec["items"], item, f"{path}{index}.", within)
+                if isinstance(item, (dict, list)):  # a scalar holds no marked field
+                    visit(spec["items"], item, f"{path}{index}.", within)
         elif "anyOf" in spec or "oneOf" in spec:
             chosen = walker.branch(spec, value)
             if chosen is not None:
@@ -787,23 +797,23 @@ def marked_fields(model: type[BaseModel], document: dict[str, Any]) -> tuple[Mar
 MAX_NESTING = 64
 
 
+# A JSON string, or an unterminated one running to the end of the text (a lone trailing backslash
+# included); possessive quantifiers keep no backtracking state, so time and memory stay linear and
+# flat.
+_JSON_STRING = re.compile(r'"[^"\\]*+(?:\\.[^"\\]*+)*+(?:"|\\?\Z)', re.DOTALL)
+_BRACKET = re.compile(r"[\[\]{}]")
+
+
 def too_deep(payload: str) -> bool:
     """Whether `payload` nests more than `MAX_NESTING` arrays/objects (brackets in strings
     ignored), counted before any parse so no recursion runs on hostile input."""
     depth = 0
-    in_string = escaped = False
-    for char in payload:
-        if in_string:
-            in_string = not (char == '"' and not escaped)
-            escaped = char == "\\" and not escaped
-        elif char == '"':
-            in_string = True
-            escaped = False
-        elif char in "[{":
+    for bracket in _BRACKET.findall(_JSON_STRING.sub("", payload)):
+        if bracket in "[{":
             depth += 1
             if depth > MAX_NESTING:
                 return True
-        elif char in "]}":
+        else:
             depth -= 1
     return False
 
@@ -825,10 +835,12 @@ def _storable(node: object) -> bool:
 def payload_document(payload: str, *, exact: bool) -> dict[str, Any] | None:
     """The one parse of model text in `live/`: `payload` as a JSON object, or None (fail closed)
     for invalid or truncated JSON, a non-object, nesting deeper than `MAX_NESTING`, or any string
-    (key or value) that cannot be stored as UTF-8. `json.loads` joins valid surrogate pairs, so
-    a code point in U+D800-DFFF is a lone half; Pydantic refuses such an escape as invalid JSON,
-    so no valid payload is lost, and no rule can quote a string that no record can hold. With
-    `exact`, floats are Decimal (`exact_json` keeps their digits) and NaN/Infinity are refused."""
+    (key or value) that cannot be stored as UTF-8, or a number whose exponent is out of Decimal's
+    range (`decimal.InvalidOperation`, an ArithmeticError).
+    `json.loads` joins valid surrogate pairs, so a code point in U+D800-DFFF is a lone half;
+    Pydantic refuses such an escape as invalid JSON, so no valid payload is lost,
+    and no rule can quote a string that no record can hold. With `exact`, floats are
+    Decimal (`exact_json` keeps their digits) and NaN/Infinity are refused."""
     if too_deep(payload):
         return None
     try:
@@ -836,7 +848,7 @@ def payload_document(payload: str, *, exact: bool) -> dict[str, Any] | None:
             document = json.loads(payload, parse_float=Decimal, parse_constant=_refuse_constant)
         else:
             document = json.loads(payload)
-    except ValueError:
+    except (ValueError, ArithmeticError):
         return None
     if not isinstance(document, dict) or not _storable(document):
         return None
@@ -846,19 +858,27 @@ def payload_document(payload: str, *, exact: bool) -> dict[str, Any] | None:
 def json_object(payload: str) -> dict[str, Any] | None:
     """`payload` parsed as a JSON object, floats as Decimal (`exact_json` keeps their digits);
     None for anything else: invalid or truncated JSON, NaN or Infinity, a non-object, nesting
-    deeper than `MAX_NESTING`, or a string that cannot be stored as UTF-8 (a lone surrogate
-    escape). Fail closed: `normalise` leaves it unchanged and Pydantic refuses it as ill-shaped."""
+    deeper than `MAX_NESTING`, a string that cannot be stored as UTF-8 (a lone surrogate
+    escape), or an exponent out of Decimal's range. Fail closed: `normalise` leaves it unchanged and
+    Pydantic refuses it as ill-shaped."""
     return payload_document(payload, exact=True)
 
 
+def _encode_key(key: object) -> str:
+    return encode_basestring_ascii(key) if isinstance(key, str) else json.dumps(key)
+
+
 def exact_json(value: object) -> str:
-    """JSON text that keeps every parsed number's exact digits (floats were parsed as Decimal)."""
+    """JSON text that keeps every parsed number's exact digits (floats were parsed as Decimal);
+    strings are encoded as json.dumps does."""
     if isinstance(value, dict):
-        return "{" + ",".join(f"{json.dumps(k)}:{exact_json(v)}" for k, v in value.items()) + "}"
+        return "{" + ",".join(f"{_encode_key(k)}:{exact_json(v)}" for k, v in value.items()) + "}"
     if isinstance(value, list):
         return "[" + ",".join(exact_json(item) for item in value) + "]"
     if isinstance(value, Decimal):
         return str(value)
+    if isinstance(value, str):
+        return encode_basestring(value)
     return json.dumps(value, ensure_ascii=False)
 
 
@@ -872,8 +892,9 @@ def normalise(model: type[BaseModel], payload: str) -> tuple[str, tuple[str, ...
     document = json_object(payload)
     if document is None:
         return payload, ()
-    walker = _Walker(model.model_json_schema())
-    walker.fill(model.model_json_schema(), document, "")
+    schema = _model_schema(model)
+    walker = _Walker(schema)
+    walker.fill(schema, document, "")
     if not walker.paths:
         return payload, ()
     return exact_json(document), tuple(walker.paths)
