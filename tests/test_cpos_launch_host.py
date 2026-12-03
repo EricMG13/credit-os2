@@ -1,6 +1,6 @@
-"""Answer key for `--config host` (host-mode-port, T0): one test per row AK-01 to AK-23 of
-`docs/superpowers/plans/2026-12-03-host-mode-port.md`, section 3 (AK-24 is the existing
-`test_a_replay_into_a_delivered_folder_is_refused_not_passed_unchecked` in `test_cpos_launch.py`).
+"""Answer key for `--config host` (host-mode-port, T0): one test per row AK-01 to AK-24 of
+`docs/superpowers/plans/2026-12-03-host-mode-port.md`, section 3 (AK-24 runs the existing
+`test_a_replay_into_a_delivered_folder_is_refused_not_passed_unchecked` of `test_cpos_launch.py`).
 
 The expected values are the key's own, typed here by hand; the proof case is the one
 `tests/test_cpos_cash_bridge_record.py` builds, and the answers are the proof's canned handoffs.
@@ -12,6 +12,8 @@ import hashlib
 import json
 import re
 import socket
+import subprocess
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -635,3 +637,31 @@ def test_ak23_the_set_name_is_unknown_to_a_model_config(tmp_path, capsys):
     assert step.code == 2
     assert "Unknown r14 entry: layer1-cp2" in step.err
     assert not (tmp_path / "out").exists()
+
+
+# ---------------------------------------------------------------- AK-24
+
+
+def test_ak24_the_existing_replay_into_a_delivered_folder_test_passes_unedited():
+    """Guards the live side of the shared finished-folder rule: that test, as it is on the base."""
+    project = Path(__file__).resolve().parents[1]
+    name = "test_a_replay_into_a_delivered_folder_is_refused_not_passed_unchecked"
+    result = subprocess.run(  # noqa: S603 - fixed argv, this interpreter, a test of this repository
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            f"tests/test_cpos_launch.py::{name}",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+        ],
+        cwd=project,
+        capture_output=True,
+        text=True,
+        timeout=250,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
+    assert re.search(r"\d+ passed", result.stdout)  # the base parametrizes it over two providers
+    assert "failed" not in result.stdout
