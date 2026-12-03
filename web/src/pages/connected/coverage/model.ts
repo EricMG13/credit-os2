@@ -5,7 +5,7 @@ import { moneyCode } from "@/utils/moneyNotation";
 import { periodLabel } from "@/utils/periodLabel";
 import { COVERAGE_COLUMNS, DEFAULT_COLUMN_KEYS } from "../coverageBento/columnChooser";
 import { moduleName } from "../api";
-import { sectorStated } from "../publishedReport";
+import { sectorStated } from "../sectorStated";
 import {
   factsOf,
   latestRun,

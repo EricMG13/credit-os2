@@ -1,10 +1,10 @@
 import {
   runPathway,
-  sectorStated,
   type CatalogueRun,
   type LibraryIndex,
   type LibraryRun,
 } from "../publishedReport";
+import { sectorStated } from "../sectorStated";
 import { groupIssuers, type IssuerGroup } from "../libraryRows/group";
 import { nextDatedEvent } from "../libraryRows/nextEvent";
 import { calendarSnapshot, type CalendarPayload } from "./calendarPayload";
