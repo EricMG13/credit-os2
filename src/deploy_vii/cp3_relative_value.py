@@ -45,7 +45,7 @@ from collections import Counter
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
-from functools import cached_property
+from functools import cached_property, partial
 from typing import Any, Literal
 
 from pydantic import (
@@ -62,14 +62,18 @@ from deploy_vii.business_context import (
     LABEL,
     NONE_STATED,
     Cell,
+    ComposerText,
     Confidence,
     Gap,
     Quote,
     Register,
     Severity,
+    bound_module,
     prohibited_issues,
     referencable,
+    screen_texts,
     spelled,
+    stale_issues,
 )
 from deploy_vii.context import (
     CONTEXT_SOURCE_ID as CONTEXT_SOURCE,
@@ -111,6 +115,7 @@ from deploy_vii.contracts import (
 )
 from deploy_vii.cp2_synthesis import REQUIRED_TABLES as CP2_REGISTERS
 from deploy_vii.cp2_synthesis import CatalogueRow, cp1a_catalogue
+from deploy_vii.cp4_legal import SENTENCE_END_ANY_SPACE, sentence_context
 from deploy_vii.execution import (
     Attempt,
     Execution,
@@ -204,7 +209,8 @@ _TALK = _phrases(TALK_MARKERS)
 
 
 def _found(patterns: Sequence[tuple[str, re.Pattern[str]]], text: str) -> list[str]:
-    return [phrase for phrase, pattern in patterns if pattern.search(text)]
+    seen = screen_texts(text)
+    return [phrase for phrase, pattern in patterns if any(pattern.search(s) for s in seen)]
 
 
 # --- the model-facing contract ---------------------------------------------------------------
@@ -427,11 +433,7 @@ class Upstream:
         )
 
 
-def _bound_module(store: Execution, attempt: Attempt, module_id: str) -> Module:
-    item = next((i for i in attempt.inputs if i.input_id == module_id), None)
-    if item is None:
-        raise ValueError(f"The CP-3 attempt binds no {module_id} input")
-    return store.result(item.sha256)
+_bound_module = partial(bound_module, module="CP-3")
 
 
 def cp3_upstream(store: Execution, attempt: Attempt) -> Upstream:
@@ -878,22 +880,6 @@ def _none(text: str) -> bool:
     return text.strip().casefold() == NONE
 
 
-def _stale_issues(upstream: Upstream) -> list[str]:
-    if isinstance(upstream.current, str):
-        return [f"Stale inputs: {upstream.current}"]
-    bound = {item.input_id: item for item in upstream.bound}
-    current = {item.input_id: item for item in upstream.current}
-
-    def state(item: Input | None) -> str:
-        return "absent" if item is None else f"{item.status} {item.sha256[:12]}"
-
-    return [
-        f"Stale input {key}: bound {state(bound.get(key))}, current {state(current.get(key))}"
-        for key in dict.fromkeys((*bound, *current))
-        if bound.get(key) != current.get(key)
-    ]
-
-
 def _provenance_issues(upstream: Upstream) -> list[str]:
     """The supplied modules are the bound heads (same module, same canonical hash); a bound
     read optional upstream is supplied, and none is supplied unbound."""
@@ -1072,42 +1058,12 @@ def _market_row(
         issues.extend(f'{path}: an observed row quotes indicative talk: "{m}"' for m in own)
         issues.extend(
             f'{path}: an observed row quotes a sentence of indicative talk: "{m}"'
-            for m in _found(_TALK, _sentences_of(quote, pack))
+            for m in _found(
+                _TALK, sentence_context(quote, pack.sources, rule=SENTENCE_END_ANY_SPACE)
+            )
             if m not in own
         )
     return issues, citation
-
-
-# S11-4-3: a stop after a single capital ("U.S."), "approx.", "c.", "i.e." or "e.g." ends no
-# sentence: cutting talk there would let a quote after the stop read as an observed level.
-_SENTENCE_END = re.compile(
-    r"(?<!\b[A-Z])(?<!\b[Aa]pprox)(?<!\bc)(?<!\bi\.e)(?<!\be\.g)[.!?](?=\s|$)"
-)
-
-
-def _sentences_of(quote: Quote, pack: PreparedPack) -> str:
-    """S08-cp3-A08: the whole sentences of the cited span that hold each occurrence of the quote
-    (both normalised), so a sub-span cut out of a talk sentence still reads as talk. A sentence
-    ends at ".", "!" or "?" before a space or the end, never inside "99.75". The quote alone when
-    the span is not in the pack or does not hold it (`citation_issues` reports that)."""
-    spans = [
-        x.text
-        for s in pack.sources
-        if s.source_id == quote.source_id
-        for x in s.spans
-        if x.locator == quote.locator
-    ]
-    needle = normalise(quote.quote)
-    text = normalise(spans[0]) if spans else ""
-    ends = [m.end() for m in _SENTENCE_END.finditer(text)]
-    found: list[str] = []
-    at = text.find(needle) if needle else -1
-    while at >= 0:
-        stop = at + len(needle)
-        start = max((e for e in ends if e <= at), default=0)
-        found.append(text[start : min((e for e in ends if e >= stop), default=len(text))])
-        at = text.find(needle, at + 1)
-    return " ".join(found) or quote.quote
 
 
 def _basis_issues(
@@ -1298,7 +1254,7 @@ def validate_relative_value(
         return shape_issues(error)
     bound = prose.bind(referencable(upstream.cp1.facts))
     evidence = _bind_evidence(pack, submission, upstream)
-    issues = [*_stale_issues(upstream), *_provenance_issues(upstream), *evidence.issues]
+    issues = [*stale_issues(upstream), *_provenance_issues(upstream), *evidence.issues]
     issues += _instrument_issues(submission, upstream, evidence, bound)
     issues += _preference_issues(submission, upstream, evidence)
     issues += _risk_issues(submission, upstream, bound)
@@ -1397,7 +1353,7 @@ class _Row:
     cells: Sequence[Cell]
 
 
-class _Composer:
+class _Composer(ComposerText):
     """Writes the tables: cells from validated rows, figures spelled by Python."""
 
     def __init__(
@@ -1413,18 +1369,6 @@ class _Composer:
         self.facts: list[Fact] = []
         self.limitations: list[str] = []
         self.referenced: dict[str, Fact] = {}
-
-    def text(self, value: str) -> str:
-        """Validated run text with each figure reference spelled by Python (`spelled`)."""
-        out: list[str] = []
-        for run in prose.tokenize(value):
-            if run.kind == "text":
-                out.append(run.text)
-                continue
-            fact = self.bound[run.text]
-            self.referenced.setdefault(fact.fact_id, fact)
-            out.append(spelled(fact))
-        return "".join(out)
 
     def said(self, value: str) -> Cell:
         return Cell(self.text(value), judged=True)
@@ -1550,6 +1494,19 @@ class _Composer:
         )
 
 
+def _labels(offered: Mapping[str, Facility]) -> dict[str, str]:
+    """Each facility's reader-facing name; a name two facilities share is numbered (1), (2) in
+    facility-id order (the financial_series rule), so a facility_name is never taken as a key."""
+    counts = Counter(f.name for f in offered.values())
+    placed: Counter[str] = Counter()
+    labels: dict[str, str] = {}
+    for facility_id in sorted(offered):
+        name = offered[facility_id].name
+        placed[name] += 1
+        labels[facility_id] = f"{name} ({placed[name]})" if counts[name] > 1 else name
+    return labels
+
+
 def _instruments(
     submission: RelativeValueSubmission, offered: Mapping[str, Facility], out: _Composer
 ) -> list[tuple[str, str, Cell]]:
@@ -1557,8 +1514,9 @@ def _instruments(
     returns the FP 01 lines (the fundamental view, then the market observation)."""
     rows: list[_Row] = []
     lines: list[tuple[str, str, Cell]] = []
+    labels = _labels(offered)
     for index, row in enumerate(submission.instruments, 1):
-        row_id, name = f"i{index:02d}", offered[row.facility_id].name
+        row_id, name = f"i{index:02d}", labels[row.facility_id]
         view = out.text(row.fundamental_view)
         market = NO_MARKET if _none(row.market_observation) else out.text(row.market_observation)
         rows.append(
@@ -1623,7 +1581,8 @@ def _preference(
     """T3.4 and the FP 01 preference line: the ordering spelled by Python from the CP-1
     facility names, then the model's rationale."""
     row = submission.preference
-    ordering = " > ".join(offered[f].name for f in row.ordering) or "No ordering"
+    labels = _labels(offered)
+    ordering = " > ".join(labels[f] for f in row.ordering) or "No ordering"
     rationale = out.text(row.rationale) + (
         LABEL["Insufficient Information"] if row.confidence == "Insufficient Information" else ""
     )
