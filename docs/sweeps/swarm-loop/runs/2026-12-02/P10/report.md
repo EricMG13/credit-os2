@@ -127,3 +127,41 @@ Decisions for the owner:
 Review-noted candidates outside the find loop (unvalidated, not in the register): a `carrying` cell whose first figure is not directly after the word (`carrying value 1,000 (FY2023 carrying 900)`, `carrying $1,000 …`, `Carrying 1,000 …`) sums the later prior-year figure — identical at base and in the Model sheet twin (mx-adversary Low, period preservation); `secured_debt` sums under default `Decimal` precision while the Model sheet uses its `CONTEXT` (unrealistic magnitudes); a Windows junction in `evidence.py:297/300` parent checks (is_symlink only).
 
 Evidence gaps: R-05 is visible (Modules/Forecast senior secured multiple) and has no real-browser check in this cloud session; slow tests and the genuine CP-1 fixture (>300 s) were not run; R-12 and R-13 pinning claims rest on validator mutation runs on scratch copies.
+
+## Kind 3: optimization — Clean
+
+KIND_START `a9b7bcfaf` (refactoring report commit; product source = `fc1a4ddcf`, the final refactored tree). Baseline measured on that tree (earlier baselines void). Lenses: test critical path, offline latency, memory, deterministic work counts; one finder measured at a time, nothing else running.
+
+Process choice applied (reversible): with four lenses and K=4, round 1 runs every lens, and the contract's "never repeat a lens in consecutive rounds" leaves no lens for a round 2; so the find loop ended after round 1, its validated row was fixed and regressed, and the contract's confirm round (one more FIND+VALIDATE over all four lenses, on the fixed tree) decided the stop state.
+
+Stop state: **Clean**. The confirm round on the final tree (`efe49bf47`) found no new valid finding; no High or Medium row is open; the one accepted row (O-02) met the acceptance rules (deterministic retained-heap delta >= 15%, Confidence 3, score 4.0 >= 2.0) and leaves a deterministic guard test.
+
+Counts: round 1 returned 2 candidates (valid 1: O-02; invalid 1: O-01); confirm round returned 1 (invalid: O-03). Fixed: 1 (O-02). Open: 0.
+Agents (exact): 9 mx-feature finder runs (4 in round 1, 5 in the confirm round of which 1 was lost to a container restart and rerun), 2 mx-precise validators, 1 mx-feature fixer, 1 mx-precise fix review: 13 agent runs.
+
+Baseline and measurements:
+- Test critical path (`pytest --durations=25`, section batches): own 298 passed in 47.5-50.4 s, critical test `test_a_missing_basis_date_reads_null_never_python_none_in_the_calculation_register` 21.5-24 s; owned code 0.45-1% of its time (cost in `deploy_vii` and pydantic, not owned). No candidate.
+- Offline latency (`workspace_store` on `tests/library_fixtures.make_run` runs): about 1 ms per run, spread; O-01 (5 `workflow.json` reads per run) rejected: timed gain 0.5%/5.7% inside noise, not a hot path, per-call cache is a cache seam (Risk 4), score 0.75.
+- Memory: O-02 accepted (below). Confirm round: no further avoidable copy; cash flow cell dicts unmeasured on real grids (shared dicts would alias, cells are mutated at `cashflow.py:1776-1778`).
+- Deterministic work counts: text_block fence rescan < 1% of parse work; parses cached by digest; O-03 `_column_failure` rescan rejected (test workload, not a hot path; score 0.67).
+
+Fixed row:
+- O-02 `efe49bf47` `source.source_table_cells` interns each cell string, so repeated values share one object (tracked fixtures `tests/fixtures/live_2026_11_15/*.md`: 8,477 str objects -> 2,357 for 2,357 distinct values across 8,634 cells). Retained heap of `source.structured` over those fixtures, fresh processes, two identical runs: steady-state parse 1,339,160 -> 894,367 B (-33.2%), peak -25.9%; first parse in a fresh process counting the one-time intern-table growth 1,339,192 -> 1,101,935 B (-17.7%, peak -13.8%); pickled per file (what the derived cache keeps) 396,254 -> 304,712 B (-23.1%). Parsed output JSON hash identical over all 36 tracked fixture handoffs. Parse time: no regression beyond 2 x max(IQR) over 3 sets of K=5 (+4.8% inside noise in one set). Interned strings are released when unreferenced on the pinned Python (>=3.13,<3.14). Guard: `tests/test_sweep_p10_cell_strings.py` (distinct object ids == distinct values; totals from an independent split), no wall-clock assertion.
+
+Ledger lines:
+```
+O-02 agent=mx-feature fix-rounds=1 gates-first-pass=y
+```
+
+Regress on `efe49bf47`:
+| Command | Exit | Result |
+|---|---|---|
+| own tests + `tests/test_sweep_p10_*.py` | 0 | 386 passed, 8 deselected |
+| importer batch 1 | 0 | 930 passed, 2 skipped |
+| importer batch 2 | 1 | 2 failed (B-1, B-2 platform-only), 322 passed |
+| `quality_gate.py --checks code --base 930f567` | 0 | 0 findings, 17 files, 930 lines in scope |
+| all probes (73 at that point) | - | 17 exit 0 (16 earlier + O-02); 56 exit 1, each mapped to an open, decision, not-a-defect or cross-section row |
+
+Size: 61 changed lines (limit 800) outside RUN and lock files.
+
+Evidence gaps: no measurement on a real issuer library or a long-lived server process (tracked fixtures only); Chrome DevTools MCP harness not available in this session; production workloads named in CONTRACT section 5 outside OWNED were not in scope.
