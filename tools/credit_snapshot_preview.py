@@ -207,7 +207,9 @@ def drawing_items(pkg: zipfile.ZipFile, sheet_part: str) -> tuple[list[Picture],
                 png = pkg.read(part)
                 if png[:8] != b"\x89PNG\r\n\x1a\n":
                     raise PreviewError(f"{part}: the preview draws PNG pictures only")
-                ext = anchor.find(".//xdr:pic/xdr:spPr/a:xfrm/a:ext", NS)
+                ext = anchor.find("xdr:ext", NS)
+                if ext is None:
+                    ext = anchor.find(".//xdr:pic/xdr:spPr/a:xfrm/a:ext", NS)
                 size = None
                 if ext is not None:
                     size = (
