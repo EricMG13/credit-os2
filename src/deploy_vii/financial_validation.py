@@ -55,13 +55,19 @@ def records[T: BaseModel](value: BaseModel, kind: type[T]) -> Iterator[T]:
 
 
 def find_book(review: FinancialReview, book_id: str) -> tuple[FinancialReview, FinancialBook]:
-    """Re-parse the review (keeping validation if a caller used model_copy/model_construct) and
-    return it with the named book; an unknown id is a ValueError."""
-    review = FinancialReview.model_validate_json(review.model_dump_json())
+    """Re-validate the review (keeping validation if a caller used model_copy/model_construct) and
+    return it with the named book; an unknown id is a ValueError. Serialising stays per call; the
+    parse of identical text is shared (`_parsed_review`; contracts are frozen)."""
+    review = _parsed_review(review.model_dump_json())
     matches = [b for b in review.books if b.book_id == book_id]
     if not matches:
         raise ValueError(f"Unknown financial book: {book_id}")
     return review, matches[0]
+
+
+@lru_cache(maxsize=4)  # thread-safe; shares one frozen object per exact JSON text
+def _parsed_review(text: str) -> FinancialReview:
+    return FinancialReview.model_validate_json(text)
 
 
 def validated_book(
@@ -361,7 +367,7 @@ def validate_financial_review(pack: PreparedPack, review: FinancialReview) -> tu
 def _validated(pack_json: str, review_json: str) -> tuple[str, ...]:
     try:
         pack = PreparedPack.model_validate_json(pack_json)
-        review = FinancialReview.model_validate_json(review_json)
+        review = _parsed_review(review_json)
     except ValidationError as error:
         return (f"Invalid financial contract: {error}",)
     issues: list[str] = []
