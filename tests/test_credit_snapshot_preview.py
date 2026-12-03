@@ -1,5 +1,6 @@
-"""Answer key for the Credit Snapshot preview tool (PR B, task B4): `tools/credit_snapshot_preview.py`
-draws a saved workbook's own cells as HTML so a reviewer can look at the look without Excel.
+"""Answer key for the Credit Snapshot preview tool (PR B, task B4):
+`tools/credit_snapshot_preview.py` draws a saved workbook's own cells as HTML so a
+reviewer can look at the look without Excel.
 
 SYNTHETIC: the sample is the key's invented "Northbridge" run, built through `workbook_bytes`
 (`tests/credit_snapshot_case.py`); the expected values are read back from the saved file with
