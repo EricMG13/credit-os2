@@ -117,11 +117,7 @@ def _scope_issues(
                         f"Declared cash scope balance must be labelled restricted: {where}"
                     )
                 dimensions = statement_dimensions(book, used)
-                if (
-                    dimensions.kind != "monetary"
-                    or dimensions.currency != book.currency
-                    or dimensions.scale != book.unit
-                ):
+                if dimensions.kind != "monetary" or dimensions.scale != book.unit:
                     issues.append(
                         f"Declared cash scope balance requires book monetary dimensions: {where}"
                     )

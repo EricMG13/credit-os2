@@ -38,6 +38,8 @@ UNSPANNED = "components do not span the period"
 # (`financial_adapter`): its decimal places are the rate's, not the issuer's.
 CONVERTED = "facility-normalization"
 ABSENT = Cell(None, "NOT_SOURCED")  # no row, or a key the frame has no cell for
+# A cell with no row (zero in a sum that may skip it), as against a row without a figure.
+NO_ROW = frozenset({"NOT_SOURCED", "NOT_APPLICABLE"})
 
 
 def half_unit(amounts: Iterable[Decimal]) -> Decimal:
@@ -117,5 +119,10 @@ def opening_date(column: Column) -> str | None:
 
 def periods_at(regs: Cp1Registers, own: str | None, day: str | None) -> list[str | None]:
     """Where a balance at `day` is read: `own` first, then every period
-    ending that day, in register order. None, no period, matches no row."""
-    return [own, *(p.period_id for p in regs.periods if day and p.end_date == day)]
+    ending that day that is not pro forma, in register order (a pro forma
+    period is read only as `own`, never for another column). None, no period,
+    matches no row."""
+    return [
+        own,
+        *(p.period_id for p in regs.periods if day and p.end_date == day and p.period_type != "PF"),
+    ]

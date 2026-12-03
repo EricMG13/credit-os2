@@ -2,9 +2,11 @@
 
 import hashlib
 import json
+import os
 import re
 from collections.abc import Sequence
 from datetime import date
+from pathlib import Path
 from typing import Any, Final, Literal, Self
 
 from pydantic import field_validator, model_validator
@@ -216,3 +218,18 @@ class EvidenceItem(Contract):
         if not _ITEM_ID.fullmatch(value):
             raise ValueError("item_id must be ev-<n>, n >= 1, no leading zero")
         return value
+
+
+def write_bytes_atomic(path: Path, raw: bytes) -> None:
+    """Write ``raw`` to ``path`` via a sibling temp file, fsync and an atomic replace."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    try:
+        with tmp.open("wb") as handle:
+            handle.write(raw)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise

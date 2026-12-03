@@ -107,12 +107,11 @@ from deploy_workflow.library_index import (
     Refused,
     admit_run,
     current_method,
-    json_object,
     module_titles,
-    read_inside,
     read_pinned,
     reader_summary,
     sha256,
+    workflow_run,
 )
 from deploy_workflow.owners.cpos_cp1_check import ADJUSTED_TWIN
 from deploy_workflow.prose_checks import (
@@ -121,6 +120,7 @@ from deploy_workflow.prose_checks import (
     limitation_texts,
     normalise_limitation,
 )
+from deploy_workflow.reader_summary import cells, crlf_lines
 from deploy_workflow.recommendation import credit_score, mean_hundredths
 
 log = logging.getLogger(__name__)
@@ -326,11 +326,7 @@ class _HistoryQuery:
 def _candidate(
     path: Path, query: _HistoryQuery, method: tuple[MethodText, MethodHeadings]
 ) -> PriorHandoffs | None:
-    workflow_raw = read_inside(path, "workflow.json")
-    workflow = json_object(workflow_raw, "workflow.json")
-    run = workflow.get("run")
-    if not isinstance(run, dict):
-        raise Refused("workflow.json names no run")
+    workflow_raw, workflow, run = workflow_run(path)
     if not query.includes(run):
         return None
     deliveries: dict[str, dict[str, Any]] = {}
@@ -526,23 +522,19 @@ def decimal(value: str) -> Decimal:
     return Decimal(value.replace(",", ""))
 
 
-def _cells(line: str) -> list[str]:
-    return [cell.strip() for cell in re.split(r"(?<!\\)\|", line.strip()[1:-1])]
-
-
 def _tables(text: str) -> list[list[list[str]]]:
     """Every Markdown table of the text, outside code fences, as rows of cells (header first, the
     separator row dropped)."""
     tables: list[list[list[str]]] = []
     run: list[list[str]] = []
     fenced = False
-    for line in text.replace("\r\n", "\n").split("\n"):
+    for line in crlf_lines(text):
         if line.lstrip().startswith(("```", "~~~")):
             fenced = not fenced
         if not fenced and line.lstrip().startswith("|") and line.rstrip().endswith("|"):
-            cells = _cells(line)
-            if not set("".join(cells)) <= set("-: "):
-                run.append(cells)
+            row = cells(line)
+            if not set("".join(row)) <= set("-: "):
+                run.append(row)
         elif run:
             tables.append(run)
             run = []
@@ -586,7 +578,7 @@ def _followed(lines: list[str], chart: str, period: str, text: str | None) -> st
             if rows or header:
                 break
             continue
-        row = _cells(line)
+        row = cells(line)
         if not header:
             header = row
         elif not set("".join(row)) <= set("-: ") and len(row) == len(header):
@@ -689,7 +681,7 @@ def _row_observation(text: str, labels: Sequence[str]) -> Reading:
 def _read(text: str) -> tuple[dict[str, Observation], dict[str, str]]:
     """The measures a CP-1 handoff states (the five chart measures, then the row measures), and
     the reason for each it holds but cannot use."""
-    lines = text.replace("\r\n", "\n").split("\n")
+    lines = crlf_lines(text)
     found: dict[str, Reading] = {
         key: _chart_observation(lines, chart, column) for key, chart, column in CHART_MEASURES
     }
@@ -739,8 +731,8 @@ def _compare(
     key: str,
     prior: Observation | None,
     current: Observation | None,
-    prior_why: str | None = None,
-    current_why: str | None = None,
+    prior_why: str | None,
+    current_why: str | None,
 ) -> dict[str, Any]:
     stated = current if current is not None else prior
     if stated is None:
@@ -839,7 +831,7 @@ def _maturities(text: str) -> tuple[str | None, dict[str, str | None]] | None:
     """(unit, period -> value) of the table directly under the CP-1 debt maturities chart heading;
     None when the heading or that table is absent, has no unit or mixes units (white space aside),
     has a row of another width than its header, or repeats a period."""
-    lines = text.replace("\r\n", "\n").split("\n")
+    lines = crlf_lines(text)
     try:
         start = lines.index(f"### Chart data: {MATURITIES}")
     except ValueError:
@@ -847,7 +839,7 @@ def _maturities(text: str) -> tuple[str | None, dict[str, str | None]] | None:
     rows: list[list[str]] = []
     for line in lines[start + 1 :]:
         if line.startswith("|") and line.rstrip().endswith("|"):
-            rows.append(_cells(line))
+            rows.append(cells(line))
         elif rows or line.strip():
             break  # the table follows the heading (blank lines aside) and ends at a non-row
     if (

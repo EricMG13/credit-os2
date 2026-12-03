@@ -16,6 +16,8 @@ from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
+from deploy_workflow.signal.texts import short_error
+
 SUMMARY_LIMIT = 300
 _ATOM = "{http://www.w3.org/2005/Atom}"
 # A DTD or entity declaration in the prolog: after the whitespace, processing instructions (the XML
@@ -293,7 +295,7 @@ def parse(body: bytes) -> Parsed:
     except FeedError:
         raise
     except (ValueError, LookupError) as exc:
-        raise FeedError(f"feed uses an unsupported text encoding ({exc})") from exc
+        raise FeedError(f"feed uses an unsupported text encoding ({short_error(exc)})") from exc
     if root.tag == "rss":
         found = (_rss_entry(item) for item in root.findall("channel/item"))
     elif root.tag == f"{_ATOM}feed":

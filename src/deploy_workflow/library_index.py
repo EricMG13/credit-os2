@@ -35,7 +35,7 @@ import stat
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, Overflow
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import quote
@@ -317,13 +317,13 @@ def method_difference(
     block: str,
     module: str,
     headings: MethodHeadings,
-    pathway: str | None = None,
-    phases: tuple[str, ...] = (),
+    pathway: str,
+    phases: tuple[str, ...],
 ) -> str:
     """Which method sections differ between what was sent and what is selected today (for
     ``pathway``, when it selects a method of its own for the module)."""
     sent = set(_HEADING.findall(block))
-    own = None if pathway is None else pathway_method(module, pathway, phases)
+    own = pathway_method(module, pathway, phases)
     current = headings(module) if own is None else own[1]
     changed = [name for name, heading in current if heading not in block]
     dropped = sorted(sent - {name for name, _ in current})
@@ -407,21 +407,29 @@ def call_records(folder: Path) -> list[dict[str, Any]]:
     for line in raw.decode("utf-8", errors="replace").splitlines():
         try:
             value = json.loads(line)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, RecursionError):
             value = {}
         calls.append(value if isinstance(value, dict) else {})
     return calls
 
 
 def execution_record(folder: Path) -> dict[str, Any]:
-    """Model, effort, spend and start time, as the run's own call records state them."""
+    """Model, effort, spend and start time, as the run's own call records state them; a charge
+    too large to add (decimal.Overflow) is an unknown charge and is left out of the spend."""
     calls = call_records(folder)
     try:
         loop = json_object(read_inside(folder, "live/loop.json"), "loop.json")
     except Refused:
         loop = {}
     settled = [decimal_text(call.get("settled_usd")) for call in calls]
-    known = [amount for amount in settled if amount is not None]
+    total, unknown = Decimal(0), 0
+    for amount in settled:
+        try:
+            total = total if amount is None else total + amount
+        except Overflow:
+            unknown += 1
+        else:
+            unknown += amount is None
     models = sorted(
         {
             f"{call.get('reported_model') or call.get('requested_model')}"
@@ -435,8 +443,8 @@ def execution_record(folder: Path) -> dict[str, Any]:
         "config": loop.get("config") if isinstance(loop.get("config"), str) else None,
         "models": models,
         "calls": len(calls),
-        "spend_usd": format(sum(known, Decimal(0)), "f") if calls else None,
-        "unknown_charges": len(settled) - len(known),
+        "spend_usd": format(total, "f") if calls else None,
+        "unknown_charges": unknown,
         "started_at": started[0] if started else None,
     }
 
@@ -595,6 +603,16 @@ def run_execution_mode(completion: Mapping[str, Any]) -> str | None:
     return execution if isinstance(execution, str) and execution in _EXECUTION_MODES else None
 
 
+def workflow_run(folder: Path) -> tuple[bytes, dict[str, Any], dict[str, Any]]:
+    """The folder's workflow.json bytes, its object and its run object, or ``Refused``."""
+    raw = read_inside(folder, "workflow.json")
+    workflow = json_object(raw, "workflow.json")
+    run = workflow.get("run")
+    if not isinstance(run, dict):
+        raise Refused("workflow.json names no run")
+    return raw, workflow, run
+
+
 def admit_run(
     folder: Path,
     page_dir: Path,
@@ -606,11 +624,7 @@ def admit_run(
     When ``deliveries`` is given, the verified delivery of an admitted run is kept in it."""
     if not os.path.lexists(folder / "workflow.json"):
         raise Refused("not a CP-OS launcher run (no workflow.json)")
-    workflow_raw = read_inside(folder, "workflow.json")
-    workflow = json_object(workflow_raw, "workflow.json")
-    run = workflow.get("run")
-    if not isinstance(run, dict):
-        raise Refused("workflow.json names no run")
+    workflow_raw, workflow, run = workflow_run(folder)
     identity = run_identity(run)
     completion = report_completion(folder)
     workflow_pin = completion.get("workflow_sha256")

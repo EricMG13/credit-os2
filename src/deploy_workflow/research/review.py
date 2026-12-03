@@ -22,13 +22,12 @@ from deploy_workflow.research.contracts import (
     EvidenceItem,
     ResearchBrief,
 )
-from deploy_workflow.research.peers import PeerPack, peer_issues
+from deploy_workflow.research.peers import IDENTIFIER_MAX, PeerPack, peer_issues
 
 AnswerState = Literal["answered", "partly", "not_found"]
 # OD11/L3: the owners/cpdr.py PROHIBITED list minus covenant, recovery and refinanc; nothing added.
 BANNED_WORDS: Final = ("recommend",)
 FIGURE_ISSUE: Final = "text must not contain a figure"
-IDENTIFIER_MAX: Final = 160  # `contracts.Identifier` max_length
 # The TDR.2 columns (tables.py `TDR2_COLUMNS`, compared with it by a test; tables imports this
 # module). A claim id sits in the fact ids `TDR.2.<claim_id>.<field>`; the longest field decides.
 _TDR2_FIELDS: Final = ("question_id", "claim", "evidence_id", "locator", "published", "family")
@@ -140,7 +139,7 @@ def _texts(answer: Answer) -> list[str]:
     return [text for text in found if text]
 
 
-def _language_issues(answer: Answer) -> list[ReviewIssue]:
+def language_issues(answer: Answer) -> list[ReviewIssue]:
     qid = answer.question_id
     texts = _texts(answer)
     issues = [
@@ -331,7 +330,7 @@ def research_issues(
         issues += _completeness_issues(answer)
         issues += _citation_issues(answer, held)
         issues += _independence_issues(answer, family_of)
-        issues += _language_issues(answer)
+        issues += language_issues(answer)
     claim_ids = [claim.claim_id for answer in submission.answers for claim in answer.claims]
     issues += [
         ReviewIssue(_owner_of(submission, claim_id), f"claim_id {claim_id} appears twice")

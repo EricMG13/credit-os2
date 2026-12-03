@@ -61,6 +61,7 @@ from deploy_vii.model._cells import (
     CONTEXT,
     DIFFERS,
     FOREIGN,
+    NO_ROW,
     RESIDUAL,
     SIGN_NORMALISED,
     beyond_rounding,
@@ -202,9 +203,7 @@ def _left_out(accounts: dict[str, Cell], excluded: frozenset[str]) -> bool:
     # Every add-back has a cell on every column (`account_frame`).
     cells = (accounts[f"addback:{addback}"] for addback in excluded)
     return any(
-        cell.reason not in {"NOT_SOURCED", "NOT_APPLICABLE"}
-        and (cell.value is None or cell.value > 0)
-        for cell in cells
+        cell.reason not in NO_ROW and (cell.value is None or cell.value > 0) for cell in cells
     )
 
 
@@ -225,7 +224,7 @@ def _income(get: _Get, accounts: dict[str, Cell], excluded: frozenset[str]) -> d
         for key, cell in accounts.items()
         if key.startswith("addback:")
         and (key.removeprefix("addback:") not in excluded or is_deduction(cell))
-        and cell.reason not in {"NOT_SOURCED", "NOT_APPLICABLE"}
+        and cell.reason not in NO_ROW
     ]
     adjusted = _stated(
         calc(((ebitda, 1), *addbacks)),
@@ -244,7 +243,7 @@ def _income(get: _Get, accounts: dict[str, Cell], excluded: frozenset[str]) -> d
 
 def _zero_if_absent(cell: Cell) -> Cell:
     """A financing line CP-1 has no row for counts as zero."""
-    return Cell(Decimal(0)) if cell.reason in {"NOT_SOURCED", "NOT_APPLICABLE"} else cell
+    return Cell(Decimal(0)) if cell.reason in NO_ROW else cell
 
 
 def _waterfall(get: _Get, adjusted: Cell) -> dict[str, Cell]:

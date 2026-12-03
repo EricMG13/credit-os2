@@ -296,20 +296,14 @@ def _prepare_request(
     sol = None
     if body["model"] == SOL_MODEL:
         pin_request(outgoing, max_input)
-        # Count all forwarded fields, including structured text schemas and tool definitions.
-        billable = outgoing
         maximum = StandardBilling(price, max_input, max_output).maximum()
         sol = StandardBilling(price, max_input, outgoing["max_output_tokens"])
     else:
-        billable = {
-            key: body[key]
-            for key in ("input", "instructions", "tools")
-            if body.get(key) is not None
-        }
         _, maximum = cost_snapshot(
             price, 0, 0, max_input_tokens=max_input, max_output_tokens=max_output
         )
-    if len(json.dumps(billable).encode()) + FRAMING_OVERHEAD_TOKENS > max_input:
+    # Count all forwarded fields (text schemas, tool definitions, metadata) on both branches.
+    if len(json.dumps(outgoing).encode()) + FRAMING_OVERHEAD_TOKENS > max_input:
         raise RequestRefused(403, "request context exceeds the approved data bound")
     return outgoing, RequestBilling(price, maximum, sol)
 
