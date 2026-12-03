@@ -166,9 +166,15 @@ HISTORY_GROUPS = {
 HISTORY_KEYS = frozenset(("id", "kind", "label", "prior", "reason", "start", "end", "values"))
 QUARTER_HEADER = re.compile(r"(\d{4}-\d{2}-\d{2})[–-](\d{4}-\d{2}-\d{2})", re.ASCII)
 FISCAL_HEADER = re.compile(r"FY\d{4}", re.ASCII)
-TABLE_NUMBER = re.compile(r"(\()?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(\))?", re.ASCII)
+TABLE_NUMBER = re.compile(r"(\()?([-\u2212])?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(\))?", re.ASCII)
 SEPARATOR_CELL = re.compile(r":?-+:?")
-CARRYING = re.compile(r"carrying\s+(\d[\d,]*(?:\.\d+)?)", re.ASCII)
+# A cell states a carrying figure when `carrying <digits>` appears (even a malformed one); only the
+# first such figure counts, and it is summed only when it is well formed to its end (atomic, so the
+# number cannot backtrack to a shorter one).
+CARRYING_STATED = re.compile(r"carrying\s+(\d[\d,]*(?:\.\d+)?)", re.ASCII)
+CARRYING = re.compile(
+    r"carrying\s+((?>(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?))(?![\d,.]*\d)", re.ASCII
+)
 REGISTER_DATE = re.compile(r"\b([A-Z][a-z]{2}) (\d{1,2}), (\d{4})\b", re.ASCII)
 
 
@@ -354,10 +360,14 @@ def source_cell(text: str, kind: str) -> Cell:
     if text == "\u2014":
         return unavailable_cell(PRINTED_DASH)
     found = TABLE_NUMBER.fullmatch(text) if len(text) <= 40 else None
-    if found is None or bool(found.group(1)) != bool(found.group(3)):
+    if (
+        found is None
+        or bool(found.group(1)) != bool(found.group(4))
+        or (found.group(1) and found.group(2))
+    ):
         return unavailable_cell("source cell is not a number")
-    digits = found.group(2).replace(",", "")
-    negative = found.group(1) and decimal.Decimal(digits) != 0
+    digits = found.group(3).replace(",", "")
+    negative = (found.group(1) or found.group(2)) and decimal.Decimal(digits) != 0
     return amount_cell(f"-{digits}" if negative else digits, kind)
 
 
@@ -433,8 +443,19 @@ def period_key(header: str) -> PeriodKey | None:
     return ("fy", header) if FISCAL_HEADER.fullmatch(header) else None
 
 
+def stated_carrying(row: list[str]) -> re.Match[str] | None:
+    """The first `carrying <n>` figure the row's value cell states, well formed or not."""
+    return CARRYING_STATED.search(row[1]) if len(row) > 1 and len(row[1]) <= 4000 else None
+
+
 def holds_carrying_value(row: list[str]) -> bool:
-    return len(row) > 1 and len(row[1]) <= 4000 and CARRYING.search(row[1]) is not None
+    return stated_carrying(row) is not None
+
+
+def carrying_amount(stated: re.Match[str] | None, cell: str) -> decimal.Decimal | None:
+    """The first stated figure as an amount, None when it is absent or malformed (no later read)."""
+    strict = CARRYING.match(cell, stated.start()) if stated is not None else None
+    return decimal.Decimal(strict.group(1).replace(",", "")) if strict is not None else None
 
 
 def markdown_table(lines: list[str], file: str) -> Table:
@@ -575,15 +596,16 @@ def secured_debt(tables: list[Table]) -> SecuredDebt | None:
         secured = kind is None and (
             low in required or (secured_notes.search(low) and not unsecured)
         )
-        carrying = CARRYING.search(row[1]) if len(row) > 1 and len(row[1]) <= 4000 else None
+        carrying = stated_carrying(row)
         if not secured:
             if carrying is not None and not unsecured and unclassified is None:
                 unclassified = label[:LABEL_LIMIT]
             continue
-        if carrying is None:
+        amount = carrying_amount(carrying, row[1]) if carrying is not None else None
+        if amount is None:
             incomplete = True
             continue
-        total += decimal.Decimal(carrying.group(1).replace(",", ""))
+        total += amount
         named.add(low)
     if debt["interrupted"] is not None:
         return (

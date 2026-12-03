@@ -8,6 +8,7 @@ final C1 -> C2 receipt. Paths are supplied by trusted setup, never by a message.
 import argparse
 import hashlib
 import json
+import math
 import re
 import sys
 import tempfile
@@ -1795,6 +1796,7 @@ class FinancialWorkflow:
             model_directory.exists()
             or model_directory.resolve() == directory.resolve()
             or directory.resolve() in model_directory.resolve().parents
+            or model_directory.resolve() in directory.resolve().parents
         ):
             raise WorkflowError("not_permitted")
         store = Execution.create(directory, pack)
@@ -2664,7 +2666,7 @@ def _request_of(line: str) -> dict[str, Any]:
     an over-length or unterminated line, or anything but a JSON object, is `bad_arguments`."""
     if len(line) > MAX_LINE or not line.endswith("\n"):
         raise WorkflowError("bad_arguments")
-    request = json.loads(line, parse_constant=_nonfinite_json)
+    request = json.loads(line, parse_constant=_nonfinite_json, parse_float=_finite_json_float)
     if type(request) is not dict:
         raise WorkflowError("bad_arguments")
     return request
@@ -2717,6 +2719,13 @@ def serve_json_lines(
 
 def _nonfinite_json(value: str) -> None:
     raise ValueError("Non-finite JSON number")
+
+
+def _finite_json_float(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):  # an exponent such as 1e999 overflows to infinity
+        raise ValueError("Non-finite JSON number")
+    return value
 
 
 def main() -> None:
