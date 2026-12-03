@@ -844,9 +844,9 @@ def comparison_files(run: Run, response: bytes, inputs: dict[str, str]) -> dict[
     """Publish the checked CP-8 answer; input hashes retain prior/current lineage."""
     response_sha = hashlib.sha256(response).hexdigest()
     from deploy_vii.report_view import _refs_by_fact, _slot
-    from deploy_workflow.model_handoff_delivery import _literal_tables
+    from deploy_workflow.model_handoff_delivery import literal_tables
 
-    source, facts, tables, _ = _literal_tables("CP-8", response, response_sha)
+    source, facts, tables, _ = literal_tables("CP-8", response, response_sha)
     titles: dict[str | None, str] = {
         "Bundle": "Selected prior and current publications",
         "Dimension": "Eight requested comparison dimensions",

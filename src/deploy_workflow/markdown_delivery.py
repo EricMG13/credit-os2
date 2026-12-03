@@ -71,6 +71,14 @@ from deploy_workflow.handoff_delivery import (
     table_row,
     with_receipt,
 )
+from deploy_workflow.model_handoff_delivery import (
+    TABLE_SEPARATOR,
+    build_model,
+    literal_tables,
+)
+from deploy_workflow.owners.cpos_cp1_check import ADJUSTED_TWIN
+from deploy_workflow.owners.cpos_cp1_statements import money_unit
+from deploy_workflow.owners.cpos_forecast import model_files
 
 CHART_TYPED = {
     "x": ("MULTIPLE", Decimal(1)),
@@ -292,10 +300,8 @@ def _literal_view(
     module_id: str, raw: bytes
 ) -> tuple[ModuleView, Source, dict[str, tuple[str, str]], dict[str, int]]:
     """`literal_module` plus the line of the heading that owns each table and prose entry."""
-    from deploy_workflow.model_handoff_delivery import _literal_tables
-
     digest = hashlib.sha256(raw).hexdigest()
-    source, facts, tables, _ = _literal_tables(module_id, raw, digest)
+    source, facts, tables, _ = literal_tables(module_id, raw, digest)
     raw_lines = physical_lines(raw.decode("utf-8"))
     lines = hide_comments(raw_lines, module_id)
     shown = hide_fenced(lines)  # A `#` line inside a fence is code, not a heading.
@@ -713,8 +719,6 @@ def _headed_route(
     """A CP-1 leverage or interest-cover route reads the adjusted names when its table is headed
     with them (an issuer that states only an adjusted EBITDA), so the strip is labelled with
     them; a table headed with neither set, or a mix, is left to the selector's own refusal."""
-    from deploy_workflow.owners.cpos_cp1_check import ADJUSTED_TWIN
-
     twin = tuple(ADJUSTED_TWIN.get(c, "") for c in route.value_columns)
     if route.kind != "chart" or route.module_id != "CP-1" or "" in twin:
         return route
@@ -729,8 +733,6 @@ def _headed_route(
 def _handoff_money(raw: bytes | None) -> str | None:
     """The money unit the handoff's statement tables state (`US$m`, `GBPm`); None when they state
     no single currency, so nothing is assumed."""
-    from deploy_workflow.owners.cpos_cp1_check import money_unit
-
     return None if raw is None else money_unit(raw.decode())
 
 
@@ -958,7 +960,6 @@ def _headings_with_content(raw: str, name: str) -> list[tuple[int, str, bool, bo
     current: tuple[int, str] | None = None
     fenced = False
     run: list[str] = []
-    from deploy_workflow.model_handoff_delivery import TABLE_SEPARATOR
 
     def separator(text: str) -> bool:
         row = table_row(text)
@@ -1082,8 +1083,6 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
             raise ValueError("Changed comparison pack: changes.json")
         files["changes.json"] = pack
     if request.model is not None:
-        from deploy_workflow.model_handoff_delivery import build_model
-
         if not {"CP-1", "CP-2"} <= set(request.handoffs) or "CP-MODEL" in request.handoffs:
             raise ValueError("markdown_model: annual CP-1 and current CP-2 handoffs required")
         inputs = model_inputs(request.model, request.handoffs)
@@ -1099,8 +1098,6 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
         files.update(publication.files)
         metadata["CP-MODEL"] = {t.table_id: (t.title, "table") for t in publication.module.tables}
     if request.forecast:
-        from deploy_workflow.owners.cpos_forecast import model_files
-
         if "CP-1" not in request.handoffs:
             raise ValueError("markdown_forecast: a CP-1 handoff is required")
         origin = "CP-2G" if "CP-2G" in request.handoffs else "CP-1"

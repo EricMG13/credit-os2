@@ -46,9 +46,9 @@ from deploy_vii.report_view import (
     build,
     pathways,
 )
+from deploy_workflow.handoff_contract import HEADINGS
 from deploy_workflow.handoff_delivery import (
     FENCE,
-    HEADINGS,
     SOURCE_NUMBER,
     DerivedRows,
     HandoffInput,
@@ -842,7 +842,7 @@ def _quarter_cells(
 TABLE_SEPARATOR = re.compile(r"\|[ :|\-]+\|")
 
 
-def _literal_tables(
+def literal_tables(
     key: str, raw: bytes, digest: str
 ) -> tuple[Source, list[Fact], list[ReportTable], list[Binding]]:
     raw_lines = physical_lines(raw.decode("utf-8"))
@@ -1175,7 +1175,7 @@ def _read_inputs(
         # anywhere. A name counts only as whole words.
         if not _names_run_issuer(key, text, run, aliases):
             raise ValueError(f"model_issuer: {key}")
-        source, raw_facts, raw_tables, raw_bindings = _literal_tables(key, raw, spec.sha256)
+        source, raw_facts, raw_tables, raw_bindings = literal_tables(key, raw, spec.sha256)
         sources.append(source)
         facts.extend(raw_facts)
         tables.extend(raw_tables)

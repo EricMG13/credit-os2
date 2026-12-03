@@ -38,8 +38,8 @@ from deploy_vii.registry import plan
 from deploy_workflow.changes import HISTORY_SCHEMA, MAX_HISTORY_RUNS, PACK_SCHEMAS, lead_module
 from deploy_workflow.changes_check import page_verdicts
 from deploy_workflow.changes_publication import evidence_problem
-from deploy_workflow.credit_os.source import strict_loads
-from deploy_workflow.credit_os.store import UnreadableFile, regular_chunks, workspace_store
+from deploy_workflow.credit_os.source import UnreadableFile, regular_chunks, strict_loads
+from deploy_workflow.credit_os.store import workspace_store
 from deploy_workflow.credit_os_catalogue import catalogue
 from deploy_workflow.credit_os_chips import chips
 from deploy_workflow.derived import reuse
