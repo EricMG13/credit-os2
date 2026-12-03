@@ -434,7 +434,7 @@ def _story(cards: _Cards, card: feedview.Card, threaded: Json) -> Json:
     """`threaded` holds the story's sharedBy, commentCount and threadRef (group_view); what the AI
     pass wrote for it is delivered only while the pass is on, and never on a filing or a market
     post."""
-    others = feedview.other_sources(cards.db, card.id, cards.read.reading)
+    others = cards.others.get(card.id, ())
     also: Json | None = None
     if others:
         also = {
@@ -504,6 +504,7 @@ class _Cards:
         self.read, self.ai_on = _Read(db, user, now, fmt), ai_on
         self.db, self.user, self.now = db, user, now
         self.found: dict[int, feedview.Card] = {}
+        self.others: dict[int, tuple[tuple[int, str], ...]] = {}
         self.ai: dict[int, ai_view.StoryAi] = {}
         self.issuers: dict[int, list[tuple[int, str]]] = {}
         self.issuer_check = False
@@ -517,6 +518,7 @@ class _Cards:
         if not missing or self.user is None:
             return
         self.found.update(feedview.cards(self.db, self.user.name, missing))
+        self.others.update(feedview.other_sources_many(self.db, missing, self.read.reading))
         if self.ai_on:
             self.ai.update(ai_view.load(self.db, missing))
         if self.read.fmt == 2:

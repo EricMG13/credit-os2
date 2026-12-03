@@ -44,7 +44,7 @@ class Card:
     published_at: str
     other_sources: int
     saved: bool
-    topics: tuple[str, ...]  # its topics' names, one per spelling: followed first (_topic_names)
+    topics: tuple[str, ...]  # its topics' names, one per spelling, followed first (_fold_topics)
     category: str | None = None  # the feed's own category term (a filing's form type)
     source_id: int = 0
 
@@ -198,17 +198,11 @@ def _search_match(query: str) -> str | None:
     return " ".join(fts_phrase(term) for term in terms) if terms else None
 
 
-def _topic_names(db: sqlite3.Connection, story_id: int, user_name: str) -> tuple[str, ...]:
-    """The names of the story's topics, one per spelling case-folded: the lowest topic id's
-    spelling for every viewer ("telecoms" over a later "TELECOMS"); those `user_name` follows
-    (any topic of that spelling) first, then the others, each by its first topic id."""
-    rows = db.execute(
-        "SELECT t.id, t.name, f.user_name IS NOT NULL AS followed FROM topic_stories ts"
-        " JOIN topics t ON t.id = ts.topic_id"
-        " LEFT JOIN topic_follows f ON f.topic_id = t.id AND f.user_name = ?"
-        " WHERE ts.story_id=? ORDER BY t.id",
-        (user_name, story_id),
-    ).fetchall()
+def _fold_topics(rows: list[sqlite3.Row]) -> tuple[str, ...]:
+    """The names of a story's topics, one per spelling case-folded: the lowest topic id's
+    spelling for every viewer ("telecoms" over a later "TELECOMS"); those the user follows
+    (any topic of that spelling) first, then the others, each by its first topic id. `rows` are
+    the story's topics by id, each with its `followed` flag."""
     held: dict[str, tuple[bool, int, str]] = {}
     for row in rows:
         key = str(row["name"]).casefold()
@@ -219,6 +213,25 @@ def _topic_names(db: sqlite3.Connection, story_id: int, user_name: str) -> tuple
             held[key] = (True, first[1], first[2])
     ordered = sorted(held.values(), key=lambda one: (not one[0], one[1]))
     return tuple(name for _, _, name in ordered)
+
+
+def _topic_names_many(
+    db: sqlite3.Connection, story_ids: list[int], user_name: str
+) -> dict[int, tuple[str, ...]]:
+    """`_fold_topics` of each story's topics, read in one query per chunk of ids."""
+    rows_of: dict[int, list[sqlite3.Row]] = {n: [] for n in story_ids}
+    for start in range(0, len(story_ids), _CHUNK):
+        part = story_ids[start : start + _CHUNK]
+        marks = ", ".join("?" * len(part))
+        for row in db.execute(
+            "SELECT ts.story_id, t.id, t.name, f.user_name IS NOT NULL AS followed"
+            " FROM topic_stories ts JOIN topics t ON t.id = ts.topic_id"
+            " LEFT JOIN topic_follows f ON f.topic_id = t.id AND f.user_name = ?"
+            f" WHERE ts.story_id IN ({marks}) ORDER BY t.id",
+            [user_name, *part],
+        ):
+            rows_of[int(row["story_id"])].append(row)
+    return {n: _fold_topics(rows) for n, rows in rows_of.items()}
 
 
 # A card's columns; the one parameter is the user whose saves are read.
@@ -234,7 +247,7 @@ _CARD_SELECT = (
 _CHUNK = 500  # ids per IN list, well under SQLite's variable limit
 
 
-def _card(db: sqlite3.Connection, row: sqlite3.Row, user_name: str) -> Card:
+def _card(row: sqlite3.Row, topics: tuple[str, ...]) -> Card:
     return Card(
         id=row["id"],
         title=row["title"],
@@ -245,7 +258,7 @@ def _card(db: sqlite3.Connection, row: sqlite3.Row, user_name: str) -> Card:
         published_at=row["published_at"],
         other_sources=row["other_sources"],
         saved=bool(row["saved"]),
-        topics=_topic_names(db, row["id"], user_name),
+        topics=topics,
         category=row["category"],
         source_id=int(row["source_id"]),
     )
@@ -289,7 +302,8 @@ def _read_page(db: sqlite3.Connection, user_name: str, view: str, filters: Filte
         _CARD_SELECT + where + " ORDER BY s.published_at DESC, s.id DESC LIMIT ?",
         [user_name, *params, PAGE + 1],
     ).fetchall()
-    cards = tuple(_card(db, row, user_name) for row in rows[:PAGE])
+    names = _topic_names_many(db, [int(row["id"]) for row in rows[:PAGE]], user_name)
+    cards = tuple(_card(row, names[int(row["id"])]) for row in rows[:PAGE])
     more = len(rows) > PAGE
     last = cards[-1] if more else None
     return Page(cards, f"{last.published_at}|{last.id}" if last else None, _newest(db))
@@ -500,26 +514,32 @@ def cards(db: sqlite3.Connection, user_name: str, ids: list[int]) -> dict[int, C
         rows = db.execute(
             _CARD_SELECT + " WHERE s.id IN (" + marks + ")", [user_name, *part]
         ).fetchall()
-        found.update((int(row["id"]), _card(db, row, user_name)) for row in rows)
+        names = _topic_names_many(db, [int(row["id"]) for row in rows], user_name)
+        found.update((int(row["id"]), _card(row, names[int(row["id"])])) for row in rows)
     return found
 
 
-def other_sources(
-    db: sqlite3.Connection, story_id: int, reading: Reading = EVERY
-) -> tuple[tuple[int, str], ...]:
-    """The other sources a story was folded from, as (id, name), in the order they were first
-    seen; only sources of the kinds `reading` delivers (format 1 names no filing or market
-    source)."""
+def other_sources_many(
+    db: sqlite3.Connection, story_ids: list[int], reading: Reading = EVERY
+) -> dict[int, tuple[tuple[int, str], ...]]:
+    """The other sources each story (of `story_ids`) was folded from, as (id, name), in the order
+    they were first seen; only sources of the kinds `reading` delivers (format 1 names no filing
+    or market source). A story with none is absent. One query per chunk of ids."""
     kept = kind_condition(reading.kinds, "d.duplicate_source_id")
-    rows = db.execute(
-        "SELECT src.id, src.name FROM story_duplicates d"
-        " JOIN sources src ON src.id = d.duplicate_source_id"
-        f" WHERE d.story_id = ?{'' if kept is None else ' AND ' + kept}"
-        " GROUP BY d.duplicate_source_id"
-        " ORDER BY MIN(d.seen_at), d.duplicate_source_id",
-        (story_id,),
-    ).fetchall()
-    return tuple((int(row["id"]), str(row["name"])) for row in rows)
+    found: dict[int, list[tuple[int, str]]] = {}
+    for start in range(0, len(story_ids), _CHUNK):
+        part = story_ids[start : start + _CHUNK]
+        marks = ", ".join("?" * len(part))
+        for row in db.execute(
+            "SELECT d.story_id, src.id, src.name FROM story_duplicates d"
+            " JOIN sources src ON src.id = d.duplicate_source_id"
+            f" WHERE d.story_id IN ({marks}){'' if kept is None else ' AND ' + kept}"
+            " GROUP BY d.story_id, d.duplicate_source_id"
+            " ORDER BY d.story_id, MIN(d.seen_at), d.duplicate_source_id",
+            part,
+        ):
+            found.setdefault(int(row["story_id"]), []).append((int(row["id"]), str(row["name"])))
+    return {n: tuple(rows) for n, rows in found.items()}
 
 
 def new_count(
