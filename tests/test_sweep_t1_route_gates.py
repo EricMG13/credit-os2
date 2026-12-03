@@ -3,8 +3,9 @@
 Oracle: docs/superpowers/specs/2026-11-27-dev-coordinator.md, "Measuring and changing model
 routes": three or more affected tasks of ten trigger investigation; six withheld replay tasks;
 advance with at least two fewer affected tasks of six, no challenger-only High, under identical
-per-task time ceilings. Owner override records its verified assumptions in `reason` (spec
-"Authority" section, line 133), so a blank reason is refused.
+per-task time ceilings. The blank-reason refusal is code-only: owner_route guard message
+(tools/dev_route.py) and the required --reason CLI flag; no spec sentence names a reason for
+the override.
 """
 
 import json
