@@ -724,11 +724,45 @@ def settle_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     emit({"ok": True, "attempt": args.id, "actual": args.actual})
 
 
+def record_overrun(
+    db: sqlite3.Connection, run: str, attempt: str, request_id: str, reported: int
+) -> None:
+    """Keep a provider-reported cost above a request's max_cost; the request stays unaccounted.
+
+    The figure lives in an event, not in ``metered_requests.actual``, so every reader of
+    ``actual IS NULL`` still sees an open hold that cannot be released or settled; only
+    ``charge-held`` reads it, and books the larger of max_cost and this figure.
+    """
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        event(
+            db,
+            run,
+            f"overrun:{attempt}:{request_id}",
+            "overrun",
+            {"request_id": request_id, "reported": reported},
+        )
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+
+
+def reported_overrun(db: sqlite3.Connection, run: str, attempt: str, row: sqlite3.Row) -> int:
+    found = db.execute(
+        "SELECT result FROM events WHERE run=? AND kind='overrun' AND id=?",
+        (run, f"overrun:{attempt}:{row['request_id']}"),
+    ).fetchone()
+    return int(json.loads(found["result"])["reported"]) if found else 0
+
+
 def charge_held(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     """Owner exit for unknown usage: charge each unaccounted request its full hold.
 
-    A failed or usage-less provider call may still have been billed, so the worst case
-    (max_cost) is booked and never lowered later. The attempt stays active; the owner then
+    A failed or usage-less provider call may still have been billed, so the worst case is
+    booked and never lowered later: the larger of max_cost and any provider-reported cost
+    kept by an overrun. Each charge gets its own event, so the owner can charge again when
+    a later request is left unaccounted. The attempt stays active; the owner then
     runs ``settle`` with an actual at or above the accounted spend to free the worker slot.
     """
     reason = str(args.reason).strip()
@@ -741,24 +775,39 @@ def charge_held(db: sqlite3.Connection, args: argparse.Namespace) -> None:
         ).fetchone()
         if state is None or state["state"] != "active":
             raise ValueError("unknown or not active attempt")
-        rows = db.execute(
+        open_rows = db.execute(
             """SELECT request_id, max_cost FROM metered_requests
                WHERE run=? AND attempt=? AND accounted_for=0 ORDER BY request_id""",
             (args.run, args.id),
         ).fetchall()
-        if not rows:
+        if not open_rows:
             raise ValueError("attempt has no unaccounted metered request")
-        db.execute(
-            """UPDATE metered_requests SET actual=max_cost, accounted_for=1
-               WHERE run=? AND attempt=? AND accounted_for=0""",
-            (args.run, args.id),
-        )
-        requests = [{"request_id": r["request_id"], "charged": int(r["max_cost"])} for r in rows]
-        total = sum(int(r["max_cost"]) for r in rows)
+        rows = [
+            {
+                "request_id": r["request_id"],
+                "charge": max(int(r["max_cost"]), reported_overrun(db, args.run, args.id, r)),
+            }
+            for r in open_rows
+        ]
+        for row in rows:
+            db.execute(
+                """UPDATE metered_requests SET actual=?, accounted_for=1
+                   WHERE run=? AND attempt=? AND request_id=? AND accounted_for=0""",
+                (row["charge"], args.run, args.id, row["request_id"]),
+            )
+        requests = [{"request_id": r["request_id"], "charged": int(r["charge"])} for r in rows]
+        total = sum(int(r["charge"]) for r in rows)
+        # The first charge of an attempt keeps the plain id; later ones add the first request
+        # they cover, which no other charge can share (a request is charged once).
+        charge_id = f"charge-held:{args.id}"
+        if db.execute(
+            "SELECT 1 FROM events WHERE run=? AND id=?", (args.run, charge_id)
+        ).fetchone():
+            charge_id += f":{rows[0]['request_id']}"
         event(
             db,
             args.run,
-            f"charge-held:{args.id}",
+            charge_id,
             "charge-held",
             {"attempt": args.id, "requests": requests, "total": total, "reason": reason},
         )

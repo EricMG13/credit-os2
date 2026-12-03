@@ -29,8 +29,14 @@ from typing import Any
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools.dev_ledger import connect, project_database
-from tools.dev_meter import Price, cost_snapshot, load_metered_policy, reserve, settle_request
+from tools.dev_ledger import connect, project_database, record_overrun
+from tools.dev_meter import (
+    Price,
+    cost_snapshot,
+    load_metered_policy,
+    reserve,
+    settle_request,
+)
 from tools.dev_meter_sol import MODEL as SOL_MODEL
 from tools.dev_meter_sol import StandardBilling, pin_request
 
@@ -393,6 +399,9 @@ def _settle_completion(
     actual = billing.actual(response)
     if actual is None or actual > billing.maximum:
         _LOG.warning("Metered completion not settled; reservation retained for %s", request_id)
+        if actual is not None:
+            with connect(cfg.db) as db:
+                record_overrun(db, cfg.run, cfg.attempt, request_id, actual)
         return 200, data
     with connect(cfg.db) as db:
         settle_request(db, cfg.run, cfg.attempt, request_id, actual)
