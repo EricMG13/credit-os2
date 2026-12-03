@@ -128,6 +128,66 @@ No baseline reds; nothing registered from the baseline. Note: the section tests 
   - P05-R03 agent=mx-feature fix-rounds=1 gates-first-pass=y
   - P05-R04 agent=mx-feature fix-rounds=1 gates-first-pass=n
 
+### Refactoring follow-up under the 1,200-line ruling (owner, 2026-12-03)
+
+The coordinator relayed an owner ruling: the per-kind cap is now 1,200 changed lines. Under it, the rows the old cap held
+back were fixed. No new FIND round ran in the stopped kind.
+
+- **P05-R01 (Low), dead members.**
+  - **First attempt (4357a69eb).** It removed all five members: outputs byte-identical, mx-precise accepted. The
+    refactoring REGRESS then showed that frozen register reproducers read three of them:
+    - `RUN/probes/q2-test-cp3c-compose.probe` (the P05-Q18 test-strength evidence) reads `Refinancing.base_resources` and
+      `.total_principal`. It went from exit 0 to exit 1 with AttributeError.
+    - `RUN/probes/q3-host-cp4c-multiple-zero.probe` (P05-Q29) reads `RestructuringResult.enterprise_values`.
+
+    The dead-code search had covered src, tests, tools, proof and web/src, but not the RUN probes. The commit was reverted
+    (7768a2bf5).
+  - **Narrowed redo (963bfa346, mx-scaffold).** It removes only cp3d `_Composer.terms_refs` and the dead cp3d `_normalised`
+    re-export, and corrects one cp4c comment. The cp3c and cp4c members stay, because register evidence reads them.
+  - **Review.** mx-precise accepted it. cp3d outputs are byte-identical (sha ffba44e4…), all 48 probes give the same exit
+    codes at the parent and the fix, and the new test fails on the parent and passes on the fix.
+  - **Probe defect.** `r1-dead-dead-code.probe` checks for readers, not definitions, so it exits 1 after any correct
+    removal. It is frozen and was not edited.
+- **P05-R02 (Low), cp4c composer split, redone.**
+  - Pin 22149ce5d is 201 lines; the reverted pin was 1,144. Fix 3e06bbc30 re-applies the reverted split.
+  - Byte identity: cells sha is equal at the pin and the fix.
+  - mx-precise accepted it: 1,854 differential cases byte-identical.
+  - mx-adversary accepted it on the money path: 1,026 cases, including forced fulcrum-disagreement, missing-share and
+    conservation raises. It raised two Low findings:
+    - An empty valuation list no longer raises IndexError. The schema enforces `min_length=3`, so this is only reachable
+      with `model_copy`.
+    - The structure test ignores ruff's return code.
+- **After-measurements on 963bfa346:**
+  - ruff gate on the owned files: 40 findings (29 E501, 11 PLR0913). No PLR0911, PLR0912 or PLR0915 remains; there were 5
+    at KIND_START.
+  - jscpd unchanged: 6 clones, 0.63%.
+  - imports: 0 findings.
+  - Kind diff from KIND_START: 1,060 lines (cap 1,200).
+- **REGRESS on 963bfa346 (no agent active):**
+
+  | Check | Exit | Result |
+  |---|---|---|
+  | `tests/test_cpos_launch.py` | 0 | 1140 passed, 1 skipped, 218.8 s |
+  | Other section files + `tests/test_sweep_p05_*.py` + `tests/test_method_scripts_cp3d.py` | 0 | 271 passed |
+  | `--checks code --base BASE` | 0 | 0 findings in 12 files |
+  | `--checks imports` | 0 | 0 findings |
+  | `--checks security` | 0 | 0 findings |
+  | `tests/test_repo_rules.py` | 0 | 33 passed |
+  | All 48 probes | — | see `regress-probes-refactoring.txt` |
+
+  Probe results: every quality probe has the same exit code as at the quality REGRESS; `r2-cx-*` exit 0; `r1-dead`
+  exits 1 (probe defect); `r1-dup` and `r2-bound` exit 1 (invalid candidates).
+- **Kind stop state, restated: Blocked (PR size).**
+  - The kind stopped on the 800-line rule before any CONFIRM round.
+  - Under the 1,200-line ruling, every registered row is now final: R01 fixed (narrowed), R02, R03 and R04 fixed.
+  - No CONFIRM round has run, so the kind is not Clean.
+  - No High or Medium is open.
+- **Ledger lines (refactoring, final):**
+  - P05-R01 agent=mx-scaffold fix-rounds=2 gates-first-pass=y (first attempt mx-feature 4357a69eb, reverted)
+  - P05-R02 agent=mx-feature fix-rounds=2 gates-first-pass=y (first attempt reverted for size)
+  - P05-R03 agent=mx-feature fix-rounds=1 gates-first-pass=y
+  - P05-R04 agent=mx-feature fix-rounds=1 gates-first-pass=n
+
 ## Optimization
 
 - KIND_START e6a3ce768 (final refactored tree; earlier baselines void). Row budget: 4 rows left under the 40 cap.
