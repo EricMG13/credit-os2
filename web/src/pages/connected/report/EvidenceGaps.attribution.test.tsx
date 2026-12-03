@@ -1,5 +1,5 @@
 // R4 review probe: Evidence > Module limitations attributes each limitation to the handoff that
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { OutputEntry, PublishedRun, Snapshot } from "../publishedReport";
 import type { ReportView } from "../reportView";
@@ -43,7 +43,8 @@ it("each limitation links to the handoff that wrote it", () => {
       snapshot={{ chips: {} } as unknown as Snapshot}
     />,
   );
-  const tile = [...document.querySelectorAll("section")].filter((s) => s.querySelector("h4"));
+  const region = screen.getByRole("region", { name: "Module limitations" });
+  const tile = [...region.querySelectorAll("section")].filter((s) => s.querySelector("h4"));
   const groups = tile.map((s) => ({
     h4: s.querySelector("h4")?.textContent,
     items: [...s.querySelectorAll("li")].map((li) => ({
