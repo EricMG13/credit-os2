@@ -1486,7 +1486,7 @@ def test_agreeing_net_debt_units_add_no_inputs_rows_and_the_unit_is_the_models(
 @pytest.mark.parametrize(
     ("name", "heading", "line"),
     [
-        ("interim", "Liquidity", "Cash and undrawn revolver, LTM FY2025"),
+        ("interim", "Liquidity", "Liquidity (cash and undrawn revolver), LTM FY2025"),
         ("full", "Liquidity", "Cash only, FY2025"),
     ],
 )

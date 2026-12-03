@@ -1402,7 +1402,7 @@ class _Builder:
         period = self.model.tile_period
         found = None if period is None else self.model.target("Balance sheet", "Liquidity", period)
         shown = "Liquidity" if found is not None and found[1] else "Cash"
-        label = "Cash and undrawn revolver" if shown == "Liquidity" else "Cash only"
+        label = "Liquidity (cash and undrawn revolver)" if shown == "Liquidity" else "Cash only"
         return [
             *self._tile_mirror("Net leverage", "Credit metrics", "Net leverage", "{p}"),
             *self._tile_mirror("Interest cover", "Credit metrics", "Interest cover", "{p}"),
