@@ -23,7 +23,7 @@ from deploy_vii.financial_contracts import (
     FinancialReview,
     Observation,
 )
-from deploy_vii.financial_validation import records, validated_book
+from deploy_vii.financial_validation import find_book, records, validated_book
 from deploy_vii.model._cells import CONVERTED
 from deploy_vii.model.frame import SourceRef
 from deploy_vii.model.history import BALANCE_METRICS, OUTFLOW_METRICS, SPARSE_ACCOUNTS
@@ -351,7 +351,7 @@ def source_citations(review: FinancialReview, refs: tuple[SourceRef, ...]) -> tu
             )
         elif ref.source_locator.startswith("facility-issuance:"):
             book_id = ref.source_locator.removeprefix("facility-issuance:")
-            book = next(book for book in review.books if book.book_id == book_id)
+            _, book = find_book(review, book_id)
             matching = [
                 row for row in book.facilities if row.facility_id == ref.source_id and row.issued_on
             ]
