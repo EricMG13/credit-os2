@@ -345,7 +345,8 @@ def test_computed_ratios_show_as_percent_multiple_and_days_with_the_values_uncha
     """RC40 (owner D71): display only. A computed percent quantity reads `0.0%;(0.0%)`, a multiple
     `0.00"x";(0.00"x")`, a day count `0;(0)`, on the Model and on the Snapshot mirror of it. The
     stored value is not rescaled: interim Gross profit margin Q1 2024 stays a fraction below 1. A
-    written figure keeps its written format (`Total leverage` and `Interest cover` `0.00;(0.00)`)."""
+    written figure keeps its written format (`Total leverage` and `Interest cover`
+    `0.00;(0.00)`)."""
     checked = 0
     for name, book in model_cases(tmp_path):
         ruled = {}
