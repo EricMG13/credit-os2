@@ -252,13 +252,17 @@ function GapLedger({
   );
 }
 
-function ModuleLimitations({ run, entries, module }: GapProps) {
+function ModuleLimitations({ run, entries, module, view }: GapProps) {
   // The reader's `limitation` rows, and nothing read from a Limitations section here (§1.9.9).
-  // Each handoff's own Limitations passage counts, selected or not, blocked or not.
-  const rows = readGaps(entries, {
-    module,
-    ownLimitations: { pathway: run.pathway },
-  }).filter((row) => row.kind === "limitation" && row.entry !== null);
+  // With the run's view, the rows are the run's, the ones Overview's "N limitations" counts
+  // (selected handoffs, blocked modules skipped, CP-8 dropped). The app always gives the view;
+  // without one (callers that give no run selection) each entry's own passage is read instead.
+  const rows = readGaps(
+    entries,
+    view
+      ? { module, limitations: { view, run } }
+      : { module, ownLimitations: { pathway: run.pathway } },
+  ).filter((row) => row.kind === "limitation" && row.entry !== null);
   // One group per handoff: each limitation is drawn under, named by and linked to the one that wrote it.
   const handoffs = [...new Set(rows.map((row) => row.entry))];
   if (!rows.length) return null; // §1.9.6: nothing collected, nothing drawn
@@ -390,7 +394,12 @@ export function EvidenceGaps({ run, entries, module, snapshot, view }: GapProps)
         )}
         <GapLedger run={run} items={ordered(shown)} unfilled={filter ? [] : unfilled} />
       </Tile>
-      <ModuleLimitations run={run} entries={entries} module={filter?.module ?? module} />
+      <ModuleLimitations
+        run={run}
+        entries={entries}
+        module={filter?.module ?? module}
+        view={view}
+      />
       <UndrawnFigures run={run} entries={entries} module={filter?.module ?? module} />
     </>
   );

@@ -55,8 +55,11 @@ it("each limitation links to the handoff that wrote it", () => {
   const listed = groups.flatMap((g) => g.items);
   const thin = listed.find((i) => i.text?.includes("Peer set is thin"));
   // answer key (R7b F1): What's missing lists the run's rows, so the saved output's limitation is
-  // not listed; every listed row links to the handoff that wrote it (the first of two equal ones)
+  // not listed; every listed row links to the handoff that wrote it (CP-1's and CP-3's selected ones)
   expect(thin).toBeUndefined();
-  expect(listed).toHaveLength(1);
-  expect(listed[0]?.href).toMatch(/cp1-used/);
+  expect(listed).toHaveLength(2);
+  expect(listed.map((i) => /evidence\/(cp1-used|cp3)~/.exec(i.href ?? "")?.[1]).sort()).toEqual([
+    "cp1-used",
+    "cp3",
+  ]);
 });
