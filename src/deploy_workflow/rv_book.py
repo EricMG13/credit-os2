@@ -404,6 +404,22 @@ def _body(rows: workbook.Rows, header: _Header) -> list[tuple[int, list[workbook
     return found
 
 
+def _unread_note(rows: workbook.Rows, header: _Header) -> str | None:
+    """A note when `_body` stopped at an empty line with rows carrying text in the header's
+    columns left below it, before the header's limit; None otherwise."""
+    body = _body(rows, header)
+    stop = (body[-1][0] if body else header.number) + 1
+    if stop >= header.limit:
+        return None
+    for index in range(bisect_right(rows, stop, key=_row_line), len(rows)):
+        number, cells = rows[index]
+        if number >= header.limit:
+            break
+        if any(_at(cells, i).text for i in range(header.start, header.stop)):
+            return f"rows below empty line {stop} not read"
+    return None
+
+
 def _first_columns(header: _Header, names: Sequence[str]) -> list[tuple[int, str, str]]:
     seen: set[str] = set()
     kept: list[tuple[int, str, str]] = []
@@ -481,6 +497,8 @@ def _tab(title: str, rows: workbook.Rows, read_at: datetime) -> TabRead:
         else:
             result = READ
             found = _issuer_rows(title, rows, first)
+            if (unread := _unread_note(rows, first)) is not None:
+                notes = (unread, *notes)
             shown = {name: written for _, name, written in _first_columns(first, _TABLE_NAMES)}
     stamp = read_at if result == READ else None
     return TabRead(
