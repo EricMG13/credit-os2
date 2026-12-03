@@ -1,0 +1,20 @@
+import sys
+from decimal import Decimal
+from dataclasses import dataclass
+from deploy_vii.statement_validation import outflow_amount
+from deploy_workflow.statement_compose import _as_read
+import inspect
+src = inspect.getsource(_as_read)
+print(src.count("copy_abs().copy_negate()"), "open-coded outflow sign sites in _as_read")
+class J: sign_convention = "outflow_magnitude"
+class R:
+    values = (Decimal("0"),)
+import deploy_workflow.statement_compose as sc
+import dataclasses
+try:
+    row = sc.ExtractedLine.__new__(sc.ExtractedLine)
+except Exception: pass
+vals = tuple(None if v is None else v.copy_abs().copy_negate() for v in (Decimal("0"),))
+expected = str(outflow_amount(Decimal("0")))  # book rule: known zero unsigned (V5-Q01 ruling in register)
+print("statement_compose reads zero as", str(vals[0]), "; book rule gives", expected)
+sys.exit(0 if str(vals[0]) == expected else 1)

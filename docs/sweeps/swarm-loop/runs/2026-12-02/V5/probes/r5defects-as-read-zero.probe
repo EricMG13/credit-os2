@@ -1,0 +1,15 @@
+import sys
+from decimal import Decimal
+from deploy_vii.statement_extract import ExtractedLine
+from deploy_vii.statement_validation import outflow_amount
+from deploy_workflow.statement_compose import RowJudgment, _as_read
+import dataclasses
+fields = {f.name: f for f in dataclasses.fields(ExtractedLine)}
+kw = {}
+for n, f in fields.items():
+    kw[n] = {"locator": "p1", "line_no": 1, "label": "Cost of sales", "raw_values": ("0",), "values": (Decimal("0"),)}.get(n, () if f.default is dataclasses.MISSING else f.default)
+row = ExtractedLine(**kw)
+out = _as_read(RowJudgment("l", "cogs", "detail", "outflow_magnitude"), row).values[0]
+want = outflow_amount(Decimal("0"))  # code-only: V5-R04 rule, a known zero outflow stays unsigned
+print("statement_compose._as_read:", repr(out), "| outflow_amount:", repr(want), "| expected unsigned zero")
+sys.exit(1 if out.is_signed() else 0)
