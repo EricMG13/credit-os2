@@ -233,6 +233,8 @@ def comment_opener(line: str) -> int | None:
     """Index of the `<!--` that is still open at the end of `line`, else None: the first `<!--`
     after the last `-->`, anywhere in the line (a later nested one is inside the comment). Inline
     code spans are blanked first, as Markdown reads `<!--` inside them literally."""
+    if "<!--" not in line:
+        return None
     plain_text = re.sub(r"(`+).+?\1", lambda m: "x" * len(m[0]), line)
     closed = plain_text.rfind("-->")
     opener = plain_text.find("<!--", 0 if closed < 0 else closed + 3)
