@@ -983,8 +983,34 @@ def _business(run: _Run, mk: _Maker) -> list[SnapshotCell]:
     return [mk.copied(table.at(row.line), "Description", "Value", text)]
 
 
+def _shareholders(run: _Run, mk: _Maker) -> list[SnapshotCell]:
+    """The ownership register as one cell of lines, `Owner / class: Economic interest` per row in
+    the handoff's order (CS-R10); the cell is traced to the first row's line."""
+    table = run.register("CP-1A", "ownership_register")
+    # every column the table is read by must exist (a missing one is the block's gap), as before
+    owner, interest, *_ = (
+        table.index(name)
+        for name in ("Owner / class", "Economic interest", "Control", "Credit relevance")
+    )
+    held = [
+        (
+            row,
+            f"{row.cells[owner]}: {row.cells[interest]}"
+            if row.cells[interest].strip()
+            else row.cells[owner],
+        )
+        for row in table.rows
+        if row.cells[owner].strip()
+    ]
+    if not held:
+        return [mk.gap("Shareholders", "Value", NOT_IN_HANDOFF)]
+    return [
+        mk.copied(table.at(held[0][0].line), "Shareholders", "Value", "\n".join(t for _, t in held))
+    ]
+
+
 def _header(run: _Run, mk: _Maker) -> list[SnapshotCell]:
-    """Issuer, sector and country from CP-1A; when CP-1A does not give one, the run record's issuer
+    """Company, sector and country from CP-1A; when CP-1A does not give one, the run record's issuer
     name or the context's sector and country (entered at run start), else a gap."""
     company: tuple[_Table, _Row] | None = None
     try:
@@ -1003,12 +1029,14 @@ def _header(run: _Run, mk: _Maker) -> list[SnapshotCell]:
     for label, entered in fallback.items():
         at = _optional(company[0], label) if company else None
         text = company[1].cells[at] if company and at is not None else ""
+        shown = "Company" if label == "Issuer" else label  # CS-R10: the handoff's column is Issuer
         if company and text.strip():
-            cells.append(mk.copied(company[0].at(company[1].line), label, "Value", text))
+            cells.append(mk.copied(company[0].at(company[1].line), shown, "Value", text))
         elif entered.strip():
-            cells.append(mk.entered(label, "Value", entered))
+            cells.append(mk.entered(shown, "Value", entered))
         else:
-            cells.append(mk.gap(label, "Value", NOT_IN_HANDOFF))
+            cells.append(mk.gap(shown, "Value", NOT_IN_HANDOFF))
+    cells.append(mk.analyst("Issuer FIGI", "Value"))
     cells.append(mk.entered("Run date", "Value", run.run.as_of))
     cells.append(mk.entered("Pathway", "Value", pathway_title(run.run.pathway)))
     cells.append(mk.computed("Run kind", "Value", run_kind(run.run.execution)))
@@ -1025,45 +1053,84 @@ def _analyst(rows: Sequence[tuple[str, str]]) -> Builder:
 # --- The context's blocks -------------------------------------------------------------------------
 
 
+_AGENCIES = ("Moody's", "S&P", "Fitch")
+
+
 def _ratings(run: _Run, mk: _Maker) -> list[SnapshotCell]:
-    """Issuer-scope ratings as entered at run start; none entered gives blank analyst cells."""
+    """Issuer-scope ratings as entered at run start, one `Rating and outlook` cell per agency (the
+    rating and the outlook as entered, joined by a space) and its `As of`; an agency of the three
+    not entered is one analyst cell (CS-R15)."""
     context = run.run.context
     if isinstance(context, ContextGap):
         raise _Said(CONTEXT_UNREAD, context.reason)
     issuer = [r for r in (context.ratings if context else ()) if r.scope == "issuer"]
-    if not issuer:
-        return [
-            mk.analyst(agency, column)
-            for agency in ("Moody's", "S&P", "Fitch")
-            for column in ("Rating", "Outlook", "As of")
-        ]
-    return [
+    cells = [
         mk.entered(r.agency, column, text)
         for r in issuer
-        for column, text in (("Rating", r.rating), ("Outlook", r.outlook), ("As of", r.as_of))
+        for column, text in (
+            ("Rating and outlook", " ".join(w for w in (r.rating, r.outlook) if w.strip())),
+            ("As of", r.as_of),
+        )
     ]
+    entered = {r.agency for r in issuer}
+    cells += [
+        mk.analyst(agency, "Rating and outlook") for agency in _AGENCIES if agency not in entered
+    ]
+    return cells
+
+
+_TALK_PAIRS = (
+    (
+        ("Talk spread low (bps)", "talk_spread_bps_low"),
+        ("Talk spread high (bps)", "talk_spread_bps_high"),
+    ),
+    (("Talk OID low", "talk_oid_low"), ("Talk OID high", "talk_oid_high")),
+)
+_NEW_ISSUE_ANALYST = (
+    "Borrower",
+    "FIGI",
+    "Debt type",
+    "Expected ratings",
+    "Covenant score",
+    "Commit date",
+)
 
 
 def _new_issue(run: _Run, mk: _Maker) -> list[SnapshotCell]:
-    """The deal terms the analyst entered at run start; hidden when there are none."""
+    """The deal terms the analyst entered at run start; hidden when there are none. The tranche
+    size is drawn with its currency code; the talk range is four entered cells (spread and OID, low
+    and high), none joined (the writer draws each range); a term with no talk gives analyst cells
+    for them (CS-R10)."""
     terms = run.need_context().deal_terms
     cells = []
     for term in terms:
         row = term.instrument or term.facility_id
+        size = (
+            f"{term.currency} {term.size_m}"
+            if term.currency.strip() and term.size_m.strip()
+            else ""
+        )
         fields = (
             ("Instrument", term.instrument),
-            ("Currency", term.currency),
-            ("Size (m)", term.size_m),
+            ("Tranche size, m", size),
             ("Maturity", term.maturity),
             ("Use of proceeds", term.use_of_proceeds),
-            ("Talk spread low (bps)", term.talk_spread_bps_low),
-            ("Talk spread high (bps)", term.talk_spread_bps_high),
         )
         for column, text in fields:
             if text.strip():
                 cells.append(mk.entered(row, column, text))
             else:
                 cells.append(mk.gap(row, column, "not entered at run start"))
+        for pair in _TALK_PAIRS:
+            talk = [(column, getattr(term, name)) for column, name in pair]
+            for column, text in talk:
+                if text.strip():
+                    cells.append(mk.entered(row, column, text))
+                elif any(held.strip() for _, held in talk):
+                    cells.append(mk.gap(row, column, "not entered at run start"))
+                else:
+                    cells.append(mk.analyst(row, column))
+        cells += [mk.analyst(row, column) for column in _NEW_ISSUE_ANALYST]
     return cells
 
 
@@ -1145,17 +1212,17 @@ def _instrument_labels(table: _Table, index: int) -> list[str]:
     return labels
 
 
-def _instruments(run: _Run, mk: _Maker) -> list[SnapshotCell]:
-    """The T4.18 instruments, each with its FIGI and Bloomberg ID. An instrument is joined to a
-    sheet row only when their maturities are the same date, that date is on exactly one of the
-    issuer's sheet rows and exactly one instrument, both are loans, and the sheet row has an
+_Join = tuple[MarketSheet, MarketRow] | None
+
+
+def _joined_rows(run: _Run, table: _Table, labels: Sequence[str]) -> list[tuple[str, _Join]]:
+    """Each T4.18 instrument's label and the sheet row it is joined to, or None. An instrument is
+    joined to a sheet row only when their maturities are the same date, that date is on exactly one
+    of the issuer's sheet rows and exactly one instrument, both are loans, and the sheet row has an
     identifier; otherwise the two cells are the analyst's. No join is made while any loan row on
     either side has a stated unreadable maturity (ruling T5-i). An unreadable non-loan maturity
     does not prevent a join. Only the explicit Asset type supplies the instrument class."""
-    table = run.register("CP-1", "T4.18")
     instrument_at = table.index("Instrument")
-    labels = _instrument_labels(table, instrument_at)
-    cells = _copy_register_cells(table, mk, ("Instrument",), labels)
     type_columns = asset_type_columns(table.headers)
     date_columns = [
         at for at, header in enumerate(table.headers) if _fold(hd.plain(header)) == "maturity"
@@ -1175,10 +1242,22 @@ def _instruments(run: _Run, mk: _Maker) -> list[SnapshotCell]:
         kind == "loan" and _unreadable(text, day)
         for kind, text, day in zip(kinds, texts, days, strict=True)
     ) or any(row.unreadable and _rv_loan(row) for _, row in matched)
+    joins: list[tuple[str, _Join]] = []
     for label, day, kind in zip(labels, days, kinds, strict=True):
         same = [(s, r) for s, r in matched if day is not None and r.maturity == day]
         one = not unread and kind == "loan" and len(same) == 1 and days.count(day) == 1
-        joined = same[0] if one and _rv_loan(same[0][1]) and _present(same[0][1]) else None
+        found = same[0] if one and _rv_loan(same[0][1]) and _present(same[0][1]) else None
+        joins.append((label, found))
+    return joins
+
+
+def _instruments(run: _Run, mk: _Maker) -> list[SnapshotCell]:
+    """The T4.18 instruments, each with its FIGI and Bloomberg ID, joined to the RV worksheet by
+    `_joined_rows`."""
+    table = run.register("CP-1", "T4.18")
+    labels = _instrument_labels(table, table.index("Instrument"))
+    cells = _copy_register_cells(table, mk, ("Instrument",), labels)
+    for label, joined in _joined_rows(run, table, labels):
         cells += _identifier_cells(mk, label, joined)
     return cells
 
@@ -1264,6 +1343,40 @@ def _peers_of(run: _Run, module: str, ident: str, column: str) -> list[tuple[_Ta
 def _peers(run: _Run, mk: _Maker) -> list[SnapshotCell]:
     """Peer issuer names, CP-1C's T4.1 first and then CP-DR's TDR.4, names not merged. CP-DR's
     single `none` row (no CP-1C question in the brief) names no peer."""
+    found, problems = _named_peers(run, mk)
+    cells = [
+        mk.copied(table.at(row.line), f"Peer {number}", "Peer issuer", text)
+        for number, (table, row, text) in enumerate(found, 1)
+    ]
+    cells += problems
+    return cells or [mk.gap("Gap", "Text", NO_PEERS)]
+
+
+_PEER_SLOTS = ("FIGI", "Ratings", "Margin", "Mid", "1M change", "YTD change", "3Y DM")
+_PEER_GAPS = ("Net leverage", "EBITDA margin", "Position vs issuer")
+
+
+def _peer_market(run: _Run, mk: _Maker) -> list[SnapshotCell]:
+    """The Peers and relative value cells for each named peer (CS-R10): FIGI, ratings, margin and
+    the four market cells are the analyst's (the RV book has no rule that joins a peer to a
+    row); the three figures the module does not write are `–` gaps (G9). A source that could not be
+    read is the Peers block's gap line."""
+    found, _ = _named_peers(run, mk)
+    return [
+        *(
+            cell
+            for number in range(1, len(found) + 1)
+            for cell in (
+                *(mk.analyst(f"Peer {number}", column) for column in _PEER_SLOTS),
+                *(mk.gap(f"Peer {number}", column, "–") for column in _PEER_GAPS),
+            )
+        )
+    ]
+
+
+def _named_peers(
+    run: _Run, mk: _Maker
+) -> tuple[list[tuple[_Table, _Row, str]], list[SnapshotCell]]:
     found: list[tuple[_Table, _Row, str]] = []
     problems: list[SnapshotCell] = []
     ran = False
@@ -1287,12 +1400,7 @@ def _peers(run: _Run, mk: _Maker) -> list[SnapshotCell]:
             )
     if not ran:
         raise _Absent
-    cells = [
-        mk.copied(table.at(row.line), f"Peer {number}", "Peer issuer", text)
-        for number, (table, row, text) in enumerate(found, 1)
-    ]
-    cells += problems
-    return cells or [mk.gap("Gap", "Text", NO_PEERS)]
+    return found, problems
 
 
 def _strengths(run: _Run, mk: _Maker) -> list[SnapshotCell]:
@@ -1361,13 +1469,17 @@ def _scorecard(run: _Run, mk: _Maker) -> list[SnapshotCell]:
     return _scored(run, mk, "T2.13", {n: levels[n] for n in FACTORS}, "Level")
 
 
+# CS-R15 (RD2): Credit Direction is the Credit Score tile's second line, not an Inputs row.
+_INPUT_ASSESSMENTS = tuple(name for name in ASSESSMENTS if name != "Credit Direction")
+
+
 def _assessments(run: _Run, mk: _Maker) -> list[SnapshotCell]:
     try:
         card = _need_scorecard(run)
     except _Said:  # the Scorecard block says so; no second gap line
         raise _Absent from None
     views = {a.name: NOT_ASSESSED if a.view is None else a.view for a in card.assessments}
-    return _scored(run, mk, "T2.14", {n: views[n] for n in ASSESSMENTS}, "View")
+    return _scored(run, mk, "T2.14", {n: views[n] for n in _INPUT_ASSESSMENTS}, "View")
 
 
 def _credit_score(run: _Run, mk: _Maker) -> list[SnapshotCell]:
@@ -1725,9 +1837,17 @@ def _capital_structure(run: _Run, mk: _Maker) -> list[SnapshotCell]:
         *("Maturity", "Principal", "Drawn"),
     )
     table = run.register("CP-1", "T4.18")
-    return _copy_register_cells(
-        table, mk, columns, _instrument_labels(table, table.index("Instrument"))
-    )
+    labels = _instrument_labels(table, table.index("Instrument"))
+    cells = _copy_register_cells(table, mk, columns, labels)
+    for label, joined in _joined_rows(run, table, labels):
+        figi = _present(joined[1]).get("FIGI") if joined else None
+        cells.append(
+            mk.copied(_At(RV_MODULE, joined[0].section, joined[1].line), label, "FIGI", figi)
+            if joined and figi
+            else mk.analyst(label, "FIGI")
+        )
+        cells += [mk.analyst(label, column) for column in ("Facility rating", "Bid", "Ask")]
+    return cells
 
 
 def _classify(run: _Run) -> dict[str, _BridgeClassification]:
@@ -2421,23 +2541,9 @@ def _median_inputs(run: _Run, mk: _Maker) -> list[SnapshotCell]:
 _BLOCKS: tuple[tuple[str, str, Builder], ...] = (
     ("Snapshot", "Header", _header),
     ("Snapshot", "Business description", _business),
-    (
-        *("Snapshot", "Operating model"),
-        _copy_table(
-            *("CP-1A", "operating_model"),
-            ("Operating driver", "Measure", "Period", "Status", "Credit relevance"),
-        ),
-    ),
-    (
-        *("Snapshot", "Shareholders"),
-        _copy_table(
-            *("CP-1A", "ownership_register"),
-            ("Owner / class", "Control", "Economic interest", "Credit relevance"),
-        ),
-    ),
+    ("Snapshot", "Shareholders", _shareholders),
     ("Snapshot", "Corporate ratings", _ratings),
     ("Snapshot", "Scorecard", _scorecard),
-    ("Snapshot", "Assessments", _assessments),
     (
         *("Snapshot", "Transaction summary"),
         _copy_table(
@@ -2447,7 +2553,6 @@ _BLOCKS: tuple[tuple[str, str, Builder], ...] = (
     ("Snapshot", "New issue", _new_issue),
     ("Snapshot", "Capital structure", _capital_structure),
     ("Snapshot", "Capital structure totals", _totals),
-    ("Snapshot", "Equity value", _analyst((("Equity value", "Value"), ("EV multiple", "Value")))),
     ("Snapshot", "EBITDA bridge", _bridge),
     ("Model", PRO_FORMA_TABLE, _model_pro_forma),
     ("Model", "Period dates", _model_period_ends),
@@ -2469,12 +2574,22 @@ _BLOCKS: tuple[tuple[str, str, Builder], ...] = (
     ("Snapshot", "Historical performance", _historical),
     ("Snapshot", "Financials", _financials),
     ("Snapshot", "Peers", _peers),
+    ("Snapshot", "Peers and relative value", _peer_market),
     ("Snapshot", "Investment thesis", _analyst((("Thesis", "Value"),))),
     ("Inputs", "Credit Score", _credit_score),
     ("Inputs", "Instruments", _instruments),
     ("Inputs", "Market identifiers", _market),
     ("Inputs", "Quotes as entered", _quotes),
     ("Inputs", "Reference medians", _median_inputs),
+    ("Inputs", "Equity value", _analyst((("Equity value", "Value"), ("EV multiple", "Value")))),
+    ("Inputs", "Assessments", _assessments),
+    (
+        *("Inputs", "Operating model"),
+        _copy_table(
+            *("CP-1A", "operating_model"),
+            ("Operating driver", "Measure", "Period", "Status", "Credit relevance"),
+        ),
+    ),
     ("Matrix", "Reference status", _status),
     ("Matrix", "Reference medians", _median_matrix),
     ("Matrix", "Issuer weight", _weights),

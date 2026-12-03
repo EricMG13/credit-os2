@@ -4066,7 +4066,7 @@ class _Book:
                     maxLength=100,
                 ),
             )
-        elif spec.column in ("1M move", "YTD move"):
+        elif spec.column in ("1M move", "YTD move", "1M change", "YTD change"):
             for sign, colour in ((">", "15803D"), ("<", "DC2626")):
                 guard = f"AND(ISNUMBER({address}),{address}{sign}0)"
                 formats.add(

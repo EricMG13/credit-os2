@@ -874,6 +874,7 @@ class _Builder:
             self._identifier(name, row, column)
             for name, row in zip(self.instruments, rows, strict=True)
             for column in snap.IDENTIFIERS
+            if column != "FIGI"  # `gather` holds the FIGI slot of each row (CS-R10, M11)
         ]
         self.add(SNAPSHOT, CAPITAL, extra + cells + identifiers)
         if extra:
@@ -922,10 +923,10 @@ class _Builder:
         if not labels:
             return {}
         d = _Draft()
-        equity = d(At(SNAPSHOT, EQUITY, "Equity value", "Value"))
-        multiple = d(At(SNAPSHOT, EQUITY, "EV multiple", "Value"))
-        period = d(At(SNAPSHOT, EQUITY, "EV period", "Value"))
-        currency = d(At(SNAPSHOT, EQUITY, "EV currency", "Value"))
+        equity = d(At(INPUTS, EQUITY, "Equity value", "Value"))
+        multiple = d(At(INPUTS, EQUITY, "EV multiple", "Value"))
+        period = d(At(INPUTS, EQUITY, "EV period", "Value"))
+        currency = d(At(INPUTS, EQUITY, "EV currency", "Value"))
         doc = self._pinned_cp1()
         debt_units = self._debt_units(doc, debt)
         debt_basis = {
@@ -957,16 +958,16 @@ class _Builder:
             f'=IF({period}="","",IF(ISNUMBER({equity}),{added},'
             f'IF(ISNUMBER({multiple}),{times},"")))'
         )
-        at = At(SNAPSHOT, EQUITY, "Enterprise value", "Value")
+        at = At(INPUTS, EQUITY, "Enterprise value", "Value")
         extra = [
             self.formula(at, d, template, "#,##0.0"),
-            self.analyst(At(SNAPSHOT, EQUITY, "EV period", "Value")),
-            self.analyst(At(SNAPSHOT, EQUITY, "EV currency", "Value")),
+            self.analyst(At(INPUTS, EQUITY, "EV period", "Value")),
+            self.analyst(At(INPUTS, EQUITY, "EV currency", "Value")),
         ]
         extra.append(self._equity_unit(debt_units))
-        self.add(SNAPSHOT, EQUITY, extra)
+        self.add(INPUTS, EQUITY, extra)
         if _listable(labels):
-            self.dropdown(SNAPSHOT, EQUITY, "Value", tuple(labels), "EV period")
+            self.dropdown(INPUTS, EQUITY, "Value", tuple(labels), "EV period")
         else:
             _LOG.warning(
                 "credit snapshot: the EV period has no dropdown: a period label holds a comma or "
@@ -992,7 +993,7 @@ class _Builder:
                 for label, at in debt.items()
                 if at.column in verified and verified[at.column].text == common.text
             }
-        self.add(SNAPSHOT, EQUITY, verified.values())
+        self.add(INPUTS, EQUITY, verified.values())
         return {label: verified[at.column] for label, at in debt.items() if at.column in verified}
 
     def _reported_earnings(
@@ -1051,11 +1052,11 @@ class _Builder:
         return found
 
     def _equity_unit(self, units: dict[str, snap.SnapshotCell]) -> snap.SnapshotCell:
-        at = At(SNAPSHOT, EQUITY, "Equity input unit", "Value")
+        at = At(INPUTS, EQUITY, "Equity input unit", "Value")
         if not units:
             return _gap(at, "Net debt reporting unit unavailable")
         d = _Draft()
-        period = d(At(SNAPSHOT, EQUITY, "EV period", "Value"))
+        period = d(At(INPUTS, EQUITY, "EV period", "Value"))
         selected = '"Select a net debt period"'
         for label, source in reversed(units.items()):
             selected = f"IF({period}={_literal(label)},{d(_at(source))},{selected})"
@@ -1075,7 +1076,7 @@ class _Builder:
         if len(table.rows) > 1000:
             return {}
         counts = Counter(row.cells[period] for row in table.rows)
-        maker = snap._Maker(SNAPSHOT, EQUITY, {})
+        maker = snap._Maker(INPUTS, EQUITY, {})
         found = {}
         for row in table.rows:
             column = row.cells[period]
@@ -1133,13 +1134,13 @@ class _Builder:
         at = At(SNAPSHOT, CAPITAL, row, PERCENT_EV)
         if not comparable:
             return self.formula(at, d, '=""', "0.0%")
-        period = d(At(SNAPSHOT, EQUITY, "EV period", "Value"))
+        period = d(At(INPUTS, EQUITY, "EV period", "Value"))
         allowed = ",".join(f"{period}={_literal(label)}" for label in comparable)
         principal = d(At(SNAPSHOT, CAPITAL, row, "Principal"))
-        value = d(At(SNAPSHOT, EQUITY, "Enterprise value", "Value"))
+        value = d(At(INPUTS, EQUITY, "Enterprise value", "Value"))
         own, stated = (
             d(At(SNAPSHOT, CAPITAL, row, "Currency")),
-            d(At(SNAPSHOT, EQUITY, "EV currency", "Value")),
+            d(At(INPUTS, EQUITY, "EV currency", "Value")),
         )
         template = (
             f"=IF(AND(ISNUMBER({principal}),ISNUMBER({value}),{own}={stated},OR({allowed})),"
