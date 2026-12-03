@@ -1,0 +1,35 @@
+"""Work-count probe: validate_financial_review walks the whole review tree twice
+(records(review, Observation) then records(review, Citation)); one pass can collect both.
+Expected (hand-written): tree node visits per validation <= 1 x tree size (1810 nodes in the
+tests fixture, counted independently below by a hand-written walker). Oracle: code-only.
+Offline, deterministic."""
+import sys
+sys.path.insert(0, "tests")
+import test_statement_history_undated as t
+import deploy_vii.financial_validation as fv
+from pydantic import BaseModel
+
+pack, review = t._review()
+review = type(review).model_validate_json(review.model_dump_json())
+def size(v):
+    n = 1
+    for f in type(v).model_fields:
+        c = getattr(v, f)
+        if isinstance(c, BaseModel):
+            n += size(c)
+        elif isinstance(c, tuple):
+            n += sum(size(i) for i in c if isinstance(i, BaseModel))
+    return n
+tree = size(review)
+walks = {"n": 0}
+rec = fv.records
+def w(value, kind):
+    if value is review or value is not None and type(value) is type(review):
+        walks["n"] += 1
+    return rec(value, kind)
+fv.records = w
+fv.validate_financial_review(pack, review)
+# validate re-parses review internally; its walks are on a copy of the same size
+print(f"tree nodes: {tree}; whole-tree walks inside one validation: {walks['n']}")
+print("expected: 1 whole-tree walk")
+sys.exit(1 if walks["n"] > 1 else 0)

@@ -1,0 +1,31 @@
+"""Work-count probe: one model_interface() call on one (pack, review) validates the same frozen
+inputs repeatedly. Counts financial_validation.book_issues calls (the body of
+validate_financial_review) for ONE distinct (pack, review). Expected (hand-written): pure function
+of unchanged inputs -> computed once (<= 1 call per book; here 1 book). Oracle: code-only (cost
+bound, AGENTS.md 'bounds retries/cost'). Field: promoted_case runs validate_financial_review 200
+times for 1 distinct (pack, review) (122 distinct object-id pairs; ~2.2M records() generator calls).
+Offline, deterministic counts, no wall-clock."""
+import sys
+sys.path.insert(0, "tests")
+import test_statement_history_undated as t
+import deploy_vii.financial_validation as fv
+from deploy_vii.model_interface import model_interface
+
+calls = {"book_issues": 0, "validate": 0}
+bi, vf = fv.book_issues, fv.validate_financial_review
+def cb(book):
+    calls["book_issues"] += 1
+    return bi(book)
+def cv(p, r):
+    calls["validate"] += 1
+    return vf(p, r)
+fv.book_issues = cb
+for name, m in list(sys.modules.items()):
+    if name.startswith("deploy_vii") and getattr(m, "validate_financial_review", None) is vf:
+        m.validate_financial_review = cv
+pack, review = t._review()
+model_interface(pack, review, review.books[0].book_id)
+n_books = 1
+print(f"validate_financial_review calls: {calls['validate']}; book_issues calls: {calls['book_issues']} (one distinct pack/review, {n_books} book)")
+print(f"expected: book_issues <= {n_books}")
+sys.exit(1 if calls["book_issues"] > n_books else 0)
