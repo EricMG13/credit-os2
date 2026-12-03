@@ -68,6 +68,7 @@ _comments = importlib.import_module("openpyxl.comments")
 _rules = importlib.import_module("openpyxl.formatting.rule")
 _props = importlib.import_module("openpyxl.worksheet.properties")
 _page = importlib.import_module("openpyxl.worksheet.page")
+_breaks = importlib.import_module("openpyxl.worksheet.pagebreak")
 _validation = importlib.import_module("openpyxl.worksheet.datavalidation")
 _utils = importlib.import_module("openpyxl.utils")
 _drawing_image = importlib.import_module("openpyxl.drawing.image")
@@ -135,6 +136,9 @@ FIRST_BAND = 4
 LINE_POINTS = 12.0
 MAX_HEIGHT = 409.0
 CHARS_PER_UNIT = 1.15
+A3_PRINTABLE = (1154.6, 805.9)  # A3 landscape less 0.25 in margins, in points (CS-R14)
+PRINT_MARGIN = 0.25  # inches, every side
+SCALE_FLOOR = 0.60  # below this estimate the page is one wide and as tall as it needs
 CAP_WEIGHT = 60
 TAIL_COLUMNS = fx.TAIL_COLUMNS  # shown after the periods they describe
 NO_HEADER = ("Value", "Text")  # a one-column block needs no header over its values
@@ -494,6 +498,36 @@ def _cell_value(spec: _Put, figure: snap.Figure | None) -> int | float | str | N
             context.prec = len(spec.text)
             return f"{Decimal(spec.text.replace(',', '')).scaleb(2):f}%"
     return spec.text
+
+
+def _block_tops(sources: Sequence[tuple[str, str, _Put]], names: Sequence[str]) -> list[int]:
+    """The first row of each named Snapshot block, from the cells it drew, top to bottom. A block
+    that drew no cell (the chart's room) has no top and is not a place to break."""
+    tops: dict[str, int] = {}
+    for sheet, address, spec in sources:
+        if sheet == SNAPSHOT and spec.block in names:
+            row = int(re.sub(r"[A-Z]+", "", address))
+            tops[spec.block] = min(row, tops.get(spec.block, row))
+    return sorted(set(tops.values()))
+
+
+def _page_breaks(heights: Mapping[int, float], tops: Sequence[int], page: float) -> list[int]:
+    """The rows a page should start at so no full-width block straddles two pages: walking the
+    blocks in order, a block that does not fit what is left of the page it would run onto starts
+    a new one. The title band repeats on every page after the first, so it takes room there. A
+    block taller than a page cannot be helped and is left to the printer."""
+    last = max(heights)
+    title = sum(heights[r] for r in range(1, TITLE_ROWS + 1))
+    starts: list[int] = []
+    spans = [*zip(tops, [*tops[1:], last + 1], strict=True)]
+    used = sum(heights[r] for r in range(1, tops[0])) if tops else 0.0
+    for top, end in spans:
+        block = sum(heights[r] for r in range(top, end))
+        if used > (0.0 if not starts else title) and used + block > page:
+            starts.append(top)
+            used = title
+        used += block
+    return starts
 
 
 class _Page:
@@ -4963,7 +4997,10 @@ class _Book:
             page.put(2, 1, layout.width, note)
             page.height_for(1, 26)
         row = FIRST_BAND
+        full: list[str] = []  # the cards that span the grid: where a page may break
         for band in _bands(layout, found):
+            if len(band) == 1 and band[0][1] == layout.width:
+                full += [card[0].name for card in band[0][0]]  # a card's tables stay together
             bottom, left = row, 1
             for cards, span in band:
                 top = row
@@ -4972,6 +5009,47 @@ class _Book:
                 bottom = max(bottom, top)
                 left += span
             row = bottom + 1
+        if layout.sheet == SNAPSHOT:
+            self._print_snapshot(page, row - 1, full)
+
+    def _print_snapshot(self, page: _Page, last: int, full: Sequence[str]) -> None:
+        """CS-R14: one A3 landscape page, centred, 0.25 in margins, the title band repeated.
+        The scale is estimated from the sheet as drawn: width in points is the sum over the 48
+        grid columns of (width * 7 + 5) * 0.75, height the sum of the row heights (a row with none
+        takes the sheet's default height), against the printable area. At or above the floor the
+        sheet fits one page; below it, it is one page wide with a break before each full-width
+        block that would straddle a page, and the estimate is logged."""
+        ws, layout = page.ws, page.layout
+        ws.print_area = f"A1:{_utils.get_column_letter(layout.width)}{last}"
+        ws.print_title_rows = f"1:{TITLE_ROWS}"
+        ws.page_setup.paperSize = 8  # A3
+        ws.page_setup.orientation = "landscape"
+        ws.page_margins = _page.PageMargins(
+            left=PRINT_MARGIN, right=PRINT_MARGIN, top=PRINT_MARGIN, bottom=PRINT_MARGIN
+        )
+        ws.print_options.horizontalCentered = True
+        ws.page_setup.fitToWidth = 1
+        default = ws.sheet_format.defaultRowHeight or layout.row_height
+        heights = {r: ws.row_dimensions[r].height or default for r in range(1, last + 1)}
+        width = 0.0
+        for col in range(1, layout.width + 1):
+            dim = ws.column_dimensions[_utils.get_column_letter(col)].width
+            width += ((dim or layout.column_width) * 7 + 5) * 0.75
+        printable_w, printable_h = A3_PRINTABLE
+        estimate = min(printable_w / width, printable_h / sum(heights.values()), 1.0)
+        if estimate >= SCALE_FLOOR:
+            ws.page_setup.fitToHeight = 1
+            return
+        ws.page_setup.fitToHeight = 0
+        _LOG.warning(
+            "Credit Snapshot: the one-page scale estimate is %.2f, under the %.2f floor; the "
+            "Snapshot prints one page wide and as many pages tall as it needs.",
+            estimate,
+            SCALE_FLOOR,
+        )
+        tops = _block_tops(page.book.sources, full)
+        for top in _page_breaks(heights, tops, printable_h * max(width / printable_w, 1.0)):
+            ws.row_breaks.append(_breaks.Break(id=top - 1))
 
     def _set_up(self, ws: Any, layout: _Layout) -> None:
         ws.sheet_view.showGridLines = False
