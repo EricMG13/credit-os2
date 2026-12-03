@@ -85,6 +85,11 @@ presets already.
   runs and is paid for, but no peer pack is requested from it: CP-1C works from what the analyst
   gave, or states that it has no peer set. The analyst's comparables are optional in every pathway
   and never required; the analyst gives them at the launcher only if they want to.
+  Amended 2026-12-03 (`2026-12-03-desk-public-peers.md`): by default the peers come from the desk's
+  "Public peers" file, written at run start (`valuation.peer_source` is `desk_public`), not from
+  CP-DR's peer pack, which is no longer requested in any pathway. `cp_dr_public` stays readable for
+  earlier runs. The same holds for the CP-1C line under "What each added module can be missing":
+  with no peers file and no comparables from the analyst, CP-1C states that it has no peer set.
 - Report sections: Lite and Full each gain three lead sections, as Deep has them: headline results
   (CP-1B), earnings quality (CP-1D) and peer positioning (CP-1C), each owned and placed as in Deep,
   after credit metrics. Lite's nine sections become twelve and Full's twelve become fifteen. CP-DR

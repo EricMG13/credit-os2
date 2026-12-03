@@ -127,6 +127,9 @@ they are listed so the owner can strike any of them.
   time read, never overwriting a module's figure. Ratings entered at run start are the dated
   fallback. A run's RV book stays with that run's report. The Bloomberg API may replace the file
   later behind the same reader.
+  Amended 2026-12-03 (`2026-12-03-desk-public-peers.md`): the stored book is also read at run start,
+  to choose an issuer's public peers. Nothing else in D-5, D-6 or D-8 changes, and D-14 is
+  unchanged: the three nearest peers are still those the issuer's Peer benchmark names.
 - **D-7 Page.** One page: saved screens, an "as of" time and search on top; a filter rail (rating,
   sector, tenor bucket, DM, spread, yield, fundamentals, trend, pathway or state, recent news);
   results as Grid, Scatter or Trend; a side panel on a row with the issuer's figures against the

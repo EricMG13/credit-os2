@@ -136,6 +136,9 @@ its own method gate. Nothing is skipped.
 - CP-1D needs the management EBITDA bridge; without it every bridge cell is not applicable and the
   module comes back restricted.
 - CP-1C needs peers: CP-DR's public peers (Deep has CP-DR) or the analyst's comparables.
+  Amended 2026-12-03 (`2026-12-03-desk-public-peers.md`): by default the peers come from the desk's
+  "Public peers" file, written at run start, not from CP-DR's peer pack, which is no longer
+  requested.
 - CP-2H needs ratings; without them the summary shows a gap and the method marks the module
   Insufficient Information.
 - CP-3D needs quotes; without them the summary shows a gap.

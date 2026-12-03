@@ -44,6 +44,9 @@ modules measured".
   control` into a table of that name. CP-5's T5B.3 and CP-6's T6A.7 are left out too: the library's
   `catalog.json` sets them as the modules' `firstHeading` (store.py:1154, web/views.js:91). TDR.2 is kept (the peer pack block requires its gap row);
   TDR.4 to TDR.6 are never cut. T2DS.2 and T2B.1 stay (`cp1_references` has later consumers).
+  Amended 2026-12-03 (`2026-12-03-desk-public-peers.md`): CP-DR's scope section now cuts TDR.4 to
+  TDR.6, because the peer pack is no longer requested. TDR.2 stays for the module's own gap rows, no
+  longer for the peer pack's.
 - ESG tables kept. Owner, 2026-11-13, asked "Keep the ESG tables out of T4's cut list?": "Yes, keep
   ESG tables". CP-2E's T2G.1 to T2G.8 are not in its scope section: PR 100 (open) builds a named ESG
   part of the CP-2E module page from those tables and the run-start form says the module covers ESG;

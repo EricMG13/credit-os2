@@ -52,6 +52,10 @@ below into constants without rewording them.
   `markets.newyorkfed.org`, `data-api.ecb.europa.eu` or `www.bankofengland.co.uk`; `GLEIF` on
   `api.gleif.org`. Any other provider or host makes the record malformed: it is left out, never
   repaired.
+  Amended 2026-12-03 (`2026-12-03-desk-public-peers.md`): R-1's providers gain `Public peers`, whose
+  answer URLs are `https` on the one Yahoo Finance host that ruling pins (a subdomain of
+  `finance.yahoo.com`, frozen there after its spike). O-1, O-2 and O-5 apply to the "Public peers"
+  file as written.
 
 Coordinator rulings made at S0 (2026-12-02):
 - **D-03 (applied, reversible).** Signal's backdrop shows ICE's first notice paragraph

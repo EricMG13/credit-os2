@@ -271,6 +271,9 @@ interest, ffo). CP-4B's runbook: "CP-3A owns the dollar waterfall"; no CP-3 regi
 No text names a default multiple. In this transport CP-3 receives CP-1C only in `relative_value`.
 The real cp-os TransDigm run of 2026-11-04 had no EV anywhere: "`recovery_waterfall.py` was not run
 because no enterprise value is sourced".
+Amended 2026-12-03 (`2026-12-03-desk-public-peers.md`): "CP-DR's peer pack carries no multiple" is
+history. The peer pack (TDR.4 to TDR.6) is no longer requested, and the outside operands of CP-1C's
+enterprise-value cross-checks are the figures of the desk's "Public peers" file.
 
 Asked (1) whether CP-3 may take T4.10's Low, Median and High as its EV cases where it receives
 CP-1C, overriding CP-1C's rule for CP-3's use only; (2) whether, without CP-1C or a usable multiple,

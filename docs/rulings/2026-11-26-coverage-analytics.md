@@ -154,6 +154,12 @@ instruments of the same seniority, tenor bucket, rating bucket, currency and mea
 this ruling keeps out stay out, and the trend words are better, worse and no change. Everything
 else here stands.
 
+## Amended 2026-12-03
+
+`2026-12-03-desk-public-peers.md` notes a third use of the desk's RV book, beside the two in "A
+second source: the RV book" and its 2026-11-30 amendment: at run start, code chooses an issuer's
+public peers from the stored book. Coverage itself is unchanged, and so is every rule here.
+
 ## Evidence scope
 
 No retained multi-issuer publication is in the repository, so no cross-issuer case has been

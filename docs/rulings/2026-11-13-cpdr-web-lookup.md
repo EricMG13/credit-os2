@@ -140,6 +140,15 @@ and lookup on, the default for a public case), on any model. Nothing has been fe
 Yahoo host. Yahoo may send some visitors to its consent pages first; such a redirect is refused and
 the page is not read. Much of a quote page is drawn by scripts, whose text the extractor skips.
 
+Amendment 2026-12-03 (`2026-12-03-desk-public-peers.md`; owner, 2026-12-03). Three things change
+with the build that ruling governs. "cp-dr needs to look online for peer data" no longer describes
+peer discovery: the peer list is drawn by code from the desk's RV book, its figures are fetched from
+Yahoo Finance at run start, and the research module is no longer asked for a peer pack. Its lookup
+for its own research questions is unchanged. The "exactly these three headers" above describe the
+research module's fetch (`research/webfetch`) only; the run-start fetch is a different client, and
+what it sends to Yahoo is recorded in the new ruling. The 2026-11-17 rule that a Yahoo page is cited
+with Source type `Other` and a limitation extends to the "Public peers" file.
+
 Points for the owner when reviewing:
 
 - `sec.gov` EDGAR archives hold filer-submitted documents and public comment letters.
