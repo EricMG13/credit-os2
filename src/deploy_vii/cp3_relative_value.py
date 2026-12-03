@@ -71,7 +71,7 @@ from deploy_vii.business_context import (
     bound_module,
     prohibited_issues,
     referencable,
-    screen_text,
+    screen_texts,
     spelled,
     stale_issues,
 )
@@ -209,8 +209,8 @@ _TALK = _phrases(TALK_MARKERS)
 
 
 def _found(patterns: Sequence[tuple[str, re.Pattern[str]]], text: str) -> list[str]:
-    seen = screen_text(text)
-    return [phrase for phrase, pattern in patterns if pattern.search(seen)]
+    seen = screen_texts(text)
+    return [phrase for phrase, pattern in patterns if any(pattern.search(s) for s in seen)]
 
 
 # --- the model-facing contract ---------------------------------------------------------------

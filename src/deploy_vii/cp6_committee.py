@@ -67,7 +67,7 @@ from deploy_vii.business_context import (
     bound_module,
     prohibited_issues,
     referencable,
-    screen_text,
+    screen_texts,
     spelled,
     stale_issues,
 )
@@ -237,13 +237,13 @@ def cp6_prohibited_issues(path: str, text: str) -> tuple[str, ...]:
     """A text that states a conclusion CP-6 may not: a peer ranking
     (`business_context.prohibited_issues`), a buy, sell or switch phrase or a trade term. A
     guard over phrases, not a semantic review."""
-    seen = screen_text(text)
+    seen = screen_texts(text)
     return (
         *prohibited_issues(path, text, kinds=CP6_PROHIBITED_KINDS),
         *(
             f'{path}: prohibited conclusion ({kind}): "{phrase}"'
             for kind, phrase, pattern in _CP6_PHRASES
-            if pattern.search(seen)
+            if any(pattern.search(s) for s in seen)
         ),
     )
 

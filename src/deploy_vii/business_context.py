@@ -442,7 +442,7 @@ PROHIBITED: Mapping[str, tuple[str, ...]] = {
 # ("visitation will recover", "management would prefer the regional plan").
 # Entries here are regular expressions (word-bounded), not literal phrases.
 NEAR_INSTRUMENT: Mapping[str, tuple[str, ...]] = {
-    "instrument recommendation": ("prefer the", "recommend(?:s|ed|ing)?", "recommendation"),
+    "instrument recommendation": ("prefer the", "recommend", "recommendation"),
     "recovery conclusion": (
         "full recovery",
         "will recover",
@@ -471,6 +471,17 @@ _SENTENCE: Mapping[str, tuple[tuple[str, str], ...]] = {
         (
             "buy/sell/hold by the reader's side",
             rf"\b(?:{_SIDE}\s+(?:should|must)|(?:we|i)\s+(?:would|will))\s+(?:not\s+)?(?:buy|sell|hold)\b{_GAP}{INSTRUMENT_NOUN}\b",
+        ),
+        (
+            "we/analyst recommend(s/ed/ing) ... instrument",
+            (
+                r"(?<![A-Za-z])(?:we|i|analysts?|the analyst|the desk)\s+"
+                rf"recommend(?:s|ed|ing)?(?![A-Za-z]){_GAP}{INSTRUMENT_NOUN}\b"
+            ),
+        ),
+        (
+            "recommending ... instrument",
+            rf"(?:^|[.!?]\s+)recommending(?![A-Za-z]){_GAP}{INSTRUMENT_NOUN}\b",
         ),
         ("we rate ... buy/hold/sell", r"\bwe\s+rate\b(?:\W+\w+){0,5}?\W+an?\s+(?:buy|hold|sell)\b"),
     ),
@@ -613,11 +624,17 @@ def _populated(value: str) -> bool:
     return not prose.is_blank(value) and value.strip().casefold() not in _PLACEHOLDERS
 
 
-def screen_text(text: str) -> str:
-    """`text` as a phrase screen reads it: every invisible character (`prose.is_blank` and not
-    whitespace: Cf, Cc, U+034F, U+FE0F, U+3164, U+180B and the like) removed, quote marks and
-    dashes mapped, every whitespace run one space."""
-    return normalise("".join(c for c in text if c.isspace() or not prose.is_blank(c)))
+def screen_texts(text: str) -> tuple[str, ...]:
+    """`text` as a phrase screen reads it, in two readings (one when they agree): every invisible
+    character (`prose.is_blank` and not whitespace: Cf, Cc, U+034F, U+FE0F, U+3164, U+180B and
+    the like) removed ("pri\u034fce"), and each replaced by a space ("We\u3164recommend"); quote
+    marks and dashes mapped, every whitespace run one space. A screen refuses on either."""
+    return tuple(
+        dict.fromkeys(
+            normalise("".join(c if c.isspace() or not prose.is_blank(c) else fill for c in text))
+            for fill in ("", " ")
+        )
+    )
 
 
 def prohibited_issues(
@@ -638,11 +655,11 @@ def prohibited_issues(
             return True
         return quoted in QUOTING_CATEGORIES and kind in QUOTED_KINDS
 
-    seen = screen_text(text)
+    seen = screen_texts(text)
     return tuple(
         f'{path}: prohibited conclusion ({kind}): "{phrase}"'
         for kind, phrase, pattern in _PROHIBITED
-        if kind in selected and not exempt(kind, phrase) and pattern.search(seen)
+        if kind in selected and not exempt(kind, phrase) and any(pattern.search(s) for s in seen)
     )
 
 
