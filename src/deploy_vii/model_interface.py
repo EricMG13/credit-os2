@@ -23,7 +23,7 @@ from deploy_vii.contracts import (
 )
 from deploy_vii.financial_contracts import FinancialBook, FinancialReview, Observation
 from deploy_vii.financial_periods import _id
-from deploy_vii.financial_validation import validate_financial_review
+from deploy_vii.financial_validation import validated_book
 from deploy_vii.model_readiness import ModelReadinessReport, assess_model_readiness
 from deploy_vii.preparation import PreparedPack
 from deploy_vii.statement_validation import account_outflow, effective_accounts, outflow_amount
@@ -524,13 +524,7 @@ def model_interface(
     *,
     quarter_ids: tuple[str, ...] | None = None,
 ) -> ModelInterface:
-    issues = validate_financial_review(pack, review)
-    if issues:
-        raise ValueError("; ".join(issues))
-    review = FinancialReview.model_validate_json(review.model_dump_json())
-    book = next((b for b in review.books if b.book_id == book_id), None)
-    if book is None:
-        raise ValueError(f"Unknown financial book: {book_id}")
+    review, book = validated_book(pack, review, book_id)
     readiness = assess_model_readiness(pack, review, book_id, quarter_ids=quarter_ids)
     tables = _Tables(book)
     _period_accounts(tables)
@@ -605,8 +599,10 @@ def model_interface(
         facts=tuple(tables.facts),
         tables=tables.layouts(),
         limitations=(
-            "Model interface preview only; not the full canonical Markdown handoff "
-            "or CP-1 acceptance.",
+            (
+                "Model interface preview only; not the full canonical Markdown handoff "
+                "or CP-1 acceptance."
+            ),
             "Primary row locator shown; all field-specific citations remain inspectable.",
             *readiness.limitations,
         ),

@@ -23,7 +23,7 @@ from deploy_vii.financial_contracts import (
     FinancialReview,
     Observation,
 )
-from deploy_vii.financial_validation import records, validate_financial_review
+from deploy_vii.financial_validation import records, validated_book
 from deploy_vii.model._cells import CONVERTED
 from deploy_vii.model.frame import SourceRef
 from deploy_vii.model.history import BALANCE_METRICS, OUTFLOW_METRICS, SPARSE_ACCOUNTS
@@ -302,14 +302,7 @@ def _kpis(book: FinancialBook) -> tuple[KpiRow, ...]:
 
 def kernel_registers(pack: PreparedPack, review: FinancialReview, book_id: str) -> Cp1Registers:
     """Build one validated book. Unknown rows are explicit nulls, never inferred zeros."""
-    issues = validate_financial_review(pack, review)
-    if issues:
-        raise ValueError("; ".join(issues))
-    # Round-trip again to retain validation even if a caller used model_copy/model_construct.
-    review = FinancialReview.model_validate_json(review.model_dump_json())
-    book = next((item for item in review.books if item.book_id == book_id), None)
-    if book is None:
-        raise ValueError(f"Unknown financial book: {book_id}")
+    review, book = validated_book(pack, review, book_id)
     adjustments = tuple(
         PfAdjustmentRow(
             row.adjustment_id,

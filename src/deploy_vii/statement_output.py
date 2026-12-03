@@ -15,7 +15,7 @@ from deploy_vii.financial_contracts import (
     Unit,
     statement_dimensions,
 )
-from deploy_vii.financial_validation import validate_financial_review
+from deploy_vii.financial_validation import validated_book
 from deploy_vii.model.history import OUTFLOW_METRICS
 from deploy_vii.preparation import PreparedPack
 from deploy_vii.statement_validation import ACCOUNT_LINKS, REQUIRED_ITEMS, outflow_amount
@@ -181,13 +181,7 @@ def _cells(book: FinancialBook) -> tuple[StatementCell, ...]:
 
 
 def statement_report(pack: PreparedPack, review: FinancialReview, book_id: str) -> StatementReport:
-    issues = validate_financial_review(pack, review)
-    if issues:
-        raise ValueError("; ".join(issues))
-    review = FinancialReview.model_validate_json(review.model_dump_json())
-    book = next((b for b in review.books if b.book_id == book_id), None)
-    if book is None:
-        raise ValueError(f"Unknown financial book: {book_id}")
+    review, book = validated_book(pack, review, book_id)
     return StatementReport(
         run_id=review.run_id,
         issuer_id=review.issuer_id,
@@ -201,8 +195,10 @@ def statement_report(pack: PreparedPack, review: FinancialReview, book_id: str) 
         accounting_basis=book.accounting_basis,
         cells=_cells(book),
         limitations=(
-            "Source and sign-normalized statements only; no calculated or analyst-judgment "
-            "figures are presented as source values",
+            (
+                "Source and sign-normalized statements only; no calculated or analyst-judgment "
+                "figures are presented as source values"
+            ),
             *book.limitations,
         ),
     )

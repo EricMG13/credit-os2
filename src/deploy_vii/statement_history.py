@@ -27,6 +27,7 @@ from deploy_vii.financial_periods import (
     _id,
     _reference,
 )
+from deploy_vii.financial_validation import find_book
 from deploy_vii.model import history
 from deploy_vii.model._cells import CONTEXT, SIGN_NORMALISED, join_notes, opening_date
 from deploy_vii.model.frame import Cell, SourceRef
@@ -360,8 +361,7 @@ def statement_history(
     pack: PreparedPack, review: FinancialReview, book_id: str
 ) -> StatementHistoryReport:
     source = statement_report(pack, review, book_id)
-    review = FinancialReview.model_validate_json(review.model_dump_json())
-    book = next(b for b in review.books if b.book_id == book_id)
+    review, book = find_book(review, book_id)
     regs = Cp1Registers(_periods(book), (), (), (), (), (), (), book.currency, book.unit)
     specs = _derived_specs(regs)
     constructions = _constructions(specs)

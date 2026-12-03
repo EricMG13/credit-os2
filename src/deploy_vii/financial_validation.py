@@ -53,6 +53,26 @@ def records[T: BaseModel](value: BaseModel, kind: type[T]) -> Iterator[T]:
                     yield from records(item, kind)
 
 
+def find_book(review: FinancialReview, book_id: str) -> tuple[FinancialReview, FinancialBook]:
+    """Re-parse the review (keeping validation if a caller used model_copy/model_construct) and
+    return it with the named book; an unknown id is a ValueError."""
+    review = FinancialReview.model_validate_json(review.model_dump_json())
+    matches = [b for b in review.books if b.book_id == book_id]
+    if not matches:
+        raise ValueError(f"Unknown financial book: {book_id}")
+    return review, matches[0]
+
+
+def validated_book(
+    pack: PreparedPack, review: FinancialReview, book_id: str
+) -> tuple[FinancialReview, FinancialBook]:
+    """Validate the review, then `find_book`; any validation issue is a joined ValueError."""
+    issues = validate_financial_review(pack, review)
+    if issues:
+        raise ValueError("; ".join(issues))
+    return find_book(review, book_id)
+
+
 def period_issues(periods: tuple[FinancialPeriod, ...]) -> tuple[str, ...]:
     """Validate a bounded, unique, acyclic component graph and fiscal slots."""
     index = {period.period_id: period for period in periods}
