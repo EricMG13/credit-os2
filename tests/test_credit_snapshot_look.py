@@ -265,6 +265,24 @@ def _sources_of(book) -> list[dict]:
     ]
 
 
+def test_the_1m_and_ytd_change_rules_colour_the_text_and_fill_nothing(book, sources):
+    """Styling table: green and red text for positive and negative; no fill."""
+    moves = {
+        (row["Sheet"], row["Cell"]) for row in sources if row["Column"] in ("1M move", "YTD move")
+    }
+    assert moves
+    seen = 0
+    for name in READER_SHEETS:
+        for item in book[name].conditional_formatting:
+            if not any((name, str(ref)) in moves for ref in str(item.sqref).split()):
+                continue
+            for rule in item.rules:
+                seen += 1
+                assert rule.dxf.fill is None, (name, str(item.sqref))
+                assert rule.dxf.font is not None and rule.dxf.font.color is not None
+    assert seen
+
+
 # --- Type and title band (Styling) ----------------------------------------------------------------
 
 

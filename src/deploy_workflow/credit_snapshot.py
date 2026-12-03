@@ -17,7 +17,8 @@ six kinds.
   as the reader sheets draw it when that differs from the handoff's own (a module code drawn as the
   module's name, a source reference left out): the exact text is kept in `written`, on Sources.
 - entered at run start: text the analyst entered in the run's context, or the run record.
-- analyst: a blank cell for the analyst; the workbook paints it yellow.
+- analyst: a blank cell for the analyst; the workbook draws it with no fill and a dotted blue
+  underline.
 - blank: an empty cell that is not for the analyst and has no Sources row (a joined instrument's
   FIGI or Bloomberg ID the run's RV worksheet does not hold; the owner's rule, plan Amendment 2).
 

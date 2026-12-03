@@ -3048,9 +3048,12 @@ class _Book:
                 ),
             )
         elif spec.column in ("1M move", "YTD move"):
-            for sign, colour in ((">", "DCFCE7"), ("<", "FEE2E2")):
+            for sign, colour in ((">", "15803D"), ("<", "DC2626")):
                 guard = f"AND(ISNUMBER({address}),{address}{sign}0)"
-                formats.add(address, _rules.FormulaRule(formula=[guard], fill=_fill(colour)))
+                formats.add(
+                    address,
+                    _rules.FormulaRule(formula=[guard], font=_styles.Font(color=colour)),
+                )
 
     def _dropdown(self, dropdown: fx.Dropdown, where: dict[tuple[str, str, str, str], str]) -> None:
         cells = [
