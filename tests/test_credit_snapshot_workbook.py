@@ -188,10 +188,13 @@ def test_synthetic_zero_is_a_number_and_a_missing_dash_stays_text(book):
         book, block="Financials", row="FX Effect on Cash", column="FY2025", sheet="Model"
     )
     dash = cell_of(book, block="Financials", row="Gross profit", column="FY2024", sheet="Model")
-    zero_view = cell_of(book, block="Financials", row="FX Effect on Cash", column="FY2025")
     assert zero.value == 0 and zero.data_type == "n"
-    assert zero_view.data_type == "f" and "Model!" in zero_view.value
     assert dash.value == "–" and dash.data_type == "s"
+    # CS-R9: the Snapshot draws neither the zero's row (FX Effect on Cash is `As reported`, not a
+    # mirrored row) nor a copy of the dash: its Gross profit cell is a formula on the Model's dash
+    assert not listed(book, "Financials", row="FX Effect on Cash")
+    mirror = cell_of(book, block="Financials", row="Gross profit", column="FY2024")
+    assert mirror.data_type == "f" and mirror.value == f"=Model!${dash.column_letter}${dash.row}"
 
 
 def test_synthetic_add_back_amount_is_shown_with_a_linkage_gap(full):
@@ -964,13 +967,10 @@ def test_synthetic_t44_model_source_rows_include_reported_lines_and_bridge_has_s
     reported = cell_of(
         book, block="Financials", row="EBITDA (Reported)", column="Unit", sheet="Model"
     )
-    snapshot_unit = cell_of(book, block="Financials", row="EBITDA (Reported)", column="Unit")
     assert reported.value == "GBP millions"
-    # RC2: the Model's unit is its corner cell; the Snapshot's unit mirrors a Model cell that
-    # holds the same text
-    target = re.fullmatch(r"=Model!\$([A-Z]+)\$([0-9]+)", str(snapshot_unit.value))
-    assert snapshot_unit.data_type == "f" and target is not None
-    assert book["Model"][f"{target[1]}{target[2]}"].value == reported.value
+    # RC2: the Model's unit is its corner cell. CS-R9 mirrors figures only, so the Snapshot no
+    # longer carries a unit cell for the row
+    assert not listed(book, "Financials", row="EBITDA (Reported)", column="Unit")
 
 
 def test_real_tdg_2024_cp1_t45_t46_and_t49_lines_are_retained(full):
@@ -1324,6 +1324,12 @@ def test_only_financials_uses_the_bracket_format(book):
         )
         if row["Sheet"] in READER_SHEETS and not brackets:
             cell = book[row["Sheet"]][row["Cell"]]
+            reference = re.fullmatch(r"=Model!\$([A-Z]+)\$([0-9]+)", str(cell.value))
+            if row["Sheet"] == "Snapshot" and reference:
+                # RC40, CS-R9: a mirror carries its Model cell's own format
+                target = book["Model"][f"{reference[1]}{reference[2]}"]
+                assert cell.number_format == target.number_format, row
+                continue
             assert ";" not in cell.number_format, row
 
 
@@ -1614,7 +1620,9 @@ def test_bloomberg_id_sits_beside_figi_and_the_joined_blank_has_no_sources_row(b
 
 
 def _with_control_characters(shot: snap.Snapshot) -> snap.Snapshot:
-    """The snapshot with a control character in a Basis line, a cell's section and a gap's text."""
+    """The snapshot with a control character in a Basis line, a cell's section and a gap's text. The
+    gap is one the Snapshot still draws (the EBITDA bridge's; `Capital structure totals` moved to
+    the Model, CS-R15)."""
     basis = [replace(line, text=line.text + "\x01") for line in shot.basis_lines[:1]]
     basis += shot.basis_lines[1:]
     marked = {"section": False, "gap": False}
@@ -1624,7 +1632,7 @@ def _with_control_characters(shot: snap.Snapshot) -> snap.Snapshot:
         for cell in block.cells:
             if cell.section and not marked["section"]:
                 cell, marked["section"] = replace(cell, section=cell.section + "\x1b"), True
-            elif cell.kind == snap.GAP and not marked["gap"]:
+            elif cell.kind == snap.GAP and block.name == "EBITDA bridge" and not marked["gap"]:
                 cell, marked["gap"] = replace(cell, text="no ### \x08 section"), True
             cells.append(cell)
         blocks.append(replace(block, cells=tuple(cells)))

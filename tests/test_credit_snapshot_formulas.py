@@ -989,17 +989,18 @@ def ev_list(opened):
     return lists(opened, "Inputs").get(frozenset({period["Cell"]}))
 
 
-def test_a_double_quote_in_a_period_label_is_doubled_in_the_formula_and_gets_no_dropdown(
-    tmp_path, caplog
-):
-    with caplog.at_level("WARNING"):
-        opened = relabelled(tmp_path, 'FY"25')
+def test_a_double_quote_in_a_period_label_is_doubled_in_a_formula_literal(tmp_path):
+    """RD3: the enterprise-value formula reads the Model's period cells, and the Model keeps a
+    period whose label holds a quotation mark as a context row, not a column (PR C), so no branch
+    of the formula can be built on `FY"25`. What stays true: an Excel literal doubles a quotation
+    mark, and the built formula holds none undoubled. The old dropdown clause is unreachable (the
+    label never reaches the list) and is dropped; the comma and length cases still reach it."""
+    assert fx._literal('FY"25') == '"FY""25"'
+    opened = relabelled(tmp_path, 'FY"25')
     text = ev_text(opened)
-    assert '="FY""25"' in text and '="FY"25"' not in text
-    assert ev_list(opened) is None
-    assert [r for r in caplog.records if "dropdown" in r.getMessage()]
-    (period,) = listed(opened, "Equity value", row="EV period", kind="analyst", sheet="Inputs")
-    assert period["Kind"] == "analyst"  # the cell stays a plain analyst cell
+    assert '"FY"25"' not in text and text.replace('""', "").count('"') % 2 == 0
+    title_and_headers = opened["Model"].iter_rows(min_row=1, max_row=4)
+    assert not [c for row in title_and_headers for c in row if '"' in str(c.value)]
 
 
 def test_a_comma_in_a_period_label_leaves_the_cell_plain_and_the_formula_whole(tmp_path):

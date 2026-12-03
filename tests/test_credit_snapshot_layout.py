@@ -502,9 +502,8 @@ def test_the_total_debt_row_mirrors_the_models_balance_sheet_and_the_two_multipl
         ), (opened.name, row)
     model_columns = {r["Column"] for r in opened.pick(sheet="Model", row="Period")}
     has_ltm = any(c.startswith("LTM") for c in model_columns)
-    for column_name, (block, model_row) in SNAP["total_debt_multiples"].items():
-        if column_name == "column":
-            continue
+    multiples = {k: v for k, v in SNAP["total_debt_multiples"].items() if k != "column"}
+    for column_name, (block, model_row) in multiples.items():
         found = opened.one(block="Capital structure", row="Total debt", column=column_name)
         if has_ltm:
             target = opened.model_row(_address(sheet[found["Cell"]].value))
@@ -770,10 +769,13 @@ def test_every_figure_of_the_two_mirrored_blocks_is_a_model_mirror_naming_its_ro
                 assert found["Kind"] == "formula" and cell.data_type == "f", where
                 target = opened.model_row(_address(cell.value))
                 assert found["Handoff text"] == cell.value, where
+                written = SNAP["model_source_columns"].get(
+                    f"{mirrors['section']}|{mirrors['row']}", {}
+                )
                 assert (target["Block"], target["Row"], target["Column"]) == (
                     mirrors["section"],
                     mirrors["row"],
-                    period,
+                    written.get(opened.name, {}).get(period, period),
                 ), where
                 assert cell.number_format == model[target["Cell"]].number_format, where
     drawn = [

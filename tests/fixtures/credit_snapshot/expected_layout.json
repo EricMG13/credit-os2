@@ -685,6 +685,23 @@
   "credit_score_second_line": {
    "full": "17 factors · stable",
    "note": "CS-R15 (RD2): the Credit Score tile's second line; factor count (CP-2's 17 Levels) and direction (Credit Direction Stable, lower-cased) from the handoff. Cases without CP-2 have no pinned second line."
+  },
+  "model_source_columns": {
+   "note": "RC1, RC37(2): a Model Sources row names the column as the source table wrote it. The Balance sheet `Net debt` row is read from the handoff's Net debt data table, whose period labels carry a date (CP-1.md lines 78 and 79; the retained TransDigm lines 377 and 378). Every other mirrored row's source writes the plain period label, which is the Model's header label (RC36).",
+   "Balance sheet|Net debt": {
+    "full": {
+     "FY2024": "FY2024 / 2024-12-31",
+     "FY2025": "FY2025 / 2025-12-31"
+    },
+    "no_scorecard": {
+     "FY2024": "FY2024 / 2024-12-31",
+     "FY2025": "FY2025 / 2025-12-31"
+    },
+    "tdg_cp1": {
+     "FY2023": "FY2023 / 2023-09-30",
+     "FY2024": "FY2024 / 2024-09-30"
+    }
+   }
   }
  },
  "inputs": {
