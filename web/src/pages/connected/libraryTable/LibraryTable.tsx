@@ -89,7 +89,13 @@ function Delta({ figure }: { figure: FigureCell }): ReactElement | null {
   if (change === undefined || prior === undefined) return null;
   const sign = changeSign(change);
   if (sign === null) return null;
-  const text = changeText(change, figure.unit);
+  // The reader's YoY notation (§1.9.2); a change it cannot word keeps the exact written value.
+  const text =
+    changeText(change, figure.unit, {
+      priorPeriod: prior.period,
+      currentPeriod: figure.period,
+      priorValue: prior.value,
+    }) ?? changeText(change, figure.unit);
   const moved = tone(figure.key, change, figure.value, prior.value);
   const name = FIGURE_NAMES[figure.key] ?? figure.key;
   const verdict = moved === "better" || moved === "worse" ? `, ${moved}` : "";
