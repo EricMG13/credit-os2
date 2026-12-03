@@ -348,12 +348,20 @@ def add_metered_policy(db: sqlite3.Connection, args: argparse.Namespace) -> None
     emit({"ok": True, "run": args.run, "model": body["model"], "effort": body["effort"]})
 
 
+def change_event_id(db: sqlite3.Connection, run: str, kind: str) -> str:
+    """Id of the next `kind` change: `kind:run`, then `kind:run:n` (n = changes so far)."""
+    n = db.execute("SELECT count(*) FROM events WHERE run=? AND kind=?", (run, kind)).fetchone()[0]
+    return f"{kind}:{run}" if n == 0 else f"{kind}:{run}:{n}"
+
+
 def set_budget(db: sqlite3.Connection, args: argparse.Namespace) -> None:
-    """Record a run's total cap and raise the shared project cap to cover it.
+    """Set a run's total cap and the shared project cap (neither below committed spend).
 
     The ledger checks both the run and project caps, so a metered budget must set both.
-    The project cap only ever rises here (a shared ceiling cannot be silently lowered past
-    other runs); the run cap is set exactly. Units are the run's cost unit (USD thousandths
+    Neither cap may drop below what it already covers: the run cap not below that run's
+    committed spend, the project cap not below the project-wide committed spend (a shared
+    ceiling cannot be silently lowered past other runs). A cap at or above committed may
+    still be lowered. Units are the run's cost unit (USD thousandths
     for metered dispatch). The API key stays in the launcher environment, never here.
     """
     if args.cap < 0 or args.project_cap < 0:
@@ -361,19 +369,41 @@ def set_budget(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     if args.project_cap < args.cap:
         raise ValueError("project cap must be at least the run cap")
     db.execute("BEGIN IMMEDIATE")
-    row = db.execute("SELECT revision FROM runs WHERE id=?", (args.run,)).fetchone()
-    if row is None:
-        raise ValueError("unknown run")
-    db.execute("UPDATE runs SET cap=? WHERE id=?", (args.cap, args.run))
-    db.execute("UPDATE project_limits SET cap=?, workers=workers WHERE id=1", (args.project_cap,))
-    event(
-        db,
-        args.run,
-        f"budget:{args.run}",
-        "budget",
-        {"cap": args.cap, "project_cap": args.project_cap},
-    )
-    db.commit()
+    try:
+        row = db.execute("SELECT revision FROM runs WHERE id=?", (args.run,)).fetchone()
+        if row is None:
+            raise ValueError("unknown run")
+        current = db.execute(
+            "SELECT r.cap AS run_cap, p.cap AS project_cap FROM runs r, project_limits p "
+            "WHERE r.id=? AND p.id=1",
+            (args.run,),
+        ).fetchone()
+        if current is not None and (current["run_cap"], current["project_cap"]) == (
+            args.cap,
+            args.project_cap,
+        ):
+            db.rollback()  # replay of the current state: nothing to record
+            emit({"ok": True, "run": args.run, "cap": args.cap, "project_cap": args.project_cap})
+            return
+        for label, cap, run in (("run", args.cap, args.run), ("project", args.project_cap, None)):
+            committed = committed_spend(db, run)
+            if cap < committed:
+                raise ValueError(f"{label} cap {cap} is below the committed spend {committed}")
+        if db.execute("SELECT 1 FROM project_limits WHERE id=1").fetchone() is None:
+            raise ValueError("no project limits recorded; start a run first")
+        db.execute("UPDATE runs SET cap=? WHERE id=?", (args.cap, args.run))
+        db.execute("UPDATE project_limits SET cap=? WHERE id=1", (args.project_cap,))
+        event(
+            db,
+            args.run,
+            change_event_id(db, args.run, "budget"),
+            "budget",
+            {"cap": args.cap, "project_cap": args.project_cap},
+        )
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
     emit({"ok": True, "run": args.run, "cap": args.cap, "project_cap": args.project_cap})
 
 
@@ -382,15 +412,30 @@ def set_deadline(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     if args.expires <= int(time.time()):
         raise ValueError("deadline must be in the future")
     db.execute("BEGIN IMMEDIATE")
-    row = db.execute("SELECT id FROM runs WHERE id=?", (args.run,)).fetchone()
-    if row is None:
-        raise ValueError("unknown run")
-    db.execute(
-        "INSERT INTO deadlines VALUES(?,?) ON CONFLICT(run) DO UPDATE SET expires=excluded.expires",
-        (args.run, args.expires),
-    )
-    event(db, args.run, f"deadline:{args.run}", "deadline", {"expires": args.expires})
-    db.commit()
+    try:
+        row = db.execute("SELECT id FROM runs WHERE id=?", (args.run,)).fetchone()
+        if row is None:
+            raise ValueError("unknown run")
+        current = db.execute("SELECT expires FROM deadlines WHERE run=?", (args.run,)).fetchone()
+        if current is not None and current["expires"] == args.expires:
+            db.rollback()  # replay of the current deadline: nothing to record
+        else:
+            db.execute(
+                "INSERT INTO deadlines VALUES(?,?) "
+                "ON CONFLICT(run) DO UPDATE SET expires=excluded.expires",
+                (args.run, args.expires),
+            )
+            event(
+                db,
+                args.run,
+                change_event_id(db, args.run, "deadline"),
+                "deadline",
+                {"expires": args.expires},
+            )
+            db.commit()
+    except BaseException:
+        db.rollback()
+        raise
     emit({"ok": True, "run": args.run, "expires": args.expires})
 
 
@@ -450,9 +495,21 @@ def revalidate_attempts(
             """INSERT INTO revalidated_attempts(run,attempt,revision)
                SELECT a.run,a.id,? FROM attempts a LEFT JOIN revalidated_attempts r
                ON (r.run,r.attempt)=(a.run,a.id) WHERE a.run=? AND a.id=?
-               AND a.state IN ('active','settled') AND COALESCE(r.revision,a.revision)=?
+               AND a.state IN ('active','settled') AND COALESCE(r.revision,a.revision)<=?
+               AND NOT EXISTS (SELECT 1 FROM decisions d JOIN events e
+                   ON e.run=d.run AND e.id='decision:'||d.id AND e.kind='decision'
+                   WHERE d.run=a.run AND d.revision>COALESCE(r.revision,a.revision)
+                   AND d.revision<=? AND NOT (COALESCE(json_extract(d.payload,'$.action'),'')
+                   IN ('pause','resume') AND json_extract(d.payload,'$.supersedes') IS NULL
+                   AND json_extract(d.payload,'$.choice') IS NULL))
                ON CONFLICT(run,attempt) DO UPDATE SET revision=excluded.revision""",
-            (args.expected_revision + 1, args.run, attempt, args.expected_revision),
+            (
+                args.expected_revision + 1,
+                args.run,
+                attempt,
+                args.expected_revision,
+                args.expected_revision,
+            ),
         )
         if cursor.rowcount != 1:
             raise ValueError(f"attempt {attempt!r} is ineligible or duplicated")
@@ -546,16 +603,24 @@ def reconcile_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     emit({"ok": True, "reconciled": args.id, "actual": args.actual})
 
 
+def committed_spend(db: sqlite3.Connection, run: str | None) -> int:
+    """Spend already committed: settled where settled, else reserved (all runs when run is None)."""
+    row = db.execute(
+        "SELECT coalesce(sum(coalesce(settled, reserved)), 0) FROM attempts "
+        "WHERE ? IS NULL OR run=?",
+        (run, run),
+    ).fetchone()
+    return int(row[0])
+
+
 def capacity_available(
     db: sqlite3.Connection, cap: int, workers: int, reserve: int, run: str | None
 ) -> bool:
-    usage = db.execute(
-        """SELECT count(*) FILTER (WHERE state='active') AS active,
-           coalesce(sum(coalesce(settled, reserved)), 0) AS committed
-           FROM attempts WHERE ? IS NULL OR run=?""",
+    active = db.execute(
+        "SELECT count(*) FROM attempts WHERE state='active' AND (? IS NULL OR run=?)",
         (run, run),
-    ).fetchone()
-    return int(usage["active"]) < workers and int(usage["committed"]) + reserve <= cap
+    ).fetchone()[0]
+    return int(active) < workers and committed_spend(db, run) + reserve <= cap
 
 
 APPROVAL_MISMATCH = "attempt must use the approved spec and plan"
@@ -615,18 +680,46 @@ def record_launch_rejection(db: sqlite3.Connection, run: str, attempt: str, revi
     )
 
 
+def metered_settlement_block(
+    db: sqlite3.Connection, run: str, attempt: str, actual: int | None
+) -> str | None:
+    """Why a metered attempt cannot settle yet: unaccounted holds stay reserved until reconciled."""
+    row = db.execute(
+        """SELECT count(*) FILTER (WHERE accounted_for=0) AS open_requests,
+           coalesce(sum(actual) FILTER (WHERE accounted_for=1), 0) AS accounted
+           FROM metered_requests WHERE run=? AND attempt=?""",
+        (run, attempt),
+    ).fetchone()
+    if row["open_requests"]:
+        return (
+            f"attempt has {row['open_requests']} unaccounted metered requests; "
+            "their holds stay reserved until reconciled"
+        )
+    if actual is not None and actual < row["accounted"]:
+        return f"actual {actual} is below the accounted metered spend {row['accounted']}"
+    return None
+
+
 def settle_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     if args.actual < 0:
         raise ValueError("actual cost must be non-negative")
     db.execute("BEGIN IMMEDIATE")
-    cur = db.execute(
-        "UPDATE attempts SET state='settled', settled=? WHERE run=? AND id=? AND state='active'",
-        (args.actual, args.run, args.id),
-    )
-    if cur.rowcount != 1:
-        raise ValueError("unknown or already settled")
-    event(db, args.run, f"settle:{args.id}", "settle", {"actual": args.actual})
-    db.commit()
+    try:
+        blocked = metered_settlement_block(db, args.run, args.id, args.actual)
+        if blocked:
+            raise ValueError(blocked)
+        cur = db.execute(
+            "UPDATE attempts SET state='settled', settled=? "
+            "WHERE run=? AND id=? AND state='active'",
+            (args.actual, args.run, args.id),
+        )
+        if cur.rowcount != 1:
+            raise ValueError("unknown or already settled")
+        event(db, args.run, f"settle:{args.id}", "settle", {"actual": args.actual})
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
     emit({"ok": True, "attempt": args.id, "actual": args.actual})
 
 
@@ -651,7 +744,12 @@ def recover_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     unresolved = []
     for row in rows:
         result = json.loads(row["result"]) if row["result"] is not None else {}
-        if not unmetered or row["reserved"] != 0 or type(result.get("returncode")) is not int:
+        if (
+            not unmetered
+            or row["reserved"] != 0
+            or type(result.get("returncode")) is not int
+            or metered_settlement_block(db, args.run, row["id"], None)
+        ):
             unresolved.append(row["id"])
             continue
         db.execute(
