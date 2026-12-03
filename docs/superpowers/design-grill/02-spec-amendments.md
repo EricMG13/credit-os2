@@ -927,8 +927,7 @@ Forecast; it is under Evidence › Audit."
 > **Structure card** (G-13), a full row. Left: the entity chain, holdings → borrower →
 > guarantors, top to bottom, entities as text (no white boxes), each link a pastel, labelled
 > connector (Ownership, Guarantee, Payment rank; each distinct connector word the module writes
-> keeps one pastel role, with its word; as built (O-19) the roles are taken in the order
-> `pastel-blue`, `pastel-violet`, `pastel-teal`, `pastel-amber`, none of which means better or
+> keeps one pastel role, with its word; as built (O-19) the roles blue, violet, teal and amber are assigned in that order over the module's connector words sorted alphabetically (`web/src/pages/connected/report/leads/cp4.tsx`, `CONNECTOR_ROLES`), none of which means better or
 > worse here). The card draws Legal & covenants' own items, as written: the legal entities, the
 > intercreditor terms and the module's capital-structure section, drawn as its written table in
 > a fixed layout with nothing added (C-R15). It draws no class ladder:
@@ -1465,8 +1464,8 @@ the same text; §1.9 is not changed). Paths are under `web/src/` unless given in
   - Module card sizes (owner, "Approve as built"): metric 3 of 12 columns, list, chart and
     prose 6, prose two rows tall, table 12; below 1280 px metric 4, list, chart and prose 8
     (`components/kit/Bento.tsx`, `SIZE_CLASS`). §1.9.7 states these and is unchanged.
-- **Markers that stay.** Those inside §1.9 (frozen text), and the two quoted in "Corrections at
-  S0" above, which record the text as first applied.
+- **Markers that stay.** Those inside §1.9 (frozen text), and the three quoted in "Corrections at
+  S0" above (the `#C2410C` red ink, "N with no end date" and "its red ink still is"), which record the text as first applied. Their values are the built ones: `pastel-red-ink` `#c2410c` in `web/src/styles/theme.css`, and "N with no end date" in `web/src/pages/connected/Coverage.tsx` (about line 335).
 - **§4 Overview (S2-Q1).** "gross leverage with net and PF beneath" becomes gross leverage, then
   net leverage as its own tile with the written pro forma as that tile's `proForma` (frozen
   `MetricTile`, §1.9.3; no §1.9 change). As built in
@@ -1482,7 +1481,7 @@ the same text; §1.9 is not changed). Paths are under `web/src/` unless given in
   "Gross leverage", which this pass does not edit.
 - **Built token values (O-19).** Read from `web/src/styles/theme.css`: Light from the `@theme`
   block (lines 1 to 354) and `:root` (lines 363 to 370), Dark from lines 376 to 482, Dim from
-  lines 484 to 590. Hexes are as the file writes them.
+  lines 484 to 590. Hexes are as the file writes them. The table lists the tokens this document names; the Dark and Dim blocks of `theme.css` also override other `--color-*` tokens (success, warning, error, info, the `scale-*` steps, focus), which stay in `theme.css` and are not repeated here.
 
 | Token | Light | Dark | Dim |
 |---|---|---|---|

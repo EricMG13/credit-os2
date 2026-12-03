@@ -1067,8 +1067,7 @@ for the table).
 Intercreditor maps the page draws today. Left: the entity chain, holdings → borrower →
 guarantors, top to bottom, entities as text (no white boxes), each link a pastel, labelled
 connector (Ownership, Guarantee, Payment rank; each distinct connector word the module writes
-keeps one pastel role, with its word; as built (O-19) the roles are taken in the order
-`pastel-blue`, `pastel-violet`, `pastel-teal`, `pastel-amber`, none of which means better or
+keeps one pastel role, with its word; as built (O-19) the roles blue, violet, teal and amber are assigned in that order over the module's connector words sorted alphabetically (`web/src/pages/connected/report/leads/cp4.tsx`, `CONNECTOR_ROLES`), none of which means better or
 worse here). The card draws Legal & covenants' own items, as written: the legal entities, the
 intercreditor terms and the module's capital-structure section, drawn as its written table in
 a fixed layout with nothing added (C-R15). It draws no class ladder:
