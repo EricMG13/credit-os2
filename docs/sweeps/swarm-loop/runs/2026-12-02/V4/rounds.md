@@ -10,11 +10,3 @@
 | refactoring | 2 | Defects, Boundaries, Duplicated truth (vs rest of src), Dead and unreachable (chains, params, fields) | 8 candidates (defects 1, boundaries 4, dup 2, dead 1) | 4 valid (all Low) | 8 rows | 0 | 0 (dead chains = V4-R-09) | 3 (V4-R-14, 15, 16) | 1 (V4-R-20) | 2026-12-02T23:07:31Z | 2026-12-02T23:15:00Z | mx-feature x4, mx-precise validator |
 | refactoring | 3 | Defects via drifted copies (x2 scopes), Duplicated truth within file, Dead and unreachable (behaviour) | 4 candidates (drift-a 1, drift-b 1, within 2, reach 0) | 4 valid (1 High, 1 Medium, 2 Low; all at base) | 4 rows | 0 | 0 | 0 | 0 | 2026-12-02T23:12:03Z | 2026-12-02T23:15:00Z | mx-feature x4, mx-precise validator |
 | refactoring | 4 | Defects via drifted copies: cp4 quote/sentence, cp5/cp6 numbers and screens, phrase-regex builders, cp0-cp2 vs readiness/quality/envelope | 3 candidates (cp4 1, cp5/cp6 1, builders 1, cp0-cp2 0) | 3 valid (3 Medium, all at base; one is an incomplete fix of V4-Q-05) | 3 rows | 0 | 0 (V4-R-25 linked to V4-Q-05) | 0 | 0 | 2026-12-02T23:14:28Z | 2026-12-02T23:18:00Z | mx-feature x4, mx-precise validator |
-
-## Optimization
-
-KIND_START `25e285c6d` (product tree `516e79aab`, the final refactored tree).
-
-### Round 1 (00:38:14Z start)
-
-Lenses: test critical path (o1-tests), then deterministic work counts and offline screen latency (o1-work). They run one after the other, so only one finder measures at a time.
