@@ -1,7 +1,7 @@
 # Desk public peers: delivery plan
 
-Revision 5 · 3 December 2026 · for
-[`../specs/2026-12-03-desk-public-peers.md`](../specs/2026-12-03-desk-public-peers.md) revision 5
+Revision 6 · 3 December 2026 · for
+[`../specs/2026-12-03-desk-public-peers.md`](../specs/2026-12-03-desk-public-peers.md) revision 6
 (owner decisions D-03 to D-08 recorded as recommended and C-SEARCH-PRIVATE accepted as drafted;
 the dependencies on D-03 to D-08 are met) ·
 base `origin/main` `86ac2e524f2078c5643a04c37d3626f93246be3c` · run name `desk-peers`. Written by
@@ -11,6 +11,30 @@ does this one.
 
 Decision IDs (D-01 to D-10, D-SEARCH, C-01 to C-09, C-SEARCH-PRIVATE), capabilities (C1 to C7),
 findings and examples are the spec's. This plan adds PL-1 to PL-10.
+
+What revision 6 changed, by Codex finding (xloop round 2 on revision 5; each finding's evidence
+was read at the cited line at the base and held, so none is rejected; the coordinator's rulings
+are in `.superpowers/sdd/desk-peers/xloop-r2-dispositions.md`). No owner decision was reopened:
+
+- **DP5-01.** P3 refuses a fetch while a peers file is held and runs one fetch at a time; the
+  draft key gains the refused second fetch.
+- **DP5-02.** P3 stores the approved origin's fingerprint in the queued record and checks it at
+  the scheduler's two points. P5b passes `--origins` with it, checks it in the launcher, binds
+  it at resume and checks the staged copy. Example 7c's two new cases join the launch key.
+- **DP5-03.** P5b owns the peers wiring in `owners/cpos.py` and the task a resume rebuilds; P6
+  follows it on that file. The check key runs one wrong figure three ways.
+- **DP5-04.** P5b's check gains T4.2, T4.7 and the pinned-issuer borrower rule, with their cases.
+- **DP5-05.** An unresolved basis is `disagreed`; the check key asserts each handoff decision.
+- **DP5-06.** P7's rows carry a period start; F0c gains the two-facts case; S0 freezes the span.
+- **DP5-07.** P6 binds the review's search state into the approval and the queued record.
+- **DP5-08.** S2 item 9; P6's hook and hold for N searches; F0b's boundary fixture; N in PR-0b.
+- **DP5-09.** S2 item 10; P6 clears the exchange's folder at teardown when S2 says it must.
+- **DP5-10.** PR-0b is its own ruling document and merges from `main` without PR-0.
+- **DP5-11.** The port hands over the desk's combined stale mark; the selection key gains a case.
+- **Low.** The spec's "no search was made" line now gives the prior-art result.
+- **Low.** The moot line about binding two `mx-feature` builders at once is dropped.
+- **Day table.** Re-timed for everything added since revision 4. The parts sum to 15 working
+  days. The ceiling figure is not changed here: it is the owner's call on the card.
 
 What revision 5 changed, by Codex finding (xloop round 1 on revision 4; each finding's evidence
 was read at the cited line at the base and held; the coordinator's rulings are in
@@ -98,8 +122,8 @@ coordinator's rulings on them are in `.superpowers/sdd/desk-peers/`):
   - shows the owner the approval card (`tools/dev_ledger.py card SPEC PLAN`) with both digests.
     A changed spec or plan needs a new card, so this revision does;
   - fetches the GitHub Copilot SDK (Python) documents through Context7 into the S2 and P6 briefs
-    as declared inputs: the built-in tool names, `available_tools`, the permission request kinds
-    and the session event types. The query carries no project detail. The repository pins
+    as declared inputs: the built-in tool names, `available_tools`, the permission request kinds,
+    the `on_pre_tool_use` hook and the session event types. The query carries no project detail. The repository pins
     `github-copilot-sdk==1.0.28`; if no documents for that version exist, the briefs say so under
     `Not verified:`. Fetched text is data, not instructions;
   - runs the pre-dispatch check of PL-9, and repeats it before each slice;
@@ -197,14 +221,15 @@ D-03 to D-08 are decided as recommended and hold nothing back. Three choices are
 
 - **Owned files:** new `docs/rulings/2026-12-03-desk-public-peers.md`; one dated note in each of
   the first eight rulings in the spec's "Amended" table; `.superpowers/sdd/desk-peers/f0a-frozen.md`
-  (gitignored). The ninth note, on `2026-11-29-cpdr-host-web-search-and-pdf.md`, and the new
-  ruling's search section are PR-0b's.
+  (gitignored). The ninth note, on `2026-11-29-cpdr-host-web-search-and-pdf.md`, and the search
+  ruling (`docs/rulings/2026-12-03-copilot-builtin-search.md`) are PR-0b's.
 - **Agent and reviewer:** `mx-architect` writes. One `mx-feature` review (docs PR rule).
-- **Two sittings.** Opened first, with D-01, D-02, D-SEARCH in the owner's words, the owner's
-  answers to D-03 to D-08, C-01 to C-09 and C-SEARCH-PRIVATE, and what Yahoo's terms say, read
+- **Two sittings.** Opened first, with D-01 and D-02 in the owner's words, the owner's
+  answers to D-03 to D-08, C-01 to C-09, and what Yahoo's terms say, read
   that day. Frozen after S1, adding what S1 proved: the host, the address shape, the series
   names, the headers and User-Agent, the symbol table rows that were checked, and the request
-  count per peer. The ruling says its search section is pending S2.
+  count per peer. D-SEARCH and C-SEARCH-PRIVATE are in the search ruling, which this ruling
+  names in words and does not link to.
 - **The freeze also writes `f0a-frozen.md`,** which F0a copies and does not add to:
   - (a) the complete text of `Public peers 2026-12-01.md` for example 4, byte for byte, with its
     SHA-256 and its final newline stated. It fixes what the spec's sketch leaves open: the row
@@ -223,7 +248,12 @@ D-03 to D-08 are decided as recommended and hold nothing back. Three choices are
     and the reason's sentence (example 1); the stale tab's times and how the stale mark is
     written in the preview and the group line (example 2); the row example 8's variant file
     adds; and the complete CP-1C instructions for example 7's two cases, with both override
-    texts. The sentences are constants in the ruling.
+    texts. The sentences are constants in the ruling;
+  - (e) what revision 6's examples add: the refusal "Remove the Public peers file first."; the
+    second stale case's times (example 2); the fingerprint's exact input, the word `none`
+    and the name of the launch argument that carries it; the rows example 8's T4.2, T4.7 and
+    borrower-mark cases add; and, for P7, the TDR.6 column that holds a period start and the
+    span that counts as a fiscal year (52- and 53-week years count).
   The ruling names the fixture's path and SHA-256 in words. It does not link to the gitignored
   file, so every link in the ruling still resolves.
 - **Answer key:** the spec's "Rulings" section, item by item. Every owner quote is exact. Every
@@ -298,7 +328,14 @@ D-03 to D-08 are decided as recommended and hold nothing back. Three choices are
      then a custom tool named `fetch_page` (the probe's own, returning a fixed public text and
      labelled so): every event's type and order, each `assistant.usage`, and the completion
      boundaries. They show whether the search's start arrives in the stream the adapter parses
-     and how many model requests the turn makes.
+     and how many model requests the turn makes;
+  9. that an `on_pre_tool_use` hook returning `permissionDecision: "deny"` stops a built-in
+     search before it is sent: the probe allows one search and denies the next, and records
+     the events that follow the deny and how many model requests the continuation makes;
+  10. with a neutral canary query, what is left after teardown in the probe's own
+      `.copilot-home` folder (set as the adapter sets it, through the client's `home`) and in
+      any other place the runtime writes that the probe can find. The places searched are
+      listed.
 - **Answer key:** the spec's "Not verified" list for S2, each item a recorded fact or "not
   established".
 - **Three outcomes:**
@@ -307,14 +344,19 @@ D-03 to D-08 are decided as recommended and hold nothing back. Three choices are
     reconciliation (`model/copilot.py` `parse_events`, and the adapter's check that each parsed
     call has a waiting handler) can treat the built-in start as seen by the host and not
     answered by it; and every model request in the exchange can be covered by the hold before
-    it is sent. P6 goes on.
+    it is sent. Item 9 shows the deny takes effect before the search is sent, so the hold can
+    be sized for N searches and the model requests they cause. P6 goes on.
   - **Stop (D-10).** Item 1, 2 or 4 fails, or item 6 shows a charge the events do not report, or
-    item 8 shows the runtime cannot keep that budget boundary. P6
+    item 8 shows the runtime cannot keep that budget boundary, or item 9 shows the host cannot
+    deny a search before it is sent. P6
     stops and D-10 goes to the owner. Everything else goes on.
   - **Billed and reported, and the existing hold does not cover it.** P6 pauses until a dated
-    addendum to the S0 ruling freezes the price. A hold example then joins F0b, and P6's owned
+    addendum to the search ruling freezes the price. A hold example then joins F0b, and P6's owned
     files gain the hold in `model/handoff.py` and `model/pricing.py`. Any change to a pathway's
     cap goes to the owner.
+- **Item 10 stops nothing by itself.** If the canary is kept in the exchange's folder, P6
+  removes that folder at teardown. If the runtime keeps it anywhere the adapter cannot clear,
+  built-in search on private cases goes to the owner before P6 enables it.
 - **Parallel:** S1.
 - **Output:** `s2-findings.md` beside the brief. PR-0b records the facts.
 
@@ -348,18 +390,18 @@ D-03 to D-08 are decided as recommended and hold nothing back. Three choices are
 | Part | When | Files | Examples | Key for |
 | :--- | :--- | :--- | :--- | :--- |
 | F0a | after S0's freeze | `tests/fixtures/desk_public_peers/`: the synthetic RV book rows, the synthetic Yahoo answers in S1's shape, `Public peers 2026-12-01.md` copied from `f0a-frozen.md`, one real answer if kept, the canned CP-1C and CP-DR handoffs | 1 to 9, 12 | |
-| | | `tests/test_public_peers_selection_answer_key.py` | 1, 2, 3, with example 1's two-tab case and example 2's stale-tab case | P2 |
+| | | `tests/test_public_peers_selection_answer_key.py` | 1, 2, 3, with example 1's two-tab case and example 2's two stale cases | P2 |
 | | | `tests/test_public_peers_layout_answer_key.py` | 4 (the file parses to its rows and renders back to its bytes) | P2 |
 | | | `tests/test_public_peers_fetch_answer_key.py` | 4, 5, 12 | P3 |
-| | | `tests/test_public_peers_draft_answer_key.py` | 6, first and second bullets (the two refusals); 6b (review before the origin, Submit after) | P3 |
+| | | `tests/test_public_peers_draft_answer_key.py` | 6, first and second bullets (the two refusals); 6b (review before the origin, Submit after; the refused second fetch) | P3 |
 | | | `web/src/pages/connected/start/PublicPeers.answerKey.test.tsx` | journey 1's labels, default, carried value and counts | P4 |
 | | | the 21 files of `web/src/pages/connected/start/requests.golden/`, changed | the peer source value only | P4 |
 | | | `tests/test_desk_peers_launch_scope_answer_key.py` | 7: the first bullet, and the fourth bullet's CP-DR half | P5a |
-| | | `tests/test_desk_peers_launch_answer_key.py` | 7: the second and third bullets with the complete CP-1C instructions of each, and the fourth bullet's CP-1C half and its "no peer set" item; 7b; 7c; 6, third bullet | P5b |
-| | | `tests/test_desk_peers_check_answer_key.py` | 8 with its scale, currency, basis, membership and gap cases; 9 | P5b |
+| | | `tests/test_desk_peers_launch_answer_key.py` | 7: the second and third bullets with the complete CP-1C instructions of each, and the fourth bullet's CP-1C half and its "no peer set" item; 7b; 7c with its removed-record and replaced-record cases; 6, third bullet | P5b |
+| | | `tests/test_desk_peers_check_answer_key.py` | 8 with its scale, currency, basis, membership, gap, T4.2, T4.7 and borrower-mark cases, each case's handoff decision, and the one wrong figure through the live-style check, a replay and a resume's check; 9 | P5b |
 | | | `tests/fixtures/run-expectations/outcome-key.json`, changed | the `cp1c-no-peer-source` item only | P5b |
-| F0b | after S2 passes and PR-0b lands | `tests/model/test_builtin_search_answer_key.py`, `web/src/pages/connected/start/ReviewSheet.builtinSearch.answerKey.test.tsx`, and S2 item 8's ordered envelopes as a fixture under `tests/fixtures/desk_public_peers/`, copied from the probe's output | 11, with the adapter-level case on those envelopes and the flagged-query case (raw reply, normalized response, depth state and events, before and after a resume); a hold example if S2 ends "billed and reported" | P6 |
-| F0c | with PR-3 | one recorded SEC company-concept answer, the canned peers file with the gap, `tests/test_desk_peers_fallback_answer_key.py` | 10, with its missing-citation, wrong-issuer, wrong-unit and filed-after-cutoff cases, and the search-not-available case through `inbox/runs.py` `command` | P7 |
+| F0b | after S2 passes and PR-0b lands | `tests/model/test_builtin_search_answer_key.py`, `web/src/pages/connected/start/ReviewSheet.builtinSearch.answerKey.test.tsx`, and S2 item 8's ordered envelopes as a fixture under `tests/fixtures/desk_public_peers/`, copied from the probe's output | 11, with the adapter-level case on those envelopes and the flagged-query case (raw reply, normalized response, depth state and events, before and after a resume), the search-state case, the boundary case on S2 item 9's events (N allowed, the next denied) and the folder case if S2 item 10 calls for it; a hold example if S2 ends "billed and reported" | P6 |
+| F0c | with PR-3 | one recorded SEC company-concept answer, the canned peers file with the gap, `tests/test_desk_peers_fallback_answer_key.py` | 10, with its missing-citation, wrong-issuer, wrong-unit, filed-after-cutoff and same-end-date cases, and the search-not-available case through `inbox/runs.py` `command` | P7 |
 
 For the outcome key and the golden requests, `mx-precise` checks that only the peer source value
 moved in each golden request, and only the `cp1c-no-peer-source` item in the outcome key. P4 and
@@ -370,8 +412,8 @@ P5b do not edit them.
 - **Owned files:**
   - new `src/deploy_workflow/public_peers.py` (the layout: render and parse);
   - new `src/deploy_workflow/run_start/public_peers.py` (selection and the symbol table; exactly
-    one tab for the issuer, and that tab's own `rows_read_at` and stale mark carried out; no
-    network in this slice);
+    one tab for the issuer, and that tab's own `rows_read_at` and stale mark carried out, the
+    mark as the port hands it over and never worked out again here; no network in this slice);
   - `.importlinter` (one name in the bottom layer);
   - `src/deploy_vii/context.py` (`desk_public`; typed peers refused under it);
   - `src/deploy_workflow/owners/cp1c.py` (the `PUBLIC_GAPS` entry only);
@@ -394,16 +436,24 @@ P5b do not edit them.
 - **Owned files:**
   - `src/deploy_workflow/run_start/public_peers.py` (continued from P2: the fetch and the write);
   - `src/deploy_workflow/public_origin.py` (the `Public peers` provider and its one host);
-  - `src/deploy_workflow/run_start/service.py` (three routes; the port for the stored book);
+  - `src/deploy_workflow/run_start/service.py` (three routes; the port for the stored book,
+    which gives each tab's `rows_read_at` and the mark `market.tab_stale` gives for it);
   - `src/deploy_workflow/run_start/submissions.py` (the issuer refusal beside
     `refuse_written_for_other_as_of`; the approval digest covers the verified `Public peers`
     origin, and a draft with none keeps today's digest);
   - `src/deploy_workflow/run_start/public_sources.py` (the same refusal in `kept_for_run`, which
     takes the issuer; what `listed` returns for the review; the peers write in
     `carry_records`' order: answers, then the record, then the file, so no review or seal sees
-    the file without its origin);
+    the file without its origin; the fetch refused while a peers file is held, "Remove the
+    Public peers file first.", with no replacement path, and one fetch at a time on a draft,
+    as a carry's guard does it);
   - `src/deploy_workflow/inbox/scheduler.py` (its call to `kept_for_run`, line 771 at the base,
-    passes the validated issuer's name beside the as-of date);
+    passes the validated issuer's name beside the as-of date; Submit stores the approved
+    origin's fingerprint, or `none`, in the queued record; `_move_files` and
+    `_drop_approval_problem` each check it where the records are then stored, the draft's and
+    then the run's own, and fail the run as changed when it is missing or different);
+  - `src/deploy_workflow/inbox/runs.py` (the queued record's field for the fingerprint, read
+    and written; a record without it reads as `none`. P5b continues this file);
   - `react_frontend/__init__.py` and `react_frontend/market.py` (handing the stored book to the
     service; an optional `Wiring` for the peers desk, production passing none);
   - new `proof/public_peers.py` (serves the live application with the F0 answers behind that
@@ -412,18 +462,19 @@ P5b do not edit them.
   - new `tests/test_run_start_public_peers.py`; additions to `tests/test_run_start_service.py`,
     `tests/test_run_start_submissions.py`, `tests/test_run_start_public_origins.py`,
     `tests/test_run_start_public_sources.py`, `tests/test_market_desk.py`,
-    `tests/test_inbox_scheduler.py`.
+    `tests/test_inbox_scheduler.py`, `tests/test_inbox_runs.py`.
 - **Agent and reviewers:** `mx-feature`; `mx-precise`, then `mx-adversary` (what leaves the
   machine, the pinned host, the refused redirect, the record and its kept answers, the routes'
   access), then `mx-invariants` (the file, the record and the answers against a review and a
-  Submit that fall between any two of the writes; what the approval digest covers).
+  Submit that fall between any two of the writes; a second fetch against the first; what the
+  approval digest and the fingerprint cover).
 - **Answer key:** `tests/test_public_peers_fetch_answer_key.py`,
   `tests/test_public_peers_draft_answer_key.py`.
 - **Needs:** P2.
 - **Parallel:** none. It holds `submissions.py`, which P5b needs next, and
   `react_frontend/__init__.py`, which reads the template P5a changes.
 - **Stop:** D-09.
-- **Tests:** the two keys, the new file and the six files added to.
+- **Tests:** the two keys, the new file and the seven files added to.
 - **Browser:** proved with P4, on the page that calls it.
 
 ### P4. The start page (C3)
@@ -483,7 +534,8 @@ Two tasks, in this order, one builder at a time. P5a starts only after P3 and P4
     `tests/test_method_scripts_rest.py`, `tests/test_methodology_selection.py`.
 - **P5b (C5, C-06).** Owned files:
   - `src/deploy_workflow/owners/cpos_launch.py` and, for the two override texts,
-    `owners/cpos_launch_prompts.py` (the `--origins` argument, reading the record,
+    `owners/cpos_launch_prompts.py` (the `--origins` argument and the fingerprint beside it,
+    the launcher refusing a record that does not give that fingerprint; reading the record,
     the name and hash in the request, Peer benchmark's instructions for a held file and for
     none; `prepare` takes the record
     file, which it does not today, and with it the folder that holds that record's answers);
@@ -491,16 +543,29 @@ Two tasks, in this order, one builder at a time. P5a starts only after P3 and P4
     as they are: a record counts only with every answer held, and at a fresh launch or a resume
     an approved record that is unreadable, changed or missing an answer refuses in words
     (spec C5, example 7c). `public_origin.py` is P3's; a change P5b needs there is reported;
-  - `src/deploy_workflow/inbox/runs.py` and both `prepare` call sites in
+  - `src/deploy_workflow/inbox/runs.py` (`command` passes `--origins` and the fingerprint
+    whenever the queued record's is not `none`, whether or not the file is still there) and
+    both `prepare` call sites in
     `src/deploy_workflow/run_start/submissions.py`: the review's (line 1503 at the base) is given
     the draft's record file; the resume's (line 2331) is given the old run's record file,
     because `public_origin.copy_run` copies the record to the new run id only later (line 2759),
-    after the plan-parity check (line 2347);
+    after the plan-parity check (line 2347). Also there: the resume digest (`_resume_digest`,
+    `resume_digest_for_staged`) binds the resumed run's fingerprint when it has one, and the
+    record copied to the new run id is checked against it;
+  - the peers wiring, resolved once from the pinned inputs by one function: in
+    `src/deploy_workflow/owners/cpos.py` (the request's peers file on `HandoffPlan`, line 118
+    at the base; the entry given to `_retain_method_checks`), in `owners/cpos_launch.py`
+    (`checker`'s call to the method checks) and in `submissions.py` (the task a resume
+    rebuilds, `_module_task_inputs` at line 2025 and the `HandoffTask` after it). The entry is
+    not added as a module handoff. P6 follows P5b on `owners/cpos.py`;
   - `src/deploy_workflow/model/handoff.py` (the `public-peers` entry given to the check);
-  - `src/deploy_workflow/method_scripts_cp1c.py` (membership across T4.1, T4.3 to T4.5 and
-    T4.8, the registers `BENCHMARKS` and `_find_series` read less T4.9; the match on peer,
-    measure, basis, currency and exact period end; `Decimal` across declared scales; two
-    candidates unverified; a figure for a gap or for no row disagrees),
+  - `src/deploy_workflow/method_scripts_cp1c.py` (membership across T4.1, T4.2, T4.3 to T4.5
+    and T4.8, the registers `BENCHMARKS` and `_find_series` read less T4.9, and T4.7's rows for
+    a public-peer metric; the borrower exception on the pinned issuer only, not
+    `_is_borrower`'s "contains borrower" half; T4.2's raw peer figures checked; the match on
+    peer, measure, basis, currency and exact period end; `Decimal` across declared scales; two
+    candidates `disagreed`, the status that sends the handoff back, never `not checked`; a
+    figure for a gap or for no row disagrees),
     `src/deploy_workflow/credit_snapshot.py`,
     `src/deploy_workflow/run_expectations.py`;
   - `proof/handoffs/CP-1C.md` if the lead's proof needs it;
@@ -513,14 +578,15 @@ Two tasks, in this order, one builder at a time. P5a starts only after P3 and P4
 - **Agent and reviewers:** `mx-feature` for each task; `mx-precise` for each; for P5b also
   `mx-adversary` (a path read from an argument, the hash match, a figure compared with a stated
   scale) and `mx-invariants` (at resume, the record's copy to the new run id against the
-  `prepare` that needs it and the parity check that follows).
+  `prepare` that needs it, the parity check that follows and the fingerprint check on the
+  staged copy).
 - **Answer key:** P5a: `tests/test_desk_peers_launch_scope_answer_key.py`. P5b:
   `tests/test_desk_peers_launch_answer_key.py`, `tests/test_desk_peers_check_answer_key.py` and
   the outcome key as F0a landed it.
 - **Needs:** P3 and P4 for both; the PL-9 order for both.
 - **Parallel:** none (see P4).
 - **Stop:** D-09. If the `--origins` carrier is already on the base when P5b is dispatched, P5b
-  reuses it and builds none (PL-6).
+  reuses it and builds none (PL-6); the fingerprint beside it is still P5b's.
 - **Tests:** the three keys and the files above, in runs of a few files each so every run ends
   within `timeout 300`; for P5a also `npm --prefix web exec -- vitest run` on
   `ConnectedApp.sheet.test.tsx`.
@@ -533,10 +599,13 @@ Two tasks, in this order, one builder at a time. P5a starts only after P3 and P4
 - **Owned files:**
   - `src/deploy_workflow/model/copilot_adapter.py` (the session's tools, the one permission kind
     if S2 found one, the search events; a flagged query's hash in place of its text in the
-    stored raw reply and the normalized response);
+    stored raw reply and the normalized response; the `on_pre_tool_use` hook that denies a
+    built-in search after the N-th in one exchange; the exchange's `.copilot-home` folder
+    removed at teardown if S2 item 10 found the query kept there);
   - `src/deploy_workflow/model/copilot.py` (`parse_events`: a built-in search's start is seen by
     the host and not a call it must answer; whatever accounting S2's envelopes require so every
-    model request is covered by a hold before it is sent);
+    model request is covered by a hold before it is sent, the hold sized for N searches and
+    the model requests they can cause);
   - `src/deploy_workflow/model/handoff.py` (the project's `web_search` tool removed; discovered
     addresses, the depth count and the after-the-fact screen fed from events; instruction text);
   - `src/deploy_workflow/research/websearch.py` (removed) and `research/plan.py`,
@@ -545,7 +614,11 @@ Two tasks, in this order, one builder at a time. P5a starts only after P3 and P4
     hash and its bear-case result;
   - `src/deploy_workflow/owners/cpos.py`, `owners/cpos_launch.py` (the Web line),
     `owners/cpos_launch_prompts.py` (the two-pass wording);
-  - `src/deploy_workflow/run_start/submissions.py` (the review's search text);
+  - `src/deploy_workflow/run_start/submissions.py` (the review's search text; the search state
+    the review showed, covered by the approval digest and a resume's);
+  - `src/deploy_workflow/inbox/runs.py` and `inbox/scheduler.py` (that state's field on the
+    queued record, stored at Submit, and the launch argument that keeps built-in search off
+    for a run queued as unavailable), after P3 and P5b;
   - web: `start/ReviewSheet.tsx`, `start/ReviewSheet.hostSearch.test.tsx`,
     `start/ReviewStep.test.tsx`, `api.ts`, `ConnectedApp.support.tsx`, `runProgressParts.tsx`,
     `start/customFixtures.ts`, `start/goldenFixtures.ts`, `ConnectedApp.test.tsx`,
@@ -557,11 +630,12 @@ Two tasks, in this order, one builder at a time. P5a starts only after P3 and P4
     `tests/test_cpdr_open_fetch_pdf.py`, `tests/test_handoff_loop.py`,
     `tests/test_run_start_submissions.py`, `tests/test_cpos_launch.py`,
     `tests/test_cpos_parallel.py`, `tests/test_credit_screening_pathway.py`,
-    `tests/test_citation_markers.py`, `tests/model/test_gate.py`.
+    `tests/test_citation_markers.py`, `tests/model/test_gate.py`, `tests/test_inbox_runs.py`,
+    `tests/test_inbox_scheduler.py`.
 - **Not touched:** OpenAI's hosted search (`web_search_run`, `model/turn.py`, `model/providers.py`,
   `model/pricing.py`) and the redaction entry for the retired key. One exception: if S2 ends
   "billed and reported", the owned files gain the hold in `model/handoff.py` (the search hold is
-  OpenAI's only today) and `model/pricing.py`, as the S0 addendum freezes them.
+  OpenAI's only today) and `model/pricing.py`, as the search ruling's addendum freezes them.
 - **Agent and reviewers:** `mx-feature`; `mx-precise`; `mx-adversary` (what a query can carry,
   which tools a session offers, the permission handler); `mx-invariants` (a page fetch that
   arrives before the search event that found its address; the depth count across a resumed
@@ -570,11 +644,14 @@ Two tasks, in this order, one builder at a time. P5a starts only after P3 and P4
   `start/ReviewSheet.builtinSearch.answerKey.test.tsx`.
 - **Needs:** S2 passed and its facts in the ruling (PR-0b landed); the Copilot SDK documents as
   a declared input; F0b; P5 (shared files), except on the D-09 path, where P6 is built on
-  `main` without it (Order, step 5). After "billed and reported": the S0 addendum and
-  F0b's hold example as well.
+  `main` without it (Order, step 5). After "billed and reported": the search ruling's
+  addendum and F0b's hold example as well.
 - **Parallel:** none. It shares files with P3, P4, P5 and P7.
-- **Stop:** D-10, which includes a model request the hold cannot cover before it is sent. Also
-  stop and report if any test shows a second built-in tool offered.
+- **Stop:** D-10, which includes a model request the hold cannot cover before it is sent and a
+  bound N that cannot be enforced before the exchange is dispatched. Also
+  stop and report if any test shows a second built-in tool offered. If S2 item 10 found a
+  query kept where the adapter cannot clear it, built-in search on private cases is not
+  enabled until the owner rules.
 - **Tests:** the keys and the files above, in runs of a few files each.
 - **Browser and Impeccable:** journey 2's search text, for a public and a private case, and the
   "search unavailable" line.
@@ -586,12 +663,14 @@ Two tasks, in this order, one builder at a time. P5a starts only after P3 and P4
     read from the file; the instruction naming peers and measures);
   - `src/deploy_workflow/research/weblookup.py` (a TDR.6 row that was not asked for is sent back;
     a fallback row with no cited retained page is sent back; the row's peer, measure, amount,
-    currency, scale and period checked against the quote or the SEC fact; the filing-date cutoff
-    for an SEC company-concept fact);
+    currency, scale and period checked against the quote or the SEC fact; a flow measure's
+    period start and end checked against the quote or the fact's own `start` and `end`, and a
+    flow row with no start sent back; the filing-date cutoff for an SEC company-concept fact);
   - `src/deploy_workflow/model/handoff.py` (passing what was asked to that check; the same
     accepted rows in live validation and in replay);
   - `src/deploy_workflow/method_scripts_cp1c.py` (the accepted located figures read beside the
-    file's, and no others);
+    file's, and no others; each operand carries its start and end, and a fiscal-year claim is
+    resolved only by a fact that spans a fiscal year, by S0's constant);
   - `src/deploy_workflow/run_start/submissions.py` and web `start/ReviewSheet.tsx` (the sentence
     when search is not available: non-US figures stay gaps). No case-host field is added, and
     `inbox/runs.py` is read by the key and not edited;
@@ -615,14 +694,18 @@ Two tasks, in this order, one builder at a time. P5a starts only after P3 and P4
    cross-vendor plan review.
 2. S0 opened. S1 and S2 probes written and reviewed, then run (S1 beside S2). S0 frozen after
    S1, with `f0a-frozen.md`.
-3. **PR-0, documents only:** the spec, this plan, the ruling's peer parts and the eight dated
+3. **PR-0, documents only:** the spec, this plan, the peer ruling and the eight dated
    notes that are not about search. Merged on the owner's instruction; it is the approval of the
    rules.
-   - **PR-0b, documents only:** the dated note on `2026-11-29-cpdr-host-web-search-and-pdf.md`
-     and the new ruling's search section with C7's constants (the boundary sentence, the
-     "search unavailable" line, the built-in tool's name). `mx-architect` writes it after S2's
-     facts are recorded; one `mx-feature` review; it lands before F0b. It is not written if S2
-     stops at D-10.
+   - **PR-0b, documents only:** the search ruling,
+     `docs/rulings/2026-12-03-copilot-builtin-search.md`, and the dated note on
+     `2026-11-29-cpdr-host-web-search-and-pdf.md`. The ruling holds D-SEARCH and
+     C-SEARCH-PRIVATE in the owner's words, C7's constants (the boundary sentence, the
+     "search unavailable" line, the built-in tool's name, the bound N), the trade-offs and
+     S2's facts. It is its own document and links to nothing PR-0 adds, so its branch is cut
+     from `main` and it merges whether or not PR-0 has landed. `mx-architect` writes it after
+     S2's facts are recorded; one `mx-feature` review; it lands before F0b. It is not written
+     if S2 stops at D-10. The approval card states that PR-0b does not wait for PR-0.
 4. **PR-1, "Desk public peers":** F0a, then P2, then P3, then P4, then P5 (P5a before P5b).
    - **Base.** `main`, after PR-0 has merged. If PR-0 is still waiting, PR-1's branch is cut
      from the run branch and stacked on PR-0.
@@ -633,7 +716,8 @@ Two tasks, in this order, one builder at a time. P5a starts only after P3 and P4
      for it. PR-2's branch is cut from `main` once PR-0b has merged; F0b and P6 run there. When
      the peer work resumes, the run branch takes `main` by merge and the files P6 shares with
      P3, P4, P5 and P7 are reconciled in that merge. The approval card states this path and the
-     landing order it gives: PR-0, PR-0b, PR-2, then PR-1.
+     landing order it gives: PR-0b, then PR-2. PR-0, whose peer ruling is frozen with S1's
+     facts, and PR-1 follow the owner's ruling on D-09.
 6. **PR-3, "Missing figures":** F0c, then P7. Stacked on PR-2, or on PR-1 if P6 stopped.
 7. After the last merge: the next weekly full suite's result is read. The owner-watched first
    live fetch is no longer here; it is part of PR-1's finish (PL-10).
@@ -647,6 +731,9 @@ template moves tests P3 runs. Everything else is ordered by these shared files:
 | :--- | :--- |
 | `run_start/public_peers.py` | P2, P3 |
 | `run_start/submissions.py`, `tests/test_run_start_submissions.py` | P3, P5b, P6, P7 |
+| `inbox/runs.py`, `tests/test_inbox_runs.py` | P3, P5b, P6 |
+| `inbox/scheduler.py`, `tests/test_inbox_scheduler.py` | P3, P6 |
+| `owners/cpos.py` | P5b, P6 |
 | `owners/cpos_launch.py`, `owners/cpos_launch_prompts.py`, `model/handoff.py`, `tests/test_cpos_launch.py` | P5, P6, P7 |
 | `research/weblookup.py`, `research/plan.py`, `tests/test_web_lookup_tools.py`, `tests/test_cpdr_two_pass.py` | P5a, P6, P7 |
 | `method_scripts_cp1c.py`, `tests/test_method_scripts_cp1c.py` | P5b, P7 |
@@ -659,7 +746,13 @@ template moves tests P3 runs. Everything else is ordered by these shared files:
 Rechecked at revision 5. The files this revision adds are each held by one slice:
 `inbox/scheduler.py` and `tests/test_inbox_scheduler.py` (P3), `model/copilot.py` and
 `tests/model/test_copilot_parse.py` (P6). `owners/cpos_launch_prompts.py` gains P5b, inside the
-row that already orders P5 before P6 and P7. `inbox/runs.py` stays P5b's; P7's key reads it.
+row that already orders P5 before P6 and P7.
+
+Rechecked at revision 6. Three files gained slices and have rows above: `inbox/runs.py` (P3
+adds the fingerprint's field, P5b the launch arguments, P6 the search state),
+`inbox/scheduler.py` (P6 after P3) and `owners/cpos.py` (P5b before P6). P7's key still only
+reads `inbox/runs.py`. On the D-09 path P6 is built without P3 and P5b, and these three files
+are among those reconciled in the merge.
 
 No slice is its own sub-session: each shares a file with another or needs its result, so the
 coordinator dispatches every one as a task.
@@ -722,20 +815,41 @@ review each is their review, and `/code-review` adds no round.
 
   | Part | Working days |
   | :--- | ---: |
-  | S0, the two probes, F0a | 1.25 |
-  | P2 and P3 with their reviews | 1.75 |
-  | P4, then P5 | 2.25 |
-  | PR-1 finish | 1 |
-  | F0b, P6 and PR-2 finish | 1.75 |
-  | F0c, P7 and PR-3 finish | 1.25 |
-  | Allowance for fix rounds | 0.5 |
-  | Total | 9.75 |
+  | S0, the two probes, F0a | 1.75 |
+  | P2 and P3 with their reviews | 2.5 |
+  | P4, then P5 | 3.5 |
+  | PR-1 finish | 1.25 |
+  | PR-0b and its review | 0.25 |
+  | F0b, P6 and PR-2 finish | 3 |
+  | F0c, P7 and PR-3 finish | 1.75 |
+  | Allowance for fix rounds | 1 |
+  | Total | 15 |
 
-  Revision 5 put P4 before P5, which adds about 0.75 day. The ceiling proposed stays 9 working
-  days (coordinator's ruling: the sequence is to fit inside it). The parts as estimated now sum
-  to 9.75, so 0.75 day has nothing behind it but the fix-round allowance; at the ceiling the
-  coordinator stops dispatching and reports, as above. The work revision 5 adds to S2, P3, P5b,
-  P6 and P7 is not timed.
+  Re-timed at revision 6 for everything added since revision 4. The parts sum to 15 working
+  days, against 9.75 at revision 5, which had left its own additions untimed. What was added:
+
+  - **S0, the probes, F0a, +0.5.** S2's items 8 to 10; S0's freeze items (d) and (e); the
+    keys' new cases.
+  - **P2 and P3, +0.75.** P3 gained the scheduler, the approval digest, the record-first
+    write, the refused second fetch, the fingerprint in the queued record and a third
+    reviewer.
+  - **P4, then P5, +1.25.** P5b gained the verified reading on three paths, the fingerprint
+    at launch and resume, the wiring in `owners/cpos.py` and the resume's task, the wider
+    check (registers, match rule, borrower rule) and the two override texts.
+  - **PR-1 finish, +0.25.** The cross-vendor inspection and the first live fetch.
+  - **PR-0b, +0.25.** Not timed before.
+  - **F0b, P6 and PR-2 finish, +1.25.** P6 gained the parser and hold accounting, the hook
+    and its bound, the search state in the approval, the depth state's shape, the redaction
+    and the teardown; F0b gained the envelope and boundary fixtures.
+  - **F0c, P7 and PR-3 finish, +0.5.** The row checks, the filing-date cutoff and the period
+    start.
+  - **Fix rounds, +0.5.** Four slices now carry two or three reviewers each.
+
+  The ceiling above still reads 9 working days. This revision does not change it: it is the
+  owner's decision on the approval card. As estimated, the work does not fit inside it by 6
+  days, and nothing but stopping stands behind the difference: at the ceiling the coordinator
+  stops dispatching and reports. The backstop date leaves 14 working days after 3 December,
+  one fewer than the estimate before any waiting, so the card puts both figures to the owner.
 
 - **Workers:** at most three at once, of which at most two are builders. A cross-vendor
   reviewer attempt (Codex or Gemini) counts as one of the three.
@@ -806,6 +920,14 @@ review each is their review, and `/code-review` adds no round.
   folder without a wider change; whether any open PR of PL-9 touches `inbox/scheduler.py` or
   `model/copilot.py`; whether the approval card can show the D-09 path without a change to
   `tools/dev_ledger.py`.
+- Revision 6: each Codex finding's cited code was read at the base, not run. Not read: whether
+  an existing test pins a resume digest, a request fingerprint or the queued record's fields;
+  whether any open PR of PL-9 touches `inbox/runs.py` or `owners/cpos.py`; whether the queued
+  record can gain two fields without a change to how older records are read; whether the
+  search ruling can stand alone without a link to this spec; whether the SDK lets one session
+  register `on_pre_tool_use` beside `on_permission_request` (S2 item 9).
+- Revision 6: the day estimates are still estimates. No slice of this size has been timed here,
+  and the merges of `origin/main` and the wait on PL-9 are still not timed.
 - Whether the free-market-sources work or the design branch is editing any owned file now.
 - Revision 4: the open PRs and their files in PL-9 are the coordinator's reading; only the
   existence of `origin/feat/host-mode-port` was checked here.
@@ -820,8 +942,7 @@ review each is their review, and `/code-review` adds no round.
   was read; S0's freeze states the new values.
 - Revision 4: that the golden requests and the outcome key can be changed by hand before the
   code that produces them, with no generator having to run.
-- Revision 4: that the dispatch-policy file accepts Codex and Gemini reviewer attempts, and how
-  two `mx-feature` builders at once are bound in one session (Ledger).
+- Revision 4: that the dispatch-policy file accepts Codex and Gemini reviewer attempts.
 - Revision 4: the day estimates were not changed. PR-0b, the cross-vendor reviews, the merges of
   `origin/main` and the wait on PL-9 are not timed.
 - Revision 4: whether Context7 holds documents for `github-copilot-sdk` 1.0.28.

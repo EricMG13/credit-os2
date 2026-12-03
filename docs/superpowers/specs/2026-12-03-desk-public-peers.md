@@ -1,17 +1,47 @@
 # Desk public peers
 
-Spec revision 5, 3 December 2026. Revision 2 records the owner's decisions D-03 to D-08 as
+Spec revision 6, 3 December 2026. Revision 2 records the owner's decisions D-03 to D-08 as
 recommended; revision 3 records the owner's acceptance of C-SEARCH-PRIVATE as drafted; revision 4
 applies the coordinator's rulings on the `/advisor` findings (listed below); revision 5 applies
 the coordinator's rulings on the cross-vendor review's findings DP-01 to DP-11 (xloop round 1,
-Codex; listed below). No owner decision was reopened. Nothing
+Codex; listed below); revision 6 applies the coordinator's rulings on the second cross-vendor
+review's findings DP5-01 to DP5-11 (xloop round 2, Codex; listed below). No owner decision was
+reopened. Nothing
 else changed from revision 1. Written by `mx-architect` (Fable 5.2) from the coordinator's
 brief (`brief-architect-spec-plan.md`, written in an earlier folder,
 `.superpowers/sdd/cpdr-peers-rv-yahoo/`, which is on no branch; this run's briefs are in
 `.superpowers/sdd/desk-peers/`) and two coordinator
 messages of the same day about search. Base: `origin/main` `86ac2e524`. Plan:
-`docs/superpowers/plans/2026-12-03-desk-public-peers.md` (revision 5). No code, test, ruling or
+`docs/superpowers/plans/2026-12-03-desk-public-peers.md` (revision 6). No code, test, ruling or
 record was changed in writing it. The ruling is plan step S0.
+
+What revision 6 changed, by Codex finding (xloop round 2 on revision 5; each finding's evidence
+was read at the cited line at the base and held, so none is rejected; the coordinator's rulings
+are in `.superpowers/sdd/desk-peers/xloop-r2-dispositions.md`):
+
+- **DP5-01.** C2: a fetch is refused while the draft holds a peers file, and one fetch runs at a
+  time. Example 6b gains the refused second fetch.
+- **DP5-02.** C2, C5: the approved origin's fingerprint, or `none`, is carried in the queued
+  record and checked wherever the record is then stored; `--origins` is passed whenever the
+  approval holds one. Example 7c gains two cases.
+- **DP5-03.** C5: the peers entry is resolved once and given to the acceptance check, the
+  retained method-check record and the task a resume rebuilds. Example 8 runs one wrong figure
+  through all three.
+- **DP5-04.** C5: T4.2 and T4.7 join the check, and the borrower exception is the pinned issuer
+  only. Example 8 gains three cases.
+- **DP5-05.** C5: a figure whose basis cannot be resolved is `disagreed` and sent back. Example 8
+  asserts the handoff decision.
+- **DP5-06.** C6: a fallback row carries its period start and end, and a claim is resolved only
+  by a fact of its basis. Example 10 gains one case.
+- **DP5-07.** C7: what the review said about search is bound into the approval. Example 11 gains
+  one case.
+- **DP5-08.** C7: at most N built-in searches in one exchange, denied by the host's hook; D-10
+  gains the bound. Example 11 gains the boundary case.
+- **DP5-09.** C7: the runtime's own folder is checked for a kept query and cleared. Example 11
+  gains one conditional case.
+- **DP5-10.** Rulings: the search rules are their own ruling document.
+- **DP5-11.** C1: the stale mark is the desk's combined rule. Example 2 gains one case.
+- **Low.** Not verified: the prior-art search's result replaces "no search was made".
 
 What revision 5 changed, by Codex finding (each finding's evidence was read at the cited line at
 the base and held; the coordinator's rulings are in
@@ -164,7 +194,8 @@ Two more would be raised only if a spike fails; the plan names the stop conditio
 - **D-10 (only if S2 fails).** The built-in search cannot be shown to the research session alone,
   or the application cannot see its queries and result addresses, or a search is billed and the
   application cannot see the charge, or a model request a search causes cannot be covered by the
-  run's hold before it is sent. See C7.
+  run's hold before it is sent, or the host cannot bound the number of searches in one exchange
+  before they are sent. See C7.
 
 ### Choices applied by the coordinator or this spec (reversible; redirect by ID)
 
@@ -207,7 +238,8 @@ Two more would be raised only if a spike fails; the plan names the stop conditio
   cases conditional on a "hard pre-flight leak blocker" that screens every outbound search. That
   blocker cannot screen a built-in tool's query, so for search this replaces a hard control with an
   instruction. The setting can be reversed; a query already sent cannot be recalled. Approval of
-  this spec is the owner's acceptance of that trade-off and S0 quotes it. The alternative is one
+  this spec is the owner's acceptance of that trade-off and the search ruling (plan PR-0b)
+  quotes it. The alternative is one
   line: no built-in search on private cases.
 
 ## Checked against `main` at `86ac2e524`
@@ -319,7 +351,10 @@ the rows left out with reasons. No network.
   in words, naming the tabs (the sentence is an S0 constant).
 - **Read time and stale mark.** A tab can keep rows from an earlier read while the book's read is
   fresh (`rv_book.merge_last_good`). The preview, the group line and the stored file carry the
-  chosen tab's own `rows_read_at` and its stale mark (`kept`), not the book's read time.
+  chosen tab's own `rows_read_at`, not the book's read time, and the desk's existing stale mark
+  for that tab (`react_frontend.market.tab_stale`: the file is stale, or the tab's rows are
+  `kept`). The port hands that mark over for each tab; it is not worked out again here. So a tab
+  read successfully (`kept` false) under an expired book or a failed whole-book read is stale.
 - **The group (D-04).** The issuer's rows must give exactly one Sub-Group, compared trimmed and
   case-folded. If they give none or more than one, the Sub-Sector is tried on the same rule. If
   that fails too there is no list and the reason is stated.
@@ -459,11 +494,28 @@ issuer's name and the as-of date. It never sends a symbol or an address.
   placed is not held (`public_origin.still_held`), so a review or a seal sees none of the three
   or all of them. If the file cannot be placed, the record and the answers that call wrote are
   removed, and the refusal says so.
+- **No replacement.** `submissions.add_file` replaces a stored file of the same name, so a
+  second fetch could leave the old file under a new record, or lose the old record when the new
+  file cannot be placed. The fetch is therefore refused while the draft holds a `Public peers`
+  origin whose file is held, or any file under the name the fetch would write: "Remove the
+  Public peers file first." There is no replacement path. One fetch runs on a draft at a time,
+  as one carry does (a second while one runs is refused), and the check is made inside that
+  guard. A refused fetch sends no request and leaves the file, its origin and its answers as
+  they were.
 - **The approval binds the origin.** The approval digest covers the verified `Public peers`
   origin record when the draft holds one. A draft that holds none keeps today's digest, which is
   how its absence is bound. A summary approved before the origin was held, or after it changed,
   does not match at Submit: "the documents or answers changed after approval; review the summary
   again". Submit never launches with desk peers the review did not show.
+- **The fingerprint.** The origin is bound by its fingerprint: the SHA-256 of the verified
+  `Public peers` record as `public_origin.dumps` writes that one record. Submit stores it in
+  the queued record, or the word `none` when the approved draft held no such origin. A record
+  queued before this build has no such field and reads as `none`. The scheduler's two checks
+  (the sealed folder before it is moved, and the run's drop before launch) each work out the
+  fingerprint from the records and answers where they are then stored (the draft's, then the
+  run's own under `public_sources/`), and fail the run as changed when it is missing or
+  different. So a record file removed after approval is not a run approved without one, and
+  another valid origin that names the same Markdown hash is not the approved one.
 - **Draft checks at the review** (beside `refuse_written_for_other_as_of`, called from the same
   place in `_summarise`, and repeated by `kept_for_run` at Submit, which the scheduler gives the
   validated issuer's name beside the as-of date):
@@ -516,7 +568,9 @@ API (names proposed; the contract is what each takes and returns):
 ### C5. Peer benchmark reads the file
 
 - **How the launcher finds the file (C-06).** The run-start side passes
-  `--origins <engine>/public_sources/<run id>.json` when that file exists. The review's
+  `--origins <engine>/public_sources/<run id>.json` whenever the queued record's fingerprint is
+  not `none`, whether or not that file still exists, with the fingerprint beside it (the
+  argument's name is frozen at S0). The review's
   `prepare` is given the draft's record file the same way. A resume's `prepare` is given the
   record file of the run being resumed, because the record is copied to the new run id only
   after that `prepare` and its plan-parity check. The launcher keeps the `written` record whose
@@ -532,7 +586,10 @@ API (names proposed; the contract is what each takes and returns):
   at a resume the record file passed is the one approved for the run: if it is a link or cannot
   be read, if its `Public peers` record no longer matches the pinned file, or if an answer is
   missing or changed, the launch or the resume is refused in words. It does not go on as a run
-  with no peers file.
+  with no peers file. The launcher also works out the record's fingerprint and refuses when it
+  is not the one passed, or when one was passed and no record is there. A resume's approval
+  binds the resumed run's fingerprint (a run without one keeps today's resume digest), and
+  after staging the record copied to the new run id is checked against it in the same way.
 - **Instructions.** When the peer source is `desk_public`, Peer benchmark is in the run and the
   launcher holds a peers file, Peer benchmark is told:
   - the file's name and SHA-256;
@@ -555,21 +612,36 @@ API (names proposed; the contract is what each takes and returns):
   changes.
 - **Check (`method_scripts_cp1c`).** The file's text reaches the check as an extra upstream entry
   under the reserved key `public-peers`, present only when the launcher holds a peers file.
-  - Every peer entity that is not the borrower, in T4.1 and in each public-peer register the
+  - One resolver. The entry is resolved once, from the run's pinned sources by the name and
+    SHA-256 in the request, by one function. The acceptance check (live and replay), the
+    retained method-check record that Evidence draws (`owners/cpos.py`) and the task a resume
+    rebuilds to check the accepted handoffs again (`submissions.py`, `_module_task_inputs`)
+    all get it from that function. It is not a module handoff: the request's `handoffs` and the
+    rule that each handoff's SHA-256 is listed do not gain it.
+  - Every peer entity that is not the borrower, in T4.1, in T4.2 (its Peer Entity cells, in one
+    column with the value and period or in its own) and in each public-peer register the
     statistics and delivery read (T4.3, T4.4, T4.5 and T4.8), must be a peer named in the file.
-    One that is not disagrees, naming it and the register. T4.9 (precedent M&A) is not a
-    public-peer register and keeps its rules.
+    One that is not disagrees, naming it and the register. A T4.7 outlier row for a public-peer
+    metric must name a peer in the file too. T4.9 (precedent M&A) is not a public-peer register
+    and keeps its rules, as does a T4.7 row whose metric is T4.9's.
+  - The borrower is the pinned issuer only. An entity is the borrower when its name, less a
+    `(borrower)` mark, is the run's issuer, or when the cell is the word "borrower" alone. The
+    existing helper (`_is_borrower`) also accepts any label that contains "borrower"; this check
+    does not use that half, so "Zephyr Towers (borrower)" is checked as a peer.
   - The file's figures replace TDR.4 and TDR.6 as the outside operands of the existing
     enterprise-value cross-checks. A file row matches a stated figure on peer, measure, basis,
     currency and exact period end. The existing lookup takes the first operand whose period and
     unit fit, carries no basis and needs equal scales; that is not enough here. Values are
     compared across the scale each side declares, with `Decimal`, never a float: `1,840.0` in
-    USD millions equals `1840000000` in USD units.
+    USD millions equals `1840000000` in USD units. T4.2's raw peer observations (its peer
+    value and period cells) are stated figures under these rules.
   - A stated figure with one matching file row must equal it. Otherwise it disagrees, naming
     both values.
   - A stated figure that two file rows could match (the row states no basis and the file holds
-    a fiscal-year and a trailing-twelve-months value for that period end) is "unverified",
-    naming both candidates. It is not a pass.
+    a fiscal-year and a trailing-twelve-months value for that period end) is `disagreed`, the
+    checker's existing status that sends a handoff back (`method_scripts.SENT_BACK`), naming
+    both candidates and asking for the basis or a gap. It is never `not checked`, which raises
+    no issue and would let the figure reach delivery and the statistics.
   - A raw peer figure stated where the file's row is a gap, or where the file has no row for
     that peer, measure, currency and period end, disagrees, naming the gap or the missing row,
     unless an accepted fallback row of C6 supplies it. Borrower rows, precedents the analyst
@@ -610,7 +682,17 @@ API (names proposed; the contract is what each takes and returns):
     quote, or against the cited fact when the page is an SEC company-concept answer. One that
     differs sends the row back, naming it;
   - for an SEC company-concept fact, the fact's own filing date must be on or before the as-of
-    date. A fact filed after it is refused even when its period ended earlier.
+    date. A fact filed after it is refused even when its period ended earlier;
+  - a row for a flow measure (`revenue`, `ebitda`, `interest`) states its period start as well
+    as its period end, and both are checked against the quote, or against the SEC fact's own
+    `start` and `end`. A row for a balance measure (`debt`, `cash`) states the end only. A flow
+    row with no start is sent back.
+- **A claim is resolved by a fact of its basis.** Today the reader carries a period end and no
+  start, so a quarter's fact and a full year's with the same concept, currency and end date
+  cannot be told apart. The reader carries the start and end with each operand, and a
+  fiscal-year claim is resolved only by an operand that spans a fiscal year. The span that
+  counts as one, and the column's name, are S0 constants; 52- and 53-week years count. Amounts
+  stay exact until they are compared.
 - Peer benchmark reads those rows through the existing `_tdr6_operands` reader, and only the rows
   that check accepted. The same accepted rows are used in live validation, in replay and by
   Peer benchmark's check.
@@ -656,6 +738,14 @@ API (names proposed; the contract is what each takes and returns):
   must be covered by the run's hold before it is sent. S2 records the ordered events that show
   whether this can be kept (plan S2). If it cannot, the build of C7 stops and D-10 goes to the
   owner.
+- **A bound on searches.** One recorded turn does not bound a later exchange: the hold is placed
+  before the exchange, and the adapter sees further usage only after the runtime has sent it.
+  The adapter therefore registers the SDK's `on_pre_tool_use` hook and denies a built-in search
+  after the N-th in one exchange. The hold placed before the exchange is sized for N searches
+  and the model requests they can cause, a denied search's continuation included. N is a
+  constant of the search ruling, set after S2. S2 establishes that the deny takes effect before
+  the search is sent and what the continuation costs. If the bound cannot be enforced before
+  the exchange is dispatched, the build of C7 stops and D-10 goes to the owner.
 - **What the host must still see (finding 9).** From the session's events, for each built-in
   search: the query and the result addresses. With them:
   - the result addresses are recorded as discovered, so `fetch_page` may fetch them, as today;
@@ -667,6 +757,12 @@ API (names proposed; the contract is what each takes and returns):
     counted for the bear case, which is all the duplicate check and the gate need. The
     adapter's stored raw reply and the normalized response hold the hash in its place. The same
     holds after a resume.
+  - the SDK's runtime has state of its own. Each exchange runs with its own `.copilot-home`
+    folder, which teardown does not remove today (`copilot_adapter.py`, `_open` and `_drop`).
+    S2 sends a neutral canary query and looks for it after teardown, in that folder and in any
+    other place the runtime writes. If it is kept in that folder, the adapter removes the
+    folder at teardown. If the runtime keeps it anywhere the adapter cannot clear, built-in
+    search on private cases goes to the owner before it is enabled.
   If S2 shows the events do not carry them, the build of C7 stops and D-10 goes to the owner: the
   provenance rule and the depth gate are owner rulings (2026-11-29, items 2 and 4) and cannot be
   kept without them.
@@ -682,6 +778,13 @@ API (names proposed; the contract is what each takes and returns):
   plainly when built-in search is not available and why (policy off, or CLI too old). If it
   cannot, the review says availability is known only when the run opens the session, and the run
   records it then: an event, a line in the run's record, and a gap in the research handoff.
+- **Bound into the approval.** What the review said about search is one of three states:
+  available, unavailable, or known only when the session opens. The approval digest covers
+  that state and the queued record carries it. If the state has changed by Submit, Submit is
+  refused as changed and the summary is reviewed again. A run queued as unavailable opens the
+  research session with `["custom:*"]` only, whatever the policy is at launch. A run queued in
+  the third state may use search, and records what it found at open as above. A resume's
+  approval binds its own review's state the same way.
 
 ## How each capability keeps the invariants
 
@@ -739,6 +842,9 @@ shape check, with its expected values copied from it by hand.
    - With the book read at 2026-12-01 06:00 UTC and the `Telecoms` tab kept from the read of
      2026-11-28 06:00 UTC: the preview and the group line give 2026-11-28 06:00 UTC and the
      stale mark, not the book's time. The peers are the same.
+   - With the `Telecoms` tab read at 2026-12-01 06:00 UTC (`kept` false) and the book's file
+     mark stale (the book has expired, or the last whole-book read failed): the preview and
+     the group line give 2026-12-01 06:00 UTC and the stale mark. The peers are the same.
 3. **The cap (C1).** Issuer "Kestrel Mobile". Peers: Operator 01 to Operator 10. Left out:
    Operator 11 and Operator 12, over the cap of 10. No private company is counted.
 4. **Figures and gaps (C2).** Issuer "Meridian Towers Holdings", as-of 2026-12-01, synthetic
@@ -788,6 +894,10 @@ shape check, with its expected values copied from it by hand.
    is refused with "the documents or answers changed after approval; review the summary again",
    and no run is queued. A new review names the file as written from Yahoo Finance answers, and
    Submit with its approval is accepted.
+   - A second fetch for the same as-of date, on a draft that holds the example 4 file, its
+     origin and its three answers, is refused with "Remove the Public peers file first." No
+     request is sent, and the file's bytes, the origin record and the three answers are
+     unchanged.
 7. **Research and Peer benchmark instructions (C4, C5).** Prepared offline with the example 4
    file and its origin record, peer source `desk_public`, a pathway holding CP-DR and CP-1C.
    - CP-DR's instructions before the method block hold none of "Peer pack:", "Private issuer
@@ -811,7 +921,11 @@ shape check, with its expected values copied from it by hand.
    is refused in words, with no model call and no run started as "no peers file":
    - one kept answer is removed;
    - one kept answer's bytes are changed;
-   - the run's record file is made unreadable.
+   - the run's record file is made unreadable;
+   - the run's record file is removed. The queued record holds the approved fingerprint, so
+     this is not a run approved without an origin;
+   - the record is replaced by another well-formed `Public peers` record, its own answers
+     kept, that names the same file and the same Markdown SHA-256.
 8. **Peer benchmark check (C5).** A canned CP-1C handoff whose T4.1 lists the four peers and
    whose tables state Alder's revenue as `1,840.0` in USD millions for FY 2025-12-31.
    - The check agrees.
@@ -825,11 +939,25 @@ shape check, with its expected values copied from it by hand.
    - Basis, on a variant of the file that also holds, for Alder, EBITDA on the trailing twelve
      months to 2025-12-31 of `1120000000` (synthetic) beside the fiscal-year `1104000000`:
      a row stating `1,120.0` and "TTM" agrees; a row stating `1,120.0` and "FY" disagrees,
-     naming `1104000000`; a row stating `1,120.0` and no basis is unverified, naming both.
+     naming `1104000000`; a row stating `1,120.0` and no basis is `disagreed`, naming both.
    - Membership: with "Zephyr Towers" in T4.3 only, marked comparable, and T4.1 unchanged, it
      disagrees, naming "Zephyr Towers" and T4.3.
    - A figure for a gap: with Elm's EBITDA stated as `500.0` in USD millions for FY 2025-12-31,
      where the file's row is a gap, it disagrees, naming the gap.
+   - T4.2: with T4.2 alone stating Alder's revenue as `1,850.0` in USD millions for FY
+     2025-12-31, it disagrees, naming `1,850.0`, `1840000000` and T4.2.
+   - T4.7: with "Zephyr Towers" as a T4.7 outlier for a T4.3 metric, it disagrees, naming
+     "Zephyr Towers" and T4.7.
+   - A peer marked as the borrower: with a T4.3 row "Zephyr Towers (borrower)", it disagrees,
+     naming "Zephyr Towers" and T4.3. The row "Meridian Towers Holdings (borrower)" is not
+     checked as a peer.
+   - The decision: every case above that disagrees is asserted twice, as the recorded
+     outcome's status (`disagreed`) and as the handoff decision (`method_scripts.issues`
+     returns its issue, so the handoff is sent back). The cases that agree return no issue.
+   - One wrong figure, three ways: the `1,850.0` case is run through the acceptance check as a
+     live run calls it, through a replay, and through a resume's check of the accepted
+     handoff. It is rejected in each (the resume does not keep the handoff as accepted), and
+     the retained method-check record holds the disagreement.
 9. **Credit Snapshot (C5).** A new run's research handoff with no TDR.4 and a CP-1C T4.1 naming
    the four peers: the peer cells are those four names and no cell reads "could not be read". The
    existing fixture `CP-DR.md` (an older run) still gives its TDR.4 names.
@@ -849,6 +977,12 @@ shape check, with its expected values copied from it by hand.
       filing date is after it is sent back. F0c picks that fact from the recorded answer by hand
       and sets the as-of date between the two dates; if the recorded answer holds no such fact,
       F0c reports BLOCKED and the coordinator records another answer. No fact is made up.
+    - Two facts in the recorded answer with the same concept, currency and end date and
+      different start dates (a full year and a shorter period): a fiscal-year claim is
+      resolved by the full-year fact's value; a row that gives the shorter period's value for
+      the full year is sent back; and the accepted row with its period start removed is sent
+      back. F0c picks the two facts by hand; if the recorded answer holds no such pair, F0c
+      reports BLOCKED and the coordinator records another answer.
     - Search not available, through the real launch argument builder (`inbox/runs.py`,
       `command`): the argv holds no `--web-host`; the review reads "Web search is not available
       in this run. Missing figures for non-US peers stay gaps."; and Research's instructions say
@@ -876,7 +1010,16 @@ shape check, with its expected values copied from it by hand.
       C7 and does not hold "blocked before any request" about a search;
     - every search tool an instruction names is the built-in one, by the name S2 pins; the
       retired project tool is named nowhere;
-    - a session that reports the tool absent gives the "search unavailable" line of C7.
+    - a session that reports the tool absent gives the "search unavailable" line of C7;
+    - the search state: a run whose review said search is unavailable, launched when the
+      session would offer the tool, opens the research session with `["custom:*"]` only; and
+      a Submit made after the state changed is refused as changed, with no run queued;
+    - the bound: N built-in searches in one exchange are allowed and counted; the next is
+      denied by the hook before it is sent; and the hold placed before the exchange covers the
+      N searches, the denied one's continuation and every model request (S2's recorded
+      events);
+    - only if S2 found the canary kept in the exchange's `.copilot-home`: after an exchange is
+      torn down, that folder does not exist.
 12. **Evidence.** After a run holding the example 4 file, Evidence shows under it: provider
     `Public peers`, the as-of date, the fetch time, and each answer's address and SHA-256. No
     other page draws any of this.
@@ -907,8 +1050,8 @@ Impeccable critique, against the examples above.
 
 **New, plan step S0 (frozen before any build slice):**
 `docs/rulings/2026-12-03-desk-public-peers.md`, holding:
-- D-01, D-02 and D-SEARCH in the owner's words, and D-03 to D-08 as the owner answers them;
-- C-01 to C-09 and C-SEARCH-PRIVATE;
+- D-01 and D-02 in the owner's words, and D-03 to D-08 as the owner answers them;
+- C-01 to C-09;
 - the host, the exact address shape, the series names, the five headers and the User-Agent, as S1
   proved them;
 - what Yahoo's terms say, read on the day, and the owner's acceptance of the risk (D-05);
@@ -916,10 +1059,16 @@ Impeccable critique, against the examples above.
 - the attribution and limitation texts as constants, copied by the builders without rewording;
 - no new dependency.
 
-The search parts wait for S2 (plan PR-0b): the new ruling's search section, which holds C7's
-constants (the boundary sentence, the "search unavailable" line and the built-in tool's name),
-and the dated note on `2026-11-29-cpdr-host-web-search-and-pdf.md`. Until PR-0b lands, the new
-ruling says its search section is pending S2.
+**New, plan PR-0b (written after S2):** `docs/rulings/2026-12-03-copilot-builtin-search.md`.
+The search rules are their own ruling, so PR-0b can merge from `main` whether or not PR-0 has
+landed. It stands alone and links to nothing PR-0 adds. It holds:
+- D-SEARCH and C-SEARCH-PRIVATE in the owner's words;
+- C7's constants: the boundary sentence, the "search unavailable" line, the built-in tool's
+  name and the bound N;
+- C7's accepted trade-offs and what S2 proved.
+
+The dated note on `2026-11-29-cpdr-host-web-search-and-pdf.md` lands with it. The peer ruling
+names the search ruling in words and does not link to it.
 
 **Amended by a dated note in each, written at S0 (the last row at PR-0b):**
 
@@ -975,7 +1124,9 @@ ruling says its search section is pending S2.
   request, whether session events carry its query and result addresses, whether the SDK can report
   a session's tools without a model request, whether a built-in search is billed and reported in
   the session's usage events, whether a built-in search's events can sit in one exchange with a
-  custom tool call and how many model requests it causes, and whether the web-search policy
+  custom tool call and how many model requests it causes, whether an `on_pre_tool_use` hook can
+  deny a built-in search before it is sent and what the continuation costs, whether the runtime
+  keeps a query in `.copilot-home` or anywhere else, and whether the web-search policy
   applies to SDK sessions. All are S2's to prove. The coordinator's two facts about the adapter
   were checked in
   the code; the rest were not.
@@ -988,9 +1139,18 @@ ruling says its search section is pending S2.
 - That `inbox/runs.py` `command` is the only place the launch argv is built.
 - Revision 5: each finding's cited code was read at the base, not run. Not read: whether an
   existing test pins an approval digest value; how a quote on an investor-relations page can
-  show which company it is about (example 10 tests the SEC fact only); whether a record file
-  removed outright after approval can be told from a run that never had one.
+  show which company it is about (example 10 tests the SEC fact only).
+- Revision 6: each finding's cited code was read at the base, not run. Not read: that
+  `public_origin.dumps` gives the same bytes for one record in the draft, in the run and in a
+  resume's copy; whether an existing test pins a resume digest or a request fingerprint;
+  that a record left in the draft after its file was removed never blocks a new fetch (such a
+  record is not held, by `file_held`); how the review can know the search
+  state at Submit without a model request (S2 item 5); how a quote on an investor-relations
+  page shows a period's start; whether a real SEC company-concept answer holds two facts with
+  one end date and two starts for the measure F0c records.
 - Which tests that read the start form's template depend on its `cp_dr_public` value.
-- No search of GitHub for similar code was made: `gh` is absent in this session. `yfinance` is
-  known from general knowledge only; it adds packages and uses a cookie and crumb, which this
-  build excludes.
+- The prior-art search (coordinator, 2026-12-03, `.superpowers/sdd/desk-peers/prior-art.md`)
+  found `yfinance` (Apache-2.0) and `yahoofinancials` (MIT), taken as data only (series names
+  and an address shape for S1 to confirm; no code copied, no package added), and no symbol
+  table. An empty search does not prove none exists, and the two libraries' current behaviour
+  against Yahoo's address was not checked.
