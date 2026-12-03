@@ -1015,14 +1015,17 @@ export function limitationsDrawn({
   owed: boolean;
   gaps: readonly ChartGap[];
 }) {
+  const { tables, written } = limitationParts(section);
+  return tables.length > 0 || gaps.length > 0 || Boolean(hollow) || (owed && !written);
+}
+
+/** The Limitations passage's tables, and whether it holds a paragraph to read. */
+function limitationParts(section?: Section) {
   const blocks = section?.blocks ?? [];
-  const written = blocks.some((block) => block.type === "text" && readable(block));
-  return (
-    blocks.some((block) => block.type === "table") ||
-    gaps.length > 0 ||
-    Boolean(hollow) ||
-    (owed && !written)
-  );
+  return {
+    tables: blocks.filter((block): block is Table => block.type === "table"),
+    written: blocks.some((block) => block.type === "text" && readable(block)),
+  };
 }
 
 /**
@@ -1050,8 +1053,7 @@ export function ModuleLimitations({
   span: 8 | 12;
   pathway?: string | null;
 }) {
-  const tables = (section?.blocks ?? []).filter((block): block is Table => block.type === "table");
-  const written = (section?.blocks ?? []).some((block) => block.type === "text" && readable(block));
+  const { tables, written } = limitationParts(section);
   if (!limitationsDrawn({ section, hollow, owed, gaps })) return null;
   const title = "Limitations of this module";
   return (
