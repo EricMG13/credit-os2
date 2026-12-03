@@ -1603,8 +1603,16 @@ def test_a_number_is_right_aligned_a_title_or_header_centred_and_other_text_left
     assert len(numbers) > 100 and {c.alignment.horizontal for c in numbers} == {"right"}
     words = [c for row, c in text_cells(book) if snap.figure(row["Handoff text"] or "") is None]
     assert len(words) > 100 and {c.alignment.horizontal for c in words} == {"left"}
-    banner = book["Snapshot"]["A1"]
-    assert banner.value == "Credit Snapshot" and banner.alignment.horizontal == "center"
+    # CS-3, CS-R13: A1:C1 holds the logo; the title "{issuer}: Credit Snapshot" starts at D1, in
+    # Arial 14 bold, centred across its band.
+    (banner,) = [
+        c
+        for c in book["Snapshot"][1]
+        if isinstance(c.value, str) and c.value.endswith("Credit Snapshot")
+    ]
+    assert banner.value == f"{cs.ISSUER_NAME}: Credit Snapshot" and banner.column_letter == "D"
+    assert banner.alignment.horizontal == "center"
+    assert (banner.font.name, banner.font.size, banner.font.bold) == ("Arial", 14, True)
     headings = listed(book, "Strengths and weaknesses", column="Heading")
     assert headings
     for row in headings:
