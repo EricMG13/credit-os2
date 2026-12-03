@@ -778,11 +778,12 @@ def marked_fields(model: type[BaseModel], document: dict[str, Any]) -> tuple[Mar
                 kind = prefilled_kind(prop)
                 if kind is not None:
                     found.append(Marked(f"{path}{key}", value, key, kind, within))
-                elif key in value:
+                elif isinstance(value.get(key), (dict, list)):  # a scalar holds no marked field
                     visit(prop, value[key], f"{path}{key}.", within)
         elif isinstance(value, list) and "items" in spec:
             for index, item in enumerate(value):
-                visit(spec["items"], item, f"{path}{index}.", within)
+                if isinstance(item, (dict, list)):  # a scalar holds no marked field
+                    visit(spec["items"], item, f"{path}{index}.", within)
         elif "anyOf" in spec or "oneOf" in spec:
             chosen = walker.branch(spec, value)
             if chosen is not None:
