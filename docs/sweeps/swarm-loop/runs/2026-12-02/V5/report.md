@@ -116,6 +116,8 @@ Cross-section findings:
 - V5-R18: `deploy_workflow/statement_compose._as_read` (line 698) still open-codes the outflow flip; it should call `deploy_vii.statement_validation.outflow_amount` (no visible text changes today).
 - V5-Q03 gained evidence: `liquidity_series` also imports `report_view`; that edge is lazy on the `report_view` side.
 
+Regression of the quality rows on the refactored tree: every `probes/regress-V5-Qnn.probe` exits 0 except V5-Q10, whose probe now stops at mutant 4 because V5-R05 deleted that mutant's (dead, equivalent) target; `probes/regress-V5-Q10-after-R05.probe`, a copy without mutant 4, exits 0 with 7/7 killed. Open-by-decision probes still exit 1 as expected (`r1dead-uncalled-validators`, `r1ledger-dead-validators` for V5-R06; `r5*-as-read-zero` for V5-R18).
+
 Evidence gaps: no fixture carries `audit_basis_explanations`, so V5-R03 was characterised with `annual_warning` patched to return a real explanation; the probes for V5-R07 and V5-R08 match a fixed line number, so the whole-file ruff-gate run is the real AFTER; the slow suite and the browser were not run; CP-8 comparison of a retained run made before V5-R04 (old `"-0"` text and computation ids) was not exercised.
 
 Ledger lines:
