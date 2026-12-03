@@ -4,6 +4,32 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-03 — Design grill end-of-run R2 to R4: area reviews, sweep discover, three fixes (`b3141ddce`)
+
+`design/base` `d8ed474b7` → `b3141ddce`. R1: whole-branch quality gate `--base 930f56724` 0 findings (110 files, 27,190 lines), security 0,
+imports 0. R2: seven read-only area reviews (`mx-precise`, confidence-review and rewrite-tournament judgement) on `d8ed474b7`, each doubt
+probed on an exported tree; one High and two Mediums, the rest Low or Info (owner list in the final PR). R3: `/sweep refactoring discover
+changed-update`, register `docs/sweeps/refactoring/runs/2026-12-03/register.md` (20 rows). R4, each test first and replayed from an
+isolated worktree: SW-01 High, a FIGI flagged on two RV-book rows gave two OpenFIGI rows one key and react-aria's duplicate-key error
+blanked the app (`MarketFileSettings.tsx`: rows keyed by FIGI, tab and line; an action's reply held over a later re-read, SW-04);
+SW-02 Medium, Library Next event sorted the written date text, so "2026-Q3" sorted after "2026-12-01" (sorted by the Calendar's start
+`nextEvent.from`; Sector L1 sort orders the groups, SW-05; structure-only key amendment, three whole-object expectations gain `from`);
+SW-03 Medium, a module page no longer counted the limitations its own handoff writes (a saved output, a blocked module, CP-8):
+`readGaps({ownLimitations})` reads the entry's own passage as `runLimitations` parses it, "On this page" lists Limitations only when
+the tile draws (SW-06), and Evidence draws each limitation under the handoff that wrote it (review F1, fix round 1). Landing fix:
+the market file page's test helpers shared in `MarketFileSettings.support.tsx` (duplication 3.02 % → 2.98 %). A stray CPU-load probe
+from E9 (six `yes` processes, load 314) was stopped; `start/loading.test.tsx` failed under it and passes after.
+Gates on `094e6d09c`: quality gate `--base d8ed474b7` 0 and `--base 930f56724` 0; gitleaks 0; repo rules 0; web gates: lint, format,
+typecheck, vitest (934 files, 13,014 tests), audit, unused 0, duplication 1 (3.02 %, fixed by the landing fix); build, test:scripts,
+test:file:gates 0; Fallow 0; `proof:connected` 2/2. On `b3141ddce`: lint, format, typecheck, duplication (2.98 %, 929 clones), unused, Fallow, the five MarketFileSettings vitest files and gitleaks `d8ed474b7..HEAD` all 0.
+Reviews: R4-admin `mx-precise` PASS (Info: a failed action's in-flight poll is dropped, one poll behind); R4-library `mx-precise` PASS
+(Low: `from` optional with a text fallback that can cycle on mixed rows; no producer omits it); R4-report `mx-precise` F1 Medium, fixed,
+scoped re-review PASS (Low: same text in a saved and the used output of one module shown once in Evidence); R4-dup `mx-feature` PASS (helpers byte-identical, no test body changed).
+
+- R4-admin: agent=mx-feature fix-rounds=0 gates-first-pass=y. R4-library: agent=mx-feature fix-rounds=0 gates-first-pass=y.
+  R4-report: agent=mx-feature fix-rounds=1 gates-first-pass=y. R4-dup: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
+- Not verified: the pages in a browser (R5 next); the cause of the `ConnectedApp` CI timeouts (SW-17).
+
 ## 2026-12-03 — Design grill end batch E6, E8, E9: docs pass, two test-timing fixes (`1c2e511a5`)
 
 `design/base` `c5396e305` → `1c2e511a5`, six commits. E6 (docs, `01`, `02`, `03` and the redo spec; drafted by mx-architect, applied by
@@ -896,46 +922,3 @@ after their commits only for typing and lint (no value). Docs in the same push: 
 - Landing fixes (coverage test, `.gitignore`): agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/unverified effort=low/unverified cost=subscription.
 - Rulings D-2..D-2d (docs): agent=mx-architect fix-rounds=0 gates-first-pass=y model=fable/Fable 5.2 effort=high/unverified cost=subscription.
 - Not verified: no live model has read the new CP-1 instructions (no provider call); the reconciliation flag on a real launch; render with `--theme` (L-S1a not landed); browser and Impeccable (end of run).
-
-## 2026-12-02 — Design grill L-S4a, L-S6a and S5's follow-ups (back end and models, not wired)
-
-`design/base` `2ca7eaa0b` → `8b239714e`. Cherry-picked: S5 `3c38ffd0c`, `8c8782921` (as `4f82f0f78`,
-`b3eea8939`); S4 `d458dfb1`..`f37488dc` (26, tip `1b59758b9`; `.importlinter` conflicts resolved
-keeping both sides' modules); S6 `ee9b4ec48`..`d32244e8b` (12, tip `487f7ae55`). Each session's
-files are tree-equal to its ready SHA. Landing fix `07f5ecafc`: ruff I001 import order in
-`tests/test_openfigi_answer_key.py`, no assertion changed. Docs `33b7df748`, `8b239714e`: the
-2026-12-02 rulings in `01`, `02`, `03` and the spec (§1.9.7 `BentoGrid`, §1.9.5 as S2 built it).
-Gates: `npm --prefix web run gates` 0 (745 files, 11,372 tests); Fallow 3.51.0 dead-code 0; quality
-gate `--base 2ca7eaa0b` 0 after `07f5ecafc` (first run: that one finding), `--checks code` and
-`--checks imports` 0; `lint-imports` 5 kept, 0 broken; S4 tests and `test_repo_rules.py` 260 passed;
-gitleaks over `2ca7eaa0b..HEAD` 0; answer keys edited after their commits only for format, import
-order or S6's authorised import-path rename. CI on `design/base` (run 46783891170): all four checks green.
-
-- S4-T0 answer keys: agent=mx-feature fix-rounds=0 gates-first-pass=n/a model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=6m cost=subscription.
-- S4-T1 RV book reader: agent=mx-feature fix-rounds=2 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=17m cost=subscription.
-- S4-T2 BICS sectors: agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=2m cost=subscription.
-- S4-T3 matching: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=3m cost=subscription.
-- S4-T4 OpenFIGI check: agent=mx-feature fix-rounds=2 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=14m cost=subscription.
-- S6-T0 answer keys: agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=low/unverified wall=13m cost=subscription.
-- S6-T1 layout model: agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=10m cost=subscription.
-- S6-T2 RV-book panels: agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=24m cost=subscription.
-- S6-T3 parallel coordinates: agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=13m cost=subscription.
-- S6-T4: agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=12m cost=subscription.
-- Landing fix (S4 answer-key import order): agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/unverified effort=low/unverified cost=subscription.
-- D-1 and D-1b rulings sync (docs): agent=mx-architect fix-rounds=0 gates-first-pass=y model=fable/unverified effort=high/unverified cost=subscription.
-- Not verified: browser behaviour (nothing wired; S4 and S6 Phase B); any live OpenFIGI call; the real RV book; confidence-review, rewrite-tournament, sweep and Impeccable (run on `design/base` at the end); the CI result when this was written.
-
-## 2026-12-02 — Design grill L-S5a: Library table model and row windowing (not wired)
-
-`design/base` `9e1f0d004` → `2e178576a`, cherry-picked from `design/s5-library` `60342c58e`..`84e667450`
-(new folder `web/src/pages/connected/libraryTable/` only; tree equal to the session branch).
-Gates on `2e178576a`: `npm --prefix web run gates` 0; Fallow 3.51.0 dead-code 0; quality gate
-`--base 9e1f0d004` 0; `tests/test_repo_rules.py` 0; gitleaks over the landing 0; answer keys
-(`fixture300.ts`, `model.key.test.ts`, `useRowWindow.key.test.tsx`, `parts.key.test.tsx`)
-unedited since their commits. CI dispatched on `design/base`. Landed ahead of L-S1a (owner).
-
-- S5-T0 answer keys and fixture: agent=mx-feature fix-rounds=1 gates-first-pass=n/a model=sonnet/Sonnet 5.5 effort=medium/unverified wall=2m cost=subscription.
-- S5-T1 table model: agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/Sonnet 5.5 effort=medium/unverified wall=3m cost=subscription.
-- S5-T2 `useRowWindow`: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet/unverified effort=medium/unverified wall=8m cost=subscription.
-- S5-T3 columns and parts: agent=mx-feature fix-rounds=0 gates-first-pass=n model=sonnet/Sonnet 5.5 effort=medium/unverified wall=11m cost=subscription.
-- Not verified: browser behaviour (36 px rows, real scrolling; S5 Phase B); confidence-review, rewrite-tournament, sweep and Impeccable (run on `design/base` at the end); one Low open (run ids with spaces), fixed in `3c38ffd0c`, not yet landed.
