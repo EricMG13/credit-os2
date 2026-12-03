@@ -20,3 +20,16 @@ Window: 2026-12-02T21:14Z (round 3 register commit) to 2026-12-02T21:32Z (last f
 | review Lows | T1-Q01 recover test, T1-Q02 docstring, T1-Q03 test citation | 1 mx-scaffold |
 
 No review raised a High or Medium, so no fix round counted. No confirm round was run: the quality kind stopped Blocked (row cap), and the size budget (787 of 800 changed lines) left no room to fix further rows.
+
+## Fix phase after the owner ruling of 2026-12-03 (quality)
+
+The per-kind size cap rose to 1,200 lines. No find round ran; only the five Medium rows held back for size were fixed. Window: 2026-12-03, from about 01:15Z to the last fix push (2133e63ab).
+
+| phase | rows | agents |
+|---|---|---|
+| fix | T1-Q35, Q36, Q37 (mx-feature), T1-Q29, Q30 (mx-scaffold) | 3 mx-feature, 2 mx-scaffold |
+| review | T1-Q35 (precise + adversary), Q36, Q37, Q29, Q30 | 5 mx-precise, 1 mx-adversary |
+| fix round 1 (one review Medium each) | T1-Q35 (mx-feature); Q36, Q37, Q29, Q30 (mx-scaffold) | 1 mx-feature, 4 mx-scaffold |
+| re-review | Q29, Q30, Q36, Q37 together; Q35 | 1 mx-precise, 1 mx-adversary |
+
+Totals for this phase: 4 mx-feature, 6 mx-scaffold, 6 mx-precise, 2 mx-adversary. No row needed a second round.
