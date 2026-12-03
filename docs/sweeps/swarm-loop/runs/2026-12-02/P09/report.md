@@ -237,11 +237,11 @@ The 2 IPv6 failures are environmental: this container cannot create an AF_INET6 
 
 | kind | stop state | rows fixed | open |
 |---|---|---|---|
-| QUALITY | Blocked (round cap) | 5 High/Medium (Q03, Q13, Q14, Q15, Q18) | Lows Q01, Q05, Q06, Q08, Q09, Q11, Q16, Q19; needs-decision Q02, Q07, Q17; cross-section Q04, Q10 |
+| QUALITY | Blocked (round cap) | 5 High/Medium (Q03, Q13, Q14, Q15, Q18) | Lows Q01, Q05, Q06, Q08, Q09, Q11, Q16, Q19, Q20; needs-decision Q02 (Medium), Q07, Q17; cross-section Q04 (Medium), Q10 |
 | REFACTORING | Blocked (PR size) | 17 | deferred R13 (size), R18 (cross-section); needs-decision R02, R20 |
 | OPTIMIZATION | Clean | 4 (O01-O04) | none |
 
-No High or Medium row is open in any kind. No merge, no PR, no paid or live provider call, no workbook, no dependency change.
+No High or Medium row in this section's own files is open for fixing. Two Medium rows remain outside that: Q02 awaits an owner decision, and Q04 belongs to another section's files. No merge, no PR, no paid or live provider call, no workbook, no dependency change.
 
 Not verified:
 - The 1,200-line cap ruling arrived by coordinator relay and was not confirmed with the owner by this controller.
