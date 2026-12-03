@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from deploy_workflow.owners.cp1c import PeerRow, PeerSheet
     from deploy_workflow.owners.period_basis import PeriodBasis
     from deploy_workflow.research.review import ReviewIssue
-    from deploy_workflow.research.tables import Composed, _Table
+    from deploy_workflow.research.tables import Composed, Table
 
 Dimension = Literal["period", "definition", "currency", "segment"]
 Unit = Literal["millions", "thousands", "units"]
@@ -85,7 +85,8 @@ def _longest_tail(prefix: str, middle: Sequence[str], columns: Sequence[str]) ->
     return len(prefix) + max((len(m) + 1 for m in middle), default=0) + 1 + max(map(len, columns))
 
 
-PEER_ID_MAX: Final = 160 - max(
+IDENTIFIER_MAX: Final = 160  # `deploy_vii.contracts.Identifier` max_length; review re-exports it
+PEER_ID_MAX: Final = IDENTIFIER_MAX - max(
     _longest_tail("TDR.4.", (), TDR4_COLUMNS),
     _longest_tail("TDR.5.", get_args(Dimension), TDR5_COLUMNS),
     _longest_tail("TDR.6.", (LONGEST_OPERAND,), TDR6_COLUMNS),
@@ -189,6 +190,10 @@ def _cited(citation: Citation, sources: Sequence[Source]) -> tuple[str, list[str
 # letter or digit; and, for an integer, a count of time (``12 months``) or a space-grouped
 # thousands digit group after it (``200 000``), which a decimal figure has not.
 _CUT_BEFORE: Final = re.compile(r"(?:[^\W_]|[-+.,/(]|[-+(] |(?:^| )[0-9]{1,3} )$")
+# The longest ``_CUT_BEFORE`` match is 5 characters (`` 123 ``); ``^`` still matches only the real
+# start of the text when ``pos`` is given, so looking back this many characters keeps every result
+# and keeps ``whole_figure`` linear in the span.
+_CUT_BEFORE_WINDOW: Final = 8
 _CUT_AFTER: Final = re.compile(
     r"[^\W_]|[-/)%]|[.,][^\W_]| [%)]"
     r"| (?i:percent|per cent|bps|basis points)\b"
@@ -199,7 +204,7 @@ _INTEGER_AFTER: Final = re.compile(r" [0-9]{3}(?![0-9])| (?i:(?:month|week|quart
 def _cuts_figure(text: str, start: int, end: int) -> bool:
     """Whether ``text[start:end]`` is not a whole figure token (``_CUT_BEFORE``, ``_CUT_AFTER``)."""
     return (
-        _CUT_BEFORE.search(text, 0, start) is not None
+        _CUT_BEFORE.search(text, max(0, start - _CUT_BEFORE_WINDOW), start) is not None
         or _CUT_AFTER.match(text, end) is not None
         or ("." not in text[start:end] and _INTEGER_AFTER.match(text, end) is not None)
     )
@@ -273,11 +278,15 @@ def _candidate_issues(
 ) -> list["ReviewIssue"]:
     issues: list[ReviewIssue] = []
     seen: set[str] = set()
+    names: set[str] = set()
     for peer in pack.candidates:
         where = peer.peer_id
         if where in seen:
             issues.append(_issue(where, "peer_id appears twice in TDR.4"))
         seen.add(where)
+        if peer.name in names:
+            issues.append(_issue(where, "name appears twice in TDR.4"))
+        names.add(peer.name)
         if "." in where or len(where) > PEER_ID_MAX:
             issues.append(_issue(where, f"peer_id has no dot and is at most {PEER_ID_MAX} long"))
         issues += _text_issues(where, peer.basis_note)
@@ -353,9 +362,9 @@ def peer_issues(
 
 
 def _evidence_cells(table_id: str, row: str, citation: Citation) -> list[Fact]:
-    from deploy_workflow.research.tables import _text
+    from deploy_workflow.research.tables import text as text_fact
 
-    put = partial(_text, table_id, row)
+    put = partial(text_fact, table_id, row)
     return [
         put("evidence_id", citation.source_id, "source"),
         put("locator", citation.locator, "source"),
@@ -369,13 +378,14 @@ def _check_held(row: str, citation: Citation, items: Mapping[str, EvidenceItem])
         raise TablesInvalid(f"{row} cites {citation.source_id}, not accepted evidence")
 
 
-def _tdr4(pack: PeerPack, items: Mapping[str, EvidenceItem]) -> "_Table":
-    from deploy_workflow.research.tables import _Table, _text
+def _tdr4(pack: PeerPack, items: Mapping[str, EvidenceItem]) -> "Table":
+    from deploy_workflow.research.tables import Table
+    from deploy_workflow.research.tables import text as text_fact
 
-    table = _Table("TDR.4", "Candidate peers", "peer_id", TDR4_COLUMNS)
+    table = Table("TDR.4", "Candidate peers", "peer_id", TDR4_COLUMNS)
     for peer in pack.candidates:
         _check_held(peer.peer_id, peer.citation, items)
-        put = partial(_text, "TDR.4", peer.peer_id)
+        put = partial(text_fact, "TDR.4", peer.peer_id)
         table.add(
             peer.peer_id,
             [
@@ -387,14 +397,15 @@ def _tdr4(pack: PeerPack, items: Mapping[str, EvidenceItem]) -> "_Table":
     return table
 
 
-def _tdr5(pack: PeerPack, items: Mapping[str, EvidenceItem]) -> "_Table":
-    from deploy_workflow.research.tables import _Table, _text
+def _tdr5(pack: PeerPack, items: Mapping[str, EvidenceItem]) -> "Table":
+    from deploy_workflow.research.tables import Table
+    from deploy_workflow.research.tables import text as text_fact
 
-    table = _Table("TDR.5", "Provisional alignment observations", "peer_id.dimension", TDR5_COLUMNS)
+    table = Table("TDR.5", "Provisional alignment observations", "peer_id.dimension", TDR5_COLUMNS)
     for obs in pack.observations:
         row = f"{obs.peer_id}.{obs.dimension}"
         _check_held(row, obs.citation, items)
-        put = partial(_text, "TDR.5", row)
+        put = partial(text_fact, "TDR.5", row)
         table.add(
             row,
             [
@@ -409,16 +420,16 @@ def _amount_cell(row: str, fig: LocatedFigure, cutoff: date) -> Fact:
     """The amount: read from the quote by Python; a gap with its limitation when the period ends
     after the cutoff or the quote is not a figure the table rule reads."""
     from deploy_workflow.owners.cp1c import SHEET_DECIMALS
-    from deploy_workflow.research.tables import _fact, _unsettled
+    from deploy_workflow.research.tables import fact, unsettled
 
     ended = period_end_date(fig.period_end)
     if ended is not None and ended > cutoff:
-        return _unsettled("TDR.6", row, "amount", "missing", AFTER_CUTOFF)
+        return unsettled("TDR.6", row, "amount", "missing", AFTER_CUTOFF)
     amount = amount_from_quote(fig.citation.quote)
     if amount is None:
-        return _unsettled("TDR.6", row, "amount", "missing", UNREADABLE)
+        return unsettled("TDR.6", row, "amount", "missing", UNREADABLE)
     unit, scale = UNIT_FACT[fig.unit]
-    return _fact(
+    return fact(
         "TDR.6",
         row,
         "amount",
@@ -434,16 +445,17 @@ def _amount_cell(row: str, fig: LocatedFigure, cutoff: date) -> Fact:
     )
 
 
-def _tdr6(pack: PeerPack, items: Mapping[str, EvidenceItem], cutoff: date) -> "_Table":
-    from deploy_workflow.research.tables import TablesInvalid, _Table, _text
+def _tdr6(pack: PeerPack, items: Mapping[str, EvidenceItem], cutoff: date) -> "Table":
+    from deploy_workflow.research.tables import Table, TablesInvalid
+    from deploy_workflow.research.tables import text as text_fact
 
-    table = _Table("TDR.6", "Located peer/transaction figures", "peer_id.operand", TDR6_COLUMNS)
+    table = Table("TDR.6", "Located peer/transaction figures", "peer_id.operand", TDR6_COLUMNS)
     for fig in pack.figures:
         row = f"{fig.peer_id}.{fig.operand}"
         _check_held(row, fig.citation, items)
         if period_end_date(fig.period_end) is None:
             raise TablesInvalid(f"{row} period_end is not a calendar date")
-        put = partial(_text, "TDR.6", row)
+        put = partial(text_fact, "TDR.6", row)
         table.add(
             row,
             [
