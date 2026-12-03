@@ -1,0 +1,30 @@
+"""Work-count probe (confirm round): find_book re-parses (dump + model_validate_json) the SAME frozen
+review on every call. Counts FinancialReview.model_validate_json calls made by find_book while
+several public entry points run on ONE (pack, review, book). Expected (hand-written): identical
+JSON text parsed once -> <= 1 parse for the one distinct review text. Oracle: code-only (cost
+bound; AGENTS.md 'bounds retries/cost'). Field: promoted_case makes 268 find_book calls for 1
+distinct review (about 1,811 model nodes each). Offline, deterministic counts, no wall clock."""
+import sys
+sys.path.insert(0, "tests")
+import test_statement_history_undated as t
+import deploy_vii.financial_validation as fv
+from deploy_vii.financial_contracts import FinancialReview
+from deploy_vii.model_interface import model_interface
+from deploy_vii.statement_history import statement_history
+
+texts = []
+orig = FinancialReview.model_validate_json.__func__
+def counting(cls, data, *a, **k):
+    texts.append(data)
+    return orig(cls, data, *a, **k)
+pack, review = t._review()
+bid = review.books[0].book_id
+FinancialReview.model_validate_json = classmethod(counting)
+for _ in range(5):
+    fv.find_book(review, bid)
+statement_history(pack, review, bid)
+model_interface(pack, review, bid)
+n, distinct = len(texts), len(set(texts))
+print(f"FinancialReview parses: {n}; distinct JSON texts: {distinct}")
+print(f"expected: parses <= {distinct}")
+sys.exit(1 if n > distinct else 0)
