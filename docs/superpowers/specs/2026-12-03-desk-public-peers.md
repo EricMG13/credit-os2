@@ -1,6 +1,7 @@
 # Desk public peers
 
-Spec revision 1, 3 December 2026. Written by `mx-architect` (Fable 5.2) from the coordinator's
+Spec revision 2, 3 December 2026. Revision 2 records the owner's decisions D-03 to D-08 as
+recommended; nothing else changed from revision 1. Written by `mx-architect` (Fable 5.2) from the coordinator's
 brief (`.superpowers/sdd/cpdr-peers-rv-yahoo/brief-architect-spec-plan.md`) and two coordinator
 messages of the same day about search. Base: `origin/main` `86ac2e524`. Plan:
 `docs/superpowers/plans/2026-12-03-desk-public-peers.md` (revision 1). No code, test, ruling or
@@ -49,9 +50,13 @@ Reply by ID. "Explain D-04" is read-only.
   `CREDIT_OS_SEARCH_PROVIDER` variables are retired. The project's `fetch_page` and its retention
   stay, so a page can be cited only once it has been fetched and retained. Capability C7.
 
-### Decisions the owner still has to make
+### Decided by the owner as recommended (2026-12-03, chat: "Approve D-03 to D-08 as recommended")
 
-Each has a recommendation. Work that does not depend on one continues.
+In each item below, the recommendation is the owner's decision. The analysis and the alternatives
+are kept for the record. For D-03, plan step S1 still lists the distinct Public/Private values in
+the stored book (counts only), so the coordinator can confirm the rule matches the real data. If no
+cell reads `Public`, the coordinator reports that to the owner before P2 is dispatched. For D-05(a),
+S0 quotes this approval as the owner's acceptance of the aggregator and terms risk.
 
 - **D-03 Which Public/Private values mean public.** Nothing reads this column today and the values
   in the owner's book are not known to the build. Recommendation: a row is public only when the
