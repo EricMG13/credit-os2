@@ -1,0 +1,42 @@
+"""o3-ends: _sentence_ends calls and time per _threshold_issues vs repeated quote occurrences."""
+import hashlib, statistics, sys, time
+from unittest import mock
+from deploy_vii import cp4_legal as L
+from deploy_vii.business_context import Quote
+from deploy_vii.contracts import Source, Span
+
+PRE = ("The Borrower shall ensure that the Leverage Ratio does not exceed the ratio set out below. "
+       "Interpretation: Inc. Holdings and U.S. Borrower terms apply to all Facilities. " * 6)
+
+def span(n):
+    rows = " ".join(f"For the Test Date falling in period {i}, the Leverage Ratio shall not exceed 4.50:1.00." for i in range(n))
+    return PRE + rows + " The Parent shall notify the Agent promptly."
+
+def run(n, big=1):
+    text = span(n) * big
+    src = Source(source_id="D1", name="FA", status="ready", sha256=hashlib.sha256(text.encode()).hexdigest(),
+                 spans=(Span(locator="p1", text=text),), extraction_status="complete")
+    q = Quote(source_id="D1", locator="p1", quote="shall not exceed 4.50:1.00")
+    row = L.Covenant.model_construct(**{**dict(
+        document_id="D1", threshold_text="4.50:1.00", threshold_value="4.50", threshold_unit="multiple",
+        comparison="<=", citations=(q,))})
+    return row, [src], text
+
+worst = 0
+for n in (1, 3, 6, 12):
+    row, srcs, text = run(n)
+    calls = 0
+    orig = L._sentence_ends
+    def counted(*a, **k):
+        global calls; calls += 1; return orig(*a, **k)
+    with mock.patch.object(L, "_sentence_ends", counted):
+        try: print(len(L._threshold_issues("c", row, srcs)))
+        except Exception as e: print("err", type(e).__name__, e); break
+    ts = []
+    L._threshold_issues("c", row, srcs)
+    for _ in range(5):
+        t = time.perf_counter(); L._threshold_issues("c", row, srcs); ts.append(time.perf_counter() - t)
+    qs = statistics.quantiles(ts, n=4)
+    print(f"n={n} len={len(text)} calls={calls} median_ms={statistics.median(ts)*1e3:.2f} iqr_ms={(qs[2]-qs[0])*1e3:.2f}")
+    worst = max(worst, calls)
+sys.exit(1 if worst > 2 else 0)

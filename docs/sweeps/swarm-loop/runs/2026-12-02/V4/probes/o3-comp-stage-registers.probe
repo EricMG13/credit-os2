@@ -1,0 +1,44 @@
+"""Deterministic: heavy recomputations per ONE cp1_registers call (+ cp1_quality_inputs) on the test_financial_workflow
+quality_ready_case fixture. narrative_inputs/canonical_gaps run on identical inputs once per stage prefix and once more in
+canonical_tables. Target: narrative_inputs calls per cp1_registers <= 2. Counts only; no wall clock. Takes ~45 s."""
+import sys, tempfile, pathlib
+sys.path.insert(0, "tests"); sys.path.insert(0, "src")
+import test_financial_workflow as t
+import deploy_vii.narrative as narr, deploy_vii.canonical_gaps as cg, deploy_vii.financial_model as fm
+import deploy_vii.financial_adapter as fa, deploy_vii.context_binding as cb, deploy_vii.cp1_workflow as w
+import deploy_vii.envelope as env, deploy_vii.canonical_tables as ct, deploy_vii.downstream_readiness as dr
+from deploy_vii.execution import Execution
+from deploy_vii.cp1_quality import cp1_quality_inputs
+counts = {}
+def spy(mod, name):
+    orig = getattr(mod, name)
+    def f(*a, **k):
+        counts[name] = counts.get(name, 0) + 1
+        return orig(*a, **k)
+    setattr(mod, name, f)
+# patch every importing module's binding
+import deploy_vii, pkgutil, importlib
+mods = [importlib.import_module(m.name) for m in pkgutil.iter_modules(deploy_vii.__path__, "deploy_vii.") if m.name.count(".") == 1]
+for name, home in (("narrative_inputs", narr), ("canonical_gaps", cg), ("model_report", fm), ("kernel_registers", fa),
+                   ("validate_financial_context", cb), ("handoff_issues", env)):
+    orig = getattr(home, name)
+    def mk(orig=orig, name=name):
+        def f(*a, **k):
+            counts[name] = counts.get(name, 0) + 1
+            return orig(*a, **k)
+        return f
+    wrapped = mk()
+    for m in mods:
+        if getattr(m, name, None) is orig:
+            setattr(m, name, wrapped)
+root = pathlib.Path(tempfile.mkdtemp())
+workflow, raw_qa, score = t.quality_ready_case(root)
+counts.clear()
+store = Execution(root / "store")
+ticket = next(a for a in store.read().attempts if a.module_id == "CP-1").ticket_id
+registers = w.cp1_registers(store, ticket)
+after_registers = dict(counts); counts.clear()
+cp1_quality_inputs(registers)
+print("cp1_registers:", after_registers)
+print("cp1_quality_inputs:", dict(counts))
+sys.exit(1 if after_registers.get("narrative_inputs", 0) > 2 else 0)
