@@ -26,3 +26,4 @@ Refactoring fix phase:
 - Each group was regressed (A, B1, B2, C) and gated before its commits.
 - After R16 the kind diff reached 788 of 800 lines. R06, R14, R15 and R17 (Info) do not fit, so REFACTORING is Blocked (PR size).
 - No confirm round ran.
+| optimization | 1 | Test critical path, Offline latency, Memory, Deterministic work counts | 6 (tcp 0, lat 2, mem 1, work 2; 1 duplicated across lat and work) | 3 rows (O01, O02, O03) | 3 rows (O01-O03) | 1 (O4: re-using the verified CP-1/CP-2 bytes for the Model drops build_model's `model_input_changed` refusal under a concurrent rewrite; behaviour change at a trust boundary; score 0.67) | 1 (lat C1 = work C2 -> O02) | 0 | 0 | 00:22 | 00:37 | 4 mx-feature finders, 1 mx-precise validator |
