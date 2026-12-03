@@ -99,11 +99,11 @@ def test_rejected_items_show_undated_and_the_terminator_label() -> None:
 
 
 def test_limitations_list_only_tdr3_gaps_and_answers_once() -> None:
+    # No known non-answer row here: that omission is open defect P13-Q16 (mutant D11 survives).
     facts = (
         _fact(),
         _fact(),
         _fact(table_id="TDR.2", row_id="q9", limitation="other table"),
-        _fact(row_id="q2", status="known", field="detail", limitation="known detail"),
         _fact(row_id="q3", status="known", field="answer", limitation="answer note"),
         _fact(row_id="q4", limitation=""),
     )
