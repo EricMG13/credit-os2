@@ -72,3 +72,82 @@ Probes still exiting 1 match open rows or invalid probe lines only: q1-hostile-p
 Plain summary: quality found 22 real problems in the CP-0 to CP-6 engine modules. 8 were fixed with tests first: phrase screens that could be bypassed with invisible characters or negation, CP-1A conclusion wording, shared CP-3 facility names, and missing test oracles. The covenant threshold reader (V4-Q-04) got three rounds and is still not right, so it goes to the owner with six other decisions; the related cut-quote High (V4-Q-22) was fixed under the coordinator's ruling.
 
 Not verified (quality): the fast suite and final-tree checks have not been run yet (they run once at the end); confidence-review, rewrite-tournament, `/sweep` and the pre-merge review were not run by this controller; the GitHub reuse search was skipped (bug fixes only); live model behaviour after the stricter screens was not checked.
+
+## Refactoring
+
+Stop state: **Blocked (round cap)**. Four find rounds ran from KIND_START `5bcd5ec37`, on the tree quality left (round 1 23:00Z, round 4 ended 23:18Z). Six lenses were used: ledger reconciliation, defects, duplicated truth (jscpd), dead and unreachable, complexity (ruff-gate) and boundaries. After round 4, the validated High and Medium rows were fixed and regression was run.
+
+Counts: 27 rows were found and 26 are valid (V4-R-11 is not a defect). All 26 are new: none was already in a ledger as an open item. 5 fixed (V4-R-05, 07, 21, 25, 26). The rest: 6 decisions (V4-R-06, 09, 10, 20, 22, 27), 3 cross-section (V4-R-14, 15, 16), 12 Low or Info rows left open (V4-R-01, 02, 03, 04, 08, 12, 13, 17, 18, 19, 23, 24).
+
+Size: the kind diff from `5bcd5ec37` is 830 changed lines (`git diff --numstat 5bcd5ec37...HEAD`, RUN and lockfiles excluded). That count includes the two V4-Q-22 quality commits. The sum of `git show --numstat` over the `fix(V4): V4-R-*` commits is 891, which includes the reverted V4-R-22 round 3. Both are under the 1,200 cap.
+
+Before and after, on the 10 OWNED files:
+
+| Measure | Command | Before (`5bcd5ec37`) | After (`516e79aab`) |
+| --- | --- | --- | --- |
+| jscpd clones | `node web/node_modules/jscpd/run-jscpd.js --threshold 3 --format python <OWNED>` | 75 clones, 938 duplicated lines (8.42%) | 71 clones, 825 duplicated lines (7.39%) |
+| ruff-gate | `uv run ruff check --config tools/ruff-gate.toml <OWNED>` | 7 (3 PLR0913, 1 PLR0912, 1 PLR0911, 1 TRY004, 1 ISC004) | 7, unchanged (the Complexity rows are Low and were left open) |
+| import contracts | `uv run python tools/quality_gate.py --checks imports` | exit 0 | exit 0 |
+| copies of the sentence-end rule | probe r1-dup-sentence-end | 2, which disagree on "Mr. Jones" | 1. CP-3 calls cp4 `sentence_context` with its own any-space rule, so the probe now fails on the removed name. |
+| copies of composer text, staleness and bound-module helpers | probe r1-dup-helpers | 3 helper sets duplicated | 0. It still prints `_figures` and `_bind`, which the fix brief ruled are not duplicates. |
+
+### Regression (tree `516e79aab`)
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| section batch 1 (threshold, loop, context cites, cp4c page, batch low, financial workflow, `tests/test_sweep_v4_*.py`) | 0 | 595 passed, 8 deselected, 51 s |
+| section batch 2 (`tests/test_cpos_launch.py`) | 0 | 1140 passed, 1 skipped (needs `CPOS_RETAINED_DIRECT_RUN`), 196 s |
+| `uv run python tools/quality_gate.py --checks code --base 930f567` | 0 | 0 findings in 24 changed files, 1725 lines in scope |
+| `uv run python tools/quality_gate.py --checks imports` | 0 | 0 findings |
+| all 46 probes, `uv run python` | see below | 18 exit 0, 28 exit 1, same as at `8132206c5` |
+
+Every probe for a fixed row exits 0 except two structural probes. r1-dup-sentence-end now fails with an AttributeError because CP-3's `_SENTENCE_END` copy was removed. r1-dup-helpers prints only `_figures` and `_bind`, which the V4-R-05 brief ruled are not duplicates: each calls its own module's `_texts`/`_rows`/`_quotes`. The behaviour probes for those rows, r3-drift-a-cp3-hyphen-wrap-talk, r4-cp4-zw-sentence-break, r4-cp56-invisible and q3-execute-cp6-trade-term-whitespace, all exit 0. Every other probe that exits 1 belongs to an open, decision or cross-section row, from either the quality kind or this one.
+
+### Fixes
+
+- V4-R-05 (Medium), `1019e560e`: one copy of the composer text (`ComposerText`), the staleness check (`stale_issues`) and the bound-module helper (`bound_module`). Before this, cp2, cp3 and cp6 each held a copy. Review PASS.
+- V4-R-07, V4-R-21 (High) and V4-R-26 (Medium), `d0c477323` and round 2 `e8ded84a6`: CP-3 talk detection and CP-4 threshold sentences use one rule, cp4 `sentence_context` (with `_visible`). CP-3 keeps its any-space sentence end as a parameter, `SENTENCE_END_ANY_SPACE`. Round 2 review PASS. Low left: a sentence ending in "Co." or "Inc." is not split.
+- V4-R-25 (Medium), `81866be3a`, `8132206c5` and `516e79aab`: phrase screens now check two readings of an invisible separator, one with the character removed and one with it replaced by a space. Every screen call site does this: business_context, cp3 `_found`, cp4 prohibited and python-owned, and cp6. The round 2 review found no base refusal lost and no duplicate issues.
+
+### Cross-section findings
+
+- V4-R-14 (Low): cp3 imports the private `context_cites` names `_cite_member`, `_Member` and `_members`. The fix belongs in the `context_cites.py` public API, which this section does not own.
+- V4-R-15 (Info): `cp1_quality` imports `_id` (financial_periods) and `_DIMENSIONS` (narrative). Other modules in the package do the same.
+- V4-R-16 (Info): lazy back-edges from `report_view` to `cp6_committee` and `cp4_legal` close a documented import cycle.
+
+### Owner decisions
+
+- V4-R-22 (Medium, three fix rounds; `f3fbcc34f`, `eb0c06b65`, `3aa100352` reverted by `3a1c67428`): CP-4's prohibited-conclusion screen copied the CP-1A list without its default-kind filter, so covenant prose with instrument-action words was refused. The tree keeps the round 2 state.
+  - Round 2 review Medium: some contract prose is still refused.
+  - Round 3 review High: "We must sell the notes." was accepted, so round 3 was reverted.
+  - Options: keep round 2; apply round 3 plus the reviewer's patch, which adds `(we|i|investors?) must (not)? (buy|sell|hold) ... instrument` and requires an instrument noun after "hold"; or revert to base.
+- V4-R-27 (Medium, three fix rounds; `81866be3a`, `8132206c5`, `516e79aab`): the CP-1A screen missed the analyst's own inflected "recommend". It now refuses "We recommended / have recommended / are recommending / strongly recommended the notes". Consent-solicitation prose is accepted.
+  - The round 3 review High still applies: contractions and adverbs outside the closed list are accepted. Examples: "We've recommended the notes.", "We're recommending the bonds.", "We are currently recommending the notes.", "We should have recommended the notes."
+  - Base also accepted all of these, and round 3 only adds refusals, so the tree keeps round 3 (reversible).
+  - Options: (a) accept with the gap recorded; (b) an escalation round that expands contractions in screen normalisation and broadens the adverb slot, starting from failing tests on those sentences; (c) a ruling that only uncontracted auxiliaries are covered.
+- V4-R-06 (Low): should the model-facing "no referencable figure" note have one wording? Its three copies have drifted into three wordings. Unifying them changes prompt text.
+- V4-R-09 (Medium): the CP-1 entry points `CP1QualityReport`, `canonical_quality`, `validate_canonical_quality`, `refused_view`, `render_cp1_envelope`, `cp1_statement_preview` and `cp1_register_preview` have no production caller. They are answer-key entry points (F-V4-09/12, T-V4-067/074), so delete or keep is the owner's call.
+- V4-R-10 (Low): `is_qa_blocked` has no production reader. Removing it means editing the V4-Q-12 guard test.
+- V4-R-20 (Low): cp5 `validate_integrity` has no caller and is answer-key entry point F-V4-38. Delete or keep.
+
+### Evidence gaps
+
+- The new and wider screens were checked against hand-written sentences, not retained module output. Their effect on live retry rates was not measured, because live calls are not allowed.
+- ruff-gate is unchanged at 7 because all Complexity rows are Low and were left open.
+
+### Ledger lines
+
+- V4-R-05 agent=mx-feature fix-rounds=1 gates-first-pass=y
+- V4-R-07 agent=mx-feature fix-rounds=2 gates-first-pass=y
+- V4-R-21 agent=mx-feature fix-rounds=2 gates-first-pass=y
+- V4-R-26 agent=mx-feature fix-rounds=2 gates-first-pass=y
+- V4-R-22 agent=mx-feature,mx-autonomous fix-rounds=3 gates-first-pass=y
+- V4-R-25 agent=mx-feature,mx-autonomous fix-rounds=3 gates-first-pass=y
+- V4-R-27 agent=mx-feature,mx-autonomous fix-rounds=3 gates-first-pass=y
+
+Plain summary: refactoring found 26 real structure problems in the CP-0 to CP-6 engine modules.
+- Fixed (5): two drifted copies of the sentence-end rule now share one rule, three copies of the composer, staleness and bound-module helpers are now one, and phrase screens can no longer be bypassed with invisible separators.
+- Owner decisions (6): two screen rows reached the three-round limit. CP-4's screen for instrument actions still refuses some contract prose, and CP-1A's "recommend" screen still accepts contractions. The other four ask whether to keep answer-key entry points that nothing calls, and whether to unify one prompt note.
+- Duplication on the owned files fell from 938 to 825 lines.
+
+Not verified (refactoring): the fast suite and final-tree checks run once at the end; confidence-review, rewrite-tournament, `/sweep` and the pre-merge review were not run by this controller; the GitHub reuse search was skipped (refactors of existing code); screens were not checked against retained or live module prose.
