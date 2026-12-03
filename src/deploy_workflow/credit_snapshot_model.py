@@ -641,7 +641,7 @@ class _Builder:
     # Income statement
 
     def income(self) -> None:
-        self._put(IS, "Revenue", self._pull("T4.4", self._steps("revenue"), "revenue"))
+        self._put(IS, "Revenue", self._pull("T4.4", self._steps("revenue", "Revenue"), "revenue"))
         self._yoy(IS, "Revenue", "Revenue YoY")
         self._put(IS, "Cost of sales", self._pull("T4.4", self._steps(None, *_COGS)))
         self._put(IS, "Gross profit", self._pull("T4.4", self._steps(None, "Gross profit")))
