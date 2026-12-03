@@ -1,0 +1,56 @@
+# o1lat: offline latency of the reader hot paths on a seeded store (400 stories, 6 topics, 1 group, 30 threads).
+# Usage: export PATH=/usr/local/bin:$PATH PYTHONDONTWRITEBYTECODE=1; uv run python <this file> [profile]
+# Prints median/IQR (ms) over K=5 after 1 warm-up; with `profile` prints the cProfile top of snapshot.build.
+import sys, tempfile, pathlib, time, statistics, cProfile, pstats
+from datetime import UTC, datetime, timedelta
+from deploy_workflow.signal import snapshot, feedview, ingest, threads, groups, topics
+from deploy_workflow.signal.feeds import Entry
+from deploy_workflow.signal.fetch import Fetched
+from deploy_workflow.signal.identity import User
+from deploy_workflow.signal.store import open_db, propose_source, set_source_state, add_story
+
+NOW = datetime(2026, 11, 13, 9, tzinfo=UTC)
+db = open_db(pathlib.Path(tempfile.mkdtemp()))
+user = User("Mara L", "writer")
+srcs = []
+for i in range(8):
+    s = propose_source(db, f"Src{i}", "news", f"https://s{i}.example.org/f", "x")
+    set_source_state(db, s, "approved"); srcs.append(s)
+for t in range(6):
+    topics.add_topic(db, f"Topic{t}", [f"word{t}", f"alpha{t}"], ["news"], "Mara L")
+for n in range(400):
+    add_story(db, srcs[n % 8], Entry(f"Headline {n} word{n % 6} bond rating alpha{n % 5}",
+              f"https://s{n % 8}.example.org/{n}", NOW - timedelta(minutes=n), f"summary {n} " * 8), NOW)
+gid = groups.create_group(db, user, "Desk", "everyone")
+ids = [r[0] for r in db.execute("SELECT id FROM stories ORDER BY id LIMIT 30")]
+for sid in ids:
+    tid, _ = threads.share(db, user, gid, threads.Item(sid, "note"), NOW)
+    threads.comment(db, user, tid, "a comment", NOW)
+
+def rss(n):
+    items = "".join(f"<item><title>Feed {k} word1</title><link>https://f.example.org/{n}/{k}</link>"
+                    f"<pubDate>Fri, 13 Nov 2026 08:00:00 GMT</pubDate><description>d</description></item>" for k in range(40))
+    return f"<?xml version='1.0'?><rss version='2.0'><channel><title>t</title>{items}</channel></rss>".encode()
+
+def timed(name, fn):
+    fn()
+    t = []
+    for _ in range(5):
+        a = time.perf_counter(); fn(); t.append((time.perf_counter() - a) * 1000)
+    t.sort(); print(f"{name}: median {statistics.median(t):.1f} ms IQR {t[3]-t[1]:.1f} ms")
+
+timed("snapshot.build fmt=1", lambda: snapshot.build(db, user, NOW, fmt=1))
+timed("snapshot.build fmt=2", lambda: snapshot.build(db, user, NOW, fmt=2))
+timed("feedview.feed", lambda: feedview.feed(db, user.name, "all") if False else feedview.feed(db, user.name, "foryou"))
+rounds = [0]
+def ing():
+    rounds[0] += 1
+    t = NOW + timedelta(hours=rounds[0])
+    ingest.run_due(db, t, lambda url, etag, modified, **k: Fetched(rss(rounds[0]), None, None))
+timed("ingest.run_due 8 feeds x40", ing)
+if "profile" in sys.argv:
+    p = cProfile.Profile(); p.enable(); snapshot.build(db, user, NOW, fmt=2); p.disable()
+    pstats.Stats(p).sort_stats("cumulative").print_stats(22)
+if "profile-ingest" in sys.argv:
+    p = cProfile.Profile(); p.enable(); ing(); p.disable()
+    pstats.Stats(p).sort_stats("tottime").print_stats(18)

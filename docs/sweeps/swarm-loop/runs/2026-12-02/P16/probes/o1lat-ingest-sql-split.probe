@@ -1,0 +1,18 @@
+# o1lat: split ingest.run_due SQL time by statement kind (COMMIT / BEGIN / SELECT / INSERT...) via a timing connection wrapper.
+# Seeds as o1lat-hot-reads.probe (exec of its seed part), then times one run_due pass of 8 feeds x 40 new items.
+import sys, re, time, collections, pathlib
+src = pathlib.Path(__file__).with_name("o1lat-hot-reads.probe").read_text().split("def timed")[0]
+exec(compile(src, "seed", "exec"))
+t_by = collections.defaultdict(lambda: [0, 0.0])
+class W:
+    def __init__(s, c): s._c = c
+    def execute(s, sql, *a):
+        k = sql.strip().split()[0].upper(); t = time.perf_counter()
+        try: return s._c.execute(sql, *a)
+        finally: t_by[k][0] += 1; t_by[k][1] += time.perf_counter() - t
+    def __getattr__(s, n): return getattr(s._c, n)
+    def __enter__(s): return s._c.__enter__()
+    def __exit__(s, *e): return s._c.__exit__(*e)
+w = W(db)
+ingest.run_due(w, NOW + timedelta(hours=1), lambda url, etag, modified, **k: Fetched(rss(1), None, None))
+for k, (n, t) in sorted(t_by.items(), key=lambda x: -x[1][1]): print(f"{k:8s} n={n:5d} total={t*1000:7.1f} ms")
