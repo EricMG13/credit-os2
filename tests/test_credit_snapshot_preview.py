@@ -399,3 +399,29 @@ def test_the_logo_is_taken_from_the_package_and_placed_at_its_anchor(sample, pag
             found[0][0],
             anchors,
         )
+
+
+def css_pixels(img: dict, name: str) -> float:
+    """The width or height an `img` is drawn at: its attribute or its inline style, in px."""
+    parts = (part.split(":", 1) for part in img.get("style", "").split(";") if ":" in part)
+    style = {k.strip().lower(): v.strip().lower() for k, v in parts}
+    raw = img.get(name) or style.get(name)
+    assert raw, f"the logo img has no {name}"
+    return float(raw.removesuffix("px"))
+
+
+@pytest.mark.parametrize("name", ["Snapshot", "Model"])
+def test_the_logo_is_drawn_at_its_drawings_extent(sample, pages, name):
+    """Plan section 8: the logo is drawn as stored, at the drawing's `xdr:ext` (139 by 21 points,
+    1765300 by 266700 EMU), which is EMU / 9525 CSS pixels, not at the PNG's own 463 by 69."""
+    _, data, _, _ = sample
+    pkg = zipfile.ZipFile(io.BytesIO(data))
+    drawn = look.drawings_with_images(pkg)[name]
+    assert len(drawn) == 1, f"{name}: drawings with an image: {drawn}"
+    root = ElementTree.fromstring(pkg.read(drawn[0][0]))
+    (extent,) = [e for e in root.iter(f"{XDR}ext") if e.get("cx") and e.get("cy")][:1]
+    want = (int(extent.get("cx")) / 9525, int(extent.get("cy")) / 9525)
+    imgs = [img for cell in pages[name].cells.values() for img in cell["img"]]
+    assert len(imgs) == 1, (name, len(imgs))
+    got = (css_pixels(imgs[0], "width"), css_pixels(imgs[0], "height"))
+    assert abs(got[0] - want[0]) <= 1 and abs(got[1] - want[1]) <= 1, (name, got, want)
