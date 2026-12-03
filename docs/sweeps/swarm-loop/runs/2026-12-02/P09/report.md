@@ -117,7 +117,10 @@ Reviews:
 - mx-precise on groups 1 and 2: 8 commits approved, 0 High or Medium.
 - mx-precise on group 3: 3 commits approved. Two Lows: the R11 and R22 tests are structural or non-literal, not literal characterisation.
 - mx-precise on R08 (3b3571adc): approved with no findings. Its test failed before the fix (6 of 6) in a worktree at the parent commit.
-- R16_REVIEW
+- mx-adversary on R16 (a46cebb2e): no High or Medium. The receipt bytes equal the parent's for all three kinds, manual included; for the manual kind `prepare` was replaced by fixed output in a probe that ran on both trees. Deliveries written before the change still verify, and 4 tampered copies are refused. Lows, recorded and not fixed:
+  - `with_receipt` does not refuse a record that already holds "files".
+  - The manual kind has no golden test.
+  - The markdown pin uses a layout with no routes, which production never builds.
 
 Cross-section: R18 is deferred to the section that owns its home.
 
@@ -143,5 +146,5 @@ Ledger lines. `gates-first-pass` is the controller's first gate and regression r
 Not verified (refactoring):
 - No confirm FIND + VALIDATE round ran, because the kind stopped on PR size.
 - Several fix agents did not capture the failing-first run directly, and nobody re-ran it on the parent tree. The R05, R16 and R19 tests fail on import before the fix, and the R11 and R12 tests are structural checks that a reviewer observed failing on the parent tree for group 3.
-- The manual-handoff receipt bytes are equal by construction only.
+- The manual-handoff receipt is proved byte-equal only by the reviewer's probe; no repo test pins it.
 - There was no browser check; the refactors change nothing a reader sees.

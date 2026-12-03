@@ -16,3 +16,13 @@ Quality round cap reached at round 4 with 5 new rows: FIX the validated High and
 | refactoring | 4 | Complexity, Boundaries (round-3 lenses not repeated) | 2 (cx4 0, bnd4 2) | 0 new rows | 0 | 1 (W1: nothing consumes `changes.__all__`; repo uses `__all__` as a re-export marker) | 1 (W2 = R14 siblings) | 0 | 0 | 23:47 | 23:52 | 2 mx-feature finders, 1 mx-precise validator |
 
 Refactoring find loop: round 4 found no new valid row and every lens has run, so the loop broke. FIX all open rows (Medium R01, then Low and Info), then REGRESS and CONFIRM.
+
+Refactoring fix phase:
+- 00:03-00:41 UTC, four file-disjoint groups:
+  - group 1: R01, R03, R04, R09, R21
+  - group 2: R05, R12, R19
+  - group 3: R07, R11, R22
+  - group 4: R08, R16
+- Each group was regressed (A, B1, B2, C) and gated before its commits.
+- After R16 the kind diff reached 788 of 800 lines. R06, R14, R15 and R17 (Info) do not fit, so REFACTORING is Blocked (PR size).
+- No confirm round ran.
