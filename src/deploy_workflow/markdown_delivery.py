@@ -61,6 +61,7 @@ from deploy_workflow.handoff_delivery import (
     hide_comments,
     hide_fenced,
     is_gap,
+    model_inputs,
     names_issuer,
     physical_lines,
     plain,
@@ -1080,15 +1081,7 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
 
         if not {"CP-1", "CP-2"} <= set(request.handoffs) or "CP-MODEL" in request.handoffs:
             raise ValueError("markdown_model: annual CP-1 and current CP-2 handoffs required")
-        if set(request.model.extra_handoffs) - {"quarter", "forecast"}:
-            raise ValueError("model_inputs: unknown extra handoff role")
-        inputs = {
-            "annual": request.handoffs["CP-1"],
-            "current_synthesis": request.handoffs["CP-2"],
-            **request.model.extra_handoffs,
-        }
-        if request.model.forecast_exact is not None:
-            inputs["forecast_exact"] = request.model.forecast_exact
+        inputs = model_inputs(request.model, request.handoffs)
         publication = build_model(
             request.run,
             inputs,

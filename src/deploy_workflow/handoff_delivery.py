@@ -15,6 +15,7 @@ import argparse
 import hashlib
 import json
 import re
+from collections.abc import Mapping
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -88,6 +89,22 @@ class ModelDelivery(Contract):
     extra_handoffs: dict[str, HandoffInput] = Field(default_factory=dict)
     forecast_exact: HandoffInput | None = None
     derived: DerivedRows | None = Field(default=None, exclude_if=lambda v: v is None)
+
+
+def model_inputs(
+    model: ModelDelivery, handoffs: Mapping[str, HandoffInput]
+) -> dict[str, HandoffInput]:
+    """The CP-MODEL builder's inputs, in their fixed order; an unknown extra role is refused."""
+    if set(model.extra_handoffs) - {"quarter", "forecast"}:
+        raise ValueError("model_inputs: unknown extra handoff role")
+    inputs = {
+        "annual": handoffs["CP-1"],
+        "current_synthesis": handoffs["CP-2"],
+        **model.extra_handoffs,
+    }
+    if model.forecast_exact is not None:
+        inputs["forecast_exact"] = model.forecast_exact
+    return inputs
 
 
 class MarkdownRoute(Contract):
@@ -728,15 +745,7 @@ def prepare(manifest: Path) -> tuple[View, ReportView, dict[str, bytes]]:
     else:
         from deploy_workflow.model_handoff_delivery import build_model
 
-        if set(request.model.extra_handoffs) - {"quarter", "forecast"}:
-            raise ValueError("model_inputs: unknown extra handoff role")
-        inputs = {
-            "annual": request.handoffs["CP-1"],
-            "current_synthesis": request.handoffs["CP-2"],
-            **request.model.extra_handoffs,
-        }
-        if request.model.forecast_exact is not None:
-            inputs["forecast_exact"] = request.model.forecast_exact
+        inputs = model_inputs(request.model, request.handoffs)
         raw_inputs = {
             key: (manifest.parent / spec.path).read_bytes() for key, spec in inputs.items()
         }
