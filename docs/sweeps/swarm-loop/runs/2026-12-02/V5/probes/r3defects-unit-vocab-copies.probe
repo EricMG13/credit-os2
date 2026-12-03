@@ -1,0 +1,16 @@
+"""V5 refactoring r3: the statement-unit vocabulary/scale rule (UNITS/THOUSANDS/MILLIONS) is
+re-typed in owned modules beside financial_contracts.STATEMENT_UNIT_FACTORS. Code-only structural
+measure: copies outside financial_contracts must be 0 (derive from STATEMENT_UNIT_FACTORS)."""
+import pathlib, re, sys
+root = pathlib.Path("src/deploy_vii")
+owned = [p.split("/")[-1] for p in pathlib.Path("/tmp/briefs/owned-paths.txt").read_text().split()]
+pat = re.compile(r'"THOUSANDS"\s*:\s*(1000|Decimal)|\{"UNITS", "THOUSANDS", "MILLIONS"\}|"MILLIONS", "USD", Decimal\(1000000\)|"MILLIONS": "million')
+hits = []
+for name in owned:
+    if name == "financial_contracts.py":
+        continue
+    for i, line in enumerate((root / name).read_text().splitlines(), 1):
+        if pat.search(line):
+            hits.append(f"{name}:{i}: {line.strip()}")
+print("\n".join(hits)); print("copies:", len(hits), "expected: 0")
+sys.exit(1 if hits else 0)
