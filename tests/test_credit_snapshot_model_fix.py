@@ -273,6 +273,50 @@ def test_a_net_debt_gross_debt_that_differs_from_total_debt_keeps_its_as_reporte
     assert book.cell("As reported", "Gross debt", "FY2025 / 2025-12-31").value == 1500.0
 
 
+def net_debt_clash(measure_line):
+    """T4.6 in GBP millions and a Net debt table in USD millions, equal digits (D70)."""
+    return (
+        "### T4.6 Balance sheet\n\n| Line item | FY2025 | Unit | Basis |\n|---|---|---|---|\n"
+        "| Total Debt | 1,450.0 | GBP millions | Calc |\n"
+        "| Cash & Equivalents | 174.3 | GBP millions | Reported |\n\n"
+        "### Net debt data\n\n"
+        "| Period | Gross debt | Cash | Net debt | Reporting unit | Basis and limitation |\n"
+        "|---|---|---|---|---|---|\n" + measure_line + "\n"
+    )
+
+
+NET_DEBT_USD = "| FY2025 / 2025-12-31 | 1,450.0 | 174.3 | 1,275.7 | USD millions | x |"
+
+
+@pytest.mark.parametrize(
+    ("measure", "twin", "digits"), [("Cash", "Cash", 174.3), ("Gross debt", "Total debt", 1450.0)]
+)
+def test_a_net_debt_measure_in_another_currency_is_kept_and_not_linked_to_the_balance_sheet(
+    measure, twin, digits
+):
+    """D70, RC2b, RC39, 13.3 item 20: the Balance sheet is GBP millions, the Net debt table USD
+    millions, and the digits agree (Cash 174.3; Gross debt 1,450.0 against Total debt 1,450.0). A
+    figure in another currency is not a repeat. (1) The USD figure stays on the Model under As
+    reported with its own `USD millions` Unit row; (2) the Snapshot's Financials mirror of it does
+    not point at the GBP Balance sheet cell, and its Unit cell reads USD millions."""
+    book = of_handoffs(CP_1=net_debt_clash(NET_DEBT_USD))
+    column = "FY2025 / 2025-12-31"
+    kept = book.sources.get(("As reported", measure, column), [])
+    assert len(kept) == 1, "the USD figure is dropped from the Model"
+    assert book.ws[kept[0]["Cell"]].value == digits
+    (unit,) = book.sources["As reported", measure, "Unit"]
+    assert unit["Handoff text"] == "USD millions"
+    gbp = book.sources["Balance sheet", twin, "FY2025"][0]["Cell"]
+    assert book.ws[gbp].value == digits  # the GBP figure is a different one with equal digits
+    mirror = snapshot_source(book.book, "Financials", measure, column)
+    formula = book.book["Snapshot"][mirror["Cell"]].value
+    assert formula != f"=Model!${gbp[0]}${gbp[1:]}", "linked to the GBP Balance sheet cell"
+    assert formula == f"=Model!${kept[0]['Cell'][0]}${kept[0]['Cell'][1:]}"
+    own_unit = snapshot_source(book.book, "Financials", measure, "Unit")
+    shown = resolved(book.book, book.book["Snapshot"][own_unit["Cell"]].value)
+    assert shown == "USD millions"
+
+
 # --- RC2b: a currency that differs from the corner ------------------------------------------------
 
 
