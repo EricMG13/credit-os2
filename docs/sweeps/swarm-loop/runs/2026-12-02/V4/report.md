@@ -151,3 +151,60 @@ Plain summary: refactoring found 26 real structure problems in the CP-0 to CP-6 
 - Duplication on the owned files fell from 938 to 825 lines.
 
 Not verified (refactoring): the fast suite and final-tree checks run once at the end; confidence-review, rewrite-tournament, `/sweep` and the pre-merge review were not run by this controller; the GitHub reuse search was skipped (refactors of existing code); screens were not checked against retained or live module prose.
+
+## Optimization
+
+Stop state: **Blocked (round cap)**. Four find rounds ran from KIND_START `25e285c6d` on the final refactored tree (product `516e79aab`), one finder measuring at a time. All four lenses ran: test critical path, offline latency, memory (tracemalloc) and deterministic work counts. The one validated row was fixed after round 4. Rounds 2 and 4 returned no new row. Round 3 returned one cross-section row.
+
+Counts: 2 valid rows, both new. 1 fixed (V4-O-01) and 1 cross-section (V4-O-02). 7 candidates were rejected by the finders or the validator on threshold or score; they are listed in `rounds.md`. Size: the kind diff from `25e285c6d` is 73 changed lines (`git diff --numstat`, RUN and lockfiles excluded).
+
+| Row | Measure | Before (median, IQR) | After (median, IQR) | Change | Accepted by |
+| --- | --- | --- | --- | --- | --- |
+| V4-O-01 | `prose.is_blank` calls, 512-char text, 30 distinct chars (probe o1-work-screen-texts) | 872 per `screen_texts`, 436 per `_visible` | 29 each | -97% (deterministic, two identical runs) | >= 15% deterministic |
+| V4-O-01 | cp4 `_threshold_issues`, 2,394-char span, 1 warm-up + K=5 processes | 1.8808 ms (0.0211) | 1.0067 ms (0.1059) | -46.5% | >= 10% and >= 2 x max IQR (0.2118 ms) |
+| V4-O-01 | `screen_texts`, 512 chars, 1 warm-up + K=5 processes | 0.2330 ms (0.0083) | 0.0543 ms (0.0007) | -76.7% | >= 10% and >= 2 x max IQR (0.0166 ms) |
+
+Score: V4-O-01 Impact 5 x Confidence 3 / Risk 4 = 3.75. Even rated Risk 5 (screen invariant), it scores 3.0, above the 2.0 floor. The validator found 0 output mismatches over 67,058 characters (all of U+0000..U+FFFF, U+E0000..U+E01FF and 1,000 astral characters). The fix commit is `0274ab2ef`. It adds two `lru_cache(maxsize=4096)` per-character predicates and the guard test `tests/test_sweep_v4_screen_work.py`, which asserts at most 2 `is_blank` calls per distinct character and pins the behaviour. The review was PASS, with one Low: a future test that patches `prose.is_blank` must call `cache_clear()`.
+
+What the rounds showed: owned code is a small part of every section test file's critical path. In batch 1 it is 0.7% of the slowest test's self time; in `tests/test_cpos_launch.py` it is at most 0.04% of the three slowest ids. The time goes to non-owned fixtures and validators: `envelope.handoff_issues`, `downstream_readiness`, `narrative` and Pydantic `validate_json`. No test-critical-path change in owned code could reach 15%.
+
+### Regression (tree `0274ab2ef`)
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| section batch 1 | 0 | 608 passed, 8 deselected, 49 s |
+| section batch 2 (`tests/test_cpos_launch.py`) | 0 | 1140 passed, 1 skipped, 193 s |
+| `uv run python tools/quality_gate.py --checks code --base 930f567` | 0 | 0 findings in 25 changed files, 1793 lines in scope |
+| `uv run python tools/quality_gate.py --checks imports` | 0 | 0 findings |
+| all 53 probes | see below | the 46 quality and refactoring probes exit exactly as at `516e79aab` |
+
+Of the seven optimization probes, o1-work-screen-texts (the V4-O-01 guard) now exits 0, as do o4-scale-cp5-integrity and o4-scale-composer-tables (information only). Four still exit 1, none for an open fixable row:
+- o1-work-cp4-sentence-ends is invalid as a guard. It counts calls across its own 1,200-iteration timing loop, which also exceeds the 1,000-loop rule, and its candidate was rejected.
+- o2-mem-sentence-context and o3-ends-repeat show `_sentence_ends` running once per quote occurrence. The candidate was rejected at score 1.0: milliseconds per row, and repeats are rare in the fixtures.
+- o3-comp-stage-registers is the V4-O-02 cross-section row.
+
+### Cross-section findings
+
+- V4-O-02 (Info): one `cp1_registers` call recomputes identical non-owned inputs. `narrative_inputs` runs 4 times, `canonical_gaps` 4, `kernel_registers` 9 and `validate_financial_context` 5, each on a single distinct input. `cp1_quality_inputs` runs 4 times per promoted flow, and its `handoff_issues` takes 28 s of 40 s. The profile estimate, with no trial, is about 29% of a `cp1_registers` call. The duplicated work is in `narrative.py`, `canonical_*.py`, `financial_adapter.py`, `live/submission.py` and `deploy_workflow/financial_workflow.py`. The owned caller `_stage_registers` recomputes on purpose, to fail closed. A cache there would be a seam on the trusted-recompute path (Risk 4, score 1.5), so it is for those files' owners.
+
+### Owner decisions
+
+None from this kind. The rejected candidates are in `rounds.md`:
+- cp5 `bind` per claim and the quadratic `_Composition.details` (8-17%, inside 2 x IQR, score ~1.0);
+- cp4 sentence ends per occurrence (score 1.0);
+- the `cp1_quality_inputs` round-trip (a documented trust check, Risk 5);
+- the `str.translate` memory variant of `_visible` (-3.9% for the whole call).
+
+### Evidence gaps
+
+- All timings come from one container and from synthetic or test-fixture inputs. There was no real issuer-size governing text and no live run.
+- o1-tests was lost to a container restart and run again from the start.
+- I first dispatched the V4-O-01 fixer after round 1. I stopped it before it made any edit and dispatched it again after round 4, so no code changed during the find loop.
+
+### Ledger lines
+
+- V4-O-01 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
+
+Plain summary: optimization looked for time, memory and repeated work in the CP-0 to CP-6 engine modules. One real gain was found and fixed: the phrase screens checked every character for invisibility one at a time. They now remember the answer for each distinct character, which makes the CP-4 threshold check about 46% faster and the screen 77% faster with identical output. Tests in this section are slow because of shared fixtures and modules this section does not own, and one of those repeats work is sent to its owners.
+
+Not verified (optimization): confidence-review, rewrite-tournament, `/sweep` and the pre-merge review were not run by this controller; the GitHub reuse search was skipped (a change inside existing code); no timing on real issuer text or another machine.
