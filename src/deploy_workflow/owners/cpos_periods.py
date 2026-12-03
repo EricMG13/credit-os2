@@ -21,6 +21,7 @@ from deploy_workflow.owners.cpos_forecast import (
     _signed,
     _tables,
     _units_named,
+    base_operands,
 )
 
 Period = tuple[str, int, int]
@@ -1002,22 +1003,24 @@ def _before_forecast(
     return kept, tuple(period_label(p) for p in sorted(dropped))
 
 
+def named_operands(inputs: ForecastInputs) -> dict[str, tuple[str, str]]:
+    """The forecast inputs' row and period for each operand that states an amount and a place:
+    a `ByColumn` where it names a measure column. The one filter, read by publication's `history`
+    and by acceptance's `reported_forecast_years`."""
+    return {
+        key: ByColumn(o.row, o.header) if o.column is not None else (o.row, o.header)
+        for key, o in inputs.base.items()
+        if o.amount is not None and o.row is not None and o.header != ""
+    }
+
+
 def reported_forecast_years(cp1: str, inputs: ForecastInputs) -> tuple[str, ...]:
     """The fiscal years from the forecast's first year on that CP-1 reports a value (or a stated
     gap) for in the columns the history reads: the years `history` leaves out and discloses with
     `IN_FORECAST`, found by the same `_locate` and `_before_forecast`. Labels (`FY2024`),
     ascending; empty when the forecast starts after every year CP-1 prints."""
-    named: dict[str, tuple[str, str]] = {
-        key: ByColumn(o.row, o.header) if o.column is not None else (o.row, o.header)
-        for key, o in inputs.base.items()
-        if o.amount is not None and o.row is not None and o.header != ""
-    }
-    operands = cp2g.Operands(
-        **{
-            key: cp2g.Val(None if o.amount is None else Decimal(o.amount), o.reason)
-            for key, o in inputs.base.items()
-        }
-    )
+    named = named_operands(inputs)
+    operands = base_operands(inputs)
     located, base = _locate(cp1_tables(cp1).cells, operands, named, inputs.scale or 1)
     return _before_forecast(located, inputs.years[0].year, base)[1]
 
