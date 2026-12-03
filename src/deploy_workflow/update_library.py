@@ -538,10 +538,8 @@ def _read_regular_bytes(path: Path, label: str) -> bytes:
         raise Refused(f"Not written: {label} could not be read ({type(error).__name__})") from error
 
 
-def checked_bytes(path: Path, digest: str, label: str, *, root: Path | None = None) -> bytes:
+def checked_bytes(path: Path, digest: str, label: str) -> bytes:
     """The bytes of a run file, refused when they no longer have the hash the store holds."""
-    if root is not None:
-        _check_contained_path(root, path, label)
     raw = _read_regular_bytes(path, label)
     if hashlib.sha256(raw).hexdigest() != digest:
         raise Refused(f"Not written: {label} changed during the build")
