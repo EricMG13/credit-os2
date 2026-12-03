@@ -198,6 +198,10 @@ def resolved(book, value, depth=0):
     return value
 
 
+# RC1, RC37: As reported Sources rows keep the column as written; the grid header is compact (RC36)
+WRITTEN_FY2024 = "FY2024 / 2024-12-31"
+
+
 def test_a_register_gap_written_as_text_is_drawn_as_that_text_on_the_model_and_the_snapshot(full):
     """RC21d, case `full`: the register's FY2024 `EBITDA / cash interest` and `Adjusted EBITDA /
     cash interest` are `Not calculable: no FY2024 cash interest`. The Model's As reported cell
@@ -211,9 +215,11 @@ def test_a_register_gap_written_as_text_is_drawn_as_that_text_on_the_model_and_t
         if resolved(full.book, c.value) == NOT_CALCULABLE
     ]
     assert len(shown) == 4, shown
-    assert full.cell("As reported", "EBITDA / cash interest", "FY2024").value == NOT_CALCULABLE
     assert (
-        full.cell("As reported", "Adjusted EBITDA / cash interest", "FY2024").value
+        full.cell("As reported", "EBITDA / cash interest", WRITTEN_FY2024).value == NOT_CALCULABLE
+    )
+    assert (
+        full.cell("As reported", "Adjusted EBITDA / cash interest", WRITTEN_FY2024).value
         == NOT_CALCULABLE
     )
 

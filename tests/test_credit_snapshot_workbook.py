@@ -1492,7 +1492,7 @@ def test_a_table_wider_than_its_card_is_cut_into_slices_and_loses_nothing(full):
         snap.SnapshotCell(
             "Snapshot", "Financials", row, period, "copied", f"{n}.5", "CP-1", "T4.4", 7
         )
-        for n, row in enumerate(("Revenue", "EBITDA"), start=1)
+        for n, row in enumerate(("Widget sales", "Widget margin"), start=1)
         for period in periods
     )
     blocks = tuple(
@@ -1500,14 +1500,14 @@ def test_a_table_wider_than_its_card_is_cut_into_slices_and_loses_nothing(full):
         for b in snapshot.blocks
     )
     book = load_workbook(io.BytesIO(writer.workbook_bytes(replace(snapshot, blocks=blocks))))
-    rows = [  # `Revenue` is a template row; `EBITDA` as written is kept under As reported
-        *listed(book, "Financials", sheet="Model", row="Revenue", kind="copied"),
-        *listed(book, "Financials", sheet="Model", row="EBITDA", kind="copied"),
+    rows = [  # RC37: neither label is a template row, so both are kept under As reported
+        *listed(book, "Financials", sheet="Model", row="Widget sales", kind="copied"),
+        *listed(book, "Financials", sheet="Model", row="Widget margin", kind="copied"),
     ]
     assert len(rows) == 60
     assert len({r["Cell"] for r in rows}) == 60
     assert book["Snapshot"].max_column <= 17
-    one = cell_of(book, block="Financials", row="Revenue", column="P30", sheet="Model")
+    one = cell_of(book, block="Financials", row="Widget sales", column="P30", sheet="Model")
     assert (one.value, one.number_format) == (1.5, "0.0;(0.0)")
 
 
