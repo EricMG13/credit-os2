@@ -10,13 +10,54 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-# (block, column) of an analyst cell -> the word it shows.
+# (block, column) of an analyst cell -> the word it shows. A talk range is two entered cells; with
+# none entered they are analyst cells showing the unit (CS-R10).
 PLACEHOLDERS: dict[tuple[str, str], str] = {
-    ("New issue", "Guidance"): "bps",
-    ("New issue", "OID"): "px",
+    ("New issue", "Talk spread low (bps)"): "bps",
+    ("New issue", "Talk spread high (bps)"): "bps",
+    ("New issue", "Talk OID low"): "px",
+    ("New issue", "Talk OID high"): "px",
+    ("New issue", "FIGI"): "FIGI",
     ("New issue", "Commit date"): "date",
     ("New issue", "Covenant score"): "score",
+    ("Capital structure", "FIGI"): "FIGI",
+    ("Peers and relative value", "FIGI"): "FIGI",
 }
+# the same by (block, row, column), for a cell whose word depends on its row.
+PLACEHOLDERS_AT_ROW: dict[tuple[str, str, str], str] = {
+    ("Header", "Issuer FIGI", "Value"): "FIGI",
+    ("Corporate ratings", "S&P", "Rating and outlook"): "S&P",
+    ("Corporate ratings", "Fitch", "Rating and outlook"): "Fitch",
+    ("Recommendation", "Analyst", "Name"): "name",
+    ("Recommendation", "Analyst", "Date"): "date",
+}
+
+
+# The fixed short label under each scorecard factor (CS-R10), by the factor's name.
+SCORECARD_SHORT_LABELS: dict[str, str] = {
+    "Scale": "Scale",
+    "Market position": "Position",
+    "Regulatory exposure": "Regul.",
+    "Technology": "Tech",
+    "Barriers to entry": "Barriers",
+    "Leverage": "Lever.",
+    "Free cash flow": "FCF",
+    "Liquidity": "Liquid.",
+    "Rating trend": "Rating trend",
+    "Geographic diversification": "Geogr.",
+    "Product diversification": "Mix",
+    "Market share": "Share",
+    "Customer concentration": "Cust.",
+    "Market access": "Access",
+    "Maturity profile": "Matur.",
+    "Interest cover": "Cover",
+    "Financial policy": "Policy",
+}
+
+
+def placeholder(block: str, row: str, column: str) -> str | None:
+    """The word an analyst cell shows, or None when it stays empty."""
+    return PLACEHOLDERS_AT_ROW.get((block, row, column)) or PLACEHOLDERS.get((block, column))
 
 
 class ModelRow(NamedTuple):

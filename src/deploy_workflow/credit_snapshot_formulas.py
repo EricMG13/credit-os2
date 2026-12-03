@@ -945,7 +945,7 @@ class _Builder:
         period = self.model.tile_period
         ltm = next((p for p in self.model.periods if p.group == LTM), None)
         cells: list[snap.SnapshotCell] = []
-        for row in ("Total debt", "Cash"):
+        for row in ("Finance leases", "Total debt", "Cash"):
             if row not in instruments:
                 at = At(SNAPSHOT, CAPITAL, row, "Principal")
                 cells.append(self._mirror(at, "Balance sheet", row, period))
@@ -954,6 +954,23 @@ class _Builder:
             for column, memo in TOTAL_DEBT_MULTIPLES.items():
                 at = At(SNAPSHOT, CAPITAL, "Total debt", column)
                 cells.append(self._mirror(at, "Credit metrics", memo, ltm))
+        return [*cells, *self._input_rows()]
+
+    def _input_rows(self) -> list[snap.SnapshotCell]:
+        """The last two fixed rows read the analyst's inputs on `Inputs` (CS-R10): Equity (implied)
+        shows the equity value entered there and Enterprise value the figure the enterprise-value
+        formula gives, both blank until the inputs are entered. No arithmetic is added here; a run
+        with no such input has the gap `–`."""
+        cells = []
+        for row, source in (("Equity (implied)", "Equity value"), ("Enterprise value", None)):
+            at = At(SNAPSHOT, CAPITAL, row, "Principal")
+            read = At(INPUTS, EQUITY, source or row, "Value")
+            if read not in self.held:
+                cells.append(_gap(at, DASH))
+                continue
+            d = _Draft()
+            value = d(read)
+            cells.append(self.formula(at, d, f'=IF({value}="","",{value})', "#,##0.0"))
         return cells
 
     def _ev_operands(self) -> tuple[dict[str, At], dict[str, At]]:

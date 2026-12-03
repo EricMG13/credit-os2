@@ -45,7 +45,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal, localcontext
 from functools import cache
-from typing import Any
+from typing import Any, NamedTuple
 
 from deploy_vii.period_order import PeriodClass, parse_period
 from deploy_workflow import credit_snapshot as snap
@@ -76,7 +76,8 @@ LOGO_NAME = "ssim-logo-blue.png"
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 LOGO_POINTS = (139, 21)  # CS-R13; openpyxl sizes in pixels: points x 4/3
 LOGO_PIXELS = (LOGO_POINTS[0] * 4 / 3, LOGO_POINTS[1] * 4 / 3)  # 185.33 by 28 px
-LOGO_COLUMNS = 3  # grid columns the logo covers; the issuer name starts in the next one
+LOGO_COLUMNS = 6  # grid columns the logo covers; the issuer name starts in the next one
+TITLE_COLUMNS = 28  # grid columns the issuer name spans; the sheet note takes the rest
 
 
 def _logo_bytes() -> bytes:
@@ -153,14 +154,81 @@ INSTRUMENT_INPUTS = (
     *("Type", "Rating bucket", "Level (bp)", "Price", "FIGI", "Bloomberg ID", "Facility rating"),
     *("Bid", "Ask", "1M move", "YTD move"),
 )
-NEW_ISSUE_INPUTS = ("Guidance", "OID", "Expected ratings", "Commit date", "Covenant score")
 EQUITY_CAPTIONS = {
     "Equity value": "Equity value (selected net debt reporting unit)",
     "EV multiple": "EV multiple (times)",
 }
 GLYPHS = (("Strength", "▲", "Strengths"), ("Weakness", "▼", "Weaknesses"))
+CAPITAL, PEERS_RV, PEERS = "Capital structure", "Peers and relative value", "Peers"
+CHART_BLOCK = "Net leverage and interest cover"  # the chart's block; the chart itself is D4
+GRID_COLUMNS, HALF = 48, 24  # the Snapshot's fixed grid (CS-1): two halves of 24 equal columns
+# The text a card shows as its head where it is not the block's name (CS-1, CS-R10).
+HEADS = {
+    "Header": "Company profile",
+    STRENGTHS: "Credit summary",
+    "Near-term events": "Catalysts and near-term events",
+    BRIDGE: ADJUSTMENTS,
+    "Transaction summary": "Transaction summary and new issues",
+}
+# The rows of the Header block drawn in the title band's sub-line (CS-1, mock), in that order.
+BAND_ROWS = ("Pathway", "Run date", "Run kind", "Issuer ID")
+BAND_SPANS = {"Pathway": 9, "Run date": 5, "Run kind": 9, "Issuer ID": 5}
+BAND_LABEL = 3
+# Blocks every Snapshot has in its place; one with no content shows its one gap line (CS-1).
+REQUIRED_BLOCKS = (
+    *("Header", "Shareholders", "Corporate ratings", fx.RECOMMENDATION, fx.KEY_FIGURES),
+    *("Transaction summary", CAPITAL, "Business description", "Investment thesis", STRENGTHS),
+    *("Historical performance", "Near-term events", BRIDGE, SCORECARD, FINANCIALS),
+    BALANCE_CREDIT,
+)
+MISSING_BLOCK = "{head} is not available for this run."
+CHART_GAP = "No chart is drawn."  # D4 draws it, or says why it cannot (CS-R12)
+MIRRORED_BLOCKS = (FINANCIALS, BALANCE_CREDIT)
+PROFILE_LABEL = 5  # grid columns of a profile line's label
+RATING_LABEL, RATING_COLUMN = 3, "Rating and outlook"
+TILE_POINTS = 24
+PEER_NAME = "Name"
+PEER_COLUMNS_DRAWN = (
+    *(PEER_NAME, "FIGI", "Ratings", "Margin", "Mid", "1M change", "YTD change", "3Y DM"),
+    *("Net leverage", "EBITDA margin", "Position vs issuer"),
+)
+PEER_INDEX_ROW = "Index"
+INDEX_SLOTS = ("FIGI", "Mid", "1M change", "YTD change", "3Y DM")
+NEW_ISSUE_COLUMNS = (
+    *("Instrument", "Borrower", "FIGI", "Debt type", "Tranche size, m", "Maturity"),
+    *("Use of proceeds", "Talk spread low (bps)", "Talk spread high (bps)"),
+    *("Talk OID low", "Talk OID high", "Expected ratings", "Covenant score", "Commit date"),
+)
+TALK_GROUPS = {
+    "Guidance": ("Talk spread low (bps)", "Talk spread high (bps)"),
+    "OID": ("Talk OID low", "Talk OID high"),
+}
+CATALYST_COLUMNS = {
+    "Near-term events": (("Date / window", "Event", "Credit relevance"), frozenset({"Status"})),
+    "Monitoring triggers": (
+        ("Trigger", "Threshold / Signal"),
+        frozenset({"Why It Matters", "Credit Impact"}),
+    ),
+}
+CAPITAL_COLUMNS = (
+    *("Instrument", "Currency", "Coupon or Margin", "Spread (bps)", "Maturity", "Principal"),
+    *("Structuring multiple", "Multiple", fx.PERCENT_EV, "FIGI", "Facility rating", "Bid", "Ask"),
+    *("Proposed recommendation", "Status", "Confirm"),
+)
+CAPITAL_HIDDEN = frozenset({"Type", "Ranking", "Drawn"})
+CAPITAL_FIXED = ("Finance leases", "Total debt", "Cash", "Equity (implied)", "Enterprise value")
+CAPITAL_HEADS = {"Principal": "Outstanding", "Facility rating": "Facility ratings"}
+BRIDGE_TAG = "Tag"  # a narrow column ahead of the step names
+BRIDGE_COLUMNS = (BRIDGE_TAG, "Step", "Amount", "Reporting unit", "Classification")
+BRIDGE_NOT_DRAWN = ("Adjusted EBITDA",)
+STRIP_NAME_POINTS = 92  # a factor name written upward over its level
+THESIS_POINTS = 54  # the analyst writes the investment thesis here: five lines
 
-Band = tuple[tuple[str, int], ...]
+# A band is the stacks drawn side by side: each is (the stack's blocks, its width in grid columns).
+# A stack is one block name, or a tuple of cards drawn one under the other; a card is a block name
+# or a tuple of block names drawn as one card.
+Card = str | tuple[str, ...]
+Band = tuple[tuple[Card | tuple[Card, ...], int], ...]
 
 # What may not appear on Snapshot, Inputs or Matrix (also in a cell comment): a module id, a file
 # name (a token ending in a dot and a 2-7 letter extension) or a hash, in any case. The run id is
@@ -180,35 +248,39 @@ class _Layout:
     title: str
     note: str
     bands: tuple[Band, ...]
+    row_height: float = 15.0  # a row holding one line of text, in points
 
 
 LAYOUTS = (
     _Layout(
         SNAPSHOT,
-        17,
-        10.0,
+        GRID_COLUMNS,
+        4.5,
         "Credit Snapshot",
         "Dotted cells are for the analyst. Every cell is listed on the Sources sheet.",
         (
-            ((HEADER_BLOCK, 5), ("Corporate ratings", 6), ("Equity value", 6)),
-            ((fx.KEY_FIGURES, 7), (fx.RECOMMENDATION, 10)),
-            (("Business description", 9), ("Investment thesis", 8)),
-            (("Operating model", 17),),
-            (("Shareholders", 17),),
-            ((SCORECARD, 17),),
-            (("Assessments", 5), ("Transaction summary", 12)),
-            ((NEW_ISSUE, 17),),
-            (("Capital structure", 17),),
-            (("Capital structure totals", 17),),
-            ((fx.RV_LOANS, 17),),
-            ((fx.RV_BONDS, 17),),
-            (("EBITDA bridge", 9), ("EBITDA measures", 8)),
-            (("Near-term events", 9), ("Monitoring triggers", 8)),
-            ((STRENGTHS, 17),),
-            (("Historical performance", 17),),
-            ((FINANCIALS, 17),),
-            (("Peers", 17),),
+            # CS-1, layout A-prime: Company profile beside Recommendation
+            (((("Header", "Shareholders", "Corporate ratings"),), HALF), (fx.RECOMMENDATION, HALF)),
+            ((fx.KEY_FIGURES, GRID_COLUMNS),),
+            (((("Transaction summary", NEW_ISSUE),), GRID_COLUMNS),),
+            ((CAPITAL, GRID_COLUMNS),),
+            (
+                (
+                    (
+                        "Business description",
+                        "Investment thesis",
+                        STRENGTHS,
+                        "Historical performance",
+                        ("Near-term events", "Monitoring triggers"),
+                        BRIDGE,
+                    ),
+                    HALF,
+                ),
+                ((SCORECARD, FINANCIALS, BALANCE_CREDIT, CHART_BLOCK), HALF),
+            ),
+            ((((PEERS_RV, PEERS),), GRID_COLUMNS),),
         ),
+        13.5,
     ),
     _Layout(
         MODEL,
@@ -230,6 +302,9 @@ LAYOUTS = (
             (("Market identifiers", 12),),
             (("Quotes as entered", 12),),
             (("Reference medians", 12),),
+            ((fx.EQUITY, 12),),
+            (("Assessments", 12),),
+            (("Operating model", 12),),
         ),
     ),
     _Layout(
@@ -295,6 +370,13 @@ _BOX, _GAP_BOX = _box("thin", HAIRLINE), _box("dashed", GAP_EDGE)
 _ANALYST_BOX = _analyst_box()
 _LOOKS = {
     "banner": _Look(_font(bold=True, size=14), _fill(None), _rule("medium", BLUE)),
+    "banner_left": _Look(_font(bold=True, size=14), _fill(None), _rule("medium", BLUE)),
+    "band_note": _Look(_font(QUIET, italic=True), _fill(None), _rule("medium", BLUE)),
+    "tile_head": _Look(_font(QUIET, bold=True), _fill(None), _rule("thin", HAIRLINE)),
+    "tile_value": _Look(_font(BLUE_DARK, bold=True, size=14), _fill(None), _BOX),
+    "tile_note": _Look(_font(QUIET, italic=True), _fill(None), _BOX),
+    "strip_name": _Look(_font(QUIET, bold=True), _fill(None), _rule("thin", HAIRLINE)),
+    "strip_short": _Look(_font(QUIET), _fill(None), _rule("thin", HAIRLINE)),
     "note": _Look(_font(QUIET, italic=True), _fill(None), _styles.Border()),
     "title": _Look(_font(bold=True), _fill(None), _rule("thin", INK)),
     "header": _Look(_font(QUIET, bold=True), _fill(None), _rule("thin", HAIRLINE)),
@@ -313,11 +395,30 @@ _LOOKS = {
 # The colour of a recommendation chip by the name it shows, strongest overweight first: blue for
 # overweight, neutral for market weight, orange for underweight; none of them yellow.
 # The columns a terminal fills (CS-R11): an analyst cell with the `market` look, left empty.
-MARKET_COLUMNS = frozenset({"Facility rating", "Bid", "Ask", "Mid", "1M move", "YTD move", "3Y DM"})
+MARKET_COLUMNS = frozenset(
+    {*("Facility rating", "Bid", "Ask", "Mid", "3Y DM", "1M move", "YTD move")}
+    | {"1M change", "YTD change"}
+)
 CHIP_COLOURS = ("93C5FD", "DBEAFE", "F4F4F5", "FED7AA", "FDBA74")
 _LEFT = _styles.Alignment(horizontal="left", vertical="top", wrap_text=True)
 _RIGHT = _styles.Alignment(horizontal="right", vertical="top", wrap_text=True)
 _CENTRE = _styles.Alignment(horizontal="center", vertical="center", wrap_text=True)
+_MIDDLE = _styles.Alignment(horizontal="left", vertical="center", wrap_text=True)
+# a name or label too long for its one grid column shrinks to fit it instead of being cut
+_UP = _styles.Alignment(
+    horizontal="center", vertical="bottom", text_rotation=90, shrink_to_fit=True
+)
+_SMALL = _styles.Alignment(horizontal="center", vertical="top", shrink_to_fit=True)
+# a look whose alignment is its own, not the figure/text/centred rule
+_ALIGNED = {
+    "banner_left": _MIDDLE,
+    "band_note": _styles.Alignment(horizontal="right", vertical="center", wrap_text=True),
+    "tile_head": _LEFT,
+    "tile_value": _MIDDLE,
+    "tile_note": _LEFT,
+    "strip_name": _UP,
+    "strip_short": _SMALL,
+}
 
 
 # --- What goes into a cell and onto Sources -------------------------------------------------------
@@ -367,7 +468,7 @@ def _cell_value(spec: _Put, figure: snap.Figure | None) -> int | float | str | N
         return figure.value
     if spec.kind == snap.ANALYST:
         if spec.look == "placeholder":
-            return tpl.PLACEHOLDERS.get((spec.block, spec.column))
+            return tpl.placeholder(spec.block, spec.row, spec.column)
         return None
     if spec.kind == FORMULA:
         return None
@@ -406,7 +507,7 @@ class _Page:
         first.value = value
         if isinstance(value, str):
             first.data_type = "s"  # copied text is never a formula or an error value
-        bracketed = spec.block == FINANCIALS or self.layout.sheet == MODEL
+        bracketed = spec.block in (FINANCIALS, BRIDGE) or self.layout.sheet == MODEL
         if figure is not None:
             fmt = figure.number_format
             first.number_format = _bracketed(fmt) if bracketed else fmt
@@ -461,7 +562,9 @@ class _Page:
         else:
             look = _LOOKS[spec.look]
             centred = ("header", "banner", FORMULA)
-            align = _RIGHT if number else _CENTRE if spec.look in centred else _LEFT
+            align = _ALIGNED.get(spec.look) or (
+                _RIGHT if number else _CENTRE if spec.look in centred else _LEFT
+            )
         for offset in range(span):
             cell = self.ws.cell(row=row, column=col + offset)
             cell.font, cell.fill, cell.border, cell.alignment = (
@@ -474,8 +577,10 @@ class _Page:
     def _height(self, row: int, text: str, col: int, span: int) -> None:
         width = sum(self.widths.get(c, self.layout.column_width) for c in range(col, col + span))
         chars = width * CHARS_PER_UNIT
-        need = min(LINE_POINTS * _lines(text, chars) + 3, MAX_HEIGHT)
-        current = self.ws.row_dimensions[row].height or 15.0
+        lines = _lines(text, chars)
+        floor = self.layout.row_height
+        need = floor if lines == 1 else min(LINE_POINTS * lines + 3, MAX_HEIGHT)
+        current = self.ws.row_dimensions[row].height or floor
         self.ws.row_dimensions[row].height = max(current, need)
 
     def _comment(self, cell: Any, text: str) -> None:
@@ -485,8 +590,30 @@ class _Page:
         cell.comment = comment
 
     def height_for(self, row: int, points: float) -> None:
-        current = self.ws.row_dimensions[row].height or 15.0
+        current = self.ws.row_dimensions[row].height or self.layout.row_height
         self.ws.row_dimensions[row].height = max(current, points)
+
+    def tint(self, row: int, col: int, span: int, color: str) -> None:
+        """Fill `span` cells from (row, col): the selected column's accent tint."""
+        for offset in range(span):
+            self.ws.cell(row=row, column=col + offset).fill = _fill(color)
+
+    def restyle(self, row: int, col: int, span: int, style: str) -> None:
+        """A template row's look over `span` cells: subtotals bold, ratios italic, memos grey."""
+        for offset in range(span):
+            cell = self.ws.cell(row=row, column=col + offset)
+            font = cell.font
+            ink = (
+                font.color.rgb[-6:]
+                if font.color is not None and isinstance(font.color.rgb, str)
+                else INK
+            )
+            cell.font = _font(
+                QUIET if style == "memo" else ink,
+                bold=font.bold or style == "subtotal",
+                italic=font.italic or style == "ratio",
+                size=int(font.size),
+            )
 
 
 # --- Splitting width and rows ---------------------------------------------------------------------
@@ -613,8 +740,9 @@ def _names_itself(row: Aligned) -> bool:
 
 
 def _title(page: _Page, frame: _Frame, name: str) -> int:
+    head = HEADS.get(name, name)
     page.put(
-        frame.top, frame.left, frame.width, _Put(name, "(title)", "Title", LABEL, name, "title")
+        frame.top, frame.left, frame.width, _Put(name, "(title)", "Title", LABEL, head, "title")
     )
     return frame.top + 1
 
@@ -637,7 +765,7 @@ def _as_put(cell: snap.SnapshotCell) -> _Put:
     if cell.kind == snap.ANALYST:
         if cell.column in MARKET_COLUMNS:
             look = "market"
-        elif (cell.block, cell.column) in tpl.PLACEHOLDERS:
+        elif tpl.placeholder(cell.block, cell.row, cell.column) is not None:
             look = "placeholder"
     return _Put(cell.block, cell.row, cell.column, cell.kind, cell.text, look, cell)
 
@@ -663,7 +791,7 @@ def _weighed(cell: snap.SnapshotCell) -> str:
     """The text a column's width is judged by. A Snapshot Financials cell is judged as the
     mirror it is, so a cell that stays copied text (a unit the Model does not hold) does not move
     the columns."""
-    if (cell.sheet, cell.block) == (SNAPSHOT, FINANCIALS) and cell.kind != FORMULA:
+    if cell.sheet == SNAPSHOT and cell.block in MIRRORED_BLOCKS and cell.kind != FORMULA:
         return f"{fx.HANDLE}000"
     return cell.text
 
@@ -698,8 +826,12 @@ def _part(page: _Page, frame: _Frame, part: _Part, spans: list[int] | None = Non
     if spans is None:
         spans = _spans(_part_weights(part), frame.width)
     row = frame.top
+    block = _block_of(part)
+    mirrored = page.layout.sheet == SNAPSHOT and block in MIRRORED_BLOCKS
     if part.header:
         _part_header(page, frame, part, spans)
+        if mirrored:
+            _tint_selected(page, frame, part, spans, row)
         row += 1
     for label, cells in part.table.rows:
         col, offset = frame.left, 0
@@ -722,9 +854,24 @@ def _part(page: _Page, frame: _Frame, part: _Part, spans: list[int] | None = Non
                 page.held(row, col, span, cell)
             else:
                 page.put(row, col, span, _as_put(cell))
+                if cell.kind == snap.ANALYST and cell.block == "Investment thesis":
+                    page.height_for(row, THESIS_POINTS)
+            if mirrored and part.table.columns[i].startswith("LTM"):
+                page.tint(row, col, span, BLUE_TINT)
             col += span
+        if mirrored and (style := page.book.styles.get((block, label))) is not None:
+            page.restyle(row, frame.left, frame.width, style)
         row += 1
     return row
+
+
+def _tint_selected(page: _Page, frame: _Frame, part: _Part, spans: list[int], row: int) -> None:
+    """The LTM column's header carries the accent tint, like its figures (Styling)."""
+    col = frame.left + (spans[0] if part.labelled else 0)
+    for i, span in zip(part.indexes, spans[1 if part.labelled else 0 :], strict=True):
+        if part.table.columns[i].startswith("LTM"):
+            page.tint(row, col, span, BLUE_TINT)
+        col += span
 
 
 def _tables(page: _Page, frame: _Frame, cells: Sequence[snap.SnapshotCell]) -> int:
@@ -741,22 +888,29 @@ def _tables(page: _Page, frame: _Frame, cells: Sequence[snap.SnapshotCell]) -> i
 
 
 def _strip(page: _Page, frame: _Frame, cells: Sequence[snap.SnapshotCell]) -> int:
-    """The heat strip: one column per factor, its name over its level, the 3-colour scale on the
-    levels, the row's basis in the level's comment."""
+    """The heat strip (CS-R10): one column per factor, its name over its level, the 3-colour scale
+    on the levels, the fixed short label under each and the row's basis in the level's comment."""
     row = frame.top
     for chunk in _chunks(len(cells), frame.width):
         for position, i in enumerate(chunk):
             cell = cells[i]
             col = frame.left + position
-            page.put(
-                row, col, 1, _Put(cell.block, cell.row, "Factor name", LABEL, cell.row, "header")
-            )
+            name = _Put(cell.block, cell.row, "Factor name", LABEL, cell.row, "strip_name")
+            page.put(row, col, 1, name)
             page.put(row + 1, col, 1, _as_put(cell))
-        page.height_for(row, 40)
+            short = tpl.SCORECARD_SHORT_LABELS.get(cell.row, cell.row)
+            page.put(
+                row + 2,
+                col,
+                1,
+                _Put(cell.block, cell.row, "Short label", LABEL, short, "strip_short"),
+            )
+        page.height_for(row, STRIP_NAME_POINTS)
+        page.height_for(row + 2, 22)
         last = frame.left + len(chunk) - 1
         first, end = (_utils.get_column_letter(n) for n in (frame.left, last))
         page.ws.conditional_formatting.add(f"{first}{row + 1}:{end}{row + 1}", _heat())
-        row += 2
+        row += 3
     return row
 
 
@@ -816,10 +970,9 @@ def _side(page: _Page, frame: _Frame, rows: list[Row], glyph: str) -> None:
             col += span
 
 
-def _render(page: _Page, frame: _Frame, block: snap.Block) -> int:
-    """Draw one card (its title, then its table or special form); return the next free row."""
-    top = _title(page, frame, block.name)
-    inner = replace(frame, top=top)
+def _body(page: _Page, inner: _Frame, block: snap.Block) -> int:
+    """A card's content under its title: the gap line, the heat strip, the facing strengths and
+    weaknesses or the block's tables; the next free row."""
     cells = block.cells
     if _is_gap_line(cells):
         return _gap_line(page, inner, cells[0])
@@ -830,6 +983,444 @@ def _render(page: _Page, frame: _Frame, block: snap.Block) -> int:
     if sides is not None:
         return _facing(page, inner, sides)
     return _tables(page, inner, cells)
+
+
+def _render(page: _Page, frame: _Frame, block: snap.Block) -> int:
+    """Draw one card (its title, then its table or special form); return the next free row."""
+    top = _title(page, frame, block.name)
+    return _body(page, replace(frame, top=top), block)
+
+
+# --- The Snapshot's special cards (CS-1, CS-R10) --------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _GridRow:
+    """One row of a `_grid`: its name on Sources, its cells by column, the caption of a `Row
+    label` cell where no cell of the first column names the row, whether a `Row label` Sources row
+    is also kept for the first cell, and the cells kept on Sources only."""
+
+    name: str
+    cells: Mapping[str, snap.SnapshotCell]
+    caption: str | None = None
+    tagged: bool = False
+    kept: Sequence[snap.SnapshotCell] = ()
+
+
+def _merged(
+    cells: Iterable[snap.SnapshotCell],
+) -> tuple[dict[str, dict[str, snap.SnapshotCell]], list[snap.SnapshotCell]]:
+    """The cells by row name then column, in the order met; a second cell for one place is kept
+    aside (never dropped) for Sources."""
+    rows: dict[str, dict[str, snap.SnapshotCell]] = {}
+    spare: list[snap.SnapshotCell] = []
+    for cell in cells:
+        held = rows.setdefault(cell.row, {})
+        if cell.column in held:
+            spare.append(cell)
+        else:
+            held[cell.column] = cell
+    return rows, spare
+
+
+def _kept(page: _Page, row: int, col: int, cell: snap.SnapshotCell) -> None:
+    """A cell the Snapshot does not draw stays on Sources as context (CS-R10, CS-R15)."""
+    spec = _Put(cell.block, cell.row, cell.column, CONTEXT, cell.text, "label", cell)
+    page.listed(row, col, spec)
+
+
+def _columns(
+    wanted: Sequence[str], rows: Iterable[Mapping[str, snap.SnapshotCell]], skip: Iterable[str] = ()
+) -> list[str]:
+    """`wanted` that some row holds, then any other column the rows hold, in the order met."""
+    present = list(dict.fromkeys(c for row in rows for c in row))
+    hidden = set(skip)
+    return [
+        *(c for c in wanted if c in present),
+        *(c for c in present if c not in wanted and c not in hidden),
+    ]
+
+
+class _Spec(NamedTuple):
+    """A grid's block, its drawn columns, the header texts it rewrites and the column pairs one
+    merged header covers."""
+
+    block: str
+    columns: Sequence[str]
+    heads: Mapping[str, str] = {}
+    groups: Mapping[str, tuple[str, str]] = {}
+
+
+def _grid_spans(table: _Spec, rows: Sequence[_GridRow], width: int) -> list[int]:
+    """Each column's width in grid columns: by the length of its text; a grouped column is one."""
+    columns, grouped = table.columns, {c for pair in table.groups.values() for c in pair}
+    weights = []
+    for i, column in enumerate(columns):
+        texts = [] if column in grouped else [table.heads.get(column, column)]
+        for r in rows:
+            found = r.cells.get(column)
+            if found is not None:
+                texts.append(_weighed(found))
+            elif i == 0 and r.caption is not None:
+                texts.append(r.caption)
+        weights.append(_weight(texts))
+    free = [i for i, c in enumerate(columns) if c not in grouped]
+    shares = iter(_spans([weights[i] for i in free], width - (len(columns) - len(free))))
+    return [1 if c in grouped else next(shares) for c in columns]
+
+
+def _grid_header(page: _Page, frame: _Frame, table: _Spec, spans: Sequence[int]) -> None:
+    """The header row; a merged header covers its two grouped columns."""
+    columns, groups = table.columns, table.groups
+    second = {pair[1] for pair in groups.values()}
+    name = _header_name(page, table.block)
+    col = frame.left
+    for column, span in zip(columns, spans, strict=True):
+        group = next((g for g, pair in groups.items() if pair[0] == column), None)
+        if group is not None:
+            wide = span + spans[columns.index(groups[group][1])]
+            page.put(frame.top, col, wide, _Put(table.block, name, group, LABEL, group, "header"))
+        elif column not in second:
+            head = table.heads.get(column, column)
+            page.put(frame.top, col, span, _Put(table.block, name, column, LABEL, head, "header"))
+        col += span
+
+
+def _grid(page: _Page, frame: _Frame, table: _Spec, rows: Sequence[_GridRow]) -> int:
+    """A header row, then each row's cells in the table's columns (a column a row lacks is empty),
+    spread over the frame's width by the length of their text. The next free row."""
+    block, columns = table.block, table.columns
+    spans = _grid_spans(table, rows, frame.width)
+    _grid_header(page, frame, table, spans)
+    row = frame.top + 1
+    for item in rows:
+        col = frame.left
+        for i, (column, span) in enumerate(zip(columns, spans, strict=True)):
+            cell = item.cells.get(column)
+            if cell is None and i == 0 and item.caption is not None:
+                label = _Put(block, item.name, "Row label", LABEL, item.caption, LABEL)
+                page.put(row, col, span, label)
+            elif cell is None:
+                page.blank(row, col, span, LABEL)
+            elif cell.kind == snap.BLANK:
+                page.held(row, col, span, cell)
+            else:
+                page.put(row, col, span, _as_put(cell))
+                if i == 0 and item.tagged:
+                    page.listed(
+                        row, col, _Put(block, item.name, "Row label", LABEL, item.name, LABEL)
+                    )
+            col += span
+        for cell in item.kept:
+            _kept(page, row, frame.left, cell)
+        row += 1
+    return row
+
+
+def _title_band(page: _Page, found: Mapping[tuple[str, str], snap.Block]) -> None:
+    """Rows 1 and 2 (CS-1, CS-3): the firm's logo, the issuer name left-aligned beside it, the
+    sheet's note at the right, then the sub-line of the Header block's pathway, run date, run kind
+    and issuer id."""
+    layout, book = page.layout, page.book
+    page.ws.add_image(_logo_image(_logo_bytes(), "A1"))
+    page.blank(1, 1, LOGO_COLUMNS, "banner_left")
+    text = f"{book.snapshot.issuer}: {layout.title}"
+    title = _Put("Page", "(title)", "Title", LABEL, text, "banner_left")
+    page.put(1, LOGO_COLUMNS + 1, TITLE_COLUMNS, title)
+    note = _Put("Page", "(note)", "Note", LABEL, layout.note, "band_note")
+    left = LOGO_COLUMNS + TITLE_COLUMNS + 1
+    page.put(1, left, layout.width - left + 1, note)
+    page.height_for(1, 26)
+    header = found.get((SNAPSHOT, HEADER_BLOCK))
+    rows, _ = _merged(header.cells if header is not None else ())
+    col = 1
+    for name in BAND_ROWS:
+        cells = rows.get(name)
+        if not cells:
+            continue
+        page.put(2, col, BAND_LABEL, _Put(HEADER_BLOCK, name, "Row label", LABEL, name, LABEL))
+        for cell in cells.values():
+            page.put(2, col + BAND_LABEL, BAND_SPANS[name], _as_put(cell))
+        col += BAND_LABEL + BAND_SPANS[name]
+
+
+def _field(
+    page: _Page, frame: _Frame, row: int, key: tuple[str, str], cells: Sequence[snap.SnapshotCell]
+) -> None:
+    """A profile line: the row's label, then its value cells across the rest of the card."""
+    block, name = key
+    label = _Put(block, name, "Row label", LABEL, name, LABEL)
+    page.put(row, frame.left, PROFILE_LABEL, label)
+    values = [c for c in cells if c.kind != snap.BLANK]
+    spans = _spans([1.0] * len(values), frame.width - PROFILE_LABEL)
+    col = frame.left + PROFILE_LABEL
+    for cell, span in zip(values, spans, strict=True):
+        page.put(row, col, span, _as_put(cell))
+        col += span
+
+
+def _profile(page: _Page, frame: _Frame, blocks: Sequence[snap.Block]) -> int:
+    """Company profile (CS-R10): company, sector, country, the shareholders in one cell of lines,
+    the three agencies' ratings in one row, then the issuer FIGI; the rest of the Header block's
+    rows (the title band holds its sub-line) follow."""
+    by_name = {b.name: b for b in blocks}
+    row = _title(page, frame, HEADER_BLOCK)
+    header, _ = _merged(by_name[HEADER_BLOCK].cells) if HEADER_BLOCK in by_name else ({}, [])
+    drawn = {*BAND_ROWS, "Issuer FIGI"}
+    for name in ("Company", "Sector", "Country"):
+        if name in header:
+            _field(page, frame, row, (HEADER_BLOCK, name), list(header[name].values()))
+            row += 1
+    for name in ("Shareholders", "Corporate ratings"):
+        block = by_name.get(name)
+        if block is None:
+            continue
+        inner = replace(frame, top=row)
+        if _is_gap_line(block.cells):
+            row = _gap_line(page, inner, block.cells[0])
+        elif name == "Shareholders":
+            for label, cells in _by_row(block.cells):
+                _field(page, frame, row, (name, label), cells)
+                row += 1
+        else:
+            row = _ratings(page, inner, block)
+    if "Issuer FIGI" in header:
+        _field(
+            page, frame, row, (HEADER_BLOCK, "Issuer FIGI"), list(header["Issuer FIGI"].values())
+        )
+        row += 1
+    for name, named in header.items():
+        if name not in drawn and name not in ("Company", "Sector", "Country"):
+            _field(page, frame, row, (HEADER_BLOCK, name), list(named.values()))
+            row += 1
+    return row
+
+
+def _ratings(page: _Page, frame: _Frame, block: snap.Block) -> int:
+    """The agencies side by side in one row, each its label then its rating and outlook; a cell
+    the card does not draw (the as-of date) stays on Sources."""
+    rows = _by_row(block.cells)
+    spans = _spans([1.0] * len(rows), frame.width)
+    col = frame.left
+    for (name, cells), span in zip(rows, spans, strict=True):
+        label = _Put(block.name, name, "Row label", LABEL, name, LABEL)
+        page.put(frame.top, col, RATING_LABEL, label)
+        shown = [c for c in cells if c.column == RATING_COLUMN]
+        for cell in shown:
+            page.put(frame.top, col + RATING_LABEL, span - RATING_LABEL, _as_put(cell))
+        for cell in cells:
+            if cell.column != RATING_COLUMN:
+                _kept(page, frame.top, col + RATING_LABEL, cell)
+        col += span
+    return frame.top + 1
+
+
+def _tiles(page: _Page, frame: _Frame, blocks: Sequence[snap.Block]) -> int:
+    """The KPI strip (CS-1, CS-10): one tile per column of the Value row, its name over its figure
+    and, where it has one, its second line."""
+    block = blocks[0]
+    rows = dict(_by_row(block.cells))
+    values = rows.get("Value")
+    if not values or any(
+        c.row == "Reading" and c.column not in {v.column for v in values} for c in block.cells
+    ):
+        return _tables(page, frame, block.cells)
+    reading = {c.column: c for c in rows.get("Reading", [])}
+    spans = _spans([1.0] * len(values), frame.width)
+    name = _header_name(page, block.name)
+    col, top = frame.left, frame.top
+    for cell, span in zip(values, spans, strict=True):
+        page.put(
+            top, col, span, _Put(block.name, name, cell.column, LABEL, cell.column, "tile_head")
+        )
+        page.put(top + 1, col, span, replace(_as_put(cell), look="tile_value"))
+        line = reading.get(cell.column)
+        if line is None:
+            page.blank(top + 2, col, span, "tile_note")
+        else:
+            page.put(top + 2, col, span, replace(_as_put(line), look="tile_note"))
+        col += span
+    page.height_for(top + 1, TILE_POINTS)
+    return top + 3
+
+
+def _transaction(page: _Page, frame: _Frame, blocks: Sequence[snap.Block]) -> int:
+    """Transaction summary and new issues (CS-1): one head, the transactions, then the deal terms
+    entered at run start (when there are any)."""
+    row = _render(page, frame, blocks[0])
+    for block in blocks[1:]:
+        row = _new_issue(page, replace(frame, top=row), block)
+    return row
+
+
+def _new_issue(page: _Page, frame: _Frame, block: snap.Block) -> int:
+    """The deal terms, one row each: the talk range of a spread and of an OID are two adjacent
+    cells under one merged head (CS-R10)."""
+    if _is_gap_line(block.cells):
+        return _gap_line(page, frame, block.cells[0])
+    rows, spare = _merged(block.cells)
+    columns = _columns(NEW_ISSUE_COLUMNS, rows.values())
+    grid = [
+        _GridRow(name, cells, name, kept=spare if k == 0 else ())
+        for k, (name, cells) in enumerate(rows.items())
+    ]
+    return _grid(page, frame, _Spec(block.name, columns, groups=TALK_GROUPS), grid)
+
+
+def _catalysts(page: _Page, frame: _Frame, blocks: Sequence[snap.Block]) -> int:
+    """Catalysts and near-term events (CS-R10): the events (date or window, event, credit
+    relevance), then the monitoring triggers (trigger, threshold or signal), each under its own
+    header; the columns the sheet does not draw stay on Sources."""
+    events = blocks[0]
+    row = _title(page, frame, events.name)
+    for block in blocks:
+        inner = replace(frame, top=row)
+        if _is_gap_line(block.cells):
+            row = _gap_line(page, inner, block.cells[0])
+            continue
+        wanted, hidden = CATALYST_COLUMNS[block.name]
+        rows, spare = _merged(block.cells)
+        columns = _columns(
+            wanted, [{c: v for c, v in r.items() if c not in hidden} for r in rows.values()]
+        )
+        grid = [
+            _GridRow(
+                name,
+                {c: v for c, v in cells.items() if c not in hidden},
+                name,
+                kept=[v for c, v in cells.items() if c in hidden],
+            )
+            for name, cells in rows.items()
+        ]
+        row = _grid(page, inner, _Spec(block.name, columns), grid) if columns else row
+        for cell in spare:
+            _kept(page, row - 1, frame.left, cell)
+    return row
+
+
+def _capital(page: _Page, frame: _Frame, blocks: Sequence[snap.Block]) -> int:
+    """Capital structure (CS-R10): one row per instrument in the handoff's order, then the fixed
+    rows; the principal is headed `Outstanding`. The columns the sheet does not draw (type,
+    ranking, drawn amount) stay on Sources."""
+    block = blocks[0]
+    row = _title(page, frame, block.name)
+    inner = replace(frame, top=row)
+    if _is_gap_line(block.cells):
+        return _gap_line(page, inner, block.cells[0])
+    rows, spare = _merged(block.cells)
+    instruments = [n for n, c in rows.items() if "Instrument" in c]
+    fixed = [n for n in CAPITAL_FIXED if n in rows and n not in instruments]
+    other = [n for n in rows if n not in instruments and n not in fixed]
+    drawn = {n: {c: v for c, v in rows[n].items() if c not in CAPITAL_HIDDEN} for n in rows}
+    columns = _columns(CAPITAL_COLUMNS, drawn.values(), CAPITAL_HIDDEN)
+    grid = [
+        _GridRow(
+            n,
+            drawn[n],
+            None if n in instruments else n,
+            kept=[v for c, v in rows[n].items() if c in CAPITAL_HIDDEN],
+        )
+        for n in (*instruments, *other, *fixed)
+    ]
+    end = _grid(page, inner, _Spec(block.name, columns, CAPITAL_HEADS), grid)
+    for cell in spare:
+        _kept(page, end - 1, frame.left, cell)
+    return end
+
+
+def _bridge(page: _Page, frame: _Frame, blocks: Sequence[snap.Block]) -> int:
+    """EBITDA adjustments (CS-7, CS-R10): reported EBITDA, each add-back, Structuring EBITDA, the
+    unrealised deduction and Adj. EBITDA, each as a label, its amount, unit and classification;
+    the issuer's own closing step stays on Sources (it equals Structuring EBITDA)."""
+    block = blocks[0]
+    row = _title(page, frame, block.name)
+    inner = replace(frame, top=row)
+    if _is_gap_line(block.cells):
+        return _gap_line(page, inner, block.cells[0])
+    rows, spare = _merged(block.cells)
+    grid = []
+    for name, cells in rows.items():
+        if name in BRIDGE_NOT_DRAWN:
+            grid.append(_GridRow(name, {}, None, kept=list(cells.values())))
+            continue
+        placed = {c: v for c, v in cells.items() if c not in ("Value", "Amount")}
+        amount = cells.get("Amount") or cells.get("Value")
+        if amount is not None:
+            placed["Amount"] = amount
+        label = snap.SnapshotCell(SNAPSHOT, block.name, name, "Row label", LABEL, "")
+        if "Step" in placed:  # the copied step names the row; the tag cell holds its row label
+            placed[BRIDGE_TAG] = label
+        else:
+            placed["Step"] = replace(label, text=name)
+        grid.append(_GridRow(name, placed, None))
+    kept = [g for g in grid if g.name in BRIDGE_NOT_DRAWN]
+    drawn = [g for g in grid if g.name not in BRIDGE_NOT_DRAWN]
+    columns = _columns(BRIDGE_COLUMNS, [g.cells for g in drawn])
+    end = _grid(page, inner, _Spec(block.name, columns, {BRIDGE_TAG: ""}), drawn)
+    for item in kept:
+        for cell in item.kept:
+            _kept(page, end - 1, frame.left, cell)
+    for cell in spare:
+        _kept(page, end - 1, frame.left, cell)
+    return end
+
+
+def _peers(page: _Page, frame: _Frame, blocks: Sequence[snap.Block]) -> int:
+    """Peers and relative value (CS-R10): the reference index row, the issuer's instruments, then
+    each named peer, whose name is the Peers block's own cell; a peer list that could not be read
+    is its gap line under the table."""
+    table = blocks[0]
+    peers = next((b for b in blocks[1:] if b.name == PEERS), None)
+    row = _title(page, frame, table.name)
+    inner = replace(frame, top=row)
+    rows, spare = _merged(table.cells)
+    named, _ = _merged(peers.cells if peers is not None else ())
+    grid = []
+    for name, cells in rows.items():
+        issuer = named.get(name, {}).get(fx.PEER_ISSUER)
+        placed = dict(cells) if issuer is None else {PEER_NAME: issuer, **cells}
+        grid.append(_GridRow(name, placed, name if issuer is None else None))
+    end = _grid(page, inner, _Spec(table.name, PEER_COLUMNS_DRAWN), grid)
+    for cell in peers.cells if peers is not None else ():
+        if cell.column == fx.PEER_ISSUER:
+            continue
+        if (cell.row, cell.column) == (GAP_LINE_ROW, GAP_LINE_COLUMN):
+            end = _gap_line(
+                page, replace(frame, top=end), cell
+            )  # a peer list that could not be read
+        else:
+            _kept(page, end - 1, frame.left, cell)
+    for cell in spare:
+        _kept(page, end - 1, frame.left, cell)
+    return end
+
+
+def _chart_place(page: _Page, frame: _Frame, blocks: Sequence[snap.Block]) -> int:
+    """The chart's block (CS-R12): its head and, until the chart is drawn, its one gap line."""
+    return _render(page, frame, blocks[0])
+
+
+_CARDS = {
+    HEADER_BLOCK: _profile,
+    fx.KEY_FIGURES: _tiles,
+    "Transaction summary": _transaction,
+    CAPITAL: _capital,
+    BRIDGE: _bridge,
+    "Near-term events": _catalysts,
+    PEERS_RV: _peers,
+    CHART_BLOCK: _chart_place,
+}
+
+
+def _card(page: _Page, frame: _Frame, blocks: Sequence[snap.Block]) -> int:
+    """Draw the blocks of one card; the next free row. Only the Snapshot has special cards."""
+    draw = _CARDS.get(blocks[0].name) if page.layout.sheet == SNAPSHOT else None
+    if draw is not None:
+        return draw(page, frame, blocks)
+    row = frame.top
+    for block in blocks:
+        row = _render(page, replace(frame, top=row), block)
+    return row
 
 
 # --- The blocks the writer adds -------------------------------------------------------------------
@@ -876,6 +1467,53 @@ def _rubric(sheet: str) -> snap.Block:
     return snap.Block(sheet, RUBRIC, tuple(cells))
 
 
+def _gap_block(name: str, text: str) -> snap.Block:
+    """A block that is one gap line, in its place."""
+    cell = snap.SnapshotCell(SNAPSHOT, name, GAP_LINE_ROW, GAP_LINE_COLUMN, snap.GAP, text)
+    return snap.Block(SNAPSHOT, name, (cell,))
+
+
+def _peers_block(found: Mapping[tuple[str, str], snap.Block]) -> snap.Block:
+    """The one Peers and relative value table (CS-R10): the reference index row, a row for each
+    of the issuer's instruments, then the peer rows `gather` made. Every slot is the analyst's or a
+    terminal's (the RV book has no rule that joins a row to a figure here)."""
+    capital = found.get((SNAPSHOT, CAPITAL))
+    names = []
+    if capital is not None:
+        names = list(dict.fromkeys(c.row for c in capital.cells if c.column == "Instrument"))
+    own = ("FIGI", "Ratings", "Margin", "Mid", "1M change", "YTD change", "3Y DM")
+    peers = found.get((SNAPSHOT, PEERS_RV))
+    cells = (
+        *(_analyst(SNAPSHOT, PEERS_RV, PEER_INDEX_ROW, c) for c in INDEX_SLOTS),
+        *(_analyst(SNAPSHOT, PEERS_RV, name, c) for name in names for c in own),
+        *(peers.cells if peers is not None else ()),
+    )
+    return snap.Block(SNAPSHOT, PEERS_RV, cells)
+
+
+def _arranged(found: dict[tuple[str, str], snap.Block]) -> dict[tuple[str, str], snap.Block]:
+    """The Snapshot's blocks as layout A-prime holds them (CS-1, CS-R10, CS-R15): the old relative
+    value blocks gone, the Recommendation's analyst name and date, the one Peers table, the chart's
+    block, and a gap line in the place of any block every Snapshot has that the run lacks."""
+    found = dict(found)
+    for name in (fx.RV_LOANS, fx.RV_BONDS):
+        found.pop((SNAPSHOT, name), None)
+    rec = found.get((SNAPSHOT, fx.RECOMMENDATION))
+    if rec is not None:
+        analyst = tuple(
+            _analyst(SNAPSHOT, fx.RECOMMENDATION, "Analyst", c) for c in ("Name", "Date")
+        )
+        found[SNAPSHOT, fx.RECOMMENDATION] = replace(rec, cells=rec.cells + analyst)
+    found[SNAPSHOT, PEERS_RV] = _peers_block(found)
+    found[SNAPSHOT, CHART_BLOCK] = _gap_block(CHART_BLOCK, CHART_GAP)
+    for name in REQUIRED_BLOCKS:
+        if (SNAPSHOT, name) not in found:
+            found[SNAPSHOT, name] = _gap_block(
+                name, MISSING_BLOCK.format(head=HEADS.get(name, name))
+            )
+    return found
+
+
 def _blocks(snapshot: snap.Snapshot) -> dict[tuple[str, str], snap.Block]:
     """Every block by (sheet, name): the gathered ones, the analyst columns and rows the writer
     adds to some, and the writer's own blocks."""
@@ -884,12 +1522,10 @@ def _blocks(snapshot: snap.Snapshot) -> dict[tuple[str, str], snap.Block]:
     found[SNAPSHOT, HEADER_BLOCK] = replace(
         header, cells=header.cells + (_analyst(SNAPSHOT, HEADER_BLOCK, "Issuer ID", "Value"),)
     )
-    for sheet, name, columns in (
-        (SNAPSHOT, NEW_ISSUE, NEW_ISSUE_INPUTS),
-        (INPUTS, INSTRUMENTS, INSTRUMENT_INPUTS),
-    ):
-        if (sheet, name) in found:
-            found[sheet, name] = _with_analyst_columns(found[sheet, name], columns)
+    if (INPUTS, INSTRUMENTS) in found:
+        found[INPUTS, INSTRUMENTS] = _with_analyst_columns(
+            found[INPUTS, INSTRUMENTS], INSTRUMENT_INPUTS
+        )
     found[INPUTS, CONFIRMATION] = snap.Block(
         INPUTS,
         CONFIRMATION,
@@ -2952,27 +3588,38 @@ def _json_object(raw: bytes | None) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _cards(stack: Card | tuple[Card, ...]) -> list[tuple[str, ...]]:
+    """A stack as its cards, each a tuple of block names."""
+    items = (stack,) if isinstance(stack, str) else stack
+    return [(item,) if isinstance(item, str) else item for item in items]
+
+
 def _bands(
     layout: _Layout, found: dict[tuple[str, str], snap.Block]
-) -> list[list[tuple[snap.Block, int]]]:
-    """The bands of a sheet: absent blocks dropped, the rest of a band widened to fill it, and
-    any block no band names placed alone at the end (nothing gathered is left off the page)."""
-    bands: list[list[tuple[snap.Block, int]]] = []
+) -> list[list[tuple[list[list[snap.Block]], int]]]:
+    """The bands of a sheet, each the stacks drawn side by side as (its cards, its width): absent
+    blocks dropped, the stacks of a band widened to fill it, and any block no band names placed
+    alone at the end (nothing gathered is left off the page)."""
+    bands: list[list[tuple[list[list[snap.Block]], int]]] = []
     placed: set[str] = set()
     for band in layout.bands:
-        present = [
-            (found[layout.sheet, name], span)
-            for name, span in band
-            if (layout.sheet, name) in found
-        ]
-        if not present:
+        stacks = []
+        for stack, span in band:
+            cards = [
+                [found[layout.sheet, name] for name in names if (layout.sheet, name) in found]
+                for names in _cards(stack)
+            ]
+            cards = [card for card in cards if card]
+            if cards:
+                stacks.append((cards, span))
+        if not stacks:
             continue
-        widths = _spans([span for _, span in present], layout.width)
-        bands.append([(block, w) for (block, _), w in zip(present, widths, strict=True)])
-        placed.update(block.name for block, _ in present)
+        widths = _spans([span for _, span in stacks], layout.width)
+        bands.append([(cards, w) for (cards, _), w in zip(stacks, widths, strict=True)])
+        placed.update(block.name for cards, _ in stacks for card in cards for block in card)
     for (sheet, name), block in found.items():
         if sheet == layout.sheet and name not in placed:
-            bands.append([(block, layout.width)])
+            bands.append([([[block]], layout.width)])
     return bands
 
 
@@ -3823,6 +4470,7 @@ class _Book:
         self.formula_text: dict[tuple[str, str], str] = {}
         self.places: dict[tuple[str, str, str, str], str] = {}  # cells with no Sources row
         self.labels: dict[tuple[str, str], str] = {}  # a mirrored row's drawn label (RD10)
+        self.styles: dict[tuple[str, str], str] = {}  # a mirrored row's template style
 
     def add_source(self, sheet: str, cell: str, spec: _Put) -> None:
         self.sources.append((sheet, cell, spec))
@@ -3844,7 +4492,7 @@ class _Book:
         found |= {(MODEL, block.name): block for block in model.blocks}
         for name in GATHERED_TOTALS:  # the Model holds these now; the Snapshot mirrors it (CS-R9)
             found.pop((SNAPSHOT, name), None)
-        self.plan = replace(self.plan, found=found)
+        self.plan = replace(self.plan, found=_arranged(found))
         self._link_financials_to_model(view)
         first = True
         for layout in LAYOUTS:
@@ -3879,8 +4527,9 @@ class _Book:
             cells = []
             for item in rows:
                 suffix = view.suffixes.get((item.section, item.row))
-                if suffix:  # RD10: the Snapshot has no Unit column, so the label carries the unit
-                    self.labels[name, item.row] = f"{item.row} ({suffix})"
+                # RD10: the Snapshot has no Unit column, so the label carries the unit
+                self.labels[name, item.row] = f"{item.label} ({suffix})" if suffix else item.label
+                self.styles[name, item.row] = item.style
                 for period in view.periods:
                     found_cell = view.cells.get((item.section, item.row, period.axis))
                     if found_cell is None:
@@ -4186,22 +4835,21 @@ class _Book:
         layout, ws = page.layout, page.ws
         self._set_up(ws, layout)
         if layout.sheet == SNAPSHOT:  # the firm's logo, then the issuer name beside it
-            ws.add_image(_logo_image(_logo_bytes(), "A1"))
-            page.blank(1, 1, LOGO_COLUMNS, "banner")
-            text = f"{page.book.snapshot.issuer}: {layout.title}"
-            banner = _Put("Page", "(title)", "Title", LABEL, text, "banner")
-            page.put(1, LOGO_COLUMNS + 1, layout.width - LOGO_COLUMNS, banner)
+            _title_band(page, found)
         else:
             banner = _Put("Page", "(title)", "Title", LABEL, layout.title, "banner")
             page.put(1, 1, layout.width, banner)
-        note = _Put("Page", "(note)", "Note", LABEL, layout.note, "note")
-        page.put(2, 1, layout.width, note)
-        page.height_for(1, 26)
+            note = _Put("Page", "(note)", "Note", LABEL, layout.note, "note")
+            page.put(2, 1, layout.width, note)
+            page.height_for(1, 26)
         row = FIRST_BAND
         for band in _bands(layout, found):
             bottom, left = row, 1
-            for block, span in band:
-                bottom = max(bottom, _render(page, _Frame(row, left, span), block))
+            for cards, span in band:
+                top = row
+                for number, card in enumerate(cards):
+                    top = _card(page, _Frame(top + (1 if number else 0), left, span), card)
+                bottom = max(bottom, top)
                 left += span
             row = bottom + 1
 
@@ -4214,6 +4862,9 @@ class _Book:
         ws.sheet_properties.pageSetUpPr = _props.PageSetupProperties(fitToPage=True)
         ws.print_title_rows = f"1:{TITLE_ROWS}"
         ws.sheet_properties.tabColor = BLUE
+        if layout.row_height != ws.sheet_format.defaultRowHeight:
+            ws.sheet_format.defaultRowHeight = layout.row_height
+            ws.sheet_format.customHeight = True
         for col in range(1, layout.width + 1):
             ws.column_dimensions[_utils.get_column_letter(col)].width = layout.column_width
 
