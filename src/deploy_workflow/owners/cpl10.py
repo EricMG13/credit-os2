@@ -740,7 +740,7 @@ class _Cells:
             value_class=cp1.value_class,
             limitation=cp1.limitation,
         )
-        self.cells.append(Cell(fact, (), cp1.label))
+        self.cells.append(Cell(fact, ()))
 
     def row(self, label: str) -> RowRecord:
         fields = tuple(c.fact.field for c in self.cells)
