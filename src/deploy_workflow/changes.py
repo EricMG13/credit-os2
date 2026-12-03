@@ -121,6 +121,7 @@ from deploy_workflow.prose_checks import (
     limitation_texts,
     normalise_limitation,
 )
+from deploy_workflow.reader_summary import cells
 from deploy_workflow.recommendation import credit_score, mean_hundredths
 
 log = logging.getLogger(__name__)
@@ -526,10 +527,6 @@ def decimal(value: str) -> Decimal:
     return Decimal(value.replace(",", ""))
 
 
-def _cells(line: str) -> list[str]:
-    return [cell.strip() for cell in re.split(r"(?<!\\)\|", line.strip()[1:-1])]
-
-
 def _tables(text: str) -> list[list[list[str]]]:
     """Every Markdown table of the text, outside code fences, as rows of cells (header first, the
     separator row dropped)."""
@@ -540,9 +537,9 @@ def _tables(text: str) -> list[list[list[str]]]:
         if line.lstrip().startswith(("```", "~~~")):
             fenced = not fenced
         if not fenced and line.lstrip().startswith("|") and line.rstrip().endswith("|"):
-            cells = _cells(line)
-            if not set("".join(cells)) <= set("-: "):
-                run.append(cells)
+            row = cells(line)
+            if not set("".join(row)) <= set("-: "):
+                run.append(row)
         elif run:
             tables.append(run)
             run = []
@@ -586,7 +583,7 @@ def _followed(lines: list[str], chart: str, period: str, text: str | None) -> st
             if rows or header:
                 break
             continue
-        row = _cells(line)
+        row = cells(line)
         if not header:
             header = row
         elif not set("".join(row)) <= set("-: ") and len(row) == len(header):
@@ -847,7 +844,7 @@ def _maturities(text: str) -> tuple[str | None, dict[str, str | None]] | None:
     rows: list[list[str]] = []
     for line in lines[start + 1 :]:
         if line.startswith("|") and line.rstrip().endswith("|"):
-            rows.append(_cells(line))
+            rows.append(cells(line))
         elif rows or line.strip():
             break  # the table follows the heading (blank lines aside) and ends at a non-row
     if (

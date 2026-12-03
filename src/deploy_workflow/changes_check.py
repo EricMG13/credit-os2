@@ -83,6 +83,7 @@ from deploy_workflow.credit_os_chips import (
     module_names,
 )
 from deploy_workflow.method_scripts import currency_of, scale_of
+from deploy_workflow.reader_summary import cells
 
 ISSUER = "What changed: the issuer"
 ANALYSIS = "What changed: the analysis"
@@ -313,9 +314,9 @@ def _section(lines: list[str], title: str) -> tuple[list[str], list[list[str]]] 
             break
         text = line.strip()
         if text.startswith("|") and text.endswith("|"):
-            cells = [c.strip() for c in re.split(r"(?<!\\)\|", text[1:-1])]
-            if not set("".join(cells)) <= set("-: "):
-                rows.append(cells)
+            row = cells(text)
+            if not set("".join(row)) <= set("-: "):
+                rows.append(row)
     if not rows:
         return f"`### {title}` holds no table."
     return rows[0], rows[1:]

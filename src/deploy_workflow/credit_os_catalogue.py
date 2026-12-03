@@ -28,6 +28,7 @@ from deploy_workflow.library_index import (
     read_inside,
     read_pinned,
 )
+from deploy_workflow.reader_summary import cells
 
 SEGMENT_SAFE = "$&+:=@"  # What url.PathEscape keeps in one path segment.
 LISTED = {".md", ".txt", ".pdf", ".html", ".htm", ".json", ".csv", ".xlsx"}
@@ -66,10 +67,6 @@ def pathway_title(pathway: str) -> str:
     from deploy_vii.report_view import pathways
 
     return next((item.title for item in pathways() if item.id == pathway), pathway)
-
-
-def cells(line: str) -> list[str]:
-    return [cell.strip() for cell in re.split(r"(?<!\\)\|", line.strip()[1:-1])]
 
 
 def period_order(cell: str) -> tuple[int, ...] | None:
