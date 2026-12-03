@@ -52,7 +52,8 @@ it.each([
 
 it("spaces the Dim amount steps by at least 1.10:1 and step 1 from the card by 1.3:1", () => {
   const l = steps(themes.dim);
-  for (let i = 1; i < l.length; i++) expect(ratio(l[i] ?? 0, l[i - 1] ?? 0)).toBeGreaterThanOrEqual(1.1);
+  for (let i = 1; i < l.length; i++)
+    expect(ratio(l[i] ?? 0, l[i - 1] ?? 0)).toBeGreaterThanOrEqual(1.1);
   const card = luminance(hexOf(themes.dim, "--color-surface-card"));
   expect(ratio(l[0] ?? 0, card)).toBeGreaterThanOrEqual(1.3);
 });
