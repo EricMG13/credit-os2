@@ -254,22 +254,11 @@ function GapLedger({
 
 function ModuleLimitations({ run, entries, module }: GapProps) {
   // The reader's `limitation` rows, and nothing read from a Limitations section here (§1.9.9).
-  const shown = new Set(
-    entries.filter((entry) => entry.selected).map(({ output }) => output.module),
-  );
-  // The reader reads limitations from the view's entries (these) and the run's module table. A run
-  // without a module table (only bare fixtures; published runs always carry one) reads its
-  // limitations in entry order.
-  const tabled = {
-    ...run,
-    modules:
-      (run as Partial<PublishedRun>).modules ??
-      Object.fromEntries(entries.map((e) => [e.output.module, {}])),
-  } as PublishedRun;
+  // Each handoff's own Limitations passage counts, selected or not, blocked or not.
   const rows = readGaps(entries, {
     module,
-    limitations: { view: { entries } as ReportView, run: tabled },
-  }).filter((row) => row.kind === "limitation" && row.entry !== null && shown.has(row.module));
+    ownLimitations: { pathway: run.pathway },
+  }).filter((row) => row.kind === "limitation" && row.entry !== null);
   const modules = [...new Set(rows.map((row) => row.module))];
   if (!rows.length) return null; // §1.9.6: nothing collected, nothing drawn
   return (

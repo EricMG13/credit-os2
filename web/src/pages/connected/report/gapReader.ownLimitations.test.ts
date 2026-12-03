@@ -17,12 +17,11 @@ const lim: Section = {
     } as never,
   ],
 };
-const entry = (module: string, selected: boolean): OutputEntry =>
-  ({
-    selected,
-    output: { id: `${module}/h.md`, module, label: "Saved", href: "h.md", sha256: "a".repeat(64) },
-    sections: [{ heading: "Findings", level: 2, line: 1, blocks: [] }, lim],
-  }) as never;
+const entry = (module: string, selected: boolean): OutputEntry => ({
+  selected,
+  output: { id: `${module}/h.md`, module, label: "Saved", href: "h.md", sha256: "a".repeat(64) },
+  sections: [{ heading: "Findings", level: 2, line: 1, blocks: [] }, lim],
+});
 const blockedEntry = (): OutputEntry =>
   ({
     selected: true,

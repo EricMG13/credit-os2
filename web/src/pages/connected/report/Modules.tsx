@@ -33,6 +33,7 @@ import {
   ModuleHeader,
   ModuleLimitations,
   NextModule,
+  limitationsDrawn,
   chartGaps,
   type FrameModule,
 } from "./ModuleFrame";
@@ -87,7 +88,7 @@ function nextModule(view: ReportView, id: string): FrameModule | undefined {
 
 /**
  * The gap reader's rows for the module header's source icon: the module's own, with its unfilled
- * slots counted (never drawn). A one-module run record and view stand in, as the header's own read does.
+ * slots counted (never drawn).
  */
 function headerGaps(
   entry: OutputEntry,
@@ -95,9 +96,7 @@ function headerGaps(
   unfilled: ReturnType<typeof unfilledSlotRows>,
 ) {
   const module = entry.output.module;
-  const run = { pathway, modules: { [module]: {} } } as unknown as PublishedRun;
-  const view = { entries: [entry] } as unknown as ReportView;
-  return readGaps([entry], { module, unfilled, limitations: { view, run } });
+  return readGaps([entry], { module, unfilled, ownLimitations: { pathway } });
 }
 
 /** Everything the page draws for one module output, read once per render. */
@@ -113,13 +112,12 @@ function pageOf(props: LeadProps) {
     pathway,
   });
   const gaps = chartGaps(entry);
-  const limitations = Boolean(
-    frame.limitations ||
-    frame.hollow.Limitations ||
-    frame.missing.includes("Limitations") ||
-    frame.summaryLimitation ||
-    gaps.length,
-  );
+  const limitations = limitationsDrawn({
+    section: frame.limitations,
+    hollow: frame.hollow.Limitations,
+    owed: frame.missing.includes("Limitations"),
+    gaps,
+  });
   const fixed = readModuleSlots(props, Lead);
   const confidenceTrace =
     entry.output.confidence && moduleState(entry) !== "Not assessable"
@@ -378,7 +376,6 @@ function ModulePage({
               folder={run.folder}
               span={12}
               pathway={run.pathway}
-              summaryLimitation={frame.summaryLimitation}
             />
             <ProseTiles
               prose={frame.prose}

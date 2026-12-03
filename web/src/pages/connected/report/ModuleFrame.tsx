@@ -19,11 +19,10 @@ import {
   evidencePath,
   readerText,
   type OutputEntry,
-  type PublishedRun,
   type Section,
   type Table,
 } from "../publishedReport";
-import { traceKey, type ReportView } from "../reportView";
+import { traceKey } from "../reportView";
 import { richParts } from "../richText";
 import { readGaps, type GapReaderRow } from "./gapReader";
 import { labelText, readableWords } from "./overview/notes";
@@ -490,16 +489,13 @@ function HeaderBottom({
 
 /**
  * The reader's rows for one module, from the entry alone (its undrawn gauge figures included; a caller that
- * holds the slots passes its own rows to `ModuleHeader`). The reader reads a run's limitations from
- * the view's entries and the run's module table, so a one-module run record and view stand in:
- * the module is the only one its limitation read omits or orders against.
+ * holds the slots passes its own rows to `ModuleHeader`). The entry's own Limitations passage is
+ * read, whether or not it is the handoff the report uses.
  */
 function headerGapRows(entry: OutputEntry, moduleId: string, pathway?: string | null) {
-  const run = { pathway, modules: { [moduleId]: {} } } as unknown as PublishedRun;
-  const view = { entries: [entry] } as unknown as ReportView;
   return readGaps([entry], {
     module: moduleId,
-    limitations: { view, run },
+    ownLimitations: { pathway },
     unfilled: gaugeGapRows(entry),
   });
 }
@@ -1007,6 +1003,28 @@ function ChartGapWell({
   );
 }
 
+/** Whether the Limitations tile draws anything: a table, an undrawn figure, a hollow passage or an owed one. */
+export function limitationsDrawn({
+  section,
+  hollow,
+  owed,
+  gaps,
+}: {
+  section?: Section;
+  hollow?: Section;
+  owed: boolean;
+  gaps: readonly ChartGap[];
+}) {
+  const blocks = section?.blocks ?? [];
+  const written = blocks.some((block) => block.type === "text" && readable(block));
+  return (
+    blocks.some((block) => block.type === "table") ||
+    gaps.length > 0 ||
+    Boolean(hollow) ||
+    (owed && !written)
+  );
+}
+
 /**
  * What the Limitations passage holds besides its limitation rows: any table it carries and the
  * figures the module declared it could not draw. The rows themselves are not drawn here (G-8);
@@ -1031,12 +1049,10 @@ export function ModuleLimitations({
   folder: string;
   span: 8 | 12;
   pathway?: string | null;
-  /** No longer drawn (G-8): the row is a reader row. Kept optional so S3's mount still compiles; S3 drops it. */
-  summaryLimitation?: { text: string; line: number };
 }) {
   const tables = (section?.blocks ?? []).filter((block): block is Table => block.type === "table");
   const written = (section?.blocks ?? []).some((block) => block.type === "text" && readable(block));
-  if (!tables.length && !gaps.length && !hollow && !(owed && !written)) return null;
+  if (!limitationsDrawn({ section, hollow, owed, gaps })) return null;
   const title = "Limitations of this module";
   return (
     <Tile

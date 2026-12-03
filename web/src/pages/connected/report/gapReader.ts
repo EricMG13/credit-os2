@@ -1,12 +1,16 @@
 import { readFinding } from "../ReportContent";
 import {
   classifySections,
+  methodNote,
+  passages,
+  readParagraph,
+  readerText,
   type OutputEntry,
   type PublishedRun,
   type Section,
   type Table,
 } from "../publishedReport";
-import { moduleOrder, runLimitations, type ReportView } from "../reportView";
+import { moduleOrder, runLimitations, sameLimitation, type ReportView } from "../reportView";
 import { gapRegister } from "./leads/validationData";
 
 export type GapReaderKind = "register-gap" | "limitation" | "unfilled-slot";
@@ -286,6 +290,12 @@ export type GapReadOptions = {
   unfilled?: readonly GapReaderRow[];
   /** The run's view and run, to read limitations as `runLimitations` does; none without it. */
   limitations?: { view: ReportView; run: PublishedRun };
+  /**
+   * Read the Limitations passage of each entry passed, selected or not, blocked or not, CP-8 or not
+   * (the module page and its Evidence section count their own handoffs). Rows are read as
+   * `runLimitations` reads one (§1.9.9); the run's pathway words the text.
+   */
+  ownLimitations?: { pathway: string | null | undefined };
 };
 
 const keyOf = (module: string, kind: GapReaderKind, words: string) =>
@@ -320,12 +330,54 @@ function limitationRows(
 }
 
 /**
+ * One handoff's own limitations, parsed as `runLimitations` parses a selected one: its
+ * `Limitations` paragraphs, or an earlier-format handoff's summary limitation; method notes and
+ * repeats dropped. No run or view is needed, and the handoff need not be selected.
+ */
+function ownLimitationRows(entry: OutputEntry, pathway: string | null | undefined): GapRow[] {
+  const module = entry.output.module;
+  const sections = passages(entry.sections);
+  const items = sections.some((section) => section.heading === "Limitations")
+    ? sections
+        .filter((section) => section.heading === "Limitations")
+        .flatMap(({ blocks }) => blocks)
+        .filter((block) => block.type === "text")
+        .map((block) => ({ text: block.text, line: block.line }))
+    : entry.output.summary
+      ? [{ text: entry.output.summary.limitation, line: entry.output.summary.line }]
+      : [];
+  const seen = new Set<string>();
+  return items.flatMap(({ text, line }) => {
+    const { body } = readParagraph(text);
+    const key = sameLimitation(body);
+    if (!body || methodNote(text) || seen.has(key)) return [];
+    seen.add(key);
+    const reason = readerText(body, pathway);
+    return [
+      {
+        kind: "limitation" as const,
+        module,
+        severity: null,
+        reason,
+        dedupKey: keyOf(module, "limitation", reason),
+        entry,
+        line,
+        section: "Limitations",
+        written: null,
+        affected: null,
+        area: null,
+      },
+    ];
+  });
+}
+
+/**
  * Every register gap, limitation and unfilled slot, one row per `dedupKey`, first kept. Rows
  * follow the order of `entries` (a limitation's module, the run's order), and a module's rows
  * stay together.
  */
 export function readGaps(entries: readonly OutputEntry[], options: GapReadOptions = {}): GapRow[] {
-  const { module, unfilled = [], limitations } = options;
+  const { module, unfilled = [], limitations, ownLimitations } = options;
   const gaps: GapRow[] = entries
     .filter(({ output }) => !module || output.module === module)
     .flatMap((entry) =>
@@ -352,7 +404,17 @@ export function readGaps(entries: readonly OutputEntry[], options: GapReadOption
     affected: null,
     area: null,
   }));
-  const rows = [...gaps, ...(limitations ? limitationRows(limitations, module) : []), ...slots];
+  const own = ownLimitations
+    ? entries
+        .filter(({ output }) => !module || output.module === module)
+        .flatMap((entry) => ownLimitationRows(entry, ownLimitations.pathway))
+    : [];
+  const rows = [
+    ...gaps,
+    ...(limitations ? limitationRows(limitations, module) : []),
+    ...own,
+    ...slots,
+  ];
   const order = [
     ...(limitations ? moduleOrder(limitations.run) : []),
     ...entries.map(({ output }) => output.module),
