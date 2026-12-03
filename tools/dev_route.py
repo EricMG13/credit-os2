@@ -676,7 +676,12 @@ def assess(trial: Trial) -> str:
 
 
 def assess_canary(trial: Trial) -> str:
-    if any(item.serious or item.severity == "H" for item in trial.canary):
+    # A high or serious finding, or (with all five slots holding outcomes) a failed or timed-out
+    # attempt, is a failed criterion that stops the canary; holding would never resolve.
+    failed = len(trial.canary) == 5 and any(
+        item.accepted_seconds is None or not item.gates for item in trial.canary
+    )
+    if failed or any(item.serious or item.severity == "H" for item in trial.canary):
         return "restore-incumbent"
     if not meets_gate(trial.canary, trial.challenger, trial.attempt_deadline_seconds):
         return "hold-incomplete-canary"
