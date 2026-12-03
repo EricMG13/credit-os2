@@ -1025,8 +1025,7 @@
    "kind": "copied",
    "value": "1,450.0",
    "module": "CP-1",
-   "line": 77,
-   "model_only": true
+   "line": 77
   },
   {
    "sheet": "Snapshot",
@@ -1046,8 +1045,7 @@
    "kind": "copied",
    "value": "174.3",
    "module": "CP-1",
-   "line": 77,
-   "model_only": true
+   "line": 77
   },
   {
    "sheet": "Snapshot",
@@ -1067,8 +1065,7 @@
    "kind": "copied",
    "value": "1,275.7",
    "module": "CP-1",
-   "line": 77,
-   "model_only": true
+   "line": 77
   },
   {
    "sheet": "Snapshot",
@@ -1088,8 +1085,7 @@
    "kind": "copied",
    "value": "1,380.0",
    "module": "CP-1",
-   "line": 78,
-   "model_only": true
+   "line": 78
   },
   {
    "sheet": "Snapshot",
@@ -1109,8 +1105,7 @@
    "kind": "copied",
    "value": "150.0",
    "module": "CP-1",
-   "line": 78,
-   "model_only": true
+   "line": 78
   },
   {
    "sheet": "Snapshot",
@@ -1130,8 +1125,7 @@
    "kind": "copied",
    "value": "1,230.0",
    "module": "CP-1",
-   "line": 78,
-   "model_only": true
+   "line": 78
   },
   {
    "sheet": "Snapshot",
@@ -1391,8 +1385,7 @@
    "kind": "copied",
    "value": "212.0m",
    "module": "CP-1",
-   "line": 23,
-   "model_only": true
+   "line": 23
   },
   {
    "sheet": "Snapshot",
@@ -1402,8 +1395,7 @@
    "kind": "copied",
    "value": "198.4",
    "module": "CP-1",
-   "line": 23,
-   "model_only": true
+   "line": 23
   },
   {
    "sheet": "Snapshot",
@@ -1523,8 +1515,7 @@
    "kind": "copied",
    "value": "24.3",
    "module": "CP-1",
-   "line": 28,
-   "model_only": true
+   "line": 28
   },
   {
    "sheet": "Snapshot",
@@ -1534,8 +1525,7 @@
    "kind": "copied",
    "value": "88.0",
    "module": "CP-1",
-   "line": 28,
-   "model_only": true
+   "line": 28
   },
   {
    "sheet": "Snapshot",
@@ -1622,8 +1612,7 @@
    "kind": "copied",
    "value": "61.2",
    "module": "CP-1",
-   "line": 31,
-   "model_only": true
+   "line": 31
   },
   {
    "sheet": "Snapshot",
@@ -1633,8 +1622,7 @@
    "kind": "copied",
    "value": "–",
    "module": "CP-1",
-   "line": 31,
-   "model_only": true
+   "line": 31
   },
   {
    "sheet": "Snapshot",
@@ -1655,8 +1643,7 @@
    "kind": "copied",
    "value": "174.3",
    "module": "CP-1",
-   "line": 37,
-   "model_only": true
+   "line": 37
   },
   {
    "sheet": "Snapshot",
@@ -1666,8 +1653,7 @@
    "kind": "copied",
    "value": "150.0",
    "module": "CP-1",
-   "line": 37,
-   "model_only": true
+   "line": 37
   },
   {
    "sheet": "Snapshot",
@@ -1787,8 +1773,7 @@
    "kind": "copied",
    "value": "1,450.0",
    "module": "CP-1",
-   "line": 41,
-   "model_only": true
+   "line": 41
   },
   {
    "sheet": "Snapshot",
@@ -1798,8 +1783,7 @@
    "kind": "copied",
    "value": "1,380.0",
    "module": "CP-1",
-   "line": 41,
-   "model_only": true
+   "line": 41
   },
   {
    "sheet": "Snapshot",
