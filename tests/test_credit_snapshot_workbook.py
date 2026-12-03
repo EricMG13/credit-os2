@@ -766,10 +766,12 @@ def test_synthetic_retained_model_schema_uses_its_own_values_units_and_input_pin
         cell_of(book, block="Financials", row="Opening debt", column="Unit", sheet="Model").value
         == "USD millions"
     )
-    missing = cell_of(
+    # CS-R3 step 2: the written CFO figure comes before the calculation JSON, so the CFO row keeps
+    # the written 198.4; the app's own value (here a gap) is a distinct As reported row
+    written = cell_of(
         book, block="Financials", row="Model cash from operations", column="FY2024", sheet="Model"
     )
-    assert missing.value == "–" and missing.data_type == "s"
+    assert written.value == 198.4 and written.data_type == "n"
     quarter = cell_of(book, block="Financials", row="Interest", column="Q4 FY2024", sheet="Model")
     assert quarter.value == 42.5 and quarter.data_type == "n"
     source = listed(book, "Financials", sheet="Model", row="Opening debt", column="FY2024")[0]

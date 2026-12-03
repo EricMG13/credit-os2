@@ -633,7 +633,8 @@ def test_model_aligns_the_same_fiscal_year_across_statements_and_ratios(
         }
     )
     header_cell = opened.cell("Model", heading["Cell"])
-    assert (header_cell.value, header_cell.column) == (visible_period, statement_cell.column)
+    # RC36: the header cell shows the compact label; the written label is the Sources row's Column
+    assert (header_cell.value, header_cell.column) == ("FY2024", statement_cell.column)
 
 
 @pytest.mark.parametrize(
