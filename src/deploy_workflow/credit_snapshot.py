@@ -1653,6 +1653,17 @@ def _pro_forma(run: _Run, mk: _Maker) -> dict[str, list[SnapshotCell]]:
     return found
 
 
+def _model_pro_forma(run: _Run, mk: _Maker) -> list[SnapshotCell]:
+    """The written pro forma interest and cover as Model cells of the `PF LTM` column (CS-R9, G2):
+    the figures the Totals rows carry, none for a figure the table does not state."""
+    return [
+        replace(cell, column="PF LTM")
+        for cells in _pro_forma(run, mk).values()
+        for cell in cells
+        if cell.column == "Value" and cell.kind != GAP
+    ]
+
+
 def _totals(run: _Run, mk: _Maker) -> list[SnapshotCell]:
     """Independent calculation and debt totals, with the written pro forma interest and cover."""
     run.doc("CP-1")
@@ -2403,6 +2414,7 @@ _BLOCKS: tuple[tuple[str, str, Builder], ...] = (
     ("Snapshot", "Capital structure totals", _totals),
     ("Snapshot", "Equity value", _analyst((("Equity value", "Value"), ("EV multiple", "Value")))),
     ("Snapshot", "EBITDA bridge", _bridge),
+    ("Model", PRO_FORMA_TABLE, _model_pro_forma),
     ("Snapshot", "EBITDA measures", _measures),
     (
         *("Snapshot", "Near-term events"),
