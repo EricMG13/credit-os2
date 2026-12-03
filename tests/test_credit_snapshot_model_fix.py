@@ -317,6 +317,61 @@ def test_a_net_debt_measure_in_another_currency_is_kept_and_not_linked_to_the_ba
     assert shown == "USD millions"
 
 
+# --- RC40: computed ratio display formats ---------------------------------------------------------
+
+PERCENT = "0.0%;(0.0%)"
+MULTIPLE = '0.00"x";(0.00"x")'
+DAYS = "0;(0)"
+PERCENT_ROW = re.compile(r"YoY$|margin$| to revenue$|^FCF to debt$|^Cash tax rate$")
+MULTIPLE_ROW = re.compile(r"leverage|^Interest cover|multiple$|^Total-debt Multiple$")
+DAYS_ROW = re.compile(r"^(DSO|DSI|DPO)$")
+
+
+def ruled_format(row):
+    """RC40: the display format a computed Model cell of this row label takes, else None."""
+    for pattern, shown in ((PERCENT_ROW, PERCENT), (MULTIPLE_ROW, MULTIPLE), (DAYS_ROW, DAYS)):
+        if pattern.search(row):
+            return shown
+    return None
+
+
+def model_cases(tmp_path):
+    interim = cs.build_case(tmp_path / "interim", cs.MODEL_CASES["interim"])
+    yield "interim", Wb(snap.gather(snap.load_run(interim.folder, interim.stores.both())))
+    yield "tdg_cp1", of_case("full", tmp_path / "tdg", cs.TDG_CP1)
+
+
+def test_computed_ratios_show_as_percent_multiple_and_days_with_the_values_unchanged(tmp_path):
+    """RC40 (owner D71): display only. A computed percent quantity reads `0.0%;(0.0%)`, a multiple
+    `0.00"x";(0.00"x")`, a day count `0;(0)`, on the Model and on the Snapshot mirror of it. The
+    stored value is not rescaled: interim Gross profit margin Q1 2024 stays a fraction below 1. A
+    written figure keeps its written format (`Total leverage` and `Interest cover` `0.00;(0.00)`)."""
+    checked = 0
+    for name, book in model_cases(tmp_path):
+        ruled = {}
+        for (block, row, _), rows in book.sources.items():
+            for found in rows:
+                cell = book.ws[found["Cell"]]
+                if not isinstance(cell.value, int | float) or isinstance(cell.value, bool):
+                    continue
+                if found["Kind"] == "computed" and ruled_format(row):
+                    assert cell.number_format == ruled_format(row), (name, block, row, cell.value)
+                    ruled[found["Cell"]] = cell.number_format
+                    checked += 1
+                elif found["Kind"] == "copied" and row in ("Total leverage", "Interest cover"):
+                    assert cell.number_format == "0.00;(0.00)", (name, block, row)  # as written
+        assert ruled, name
+        for row in book.book["Snapshot"].iter_rows():
+            for cell in row:
+                found = re.fullmatch(r"=Model!\$?([A-Z]+)\$?([0-9]+)", str(cell.value))
+                if found and found[1] + found[2] in ruled:
+                    assert cell.number_format == ruled[found[1] + found[2]], (name, cell.coordinate)
+        if name == "interim":
+            margin = book.cell("Income statement", "Gross profit margin", "Q1 2024")
+            assert 0 < margin.value < 1  # stored as a fraction, shown as a percent
+    assert checked > 100
+
+
 # --- RC2b: a currency that differs from the corner ------------------------------------------------
 
 
