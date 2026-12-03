@@ -99,3 +99,24 @@ P13-R11 agent=mx-feature fix-rounds=0 gates-first-pass=y
 ```
 
 The R04–R19 batch's first quality-gate run failed on a SIM102 lint finding in its own guard test, fixed in a6e25a578. For R11, the gate's only finding is the kept public `intake()` PLR0913.
+
+## Optimization: Blocked (row cap)
+
+Kind start `5ccf2e783`, the final refactored tree with the quality round-4 tests added. Re-baselined there. One finder measured at a time, with no concurrent suite.
+
+| lens | result |
+|---|---|
+| Test critical path | 0 candidates. The section plus importers runs 1163 passed, 2 skipped; median 12.37 s, IQR about 0.16 s (K=5 after a warm-up). The slowest owned tests are the real-subprocess PDF sandbox tests (at most 0.40 s each). Removing all owned-test time could not reach 15%. |
+| Offline latency | 0 candidates. Every pure handoff, review, tables and dossier path takes under 3 ms (K=5, IQR given in `opt-o2lat.md`). `extract_pdf_text` takes a fixed ~115 ms whatever the page count: child start-up plus the pypdf/cryptography import. Slimming it saves ~10 ms (under 10%) inside the PDF sandbox (risk 5), a score of 0.8. |
+| Memory | 2 candidates, both accepted by a fresh validator. The probes were rerun twice, trial patches applied in a copy, and old and new outputs compared on 900 and 85 adversarial cases with 0 differences. Section tests passed in the copy. |
+| Deterministic work counts | not run (stopped at the row cap) |
+
+The memory candidates were accepted but **not implemented**, because the section register already holds 40 rows (the brief's row cap). They are recorded here for the coordinator:
+- **A.** `weblookup._norm_text` (`weblookup.py:1746-1748`): `web_handoff_issues` peak with one 2M-character cited page goes from 19,519,450 to 4,045,041 bytes (-79.3%). Score 5×3/5 = 3.0. Risk 5: this normaliser feeds the cited-quote and figure check, so implementing it needs mx-adversary.
+  - Probe: `probes/o3mem-norm-text-peak.probe`.
+  - The warm peak on base drifts by 47 B between runs (allocator noise); the trial numbers are identical.
+- **B.** `weblookup._indented_json` (`weblookup.py:630-643`): `pages_from` peak on a 1.25 MB JSON body goes from 18,211,773 to 10,694,394 bytes (-41.3%); -22% on bodies of 3.6 MB and up. Score 5.0 at risk 3, or 3.0 if risk 5 is applied to all handling of fetched content.
+  - Probe: `probes/o3mem-indented-json-peak.probe`.
+- The exact trial diffs are in `opt-o3mem.md`. The suggested guards are a tracemalloc peak bound plus old-equals-new on window-boundary text with `\x1c` and U+3000 at the cut. No wall-clock assertion.
+
+Changed lines: 0.

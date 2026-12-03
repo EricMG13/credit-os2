@@ -18,7 +18,7 @@ The size cap is 1,200 changed lines per kind, raised from 800 (owner ruling, 202
 | P13-Q12 | High | ce46aa77f | Tests for the peer amount cell and located figure |
 | P13-Q14 | High | 457ef92af | Tests for the web fetch guards |
 | P13-Q23 | Medium | aac01a752 | Every `check_anchors` refusal pinned by name |
-| P13-Q24 | Medium | 0f047496c | Tests pinning the dossier renderer's guards and layout (Q16 case left untested) |
+| P13-Q24 | Medium | 0f047496c, 1c4317573 | Tests pinning the dossier renderer's guards and layout; review fix round 1 stopped the test pinning the Q16 limitation drop |
 | P13-Q25 | Medium | 778fa524b | Tables view tests: units, gap vs not-applicable, limitations, peer-pack refusal |
 | P13-Q26 | Medium | 0f1f0f652 | Every `research_issues` refusal tested |
 

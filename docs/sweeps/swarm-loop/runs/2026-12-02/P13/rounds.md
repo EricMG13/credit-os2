@@ -12,3 +12,6 @@
 | R-4 | refactoring | Complexity, Boundaries | 2/0/0 | 0 (cplx 0: no function >60 lines or nesting >4; bnd 0: lint-imports 5 kept 0 broken) | 0 | 0 | 0 | 0 | 0 | 0 | 23:49Z | 23:52Z |
 | R-3 | refactoring | Duplicated truth, Dead and unreachable, Defects | 3/1/0 | 5 (dup 2, dead 1, def 2) | 3 | 3 | 0 | 0 | 0 | 2 (R16, R20) | 23:45Z | 23:54Z |
 | R-C (confirm) | refactoring | Defects, Duplicated truth, Dead and unreachable, Complexity and Boundaries on the fixed tree 190f8a771 | 4/1/0 | 2 (def 0, dup 2, dead 0, cplx/bnd 0) | 0 | 0 | 1 (C2 request() header plumbing: different send contracts on a ruled trust-boundary class, code-only oracle) | 1 (C1 MAX_TEXT_CHARS twice = P13-R02, ruled caps) | 0 | 0 | 00:12Z | 00:15Z |
+| O-1 | optimization | Test critical path (baseline 5ccf2e783) | 1/0/0 | 0 (section median 12.37 s, IQR 0.16 s; no OWNED path can give 15%) | 0 | 0 | 0 | 0 | 0 | 0 | 01:53Z | 01:55Z |
+| O-2 | optimization | Offline latency | 1/0/0 | 0 (every pure path < 3 ms; PDF child fixed ~115 ms, slimming scores 0.8 < 2.0) | 0 | 0 | 0 | 0 | 0 | 0 | 01:55Z | 01:57Z |
+| O-3 | optimization | Memory (tracemalloc) | 1/1/0 | 2 (A `_norm_text` peak -79%, score 3.0; B `_indented_json` peak -41%, score 3.0-5.0) | 2 accepted by validator | 0 registered (40-row register cap reached) | 0 | 0 | 0 | 0 | 01:57Z | 02:18Z |
