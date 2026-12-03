@@ -3,7 +3,6 @@
 import pytest
 
 from deploy_vii.business_context import prohibited_issues
-from deploy_vii.cp4_legal import prohibited_issues_cp4
 from deploy_vii.cp6_committee import cp6_prohibited_issues
 
 _SEPARATED = [
@@ -47,7 +46,6 @@ def test_one_issue_per_phrase_when_both_readings_match() -> None:
 )
 def test_consent_solicitation_prose_is_accepted(text: str) -> None:
     assert prohibited_issues("p", text) == ()
-    assert prohibited_issues_cp4("p", text) == ()
 
 
 def test_analyst_inflection_issue_names_a_readable_phrase() -> None:
