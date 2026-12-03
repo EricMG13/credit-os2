@@ -404,7 +404,10 @@ def test_gather_yields_exactly_the_expected_cells(built):
     }
     for key, entry in wanted.items():
         assert key in got, f"missing {key}"
-        assert cs.same_figure(got[key].text, entry["value"]), (key, got[key].text)
+        assert cs.same_figure(got[key].text, entry.get("gather_text", entry["value"])), (
+            key,
+            got[key].text,
+        )
         if entry["kind"] == "copied":
             assert (got[key].module, got[key].line) == (entry["module"], entry["line"]), key
             if "section" in entry:

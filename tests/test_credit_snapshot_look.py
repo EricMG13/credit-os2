@@ -584,3 +584,320 @@ def test_the_title_band_carries_the_accent_rule_under_it(book, name):
         and rgb6(cell.border.bottom.color) == ACCENT
     ]
     assert rules, f"{name}: no accent bottom rule in the title band"
+
+
+# --- Visual review keys (rulings-D.md RD21 to RD31): red until the visual fix round ---------------
+# Written from the rulings and the fixtures, never from the writer. The cases are the three
+# Snapshot cases and the interim Model case (the one with LTM, PF, Base and Downside columns).
+
+VISUAL_CASES = ("full", "no_scorecard", "tdg_cp1", "interim")
+INK, QUIET, GAP_INK, TINT = "0A0A0A", "6B6B74", "52525B", "EFF6FF"
+BLUE_INKS = frozenset({"1E3A8A", "1D4ED8", "1E40AF"})
+MODEL_REF = re.compile(r"^=Model!\$?([A-Z]{1,3})\$?([1-9][0-9]*)$")
+TEMPLATE = json.loads((cs.FIXTURES / "model_template_rows.json").read_text(encoding="utf-8"))
+SECTIONS = tuple(s["section"] for s in TEMPLATE["model"]["sections"])
+ROW_STYLE = {
+    (s["section"], r["label"]): r["style"]
+    for s in TEMPLATE["model"]["sections"]
+    for r in s["rows"]
+    if "label" in r
+}
+# RC40's row families (test_credit_snapshot_model_fix.py), copied here as the key's own reader
+PERCENT_ROW = re.compile(r"YoY$|margin$| to revenue$|^FCF to debt$|^Cash tax rate$")
+MULTIPLE_ROW = re.compile(r"leverage|^Interest cover|multiple$|^Total-debt Multiple$")
+DAYS_ROW = re.compile(r"^(DSO|DSI|DPO)$")
+BANNED_WORDS = ("could not be read", "not in handoff", "needs add-back ids", "handoff", "module")
+NOT_AVAILABLE = "Not available for this run."
+CHART_GAP_LINE = (  # RD18
+    "Chart not drawn: fewer than two periods report both net leverage and interest cover."
+)
+TARGET_GAP = "mirror of a Model gap"
+GAP_LINE_COLUMNS = ("Text", "Bridge")  # the Column of a wholly absent block's one gap line
+
+
+class Visual:
+    """One built case: the saved workbook, every Sources row and the case itself."""
+
+    def __init__(self, case: cs.Case, data: bytes):
+        self.case = case
+        self.book = load_workbook(io.BytesIO(data))
+        self.rows = _sources_of(self.book)
+
+    def on(self, sheet: str, **want) -> list[dict]:
+        return [
+            r for r in self.rows if r["Sheet"] == sheet and all(r[k] == v for k, v in want.items())
+        ]
+
+
+@pytest.fixture(scope="module", params=VISUAL_CASES)
+def vis(request, tmp_path_factory):
+    case = {**cs.CASES, **cs.MODEL_CASES}[request.param]
+    built = cs.build_case(tmp_path_factory.mktemp("visual"), case)
+    data = writer.workbook_bytes(snap.gather(snap.load_run(built.folder, built.stores.both())))
+    return Visual(case, data)
+
+
+def is_number(value) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def model_style(block: str, row: str) -> str | None:
+    """The CS-6 style of a Model row: the template's, a YoY row is a ratio, any other row the
+    template does not name (a segment, add-back or facility row) is an indented plain row."""
+    if block not in SECTIONS:
+        return None
+    return ROW_STYLE.get((block, row)) or ("ratio" if row.endswith(" YoY") else "indent")
+
+
+def figure_cells(v: Visual):
+    """(Sources row, cell, Model style or None) for every numeric or `=Model!` figure cell of the
+    Snapshot and the Model. A Snapshot mirror takes the style of the Model row it points at."""
+    model = {r["Cell"]: r for r in v.on("Model") if r["Kind"] in ("copied", "computed")}
+    found = []
+    for r in v.on("Model"):
+        cell = v.book["Model"][r["Cell"]]
+        if r["Kind"] in ("copied", "computed") and is_number(cell.value):
+            found.append((r, cell, model_style(r["Block"], r["Row"])))
+    for r in v.on("Snapshot"):
+        cell = v.book["Snapshot"][r["Cell"]]
+        mirror = MODEL_REF.match(cell.value) if isinstance(cell.value, str) else None
+        if r["Kind"] not in ("copied", "computed", "formula"):
+            continue
+        if mirror is None and not is_number(cell.value):
+            continue
+        style = None
+        if mirror:
+            at = mirror[1] + mirror[2]
+            if at in model and is_number(v.book["Model"][at].value):
+                style = model_style(model[at]["Block"], model[at]["Row"])
+            else:  # the mirror reads a gap: it shows `–`, so RD22's gap ink may apply
+                style = TARGET_GAP
+        found.append((r, cell, style))
+    return found
+
+
+def is_tile_value(r: dict) -> bool:
+    return r["Sheet"] == "Snapshot" and r["Block"] == "Key figures" and r["Row"] == "Value"
+
+
+def test_rd21_every_figure_cell_is_ink_right_aligned_bold_only_on_a_subtotal_italic_on_a_ratio(vis):
+    """RD21 (V1): on the Snapshot and the Model a numeric or `=Model!` figure cell is ink `0A0A0A`
+    (or the default), never blue; right-aligned; bold iff its Model row is a subtotal and italic
+    iff a ratio row (CS-6); a memo row's quiet grey stays (C4 key). Today they are bold dark blue
+    `1E3A8A` and centred."""
+    cells = figure_cells(vis)
+    assert len(cells) > 20, (vis.case.name, len(cells))
+    for r, cell, style in cells:
+        where = (vis.case.name, r["Sheet"], r["Cell"], r["Block"], r["Row"], r["Column"])
+        colour = rgb6(cell.font.color)
+        assert colour not in BLUE_INKS, (where, colour)
+        quiet = [QUIET] if style == "memo" and not is_tile_value(r) else []
+        quiet += [QUIET, GAP_INK] if style == TARGET_GAP and not is_tile_value(r) else []
+        assert colour in (None, INK, *quiet), (where, colour)
+        assert cell.alignment.horizontal == "right", (where, cell.alignment.horizontal)
+        if style not in (None, TARGET_GAP) and not is_tile_value(r):
+            assert bool(cell.font.b) is (style == "subtotal"), (where, style, "bold")
+            assert bool(cell.font.i) is (style == "ratio"), (where, style, "italic")
+
+
+def test_rd21_a_tile_value_is_bold_14_in_ink_and_right_aligned(vis):
+    """RD21: tile values stay bold 14 and turn from dark blue to ink. Today `1E3A8A`, left."""
+    tiles = [r for r in vis.on("Snapshot") if is_tile_value(r)]
+    assert len(tiles) >= 5, (vis.case.name, len(tiles))
+    for r in tiles:
+        font = vis.book["Snapshot"][r["Cell"]].font
+        where = (vis.case.name, r["Cell"], r["Column"])
+        assert (bool(font.b), font.sz) == (True, 14), where
+        assert rgb6(font.color) in (None, INK), (where, rgb6(font.color))
+        assert vis.book["Snapshot"][r["Cell"]].alignment.horizontal == "right", where
+
+
+def borders(cell):
+    return (cell.border.left, cell.border.right, cell.border.top, cell.border.bottom)
+
+
+def test_rd22_no_cell_has_a_dashed_border_and_a_gap_is_a_quiet_dash(vis):
+    """RD22 (V2): on the Snapshot and the Model no cell has a dashed border (the dashed box stays
+    on `Inputs` and `Matrix`); a gap in a table is `52525B`, not italic, right-aligned in a figure
+    column and left in a text column. Today the gap box is dashed and italic."""
+    for name in ("Snapshot", "Model"):
+        for row in vis.book[name].iter_rows():
+            for cell in row:
+                if isinstance(cell, MergedCell):
+                    continue
+                assert not [s for s in borders(cell) if s is not None and s.style == "dashed"], (
+                    vis.case.name,
+                    name,
+                    cell.coordinate,
+                )
+    for name in ("Snapshot", "Model"):
+        rows = vis.on(name)
+        numeric = {
+            (r["Block"], r["Column"])
+            for r in rows
+            if r["Kind"] != "gap" and is_number(vis.book[name][r["Cell"]].value)
+        }
+        gaps = [r for r in rows if r["Kind"] == "gap" and r["Column"] not in GAP_LINE_COLUMNS]
+        for r in gaps:
+            cell = vis.book[name][r["Cell"]]
+            where = (vis.case.name, name, r["Cell"], r["Block"], r["Row"], r["Column"])
+            assert rgb6(cell.font.color) == GAP_INK, where
+            assert not cell.font.i, (where, "italic")
+            if (r["Block"], r["Column"]) in numeric:
+                assert cell.alignment.horizontal == "right", (where, cell.alignment.horizontal)
+            else:
+                assert cell.alignment.horizontal in (None, "general", "left"), where
+
+
+def reader_text(v: Visual):
+    """(sheet, cell, text) of every string on the Snapshot and the Model that is not copied
+    handoff text (a copied passage is the module's own words and may hold any word)."""
+    copied = {(r["Sheet"], r["Cell"]) for r in v.rows if r["Kind"] == "copied"}
+    for name in ("Snapshot", "Model"):
+        for row in v.book[name].iter_rows():
+            for cell in row:
+                if isinstance(cell.value, str) and (name, cell.coordinate) not in copied:
+                    yield name, cell.coordinate, cell.value
+
+
+def test_rd23_no_reader_cell_names_the_handoff_the_module_or_an_unreadable_table(vis):
+    """RD23 (V3): no Snapshot or Model cell says `could not be read`, `not in handoff`,
+    `needs add-back ids`, `handoff` or `module`. Today gap cells and gap lines say all of them."""
+    for name, cell, text in reader_text(vis):
+        low = text.casefold()
+        assert not [w for w in BANNED_WORDS if w in low], (vis.case.name, name, cell, text)
+
+
+def test_rd23_a_wholly_absent_blocks_one_line_is_the_plain_sentence_except_the_charts(vis):
+    """RD23, RD18: a block that is wholly absent draws one gap line, `Not available for this run.`;
+    the chart block's line keeps its RD18 text. Today each line is its own sentence."""
+    chart_block = json.loads((cs.FIXTURES / "expected_layout.json").read_text("utf-8"))["snapshot"][
+        "chart"
+    ]["gap_line_block"]
+    lines = [
+        r
+        for name in ("Snapshot", "Model")
+        for r in vis.on(name, Kind="gap")
+        if r["Column"] in GAP_LINE_COLUMNS
+    ]
+    assert lines or vis.case.name in ("interim",), vis.case.name
+    for r in lines:
+        text = vis.book[r["Sheet"]][r["Cell"]].value
+        want = CHART_GAP_LINE if (r["Sheet"], r["Block"]) == ("Snapshot", chart_block) else None
+        assert text == (want or NOT_AVAILABLE), (vis.case.name, r["Sheet"], r["Block"], text)
+
+
+def test_rd23_a_cell_gap_shows_a_dash_and_its_reason_is_on_sources_and_in_the_comment(vis):
+    """RD23, CS-R2: every cell-level gap the key changed (`gather_text` holds its reason) shows
+    `–` on the face; its reason is a `Reason` row on `Sources` for the same block and row and is in
+    the cell comment. Every Model gap cell has a `Reason` row on `Sources`. Today the reason is the
+    face text and nothing is on the comment."""
+    if vis.case.name in cs.CASES:
+        entries = [
+            e
+            for e in cs.expected_cells(vis.case)["entries"]
+            if e["sheet"] == "Snapshot" and "gather_text" in e and e["row"] != "Gap"
+        ]
+        for e in entries:
+            cells = vis.on(
+                "Snapshot", Block=e["block"], Row=e["row"], Column=e["column"], Kind="gap"
+            )
+            if not cells:  # gathered and kept on the Model, not drawn on the Snapshot (CS-R15)
+                continue
+            where = (vis.case.name, e["block"], e["row"], e["column"])
+            cell = vis.book["Snapshot"][cells[0]["Cell"]]
+            assert cell.value == "–", (where, cell.value)
+            reasons = [
+                r
+                for r in vis.on("Sources", Block=e["block"], Row=e["row"], Column="Reason")
+                if r["Handoff text"] == e["gather_text"]
+            ]
+            assert reasons, (where, e["gather_text"])
+            assert cell.comment and e["gather_text"] in cell.comment.text, where
+    reasons = {(r["Block"], r["Row"]) for r in vis.on("Sources", Column="Reason")}
+    for r in vis.on("Model", Kind="gap"):
+        if r["Column"] not in GAP_LINE_COLUMNS and r["Row"] != "Gap":
+            assert (r["Block"], r["Row"]) in reasons, (vis.case.name, r["Block"], r["Row"])
+
+
+def test_rd24_the_unit_cells_are_quiet_regular_and_on_one_line(vis):
+    """RD24: the capital-structure Currency cells and the bridge's Reporting unit cells are
+    `6B6B74`, regular, shrunk to fit and never wrapped. Today they are not shrunk to fit."""
+    seen = 0
+    for block, column in (("Capital structure", "Currency"), ("EBITDA bridge", "Reporting unit")):
+        for r in vis.on("Snapshot", Block=block, Column=column):
+            if r["Kind"] == "gap" or r["Row"] in ("(header)", "(title)"):  # a gap: RD22's ink
+                continue
+            cell = vis.book["Snapshot"][r["Cell"]]
+            where = (vis.case.name, block, r["Row"], r["Cell"])
+            assert rgb6(cell.font.color) == QUIET, (where, rgb6(cell.font.color))
+            assert not cell.font.b, where
+            assert cell.alignment.shrink_to_fit is True, where
+            assert not cell.alignment.wrap_text, where
+            seen += 1
+    assert seen or vis.case.name == "interim", vis.case.name
+
+
+def test_rd27_the_recommendation_value_cells_have_the_selected_tint(vis):
+    """RD27 (V6): each recommendation value cell has the solid fill `EFF6FF` (Styling table:
+    recommendation tiles). Today they have no fill."""
+    cells = vis.on("Snapshot", Block="Recommendation", Column="Recommendation", Kind="formula")
+    assert cells or vis.case.name != "full", vis.case.name
+    for r in cells:
+        fill = vis.book["Snapshot"][r["Cell"]].fill
+        assert (fill.fill_type, rgb6(fill.fgColor)) == ("solid", TINT), (vis.case.name, r["Cell"])
+
+
+def test_rd28_a_model_row_has_one_number_format_money_with_a_separator_multiples_with_x(vis):
+    """RD28 (V7): every numeric cell of a Model row carries the row's one format, written or
+    computed, in every period column (LTM, PF, Base and Downside included); a money row has the
+    thousands separator `#,##0`, a multiple row the `x`, a percent row the `%`. Today the format
+    follows the cell's origin and the periods disagree."""
+    rows: dict[tuple[str, str], dict[str, list[str]]] = {}
+    for r in vis.on("Model"):
+        cell = vis.book["Model"][r["Cell"]]
+        if r["Kind"] in ("copied", "computed") and is_number(cell.value) and r["Block"] in SECTIONS:
+            rows.setdefault((r["Block"], r["Row"]), {}).setdefault(cell.number_format, []).append(
+                r["Column"]
+            )
+    assert rows
+    for (block, row), formats in rows.items():
+        where = (vis.case.name, block, row, formats)
+        assert len(formats) == 1, where
+        (shown,) = formats
+        if block == "Credit metrics" and MULTIPLE_ROW.search(row):
+            assert "x" in shown, where
+        elif PERCENT_ROW.search(row):
+            assert "%" in shown, where
+        elif (block in SECTIONS[:3] or row.startswith("LTM ")) and not DAYS_ROW.search(row):
+            assert "#,##0" in shown, where
+    for r in vis.on("Snapshot"):
+        cell = vis.book["Snapshot"][r["Cell"]]
+        mirror = MODEL_REF.match(cell.value) if isinstance(cell.value, str) else None
+        if mirror:
+            target = vis.book["Model"][mirror[1] + mirror[2]]
+            assert cell.number_format == target.number_format, (
+                vis.case.name,
+                cell.coordinate,
+                cell.number_format,
+                target.number_format,
+            )
+
+
+def test_rd31_v10_the_issuers_instrument_rows_in_peers_are_bold_ink_and_tinted(vis):
+    """RD31 V10: in Peers and relative value the issuer's instrument rows (every row but the Index
+    row and the named peers) are bold, ink and tinted `EFF6FF` (analyst and gap cells keep their
+    own look: CS-2, RD22). Today they are plain."""
+    block = "Peers and relative value"
+    names = {r["Row"] for r in vis.on("Snapshot", Block=block, Column="Row label")}
+    instruments = names - {"Index"} - {f"Peer {n}" for n in range(1, 10)}
+    assert instruments or vis.case.name != "full", vis.case.name
+    for instrument in instruments:
+        for r in vis.on("Snapshot", Block=block, Row=instrument):
+            if r["Kind"] in ("analyst", "gap", "context"):
+                continue
+            cell = vis.book["Snapshot"][r["Cell"]]
+            where = (vis.case.name, instrument, r["Column"], r["Cell"])
+            assert cell.font.b, where
+            assert rgb6(cell.font.color) in (None, INK), (where, rgb6(cell.font.color))
+            assert (cell.fill.fill_type, rgb6(cell.fill.fgColor)) == ("solid", TINT), where

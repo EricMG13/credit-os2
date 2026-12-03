@@ -1133,7 +1133,8 @@
    "row": "Gross debt",
    "column": "Unit",
    "kind": "gap",
-   "value": "unit not in handoff"
+   "value": "–",
+   "gather_text": "unit not in handoff"
   },
   {
    "sheet": "Snapshot",
@@ -1141,7 +1142,8 @@
    "row": "Gross debt",
    "column": "Unit",
    "kind": "gap",
-   "value": "unit not in handoff",
+   "value": "–",
+   "gather_text": "unit not in handoff",
    "model_only": true
   },
   {
@@ -1150,7 +1152,8 @@
    "row": "Cash",
    "column": "Unit",
    "kind": "gap",
-   "value": "unit not in handoff"
+   "value": "–",
+   "gather_text": "unit not in handoff"
   },
   {
    "sheet": "Snapshot",
@@ -1158,7 +1161,8 @@
    "row": "Cash",
    "column": "Unit",
    "kind": "gap",
-   "value": "unit not in handoff",
+   "value": "–",
+   "gather_text": "unit not in handoff",
    "model_only": true
   },
   {
@@ -1167,7 +1171,8 @@
    "row": "Net debt",
    "column": "Unit",
    "kind": "gap",
-   "value": "unit not in handoff"
+   "value": "–",
+   "gather_text": "unit not in handoff"
   },
   {
    "sheet": "Snapshot",
@@ -1175,7 +1180,8 @@
    "row": "Net debt",
    "column": "Unit",
    "kind": "gap",
-   "value": "unit not in handoff",
+   "value": "–",
+   "gather_text": "unit not in handoff",
    "model_only": true
   },
   {
@@ -1802,7 +1808,8 @@
    "row": "Senior debt",
    "column": "Value",
    "kind": "gap",
-   "value": "not in handoff"
+   "value": "–",
+   "gather_text": "not in handoff"
   },
   {
    "sheet": "Snapshot",
@@ -1810,7 +1817,8 @@
    "row": "Unsecured debt",
    "column": "Value",
    "kind": "gap",
-   "value": "not in handoff"
+   "value": "–",
+   "gather_text": "not in handoff"
   },
   {
    "sheet": "Snapshot",
@@ -1818,7 +1826,8 @@
    "row": "Senior leverage",
    "column": "Value",
    "kind": "gap",
-   "value": "not in handoff"
+   "value": "–",
+   "gather_text": "not in handoff"
   },
   {
    "sheet": "Snapshot",
@@ -1826,7 +1835,8 @@
    "row": "Unsecured leverage",
    "column": "Value",
    "kind": "gap",
-   "value": "not in handoff"
+   "value": "–",
+   "gather_text": "not in handoff"
   },
   {
    "sheet": "Snapshot",
@@ -1834,7 +1844,8 @@
    "row": "Pro forma interest",
    "column": "Value",
    "kind": "gap",
-   "value": "not in handoff"
+   "value": "–",
+   "gather_text": "not in handoff"
   },
   {
    "sheet": "Snapshot",
@@ -1842,7 +1853,8 @@
    "row": "Pro forma interest cover",
    "column": "Value",
    "kind": "gap",
-   "value": "not in handoff"
+   "value": "–",
+   "gather_text": "not in handoff"
   },
   {
    "sheet": "Snapshot",
@@ -1918,7 +1930,8 @@
    "row": "Restructuring costs",
    "column": "Classification",
    "kind": "gap",
-   "value": "needs add-back ids in the bridge"
+   "value": "–",
+   "gather_text": "needs add-back ids in the bridge"
   },
   {
    "sheet": "Snapshot",
@@ -1956,7 +1969,8 @@
    "row": "Run-rate synergies",
    "column": "Classification",
    "kind": "gap",
-   "value": "needs add-back ids in the bridge"
+   "value": "–",
+   "gather_text": "needs add-back ids in the bridge"
   },
   {
    "sheet": "Snapshot",
@@ -1994,7 +2008,8 @@
    "row": "Pro forma acquisition EBITDA",
    "column": "Classification",
    "kind": "gap",
-   "value": "needs add-back ids in the bridge"
+   "value": "–",
+   "gather_text": "needs add-back ids in the bridge"
   },
   {
    "sheet": "Snapshot",
@@ -2032,7 +2047,8 @@
    "row": "Other adjustments",
    "column": "Classification",
    "kind": "gap",
-   "value": "needs add-back ids in the bridge"
+   "value": "–",
+   "gather_text": "needs add-back ids in the bridge"
   },
   {
    "sheet": "Snapshot",
@@ -2096,7 +2112,8 @@
    "row": "Less unrealised add-backs",
    "column": "Value",
    "kind": "gap",
-   "value": "needs add-back ids in the bridge"
+   "value": "–",
+   "gather_text": "needs add-back ids in the bridge"
   },
   {
    "sheet": "Snapshot",
@@ -2114,7 +2131,8 @@
    "row": "Adj. EBITDA",
    "column": "Value",
    "kind": "gap",
-   "value": "needs add-back ids in the bridge"
+   "value": "–",
+   "gather_text": "needs add-back ids in the bridge"
   },
   {
    "sheet": "Snapshot",
@@ -2574,7 +2592,8 @@
    "row": "Gap",
    "column": "Text",
    "kind": "gap",
-   "value": "no peers named"
+   "value": "Not available for this run.",
+   "gather_text": "no peers named"
   },
   {
    "sheet": "Snapshot",
@@ -2606,7 +2625,8 @@
    "row": "Gap",
    "column": "Text",
    "kind": "gap",
-   "value": "The credit scorecard is not in this run."
+   "value": "Not available for this run.",
+   "gather_text": "The credit scorecard is not in this run."
   },
   {
    "sheet": "Snapshot",
@@ -2614,7 +2634,8 @@
    "row": "Gap",
    "column": "Text",
    "kind": "gap",
-   "value": "Strengths and weaknesses are not in this run."
+   "value": "Not available for this run.",
+   "gather_text": "Strengths and weaknesses are not in this run."
   },
   {
    "sheet": "Inputs",

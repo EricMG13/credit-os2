@@ -1149,8 +1149,8 @@ def test_print_scale_one_page_tall_when_the_estimate_reaches_the_floor_else_widt
     opened,
 ):
     """CS-R14, L2: the estimate of the sheet as saved decides: at or above 0.60 fit to one page tall
-    (`fitToHeight` 1, no row break); below it `fitToHeight` 0 and every manual break sits right
-    before a full-width block, so the two outcomes are told apart. Fails until D5."""
+    (`fitToHeight` 1, no row break); below it `fitToHeight` 0 with zero or more breaks: exactly the
+    tops of the full-width blocks that would straddle a page (RD32, the key's own simulation)."""
     ws = opened.book["Snapshot"]
     first, last = print_range(ws)
     value = estimate(ws, first, last)
@@ -1159,13 +1159,7 @@ def test_print_scale_one_page_tall_when_the_estimate_reaches_the_floor_else_widt
     if value >= floor:
         assert ws.page_setup.fitToHeight == 1 and not breaks, (opened.name, value)
     else:
-        assert ws.page_setup.fitToHeight == 0 and breaks, (opened.name, value)
-        full_tops = {
-            opened.extent("Snapshot", b["block"])[0]
-            for b in all_blocks()
-            if b["side"] == "full" and opened.has("Snapshot", b["block"])
-        }
-        assert {b + 1 for b in breaks} <= full_tops, (opened.name, breaks)
+        below_floor_breaks_are_the_literal_ones(opened)  # RD32: zero or more, each one straddles
 
 
 def tall_case(tmp_path):
@@ -1191,22 +1185,16 @@ def test_print_scale_a_tall_sheet_falls_back_to_width_with_one_logged_estimate_a
     tmp_path, tmp_path_factory, caplog
 ):
     """CS-R14, plan D5 (the below-floor sheet, hand-made): with 120 instruments the estimate is
-    under 0.60, so `fitToHeight` is 0, there are row breaks each right before a full-width block,
-    and exactly one warning carries the estimate to two decimals. Fails until D5."""
+    under 0.60, so `fitToHeight` is 0, the breaks are exactly the key's simulation (RD32: each
+    one before a full-width block that straddles; none when none does), and exactly one warning
+    carries the estimate to two decimals."""
     with caplog.at_level(logging.WARNING):
         o = _build(tmp_path_factory, "tall", tall_case(tmp_path))
     ws = o.book["Snapshot"]
     first, last = print_range(ws)
     value = estimate(ws, first, last)
     assert value < SNAP["print"]["scale_floor"], value
-    assert ws.page_setup.fitToWidth == 1 and ws.page_setup.fitToHeight == 0
-    breaks = [b.id for b in ws.row_breaks.brk]
-    full_tops = {
-        o.extent("Snapshot", b["block"])[0]
-        for b in all_blocks()
-        if b["side"] == "full" and o.has("Snapshot", b["block"])
-    }
-    assert breaks and {b + 1 for b in breaks} <= full_tops, breaks
+    below_floor_breaks_are_the_literal_ones(o)  # RD32: zero or more, each one straddles
     warned = [
         r
         for r in caplog.records
@@ -1222,3 +1210,178 @@ def test_print_scale_a_short_sheet_fits_one_page_with_no_break(interim):
     first, last = print_range(ws)
     assert estimate(ws, first, last) >= SNAP["print"]["scale_floor"]
     assert ws.page_setup.fitToHeight == 1 and not ws.row_breaks.brk
+
+
+# --- Visual review keys (rulings-D.md RD25, RD26, RD29, RD30): red until the visual fix round -----
+
+VISUAL_CASES = ("full", "no_scorecard", "tdg_cp1", "interim")
+PROSE_COLUMNS = {  # block -> the Column of its prose cells (RD26: the cards that hold sentences)
+    "Business description": "Value",
+    "Investment thesis": "Value",
+    "Strengths and weaknesses": "Mechanism",
+    "Historical performance": "Text",
+    "Near-term events": ("Event", "Credit relevance"),
+    "Monitoring triggers": ("Trigger", "Threshold / Signal"),
+}
+HEAD_WORDS = re.compile(r"^(Bottom line|Key findings) \d")
+
+
+@pytest.fixture(scope="module", params=VISUAL_CASES)
+def vis(request, tmp_path_factory) -> Opened:
+    return _build(tmp_path_factory, request.param)
+
+
+def test_rd25_the_scorecard_strip_has_no_full_name_row_and_each_score_comment_names_its_factor(vis):
+    """RD25 (V4): no Snapshot row holds the 17 full factor names (the strip is the 17 score cells
+    with the short label under each); each score cell's comment contains its full factor name.
+    Today a row of full names sits above the scores and a comment does not name the factor."""
+    short = set(SNAP["short_labels"])
+    full_only = {f for f in SNAP["scorecard_factors"] if f not in short}
+    assert len(full_only) >= 10
+    for row in vis.book["Snapshot"].iter_rows():
+        names = {c.value for c in row if isinstance(c.value, str) and c.value in full_only}
+        assert len(names) < 5, (vis.name, row[0].row, sorted(names))
+    scored = vis.pick(block="Scorecard", column="Level")
+    assert len(scored) == (17 if vis.name == "full" else 0), (vis.name, len(scored))
+    for r in scored:
+        cell = vis.book["Snapshot"][r["Cell"]]
+        assert cell.comment is not None and r["Row"] in cell.comment.text, (r["Row"], r["Cell"])
+
+
+def test_rd26_every_row_below_the_kpi_strip_has_one_height_and_prose_cells_are_merges(vis):
+    """RD26 (V5): below the KPI strip every Snapshot row has the one standard height (the most
+    common height there); the title band and the tile rows are excepted. Each prose cell (Business
+    description, Investment thesis, Credit summary, Historical performance, Catalysts text) is the
+    top-left of a merge. A card's own height is not pinned (RD33 c). Today prose rows are taller."""
+    ws = vis.book["Snapshot"]
+    strip_bottom = max(
+        ws[r["Cell"]].row for r in vis.pick(block="Key figures") if r["Kind"] != "context"
+    )
+    _, last = print_range(ws)
+    default = ws.sheet_format.defaultRowHeight or 15
+    heights = {
+        row: ws.row_dimensions[row].height or default for row in range(strip_bottom + 1, last + 1)
+    }
+    standard = max(set(heights.values()), key=list(heights.values()).count)
+    odd = {row: h for row, h in heights.items() if h != standard}
+    assert not odd, (vis.name, standard, odd)
+    prose = 0
+    for block, column in PROSE_COLUMNS.items():
+        columns = (column,) if isinstance(column, str) else column
+        for r in vis.pick(block=block):
+            if r["Column"] not in columns or r["Kind"] not in ("copied", "analyst"):
+                continue
+            top, left, bottom, right = vis.box("Snapshot", r["Cell"])
+            cell = ws[r["Cell"]]
+            where = (vis.name, block, r["Cell"])
+            assert (top, left) == (cell.row, cell.column) and (bottom, right) != (top, left), where
+            prose += 1
+    assert prose >= (6 if vis.name == "full" else 0), (vis.name, prose)
+
+
+def test_rd29_the_model_title_is_one_left_aligned_unwrapped_row_merged_across_the_periods(vis):
+    """RD29 (V8): the Model title sits in row 1, left-aligned, not wrapped, merged over at least
+    the label column and every period column (a column count, RD33 b). Today it wraps in a
+    narrow cell."""
+    ws = vis.book["Model"]
+    issuer = ALL_CASES[vis.name].issuer_name
+    title = next(c for c in ws[1] if isinstance(c.value, str) and issuer in c.value)
+    assert title.row == 1 and title.alignment.horizontal == "left", (vis.name, title.coordinate)
+    assert not title.alignment.wrap_text, (vis.name, "wrapped")
+    periods = vis.pick(sheet="Model", block="Header", row="Period")
+    assert periods, vis.name
+    merge = next((m for m in ws.merged_cells.ranges if title.coordinate in m), None)
+    assert merge is not None, (vis.name, "title is not merged")
+    assert merge.max_col - merge.min_col + 1 >= 1 + len(periods), (vis.name, str(merge))
+
+
+def test_rd30_historical_performance_is_one_merged_cell_bottom_line_then_key_findings(vis):
+    """RD30 (V9): no `Bottom line n` or `Key findings n` head on the Snapshot; Historical
+    performance is one merged prose cell holding each module-written passage exactly, bottom line
+    first, then key findings, one passage per line. Today each passage has a numbered head."""
+    ws = vis.book["Snapshot"]
+    heads = [
+        c.coordinate
+        for row in ws.iter_rows()
+        for c in row
+        if isinstance(c.value, str) and HEAD_WORDS.match(c.value)
+    ]
+    assert not heads, (vis.name, heads)
+    if vis.name not in cs.CASES:
+        return
+    entries = [
+        e
+        for e in cs.expected_cells(ALL_CASES[vis.name])["entries"]
+        if e["block"] == "Historical performance"
+    ]
+    wanted = [e["value"] for e in entries if e["row"].startswith("Bottom line")] + [
+        e["value"] for e in entries if e["row"].startswith("Key findings")
+    ]
+    holding = [
+        c
+        for row in ws.iter_rows()
+        for c in row
+        if isinstance(c.value, str) and wanted[:1] and wanted[0] in c.value
+    ]
+    if not wanted:
+        return
+    assert len(holding) == 1, (vis.name, [c.coordinate for c in holding])
+    assert [p for p in holding[0].value.split("\n") if p.strip()] == wanted, vis.name
+    top, left, bottom, right = vis.box("Snapshot", holding[0].coordinate)
+    assert (top, left) == (holding[0].row, holding[0].column) and (bottom, right) != (top, left)
+
+
+# --- Key fix 9 (RD32): the literal break rule -----------------------------------------------------
+
+
+def page_starts(
+    heights: dict[int, float], manual: set[int], page: float, title: float
+) -> list[int]:
+    """The first row of each printed page: a manual break starts one, a row that does not fit on the
+    page (after something other than the repeated title) starts one; every page after the first
+    repeats the title band, counted in its used height."""
+    starts, used = [1], 0.0
+    for row in sorted(heights):
+        content = used if len(starts) == 1 else used - title
+        if row != 1 and (row in manual or (used + heights[row] > page and content > 0)):
+            starts.append(row)
+            used = title
+        used += heights[row]
+    return starts
+
+
+def literal_breaks(o: Opened) -> set[int]:
+    """RD32, CS-R14, written from the rule: walking the full-width blocks top to bottom with the
+    breaks placed so far, a break goes before a block (its top row) only when that block itself
+    would straddle the page it starts on at the width-only scale and would fit on a fresh page."""
+    ws = o.book["Snapshot"]
+    _, last = print_range(ws)
+    default = ws.sheet_format.defaultRowHeight or 15
+    heights = {row: ws.row_dimensions[row].height or default for row in range(1, last + 1)}
+    widths = column_widths(ws)
+    sheet_width = sum(points(widths[i]) for i in range(1, 49))
+    printable_w, printable_h = SNAP["print"]["printable_points"]
+    page = printable_h / min(printable_w / sheet_width, 1.0)
+    title_rows = [int(n) for n in re.findall(r"[0-9]+", SNAP["print"]["title_rows"])]
+    title = sum(heights[row] for row in range(title_rows[0], title_rows[-1] + 1))
+    blocks = sorted(
+        (o.extent("Snapshot", b["block"])[0], o.extent("Snapshot", b["block"])[2])
+        for b in all_blocks()
+        if b["side"] == "full" and o.has("Snapshot", b["block"])
+    )
+    manual: set[int] = set()
+    for top, bottom in blocks:
+        start = max(s for s in page_starts(heights, manual, page, title) if s <= top)
+        carried = title if start != 1 else 0
+        reaches = carried + sum(heights[row] for row in range(start, bottom + 1))
+        alone = title + sum(heights[row] for row in range(top, bottom + 1))
+        if start != top and reaches > page and alone <= page:
+            manual.add(top)
+    return manual
+
+
+def below_floor_breaks_are_the_literal_ones(o: Opened) -> None:
+    ws = o.book["Snapshot"]
+    assert ws.page_setup.fitToWidth == 1 and ws.page_setup.fitToHeight == 0, o.name
+    committed = {b.id + 1 for b in ws.row_breaks.brk}  # a break after row n starts row n + 1
+    assert committed == literal_breaks(o), (o.name, sorted(committed), sorted(literal_breaks(o)))

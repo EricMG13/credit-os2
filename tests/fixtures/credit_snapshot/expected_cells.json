@@ -1877,7 +1877,8 @@
    "row": "Unsecured debt",
    "column": "Value",
    "kind": "gap",
-   "value": "not in handoff"
+   "value": "–",
+   "gather_text": "not in handoff"
   },
   {
    "sheet": "Snapshot",
@@ -1885,7 +1886,8 @@
    "row": "Senior leverage",
    "column": "Value",
    "kind": "gap",
-   "value": "not in handoff"
+   "value": "–",
+   "gather_text": "not in handoff"
   },
   {
    "sheet": "Snapshot",
@@ -1893,7 +1895,8 @@
    "row": "Unsecured leverage",
    "column": "Value",
    "kind": "gap",
-   "value": "not in handoff"
+   "value": "–",
+   "gather_text": "not in handoff"
   },
   {
    "sheet": "Snapshot",
@@ -1901,7 +1904,8 @@
    "row": "Pro forma interest",
    "column": "Value",
    "kind": "gap",
-   "value": "not in handoff"
+   "value": "–",
+   "gather_text": "not in handoff"
   },
   {
    "sheet": "Snapshot",
@@ -1909,7 +1913,8 @@
    "row": "Pro forma interest cover",
    "column": "Value",
    "kind": "gap",
-   "value": "not in handoff"
+   "value": "–",
+   "gather_text": "not in handoff"
   },
   {
    "sheet": "Snapshot",
@@ -1985,7 +1990,8 @@
    "row": "Restructuring costs",
    "column": "Classification",
    "kind": "gap",
-   "value": "needs add-back ids in the bridge"
+   "value": "–",
+   "gather_text": "needs add-back ids in the bridge"
   },
   {
    "sheet": "Snapshot",
@@ -2023,7 +2029,8 @@
    "row": "Run-rate synergies",
    "column": "Classification",
    "kind": "gap",
-   "value": "needs add-back ids in the bridge"
+   "value": "–",
+   "gather_text": "needs add-back ids in the bridge"
   },
   {
    "sheet": "Snapshot",
@@ -2061,7 +2068,8 @@
    "row": "Pro forma acquisition EBITDA",
    "column": "Classification",
    "kind": "gap",
-   "value": "needs add-back ids in the bridge"
+   "value": "–",
+   "gather_text": "needs add-back ids in the bridge"
   },
   {
    "sheet": "Snapshot",
@@ -2099,7 +2107,8 @@
    "row": "Other adjustments",
    "column": "Classification",
    "kind": "gap",
-   "value": "needs add-back ids in the bridge"
+   "value": "–",
+   "gather_text": "needs add-back ids in the bridge"
   },
   {
    "sheet": "Snapshot",
@@ -2163,7 +2172,8 @@
    "row": "Less unrealised add-backs",
    "column": "Value",
    "kind": "gap",
-   "value": "needs add-back ids in the bridge"
+   "value": "–",
+   "gather_text": "needs add-back ids in the bridge"
   },
   {
    "sheet": "Snapshot",
@@ -2181,7 +2191,8 @@
    "row": "Adj. EBITDA",
    "column": "Value",
    "kind": "gap",
-   "value": "needs add-back ids in the bridge"
+   "value": "–",
+   "gather_text": "needs add-back ids in the bridge"
   },
   {
    "sheet": "Snapshot",
