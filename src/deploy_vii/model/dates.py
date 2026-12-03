@@ -5,7 +5,7 @@ from datetime import date
 from functools import lru_cache
 
 _FOUR_DIGITS = re.compile(r"(?<!\d)\d{4}(?!\d)")
-_TWO_YEARS = re.compile(r"(?<!\d)(\d{4})\s*[/-]\s*(\d{4}|\d{2})(?!\d|\s*[-/]\s*\d)")
+_TWO_YEARS = re.compile(r"(?<!\d)(\d{4})\s*[/-]\s*(\d{4}|\d{2})(?!\d|[-/]\d)")
 _ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 

@@ -27,3 +27,16 @@ from deploy_vii.model.dates import fiscal_year_number
 )
 def test_fiscal_year_number(value: str, year: int) -> None:
     assert fiscal_year_number(value) == year
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "FY2025/26 - 12M",
+        "FY2025/26 - 12 months",
+        "2025-26 / 52 weeks",
+        "FY2025/26 / 4Q",
+    ],
+)
+def test_trailing_period_length_does_not_hide_the_two_year_spelling(value: str) -> None:
+    assert fiscal_year_number(value) == 2026
