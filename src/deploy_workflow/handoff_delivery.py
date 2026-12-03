@@ -812,8 +812,8 @@ def delivery_files(manifest: Path) -> dict[str, bytes]:
     has_model = "model.html" in copies
     files = {
         **copies,
-        "view.json": view.model_dump_json(indent=2).encode(),
-        "report-view.json": report.model_dump_json(indent=2).encode(),
+        "view.json": view.__pydantic_serializer__.to_json(view, indent=2),
+        "report-view.json": report.__pydantic_serializer__.to_json(report, indent=2),
     }
     record: dict[str, object] = {
         "kind": "manual_handoff_delivery",
@@ -957,8 +957,8 @@ def comparison_files(run: Run, response: bytes, inputs: dict[str, str]) -> dict[
     )
     files = {
         "CP-8.md": response,
-        "view.json": view.model_dump_json(indent=2).encode(),
-        "report-view.json": report.model_dump_json(indent=2).encode(),
+        "view.json": view.__pydantic_serializer__.to_json(view, indent=2),
+        "report-view.json": report.__pydantic_serializer__.to_json(report, indent=2),
         "comparison-inputs.json": (json.dumps(inputs, sort_keys=True, indent=2) + "\n").encode(),
     }
     receipt = {

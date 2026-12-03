@@ -1403,8 +1403,8 @@ def build_model(
     files = {
         **copies,
         "calculation.json": calcraw,
-        "model-view.json": view.model_dump_json(indent=2).encode(),
-        "model-report-view.json": report.model_dump_json(indent=2).encode(),
+        "model-view.json": view.__pydantic_serializer__.to_json(view, indent=2),
+        "model-report-view.json": report.__pydantic_serializer__.to_json(report, indent=2),
         "model.html": rendered.encode(),
     }
     return ModelPublication(module, tuple(sources), files)

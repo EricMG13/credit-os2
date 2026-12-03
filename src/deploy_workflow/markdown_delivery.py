@@ -1391,8 +1391,8 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
     files["coverage.json"] = (json.dumps(record_of, indent=2) + "\n").encode()
     files.update(
         {
-            "view.json": view.model_dump_json(indent=2).encode(),
-            "report-view.json": report.model_dump_json(indent=2).encode(),
+            "view.json": view.__pydantic_serializer__.to_json(view, indent=2),
+            "report-view.json": report.__pydantic_serializer__.to_json(report, indent=2),
         }
     )
     record = {
