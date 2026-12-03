@@ -1,0 +1,33 @@
+"""Memory probe: canonical_tables builds 38k relabelled Fact copies (canonical_tables.py:898
+model_copy) while the 38k originals stay alive, so at Module construction the live Fact count is
+~2x the facts it needs. Counts live Fact objects NOT in Module's facts argument at that moment.
+Expected (hand-written, code-only cost bound): <= 100 stray Facts (only the few helper facts of
+sub-views); the originals are dead once their copy replaces them. Measured BEFORE: ~38,437 stray;
+tracemalloc peak 307.97 MB -> 189.99 MB with in-place replacement. Offline, deterministic."""
+import gc, pathlib, sys, tempfile
+sys.path.insert(0, "tests")
+import test_financial_workflow as t
+import deploy_vii.canonical_tables as ct
+import deploy_vii.cp1_workflow as w
+from deploy_vii.contracts import Fact
+
+cap = {}
+real_tables = w.canonical_tables
+def cap_tables(*a, **k):
+    cap.setdefault("t", (a, k))
+    return real_tables(*a, **k)
+w.canonical_tables = cap_tables
+t.quality_ready_case(pathlib.Path(tempfile.mkdtemp()))
+a, k = cap["t"]
+seen = {}
+real_module = ct.Module
+def spy(*args, **kw):
+    held = {id(f) for f in kw["facts"]}
+    seen["stray"] = sum(1 for o in gc.get_objects() if type(o) is Fact and id(o) not in held)
+    seen["facts"] = len(kw["facts"])
+    return real_module(*args, **kw)
+ct.Module = spy
+real_tables(*a, **k)
+print(f"stray live Fact objects at Module construction: {seen['stray']} (module facts {seen['facts']})")
+print("expected: <= 100")
+sys.exit(1 if seen["stray"] > 100 else 0)
