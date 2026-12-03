@@ -33,11 +33,13 @@ type-check suppression, so its modules are loaded with `importlib` and used as u
 from __future__ import annotations
 
 import importlib
+import importlib.resources
 import io
 import json
 import logging
 import math
 import re
+import struct
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -64,6 +66,46 @@ _rules = importlib.import_module("openpyxl.formatting.rule")
 _props = importlib.import_module("openpyxl.worksheet.properties")
 _validation = importlib.import_module("openpyxl.worksheet.datavalidation")
 _utils = importlib.import_module("openpyxl.utils")
+_drawing_image = importlib.import_module("openpyxl.drawing.image")
+
+LOGO_NAME = "ssim-logo-blue.png"
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+LOGO_POINTS = (139, 21)  # CS-R13; openpyxl sizes in pixels: points x 4/3
+LOGO_PIXELS = (LOGO_POINTS[0] * 4 / 3, LOGO_POINTS[1] * 4 / 3)  # 185.33 by 28 px
+LOGO_COLUMNS = 3  # grid columns the logo covers; the issuer name starts in the next one
+
+
+def _logo_bytes() -> bytes:
+    """The firm's logo PNG shipped with the package; refused unless it is a PNG."""
+    data = (importlib.resources.files("deploy_vii") / "assets" / "brand" / LOGO_NAME).read_bytes()
+    if data[:8] != PNG_SIGNATURE:
+        raise ValueError(f"{LOGO_NAME} is not a PNG file")
+    width, height = struct.unpack(">II", data[16:24])
+    if (
+        abs(width / height - LOGO_POINTS[0] / LOGO_POINTS[1])
+        > 0.03 * LOGO_POINTS[0] / LOGO_POINTS[1]
+    ):
+        raise ValueError(f"{LOGO_NAME} is {width}x{height}, not the 139 by 21 shape it is drawn at")
+    return data
+
+
+def _logo_image(data: bytes, anchor: str) -> Any:
+    """An openpyxl image from PNG bytes. Its base class needs Pillow, which is not installed, so
+    the subclass (built with `type`, as the base is untyped) sets the fields the writer reads and
+    returns the bytes itself."""
+
+    def init(self: Any) -> None:  # no super().__init__: Pillow is absent
+        self.ref = io.BytesIO(data)
+        self.width, self.height = LOGO_PIXELS
+        self.format = "png"
+        self.anchor = anchor
+
+    def raw(self: Any) -> bytes:
+        return data
+
+    kind = type("_LogoImage", (_drawing_image.Image,), {"__init__": init, "_data": raw})
+    return kind()
+
 
 SNAPSHOT, MODEL, INPUTS, MATRIX, SOURCES = "Snapshot", "Model", "Inputs", "Matrix", "Sources"
 MODEL_ROW_LABEL_WIDTH = 3
@@ -3085,8 +3127,15 @@ class _Book:
     def _sheet(self, page: _Page, found: dict[tuple[str, str], snap.Block]) -> None:
         layout, ws = page.layout, page.ws
         self._set_up(ws, layout)
-        banner = _Put("Page", "(title)", "Title", LABEL, layout.title, "banner")
-        page.put(1, 1, layout.width, banner)
+        if layout.sheet in (SNAPSHOT, MODEL):  # the firm's logo, then the issuer name beside it
+            ws.add_image(_logo_image(_logo_bytes(), "A1"))
+            page.blank(1, 1, LOGO_COLUMNS, "banner")
+            text = f"{page.book.snapshot.issuer}: {layout.title}"
+            banner = _Put("Page", "(title)", "Title", LABEL, text, "banner")
+            page.put(1, LOGO_COLUMNS + 1, layout.width - LOGO_COLUMNS, banner)
+        else:
+            banner = _Put("Page", "(title)", "Title", LABEL, layout.title, "banner")
+            page.put(1, 1, layout.width, banner)
         note = _Put("Page", "(note)", "Note", LABEL, layout.note, "note")
         page.put(2, 1, layout.width, note)
         page.height_for(1, 26)
