@@ -19,7 +19,7 @@
    {"label": "Adj. EBITDA", "display": "Adj. EBITDA", "style": "subtotal", "source": "computed:CS-R8"},
    {"label": "Adj. EBITDA margin", "display": "Margin", "style": "ratio", "source": "computed:margin"},
    {"label": "Adj. EBITDA YoY", "display": "YoY", "style": "ratio", "source": "computed:yoy"},
-   {"issuer": "unrealised add-back", "style": "memo", "when": "one row per add-back the bridge classifies unrealised, tagged unrealised"},
+   {"issuer": "unrealised add-back", "style": "memo", "when": "one row per add-back the bridge classifies unrealised, tagged unrealised, then each add-back classified neither way with its label suffixed (unclassified) (RC10)"},
    {"label": "Structuring EBITDA", "display": "Structuring EBITDA", "style": "memo", "source": "fixed:EBITDA (Adjusted); EBITDA (Reported) when the issuer states none"}
   ]},
   {"section": "Cash flow", "statement": "T4.5", "rows": [
@@ -30,6 +30,7 @@
    {"label": "Other", "display": "Other", "style": "plain", "source": "labels:Other"},
    {"label": "FFO", "display": "FFO", "style": "subtotal", "source": "labels:FFO"},
    {"label": "Change in working capital", "display": "Change in working capital", "style": "plain", "source": "named:wc"},
+   {"label": "Cash taxes and working capital, combined", "display": "Cash taxes and working capital, combined", "style": "plain", "source": "forecast:tax_wc, Base and Downside columns only (G3)"},
    {"label": "CFO", "display": "CFO", "style": "subtotal", "source": "fixed:Net Cash from Operating Activities"},
    {"label": "Capex and intangibles", "display": "Capex and intangibles", "style": "plain", "source": "named:capex"},
    {"label": "FCF", "display": "FCF", "style": "subtotal", "source": "named:fcf"},
@@ -78,7 +79,7 @@
    {"label": "Total-debt Multiple", "display": "Total-debt Multiple", "style": "memo", "source": "computed:LTM column only"}
   ]},
   {"section": "Assumptions", "statement": "app model", "rows": [
-   {"issuer": "driver", "style": "plain", "when": "one row per driver the app's model holds; none in the interim cases"}
+   {"issuer": "driver", "style": "plain", "when": "one row per driver the app's model holds"}
   ]}
  ]},
  "snapshot_financials": [

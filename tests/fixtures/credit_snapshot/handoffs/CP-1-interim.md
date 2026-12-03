@@ -31,6 +31,7 @@ Build the financial foundation for Northbridge Holdings plc as of 2026-03-31 und
 | Gross profit | 160.0 | 165.0 | 170.0 | 175.0 | 170.0 | 175.0 | 180.0 | 185.0 | 525.0 | 495.0 | 620.0 | 670.0 | 710.0 | GBP millions | Reported | NBG_interim_2025.pdf, page 12 |
 | EBIT | 50.0 | 52.0 | 54.0 | 56.0 | 53.0 | 55.0 | 57.0 | 59.0 | 165.0 | 156.0 | 204.0 | 212.0 | 224.0 | GBP millions | Reported | NBG_interim_2025.pdf, page 12 |
 | D&A | 20.0 | 20.0 | 20.0 | 20.0 | 21.0 | 21.0 | 21.0 | 21.0 | 63.0 | 60.0 | 76.0 | 80.0 | 84.0 | GBP millions | Reported | NBG_interim_2025.pdf, page 12 |
+| SG&A | 40.0 | 41.0 | 42.0 | 43.0 | 42.0 | 43.0 | 44.0 | 45.0 | 129.0 | 123.0 | 150.0 | 166.0 | 174.0 | GBP millions | Reported | NBG_interim_2025.pdf, page 12 |
 | EBITDA (Reported) | 70.0 | 72.0 | 74.0 | 76.0 | 74.0 | 76.0 | 78.0 | 80.0 | 228.0 | 216.0 | 280.0 | 292.0 | 308.0 | GBP millions | Reported | NBG_interim_2025.pdf, page 12 |
 
 ### T4.5 Cash flow statement
@@ -51,6 +52,7 @@ Build the financial foundation for Northbridge Holdings plc as of 2026-03-31 und
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | Cash & Equivalents | 120.0 | 130.0 | 140.0 | 150.0 | 155.0 | 160.0 | 165.0 | 174.3 | 165.0 | 140.0 | 110.0 | 150.0 | 174.3 | GBP millions | Reported | NBG_interim_2025.pdf, page 13 |
 | Total Debt | 1,400.0 | 1,395.0 | 1,390.0 | 1,380.0 | 1,400.0 | 1,420.0 | 1,440.0 | 1,450.0 | 1,440.0 | 1,390.0 | 1,350.0 | 1,380.0 | 1,450.0 | GBP millions | Reported | NBG_interim_2025.pdf, page 13 |
+| Senior debt | 990.0 | 995.0 | 1,000.0 | 985.0 | 1,000.0 | 1,010.0 | 1,020.0 | 1,030.0 | 1,020.0 | 1,000.0 | 970.0 | 985.0 | 1,030.0 | GBP millions | Reported | NBG_interim_2025.pdf, page 13 |
 | Trade Receivables | 190.0 | 195.0 | 200.0 | 205.0 | 205.0 | 210.0 | 215.0 | 220.0 | 215.0 | 200.0 | 185.0 | 205.0 | 220.0 | GBP millions | Reported | NBG_interim_2025.pdf, page 13 |
 | Trade Payables | 100.0 | 102.0 | 104.0 | 106.0 | 108.0 | 110.0 | 112.0 | 114.0 | 112.0 | 104.0 | 98.0 | 106.0 | 114.0 | GBP millions | Reported | NBG_interim_2025.pdf, page 13 |
 | Contract liabilities | 30.0 | 30.0 | 31.0 | 31.0 | 32.0 | 32.0 | 33.0 | 33.0 | 33.0 | 31.0 | 29.0 | 31.0 | 33.0 | GBP millions | Reported | NBG_interim_2025.pdf, page 13 |
@@ -62,6 +64,19 @@ Build the financial foundation for Northbridge Holdings plc as of 2026-03-31 und
 | Revolving Credit Facility | Revolver | loan | Not supplied: no balance printed | Not supplied: no drawn principal printed | Not supplied: no drawn balance printed | 150.0 | First lien | Senior secured | GBP | SONIA + 2.50% | 2029-06-30 | NBG_interim_2025.pdf, page 81 |
 | Term Loan B | Term loan | loan | 588.0 | 600.0 | 600.0 | Not applicable: term loan | First lien | Senior secured | GBP | SOFR + 3.75% | 2031-03-31 | NBG_interim_2025.pdf, page 80 |
 | 4.50% Senior Notes 2030 | Notes | bond | 349.1 | 350.0 | 350.0 | Not applicable: notes | Unsecured | Senior unsecured | GBP | 4.50% | 2030-06-15 | NBG_interim_2025.pdf, page 82 |
+
+### Net debt data
+
+| Period | Gross debt | Cash | Net debt | Reporting unit | Basis and limitation |
+|---|---|---|---|---|---|
+| FY2025 | 1,450.0 | 174.3 | 1,275.7 | GBP millions | Carrying value of all debt lines; net debt is gross debt less cash. |
+| FY2024 | 1,380.0 | 150.0 | 1,231.0 | GBP millions | Carrying value of all debt lines less cash, plus 1.0 of restricted cash treated as debt-like. |
+
+### Pro forma interest and cover
+
+| Pro forma interest | Pro forma interest cover | As of | Reporting unit | Basis and limitation |
+|---|---|---|---|---|
+| 72.0 | 4.28 | 2025-12-31 | GBP millions | Reported EBITDA of FY2025 over interest pro forma for the refinancing. |
 
 ## Segment schedule
 

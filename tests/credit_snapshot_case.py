@@ -153,6 +153,18 @@ MODEL_CASES = {
     ),
 }
 
+# RC10: the adjusted case with one add-back (AB-3) whose Assessment is neither Supported, Challenged
+# nor Rejected, so it is classified neither realised nor unrealised.
+MODEL_CASES["interim_unclassified"] = Case(
+    "interim_unclassified",
+    "earnings_update",
+    {"CP-1": _h("CP-1-interim-adjusted"), "CP-1D": _h("CP-1D-interim-unclassified")},
+    False,
+    False,
+    "expected_model_interim_unclassified.json",
+    model_history=True,
+)
+
 PART_YEAR = (
     "a ratio to part-year earnings is not shown"  # what the app's history writes (cpos_periods)
 )
@@ -231,6 +243,7 @@ def model_file_bytes(cp1_sha256: str, adjusted: bool) -> dict[str, bytes]:
         "closing_cash": _amount("190.0"),
         "undrawn": _amount("150.0"),
         "liquidity": _amount("340.0"),
+        "tax_wc": _amount("132.0"),  # G3: cash taxes and working capital, combined (10% of revenue)
     }
     downside = {
         **year,
@@ -239,6 +252,7 @@ def model_file_bytes(cp1_sha256: str, adjusted: bool) -> dict[str, bytes]:
         "closing_cash": _amount("160.0"),
         "undrawn": _amount("150.0"),
         "liquidity": _amount("310.0"),
+        "tax_wc": _amount("124.0"),  # 10% of 1,240.0
     }
     forecast = json.dumps(
         {
@@ -247,6 +261,14 @@ def model_file_bytes(cp1_sha256: str, adjusted: bool) -> dict[str, bytes]:
             "units": "GBP millions",
             "scale": "1000000",
             "outputs": {"REFERENCE": {"years": [base]}, "DOWNSIDE": {"years": [downside]}},
+            "reference_drivers": {
+                "revenue_growth": {
+                    "values": ["0.05"],
+                    "category": "Analyst Interpretation",
+                    "rationale": "Synthetic carry-forward.",
+                    "limitation": "Synthetic.",
+                }
+            },
         }
     ).encode()
     calculation = json.dumps(
@@ -634,7 +656,7 @@ def build_case(workspace: Path, case: Case) -> Built:
         files[f"{module}.md"] = digest
         pins[module] = {"path": path, "sha256": digest}
     if case.model_history:
-        adjusted = "adjusted" in case.name
+        adjusted = case.name != "interim"  # the cases with an `EBITDA (Adjusted)` row
         for name, raw in model_file_bytes(pins["CP-1"]["sha256"], adjusted).items():
             files[name] = lf.put(delivered / name, raw)
     receipt_sha = lf.put(delivered / "delivery.json", json.dumps({"files": files}).encode())

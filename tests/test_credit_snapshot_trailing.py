@@ -7,7 +7,9 @@ production module, which does not exist yet: this file fails on import until C1 
 The API these tests import, from `deploy_workflow.credit_snapshot_trailing` (pure, `Decimal` only,
 no workbook code, never `float`, never raises on data):
 
-    REASONS: tuple[str, ...]        the closed tuple of reader-words reasons below, no others
+    REASONS: tuple[str, ...]        the closed tuple of the trailing and computed reasons below, no
+                                    others (RC14: a Model gap may also carry one of the existing
+                                    reader's four bridge reasons, copied verbatim; not listed here)
     NOT_IN_HANDOFF       = "not in handoff"
     NO_ROW               = "no row of this name"
     QUARTER_MISSING      = "a quarter of the four is missing"
@@ -252,10 +254,10 @@ def test_capex_to_revenue_is_the_same_whichever_sign_capex_was_written(written):
 
 amounts = st.decimals(min_value=-(10**6), max_value=10**6, places=2, allow_nan=False)
 positive = st.decimals(min_value=D("0.01"), max_value=10**6, places=2, allow_nan=False)
-settings.register_profile("keys", max_examples=100, deadline=None)
-settings.load_profile("keys")
+KEYS = settings(max_examples=100, deadline=None)  # scoped to these tests, no global profile
 
 
+@KEYS
 @given(st.lists(amounts, min_size=4, max_size=4))
 def test_four_quarters_of_a_year_sum_to_that_year(values):
     four = [tr.Quarter(end, v, GBP) for end, v in zip(ENDS[4:], values, strict=True)]
@@ -264,19 +266,26 @@ def test_four_quarters_of_a_year_sum_to_that_year(values):
     assert isinstance(got, D) and Fraction(got) == year
 
 
+@KEYS
 @given(st.lists(amounts, min_size=4, max_size=4), st.permutations(range(4)))
 def test_permuting_a_window_does_not_change_the_sum(values, order):
     four = [tr.Quarter(end, v, GBP) for end, v in zip(ENDS[4:], values, strict=True)]
     permuted = [four[i] for i in order]
-    assert tr.trailing_sum(permuted) == tr.trailing_sum(four)
+    got, want = tr.trailing_sum(permuted), tr.trailing_sum(four)
+    assert isinstance(got, D) and isinstance(want, D)  # a figure, not a reason
+    assert got == want
 
 
+@KEYS
 @given(amounts, amounts.filter(lambda x: x != 0))
 def test_flipping_the_sign_of_an_outflow_does_not_change_a_ratio_by_magnitude(top, outflow):
-    assert tr.ratio(top, tr.magnitude(outflow)) == tr.ratio(top, tr.magnitude(-outflow))
-    assert tr.days(top, tr.magnitude(outflow)) == tr.days(top, tr.magnitude(-outflow))
+    for fn in (tr.ratio, tr.days):
+        got, flipped = fn(top, tr.magnitude(outflow)), fn(top, tr.magnitude(-outflow))
+        assert isinstance(got, D) and isinstance(flipped, D)  # a figure, not a reason
+        assert got == flipped
 
 
+@KEYS
 @given(amounts, amounts, positive)
 def test_no_input_yields_a_float(a, b, c):
     four = [tr.Quarter(end, v, GBP) for end, v in zip(ENDS[4:], (a, b, c, a), strict=True)]
@@ -301,6 +310,7 @@ def test_no_input_yields_a_float(a, b, c):
 MISSING = st.one_of(st.none(), st.sampled_from(tr.REASONS))
 
 
+@KEYS
 @given(MISSING, amounts)
 def test_any_missing_input_yields_a_reason_never_a_number(missing, other):
     for result in (
@@ -315,6 +325,7 @@ def test_any_missing_input_yields_a_reason_never_a_number(missing, other):
         assert is_reason(result)
 
 
+@KEYS
 @given(st.integers(min_value=0, max_value=3), amounts)
 def test_a_window_with_a_missing_quarter_is_never_a_partial_sum(position, value):
     values = [value] * 4

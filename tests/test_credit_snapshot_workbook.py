@@ -2062,3 +2062,35 @@ def test_generated_dated_names_reserve_authored_captions_and_prefer_a_readable_n
     assert by_amount[333]["Row"] == "Alpha (A)"
     assert by_amount[444]["Row"] == by_amount[440]["Row"] == "Delta"
     assert len({r["Row"] for r in records}) == 4
+
+
+def test_snapshot_financial_figures_stay_model_mirrors_whose_target_exists(book):
+    """M6 (PR C, RC13): every figure cell of the Snapshot's Financials block is a `=Model!$C$7`
+    formula naming a Model cell with a value, until PR D replaces the block. The one exception
+    (RC11, RC13): a Unit or Currency cell whose unit differs from the Model's shared unit is copied
+    text, not a mirror, because the Model holds one unit (RC2); the shared unit is the text most of
+    the mirrored Unit and Currency cells name."""
+    figures = [
+        r
+        for r in sources(book)
+        if (r["Sheet"], r["Block"]) == ("Snapshot", "Financials") and r["Kind"] != "label"
+    ]
+    assert figures, "the full case has a Financials block"
+    pattern = re.compile(r"^=Model!\$([A-Z]{1,3})\$([0-9]+)$")
+
+    def target(r):
+        cell = book["Snapshot"][r["Cell"]]
+        found = pattern.fullmatch(str(cell.value))
+        mirrored = cell.data_type == "f" and found is not None
+        return cell, (book["Model"][f"{found[1]}{found[2]}"].value if mirrored else None), mirrored
+
+    units = [r for r in figures if r["Column"] in ("Unit", "Currency")]
+    mirrored_units = [text for r in units if (text := target(r)[1]) is not None]
+    shared = max(set(mirrored_units), key=mirrored_units.count) if mirrored_units else None
+    for r in figures:
+        cell, value, mirrored = target(r)
+        where = (r["Row"], r["Column"], cell.value)
+        if mirrored:
+            assert value is not None, where
+        else:
+            assert r in units and r["Kind"] == "copied" and cell.value != shared, where

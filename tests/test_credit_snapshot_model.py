@@ -2,7 +2,7 @@
 CS-R9;
 plan row C0, tested by C2 (template) and C3 (projection); the M6 workbook assertion holds from now).
 
-SYNTHETIC: the two cases are the invented interim Northbridge handoffs
+SYNTHETIC: the three cases are the invented interim Northbridge handoffs
 (`tests/credit_snapshot_case.py` `MODEL_CASES`,
 `tests/fixtures/credit_snapshot/handoffs/CP-1-interim*.md`). Every expected figure is in
 `expected_model_interim.json` / `expected_model_interim_adjusted.json`, worked by hand in
@@ -39,8 +39,21 @@ API chosen by the key author (the plan's section 3 fixes the names, not the shap
                      order the
                      workings give;
                    GAP: `text` the en dash `–` and `written` the reason, one of
-                     `credit_snapshot_trailing.REASONS` (an "As reported" gap keeps the module's own
-                     reason text).
+                     `credit_snapshot_trailing.REASONS` (the trailing and computed reasons) or,
+                     where the existing reader already gave the gap a reason (RC14), that string
+                     copied verbatim: `snapshot.NEEDS_ADD_BACK_IDS` ("needs add-back ids in the
+                     bridge"), `snapshot.UNCLASSIFIED` ("unclassified"),
+                     `snapshot.BRIDGE_RECONCILIATION_GAP` ("bridge boundaries or signed amounts do
+                     not reconcile") and `snapshot.BRIDGE_SCOPE_UNKNOWN` ("bridge opening and
+                     closing amounts do not establish an empty bridge"). An "As reported" gap
+                     keeps the module's own reason text.
+  One reader feeds `found` that the writer does not give it today (C4 adds it; the keys depend on
+  it, G2): the `Pro forma interest and cover` table's `Reported EBITDA` row as Model cells of rows
+  `Pro forma interest` and `Pro forma interest cover`, column `PF LTM`, section `Pro forma interest
+  and cover`. Without them the axis has no `PF LTM` column. The `Net debt data` table is already
+  in `found` (block `Financials`, row `Net debt`, column the table's period; the fixtures write the
+  plain label `FY2025`, because a dated heading `FY2025 / 2025-12-31` makes the axis relabel the
+  column, which is the writer's existing alias rule and is not keyed here).
   A wholly absent Operating KPIs table keeps its one-sentence gap line in Credit metrics (RC5): one
   GAP cell, row `Gap`, column `Text`, `text` the sentence, `written` the technical reason as read.
   Operating KPI rows (a T4.10 table) are issuer rows at the slot after `Capex to revenue`.
@@ -60,7 +73,6 @@ of objects with `.label`, `.section`, `.row` (the Model row mirrored) and `.styl
 
 from __future__ import annotations
 
-import io
 import json
 import re
 from dataclasses import replace
@@ -68,7 +80,6 @@ from decimal import Decimal as D
 
 import credit_snapshot_case as cs
 import pytest
-from openpyxl import load_workbook
 
 from deploy_workflow import credit_snapshot as snap
 from deploy_workflow import credit_snapshot_model as model
@@ -88,7 +99,11 @@ NAMED = {
     "cash": ("Cash & Equivalents", "FY2025"),
 }
 NAMED_ADJUSTED = {**NAMED, "ebitda": ("EBITDA (Adjusted)", "FY2025")}
-OPERANDS = {"interim": NAMED, "interim_adjusted": NAMED_ADJUSTED}
+OPERANDS = {
+    "interim": NAMED,
+    "interim_adjusted": NAMED_ADJUSTED,
+    "interim_unclassified": NAMED_ADJUSTED,
+}
 # The issuer-specific rows of each case, at the template's issuer markers (CS-R1).
 ISSUER_ROWS = {
     "interim": {
@@ -97,7 +112,7 @@ ISSUER_ROWS = {
         "unrealised add-back": [],
         "facility": ["Revolving Credit Facility", "Term Loan B", "4.50% Senior Notes 2030"],
         "operating KPI": ["Gap"],  # RC5: no T4.10 table, so its one-sentence gap line
-        "driver": [],
+        "driver": ["Revenue growth"],
     },
     "interim_adjusted": {
         "segment": ["Aerospace", "Aerospace YoY", "Industrial", "Industrial YoY"],
@@ -105,7 +120,18 @@ ISSUER_ROWS = {
         "unrealised add-back": ["Run-rate synergies"],
         "facility": ["Revolving Credit Facility", "Term Loan B", "4.50% Senior Notes 2030"],
         "operating KPI": ["Gap"],
-        "driver": [],
+        "driver": ["Revenue growth"],
+    },
+    "interim_unclassified": {  # RC10: AB-3 is classified neither way
+        "segment": ["Aerospace", "Aerospace YoY", "Industrial", "Industrial YoY"],
+        "realised add-back": ["Restructuring costs"],
+        "unrealised add-back": [
+            "Run-rate synergies",
+            "Pro forma acquisition EBITDA (unclassified)",
+        ],
+        "facility": ["Revolving Credit Facility", "Term Loan B", "4.50% Senior Notes 2030"],
+        "operating KPI": ["Gap"],
+        "driver": ["Revenue growth"],
     },
 }
 # Statement rows a fixed row takes, by source label (the as-reported block holds none of these)
@@ -113,8 +139,16 @@ TAKEN = {
     "Revenue", "COGS", "Gross profit", "EBIT", "D&A", "EBITDA (Reported)", "EBITDA (Adjusted)",
     "Cash Interest Paid", "Cash taxes paid", "Capital expenditures", "Free cash flow",
     "Net Cash from Operating Activities", "Net Cash Change", "Cash & Equivalents", "Total Debt",
-    "Trade Receivables", "Trade Payables",
+    "Trade Receivables", "Trade Payables", "Senior debt",
 }  # fmt: skip
+
+
+READER_REASONS = (
+    snap.NEEDS_ADD_BACK_IDS,
+    snap.UNCLASSIFIED,
+    snap.BRIDGE_RECONCILIATION_GAP,
+    snap.BRIDGE_SCOPE_UNKNOWN,
+)
 
 
 def expected_of(name):
@@ -408,6 +442,136 @@ def test_the_structuring_memo_metrics_hold_figures_wherever_the_window_exists(tm
     assert D(cells["Credit metrics", "LTM Structuring EBITDA", "Q4 2025"].text) == D("340.0")
 
 
+def test_adj_ebitda_in_the_bridge_period_is_structuring_ebitda_less_the_unrealised_rows(tmp_path):
+    """L4, CS-R7: Structuring EBITDA less the unrealised add-backs, and it names those operands;
+    by hand 340.0 - 8.0 = 332.0, which is also EBITDA plus Adjustments, 308.0 + (20.0 + 4.0)."""
+    run = Projected("interim_adjusted", tmp_path)
+    cells = run.cells(run.blocks)
+    adj = cells["Income statement", "Adj. EBITDA", "FY2025"]
+    assert (adj.kind, D(adj.text)) == (snap.COMPUTED, D("332.0"))
+    assert operands(adj) == [
+        ("Income statement", "Structuring EBITDA", "FY2025"),
+        ("Income statement", "Run-rate synergies", "FY2025"),
+    ]
+    assert D(cells["Income statement", "Adjustments", "FY2025"].text) == D("24.0")
+    assert D("308.0") + D("24.0") == D(adj.text)
+
+
+def test_an_add_back_classified_neither_way_is_a_memo_row_and_blocks_adj_ebitda(tmp_path):
+    """RC10: AB-3 is neither realised nor unrealised. It sits in the memo group with the
+    unrealised rows, its label suffixed (unclassified); it is not in Adjustments; Adj. EBITDA for
+    the bridge period is `–` with CS-R8's reason, and so is everything built on it there."""
+    run = Projected("interim_unclassified", tmp_path)
+    assert run.snapshot.bridge_classifications["AB-3"].value == snap.UNCLASSIFIED
+    cells = run.cells(run.blocks)
+    label = "Pro forma acquisition EBITDA (unclassified)"
+    income = next(b for b in run.blocks if b.name == "Income statement")
+    rows = list(dict.fromkeys(c.row for c in income.cells))
+    assert "Pro forma acquisition EBITDA" not in rows  # not a realised row
+    assert rows.index("Adj. EBITDA YoY") < rows.index("Run-rate synergies") < rows.index(label)
+    assert rows.index(label) < rows.index("Structuring EBITDA")
+    assert cells["Income statement", label, "FY2025"].text == "4.0"
+    for block, row in (
+        ("Income statement", "Adjustments"),
+        ("Income statement", "Adj. EBITDA"),
+        ("Cash flow", "Adj. EBITDA"),
+        ("Credit metrics", "LTM Adj. EBITDA"),
+        ("Credit metrics", "Total leverage"),
+        ("Credit metrics", "Interest cover"),
+    ):
+        got = cells[block, row, "FY2025"]
+        assert (got.kind, got.text, got.written) == (snap.GAP, "–", tr.NEEDS_SPLIT), (block, row)
+    # the memo metrics on Structuring EBITDA do not need the split: 1,450.0 / 340.0 = 4.264706
+    memo = cells["Credit metrics", "Total leverage on Structuring EBITDA", "FY2025"]
+    assert D(memo.text) == D("4.264706")
+
+
+def test_facility_rows_hold_the_principal_and_the_carrying_value_is_their_context(run):
+    """RC12: a facility row holds the principal (Term Loan B 600.0, Notes 350.0; the revolver
+    printed none), in the latest fiscal-year column; the carrying value is written on the row's
+    Sources row, which the key keeps as `context`. Both come from the handoff's T4.18 table."""
+    handoff = cs.MODEL_CASES[run.name].handoffs["CP-1"].read_text(encoding="utf-8")
+    lines = [ln for ln in handoff.splitlines() if ln.startswith("| Instrument |")]
+    header = [h.strip() for h in lines[0].strip("|").split("|")]
+    table = handoff[handoff.index(lines[0]) :].splitlines()[2:5]
+    by_name = {}
+    for ln in table:
+        cells = [c.strip() for c in ln.strip("|").split("|")]
+        by_name[cells[0]] = dict(zip(header, cells, strict=True))
+    assert list(by_name) == ISSUER_ROWS[run.name]["facility"]
+    cells = run.cells(run.blocks)
+    expected = {r["row"]: r for r in expected_of(run.name)["rows"]}
+    for name, instrument in by_name.items():
+        got = cells["Balance sheet", name, "FY2025"]
+        if instrument["Principal"].startswith("Not supplied"):
+            assert (got.kind, got.written) == (snap.GAP, tr.NOT_IN_HANDOFF), name
+        else:
+            assert (got.kind, got.text) == (snap.COPIED, instrument["Principal"]), name
+        assert expected[name]["context"] == {"Carrying Value": instrument["Carrying Value"]}
+    assert cells["Balance sheet", "Term Loan B", "FY2025"].text == "600.0"  # not the carrying 588.0
+    assert cells["Balance sheet", "4.50% Senior Notes 2030", "FY2025"].text == "350.0"
+
+
+def test_coverage_figures_worked_by_hand(tmp_path):
+    """The rows a ruled label feeds, the written net debt, the pro forma column, the combined
+    forecast row and an assumption driver, each with its arithmetic (workings 13.5)."""
+    run = Projected("interim", tmp_path)
+    cells = run.cells(run.blocks)
+    credit = lambda row, column: cells["Credit metrics", row, column]
+    # SG&A to revenue FY2025 = 174.0 / 1,260.0 = 0.138095 (the operand is a cell of As reported)
+    got = credit("SG&A to revenue", "FY2025")
+    assert D(got.text) == D("0.138095")
+    assert operands(got) == [
+        ("As reported", "SG&A", "FY2025"),
+        ("Income statement", "Revenue", "FY2025"),
+    ]
+    assert D(credit("D&A to revenue", "FY2025").text) == D("0.066667")  # 84.0 / 1,260.0
+    assert D(credit("Senior secured leverage", "FY2025").text) == D("3.344156")  # 1,030.0 / 308.0
+    # the written net debt wins over Total debt less Cash: 1,231.0 / 292.0 = 4.215753, where
+    # (1,380.0 - 150.0) / 292.0 = 4.212329 would have been
+    got = credit("Net leverage", "FY2024")
+    assert D(got.text) == D("4.215753")
+    assert operands(got) == [
+        ("Balance sheet", "Net debt", "FY2024"),
+        ("Credit metrics", "LTM Adj. EBITDA", "FY2024"),
+    ]
+    # no written net debt for Q4 2025: (1,450.0 - 174.3) / 308.0 = 1,275.7 / 308.0 = 4.141883
+    got = credit("Net leverage", "Q4 2025")
+    assert D(got.text) == D("4.141883") and len(operands(got)) == 3
+    # G2: the PF column holds pro forma interest and cover only (cover is on reported EBITDA,
+    # which is Adj. EBITDA in this case), every other PF cell is `–`
+    pf = {k: c for k, c in cells.items() if k[2] == "PF LTM" and k[0] != "As reported"}
+    figures = {k[:2] for k, c in pf.items() if c.kind != snap.GAP}
+    assert figures == {("Cash flow", "Cash interest"), ("Credit metrics", "Interest cover")}
+    assert pf["Cash flow", "Cash interest", "PF LTM"].text == "72.0"
+    assert pf["Credit metrics", "Interest cover", "PF LTM"].text == "4.28"
+    assert {c.text for c in pf.values() if c.kind == snap.GAP} == {"–"}
+    # G3: cash taxes and working capital are one combined row, on the forecast columns only
+    combined = "Cash taxes and working capital, combined"
+    assert cells["Cash flow", combined, "Base FY2026"].text == "132.0"  # 10% of 1,320.0
+    assert cells["Cash flow", combined, "Downside FY2026"].text == "124.0"  # 10% of 1,240.0
+    assert {c for c in run.axis.periods if cells["Cash flow", combined, c].kind != snap.GAP} == {
+        "Base FY2026",
+        "Downside FY2026",
+    }
+    # one assumptions driver, Base only
+    drivers = {
+        c for c in run.axis.periods if cells["Assumptions", "Revenue growth", c].kind == "copied"
+    }
+    assert drivers == {"Base FY2026"}
+    assert cells["Assumptions", "Revenue growth", "Base FY2026"].text == "0.05"
+
+
+def test_with_stated_adjusted_ebitda_the_pro_forma_cover_is_kept_as_reported(tmp_path):
+    """The written pro forma cover 4.28 is on Reported EBITDA, not on Adj. EBITDA (CS-R7 rule 1):
+    it is not placed on `Interest cover`, which reads the CS-R8 reason, and stays as reported."""
+    run = Projected("interim_adjusted", tmp_path)
+    cells = run.cells(run.blocks)
+    assert cells["Credit metrics", "Interest cover", "PF LTM"].written == tr.NEEDS_SPLIT
+    assert cells["Cash flow", "Cash interest", "PF LTM"].text == "72.0"
+    assert cells["As reported", "Pro forma interest cover", "PF LTM"].text == "4.28"
+
+
 def test_every_computed_cell_lists_figure_cells_it_used(run):
     cells = run.cells(run.blocks)
     for key, got in cells.items():
@@ -423,8 +587,10 @@ def test_every_gap_has_a_reason_in_reader_words(run):
         for got in block.cells:
             if got.kind == snap.GAP and got.row != "Gap":
                 assert got.text == "–"
-                ok = got.written in tr.REASONS or (
-                    block.name == "As reported" and got.written == cs.PART_YEAR
+                ok = (
+                    got.written in tr.REASONS
+                    or got.written in READER_REASONS  # RC14: copied verbatim from the reader
+                    or (block.name == "As reported" and got.written == cs.PART_YEAR)
                 )
                 assert ok, (block.name, got.row, got.column, got.written)
 
@@ -480,35 +646,3 @@ def test_template_styles_are_the_five_the_plan_names():
         w["style"] for w in key["snapshot_financials"]
     }
     assert styles <= set(key["styles"]) == {"plain", "subtotal", "ratio", "memo", "indent"}
-
-
-# --- M6: the Snapshot's Financials stay `=Model!` mirrors whose targets exist ---------------------
-
-
-@pytest.fixture(scope="module")
-def full_book(tmp_path_factory):
-    built = cs.build_case(tmp_path_factory.mktemp("m6"), cs.CASES["full"])
-    snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
-    return load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
-
-
-def test_snapshot_financial_figures_stay_model_mirrors_whose_target_exists(full_book):
-    """M6, the state after PR C and until PR D replaces the block: every figure cell of the
-    Snapshot's Financials block is a `=Model!$C$7` formula naming a Model cell with a value."""
-    rows = list(full_book["Sources"].values)
-    header = rows[0]
-    sources = [dict(zip(header, r, strict=True)) for r in rows[1:]]
-    figures = [
-        r
-        for r in sources
-        if (r["Sheet"], r["Block"]) == ("Snapshot", "Financials") and r["Kind"] != "label"
-    ]
-    assert figures, "the full case has a Financials block"
-    pattern = re.compile(r"^=Model!\$([A-Z]{1,3})\$([0-9]+)$")
-    for r in figures:
-        cell = full_book["Snapshot"][r["Cell"]]
-        found = pattern.fullmatch(str(cell.value))
-        assert cell.data_type == "f" and found is not None, (r["Row"], r["Column"], cell.value)
-        assert full_book["Model"][f"{found[1]}{found[2]}"].value is not None, (
-            r["Row"], r["Column"], cell.value,
-        )  # fmt: skip
