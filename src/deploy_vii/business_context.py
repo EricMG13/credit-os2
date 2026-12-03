@@ -461,6 +461,10 @@ INSTRUMENT_NOUN = (
 # subject is the reader's side ("we", investors, creditors, lenders, holders), so "The issuer
 # would sell the notes" and "Management will hold an investor call" stay clean.
 _GAP = r"(?:\W+(?!(?:with|to|from|for|in|of|at|on|by)\b)\w+){0,4}?\W+"
+_AUX = (
+    r"(?:have|has|had|am|are|is|was|were|been|would|will|do|does|did|not|also|still|"
+    r"therefore|strongly|now|continue to|continues to)"
+)
 _SIDE = r"(?:we|i|investors|creditors|lenders|(?:note|bond)?holders)"
 _SENTENCE: Mapping[str, tuple[tuple[str, str], ...]] = {
     "instrument recommendation": (
@@ -476,7 +480,7 @@ _SENTENCE: Mapping[str, tuple[tuple[str, str], ...]] = {
             "we/analyst recommend(s/ed/ing) ... instrument",
             (
                 r"(?<![A-Za-z])(?:we|i|analysts?|the analyst|the desk)\s+"
-                rf"recommend(?:s|ed|ing)?(?![A-Za-z]){_GAP}{INSTRUMENT_NOUN}\b"
+                rf"(?:{_AUX}\s+){{0,2}}recommend(?:s|ed|ing)?(?![A-Za-z]){_GAP}{INSTRUMENT_NOUN}\b"
             ),
         ),
         (
