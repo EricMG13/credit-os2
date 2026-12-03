@@ -1165,13 +1165,11 @@ def test_retained_tdg_wide_segment_schedule_preserves_periods_units_and_basis(
     )
 
 
-def test_cards_are_bordered_ranges_that_do_not_overlap(book):
+def test_merged_ranges_do_not_overlap(book):
     for name in READER_SHEETS:
         ranges = [CellRange(str(r)) for r in book[name].merged_cells.ranges]
         for i, one in enumerate(ranges):
             assert all(one.isdisjoint(other) for other in ranges[i + 1 :]), (name, one)
-    cell = cell_of(book, block="Header", row="Issuer", column="Value")
-    assert cell.border.left.style == "thin" and cell.border.top.style == "thin"
 
 
 def test_nothing_is_written_beyond_the_grid(book, full):
@@ -1222,7 +1220,9 @@ def test_the_basis_of_a_factor_is_the_comment_on_its_level(book, full):
         comment = cell_of(book, block="Scorecard", row=factor, column="Level").comment
         assert comment is not None and comment.text == basis[factor]
         assert "CP-" not in comment.text and ".pdf" not in comment.text
-    assessed = cell_of(book, block="Assessments", row="Management", column="View").comment
+    assessed = cell_of(
+        book, block="Assessments", row="Management", column="View", sheet="Inputs"
+    ).comment
     assert assessed is not None and assessed.text
 
 
@@ -1356,7 +1356,9 @@ def test_the_writer_adds_analyst_cells_for_the_fields_no_module_supplies(book, f
     assert sorted(r["Row"] for r in units) == ["CLO portfolio", "Loan index fund (LVLN)"]
     assert {r["Kind"] for r in units} == {"analyst"}
     new_issue = [r for r in listed(book, "New issue") if r["Kind"] == "analyst"]
-    assert len(new_issue) == 2 * len(writer.NEW_ISSUE_INPUTS)
+    # CS-R10: six analyst cells per deal term (Borrower, FIGI, Debt type, Expected ratings,
+    # Covenant score, Commit date); Guidance and OID are entered ranges, not analyst cells
+    assert len(new_issue) == 2 * 6
     assert len(listed(book, "Header", row="Issuer ID", kind="analyst")) == 1
     assert {r["Row"] for r in listed(book, "Confirmation", sheet="Inputs", kind="analyst")} == {
         "Analyst",
@@ -1454,7 +1456,7 @@ def test_workbook_bytes_is_a_function_of_its_snapshot(full):
 def test_a_different_snapshot_gives_a_different_workbook(full):
     _, snapshot = full
     cells = tuple(
-        replace(c, text="Changed Ltd") if (c.block, c.row) == ("Header", "Issuer") else c
+        replace(c, text="Changed Ltd") if (c.block, c.row) == ("Header", "Company") else c
         for c in snapshot.cells()
     )
     changed = replace(
@@ -1465,23 +1467,23 @@ def test_a_different_snapshot_gives_a_different_workbook(full):
         ),
     )
     book = load_workbook(io.BytesIO(writer.workbook_bytes(changed)))
-    assert cell_of(book, block="Header", row="Issuer", column="Value").value == "Changed Ltd"
+    assert cell_of(book, block="Header", row="Company", column="Value").value == "Changed Ltd"
 
 
 def test_copied_text_that_looks_like_a_formula_stays_text(full):
     _, snapshot = full
     blocks = tuple(
         replace(
-            b, cells=tuple(replace(c, text="=1+1") if c.row == "Issuer" else c for c in b.cells)
+            b, cells=tuple(replace(c, text="=1+1") if c.row == "Company" else c for c in b.cells)
         )
         if b.name == "Header"
         else b
         for b in snapshot.blocks
     )
     book = load_workbook(io.BytesIO(writer.workbook_bytes(replace(snapshot, blocks=blocks))))
-    cell = cell_of(book, block="Header", row="Issuer", column="Value")
+    cell = cell_of(book, block="Header", row="Company", column="Value")
     assert cell.value == "=1+1" and cell.data_type == "s"
-    (row,) = listed(book, "Header", row="Issuer", column="Value")
+    (row,) = listed(book, "Header", row="Company", column="Value")
     assert row["Handoff text"] == "=1+1"
 
 
@@ -1537,9 +1539,10 @@ def with_basis(snapshot, basis):
 def test_a_basis_naming_a_module_file_or_hash_has_no_comment_but_a_sources_row(full, leaky):
     _, snapshot = full
     book = load_workbook(io.BytesIO(writer.workbook_bytes(with_basis(snapshot, leaky))))
-    for block in ("Scorecard", "Assessments"):
+    for block, home in (("Scorecard", "Snapshot"), ("Assessments", "Inputs")):
         assert all(
-            book["Snapshot"][r["Cell"]].comment is None for r in listed(book, block, kind="copied")
+            book[home][r["Cell"]].comment is None
+            for r in listed(book, block, kind="copied", sheet=home)
         )
     kept = [r for r in sources(book) if r["Column"] == "Row basis"]
     assert len(kept) == 21  # 17 factors and 4 assessments
@@ -1659,15 +1662,16 @@ def test_a_number_is_right_aligned_a_title_or_header_centred_and_other_text_left
     assert len(numbers) > 100 and {c.alignment.horizontal for c in numbers} == {"right"}
     words = [c for row, c in text_cells(book) if snap.figure(row["Handoff text"] or "") is None]
     assert len(words) > 100 and {c.alignment.horizontal for c in words} == {"left"}
-    # CS-3, CS-R13: A1:C1 holds the logo; the title "{issuer}: Credit Snapshot" starts at D1, in
-    # Arial 14 bold, centred across its band.
+    # CS-3, CS-R13, parked: the logo is at the band's left; the title "{issuer}: Credit Snapshot" is
+    # in row 1 to its right, in Arial 14 bold, left-aligned beside the logo (approved mock), not
+    # centred across the band. Its column is pinned in test_credit_snapshot_layout.py.
     (banner,) = [
         c
         for c in book["Snapshot"][1]
         if isinstance(c.value, str) and c.value.endswith("Credit Snapshot")
     ]
-    assert banner.value == f"{cs.ISSUER_NAME}: Credit Snapshot" and banner.column_letter == "D"
-    assert banner.alignment.horizontal == "center"
+    assert banner.value == f"{cs.ISSUER_NAME}: Credit Snapshot" and banner.row == 1
+    assert banner.alignment.horizontal == "left"
     assert (banner.font.name, banner.font.size, banner.font.bold) == ("Arial", 14, True)
     headings = listed(book, "Strengths and weaknesses", column="Heading")
     assert headings

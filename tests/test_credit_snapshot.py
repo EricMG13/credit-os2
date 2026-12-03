@@ -214,8 +214,12 @@ def test_a_register_is_found_by_the_launchers_heading_and_tag_forms(heading):
     lines = text.split("\n")
     first = next(i for i, line in enumerate(lines, 1) if line.startswith("| Northbridge Capital"))
     snapshot = snap.gather(run_of({"CP-1A": text}))
-    cell = one(snapshot, "Shareholders", "Northbridge Capital LP (sponsor)", "Control")
-    assert (cell.kind, cell.text, cell.module, cell.line) == ("copied", "Majority", "CP-1A", first)
+    cell = one(snapshot, "Shareholders", "Shareholders", "Value")
+    # CS-R10: one cell of lines, `Owner / class: Economic interest`, written by hand from the table
+    assert (cell.kind, cell.text, cell.module, cell.line) == (
+        *("copied", "Northbridge Capital LP (sponsor): 62.4%\nPublic shareholders: 37.6%"),
+        *("CP-1A", first),
+    )
 
 
 MACHINERY = re.compile(r"CP-|`|register|Expected one|T[0-9]\.[0-9]|UTF-8|fault|_")
@@ -301,7 +305,7 @@ def test_a_handoff_that_is_not_utf8_gaps_its_blocks_and_reads_the_rest(caplog):
         "The Historical performance section of Earnings changes could not be read.",
         "UTF-8",
     )
-    assert where(snapshot, "Header", "Issuer")[0].kind == "copied"
+    assert where(snapshot, "Header", "Company")[0].kind == "copied"
 
 
 @pytest.mark.parametrize("marker", ["", "- ", "* ", "1. "])
@@ -335,8 +339,8 @@ def test_a_row_label_that_repeats_in_a_block_gets_a_number_not_a_merge():
 
 def test_the_header_prefers_the_handoff_and_falls_back_to_the_run_and_context_by_kind():
     snapshot = snap.gather(run_of({"CP-1": FIXTURE["CP-1"]}, context=context()))
-    assert one(snapshot, "Header", "Issuer", "Value").kind == "entered at run start"
-    assert one(snapshot, "Header", "Issuer", "Value").text == cs.ISSUER_NAME
+    assert one(snapshot, "Header", "Company", "Value").kind == "entered at run start"
+    assert one(snapshot, "Header", "Company", "Value").text == cs.ISSUER_NAME
     assert one(snapshot, "Header", "Sector", "Value").text == "Industrials"
     assert one(snapshot, "Header", "Country", "Value").text == "United Kingdom"
     bare = snap.gather(run_of({"CP-1": FIXTURE["CP-1"]}))
@@ -357,7 +361,7 @@ def test_a_company_table_without_a_country_column_gaps_that_field_only():
     plain = snap.gather(run_of(full(**{"CP-1A": cut})))
     gap = one(plain, "Header", "Country", "Value")
     assert (gap.kind, gap.text) == ("gap", "not in handoff")
-    assert one(plain, "Header", "Issuer", "Value").kind == "copied"
+    assert one(plain, "Header", "Company", "Value").kind == "copied"
     assert one(plain, "Header", "Sector", "Value").text == "Capital Goods"
     assert one(plain, "Business description", "Description", "Value").kind == "copied"
     entered = snap.gather(run_of(full(**{"CP-1A": cut}), context=context()))
@@ -1067,7 +1071,17 @@ def test_a_strengths_row_with_an_unknown_direction_makes_the_block_a_gap():
 
 def test_a_loaded_context_fills_ratings_new_issue_and_quotes_by_kind():
     snapshot = snap.gather(run_of(full(), context=context()))
-    assert one(snapshot, "Corporate ratings", "S&P", "Outlook").kind == "entered at run start"
+    # CS-R15: rating and outlook as entered in one cell; the as-of date stays a separate cell
+    sp = one(snapshot, "Corporate ratings", "S&P", "Rating and outlook")
+    assert (sp.kind, sp.text) == ("entered at run start", "B Negative")
+    assert one(snapshot, "Corporate ratings", "S&P", "As of").text == "2026-03-12"
+    assert not where(snapshot, "Corporate ratings", "S&P", "Outlook")
+    tlb = ("New issue", "Term Loan B 2031")
+    assert one(snapshot, *tlb, "Tranche size, m").text == "USD 600"  # CS-R10: size with its code
+    assert (
+        one(snapshot, *tlb, "Talk OID low").text,
+        one(snapshot, *tlb, "Talk OID high").text,
+    ) == (*("98.5", "99.0"),)
     assert not [
         c for c in where(snapshot, "Corporate ratings") if c.text == "Ba3"
     ]  # facility scope
@@ -1384,6 +1398,9 @@ def test_the_analyst_blocks_are_always_present_and_blank():
     ):
         cell = one(snapshot, block, row, "Value")
         assert (cell.kind, cell.text) == ("analyst", "")
+    # CS-R15: the equity inputs, the assessments and the operating model are on `Inputs`
+    for block in ("Equity value", "Assessments", "Operating model"):
+        assert {c.sheet for c in where(snapshot, block)} <= {"Inputs"}, block
 
 
 def test_a_figure_property_applies_the_number_rule_to_a_cells_text():

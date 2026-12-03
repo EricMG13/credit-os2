@@ -2797,7 +2797,7 @@
   {
    "sheet": "Snapshot",
    "block": "Header",
-   "row": "Issuer",
+   "row": "Company",
    "column": "Value",
    "kind": "copied",
    "value": "Northbridge Holdings plc",
@@ -2859,7 +2859,7 @@
    "line": 11
   },
   {
-   "sheet": "Snapshot",
+   "sheet": "Inputs",
    "block": "Operating model",
    "row": "Order backlog",
    "column": "Operating driver",
@@ -2869,7 +2869,7 @@
    "line": 24
   },
   {
-   "sheet": "Snapshot",
+   "sheet": "Inputs",
    "block": "Operating model",
    "row": "Order backlog",
    "column": "Measure",
@@ -2879,7 +2879,7 @@
    "line": 24
   },
   {
-   "sheet": "Snapshot",
+   "sheet": "Inputs",
    "block": "Operating model",
    "row": "Order backlog",
    "column": "Period",
@@ -2889,7 +2889,7 @@
    "line": 24
   },
   {
-   "sheet": "Snapshot",
+   "sheet": "Inputs",
    "block": "Operating model",
    "row": "Order backlog",
    "column": "Status",
@@ -2899,7 +2899,7 @@
    "line": 24
   },
   {
-   "sheet": "Snapshot",
+   "sheet": "Inputs",
    "block": "Operating model",
    "row": "Order backlog",
    "column": "Credit relevance",
@@ -2909,7 +2909,7 @@
    "line": 24
   },
   {
-   "sheet": "Snapshot",
+   "sheet": "Inputs",
    "block": "Operating model",
    "row": "Aftermarket share of sales",
    "column": "Operating driver",
@@ -2919,7 +2919,7 @@
    "line": 25
   },
   {
-   "sheet": "Snapshot",
+   "sheet": "Inputs",
    "block": "Operating model",
    "row": "Aftermarket share of sales",
    "column": "Measure",
@@ -2929,7 +2929,7 @@
    "line": 25
   },
   {
-   "sheet": "Snapshot",
+   "sheet": "Inputs",
    "block": "Operating model",
    "row": "Aftermarket share of sales",
    "column": "Period",
@@ -2939,7 +2939,7 @@
    "line": 25
   },
   {
-   "sheet": "Snapshot",
+   "sheet": "Inputs",
    "block": "Operating model",
    "row": "Aftermarket share of sales",
    "column": "Status",
@@ -2949,7 +2949,7 @@
    "line": 25
   },
   {
-   "sheet": "Snapshot",
+   "sheet": "Inputs",
    "block": "Operating model",
    "row": "Aftermarket share of sales",
    "column": "Credit relevance",
@@ -2957,86 +2957,6 @@
    "value": "Aftermarket sales are steadier than new equipment.",
    "module": "CP-1A",
    "line": 25
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Shareholders",
-   "row": "Northbridge Capital LP (sponsor)",
-   "column": "Owner / class",
-   "kind": "copied",
-   "value": "Northbridge Capital LP (sponsor)",
-   "module": "CP-1A",
-   "line": 17
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Shareholders",
-   "row": "Northbridge Capital LP (sponsor)",
-   "column": "Control",
-   "kind": "copied",
-   "value": "Majority",
-   "module": "CP-1A",
-   "line": 17
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Shareholders",
-   "row": "Northbridge Capital LP (sponsor)",
-   "column": "Economic interest",
-   "kind": "copied",
-   "value": "62.4%",
-   "module": "CP-1A",
-   "line": 17
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Shareholders",
-   "row": "Northbridge Capital LP (sponsor)",
-   "column": "Credit relevance",
-   "kind": "copied",
-   "value": "The sponsor can direct financial policy.",
-   "module": "CP-1A",
-   "line": 17
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Shareholders",
-   "row": "Public shareholders",
-   "column": "Owner / class",
-   "kind": "copied",
-   "value": "Public shareholders",
-   "module": "CP-1A",
-   "line": 18
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Shareholders",
-   "row": "Public shareholders",
-   "column": "Control",
-   "kind": "copied",
-   "value": "None",
-   "module": "CP-1A",
-   "line": 18
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Shareholders",
-   "row": "Public shareholders",
-   "column": "Economic interest",
-   "kind": "copied",
-   "value": "37.6%",
-   "module": "CP-1A",
-   "line": 18
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Shareholders",
-   "row": "Public shareholders",
-   "column": "Credit relevance",
-   "kind": "copied",
-   "value": "The free float limits the sponsor's room to add debt.",
-   "module": "CP-1A",
-   "line": 18
   },
   {
    "sheet": "Snapshot",
@@ -3287,7 +3207,7 @@
    "value": ""
   },
   {
-   "sheet": "Snapshot",
+   "sheet": "Inputs",
    "block": "Equity value",
    "row": "Equity value",
    "column": "Value",
@@ -3295,7 +3215,7 @@
    "value": ""
   },
   {
-   "sheet": "Snapshot",
+   "sheet": "Inputs",
    "block": "Equity value",
    "row": "EV multiple",
    "column": "Value",
@@ -3489,7 +3409,7 @@
    "number": true
   },
   {
-   "sheet": "Snapshot",
+   "sheet": "Inputs",
    "block": "Assessments",
    "row": "Management",
    "column": "View",
@@ -3499,7 +3419,7 @@
    "line": 46
   },
   {
-   "sheet": "Snapshot",
+   "sheet": "Inputs",
    "block": "Assessments",
    "row": "Sector Outlook",
    "column": "View",
@@ -3509,7 +3429,7 @@
    "line": 47
   },
   {
-   "sheet": "Snapshot",
+   "sheet": "Inputs",
    "block": "Assessments",
    "row": "Sponsor Quality",
    "column": "View",
@@ -3519,7 +3439,7 @@
    "line": 48
   },
   {
-   "sheet": "Snapshot",
+   "sheet": "Inputs",
    "block": "Assessments",
    "row": "Credit Direction",
    "column": "View",
@@ -3698,75 +3618,11 @@
   },
   {
    "sheet": "Snapshot",
-   "block": "Corporate ratings",
-   "row": "Moody's",
-   "column": "Rating",
-   "kind": "entered at run start",
-   "value": "B2"
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Corporate ratings",
-   "row": "Moody's",
-   "column": "Outlook",
-   "kind": "entered at run start",
-   "value": "Stable"
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Corporate ratings",
-   "row": "Moody's",
-   "column": "As of",
-   "kind": "entered at run start",
-   "value": "2026-03-10"
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Corporate ratings",
-   "row": "S&P",
-   "column": "Rating",
-   "kind": "entered at run start",
-   "value": "B"
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Corporate ratings",
-   "row": "S&P",
-   "column": "Outlook",
-   "kind": "entered at run start",
-   "value": "Negative"
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Corporate ratings",
-   "row": "S&P",
-   "column": "As of",
-   "kind": "entered at run start",
-   "value": "2026-03-12"
-  },
-  {
-   "sheet": "Snapshot",
    "block": "New issue",
    "row": "Term Loan B 2031",
    "column": "Instrument",
    "kind": "entered at run start",
    "value": "Term Loan B 2031"
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "New issue",
-   "row": "Term Loan B 2031",
-   "column": "Currency",
-   "kind": "entered at run start",
-   "value": "USD"
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "New issue",
-   "row": "Term Loan B 2031",
-   "column": "Size (m)",
-   "kind": "entered at run start",
-   "value": "600"
   },
   {
    "sheet": "Snapshot",
@@ -3807,22 +3663,6 @@
    "column": "Instrument",
    "kind": "entered at run start",
    "value": "Senior Notes 2032"
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "New issue",
-   "row": "Senior Notes 2032",
-   "column": "Currency",
-   "kind": "entered at run start",
-   "value": "EUR"
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "New issue",
-   "row": "Senior Notes 2032",
-   "column": "Size (m)",
-   "kind": "entered at run start",
-   "value": "400"
   },
   {
    "sheet": "Snapshot",
@@ -4410,71 +4250,479 @@
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
-   "row": "Index",
-   "column": "Rating bucket",
+   "block": "Capital structure",
+   "row": "Term Loan B",
+   "column": "FIGI",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
-   "row": "Index",
-   "column": "Level (bp)",
+   "block": "Capital structure",
+   "row": "Term Loan B",
+   "column": "Facility rating",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
-   "row": "Index",
-   "column": "Price",
+   "block": "Capital structure",
+   "row": "Term Loan B",
+   "column": "Bid",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
-   "row": "Index",
-   "column": "1M move",
+   "block": "Capital structure",
+   "row": "Term Loan B",
+   "column": "Ask",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
-   "row": "Index",
-   "column": "YTD move",
+   "block": "Capital structure",
+   "row": "Term Loan B",
+   "column": "Structuring multiple",
+   "kind": "gap",
+   "value": "–",
+   "writer_only": true
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "Term Loan B",
+   "column": "Multiple",
+   "kind": "gap",
+   "value": "–",
+   "writer_only": true
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "Revolving Credit Facility",
+   "column": "FIGI",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
-   "row": "Peer 1",
-   "column": "Rating bucket",
+   "block": "Capital structure",
+   "row": "Revolving Credit Facility",
+   "column": "Facility rating",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
-   "row": "Peer 1",
-   "column": "Level (bp)",
+   "block": "Capital structure",
+   "row": "Revolving Credit Facility",
+   "column": "Bid",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
-   "row": "Peer 1",
-   "column": "Price",
+   "block": "Capital structure",
+   "row": "Revolving Credit Facility",
+   "column": "Ask",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Capital structure",
+   "row": "Revolving Credit Facility",
+   "column": "Structuring multiple",
+   "kind": "gap",
+   "value": "–",
+   "writer_only": true
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "Revolving Credit Facility",
+   "column": "Multiple",
+   "kind": "gap",
+   "value": "–",
+   "writer_only": true
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "4.50% Senior Notes 2030",
+   "column": "FIGI",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "4.50% Senior Notes 2030",
+   "column": "Facility rating",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "4.50% Senior Notes 2030",
+   "column": "Bid",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "4.50% Senior Notes 2030",
+   "column": "Ask",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "4.50% Senior Notes 2030",
+   "column": "Structuring multiple",
+   "kind": "gap",
+   "value": "–",
+   "writer_only": true
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "4.50% Senior Notes 2030",
+   "column": "Multiple",
+   "kind": "gap",
+   "value": "–",
+   "writer_only": true
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "6.25% Senior Notes 2032",
+   "column": "FIGI",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "6.25% Senior Notes 2032",
+   "column": "Facility rating",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "6.25% Senior Notes 2032",
+   "column": "Bid",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "6.25% Senior Notes 2032",
+   "column": "Ask",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "6.25% Senior Notes 2032",
+   "column": "Structuring multiple",
+   "kind": "gap",
+   "value": "–",
+   "writer_only": true
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "6.25% Senior Notes 2032",
+   "column": "Multiple",
+   "kind": "gap",
+   "value": "–",
+   "writer_only": true
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "Receivables facility",
+   "column": "FIGI",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "Receivables facility",
+   "column": "Facility rating",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "Receivables facility",
+   "column": "Bid",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "Receivables facility",
+   "column": "Ask",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "Receivables facility",
+   "column": "Structuring multiple",
+   "kind": "gap",
+   "value": "–",
+   "writer_only": true
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "Receivables facility",
+   "column": "Multiple",
+   "kind": "gap",
+   "value": "–",
+   "writer_only": true
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Header",
+   "row": "Issuer FIGI",
+   "column": "Value",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Shareholders",
+   "row": "Shareholders",
+   "column": "Value",
+   "kind": "copied",
+   "value": "Northbridge Capital LP (sponsor): 62.4%\nPublic shareholders: 37.6%",
+   "module": "CP-1A",
+   "line": 17,
+   "lines": [
+    17,
+    18
+   ]
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Corporate ratings",
+   "row": "Moody's",
+   "column": "Rating and outlook",
+   "kind": "entered at run start",
+   "value": "B2 Stable"
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Corporate ratings",
+   "row": "Moody's",
+   "column": "As of",
+   "kind": "entered at run start",
+   "value": "2026-03-10"
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Corporate ratings",
+   "row": "S&P",
+   "column": "Rating and outlook",
+   "kind": "entered at run start",
+   "value": "B Negative"
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Corporate ratings",
+   "row": "S&P",
+   "column": "As of",
+   "kind": "entered at run start",
+   "value": "2026-03-12"
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Corporate ratings",
+   "row": "Fitch",
+   "column": "Rating and outlook",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Recommendation",
+   "row": "Analyst",
+   "column": "Name",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Recommendation",
+   "row": "Analyst",
+   "column": "Date",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "New issue",
+   "row": "Term Loan B 2031",
+   "column": "Tranche size, m",
+   "kind": "entered at run start",
+   "value": "USD 600"
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "New issue",
+   "row": "Term Loan B 2031",
+   "column": "Talk OID low",
+   "kind": "entered at run start",
+   "value": "98.5"
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "New issue",
+   "row": "Term Loan B 2031",
+   "column": "Talk OID high",
+   "kind": "entered at run start",
+   "value": "99.0"
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "New issue",
+   "row": "Term Loan B 2031",
+   "column": "Borrower",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "New issue",
+   "row": "Term Loan B 2031",
+   "column": "FIGI",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "New issue",
+   "row": "Term Loan B 2031",
+   "column": "Debt type",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "New issue",
+   "row": "Term Loan B 2031",
+   "column": "Expected ratings",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "New issue",
+   "row": "Term Loan B 2031",
+   "column": "Covenant score",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "New issue",
+   "row": "Term Loan B 2031",
+   "column": "Commit date",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "New issue",
+   "row": "Senior Notes 2032",
+   "column": "Tranche size, m",
+   "kind": "entered at run start",
+   "value": "EUR 400"
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "New issue",
+   "row": "Senior Notes 2032",
+   "column": "Talk OID low",
+   "kind": "entered at run start",
+   "value": "98.5"
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "New issue",
+   "row": "Senior Notes 2032",
+   "column": "Talk OID high",
+   "kind": "entered at run start",
+   "value": "99.0"
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "New issue",
+   "row": "Senior Notes 2032",
+   "column": "Borrower",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "New issue",
+   "row": "Senior Notes 2032",
+   "column": "FIGI",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "New issue",
+   "row": "Senior Notes 2032",
+   "column": "Debt type",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "New issue",
+   "row": "Senior Notes 2032",
+   "column": "Expected ratings",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "New issue",
+   "row": "Senior Notes 2032",
+   "column": "Covenant score",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "New issue",
+   "row": "Senior Notes 2032",
+   "column": "Commit date",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Peers and relative value",
    "row": "Peer 1",
    "column": "FIGI",
    "kind": "analyst",
@@ -4482,71 +4730,79 @@
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Peers and relative value",
    "row": "Peer 1",
-   "column": "Facility rating",
+   "column": "Ratings",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Peers and relative value",
    "row": "Peer 1",
-   "column": "Bid",
+   "column": "Margin",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Peers and relative value",
    "row": "Peer 1",
-   "column": "Ask",
+   "column": "Mid",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Peers and relative value",
    "row": "Peer 1",
-   "column": "1M move",
+   "column": "1M change",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Peers and relative value",
    "row": "Peer 1",
-   "column": "YTD move",
+   "column": "YTD change",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
-   "row": "Peer 2",
-   "column": "Rating bucket",
+   "block": "Peers and relative value",
+   "row": "Peer 1",
+   "column": "3Y DM",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
-   "row": "Peer 2",
-   "column": "Level (bp)",
-   "kind": "analyst",
-   "value": ""
+   "block": "Peers and relative value",
+   "row": "Peer 1",
+   "column": "Net leverage",
+   "kind": "gap",
+   "value": "–"
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
-   "row": "Peer 2",
-   "column": "Price",
-   "kind": "analyst",
-   "value": ""
+   "block": "Peers and relative value",
+   "row": "Peer 1",
+   "column": "EBITDA margin",
+   "kind": "gap",
+   "value": "–"
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Peers and relative value",
+   "row": "Peer 1",
+   "column": "Position vs issuer",
+   "kind": "gap",
+   "value": "–"
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Peers and relative value",
    "row": "Peer 2",
    "column": "FIGI",
    "kind": "analyst",
@@ -4554,71 +4810,79 @@
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Peers and relative value",
    "row": "Peer 2",
-   "column": "Facility rating",
+   "column": "Ratings",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Peers and relative value",
    "row": "Peer 2",
-   "column": "Bid",
+   "column": "Margin",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Peers and relative value",
    "row": "Peer 2",
-   "column": "Ask",
+   "column": "Mid",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Peers and relative value",
    "row": "Peer 2",
-   "column": "1M move",
+   "column": "1M change",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Peers and relative value",
    "row": "Peer 2",
-   "column": "YTD move",
+   "column": "YTD change",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
-   "row": "Peer 3",
-   "column": "Rating bucket",
+   "block": "Peers and relative value",
+   "row": "Peer 2",
+   "column": "3Y DM",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
-   "row": "Peer 3",
-   "column": "Level (bp)",
-   "kind": "analyst",
-   "value": ""
+   "block": "Peers and relative value",
+   "row": "Peer 2",
+   "column": "Net leverage",
+   "kind": "gap",
+   "value": "–"
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
-   "row": "Peer 3",
-   "column": "Price",
-   "kind": "analyst",
-   "value": ""
+   "block": "Peers and relative value",
+   "row": "Peer 2",
+   "column": "EBITDA margin",
+   "kind": "gap",
+   "value": "–"
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Peers and relative value",
+   "row": "Peer 2",
+   "column": "Position vs issuer",
+   "kind": "gap",
+   "value": "–"
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Peers and relative value",
    "row": "Peer 3",
    "column": "FIGI",
    "kind": "analyst",
@@ -4626,71 +4890,79 @@
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Peers and relative value",
    "row": "Peer 3",
-   "column": "Facility rating",
+   "column": "Ratings",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Peers and relative value",
    "row": "Peer 3",
-   "column": "Bid",
+   "column": "Margin",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Peers and relative value",
    "row": "Peer 3",
-   "column": "Ask",
+   "column": "Mid",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Peers and relative value",
    "row": "Peer 3",
-   "column": "1M move",
+   "column": "1M change",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Peers and relative value",
    "row": "Peer 3",
-   "column": "YTD move",
+   "column": "YTD change",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
-   "row": "Peer 4",
-   "column": "Rating bucket",
+   "block": "Peers and relative value",
+   "row": "Peer 3",
+   "column": "3Y DM",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
-   "row": "Peer 4",
-   "column": "Level (bp)",
-   "kind": "analyst",
-   "value": ""
+   "block": "Peers and relative value",
+   "row": "Peer 3",
+   "column": "Net leverage",
+   "kind": "gap",
+   "value": "–"
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
-   "row": "Peer 4",
-   "column": "Price",
-   "kind": "analyst",
-   "value": ""
+   "block": "Peers and relative value",
+   "row": "Peer 3",
+   "column": "EBITDA margin",
+   "kind": "gap",
+   "value": "–"
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Peers and relative value",
+   "row": "Peer 3",
+   "column": "Position vs issuer",
+   "kind": "gap",
+   "value": "–"
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Peers and relative value",
    "row": "Peer 4",
    "column": "FIGI",
    "kind": "analyst",
@@ -4698,71 +4970,79 @@
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Peers and relative value",
    "row": "Peer 4",
-   "column": "Facility rating",
+   "column": "Ratings",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Peers and relative value",
    "row": "Peer 4",
-   "column": "Bid",
+   "column": "Margin",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Peers and relative value",
    "row": "Peer 4",
-   "column": "Ask",
+   "column": "Mid",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Peers and relative value",
    "row": "Peer 4",
-   "column": "1M move",
+   "column": "1M change",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Peers and relative value",
    "row": "Peer 4",
-   "column": "YTD move",
+   "column": "YTD change",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
-   "row": "Peer 5",
-   "column": "Rating bucket",
+   "block": "Peers and relative value",
+   "row": "Peer 4",
+   "column": "3Y DM",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
-   "row": "Peer 5",
-   "column": "Level (bp)",
-   "kind": "analyst",
-   "value": ""
+   "block": "Peers and relative value",
+   "row": "Peer 4",
+   "column": "Net leverage",
+   "kind": "gap",
+   "value": "–"
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
-   "row": "Peer 5",
-   "column": "Price",
-   "kind": "analyst",
-   "value": ""
+   "block": "Peers and relative value",
+   "row": "Peer 4",
+   "column": "EBITDA margin",
+   "kind": "gap",
+   "value": "–"
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Peers and relative value",
+   "row": "Peer 4",
+   "column": "Position vs issuer",
+   "kind": "gap",
+   "value": "–"
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Peers and relative value",
    "row": "Peer 5",
    "column": "FIGI",
    "kind": "analyst",
@@ -4770,443 +5050,75 @@
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Peers and relative value",
    "row": "Peer 5",
-   "column": "Facility rating",
+   "column": "Ratings",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Peers and relative value",
    "row": "Peer 5",
-   "column": "Bid",
+   "column": "Margin",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Peers and relative value",
    "row": "Peer 5",
-   "column": "Ask",
+   "column": "Mid",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Peers and relative value",
    "row": "Peer 5",
-   "column": "1M move",
+   "column": "1M change",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
+   "block": "Peers and relative value",
    "row": "Peer 5",
-   "column": "YTD move",
+   "column": "YTD change",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Index",
-   "column": "Rating bucket",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Index",
-   "column": "Level (bp)",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Index",
-   "column": "Price",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Index",
-   "column": "1M move",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Index",
-   "column": "YTD move",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 1",
-   "column": "Rating bucket",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 1",
-   "column": "Level (bp)",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 1",
-   "column": "Price",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 1",
-   "column": "FIGI",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 1",
-   "column": "Facility rating",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 1",
-   "column": "Bid",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 1",
-   "column": "Ask",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 1",
-   "column": "1M move",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 1",
-   "column": "YTD move",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 2",
-   "column": "Rating bucket",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 2",
-   "column": "Level (bp)",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 2",
-   "column": "Price",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 2",
-   "column": "FIGI",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 2",
-   "column": "Facility rating",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 2",
-   "column": "Bid",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 2",
-   "column": "Ask",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 2",
-   "column": "1M move",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 2",
-   "column": "YTD move",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 3",
-   "column": "Rating bucket",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 3",
-   "column": "Level (bp)",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 3",
-   "column": "Price",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 3",
-   "column": "FIGI",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 3",
-   "column": "Facility rating",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 3",
-   "column": "Bid",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 3",
-   "column": "Ask",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 3",
-   "column": "1M move",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 3",
-   "column": "YTD move",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 4",
-   "column": "Rating bucket",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 4",
-   "column": "Level (bp)",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 4",
-   "column": "Price",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 4",
-   "column": "FIGI",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 4",
-   "column": "Facility rating",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 4",
-   "column": "Bid",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 4",
-   "column": "Ask",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 4",
-   "column": "1M move",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 4",
-   "column": "YTD move",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
+   "block": "Peers and relative value",
    "row": "Peer 5",
-   "column": "Rating bucket",
+   "column": "3Y DM",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: bonds",
+   "block": "Peers and relative value",
    "row": "Peer 5",
-   "column": "Level (bp)",
-   "kind": "analyst",
-   "value": ""
+   "column": "Net leverage",
+   "kind": "gap",
+   "value": "–"
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: bonds",
+   "block": "Peers and relative value",
    "row": "Peer 5",
-   "column": "Price",
-   "kind": "analyst",
-   "value": ""
+   "column": "EBITDA margin",
+   "kind": "gap",
+   "value": "–"
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: bonds",
+   "block": "Peers and relative value",
    "row": "Peer 5",
-   "column": "FIGI",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 5",
-   "column": "Facility rating",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 5",
-   "column": "Bid",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 5",
-   "column": "Ask",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 5",
-   "column": "1M move",
-   "kind": "analyst",
-   "value": ""
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Peer 5",
-   "column": "YTD move",
-   "kind": "analyst",
-   "value": ""
+   "column": "Position vs issuer",
+   "kind": "gap",
+   "value": "–"
   }
  ],
  "blank_cells": [
@@ -5217,7 +5129,10 @@
    "column": "FIGI"
   }
  ],
- "absent_blocks": [],
+ "absent_blocks": [
+  "Relative value: loans",
+  "Relative value: bonds"
+ ],
  "absent_values": [
   "Revenues, net",
   "Operating margin",
@@ -5283,5 +5198,56 @@
    "CCC",
    "Unrated"
   ]
- }
+ },
+ "gather_only": [
+  {
+   "block": "Capital structure",
+   "columns": [
+    "Type",
+    "Ranking",
+    "Drawn"
+   ],
+   "home": "Model"
+  },
+  {
+   "block": "Capital structure totals",
+   "columns": null,
+   "home": "Model"
+  },
+  {
+   "block": "EBITDA measures",
+   "columns": null,
+   "home": "Model"
+  },
+  {
+   "block": "Near-term events",
+   "columns": [
+    "Status"
+   ],
+   "home": "not drawn (CS-R10)"
+  },
+  {
+   "block": "Monitoring triggers",
+   "columns": [
+    "Why It Matters",
+    "Credit Impact"
+   ],
+   "home": "not drawn (CS-R10)"
+  },
+  {
+   "block": "Corporate ratings",
+   "columns": [
+    "As of"
+   ],
+   "home": "Sources context row"
+  },
+  {
+   "block": "EBITDA bridge",
+   "rows": [
+    "Adjusted EBITDA"
+   ],
+   "columns": null,
+   "home": "Model (Structuring EBITDA row)"
+  }
+ ]
 }

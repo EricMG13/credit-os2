@@ -116,6 +116,21 @@ def key_of(entry: dict) -> tuple[str, str, str, str, str]:
     return (entry["sheet"], entry["block"], entry["row"], entry["column"], entry["kind"])
 
 
+def gather_only(expected: dict, entry: dict) -> bool:
+    """CS-R10, CS-R15: an entry `gather` still produces whose cell the Snapshot no longer draws (its
+    home is the Model, or a `context` row on Sources); the key names them in `gather_only`. A
+    `Financials` entry is not here: it is resolved on the Model (`Opened.mirror_origin`)."""
+    for item in expected.get("gather_only", []):
+        if item["block"] != entry["block"] or entry["sheet"] != "Snapshot":
+            continue
+        if item.get("rows") and entry["row"] not in item["rows"]:
+            continue
+        if item.get("columns") is not None and entry["column"] not in item["columns"]:
+            continue
+        return True
+    return False
+
+
 def in_scope(expected: dict, block: str) -> bool:
     return expected["scope_blocks"] is None or block in expected["scope_blocks"]
 
@@ -210,9 +225,12 @@ def test_every_expected_copied_value_is_a_cell_of_its_handoff_line():
                 text = cs.rv_cell(case, entry["section"], entry["line"], entry["column"])
                 assert text == entry["value"], (case.name, entry)
                 continue
-            raw = cs.physical_lines(case.handoffs[entry["module"]].read_text("utf-8"))[
-                entry["line"] - 1
-            ]
+            lines = cs.physical_lines(case.handoffs[entry["module"]].read_text("utf-8"))
+            if "lines" in entry:  # CS-R10: one cell of lines, `Owner / class: Economic interest`
+                rows = [cs.pipe_cells(lines[n - 1]) for n in entry["lines"]]
+                assert entry["value"] == "\n".join(f"{r[0]}: {r[2]}" for r in rows), entry
+                continue
+            raw = lines[entry["line"] - 1]
             held = cs.pipe_cells(raw) if raw.lstrip().startswith("|") else [raw]
             assert entry["value"] in held, (case.name, entry)
 
@@ -376,7 +394,13 @@ def test_gather_yields_exactly_the_expected_cells(built):
     got = {(c.block, c.row, c.column, c.kind): c for c in cells}
     # One value may be listed twice (a median on Matrix and on Inputs) but never two values.
     assert len({(c.block, c.row, c.column, c.kind, c.text) for c in cells}) == len(got)
-    wanted = {key_of(e)[1:]: e for e in expected["entries"] if e["kind"] in KINDS}
+    # `writer_only`: a cell the writer's formula layer draws (a `–` multiple on a facility row,
+    # CS-R10), not one `gather` produces
+    wanted = {
+        key_of(e)[1:]: e
+        for e in expected["entries"]
+        if e["kind"] in KINDS and not e.get("writer_only")
+    }
     for key, entry in wanted.items():
         assert key in got, f"missing {key}"
         assert cs.same_figure(got[key].text, entry["value"]), (key, got[key].text)
@@ -487,6 +511,16 @@ class Opened:
             own = self.find(entry)
             assert len(own) == 1, (entry, "Snapshot unit", own)
             return self.cell("Snapshot", own[0]["Cell"]), own[0]
+        if not linked_rows:
+            # CS-R9, CS-R15 (PR D): the Snapshot mirrors only the rows `expected_layout.json` lists
+            # (`test_credit_snapshot_layout.py` pins each mirror); any other handoff figure is
+            # checked on the Model alone. A shared Model cell (a Balance sheet row the Net debt
+            # table repeats) has no line of its own to compare, so none is returned.
+            assert len(origins) == 1, (entry, "Model value", origins)
+            model = self.cell("Model", origins[0]["Cell"])
+            assert model.data_type != "f", entry
+            repeated = shared or where.get("kind") == "gap"
+            return model, (None if repeated else origins[0])
         assert len(linked_rows) == 1, (entry, "Snapshot formula", linked_rows)
         assert len(origins) == 1, (entry, "Model value", origins)
         linked, origin = linked_rows[0], origins[0]
@@ -1307,7 +1341,10 @@ def test_every_copied_sources_row_is_the_handoff_text(built, tmp_path):
         raw_file = opened.built.handoff_text[module]
         raw = cs.physical_lines(raw_file)[int(row["Line"]) - 1]
         held = cs.pipe_cells(raw) if raw.lstrip().startswith("|") else [raw]
-        assert text in held, row
+        if row["Block"] == "Shareholders":  # CS-R10: one cell of lines, each from its own row
+            assert text.split("\n")[0].split(": ")[0] == held[0], row
+        else:
+            assert text in held, row
         assert holds(opened.cell(row["Sheet"], row["Cell"]), text), row
         assert row["Handoff sha256"] == cs.sha256(raw_file.encode("utf-8")), row
         assert (row["Run"], row["As of"]) == (opened.built.case.run_id, opened.built.case.as_of)
@@ -1316,11 +1353,14 @@ def test_every_copied_sources_row_is_the_handoff_text(built, tmp_path):
 def test_every_expected_entry_is_written_with_its_kind_and_value(built, tmp_path):
     opened = open_workbook(built, tmp_path)
     for entry in opened.expected["entries"]:
+        if gather_only(opened.expected, entry):
+            continue  # gathered, kept on the Model or Sources, not drawn (CS-R10, CS-R15)
         cell, origin = opened.value_of(entry)
         if entry["kind"] == "copied":
             assert holds(cell, entry["value"]), entry
-            assert (origin["Module"], int(origin["Line"])) == (entry["module"], entry["line"])
-            assert origin["Section"] == entry.get("section", origin["Section"]), entry
+            if origin is not None:
+                assert (origin["Module"], int(origin["Line"])) == (entry["module"], entry["line"])
+                assert origin["Section"] == entry.get("section", origin["Section"]), entry
         else:
             text = cs.shown(cell.value, cell.number_format)
             assert cs.same_figure(text, entry["value"]), entry
@@ -1334,7 +1374,7 @@ def test_nothing_unexpected_is_written(built, tmp_path):
     if built.case.name == "no_scorecard":
         # Synthetic Northbridge Holdings plc, 2026-03-31. Its Net debt table has no unit.
         equity_unit = {
-            "sheet": "Snapshot",
+            "sheet": "Inputs",  # CS-R15: the equity inputs moved to `Inputs`
             "block": "Equity value",
             "row": "Equity input unit",
             "column": "Value",

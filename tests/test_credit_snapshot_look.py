@@ -33,20 +33,34 @@ ALL_SHEETS = (*READER_SHEETS, "Sources")
 ACCENT, MARKET_TEXT, PLACEHOLDER_TEXT = "1D4ED8", "1E40AF", "8E8E96"
 # CS-R11: the words an analyst cell may show in grey italic.
 PLACEHOLDERS = frozenset({"FIGI", "bps", "px", "score", "date", "name", "S&P", "Fitch"})
-# CS-R11, data gap G14: the columns a terminal fills. "Mid" and "3Y DM" are not in today's layout
-# (L1); PR D's D0 key adds them to REQUIRED_MARKET.
-MARKET_COLUMNS = frozenset({"Facility rating", "Bid", "Ask", "Mid", "1M move", "YTD move", "3Y DM"})
+# CS-R11, data gap G14: the columns a terminal fills (PR D's table: `1M change`, `YTD change`).
+MARKET_COLUMNS = frozenset(
+    {
+        *("Facility rating", "Bid", "Ask", "Mid", "3Y DM"),
+        *("1M move", "YTD move", "1M change", "YTD change"),
+    }
+)
 REQUIRED_MARKET = frozenset({"Facility rating", "Bid", "Ask"})
-# CS-R11 as today's layout holds them: (block, column) -> the placeholder word of a blank analyst
-# cell no formula reads. Written from the ruling's CS-R10 and CS-R11: talk spread in basis points
-# (`bps`), talk OID as a price (`px`), a commit date (`date`), a covenant score (`score`). The
-# ruling does not say which of `name`, `S&P`, `Fitch` sits in which cell, so those are not pinned
-# here (PR D's D0 key pins them with the new layout); FIGI slots stay empty until D0 as well.
+# the peers table of the `full` case holds the other four as empty market cells (D0 key)
+REQUIRED_MARKET_PEERS = frozenset({"Mid", "3Y DM", "1M change", "YTD change"})
+# CS-R10, CS-R11: (block, column) of a blank analyst cell no formula reads -> the placeholder word.
+# Guidance and OID are not here: with an entered talk range they are entered cells (parked
+# item), and with none they show `bps` and `px` (`test_credit_snapshot_layout.py` pins both).
 PLACEHOLDER_AT = {
-    ("New issue", "Guidance"): "bps",
-    ("New issue", "OID"): "px",
+    ("New issue", "FIGI"): "FIGI",
     ("New issue", "Commit date"): "date",
     ("New issue", "Covenant score"): "score",
+    ("Capital structure", "FIGI"): "FIGI",
+    ("Peers and relative value", "FIGI"): "FIGI",
+}
+# the same by (block, row, column): the issuer FIGI, the two agencies with a word, the analyst's
+# name and date. Moody's has no word in the ruling's list, so it stays empty.
+PLACEHOLDER_AT_ROW = {
+    ("Header", "Issuer FIGI", "Value"): "FIGI",
+    ("Corporate ratings", "S&P", "Rating and outlook"): "S&P",
+    ("Corporate ratings", "Fitch", "Rating and outlook"): "Fitch",
+    ("Recommendation", "Analyst", "Name"): "name",
+    ("Recommendation", "Analyst", "Date"): "date",
 }
 # CS-R13: the owner-supplied asset, hashed by hand from the file the owner supplied.
 LOGO_SHA256 = "2f981a69a476462d7a414b809a4cc559bfef4880ac7d0e24821573e843f8b2ee"
@@ -105,11 +119,16 @@ def rgb6(color) -> str | None:
 
 
 def yellow_rgb(rgb) -> bool:
-    """Red and green high, blue clearly lower (a pale or a strong yellow)."""
+    """Yellow by hue (L3): hue 40 to 70 degrees with some saturation (0.15) and brightness, so a
+    pale yellow (`FFF2CC`), a strong one (`FFFF00`) and a darker one (`FFC000`, `FBBF24`) all count
+    while the palette's orange heat (`FDBA74`, hue 31) and blues, greys, red and green do not."""
+    import colorsys
+
     if not isinstance(rgb, str) or len(rgb) not in (6, 8):
         return False
-    red, green, blue = (int(rgb[-6:][i : i + 2], 16) for i in (0, 2, 4))
-    return red >= 0xF0 and green >= 0xE0 and blue <= min(red, green) - 0x10
+    red, green, blue = (int(rgb[-6:][i : i + 2], 16) / 255 for i in (0, 2, 4))
+    hue, saturation, value = colorsys.rgb_to_hsv(red, green, blue)
+    return 40 <= hue * 360 <= 70 and saturation >= 0.15 and value >= 0.6
 
 
 def conditional_colours(sheet) -> list:
@@ -127,7 +146,9 @@ def conditional_colours(sheet) -> list:
 def test_the_yellow_judge_knows_yellow():
     """The judge below is not vacuous: it names the template's yellow and the old analyst fill."""
     assert yellow_rgb("FFF2CC") and yellow_rgb("FFFFFF00") and yellow_rgb("FFFF99")
-    assert not any(yellow_rgb(c) for c in ("EFF6FF", "F5F8FF", "F4F4F5", "FED7AA", "FDBA74"))
+    assert all(yellow_rgb(c) for c in ("FFC000", "FBBF24", "FFD966", "F4B400", "E6C200"))
+    palette = ("EFF6FF", "F5F8FF", "F4F4F5", "FED7AA", "FDBA74", "BFDBFE", "E4E4E7", "DC2626")
+    assert not any(yellow_rgb(c) for c in (*palette, "15803D", "1D4ED8", "EA580C", "8E8E96"))
 
 
 def test_no_cell_fill_on_any_sheet_is_yellow(book):
@@ -164,13 +185,15 @@ def test_every_analyst_cell_has_no_fill_and_a_dotted_blue_bottom_border(book, so
         assert rgb6(cell.border.bottom.color) == ACCENT, where
 
 
-def test_a_market_cell_is_empty_and_its_text_is_dark_blue(book, sources):
+def test_a_market_cell_is_empty_and_its_text_is_dark_blue(book, sources, case):
     """CS-R11 (market cell): no fill, the dotted border, text `1E40AF`, empty until the Bloomberg
     formulas are added; no cached or static market value is written."""
     market = [
         (row, cell) for row, cell in analyst_cells(book, sources) if row["Column"] in MARKET_COLUMNS
     ]
     assert {row["Column"] for row, _ in market} >= REQUIRED_MARKET
+    if case == "full":
+        assert {row["Column"] for row, _ in market} >= REQUIRED_MARKET_PEERS
     for row, cell in market:
         where = (row["Sheet"], row["Cell"], row["Column"])
         assert cell.value is None, where
@@ -288,7 +311,9 @@ def _sources_of(book) -> list[dict]:
 def test_the_1m_and_ytd_change_rules_colour_the_text_and_fill_nothing(book, sources):
     """Styling table: green and red text for positive and negative; no fill."""
     moves = {
-        (row["Sheet"], row["Cell"]) for row in sources if row["Column"] in ("1M move", "YTD move")
+        (row["Sheet"], row["Cell"])
+        for row in sources
+        if row["Column"] in ("1M move", "YTD move", "1M change", "YTD change")
     }
     assert moves
     seen = 0
@@ -499,20 +524,33 @@ def test_no_cell_that_is_not_an_analyst_cell_has_the_dotted_blue_border(book, so
         assert not stray, (name, stray[:5])
 
 
-def test_the_placeholder_mapping_of_todays_layout(book, sources):
-    """CS-R10, CS-R11: a talk spread shows `bps`, a talk OID `px`, a commit date `date`, a covenant
-    score `score`, in the blank analyst cells of each transaction row no formula reads."""
-    rows = [r for r in sources if r["Sheet"] == "Snapshot" and r["Block"] == "New issue"]
-    if not rows:
-        pytest.skip("this case has no deal terms, so no transaction rows")
+def test_the_placeholder_mapping_of_the_new_layout(book, sources, case):
+    """CS-R10, CS-R11, CS-9 (M11): a FIGI slot shows `FIGI` (issuer, transaction row, capital
+    structure row, peer row), a commit date `date`, a covenant score `score`, an agency not entered
+    `S&P` or `Fitch`, the analyst's name and date `name` and `date`; each is an analyst cell on the
+    Snapshot that no formula reads. Fails until D3."""
     pinned = [
-        r for r in rows if (r["Block"], r["Column"]) in PLACEHOLDER_AT and r["Kind"] != "label"
+        r
+        for r in sources
+        if r["Sheet"] == "Snapshot"
+        and r["Kind"] == "analyst"
+        and (
+            (r["Block"], r["Column"]) in PLACEHOLDER_AT
+            or (r["Block"], r["Row"], r["Column"]) in PLACEHOLDER_AT_ROW
+        )
     ]
-    assert pinned
+    assert pinned, case
     for row in pinned:
-        cell = book["Snapshot"][row["Cell"]]
-        assert row["Kind"] == "analyst", row
-        assert cell.value == PLACEHOLDER_AT[row["Block"], row["Column"]], row
+        word = PLACEHOLDER_AT_ROW.get((row["Block"], row["Row"], row["Column"]))
+        word = word or PLACEHOLDER_AT[row["Block"], row["Column"]]
+        assert book["Snapshot"][row["Cell"]].value == word, row
+    # the issuer FIGI, the analyst and an unentered agency have an analyst cell in every case
+    wanted = {
+        ("Header", "Issuer FIGI"),
+        ("Recommendation", "Analyst"),
+        ("Corporate ratings", "Fitch"),
+    }
+    assert wanted <= {(r["Block"], r["Row"]) for r in pinned}, case
 
 
 def test_a_placeholder_cell_is_listed_on_sources_as_analyst_with_no_handoff_text(book, sources):

@@ -319,7 +319,7 @@ PINNED = [
         ),
     ),
     (
-        ("Snapshot", "Equity value", "Enterprise value", "Value"),
+        ("Inputs", "Equity value", "Enterprise value", "Value"),
         joined(
             '=IF(Snapshot!$P$8="","",IF(ISNUMBER(Snapshot!$P$5),IF(Snapshot!$P$8="FY2025",',
             'IF(AND(ISNUMBER(Snapshot!$D$66),Snapshot!$P$9="GBP"),Snapshot!$P$5+Snapshot!$D$66,""),',
@@ -616,7 +616,7 @@ def test_an_emphasised_level_or_view_is_the_value_cp2_read_with_its_text_kept_on
         ("copied", "**5**", "Sources")
     ]
     assert written[0]["Module"] == "CP-2" and written[0]["Line"] == row["Line"]
-    (view,) = listed(opened, "Assessments", row="Credit Direction", column="View")
+    (view,) = listed(opened, "Assessments", row="Credit Direction", column="View", sheet="Inputs")
     assert view["Kind"] == "computed" and opened["Snapshot"][view["Cell"]].value == "Stable"
     maturity = cell_of(opened, block="Scorecard", row="Maturity profile", column="Level")
     assert maturity.value == 3
@@ -678,11 +678,11 @@ def test_a_tile_whose_source_row_is_absent_is_a_gap_not_a_label(full):
 
 
 def test_the_enterprise_value_reads_the_period_the_analyst_picks(book):
-    (period,) = listed(book, "Equity value", row="EV period", kind="analyst")
+    (period,) = listed(book, "Equity value", row="EV period", kind="analyst", sheet="Inputs")
     assert book["Snapshot"][period["Cell"]].value is None
     found = lists(book, "Snapshot")
     assert found[frozenset({period["Cell"]})] == '"FY2025,FY2024"'
-    text = text_of(book, "Snapshot", "Equity value", "Enterprise value", "Value")
+    text = text_of(book, "Inputs", "Equity value", "Enterprise value", "Value")
     assert text.count('="FY2024"') == 2 and text.count('="FY2025"') == 2
     assert not hasattr(fx._Builder, "_first") and not hasattr(fx._Builder, "_column")
 
@@ -1026,11 +1026,11 @@ def relabelled(tmp_path, label):
 
 
 def ev_text(opened):
-    return text_of(opened, "Snapshot", "Equity value", "Enterprise value", "Value")
+    return text_of(opened, "Inputs", "Equity value", "Enterprise value", "Value")
 
 
 def ev_list(opened):
-    (period,) = listed(opened, "Equity value", row="EV period", kind="analyst")
+    (period,) = listed(opened, "Equity value", row="EV period", kind="analyst", sheet="Inputs")
     return lists(opened, "Snapshot").get(frozenset({period["Cell"]}))
 
 
@@ -1043,7 +1043,7 @@ def test_a_double_quote_in_a_period_label_is_doubled_in_the_formula_and_gets_no_
     assert '="FY""25"' in text and '="FY"25"' not in text
     assert ev_list(opened) is None
     assert [r for r in caplog.records if "dropdown" in r.getMessage()]
-    (period,) = listed(opened, "Equity value", row="EV period", kind="analyst")
+    (period,) = listed(opened, "Equity value", row="EV period", kind="analyst", sheet="Inputs")
     assert period["Kind"] == "analyst"  # the cell stays a plain analyst cell
 
 
@@ -1088,8 +1088,10 @@ def test_equity_and_cash_captions_identify_their_basis(book):
     assert "Equity value (selected net debt reporting unit)" in captions
     unit = cell_of(book, block="Capital structure totals", row="Net debt", column="Unit")
     assert unit.value == "GBP millions"
-    basis = text_of(book, "Snapshot", "Equity value", "Equity input unit", "Value")
-    period = absolute(cell_of(book, block="Equity value", row="EV period", column="Value"))
+    basis = text_of(book, "Inputs", "Equity value", "Equity input unit", "Value")
+    period = absolute(
+        cell_of(book, block="Equity value", row="EV period", column="Value", sheet="Inputs")
+    )
     assert all(f'{period}="{p}"' in basis for p in ("FY2025", "FY2024"))
     assert absolute(unit) in basis and "Select a net debt period" in basis
 
@@ -1232,14 +1234,17 @@ def test_selected_period_equity_units_use_the_pinned_net_debt_rows(tmp_path):
     built = cs.build_case(tmp_path / "case", replace(cs.CASES["full"], handoffs=files))
     shot = snap.gather(snap.load_run(built.folder, built.stores.both()))
     book = opened_from(shot)
-    basis = text_of(book, "Snapshot", "Equity value", "Equity input unit", "Value")
-    period = absolute(cell_of(book, block="Equity value", row="EV period", column="Value"))
+    basis = text_of(book, "Inputs", "Equity value", "Equity input unit", "Value")
+    period = absolute(
+        cell_of(book, block="Equity value", row="EV period", column="Value", sheet="Inputs")
+    )
     for label, written in (("FY2025", "GBP millions"), ("FY2024", "EUR thousands")):
         (entry,) = listed(
             book,
             "Equity value",
             row=f"{label} / {label[2:]}-12-31 net debt reporting unit",
             column="Value",
+            sheet="Inputs",
         )
         amount = listed(book, "Capital structure totals", row="Net debt", kind="copied")
         (source,) = [r for r in amount if r["Column"].startswith(label)]
@@ -1253,13 +1258,15 @@ def test_selected_period_equity_units_use_the_pinned_net_debt_rows(tmp_path):
         assert target.value == written
         assert f'{period}="{label}",{absolute(target)}' in basis
     ev = ev_text(book)
-    currency = absolute(cell_of(book, block="Equity value", row="EV currency", column="Value"))
+    currency = absolute(
+        cell_of(book, block="Equity value", row="EV currency", column="Value", sheet="Inputs")
+    )
     assert f'{currency}="EUR"' in ev and f'{currency}="GBP"' in ev
     # FY2024 debt is EUR thousands and reported EBITDA is GBP millions. Only the equity route fits.
     ebitda = cell_of(book, block="EBITDA measures", row="EBITDA (Reported)", column="FY2024")
     assert absolute(ebitda) not in ev
     other = opened_from(replace(shot, model_handoffs={"CP-1": cs.ALL_MODULES["CP-1"].read_bytes()}))
-    assert not listed(other, "Equity value", kind="copied")
+    assert not listed(other, "Equity value", kind="copied", sheet="Inputs")
     assert "unit differs by period" == text_of(
         other, "Snapshot", "Capital structure totals", "Net debt", "Unit"
     )
@@ -1310,7 +1317,11 @@ def test_percent_ev_requires_documented_comparable_principal_units(tmp_path, boo
     ratio = text_of(opened, "Snapshot", "Capital structure", name, "% EV")
     assert '="FY2025"' in ratio and '="FY2024"' not in ratio
     principal = absolute(cell_of(opened, block="Capital structure", row=name, column="Principal"))
-    ev = absolute(cell_of(opened, block="Equity value", row="Enterprise value", column="Value"))
+    ev = absolute(
+        cell_of(
+            opened, block="Equity value", row="Enterprise value", column="Value", sheet="Inputs"
+        )
+    )
     assert f"{principal}/{ev}" in ratio
 
 
@@ -1407,7 +1418,11 @@ def test_ev_same_short_period_preserves_distinct_dated_amounts_and_units(tmp_pat
         )
         assert f'="{dated}",IF(AND(ISNUMBER({amount})' in ev_text(opened)
         (source,) = listed(
-            opened, "Equity value", row=f"{dated} net debt reporting unit", column="Value"
+            opened,
+            "Equity value",
+            row=f"{dated} net debt reporting unit",
+            column="Value",
+            sheet="Inputs",
         )
         assert opened["Snapshot"][source["Cell"]].value == unit
 
@@ -1431,7 +1446,9 @@ def test_retained_tdg_t418_usd_millions_can_be_compared_to_the_usd_millions_ev(t
     principal = absolute(
         cell_of(book, block="Capital structure", row="Tranche I", column="Principal")
     )
-    ev = absolute(cell_of(book, block="Equity value", row="Enterprise value", column="Value"))
+    ev = absolute(
+        cell_of(book, block="Equity value", row="Enterprise value", column="Value", sheet="Inputs")
+    )
     assert f"{principal}/{ev}" in ratio
     assert '="FY2023"' in ratio and '="FY2024"' in ratio
 
