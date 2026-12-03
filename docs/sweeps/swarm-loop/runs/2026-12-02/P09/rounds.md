@@ -18,7 +18,7 @@ Quality round cap reached at round 4 with 5 new rows: FIX the validated High and
 Refactoring find loop: round 4 found no new valid row and every lens has run, so the loop broke. FIX all open rows (Medium R01, then Low and Info), then REGRESS and CONFIRM.
 
 Refactoring fix phase:
-- 00:03-00:41 UTC, four file-disjoint groups:
+- Ended 00:32 UTC (it started after round 4 ended at 23:52), four file-disjoint groups:
   - group 1: R01, R03, R04, R09, R21
   - group 2: R05, R12, R19
   - group 3: R07, R11, R22
