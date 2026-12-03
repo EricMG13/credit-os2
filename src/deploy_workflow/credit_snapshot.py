@@ -77,6 +77,7 @@ from deploy_workflow.owners.cpos_cp1_check import (
     stated_asset_type,
 )
 from deploy_workflow.owners.cpos_cp1_statements import STATEMENTS, StatementSpec
+from deploy_workflow.owners.cpos_periods import period_dates, period_label, period_tables
 from deploy_workflow.prose_checks import without_lead_lines
 
 _LOG = logging.getLogger(__name__)
@@ -1664,6 +1665,17 @@ def _model_pro_forma(run: _Run, mk: _Maker) -> list[SnapshotCell]:
     ]
 
 
+def _model_period_ends(run: _Run, mk: _Maker) -> list[SnapshotCell]:
+    """The end date CP-1's Period table prints for each period it dates (CS-R5, RC28): the
+    Model's quarter windows are consecutive by these dates. A period the table dates twice,
+    differently, is undated (the CP-1 check refuses it)."""
+    dates, _ = period_dates(period_tables(run.doc("CP-1").text))
+    return [
+        replace(mk.computed(period_label(period), "End", end.isoformat()), module="CP-1")
+        for period, (_, end) in dates.items()
+    ]
+
+
 def _totals(run: _Run, mk: _Maker) -> list[SnapshotCell]:
     """Independent calculation and debt totals, with the written pro forma interest and cover."""
     run.doc("CP-1")
@@ -2415,6 +2427,7 @@ _BLOCKS: tuple[tuple[str, str, Builder], ...] = (
     ("Snapshot", "Equity value", _analyst((("Equity value", "Value"), ("EV multiple", "Value")))),
     ("Snapshot", "EBITDA bridge", _bridge),
     ("Model", PRO_FORMA_TABLE, _model_pro_forma),
+    ("Model", "Period dates", _model_period_ends),
     ("Snapshot", "EBITDA measures", _measures),
     (
         *("Snapshot", "Near-term events"),

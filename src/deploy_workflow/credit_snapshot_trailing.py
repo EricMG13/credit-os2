@@ -32,6 +32,7 @@ NO_MODEL = "the app's model holds no figure for this period"
 LATEST_ONLY = "the instrument table gives the latest balance only"
 LTM_ONLY = "shown in the LTM column only"
 NO_DEFINITION = "no definition is ruled for this row"
+PERIOD_UNREADABLE = "the period could not be read"
 
 REASONS: tuple[str, ...] = (
     NOT_IN_HANDOFF,
@@ -49,6 +50,7 @@ REASONS: tuple[str, ...] = (
     LATEST_ONLY,
     LTM_ONLY,
     NO_DEFINITION,
+    PERIOD_UNREADABLE,
 )
 
 _STEP_TOLERANCE_DAYS = 7
