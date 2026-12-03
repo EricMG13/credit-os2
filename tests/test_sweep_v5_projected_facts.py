@@ -37,9 +37,14 @@ def test_no_stray_facts_at_module_construction(captured, monkeypatch):
     a, k = captured
     seen = {}
     real_module = ct.Module
+    # Facts that earlier tests in this process keep alive are not canonical_tables' doing.
+    gc.collect()
+    # Hold references so a freed id cannot be reused by a new stray Fact.
+    pinned = [o for o in gc.get_objects() if type(o) is Fact]
+    preexisting = {id(o) for o in pinned}
 
     def spy(*args, **kw):
-        held = {id(f) for f in kw["facts"]}
+        held = {id(f) for f in kw["facts"]} | preexisting
         seen["stray"] = sum(1 for o in gc.get_objects() if type(o) is Fact and id(o) not in held)
         seen["facts"] = len(kw["facts"])
         return real_module(*args, **kw)
