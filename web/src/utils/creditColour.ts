@@ -2,7 +2,7 @@ import { compareDecimal, readDecimal } from "./decimalText";
 
 export function signColour(value: string | null | undefined) {
   const sign = readDecimal(value ?? "")?.n ?? 0n;
-  return sign > 0n ? "text-action" : sign < 0n ? "text-worse-mark" : "text-text-secondary";
+  return sign > 0n ? "text-pastel-blue-ink" : sign < 0n ? "text-worse-mark" : "text-text-secondary";
 }
 
 type TemperatureBand = Readonly<{ risk: "higher" | "lower"; warm: string; hot: string }>;
@@ -42,4 +42,34 @@ export function creditTemperature(
   };
   if (crossed(hotDec)) return "hot";
   return crossed(warmDec) ? "warm" : "none";
+}
+
+const BAND_UNIT: Readonly<Record<keyof typeof DEFAULT_BANDS, "x" | "%">> = {
+  grossLeverage: "x",
+  netLeverage: "x",
+  interestCover: "x",
+  fcfDebt: "%",
+  liquidityCoverage: "x",
+  covenantHeadroom: "%",
+};
+
+/** The warm or hot mark for a metric, with the band text shown as its tooltip; `null` when no band is crossed or no value is read. */
+export function temperatureMark(
+  metric: keyof typeof DEFAULT_BANDS,
+  value: string | null | undefined,
+  bands: CreditBands = DEFAULT_BANDS,
+): { level: "warm" | "hot"; band: string } | null {
+  const level = creditTemperature(metric, value, bands);
+  if (level === "none") return null;
+  const { risk, warm, hot } = bands[metric] ?? DEFAULT_BANDS[metric];
+  const unit = BAND_UNIT[metric];
+  if (level === "hot") {
+    return {
+      level,
+      band:
+        risk === "higher" ? `${hot}${unit} and above: hot band` : `below ${hot}${unit}: hot band`,
+    };
+  }
+  const [low, high] = risk === "higher" ? [warm, hot] : [hot, warm];
+  return { level, band: `${low}${unit}–${high}${unit} warm band` };
 }

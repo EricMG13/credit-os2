@@ -4,7 +4,6 @@ import { periodLabel } from "@/utils/periodLabel";
 import { ticks, type SourceTable } from "../../visuals/visualData";
 import { basisNotes, blockedReason, readFigureCell } from "../overview/figureData";
 import { Key } from "../overview/figureParts";
-import { Tile } from "../overview/Tile";
 import { handoffBlockAt } from "../../ReportContent";
 import { PublishedSource } from "../PublishedTrace";
 import { withDraws } from "./draws";
@@ -18,8 +17,9 @@ import {
   KeyValues,
   LeadFigure,
   LeadGap,
-  statedGap,
+  LeadTile,
   Trace,
+  statedGap,
 } from "./parts";
 import {
   chartOf,
@@ -596,7 +596,7 @@ function impliedSlot(lead: LeadProps): ModuleSlotContent | null {
   });
   const stacked = fields.some((field) => field.name.length > LONG_KEY);
   const content = (
-    <Tile span={12} label={DEFAULT} title={DEFAULT} className="w-full self-start">
+    <LeadTile span={12} label={DEFAULT} title={DEFAULT} className="w-full self-start">
       <ul
         aria-label={DEFAULT}
         className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] gap-x-6 gap-y-3"
@@ -629,7 +629,7 @@ function impliedSlot(lead: LeadProps): ModuleSlotContent | null {
           );
         })}
       </ul>
-    </Tile>
+    </LeadTile>
   );
   return { ...slot, indicator: gap ? "gap" : undefined, content };
 }
@@ -638,8 +638,14 @@ function impliedSlot(lead: LeadProps): ModuleSlotContent | null {
 const firstSentence = (text: string) => text.split(/(?<=[.!?])\s+(?=[A-Z])/u)[0] ?? text;
 
 const SLOTS: readonly ModuleSlot[] = [
-  { id: "yield-against-maturity", label: TITLE, title: TITLE, read: yieldSlot },
-  { id: "market-implied-default", label: DEFAULT, title: DEFAULT, read: impliedSlot },
+  { id: "yield-against-maturity", size: "chart", label: TITLE, title: TITLE, read: yieldSlot },
+  {
+    id: "market-implied-default",
+    size: "metric",
+    label: DEFAULT,
+    title: DEFAULT,
+    read: impliedSlot,
+  },
 ];
 
 /** CP-3D: where the market prices the issuer's debt, and what that implies. */

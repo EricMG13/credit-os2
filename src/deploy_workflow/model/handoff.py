@@ -49,7 +49,14 @@ from deploy_vii.model._cells import CONTEXT, calc
 from deploy_vii.model.frame import Cell
 from deploy_vii.model.metrics import _ratio
 from deploy_vii.pdf_text import ENCRYPTED_PDF_ERROR, extract_pdf_pages, raise_pypdf_error
-from deploy_vii.preparation import NS, REL, pdf_page_text, xlsx_content, xml_part
+from deploy_vii.preparation import (
+    NS,
+    REL,
+    WorkbookBudget,
+    pdf_page_text,
+    xlsx_content,
+    xml_part,
+)
 from deploy_vii.registry import modules, purpose
 from deploy_workflow.model.adapter import AdapterReply, ModelAdapter
 from deploy_workflow.model.budget import Budget, BudgetError, OverrunStop, exact_multiply, exact_sum
@@ -624,7 +631,7 @@ _PART_ERRORS = (
 )
 
 
-def _comment_sheets(raw: bytes) -> dict[str, str]:
+def _comment_sheets(raw: bytes, budget: WorkbookBudget) -> dict[str, str]:
     """The sheet name of each comments part, read from the package's relationship parts.
     A part whose sheet cannot be resolved is left out (its own name is shown instead); one
     damaged sheet part costs only that sheet's comment names."""
@@ -632,10 +639,10 @@ def _comment_sheets(raw: bytes) -> dict[str, str]:
     try:
         with ZipFile(io.BytesIO(raw)) as archive:
             names = set(archive.namelist())
-            book = xml_part(archive, "xl/workbook.xml")
+            book = xml_part(archive, "xl/workbook.xml", budget)
             targets = {
                 item.attrib["Id"]: item.attrib["Target"]
-                for item in xml_part(archive, "xl/_rels/workbook.xml.rels")
+                for item in xml_part(archive, "xl/_rels/workbook.xml.rels", budget)
             }
             for sheet in book.findall("s:sheets/s:sheet", NS):
                 try:
@@ -643,7 +650,7 @@ def _comment_sheets(raw: bytes) -> dict[str, str]:
                     rels = f"{posixpath.dirname(path)}/_rels/{posixpath.basename(path)}.rels"
                     if rels not in names:
                         continue
-                    for item in xml_part(archive, rels):
+                    for item in xml_part(archive, rels, budget):
                         if item.attrib.get("Type", "").endswith("/comments"):
                             found[_part_path(path, item.attrib["Target"])] = sheet.attrib["name"]
                 except _PART_ERRORS as exc:
@@ -662,12 +669,12 @@ def _comment_sheets(raw: bytes) -> dict[str, str]:
     return found
 
 
-def _comment_lines(raw: bytes, spans: Sequence[Span]) -> list[str]:
+def _comment_lines(raw: bytes, spans: Sequence[Span], budget: WorkbookBudget) -> list[str]:
     """One line per cell comment, led by its sheet (else its comments part)."""
     notes = [span for span in spans if span.locator.startswith("part:") and span.text]
     if not notes:
         return []
-    sheets = _comment_sheets(raw)
+    sheets = _comment_sheets(raw, budget)
     lines = []
     for span in notes:
         part, _, ref = span.locator.partition("!")
@@ -681,7 +688,8 @@ def _comment_lines(raw: bytes, spans: Sequence[Span]) -> list[str]:
 def _workbook_pages(raw: bytes) -> list[str]:
     """One page per sheet from the preparation reader's stored cells: exact lexemes, no
     recalculation, and work bounded by the cells actually stored, not the sheet's dimension."""
-    extraction = xlsx_content(raw)
+    budget = WorkbookBudget()
+    extraction = xlsx_content(raw, budget)
     sheets = [item.locator for item in extraction.coverage]
     rows: dict[str, dict[str, list[str]]] = {sheet: {} for sheet in sheets}
     for span in extraction.spans:
@@ -696,7 +704,7 @@ def _workbook_pages(raw: bytes) -> list[str]:
         + "\n".join(" | ".join(cells) for cells in rows[sheet].values())
         for sheet in sheets
     ]
-    comments = _comment_lines(raw, extraction.spans)
+    comments = _comment_lines(raw, extraction.spans, budget)
     return [*pages, "Cell comments\n" + "\n".join(comments)] if comments else pages
 
 

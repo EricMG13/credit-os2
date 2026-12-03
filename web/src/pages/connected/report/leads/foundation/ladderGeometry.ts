@@ -1,3 +1,4 @@
+import { basisTag } from "@/utils/basisTag";
 import type { TableViewData } from "../kit/LeadFrame";
 import {
   waterfallAxis,
@@ -22,9 +23,10 @@ export type LadderPeriods = { current: string; prior: string | null; others: str
 
 /**
  * One period: bars only. Two compared periods (two reported periods a year apart, kit
- * `comparisonOf`): the later as bars, the earlier beneath. Any other set: every stated period is
- * drawn as its own ladder, in the one period order (fiscal years oldest first, then year to date,
- * last twelve months, pro forma, forecasts).
+ * `comparisonOf`): the later as bars, the earlier beneath, whatever basis each first level is on
+ * (C-D3-3: a beneath figure on another basis than the bar's name carries its own basis word). Any
+ * other set: every stated period is drawn as its own ladder, in the one period order (fiscal years
+ * oldest first, then year to date, last twelve months, pro forma, forecasts).
  */
 export function ladderPeriods(data: CashLadder): LadderPeriods | null {
   const [first, ...rest] = data.periods.map((period) => period.label);
@@ -40,6 +42,28 @@ export const alone = (period: string): LadderPeriods => ({
   prior: null,
   others: [],
 });
+
+/** The basis the handoff states for one period's first level; null where there is none. */
+function basisAt(step: LadderStep, period: string): string | null {
+  const at = step.values.findIndex((value) => value.label === period);
+  return (at < 0 ? null : step.bases?.[at]) ?? null;
+}
+
+/** The first level's name for one period: "EBITDA (<basis>)", else the step's own label. */
+function levelLabel(step: LadderStep, period: string) {
+  const basis = step.bases === undefined ? null : basisAt(step, period);
+  return basis === null ? written(step.label) : `EBITDA (${basis})`;
+}
+
+/**
+ * A first-level figure's own basis word where it is not the one the level's name carries (C-D3-3):
+ * "410 Adjusted" beneath a bar named "EBITDA (Reported)". Any other figure is unchanged.
+ */
+function withBasis(step: LadderStep, period: string, text: string, label: string) {
+  const basis = basisAt(step, period);
+  const word = basisTag(basis);
+  return word === null || label === `EBITDA (${word})` ? text : `${text} ${word}`;
+}
 
 type Side = { value: number; text: string } | { gap: string };
 
@@ -68,13 +92,17 @@ const priorOf = (side: Side, period: string): WaterfallPrior =>
 /** Each step as a Waterfall row: a level or a deduction as written, or a gap with its reason. */
 export function ladderRows(data: CashLadder, periods: LadderPeriods): WaterfallRow[] {
   return data.steps.map((step): WaterfallRow => {
-    const label = written(step.label);
+    const label = levelLabel(step, periods.current);
     const role = step.kind === "level" ? "level" : "step";
     if (!step.stated)
       return { kind: "gap", label, reason: written(step.absent ?? "Not stated."), of: role };
     const current = sideOf(step, cellAt(step, periods.current), periods.current);
-    const prior =
+    const earlier =
       periods.prior === null ? null : sideOf(step, cellAt(step, periods.prior), periods.prior);
+    const prior =
+      earlier && periods.prior && step.bases !== undefined && !("gap" in earlier)
+        ? { ...earlier, text: withBasis(step, periods.prior, earlier.text, label) }
+        : earlier;
     if ("gap" in current) {
       // The same stated gap in both periods is said once, naming both.
       const same = prior !== null && "gap" in prior && prior.gap === current.gap;
@@ -231,15 +259,41 @@ function cellText(step: LadderStep, cell: PeriodCell | undefined) {
   return reading.kind === "number" ? group(reading.text) : written(reading.text);
 }
 
+/**
+ * The first level's one table row (C-D3-3), whatever the bases. Where every period is named alike
+ * the row reads "EBITDA (<basis>)" and the figures carry no tag. Where the names differ (a missing
+ * basis counts, under the step's written label) the row reads "EBITDA" and each figure that has a
+ * basis carries it as a word after the figure; a period with no basis keeps its own cell, untagged.
+ */
+function levelRow(data: CashLadder, step: LadderStep): string[] {
+  const names = new Set(data.periods.map(({ label }) => levelLabel(step, label)));
+  const [only] = names;
+  const mixed = names.size > 1;
+  return [
+    mixed || only === undefined ? "EBITDA" : only,
+    ...data.periods.map(({ label }) => {
+      const basis = basisAt(step, label);
+      const text = cellText(step, cellAt(step, label));
+      const word = basisTag(basis);
+      return mixed && word !== null ? `${text} ${word}` : text;
+    }),
+    KIND.level,
+  ];
+}
+
 /** The table view: every step and every stated period, as the module wrote them. */
 export function ladderTable(data: CashLadder): TableViewData {
   return {
     caption: `Cash conversion, ${data.unit}`,
     headers: ["Step", ...data.periods.map((period) => period.label), "Kind"],
-    rows: data.steps.map((step) => [
-      written(step.label),
-      ...data.periods.map((period) => cellText(step, cellAt(step, period.label))),
-      step.kind === "level" ? KIND.level : KIND[step.sign ?? "signed"],
-    ]),
+    rows: data.steps.map((step) =>
+      step.bases !== undefined
+        ? levelRow(data, step)
+        : [
+            written(step.label),
+            ...data.periods.map((period) => cellText(step, cellAt(step, period.label))),
+            step.kind === "level" ? KIND.level : KIND[step.sign ?? "signed"],
+          ],
+    ),
   };
 }

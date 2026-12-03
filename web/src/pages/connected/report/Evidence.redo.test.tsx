@@ -169,7 +169,12 @@ const other = output("legal", "CP-4", [
   ["Material", "Legal perimeter is incomplete", "Debt", ""],
   ["Scope limit", "No recovery estimate", "Valuation", ""],
 ]);
-const northbridge = { ...run, folder: "northbridge" };
+// The run's module table orders the reader's limitation rows, which What's missing lists (G-8).
+const northbridge = {
+  ...run,
+  folder: "northbridge",
+  modules: { "CP-1": { outputs: [], default: "" }, "CP-4": { outputs: [], default: "" } },
+} as unknown as PublishedRun;
 
 it("opens Trust with four fixed totals and shows at most five distinct gaps in rank order", () => {
   draw({ entries: [foundation, other], picked: northbridge });
@@ -656,7 +661,7 @@ it("lists the unused fixed-module prose and excludes prose the module shows or h
       },
     ],
   };
-  const { view } = leadProps(fixed);
+  const view = { ...leadProps(fixed).view, modules: [] }; // G-31: chart tables moved to Evidence › Audit
   draw({ target: "audit", entries: [fixed], view });
   expect(screen.queryByRole("region", { name: "Unused handoff sections" })).toBeNull();
   fireEvent.click(screen.getByText("Audit records"));
@@ -673,7 +678,7 @@ it("lists the unused fixed-module prose and excludes prose the module shows or h
 
 it("does not call the retained TransDigm module header's limitations or basis unused", async () => {
   expect(markdown.split("\n")[84]).toBe("### Limitations");
-  const { view } = leadProps(entry);
+  const view = { ...leadProps(entry).view, modules: [] }; // G-31: chart tables moved to Evidence › Audit
   draw({ target: "audit", view });
   fireEvent.click(screen.getByText("Audit records"));
   const unused = within(await screen.findByRole("region", { name: "Unused handoff sections" }));
@@ -772,7 +777,11 @@ it("keeps the retained TransDigm profile register out of Audit only for the sele
   };
   const saved = { ...profile, selected: false };
   for (const item of [profile, saved]) {
-    const audit = draw({ target: "audit", entries: [item], view: leadProps(item).view });
+    const audit = draw({
+      target: "audit",
+      entries: [item],
+      view: { ...leadProps(item).view, modules: [] },
+    }); // G-31: chart tables moved to Evidence › Audit
     fireEvent.click(screen.getByText("Audit records"));
     const unused = within(await screen.findByRole("region", { name: "Unused handoff sections" }));
     const register = unused.queryByRole("link", { name: "company_description" });
@@ -794,7 +803,11 @@ it("keeps the retained TransDigm confidence inputs out of Audit only when the he
   };
   const unreadable = { ...scored, output: { ...scored.output, parseError: "Cannot read handoff" } };
   for (const item of [scored, entry, unreadable]) {
-    const audit = draw({ target: "audit", entries: [item], view: leadProps(item).view });
+    const audit = draw({
+      target: "audit",
+      entries: [item],
+      view: { ...leadProps(item).view, modules: [] },
+    }); // G-31: chart tables moved to Evidence › Audit
     fireEvent.click(screen.getByText("Audit records"));
     const unused = within(await screen.findByRole("region", { name: "Unused handoff sections" }));
     const inputs = unused.queryByRole("link", { name: "Confidence inputs" });

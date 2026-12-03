@@ -2,6 +2,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { OutputEntry, PublishedRun } from "../publishedReport";
 import { collectGaps, GapCounts, GapSummary, EvidenceGaps } from "./EvidenceGaps";
+import { readGaps, registerGapRows } from "./gapReader";
 
 afterEach(cleanup);
 
@@ -56,7 +57,7 @@ it("collects every gap row the handoffs wrote and filters by module", () => {
 });
 
 it("counts every gap, one with no written severity as Minor", () => {
-  render(<GapCounts items={collectGaps(entries)} />);
+  render(<GapCounts items={registerGapRows(readGaps(entries))} />); // G-16: was items={collectGaps(entries)}
   const strip = within(screen.getByLabelText("Gaps by severity"));
   for (const [severity, count] of [
     ["Critical", 1],
@@ -149,5 +150,8 @@ it("counts a gap written with a word no rule names as Minor, in the totals and t
   expect(
     screen.getByRole("button", { name: "Financial foundation, Minor: 1" }),
   ).toBeInTheDocument();
-  expect(screen.getByRole("list")).toHaveTextContent("Odd word gap");
+  // G-5: Evidence also lists the figures not drawn (a list of its own), so the list asked for is Highest gaps.
+  expect(
+    within(screen.getByRole("region", { name: "Gaps summary" })).getByRole("list"),
+  ).toHaveTextContent("Odd word gap");
 });

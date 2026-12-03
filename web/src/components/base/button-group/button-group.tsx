@@ -19,7 +19,7 @@ import { isReactComponent } from "@/utils/is-react-component";
 const styles = sortCx({
   common: {
     root: [
-      "group/button-group inline-flex h-max cursor-pointer items-center bg-primary font-semibold whitespace-nowrap text-secondary shadow-skeuomorphic ring-1 ring-primary outline-brand transition duration-100 ease-linear ring-inset",
+      "group/button-group relative inline-flex h-max cursor-pointer items-center bg-primary font-semibold whitespace-nowrap text-secondary outline-brand transition duration-100 ease-linear before:pointer-events-none before:absolute before:inset-0 before:rounded-[inherit] before:border before:border-border-control",
       // Hover and focus styles
       "hover:bg-primary_hover hover:text-secondary_hover focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-2",
       // Disabled styles
@@ -112,7 +112,7 @@ export const ButtonGroup = ({
     <ButtonGroupContext.Provider value={{ size }}>
       <AriaToggleButtonGroup
         selectionMode="single"
-        className={cx("relative z-0 inline-flex w-max -space-x-px rounded-lg shadow-xs", className)}
+        className={cx("relative z-0 inline-flex w-max -space-x-px rounded-lg", className)}
         {...otherProps}
       >
         {children}

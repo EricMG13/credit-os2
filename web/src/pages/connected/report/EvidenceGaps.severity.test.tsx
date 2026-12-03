@@ -61,7 +61,7 @@ it("parses inline severity prefixes when no structured severity was set", () => 
   const labels = Array.from(
     table.querySelectorAll("tbody tr"),
     (row) => row.firstElementChild?.textContent,
-  );
+  ).filter((label) => label !== "—"); // G-6: unfilled slots carry no severity
   expect(labels).toEqual(["Material", "Material", "Minor", "Minor", "Scope limit"]);
   expect(screen.getByText("Missing maturity schedule.")).toBeVisible();
   expect(screen.getByText("Standalone perimeter only.")).toBeVisible();
@@ -115,7 +115,7 @@ it("orders structured and inline severities deterministically and matches GapCou
     const rows = Array.from(
       screen.getByRole("table", { name: "Recorded gaps" }).querySelectorAll("tbody tr"),
       (row) => row.firstElementChild?.textContent,
-    );
+    ).filter((label) => label !== "—"); // G-6: unfilled slots carry no severity
     expect(headers).toEqual(["Module", "Critical", "Material", "Minor", "Scope limit"]);
     expect(rows).toEqual(["Material", "Material", "Material", "Minor", "Scope limit"]);
     view.unmount();

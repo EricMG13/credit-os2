@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { assetProblems, fontProblems, referencedAssets } from "./assets.mjs";
-import { classProblems, focusOutlineProblems } from "./classes.mjs";
+import { classProblems, focusOutlineProblems, NOT_CLASSES } from "./classes.mjs";
 import { checkKitInChrome } from "./kit-chrome.mjs";
 import { checkRoutes, defaultAddressProblems, libraryDeclaresHome } from "./route-visits.mjs";
 
@@ -102,10 +102,6 @@ function checkStyleUrls(folder) {
   for (const problem of problems) console.log(`  ${problem}`);
   return ok;
 }
-
-// Strings in the source that look like colour, shadow, radius or size classes but are not.
-// Each entry carries its reason. Empty today.
-const NOT_CLASSES = [];
 
 // A class with no rule in the built stylesheet draws nothing, because the default palette is off.
 function checkClasses(folder) {

@@ -2,7 +2,8 @@ import { displayNumber } from "@/utils/displayNumber";
 import { PublishedSource } from "../PublishedTrace";
 import { financialTable, slotSections } from "./foundation/financialSlots";
 import { tableUnder } from "./kit/tables";
-import { FigureTile, GapTile, LeadFrame } from "./kit/LeadFrame";
+import { CardFigureTile, CardGapTile } from "./parts";
+import { LeadFrame } from "./kit/LeadFrame";
 import {
   BAR,
   GapSlot,
@@ -245,22 +246,18 @@ function Axis({ axis, width }: { axis: NiceAxis; width: number }) {
       data-axis
       className="block"
     >
-      {kept.map((tick) => {
-        const at = axis.place(tick.value, PAD, width - PAD);
-        const half = textWidth(tick.label, SIZE.tick) / 2;
-        return (
-          <text
-            key={tick.label}
-            x={Math.min(Math.max(at, half), width - half)}
-            y="14"
-            textAnchor="middle"
-            fontSize={SIZE.tick}
-            className="fill-text-tertiary font-mono"
-          >
-            {tick.label}
-          </text>
-        );
-      })}
+      {kept.map((tick, i) => (
+        <text
+          key={tick.label}
+          x={axis.place(tick.value, PAD, width - PAD)}
+          y="14"
+          textAnchor={i === 0 ? "start" : i === kept.length - 1 ? "end" : "middle"}
+          fontSize={SIZE.tick}
+          className="fill-text-tertiary font-mono"
+        >
+          {tick.label}
+        </text>
+      ))}
     </svg>
   );
 }
@@ -361,7 +358,7 @@ function PeerTile({
       : []),
   ];
   return (
-    <FigureTile
+    <CardFigureTile
       props={props}
       span={span}
       label={name}
@@ -394,7 +391,7 @@ function PeerTile({
           />
         ))}
       </div>
-    </FigureTile>
+    </CardFigureTile>
   );
 }
 
@@ -404,9 +401,9 @@ function Content(props: LeadProps) {
   if (!read.tables.length)
     return (
       <>
-        <GapTile span={12} label="Peer range" kicker="Peer range">
+        <CardGapTile span={12} label="Peer range" kicker="Peer range">
           {read.gaps.join(" ")}
-        </GapTile>
+        </CardGapTile>
         <UnreadFigures lead={props} drawn={drawn} />
       </>
     );
@@ -414,14 +411,18 @@ function Content(props: LeadProps) {
   const aside = (
     <div className="flex min-w-0 flex-col gap-4 lg:col-span-4">
       {read.gaps.map((gap) => (
-        <GapTile key={gap} span={12} label="Peer range not drawn" kicker="Peer range">
+        <CardGapTile key={gap} span={12} label="Peer range not drawn" kicker="Peer range">
           {gap}
-        </GapTile>
+        </CardGapTile>
       ))}
       {!read.outliers && (
-        <GapTile span={12} label="Outliers and the peer table" kicker="Outliers and the peer table">
+        <CardGapTile
+          span={12}
+          label="Outliers and the peer table"
+          kicker="Outliers and the peer table"
+        >
           This page could not read the outliers or the peer table.
-        </GapTile>
+        </CardGapTile>
       )}
     </div>
   );
@@ -433,9 +434,13 @@ function Content(props: LeadProps) {
       {/* One chart drawn: the tiles that say what is not drawn stand beside it, not under a half-empty row. */}
       {!both && (read.gaps.length > 0 || !read.outliers) && aside}
       {both && !read.outliers && (
-        <GapTile span={12} label="Outliers and the peer table" kicker="Outliers and the peer table">
+        <CardGapTile
+          span={12}
+          label="Outliers and the peer table"
+          kicker="Outliers and the peer table"
+        >
           This page could not read the outliers or the peer table.
-        </GapTile>
+        </CardGapTile>
       )}
       <UnreadFigures lead={props} drawn={drawn} />
     </>
@@ -522,8 +527,8 @@ function peersSlot(lead: LeadProps) {
 }
 
 const peerSlots: readonly ModuleSlot[] = [
-  { id: "peer-range", title: "Peer range", label: "Peer range", read: rangeSlot },
-  { id: "peers", title: "Peers", label: "Peers", read: peersSlot },
+  { id: "peer-range", size: "chart", title: "Peer range", label: "Peer range", read: rangeSlot },
+  { id: "peers", size: "table", title: "Peers", label: "Peers", read: peersSlot },
 ];
 
 PeerBenchmarkLead.slots = peerSlots;

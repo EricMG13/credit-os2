@@ -1,30 +1,35 @@
-"""R15 market reply: answer keys are copied by hand from the brief, not derived from code."""
+"""R15 market reply: answer keys are copied by hand from the brief, not derived from code.
+
+G-21 and G-22 (S4 cut-over, T5b): the instruments now come from RV book rows, so the flat-file
+tests are re-keyed on a built RV workbook (`tests/rv_book_workbook.build_rv_book`) or removed
+where the flat file's field is gone (currency, Fitch, rating dates, `5.40%`). The pure-function
+tests (tenor, composite, bucket, `_mapped`) are untouched."""
 
 from __future__ import annotations
 
 import json
+from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
+from rv_book_workbook import Num, build_rv_book
 
-from deploy_workflow.market_file import MarketIssuer, read_market_file
+from deploy_workflow.market_file import MarketIssuer
 from react_frontend import coverage_market as cm
-from react_frontend.market import DEFAULT_BANDS, Snapshot
+from react_frontend.market import DEFAULT_BANDS, Desk, Options, Snapshot
 
-FIXTURE = Path(__file__).parent / "fixtures" / "coverage" / "m3-synthetic-market.csv"
 READ_AT = "2026-12-01T12:00:00+00:00"
+NOW = datetime(2026, 12, 1, 12, tzinfo=UTC)
+KESTREL = "Kestrel Ridge Finco Inc"  # telecoms lines 17 and 18 of the built RV book
 IDENTITIES = (
     MarketIssuer("northbridge", "Northbridge Synthetic Group"),
-    MarketIssuer("amc-ent", "AMC ENTERTAINMENT HOLDINGS, INC."),
-    MarketIssuer("aap", "ADVANCE AUTO PARTS INC", ticker="AAP"),
-    MarketIssuer("amcx", "AMC Global Media Inc.", ticker="AMCX"),
-    MarketIssuer("thor", "Thor Industries Inc", ticker="THO"),
+    MarketIssuer("kestrel", KESTREL),
     MarketIssuer("viasat", "VIASAT INC", ticker="VSAT"),
-    MarketIssuer("transdigm-a", "TransDigm Group Incorporated"),
-    MarketIssuer("transdigm-b", "TransDigm Group Incorporated"),
 )
+LINE_17, LINE_18 = 15, 16  # data-row indexes of telecoms lines 17 and 18
 RUN_START = {
     "northbridge": [
         {
@@ -38,68 +43,101 @@ RUN_START = {
 }
 
 
-@pytest.fixture(scope="module")
-def reply() -> dict:
-    snap = Snapshot(READ_AT, False, read_market_file(FIXTURE))
-    return cm.market_reply(snap, dict(DEFAULT_BANDS), IDENTITIES, RUN_START)
+def _built(tmp_path: Path, **edits: dict[tuple[int, str], Any]) -> tuple[Snapshot, Path]:
+    """G-21: the snapshot of a desk that read a built RV workbook (the flat fixture is gone)."""
+    folder = tmp_path / "books"
+    folder.mkdir(exist_ok=True)
+    book = build_rv_book(folder / "book.xlsx", edits=edits or None)
+    desk = Desk(tmp_path / "root", lambda: NOW)
+    desk.configure(Options(str(book), 60, True))
+    desk.refresh_due()
+    return desk.snapshot(), book
 
 
-def _by_name(reply: dict, text: str) -> dict:
-    (found,) = [i for i in reply["instruments"] if text in i["instrument"]]
+def _kestrel(tmp_path: Path, **edits: dict[tuple[int, str], Any]) -> dict[str, Any]:
+    snapshot, _ = _built(tmp_path, **edits)
+    return cm.market_reply(snapshot, dict(DEFAULT_BANDS), IDENTITIES[1:2], {})
+
+
+def _line(reply: dict[str, Any], line: int) -> dict[str, Any]:
+    (found,) = [item for item in reply["instruments"] if item["line"] == line]
     return found
 
 
-def test_seven_matched_instruments_and_none_unmatched(reply: dict) -> None:
-    assert len(reply["instruments"]) == 7
-    text = json.dumps(reply)
-    assert "unmatched" not in text.casefold()
-    assert "TransDigm" not in text and "M3UNLISTED" not in text
-    assert {i["issuer"] for i in reply["instruments"]}.isdisjoint({"transdigm-a", "transdigm-b"})
+def test_only_the_matched_borrowers_rows_are_sent_and_none_is_called_unmatched(
+    tmp_path: Path,
+) -> None:
+    # G-21, G-22: was seven matched flat rows of six issuers; the book's other 169 rows belong to
+    # no app issuer here and are not sent.
+    reply = _kestrel(tmp_path)
+    assert [item["line"] for item in reply["instruments"]] == [17, 18]
+    assert "unmatched" not in json.dumps(reply).casefold()
+    assert {item["issuer"] for item in reply["instruments"]} == {"kestrel"}
 
 
-@pytest.mark.parametrize("name", ["Northbridge", "AMC Entertainment", "Advance Auto loan"])
-def test_three_instruments_are_three_to_five_years_bucket_b(reply: dict, name: str) -> None:
-    item = _by_name(reply, name)
+@pytest.mark.parametrize(("row", "line"), [(LINE_17, 17), (LINE_18, 18)])
+def test_a_maturity_three_to_five_years_out_with_a_b_rating_is_bucket_b(
+    tmp_path: Path, row: int, line: int
+) -> None:
+    # G-21: was three flat rows by name; now an edited RV row (read 2026-12-01: 2030-06-30 is
+    # between 2029-12-01 and 2031-12-01, and "B2 / B" is the same notch twice, composite B).
+    reply = _kestrel(
+        tmp_path, telecoms={(row, "Maturity"): date(2030, 6, 30), (row, "Ratings"): "B2 / B"}
+    )
+    item = _line(reply, line)
     assert item["tenor"] == "3 to 5 years"
     assert item["compositeBucket"] == "B"
 
 
-def test_amc_global_composite_bb(reply: dict) -> None:
-    item = _by_name(reply, "AMC Global")
-    assert item["composite"] == "BB" and item["compositeBucket"] == "BB"
-    assert [a["rating"] for a in item["ratings"]] == ["Ba2", "BB-", "BB"]
-    assert item["ratings"][0]["date"] == "2026-11-30"
+def test_two_agencies_give_the_lower_notch_with_no_dates(tmp_path: Path) -> None:
+    # G-21: the book has two agencies, no Fitch and no rating dates (was three, with dates).
+    # Ba2 is the BB position and BB- is lower, so the composite is BB- and its bucket BB.
+    item = _line(_kestrel(tmp_path, telecoms={(LINE_17, "Ratings"): "Ba2 / BB-"}), 17)
+    assert item["composite"] == "BB-" and item["compositeBucket"] == "BB"
+    assert item["ratings"] == [
+        {"agency": "Moody's", "rating": "Ba2", "date": None},
+        {"agency": "S&P", "rating": "BB-", "date": None},
+    ]
 
 
-def test_thor_caa1_is_ccc_plus(reply: dict) -> None:
-    assert _by_name(reply, "Thor")["composite"] == "CCC+"
+def test_caa1_with_nr_is_ccc_plus(tmp_path: Path) -> None:
+    item = _line(_kestrel(tmp_path, telecoms={(LINE_17, "Ratings"): "Caa1 / NR"}), 17)
+    assert item["composite"] == "CCC+"
+    assert item["unmapped"] == [{"agency": "S&P", "rating": "NR", "reason": "not on the scale"}]
 
 
-def test_viasat_zero_is_text_and_empty_spread_missing(reply: dict) -> None:
-    item = _by_name(reply, "Viasat")
+def test_a_zero_is_text_and_spread_and_price_are_always_missing(tmp_path: Path) -> None:
+    # G-21: the book has no Spread or Price cell the reply may use (B-O4), so both are missing.
+    reply = _kestrel(tmp_path, telecoms={(LINE_17, "Mid 3Y DM"): 0, (LINE_17, "Ratings"): None})
+    item = _line(reply, 17)
     assert item["dm"] == {"text": "0", "unit": "bps"}
     assert item["spread"] == {"missing": True, "unit": "bps"}
+    assert item["price"] == {"missing": True}
     assert item["composite"] == "NR"
 
 
-def test_eur_row_keeps_currency(reply: dict) -> None:
-    assert _by_name(reply, "EUR")["currency"] == "EUR"
+def test_the_book_has_no_currency(tmp_path: Path) -> None:
+    # G-21: was a EUR row keeping its currency; the RV book carries none, so it is null always.
+    # C-S4-T5b-3: null, never "".
+    reply = _kestrel(tmp_path)
+    assert [item["currency"] for item in reply["instruments"]] == [None, None]
 
 
-def test_yield_as_written_with_unit(reply: dict) -> None:
-    item = _by_name(reply, "Northbridge")
-    assert item["yield"] == {"text": "5.40%", "unit": "%"}
-    assert item["dm"] == {"text": "140", "unit": "bps"}
+def test_yield_and_dm_are_sent_exact_with_their_units(tmp_path: Path) -> None:
+    # G-21: was "5.40%" as written; a book number is sent as its exact plain decimal.
+    item = _line(_kestrel(tmp_path, telecoms={(LINE_17, "Mid YTM"): Num("5.40")}), 17)
+    assert item["yield"] == {"text": "5.40", "unit": "%"}
+    assert item["dm"] == {"text": "252", "unit": "bps"}
 
 
-def test_issuer_rating_market_northbridge_is_b(reply: dict) -> None:
-    rating = reply["issuers"]["northbridge"]
-    assert (rating["composite"], rating["bucket"], rating["source"]) == ("B", "B", "market")
-    assert rating["instrument"] == "Synthetic Northbridge loan 2030"
+def test_issuer_rating_market_comes_from_the_senior_instrument(tmp_path: Path) -> None:
+    rating = _kestrel(tmp_path)["issuers"]["kestrel"]
+    assert (rating["composite"], rating["bucket"], rating["source"]) == ("BB-", "BB", "market")
+    assert rating["instrument"] == "FLSO"  # both 1L; the larger size (4730) is line 18
 
 
 def test_issuer_rating_run_start_fallback() -> None:
-    snap = Snapshot(READ_AT, False, ())
+    snap = Snapshot(READ_AT, False)  # G-21: no `rows` argument any more
     out = cm.market_reply(snap, {}, IDENTITIES, RUN_START)
     rating = out["issuers"]["northbridge"]
     assert (rating["composite"], rating["bucket"]) == ("B+", "B")
@@ -109,41 +147,68 @@ def test_issuer_rating_run_start_fallback() -> None:
     assert out["issuers"]["viasat"]["source"] is None
 
 
-def test_most_senior_instrument_wins(reply: dict) -> None:
-    # Thor has only a 2L; Viasat only unsecured with no rating: ViaSat has no rated instrument.
-    assert reply["issuers"]["thor"]["composite"] == "CCC+"
-    assert reply["issuers"]["viasat"]["composite"] == "NR"
-
-
-def test_unmapped_symbol_is_left_out_with_reason() -> None:
-    from deploy_workflow.market_file import MarketRow
-
-    row = MarketRow(
-        2,
-        {
-            "issuer": "Northbridge Synthetic Group",
-            "instrument": "x",
-            "moodys": "WR",
-            "moodys_date": "",
-            "sp": "B",
-            "sp_date": "2026-01-01",
-        },
+def test_most_senior_instrument_wins(tmp_path: Path) -> None:
+    # G-21: line 18 becomes a better-rated 2L; the 1L (line 17, instrument "B") is still senior.
+    reply = _kestrel(
+        tmp_path,
+        telecoms={(LINE_18, "Ranking"): "2L Gtd Sr. Secd", (LINE_18, "Ratings"): "A2 / A"},
     )
-    out = cm.market_reply(Snapshot(READ_AT, False, (row,)), {}, IDENTITIES, {})
-    item = out["instruments"][0]
+    assert reply["issuers"]["kestrel"]["composite"] == "BB-"
+    assert reply["issuers"]["kestrel"]["instrument"] == "B"
+
+
+def test_a_hash_led_half_that_is_not_an_error_token_is_unmapped_not_dropped(tmp_path: Path) -> None:
+    # P-9: only `rv_book.is_error` decides what an error token is; "#Foo" is not one, so Moody's
+    # keeps it as written and it is "not on the scale", while S&P's "B" is mapped.
+    reply = _kestrel(tmp_path, telecoms={(LINE_17, "Ratings"): "#Foo / B"})
+    item = _line(reply, 17)
+    assert item["composite"] == "B"
+    assert item["unmapped"] == [
+        {"agency": "Moody's", "rating": "#Foo", "reason": "not on the scale"}
+    ]
+    assert [a["agency"] for a in item["ratings"]] == ["Moody's", "S&P"]
+
+
+def test_a_real_error_token_half_is_still_left_out(tmp_path: Path) -> None:
+    reply = _kestrel(tmp_path, telecoms={(LINE_17, "Ratings"): "#N/A N/A / B"})
+    item = _line(reply, 17)
+    assert item.get("unmapped", []) == []
+    assert [a["agency"] for a in item["ratings"]] == ["S&P"]
+
+
+def test_rows_reached_by_two_app_issuers_sharing_a_name_send_no_instruments(
+    tmp_path: Path,
+) -> None:
+    # G-22: two app issuers with the borrower's name reach the same rows; neither owns them, so
+    # the reply sends no instrument for either (the reply-level half of the sharing rule).
+    snapshot, _ = _built(tmp_path)
+    twins = (MarketIssuer("kestrel-a", KESTREL), MarketIssuer("kestrel-b", KESTREL))
+    reply = cm.market_reply(snapshot, dict(DEFAULT_BANDS), twins, {})
+    assert reply["instruments"] == []
+    assert reply["matched"] == []
+
+
+def test_unmapped_symbol_is_left_out_with_reason(tmp_path: Path) -> None:
+    # G-21: was a flat row; now an RV row with a withdrawn Moody's rating and no maturity.
+    reply = _kestrel(
+        tmp_path, telecoms={(LINE_17, "Ratings"): "WR / B", (LINE_17, "Maturity"): None}
+    )
+    item = _line(reply, 17)
     assert item["composite"] == "B"
     assert item["unmapped"] == [{"agency": "Moody's", "rating": "WR", "reason": "not on the scale"}]
     assert item["maturity"]["reason"] == "maturity not stated"
     assert item["tenor"] is None
 
 
-def test_bands_sent_and_no_path_in_reply(reply: dict) -> None:
+def test_bands_sent_and_no_path_in_reply(tmp_path: Path) -> None:
+    snapshot, book = _built(tmp_path)
+    reply = cm.market_reply(snapshot, dict(DEFAULT_BANDS), IDENTITIES, RUN_START)
     assert reply["bands"]["leverage"] == [5.5, 7.0]
     assert reply["readAt"] == READ_AT and reply["stale"] is False
     text = json.dumps(reply)
-    assert str(FIXTURE) not in text
-    assert str(FIXTURE.parent) not in text
-    assert "m3-synthetic" not in text
+    assert str(book) not in text
+    assert str(book.parent) not in text
+    assert "book.xlsx" not in text
 
 
 @pytest.mark.parametrize(
@@ -240,57 +305,50 @@ def test_bucket_edges(symbol: str, want: str) -> None:
     assert cm.bucket(symbol) == want  # R15-23 hand keys
 
 
-def _one(row: dict[str, str]) -> dict:
-    from deploy_workflow.market_file import MarketRow
-
-    base = {"issuer": "Northbridge Synthetic Group", "instrument": "x", "size": "100"}
-    snap = Snapshot(READ_AT, False, (MarketRow(2, {**base, **row}),))
-    return cm.market_reply(snap, {}, IDENTITIES, {})
-
-
 @pytest.mark.parametrize(
     ("text", "tenor", "reason"),
     [
         ("30/06/2030", "3 to 5 years", None),
         ("06/30/2030", "3 to 5 years", None),
         ("05/03/2030", None, "maturity not read"),
-        ("", None, "maturity not stated"),
+        (None, None, "maturity not stated"),
         ("perpetual", None, "maturity not read"),
     ],
 )
-def test_written_maturity_formats(text: str, tenor: str | None, reason: str | None) -> None:
-    item = _one({"maturity": text})["instruments"][0]  # read 2026-12-01
+def test_written_maturity_formats(
+    tmp_path: Path, text: str | None, tenor: str | None, reason: str | None
+) -> None:
+    # G-21: the text is a Maturity cell of a built workbook (None: a blank cell); read 2026-12-01.
+    item = _line(_kestrel(tmp_path, telecoms={(LINE_17, "Maturity"): text}), 17)
     assert item["tenor"] == tenor
     assert item["maturity"].get("reason") == reason
 
 
-def test_seniority_words_rank_and_the_written_text_stays() -> None:
-    from deploy_workflow.market_file import MarketRow
-
-    def rated(line: int, words: str, size: str, rating: str) -> MarketRow:
-        return MarketRow(
-            line,
-            {
-                "issuer": "Northbridge Synthetic Group",
-                "instrument": words,
-                "seniority": words,
-                "size": size,
-                "sp": rating,
-            },
-        )
-
-    rows = (
-        rated(2, "Sr Unsecured", "800", "CCC+"),
-        rated(3, "First Lien", "300", "B"),
+def test_seniority_words_rank_and_the_written_text_stays(tmp_path: Path) -> None:
+    # G-21: two RV rows of one borrower; the 1L is senior although the unsecured one is larger.
+    reply = _kestrel(
+        tmp_path,
+        telecoms={
+            (LINE_17, "Ranking"): "Sr Unsecured",
+            (LINE_17, "Size ($Mn)"): 800,
+            (LINE_17, "Loan Type"): "TL-U",
+            (LINE_17, "Ratings"): "Caa1 / CCC+",
+            (LINE_18, "Ranking"): "First Lien",
+            (LINE_18, "Size ($Mn)"): 300,
+            (LINE_18, "Loan Type"): "TL-1",
+            (LINE_18, "Ratings"): "B2 / B",
+        },
     )
-    out = cm.market_reply(Snapshot(READ_AT, False, rows), {}, IDENTITIES, {})
-    assert out["issuers"]["northbridge"]["instrument"] == "First Lien"
-    assert [i["seniority"] for i in out["instruments"]] == ["Sr Unsecured", "First Lien"]
+    assert reply["issuers"]["kestrel"]["instrument"] == "TL-1"
+    assert [i["seniority"] for i in reply["instruments"]] == ["Sr Unsecured", "First Lien"]
     for words, rank in [
         ("1st lien", 0),
         ("2ND LIEN", 1),
         ("Senior Secured", 2),
         ("sr unsecured", 3),
+        ("1L Gtd Sr. Secd", 0),  # B-O2: the leading lien token decides the rank
+        ("2L Gtd Sr. Secd", 1),
+        ("1L SuperP Sr. Secd", 0),
     ]:
         assert cm.seniority_rank(words) == rank
     assert cm.seniority_rank("Subordinated") == cm.seniority_rank("") == 4
@@ -308,3 +366,17 @@ def test_watch_marker_is_read_off_the_symbol() -> None:
         assert got == "NR" and left[0]["reason"] == "not on the scale"
     assert cm._mapped([("S&P", "B *", None)])[1] == []
     assert cm._mapped([("S&P", "B *+", None)])[2] == "B"
+
+
+class _Raw(Num):
+    """A number cell written with exactly this lexeme, exponent included (`Num` takes none)."""
+
+    @property
+    def value(self) -> int | float:
+        return 0
+
+
+def test_a_lexeme_kept_as_text_is_not_sent_as_a_figure(tmp_path: Path) -> None:
+    item = _line(_kestrel(tmp_path, telecoms={(LINE_17, "Mid 3Y DM"): _Raw("10e999")}), 17)
+    assert item["dm"] == {"missing": True, "unit": "bps"}
+    assert item["rv"]["Mid 3Y DM"] == {"text": "10e999", "kind": "text"}

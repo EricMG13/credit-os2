@@ -45,7 +45,8 @@ export function commonest(keys: readonly string[]): string | undefined {
   const counts = new Map<string, number>();
   for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1);
   let best: string | undefined;
-  for (const [key, count] of counts) if (best === undefined || count > (counts.get(best) ?? 0)) best = key;
+  for (const [key, count] of counts)
+    if (best === undefined || count > (counts.get(best) ?? 0)) best = key;
   return best;
 }
 
@@ -99,7 +100,10 @@ export function cohort(
   const label = data.fields.find((item) => item.id === field)?.label ?? field;
   const headingOf = (fact: Fact): string => fact.heading ?? label;
   const excluded = pick.excluded ?? new Set<string>();
-  const reads = issuers.map((issuer) => ({ issuer, read: readIssuer(data, issuer, field, period) }));
+  const reads = issuers.map((issuer) => ({
+    issuer,
+    read: readIssuer(data, issuer, field, period),
+  }));
 
   const pairs: [string, string][] = [];
   for (const { read } of reads) {
@@ -214,5 +218,10 @@ export function groupStats(entries: readonly GroupEntry[], pick: Pick = {}): Gro
       else members.push({ issuer, value });
     }
   }
-  return { members, out, left: out.map((o) => o.issuer), stats: stats(members.map((m) => m.value)) };
+  return {
+    members,
+    out,
+    left: out.map((o) => o.issuer),
+    stats: stats(members.map((m) => m.value)),
+  };
 }

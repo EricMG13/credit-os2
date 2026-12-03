@@ -1,8 +1,9 @@
 // Synthetic unblocked CP-3D handoff. The retained TDG fixture is blocked and has its own tests.
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { entry, section, table } from "../overview/rows.fixture";
 import { marketPage } from "./market.fixture";
+import { regionNamed } from "../regionQueries";
 
 it.each(["Evaluated price (per SEC filing)", "Evaluated price per 10-K"])(
   "retains the evaluated price and no-trade qualification when the source class is %s",
@@ -75,7 +76,7 @@ it.each(["Evaluated price (per SEC filing)", "Evaluated price per 10-K"])(
     );
 
     render(marketPage(output));
-    const tile = within(screen.getByRole("region", { name: title }));
+    const tile = within(regionNamed(title)); // G-6
     const figure = tile.getByRole("img");
     expect(figure.querySelectorAll("[data-point]")).toHaveLength(3);
     expect(figure).toHaveAccessibleName(

@@ -107,8 +107,15 @@ describe("ModelLead", () => {
     const neighbour = num(container.querySelector('[data-point="Base case FY2025E"]'), "data-cy");
     expect(num(mark, "y") + num(mark, "height") / 2).toBeCloseTo(neighbour, 6);
     expect(container.querySelector('[data-point="Base case FY2026E"]')).toBeNull();
+    // G-8: the case's reason is read in the source pane, not drawn under the chart.
     expect(
-      screen.getByText("Base case, FY2026E: the inputs do not state this period."),
+      screen.queryByText("Base case, FY2026E: the inputs do not state this period."),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Sources/ }));
+    expect(
+      within(screen.getByRole("dialog")).getByText(
+        "Base case, FY2026E: the inputs do not state this period.",
+      ),
     ).toBeVisible();
   });
 
@@ -186,8 +193,19 @@ describe("ModelLead", () => {
 
   it("shows the model's first limit sentences beneath, one trace control and a table view", () => {
     render(<ModelLead {...props([TWO])} />);
-    expect(screen.getByText("Arithmetic over stated inputs; not analytical review.")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Source for the forward path" })).toBeVisible();
+    // G-8: the limit sentences are read in the source pane, not under the chart.
+    expect(screen.queryByText("Arithmetic over stated inputs; not analytical review.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Sources/ }));
+    expect(
+      within(screen.getByRole("dialog")).getByText(
+        "Arithmetic over stated inputs; not analytical review.",
+      ),
+    ).toBeVisible();
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getAllByRole("button", {
+        name: "Close",
+      })[0] as HTMLElement,
+    );
     fireEvent.click(screen.getByRole("button", { name: /Table view/ }));
     expect(
       within(screen.getByRole("region", { name: "Forward net leverage" })).getByRole("table"),
@@ -383,8 +401,12 @@ describe("ModelLead", () => {
         "..",
       );
     expect(document.body.textContent).not.toContain("..");
+    // G-8: the reason is read in the source pane.
+    fireEvent.click(screen.getByRole("button", { name: /^Sources/ }));
+    expect(screen.getByRole("dialog").textContent).not.toContain("..");
+    const pane = within(screen.getByRole("dialog"));
     expect(
-      screen.getByText(/Base case, FY2026E: the inputs do not state this period\./),
+      pane.getByText(/Base case, FY2026E: the inputs do not state this period\./),
     ).toBeVisible();
   });
 });

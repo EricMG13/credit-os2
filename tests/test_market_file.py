@@ -1,191 +1,92 @@
+"""The market file module after the cut-over: the RV book's path rules and read-only open.
+
+G-21 (the RV book replaces the flat file) removed the flat reader, so each flat-file intent that
+this file pinned is now pinned where the RV book reads it:
+- exact notation, blank against zero, the single identity column, an incomplete or repeated
+  column layout and cached workbook cells: `tests/test_rv_book.py` (a repeated header reads as
+  repeated, `test_a_repeated_header_reads_repeated_and_no_rows`; a read leaves the file's bytes and
+  times unchanged, `test_a_read_leaves_the_files_bytes_and_times_unchanged`) and the answer key
+  `tests/test_rv_book_answer_key.py`;
+- CIK, ticker and name precedence (`match_market_rows`, removed, G-22): the RV matching, pinned by
+  `tests/test_rv_matching_answer_key.py` (Borrower Name, Company and alias; no CIK or ticker).
+What stays here is the path and the open."""
+
 from __future__ import annotations
 
-import csv
-import io
-from datetime import date
+import os
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from openpyxl import Workbook
+from rv_book_workbook import build_rv_book
 
-from deploy_workflow.market_file import (
-    MarketFileError,
-    MarketIssuer,
-    MarketRow,
-    match_market_rows,
-    read_market_file,
-    validate_path,
-)
+from deploy_workflow.market_file import MarketFileError, validate_path, validate_rv_book_path
+from deploy_workflow.rv_book import read_rv_book
 
-HEADERS = [
-    "Issuer name",
-    "Ticker",
-    "CIK",
-    "Instrument",
-    "Seniority",
-    "Currency",
-    "Maturity",
-    "Size",
-    "Price",
-    "Yield",
-    "DM",
-    "Spread",
-    "Moody’s rating",
-    "S&P",
-    "Fitch",
-    "Moody’s rating date",
-    "S&P date",
-    "Fitch date",
-]
-ROW = [
-    "Example Industrial, Inc.",
-    "EXM",
-    "0000012345",
-    "Term loan B",
-    "1L",
-    "USD",
-    "2029-12-01",
-    "35.00",
-    "100.2500",
-    "7.65%",
-    "0",
-    "",
-    "Ba2",
-    "BB-",
-    "",
-    "2026-03-20",
-    "2026-01-15",
-    "",
-]
+READ_AT = datetime(2026, 12, 1, 10, tzinfo=UTC)
+XLSX_ONLY = "Use an XLSX workbook as the RV book."
 
 
-def _csv(path: Path, header: list[str], *rows: list[str]) -> Path:
-    target = path.resolve()
-    out = io.StringIO(newline="")
-    csv.writer(out).writerows([header, *rows])
-    target.write_bytes(out.getvalue().encode("utf-8-sig"))
-    return target
-
-
-def test_csv_preserves_exact_notation_and_distinguishes_blank_from_zero(tmp_path: Path) -> None:
-    path = _csv(tmp_path / "desk.CSV", HEADERS, [], ROW)
-    (row,) = read_market_file(path)
-    assert row.line == 3
-    assert row.values == {
-        "issuer": "Example Industrial, Inc.",
-        "ticker": "EXM",
-        "cik": "0000012345",
-        "instrument": "Term loan B",
-        "seniority": "1L",
-        "currency": "USD",
-        "maturity": "2029-12-01",
-        "size": "35.00",
-        "price": "100.2500",
-        "yield": "7.65%",
-        "dm": "0",
-        "spread": "",
-        "moodys": "Ba2",
-        "sp": "BB-",
-        "fitch": "",
-        "moodys_date": "2026-03-20",
-        "sp_date": "2026-01-15",
-        "fitch_date": "",
-    }
-
-
-def test_single_identity_column_and_empty_table_are_supported(tmp_path: Path) -> None:
-    path = _csv(tmp_path / "empty.csv", [label for label in HEADERS if label != "Ticker"])
-    assert read_market_file(path) == ()
-
-
-@pytest.mark.parametrize(
-    ("header", "message"),
-    [
-        ([label for label in HEADERS if label not in {"Ticker", "CIK"}], "Ticker or CIK"),
-        ([label for label in HEADERS if label != "Fitch date"], "Fitch date"),
-        ([*HEADERS, "Moody's"], "Repeated market column"),
-    ],
-)
-def test_rejects_an_incomplete_or_ambiguous_column_layout(
-    tmp_path: Path, header: list[str], message: str
+def test_a_damaged_workbook_is_refused_instead_of_publishing_a_partial_read(
+    tmp_path: Path,
 ) -> None:
-    path = _csv(tmp_path / "incomplete.csv", header, ROW)
-    with pytest.raises(MarketFileError, match=message):
-        read_market_file(path)
+    # G-21: was a damaged CSV through read_market_file; now a damaged .xlsx through read_rv_book.
+    path = build_rv_book((tmp_path / "book.xlsx").resolve())
+    path.write_bytes(path.read_bytes()[:200])
+    with pytest.raises(MarketFileError) as refused:
+        read_rv_book(path, read_at=READ_AT)
+    assert str(refused.value) == "RV book could not be parsed."
 
 
-def test_rejects_a_damaged_file_instead_of_publishing_a_partial_read(tmp_path: Path) -> None:
-    path = _csv(tmp_path / "desk.csv", HEADERS, ROW)
-    path.write_bytes(path.read_bytes() + b'"unterminated\n')
-    with pytest.raises(MarketFileError, match="could not be parsed"):
-        read_market_file(path)
-
-
-def test_path_must_be_absolute_regular_and_have_no_link_components(tmp_path: Path) -> None:
+def test_path_must_be_absolute_regular_xlsx_and_have_no_link_components(tmp_path: Path) -> None:
+    # G-21: the names are .xlsx and links are refused through read_rv_book (was read_market_file).
     direct = tmp_path.resolve()
-    written = _csv(direct / "desk.csv", HEADERS, ROW)
-    linked = direct / "linked.csv"
+    written = build_rv_book(direct / "book.xlsx")
+    linked = direct / "linked.xlsx"
     linked.symlink_to(written)
     elsewhere = direct / "another-directory"
     elsewhere.symlink_to(direct, target_is_directory=True)
-    directory = direct / "folder.csv"
+    directory = direct / "folder.xlsx"
     directory.mkdir()
     with pytest.raises(MarketFileError, match="absolute"):
-        validate_path("desk.csv")
+        validate_path("book.xlsx")
     with pytest.raises(MarketFileError, match="regular file"):
         validate_path(directory)
-    for invalid in (linked, elsewhere / "desk.csv"):
+    for invalid in (linked, elsewhere / "book.xlsx"):
         with pytest.raises(MarketFileError, match="cannot use links"):
-            read_market_file(invalid)
+            read_rv_book(invalid, read_at=READ_AT)
+    assert validate_path(written) == written
 
 
-def test_workbook_reads_cached_cells_and_formats_native_dates_and_percentages(
-    tmp_path: Path,
+def test_a_hard_linked_workbook_is_refused_at_the_open_as_well_as_the_path(tmp_path: Path) -> None:
+    # G-21: P-1 and A-R1b L2: the post-open check also refuses a second hard link.
+    real = build_rv_book(tmp_path.resolve() / "book.xlsx")
+    os.link(real, tmp_path.resolve() / "twin.xlsx")
+    with pytest.raises(MarketFileError) as refused:
+        read_rv_book(real, read_at=READ_AT)
+    assert str(refused.value) == "Market file paths cannot use links."
+
+
+@pytest.mark.parametrize("name", ["desk.csv", "DESK.CSV", "desk.txt"])
+def test_an_existing_csv_or_other_file_is_refused_by_validate_path(
+    tmp_path: Path, name: str
 ) -> None:
-    path = (tmp_path / "desk.xlsx").resolve()
-    book = Workbook()
-    cover = book.active
-    assert cover is not None
-    cover["A1"] = "Desk snapshot"
-    sheet = book.create_sheet("Instruments")
-    sheet.append(HEADERS)
-    sheet.append(ROW)
-    sheet["G2"] = date(2029, 12, 1)
-    sheet["J2"] = 0.0765
-    sheet["J2"].number_format = "0.00%"
-    sheet["L2"] = "=1+1"
-    book.save(path)
-    before = path.read_bytes()
-
-    (row,) = read_market_file(path)
-
-    assert row.line == 2
-    assert row.values["maturity"] == "2029-12-01"
-    assert row.values["yield"] == "7.65%"
-    assert row.values["spread"] == ""
-    assert path.read_bytes() == before
+    # G-21: validate_path's .csv branch is gone; only an .xlsx workbook is a market file.
+    flat = tmp_path.resolve() / name
+    flat.write_text("Instrument\r\nTerm loan B\r\n", encoding="utf-8")
+    for check in (validate_path, validate_rv_book_path):
+        with pytest.raises(MarketFileError) as refused:
+            check(flat)
+        assert str(refused.value) == XLSX_ONLY
 
 
-def test_exact_issuer_matching_uses_precedence_and_rejects_ambiguity() -> None:
-    issuers = [
-        MarketIssuer("alpha", "Exact Alpha", "0000012345", "ALP", ("Alias Alpha",)),
-        MarketIssuer("beta", "Exact Beta", "0000098765", "DUP", ("Shared Company",)),
-        MarketIssuer("gamma", "Exact Gamma", "", "DUP", ("Shared Company",)),
-    ]
-    keys = [
-        ("Exact Beta", "DUP", "12345"),
-        ("Exact Beta", "ALP", "99999"),
-        ("alias alpha", "", ""),
-        ("Exact Alpha Ltd.", "", ""),
-        ("Exact Alpha", "DUP", ""),
-        ("Shared Company", "", ""),
-    ]
-    rows = [
-        MarketRow(i, {"issuer": name, "ticker": ticker, "cik": cik})
-        for i, (name, ticker, cik) in enumerate(keys, 2)
-    ]
+def test_one_xlsx_rule_serves_both_validators_and_checks_the_suffix_first(tmp_path: Path) -> None:
+    # P-9 (one rule, one owner): a suffix that only casefolds to "xlsx" (a long s) is refused by
+    # both validators with the same text, before any file is looked at (P-1's order).
+    from deploy_workflow.market_file import MarketFileError, validate_path, validate_rv_book_path
 
-    matched = match_market_rows(rows, issuers)
-
-    assert [item.issuer for item in matched] == ["alpha", "alpha", "alpha", None, None, None]
-    assert [item.row for item in matched] == rows
+    odd = tmp_path / "missing" / "book.xlſx"
+    for check in (validate_path, validate_rv_book_path):
+        with pytest.raises(MarketFileError) as refused:
+            check(odd)
+        assert str(refused.value) == "Use an XLSX workbook as the RV book."

@@ -107,3 +107,28 @@ test("a browser that hangs fails the check after the timeout, with the reason", 
   assert.equal(out.status, 1);
   assert.match(`${out.stdout}${out.stderr}`, /did not finish within 500 ms/);
 });
+
+test("drive-synthetic-run: resolves Playwright from web/ and reaches launchBrowser (no browser, or a closed origin)", () => {
+  const drive = path.join(
+    scripts,
+    "..",
+    "..",
+    "docs",
+    "design",
+    "preview",
+    "drive-synthetic-run.cjs",
+  );
+  const env = {
+    ...process.env,
+    CHROME_PATH: path.join(emptyPath, "no-browser"),
+    PATH: emptyPath,
+    PREVIEW_ORIGIN: "http://127.0.0.1:9",
+  };
+  delete env["NODE_PATH"];
+  delete env["CHROMIUM_PATH"];
+  const out = spawnSync(process.execPath, [drive], { env, encoding: "utf8" });
+  const text = `${out.stdout}${out.stderr}`;
+  assert.equal(out.status, 1);
+  assert.doesNotMatch(text, /Cannot find module/);
+  assert.match(text, /no browser could be launched|ERR_CONNECTION_REFUSED|ERR_UNSAFE_PORT/);
+});

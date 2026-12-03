@@ -36,7 +36,7 @@ const SWATCH = {
   secondaryOpen: "border-[1.5px] border-dashed border-chart-2 bg-surface-card",
   prior: "bg-chart-3",
   signal: "bg-warning-mark",
-  gap: "gap-hatch border border-dashed border-border-gap",
+  gap: "rounded-full bg-pastel-red-ink",
   /** After the axis break on the maturity wall: the amber, hatched by the caller's `style`. */
   amountUndated: "border border-scale-amount-edge bg-scale-amount-2",
 } as const;
@@ -53,10 +53,15 @@ export function Key({
   children: ReactNode;
 }) {
   return (
-    <span className="flex items-center gap-1.5 text-caption font-normal text-text-secondary">
+    <span className="flex items-center gap-1.5 text-caption font-normal text-text-small-strong">
       <span
         aria-hidden="true"
-        className={cx("size-2.5 flex-none rounded-[2px]", SWATCH[tone])}
+        data-bullet={tone === "gap" ? "" : undefined}
+        className={cx(
+          "flex-none",
+          tone === "gap" ? "size-2" : "size-2.5 rounded-[2px]",
+          SWATCH[tone],
+        )}
         style={style}
       />
       {children}
@@ -76,7 +81,7 @@ const AMOUNT_SWATCH = [
 /** The legend of an amount drawn in the amber scale: the steps and the words that read them. */
 export function AmountKey() {
   return (
-    <span className="flex items-center gap-1.5 text-caption font-normal text-text-secondary">
+    <span className="flex items-center gap-1.5 text-caption font-normal text-text-small-strong">
       <span aria-hidden="true" className="flex flex-none">
         {AMOUNT_SWATCH.map((fill) => (
           <span
@@ -86,7 +91,7 @@ export function AmountKey() {
           />
         ))}
       </span>
-      Amount due: darker is larger
+      Amount due: stronger colour is larger
     </span>
   );
 }
@@ -105,7 +110,7 @@ export function FigureNotes({
 }) {
   if (!notes.length) return null;
   return (
-    <ul className="flex flex-col gap-1.5 border-t border-border-hairline pt-3 text-caption font-normal text-text-secondary">
+    <ul className="flex flex-col gap-1.5 border-t border-border-hairline pt-3 text-caption font-normal text-text-small-strong">
       {notes.map((note) => (
         <li key={note} className="wrap-anywhere">
           <Reason text={note} href={href?.()} />

@@ -318,7 +318,8 @@ export type CatalogueRun = {
   ticker?: string | null;
   title: string;
   date: string;
-  sector: string;
+  /** A reply may omit it: none stated. */
+  sector?: string;
   period: string;
   metrics: Record<string, Metric>;
   /** The ratings the analyst entered at run start; absent means none. */

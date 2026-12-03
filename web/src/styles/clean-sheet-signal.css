@@ -120,7 +120,7 @@
   padding-inline-start: 8px;
   border-inline-start: 2px solid var(--cs-accent-edge);
   font-size: 12px;
-  color: var(--cs-ink-secondary);
+  color: var(--color-text-small-strong);
 }
 @media (min-width: 1024px) {
   .cs-sig-card {

@@ -327,7 +327,9 @@ describe("PeerBenchmarkLead", () => {
 
   it("gives every figure one trace control and a table view, and no source reference", () => {
     render(<PeerBenchmarkLead {...leadProps(peers(PERCENT, MULTIPLES))} />);
-    expect(screen.getAllByRole("link", { name: /Source for peer range/ })).toHaveLength(2);
+    // G-8: the percent tile's note sits in its source pane, so its one control is a "Sources" button.
+    expect(screen.getAllByRole("button", { name: /^Sources/ })).toHaveLength(1);
+    expect(screen.getAllByRole("link", { name: /Source for peer range/ })).toHaveLength(1);
     const buttons = screen.getAllByRole("button", { name: /Table view/ });
     expect(buttons).toHaveLength(2);
     for (const button of buttons) fireEvent.click(button);
@@ -487,6 +489,20 @@ describe("PeerBenchmarkLead", () => {
     for (const [i, a] of boxes.entries())
       for (const b of boxes.slice(i + 1))
         if (a.lane === b.lane) expect(a.to <= b.from || b.to <= a.from).toBe(true);
+  });
+
+  it("anchors the first axis tick at its start, the last at its end and the rest at their middle", () => {
+    measuredAs(390);
+    const { container } = render(<PeerBenchmarkLead {...leadProps(peers(PERCENT, MULTIPLES))} />);
+    const axes = [...container.querySelectorAll("svg[data-axis]")];
+    expect(axes.length).toBeGreaterThan(0);
+    for (const axis of axes) {
+      const anchors = [...axis.querySelectorAll("text")].map((t) => t.getAttribute("text-anchor"));
+      expect(anchors.length).toBeGreaterThanOrEqual(2);
+      expect(anchors[0]).toBe("start");
+      expect(anchors.at(-1)).toBe("end");
+      for (const middle of anchors.slice(1, -1)) expect(middle).toBe("middle");
+    }
   });
 
   it("lists a further Chart data section as stated, and the range tables it could not draw", () => {

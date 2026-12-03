@@ -1,8 +1,10 @@
-import { CreditGaugeStrip } from "@/components/metric/CreditGaugeStrip";
+import { Tooltip, TooltipTrigger } from "@/components/base/tooltip/tooltip";
+import { MetricTile, temperatureName } from "@/components/kit/MetricTile";
+import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import { LocalTrace } from "@/pages/library/parts/TraceDrawer";
 import { localTrace, type TraceNotes } from "@/pages/library/parts/TraceParts";
 import { basisTag } from "@/utils/basisTag";
-import { creditTemperature } from "@/utils/creditColour";
+import { temperatureMark } from "@/utils/creditColour";
 import { periodLabel } from "@/utils/periodLabel";
 import { evidencePath, type OutputEntry } from "../../publishedReport";
 import { PublishedSource } from "../PublishedTrace";
@@ -11,13 +13,6 @@ import type { RowProps } from "./read";
 import { Tile } from "./Tile";
 
 type Reading = ReturnType<typeof overviewCreditReading>;
-
-function caption(reading: Reading) {
-  if (!reading.latest) return null;
-  return [periodLabel(reading.latest.period), basisTag(reading.latest.basis)]
-    .filter(Boolean)
-    .join(" · ");
-}
 
 function remarks(reading: Reading): TraceNotes {
   const { gap, latest, prior, unit, comparisonNote } = reading;
@@ -67,22 +62,71 @@ function GaugeSource({
 }
 
 type Gauges = ReturnType<typeof overviewGauges>;
+type Change = NonNullable<Gauges["changes"]["gross"]>;
 
-function covenantGauge(run: RowProps["run"], view: RowProps["view"], values: Gauges["values"]) {
-  const { entry, line, test, gap, numerator, denominator, qualifiers } = overviewCovenant(view);
+const badge = (change: Change | undefined) => (change ? deltaBadgeProps(change) : null);
+
+/** The tightest covenant is its own element: its limit and the ratio on a scale, the current ratio `–` when none is supplied. */
+function CovenantTest({
+  run,
+  view,
+  values,
+}: Pick<RowProps, "run" | "view"> & { values: Gauges["values"] }) {
+  const { entry, line, test, drawable, gap, headroom, qualifiers } = overviewCovenant(view);
+  // §1.9.6: with no covenant table, or no drawable test in it, there is nothing to draw; its gap is on the module's source icon.
+  if (line === undefined || !drawable) return null;
   const label = "Covenant test";
   const current = test?.current.value ?? null;
   const limit = test?.threshold.value ?? null;
   const base = Math.min(0, limit ?? 0, current ?? 0);
   const extent = Math.max(limit ?? 0, current ?? 0, 1) - base;
   const at = (value: number) => 3 + ((value - base) / (extent * 1.15)) * 94;
-  return {
-    label,
-    value: values.covenant,
-    temperature: creditTemperature("covenantHeadroom", numerator, undefined, denominator),
-    detail:
-      limit === null ? null : (
-        <>
+  const mark = temperatureMark("covenantHeadroom", headroom);
+  return (
+    <div
+      data-covenant
+      className="relative flex flex-col gap-2 rounded-ds-lg border border-border-hairline bg-surface-card p-4 shadow-card"
+    >
+      <div className="flex items-start justify-between gap-2">
+        <span className="text-small font-medium text-text-small-strong">{label}</span>
+        <span className="flex size-8 flex-none items-center justify-center">
+          <GaugeSource
+            folder={run.folder}
+            entry={entry}
+            line={line}
+            label={label}
+            notes={{
+              gaps: gap ? [gap] : [],
+              limitations: qualifiers,
+              recorded: test
+                ? [
+                    { label: "Test", value: test.label },
+                    { label: "Limit", value: test.threshold.text },
+                    { label: "Current tested ratio", value: test.current.text },
+                    { label: "Headroom", value: test.headroom ?? "" },
+                    { label: "Unit", value: test.unit },
+                    { label: "Direction", value: test.direction },
+                  ]
+                : [],
+            }}
+          />
+        </span>
+      </div>
+      <div className="flex items-center gap-2">
+        <span className="text-h1 tabular-nums">{values.covenant ?? "–"}</span>
+        {mark && (
+          <Tooltip title={mark.band}>
+            <TooltipTrigger
+              data-temperature={mark.level}
+              data-band={mark.band}
+              aria-label={temperatureName(mark.level, mark.band)}
+              className={`size-2 flex-none rounded-ds-full outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 ${mark.level === "warm" ? "bg-pastel-amber-ink" : "bg-pastel-red-ink"}`}
+            />
+          </Tooltip>
+        )}
+      </div>
+      {limit !== null && (
+        <div className="flex flex-col gap-1 text-small text-text-secondary">
           <span>
             {test?.label} · level {values.limit}
           </span>
@@ -113,31 +157,10 @@ function covenantGauge(run: RowProps["run"], view: RowProps["view"], values: Gau
               <circle cx={at(current)} cy="5" r="2.5" className="fill-text-primary" />
             )}
           </svg>
-        </>
-      ),
-    source: (
-      <GaugeSource
-        folder={run.folder}
-        entry={entry}
-        line={line}
-        label={label}
-        notes={{
-          gaps: gap ? [gap] : [],
-          limitations: qualifiers,
-          recorded: test
-            ? [
-                { label: "Test", value: test.label },
-                { label: "Limit", value: test.threshold.text },
-                { label: "Current tested ratio", value: test.current.text },
-                { label: "Headroom", value: test.headroom ?? "" },
-                { label: "Unit", value: test.unit },
-                { label: "Direction", value: test.direction },
-              ]
-            : [],
-        }}
-      />
-    ),
-  };
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function OverviewCreditGauges({ run, view }: RowProps) {
@@ -152,68 +175,62 @@ export function OverviewCreditGauges({ run, view }: RowProps) {
       notes={notes}
     />
   );
-  const cashNote = remarks(cash);
-  const undrawnFigure = undrawn.latest?.cell;
+  const period = (reading: Reading) => periodLabel(reading.latest?.period ?? "");
+  const basis = (reading: Reading) => basisTag(reading.latest?.basis) || null;
   return (
     <Tile span={12} head="small" title="Credit gauges" label="Credit gauges">
-      <CreditGaugeStrip
-        gauges={[
-          {
-            label: "Gross leverage",
-            value: values.gross,
-            detail: [
-              caption(gross),
-              values.net && `Net ${values.net}`,
-              values.pf && `PF net ${values.pf}`,
-            ]
-              .filter(Boolean)
-              .join(" · "),
-            temperature: creditTemperature("grossLeverage", gross.latest?.figure),
-            change: changes.gross,
-            source: source("Gross and net leverage", gross, {
-              ...remarks(gross),
-              basis: [
-                ...new Set(
-                  [gross.latest?.basis, net.latest?.basis].flatMap((basis) =>
-                    basis ? [basis] : [],
-                  ),
-                ),
-              ],
-              recorded: [
-                ...(remarks(gross).recorded ?? []),
-                ...(net.latest ? [{ label: "Written net leverage", value: net.latest.cell }] : []),
-                ...(pf ? [{ label: "Written pro forma net leverage", value: pf }] : []),
-              ],
-            }),
-          },
-          {
-            label: "Interest cover",
-            value: values.cover,
-            detail: caption(cover),
-            temperature: creditTemperature("interestCover", cover.latest?.figure),
-            change: changes.cover,
-            source: source("Interest cover", cover),
-          },
-          covenantGauge(run, view, values),
-          {
-            label: "Liquidity",
-            value: values.cash,
-            detail: [caption(cash), `Undrawn ${values.undrawn ?? "–"}`].filter(Boolean).join(" · "),
-            temperature: "none",
-            change: changes.cash,
-            source: source("Liquidity", cash, {
-              ...cashNote,
-              gaps: [...(cashNote.gaps ?? []), ...(undrawn.gap ? [undrawn.gap] : [])],
-              recorded: [
-                ...(cashNote.recorded ?? []),
-                ...(undrawnFigure
-                  ? [{ label: "Written undrawn facilities", value: undrawnFigure }]
-                  : []),
-              ],
-            }),
-          },
-        ]}
-      />
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(14rem,1fr))] gap-(--bento-gap)">
+        <MetricTile
+          label="Gross leverage"
+          value={values.gross}
+          period={period(gross)}
+          basis={basis(gross)}
+          delta={badge(changes.gross)}
+          temperature={temperatureMark("grossLeverage", gross.latest?.figure)}
+          source={source("Gross leverage", gross)}
+        />
+        <MetricTile
+          label="Net leverage"
+          value={values.net}
+          proForma={values.pf ? `PF ${values.pf}` : undefined}
+          period={period(net)}
+          basis={basis(net)}
+          delta={badge(changes.net)}
+          source={source("Net leverage", net, {
+            ...remarks(net),
+            recorded: [
+              ...(remarks(net).recorded ?? []),
+              ...(pf ? [{ label: "Written pro forma net leverage", value: pf }] : []),
+            ],
+          })}
+        />
+        <MetricTile
+          label="Interest cover"
+          value={values.cover}
+          period={period(cover)}
+          basis={basis(cover)}
+          delta={badge(changes.cover)}
+          temperature={temperatureMark("interestCover", cover.latest?.figure)}
+          source={source("Interest cover", cover)}
+        />
+        <CovenantTest run={run} view={view} values={values} />
+        <MetricTile
+          label="Liquidity"
+          value={values.cash}
+          period={period(cash)}
+          basis={basis(cash)}
+          delta={badge(changes.cash)}
+          source={source("Liquidity", cash)}
+        />
+        <MetricTile
+          label="Undrawn facilities"
+          value={values.undrawn}
+          period={period(undrawn)}
+          basis={basis(undrawn)}
+          delta={badge(changes.undrawn)}
+          source={source("Undrawn facilities", undrawn)}
+        />
+      </div>
     </Tile>
   );
 }

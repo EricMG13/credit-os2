@@ -1,18 +1,39 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useReducer, useState } from "react";
 import { AlertTriangle, BarChartSquare02, SearchLg } from "@untitledui/icons";
 import { Callout } from "@/components/alert/Alert";
 import { Skeleton } from "@/components/gap/Skeleton";
+import { StaleMark } from "@/components/gap/StaleMark";
 import { Chip } from "@/components/kit/Chip";
-import { Segmented } from "@/components/kit/Segmented";
-import { displayNumber } from "@/utils/displayNumber";
+import { BentoCard, BentoGrid } from "@/components/kit/Bento";
+import { SelectMenu } from "@/components/base/select/select-menu";
 import { CleanEmptyState, CleanErrorState } from "../../clean-sheet/Limitations";
 import { PageHeader } from "../../shell/PageHeader";
 import { serviceText } from "./api";
 import { getCoverage } from "./coverageData";
 import { useCanStart } from "./startAction";
 import { useResource } from "./useResource";
-import { FilterRail } from "./coverage/FilterRail";
+import { FilterChips } from "./coverage/FilterChips";
 import { GridView, type Sort } from "./coverage/GridView";
+import { noEndDateIssuers } from "./coverage/noEndDate";
+import { PanelCard } from "./coverage/PanelCard";
+import { scatterHasFigures, trendHasFigures } from "./coverage/panelReaders";
+import { StripPopover } from "./coverage/StripPopover";
+import { useRowUnits } from "./coverage/useRowUnits";
+import { IndexStatisticsPanel, SectorAveragesPanel } from "./coverageBento/RvBookPanelViews";
+import {
+  blockTables,
+  INDEX_STATISTICS_SCHEMA,
+  SECTOR_AVERAGES_SCHEMA,
+} from "./coverageBento/rvBookPanels";
+import { initialLayout, layoutOrder, layoutReducer } from "./coverageBento/layoutModel";
+import {
+  deskState,
+  indexStatisticsBlocks,
+  readTimeText,
+  sectorAverageBlockOf,
+  sectorAverageBlocks,
+  type DeskState,
+} from "./coverage/rvReply";
 import { ScatterView } from "./coverage/ScatterView";
 import { SidePanel } from "./coverage/SidePanel";
 import { TrendView } from "./coverage/TrendView";
@@ -31,7 +52,6 @@ import {
   rowsOf,
   sortRows,
   type Filters,
-  type Market,
   type Reply,
 } from "./coverage/model";
 import {
@@ -41,13 +61,6 @@ import {
   saveScreen,
   type ScreenRecord,
 } from "./coverage/screens";
-
-type View = ScreenRecord["view"];
-const VIEWS = [
-  { key: "grid", label: "Grid" },
-  { key: "scatter", label: "Scatter" },
-  { key: "trend", label: "Trend" },
-] as const;
 
 /**
  * The reply as a reader is shown it: a module code inside a field's group or label, or a figure's
@@ -67,88 +80,17 @@ function readerData(data: Reply): Reply {
   };
 }
 
-const WHEN = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  timeZone: "UTC",
-});
-
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-/** The read time with its month from a fixed three-letter list ("Sep", not en-GB's "Sept"). */
-function whenText(iso: string): string {
-  const at = new Date(iso);
-  return WHEN.formatToParts(at)
-    .map((part) => (part.type === "month" ? (MONTHS[at.getUTCMonth()] ?? part.value) : part.value))
-    .join("");
-}
-
-/** "As of": the market read time, with a mark when a read was missed. */
-function AsOf({
-  market,
-  error,
-}: {
-  market: Market | null | undefined;
-  error: string | null | undefined;
-}) {
-  if (error) return <p className="cs-cov-asof">{error}</p>;
-  if (!market) return <p className="cs-cov-asof">Market data: not available here</p>;
-  if (market.readAt === null) return <p className="cs-cov-asof">Market data: not read yet</p>;
-  if (Number.isNaN(Date.parse(market.readAt)))
-    return <p className="cs-cov-asof">Market data as of {market.readAt}</p>;
+/**
+ * The strip's read line (phase-c-plan 3.4): "RV book · read <time>", with the one stale mark when the
+ * file's last read failed. It is drawn only where the desk was read; the not-known notice speaks otherwise.
+ */
+function ReadLine({ state, stale }: { state: DeskState; stale: boolean }) {
+  if (state.kind !== "read") return null;
   return (
     <p className="cs-cov-asof">
-      <span>
-        Market data as of <time dateTime={market.readAt}>{`${whenText(market.readAt)} UTC`}</time>
-      </span>
-      {market.stale && (
-        <span
-          className="cs-cov-stale"
-          title="A read was missed; these values are the last good read."
-        >
-          <AlertTriangle className="size-4" aria-hidden="true" />
-          stale
-        </span>
-      )}
+      <span>{`RV book · read ${readTimeText(state.readAt, new Date())}`}</span>
+      {stale && <StaleMark />}
     </p>
-  );
-}
-
-/**
- * What the tint and marks mean, from the bands this page applies (the admin's, else the defaults): a key
- * strip, one item per mark (R16-20), each line at most 72 characters.
- */
-function Legend({ market }: { market: Market | null | undefined }) {
-  const band = (key: string, fallback: readonly [number, number]) => {
-    const found = market && Object.hasOwn(market.bands, key) ? market.bands[key] : undefined;
-    return found?.[0] === undefined || found[1] === undefined
-      ? fallback
-      : ([found[0], found[1]] as const);
-  };
-  const [lw, lh] = band("leverage", [5.5, 7]);
-  const [cw, ch] = band("cover", [2.5, 2]);
-  const [fw, fh] = band("fcf_debt", [5, 0]);
-  const x = (value: number) => displayNumber(String(value), "x");
-  const pc = (value: number) => displayNumber(String(value), "%");
-  return (
-    <ul className="cs-cov-legend" aria-label="Key">
-      <li>
-        <span className="cs-cov-warm">warm</span> leverage from {x(lw)} · cover under {x(cw)} · FCF
-        / debt under {pc(fw)}
-      </li>
-      <li>
-        <span className="cs-cov-hot">hot</span> leverage from {x(lh)} · cover under {x(ch)} · FCF /
-        debt under {pc(fh)}
-      </li>
-      <li>△ above · ▽ below · ○ at the group median (computed; three or more)</li>
-      <li>3Y DM marks count instruments (seniority, tenor, bucket, currency)</li>
-      <li>Δ = the change from a year earlier; green better, orange worse.</li>
-      <li>▲ ▼ ● mark a Δ only (● no change); money shows growth, else difference</li>
-      <li>c = computed: composite rating, Δ; liquidity = cash + undrawn facilities</li>
-    </ul>
   );
 }
 
@@ -168,23 +110,25 @@ function arrival(data: Reply): { issuer: string | null; group: string | null } {
 
 /** The screen-defining part of the page's state (the search box is not stored with a screen). */
 const shownState = (
-  view: View,
   group: string | null,
   columns: readonly string[],
   sort: Sort,
   filters: Filters,
-) => JSON.stringify([view, group, columns, sort, { ...filters, query: "" }]);
+) => JSON.stringify([group, columns, sort, { ...filters, query: "" }]);
 
 function Dashboard({ data: served }: { data: Reply }) {
   const data = useMemo(() => readerData(served), [served]);
   const [start] = useState(() => arrival(served));
   const catalogue = useMemo(() => allColumns(data), [data]);
-  const [view, setView] = useState<View>("grid");
+  const [layout, dispatch] = useReducer(layoutReducer, undefined, initialLayout);
+  const { rows: cardRows, measure } = useRowUnits(layout.expanded);
   const [pick, setPick] = useState<string | null>(start.group);
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   const [columnIds, setColumnIds] = useState<readonly string[]>(DEFAULT_COLUMNS);
   const [sort, setSort] = useState<Sort>(null);
   const [selected, setSelected] = useState<string | null>(start.issuer);
+  // The Sector averages block the reader chose: page state, never saved in a screen (K4-15).
+  const [blockPick, setBlockPick] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [saveError, setSaveError] = useState("");
   const [notice, setNotice] = useState("");
@@ -217,7 +161,6 @@ function Dashboard({ data: served }: { data: Reply }) {
                 ),
               ),
             ].sort(agencyOrder(filters.ratingBasis)),
-      sectors: [...new Set(inGroup.flatMap((row) => row.issuer.sector ?? []))].sort(),
       pathways: pathwaysOf(inGroup),
     }),
     [data, inGroup, filters.ratingBasis],
@@ -238,14 +181,13 @@ function Dashboard({ data: served }: { data: Reply }) {
     const next =
       ids.length === 0 ? DEFAULT_COLUMNS : ids.includes("issuer") ? ids : ["issuer", ...ids];
     const nextFilters = filtersOf(screen, filters.query);
-    setView(screen.view);
     setPick(screen.periodGroup);
     setColumnIds(next);
     setSort(screen.sort);
     setFilters(nextFilters);
     setApplied({
       id: screen.id,
-      seen: shownState(screen.view, screen.periodGroup, next, screen.sort, nextFilters),
+      seen: shownState(screen.periodGroup, next, screen.sort, nextFilters),
     });
   };
   const save = () => {
@@ -253,7 +195,13 @@ function Dashboard({ data: served }: { data: Reply }) {
     if (!title) return;
     setSaveError("");
     saveScreen(
-      recordOf(title, { view, periodGroup: group?.id ?? null, columns: columnIds, sort, filters }),
+      recordOf(title, {
+        view: "grid",
+        periodGroup: group?.id ?? null,
+        columns: columnIds,
+        sort,
+        filters,
+      }),
     ).then(
       (saved) => {
         setAdded((list) => [...list, saved]);
@@ -276,111 +224,171 @@ function Dashboard({ data: served }: { data: Reply }) {
     );
   };
 
-  return (
-    <div className="cs-cov-page">
-      <div className="cs-cov-top">
-        <div className="cs-cov-screens" role="group" aria-label="Saved screens">
-          {listed.length > 0 ? (
-            listed.map((screen) => (
-              <Chip
-                key={screen.id}
-                pressed={
-                  applied?.id === screen.id &&
-                  applied.seen === shownState(view, pick, columnIds, sort, filters)
-                }
-                onPress={() => {
-                  apply(screen);
-                }}
-              >
-                {screen.name}
-              </Chip>
-            ))
-          ) : (
-            <span className="text-small text-text-secondary">
-              {screens.error ? "Saved screens could not be loaded." : "No saved screens"}
-            </span>
-          )}
-          <form
-            className="cs-cov-save"
-            onSubmit={(event) => {
-              event.preventDefault();
-              save();
-            }}
-          >
-            <input
-              aria-label="Name for this screen"
-              placeholder="Name this screen"
-              value={name}
-              onChange={(event) => {
-                setName(event.target.value);
+  const noEnd = noEndDateIssuers(data.periodGroups);
+  const sentence = !group
+    ? "No period group yet: issuers join one when their run states a period kind and an end date."
+    : ordered.length === 0
+      ? "No issuer in this group matches these filters."
+      : "";
+  // The empty rule: a side card is drawn only where its body has something to draw (plan 3.4).
+  const desk = deskState(data);
+  const deskRead = desk.kind === "read";
+  // The file's last read failed: every value is the last good read (3.4 rule 1).
+  const fileStale = desk.kind === "read" && desk.stale;
+  // C3-Q6: the Issuers card's one mark is drawn only when a chosen column reads the RV book.
+  const drawsRv = columnIds.some((id) => id.startsWith("rv:") || id.startsWith("mkt:"));
+  const averageBlocks = sectorAverageBlocks(data);
+  const indexBlocks = indexStatisticsBlocks(data);
+  const drawn = {
+    sectorAverages:
+      deskRead &&
+      !sentence &&
+      blockTables(averageBlocks, SECTOR_AVERAGES_SCHEMA, "compact").length > 0,
+    indexStatistics:
+      deskRead &&
+      !sentence &&
+      blockTables(indexBlocks, INDEX_STATISTICS_SCHEMA, "compact").length > 0,
+    scatter: group !== null && scatterHasFigures(data, shown),
+    issuer: open !== undefined && group !== null,
+    trend: group !== null && trendHasFigures(data, ordered),
+  };
+  // A card that stops being drawn while expanded gives the layout back.
+  const gone = layout.expanded !== null && !(drawn as Record<string, boolean>)[layout.expanded];
+  useEffect(() => {
+    if (gone) dispatch({ type: "collapse" });
+  }, [gone]);
+
+  const strip = (
+    <BentoCard key="strip" size="table" span={12} title="Screens and filters" rows={cardRows.strip}>
+      <div ref={measure("strip")} className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+          <div className="cs-cov-screens" role="group" aria-label="Saved screens">
+            {listed.length > 0 ? (
+              listed.map((screen) => (
+                <Chip
+                  key={screen.id}
+                  pressed={
+                    applied?.id === screen.id &&
+                    applied.seen === shownState(pick, columnIds, sort, filters)
+                  }
+                  onPress={() => {
+                    apply(screen);
+                  }}
+                >
+                  {screen.name}
+                </Chip>
+              ))
+            ) : (
+              <span className="text-small text-text-small-strong">
+                {screens.error ? "Saved screens could not be loaded." : "No saved screens"}
+              </span>
+            )}
+            <form
+              className="cs-cov-save"
+              onSubmit={(event) => {
+                event.preventDefault();
+                save();
               }}
-            />
-            <button type="submit" disabled={!name.trim()}>
-              Save screen
-            </button>
-          </form>
-          {saveError && (
-            <span role="alert" className="text-small text-gap-text">
-              {saveError}
-            </span>
+            >
+              <input
+                aria-label="Name for this screen"
+                placeholder="Name this screen"
+                value={name}
+                onChange={(event) => {
+                  setName(event.target.value);
+                }}
+              />
+              <button type="submit" disabled={!name.trim()}>
+                Save screen
+              </button>
+            </form>
+            {saveError && (
+              <span role="alert" className="text-small text-gap-text">
+                {saveError}
+              </span>
+            )}
+          </div>
+          <ReadLine state={desk} stale={fileStale} />
+          {data.newsError && (
+            // R16-33: styled as the stale pill; the reply's own words stay on the News cells and the filter.
+            <p role="status" className="cs-cov-asof">
+              <span className="cs-cov-stale" title={data.newsError}>
+                <AlertTriangle className="size-4" aria-hidden="true" />
+                News unavailable: News column and 7-day filter off
+              </span>
+            </p>
           )}
         </div>
-        <AsOf market={data.market} error={data.marketError} />
-        {data.newsError && (
-          // R16-33: styled as the stale pill; the reply's own words stay on the News cells, the panel and the rail.
-          <p role="status" className="cs-cov-asof">
-            <span className="cs-cov-stale" title={data.newsError}>
-              <AlertTriangle className="size-4" aria-hidden="true" />
-              News unavailable: News column and 7-day filter off
-            </span>
+        <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
+          <SelectMenu
+            label="Period group"
+            options={(data.periodGroups?.groups ?? []).map((item) => ({
+              value: item.id,
+              label: item.label,
+            }))}
+            value={group?.id ?? null}
+            onChange={setPick}
+          />
+          {group?.note && <span className="text-small text-text-small-strong">{group.note}</span>}
+          {noEnd.length > 0 && (
+            <StripPopover
+              label={`${String(noEnd.length)} with no end date`}
+              name="Issuers with no end date"
+            >
+              <ul className="flex max-h-72 flex-col gap-1 overflow-y-auto text-small">
+                {noEnd.map((issuer) => (
+                  <li key={issuer.key}>{issuer.name}</li>
+                ))}
+              </ul>
+            </StripPopover>
+          )}
+          <label className="cs-cov-search">
+            <SearchLg className="size-4" aria-hidden="true" />
+            <input
+              type="search"
+              aria-label="Search issuers"
+              placeholder="Search issuers"
+              value={filters.query}
+              onChange={(event) => {
+                setFilters({ ...filters, query: event.target.value });
+              }}
+            />
+          </label>
+          <FilterChips
+            data={data}
+            rows={inGroup}
+            filters={filters}
+            onChange={setFilters}
+            options={options}
+          />
+        </div>
+        {desk.kind === "not known" && (
+          <p role="status" className="text-small text-text-small-strong">
+            {`Sector, DM and YTM are not known: ${desk.why}.`}
           </p>
         )}
-        <label className="cs-cov-search">
-          <SearchLg className="size-4" aria-hidden="true" />
-          <input
-            type="search"
-            aria-label="Search issuers"
-            placeholder="Search issuers"
-            value={filters.query}
-            onChange={(event) => {
-              setFilters({ ...filters, query: event.target.value });
-            }}
-          />
-        </label>
+        {notice && (
+          <p role="status" className="text-small text-text-small-strong">
+            {notice}
+          </p>
+        )}
+        {sentence && (
+          <p role="status" className="text-small text-text-small-strong">
+            {sentence}
+          </p>
+        )}
       </div>
+    </BentoCard>
+  );
 
-      {notice && (
-        <p role="status" className="text-small text-text-secondary">
-          {notice}
-        </p>
-      )}
-
-      <div className="cs-cov-controls">
-        <label className="cs-cov-field">
-          <span>Period group</span>
-          <select
-            value={group?.id ?? ""}
-            onChange={(event) => {
-              setPick(event.target.value);
-            }}
-          >
-            {(data.periodGroups?.groups ?? []).map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        {group?.note && <span className="text-small text-text-secondary">{group.note}</span>}
-        <Segmented
-          label="View"
-          segments={VIEWS}
-          current={view}
-          onSelect={(key) => {
-            setView(key as View);
-          }}
-        />
-        {view === "grid" && (
+  const issuers = !sentence && (
+    <BentoCard key="grid" size="table" span={8} title="Issuers" rows={cardRows.grid}>
+      <div ref={measure("grid")} className="flex h-full min-h-0 flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-4">
+          <h2 className="flex items-center gap-2 font-display text-h3">
+            Issuers
+            {fileStale && drawsRv && <StaleMark />}
+          </h2>
           <details className="cs-cov-chooser">
             <summary>Columns</summary>
             <ul>
@@ -402,63 +410,86 @@ function Dashboard({ data: served }: { data: Reply }) {
                 ))}
             </ul>
           </details>
-        )}
-        <span className="ml-auto text-small text-text-secondary">
-          {ordered.length} of {inGroup.length} issuers
-        </span>
-      </div>
-
-      <div className="cs-cov-body" data-panel={open ? "open" : "closed"}>
-        <FilterRail
-          data={data}
-          rows={inGroup}
-          filters={filters}
-          onChange={setFilters}
-          options={options}
-        />
-        <div className="min-w-0">
-          {!group ? (
-            <p className="cs-cov-card text-text-secondary">
-              No period group yet: issuers join one when their run states a period kind and an end
-              date.
-            </p>
-          ) : ordered.length === 0 ? (
-            <p className="cs-cov-card text-text-secondary">
-              No issuer in this group matches these filters.
-            </p>
-          ) : view === "grid" ? (
-            <>
-              <GridView
-                data={data}
-                rows={ordered}
-                columns={columns}
-                sort={sort ?? { field: "issuer", dir: "asc" }}
-                onSort={onSort}
-                selected={selected}
-                onSelect={setSelected}
-              />
-              <Legend market={data.market} />
-            </>
-          ) : view === "scatter" ? (
-            <ScatterView data={data} rows={shown} />
-          ) : (
-            <TrendView data={data} rows={ordered} />
-          )}
+          <span className="ml-auto flex items-center gap-2 text-small text-text-small-strong">
+            {ordered.length} of {inGroup.length} issuers
+          </span>
         </div>
-        {open && group && (
+        <GridView
+          data={data}
+          rows={ordered}
+          columns={columns}
+          sort={sort ?? { field: "issuer", dir: "asc" }}
+          onSort={onSort}
+          selected={selected}
+          onSelect={setSelected}
+        />
+      </div>
+    </BentoCard>
+  );
+
+  const panel = (id: "scatter" | "sectorAverages" | "indexStatistics" | "issuer" | "trend") => {
+    const body = (() => {
+      if (!group) return null;
+      if (id === "scatter" && drawn.scatter) {
+        return (
+          <ScatterView data={data} rows={shown} depth={layout.depth.scatter} selected={selected} />
+        );
+      }
+      if (id === "sectorAverages" && drawn.sectorAverages) {
+        return (
+          <SectorAveragesPanel
+            blocks={averageBlocks}
+            chosen={blockPick ?? (open ? sectorAverageBlockOf(data, open.issuer) : null)}
+            onChoose={setBlockPick}
+            depth={layout.depth.sectorAverages}
+            readAt={desk.kind === "read" ? desk.readAt : null}
+          />
+        );
+      }
+      if (id === "indexStatistics" && drawn.indexStatistics) {
+        return (
+          <IndexStatisticsPanel
+            blocks={indexBlocks}
+            depth={layout.depth.indexStatistics}
+            readAt={desk.kind === "read" ? desk.readAt : null}
+          />
+        );
+      }
+      if (id === "trend" && drawn.trend) {
+        return <TrendView data={data} rows={ordered} depth={layout.depth.trend} />;
+      }
+      if (id === "issuer" && open) {
+        return (
           <SidePanel
             key={open.issuer.key}
             data={data}
             group={group}
             rows={ordered}
             row={open}
+            depth={layout.depth.issuer}
             onClose={() => {
               setSelected(null);
             }}
           />
-        )}
-      </div>
-    </div>
+        );
+      }
+      return null;
+    })();
+    return (
+      <PanelCard key={id} panel={id} layout={layout} dispatch={dispatch} rows={cardRows[id]}>
+        {body && <div ref={measure(id)}>{body}</div>}
+      </PanelCard>
+    );
+  };
+
+  return (
+    <BentoGrid density="terminal" label="Coverage">
+      {layoutOrder(layout).map((id) => {
+        if (id === "strip") return strip;
+        if (id === "grid") return issuers;
+        return panel(id);
+      })}
+    </BentoGrid>
   );
 }
 

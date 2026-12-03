@@ -165,7 +165,8 @@ describe("Timeline", () => {
       expect(shapes.length).toBeGreaterThan(0);
       for (const s of shapes) expect(s.getAttribute("data-shape")).toBe(d.shape);
     });
-    expect(entries[1]?.querySelector(".text-action")).not.toBeNull();
+    // O-25: an action-tone marker is pastel blue ink, not text-action.
+    expect(entries[1]?.querySelector(".text-pastel-blue-ink")).not.toBeNull();
   });
 
   it("centres the shape in a size-3 wrapper, over the surface it sits on", () => {

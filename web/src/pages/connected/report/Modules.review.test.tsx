@@ -6,12 +6,12 @@ import type {
   PublishedRun,
   Section,
   Snapshot,
-  Table,
 } from "../publishedReport";
 import type { ReportView } from "../reportView";
 import type { LeadProps } from "./leads/types";
 import { placeProse } from "./ModuleProse";
 import { Modules } from "./Modules";
+import { section, table, text } from "./fixtures/blocks";
 
 // Cases from the coordinator's review of the module frame (2026-11-24); each names its item.
 
@@ -23,25 +23,6 @@ vi.mock("./leads", () => ({ leadFor: () => lead.current }));
 afterEach(cleanup);
 beforeEach(() => {
   lead.current = undefined;
-});
-
-const table = (line: number, headers: string[], rows: string[][]): Table => ({
-  type: "table",
-  line,
-  headers,
-  rows: rows.map((cells, at) => ({ line: line + 2 + at, cells })),
-});
-const text = (line: number, value: string) => ({
-  type: "text" as const,
-  line,
-  end: line,
-  text: value,
-});
-const section = (heading: string, level: number, line: number, blocks: Section["blocks"] = []) => ({
-  heading,
-  level,
-  line,
-  blocks,
 });
 
 function page(
@@ -96,7 +77,8 @@ it("3: draws a table written in the Limitations passage inside the limitations b
     ]),
   ]);
   const limits = screen.getByRole("region", { name: "Limitations of this module" });
-  expect(within(limits).getByText("Only one period was supplied.")).toBeVisible();
+  // G-8: the limitation paragraph is not drawn; the table the passage holds stays.
+  expect(within(limits).queryByText("Only one period was supplied.")).toBeNull();
   expect(within(limits).getByRole("cell", { name: "No FY2022" })).toBeVisible();
 });
 
@@ -290,16 +272,14 @@ it("11: draws the CP-1 strip from the catalogue, each figure with its period, ba
   const strip = within(screen.getByLabelText("Headline figures"));
   expect(strip.getByText("6.53x")).toBeVisible();
   expect(strip.getByText(/from 6\.27x in FY2023/)).toBeVisible();
-  expect(strip.getByText("+0.26x worse")).toBeVisible();
+  expect(strip.getByRole("img", { name: "rose 0.26x, worse" })).toBeVisible(); // G-7, C-S3-5: a badge
   expect(strip.getByText("FY2024 · Total debt over reported EBITDA")).toBeVisible();
   // No change is drawn where the catalogue gives none; an absent figure is a gap, never zero.
   expect(strip.getByText("FY2024 · Reported")).toBeVisible();
   expect(strip.getAllByText("Not shown here").length).toBeGreaterThan(0);
   expect(strip.queryByText("0")).toBeNull();
-  // V4: the mockup's two-point mark, prior to current, drawn from the figures as written.
-  expect(
-    strip.getByRole("img", { name: "Gross leverage 6.27 in FY2023 and 6.53 in FY2024" }),
-  ).toBeInTheDocument();
+  // G-7, C-S3-5: the two-point mark is retired; the change badge replaces it.
+  expect(strip.queryByRole("img", { name: /in FY2023 and/ })).toBeNull();
   // A figure the strip does not draw has no control: no dead tab stop.
   const gap = strip.getByText("Adjusted EBITDA").closest("div") as HTMLElement;
   expect(within(gap).queryByRole("button")).toBeNull();
@@ -360,8 +340,8 @@ it("14: states the basis from the entity period key and names the module without
 });
 
 it.each([
-  [{ value: 72, band: "Medium" }, ["72", "/ 100", "Medium"]],
-  [{ value: 0, band: "Insufficient Information" }, ["0", "/ 100", "Insufficient Information"]],
+  [{ value: 72, band: "Medium" }, ["72", "Medium"]], // G-9: the ring gauge draws no "/ 100",
+  [{ value: 0, band: "Insufficient Information" }, ["0", "Insufficient Information"]], // G-9: no "/ 100",
   [{ missing: "the scorer refused the inputs" }, ["Not scored: the scorer refused the inputs"]],
 ])(
   "20: draws the page's confidence %j with its trace to the scored inputs",

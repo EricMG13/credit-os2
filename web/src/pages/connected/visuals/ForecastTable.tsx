@@ -1,3 +1,4 @@
+import { displayNumber } from "@/utils/displayNumber";
 import { Fragment, useState, type ReactNode } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { TRACE_HOST } from "@/pages/library/parts/TraceControl";
@@ -73,7 +74,12 @@ function emptyColumns(grid: Grid) {
     grid.rows.length > 0 &&
     grid.rows.every((row) => {
       const cell = row.cells[index];
-      return cell !== undefined && word(cell.display) === NOT_AVAILABLE && cell.exact == null;
+      const display = cell === undefined ? "" : word(cell.display);
+      return (
+        cell !== undefined &&
+        (display === NOT_AVAILABLE || display === displayNumber(null)) &&
+        cell.exact == null
+      );
     })
       ? [index]
       : [],

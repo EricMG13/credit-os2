@@ -64,11 +64,21 @@ def _facts(page: dict[str, Any], field: str) -> list[dict[str, Any]]:
 
 
 def test_typed_rows_keep_their_written_cells_and_a_gap_carries_its_reason() -> None:
-    page = coverage.coverage(_publication([("alpha", "CP-1", _proof("CP-1"), None)]))
+    # G-29: S7 filled capex FY2023 in the proof, leaving no gap row, so the test supplies its own
+    # gap row by restoring that one Coverage-data row to its pre-G-29 form.
+    filled = "| capex | FY2023 | 80 | US$m | Cash flow statement |"
+    gap_row = (
+        "| capex | FY2023 | Not supplied: no capex is stated in the cash flow statement"
+        " | US$m | Cash flow statement |"
+    )
+    proof = _proof("CP-1")
+    assert proof.count(filled) == 1
+    proof = proof.replace(filled, gap_row)
+    page = coverage.coverage(_publication([("alpha", "CP-1", proof, None)]))
     assert page is not None
     [net] = [f for f in _facts(page, "cp-1/coverage-data/net-leverage") if f["period"] == "FY2024"]
     assert (net["text"], net["unit"], net["basis"], net["line"]) == (
-        "2.25", "x", "Leverage table", 202,
+        "2.25", "x", "Leverage table", 209,  # G-29: S7's bridge rows moved this row from 202
     )  # fmt: skip
     assert (net["gap"], net["output"]) == (False, "alpha/CP-1.md")
     assert net["row"] is None and net["typed"] is True and len(net["sha256"]) == 64

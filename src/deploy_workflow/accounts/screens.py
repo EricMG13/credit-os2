@@ -18,6 +18,7 @@ import unicodedata
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -150,7 +151,10 @@ def _trend(value: object) -> dict[str, str] | None:
 
 
 def _filters(value: object) -> dict[str, Any]:
-    names = ("rating", "sector", "tenor", "ranges", "trend", "pathway", "state", "news7d")
+    names = (
+        "rating", "sector", "tenor", "ranges", "trend", "pathway", "state", "news7d",
+        "sectorL1", "sectorL2",
+    )  # fmt: skip
     one = _keys(value if value is not None else {}, names, "filters")
     ranges = _kind(one.get("ranges", {}), dict, "ranges")
     if len(ranges) > MAX_RANGES:
@@ -158,6 +162,8 @@ def _filters(value: object) -> dict[str, Any]:
     return {
         "rating": _rating(one.get("rating")),
         "sector": _texts(one.get("sector", []), "a sector", MAX_NAME),
+        "sectorL1": _texts(one.get("sectorL1", []), "a sector level 1", MAX_NAME),
+        "sectorL2": _texts(one.get("sectorL2", []), "a sector level 2", MAX_NAME),
         "tenor": [
             _choice(t, TENORS, "a tenor") for t in _kind(one.get("tenor", []), list, "tenor")
         ],
@@ -270,7 +276,34 @@ CREATE TABLE IF NOT EXISTS notifications(
     read INTEGER NOT NULL DEFAULT 0 CHECK (read IN (0, 1))
 );
 CREATE INDEX IF NOT EXISTS idx_notifications_account ON notifications(account, id);
+CREATE TABLE IF NOT EXISTS market_cut_over(
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    at TEXT NOT NULL,
+    pending TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS market_matched(
+    issuer TEXT PRIMARY KEY
+);
 """
+
+
+@dataclass(frozen=True)
+class MarketMarks:
+    """The store-wide market records (C-S4-P7e). `pending`: the publication's issuer keys at
+    the RV book cut-over, or None while no pass with a market read has been recorded. `matched`:
+    every issuer key a recorded market read has matched."""
+
+    pending: frozenset[str] | None
+    matched: frozenset[str]
+
+
+def _with_levels(record: Mapping[str, Any]) -> dict[str, Any]:
+    """The record with a missing `sectorL1`/`sectorL2` read as `[]`: a screen stored before sector
+    levels existed has neither key. That default is the only thing normalised."""
+    filters = record.get("filters")
+    if not isinstance(filters, Mapping):
+        return dict(record)
+    return {**record, "filters": {"sectorL1": [], "sectorL2": [], **filters}}
 
 
 def _public(row: sqlite3.Row, viewer: int | None = None) -> dict[str, Any]:
@@ -376,6 +409,7 @@ class Store:
         clean = validate(record)
         with self._write() as db:
             row = self._visible(db, account, screen_id)
+            stored = json.loads(row["record"])
             if row["owner"] == account:
                 if clean["shared"]:
                     _desk(clean, admin=admin, stored=bool(row["desk_default"]))
@@ -383,9 +417,11 @@ class Store:
                     clean["deskDefault"] = False  # the owner may always unshare; it is no default
             else:
                 clean = self._desk_only(row, clean, admin=admin)
+                # An Admin's desk mark must not move the owner's record: read it as C9s does.
+                stored = _with_levels(stored)
             body = {k: v for k, v in clean.items() if k not in ("shared", "deskDefault")}
             desk = int(clean["deskDefault"] and clean["shared"])
-            if body == json.loads(row["record"]) and int(clean["shared"]) == row["shared"]:
+            if body == stored and int(clean["shared"]) == row["shared"]:
                 # Only the desk-default mark moved: the owner's filters, revision and baseline stay.
                 db.execute("UPDATE screens SET desk_default=? WHERE id=?", (desk, screen_id))
                 return _public(self._visible(db, account, screen_id), account)
@@ -400,7 +436,7 @@ class Store:
     @staticmethod
     def _desk_only(row: sqlite3.Row, clean: dict[str, Any], *, admin: bool) -> dict[str, Any]:
         """Another account's shared screen: an Admin may change only its ``deskDefault``."""
-        stored = _public(row)
+        stored = _with_levels(_public(row))
         # The owner's notify is not shown to this account, so it is not compared; it stays stored.
         same = all(
             clean[key] == stored[key] for key in clean if key not in ("deskDefault", "notify")
@@ -420,11 +456,23 @@ class Store:
 
     def to_evaluate(self) -> list[dict[str, Any]]:
         """Every screen with a notification switched on: the record, its revision and baseline."""
+        return self.evaluation_inputs()[0]
+
+    def evaluation_inputs(self) -> tuple[list[dict[str, Any]], MarketMarks]:
+        """`to_evaluate`'s list and the market marks, read in one read transaction."""
         with self._db() as db:
+            db.execute("BEGIN")
             rows = db.execute(
                 "SELECT s.*, b.state AS baseline, b.revision AS baseline_revision"
                 " FROM screens s LEFT JOIN baselines b ON b.screen_id = s.id"
             ).fetchall()
+            cut = db.execute("SELECT pending FROM market_cut_over WHERE id = 1").fetchone()
+            matched = db.execute("SELECT issuer FROM market_matched").fetchall()
+            db.execute("COMMIT")
+        marks = MarketMarks(
+            frozenset(json.loads(cut["pending"])) if cut is not None else None,
+            frozenset(row["issuer"] for row in matched),
+        )
         found = []
         self._read = {}
         for row in rows:
@@ -441,15 +489,16 @@ class Store:
                     "baseline": json.loads(row["baseline"]) if current else None,
                 }
             )
-        return found
+        return found, marks
 
-    def record_evaluation(
+    def record_evaluation(  # noqa: PLR0913 - the market marks go in the same transaction
         self,
         screen_id: str,
         revision: int,
         baseline: Mapping[str, Any],
         notes: Sequence[Mapping[str, str]],
         now: datetime,
+        marks: MarketMarks | None = None,
     ) -> bool:
         """Store the new baseline and the notifications in one transaction, for the screen's
         owner. False (nothing stored) when the screen was edited or deleted since it was read, or
@@ -470,6 +519,8 @@ class Store:
                 if (stored["state"] if stored else None) != read:
                     return False
             name = json.loads(row["record"])["name"]
+            if marks is not None:
+                self._add_marks(db, marks, now)
             db.execute(
                 "INSERT OR REPLACE INTO baselines(screen_id, revision, state) VALUES(?, ?, ?)",
                 (screen_id, revision, json.dumps(baseline)),
@@ -493,6 +544,18 @@ class Store:
             )
             self._trim(db, row["owner"])
         return True
+
+    @staticmethod
+    def _add_marks(db: sqlite3.Connection, marks: MarketMarks, now: datetime) -> None:
+        if marks.pending is not None:
+            db.execute(
+                "INSERT OR IGNORE INTO market_cut_over(id, at, pending) VALUES(1, ?, ?)",
+                (now.isoformat(), json.dumps(sorted(marks.pending))),
+            )
+        db.executemany(
+            "INSERT OR IGNORE INTO market_matched(issuer) VALUES(?)",
+            [(key,) for key in sorted(marks.matched)],
+        )
 
     @staticmethod
     def _trim(db: sqlite3.Connection, account: int) -> None:
@@ -558,4 +621,12 @@ def _desk(clean: dict[str, Any], *, admin: bool, stored: bool) -> None:
         raise ScreenError("a desk default must be a shared screen")
 
 
-__all__ = ["Forbidden", "Missing", "ScreenError", "Store", "decimal_text", "validate"]
+__all__ = [
+    "Forbidden",
+    "MarketMarks",
+    "Missing",
+    "ScreenError",
+    "Store",
+    "decimal_text",
+    "validate",
+]

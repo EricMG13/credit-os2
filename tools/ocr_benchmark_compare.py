@@ -13,6 +13,7 @@ from typing import Any
 
 from deploy_vii.registry import dependencies
 from deploy_workflow import method_scripts
+from deploy_workflow.method_scripts_cp1b import period_columns_pinned
 from deploy_workflow.model.configs import CONFIGS
 from deploy_workflow.model.handoff import COMPACT_HANDOFF_MODULES
 from deploy_workflow.model.pricing import handoff_reservation_usd, price_of
@@ -960,16 +961,32 @@ def score_extraction_against_caesars_golden(
     }
 
 
+def _period_pin(run_dir: Path, handoff_path: str, module: str) -> bool:
+    """Whether the request that produced a handoff carried the period columns pin (G-28), as
+    `owners/cpos.py` derives it from the task's instructions. The instructions are read from the
+    attempt's retained `<n>.request.json` beside the response. Without that file the pin is not
+    assumed: False (this tool's behaviour before the pin was read), and a line names the module."""
+    response = run_dir / handoff_path
+    request = response.with_name(response.name.replace(".response.md", ".request.json"))
+    instructions = _load_json_dict(request).get("instructions") if request.is_file() else None
+    if not isinstance(instructions, str):
+        print(f"{module}: no retained request with instructions; the G-28 pin is taken as absent")
+        return False
+    return period_columns_pinned(instructions.encode("utf-8"))
+
+
 def run_repo_checks_on_handoffs(
     run_dir: Path, modules: Sequence[str] = BENCHMARK_MODULES
 ) -> dict[str, Any]:
     """Run cp1_issues and method_scripts.record over accepted module handoffs."""
     events = _read_event_summary(run_dir)
     accepted_bytes: dict[str, bytes] = {}
+    handoff_paths: dict[str, str] = {}
     for mod in modules:
         sel = _select_module_handoff(run_dir, mod, events.accepted_modules)
         if sel.raw_bytes and (sel.accepted or sel.unreviewed):
             accepted_bytes[mod] = sel.raw_bytes
+            handoff_paths[mod] = sel.path or ""
 
     cp1_raw = accepted_bytes.get("CP-1")
     found_cp1_issues = cp1_issues(cp1_raw.decode("utf-8", errors="replace")) if cp1_raw else ()
@@ -984,7 +1001,9 @@ def run_repo_checks_on_handoffs(
             for dep in deps.get(mod, set())
             if dep in accepted_bytes and dep != mod
         }
-        rec = method_scripts.record(mod, raw, upstream)
+        # Only CP-1B's checks read the pin (`fy_pairs`); other modules' records ignore it.
+        pinned = _period_pin(run_dir, handoff_paths[mod], mod) if mod == "CP-1B" else False
+        rec = method_scripts.record(mod, raw, upstream, fy_pairs=pinned)
         if rec is None:
             continue
         counts = {status: 0 for status in _METHOD_STATUSES}

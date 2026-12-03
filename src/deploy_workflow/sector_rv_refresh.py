@@ -421,9 +421,14 @@ def default_refresher(environ: Mapping[str, str]) -> SectorRvRefresher:
 # --- Bounded OOXML inspection ---------------------------------------------------------------------
 
 
+class _OverLimit(ValueError):
+    """A size or member-count limit exceeded: its message is a fixed text built from our own
+    constants (no workbook content), so it may reach the reason."""
+
+
 def _validate_xlsx_bounds(raw: bytes) -> None:
     if len(raw) > MAX_BYTES:
-        raise ValueError(f"workbook exceeds {MAX_BYTES // (1024 * 1024)} MB limit")
+        raise _OverLimit(f"workbook exceeds {MAX_BYTES // (1024 * 1024)} MB limit")
     if not raw.startswith(b"PK\x03\x04"):
         raise ValueError("not an OOXML workbook archive")
     try:
@@ -432,7 +437,7 @@ def _validate_xlsx_bounds(raw: bytes) -> None:
     except (BadZipFile, OSError, ValueError) as error:
         raise ValueError(f"invalid OOXML ZIP archive: {error}") from error
     if len(infos) > MAX_ZIP_MEMBERS:
-        raise ValueError(f"workbook exceeds {MAX_ZIP_MEMBERS:,} ZIP members")
+        raise _OverLimit(f"workbook exceeds {MAX_ZIP_MEMBERS:,} ZIP members")
 
 
 def market_index(head: Sequence[pe.Cell]) -> dict[str, int] | None:
@@ -721,7 +726,12 @@ def _verify_output_content(
         EOFError,
         RuntimeError,
     ) as error:
-        return None, f"refreshed workbook failed OOXML inspection: {error}", (), ()
+        reason = "refreshed workbook failed OOXML inspection"
+        if isinstance(error, _OverLimit):
+            reason = f"{reason}: {error}"
+        else:
+            _LOG.warning("Refreshed workbook failed OOXML inspection: %s", error, exc_info=error)
+        return None, reason, (), ()
     if not rv_headers:
         return None, "refreshed workbook has no Sector RV sheet", (), ()
     fatal, unresolved, resolved = _scan_refreshed_spans(extraction, rv_headers)

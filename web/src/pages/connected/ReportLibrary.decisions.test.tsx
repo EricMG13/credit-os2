@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ReportReader } from "./ReportLibrary";
 import type { Block, Section, Snapshot } from "./publishedReport";
@@ -107,12 +107,16 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-it("keeps a decision module's limitations on the Overview and none of its bottom line", async () => {
+it("draws no limitation text on the Overview, only a link to them, and none of a decision's bottom line", async () => {
   vi.stubGlobal("fetch", () => Promise.resolve(Response.json(snapshot())));
   window.history.replaceState(null, "", "/#overview");
   render(<ReportReader id="acme" mode="synthetic" />);
-  const limits = await screen.findByRole("region", { name: "What this run could not do" });
-  expect(within(limits).getByText(CP6_LIMIT)).toBeInTheDocument();
+  // G-8: the limitations are listed in Evidence > What's missing; Overview links to them.
+  expect(await screen.findByRole("link", { name: /^\d+ limitations?$/ })).toHaveAttribute(
+    "href",
+    "#evidence/missing",
+  );
+  expect(screen.queryByText(CP6_LIMIT)).toBeNull();
   expect(screen.queryByText("Add one percent of NAV.")).toBeNull();
   // The redesigned Overview has no Key charts section: a module's charts are on its own page.
   expect(screen.queryByRole("heading", { name: "Key charts" })).toBeNull();
@@ -226,8 +230,9 @@ it("shows a limitation once when the lead and an action module both state it", a
     lead: true,
     cp3: CP2_LIMIT,
   });
-  expect(screen.getAllByText(CP2_LIMIT)).toHaveLength(1);
-  expect(screen.getByText(CP6_LIMIT)).toBeInTheDocument();
+  // G-8: no limitation is drawn on the Overview.
+  expect(screen.queryByText(CP2_LIMIT)).toBeNull();
+  expect(screen.queryByText(CP6_LIMIT)).toBeNull();
 });
 
 const HOLD = "The owner restricted this output and field-specific clearance is unavailable.";
@@ -246,14 +251,16 @@ it("leaves a held decision's limitations out of the Overview list and says where
   });
   expect(screen.getByText(`Withheld: ${HOLD}`)).toBeInTheDocument();
   expect(document.body.textContent).not.toMatch(/1\.00% NAV|98\.5/);
-  expect(screen.getAllByText(ELSEWHERE)).toHaveLength(1);
-  expect(screen.getByText(CP3_LIMIT)).toBeInTheDocument();
+  // G-8: the list and its pointer line are gone; the limitations are in What's missing.
+  expect(screen.queryByText(ELSEWHERE)).toBeNull();
+  expect(screen.queryByText(CP3_LIMIT)).toBeNull();
 });
 
-it("lists the committee limitation when no hold is recorded, with no pointer line", async () => {
+it("draws no committee limitation on the Overview when no hold is recorded, with no pointer line", async () => {
   await overview({ pathway: "credit_snapshot", lead: true, cp3: CP3_LIMIT, cp6Limit: SIZED_LIMIT });
-  expect(screen.getByText(SIZED_LIMIT)).toBeInTheDocument();
-  expect(screen.getByText(CP3_LIMIT)).toBeInTheDocument();
+  // G-8: the limitations are in What's missing.
+  expect(screen.queryByText(SIZED_LIMIT)).toBeNull();
+  expect(screen.queryByText(CP3_LIMIT)).toBeNull();
   expect(screen.queryByText(ELSEWHERE)).toBeNull();
 });
 
@@ -266,7 +273,7 @@ it("leaves the limitations out when the recorded hold's reason cannot be shown",
   });
   expect(screen.getByText("A published decision is unavailable for this run.")).toBeInTheDocument();
   expect(document.body.textContent).not.toMatch(/1\.00% NAV|98\.5|committee\.pdf/);
-  expect(screen.getAllByText(ELSEWHERE)).toHaveLength(1);
+  expect(screen.queryByText(ELSEWHERE)).toBeNull(); // G-8: the pointer line is gone with the list
 });
 
 const BOTTOM_LINE_NOT_ON_PAGE =
@@ -292,9 +299,8 @@ it("says on Overview that an unheld module's bottom line is not shown on this pa
 it("does not say a decision is not shown on the page that lists the module's limitation stating it", async () => {
   await overview({ pathway: "credit_snapshot", lead: true, cp6Limit: SIZED_LIMIT });
   // The owner keeps an unheld module's limitations listed, and this one states the action and size.
-  expect(screen.getByText(SIZED_LIMIT)).toBeInTheDocument();
-  const limits = screen.getByRole("region", { name: "What this run could not do" });
-  expect(within(limits).getByRole("link", { name: "Committee decision" })).toBeInTheDocument();
+  // G-8: the limitation is listed in What's missing, not on the Overview.
+  expect(screen.queryByText(SIZED_LIMIT)).toBeNull();
   // So the page claims only what it leaves out: the module's bottom line.
   expect(document.body.textContent).not.toMatch(/decision is not shown/i);
   expect(screen.getByText(BOTTOM_LINE_NOT_ON_PAGE)).toBeInTheDocument();
@@ -309,10 +315,8 @@ it("keeps another module's limitation that a held module also states", async () 
     hold: HOLD,
     cp6Limit: CP3_LIMIT,
   });
-  expect(screen.getAllByText(CP3_LIMIT)).toHaveLength(1);
-  const limits = screen.getByRole("region", { name: "What this run could not do" });
-  expect(within(limits).getByRole("link", { name: "Security selection" })).toBeInTheDocument();
-  expect(within(limits).queryByRole("link", { name: "Committee decision" })).toBeNull();
+  // G-8: the Overview links to the limitations and draws none.
+  expect(screen.queryByText(CP3_LIMIT)).toBeNull();
   // Nothing the held module recorded is missing from the list, so no line says so.
   expect(screen.queryByText(ELSEWHERE)).toBeNull();
 });

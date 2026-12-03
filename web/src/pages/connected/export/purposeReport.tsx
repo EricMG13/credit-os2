@@ -1,4 +1,5 @@
 import type { ReactElement } from "react";
+import { displayNumber } from "@/utils/displayNumber";
 import { ScatterPlot } from "@/components/chart/ScatterPlot";
 import { reportDate, scopeLabel } from "../issuerEntry";
 import {
@@ -676,9 +677,9 @@ function archivedYieldFigures(table: Table, safe: SafeText) {
   )
     return [];
   const xTicks = maturityTicks(dates);
-  const yTicks = rangeTicks(points.map(({ y }) => y)).map(({ value }) => ({
+  const yTicks = rangeTicks(points.map(({ y }) => y)).map(({ value, label }) => ({
     value,
-    label: value.toFixed(2),
+    label: displayNumber(label),
   }));
   return [
     <section key="conditional-maturity" className="grid min-w-0 gap-2">

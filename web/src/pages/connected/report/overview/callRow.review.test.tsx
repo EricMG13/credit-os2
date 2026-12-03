@@ -5,7 +5,6 @@ import { afterEach, expect, it } from "vitest";
 import type { OutputEntry, PublishedRun, Section, Snapshot } from "../../publishedReport";
 import type { ReportView } from "../../reportView";
 import { CallRow } from "./CallRow";
-import { measuredAt } from "./resize.fixture";
 
 afterEach(cleanup);
 
@@ -248,14 +247,12 @@ it("names the second score's band, and says when the second module recorded no s
   ).toBeVisible();
 });
 
-it("links from the run facts to the limitations and dates on this page", () => {
+it("links from the run facts to the dates on this page", () => {
   const lead = entry("CP-2", [text("Bottom line", "The view.")]);
   render(<CallRow snapshot={snapshot} run={on(lead)} view={view([lead], lead)} />);
   const nav = screen.getByRole("navigation", { name: "On this page" });
-  expect(within(nav).getByRole("link", { name: "What this run could not do" })).toHaveAttribute(
-    "href",
-    "#overview/limitations",
-  );
+  // G-8: the limitations link is "N limitations" to What's missing, drawn by LimitationsLink.
+  expect(within(nav).queryByRole("link", { name: "What this run could not do" })).toBeNull();
   expect(within(nav).getByRole("link", { name: "Dates to watch" })).toHaveAttribute(
     "href",
     "#overview/dates",
@@ -369,16 +366,16 @@ it("spreads no call-row tile apart: only the call's foot goes to the foot", () =
   expect(document.body.innerHTML).not.toMatch(/text-\[\d+px\]/);
 });
 
-it("keeps the meter's scale labels at least 12 px on screen when the meter is drawn small", () => {
-  const restore = measuredAt(204);
+// G-9: the bar and its 0/100 scale labels became a ring gauge; the ring has no scale text to size.
+it("draws the confidence as a ring gauge with no scale labels", () => {
   const lead = entry("CP-2", [text("Bottom line", "The view.")], {
     confidence: { value: 53, band: "Low" },
   });
   render(<CallRow snapshot={snapshot} run={on(lead)} view={view([lead], lead)} />);
-  const meter = within(screen.getByRole("region", { name: "Confidence" })).getByRole("img");
-  for (const label of meter.querySelectorAll("text"))
-    expect(Number(label.getAttribute("font-size")) * (204 / 408)).toBeGreaterThanOrEqual(12);
-  restore();
+  const gauge = within(screen.getByRole("region", { name: "Confidence" })).getByRole("meter");
+  expect(gauge.querySelectorAll("svg text")).toHaveLength(0);
+  expect(gauge).toHaveTextContent("53");
+  expect(gauge).not.toHaveTextContent("100");
 });
 
 it("removes inline source markers from the bottom line and links a passage carrying an unnamed id", () => {
@@ -446,7 +443,8 @@ it("says why beside the link when a bottom line is sent to Evidence for a source
   expect(call).not.toHaveTextContent(/T4\.18/);
 });
 
-it("marks the second module's score as an open ring on the meter, never as a limit's tick", () => {
+// G-9: the second module's score is a caption line under the ring, never a mark drawn on it.
+it("names the second module's score as a caption line, never as a mark on the ring or a limit's tick", () => {
   const lead = entry("CP-2", [text("Bottom line", "The view.")], {
     confidence: { value: 53, band: "Low" },
   });
@@ -454,10 +452,11 @@ it("marks the second module's score as an open ring on the meter, never as a lim
     confidence: { value: 56, band: "Low" },
   });
   render(<CallRow snapshot={snapshot} run={on(lead)} view={view([lead, selection], lead)} />);
-  const meter = within(screen.getByRole("region", { name: "Confidence" })).getByRole("img");
+  const region = screen.getByRole("region", { name: "Confidence" });
   // A tick across a bar is the covenant tile's threshold; another module's score is not a limit.
-  expect(meter.querySelector("line")).toBeNull();
-  expect(meter.querySelector("circle[data-second]")).toHaveClass("fill-surface-card");
+  expect(region.querySelector("line")).toBeNull();
+  expect(region.querySelector("circle[data-second]")).toBeNull();
+  expect(within(region).getByText("Security selection 56 · Low")).toBeVisible();
 });
 
 it("gives each decision that is not shown one gap line and the way to its module", () => {
@@ -468,7 +467,8 @@ it("gives each decision that is not shown one gap line and the way to its module
     "Decisions",
   );
   const reason = within(decisions).getByText(/does not show a bottom line for the Committee/);
-  expect(reason.closest("p")?.querySelector(".gap-hatch")).not.toBeNull();
+  // G-18: the grey square became a bullet
+  expect(reason.closest("p")?.querySelector("[data-bullet]")).not.toBeNull();
   expect(decisions).not.toHaveTextContent("Add one percent");
   expect(within(decisions).getByRole("link", { name: "Open Committee decision" })).toHaveAttribute(
     "href",

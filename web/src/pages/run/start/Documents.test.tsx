@@ -142,7 +142,7 @@ describe("Documents, with files (frame 02)", () => {
   it("gives the file kind a readable band and a spoken kind once per row", () => {
     const first = rows()[0] as HTMLElement;
     const band = within(first).getByText("PDF");
-    expect(band).toHaveClass("bg-text-secondary", "text-white");
+    expect(band).toHaveClass("bg-text-secondary", "text-surface-card"); // G-27
     expect(band.closest("[aria-hidden='true']")).not.toBeNull();
     expect(within(first).getByText("PDF file:")).toHaveClass("sr-only");
   });
