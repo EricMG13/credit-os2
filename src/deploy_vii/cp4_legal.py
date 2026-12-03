@@ -29,6 +29,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 from typing import Literal
 
 from pydantic import BaseModel, ValidationError
@@ -674,10 +675,16 @@ def _sentence_ends(text: str, end: re.Pattern[str] = _SENTENCE_END) -> list[int]
     ]
 
 
+@lru_cache(maxsize=4096)
+def _shown(c: str) -> bool:
+    # Pure per character, so caching is safe.
+    return c.isspace() or not prose.is_blank(c)
+
+
 def _visible(text: str) -> str:
     """`text` without its invisible characters (zero-width and the like), which break no
     sentence and hide none: the threshold reader ignores them too."""
-    return "".join(c for c in text if c.isspace() or not prose.is_blank(c))
+    return "".join(filter(_shown, text))
 
 
 def _span_text(quote: Quote, sources: Sequence[Source]) -> str:

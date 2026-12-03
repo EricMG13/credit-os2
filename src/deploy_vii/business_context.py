@@ -27,6 +27,7 @@ import re
 from collections import Counter
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Literal, Protocol, get_args
 
 from pydantic import BaseModel, Field, ValidationError
@@ -628,6 +629,12 @@ def _populated(value: str) -> bool:
     return not prose.is_blank(value) and value.strip().casefold() not in _PLACEHOLDERS
 
 
+@lru_cache(maxsize=4096)
+def _invisible(c: str) -> bool:
+    # Pure per character, so caching is safe.
+    return not c.isspace() and prose.is_blank(c)
+
+
 def screen_texts(text: str) -> tuple[str, ...]:
     """`text` as a phrase screen reads it, in two readings (one when they agree): every invisible
     character (`prose.is_blank` and not whitespace: Cf, Cc, U+034F, U+FE0F, U+3164, U+180B and
@@ -635,8 +642,7 @@ def screen_texts(text: str) -> tuple[str, ...]:
     marks and dashes mapped, every whitespace run one space. A screen refuses on either."""
     return tuple(
         dict.fromkeys(
-            normalise("".join(c if c.isspace() or not prose.is_blank(c) else fill for c in text))
-            for fill in ("", " ")
+            normalise("".join(fill if _invisible(c) else c for c in text)) for fill in ("", " ")
         )
     )
 
