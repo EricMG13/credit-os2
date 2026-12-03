@@ -69,7 +69,6 @@ from deploy_workflow.owners.blank import is_blank
 from deploy_workflow.owners.cp1a import probe_one_step
 from deploy_workflow.owners.pins import (
     PIN_LABEL_FORGED,
-    _normalised,  # noqa: F401  re-exported as cp3d._normalised
     pin_issues,
     pin_label_forged,
     pinned_line,
@@ -1628,12 +1627,6 @@ class _Composer:
 
     def cites_of(self, *kinds: str) -> tuple[_Located, ...]:
         return tuple(self.obs[k] for k in kinds if k in self.obs)
-
-    @property
-    def terms_refs(self) -> tuple[QuoteRef, ...]:
-        """The margin, amortisation and maturity quotes every spread figure rests on."""
-        t = self.sub.terms
-        return tuple(r for r in (t.margin.quote, t.amortisation.quote, t.maturity.quote) if r)
 
     def point_refs(self, n: str) -> tuple[_Located, ...]:
         return self.cites_of("bid", "offer") if n == "mid" else self.cites_of(n)
