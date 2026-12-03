@@ -43,3 +43,25 @@ def test_attempt_superseded_by_earlier_redirect_cannot_be_revalidated(tmp_path: 
     settled_across_pause_resume(db)
     assert call(db, "decision", "r1", "D-0", "3", '{"choice":"y"}').returncode == 0
     assert call(db, "decision", "r1", "D-1", "4", REDIRECT).returncode == 2
+
+
+def test_redirecting_pause_resume_supersedes_but_plain_and_note_do_not(tmp_path: Path) -> None:
+    """Spec step 2: `supersedes` makes any payload a redirect; a note keeps the revision."""
+    sup = '{"action":"pause","choice":"f","supersedes":"D-5"}'
+    cases = [
+        (sup, RESUME, 2),
+        (PAUSE, '{"action":"resume","supersedes":"D-5"}', 2),
+        (PAUSE, RESUME, 0),
+    ]
+    for n, (mid, last, want) in enumerate(cases):
+        db = tmp_path / f"{n}.sqlite"
+        assert call(db, "start", "r1", "s", "p", "1000", "4").returncode == 0
+        assert (
+            call(db, "decision", "r1", "D-5", "1", '{"kind":"owner","choice":"c"}').returncode == 0
+        )
+        assert call(db, "launch", "r1", "a1", "2", "10", "s", "p").returncode == 0
+        assert call(db, "decision", "r1", "D-6", "2", mid).returncode == 0
+        assert call(db, "note", "r1", "N-1", "3", '{"kind":"note","reason":"n"}').returncode == 0
+        assert call(db, "decision", "r1", "R-1", "3", last).returncode == 0
+        assert call(db, "settle", "r1", "a1", "5").returncode == 0
+        assert call(db, "decision", "r1", "D-7", "4", REDIRECT).returncode == want

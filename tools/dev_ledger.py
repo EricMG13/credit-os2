@@ -499,8 +499,9 @@ def revalidate_attempts(
                AND NOT EXISTS (SELECT 1 FROM decisions d JOIN events e
                    ON e.run=d.run AND e.id='decision:'||d.id AND e.kind='decision'
                    WHERE d.run=a.run AND d.revision>COALESCE(r.revision,a.revision)
-                   AND d.revision<=? AND COALESCE(json_extract(d.payload,'$.action'),'')
-                   NOT IN ('pause','resume'))
+                   AND d.revision<=? AND NOT (COALESCE(json_extract(d.payload,'$.action'),'')
+                   IN ('pause','resume') AND json_extract(d.payload,'$.supersedes') IS NULL
+                   AND json_extract(d.payload,'$.choice') IS NULL))
                ON CONFLICT(run,attempt) DO UPDATE SET revision=excluded.revision""",
             (
                 args.expected_revision + 1,
