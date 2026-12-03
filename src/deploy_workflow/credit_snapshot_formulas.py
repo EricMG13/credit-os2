@@ -33,12 +33,10 @@ import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date
 
 from deploy_workflow import credit_snapshot as snap
 from deploy_workflow import recommendation as rec
 from deploy_workflow import reference_portfolios as rp
-from deploy_workflow.cp2_scorecard import ASSESSMENTS
 from deploy_workflow.prose_checks import without_lead_lines
 
 _LOG = logging.getLogger(__name__)
@@ -46,7 +44,7 @@ SNAPSHOT, INPUTS, MATRIX = "Snapshot", "Inputs", "Matrix"
 FORMULA, RULE, LABEL, ANALYST = "formula", "rule", "label", snap.ANALYST
 HANDLE = "=#"  # a formula cell's text until the writer knows where every cell is
 
-SCORECARD, ASSESSMENTS_BLOCK = "Scorecard", "Assessments"
+SCORECARD, CREDIT_DIRECTION = "Scorecard", "Credit Direction"
 INSTRUMENTS, REFERENCE_UNIT = "Instruments", "Reference unit"
 CAPITAL, TOTALS, EQUITY, MEASURES = (
     *("Capital structure", "Capital structure totals", "Equity value", "EBITDA measures"),
@@ -70,8 +68,11 @@ VALUATION, BREACH, RESULT, PORTFOLIO = (
 PROPOSED_COLUMN, PERCENT_EV = "Proposed recommendation", "% EV"
 HELD, HELD_TO = "Held by", "Held to MW"
 LIMIT_NAMES, LIMIT_HITS, LIMITS_HOLD = "Limit names", "Limit hits", "Limits holding at 3"
-NO_ORDER = "period order not stated"
 TAIL_COLUMNS = ("Unit", "Currency")
+TOTAL_DEBT_MULTIPLES = {
+    "Structuring multiple": "Total-debt Structuring multiple",
+    "Multiple": "Total-debt Multiple",
+}
 EMPTY = '""'
 
 TYPES = ("loan", "bond")
@@ -94,7 +95,6 @@ RULE_CAPTIONS = {
     (CS_RULES, CAP_LEVEL_RULE): "Cap level",
 }
 VALUATION_NAMES = ("Very attractive", None, None, None, "Very unattractive")  # section 2
-ARROWS = {"Improving": "▲", "Stable": "►", "Deteriorating": "▼"}
 WORST_LEVEL = 5  # a factor scored 5 triggers the floor (section 4)
 MIN_NAMES_TEXT = str(rec.MIN_NAMES)
 
@@ -123,7 +123,6 @@ class Span:
 
 Ref = At | Span
 _MARK = re.compile("⟦([0-9]+)⟧")
-_END = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _A1 = re.compile(r"([A-Z]+)([0-9]+)")
 _DEBT_UNIT_SOURCE = re.compile(r"[\w.-]+\.\w+, pages? \d+(?:[–-]\d+)?|calculation C\d+")
 _DEBT_RECONCILIATION_NOTE = (
@@ -162,6 +161,47 @@ class Plan:
     formulas: tuple[Formula, ...]
     dropdowns: tuple[Dropdown, ...]
     chips: tuple[tuple[str, str, str], ...]  # (sheet, block, column) coloured by the name shown
+
+
+FISCAL, YTD, LTM, PF = "fiscal", "ytd", "ltm", "pf"
+DASH = "–"
+
+
+@dataclass(frozen=True)
+class Period:
+    """One column of the Snapshot's selection of the Model's (CS-R9): the header the Snapshot
+    draws (the Model's own header row 2 label, RC36), the Model's name for the period and its
+    group (`fiscal`, `ytd`, `ltm` or `pf`)."""
+
+    label: str
+    axis: str
+    group: str
+
+
+@dataclass(frozen=True)
+class ModelView:
+    """Where the Model sheet holds what the Snapshot mirrors (CS-R9). `cells` maps (section, row,
+    the Model's name of a period) to the Model cell there and whether it holds a figure (not a
+    gap); `operands` maps a Snapshot cell the enterprise value reads to the Model cell of the same
+    measure and period. The writer builds it from the Model it is drawing; nothing here is
+    computed."""
+
+    periods: tuple[Period, ...] = ()
+    cells: Mapping[tuple[str, str, str], tuple[At, bool]] = field(default_factory=dict)
+    operands: Mapping[At, At] = field(default_factory=dict)
+
+    def target(self, section: str, row: str, period: Period) -> tuple[At, bool] | None:
+        return self.cells.get((section, row, period.axis))
+
+    @property
+    def tile_period(self) -> Period | None:
+        """The column the KPI tiles and the Total debt row mirror: the Model's LTM column, else
+        the latest fiscal-year column of the Snapshot's selection (workings 14.3, item 3)."""
+        for group in (LTM, FISCAL):
+            found = [p for p in self.periods if p.group == group]
+            if found:
+                return found[-1]
+        return None
 
 
 class _Draft:
@@ -409,17 +449,6 @@ def _literal(text: str) -> str:
     return '"' + text.replace('"', '""') + '"'
 
 
-def _period_end(label: str) -> date | None:
-    """The end date a period label states (`FY2024 / 2024-09-30`), None when it states none."""
-    found = _END.search(label)
-    if found is None:
-        return None
-    try:
-        return date.fromisoformat(found.group())
-    except ValueError:
-        return None
-
-
 def _gap(at: At, text: str) -> snap.SnapshotCell:
     return snap.SnapshotCell(at.sheet, at.block, at.row, at.column, snap.GAP, text)
 
@@ -438,6 +467,7 @@ class _Builder:
     formulas: list[Formula] = field(default_factory=list)
     dropdowns: list[Dropdown] = field(default_factory=list)
     chips: list[tuple[str, str, str]] = field(default_factory=list)
+    model: ModelView = field(default_factory=ModelView)
 
     def __post_init__(self) -> None:
         self.references = _references(self.snapshot, self.found)
@@ -870,21 +900,47 @@ class _Builder:
             self._proposal(name, row) for name, row in zip(self.instruments, rows, strict=True)
         ]
         extra = [c for p in proposals if p is not None for c in p]
-        identifiers = [
-            self._identifier(name, row, column)
-            for name, row in zip(self.instruments, rows, strict=True)
-            for column in snap.IDENTIFIERS
-            if column != "FIGI"  # `gather` holds the FIGI slot of each row (CS-R10, M11)
-        ]
-        self.add(SNAPSHOT, CAPITAL, extra + cells + identifiers)
+        mirrors = [*self._facility_multiples(rows), *self._fixed_rows(rows)]
+        self.add(SNAPSHOT, CAPITAL, extra + mirrors + cells)
         if extra:
             self.dropdown(SNAPSHOT, CAPITAL, PROPOSED_COLUMN, self.names("Recommendation"))
             self.chips.append((SNAPSHOT, CAPITAL, PROPOSED_COLUMN))
 
-    def _identifier(self, name: str, row: str, column: str) -> snap.SnapshotCell:
+    def _mirror(self, at: At, section: str, row: str, period: Period | None) -> snap.SnapshotCell:
+        """`=Model!` of the Model's cell for `row` of `section` in `period`, in that cell's number
+        format; a gap `–` where the Model draws no such cell. Nothing is computed here (CS-R9)."""
+        found = None if period is None else self.model.target(section, row, period)
+        if found is None:
+            return _gap(at, DASH)
         d = _Draft()
-        source = d(self._inputs(name, column))
-        return self.formula(At(SNAPSHOT, CAPITAL, row, column), d, f'=IF({source}="","",{source})')
+        return self.formula(at, d, f"={d(found[0])}", mirror=found[0])
+
+    def _facility_multiples(self, rows: Sequence[str]) -> list[snap.SnapshotCell]:
+        """Cumulative leverage through a tranche needs a seniority order the handoff does not give
+        as a number, so a facility row's two multiples read `–` (CS-R10, question Q4)."""
+        return [
+            _gap(At(SNAPSHOT, CAPITAL, row, column), DASH)
+            for row in rows
+            for column in TOTAL_DEBT_MULTIPLES
+        ]
+
+    def _fixed_rows(self, instruments: Sequence[str]) -> list[snap.SnapshotCell]:
+        """The fixed rows that mirror the Model (CS-R9, CS-R10): Total debt and Cash show the
+        Model's Balance sheet figure in the column the tiles read, and Total debt's two multiples
+        mirror the Model's memo rows in the LTM column, `–` where the Model has none. A row an
+        instrument already carries by name is not added twice."""
+        period = self.model.tile_period
+        ltm = next((p for p in self.model.periods if p.group == LTM), None)
+        cells: list[snap.SnapshotCell] = []
+        for row in ("Total debt", "Cash"):
+            if row not in instruments:
+                at = At(SNAPSHOT, CAPITAL, row, "Principal")
+                cells.append(self._mirror(at, "Balance sheet", row, period))
+        if "Total debt" not in instruments:
+            for column, memo in TOTAL_DEBT_MULTIPLES.items():
+                at = At(SNAPSHOT, CAPITAL, "Total debt", column)
+                cells.append(self._mirror(at, "Credit metrics", memo, ltm))
+        return cells
 
     def _ev_operands(self) -> tuple[dict[str, At], dict[str, At]]:
         """Keep explicitly different reporting dates separately selectable."""
@@ -944,9 +1000,10 @@ class _Builder:
             out = '""'
             for label, operand in reversed(cells.items()):
                 basis = units.get(label)
-                if basis is None:
+                there = self.model.operands.get(operand)  # RD3: the Model's cell, same measure
+                if basis is None or there is None:
                     continue
-                cell = d(operand)
+                cell = d(there)
                 guard = f'AND(ISNUMBER({cell}),{currency}="{basis[0]}")'
                 value = f'IF({guard},{use.format(cell)},"")'
                 out = f"IF({period}={_literal(label)},{value},{out})"
@@ -987,14 +1044,13 @@ class _Builder:
         if common is None or doc is None:
             return {}
         verified = self._period_units(doc, {at.column: amounts[at.column] for at in debt.values()})
-        if common.text != snap.UNIT_DIFFERS:
-            return {
-                label: common
-                for label, at in debt.items()
-                if at.column in verified and verified[at.column].text == common.text
-            }
-        self.add(INPUTS, EQUITY, verified.values())
-        return {label: verified[at.column] for label, at in debt.items() if at.column in verified}
+        self.add(INPUTS, EQUITY, verified.values())  # the unit each period's net debt is read in
+        agreed = common.text == snap.UNIT_DIFFERS
+        return {
+            label: verified[at.column]
+            for label, at in debt.items()
+            if at.column in verified and (agreed or verified[at.column].text == common.text)
+        }
 
     def _reported_earnings(
         self, doc: snap._Doc | None
@@ -1246,9 +1302,8 @@ class _Builder:
     # -- key figures
 
     def key_figures(self) -> None:
-        self.add(
-            SNAPSHOT, KEY_FIGURES, [*self._score_tile(), *self._valuation_tile(), *self._tiles()]
-        )
+        tiles = [*self._score_tile(), *self._valuation_tile(), *self._tiles(), *self._value_tile()]
+        self.add(SNAPSHOT, KEY_FIGURES, tiles)
 
     def _tile(self, row: str, tile: str) -> At:
         return At(SNAPSHOT, KEY_FIGURES, row, tile)
@@ -1259,70 +1314,77 @@ class _Builder:
         value = self.formula(
             self._tile("Value", "Credit Score"), d, f'=IF({score}="","",{score})', "0"
         )
-        d = _Draft()
-        reading = (
-            f'=IF({d(self.score)}="","",INDEX({d(self.names("Credit Score"))},{d(self.score)}))'
-        )
-        cells = [value, self.formula(self._tile("Reading", "Credit Score"), d, reading)]
-        direction = At(SNAPSHOT, ASSESSMENTS_BLOCK, "Credit Direction", "View")
-        if direction in self.held:
+        return [value, self._credit_line()]
+
+    def _credit_line(self) -> snap.SnapshotCell:
+        """The tile's second line (CS-R15, RD2, RD6): `17 factors · stable`, the count of the
+        scorecard's factors and the lower-cased Credit Direction view, text kept as computed
+        because it changes case and counts. With no scorecard the analyst's own score is named,
+        as before."""
+        at = self._tile("Reading", "Credit Score")
+        card = self.snapshot.scorecard
+        if card is None:
             d = _Draft()
-            view = d(direction)
-            arrows = '""'
-            for word in reversed(ASSESSMENTS["Credit Direction"]):
-                arrows = f'IF({view}="{word}","{ARROWS[word]}",{arrows})'
-            cells.append(self.formula(self._tile("Direction", "Credit Score"), d, f"={arrows}"))
-        return cells
+            names = d(self.names("Credit Score"))
+            reading = f'=IF({d(self.score)}="","",INDEX({names},{d(self.score)}))'
+            return self.formula(at, d, reading)
+        view = next((a.view for a in card.assessments if a.name == CREDIT_DIRECTION), None)
+        text = f"{len(card.factors)} factors" + ("" if view is None else f" · {view.lower()}")
+        return snap.SnapshotCell(at.sheet, at.block, at.row, at.column, snap.COMPUTED, text)
 
     def _valuation_tile(self) -> list[snap.SnapshotCell]:
+        """The score only: one value cell and nothing below it (CS-10)."""
         cells = tuple(
             At(MATRIX, VALUATION, n, r.view.name)
             for r in self.references
             if r.pairs
             for n in self.instruments
         )
-        if not cells:
-            return []
+        if not cells:  # no reference to score against: the tile says so, it is not left off
+            return [_gap(self._tile("Value", "Valuation"), DASH)]
         d = _Draft()
-        box, names = d(Span(cells)), self.names("Valuation").cells
-        value = self.formula(
-            self._tile("Value", "Valuation"), d, f'=IF(COUNT({box})=0,"",MIN({box}))', "0"
-        )
-        d = _Draft()
-        best = f'IF(COUNT({d(Span(cells))})=0,"",MIN({d(Span(cells))}))'
-        low, high = d(names[0]), d(names[-1])
-        reading = f'=IF({best}=1,{low},IF({best}={WORST_LEVEL},{high},""))'
-        return [value, self.formula(self._tile("Reading", "Valuation"), d, reading)]
+        box = d(Span(cells))
+        template = f'=IF(COUNT({box})=0,"",MIN({box}))'
+        return [self.formula(self._tile("Value", "Valuation"), d, template, "0")]
 
     def _tiles(self) -> list[snap.SnapshotCell]:
-        """Leverage, cover and liquidity, all at one period: the latest by the end date the
-        period's own label states (`FY2024 / 2024-09-30`). A period with no readable end date
-        leaves its order unknown, so every tile shows that as a gap."""
-        wanted = (
-            ("Net leverage", "Net debt / EBITDA"),
-            ("Interest cover", "EBITDA / cash interest"),
-            ("Liquidity", "Cash"),
-        )
-        totals = [
-            c
-            for c in self._cells(SNAPSHOT, TOTALS)
-            if c.column not in TAIL_COLUMNS and c.kind != snap.GAP
+        """Leverage, cover and liquidity mirror the Model at one column: its LTM column, else the
+        latest fiscal year of the Snapshot's selection (CS-R9). Liquidity is the Model's Liquidity
+        row where it holds a figure there, else its Cash row, and says `cash only`."""
+        period = self.model.tile_period
+        found = None if period is None else self.model.target("Balance sheet", "Liquidity", period)
+        shown = "Liquidity" if found is not None and found[1] else "Cash"
+        label = f"{shown} only" if shown == "Cash" else shown
+        return [
+            *self._tile_mirror("Net leverage", "Credit metrics", "Net leverage", "{p}"),
+            *self._tile_mirror("Interest cover", "Credit metrics", "Interest cover", "{p}"),
+            *self._tile_mirror("Liquidity", "Balance sheet", shown, f"{label}, {{p}}"),
         ]
-        sources = {tile: [c for c in totals if c.row == row] for tile, row in wanted}
-        ends = {c.column: _period_end(c.column) for found in sources.values() for c in found}
-        unordered = None in ends.values()
-        latest = max((e for e in ends.values() if e is not None), default=None)
-        cells: list[snap.SnapshotCell] = []
-        for tile, row in wanted:
-            at = self._tile("Value", tile)
-            use = [c for c in sources[tile] if ends[c.column] == latest]
-            if unordered or not use:
-                cells.append(_gap(at, NO_ORDER if unordered else snap.NOT_IN_HANDOFF))
-                continue
-            there, d = _at(use[0]), _Draft()
-            cells.append(self.formula(at, d, f"={d(there)}", mirror=there))
-            cells.append(_label(SNAPSHOT, KEY_FIGURES, "Reading", tile, f"{row}, {use[0].column}"))
-        return cells
+
+    def _value_tile(self) -> list[snap.SnapshotCell]:
+        """The sixth tile: the enterprise value the analyst's inputs give (blank until they are
+        entered), read from `Inputs`. A run with no net debt or EBITDA period has none: a gap."""
+        at, source = (
+            self._tile("Value", "Enterprise value"),
+            At(INPUTS, EQUITY, "Enterprise value", "Value"),
+        )
+        if source not in self.held:
+            return [_gap(at, DASH)]
+        d = _Draft()
+        value = d(source)
+        return [self.formula(at, d, f'=IF({value}="","",{value})', "#,##0.0")]
+
+    def _tile_mirror(
+        self, tile: str, section: str, row: str, reading: str
+    ) -> list[snap.SnapshotCell]:
+        """A tile's value as a mirror of the Model's `row` at the tile column, then its second
+        line (`reading`, `{p}` standing for the period); a gap when the Model has no such cell."""
+        at, period = self._tile("Value", tile), self.model.tile_period
+        found = None if period is None else self.model.target(section, row, period)
+        if period is None or found is None:
+            return [_gap(at, snap.NOT_IN_HANDOFF)]
+        line = _label(SNAPSHOT, KEY_FIGURES, "Reading", tile, reading.format(p=period.label))
+        return [self._mirror(at, section, row, period), line]
 
     # -- the unit and the dropdowns that are fixed words
 
@@ -1332,9 +1394,14 @@ class _Builder:
         self.dropdown(INPUTS, REFERENCE_UNIT, "Unit", UNITS)
 
 
-def extend(snapshot: snap.Snapshot, found: Mapping[tuple[str, str], snap.Block]) -> Plan:
-    """`found` plus everything the recommendation side adds, and how to resolve it."""
-    build = _Builder(snapshot, dict(found))
+def extend(
+    snapshot: snap.Snapshot,
+    found: Mapping[tuple[str, str], snap.Block],
+    model: ModelView | None = None,
+) -> Plan:
+    """`found` plus everything the recommendation side adds, and how to resolve it. `model` says
+    where the Model sheet holds what the Snapshot mirrors (CS-R9)."""
+    build = _Builder(snapshot, dict(found), model=model or ModelView())
     build.constants()
     build.credit_score()
     build.grid()

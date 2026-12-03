@@ -143,6 +143,9 @@ SCORECARD, STRENGTHS, FINANCIALS = "Scorecard", "Strengths and weaknesses", "Fin
 OPERATING_KPIS, SEGMENTS = "Operating KPIs", "Segment data"
 SOURCE_FINANCIALS, BRIDGE = "Source financials", "EBITDA bridge"
 ADJUSTMENTS = "EBITDA adjustments"
+BALANCE_CREDIT = "Balance sheet and credit metrics"
+# gathered and kept for the enterprise value's checks; the Model holds the figures (CS-R15)
+GATHERED_TOTALS = ("Capital structure totals", "EBITDA measures")
 DEBT_FACILITIES, ASSUMPTIONS = "Debt instruments", "Assumptions"
 HEADER_BLOCK, NEW_ISSUE, INSTRUMENTS = "Header", "New issue", "Instruments"
 CONFIRMATION, REFERENCE_UNIT, RUBRIC = "Confirmation", "Reference unit", "Risk rubric"
@@ -3748,6 +3751,54 @@ def _group_spans(axis: _ModelAxis) -> list[tuple[int, str, int, int]]:
     return spans
 
 
+_GROUPS = {
+    2: fx.FISCAL,
+    1: fx.YTD,
+    3: fx.LTM,
+    4: fx.PF,
+}  # `MODEL_GROUPS` numbers the Snapshot shows
+_YEAR = re.compile(r"[0-9]{4}")
+
+
+def _earlier_year(label: str) -> str:
+    """The same period a year before: every year in the label one less (`9M 2025 / 2025-09-30`)."""
+    return _YEAR.sub(lambda found: str(int(found.group()) - 1), label)
+
+
+def _selection(axis: _ModelAxis) -> tuple[fx.Period, ...]:
+    """CS-R9: the Model's latest three fiscal years, the prior year's YTD and the latest YTD, the
+    LTM and the PF column, in that order; a column the Model lacks is not drawn."""
+    groups = _period_groups(axis)
+    shown = _compact_labels(axis.periods)
+    in_group = {n: [p for p in axis.periods if groups[p] == n] for n in _GROUPS}
+    ytd = in_group[1][-1:]
+    prior = [p for p in in_group[1][:-1] if ytd and p == _earlier_year(ytd[0])]
+    chosen = (
+        (2, in_group[2][-3:]),
+        (1, prior + ytd),
+        (3, in_group[3][-1:]),
+        (4, in_group[4][-1:]),
+    )
+    return tuple(fx.Period(shown[p], p, _GROUPS[n]) for n, found in chosen for p in found)
+
+
+def _model_view(blocks: Mapping[tuple[str, str], snap.Block], model: _ModelSheet) -> fx.ModelView:
+    """Where the Model holds what the Snapshot mirrors: the selected periods, every Model cell by
+    (section, row, period) with whether it holds a figure, and the Model cell of each Snapshot
+    cell the enterprise value reads (RD3)."""
+    cells = {
+        key: (fx.At(MODEL, key[0], key[1], model.columns[key]), cell.kind != snap.GAP)
+        for key, cell in model.grid.items()
+    }
+    operands = {}
+    for name in GATHERED_TOTALS:
+        for cell in blocks[SNAPSHOT, name].cells if (SNAPSHOT, name) in blocks else ():
+            target = None if cell.kind == snap.GAP else model.mirror(cell)
+            if target is not None:
+                operands[fx.At(cell.sheet, cell.block, cell.row, cell.column)] = target
+    return fx.ModelView(_selection(model.axis), cells, operands)
+
+
 # --- The book -------------------------------------------------------------------------------------
 
 
@@ -3772,14 +3823,18 @@ class _Book:
         self.writtens.append(item)
 
     def build(self) -> bytes:
-        self.plan = fx.extend(self.snapshot, _blocks(self.snapshot))
-        axis = _model_periods(self.plan.found)
-        legacy = {key: block for key, block in self.plan.found.items() if key[0] == MODEL}
+        blocks = _blocks(self.snapshot)
+        axis = _model_periods(blocks)
+        legacy = {key: block for key, block in blocks.items() if key[0] == MODEL}
         model = _model_sheet(self.snapshot, legacy, axis)
+        view = _model_view(blocks, model)
+        self.plan = fx.extend(self.snapshot, blocks, view)
         found = {key: block for key, block in self.plan.found.items() if key[0] != MODEL}
         found |= {(MODEL, block.name): block for block in model.blocks}
+        for name in GATHERED_TOTALS:  # the Model holds these now; the Snapshot mirrors it (CS-R9)
+            found.pop((SNAPSHOT, name), None)
         self.plan = replace(self.plan, found=found)
-        self._link_financials_to_model(model)
+        self._link_financials_to_model(view)
         first = True
         for layout in LAYOUTS:
             ws = self.workbook.active if first else self.workbook.create_sheet()
@@ -3797,29 +3852,38 @@ class _Book:
         self.workbook.save(buffer)
         return buffer.getvalue()
 
-    def _link_financials_to_model(self, model: _ModelSheet) -> None:
-        """Make the Snapshot a view of the same figures the Model shows: each Financials cell the
-        Model holds becomes a mirror of it. A unit or currency that is not the Model's shared
-        unit, or a cell the Model does not hold, stays as the Snapshot copied it."""
-        block = self.plan.found.get((SNAPSHOT, FINANCIALS))
-        if block is None:
+    def _link_financials_to_model(self, view: fx.ModelView) -> None:
+        """Make the Snapshot a view of the same figures the Model shows (CS-R9): Financials and
+        Balance sheet and credit metrics are one `=Model!` mirror per template row and selected
+        period, in the Model cell's number format. A cell the Model does not draw is a `–` gap,
+        never a zero. With no period to show, the block the run gathered stays as it was."""
+        if not view.periods:
             return
         formulas = list(self.plan.formulas)
-        linked = []
-        for cell in block.cells:
-            source = None
-            if cell.kind in (snap.COPIED, snap.GAP, snap.COMPUTED, snap.ENTERED):
-                source = model.mirror(cell)
-            if source is None:
-                linked.append(cell)
-                continue
-            formulas.append(fx.Formula("=⟦0⟧", (source,), mirror=source))
-            linked.append(replace(cell, kind=FORMULA, text=f"{fx.HANDLE}{len(formulas) - 1}"))
-        self.plan = replace(
-            self.plan,
-            found={**self.plan.found, (SNAPSHOT, FINANCIALS): replace(block, cells=tuple(linked))},
-            formulas=tuple(formulas),
-        )
+        found = dict(self.plan.found)
+        for name, rows in (
+            (FINANCIALS, tpl.SNAPSHOT_FINANCIALS_ROWS),
+            (BALANCE_CREDIT, tpl.SNAPSHOT_BALANCE_ROWS),
+        ):
+            cells = []
+            for item in rows:
+                for period in view.periods:
+                    found_cell = view.cells.get((item.section, item.row, period.axis))
+                    if found_cell is None:
+                        cells.append(
+                            snap.SnapshotCell(
+                                SNAPSHOT, name, item.row, period.label, snap.GAP, fx.DASH
+                            )
+                        )
+                        continue
+                    source = found_cell[0]
+                    formulas.append(fx.Formula("=⟦0⟧", (source,), mirror=source))
+                    text = f"{fx.HANDLE}{len(formulas) - 1}"
+                    cells.append(
+                        snap.SnapshotCell(SNAPSHOT, name, item.row, period.label, FORMULA, text)
+                    )
+            found[SNAPSHOT, name] = snap.Block(SNAPSHOT, name, tuple(cells))
+        self.plan = replace(self.plan, found=found, formulas=tuple(formulas))
 
     def _model_page(self, page: _Page, model: _ModelSheet) -> None:
         """The Model sheet: the title band, the two header rows (period groups, then periods),
@@ -4020,7 +4084,9 @@ class _Book:
             cell.value = self.formula_text[sheet, address] = fx.resolve(formula, where)
             if formula.mirror is not None:
                 source, there = fx.place(formula.mirror, where)
-                cell.number_format = self.workbook[source][there].number_format
+                target = self.workbook[source][there]
+                cell.number_format = target.number_format
+                self._growth_formatting(sheet, address, spec, target.value)  # RC41, mirrored
             elif formula.number_format is not None:
                 cell.number_format = formula.number_format
         for dropdown in self.plan.dropdowns:
@@ -4033,14 +4099,14 @@ class _Book:
             ]
             self._chips(sheet, where_chips)
 
-    def _growth_formatting(self, sheet: str, address: str, spec: _Put) -> None:
+    def _growth_formatting(self, sheet: str, address: str, spec: _Put, value: Any) -> None:
         """RC41: a growth figure (a YoY row, the revenue-growth driver) shows a decline in red by
-        the `1M move` rule: font colour only, no green; the value and its format are unchanged."""
+        the `1M move` rule: font colour only, no green; the value and its format are unchanged.
+        `value` is the figure shown: the cell's own, or the Model cell a mirror copies."""
         growth = spec.row.endswith("YoY") or (
             spec.block == "Assumptions" and spec.row == "Revenue growth"
         )
-        value = self.workbook[sheet][address].value
-        if sheet == MODEL and growth and isinstance(value, int | float):
+        if sheet in (MODEL, SNAPSHOT) and growth and isinstance(value, int | float):
             guard = f"AND(ISNUMBER({address}),{address}<0)"
             self.workbook[sheet].conditional_formatting.add(
                 address,
@@ -4048,7 +4114,8 @@ class _Book:
             )
 
     def _market_formatting(self, sheet: str, address: str, spec: _Put) -> None:
-        self._growth_formatting(sheet, address, spec)
+        if sheet == MODEL:
+            self._growth_formatting(sheet, address, spec, self.workbook[sheet][address].value)
         if spec.kind not in (FORMULA, snap.ANALYST):
             return
         formats = self.workbook[sheet].conditional_formatting
