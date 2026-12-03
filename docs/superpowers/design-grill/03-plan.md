@@ -23,6 +23,8 @@ of that day C-L4b1-split and S6 Phase C (PC-Q1 to PC-Q5, PC-Q15), S5's wait for 
 new L-S5c, and the owner's T8 rounds 5 and 6 with the set follow-up: L-S4b1 becomes L-S4b1a
 (landed) and L-S4b1b, L-S4b1-T8 landed, L-S6c becomes L-S6c1 and L-S6c2, T15's place in the
 order (§4, §5a, §6), three file owners and the coordinator's landing fixes (§5), and §11.
+Revised on 2026-12-03 by mx-architect (Fable 5.2, high; end-batch docs pass E6): C-S3-6's
+hand-over of five S2 files to S3 after L-S2b (§5) and O-19's closure (§11).
 
 # Coordinator plan: design grill (G-1 to G-31)
 
@@ -320,7 +322,7 @@ and the second touches it only in Phase B after the first has landed. Paths were
 | `web/src/shell/*`, `web/src/clean-sheet/CleanShell.tsx`, `CommandPalette.tsx`, `web/src/pages/connected/AccountControl.tsx`, `AccountSettings.tsx`, `web/src/components/base/buttons/button.tsx`, `report/EvidenceSources.tsx`, `report/overview/{StressRow.tsx,stressData.ts,downsideLayout.ts}` | S1 | S2 (`report/overview/StressRow.tsx` only, after L-S1b, for T6's `FigureTile` → `MetricTile` change and nothing else) |
 | `report/leads/foundation/{Periods.tsx,periodsData.ts,template.tsx,Foundation.tsx,foundationData.ts}` | S1 (the Periods card only) | S7 (`foundationData.ts`, after L-S1b), then S3 (`template.tsx`, `Foundation.tsx`, after L-S7b) |
 | `web/src/pages/connected/LibraryIndex.tsx` | S1 (the pill and the State filter only) | S5, after L-S1b and L-R16 |
-| `web/src/components/{kit,metric,status,gap}/*`, `components/application/{tabs,table}/*`, `components/base/select/*`, `components/chart/ChartFrame.tsx`, `web/src/pages/library/parts/{TraceControl,TraceDrawer,TraceParts}.tsx`, `report/{Confidence,ModuleFrame,ModuleProse,ForecastHeader,ForecastGaps}.tsx`, `report/ForecastRecord.tsx` (T7's pane grouping; assigned by the coordinator, 2026-12-02), `report/leads/kit/*` except `changes.ts`, `report/overview/{Tile,figureTile,OverviewCreditGauges,LimitsRow,CallRow,OverviewPassage}.tsx`, `overview/creditGaugeData.ts`, `leads/foundation/{Gauges,Margins,EarningsDebt}.tsx`, `leads/earningsDelta.tsx`, `leads/modelLead.tsx`, `leads/securityMatrix.tsx`, `visuals/{ChartQualifications.tsx,drawnQualifications.ts}`, `web/src/utils/creditColour.ts`, `web/src/pages/connected/ReportLibrary.tsx` | S2 | S3 (`ForecastHeader.tsx`, `ReportLibrary.tsx`, after L-S2b) |
+| `web/src/components/{kit,metric,status,gap}/*`, `components/application/{tabs,table}/*`, `components/base/select/*`, `components/chart/ChartFrame.tsx`, `web/src/pages/library/parts/{TraceControl,TraceDrawer,TraceParts}.tsx`, `report/{Confidence,ModuleFrame,ModuleProse,ForecastHeader,ForecastGaps}.tsx`, `report/ForecastRecord.tsx` (T7's pane grouping; assigned by the coordinator, 2026-12-02), `report/leads/kit/*` except `changes.ts`, `report/overview/{Tile,figureTile,OverviewCreditGauges,LimitsRow,CallRow,OverviewPassage}.tsx`, `overview/creditGaugeData.ts`, `leads/foundation/{Gauges,Margins,EarningsDebt}.tsx`, `leads/earningsDelta.tsx`, `leads/modelLead.tsx`, `leads/securityMatrix.tsx`, `visuals/{ChartQualifications.tsx,drawnQualifications.ts}`, `web/src/utils/creditColour.ts`, `web/src/pages/connected/ReportLibrary.tsx` | S2 | S3 (`ForecastHeader.tsx`, `ReportLibrary.tsx`, after L-S2b); S3 also, after L-S2b and for the period-kind input only (C-S3-6, coordinator, 2026-12-02): `leads/foundation/{Gauges,Margins,EarningsDebt}.tsx`, `leads/foundation/earningsDebtGeometry.ts` and `leads/earningsDelta.tsx` |
 | `report/overview/{figureParts.tsx,figureData.ts,StructureRow.tsx,DatesRow.tsx,JudgementRow.tsx,marks.tsx}` | S2, by the first-in-Phase-A rule ("Overview's other files", below) | — |
 | `report/leads/{validation.tsx,validationData.ts}`, `report/EvidenceGaps.tsx`, `report/EvidenceTrust.tsx`, the new `report/gapReader.ts` (§1.9.9), `proof/handoffs/CP-5.md`, and the output regenerated from that handoff: CP-5's files under `report/leads/fixtures/` and CP-5's entry in `report/leads/proof.fixture.ts` | S3 (G-16) | S2 (`EvidenceGaps.tsx`, the limitations grid, after L-S3a) |
 | `report/{Forecast.tsx,RunCharts.tsx,Evidence.tsx,EvidenceAudit.tsx,Modules.tsx,MacroSensitivity.tsx,Securities.tsx}`, every `report/leads/*.tsx` not listed above, `components/chart/*` except `ChartFrame.tsx`, `web/src/styles/clean-sheet-modules.css`, `clean-sheet-report.css` (classes only) | S3 | — |
@@ -757,7 +759,8 @@ after S0", under "Coordinator rulings of 2026-12-02".
   (C-O1 to C-O30, by the item's number), and the four leftovers of O-4 (C-O4r). O-26 and O-27
   (the Codex setting and OpenCode `ultrafast`) are closed with no change.
 - The proposed values marked in `02-spec-amendments.md`: approved as built, and open to change
-  at the end-of-run Impeccable critique (C-O19).
+  at the end-of-run Impeccable critique (C-O19). O-19 is closed (owner, "Approve as built",
+  2026-12-02); the markers outside §1.9 are removed and the built values recorded (C-R13, E6).
 - S7's reconciliation check: the 0.5-of-the-unit tolerance is approved and the check stays
   flag-only for this redo (C-P1; §0 point 13).
 - G-28's quarterly and LTM columns for CP-1B and CP-2G (C-P2 as revised, completed by C-S7-3;
@@ -854,3 +857,6 @@ run; S4's, S5's and S6's briefs and task lists were not read, so T6, T5b, K6, T5
 C- task names are as the rulings give them; `StaleMark.tsx` does not exist yet. That T5b's
 cut-over is what changes `react_frontend/__init__.py` is the coordinator's statement, not read
 in S4's branch; the B405 fix was read as commit subjects and its `landings.md` row only.
+For E6: C-S3-6 was copied from the lead coordinator's rulings file, not seen; the five paths
+were found on `design/base` `c5396e305`; whether S3 has made its period-kind change in them
+was not read.

@@ -913,6 +913,16 @@ to C-S7-5 are above. Where one replaces an earlier entry, it says so.
   C-R16); a class written in no period is not drawn (C-S7-5).
 - **C-D4-4.** The Lows line above and `03-plan.md` §11 no longer list D-1b as waiting (D-4
   applied it); each says so in place. C-D4-1 to C-D4-3 are applied to `02` and the spec.
+- **S2-Q1 (coordinator, 2026-12-02).** Overview draws Net leverage as its own tile. The
+  frozen `MetricTile` (§1.9.3) carries one value plus `proForma`, and no §1.9 change is made
+  for a second figure; the written pro forma is that tile's `proForma`. It replaces §4
+  Overview's "gross leverage with net and PF beneath".
+- **E6 (end-batch docs pass, 2026-12-03).** O-19 is closed: the owner's "Approve as built"
+  (2026-12-02) follows C-O19. E6 applied C-R13 (the "proposed" markers outside §1.9 are
+  removed from `02` and the spec, and `02`'s last section records the built values and
+  token table, each with its file) and S2-Q1 (§4 Overview); it added C-S3-6's hand-over to
+  `03-plan.md` §5. D-1b, C-R14, C-R15, C-R17, C-R18 and C-D4-3 were already applied and are
+  confirmed against the code. What it left for the owner is listed in `02`.
 
 S7 (coordinator, 2026-12-02):
 
@@ -1394,4 +1404,6 @@ owner-rulings record, not seen; the 2026-11-30 redo-review ruling C-D3-3 cites w
 read; no code, rendered page or session branch was checked against them. For C-D3b-1 to
 C-D3b-4: copied from the same file, not seen; L-S1c's change to `ModuleNav.tsx` was read
 only as a one-line count, and `kit/tables.ts` and `ladderTable` only as names found with
-`git grep`; `basisTag` was read and returns the words "Reported" and "Adjusted".
+`git grep`; `basisTag` was read and returns the words "Reported" and "Adjusted". For S2-Q1
+and E6: S2-Q1 was copied from the lead coordinator's rulings file and the owner's "Approve as
+built" from the coordinator's files, not seen; no page was rendered.

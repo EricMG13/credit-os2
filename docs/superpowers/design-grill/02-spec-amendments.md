@@ -10,6 +10,9 @@ additive `help` (S6-Q11) and §6.3's panel selector (S6-Q12), here and in the sp
 Revised again on 2026-12-02 by mx-architect (Fable 5.2, high), docs pass D-6: §1.9.2's
 direction rule (C-D5-2 (c), owner), here and in the spec; revised the same day on the
 coordinator's C-D6 (cover takes the endpoint rule; every `tone()` key is in the table).
+Revised on 2026-12-03 by mx-architect (Fable 5.2, high), end-batch docs pass E6: the "proposed"
+markers outside §1.9 removed and the built values recorded (C-R13, O-19), §4 Overview's Net
+leverage tile (S2-Q1), here and in the spec.
 
 # Spec amendments: `2026-11-30-redo-redesign.md` revision 2
 
@@ -17,9 +20,11 @@ Source of rules: `01-ruling-design-grill.md` (G-1 to G-31). Base text:
 `docs/superpowers/specs/2026-11-30-redo-redesign.md` at `origin/design/base` `cb32b513d`. That
 copy already holds the lead-less prose amendment to §3.1 and the unsettled-rating amendment to
 §4; both stay. Each block below says where it goes and gives the exact text. Values marked
-**proposed** are not in any ruling; they are this document's defaults, for the owner to approve
-on the S1 and S3 mock-ups (O-19). O-19 is ruled for S1's theme values, S2's and S6's words and
-S5's rules (`01`); a marker that still stands is one that ruling does not name. Colours are token names; a hex appears only where `DESIGN.md`
+**proposed** were this document's defaults where no ruling spoke. O-19 is ruled and closed:
+they are approved as built (`01`; C-O19, and the owner's "Approve as built", 2026-12-02), sizes
+as well as words (C-R13). The markers outside §1.9 are removed and the built values are
+recorded in the last section (E6). A marker inside §1.9 stands only because that text is
+frozen; its value is the built one. Colours are token names; a hex appears only where `DESIGN.md`
 or the spec already has it.
 
 The spec as it stands is these blocks plus the last section, "Corrections at S0". §1.9 below is
@@ -99,10 +104,9 @@ Append:
 >   below 12 px.
 > - Row heights: report tables 40 px (32 px compact); Library rows 36 px (G-19); Coverage grid
 >   rows 32 px (G-24).
-> - Module bento (G-6), **proposed**: a 12-column grid, 16 px gap; one cell is 3 columns at
->   1280 px and wider and 4 columns below 1280 px; row minimum 136 px (16 px padding, 22 px label,
->   12 px gap, 38 px value, 8 px gap, 22 px caption, 16 px padding), rows grow with content;
->   `grid-auto-flow: row dense`.
+> - Module bento (G-6), as built (O-19, C-R13): a 12-column grid, 16 px gap (`--bento-gap`); one
+>   cell is 3 columns at 1280 px and wider and 4 columns below 1280 px; row minimum 136 px
+>   (`--bento-row`), rows grow with content; card padding 16 px; `grid-auto-flow: row dense`.
 
 ## §1.5 Colour
 
@@ -112,7 +116,7 @@ Replace the table with:
 |---|---|---|
 | Qualitative opposites | pros and cons, supports and pressures, flow lanes, LME paths | `pastel-blue` and `pastel-red` |
 | A number that moved | the delta badge, everywhere but models and Forecast | `pastel-green` better, `pastel-red` worse, by `DESIGN.md`'s direction table; `pastel-grey` where it gives no direction |
-| A signed figure | models, Forecast, the assumptions grid | blue positive, red negative (meaning unchanged); positive in `pastel-blue-ink` (O-25, ruled, below) and negative in the **proposed** ink `pastel-red-ink`, because signature blue is for primary actions only |
+| A signed figure | models, Forecast, the assumptions grid | blue positive, red negative (meaning unchanged); positive in `pastel-blue-ink` (O-25, ruled, below) and negative in `pastel-red-ink` (as built, O-19), because signature blue is for primary actions only |
 | Credit temperature | a dot beside the figure, never a tint | `pastel-amber-ink` dot warm, `pastel-red-ink` dot hot, none otherwise |
 | Recommendation | chips that keep the word | OW and Strong OW `pastel-green`, modest OW `pastel-green-soft`, MW `pastel-grey`, modest UW `pastel-red-soft`, UW and Strong UW `pastel-red`, "Requires more work" `pastel-amber`. "Neutral" is not on the scale: `recommendationRole` returns `null` for it, as for any other word, and the chip is drawn in outline with its word (O-8, ruled, owner, 2026-12-02; §1.9.5) |
 | Relative value | chips that keep the word | Attractive `pastel-green`, Fair `pastel-grey`, Unclear `pastel-amber`, Expensive `pastel-red` |
@@ -155,7 +159,7 @@ Adapted from `https://21st.dev/@ephraimduncan/components/stats-cards-with-links`
 
 - Row 1: label (14/22, medium, near-black) left; source icon right (32 px target).
 - Row 2: value (32/38, `h1`, text face, tabular numerals); a pro forma value follows as
-  `· PF 6.02x` (14/22); the temperature dot (8 px **proposed**, 8 px gap) sits after the value.
+  `· PF 6.02x` (14/22); the temperature dot (8 px, 8 px gap) sits after the value.
 - Row 3: caption `period · basis tag` (14/22) and the delta badge (§1.7.2), 8 px apart.
 - Padding 16 px; radius 20 px (`radius-lg`); depth by theme (§1.8).
 - Comparator: actuals against the period a year earlier (`YoY`), or the quarter before for a
@@ -173,7 +177,7 @@ Adapted from `https://21st.dev/@serafimcloud/components/badge-delta`.
 - Arrow: up for a rise, down for a fall, drawn before the text. Zero change: grey; whether an
   arrow is drawn is owner to decide.
 - Colour: §1.5 "A number that moved".
-- **Proposed** size: height 20 px; padding 0 6 px; radius 6 px (`radius-xs`); text 12/16 medium
+- Size (as built, O-19): height 20 px; padding 0 6 px; radius 6 px (`radius-xs`); text 12/16 medium
   tabular; arrow 12 px.
 - Props: §1.9.2.
 - Accessible name: "fell 0.95x year on year, better" (word from the direction table, or none).
@@ -182,7 +186,7 @@ Adapted from `https://21st.dev/@serafimcloud/components/badge-delta`.
 
 Adapted from `https://21st.dev/@designali-in/components/gauge/gauge` (MIT, per the relay).
 
-- Ring 64 px across; **proposed** stroke 6 px; track `pastel-grey-fill`; arc in the status ink
+- Ring 64 px across; stroke 6 px; track `pastel-grey-fill`; arc in the status ink
   (§1.5).
 - The published score inside (18/26, semibold, tabular); the module's status word beside it
   (14/22, medium), 8 px gap.
@@ -205,7 +209,7 @@ Adapted from `https://21st.dev/@designali-in/components/gauge/gauge` (MIT, per t
 ### 1.7.5 Status badge and chips (G-12, G-17)
 
 Adapted from `https://21st.dev/@arihantcodes_1f7b8c4d/components/status-badge`. A pastel pill:
-fill `pastel-*-fill`, text `pastel-*-ink`, 24 px tall **proposed**, 14/22 text, a 6 px dot before
+fill `pastel-*-fill`, text `pastel-*-ink`, 24 px tall, 14/22 text, a 6 px dot before
 the word. The word is always drawn. Roles in §1.5.
 
 ### 1.7.6 Tables (G-11, G-31)
@@ -222,7 +226,7 @@ Forward credit model (CP-2G) gets this as one instruction sentence (flows on the
 column; balances may sit at a quarter end), carried in `cpos_launch_prompts.FORECAST_BLOCK`
 and not in the sha-pinned method files under `docs/reuse/selected-methods/` (C-R17). It
 offers only the period kinds the run holds; a group with one option is drawn
-(**proposed**, §1.9.5; owner to decide). Changes follow the chip: `YoY` for FY and LTM, `QoQ` for Quarter. No
+(as built, O-19; §1.9.5; C-S3-6). Changes follow the chip: `YoY` for FY and LTM, `QoQ` for Quarter. No
 separate YoY/QoQ toggle and no module count beside it.
 
 ### 1.7.8 Findings (G-4)
@@ -871,8 +875,9 @@ no unexplained residual is drawn)".
 
 **Overview.** Replace the first paragraph's list with:
 
-> The call (Bottom line, §1.7.8); the confidence gauge cell; credit tiles (§1.7.1: gross leverage
-> with net and PF beneath, cover, tightest covenant, liquidity); Key findings; the Clearance card
+> The call (Bottom line, §1.7.8); the confidence gauge cell; credit tiles (§1.7.1: gross leverage;
+> net leverage as its own tile, the written pro forma on that tile as its `proForma` (frozen
+> `MetricTile`, §1.9.3; S2-Q1); cover; tightest covenant; liquidity); Key findings; the Clearance card
 > (Evidence validation, two cells); "Against the view" and "What would change it"; maturity wall;
 > structure; downside (amounts by §1.2: `–$5m`); forward path; dates to watch; one link
 > "N limitations". No "What this run could not do" block.
@@ -921,9 +926,10 @@ Forecast; it is under Evidence › Audit."
 
 > **Structure card** (G-13), a full row. Left: the entity chain, holdings → borrower →
 > guarantors, top to bottom, entities as text (no white boxes), each link a pastel, labelled
-> connector (Ownership, Guarantee, Payment rank; three distinct pastel roles, each with its
-> word; **proposed** `pastel-blue`, `pastel-violet` and `pastel-teal`, none of which means better
-> or worse). The card draws Legal & covenants' own items, as written: the legal entities, the
+> connector (Ownership, Guarantee, Payment rank; each distinct connector word the module writes
+> keeps one pastel role, with its word; as built (O-19) the roles are taken in the order
+> `pastel-blue`, `pastel-violet`, `pastel-teal`, `pastel-amber`, none of which means better or
+> worse here). The card draws Legal & covenants' own items, as written: the legal entities, the
 > intercreditor terms and the module's capital-structure section, drawn as its written table in
 > a fixed layout with nothing added (C-R15). It draws no class ladder:
 > Legal & covenants writes none, and the debt stack and its cumulative leverage are Financial
@@ -937,7 +943,7 @@ Forecast; it is under Evidence › Audit."
 
 > Rate shock: grouped bars per shock (before hedges, after hedges, each labelled with its
 > amount), with the change after hedges as a delta badge (`changeText` on the two amounts;
-> **proposed** text `–37.5% vs before hedges`; colour by §1.5, O-10). A shock whose
+> text `–37.5% vs before hedges`, as built, O-19; colour by §1.5, O-10). A shock whose
 > after-hedge figure is missing draws only its before bar, with the gap icon. Hedged and unhedged
 > split: one 100% bar, two pastel roles, each segment labelled with amount and share. Hedge terms:
 > an always-open table `Instrument | Covered | Rate/strike | Maturity`, with the module-written
@@ -950,16 +956,17 @@ Forecast; it is under Evidence › Audit."
 > RV | Recommendation | ⓘ`. One value per cell. Price to 2 dp; yield to 2 dp with `%`. No bars,
 > no "rounded" text. Header caption "Prices as of <date>" (`31 Mar 2025`). A missing price is
 > `–` and the row's icon is in the gap state. Rank short forms: First lien `1L`, Senior unsecured
-> `SU`; **proposed** Second lien `2L`, Subordinated `Sub`; any other rank as written. RV and
+> `SU`, Second lien `2L`, Subordinated `Sub` (as built, O-19); any other rank as written. RV and
 > Recommendation are chips (§1.7.5, §1.5). "Strong OW" is green as OW is and "Strong UW" red as
 > UW is; a module word not on the scale, "Neutral" for one, is an outline chip that keeps its
 > word (O-8, ruled, owner, 2026-12-02; §1.9.5).
 
 **Evidence validation.** Add:
 
-> **Clearance card** (G-17), two cells. Left: the status as a status badge (§1.7.5; **proposed**
-> roles Passed `pastel-green`, Restricted `pastel-amber`, Blocked `pastel-red`). Right: chips
-> "Critical n", "Material n", "Minor n" (**proposed** roles red, amber, grey), counted by §3.2
+> **Clearance card** (G-17), two cells. Left: the status as a status badge (§1.7.5;
+> roles Passed `pastel-green`, Restricted `pastel-amber`, Blocked `pastel-red`, as built, O-19;
+> a status word outside the module's own set is drawn as written, in outline). Right: chips
+> "Critical n", "Material n", "Minor n" (roles red, amber, grey, as built, O-19), counted by §3.2
 > item 2's reader; each opens the pane on its gaps. A fourth chip, "Scope limit n", grey, is
 > drawn too; all four chips are always drawn, a zero drawn as 0 (O-7, ruled).
 
@@ -1422,6 +1429,122 @@ blocks above are edited in place and the spec holds the same text; §1.9 is not 
   written in some periods but not the selected one is drawn, that period's cell `–` with
   the gap icon; a class written in no period is not drawn.
 
+End-batch docs pass E6 (2026-12-03; the blocks above are edited in place and the spec holds
+the same text; §1.9 is not changed). Paths are under `web/src/` unless given in full:
+
+- **Markers removed (C-R13; O-19 closed: C-O19, and the owner's "Approve as built",
+  2026-12-02).** Each value was read from the code on `design/base` `c5396e305`:
+  - §1.4 bento: 12 columns, `--bento-gap` 16 px, `--bento-row` 136 px, a cell 3 columns from
+    1280 px and 4 below, card padding 16 px (`components/kit/Bento.tsx`; `styles/theme.css`
+    lines 367 to 369). The row's breakdown (label, value, caption and gaps) is removed: it
+    summed to 134 px and is not how `components/kit/MetricTile.tsx` is built (8 px gaps, a
+    32 px source target in row 1). The token is the rule.
+  - §1.5 signed figure: negative in `pastel-red-ink` (`pages/connected/visuals/ForecastGrid.tsx`
+    draws `text-worse-mark`, which `styles/theme.css` line 135 aliases to `pastel-red-ink`).
+  - §1.7.1 dot: 8 px, 8 px gap (`components/kit/MetricTile.tsx`, `size-2`, `gap-2`).
+  - §1.7.2 badge: height 20 px, padding 0 6 px, radius 6 px, text 12/16 medium tabular, arrow
+    12 px (`components/kit/DeltaBadge.tsx`: `h-5 px-1.5 rounded-ds-xs text-caption`, `size-3`).
+  - §1.7.3 gauge: ring 64 px, stroke 6 px (`components/kit/ConfidenceGauge.tsx`, `SIZE`,
+    `STROKE`).
+  - §1.7.5 status chip: 24 px tall, 14/22 text, 6 px dot (`components/kit/StatusChip.tsx`:
+    `h-6 text-small`, `size-1.5`).
+  - §1.7.7: a group with one option is drawn (`components/kit/ToggleChips.tsx` returns
+    nothing only for no option; C-S3-6).
+  - §4 Legal & covenants, connector roles: each distinct connector word keeps one role, taken
+    in the order blue, violet, teal, amber (`pages/connected/report/leads/cp4.tsx`,
+    `CONNECTOR_ROLES`). Amber is a fourth role the earlier text did not name.
+  - §4 Rates, FX & hedging: the badge text `–37.5% vs before hedges`
+    (`pages/connected/report/MacroSensitivity.tsx`, `hedgeChange`; key
+    `pages/connected/report/answerKey.G14.test.tsx`).
+  - §4 Security selection: `2L` and `Sub` (`pages/connected/report/leads/instrumentRows.ts`,
+    `SHORT_RANK`).
+  - §4 Evidence validation: Passed green, Restricted amber, Blocked red; Critical red,
+    Material amber, Minor and Scope limit grey (`pages/connected/report/leads/validation.tsx`,
+    `STATUS_ROLE`, `SEVERITY_ROLE`; `validationData.ts`, `shapeOf`). A status word outside
+    the module's own set is an outline chip.
+  - Module card sizes (owner, "Approve as built"): metric 3 of 12 columns, list, chart and
+    prose 6, prose two rows tall, table 12; below 1280 px metric 4, list, chart and prose 8
+    (`components/kit/Bento.tsx`, `SIZE_CLASS`). §1.9.7 states these and is unchanged.
+- **Markers that stay.** Those inside §1.9 (frozen text), and the two quoted in "Corrections at
+  S0" above, which record the text as first applied.
+- **§4 Overview (S2-Q1).** "gross leverage with net and PF beneath" becomes gross leverage, then
+  net leverage as its own tile with the written pro forma as that tile's `proForma` (frozen
+  `MetricTile`, §1.9.3; no §1.9 change). As built in
+  `pages/connected/report/overview/OverviewCreditGauges.tsx`.
+- **Confirmed, no change.** §1.5's Recommendation row (D-1b) matches `RECOMMENDATION` in
+  `components/kit/StatusChip.tsx`. C-R14, C-R15, C-R17, C-R18 and C-D4-3 are in the page text
+  since D-4; CP-2G's sentence is in `src/deploy_workflow/owners/cpos_launch_prompts.py`
+  `FORECAST_BLOCK` (the line marked G-28).
+- **Left for the owner, text unchanged.** The amber connector role above (also for the
+  Impeccable critique); the "Undrawn facilities" tile that `OverviewCreditGauges.tsx` draws and
+  §4 Overview does not list; §1.7.2's "whether an arrow is drawn is owner to decide" for a zero
+  change, where `DeltaBadge.tsx` draws none; the `DESIGN.md` direction-table rows and "Total" →
+  "Gross leverage", which this pass does not edit.
+- **Built token values (O-19).** Read from `web/src/styles/theme.css`: Light from the `@theme`
+  block (lines 1 to 354) and `:root` (lines 363 to 370), Dark from lines 376 to 482, Dim from
+  lines 484 to 590. Hexes are as the file writes them.
+
+| Token | Light | Dark | Dim |
+|---|---|---|---|
+| `surface-canvas` | `#fafafa` | `#0b0b0d` | `#34322f` |
+| `surface-card` | `#ffffff` | `#141417` | `#403d39` |
+| `surface-subtle` | `#f4f4f5` | `#202026` | `#48453f` |
+| `surface-selected` | `#eff6ff` | `#14213d` | `#3a4358` |
+| `surface-raised` | `#ffffff` | `#1b1b20` | `#4a4742` |
+| `surface-inverse` | `#0a0a0a` | `#2a2a31` | `#24221f` |
+| `text-primary` | `#0a0a0a` | `#f4f4f5` | `#f6f3ed` |
+| `text-secondary` | `#52525b` | `#b8b8c2` | `#d6d2c8` |
+| `text-tertiary` | `#27272a` | `#e4e4e7` | `#ebe7de` |
+| `text-small-strong` | `#27272a` | `#e4e4e7` | `#ebe7de` |
+| `text-disabled` | `#686872` | `#8c8c97` | `#c2bcb1` |
+| `border-hairline` | `#e4e4e7` | `#2a2a31` | `#57534e` |
+| `border-container` | `#d4d4d8` | `#3a3a43` | `#67625b` |
+| `border-control` | `#71717a` | `#8c8c97` | `#a8a399` |
+| `action` | `#1d4ed8` | `#1d4ed8` | `#1d4ed8` |
+| `action-hover` | `#1e40af` | `#2563eb` | `#2563eb` |
+| `action-pressed` | `#1e3a8a` | `#1e40af` | `#1e40af` |
+| `action-subtle` | `#eff6ff` | `#172554` | `#2e3b5c` |
+| `action-subtle-hover` | `#dbeafe` | `#1e3a8a` | `#3c4d78` |
+| `action-disabled` | `#e4e4e7` | `#2a2a31` | `#57534e` |
+| `pastel-green-fill` | `#f0fdf4` | `#11291a` | `#3a4a3b` |
+| `pastel-green-ink` | `#15803d` | `#6ee7a0` | `#b5e6b8` |
+| `pastel-green-soft-fill` | `#f7fee7` | `#1c2711` | `#444a33` |
+| `pastel-green-soft-ink` | `#4d7c0f` | `#bef264` | `#d3e79a` |
+| `pastel-grey-fill` | `#e9eef4` | `#26282f` | `#4a4c50` |
+| `pastel-grey-ink` | `#475569` | `#b9c0cc` | `#d0d4db` |
+| `pastel-red-soft-fill` | `#fff1f2` | `#2e1520` | `#554046` |
+| `pastel-red-soft-ink` | `#be123c` | `#fda4af` | `#fbc0c8` |
+| `pastel-red-fill` | `#fef2f2` | `#2f1612` | `#574037` |
+| `pastel-red-ink` | `#c2410c` | `#ff9a85` | `#fcc0aa` |
+| `pastel-amber-fill` | `#fff7ed` | `#2b2009` | `#554625` |
+| `pastel-amber-ink` | `#b45309` | `#fbbf24` | `#f6d27a` |
+| `pastel-blue-fill` | `#eff6ff` | `#15233f` | `#37455f` |
+| `pastel-blue-ink` | `#1d4ed8` | `#8db4ff` | `#b3caff` |
+| `pastel-violet-fill` | `#f5f3ff` | `#241b3f` | `#473f5f` |
+| `pastel-violet-ink` | `#6d28d9` | `#c4b5fd` | `#d9cffc` |
+| `pastel-teal-fill` | `#f0fdfa` | `#102a28` | `#37504b` |
+| `pastel-teal-ink` | `#0f766e` | `#5eead4` | `#a8ebe0` |
+| `chart-1` | `#1d4ed8` | `#9cbbff` | `#d1dfff` |
+| `chart-2` | `#341b55` | `#8341cf` | `#a372dc` |
+| `chart-3` | `#8e8e96` | `#8e8e94` | `#aeaeb3` |
+| `chart-4` | `#ea580c` | `#f36d1f` | `#f79e6a` |
+| `chart-5` | `#6d4bb5` | `#9677dd` | `#b49fe7` |
+| `chart-6` | `#4f93f7` | `#68a9f7` | `#8fbff9` |
+| `chart-other` | `#71717a` | `#808088` | `#9d9da3` |
+| `--depth-card` (`shadow-card`) | `0 1px 2px rgb(0 0 0 / 0.04), 0 4px 12px rgb(0 0 0 / 0.05)` | `none` | `none` |
+| `--depth-card-hover` (`shadow-card-hover`) | `0 1px 2px rgb(0 0 0 / 0.06), 0 6px 16px rgb(0 0 0 / 0.08)` | `none` | `none` |
+| `--radius-ds-xs` | `6px` | same | same |
+| `--radius-ds-sm` | `8px` | same | same |
+| `--radius-ds-md` | `12px` | same | same |
+| `--radius-ds-lg` | `20px` | same | same |
+| `--radius-ds-full` | `999px` | same | same |
+| `--bento-gap` | `16px` | same | same |
+| `--bento-row` | `136px` | same | same |
+| `--bento-row-terminal` | `32px` | same | same |
+
+Token names in the first column are the `--color-<name>` custom properties of `theme.css`
+(for example `surface-card` is `--color-surface-card`); the `--` rows are written as in the file.
+
 Not verified: 21st.dev component source code and props (the S1 to S7 pages were fetched on
 2026-12-01, `declared-inputs-21st.md`; none showed source code or props; the gauge page
 returned 404 and the work-PC pages were not fetched) and the licences shown there as
@@ -1460,4 +1583,8 @@ not checked. For C-D3-3's sentence: S3-T15's build and the 2026-11-30 redo-revie
 cites were not read, and no page was rendered. For D-4: no page was rendered and no code was
 read against its three sentences; `cpos_launch_prompts.FORECAST_BLOCK` was not read. For
 C-D4-1 to C-D4-3: applied as ruled; no handoff, build or rendered page was checked against
-them (that CP-1 never heads a statement column with LTM is taken from C-S7-3, not read).
+them (that CP-1 never heads a statement column with LTM is taken from C-S7-3, not read). For
+E6: no page was rendered and no test was run against the recorded values; the signed-figure
+red ink was read in `ForecastGrid.tsx` only, not in the models or the assumptions grid; the
+owner's "Approve as built" was read from the coordinator's files, not seen; the token table
+was read from `theme.css` by line range and not compared with `theme.test.ts`.

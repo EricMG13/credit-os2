@@ -157,10 +157,9 @@ No Geist Mono for figures; mono stays for hashes and codes on Evidence.
   below 12 px.
 - Row heights: report tables 40 px (32 px compact); Library rows 36 px (G-19); Coverage grid
   rows 32 px (G-24).
-- Module bento (G-6), **proposed**: a 12-column grid, 16 px gap; one cell is 3 columns at
-  1280 px and wider and 4 columns below 1280 px; row minimum 136 px (16 px padding, 22 px label,
-  12 px gap, 38 px value, 8 px gap, 22 px caption, 16 px padding), rows grow with content;
-  `grid-auto-flow: row dense`.
+- Module bento (G-6), as built (O-19, C-R13): a 12-column grid, 16 px gap (`--bento-gap`); one
+  cell is 3 columns at 1280 px and wider and 4 columns below 1280 px; row minimum 136 px
+  (`--bento-row`), rows grow with content; card padding 16 px; `grid-auto-flow: row dense`.
 
 ### 1.5 Colour (D-33, D-42, D-43)
 
@@ -168,7 +167,7 @@ No Geist Mono for figures; mono stays for hashes and codes on Evidence.
 |---|---|---|
 | Qualitative opposites | pros and cons, supports and pressures, flow lanes, LME paths | `pastel-blue` and `pastel-red` |
 | A number that moved | the delta badge, everywhere but models and Forecast | `pastel-green` better, `pastel-red` worse, by `DESIGN.md`'s direction table; `pastel-grey` where it gives no direction |
-| A signed figure | models, Forecast, the assumptions grid | blue positive, red negative (meaning unchanged); positive in `pastel-blue-ink` (O-25, ruled, below) and negative in the **proposed** ink `pastel-red-ink`, because signature blue is for primary actions only |
+| A signed figure | models, Forecast, the assumptions grid | blue positive, red negative (meaning unchanged); positive in `pastel-blue-ink` (O-25, ruled, below) and negative in `pastel-red-ink` (as built, O-19), because signature blue is for primary actions only |
 | Credit temperature | a dot beside the figure, never a tint | `pastel-amber-ink` dot warm, `pastel-red-ink` dot hot, none otherwise |
 | Recommendation | chips that keep the word | OW and Strong OW `pastel-green`, modest OW `pastel-green-soft`, MW `pastel-grey`, modest UW `pastel-red-soft`, UW and Strong UW `pastel-red`, "Requires more work" `pastel-amber`. "Neutral" is not on the scale: `recommendationRole` returns `null` for it, as for any other word, and the chip is drawn in outline with its word (O-8, ruled, owner, 2026-12-02; §1.9.5) |
 | Relative value | chips that keep the word | Attractive `pastel-green`, Fair `pastel-grey`, Unclear `pastel-amber`, Expensive `pastel-red` |
@@ -223,7 +222,7 @@ Adapted from `https://21st.dev/@ephraimduncan/components/stats-cards-with-links`
 
 - Row 1: label (14/22, medium, near-black) left; source icon right (32 px target).
 - Row 2: value (32/38, `h1`, text face, tabular numerals); a pro forma value follows as
-  `· PF 6.02x` (14/22); the temperature dot (8 px **proposed**, 8 px gap) sits after the value.
+  `· PF 6.02x` (14/22); the temperature dot (8 px, 8 px gap) sits after the value.
 - Row 3: caption `period · basis tag` (14/22) and the delta badge (§1.7.2), 8 px apart.
 - Padding 16 px; radius 20 px (`radius-lg`); depth by theme (§1.8).
 - Comparator: actuals against the period a year earlier (`YoY`), or the quarter before for a
@@ -241,7 +240,7 @@ Adapted from `https://21st.dev/@serafimcloud/components/badge-delta`.
 - Arrow: up for a rise, down for a fall, drawn before the text. Zero change: grey; whether an
   arrow is drawn is owner to decide.
 - Colour: §1.5 "A number that moved".
-- **Proposed** size: height 20 px; padding 0 6 px; radius 6 px (`radius-xs`); text 12/16 medium
+- Size (as built, O-19): height 20 px; padding 0 6 px; radius 6 px (`radius-xs`); text 12/16 medium
   tabular; arrow 12 px.
 - Props: §1.9.2.
 - Accessible name: "fell 0.95x year on year, better" (word from the direction table, or none).
@@ -250,7 +249,7 @@ Adapted from `https://21st.dev/@serafimcloud/components/badge-delta`.
 
 Adapted from `https://21st.dev/@designali-in/components/gauge/gauge` (MIT, per the relay).
 
-- Ring 64 px across; **proposed** stroke 6 px; track `pastel-grey-fill`; arc in the status ink
+- Ring 64 px across; stroke 6 px; track `pastel-grey-fill`; arc in the status ink
   (§1.5).
 - The published score inside (18/26, semibold, tabular); the module's status word beside it
   (14/22, medium), 8 px gap.
@@ -273,7 +272,7 @@ Adapted from `https://21st.dev/@designali-in/components/gauge/gauge` (MIT, per t
 #### 1.7.5 Status badge and chips (G-12, G-17)
 
 Adapted from `https://21st.dev/@arihantcodes_1f7b8c4d/components/status-badge`. A pastel pill:
-fill `pastel-*-fill`, text `pastel-*-ink`, 24 px tall **proposed**, 14/22 text, a 6 px dot before
+fill `pastel-*-fill`, text `pastel-*-ink`, 24 px tall, 14/22 text, a 6 px dot before
 the word. The word is always drawn. Roles in §1.5.
 
 #### 1.7.6 Tables (G-11, G-31)
@@ -290,7 +289,7 @@ Forward credit model (CP-2G) gets this as one instruction sentence (flows on the
 column; balances may sit at a quarter end), carried in `cpos_launch_prompts.FORECAST_BLOCK`
 and not in the sha-pinned method files under `docs/reuse/selected-methods/` (C-R17). It
 offers only the period kinds the run holds; a group with one option is drawn
-(**proposed**, §1.9.5; owner to decide). Changes follow the chip: `YoY` for FY and LTM, `QoQ` for Quarter. No
+(as built, O-19; §1.9.5; C-S3-6). Changes follow the chip: `YoY` for FY and LTM, `QoQ` for Quarter. No
 separate YoY/QoQ toggle and no module count beside it.
 
 #### 1.7.8 Findings (G-4)
@@ -988,7 +987,8 @@ on it); only its drawing changes.
 Each line is a slot; the form is fixed. Decision numbers are in the ruling.
 
 **Overview.** The call (Bottom line, §1.7.8; open where there is no lead, §3.1, O-20); the
-confidence gauge cell; credit tiles (§1.7.1: gross leverage with net and PF beneath; cover; the
+confidence gauge cell; credit tiles (§1.7.1: gross leverage; net leverage as its own tile, the written pro forma on
+that tile as its `proForma` (frozen `MetricTile`, §1.9.3; S2-Q1); cover; the
 tightest covenant level on a scale, the current ratio `–` when not supplied; liquidity), with no
 figure repeated elsewhere on the page; Key findings; the Clearance card (Evidence validation,
 two cells); "Against the view" and "What would change it"; maturity wall; structure by rank;
@@ -1066,9 +1066,10 @@ for the table).
 **Legal & covenants, Structure card** (G-13), a full row, in place of the Legal entities and
 Intercreditor maps the page draws today. Left: the entity chain, holdings → borrower →
 guarantors, top to bottom, entities as text (no white boxes), each link a pastel, labelled
-connector (Ownership, Guarantee, Payment rank; three distinct pastel roles, each with its
-word; **proposed** `pastel-blue`, `pastel-violet` and `pastel-teal`, none of which means better
-or worse). The card draws Legal & covenants' own items, as written: the legal entities, the
+connector (Ownership, Guarantee, Payment rank; each distinct connector word the module writes
+keeps one pastel role, with its word; as built (O-19) the roles are taken in the order
+`pastel-blue`, `pastel-violet`, `pastel-teal`, `pastel-amber`, none of which means better or
+worse here). The card draws Legal & covenants' own items, as written: the legal entities, the
 intercreditor terms and the module's capital-structure section, drawn as its written table in
 a fixed layout with nothing added (C-R15). It draws no class ladder:
 Legal & covenants writes none, and the debt stack and its cumulative leverage are Financial
@@ -1086,7 +1087,7 @@ marked. **Security selection.**
 RV | Recommendation | ⓘ`. One value per cell. Price to 2 dp; yield to 2 dp with `%`. No bars,
 no "rounded" text. Header caption "Prices as of <date>" (`31 Mar 2025`). A missing price is
 `–` and the row's icon is in the gap state. Rank short forms: First lien `1L`, Senior unsecured
-`SU`; **proposed** Second lien `2L`, Subordinated `Sub`; any other rank as written. RV and
+`SU`, Second lien `2L`, Subordinated `Sub` (as built, O-19); any other rank as written. RV and
 Recommendation are chips (§1.7.5, §1.5). "Strong OW" is green as OW is and "Strong UW" red as
 UW is; a module word not on the scale, "Neutral" for one, is an outline chip that keeps its
 word (O-8, ruled, owner, 2026-12-02; §1.9.5).
@@ -1103,16 +1104,17 @@ Their present leads on the fixed template, under §1.
 
 **Rates, FX & hedging.** Rate shock: grouped bars per shock (before hedges, after hedges, each labelled with its
 amount), with the change after hedges as a delta badge (`changeText` on the two amounts;
-**proposed** text `–37.5% vs before hedges`; colour by §1.5, O-10). A shock whose
+text `–37.5% vs before hedges`, as built, O-19; colour by §1.5, O-10). A shock whose
 after-hedge figure is missing draws only its before bar, with the gap icon. Hedged and unhedged
 split: one 100% bar, two pastel roles, each segment labelled with amount and share. Hedge terms:
 an always-open table `Instrument | Covered | Rate/strike | Maturity`, with the module-written
 Notional column added (O-11, ruled). All-in cover and currency share are not drawn when not
 collected.
 
-**Evidence validation.** **Clearance card** (G-17), two cells. Left: the status as a status badge (§1.7.5; **proposed**
-roles Passed `pastel-green`, Restricted `pastel-amber`, Blocked `pastel-red`). Right: chips
-"Critical n", "Material n", "Minor n" (**proposed** roles red, amber, grey), counted by §3.2
+**Evidence validation.** **Clearance card** (G-17), two cells. Left: the status as a status badge (§1.7.5;
+roles Passed `pastel-green`, Restricted `pastel-amber`, Blocked `pastel-red`, as built, O-19;
+a status word outside the module's own set is drawn as written, in outline). Right: chips
+"Critical n", "Material n", "Minor n" (roles red, amber, grey, as built, O-19), counted by §3.2
 item 2's reader; each opens the pane on its gaps. A fourth chip, "Scope limit n", grey, is
 drawn too; all four chips are always drawn, a zero drawn as 0 (O-7, ruled).
 
