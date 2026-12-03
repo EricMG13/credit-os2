@@ -4,6 +4,18 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-03 — Design grill R6b: O-23, briefs and landing log removed; work-PC pack moved (`eb04d742d`)
+
+`design/base` `515dcb155` → `eb04d742d`, docs only. O-23 (owner, 2026-12-01): `docs/superpowers/design-grill/briefs/` (8 files) and
+`landings.md` removed (2,817 lines; in git history at `515dcb155`); D36 (owner, 2026-12-03): `briefs/WP-work-pc.md` moved to
+`docs/work-pc/design-grill-pack.md`, its stage 0 BICS list now pointing at `src/deploy_workflow/bics_sectors.py`. `DESIGN.md`, `01`,
+`02` and `03` repoint each mention to the new path or add "removed by O-23; in git history at `515dcb155`"; no ruling changed.
+Checks: relative links in the changed files resolve; repo rules 33 passed. Review: `mx-feature` NOT PASS (one Medium, `03-plan.md:105`
+had no history pointer), fixed in `eb04d742d`, scoped re-review PASS.
+
+- R6b: agent=mx-scaffold fix-rounds=1 gates-first-pass=y.
+- Not verified: links inside `docs/sweeps/**` and `docs/audit/**` (historical records, excluded by the brief).
+
 ## 2026-12-03 — Design grill end-of-run R7: pre-merge review and its two fixes (`fceb29933`)
 
 `design/base` `5b172e2d3` → `fceb29933`. R6c gates on `5b172e2d3`: quality gate `--base 930f56724` code, security and imports 0; gitleaks
