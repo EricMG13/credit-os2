@@ -15,7 +15,7 @@ import argparse
 import hashlib
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -516,9 +516,73 @@ def _group_faults(group: list[tuple[int, str]]) -> list[str]:
     return [fault for _, fault in sorted(faults, key=lambda item: item[0])]
 
 
-def mapped_module(  # noqa: C901, PLR0915 - pre-existing size (C901 18, 62 statements at base)
-    module_id: str, raw: bytes
-) -> tuple[ModuleView, Source]:
+def _map_cp1a(shown: list[str], add: Callable[..., None]) -> None:
+    headers, rows = table(section(shown, "Company, business and revenue model"))
+
+    # Live handoffs may prefix these labels with stable evidence-row IDs.
+    # Normalize only selection; add() retains the literal label and source line.
+    def business_label(row: tuple[int, str, list[str]]) -> str:
+        return re.sub(r"^C\d+\s+", "", plain(row[2][0]))
+
+    company_rows = [r for r in rows if business_label(r) == "Company description"]
+    if len(company_rows) != 1:
+        raise ValueError("CP-1A: expected the company-description row")
+    add("company_description", "Company", headers, company_rows, company=True)
+    mix_names = {
+        "Product mix",
+        "Revenue-channel estimate",
+        "Aftermarket margin/stability characterization",
+        "End markets / concentration",
+    }
+    add(
+        "revenue_business_mix",
+        "Revenue and business mix",
+        headers,
+        [r for r in rows if business_label(r) in mix_names],
+    )
+    add(
+        "operating_model",
+        "Operating model",
+        headers,
+        [r for r in rows if business_label(r) not in mix_names | {"Company description"}],
+    )
+    for heading, table_id, prose in (
+        ("Ownership and control", "ownership_register", False),
+        ("Transaction and capital allocation summary", "transaction_summary", True),
+        ("Timeline and governance behavior (absorbed CP-2C)", "events_timeline", True),
+    ):
+        headers, rows = table(section(shown, heading))
+        add(table_id, heading, headers, rows, prose=prose)
+
+
+def _map_cp2(
+    shown: list[str],
+    prose_rows: Callable[[str, str, str], None],
+    add: Callable[..., None],
+) -> list[str]:
+    for prefix, table_id, title in (
+        ("**Assessment —", "cp2.key_findings", "Fundamental assessment"),
+        ("**Thesis —", "cp2.thesis", "Thesis"),
+    ):
+        prose_rows(prefix, table_id, title)
+    ranked = section(shown, "Ranked strengths, weaknesses and key risks")
+    direction = ""
+    groups: dict[str, list[tuple[int, str, list[str]]]] = {"Strengths": [], "Weaknesses": []}
+    for i, line in ranked:
+        if line in {"**Strengths**", "**Weaknesses**"}:
+            direction = plain(line)
+        elif re.match(r"\d+\. ", line) and direction:
+            groups[direction].append((i, line, [direction, re.sub(r"^\d+\. ", "", line)]))
+    for name, rows in groups.items():
+        if not rows:
+            raise ValueError(f"CP-2: missing ranked {name}")
+        add(f"cp2.{name.lower()}", name, ["Item", "Text"], rows)
+    # The shipped CP-2 bindings hold strengths and weaknesses only; the rated key-risk line
+    # is kept literally among the module's limitations rather than dropped.
+    return [plain(line) for _, line in ranked if line.startswith("**Key risks")]
+
+
+def mapped_module(module_id: str, raw: bytes) -> tuple[ModuleView, Source]:
     """Map this handoff revision's named sections without reinterpreting analysis."""
     text = raw.decode("utf-8")
     lines = physical_lines(text)
@@ -625,64 +689,10 @@ def mapped_module(  # noqa: C901, PLR0915 - pre-existing size (C901 18, 62 state
         )
         gap_id = "T4.12"
     elif module_id == "CP-1A":
-        headers, rows = table(section(shown, "Company, business and revenue model"))
-
-        # Live handoffs may prefix these labels with stable evidence-row IDs.
-        # Normalize only selection; add() retains the literal label and source line.
-        def business_label(row: tuple[int, str, list[str]]) -> str:
-            return re.sub(r"^C\d+\s+", "", plain(row[2][0]))
-
-        company_rows = [r for r in rows if business_label(r) == "Company description"]
-        if len(company_rows) != 1:
-            raise ValueError("CP-1A: expected the company-description row")
-        add("company_description", "Company", headers, company_rows, company=True)
-        mix_names = {
-            "Product mix",
-            "Revenue-channel estimate",
-            "Aftermarket margin/stability characterization",
-            "End markets / concentration",
-        }
-        add(
-            "revenue_business_mix",
-            "Revenue and business mix",
-            headers,
-            [r for r in rows if business_label(r) in mix_names],
-        )
-        add(
-            "operating_model",
-            "Operating model",
-            headers,
-            [r for r in rows if business_label(r) not in mix_names | {"Company description"}],
-        )
-        for heading, table_id, prose in (
-            ("Ownership and control", "ownership_register", False),
-            ("Transaction and capital allocation summary", "transaction_summary", True),
-            ("Timeline and governance behavior (absorbed CP-2C)", "events_timeline", True),
-        ):
-            headers, rows = table(section(shown, heading))
-            add(table_id, heading, headers, rows, prose=prose)
+        _map_cp1a(shown, add)
         gap_id = "gaps_ledger"
     else:
-        for prefix, table_id, title in (
-            ("**Assessment —", "cp2.key_findings", "Fundamental assessment"),
-            ("**Thesis —", "cp2.thesis", "Thesis"),
-        ):
-            prose_rows(prefix, table_id, title)
-        ranked = section(shown, "Ranked strengths, weaknesses and key risks")
-        direction = ""
-        groups: dict[str, list[tuple[int, str, list[str]]]] = {"Strengths": [], "Weaknesses": []}
-        for i, line in ranked:
-            if line in {"**Strengths**", "**Weaknesses**"}:
-                direction = plain(line)
-            elif re.match(r"\d+\. ", line) and direction:
-                groups[direction].append((i, line, [direction, re.sub(r"^\d+\. ", "", line)]))
-        for name, rows in groups.items():
-            if not rows:
-                raise ValueError(f"CP-2: missing ranked {name}")
-            add(f"cp2.{name.lower()}", name, ["Item", "Text"], rows)
-        # The shipped CP-2 bindings hold strengths and weaknesses only; the rated key-risk line
-        # is kept literally among the module's limitations rather than dropped.
-        key_risks = [plain(line) for _, line in ranked if line.startswith("**Key risks")]
+        key_risks = _map_cp2(shown, prose_rows, add)
         gap_id = "T2.12"
     headers, gaps = table(section(shown, "Gaps"))
     add(gap_id, "Gaps and restrictions from the handoff", headers, gaps)
