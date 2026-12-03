@@ -760,21 +760,29 @@ export type Delta = {
   computedFrom: string;
 };
 
+type Earlier = { prior: Fact; period: string; before: Dec; found: Trend };
+
 /**
- * One field in the group against the same field a year (`YoY`) or a quarter (`QoQ`) earlier, decided
- * from the written period labels; the direction table words it. Null where no such earlier figure.
+ * The one earlier figure a field is changed from over a span, with its trend word, whether or not the
+ * change can be worded (a money change over a non-positive base has no growth text). Null where there is
+ * none, or the period is stated twice (rule 2).
  */
-export function deltaOf(
+function onlyEarlier(
   row: Row,
   data: Coverage,
   field: string,
   fieldLabel: string,
   span: "YoY" | "QoQ",
-): Delta | null {
+): {
+  now: NonNullable<ReturnType<typeof cellOf>>;
+  value: Dec;
+  period: string;
+  only: Earlier;
+} | null {
   const now = cellOf(row, field, fieldLabel);
   const run = latestRun(row.issuer);
   if (!now || now.value === null || !run || now.fact.period === null) return null;
-  const earlier: { prior: Fact; period: string; before: Dec; found: Trend }[] = [];
+  const earlier: Earlier[] = [];
   // Every figure the issuer holds for the field (the reply carries each issuer's newest run only), so
   // two for one period are seen as the duplicate they are (R17-28), as the service reads them.
   for (const prior of data.facts.filter(
@@ -792,12 +800,41 @@ export function deltaOf(
     if (found?.apart === (span === "YoY" ? "year" : "quarter"))
       earlier.push({ prior, period: prior.period, before, found });
   }
-  // A period stated twice has no one figure to change from (rule 2): no change is drawn.
   const [only] = earlier;
-  if (earlier.length !== 1 || !only) return null;
+  return earlier.length === 1 && only
+    ? { now, value: now.value, period: now.fact.period, only }
+    : null;
+}
+
+/** Whether the field's one earlier figure over the span has this trend word, as the saved screen decides it. */
+function hasTrendWord(
+  row: Row,
+  data: Coverage,
+  field: string,
+  fieldLabel: string,
+  span: "YoY" | "QoQ",
+  word: string,
+): boolean {
+  return onlyEarlier(row, data, field, fieldLabel, span)?.only.found.word === word;
+}
+
+/**
+ * One field in the group against the same field a year (`YoY`) or a quarter (`QoQ`) earlier, decided
+ * from the written period labels; the direction table words it. Null where no such earlier figure.
+ */
+export function deltaOf(
+  row: Row,
+  data: Coverage,
+  field: string,
+  fieldLabel: string,
+  span: "YoY" | "QoQ",
+): Delta | null {
+  const held = onlyEarlier(row, data, field, fieldLabel, span);
+  if (!held) return null;
+  const { now, value, period, only } = held;
   const text = changeText(only.found.change, now.unit, {
     priorPeriod: only.period,
-    currentPeriod: now.fact.period,
+    currentPeriod: period,
     priorValue: only.before,
     context: "inline",
   });
@@ -809,7 +846,7 @@ export function deltaOf(
     ? { n: change.n * tenTo(base.places), d: base.n * tenTo(change.places) }
     : rankOf(change);
   const [shownNow, shownPrior] = [
-    displayNumber(now.value, now.unit, "grid"),
+    displayNumber(value, now.unit, "grid"),
     displayNumber(only.prior.text, now.unit, "grid"),
   ];
   return {
@@ -818,11 +855,11 @@ export function deltaOf(
     sign: change.n > 0n ? 1 : change.n < 0n ? -1 : 0,
     trend: only.found,
     prior: only.prior,
-    current: now.value,
+    current: value,
     before: only.before,
     unit: now.unit,
     rank,
-    computedFrom: `computed from ${periodLabel(now.fact.period)} ${shownNow} and ${periodLabel(only.period)} ${shownPrior}`,
+    computedFrom: `computed from ${periodLabel(period)} ${shownNow} and ${periodLabel(only.period)} ${shownPrior}`,
   };
 }
 
@@ -994,8 +1031,7 @@ function inFilters(data: Reply, row: Row, filters: Filters): boolean {
   if (filters.trend) {
     const { field, span, word } = filters.trend;
     const label = data.fields.find((item) => item.id === field)?.label ?? field;
-    const found = deltaOf(row, data, field, label, span);
-    if (!found || found.trend.word !== word) return false;
+    if (!hasTrendWord(row, data, field, label, span, word)) return false;
   }
   // R17-19: a pathway is its id; R17-18: a report state is the Library's word the server wrote on the run.
   if (filters.pathways.length > 0 && !filters.pathways.includes(run?.pathway ?? "")) return false;
