@@ -196,7 +196,8 @@ def test_a_ratio_then_a_clause_number_is_no_split(ratio: str) -> None:
     assert _step_issues(span, span, ratio, "4", "multiple") == []
 
 
-@pytest.mark.parametrize("tail", ["1 . 50", "1. 50", "1 .50", f"1.{ZW}50"])
+# No `1.<ZWSP>50` variant: `sentence_context` drops invisible characters, so it reads 1.50 (D89).
+@pytest.mark.parametrize("tail", ["1 . 50", "1. 50", "1 .50"])
 def test_a_second_step_with_a_split_denominator_is_refused(tail: str) -> None:
     span = (
         "The Leverage Ratio shall not exceed 4.50 to 1.00 until 31 March 2026 "

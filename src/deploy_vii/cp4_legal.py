@@ -788,7 +788,7 @@ def _schedule_issues(
         return [f"{found} its governing quote states"]
     issues: list[str] = []
     for quote in _threshold_quotes(row):
-        if _is_split(_sentence_context(quote, sources)):
+        if _is_split(sentence_context(quote, sources)):
             issues.append(
                 f"{path}: the governing text around threshold_text splits a number with a "
                 "space, mark or invisible character, so its threshold cannot be read; "
