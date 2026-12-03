@@ -94,3 +94,35 @@ Measurements (single cProfile per selection unless stated; no candidate reached 
 Evidence gaps: `cpdr.check_records` (memoised in `host.py`) and `valuation_basis` function-level cost were not measured (no offline test calls them); live provider runs not measured; 1136 of 1141 `test_cpos_launch.py` tests not profiled individually.
 Ledger lines: none (no fix).
 Plain summary: the owned modules spend almost no time or memory in any test or CP-OS path, so there was nothing worth optimising. The one measurable saving is in code only the retired chain reaches.
+
+## Final tree (branch tip `17e706eae`, base `930f567`)
+
+| Check | Exit | Result |
+|---|---|---|
+| Section tests (4 files, `-m "not live and not browser and not slow"`) | 0 | 1287 passed, 1 skipped (`CPOS_RETAINED_DIRECT_RUN` not set), 166 s |
+| `tests/test_sweep_p03_*.py` (7 files) | 0 | 74 passed |
+| `quality_gate.py --checks code --base 930f567` | 0 | 0 findings, 11 changed files |
+| `quality_gate.py --checks imports` | 0 | 0 findings |
+| `quality_gate.py --checks security --base 930f567` | 0 | 0 findings |
+| `tests/test_repo_rules.py` | 0 | 33 passed |
+| Fast suite, 6 shards (`tests proof/test_launcher.py`, `tests/known-failures.txt` ids deselected) | 0,1,1,0,1,1 | 16,039 passed, 14 skipped, 4 failed; all 4 fail identically on base `930f567`, and again on rerun (sandbox: no IPv6, runs as root) |
+| `bash tools/gitleaks_tracked.sh` | 127 | not available (gitleaks not installed in the cloud sandbox) |
+| Protected-files diff (`docs/reuse .importlinter tests/known-failures.txt pyproject.toml uv.lock web/package-lock.json`) | 0 | empty |
+| Size per kind | - | quality 0; refactoring 784 (ceiling 800); optimization 0 |
+| RUN folder scan for home paths and secrets | 1 (no match) | none |
+
+Environment failures, pre-existing on base, not caused by this branch: `tests/test_update_library.py::test_update_library_preserves_prior_refusal_when_staging_cleanup_fails`, `tests/test_update_library.py::test_remove_folder_handles_symlinks_files_and_propagates_errors`, `tests/test_http_base.py::test_ipv6_uncompressed_bind_accepts_canonical_host_header`, `tests/test_http_base.py::test_ipv6_server_serves_requests_and_keeps_class_address_family_af_inet`.
+
+## Section summary
+
+| Kind | Stop state | Valid | New | Fixed |
+|---|---|---|---|---|
+| quality | Blocked (round cap) | 14 | 14 | 0 |
+| refactoring | Blocked (PR size) | 14 | 14 | 7 |
+| optimization | Clean | 0 | 0 | 0 |
+
+Product change: 7 behaviour-preserving refactoring commits in cp2a, cp2d, cp2e, cpl10 (each with a new `tests/test_sweep_p03_*.py` that failed first), 784 lines. No High or Medium finding in any kind. Decisions for the owner: P03-R-002, P03-R-008, P03-R-015, plus the pending Stage-c retired-chain decision that most open rows depend on. Cross-section: P03-Q-009 (research), P03-Q-019 (prompts), P03-R-010 (deploy_vii, financial_workflow). PR bodies: `pr-body-quality.md`, `pr-body-refactoring.md`, `pr-body-optimization.md`. No PR opened, nothing merged.
+
+Plain summary: the owned CP-2 owner modules had no serious defects. Quality found 14 small issues, mostly missing tests on code only the retired chain uses, and the round cap left them unfixed. Refactoring removed duplicated code and defaults in 7 commits without changing any output, until the 800-line PR limit. Optimization found nothing worth changing, because the owned code costs almost nothing in any test or CP-OS path.
+
+Not verified: confidence-review, rewrite-tournament, `/sweep` and the pre-merge review (`mx-architect`) were not run (cloud section controller; the coordinator runs them); GitHub reuse search not run (no new feature, tool or module was created); gitleaks (not installed); slow, live and browser tests; no offline test drives CP-2A/2D/L10 `submit` through a real `Execution`; `cpdr.check_records` and `valuation_basis` function-level cost; cloud loading of `.claude/commands/` (no `/advisor` run on this section's plan); the 1,000-loop bound was checked per probe by each finder and validator, not re-checked in one final pass.
