@@ -29,7 +29,7 @@ def opex_composition(book: FinancialBook, period_id: str) -> Cell | None:
         dimensions = statement_dimensions(book, row)
         if key in selected or row.value.amount is None or dimensions.kind != "monetary":
             return None
-        if dimensions.currency != book.currency or dimensions.scale != book.unit:
+        if dimensions.scale != book.unit:
             return None
         selected[key] = row
     if set(selected) != set(labels.values()):
@@ -47,11 +47,14 @@ def opex_composition(book: FinancialBook, period_id: str) -> Cell | None:
         assert value is not None
         if key in {"sga", "amortization"} and value < 0:
             return None
-        cells[key] = Cell(value, basis="REPORTED", sources=(
-            SourceRef(row.value.observation_id, "financial-observation", str(value)),
-        ))
+        cells[key] = Cell(
+            value,
+            basis="REPORTED",
+            sources=(SourceRef(row.value.observation_id, "financial-observation", str(value)),),
+        )
     with localcontext(CONTEXT):
-        expense = calc(((cells["sga"], -1), (cells["amortization"], -1)),
-                       "SG&A plus intangible amortization")
+        expense = calc(
+            ((cells["sga"], -1), (cells["amortization"], -1)), "SG&A plus intangible amortization"
+        )
         reconciled = calc(((cells["gross_profit"], 1), (expense, 1), (cells["ebit"], -1)))
     return expense if reconciled.value == 0 else None
