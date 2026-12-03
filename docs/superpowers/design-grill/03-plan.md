@@ -102,7 +102,7 @@ words or by a choice on a question card. They are copied here from the coordinat
     message of 2026-12-01: "Set cloud session init prompt as a goal". Each session's start
     prompt, and each Phase B resume prompt, is sent as a `/goal` whose condition the goal
     evaluator can judge from the transcript alone, because it cannot read files (§6 step 1; the
-    text is in `briefs/00-lead-coordinator.md`). Two facts from the docs
+    text is in `briefs/00-lead-coordinator.md` (removed by O-23; in git history at `515dcb155`)). Two facts from the docs
     (https://code.claude.com/docs/en/goal, read by the lead coordinator on 2026-12-01): a new
     `/goal` replaces the active one, and `/goal clear` removes it. Whether `/goal` is supported
     in claude.ai/code cloud sessions is not documented, so the S1 canary checks it: the session
