@@ -373,6 +373,51 @@ def test_computed_ratios_show_as_percent_multiple_and_days_with_the_values_uncha
     assert checked > 100
 
 
+# --- RC41: growth declines in red -----------------------------------------------------------------
+
+
+def test_every_model_growth_cell_shows_a_decline_in_red_and_never_green(tmp_path):
+    """RC41 (owner, 2026-12-03): a Model YoY cell (Revenue, segment, Gross profit, Adj. EBITDA) or a
+    revenue-growth driver cell carries a font-colour-only conditional rule, the `1M move` pattern:
+    `AND(ISNUMBER(<cell>),<cell><0)` in `DC2626`. No rule colours the cell green, and the RC40
+    format and the value are as before (YoY `0.0%;(0.0%)`)."""
+    covered = 0
+    for name, book in model_cases(tmp_path):
+        growth = [
+            (found["Cell"], row)
+            for (block, row, _), rows in book.sources.items()
+            for found in rows
+            if found["Kind"] in ("computed", "copied")
+            and (row.endswith("YoY") or (block == "Assumptions" and row == "Revenue growth"))
+            and isinstance(book.ws[found["Cell"]].value, int | float)
+        ]
+        assert growth, name
+        for cell, row in growth:
+            rules = [
+                rule
+                for entry in book.ws.conditional_formatting
+                if cell in entry.sqref
+                for rule in entry.rules
+            ]
+            red = [r for r in rules if r.formula == [f"AND(ISNUMBER({cell}),{cell}<0)"]]
+            assert len(red) == 1, (name, row, cell, "no decline rule")
+            assert red[0].dxf.font.color.rgb[-6:] == "DC2626", (name, row, cell)
+            assert red[0].dxf.fill is None, (name, row, cell)
+            greens = [
+                r
+                for r in rules
+                if r.dxf is not None
+                and r.dxf.font is not None
+                and r.dxf.font.color is not None
+                and str(r.dxf.font.color.rgb)[-6:] == "15803D"
+            ]
+            assert not greens, (name, row, cell, "coloured green")
+            if row.endswith("YoY"):
+                assert book.ws[cell].number_format == PERCENT, (name, row, cell)
+            covered += 1
+    assert covered > 20
+
+
 # --- RC2b: a currency that differs from the corner ------------------------------------------------
 
 
