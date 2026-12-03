@@ -30,3 +30,6 @@ Refactoring fix phase:
 | optimization | 2 (confirm) | Test critical path, Offline latency, Memory, Deterministic work counts | 1 (tcp 0, lat 0, mem 1, work 0) | 1 row (O04) | 1 row (O04) | 0 | 0 | 0 | 0 | 00:39 | 00:55 | 4 mx-feature finders, 1 mx-precise validator |
 
 The optimization confirm round found 1 new valid row, so the kind is not Clean yet: fix O04, regress, then run another confirm round (round 3 of 4).
+| optimization | 3 (confirm) | Test critical path, Offline latency, Memory, Deterministic work counts | 1 (tcp 0, lat 0, mem 1, work 0) | 0 | 0 | 1 (relocate in place: 0.1-11% of tracemalloc peak at realistic sizes, 25 runs or fewer with ordinary handoffs, so under the 15% bar; passes only on inflated fixtures; it would also write into the shared constant ROW_CHARTS; re-scored 1x3/2 = 1.5) | 0 | 0 | 0 | 01:01 | 01:20 | 4 mx-feature finders, 1 mx-precise validator |
+
+Optimization confirm round 3 ran on 9467dd595 (all of O01-O04 in) and found no new valid row. The owner's size-cap ruling then reopened refactoring rows R06, R14, R15 and R17. Their fixes change owned code after this round, so one more optimization confirm round (round 4, the last) runs on the final tree.
