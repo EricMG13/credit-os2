@@ -71,7 +71,7 @@ Each has a recommendation. Work that does not depend on one continues.
     about storing its data. The run keeps each Yahoo answer beside the origin record (an origin
     record is only valid while its answers are kept). Recommendation: accept the risk as the owner
     did for the ICE BofA series, recorded in the owner's words in the S0 ruling. If the owner does
-    not accept it, the build stops after S0.
+    not accept it, the peer build stops after S0. Search (C7) does not depend on it.
   - (b) Citation label. Recommendation: in the file and on Evidence the source reads
     "Yahoo Finance (aggregator, not the company's filing)". Peer benchmark cites the file with
     Source type `Other` and a limitation, as the 2026-11-17 amendment already rules for Yahoo pages.
@@ -107,7 +107,8 @@ Two more would be raised only if a spike fails; the plan names the stop conditio
 - **D-09 (only if S1 fails).** Yahoo answers the plain request only with a cookie and crumb, or
   only to a browser-like User-Agent. Either changes what is sent to Yahoo and is the owner's call.
 - **D-10 (only if S2 fails).** The built-in search cannot be shown to the research session alone,
-  or the application cannot see its queries and result addresses. See C7.
+  or the application cannot see its queries and result addresses, or a search is billed and the
+  application cannot see the charge. See C7.
 
 ### Choices applied by the coordinator or this spec (reversible; redirect by ID)
 
@@ -121,7 +122,10 @@ Two more would be raised only if a spike fails; the plan names the stop conditio
 - **C-03 New peer source (R-C).** The value `desk_public`, label "Public peers from the RV book
   (default)", is the default. `cp_dr_public` stays a readable value, so earlier runs, CP-8 history
   and the catalogue still load. The page no longer offers it and maps a carried `cp_dr_public` to
-  `desk_public`.
+  `desk_public`. The shared context model (`deploy_vii/context.py`) gains the value and refuses
+  typed peers under it, as it does for `none`. The start form's template
+  (`cases/context/research-minimal.json`) changes to `desk_public`, so the service's default and
+  the page's agree.
 - **C-04 Research stops discovering peers (R-D).** TDR.4 to TDR.6 are cut through the existing
   register-scope file, so the archived method file is not edited. The peer prompt blocks, the
   `require_peers` switch and `peer_targets` go.
@@ -180,9 +184,11 @@ Corrections and findings a builder must know.
    `weblookup._TDR6_OPERANDS` name nine measures. The archived method (SKILL.md line 182) names
    five. `method_scripts_cp1c` reads the extra four for its enterprise-value cross-checks. The
    block goes, so the mismatch goes with it.
-5. **A trap in the cut.** `model/handoff.py` sets `require_peers = "TDR.6" in head`. The
-   register-scope sentence that cuts TDR.6 will itself contain "TDR.6". The switch must be removed
-   in the same change that edits the scope file, or the cut would turn the peer gate on.
+5. **A trap in the cut.** `model/handoff.py` sets `require_peers = "TDR.6" in head`, where `head`
+   is the instruction text before the method block. Today only `PEER_PACK_BLOCK` puts "TDR.6"
+   there. The register-scope section is sent inside the method block, so the cut does not trip
+   the switch. The fallback instruction of C6 names TDR.6 in the head and would. The switch is
+   therefore removed with the blocks (C4), before any later text can turn the peer gate on.
 6. **The Credit Snapshot would show a false gap.** `credit_snapshot._peers` reads CP-1C's T4.1 and
    then CP-DR's TDR.4, and turns an unreadable TDR.4 into a gap cell. A new run's research handoff
    has no TDR.4. That must read as "nothing to add", while an older run's TDR.4 still reads.
@@ -222,6 +228,8 @@ Out of scope:
 - An admin screen for the symbol table or the public values.
 - Any change to how Peer benchmark decides comparability or computes statistics.
 - Yahoo's page endpoints, its quote summary endpoint, any cookie or crumb, any new package.
+- OpenAI's hosted search under the `web-search` ruling (`web_search_run`, provider `openai`). It
+  is a different path from the Brave/Tavily client and is untouched.
 - A paid run. Nothing here calls a model provider.
 
 **No external dependency for the figures.** The Yahoo fetch uses the fetch code already in the
@@ -410,7 +418,9 @@ API (names proposed; the contract is what each takes and returns):
 
 - `CPOS_REGISTER_SCOPE.md`, section CP-DR: "do not write TDR.4 ...; TDR.5 ...; TDR.6 ..." in the
   file's standing wording. The archived method file is not edited. The scope file's hash changes
-  in `METHODOLOGY-REVIEW.md`'s appendix and `manifest.json`.
+  in `METHODOLOGY-REVIEW.md`'s appendix and `manifest.json`. `METHODOLOGY-REVIEW.md` also gains a
+  dated entry recording the reduction: the peer pack is no longer requested, and where the review
+  says Peer benchmark receives Research's peer pack by default, the entry says what replaced it.
 - `PEER_PACK_BLOCK`, `CPDR_PRIVATE_PEERS_BLOCK` and `PEER_READER_BLOCK` are removed, with their
   wiring. `require_peers` and the "TDR.6 in head" test are removed (finding 5). `peer_targets` and
   `is_peer_discovery` are no longer asked for or required in the research plan.
@@ -449,6 +459,8 @@ API (names proposed; the contract is what each takes and returns):
     already match. A figure Peer benchmark states for a peer, measure and period the file also
     states must equal the file's value after the scale the row states. Otherwise it disagrees,
     naming both values.
+  - The readers of TDR.4 (peer names) and TDR.5 (definitions) find no table in a new run and add
+    nothing. An older run's tables still read.
   - A run with no peers file gets no new outcome.
 - **Credit Snapshot.** Peer cells come from T4.1. A research handoff with no TDR.4 adds nothing
   and raises no gap. An older run's TDR.4 is still read (finding 6).
@@ -460,12 +472,21 @@ API (names proposed; the contract is what each takes and returns):
 - The launcher reads the file's gap rows and tells Research which peers and which measures are
   missing, with a fixed id for each peer. Only when Research and Peer benchmark are both in the
   run and the lookup tools are offered.
+- **Which measures.** Only the five the existing row check knows by the file's own key:
+  `revenue`, `ebitda`, `debt`, `interest`, `cash`. The row check finds a row by its
+  `<peer>.<measure>` first cell and knows no key for operating cash flow or the change in working
+  capital, so a row for either would pass unchecked. Those two, market capitalisation and
+  enterprise value are not asked for and stay gaps.
 - Research writes one table, TDR.6, with rows for those peers and measures only. A US peer: its
   existing SEC tools. A non-US peer: the company's investor-relations pages, found by search where
   search is available (C7), else only on hosts named for the case.
+- **The scope line.** The register scope still lists TDR.6 as not written (C4), so it is never
+  required. The fallback instruction says in words that it overrides that line for the rows it
+  names. The scope file is not edited again.
 - The existing row check stays as it is: the row cites a retained page, the quote is in the page,
   and the amount is inside the quote as written. That check already accepts ordinary report text
-  (finding 3). Added: a row for a peer or measure that was not asked for is sent back.
+  (finding 3). Added: a TDR.6 row for a peer or measure that was not asked for is sent back,
+  whatever its measure is called.
 - Peer benchmark reads those rows through the existing `_tdr6_operands` reader.
 - When search is not available, the review says: "Web search is not available in this run.
   Missing figures for non-US peers are looked up only on the hosts named for this case."
@@ -484,6 +505,20 @@ API (names proposed; the contract is what each takes and returns):
 - **Kept.** `fetch_page`, `read_pages`, `search_source`, `sec_efts_search`, `signal_search` and
   page retention. A page is citable only after `fetch_page` has fetched and retained it. A search
   result is not evidence.
+- **Instruction text.** Wherever Research's instructions name `web_search`, they name the built-in
+  tool by the name S2 pins. No instruction names a tool the session does not offer.
+- **The review's boundary sentence.** Today the review says, for a private case, that file names
+  and private figures "are blocked before any request". With built-in search that is true of page
+  fetches and SEC lookups and no longer true of a search. The review must not say a search is
+  blocked before it leaves, for a public or a private case. Proposed text, frozen at S0:
+  "Searches go through GitHub Copilot's web search and cannot be screened before they leave. The
+  research module is told to put no file name and no figure from this run's files in a search,
+  and a search that does is recorded. Page fetches and SEC lookups are still screened before any
+  request. No uploaded document is sent."
+- **Cost.** S2 records whether a built-in search adds billed usage and whether the session's
+  usage events report it. The run's hold and cap must cover whatever a search costs. If a search
+  is billed and the events do not show the charge, the build of C7 stops and D-10 goes to the
+  owner.
 - **What the host must still see (finding 9).** From the session's events, for each built-in
   search: the query and the result addresses. With them:
   - the result addresses are recorded as discovered, so `fetch_page` may fetch them, as today;
@@ -556,9 +591,9 @@ shape check, with its expected values copied from it by hand.
    - Left out: Gorse Fibre Networks (exchange code `XX` is not in the symbol table); Heath
      Datacentres Inc (no Bloomberg ticker).
    - Group line: Sub-Sector "Infrastructure", because the Sub-Group "Fibre" has 1 public peer with
-     a symbol.
+     a symbol. Two private companies are counted and not named.
 3. **The cap (C1).** Issuer "Kestrel Mobile". Peers: Operator 01 to Operator 10. Left out:
-   Operator 11 and Operator 12, over the cap of 10.
+   Operator 11 and Operator 12, over the cap of 10. No private company is counted.
 4. **Figures and gaps (C2).** Issuer "Meridian Towers Holdings", as-of 2026-12-01, synthetic
    answers. Every row's Unit is `units`. "none" means the answer holds no observation.
 
@@ -586,6 +621,8 @@ shape check, with its expected values copied from it by hand.
    - Recorded requests: one per peer, in list order, none to any other host. A fake that
      redirects to `consent.yahoo.com` gives `Gap: could not be fetched (...)` and no request to
      that host.
+   - If S1 pins more than one request per peer, the S0 ruling restates the request and answer
+     counts above before F0 lands. No other expected value here depends on that.
 5. **A past as-of date (C2, D-06).** The same answers, which also hold Alder FY 2024-12-31
    revenue `1705000000` and Birch FY 2025-03-31 revenue `610000000`, with as-of 2025-06-30.
    - Alder's revenue row is FY 2024-12-31 `1705000000`. No trailing-twelve-months row is written.
@@ -599,9 +636,10 @@ shape check, with its expected values copied from it by hand.
      the new remedy, and no refusal.
 7. **Research and Peer benchmark instructions (C4, C5).** Prepared offline with the example 4
    file and its origin record, peer source `desk_public`, a pathway holding CP-DR and CP-1C.
-   - CP-DR's instructions hold none of "Peer pack", "TDR.7", "Private issuer peer discovery", and
-     its register scope names TDR.4, TDR.5 and TDR.6 as not written. Its plan is accepted with no
-     `peer_targets`.
+   - CP-DR's instructions before the method block hold none of "Peer pack:", "Private issuer
+     peer discovery" and, if D-08 removes it, "TDR.7". The archived method's own PEER PACK section
+     is still sent, unedited. The register scope names TDR.4, TDR.5 and TDR.6 as not written, and
+     the handoff check does not require them. Its plan is accepted with no `peer_targets`.
    - CP-1C's instructions name `Public peers 2026-12-01.md` and its SHA-256.
    - The same file with no origin record: CP-1C's instructions name no peers file and the
      expectations show the "no peer set" item.
@@ -636,6 +674,9 @@ shape check, with its expected values copied from it by hand.
       that is not allowlisted is still refused;
     - a private case's instructions hold the sentence about file names and figures, and a query
       that matches a file name is recorded as an event with a hash and no text;
+    - the review's search text, for a public and for a private case, is the boundary sentence of
+      C7 and does not hold "blocked before any request" about a search;
+    - no instruction names `web_search`;
     - a session that reports the tool absent gives the "search unavailable" line of C7.
 12. **Evidence.** After a run holding the example 4 file, Evidence shows under it: provider
     `Public peers`, the as-of date, the fetch time, and each answer's address and SHA-256. No
@@ -681,6 +722,7 @@ Impeccable critique, against the examples above.
 | Ruling | What changes |
 | :--- | :--- |
 | `2026-11-13-cpdr-web-lookup.md` | "cp-dr needs to look online for peer data" no longer describes peer discovery. The Yahoo clause's three headers describe the research module's fetch only; the run-start fetch is described in the new ruling. The 2026-11-17 rule that a Yahoo page is cited with Source type `Other` and a limitation extends to the peers file. |
+| `2026-11-13-appendix-and-routing-scope.md` | The scope file now cuts TDR.4 to TDR.6 for CP-DR under the new ruling. TDR.2 stays for its own gap rows, no longer for the peer pack's. |
 | `2026-11-25-layer-1-in-all-assessment-pathways.md` (lines 82 to 87, 138 to 139) | Peers come from the desk's file by default, not from CP-DR's peer pack. |
 | `2026-11-15-pathway-tiers-and-caps.md` (line 138) | The same. |
 | `2026-11-15-method-script-checks.md` (lines 266 to 270) | "CP-DR's peer pack carries no multiple" becomes history; the outside operands are the peers file's. |
@@ -726,8 +768,9 @@ Impeccable critique, against the examples above.
 - Whether the Copilot SDK (pinned at 1.0.28, not installed in this session) accepts a built-in
   tool name beside `custom:*`, what that name is, whether the built-in search raises a permission
   request, whether session events carry its query and result addresses, whether the SDK can report
-  a session's tools without a model request, and whether the web-search policy applies to SDK
-  sessions. All are S2's to prove. The coordinator's two facts about the adapter were checked in
+  a session's tools without a model request, whether a built-in search is billed and reported in
+  the session's usage events, and whether the web-search policy applies to SDK sessions. All are
+  S2's to prove. The coordinator's two facts about the adapter were checked in
   the code; the rest were not.
 - The owner's quotes. They reached the drafting agent through the coordinator's brief and
   messages, not from the owner directly.
@@ -736,6 +779,7 @@ Impeccable critique, against the examples above.
   row check (example 10 tests it).
 - That nothing re-runs the method checks on an older run's stored handoffs.
 - That `inbox/runs.py` `command` is the only place the launch argv is built.
+- Which tests that read the start form's template depend on its `cp_dr_public` value.
 - No search of GitHub for similar code was made: `gh` is absent in this session. `yfinance` is
   known from general knowledge only; it adds packages and uses a cookie and crumb, which this
   build excludes.
