@@ -16,7 +16,7 @@ Section `P13-research` (`src/deploy_workflow/research/`), refactoring kind of th
 | P13-R19 | fefc0fb1f | Remove `_DepthTracker` alias |
 | P13-R18 | 819b99e67 | `pdf_extract._write_error` loses its dead `code` parameter; the parent now accepts only `pdf_unreadable` from the worker's file (fails closed) |
 | P13-R17 | 9345bcf1e | Intake table-cell check uses the fence opener rule that `peers._unsafe` uses, so lookalike delimiters are refused before any fetch |
-| P13-R11 | 8061c3cb0 | Intake assessors brought within the complexity limits (`_Window`, `_body_text`); refusal order, reasons and records match base byte for byte |
+| P13-R11 | 8061c3cb0, 0d9098e00 | Intake assessors brought within the complexity limits (`_Window`, `_body_text`); refusal order, reasons and records match base byte for byte. Because R11 edited the body of the public `intake()`, the changed-lines gate reported that function's existing PLR0913 (9 > 5). `tests/test_final_audit_tools.py::test_cumulative_audit_helpers_pass_the_default_quality_gate` then failed. 0d9098e00 adds `# noqa: PLR0913` at `intake.py:434` with a reason. The 9-parameter signature is unchanged from base `930f567`, and other code calls it, so shrinking it is out of scope. Ruff output with and without the noqa differs only by PLR0913, so it hides no other finding. |
 
 Guard tests: `tests/test_sweep_p13_refactor_shared.py`, `tests/test_sweep_p13_dead_code.py`, `tests/test_sweep_p13_intake_refactor.py`.
 
@@ -28,7 +28,7 @@ Guard tests: `tests/test_sweep_p13_refactor_shared.py`, `tests/test_sweep_p13_de
 ## Pre-merge checklist (unchecked)
 
 - [ ] Section tests and importer tests pass on the combined candidate against current `main`
-- [ ] `tools/quality_gate.py --checks code` reports only the kept `intake()` PLR0913 (public signature, 9 > 5)
+- [ ] `tools/quality_gate.py --checks code` reports 0 findings (the `intake()` PLR0913 is suppressed with a reason, see P13-R11)
 - [ ] `lint-imports` keeps all contracts
 - [ ] The R11 differential (base vs candidate intake outputs) is still identical after reconciliation
 - [ ] The R18 worker-code narrowing is accepted by the owner of the PDF sandbox ruling

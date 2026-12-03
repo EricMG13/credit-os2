@@ -38,7 +38,7 @@ Order deviation: round 4 began before refactoring and was validated after it, so
 
 ## Refactoring: Clean
 
-Kind start `92367f157`. Rounds R-1 to R-4 covered all six lenses. R-4 (Complexity, Boundaries) found nothing new, and the confirm round on the fixed tree (`190f8a771`) found 0 new valid rows. Two confirm candidates came back: C1 is a duplicate of P13-R02 (two separately ruled caps), and C2 is invalid (different send contracts on a ruled trust-boundary class).
+Kind start `92367f157`. Clean was established by the confirm round on `190f8a771`. The one-line R11 fix round 0d9098e00 came later; it is a comment-only lint suppression and had no new confirm round. Rounds R-1 to R-4 covered all six lenses. R-4 (Complexity, Boundaries) found nothing new, and the confirm round on the fixed tree (`190f8a771`) found 0 new valid rows. Two confirm candidates came back: C1 is a duplicate of P13-R02 (two separately ruled caps), and C2 is invalid (different send contracts on a ruled trust-boundary class).
 
 | count | value |
 |---|---|
@@ -47,7 +47,7 @@ Kind start `92367f157`. Rounds R-1 to R-4 covered all six lenses. R-4 (Complexit
 | deferred, cross-section | 1 (R10: `plan.py` imports private names from `prose_checks`) |
 | needs-decision | 2 (R16, R20; see Decisions) |
 | invalid candidates | R02 (two independent ruled caps), R08 (used by another section's tests), R12–R15 (flat signatures whose callers are outside OWNED) |
-| changed lines | 505 of 1,200 (`92367f157...` through `8061c3cb0`) |
+| changed lines | 506 of 1,200 (the refactoring commits from `92367f157`, plus the one-line 0d9098e00) |
 
 Reviews: every fix had an mx-precise review. R17 and R11 (intake trust boundary) also had an mx-adversary review, which found nothing. That run compared base and HEAD on more than 1,000 offline cases and found no differences. Open Lows from the reviews:
 - `peers.py:88`: a comment says `review` re-exports `IDENTIFIER_MAX`.
@@ -95,10 +95,10 @@ P13-R07 agent=mx-scaffold fix-rounds=0 gates-first-pass=n
 P13-R18 agent=mx-scaffold fix-rounds=0 gates-first-pass=n
 P13-R19 agent=mx-scaffold fix-rounds=0 gates-first-pass=n
 P13-R17 agent=mx-feature fix-rounds=0 gates-first-pass=y
-P13-R11 agent=mx-feature fix-rounds=0 gates-first-pass=y
+P13-R11 agent=mx-feature fix-rounds=1 gates-first-pass=n
 ```
 
-The R04–R19 batch's first quality-gate run failed on a SIM102 lint finding in its own guard test, fixed in a6e25a578. For R11, the gate's only finding is the kept public `intake()` PLR0913.
+The R04–R19 batch's first quality-gate run failed on a SIM102 lint finding in its own guard test, fixed in a6e25a578. R11: the final fast shards found that its edits inside the public `intake()` made the default changed-lines gate report the signature's existing PLR0913, which failed `test_final_audit_tools`. Fix round 1 was by mx-scaffold (0d9098e00): a `# noqa: PLR0913` with a reason, reviewed by mx-precise and justified in `pr-body-refactoring.md`.
 
 ## Optimization: Blocked (row cap)
 
@@ -120,3 +120,39 @@ The memory candidates were accepted but **not implemented**, because the section
 - The exact trial diffs are in `opt-o3mem.md`. The suggested guards are a tracemalloc peak bound plus old-equals-new on window-boundary text with `\x1c` and U+3000 at the cut. No wall-clock assertion.
 
 Changed lines: 0.
+
+## Final tree gates (run once)
+
+Gates ran at `e03972304`, in order. Shard 3 was re-run at `0d9098e00` after the R11 fix. The RUN records committed afterwards change no code.
+
+| gate | exit | result |
+|---|---|---|
+| section tests (7 own, 6 importer, all `tests/test_sweep_p13_*.py`, `test_react_frontend.py`), `-m "not live and not browser and not slow"` | 0 | 1269 passed, 2 skipped (Windows Job Object) |
+| `tools/quality_gate.py --checks code --base 930f567` | 1 then 0 | 1 finding, the `intake()` PLR0913 caused by R11. After 0d9098e00: 0 findings in 25 files, exit 0 (reviewer run) |
+| `tools/quality_gate.py --checks imports` | 0 | 0 findings |
+| `pytest tests/test_repo_rules.py` | 0 | 33 passed |
+| fast shard 0/6 | 0 | 2632 passed, 1 skipped |
+| fast shard 1/6 | 1 | 1 failed: `test_update_library.py::test_update_library_preserves_prior_refusal_when_staging_cleanup_fails`. Also fails on base 930f567 in this container (environment) |
+| fast shard 2/6 | 1 | 1 failed: `test_http_base.py::test_ipv6_uncompressed_bind_accepts_canonical_host_header`. Also fails on base (no IPv6 in the container) |
+| fast shard 3/6 | 1, then 0 | `test_final_audit_tools.py::test_cumulative_audit_helpers_pass_the_default_quality_gate` failed, caused by this branch and fixed by 0d9098e00. Re-run: 2635 passed, 2 skipped, exit 0 |
+| fast shard 4/6 | 1 | 1 failed: `test_update_library.py::test_remove_folder_handles_symlinks_files_and_propagates_errors`. Also fails on base (environment) |
+| fast shard 5/6 | 1 | 1 failed: `test_http_base.py::test_ipv6_server_serves_requests_and_keeps_class_address_family_af_inet`. Also fails on base (no IPv6) |
+| `tools/quality_gate.py --checks security` | 0 | 0 findings |
+| `bash tools/gitleaks_tracked.sh` | 127 | not available: the `gitleaks` CLI is not installed in the container |
+| `git diff 930f567...HEAD -- docs/reuse .importlinter tests/known-failures.txt pyproject.toml uv.lock web/package-lock.json` | 0 | empty |
+
+The shards ran with the 2 ids in `tests/known-failures.txt` deselected. The 4 environment failures (test_update_library ×2, IPv6 ×2) are not in known-failures.txt. Each was run on a detached base worktree at 930f567, where all 4 also fail, so this branch did not introduce them.
+
+## Wall clock
+
+Start 2026-12-02T20:13:02Z, limit 04:13:02Z; all work finished inside the limit. A container restart lost one validator run, which was re-run.
+
+## Evidence gaps
+
+- The q2tstr probes run a fixed list of 12 test files and do not include the new `tests/test_sweep_p13_*` files. Their kills were checked by reviewers on source copies, and the probes still exit 1 by construction.
+- The q2data-torn-brief-lock probe still exits 1 by its own mechanism: the first lock completes and the retry is correctly refused. Reviewer simulations show the file is either absent or complete.
+- The q3jour (Q16) probe over-asks, and the q3host-h2 (Q20) probe is timing-flaky.
+- The o3mem norm-text probe drifts by 47 B between warm runs on base (allocator noise); the trial numbers are identical.
+- Swarm order: quality round 4 overlapped the refactoring kind (see the quality section).
+
+Not verified: confidence-review, rewrite-tournament, `/sweep refactoring discover changed-update`, the pre-merge `mx-architect` review and `/ship` (the skills are absent in the cloud; the coordinator builds the PRs). The weekly full suite and the slow, live and browser tests were not run. gitleaks was not run because its CLI is missing. The Windows-only PDF Job Object paths were not exercised. The GitHub reuse search was not run because no new module or tool was added. The owner ruling raising the cap to 1,200 came through the coordinator and was not checked against an owner record. Optimization lens 4 (deterministic work counts) was not run, and the two accepted memory candidates were not implemented.

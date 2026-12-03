@@ -48,3 +48,5 @@ Every committed probe except the q4tstr ones (finder still writing them) run wit
 | r3dup-published-date | 1 |  P13-R16 | decision  |
 
 Non-zero on fixed rows, known causes: q2tstr-* probes hard-code a 12-file TESTS list and miss the new tests/test_sweep_p13_* files (kills verified by reviewers on copies); q2data-torn-brief-lock exits 1 by mechanism (first lock completes, retry correctly refused). q4data/q4ops probes are round-4 candidates awaiting validation.
+
+Later note (after 0d9098e00): `r2cplx-intake-args.probe` now exits 0 only because the `# noqa: PLR0913` on the public `intake()` suppresses the finding it reads. No refactor of the signature was made, and the candidate (R12–R15 family) stays invalid.
