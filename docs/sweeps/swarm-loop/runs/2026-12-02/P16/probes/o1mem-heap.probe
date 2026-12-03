@@ -1,0 +1,64 @@
+# o1mem: tracemalloc peak + retained bytes of reader hot paths on the seeded o1lat store; 2 identical runs.
+# Usage: export PATH=/usr/local/bin:$PATH PYTHONDONTWRITEBYTECODE=1; uv run python <this file>
+import gc, tempfile, pathlib, tracemalloc
+from datetime import UTC, datetime, timedelta
+from deploy_workflow.signal import snapshot, feedview, ingest, threads, groups, topics, group_view, feeds
+from deploy_workflow.signal.feeds import Entry
+from deploy_workflow.signal.fetch import Fetched
+from deploy_workflow.signal.identity import User
+from deploy_workflow.signal.store import open_db, propose_source, set_source_state, add_story
+
+db = user = None
+NOW = datetime(2026, 11, 13, 9, tzinfo=UTC)
+def seed():
+    global db, user
+    db = open_db(pathlib.Path(tempfile.mkdtemp()))
+    user = User("Mara L", "writer")
+    srcs = []
+    for i in range(9):
+        s = propose_source(db, f"Src{i}", "news", f"https://s{i}.example.org/f", "x")
+        set_source_state(db, s, "approved"); srcs.append(s)
+    for t in range(6):
+        topics.add_topic(db, f"Topic{t}", [f"word{t}", f"alpha{t}"], ["news"], "Mara L")
+    for n in range(400):
+        add_story(db, srcs[n % 8], Entry(f"Headline {n} word{n % 6} bond rating alpha{n % 5}",
+                  f"https://s{n % 8}.example.org/{n}", NOW - timedelta(minutes=n), f"summary {n} " * 8), NOW)
+    gid = groups.create_group(db, user, "Desk", "everyone")
+    for sid in [r[0] for r in db.execute("SELECT id FROM stories ORDER BY id LIMIT 30")]:
+        tid, _ = threads.share(db, user, gid, threads.Item(sid, "note"), NOW)
+        threads.comment(db, user, tid, "a comment", NOW)
+
+
+N = 1000
+BIG = ("<?xml version='1.0'?><rss version='2.0'><channel><title>t</title>" + "".join(
+    f"<item><title>Big {k} word1</title><link>https://big.example.org/{k}</link>"
+    f"<pubDate>Fri, 13 Nov 2026 08:00:00 GMT</pubDate><description>{'d ' * 40}</description></item>"
+    for k in range(N)) + "</channel></rss>").encode()
+print("fixture feed bytes", len(BIG), "items", N)
+
+def measure(name, fn):
+    fn(); gc.collect()
+    tracemalloc.start(); tracemalloc.reset_peak()
+    base = tracemalloc.get_traced_memory()[0]
+    keep = fn()
+    gc.collect()
+    cur, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    print(f"{name}: peak {peak - base} B, retained(result alive) {cur - base} B")
+    return keep
+
+def run():
+    seed()
+    measure("snapshot.build fmt=1", lambda: snapshot.build(db, user, NOW, fmt=1))
+    measure("snapshot.build fmt=2", lambda: snapshot.build(db, user, NOW, fmt=2))
+    measure("feedview.feed foryou", lambda: feedview.feed(db, user.name, "foryou"))
+    measure("group_view.build", lambda: group_view.build(db, user, NOW))
+    measure("feeds.parse 1000 items", lambda: feeds.parse(BIG))
+    rounds = [0]
+    def ing():
+        rounds[0] += 1
+        ingest.run_due(db, NOW + timedelta(hours=rounds[0]), lambda url, etag, modified, **k: Fetched(BIG, None, None))
+    # only the big source is due on the measured call: others fetched empty-ok by same fake, so measure whole run_due
+    measure("ingest.run_due 9 feeds (1 big shared body)", ing)
+for r in (1, 2):
+    print("--- run", r); run()
