@@ -297,7 +297,8 @@ def model_file_bytes(cp1_sha256: str, adjusted: bool) -> dict[str, bytes]:
 #     whose Column is the old column name and whose `Handoff text` is the text; never a cell.
 MODEL_RENAMES = {
     ("Financials", "Revenue"): ("Income statement", "Revenue"),
-    ("Financials", "Revenue (GBP millions)"): ("Income statement", "Revenue (GBP millions)"),
+    ("Financials", "Revenue (GBP millions)"): ("As reported", "Revenue (GBP millions)"),
+    ("Financials", "Model cash from operations"): ("Cash flow", "CFO"),
     ("Financials", "Gross profit"): ("Income statement", "Gross profit"),
     ("Financials", "EBITDA (Reported)"): ("Income statement", "EBITDA"),
     ("Financials", "Interest"): ("Cash flow", "Cash interest"),
@@ -344,9 +345,14 @@ def model_cell_name(block: str | None, row: str | None) -> tuple[str | None, str
         result = ("Header", "Period")
     elif block in _BLOCK_OF:
         result = (_BLOCK_OF[block], row)
-    elif block == "Segment data":  # RC4: segment revenue is a row, other metrics are as reported
-        revenue = " · " not in row or any(w in row.casefold() for w in ("revenue", "net sales"))
-        result = ("Income statement", row) if revenue else ("As reported", row.replace(" · ", " "))
+    elif block == "Segment data":  # RC4, RC32: only a segment's `Revenue` is a template row
+        segment, _, metric = row.partition(" · ")
+        if not metric:
+            result = ("Income statement", row)
+        elif metric.startswith("Revenue"):
+            result = ("Income statement", segment)
+        else:  # `Net sales` and the other metrics stay as written, under As reported
+            result = ("As reported", row.replace(" · ", " "))
     elif block in ("Financials", "Source financials"):
         result = ("As reported", row)
     return result

@@ -1,0 +1,430 @@
+"""Keys for the C4 fix round (rulings RC32 to RC36, RC21d, RC2b, `.superpowers/sdd/credit-snapshot-
+redesign/rulings-C.md`), from the C4 review's probes. SYNTHETIC cases (`credit_snapshot_case`
+`CASES`, the retained TransDigm handoff as `tdg`, and three tiny inline handoffs); every expected
+figure is worked by hand in `expected_workings.md` 13.10 and repeated in the comments here.
+Geometry is by label through the `Sources` sheet, never by absolute address.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+from collections import defaultdict
+from dataclasses import replace
+
+import credit_snapshot_case as cs
+import pytest
+from openpyxl import load_workbook
+
+from deploy_workflow import credit_snapshot as snap
+from deploy_workflow import credit_snapshot_workbook as writer
+
+FIXTURES = cs.FIXTURES
+UNIT_NOT_IN_HANDOFF = "unit not in handoff"
+
+
+class Wb:
+    """A workbook with its Model sheet and the Model rows of `Sources` by (block, row, column)."""
+
+    def __init__(self, snapshot):
+        self.book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
+        self.ws = self.book["Model"]
+        header, *rows = list(self.book["Sources"].values)
+        self.sources = defaultdict(list)
+        for values in rows:
+            row = dict(zip(header, values, strict=True))
+            if row["Sheet"] == "Model":
+                self.sources[row["Block"], row["Row"], row["Column"]].append(row)
+
+    def cell(self, block, row, column):
+        found = self.sources.get((block, row, column), [])
+        assert len(found) == 1, (
+            f"Sources holds {len(found)} Model rows for {block} > {row} > {column}"
+        )
+        return self.ws[found[0]["Cell"]]
+
+    @property
+    def print_end(self):
+        return int(re.findall(r"\$([0-9]+)", str(self.ws.print_area))[-1])
+
+    def labels(self, after=0):
+        return [
+            (r[0].row, r[0].value)
+            for r in self.ws.iter_rows(min_row=after + 1)
+            if isinstance(r[0].value, str)
+        ]
+
+    def numbers(self):
+        """Every number in a figure column of the Model grid."""
+        return {
+            float(c.value)
+            for r in self.ws.iter_rows()
+            for c in r[1:]
+            if isinstance(c.value, int | float) and not isinstance(c.value, bool)
+        }
+
+    def strings(self):
+        return {c.value for r in self.ws.iter_rows() for c in r if isinstance(c.value, str)}
+
+
+def of_case(name, tmp_path, handoff=None):
+    case = cs.CASES[name]
+    if handoff is not None:
+        case = replace(case, handoffs={**case.handoffs, "CP-1": handoff})
+    built = cs.build_case(tmp_path, case)
+    return Wb(snap.gather(snap.load_run(built.folder, built.stores.both())))
+
+
+def of_handoffs(**handoffs):
+    run = snap.SnapshotRun(
+        issuer="N plc",
+        as_of="2026-03-31",
+        pathway="credit_snapshot",
+        run_id="synthetic-fix",
+        handoffs={k.replace("_", "-"): v.encode() for k, v in handoffs.items()},
+        context=None,
+        references=(),
+    )
+    return Wb(snap.gather(run))
+
+
+@pytest.fixture(scope="module")
+def full(tmp_path_factory):
+    return of_case("full", tmp_path_factory.mktemp("full"))
+
+
+@pytest.fixture(scope="module")
+def tdg(tmp_path_factory):
+    return of_case("full", tmp_path_factory.mktemp("tdg"), cs.TDG_CP1)
+
+
+# --- RC32: Revenue is the method's own fixed label ------------------------------------------------
+
+
+def test_revenue_is_read_into_its_template_row_and_feeds_the_revenue_ratios(full):
+    """RC32, case `full` (Revenue FY2024 1,180.0, FY2025 1,234.5; Gross profit FY2025 676.0, FY2024
+    `–`). Revenue YoY FY2025 = 1,234.5 / 1,180.0 - 1 = 54.5 / 1,180.0 = 0.046186; Gross profit
+    margin FY2025 = 676.0 / 1,234.5 = 0.547590; FY2024 has no gross profit. `Revenue` is not
+    repeated under As reported."""
+    assert full.cell("Income statement", "Revenue", "FY2024").value == 1180.0
+    assert full.cell("Income statement", "Revenue", "FY2025").value == 1234.5
+    assert full.cell("Income statement", "Revenue YoY", "FY2025").value == pytest.approx(0.046186)
+    assert full.cell("Income statement", "Gross profit margin", "FY2025").value == pytest.approx(
+        0.54759
+    )
+    assert full.cell("Income statement", "Gross profit margin", "FY2024").value == "–"
+    assert ("As reported", "Revenue", "FY2025") not in full.sources
+    assert ("As reported", "Revenues, net", "FY2025") in full.sources  # no synonym is merged in
+
+
+# --- RC33: the instrument table is kept in As reported --------------------------------------------
+
+ATTRIBUTES = (
+    "Carrying Value", "Commitment", "Reporting Currency Amount", "FX Rate", "Spread (bps)",
+    "Floor (bps)", "Annual Amortisation",
+)  # fmt: skip
+
+
+def instrument_figures(path):
+    """(instrument, attribute) -> the number the T4.18 table writes, read from the handoff text."""
+    lines = path.read_text("utf-8").splitlines()
+    head = next(i for i, ln in enumerate(lines) if ln.startswith("### T4.18"))
+    rows = []
+    for ln in lines[head:]:
+        if ln.startswith("|"):
+            rows.append(ln)
+        elif rows:
+            break
+    names = [c.strip() for c in rows[0].strip("|").split("|")]
+    out = {}
+    for row in rows[2:]:
+        cells = [c.strip() for c in row.strip("|").split("|")]
+        for attribute in ATTRIBUTES:
+            if attribute in names and re.fullmatch(
+                r"-?[0-9][0-9,]*(\.[0-9]+)?", cells[names.index(attribute)]
+            ):
+                out[cells[0], attribute] = float(cells[names.index(attribute)].replace(",", ""))
+    return out
+
+
+@pytest.mark.parametrize(("case", "path"), [("full", cs.HANDOFFS / "CP-1.md"), ("tdg", cs.TDG_CP1)])
+def test_every_instrument_attribute_figure_is_drawn_in_the_as_reported_debt_table(
+    case, path, full, tdg
+):
+    """RC33 (amends RC6): below the print area, one row per instrument, one column per attribute the
+    handoff writes. `full`: carrying values 588.0, 349.1, 495.0 and 80.0, reporting-currency amounts
+    472.5, 350.0, 430.0 and 80.0, FX rates 0.7875, 1.0 and 0.86, spreads 375, 250 and 175, floor 50,
+    amortisation 6.0, commitment 150.0 and 100.0 (each as the table writes it). TransDigm: the
+    650 commitment of the securitisation facility and the `Financing cost adjustment` -188 among
+    them. A figure is under the column header that names its attribute."""
+    book = full if case == "full" else tdg
+    expected = instrument_figures(path)
+    assert len(expected) > 10
+    end = book.print_end
+    headers = defaultdict(set)
+    for row in book.ws.iter_rows(min_row=end + 1):
+        for c in row:
+            if isinstance(c.value, str) and c.value in ATTRIBUTES:
+                headers[c.value].add(c.column)
+    missing = []
+    for (instrument, attribute), number in expected.items():
+        found = any(
+            isinstance(c.value, int | float)
+            and float(c.value) == number
+            and c.column in headers[attribute]
+            for row in book.ws.iter_rows(min_row=end + 1)
+            if isinstance(row[0].value, str) and row[0].value.startswith(instrument)
+            for c in row[1:]
+        )
+        if not found:
+            missing.append((instrument, attribute, number))
+    assert missing == []
+
+
+# --- RC21d: a stated gap is drawn as its text -----------------------------------------------------
+
+NOT_CALCULABLE = "Not calculable: no FY2024 cash interest"
+
+
+def resolved(book, value, depth=0):
+    match = (
+        re.fullmatch(r"=\s*'?([A-Za-z ]+)'?!\$?([A-Z]+)\$?([0-9]+)", value)
+        if isinstance(value, str)
+        else None
+    )
+    if match and depth < 5:
+        return resolved(book, book[match[1]][f"{match[2]}{match[3]}"].value, depth + 1)
+    return value
+
+
+def test_a_register_gap_written_as_text_is_drawn_as_that_text_on_the_model_and_the_snapshot(full):
+    """RC21d, case `full`: the register's FY2024 `EBITDA / cash interest` and `Adjusted EBITDA /
+    cash interest` are `Not calculable: no FY2024 cash interest`. The Model's As reported cell
+    holds that text (kind copied), and so do the Snapshot's mirrors of it, as before: four
+    Snapshot cells in all, two in the Totals block and two in Financials (the base draws four)."""
+    sheet = full.book["Snapshot"]
+    shown = [
+        c.coordinate
+        for row in sheet.iter_rows()
+        for c in row
+        if resolved(full.book, c.value) == NOT_CALCULABLE
+    ]
+    assert len(shown) == 4, shown
+    assert full.cell("As reported", "EBITDA / cash interest", "FY2024").value == NOT_CALCULABLE
+    assert (
+        full.cell("As reported", "Adjusted EBITDA / cash interest", "FY2024").value
+        == NOT_CALCULABLE
+    )
+
+
+# --- RC2b: a currency that differs from the corner ------------------------------------------------
+
+
+def test_a_facility_in_another_currency_than_the_corner_carries_its_currency_in_its_label(full):
+    """RC2b, case `full` (corner `GBP millions`): Term Loan B is USD and the 2032 notes EUR, so
+    their rows read `Term Loan B (USD m)` and `6.25% Senior Notes 2032 (EUR m)`; the GBP rows keep
+    their names."""
+    labels = {
+        row: full.cell("Balance sheet", row, "Row label").value
+        for (block, row, column) in full.sources
+        if block == "Balance sheet" and column == "Row label"
+    }
+    named = {
+        name: value
+        for name, value in labels.items()
+        if name.startswith(("Term Loan B", "6.25%", "4.50%", "Revolving"))
+    }
+    assert sorted(named.values()) == sorted(
+        [
+            "Term Loan B (USD m)",
+            "6.25% Senior Notes 2032 (EUR m)",
+            "4.50% Senior Notes 2030",
+            "Revolving Credit Facility",
+        ]
+    )
+
+
+# --- RC35: writer completeness --------------------------------------------------------------------
+
+NO_STATEMENTS = (
+    "### Chart data: EBITDA bridge\n"
+    "| Step | Amount | Add-Back ID | Reporting unit | Basis and limitation |\n"
+    "|---|---:|---|---|---|\n"
+    "| Reported EBITDA | 100 | Not applicable | USD millions | Opening EBITDA. |\n"
+    "| Other label one | 20 | AB-1 | USD millions | Signed adjustment. |\n"
+    "| Different description | 30 | AB-2 | USD millions | Signed adjustment. |\n"
+    "| Negative adjustment | -5 | AB-3 | USD millions | Signed adjustment. |\n"
+    "| EBITDA As Defined | 145 | Not applicable | USD millions | Closing EBITDA. |\n"
+)
+NO_STATEMENTS_1D = (
+    "### T1D.1 Add-Back Register\n| Add-Back ID | Description | Amount | Reporting unit |\n"
+    "|---|---|---:|---|\n"
+    "| AB-1 | Description does not match bridge | 20 | USD millions |\n"
+    "| AB-2 | Another CP-1D description | 30 | USD millions |\n"
+    "| AB-3 | Negative claimed adjustment | -5 | USD millions |\n"
+    "### T1D.2 Achievability Assessment\n"
+    "| Add-Back ID | Run-Rate Claimed | Realized To Date | Assessment | Reporting unit |\n"
+    "|---|---:|---:|---|---|\n"
+    "| AB-1 | 20 | 20 | Supported | USD millions |\n"
+    "| AB-2 | 30 | 10 | Challenged | USD millions |\n"
+    "| AB-3 | -5 | -2 | Challenged | USD millions |\n"
+)
+
+
+def test_a_handoff_with_a_bridge_and_no_statements_keeps_every_bridge_figure_on_the_model():
+    """RC35 (H1): no period column exists, yet the five bridge figures the handoff writes (100, 20,
+    30, -5, 145) are each a number in the Model grid, found by column name under As reported."""
+    book = of_handoffs(CP_1=NO_STATEMENTS, CP_1D=NO_STATEMENTS_1D)
+    assert {100.0, 20.0, 30.0, -5.0, 145.0} <= book.numbers()
+
+
+def test_an_unperioded_instrument_table_keeps_its_principals_on_the_model():
+    """RC35 (H1): a T4.18 table with no period register (Alpha 111, Beta 222): both principals are
+    numbers in the Model grid."""
+    table = (
+        "# Northbridge\n### T4.18 Debt facilities\n\n| Rank | Instrument | Principal |\n"
+        "|---|---|---|\n"
+        "| Senior | Alpha | 111 |\n| Senior | Beta | 222 |\n"
+    )
+    assert {111.0, 222.0} <= of_handoffs(CP_1=table).numbers()
+
+
+def test_absent_segment_and_adjustment_tables_keep_their_one_sentence_gap_lines(full):
+    """RC35 (M2), CS-R2: `full` has no T4.10, T4.16 or T4.17 register; the Model draws each gap line
+    in reader words (the Operating KPIs line already is)."""
+    drawn = full.strings()
+    for line in (
+        "The Operating KPIs table could not be read.",
+        "The Segment data table could not be read.",
+        "The EBITDA adjustments table could not be read.",
+    ):
+        assert line in drawn, line
+
+
+def test_tdg_rows_carry_no_unit_suffix_when_the_units_are_one_unit_and_none_is_a_gap_reason(tdg):
+    """RC35 (M3), RC24: the TransDigm statements say `USD millions` and the Net debt table `US$m`,
+    one unit: Adj. EBITDA (income statement and cash flow) and Net debt are drawn with no
+    `(US$m)` suffix."""
+    assert tdg.cell("Income statement", "Adj. EBITDA", "Row label").value == "Adj. EBITDA"
+    assert tdg.cell("Cash flow", "Adj. EBITDA", "Row label").value == "Adj. EBITDA"
+    assert tdg.cell("Balance sheet", "Net debt", "Row label").value == "Net debt"
+
+
+def test_a_gap_reason_is_never_drawn_as_a_unit(tmp_path):
+    """RC35 (M3): in `no_scorecard` Net debt reads `Net debt (unit not in handoff)` today; no row
+    label may carry a gap reason as its unit."""
+    book = of_case("no_scorecard", tmp_path)
+    assert [v for _, v in book.labels() if UNIT_NOT_IN_HANDOFF in v] == []
+
+
+def test_no_tdg_row_is_drawn_twice(tdg):
+    """RC35 (L4): a row that shares both its folded label and its figures with another is drawn
+    twice. The retained handoff has two such pairs by design (the same caption in the income and
+    cash-flow statements: refinancing costs and net income); `Cash` is not one of them."""
+    seen = defaultdict(list)
+    for row in tdg.ws.iter_rows():
+        if isinstance(row[0].value, str):
+            figures = tuple(c.value for c in row[1:] if isinstance(c.value, int | float))
+            if figures:
+                seen[re.sub(r"\s+", " ", row[0].value.casefold()).strip(), figures].append(
+                    row[0].row
+                )
+    assert sorted(label for (label, _), rows in seen.items() if len(rows) > 1) == [
+        "net income",
+        "refinancing costs",
+    ]
+
+
+@pytest.mark.parametrize("name", ["no_scorecard", "full"])
+def test_the_snapshot_sheet_shows_what_the_base_showed(name, tmp_path):
+    """RC35 (L1): the Snapshot's displayed values (a `=Model!` mirror resolved) equal the base
+    commit d27292996's, cell for cell, frozen in `base_snapshot_values_<case>.json` (built from
+    that commit's writer; no Snapshot cell moves)."""
+    book = of_case(name, tmp_path).book
+    frozen = json.loads((FIXTURES / f"base_snapshot_values_{name}.json").read_text("utf-8"))
+    got = {}
+    for row in book["Snapshot"].iter_rows():
+        for c in row:
+            if c.value is not None:
+                value = resolved(book, c.value)
+                got[c.coordinate] = (
+                    f"FORMULA {value}"
+                    if isinstance(value, str) and value.startswith("=")
+                    else value
+                )
+    assert {k: v for k, v in got.items() if frozen.get(k) != v} == {k: frozen.get(k) for k in []}
+    assert sorted(got) == sorted(frozen)
+
+
+SAVINGS_1D = (
+    "# N plc\n## Findings\n### T1D.1 Add-Back Register\n\n| Add-Back ID | Description |\n"
+    "| --- | --- |\n"
+    "| AB-1 | Operations |\n| AB-2 | Procurement |\n"
+)
+
+
+def savings(second_id):
+    cp1 = (
+        "# N plc\n## Findings\n### T4.14 Model Period Register\n\n"
+        "| period_id | fiscal_year | period_type | start_date | end_date | currency | unit |\n"
+        "| --- | --- | --- | --- | --- | --- | --- |\n"
+        "| prior | 2024 | FY | 2024-01-01 | 2024-12-31 | USD | millions |\n"
+        "| annual | 2025 | FY | 2025-01-01 | 2025-12-31 | USD | millions |\n\n"
+        "### T4.17 Adjusted EBITDA Bridge\n\n| addback_label | Add-Back ID | period_id | value |\n"
+        "| --- | --- | --- | --- |\n| Savings | AB-1 | prior | 18 |\n"
+        "| Savings | AB-1 | annual | 20 |\n"
+        f"| Savings | {second_id} | annual | 30 |\n"
+    )
+    return of_handoffs(CP_1=cp1, CP_1D=SAVINGS_1D)
+
+
+@pytest.mark.parametrize("second_id", ["AB-2", "AB-1"])
+def test_two_add_backs_captioned_alike_keep_their_own_figures_and_traces(second_id):
+    """RC35 (L3): AB-1 (Savings, 18 in FY2024 and 20 in FY2025) and AB-2 (also `Savings`, 30 in
+    FY2025): all three amounts are on the Model, in cells whose Sources rows name different
+    lines of the handoff (one trace per add-back and period)."""
+    book = savings(second_id)
+    assert {18.0, 20.0, 30.0} <= book.numbers()
+    traces = {}
+    for rows in book.sources.values():
+        for row in rows:
+            cell = book.ws[row["Cell"]]
+            if row["Block"] != "Header" and cell.value in (18, 20, 30) and row["Line"]:
+                traces[cell.value] = (row["Line"], row["Cell"])
+    assert sorted(traces) == [18, 20, 30]
+    assert len({line for line, _ in traces.values()}) == 3
+    assert len({cell for _, cell in traces.values()}) == 3
+
+
+# --- RC36: header row two -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("case", "labels"), [("full", ["FY2024", "FY2025"]), ("tdg", ["FY2023", "FY2024", "FY2025"])]
+)
+def test_header_row_two_shows_compact_labels_and_sources_keeps_the_written_label_and_dates(
+    case, labels, full, tdg
+):
+    """RC36: the compact label of `FY2025 / 2025-12-31` is `FY2025` (the 2026-11-30 display ruling);
+    the header cell's Sources row keeps the written label with its dates. TransDigm's fiscal years
+    end 2023-09-30, 2024-09-30 and (the forecast base) none printed for FY2025 beyond the
+    statements: its first two are checked against their printed ends."""
+    book = full if case == "full" else tdg
+    header = [c.value for c in book.ws[3][1:] if isinstance(c.value, str)]
+    assert (
+        header[: len(labels) if case == "full" else 2]
+        == labels[: len(labels) if case == "full" else 2]
+    )
+    ends = {
+        "full": {"FY2024": "2024-12-31", "FY2025": "2025-12-31"},
+        "tdg": {"FY2023": "2023-09-30", "FY2024": "2024-09-30"},
+    }[case]
+    for label, end in ends.items():
+        text = [
+            f"{row['Column']} {row['Handoff text']}"
+            for rows in book.sources.values()
+            for row in rows
+            if row["Block"] == "Header" and row["Row"] == "Period"
+        ]
+        assert any(label in t and end in t for t in text), (label, end)

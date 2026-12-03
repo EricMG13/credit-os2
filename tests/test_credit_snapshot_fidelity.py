@@ -778,7 +778,8 @@ def test_synthetic_model_skips_absent_periods_and_traces_model_currency_to_exact
     (unit,) = [row for row in rows if row["Row"] == debt["Row"] and row["Column"] == "Unit"]
     (missing,) = [row for row in rows if row["Row"] == "Interest" and row["Column"] == "FY2025"]
     assert (model[debt["Cell"]].value, debt["Section"]) == (487.5, "calculation.json")
-    assert (model[unit["Cell"]].value, unit["Section"], unit["Handoff sha256"]) == (
+    # RC2: the unit is the Sources text of the row's own Unit row, not a drawn cell
+    assert (unit["Handoff text"], unit["Section"], unit["Handoff sha256"]) == (
         "USD millions",
         "forecast_exact.json",
         pin,
@@ -805,13 +806,15 @@ def test_synthetic_unscaled_model_traces_request_units_to_cp1(full):
         handoff_sha256=baseline.handoff_sha256 | {"CP-1": cs.sha256(cp1)},
     )
     record = {"year": 2026, "closing_debt": {"amount": "487.5", "reason": None}}
-    model, rows, _ = _synthetic_bound_model(inputs, {"outputs": {"REFERENCE": {"years": [record]}}})
+    _model, rows, _ = _synthetic_bound_model(
+        inputs, {"outputs": {"REFERENCE": {"years": [record]}}}
+    )
     (unit,) = [
         row
         for row in rows
         if row["Row"] == "Closing debt (carrying value)" and row["Column"] == "Unit"
     ]
-    assert (model[unit["Cell"]].value, unit["Module"], unit["Section"], unit["Line"]) == (
+    assert (unit["Handoff text"], unit["Module"], unit["Section"], unit["Line"]) == (
         "USD thousands",
         "CP-1",
         "Request",
@@ -879,12 +882,12 @@ def test_synthetic_model_register_keeps_quarter_and_ytd_values_and_their_date_so
         dict(zip(headings, row, strict=True))
         for row in sources
         if (row[0], row[3]) in {("Model", "Income statement"), ("Model", "Header")}
-    ]  # RC4 segment revenue is an Income-statement row; RC1 period dates are Header rows
+    ]  # RC32 segment revenue: Income statement row; RC1 period dates: Header rows
     physical = raw.decode().splitlines()
     columns = {}
     for period, marker, _, start, amount in markers:
         saved = {row["Row"]: row for row in rows if row["Column"] == period}
-        value = saved["Controls · Revenue (USD millions)"]
+        value = saved["Controls"]
         dates_row = saved["Period"]  # RC1: the header cell's Sources row holds start to end
         assert model[value["Cell"]].value == amount
         columns[marker] = model[value["Cell"]].column
@@ -943,6 +946,15 @@ def test_synthetic_retained_model_formats_the_declared_fraction_on_every_measure
     assert rows["FY2025"]["Handoff text"] == fractions["FY2025"]
 
 
+def book_rows(book, block):
+    """The Model Sources rows of one block."""
+    raw = iter(book["Sources"].values)
+    headings = next(raw)
+    return [
+        dict(zip(headings, row, strict=True)) for row in raw if (row[0], row[3]) == ("Model", block)
+    ]
+
+
 def test_synthetic_debt_facility_terms_use_registered_periods_on_one_model_row():
     """Synthetic Northbridge Holdings plc, 2026-03-31. One revolver has two dated records."""
     from deploy_workflow import credit_snapshot as snapshot
@@ -983,22 +995,23 @@ def test_synthetic_debt_facility_terms_use_registered_periods_on_one_model_row()
         for row in raw_rows
         if (row[0], row[3]) in {("Model", "Balance sheet"), ("Model", "Header")}
     ]  # RC6 facility balances are Balance-sheet rows; RC1 period dates are Header rows
+    # G7, RC23b: the Balance sheet facility row holds the latest balance only (FY2025); the other
+    # period's figure, with its currency and margin, is kept in As reported
     terms = {row["Column"]: row for row in sources if row["Row"] == "Revolver"}
-    balances = {"FY2024": 120, "FY2025": 100}
-    attributes = {  # RC6: not drawn on the Model; the row's Sources text
-        "FY2024 / margin or coupon": "200 bps",
-        "FY2025 / margin or coupon": "250 bps",
-        "FY2024 / currency": "USD",
-        "FY2025 / currency": "EUR",
+    assert model[terms["FY2025"]["Cell"]].value == 100
+    assert terms["FY2025"]["Section"] == "T4.18 Debt Facility Register"
+    assert model[terms["FY2024"]["Cell"]].value == "–"
+    kept = [
+        row
+        for row in book_rows(book, "As reported")
+        if row["Kind"] == "copied" and row["Section"] == "T4.18 Debt Facility Register"
+    ]
+    figures = {
+        (row["Column"], model[row["Cell"]].value)
+        for row in kept
+        if str(row["Row"]).startswith("Revolver")
     }
-    assert {label: model[terms[label]["Cell"]].value for label in balances} == balances
-    assert {label: terms[label]["Handoff text"] for label in attributes} == attributes
-    assert {terms[label]["Section"] for label in (*balances, *attributes)} == {
-        "T4.18 Debt Facility Register"
-    }
-    assert len({model[terms[label]["Cell"]].row for label in balances}) == 1
-    assert terms["Amount basis"]["Handoff text"] == "principal"
-    assert not any(label.endswith(" / reporting unit") for label in terms)
+    assert {("FY2024", 120), ("FY2025", 100)} <= figures
     (start,) = [
         row
         for row in sources
@@ -1015,8 +1028,13 @@ def test_synthetic_debt_facility_terms_use_registered_periods_on_one_model_row()
 
 def test_sources_rows_are_of_known_kinds_and_one_per_cell(built, tmp_path):
     opened = open_workbook(built, tmp_path)
-    assert {r["Kind"] for r in opened.rows} <= set(SOURCE_KINDS)
-    assert max(Counter((r["Sheet"], r["Cell"]) for r in opened.on_sheets()).values()) == 1
+    assert {r["Kind"] for r in opened.rows} <= {*SOURCE_KINDS, "context"}
+    # RC34: several `context` rows may hang on one label cell; every other kind is one per cell
+    figures = [r for r in opened.on_sheets() if r["Kind"] != "context"]
+    assert max(Counter((r["Sheet"], r["Cell"]) for r in figures).values()) == 1
+    for row in opened.on_sheets():
+        if row["Kind"] == "context":  # attached to the row's label cell
+            assert row["Column"] != "Row label", row
 
 
 @pytest.mark.parametrize(
@@ -1120,8 +1138,9 @@ def test_tagged_adjustments_keep_written_amount_when_linkage_is_unresolved(confl
         if (raw[0], raw[3]) == ("Model", "Income statement")
     }  # RC3: add-back rows are Income-statement rows
     for label, (value, status, module) in expected.items():
-        written = got[label, "FY2025"]
-        linked = got[label, "FY2025 linked realization"]
+        name = f"{label} (unclassified)" if status == "unclassified" else label  # RC22
+        written = got[name, "FY2025"]
+        linked = got[name, "FY2025 linked realization"]
         assert model[written["Cell"]].value == value
         assert linked["Handoff text"] == status  # RC3: the status is the row's Sources text
         assert linked["Module"] == module
@@ -1197,25 +1216,26 @@ def test_model_keeps_each_adjustment_with_the_same_written_label(second_id, prio
     sources = [
         dict(zip(headings, raw, strict=True))
         for raw in source_values
-        if (raw[0], raw[3], raw[4]) == ("Model", "Income statement", "Savings")
+        if (raw[0], raw[3]) == ("Model", "Income statement")
+        and str(raw[4]).startswith("Savings")  # RC22: a repeated caption gets a suffixed row
     ]
     amounts = {
         model[source["Cell"]].value: source
         for source in sources
-        if source["Column"] in {"FY2024", "FY2025"}
+        if source["Column"] in {"FY2024", "FY2025"} and model[source["Cell"]].value != "–"
     }
     assert set(amounts) == {18, 20, 30}
     same_row = model[amounts[18]["Cell"]].row == model[amounts[20]["Cell"]].row
     assert same_row == (prior_currency == "USD")
     assert model[amounts[20]["Cell"]].row != model[amounts[30]["Cell"]].row
-    units = {  # RC2: a row whose unit differs carries it on its own Sources row
+    units = {  # RC2: a row whose unit differs carries it on its own Sources row, else the corner
         model[source["Cell"]].row: source["Handoff text"]
         for source in sources
         if source["Column"] == "Unit"
     }
-    assert units[model[amounts[18]["Cell"]].row] == f"{prior_currency} millions"
-    assert units[model[amounts[20]["Cell"]].row] == "USD millions"
-    assert units[model[amounts[30]["Cell"]].row] == "USD millions"
+    assert units.get(model[amounts[18]["Cell"]].row, "USD millions") == f"{prior_currency} millions"
+    assert units.get(model[amounts[20]["Cell"]].row, "USD millions") == "USD millions"
+    assert units.get(model[amounts[30]["Cell"]].row, "USD millions") == "USD millions"
     statuses = {
         "AB-2": (("realised", 14), ("unrealised", 15)),
         "**AB-1**": (("unclassified", 15), ("unclassified", 16)),

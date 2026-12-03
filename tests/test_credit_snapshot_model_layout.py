@@ -28,8 +28,11 @@ ACCENT, FORECAST, PF, MEMO, GAP_INK = "1D4ED8", "F5F8FF", "F4F4F5", "6B6B74", "5
 GROUPS = ("Quarterly", "YTD", "Historic", "LTM", "PF", "Base", "Downside")
 SECTIONS = ("Income statement", "Cash flow", "Balance sheet", "Credit metrics", "Assumptions")
 TEMPLATE = json.loads((cs.FIXTURES / "model_template_rows.json").read_text("utf-8"))
-STYLE = {  # template row label -> style, from the key file the ruling's rows were transcribed into
-    r["label"]: r["style"] for s in TEMPLATE["model"]["sections"] for r in s["rows"] if "label" in r
+STYLE = {  # (section, template row label) -> style: a label repeats across sections
+    (s["section"], r["label"]): r["style"]
+    for s in TEMPLATE["model"]["sections"]
+    for r in s["rows"]
+    if "label" in r
 }
 MARKER_STYLE = {
     r["issuer"]: r["style"]
@@ -258,7 +261,7 @@ def test_forecast_and_pf_columns_are_tinted_and_the_other_columns_are_not(sheet)
 def test_row_fonts_follow_the_row_style(sheet, style):
     checked = 0
     for block, row, label, want, cell in figure_cells(sheet, kinds={snap.COPIED, snap.COMPUTED}):
-        if label != "FY2025" or STYLE.get(row) != style or want.get("value") is None:
+        if label != "FY2025" or STYLE.get((block, row)) != style or want.get("value") is None:
             continue
         label_cell = sheet.ws.cell(cell.row, sheet.corner.column)
         for each in (cell, label_cell):

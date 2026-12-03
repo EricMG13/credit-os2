@@ -26,6 +26,15 @@ from deploy_workflow.cp2_scorecard import FACTORS, level_text
 pytestmark = pytest.mark.slow
 
 READER_SHEETS = ("Snapshot", "Model", "Inputs", "Matrix")
+# the Model's template sections and its As reported block write negatives in brackets (plan row C4)
+BRACKETED_MODEL_BLOCKS = (
+    "Income statement",
+    "Cash flow",
+    "Balance sheet",
+    "Credit metrics",
+    "Assumptions",
+    "As reported",
+)
 
 
 @pytest.fixture(scope="module")
@@ -90,9 +99,6 @@ def model_context(book, where):
         own = listed(book, block, row=row, column="Unit", **rest)
         (found,) = own or listed(book, "Header", row="Unit", column="Corner", **rest)
         return Seen(found["Handoff text"])
-    if cs.is_model_context(column):  # RC3, RC4, RC5, RC6
-        (found,) = listed(book, block, row=row, column=column, **rest)
-        return Seen(found["Handoff text"])
     if column in cs.SINGLE_FIGURE_COLUMNS:
         figures = [
             r
@@ -101,6 +107,9 @@ def model_context(book, where):
         ]
         (found,) = figures
         return book[found["Sheet"]][found["Cell"]]
+    if cs.is_model_context(column):  # RC3, RC4, RC5, RC6
+        (found,) = listed(book, block, row=row, column=column, **rest)
+        return Seen(found["Handoff text"])
     return None
 
 
@@ -188,20 +197,27 @@ def test_synthetic_zero_is_a_number_and_a_missing_dash_stays_text(book):
 def test_synthetic_add_back_amount_is_shown_with_a_linkage_gap(full):
     _, snapshot = full
     book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
-    amount = cell_of(
-        book, block="EBITDA bridge", row="Restructuring costs", column="Bridge", sheet="Model"
-    )
     status = cell_of(
+        book, block="EBITDA bridge", row="Restructuring costs", column="Classification"
+    )
+    assert status.value == snap.NEEDS_ADD_BACK_IDS
+    # RC22: the Model carries the unclassified amount on the Income statement with its reason
+    amount = cell_of(
         book,
-        block="EBITDA bridge",
-        row="Restructuring costs",
-        column="Add-back status",
+        block="Income statement",
+        row="Restructuring costs (unclassified)",
+        column="FY2025",
         sheet="Model",
     )
-    assert amount.value == 20 and status.value == snap.NEEDS_ADD_BACK_IDS
-    # RC3: the status is the row's Sources text; the italic status cell is replaced by the reason
-    # in the amount cell's comment (CS-R2: a reason with no module id is in the cell comment)
-    assert amount.comment is not None and snap.NEEDS_ADD_BACK_IDS in amount.comment.text
+    assert amount.value == 20
+    (reason,) = listed(
+        book,
+        "Income statement",
+        sheet="Sources",
+        row="Restructuring costs (unclassified)",
+        column="Reason",
+    )
+    assert reason["Handoff text"]
 
 
 def test_synthetic_add_back_ids_drive_snapshot_and_model_classification_and_totals():
@@ -243,69 +259,19 @@ def test_synthetic_add_back_ids_drive_snapshot_and_model_classification_and_tota
         )
     )
     book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
-    for sheet, column in (("Snapshot", "Classification"), ("Model", "Add-back status")):
-        assert (
-            cell_of(
-                book, block="EBITDA bridge", row="Different description", column=column, sheet=sheet
-            ).value
-            == "unrealised"
-        )
-        assert (
-            cell_of(
-                book, block="EBITDA bridge", row="Negative adjustment", column=column, sheet=sheet
-            ).value
-            == "realised"
-        )
-        assert (
-            cell_of(
-                book, block="EBITDA bridge", row="Reported EBITDA", column=column, sheet=sheet
-            ).value
-            == "not applicable"
-        )
-        assert (
-            cell_of(
-                book,
-                block="EBITDA bridge",
-                row="Structuring EBITDA",
-                column="Value" if sheet == "Snapshot" else "Bridge",
-                sheet=sheet,
-            ).value
-            == 145
-        )
-        assert (
-            cell_of(
-                book,
-                block="EBITDA bridge",
-                row="Adj. EBITDA",
-                column="Value" if sheet == "Snapshot" else "Bridge",
-                sheet=sheet,
-            ).value
-            == 115
-        )
-        if sheet == "Snapshot":
-            less = cell_of(
-                book, block="EBITDA bridge", row="Less unrealised add-backs", column="Value"
-            )
-            assert less.value == -30
-        else:  # RC3: the unrealised add-back is a grey memo row; its amount is the 30 taken off
-            unrealised = cell_of(
-                book,
-                block="EBITDA bridge",
-                row="Different description",
-                column="Bridge",
-                sheet=sheet,
-            )
-            assert unrealised.value == 30
-        assert (
-            cell_of(
-                book,
-                block="EBITDA bridge",
-                row="Negative adjustment",
-                column=column,
-                sheet=sheet,
-            ).value
-            == "realised"
-        )
+    # this handoff has no T4 statements, so the Model grid is empty: the bridge is read on Snapshot
+    for step, want in (
+        ("Different description", "unrealised"),
+        ("Negative adjustment", "realised"),
+        ("Reported EBITDA", "not applicable"),
+    ):
+        assert cell_of(book, block="EBITDA bridge", row=step, column="Classification").value == want
+    assert (
+        cell_of(book, block="EBITDA bridge", row="Structuring EBITDA", column="Value").value == 145
+    )
+    assert cell_of(book, block="EBITDA bridge", row="Adj. EBITDA", column="Value").value == 115
+    less = cell_of(book, block="EBITDA bridge", row="Less unrealised add-backs", column="Value")
+    assert less.value == -30
     source = listed(
         book,
         "EBITDA bridge",
@@ -516,10 +482,12 @@ def test_synthetic_pinned_model_json_is_copied_as_history_and_forecast_values(fu
         kind="gap",
     )[0]
     assert gap_source["Kind"] == "gap"
-    reason = listed(
-        book, "Financials", sheet="Sources", row="Model cash from operations", column="Reason"
-    )[0]
-    assert reason["Handoff text"] == "cash gap"
+    # CS-R2: the reason is a `Reason` row on Sources, one per gap cell of the template row `CFO`
+    (reason,) = [
+        r
+        for r in listed(book, "Cash flow", sheet="Sources", row="CFO", column="Reason")
+        if r["Handoff text"] == "cash gap"
+    ]
     assert reason["Handoff sha256"] == cs.sha256(model_files["forecast_exact.json"])
     assumption = cell_of(
         book, block="Assumptions", row="Revenue growth", column="Base FY2026", sheet="Model"
@@ -548,16 +516,10 @@ def test_synthetic_pinned_model_json_is_copied_as_history_and_forecast_values(fu
         book, block="Financials", row="Interest", column="LTM 2025", sheet="Model"
     )
     assert interest_gap.value == "–"
-    assert (
-        listed(
-            book,
-            "Financials",
-            sheet="Sources",
-            row="Interest",
-            column="Reason",
-        )[0]["Handoff text"]
-        == "not stated"
-    )
+    assert "not stated" in {
+        r["Handoff text"]
+        for r in listed(book, "Cash flow", sheet="Sources", row="Cash interest", column="Reason")
+    }
     forecast_source = listed(
         book,
         "Financials",
@@ -1074,13 +1036,18 @@ def test_synthetic_t416_t417_period_ids_use_t414_and_keep_status_gaps(full):
         column="FY2024",
         sheet="Model",
     )
+    # RC22: a same-captioned add-back of unknown classification is `<caption> (unclassified)`
     adjustment = cell_of(
-        book, block="EBITDA adjustments", row="Restructuring", column="FY2024", sheet="Model"
+        book,
+        block="Income statement",
+        row="Restructuring (unclassified)",
+        column="FY2024",
+        sheet="Model",
     )
     realized = cell_of(
         book,
-        block="EBITDA adjustments",
-        row="Restructuring",
+        block="Income statement",
+        row="Restructuring (unclassified)",
         column="FY2024 linked realization",
         sheet="Model",
     )
@@ -1338,14 +1305,22 @@ def test_every_number_has_the_format_the_number_rule_chose_and_never_general(boo
         expected = figure.number_format
         if row["Block"] == "Financials":
             expected = f"{expected};({expected})"
-        assert (cell.value, cell.number_format) == (figure.value, expected), row
+        if row["Sheet"] == "Model" and row["Block"] in BRACKETED_MODEL_BLOCKS:
+            # the template sections and As reported bracket their negatives (plan row C4, RC7); a
+            # ratio or a day count has its own format, so only the figure and a set format are keyed
+            assert cell.value == figure.value, row
+        else:
+            assert (cell.value, cell.number_format) == (figure.value, expected), row
         assert cell.number_format != "General"
     assert seen > 100
 
 
 def test_only_financials_uses_the_bracket_format(book):
     for row in sources(book):
-        if row["Sheet"] in READER_SHEETS and row["Block"] != "Financials":
+        brackets = row["Block"] == "Financials" or (
+            row["Sheet"] == "Model" and row["Block"] in BRACKETED_MODEL_BLOCKS
+        )
+        if row["Sheet"] in READER_SHEETS and not brackets:
             cell = book[row["Sheet"]][row["Cell"]]
             assert ";" not in cell.number_format, row
 
@@ -1995,18 +1970,28 @@ def test_dated_damaged_facility_names_keep_distinct_stable_rows_and_source_lines
 | first | Name\x01A | b | 110 |
 """
     book = model_debt_book(text)
-    records = [
+    # G7, RC23b, RC33: the Balance sheet facility rows hold the latest balance date only (FY2025);
+    # As reported keeps every written period, so no figure is lost
+    latest = [
         r
         for r in listed(book, "Balance sheet", sheet="Model", kind="copied")
+        if r["Section"] == "T4.18 Debt facilities"
+    ]
+    assert {book["Model"][r["Cell"]].value for r in latest} == {220, 110}
+    assert {r["Column"] for r in latest} == {"FY2025"}
+    kept = [
+        r
+        for r in listed(book, "As reported", sheet="Model", kind="copied")
         if r["Column"] in ("FY2024", "FY2025") and r["Section"] == "T4.18 Debt facilities"
     ]
-    cells = {book["Model"][r["Cell"]].value: (book["Model"][r["Cell"]].row, r) for r in records}
+    cells = {book["Model"][r["Cell"]].value: (book["Model"][r["Cell"]].row, r) for r in kept}
     assert set(cells) == {111, 222, 220, 110}
     assert cells[111][0] == cells[110][0] != cells[220][0] == cells[222][0]
     for amount, (_, record) in cells.items():
         assert text.splitlines()[record["Line"] - 1].endswith(f"| {amount} |")
         assert record["Handoff sha256"] == cs.sha256(text.encode())
         assert "name unavailable" in record["Row"]
+    assert len({r["Row"] for r in latest}) == 2
 
 
 def test_unperioded_model_uses_named_instrument_column_and_preserves_leading_property():
@@ -2019,17 +2004,12 @@ def test_unperioded_model_uses_named_instrument_column_and_preserves_leading_pro
 | Senior | Beta | 222 |
 """
     book = model_debt_book(text)
+    # RC33, RC35: with no period the table is an As reported Debt instruments table, one row per
+    # instrument named by its `Instrument` column, one column per attribute (Rank, Principal)
     for name, amount in (("Alpha", 111), ("Beta", 222)):
-        assert (
-            cell_of(
-                book, sheet="Model", block="Debt instruments", row=name, column="Principal"
-            ).value
-            == amount
-        )
-        assert (
-            cell_of(book, sheet="Model", block="Debt instruments", row=name, column="Rank").value
-            == "Senior"
-        )
+        for column, want in (("Principal", amount), ("Rank", "Senior")):
+            (found,) = listed(book, "As reported", sheet="Model", row=name, column=column)
+            assert book["Model"][found["Cell"]].value == want
 
 
 def test_generated_dated_names_reserve_authored_captions_and_prefer_a_readable_name():
@@ -2052,10 +2032,16 @@ def test_generated_dated_names_reserve_authored_captions_and_prefer_a_readable_n
 | D | Delta | b | 440 |
 """
     book = model_debt_book(text)
-    records = [
+    latest = [
         r
         for r in listed(book, "Balance sheet", sheet="Model", kind="copied")
         if r["Section"] == "T4.18 Debt facilities"
+    ]
+    assert {book["Model"][r["Cell"]].value for r in latest} == {440}  # G7: latest balance only
+    records = [
+        r
+        for r in listed(book, "As reported", sheet="Model", kind="copied")
+        if r["Section"] == "T4.18 Debt facilities" and r["Column"] in ("FY2024", "FY2025")
     ]
     by_amount = {book["Model"][r["Cell"]].value: r for r in records}
     assert set(by_amount) == {111, 222, 333, 444, 440}
