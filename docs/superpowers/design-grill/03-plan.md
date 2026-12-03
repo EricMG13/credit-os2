@@ -30,10 +30,11 @@ hand-over of five S2 files to S3 after L-S2b (§5) and O-19's closure (§11).
 
 Rules: `01-ruling-design-grill.md`. Spec changes and frozen contracts: `02-spec-amendments.md`
 (§1.9). Briefs: `briefs/S1-foundation.md`, `S2-display-kit.md`, `S3-module-layouts.md`,
-`S4-market-data.md`, `S5-library.md`, `S6-coverage.md`, `S7-module-data.md`, `WP-work-pc.md`.
-The lead coordinator's start prompt is `briefs/00-lead-coordinator.md`. Once committed, all of
+`S4-market-data.md`, `S5-library.md`, `S6-coverage.md`, `S7-module-data.md` (all removed by O-23;
+in git history at `515dcb155`) and the work-PC brief, now `docs/work-pc/design-grill-pack.md`.
+The lead coordinator's start prompt is `briefs/00-lead-coordinator.md` (same). Once committed, all of
 these live on `design/base` under `docs/superpowers/design-grill/` with the same file names.
-The same folder holds the landing log, `landings.md` (§6), and the 21st.dev pages the
+The same folder holds the landing log, `landings.md` (§6; removed by O-23, same), and the 21st.dev pages the
 coordinator fetched, `declared-inputs-21st.md`.
 Repo: `~/Documents/credit-os-connected` (GitHub `EricMG13/credit-os2`). The project `CLAUDE.md`
 and `AGENTS.md` govern; where this plan is silent, they apply.
@@ -96,7 +97,7 @@ words or by a choice on a question card. They are copied here from the coordinat
     Adjusted EBITDA. In a year with no Adjusted EBITDA the bridge starts from Reported EBITDA,
     labelled as such, and the reconciliation check does not run that year (owner, 2026-12-01).
     The coordinator's interim rule stands until the owner says otherwise: the check records a
-    flag on new launches and never rejects a handoff (`briefs/S7-module-data.md`).
+    flag on new launches and never rejects a handoff (`briefs/S7-module-data.md`, removed by O-23; in git history at `515dcb155`).
 14. **The cloud session start prompt is a goal.** Owner, as relayed in the lead coordinator's
     message of 2026-12-01: "Set cloud session init prompt as a goal". Each session's start
     prompt, and each Phase B resume prompt, is sent as a `/goal` whose condition the goal
@@ -112,11 +113,11 @@ words or by a choice on a question card. They are copied here from the coordinat
 
 | Role | Who | Does | Does not |
 |---|---|---|---|
-| Lead coordinator | the session started with `briefs/00-lead-coordinator.md`, in a worktree on `design/base` | pre-flight; `/advisor`; starts S1, then S2 to S7 (§6); reads each session's branch and report; lands ready landings on green by cherry-pick onto `design/base`; writes the landing log (`landings.md`); tells waiting sessions a contract has landed; merges `origin/main` when it moves (§2); runs the end reviews; writes the ledger and `VERIFICATION.md` | write code; rule on owner-pending items; merge to `main` |
+| Lead coordinator | the session started with `briefs/00-lead-coordinator.md` (removed by O-23; in git history at `515dcb155`), in a worktree on `design/base` | pre-flight; `/advisor`; starts S1, then S2 to S7 (§6); reads each session's branch and report; lands ready landings on green by cherry-pick onto `design/base`; writes the landing log (`landings.md`, removed by O-23; in git history at `515dcb155`); tells waiting sessions a contract has landed; merges `origin/main` when it moves (§2); runs the end reviews; writes the ledger and `VERIFICATION.md` | write code; rule on owner-pending items; merge to `main` |
 | Session controller | one cloud session per brief S1 to S7, own branch | runs SDD for its brief; dispatches `mx-*` agents; pushes its branch; commits its report | write code; write shared records; cherry-pick or merge into `design/base` |
 | Wave 4 coverage session | an existing local session | finishes R16; closes its findings; fixes R15's `trend` duplicate | take S4, S5 or S6 work |
 | PR manager | the "Open PRs review and merge" session, backlogged | makes the final merge of `design/base` into `main` on the owner's word. PR 298 (`claude/redo-batch-1`) merged on 2026-12-01, so it no longer owns or announces a batch branch | take session PRs (so cloud work comes back by cherry-pick) |
-| Work PC | the owner's work-PC session | `briefs/WP-work-pc.md`, staged | start a stage before its gate |
+| Work PC | the owner's work-PC session | `docs/work-pc/design-grill-pack.md`, staged | start a stage before its gate |
 
 Models (project `CLAUDE.md`, routing of 2026-12-01): `mx-scaffold` (Sonnet, low) is the default
 when a task brief has a complete spec and code or a pattern to copy; `mx-feature` (Sonnet,
@@ -195,7 +196,7 @@ entered on 2026-12-02; so was the routing of "FCF / debt", from the landing log.
 | P-5 | GitNexus: `gitnexus status` on the absolute repo path; if indexed, `impact` on the symbols each brief names, pasted into that brief. Cloud sessions have no GitNexus. **Done 2026-12-01:** the repository is not indexed, so no blast radius was taken; the briefs' blast-radius lines stay name lists. |
 | P-6 | Prior-art search (§9): finish the rows marked "not searched" and record them. **Done 2026-12-01:** the virtualised-rows and owner's-other-repos rows are recorded in §9; nothing was adopted. |
 | P-7 | Agent drift check from the project `CLAUDE.md` (exit 0 means the repo's `.claude/agents/` match). |
-| P-8 | **S0 docs commit** on `design/base`, pushed: `~/Documents/credit-os-connected/.superpowers/sdd/design-grill/` (01, 02, 03, `briefs/`) as `docs/superpowers/design-grill/` (01, 02, 03, `briefs/`); spec revision 2 applied to `docs/superpowers/specs/2026-11-30-redo-redesign.md` from `02-spec-amendments.md`; the trimmed `VERIFICATION.md`. No `AGENTS.md` change without the owner's approval. `mx-architect` writes the S0 documents (owner, §0 point 10); one batched `mx-feature` review (docs only). Committing briefs departs from the project `CLAUDE.md` (O-23). **Done 2026-12-01:** commit `fa18b0081`, followed by the S0 fix pass that applies the rulings in this revision. |
+| P-8 | **S0 docs commit** on `design/base`, pushed: `~/Documents/credit-os-connected/.superpowers/sdd/design-grill/` (01, 02, 03, `briefs/`) as `docs/superpowers/design-grill/` (01, 02, 03, `briefs/`); spec revision 2 applied to `docs/superpowers/specs/2026-11-30-redo-redesign.md` from `02-spec-amendments.md`; the trimmed `VERIFICATION.md`. No `AGENTS.md` change without the owner's approval. `mx-architect` writes the S0 documents (owner, §0 point 10); one batched `mx-feature` review (docs only). Committing briefs departs from the project `CLAUDE.md` (O-23; the briefs were removed later, in git history at `515dcb155`). **Done 2026-12-01:** commit `fa18b0081`, followed by the S0 fix pass that applies the rulings in this revision. |
 | P-9 | `/advisor` (`mx-advisor`, Opus) once on this plan and the briefs. Apply its points before the first start. Again only if the plan changes. **Done 2026-12-01** (Opus 5.5, high): its sixteen points and its riskiest assumption were ruled on by the coordinator and are applied in this revision and the briefs. |
 | P-10 | Owner approval card, as `AGENTS.md` requires before writers start: the spec and plan, the slices (S1 to S7, WP), the ceiling, the model routes above and the merge authority. **Answered 2026-12-01** (§0 points 6 to 10): seven concurrent cloud sessions; subscription only; no deadline; a 2-hour limit per attempt; documents written by `mx-architect`. |
 | P-11 | Owner answers the opens that gate a first landing: O-5 and O-6 (S3's gap fix). Everything else has a stated default in its brief and does not block a start. **Answered 2026-12-01** (§0 point 11): O-5 option (b); O-6 Evidence › Audit only. |
@@ -207,7 +208,7 @@ from then on all seven run at once. **Phase A** is work that needs no other sess
 data readers, back end, tests and answer keys, and the session's own non-shared components. It
 starts at once. **Phase B** is work that consumes another session's contract or edits a file
 another session owned first. It starts when the named landing has its row in the landing log,
-`landings.md` on `design/base` (§6 step 4). Every session reads that log at its start and on
+`landings.md` on `design/base` (§6 step 4; removed by O-23, in git history at `515dcb155`). Every session reads that log at its start and on
 every resume; the coordinator also messages the waiting session, and the log decides. A session
 that finishes Phase A before then pushes, writes its report and stops.
 
@@ -281,7 +282,7 @@ builds S3-T15 (the drawn first-level label, from the ebitda step's `bases`) on
 and then S3-T15's in one landing, so `design/base` never carries the wrong label. That
 landing's ownership and tree-equality checks (§6 step 4) cover both sessions' files.
 
-| Session | Rulings | Phase A | Phase B | Brief |
+| Session | Rulings | Phase A | Phase B | Brief (removed by O-23; in git history at `515dcb155`) |
 |---|---|---|---|---|
 | S1 Foundation | G-2, G-18 (its files), G-27, G-31 search | all of it (L-S1a, L-S1b) | none | `briefs/S1-foundation.md` |
 | S2 Display rules and kit | G-3, G-4, G-5, G-7, G-8, G-9, G-10, G-12, G-15, G-18 (its files), G-31 kit | kit and page code against the frozen token names | gates, browser proof and landing after L-S1a; module counts, the limitations grid and its CP-5 snapshot after L-S3a | `briefs/S2-display-kit.md` |
@@ -290,7 +291,7 @@ landing's ownership and tree-equality checks (§6 step 4) cover both sessions' f
 | S5 Library | G-19 | L-S5a | L-S5b, L-S5c | `briefs/S5-library.md` |
 | S6 Coverage | G-24, from R16's final layout | L-S6a | L-S6b, L-S6c1, L-S6c2; checks R16's findings are closed | `briefs/S6-coverage.md` |
 | S7 Module data | G-29, G-28 data | L-S7a | L-S7b | `briefs/S7-module-data.md` |
-| WP Work PC | G-25, G-26, G-30; BDP columns | stage 0 any time | stages 1 on: after the final PR is on `main` | `briefs/WP-work-pc.md` |
+| WP Work PC | G-25, G-26, G-30; BDP columns | stage 0 any time | stages 1 on: after the final PR is on `main` | `docs/work-pc/design-grill-pack.md` |
 
 Changes to the relay's split, for the owner to strike:
 
@@ -359,7 +360,7 @@ does not hold. The fix was planned as L-S4b1's first commit: no `xml` import and
 exception taken from the parser module `rv_book` already calls (`portfolio_export`) or the
 one that module raises; the baseline is not raised. It landed on its own instead, before
 L-S4b1a (coordinator, 2026-12-02): S4's `7fcc1c357`, on `design/base` as `5ab035dd4`
-(`landings.md`, "S4 B405"). It is part of neither L-S4b1a nor L-S4b1b.
+(`landings.md`, "S4 B405"; removed by O-23, in git history at `515dcb155`). It is part of neither L-S4b1a nor L-S4b1b.
 
 **Overview's other files** (coordinator ruling on the S0 review, 2026-12-01). Six files
 under `report/overview/` had no owner. S2 is the first session whose Phase A work reaches
@@ -477,8 +478,8 @@ name, so a new export name is checked with `git grep` before it is added.
    `git ls-remote origin refs/heads/design/s1-foundation` shows S1's first push (its report
    skeleton), the coordinator starts S2 to S7. If no push shows, cloud sessions cannot push by
    this route: the coordinator starts no other session and takes it to the owner. Each start
-   prompt is a `/goal` (§0 point 14; its text is in `briefs/00-lead-coordinator.md`): read
-   `docs/superpowers/design-grill/briefs/SN-<name>.md` on `design/base` and follow it, with the
+   prompt is a `/goal` (§0 point 14; its text is in `briefs/00-lead-coordinator.md`, removed by O-23; in git history at `515dcb155`): read
+   `docs/superpowers/design-grill/briefs/SN-<name>.md` on `design/base` (git history) and follow it, with the
    current tip (§2), and a condition the evaluator can judge from the session's last message
    alone. The goal is met when that message shows (a) the output of
    `git ls-remote origin refs/heads/design/sN-<slug>` matching the pushed report commit, and
@@ -527,12 +528,12 @@ name, so a new export name is checked with `git grep` before it is added.
       not run on `design/base` by itself (the workflow runs on pull requests and on dispatch).
       "Green" means that run concluded success and the gates of step 5 exited 0. No draft PR to
       `main` is opened for this;
-   7. on green, adds the landing's row to `landings.md` (landing, post-landing SHA, date) and the
+   7. on green, adds the landing's row to `landings.md` (removed by O-23; in git history at `515dcb155`; landing, post-landing SHA, date) and the
       ledger lines to `VERIFICATION.md` with both SHAs (§8), reruns
       `uv run pytest tests/test_repo_rules.py`, commits and pushes;
    8. messages every session whose Phase B waits on it. If a session does not resume, the
       coordinator prints a Phase B resume prompt for the owner to paste
-      (`briefs/00-lead-coordinator.md`). It is a `/goal` of the same form: it names the landed
+      (`briefs/00-lead-coordinator.md`, in git history at `515dcb155`). It is a `/goal` of the same form: it names the landed
       IDs from `landings.md` and is met when every Phase B landing is ready or blocked. The
       resumed session reads its branch report and the landing log. A new `/goal` replaces the
       one the session had.
@@ -549,7 +550,7 @@ name, so a new export name is checked with `git grep` before it is added.
    lands;
    `grep -n 'RV book workbook as saved' AGENTS.md` shows whether it is in. No session edits
    `AGENTS.md`.
-5. **Order (contract first).** S0 docs (done, the first row of `landings.md`); L-S1a; then, as
+5. **Order (contract first).** S0 docs (done, the first row of `landings.md`, in git history at `515dcb155`); L-S1a; then, as
    each is ready, L-S1b, L-S3a, L-S7a, L-S4a, L-S5a, L-S6a; L-S2a; L-S2b; L-S7b, with
    S3-T15 in the same landing (C-S3-1); L-R16 when Wave 4 reports and the owner
    confirms; L-S4b1a (landed 2026-12-02, `bce0b0d23`) and L-S4b1-T8 (landed 2026-12-02,
@@ -559,7 +560,7 @@ name, so a new export name is checked with `git grep` before it is added.
    L-S6c1, never while S6 holds `coverage/model.ts` (coordinator, 2026-12-02; §4). L-S6c is
    void. If L-S1a and L-S1b are both ready, the quick
    wins go first (G-18), but L-S1a is never held for them.
-   Two landings are in, out of this order (`landings.md`): L-R16 on 2026-12-02, through `main`
+   Two landings are in, out of this order (`landings.md`, git history at `515dcb155`): L-R16 on 2026-12-02, through `main`
    (O-4), and L-S5a, which landed ahead of L-S1a on the owner's word (2026-12-02). The order
    stays contract-first otherwise.
 6. **When `origin/main` moves.** It is merged as §2 says, between landings, never in the
@@ -698,7 +699,7 @@ Still with the owner. The coordinator does not rule on these:
 - Merges to `main`, the final PR included (§6 step 7).
 - Credentials.
 - Paid runs.
-- The work-PC stages (`briefs/WP-work-pc.md`), because they need the owner's work PC. They
+- The work-PC stages (`docs/work-pc/design-grill-pack.md`), because they need the owner's work PC. They
   include stage 0's two BDP columns (O-28; C-O28) and the Outlook `.eml` test (O-3; C-O3).
 - The two Thesis-composer questions filed under O-8, for the work-PC phase: whether the
   composer offers the proposed recommendation of the 2026-11-25 ruling (R5, R6) as a
@@ -833,7 +834,7 @@ branch still exported the kit grid as `Bento`; S4's caps on `xlsx_content` are n
 For the coordinator rulings of 2026-12-02: the owner's `/goal` was copied from the lead
 coordinator's rulings file and not seen in the owner's session; S4's and S2's reports and task
 lists (T5a to T8, T6, T7) were not read, so the tasks named in §4 and §5 are as the rulings
-give them; `landings.md` was not re-read, so which of these landings are already in (the
+give them; `landings.md` (git history at `515dcb155`) was not re-read, so which of these landings are already in (the
 ruling says L-R16 and L-S4a are) is not checked here; the two period checks C-P2 names were
 found by name in the two files and not read; the owner's words on O-21 and the 800-line cap
 were relayed by the lead coordinator and not seen. For the revision on the later rulings of
@@ -856,7 +857,7 @@ and the L-S5c row are as the coordinator relayed them, S5's report not read; `bc
 run; S4's, S5's and S6's briefs and task lists were not read, so T6, T5b, K6, T5d, T4b and the
 C- task names are as the rulings give them; `StaleMark.tsx` does not exist yet. That T5b's
 cut-over is what changes `react_frontend/__init__.py` is the coordinator's statement, not read
-in S4's branch; the B405 fix was read as commit subjects and its `landings.md` row only.
+in S4's branch; the B405 fix was read as commit subjects and its `landings.md` row (git history at `515dcb155`) only.
 For E6: C-S3-6 was copied from the lead coordinator's rulings file, not seen; the five paths
 were found on `design/base` `c5396e305`; whether S3 has made its period-kind change in them
 was not read.

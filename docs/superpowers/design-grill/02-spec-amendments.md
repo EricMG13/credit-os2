@@ -1549,7 +1549,7 @@ Not verified: 21st.dev component source code and props (the S1 to S7 pages were 
 returned 404 and the work-PC pages were not fetched) and the licences shown there as
 "unknown" or "no-license"; the OpenFIGI endpoint, header name and limits against a live
 request (they were fetched on 2026-12-01 into S4's Declared inputs,
-`briefs/S4-market-data.md`, from one page that shows no version date; no request was made);
+`briefs/S4-market-data.md` (removed by O-23; in git history at `515dcb155`), from one page that shows no version date; no request was made);
 the BDP field names; the RV book's real file type, header rows and tab list; the
 proposed px values on a rendered page; that the existing contrast test can hold three themes
 without restructuring; R16's final layout (not finished when this was written). For the S0

@@ -307,7 +307,7 @@ appear in library, so why even have the filter. .png`, `replace/provides nothing
 `fix/chanve to view forecast.png`, `replace/replace with provided icon keep colour  .png`,
 `fix/SHA should never be visible repetiive "used by" number is fine or 18:18.png`,
 `fix/Screenshot 2026-12-01 at 10.28.25.png`. Amends: spec §2, §7, D-47; `DESIGN.md` "Shell" and
-text tokens. Acceptance: listed per item in `briefs/S1-foundation.md` and, for the items that
+text tokens. Acceptance: listed per item in `briefs/S1-foundation.md` (the briefs were removed by O-23; in git history at `515dcb155`) and, for the items that
 sit in the kit's files (the "Synthetic." footers, grey squares, diamond glyph, "Open the
 forecast", tab counts and tab shadow), in `briefs/S2-display-kit.md`; the removed "Synthetic."
 text stays readable in the source pane.
@@ -325,7 +325,7 @@ required.png`, `replace/if run fails…png`. Amends: replaces spec §7 and D-48.
 Net lev puts `–` last in both directions.
 
 **G-20 Sectors.** BICS, not BCLASS. L1 is the BICS Sector, L2 the BICS Industry Group (the
-list in `briefs/S4-market-data.md`). Source: two pasted-value BDP columns added to the RV
+list in `briefs/S4-market-data.md`, removed by O-23; in git history at `515dcb155`). Source: two pasted-value BDP columns added to the RV
 book (`BICS_LEVEL_1_SECTOR_NAME`, `BICS_LEVEL_2_INDUSTRY_GROUP_NAME`), added on the work PC.
 Fallback: a mapping table from RV-book tab to L1/L2. L3 is the RV book Sub-Sector. Sub-Group is
 kept for peer matching. Evidence: notes ("Standardise sector classification"),
@@ -452,14 +452,14 @@ columns).
   issuers' L1 and L2 read "Unclassified". No mapping is invented in code. When the owner adds
   the BDP columns (O-28), those win for L1 and L2. The question was the BICS confirmation of
   the RV-book tab mapping: a draft mapping is in
-  `briefs/S4-market-data.md` for confirmation. Several tabs are ambiguous (Healthcare IT, Life
+  `briefs/S4-market-data.md` (removed by O-23; in git history at `515dcb155`) for confirmation. Several tabs are ambiguous (Healthcare IT, Life
   Sciences, Energy, Industrials, the truncated "Comm…" tab), and the screenshot may not show
   every tab.
 - **O-2 Closed.** `design/base` exists on GitHub at `cb32b513d` and holds redo batch tip
   `9e5ee278e` (local and GitHub agree; it is the head of open PR 298). The standing rule is in
   G-1.
 - **O-3 Ruled (coordinator, 2026-12-02, under the owner's /goal; C-O3): the Outlook `.eml` test stays
-  the work-PC stage test.** The owner runs it on the work PC (`briefs/WP-work-pc.md`). The
+  the work-PC stage test.** The owner runs it on the work PC (`docs/work-pc/design-grill-pack.md`). The
   question was whether classic Outlook (and new Outlook) opens the `.eml` as an
   editable unsent draft with attachments and recipients.
 
@@ -656,7 +656,7 @@ Found while writing (owner to decide):
   the admin table (C-O1). As written before the ruling: the owner adds
   `BICS_LEVEL_1_SECTOR_NAME` and
   `BICS_LEVEL_2_INDUSTRY_GROUP_NAME` to the RV book on the work PC as pasted values
-  (`briefs/WP-work-pc.md` stage 0). Until then L1 and L2 come from the tab mapping (O-1).
+  (`docs/work-pc/design-grill-pack.md` stage 0). Until then L1 and L2 come from the tab mapping (O-1).
 - **O-29 Ruled (coordinator, 2026-12-02, under the owner's /goal; C-O29): virtualised rows; closed.**
   In-house windowing (S5's `useRowWindow`, landed). The question was: G-19 asks for
   virtualised rows. `web/package.json` has no windowing
@@ -1365,7 +1365,7 @@ and tab list are not verified. Paid execution stays a separate, explicit action.
 Not verified: the build that served the screenshots; the cause of Evidence › Trust's "No gaps
 recorded"; whether G-16 still reproduces on `cb32b513d` (source was read, nothing was run); the
 BDP field names; the OpenFIGI limits against a live request (they were fetched on 2026-12-01
-into S4's Declared inputs, `briefs/S4-market-data.md`, from one page that shows no version
+into S4's Declared inputs, `briefs/S4-market-data.md` (removed by O-23; in git history at `515dcb155`), from one page that shows no version
 date; no request was made); 21st.dev component source code and props (the S1 to
 S7 pages were fetched on 2026-12-01, `declared-inputs-21st.md`; none showed source code or
 props; the gauge page returned 404 and the work-PC pages were not fetched) and the licences

@@ -116,7 +116,7 @@ figure.
    supplied and falls back to the tab mapping (O-1).
 
 Proof of function: filter each new column; every value that is not an error token is one of the
-owner's BICS names (the list in `briefs/S4-market-data.md`; L1: Communications, Consumer
+owner's BICS names (the list in `src/deploy_workflow/bics_sectors.py`; L1: Communications, Consumer
 Discretionary, Consumer Staples, Energy, Financials, Health Care, Industrials, Materials, Real
 Estate, Technology, Utilities). Record, per tab, rows filled and rows blank. Once the work PC
 runs a build with S4's reader, the admin page shows the same counts and the issuers' L1 and L2.

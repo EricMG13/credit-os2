@@ -162,7 +162,7 @@ G-2 of `docs/superpowers/design-grill/01-ruling-design-grill.md` adds 21st.dev t
 limited to the components named in the owner's design notes. The notes are not in the
 repository. The table is the union of their two committed copies, each URL once: the Pages table
 of `docs/superpowers/design-grill/declared-inputs-21st.md` (fetched 2026-12-01; the licence is
-the one the page showed) and the list in `docs/superpowers/design-grill/briefs/WP-work-pc.md`
+the one the page showed) and the list in `docs/work-pc/design-grill-pack.md`
 (work-PC pages, not fetched; licence not read). No other 21st.dev page is a source.
 
 - Each component is re-styled to the tokens of this file; its licence is read before use; a new
