@@ -73,7 +73,8 @@ plans, staff roles, pauses and approval records are evidence, not inherited auth
   the shape of its handoff; Coverage may also read the admin's market file, group periods by the
   calendar quarter they end in, and draw a composite rating and one fitted line, each labelled
   computed; and Legal & covenants may mark Financial foundation's reported leverage against its
-  tests, labelled as not the tested ratio.
+  tests, labelled as not the tested ratio. A fourth exception: the Credit Snapshot Model sheet's
+  ruled arithmetic (`docs/rulings/2026-12-03-credit-snapshot-redesign.md`, CS-R6).
 - Completion requires the issuer library's Overview, Changes, Modules, Forecast and Evidence
   pages for the run populated from its actual module handoffs and checked against
   them, not just successful handoff generation. Once the Deliverables page is built,
