@@ -258,9 +258,10 @@ function ModuleLimitations({ run, entries, module, view }: GapProps) {
   // (selected handoffs, blocked modules skipped, CP-8 dropped). The app always gives the view and
   // a run with its module table; without them (callers that give no run selection) each entry's
   // own passage is read instead.
+  const selection = run.modules as PublishedRun["modules"] | undefined;
   const rows = readGaps(
     entries,
-    view && run.modules
+    view && selection
       ? { module, limitations: { view, run } }
       : { module, ownLimitations: { pathway: run.pathway } },
   ).filter((row) => row.kind === "limitation" && row.entry !== null);

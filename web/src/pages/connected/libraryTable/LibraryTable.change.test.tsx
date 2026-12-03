@@ -32,7 +32,10 @@ const body = {
       },
     ],
   },
-  rv: { desk: "configured", issuers: { alpha: { sectorL1: "Technology", indexRating: "BB+ / BB" } } },
+  rv: {
+    desk: "configured",
+    issuers: { alpha: { sectorL1: "Technology", indexRating: "BB+ / BB" } },
+  },
   workspace: {
     runs: {
       alpha: {
