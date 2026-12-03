@@ -1,7 +1,8 @@
 # Desk public peers
 
-Spec revision 2, 3 December 2026. Revision 2 records the owner's decisions D-03 to D-08 as
-recommended; nothing else changed from revision 1. Written by `mx-architect` (Fable 5.2) from the coordinator's
+Spec revision 3, 3 December 2026. Revision 2 records the owner's decisions D-03 to D-08 as
+recommended; revision 3 records the owner's acceptance of C-SEARCH-PRIVATE as drafted. Nothing
+else changed from revision 1. Written by `mx-architect` (Fable 5.2) from the coordinator's
 brief (`.superpowers/sdd/cpdr-peers-rv-yahoo/brief-architect-spec-plan.md`) and two coordinator
 messages of the same day about search. Base: `origin/main` `86ac2e524`. Plan:
 `docs/superpowers/plans/2026-12-03-desk-public-peers.md` (revision 1). No code, test, ruling or
@@ -149,7 +150,8 @@ Two more would be raised only if a spike fails; the plan names the stop conditio
 - **C-09 Symbol table.** The Bloomberg exchange code to Yahoo suffix table is fixed in code and
   frozen in the S0 ruling. A code not in the table leaves that peer out, by name, with the reason.
   No admin screen in this build.
-- **C-SEARCH-PRIVATE (coordinator, applied, reversible).** Built-in search stays on for private
+- **C-SEARCH-PRIVATE (coordinator, applied, reversible; accepted by the owner 2026-12-03, chat:
+  "accept C-SEARCH-PRIVATE as drafted").** Built-in search stays on for private
   cases. The prompt tells the model to put no file name and no figure from the run's files in a
   query. Flag from the drafting agent: the 2026-11-29 ruling, item 3, made full research on private
   cases conditional on a "hard pre-flight leak blocker" that screens every outbound search. That

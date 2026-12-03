@@ -1,9 +1,10 @@
 # Desk public peers: delivery plan
 
 Revision 2 · 3 December 2026 · for
-[`../specs/2026-12-03-desk-public-peers.md`](../specs/2026-12-03-desk-public-peers.md) revision 2
-(owner decisions D-03 to D-08 recorded as recommended; the plan's slices and dependencies are
-unchanged, and the dependencies on D-03 to D-08 are now met) ·
+[`../specs/2026-12-03-desk-public-peers.md`](../specs/2026-12-03-desk-public-peers.md) revision 3
+(owner decisions D-03 to D-08 recorded as recommended and C-SEARCH-PRIVATE accepted as drafted;
+the plan's slices and dependencies are unchanged, and the dependencies on D-03 to D-08 are now
+met) ·
 base `origin/main` `86ac2e524f2078c5643a04c37d3626f93246be3c` · run name `desk-peers`. Written by
 `mx-architect` (Fable 5.2). No code, test, ruling or record was changed in writing it.
 
