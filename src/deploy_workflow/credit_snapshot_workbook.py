@@ -3271,7 +3271,7 @@ class _ModelSheet:
             or _decimal(found.text) != value
         ):
             return None
-        return target
+        return None if _units_clash(self.legacy, twin, found) else target
 
     @staticmethod
     def _same_text(found: snap.SnapshotCell, twin: snap.SnapshotCell) -> bool:
@@ -3339,6 +3339,15 @@ def _row_unit(index: _Legacy, origin: _Origin) -> snap.SnapshotCell | None:
     )
 
 
+def _units_clash(index: _Legacy, cell: snap.SnapshotCell, found: snap.SnapshotCell) -> bool:
+    """Whether a Net debt table cell and the Balance sheet cell it matches state different units
+    (D70: USD millions is not GBP millions with equal digits). A missing unit is not a clash."""
+    mine = _row_unit(index, (FINANCIALS, cell.row))
+    twin = _twin(index, found)
+    theirs = _row_unit(index, twin[0]) if twin else None
+    return bool(mine and theirs and _unit_key(mine.text) != _unit_key(theirs.text))
+
+
 def _balance_sheet_repeat(
     index: _Legacy, blocks: Sequence[snap.Block], cell: snap.SnapshotCell, label: str
 ) -> snap.SnapshotCell | None:
@@ -3362,10 +3371,7 @@ def _balance_sheet_repeat(
                 or _decimal(found.text) != value
             ):
                 continue
-            mine = _row_unit(index, (FINANCIALS, cell.row))
-            twin = _twin(index, found)
-            theirs = _row_unit(index, twin[0]) if twin else None
-            if mine and theirs and _unit_key(mine.text) != _unit_key(theirs.text):
+            if _units_clash(index, cell, found):
                 return None
             return found
     return None
@@ -3390,6 +3396,14 @@ def _is_placed(
             if found.row == cell.row and cell.text.strip() in ("", pm.DASH):
                 return True
             same_name = _fold_name(_folded_row(found.row)) == _fold_name(_folded_row(cell.row))
+            if (
+                same_name
+                and cell.section == "Net debt data"
+                and _fold_name(cell.row) in _NET_DEBT_REPEATS
+                and found.kind == snap.COPIED
+                and _units_clash(index, cell, found)
+            ):
+                continue  # D70: another currency's figure is not the one shown
             says_nothing = found.kind == snap.GAP and cell.text.casefold().startswith(
                 _STATES_NOTHING
             )
