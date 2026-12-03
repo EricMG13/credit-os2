@@ -601,9 +601,11 @@ class CreditorRow:
 class Refinancing:
     operands: Operands
     step_up_bps: Decimal | None
+    base_resources: Num
     maturities: tuple[MaturityRow, ...]  # wall order: maturity date, then facility_id (C-4)
     creditors: tuple[CreditorRow, ...]  # by rank, then wall order; wall order when unranked
     unmatched: tuple[UnmatchedFacility, ...]  # by facility_id, after every dated facility
+    total_principal: Num
     total_principal_payable: Num
     total_applied: Num
     total_need: Num
@@ -838,9 +840,11 @@ def compose_refinancing(*, operands: Operands, step_up_bps: int | None) -> Refin
         return Refinancing(
             operands=o,
             step_up_bps=None if isinstance(step, Gap) else step,
+            base_resources=base,
             maturities=rows,
             creditors=creditors,
             unmatched=unmatched,
+            total_principal=total,
             total_principal_payable=payable,
             total_applied=applied,
             total_need=need,

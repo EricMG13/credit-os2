@@ -1292,7 +1292,7 @@ def _gap_label_issues(sub: RestructuringSubmission) -> list[str]:
 
 
 CP1C_LINE_FORGED = "the CP-1C selected multiple line is Python's; do not write it"
-# The fixed words of the two lines `_selection_line` writes, as `pins._normalised` folds them.
+# The fixed words of the two lines `_selection_line` writes, as `cp3d._normalised` folds them.
 _CP1C_LINE_MARKS = (
     "the ev multiple is the cp-1c selected multiple",
     "which governs, so the selection is not applied",
@@ -1432,6 +1432,8 @@ class RestructuringResult:
     references: tuple[RefTable, RefTable, RefTable, RefTable]  # cp1, cp2g, cp2a, cp4
     claims: tuple[Claim, ...]
     own_limitations: tuple[str, ...]
+    waterfalls: Mapping[str, Waterfall]  # by valuation case id
+    enterprise_values: Mapping[str, Val]
 
 
 TABLES = {
@@ -2801,6 +2803,8 @@ def compute(inputs: Cp4cInputs) -> RestructuringResult:
         references=references,
         claims=claims,
         own_limitations=_own_limitations(run),
+        waterfalls=run.falls,
+        enterprise_values={k: v.ev for k, v in run.values.items()},
     )
 
 
