@@ -491,6 +491,20 @@ describe("PeerBenchmarkLead", () => {
         if (a.lane === b.lane) expect(a.to <= b.from || b.to <= a.from).toBe(true);
   });
 
+  it("anchors the first axis tick at its start, the last at its end and the rest at their middle", () => {
+    measuredAs(390);
+    const { container } = render(<PeerBenchmarkLead {...leadProps(peers(PERCENT, MULTIPLES))} />);
+    const axes = [...container.querySelectorAll("svg[data-axis]")];
+    expect(axes.length).toBeGreaterThan(0);
+    for (const axis of axes) {
+      const anchors = [...axis.querySelectorAll("text")].map((t) => t.getAttribute("text-anchor"));
+      expect(anchors.length).toBeGreaterThanOrEqual(2);
+      expect(anchors[0]).toBe("start");
+      expect(anchors.at(-1)).toBe("end");
+      for (const middle of anchors.slice(1, -1)) expect(middle).toBe("middle");
+    }
+  });
+
   it("lists a further Chart data section as stated, and the range tables it could not draw", () => {
     const base = peers(PERCENT, MULTIPLES);
     const withMore = {
