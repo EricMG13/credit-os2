@@ -1,0 +1,109 @@
+# o2count: trial patches (HEAD 0eca2f58d) as unified diffs, applied in scratch git-archive copies only. Not runnable; reference for the fixer.
+# --- O-count-3 cost() preload (snapshot.py) ---
+# --- /dev/fd/63	2026-12-03 00:50:20.293297196 +0000
+# +++ /tmp/claude-0/-home-user-credit-os2/c064ae3b-e283-591d-9142-03c1c5ff9d7e/scratchpad/o2c/src/deploy_workflow/signal/snapshot.py	2026-12-03 00:45:33.879595936 +0000
+# @@ -76,6 +76,7 @@
+#      digestview,
+#      feedview,
+#      group_view,
+# +    groups,
+#      ingest,
+#      issuer_ai,
+#      issuer_view,
+# @@ -211,6 +212,11 @@
+#          checked = _checked(read)
+#          held = _Cards(db, user, now, ai_on=on, fmt=fmt)
+#          held.issuer_check = _issuer_check_active(ai)
+# +        if user is not None:  # TRIAL: one batched load of the visible groups' thread stories
+# +            seen = groups.visible_group_ids(db, user.name)
+# +            held.load([int(r[0]) for r in db.execute(
+# +                "SELECT DISTINCT story_id FROM threads WHERE story_id IS NOT NULL AND group_id IN (%s)"
+# +                % ",".join("?" * len(seen)), seen)])
+#          parts = group_view.build(
+#              db, user, now, focus=focus.thread, story_cost=held.cost, stories=reading.condition
+#          )
+# --- O-count-2 rule_on memo (group_view.py, threads.py) ---
+# --- /dev/fd/63	2026-12-03 00:50:20.297297196 +0000
+# +++ /tmp/claude-0/-home-user-credit-os2/c064ae3b-e283-591d-9142-03c1c5ff9d7e/scratchpad/o2b/src/deploy_workflow/signal/group_view.py	2026-12-03 00:39:53.974800590 +0000
+# @@ -136,6 +136,13 @@
+#      members_of: frozenset[int]
+#      switches: dict[str, tuple[bool, bool]]
+#      stories: str | None = None  # the delivered stories (an SQL condition over `s`); None: all
+# +    rules: dict[tuple[int, str], bool] = field(default_factory=dict)  # rule_on reads, this build
+# +
+# +    def rule_on(self, db: sqlite3.Connection, group_id: int, rule: str) -> bool:
+# +        key = (group_id, rule)
+# +        if key not in self.rules:
+# +            self.rules[key] = groups.rule_on(db, group_id, rule)
+# +        return self.rules[key]
+#  
+#      @property
+#      def delivered(self) -> str:
+# @@ -676,12 +683,14 @@
+#      return {"initials": initials(by), "label": label}
+#  
+#  
+# -def _archived(db: sqlite3.Connection, row: sqlite3.Row, now: datetime) -> datetime | None:
+# -    return threads.archived_at(db, row, now)
+# +def _archived(
+# +    db: sqlite3.Connection, row: sqlite3.Row, now: datetime, rule_on: Callable[[sqlite3.Connection, int, str], bool]
+# +) -> datetime | None:
+# +    return threads.archived_at(db, row, now, rule_on)
+#  
+#  
+#  def _summary(db: sqlite3.Connection, row: sqlite3.Row, viewer: _Viewer, count: int) -> Json:
+# -    archived = _archived(db, row, viewer.now) is not None
+# +    archived = _archived(db, row, viewer.now, viewer.rule_on) is not None
+#      last = datetime.fromisoformat(row["last_activity_at"])
+#      return {
+#          "id": str(row["id"]),
+# @@ -720,7 +729,7 @@
+#      """The thread with its newest comments within `limit` bytes; True when every comment the
+#      bounds admit fits."""
+#      tops = _top_comments(db, one.row["id"])
+# -    state = threads.thread_state(db, one.row, viewer.now)
+# +    state = threads.thread_state(db, one.row, viewer.now, viewer.rule_on)
+#      comments, shown, whole = _comment_records(db, tops, viewer, limit, state)
+#      subline = f"{one.group_name}, {_comments_text(one.comments) or 'no comments yet'}"
+#      if one.comments > shown:
+# --- /dev/fd/63	2026-12-03 00:50:20.301297196 +0000
+# +++ /tmp/claude-0/-home-user-credit-os2/c064ae3b-e283-591d-9142-03c1c5ff9d7e/scratchpad/o2b/src/deploy_workflow/signal/threads.py	2026-12-03 00:39:53.976593416 +0000
+# @@ -102,9 +102,14 @@
+#      return row
+#  
+#  
+# -def archived_at(db: sqlite3.Connection, thread: sqlite3.Row, at: datetime) -> datetime | None:
+# +def archived_at(
+# +    db: sqlite3.Connection,
+# +    thread: sqlite3.Row,
+# +    at: datetime,
+# +    rule_on: Callable[[sqlite3.Connection, int, str], bool] = groups.rule_on,
+# +) -> datetime | None:
+#      """When the thread was archived, or None while it is open."""
+# -    if not groups.rule_on(db, thread["group_id"], "archive-quiet"):
+# +    if not rule_on(db, thread["group_id"], "archive-quiet"):
+#          return None
+#      since = datetime.fromisoformat(thread["last_activity_at"]) + QUIET
+#      return since if since <= at else None
+# @@ -307,12 +312,17 @@
+#      removing: bool  # the "authors-remove" rule
+#  
+#  
+# -def thread_state(db: sqlite3.Connection, thread: sqlite3.Row, at: datetime) -> ThreadState:
+# +def thread_state(
+# +    db: sqlite3.Connection,
+# +    thread: sqlite3.Row,
+# +    at: datetime,
+# +    rule_on: Callable[[sqlite3.Connection, int, str], bool] = groups.rule_on,
+# +) -> ThreadState:
+#      group = thread["group_id"]
+#      return ThreadState(
+# -        archived_at(db, thread, at) is not None,
+# -        groups.rule_on(db, group, "comments-edited"),
+# -        groups.rule_on(db, group, "authors-remove"),
+# +        archived_at(db, thread, at, rule_on) is not None,
+# +        rule_on(db, group, "comments-edited"),
+# +        rule_on(db, group, "authors-remove"),
+#      )
+#  
+#  

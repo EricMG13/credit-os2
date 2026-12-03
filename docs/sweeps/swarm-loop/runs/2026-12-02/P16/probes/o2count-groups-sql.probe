@@ -1,0 +1,24 @@
+# o2count: SQL statements of snapshot fmt1/fmt2 (and thread_rules reads) with G groups, threads spread round-robin; run twice.
+# Usage: PYTHONPATH=<tree>/src uv run python <this file> [G] [N_STORIES...]   (default G=1 3, sizes 100 400)
+import sys, pathlib
+base = pathlib.Path(__file__).with_name("o1count-sql-per-request.probe").read_text().replace("\nmain()\n", "\n")
+# seed with G groups: replace the single group creation and the share loop
+base = base.replace('    gid = groups.create_group(db, user, "Desk", "everyone")\n',
+                    '    gids = [groups.create_group(db, user, f"Desk{g}", "everyone") for g in range(NGROUPS)]\n')
+base = base.replace("    for sid in ids:\n        tid, _ = threads.share(db, user, gid,",
+                    "    for k, sid in enumerate(ids):\n        tid, _ = threads.share(db, user, gids[k % NGROUPS],")
+assert "gids[k % NGROUPS]" in base and "range(NGROUPS)" in base
+ns = {"__name__": "o2c", "__file__": __file__, "NGROUPS": 1}
+exec(compile(base, "o1count-sql-per-request.probe", "exec"), ns)
+import re
+for g in (1, 3):
+    ns["NGROUPS"] = g
+    for size in (100, 400):
+        root, db, user = ns["seed"](size, max(5, size // 13)); db.close()
+        for rep in (1, 2):
+            row = []
+            for label, q in (("fmt1", ""), ("fmt2", "format=2")):
+                c, out = ns["run_counted"](label, ns["request"](root, "/api/snapshot", q))
+                rules = sum(v for k, v in c.sql.items() if "thread_rules" in k)
+                row.append(f"{label} sql={c.n} thread_rules={rules} status={getattr(out,'status','?')}")
+            print(f"groups={g} stories={size} run{rep}: " + " | ".join(row))

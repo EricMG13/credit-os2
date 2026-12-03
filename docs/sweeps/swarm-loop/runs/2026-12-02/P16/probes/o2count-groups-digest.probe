@@ -1,0 +1,21 @@
+# o2count: sha256 of snapshot fmt1/fmt2 JSON with 3 groups, a group rule switched off and an archived thread, at a fixed clock.
+# Usage: PYTHONPATH=<tree>/src uv run python <this file>
+import pathlib, hashlib, json
+from datetime import timedelta
+base = pathlib.Path(__file__).with_name("o1count-sql-per-request.probe").read_text().replace("\nmain()\n", "\n")
+base = base.replace('    gid = groups.create_group(db, user, "Desk", "everyone")\n',
+                    '    gids = [groups.create_group(db, user, f"Desk{g}", "everyone") for g in range(3)]\n')
+base = base.replace("    for sid in ids:\n        tid, _ = threads.share(db, user, gid,",
+                    "    for k, sid in enumerate(ids):\n        tid, _ = threads.share(db, user, gids[k % 3],")
+ns = {"__name__": "o2d", "__file__": __file__}
+exec(compile(base, "seed", "exec"), ns)
+from deploy_workflow.signal import snapshot, groups
+root, db, user = ns["seed"](400, 30)
+g = [r[0] for r in db.execute("SELECT id FROM groups ORDER BY id")]
+groups.set_rule(db, user, g[1], "archive-quiet", False)
+groups.set_rule(db, user, g[2], "comments-edited", False)
+NOW = ns["NOW"]
+for label, now in (("now", NOW), ("+400d", NOW + timedelta(days=400))):
+    for fmt in (1, 2):
+        s = json.dumps(snapshot.build(db, user, now, fmt=fmt), default=str)
+        print(label, "fmt", fmt, len(s), hashlib.sha256(s.encode()).hexdigest()[:16], "has thread notes:", "a comment" in s)
