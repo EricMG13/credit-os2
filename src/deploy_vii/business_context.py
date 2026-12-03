@@ -457,10 +457,18 @@ INSTRUMENT_NOUN = (
     r"(?:creditors?|lenders?|noteholders?|bondholders?|holders?|investors|claims?|bonds?|notes?|"
     r"loans?|instruments?|debts?|tranches?|securities|facility|revolver|lien)"
 )
+
+
 # Sentence-shaped conclusions (regular expressions, case-insensitive): an imperative, a modal or
 # a first-person rating of an instrument, and a stated recovery figure. Narrow by design: the
 # subject is the reader's side ("we", investors, creditors, lenders, holders), so "The issuer
 # would sell the notes" and "Management will hold an investor call" stay clean.
+def _near(phrase: str) -> str:
+    bounded = rf"(?<![A-Za-z])(?:{phrase})(?![A-Za-z])"
+    gap = r"(?:\W+\w+){0,4}?\W+"
+    return rf"{bounded}{gap}{INSTRUMENT_NOUN}\b|\b{INSTRUMENT_NOUN}{gap}{bounded}"
+
+
 _GAP = r"(?:\W+(?!(?:with|to|from|for|in|of|at|on|by)\b)\w+){0,4}?\W+"
 _AUX = (
     r"(?:have|has|had|am|are|is|was|were|been|would|will|do|does|did|not|also|still|"
@@ -493,7 +501,9 @@ _SENTENCE: Mapping[str, tuple[tuple[str, str], ...]] = {
     "recovery conclusion": (
         (
             "recovery will be",
-            r"\brecovery\s+(?:will|would)\s+be\b(?:\W+\w+){0,3}?\W+\d+(?:\.\d+)?\s*(?:%|percent\b)",
+            _near(
+                r"recovery\s+(?:will|would)\s+be\b(?:\W+\w+){0,3}?\W+\d+(?:\.\d+)?\s*(?:%|percent)"
+            ),
         ),
     ),
 }
@@ -538,12 +548,6 @@ QUOTING_CATEGORIES = frozenset({"Documentary Fact", "Management Language"})
 
 def _word(phrase: str) -> str:
     return rf"(?<![A-Za-z]){re.escape(phrase)}(?![A-Za-z])"
-
-
-def _near(phrase: str) -> str:
-    bounded = rf"(?<![A-Za-z])(?:{phrase})(?![A-Za-z])"
-    gap = r"(?:\W+\w+){0,4}?\W+"
-    return rf"{bounded}{gap}{INSTRUMENT_NOUN}\b|\b{INSTRUMENT_NOUN}{gap}{bounded}"
 
 
 _PROHIBITED = tuple(

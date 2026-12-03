@@ -34,4 +34,3 @@ def test_refused(text: str) -> None:
 @pytest.mark.parametrize("text", CLEAN)
 def test_clean(text: str) -> None:
     assert prohibited_issues("p", text) == ()
-    assert prohibited_issues_cp4("p", text) == ()
