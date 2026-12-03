@@ -44,16 +44,19 @@ from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal, localcontext
+from functools import cache
 from typing import Any
 
 from deploy_vii.period_order import PeriodClass, parse_period
 from deploy_workflow import credit_snapshot as snap
 from deploy_workflow import credit_snapshot_formulas as fx
+from deploy_workflow import credit_snapshot_model as pm
 from deploy_workflow import credit_snapshot_template as tpl
 from deploy_workflow.cp2_scorecard import level_text
 from deploy_workflow.credit_os import cashflow as _cashflow
 from deploy_workflow.credit_os_catalogue import period_order
 from deploy_workflow.method_scripts import _register_start
+from deploy_workflow.owners import cpos_forecast
 from deploy_workflow.owners.cp2g import DRIVER_LABEL, DRIVER_UNIT
 from deploy_workflow.owners.cpos_periods import period_of
 from deploy_workflow.recommendation import RECOMMENDATION_NAMES
@@ -64,6 +67,7 @@ _styles = importlib.import_module("openpyxl.styles")
 _comments = importlib.import_module("openpyxl.comments")
 _rules = importlib.import_module("openpyxl.formatting.rule")
 _props = importlib.import_module("openpyxl.worksheet.properties")
+_page = importlib.import_module("openpyxl.worksheet.page")
 _validation = importlib.import_module("openpyxl.worksheet.datavalidation")
 _utils = importlib.import_module("openpyxl.utils")
 _drawing_image = importlib.import_module("openpyxl.drawing.image")
@@ -108,7 +112,6 @@ def _logo_image(data: bytes, anchor: str) -> Any:
 
 
 SNAPSHOT, MODEL, INPUTS, MATRIX, SOURCES = "Snapshot", "Model", "Inputs", "Matrix", "Sources"
-MODEL_ROW_LABEL_WIDTH = 3
 LABEL, FORMULA, RULE = fx.LABEL, fx.FORMULA, fx.RULE
 SOURCES_HEADER = (
     *("Sheet", "Cell", "Kind", "Block", "Row", "Column", "Module", "Section", "Line"),
@@ -125,6 +128,8 @@ MARKET_INK = "1E40AF"
 HEAT = ("BFDBFE", "F4F4F5", "FDBA74")  # level 1 (strongest), 3, 5 (weakest): blue, neutral, orange
 
 TITLE_ROWS = 2
+MODEL_LABEL_WIDTH = 38.0  # the Model's frozen label column
+MODEL_PERIOD_WIDTH = 11.0
 FIRST_BAND = 4
 LINE_POINTS = 12.0
 MAX_HEIGHT = 409.0
@@ -205,19 +210,10 @@ LAYOUTS = (
     _Layout(
         MODEL,
         25,
-        12.0,
+        MODEL_PERIOD_WIDTH,
         "Credit Snapshot Model",
-        "Figures and periods are copied from the run. Unlinked add-back status remains a gap.",
-        (
-            ((OPERATING_KPIS, 25),),
-            ((FINANCIALS, 25),),
-            ((SOURCE_FINANCIALS, 25),),
-            ((SEGMENTS, 25),),
-            ((BRIDGE, 25),),
-            ((ADJUSTMENTS, 25),),
-            ((DEBT_FACILITIES, 25),),
-            ((ASSUMPTIONS, 25),),
-        ),
+        "Figures and periods are copied from the run, as the template's rows.",
+        (),
     ),
     _Layout(
         INPUTS,
@@ -336,6 +332,7 @@ class _Put:
     text: str
     look: str
     item: snap.SnapshotCell | None = None
+    shown: str | None = None  # the cell's text when it differs from the text Sources lists
 
 
 @dataclass(frozen=True)
@@ -345,8 +342,8 @@ class _Frame:
     width: int
 
 
-@dataclass(frozen=True)
-class _ModelAxis:
+@dataclass
+class _ModelAxis:  # not frozen: `project` reads `periods` as a settable member
     periods: tuple[str, ...]
     aliases: dict[str, str]
 
@@ -388,12 +385,10 @@ def _cell_value(spec: _Put, figure: snap.Figure | None) -> int | float | str | N
 class _Page:
     """One sheet being written: the cells, their heights, and the Sources rows they add."""
 
-    def __init__(
-        self, book: _Book, ws: Any, layout: _Layout, axis: _ModelAxis | None = None
-    ) -> None:
+    def __init__(self, book: _Book, ws: Any, layout: _Layout) -> None:
         self.book, self.ws, self.layout = book, ws, layout
-        self.model_axis = axis
         self.headers: Counter[str] = Counter()
+        self.widths: dict[int, float] = {}  # a column wider than the layout's, by number
 
     def put(self, row: int, col: int, span: int, spec: _Put) -> str:
         """Write `spec` at (row, col), merged over `span` grid columns; return its address."""
@@ -402,18 +397,20 @@ class _Page:
             figure = snap.figure(spec.text)  # a constant is a number where it is one
         else:
             figure = item.figure if item is not None else None
-        value = _cell_value(spec, figure)
+        value = spec.shown if spec.shown is not None else _cell_value(spec, figure)
         first = self.ws.cell(row=row, column=col)
         self._paint(row, col, span, spec, isinstance(value, int | float))
         first.value = value
         if isinstance(value, str):
             first.data_type = "s"  # copied text is never a formula or an error value
+        bracketed = spec.block == FINANCIALS or self.layout.sheet == MODEL
         if figure is not None:
             fmt = figure.number_format
-            first.number_format = _bracketed(fmt) if spec.block == FINANCIALS else fmt
+            first.number_format = _bracketed(fmt) if bracketed else fmt
         if item is not None and item.number_format is not None and figure is not None:
             first.number_format = item.number_format
-        self._height(row, "" if spec.kind == FORMULA else spec.text, span)
+        shown = spec.text if spec.shown is None else spec.shown
+        self._height(row, "" if spec.kind == FORMULA else shown, col, span)
         if item is not None and item.written is not None:
             self.book.add_written(item)
         if item is not None and item.basis:
@@ -424,6 +421,11 @@ class _Page:
                 self._comment(first, item.basis)
         self.book.add_source(self.layout.sheet, first.coordinate, spec)
         return str(first.coordinate)
+
+    def listed(self, row: int, col: int, spec: _Put) -> None:
+        """A Sources row for the cell at (row, col) that draws nothing: the text the handoff wrote
+        about the cell's row (a unit, a basis, an instrument's terms)."""
+        self.book.add_source(self.layout.sheet, self.ws.cell(row=row, column=col).coordinate, spec)
 
     def held(self, row: int, col: int, span: int, item: snap.SnapshotCell) -> None:
         """An empty cell a formula may name and the analyst leaves empty: no fill, no Sources
@@ -445,9 +447,14 @@ class _Page:
             )
 
     def _style(self, row: int, col: int, span: int, spec: _Put, number: bool) -> None:
-        look = _LOOKS[spec.look]
-        centred = ("header", "banner", FORMULA)
-        align = _RIGHT if number else _CENTRE if spec.look in centred else _LEFT
+        if spec.look.startswith(MODEL_LOOK):
+            look, align = _model_look(spec.look)
+            if align is _RIGHT and not number and spec.kind != snap.GAP:
+                align = _LEFT  # a text a handoff gave (a margin written `SONIA + 2.50%`)
+        else:
+            look = _LOOKS[spec.look]
+            centred = ("header", "banner", FORMULA)
+            align = _RIGHT if number else _CENTRE if spec.look in centred else _LEFT
         for offset in range(span):
             cell = self.ws.cell(row=row, column=col + offset)
             cell.font, cell.fill, cell.border, cell.alignment = (
@@ -457,8 +464,9 @@ class _Page:
                 align,
             )
 
-    def _height(self, row: int, text: str, span: int) -> None:
-        chars = span * self.layout.column_width * CHARS_PER_UNIT
+    def _height(self, row: int, text: str, col: int, span: int) -> None:
+        width = sum(self.widths.get(c, self.layout.column_width) for c in range(col, col + span))
+        chars = width * CHARS_PER_UNIT
         need = min(LINE_POINTS * _lines(text, chars) + 3, MAX_HEIGHT)
         current = self.ws.row_dimensions[row].height or 15.0
         self.ws.row_dimensions[row].height = max(current, need)
@@ -705,14 +713,6 @@ def _part(page: _Page, frame: _Frame, part: _Part, spans: list[int] | None = Non
 
 def _tables(page: _Page, frame: _Frame, cells: Sequence[snap.SnapshotCell]) -> int:
     rows = _by_row(cells)
-    axis = page.model_axis
-    if axis is not None:
-        columns = _aligned_model_columns(cells, axis)
-        if columns is not None:
-            model = _Table(columns, _align_model_rows(columns, rows, axis))
-            indexes = range(len(columns))
-            spans = [MODEL_ROW_LABEL_WIDTH] + [1] * len(columns)
-            return _part(page, frame, _Part(model, indexes, True, True), spans)
     row = frame.top
     for table in _tables_of(rows):
         width = len(table.columns)
@@ -1035,26 +1035,9 @@ def _align_model_rows(
     return aligned
 
 
-def _aligned_model_columns(
-    cells: Sequence[snap.SnapshotCell], axis: _ModelAxis
-) -> list[str] | None:
-    """Use the common chronological axis whenever this section reports a period."""
-    own = dict.fromkeys(axis.label(cell.column) for cell in cells)
-    if not any(period in own for period in axis.periods):
-        return None
-    return [*axis.periods, *(column for column in own if column not in axis.periods)]
-
-
-def _model_layout(
-    layout: _Layout, found: dict[tuple[str, str], snap.Block], axis: _ModelAxis
-) -> _Layout:
-    columns = [
-        aligned
-        for (sheet, _), block in found.items()
-        if sheet == MODEL and (aligned := _aligned_model_columns(block.cells, axis)) is not None
-    ]
-    width = MODEL_ROW_LABEL_WIDTH + max(map(len, columns), default=0)
-    return replace(layout, width=max(layout.width, width))
+def _model_layout(layout: _Layout, axis: _ModelAxis) -> _Layout:
+    """The Model's grid: the label column, then one column per period."""
+    return replace(layout, width=max(layout.width, 1 + len(axis.periods)))
 
 
 def _model_handoff_blocks(snapshot: snap.Snapshot) -> dict[tuple[str, str], snap.Block]:
@@ -2977,6 +2960,401 @@ def _bands(
     return bands
 
 
+# --- The Model sheet from the template (C4) -------------------------------------------------------
+
+MODEL_LOOK = "model|"  # a look key of the Model grid: model|<row style>|<cell kind>|<tint>
+HEADER_NAME, GROUP_ROW, PERIOD_ROW, UNIT_ROW, CORNER = "Header", "Group", "Period", "Unit", "Corner"
+MODEL_GROUPS = {
+    0: "Quarterly",
+    1: "YTD",
+    2: "Historic",
+    3: "LTM",
+    4: "PF",
+    5: "Base",
+    6: "Downside",
+    7: "Forecast",
+}
+MODEL_TINTS = {4: "F4F4F5", 5: "F5F8FF", 6: "F5F8FF", 7: "F5F8FF"}
+DRAWN_COLUMNS = frozenset({"Bridge", "Principal"})  # old columns whose figure is a drawn cell now
+MODEL_LEGEND = (
+    "Light blue columns are forecasts and grey is pro forma. A dash means no figure; its reason "
+    "is on the Sources sheet."
+)
+_ROW_NOTE = re.compile(r" \((?:facility|KPI)\)$")
+_PERIOD_TABLE = ("Period", "Start", "End")
+_FIRST_PERIOD_COLUMN = 2
+_GROUP_ROW_NUMBER, _PERIOD_ROW_NUMBER = 2, 3
+_Origin = tuple[str, str]  # a reader's (block, row)
+
+
+@cache
+def _model_look(key: str) -> tuple[_Look, Any]:
+    """The look and alignment of a Model grid cell from its key `model|style|kind|tint`. Memo rows
+    are grey, subtotals bold, ratios italic; a gap is in the gap ink; a forecast or pro forma
+    column carries its tint."""
+    _, style, kind, tint = key.split("|")
+    colour = GAP_INK if kind == snap.GAP else QUIET if style == "memo" else INK
+    if kind == snap.COMPUTED and style != "memo":
+        colour = BLUE_DARK
+    fill = _fill(None if tint == "-" else tint)
+    if kind == "group":
+        return _Look(_font(BLUE, bold=True), fill, _rule("thin", BLUE)), _CENTRE
+    font = _font(colour, bold=style == "subtotal", italic=style == "ratio" and kind != snap.GAP)
+    look = _Look(font, fill, _rule("thin", HAIRLINE))
+    if style == "line":
+        return look, _LEFT
+    if kind == LABEL:
+        indent = 1 if style in ("indent", "ratio") else 0
+        return look, _styles.Alignment(horizontal="left", vertical="top", indent=indent)
+    return look, _RIGHT
+
+
+def _model_key(style: str, kind: str, tint: str | None) -> str:
+    return f"{MODEL_LOOK}{style}|{kind}|{tint or '-'}"
+
+
+def _is_context(column: str) -> bool:
+    """A reader's Model column that is not a period: its text describes the row."""
+    return _model_period_key(column) is None or column.endswith("linked realization")
+
+
+@dataclass(frozen=True)
+class _Legacy:
+    """The Model cells the readers found, indexed to trace a projected cell to its source: by
+    handoff line and period, by row name and period; and by row, for the text written about it."""
+
+    by_line: dict[tuple[str | None, str | None, int, str], tuple[_Origin, snap.SnapshotCell]]
+    by_name: dict[tuple[str, str], tuple[_Origin, snap.SnapshotCell]]
+    rows: dict[str, list[_Origin]]
+    cells: dict[_Origin, list[snap.SnapshotCell]]
+
+
+def _folded_row(row: str) -> str:
+    return _ROW_NOTE.sub("", row).replace(" · ", " ")
+
+
+def _legacy_index(found: Mapping[tuple[str, str], snap.Block], axis: _ModelAxis) -> _Legacy:
+    index = _Legacy({}, {}, {}, {})
+    for (sheet, name), block in found.items():
+        if sheet != MODEL:
+            continue
+        for cell in block.cells:
+            origin = (name, cell.row)
+            index.cells.setdefault(origin, []).append(cell)
+            same = index.rows.setdefault(_folded_row(cell.row), [])
+            if origin not in same:
+                same.append(origin)
+            if _is_context(cell.column):
+                continue
+            label = axis.label(cell.column)
+            index.by_name.setdefault((cell.row, label), (origin, cell))
+            if cell.line is not None:
+                index.by_line.setdefault(
+                    (cell.module, cell.section, cell.line, label), (origin, cell)
+                )
+    return index
+
+
+def _twin(index: _Legacy, cell: snap.SnapshotCell) -> tuple[_Origin, snap.SnapshotCell] | None:
+    """The reader's cell a projected copied cell was taken from: the cell of the same handoff
+    line and period, else of the same name and period, and in both the same text."""
+    if cell.line is not None:
+        found = index.by_line.get((cell.module, cell.section, cell.line, cell.column))
+        if found is not None and found[1].text == cell.text:
+            return found
+    found = index.by_name.get((cell.row, cell.column))
+    return found if found is not None and found[1].text == cell.text else None
+
+
+def _named_operands(snapshot: snap.Snapshot) -> dict[str, tuple[str, str]]:
+    """The base operands CP-1's forecast inputs name with an amount: key -> (row, period header).
+    A handoff with no inputs block names none (an earlier shape, not a failure); a block that
+    cannot be read is logged and names none, so the fixed rows fall back to their ruled labels."""
+    raw = snapshot.model_handoffs.get("CP-1")
+    if raw is None:
+        return {}
+    text = raw.decode("utf-8", errors="replace")
+    if not any(line.strip() == cpos_forecast.HEADING for line in text.splitlines()):
+        return {}
+    try:
+        inputs = cpos_forecast.parse(text, text, "CP-1")
+    except ValueError as error:
+        _LOG.warning("credit snapshot: Model: the forecast inputs could not be read: %s", error)
+        return {}
+    return {
+        key: (operand.row, operand.header)
+        for key, operand in inputs.base.items()
+        if operand.amount is not None and operand.row
+    }
+
+
+def _period_table_dates(snapshot: snap.Snapshot) -> dict[str, snap.SnapshotCell]:
+    """Each period CP-1's Period table dates: `start to end` as written, with the table's section
+    and the row's line."""
+    raw = snapshot.model_handoffs.get("CP-1")
+    found: dict[str, snap.SnapshotCell] = {}
+    if raw is None:
+        return found
+    inside = False
+    for number, line in enumerate(raw.decode("utf-8", errors="replace").splitlines(), 1):
+        parts = [c.strip() for c in line.strip().strip("|").split("|")] if "|" in line else []
+        inside = (tuple(parts) == _PERIOD_TABLE) or (inside and bool(parts))
+        if inside and len(parts) == len(_PERIOD_TABLE) and parts[0] != _PERIOD_TABLE[0]:
+            text = f"{parts[1]} to {parts[2]}"
+            cell = snap.SnapshotCell(
+                MODEL, HEADER_NAME, PERIOD_ROW, parts[0], snap.COPIED, text, "CP-1", "Period dates"
+            )
+            found.setdefault(parts[0], replace(cell, line=number))
+    return found
+
+
+@dataclass(frozen=True)
+class _ModelSheet:
+    """What the Model sheet draws: the template's blocks as projected, the header's period items,
+    the shared unit and, by (section, row), each row's own unit and the text the handoff wrote
+    about it."""
+
+    blocks: tuple[snap.Block, ...]
+    axis: _ModelAxis
+    periods: dict[str, snap.SnapshotCell]
+    unit: snap.SnapshotCell | None
+    units: dict[_Origin, snap.SnapshotCell]
+    context: dict[_Origin, list[snap.SnapshotCell]]
+    legacy: _Legacy
+    columns: dict[tuple[str, str, str], str]  # (section, row, period) -> its column as written
+    homes: dict[_Origin, _Origin]  # a reader's row -> the template row its figures went to
+    grid: dict[tuple[str, str, str], snap.SnapshotCell]  # (section, row, period) -> the cell
+
+    def mirror(self, cell: snap.SnapshotCell) -> fx.At | None:
+        """Where a Snapshot Financials cell is on the Model, or None: the unit and the currency
+        are the corner cell when they read the shared unit; any other cell is the projected cell
+        of the row its reader's row went to, in the same period, when it reads the same."""
+        if cell.column in ("Unit", "Currency"):
+            same = self.unit is not None and cell.text == self.unit.text
+            return fx.At(MODEL, HEADER_NAME, UNIT_ROW, CORNER) if same else None
+        label = self.axis.label(cell.column)
+        twin = self.legacy.by_name.get((cell.row, label))
+        if twin is None:
+            return None
+        section, name = self.homes.get(twin[0], (pm.AS_REPORTED, twin[1].row))
+        found = self.grid.get((section, name, label))
+        if found is None or not self._same_text(found, twin[1]):
+            return None
+        return fx.At(MODEL, section, name, self.columns[section, name, label])
+
+    @staticmethod
+    def _same_text(found: snap.SnapshotCell, twin: snap.SnapshotCell) -> bool:
+        """The projected cell reads what the reader's cell did: the same text, or both say there
+        is no figure."""
+        if found.kind != snap.GAP:
+            return found.text == twin.text
+        return twin.text.strip() in ("", pm.DASH) or twin.text == found.written
+
+
+def _row_origins(index: _Legacy, name: str, cells: Sequence[snap.SnapshotCell]) -> list[_Origin]:
+    """The reader's rows a projected row stands for: the rows its copied cells were taken from,
+    then the rows of the same name."""
+    found: list[_Origin] = []
+    for cell in cells:
+        twin = _twin(index, cell) if cell.kind == snap.COPIED else None
+        if twin is not None and twin[0] not in found:
+            found.append(twin[0])
+    return [*found, *(o for o in index.rows.get(_folded_row(name), []) if o not in found)]
+
+
+def _with_unplaced(
+    index: _Legacy, axis: _ModelAxis, blocks: Sequence[snap.Block]
+) -> tuple[snap.Block, ...]:
+    """The projected blocks, with each reader's figure that no projected cell stands for put in
+    `As reported` as the reader gave it, so no figure the Model had is lost. A figure stands for
+    itself when a projected copied cell was taken from it, or `As reported` already holds its row
+    and period."""
+    taken = {id(twin[1]) for b in blocks for c in b.cells if (twin := _twin(index, c)) is not None}
+    held = {(c.row, c.column) for b in blocks if b.name == pm.AS_REPORTED for c in b.cells}
+    extra: list[snap.SnapshotCell] = []
+    for (name, row), cells in index.cells.items():
+        if name == "Period dates" or (name, row) == (FINANCIALS, "Period dates"):
+            continue
+        for cell in cells:
+            label = axis.label(cell.column)
+            if _is_context(cell.column) or id(cell) in taken or (cell.row, label) in held:
+                continue
+            if _is_placed(index, blocks, cell, label):
+                continue
+            extra.append(replace(cell, sheet=MODEL, block=pm.AS_REPORTED, column=label))
+            held.add((cell.row, label))
+    if not extra:
+        return tuple(blocks)
+    reported = next((b for b in blocks if b.name == pm.AS_REPORTED), None)
+    joined = (*(reported.cells if reported else ()), *extra)
+    rest = [b for b in blocks if b.name != pm.AS_REPORTED]
+    return (*rest, snap.Block(MODEL, pm.AS_REPORTED, joined))
+
+
+def _is_placed(
+    index: _Legacy, blocks: Sequence[snap.Block], cell: snap.SnapshotCell, label: str
+) -> bool:
+    """Whether a projected cell of the same period reads this reader's cell: from the same handoff
+    line, or (for a cell stating no figure) any projected cell of its row name."""
+    for block in blocks:
+        for found in block.cells:
+            if found.column != label:
+                continue
+            at = (found.module, found.section, found.line)
+            same_line = cell.line is not None and at == (cell.module, cell.section, cell.line)
+            if same_line and found.text == cell.text:
+                return True
+            if found.row == cell.row and cell.text.strip() in ("", pm.DASH):
+                return True
+    return False
+
+
+def _with_formats(index: _Legacy, blocks: Sequence[snap.Block]) -> tuple[snap.Block, ...]:
+    """Each copied cell with the number format its reader's cell had (a percentage stays one)."""
+    done: list[snap.Block] = []
+    for block in blocks:
+        cells = []
+        for cell in block.cells:
+            twin = _twin(index, cell) if cell.kind == snap.COPIED else None
+            if twin is not None and twin[1].number_format is not None:
+                cell = replace(cell, number_format=twin[1].number_format)
+            cells.append(cell)
+        done.append(replace(block, cells=tuple(cells)))
+    return tuple(done)
+
+
+def _row_context(
+    index: _Legacy, origins: Sequence[_Origin], where: _Origin
+) -> tuple[snap.SnapshotCell | None, list[snap.SnapshotCell]]:
+    """A row's unit (the first the readers gave) and the other text they wrote about it, one per
+    column; a second, different text for a column is logged and not listed."""
+    unit: snap.SnapshotCell | None = None
+    context: dict[str, snap.SnapshotCell] = {}
+    for origin in origins:
+        if origin[0] == "Period dates" or origin == (FINANCIALS, "Period dates"):
+            continue
+        for cell in index.cells.get(origin, []):
+            if not _is_context(cell.column) or cell.column in DRAWN_COLUMNS:
+                continue
+            if cell.column == "Unit":
+                unit = unit or cell
+            elif cell.column not in context:
+                context[cell.column] = cell
+            elif context[cell.column].text != cell.text:
+                _LOG.warning(
+                    "Model row %s has two texts for %r; one is not listed", where, cell.column
+                )
+    return unit, list(context.values())
+
+
+def _shared_unit(units: Mapping[_Origin, snap.SnapshotCell]) -> snap.SnapshotCell | None:
+    """The unit most rows state, counting the template's sections; `As reported` rows only when
+    no template row states one."""
+    pool = [u for (title, _), u in units.items() if title != pm.AS_REPORTED] or list(units.values())
+    counts = Counter(u.text for u in pool)
+    return max(pool, key=lambda u: counts[u.text], default=None)
+
+
+def _model_sheet(
+    snapshot: snap.Snapshot, legacy_blocks: Mapping[tuple[str, str], snap.Block], axis: _ModelAxis
+) -> _ModelSheet:
+    """Project the readers' Model cells onto the template and gather what the sheet draws."""
+    projected = pm.project(
+        legacy_blocks, axis, _named_operands(snapshot), snapshot.bridge_classifications
+    )
+    index = _legacy_index(legacy_blocks, axis)
+    blocks = _with_formats(index, _with_unplaced(index, axis, projected))
+    units: dict[_Origin, snap.SnapshotCell] = {}
+    context: dict[_Origin, list[snap.SnapshotCell]] = {}
+    columns: dict[tuple[str, str, str], str] = {}
+    homes: dict[_Origin, _Origin] = {}
+    grid: dict[tuple[str, str, str], snap.SnapshotCell] = {}
+    undated = {dated: base for base, dated in axis.aliases.items()}
+    for block in blocks:
+        for cell in block.cells:
+            twin = _twin(index, cell) if cell.kind == snap.COPIED else None
+            written = twin[1].column if twin is not None else undated.get(cell.column, cell.column)
+            columns[block.name, cell.row, cell.column] = written
+            grid[block.name, cell.row, cell.column] = cell
+            if twin is not None:
+                homes.setdefault(twin[0], (block.name, cell.row))
+        for name, cells in _by_row(block.cells):
+            if _is_gap_line(cells):
+                continue
+            origins = _row_origins(index, name, cells)
+            unit, rest = _row_context(index, origins, (block.name, name))
+            if unit is not None:
+                units[block.name, name] = unit
+            if rest:
+                context[block.name, name] = rest
+    dates = _period_table_dates(snapshot)
+    stated = {
+        axis.label(c.column): c
+        for block in (legacy_blocks.get((MODEL, FINANCIALS)),)
+        if block is not None
+        for c in block.cells
+        if c.row == "Period dates" and c.kind == snap.COPIED
+    }
+    periods: dict[str, snap.SnapshotCell] = {}
+    for label in axis.periods:
+        found = stated.get(label) or dates.get(label)
+        item = found or snap.SnapshotCell(MODEL, HEADER_NAME, PERIOD_ROW, label, snap.COPIED, label)
+        periods[label] = replace(item, block=HEADER_NAME, row=PERIOD_ROW, column=label)
+    unit = _shared_unit(units)
+    return _ModelSheet(blocks, axis, periods, unit, units, context, index, columns, homes, grid)
+
+
+def _row_styles(title: str, names: Sequence[str]) -> dict[str, tuple[str, str]]:
+    """Each drawn row's style and caption by the template: a fixed row its own, an issuer row (a
+    segment, an add-back, a facility, a KPI, a driver) that of the slot it sits in, which is
+    found from the fixed rows around it. An unrealised add-back carries the word in its caption;
+    a segment's year-on-year row is a ratio."""
+    section = next((s for s in tpl.MODEL_SECTIONS if s.title == title), None)
+    if section is None:
+        return {name: ("plain", name) for name in names}
+    fixed = {row.label: row for row in section.rows if row.label is not None}
+    slots = section.rows
+    slot = slots[0] if slots and slots[0].issuer is not None else None
+    found: dict[str, tuple[str, str]] = {}
+    for name in names:
+        if name in fixed:
+            row = fixed[name]
+            found[name] = (row.style, row.display or name)
+            at = slots.index(row) + 1
+            slot = slots[at] if at < len(slots) and slots[at].issuer is not None else None
+        elif slot is None:
+            found[name] = ("plain", name)
+        elif slot.issuer == "segment" and name.endswith(" YoY"):
+            found[name] = ("ratio", "YoY")
+        else:
+            tag = slot.issuer == "unrealised add-back" and "(unclassified)" not in name
+            found[name] = (slot.style, f"{name} (unrealised)" if tag else name)
+    return found
+
+
+def _period_groups(axis: _ModelAxis) -> dict[str, int]:
+    """Each period's group number (`MODEL_GROUPS`); a period the sort key cannot place is a
+    forecast."""
+    found: dict[str, int] = {}
+    for label in axis.periods:
+        key = _model_period_key(label)
+        found[label] = key[0] if key is not None else 7
+    return found
+
+
+def _group_spans(axis: _ModelAxis) -> list[tuple[int, str, int, int]]:
+    """The period groups in column order: (group number, head, first column, columns); a group
+    with no column is not listed."""
+    spans: list[tuple[int, str, int, int]] = []
+    for offset, group in enumerate(_period_groups(axis).values()):
+        if spans and spans[-1][0] == group:
+            last = spans[-1]
+            spans[-1] = (group, last[1], last[2], last[3] + 1)
+        else:
+            spans.append((group, MODEL_GROUPS[group], _FIRST_PERIOD_COLUMN + offset, 1))
+    return spans
+
+
 # --- The book -------------------------------------------------------------------------------------
 
 
@@ -3002,17 +3380,23 @@ class _Book:
 
     def build(self) -> bytes:
         self.plan = fx.extend(self.snapshot, _blocks(self.snapshot))
-        self._link_financials_to_model()
         axis = _model_periods(self.plan.found)
+        legacy = {key: block for key, block in self.plan.found.items() if key[0] == MODEL}
+        model = _model_sheet(self.snapshot, legacy, axis)
+        found = {key: block for key, block in self.plan.found.items() if key[0] != MODEL}
+        found |= {(MODEL, block.name): block for block in model.blocks}
+        self.plan = replace(self.plan, found=found)
+        self._link_financials_to_model(model)
         first = True
         for layout in LAYOUTS:
             ws = self.workbook.active if first else self.workbook.create_sheet()
             first = False
             ws.title = layout.sheet
             if layout.sheet == MODEL:
-                layout = _model_layout(layout, self.plan.found, axis)
-            page = _Page(self, ws, layout, axis if layout.sheet == MODEL else None)
-            self._sheet(page, self.plan.found)
+                page = _Page(self, ws, _model_layout(layout, axis))
+                self._model_page(page, model)
+            else:
+                self._sheet(_Page(self, ws, layout), self.plan.found)
         self._finish()
         self._sources(self.workbook.create_sheet(SOURCES))
         self.workbook.properties.creator = "Credit Snapshot"
@@ -3020,27 +3404,157 @@ class _Book:
         self.workbook.save(buffer)
         return buffer.getvalue()
 
-    def _link_financials_to_model(self) -> None:
-        """Make the Snapshot a view of the same CP-1 figures shown on Model."""
+    def _link_financials_to_model(self, model: _ModelSheet) -> None:
+        """Make the Snapshot a view of the same figures the Model shows: each Financials cell the
+        Model holds becomes a mirror of it. A unit or currency that is not the Model's shared
+        unit, or a cell the Model does not hold, stays as the Snapshot copied it."""
         block = self.plan.found.get((SNAPSHOT, FINANCIALS))
-        model = self.plan.found.get((MODEL, FINANCIALS))
-        if block is None or model is None:
+        if block is None:
             return
         formulas = list(self.plan.formulas)
         linked = []
         for cell in block.cells:
+            source = None
             if cell.kind in (snap.COPIED, snap.GAP, snap.COMPUTED, snap.ENTERED):
-                source = fx.At(MODEL, FINANCIALS, cell.row, cell.column)
-                index = len(formulas)
-                formulas.append(fx.Formula("=⟦0⟧", (source,), mirror=source))
-                linked.append(replace(cell, kind=FORMULA, text=f"{fx.HANDLE}{index}"))
-            else:
+                source = model.mirror(cell)
+            if source is None:
                 linked.append(cell)
+                continue
+            formulas.append(fx.Formula("=⟦0⟧", (source,), mirror=source))
+            linked.append(replace(cell, kind=FORMULA, text=f"{fx.HANDLE}{len(formulas) - 1}"))
         self.plan = replace(
             self.plan,
             found={**self.plan.found, (SNAPSHOT, FINANCIALS): replace(block, cells=tuple(linked))},
             formulas=tuple(formulas),
         )
+
+    def _model_page(self, page: _Page, model: _ModelSheet) -> None:
+        """The Model sheet: the title band, the two header rows (period groups, then periods),
+        the template's sections, the legend, and below the print area the `As reported` block."""
+        ws, layout = page.ws, page.layout
+        self._set_up(ws, layout)
+        page.widths[1] = MODEL_LABEL_WIDTH
+        ws.column_dimensions["A"].width = MODEL_LABEL_WIDTH
+        columns = {label: _FIRST_PERIOD_COLUMN + n for n, label in enumerate(model.axis.periods)}
+        span = max(len(columns), 1)
+        ws.add_image(_logo_image(_logo_bytes(), "A1"))
+        page.blank(1, 1, 1, "banner")
+        text = f"{self.snapshot.issuer}: {layout.title}"
+        page.put(1, 2, span, _Put("Page", "(title)", "Title", LABEL, text, "banner"))
+        page.height_for(1, 26)
+        self._model_heads(page, model, columns)
+        row = _PERIOD_ROW_NUMBER + 1
+        drawn = [block for block in model.blocks if block.name != pm.AS_REPORTED]
+        for block in drawn:
+            row = self._model_section(page, model, block, row, columns) + 1
+        note = _Put("Page", "(legend)", "Legend", LABEL, MODEL_LEGEND, "note")
+        page.put(row, 1, 1 + span, note)
+        last = _utils.get_column_letter(1 + span)
+        ws.print_area = f"A1:{last}{row}"
+        ws.print_title_rows = f"1:{_PERIOD_ROW_NUMBER}"
+        ws.print_title_cols = "A:A"
+        ws.freeze_panes = f"B{_PERIOD_ROW_NUMBER + 1}"
+        ws.page_setup.paperSize = 8  # A3 (CS-R14)
+        ws.page_margins = _page.PageMargins(left=0.25, right=0.25, top=0.25, bottom=0.25)
+        ws.print_options.horizontalCentered = True
+        for block in model.blocks:
+            if block.name == pm.AS_REPORTED:
+                self._model_section(page, model, block, row + 2, columns)
+
+    def _model_heads(self, page: _Page, model: _ModelSheet, columns: Mapping[str, int]) -> None:
+        """Header row 1, each period group's head merged over its columns and ruled in the
+        accent; header row 2, the corner cell holding the shared unit and each period."""
+        page.blank(_GROUP_ROW_NUMBER, 1, 1, "blank")
+        for _, head, first, count in _group_spans(model.axis):
+            spec = _Put(
+                HEADER_NAME, GROUP_ROW, head, LABEL, head, _model_key("plain", "group", None)
+            )
+            page.put(_GROUP_ROW_NUMBER, first, count, spec)
+        unit = model.unit
+        if unit is None:
+            page.blank(_PERIOD_ROW_NUMBER, 1, 1, "header")
+        else:
+            item = replace(unit, block=HEADER_NAME, row=UNIT_ROW, column=CORNER)
+            corner = _Put(HEADER_NAME, UNIT_ROW, CORNER, LABEL, unit.text, "header", item)
+            page.put(_PERIOD_ROW_NUMBER, 1, 1, corner)
+        for label, col in columns.items():
+            item = model.periods[label]
+            period = _Put(HEADER_NAME, PERIOD_ROW, label, LABEL, item.text, "header", item, label)
+            page.put(_PERIOD_ROW_NUMBER, col, 1, period)
+
+    def _model_section(
+        self,
+        page: _Page,
+        model: _ModelSheet,
+        block: snap.Block,
+        row: int,
+        columns: Mapping[str, int],
+    ) -> int:
+        """One section: its title, then each row; the next free row."""
+        span = 1 + max(len(columns), 1)
+        title = _Put(block.name, "(title)", "Title", LABEL, block.name, "title")
+        page.put(row, 1, span - 1 + 1, title)
+        row += 1
+        rows = _by_row(block.cells)
+        styles = _row_styles(block.name, [name for name, _ in rows])
+        for name, cells in rows:
+            if _is_gap_line(cells):
+                key = _model_key("line", snap.GAP, None)
+                page.put(
+                    row,
+                    1,
+                    span,
+                    _Put(block.name, name, cells[0].column, snap.GAP, cells[0].text, key, cells[0]),
+                )
+            else:
+                self._model_row(
+                    page, model, (block.name, name), (cells, styles[name]), (row, columns)
+                )
+            row += 1
+        return row
+
+    def _model_row(
+        self,
+        page: _Page,
+        model: _ModelSheet,
+        where: _Origin,
+        what: tuple[list[snap.SnapshotCell], tuple[str, str]],
+        at: tuple[int, Mapping[str, int]],
+    ) -> None:
+        title, name = where
+        cells, (style, caption) = what
+        row, columns = at
+        unit = model.units.get(where)
+        shared = model.unit
+        differs = (
+            unit is not None
+            and title != pm.AS_REPORTED
+            and (shared is None or unit.text != shared.text)
+        )
+        shown = f"{caption} ({unit.text})" if unit is not None and differs else caption
+        page.put(
+            row, 1, 1, _Put(title, name, "Row label", LABEL, shown, _model_key(style, LABEL, None))
+        )
+        groups = _period_groups(model.axis)
+        by_period = {cell.column: cell for cell in cells}
+        for label, col in columns.items():
+            tint = MODEL_TINTS.get(groups[label])
+            cell = by_period.get(label)
+            if cell is None:
+                page.blank(row, col, 1, _model_key(style, LABEL, tint))
+                continue
+            written = model.columns[title, name, label]
+            key = _model_key(style, cell.kind, tint)
+            spec = _Put(title, name, written, cell.kind, cell.text, key, cell)
+            address = page.put(row, col, 1, spec)
+            reason = cell.written
+            if cell.kind == snap.GAP and reason and not _leaks(reason, self.snapshot.run_id):
+                page._comment(page.ws[address], reason)
+        if unit is not None and (differs or title == pm.AS_REPORTED):
+            page.listed(row, 1, _Put(title, name, "Unit", LABEL, unit.text, "label", unit))
+        for item in model.context.get(where, []):
+            kind = snap.GAP if item.kind == snap.GAP else LABEL
+            page.listed(row, 1, _Put(title, name, item.column, kind, item.text, "label", item))
 
     def _finish(self) -> None:
         """Every cell is placed: write the formulas with their names turned into addresses, then
@@ -3127,7 +3641,7 @@ class _Book:
     def _sheet(self, page: _Page, found: dict[tuple[str, str], snap.Block]) -> None:
         layout, ws = page.layout, page.ws
         self._set_up(ws, layout)
-        if layout.sheet in (SNAPSHOT, MODEL):  # the firm's logo, then the issuer name beside it
+        if layout.sheet == SNAPSHOT:  # the firm's logo, then the issuer name beside it
             ws.add_image(_logo_image(_logo_bytes(), "A1"))
             page.blank(1, 1, LOGO_COLUMNS, "banner")
             text = f"{page.book.snapshot.issuer}: {layout.title}"
@@ -3173,6 +3687,8 @@ class _Book:
             ws.append(self._row_basis(ws.max_row + 1, item, "Row basis", item.basis))
         for item in self.writtens:
             column = "Reason" if item.kind == snap.GAP else "As written"
+            if item.sheet == MODEL and item.kind == snap.COMPUTED:
+                column = "Operands"  # the cells a Model figure was worked from
             ws.append(self._row_basis(ws.max_row + 1, item, column, item.written))
         for row in ws.iter_rows(min_row=2):
             for cell in row:
@@ -3219,7 +3735,7 @@ class _Book:
         repeats the Basis): on Sources only, copied and traced to its row's handoff line. The
         reason a gap could not be read is the app's own text: kind computed, no handoff line."""
         module = item.module
-        kind = snap.COMPUTED if item.kind == snap.GAP else snap.COPIED
+        kind = snap.COMPUTED if item.kind == snap.GAP or column == "Operands" else snap.COPIED
         return [
             *(SOURCES, f"{_utils.get_column_letter(TEXT_COLUMN)}{number}", kind),
             *(item.block, item.row, column, module, item.section, item.line, text),
