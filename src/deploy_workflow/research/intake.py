@@ -20,7 +20,12 @@ from typing import Any, Literal
 from deploy_vii.preparation import MAX_BYTES
 from deploy_workflow.html_text import UndecodableHtml, convert_html
 from deploy_workflow.platform_io import flags, regular_open
-from deploy_workflow.prompts.fence import FenceError, UntrustedItem, data_block, untrusted_evidence_block
+from deploy_workflow.prompts.fence import (
+    FenceError,
+    UntrustedItem,
+    data_block,
+    untrusted_evidence_block,
+)
 from deploy_workflow.research.contracts import (
     CutoffViolation,
     EvidenceFetchRefused,
@@ -97,9 +102,9 @@ def _text_field(row: Mapping[str, Any], key: str) -> str:
 
 
 def _cell_text(row: Mapping[str, Any], key: str) -> str:
-    """The row's ``key`` text (``locator`` or ``family``), which the dossier shows in a table cell: a
-    text the cell rule or the block-opener rule refuses is refused here, before any fetch (S3 I-3,
-    O7-R69). The reason names no text."""
+    """The row's ``key`` text (``locator`` or ``family``), which the dossier shows in a table cell:
+    a text the cell rule or the block-opener rule refuses is refused here, before any fetch (S3
+    I-3, O7-R69). The reason names no text."""
     from deploy_workflow.research.dossier import breaks_a_table_cell  # dossier imports this module
 
     text = _text_field(row, key)
@@ -276,23 +281,29 @@ def _fence_refusal(
     return None
 
 
+@dataclass(frozen=True)
+class _Window:
+    """The run's dates and limits an assessment reads: the fence's ``retrieved`` time is the as-of
+    date unless the caller gave one."""
+
+    as_of: date
+    cutoff: date
+    today: date
+    max_bytes: int
+    retrieved: str
+
+
 def _assess(
-    row: ManifestRow,
-    path: str,
-    source: Path,
-    item_id: str,
-    dates: tuple[date, date, date],
-    max_bytes: int,
+    row: ManifestRow, path: str, source: Path, item_id: str, window: _Window
 ) -> AcceptedItem | RefusedItem:
-    as_of, cutoff, today = dates
-    if refusal := _date_refusal(row, as_of, cutoff, today):
+    if refusal := _date_refusal(row, window.as_of, window.cutoff, window.today):
         return refusal
     try:
-        text = _text(source, max_bytes)
+        text = _text(source, window.max_bytes)
     except (_ItemRefused, UnicodeDecodeError, UndecodableHtml) as error:
         return _refusal(row, f"evidence item {row.locator} {_why(error)}")
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-    if refusal := _fence_refusal(row, item_id, digest, text, as_of.isoformat()):
+    if refusal := _fence_refusal(row, item_id, digest, text, window.as_of.isoformat()):
         return refusal
     return AcceptedItem(item_id, path, row.family, row.published, row.locator, digest, text)
 
@@ -340,54 +351,60 @@ def _refused_after_fetch(
     return _refusal(row, reason), replace(record, reason=reason)
 
 
+def _body_text(
+    row: ManifestRow, url: str, fetched: tuple[FetchRecord, bytes, str | None], window: _Window
+) -> str:
+    """The fetched body's text, after the media type, a located date that can only refuse (D6) and
+    the byte cap and decoding, in that order; raises ``_ItemRefused`` with the listed reason."""
+    record, body, media = fetched
+    try:
+        html = _is_html(url, media)
+    except _Unsupported as error:
+        raise _ItemRefused(str(error)) from error
+    if record.published_located is not None:
+        located = date.fromisoformat(record.published_located)
+        if located > window.cutoff:
+            raise _ItemRefused(
+                f"evidence item {row.locator} has a located publication date {located} "
+                f"after the cutoff {window.cutoff}"
+            )
+    try:
+        if len(body) > window.max_bytes:
+            raise _ItemRefused(f"exceeds the byte cap of {window.max_bytes} bytes")
+        return _decode(body, html)
+    except (_ItemRefused, UnicodeDecodeError, UndecodableHtml) as error:
+        raise _ItemRefused(f"evidence item {row.locator} {_why(error)}") from error
+
+
 def _assess_web(
     row: ManifestRow,
     url: str,
     item_id: str,
-    dates: tuple[date, date, date],
-    limits: tuple[int, str],
-    fetch: Fetcher,
-    hosts: frozenset[str],
+    window: _Window,
+    web: tuple[Fetcher, frozenset[str]],
 ) -> tuple[AcceptedItem | RefusedItem, FetchRecord | None]:
     """A url row: its own manifest-date refusals first, with no fetch and no record (O7-R48 L3);
     then the locator against the fence header rule (same, no fetch); then the fetch, the media
     type, a located date that can only refuse (D6), and the same text checks as a supplied item.
     The result and the record of the attempt (``item_id`` or ``reason`` set on it)."""
-    as_of, cutoff, today = dates
-    max_bytes, retrieved = limits
-    if refusal := _date_refusal(row, as_of, cutoff, today):
+    if refusal := _date_refusal(row, window.as_of, window.cutoff, window.today):
         return refusal, None
     # The header fields (the locator among them) need only the row: a locator the fence refuses
     # can never admit the item, so no request is made for it and no record is written.
-    if refusal := _fence_refusal(row, item_id, "0" * 64, "x", retrieved):
+    if refusal := _fence_refusal(row, item_id, "0" * 64, "x", window.retrieved):
         return refusal, None
+    fetch, hosts = web
     record, body, media = fetch(url, hosts)
     if record.reason is not None:
         return _refusal(row, record.reason), record
     if body is None:
         raise IntakeError(f"the fetcher returned neither a body nor a reason for {url}")
     try:
-        html = _is_html(url, media)
-    except _Unsupported as error:
+        text = _body_text(row, url, (record, body, media), window)
+    except _ItemRefused as error:
         return _refused_after_fetch(row, record, str(error))
-    located = (
-        None if record.published_located is None else date.fromisoformat(record.published_located)
-    )
-    if located is not None and located > cutoff:
-        return _refused_after_fetch(
-            row,
-            record,
-            f"evidence item {row.locator} has a located publication date {located} "
-            f"after the cutoff {cutoff}",
-        )
-    try:
-        if len(body) > max_bytes:
-            raise _ItemRefused(f"exceeds the byte cap of {max_bytes} bytes")
-        text = _decode(body, html)
-    except (_ItemRefused, UnicodeDecodeError, UndecodableHtml) as error:
-        return _refused_after_fetch(row, record, f"evidence item {row.locator} {_why(error)}")
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-    if refusal := _fence_refusal(row, item_id, digest, text, retrieved):
+    if refusal := _fence_refusal(row, item_id, digest, text, window.retrieved):
         return _refused_after_fetch(row, record, refusal.reason)
     item = AcceptedItem(
         item_id, None, row.family, row.published, row.locator, digest, text, "web", url
@@ -398,8 +415,7 @@ def _assess_web(
 def _assess_row(
     row: ManifestRow,
     item_id: str,
-    dates: tuple[date, date, date],
-    limits: tuple[int, str],
+    window: _Window,
     base_dir: Path,
     web: tuple[Fetcher | None, frozenset[str]],
 ) -> tuple[AcceptedItem | RefusedItem, FetchRecord | None]:
@@ -408,11 +424,11 @@ def _assess_row(
         fetch, hosts = web
         if fetch is None:
             raise EvidenceFetchRefused(_NO_RULING)
-        return _assess_web(row, row.url, item_id, dates, limits, fetch, hosts)
+        return _assess_web(row, row.url, item_id, window, (fetch, hosts))
     if row.path is None:
         raise IntakeError("manifest row names exactly one of path or url")
     source = _resolve(base_dir, row.path)
-    return _assess(row, row.path, source, item_id, dates, limits[0]), None
+    return _assess(row, row.path, source, item_id, window), None
 
 
 def intake(
@@ -440,7 +456,9 @@ def intake(
     if cutoff > as_of:
         raise IntakeError(f"cutoff {cutoff} is after as_of {as_of}")
     hosts = frozenset(check_url(row.url).host for row in rows if row.url is not None)
-    limits = (max_bytes, as_of.isoformat() if retrieved is None else retrieved)
+    window = _Window(
+        as_of, cutoff, today, max_bytes, as_of.isoformat() if retrieved is None else retrieved
+    )
     accepted: list[AcceptedItem] = []
     refused: list[RefusedItem] = []
     fetches: list[FetchRecord] = []
@@ -449,7 +467,7 @@ def intake(
             refuse_reserved(row.source_id)
             raise IntakeError("manifest rows take no source_id: ids are assigned as ev-<n>")
         result, record = _assess_row(
-            row, f"ev-{len(accepted) + 1}", (as_of, cutoff, today), limits, base_dir, (fetch, hosts)
+            row, f"ev-{len(accepted) + 1}", window, base_dir, (fetch, hosts)
         )
         if record is not None:
             fetches.append(record)
