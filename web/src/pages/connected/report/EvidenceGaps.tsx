@@ -259,16 +259,19 @@ function ModuleLimitations({ run, entries, module }: GapProps) {
     module,
     ownLimitations: { pathway: run.pathway },
   }).filter((row) => row.kind === "limitation" && row.entry !== null);
-  const modules = [...new Set(rows.map((row) => row.module))];
+  // One group per handoff: each limitation is drawn under, named by and linked to the one that wrote it.
+  const handoffs = [...new Set(rows.map((row) => row.entry))];
   if (!rows.length) return null; // §1.9.6: nothing collected, nothing drawn
   return (
     <Tile span={12} label="Module limitations" title="Module limitations" className="cs-mod-card">
-      {modules.map((id) => {
-        const own = rows.filter((row) => row.module === id);
-        const entry = own[0]?.entry;
+      {handoffs.map((entry) => {
         if (!entry) return null;
+        const own = rows.filter((row) => row.entry === entry);
         return (
-          <section key={id} className="grid gap-1 border-t border-border-hairline pt-3">
+          <section
+            key={entry.output.id}
+            className="grid gap-1 border-t border-border-hairline pt-3"
+          >
             <h4 className="font-medium text-text-primary">{handoffName(entry, run.pathway)}</h4>
             <ul className="grid gap-2">
               {own.map((row) => (
