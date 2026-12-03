@@ -167,3 +167,48 @@ Not verified (refactoring):
 - Several fix agents did not capture the failing-first run directly, and nobody re-ran it on the parent tree. The R05, R16 and R19 tests fail on import before the fix, and the R11 and R12 tests are structural checks that a reviewer observed failing on the parent tree for group 3.
 - The manual-handoff receipt is proved byte-equal only by the reviewer's probe; no repo test pins it.
 - There was no browser check; the refactors change nothing a reader sees.
+
+## OPTIMIZATION — Clean
+
+KIND_START `70e17617eb37aa293102c4a0ea9fedd3cc68ecc0` (the tree REFACTORING left at P09-R16). The answer key is unchanged.
+
+Rounds (rounds.md): round 1 (FIND + VALIDATE) found 3 rows; fixes O01-O03; confirm round 2 found 1 more (O04); fix; confirm round 3 found 0; the cap-change refactoring fixes (R06/R17, R14/R15) then changed owned code, so confirm round 4 ran on the final product tree `b79039a4f` and returned 0 candidates from all four lenses (test critical path, offline latency, memory, deterministic work counts). **Stop state: Clean**: the last confirm round on the final tree found no new valid finding, no High or Medium row is open, and every accepted change has a deterministic guard test.
+
+Counts (rows O01-O04, all Low):
+- new per round: 3, 1, 0, 0.
+- valid: 4; fixed: 4; open: 0.
+- invalid: 2 candidates. Round 1 O4: re-using the verified CP-1/CP-2 bytes for the Model drops `build_model`'s `model_input_changed` refusal under a concurrent rewrite (a trust-boundary behaviour change), score 0.67. Round 3: relocating the page-data tree in place gives 0.1-11% at realistic sizes and writes into the shared constant ROW_CHARTS, score 1.5.
+- duplicate: 1 (round 1, lat C1 = work C2 -> O02).
+- dropped by the finders below the score or measurement bar: the deliberate verified re-reads (integrity re-checks), memoising `markdown_files` across runs (stale-data risk), pathlib to os.path in IO guards, streaming outputs that the receipt must hash.
+
+Measurements (5 runs after 1 warm-up for timings, median and IQR; counts run twice, identical):
+
+| row | change | before | after | accepted on |
+|---|---|---|---|---|
+| O01 | `credit_os_chips.scan` unknown-key check walks backward from the citation instead of re-searching the cell prefix | 1,318,565 characters examined on a 200-citation cell; 227.7 ms (IQR 4.85) at 800 citations | 2,200 reads; 5.5 ms (IQR 0.04) | count and time; score 9.0 |
+| O02 | `changes_check._counted` searches a window as long as the longest reference word | 999,000 characters for one 1,000-figure line; 108.8 ms (IQR 2.37) | 7,976 (guard) / 8,975 (probe); 53.4 ms (IQR 1.79) | count (the time gain falls inside 2x IQR); score 9.0 |
+| O03 | `comment_opener` returns early when a line has no `<!--` | 716 re.sub calls per `markdown_files` (CP-2 fixture) | 232 (-67.6%) | count; score 3.0 |
+| O04 | view JSON files serialised straight to bytes with `__pydantic_serializer__.to_json(x, indent=2)` | tracemalloc peak of one `markdown_files` 1,125 KiB (no extra rows), 12,959 KiB (300 rows) | 689 KiB, 7,496 KiB | memory; score 3.0 |
+
+Output identity: every fix kept output hashes equal on its fixture (O02 c6a0753e8e23, O03 51df2aa0bf2f8073); O04 keeps the CP-8 and markdown receipt goldens and `verify_delivery` passes on 1,000 of 1,000 retained pre-change deliveries.
+
+Guard tests: test_sweep_p09_chips_unknown_key.py (reads < 20,000), test_sweep_p09_cp8_counted.py (bound 9,000), test_sweep_p09_comment_opener.py (0 re.sub calls on 100 comment-free lines), test_sweep_p09_view_bytes.py (`model_dump_json(indent=...)` patched to raise; receipt goldens hold).
+
+Gates after O04 (`9467dd595`): A 2 known reds only, B1/B2/C exit 0, code gate exit 0, imports exit 0. Kind size from KIND_START to HEAD: 402 changed lines (includes the later R06/R17/R14/R15 commits), cap 1,200.
+
+Reviews:
+- mx-precise on O01-O03: approved, 0 High or Medium; 0 mismatches against the parent (2,000 scan calls, 20,182 figure positions, 1,000 lines). Lows: the O01 and O02 guards count only the named attribute (`__getitem__` reads, calls through `_REFERENCE_BEFORE`).
+- mx-adversary on O04 (the bytes are hashed into delivery.json): 0 High or Medium; every `model_dump_json` default equals `to_json`'s under the pinned pydantic 2.14.1; all sites are plain View/ReportView. Low: the `delivery_files` manual path and the `build_model` sites have no test reaching them (covered by construction and the reviewer's probe).
+
+Rule deviation: the O01 fix agent ran a 20,000-case fuzz in scratch, above the 1,000-loop limit. It was a pure in-process string fuzz and exhausted no OS limit; nothing from it is in the repo.
+
+Ledger lines:
+- P09-O01 agent=mx-feature fix-rounds=1 gates-first-pass=y
+- P09-O02 agent=mx-feature fix-rounds=1 gates-first-pass=y
+- P09-O03 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
+- P09-O04 agent=mx-feature fix-rounds=1 gates-first-pass=y
+
+Not verified (optimization):
+- Real-issuer handoff sizes; all fixtures are the repo's own, scaled with loops of 1,000 or fewer.
+- A 25-prior CP-8 history build was not profiled for time or memory.
+- The round-1 O01 probe no longer runs on the fixed tree (it reads the deleted `UNKNOWN_KEY`); O01 was re-confirmed by direct timing instead.
