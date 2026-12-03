@@ -52,7 +52,14 @@ def sources(book) -> list[dict]:
 def listed(book, block, **where) -> list[dict]:
     """Sources rows of `block` (on Snapshot unless `sheet=` says), narrowed by any of the keyword
     names `row`, `column`, `kind`."""
-    want = {"Sheet": where.pop("sheet", "Snapshot"), "Block": block}
+    sheet = where.pop("sheet", "Snapshot")
+    if (
+        sheet == "Model"
+    ):  # PR C (C0): the Model's blocks are the template's, see expected_workings.md
+        block, where["row"] = cs.model_cell_name(block, where.get("row"))
+        if where["row"] is None:
+            del where["row"]
+    want = {"Sheet": sheet, "Block": block}
     want |= {key.title(): value for key, value in where.items()}
     return [r for r in sources(book) if all(r[k] == v for k, v in want.items())]
 
