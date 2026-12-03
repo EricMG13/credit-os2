@@ -1130,28 +1130,19 @@ def _names_run_issuer(key: str, text: str, run: Run, aliases: tuple[str, ...]) -
     return bool(lines) and names_issuer(lines[0], (run.issuer_name, *aliases, run.issuer_id))
 
 
-def build_model(  # noqa: PLR0912, PLR0915 - pre-existing size (15 branches, 72 statements at base)
+def _read_inputs(
     run: Run,
     inputs: Mapping[str, HandoffInput],
     raw_inputs: Mapping[str, bytes],
-    layout: ModelDelivery,
-    aliases: tuple[str, ...] = (),
-) -> ModelPublication:
-    """Render a current source-bound Model; no providers, journals or output writes. `aliases`
-    are the layout's other names for the issuer, as `require_issuer` accepts them."""
-    if set(inputs) != set(raw_inputs) or not {"annual", "current_synthesis"} <= set(inputs):
-        raise ValueError("model_inputs: annual and current synthesis are required")
-    if set(inputs) - {"annual", "current_synthesis", "quarter", "forecast", "forecast_exact"}:
-        raise ValueError("model_inputs: unknown source role")
-    if ("forecast" in inputs) != ("forecast_exact" in inputs):
-        raise ValueError(
-            "model_forecast: handoff and unchanged exact calculation must be supplied together"
-        )
-    sources = []
+    aliases: tuple[str, ...],
+) -> tuple[list[Source], list[Fact], list[ReportTable], list[Binding], dict[str, bytes]]:
+    """Check each handoff against its recorded hash and issuer; return its sources, literal
+    facts, tables and bindings and the byte copies to publish."""
+    sources: list[Source] = []
     facts: list[Fact] = []
     tables: list[ReportTable] = []
     bindings: list[Binding] = []
-    copies = {}
+    copies: dict[str, bytes] = {}
     for key, spec in inputs.items():
         raw = raw_inputs[key]
         if hashlib.sha256(raw).hexdigest() != spec.sha256:
@@ -1179,15 +1170,20 @@ def build_model(  # noqa: PLR0912, PLR0915 - pre-existing size (15 branches, 72 
         facts.extend(raw_facts)
         tables.extend(raw_tables)
         bindings.extend(raw_bindings)
-    reader = _AnnualReader(raw_inputs["annual"], inputs["annual"], layout)
-    reader.validate()
-    cells = _published_cells(reader)
-    ratio_keys = tuple(key for key, _, _ in RATIOS)
-    present = tuple(key for key in DERIVED_KEYS if key in next(iter(cells.values())))
-    if not any(row[key].value is not None for row in cells.values() for key in INPUT_KEYS):
-        raise ValueError("model_empty: no selected historical monetary observations")
-    tables_spec = _table_specs(cells, ratio_keys, present)
-    formulas = {**FORMULAS, **{key: DERIVED_FORMULAS[key] for key in present}}
+    return sources, facts, tables, bindings, copies
+
+
+def _history_tables(
+    tables_spec: list[tuple[str, tuple[str, ...], str]],
+    cells: dict[str, dict[str, Cell]],
+    reader: _AnnualReader,
+    ratio_keys: tuple[str, ...],
+    formulas: Mapping[str, str],
+) -> tuple[list[Fact], list[ReportTable], list[Binding]]:
+    """The history and ratio tables: one fact per measure and period, each table, its binding."""
+    facts: list[Fact] = []
+    tables: list[ReportTable] = []
+    bindings: list[Binding] = []
     for tid, keys, block in tables_spec:
         layouts = []
         for key in keys:
@@ -1255,6 +1251,42 @@ def build_model(  # noqa: PLR0912, PLR0915 - pre-existing size (15 branches, 72 
                 label=tid,
             )
         )
+    return facts, tables, bindings
+
+
+def build_model(
+    run: Run,
+    inputs: Mapping[str, HandoffInput],
+    raw_inputs: Mapping[str, bytes],
+    layout: ModelDelivery,
+    aliases: tuple[str, ...] = (),
+) -> ModelPublication:
+    """Render a current source-bound Model; no providers, journals or output writes. `aliases`
+    are the layout's other names for the issuer, as `require_issuer` accepts them."""
+    if set(inputs) != set(raw_inputs) or not {"annual", "current_synthesis"} <= set(inputs):
+        raise ValueError("model_inputs: annual and current synthesis are required")
+    if set(inputs) - {"annual", "current_synthesis", "quarter", "forecast", "forecast_exact"}:
+        raise ValueError("model_inputs: unknown source role")
+    if ("forecast" in inputs) != ("forecast_exact" in inputs):
+        raise ValueError(
+            "model_forecast: handoff and unchanged exact calculation must be supplied together"
+        )
+    sources, facts, tables, bindings, copies = _read_inputs(run, inputs, raw_inputs, aliases)
+    reader = _AnnualReader(raw_inputs["annual"], inputs["annual"], layout)
+    reader.validate()
+    cells = _published_cells(reader)
+    ratio_keys = tuple(key for key, _, _ in RATIOS)
+    present = tuple(key for key in DERIVED_KEYS if key in next(iter(cells.values())))
+    if not any(row[key].value is not None for row in cells.values() for key in INPUT_KEYS):
+        raise ValueError("model_empty: no selected historical monetary observations")
+    tables_spec = _table_specs(cells, ratio_keys, present)
+    formulas = {**FORMULAS, **{key: DERIVED_FORMULAS[key] for key in present}}
+    history_facts, history_tables, history_bindings = _history_tables(
+        tables_spec, cells, reader, ratio_keys, formulas
+    )
+    facts.extend(history_facts)
+    tables.extend(history_tables)
+    bindings.extend(history_bindings)
     values = {
         period: {
             key: _entry(
