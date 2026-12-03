@@ -471,17 +471,22 @@ class Opened:
         unit = entry["column"] in ("Unit", "Currency")
         block, row = cs.model_cell_name(entry["block"], entry["row"])
         where = {**entry, "sheet": "Model", "block": block, "row": row}
-        if (block, row) in (("Balance sheet", "Cash"), ("Balance sheet", "Total debt")):
+        shared = (block, row) in (("Balance sheet", "Cash"), ("Balance sheet", "Total debt"))
+        if shared:
             # RC39: a long-table period (`FY2025 / 2025-12-31`) is the Balance sheet's `FY2025`
             where["column"] = entry["column"].split(" / ")[0]
+        if entry["value"] == "–" and not unit:
+            # K2 (13.3 item 1, RC8): a written dash is a gap cell on the Model
+            where["kind"] = "gap"
         if unit:
             where = {**entry, "sheet": "Model", "block": "Header", "row": "Unit"}
             where["column"], where["kind"] = "Corner", "label"
         origins = self.find(where) if not unit or linked_rows else []
         if unit and not linked_rows:  # RC2: a unit that differs stays a copied Snapshot text
-            copied = self.find({**entry, "kind": "copied"})
-            assert len(copied) == 1, (entry, "Snapshot unit", copied)
-            return self.cell("Snapshot", copied[0]["Cell"]), copied[0]
+            # K3 (RC11, RC35-M3): the Snapshot cell in its own kind (copied text or gap)
+            own = self.find(entry)
+            assert len(own) == 1, (entry, "Snapshot unit", own)
+            return self.cell("Snapshot", own[0]["Cell"]), own[0]
         assert len(linked_rows) == 1, (entry, "Snapshot formula", linked_rows)
         assert len(origins) == 1, (entry, "Model value", origins)
         linked, origin = linked_rows[0], origins[0]
@@ -493,7 +498,11 @@ class Opened:
         assert "".join(match.groups()) == origin["Cell"], entry
         assert linked["Handoff text"] == formula.value, entry
         assert model.data_type != "f" and formula.number_format == model.number_format, entry
-        return model, origin
+        # K1 (RC2, RC9, RC39): a shared Model cell (the corner, a Balance sheet row the Net debt
+        # table repeats, a gap) stands for several handoff lines; the line is the Snapshot
+        # mirror's own Sources row, the value still the Model cell's
+        shared_cell = unit or shared or where.get("kind") == "gap"
+        return model, (linked if shared_cell else origin)
 
     def text_of(self, entry: dict) -> str:
         cell, _ = self.value_of(entry)

@@ -224,6 +224,55 @@ def test_a_register_gap_written_as_text_is_drawn_as_that_text_on_the_model_and_t
     )
 
 
+# --- RC39: the Net debt table's repeated measures -------------------------------------------------
+
+
+def snapshot_source(book, block, row, column):
+    """The one Snapshot Sources row of (block, row, column)."""
+    header, *rows = list(book["Sources"].values)
+    found = [
+        dict(zip(header, r, strict=True))
+        for r in rows
+        if r[0] == "Snapshot" and (r[3], r[4], r[5]) == (block, row, column)
+    ]
+    assert len(found) == 1, found
+    return found[0]
+
+
+def test_the_net_debt_tables_gross_debt_is_not_drawn_again_and_the_snapshot_links_total_debt(full):
+    """RC39, 13.3 item 20, case `full`: Net debt data `Gross debt` FY2025 1,450.0 equals T4.6 `Total
+    Debt` FY2025 1,450.0, so As reported holds no `Gross debt` row and the Snapshot's Financials
+    `Gross debt` FY2025 mirrors the Balance sheet `Total debt` FY2025 cell."""
+    assert not [key for key in full.sources if key[:2] == ("As reported", "Gross debt")]
+    total = full.sources["Balance sheet", "Total debt", "FY2025"][0]["Cell"]
+    mirror = snapshot_source(full.book, "Financials", "Gross debt", "FY2025 / 2025-12-31")
+    assert full.book["Snapshot"][mirror["Cell"]].value == f"=Model!${total[0]}${total[1:]}"
+    assert full.ws[total].value == 1450.0
+
+
+NET_DEBT_DIFFERS = """### T4.6 Balance sheet
+
+| Line item | FY2025 | Unit | Basis |
+|---|---|---|---|
+| Total Debt | 1,450.0 | GBP millions | Calculated sum of debt lines |
+
+### Net debt data
+
+| Period | Gross debt | Cash | Net debt | Reporting unit | Basis and limitation |
+|---|---|---|---|---|---|
+| FY2025 / 2025-12-31 | 1,500.0 | 174.3 | 1,325.7 | GBP millions | Includes leases. |
+"""
+
+
+def test_a_net_debt_gross_debt_that_differs_from_total_debt_keeps_its_as_reported_row():
+    """RC39, nothing lost: Net debt data `Gross debt` 1,500.0 is not T4.6 `Total Debt` 1,450.0, so
+    the Model keeps both figures, the 1,450.0 on the Balance sheet and the 1,500.0 under As
+    reported `Gross debt`."""
+    book = of_handoffs(CP_1=NET_DEBT_DIFFERS)
+    assert book.cell("Balance sheet", "Total debt", "FY2025").value == 1450.0
+    assert book.cell("As reported", "Gross debt", "FY2025 / 2025-12-31").value == 1500.0
+
+
 # --- RC2b: a currency that differs from the corner ------------------------------------------------
 
 
