@@ -1021,18 +1021,17 @@ def absolute(cell):
     return f"{cell.parent.title}!${cell.column_letter}${cell.row}"
 
 
-def test_capital_identifiers_mirror_the_existing_inputs_including_joined_blank(book):
-    sheet = book["Inputs"]
-    bid = cell_of(
-        book, sheet="Inputs", block="Instruments", row="Term Loan B", column="Bloomberg ID"
-    )
-    figi = sheet.cell(bid.row, bid.column - 1)
-    assert figi.value is None and bid.value
-    for column, cell in (("FIGI", figi), ("Bloomberg ID", bid)):
-        ref = absolute(cell)
-        assert text_of(book, "Snapshot", "Capital structure", "Term Loan B", column) == (
-            f'=IF({ref}="","",{ref})'
-        )
+def test_a_capital_structure_figi_slot_is_not_a_mirror_of_inputs_and_has_no_bloomberg_id(book):
+    """CS-R10, M11 (replaces the old FIGI and Bloomberg ID mirrors of `Inputs`): in the key's `full`
+    case (no RV worksheet) every capital-structure FIGI slot is an analyst cell (its `FIGI`
+    placeholder is keyed in the layout and look files), never an `=IF(Inputs!..)` formula; a
+    worksheet join would make it a copied cell (keyed in the layout file). The block has no
+    Bloomberg ID column. `Inputs` keeps both identifiers, joined-blank included
+    (`test_only_a_joined_instruments_blank_identifier_may_be_named_empty`). Fails until D3."""
+    for name in ("Term Loan B", "Revolving Credit Facility", "Receivables facility"):
+        (slot,) = listed(book, "Capital structure", row=name, column="FIGI")
+        assert slot["Kind"] == "analyst" and book["Snapshot"][slot["Cell"]].data_type != "f"
+    assert not listed(book, "Capital structure", column="Bloomberg ID")
 
 
 def test_equity_and_cash_captions_identify_their_basis(book):

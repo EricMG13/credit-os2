@@ -1545,7 +1545,7 @@ def test_a_basis_naming_a_module_file_or_hash_has_no_comment_but_a_sources_row(f
             for r in listed(book, block, kind="copied", sheet=home)
         )
     kept = [r for r in sources(book) if r["Column"] == "Row basis"]
-    assert len(kept) == 21  # 17 factors and 4 assessments
+    assert len(kept) == 20  # 17 factors and 3 assessments (RD2: Credit direction is the tile line)
     assert {r["Handoff text"] for r in kept} == {leaky}
     assert all(r["Sheet"] == "Sources" and r["Module"] == "CP-2" and r["Line"] for r in kept)
 

@@ -282,14 +282,12 @@ def test_a_missing_column_is_the_blocks_gap_naming_the_column():
 
 
 def test_a_cell_the_table_leaves_blank_is_a_gap_never_a_blank_cell():
-    blank = FIXTURE["CP-1A"].replace("| Majority |", "|   |", 1)
-    cell = one(
-        snap.gather(run_of({"CP-1A": blank})),
-        "Shareholders",
-        "Northbridge Capital LP (sponsor)",
-        "Control",
-    )
-    assert (cell.kind, cell.text, cell.module) == ("gap", "not in handoff", "CP-1A")
+    # CS-R10: Shareholders is one cell of lines and the `Control` column is not drawn, so the blank
+    # cell is the company table's Sector (`Capital Goods` in the key's CP-1A, line 11)
+    blank = FIXTURE["CP-1A"].replace("| Capital Goods |", "|   |", 1)
+    assert blank != FIXTURE["CP-1A"]
+    cell = one(snap.gather(run_of({"CP-1A": blank})), "Header", "Sector", "Value")
+    assert (cell.kind, cell.text) == ("gap", "not in handoff")  # a Header gap names no module
 
 
 def test_a_handoff_that_is_not_utf8_gaps_its_blocks_and_reads_the_rest(caplog):
@@ -377,7 +375,10 @@ def test_the_capital_structure_reads_columns_by_name_with_and_without_the_fx_col
         cell = one(snapshot, "Capital structure", "Term Loan B", "Principal")
         assert cell.line == line
         assert (cell.text, cell.module) == ("600.0", "CP-1")
-        assert len(where(snapshot, "Capital structure")) == 45
+        # 5 instrument rows x 13 gathered columns: the 9 handoff columns (Instrument, Type, Ranking,
+        # Currency, Coupon or Margin, Spread, Maturity, Principal, Drawn) and the 4 analyst cells
+        # FIGI, Facility rating, Bid, Ask; the key's 10 `–` multiples are drawn by the writer
+        assert len(where(snapshot, "Capital structure")) == 65
         assert len(where(snapshot, "Instruments", sheet="Inputs")) == 15  # 5 x 3
     assert one(with_fx, "Capital structure", "Revolving Credit Facility", "Principal").text == (
         "Not supplied: no drawn principal printed"
