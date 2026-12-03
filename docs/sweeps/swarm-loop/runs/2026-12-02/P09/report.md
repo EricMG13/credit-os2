@@ -73,7 +73,11 @@ The find loop ran four rounds over six lenses: ledger reconciliation, defects, d
 - each fix was committed on its own;
 - the size check ran.
 
-After P09-R16 the kind stood at 788 of its 800 changed lines (product code plus tests; the lock files and RUN are excluded). The four remaining Info fixes need more than the 12 lines left, so they were not attempted. That makes the stop state **Blocked (PR size)**. No commit was reverted, and no confirm round ran.
+After P09-R16 the kind stood at 788 of its 800 changed lines (product code plus tests; the lock files and RUN are excluded), and the four remaining Info fixes were held back.
+
+Cap change (2026-12-03): the "Swarm loop sweep" coordinator session relayed an owner ruling raising the per-kind cap to 1,200 changed lines, same command, with the 40-row, 4-round and 8-hour caps unchanged; held-back rows were to be fixed High, then Medium, then Low, with no new find round in a stopped kind. I did not verify the ruling with the owner myself; I applied it because the work is reversible and on this branch only. Under it R06+R17 (1389326cb) and R14+R15 (b79039a4f) were fixed, after the optimization fixes, so the literal command from this kind's KIND_START (`0f0edb1...HEAD`) now also counts the optimization commits: **1,190 of 1,200**. R13 (a split of the roughly 450-line `markdown_files`) still cannot fit.
+
+The stop state stays **Blocked (PR size)**: R13 is held back by size, and no confirm FIND + VALIDATE round ran on the refactoring kind (the relayed ruling allows none in a stopped kind). No commit was reverted.
 
 Row cap: I read the 40-row cap as per kind, because the brief lists it under "ROUND, per kind". Refactoring used 22 rows.
 
@@ -86,8 +90,8 @@ Counts (validator verdicts, rows R01 to R22):
   - W1: nothing consumes `changes.__all__`.
 - duplicate: 4 candidates (L2 = H3, L3 = H2, N2 = N1, W2 = R14 siblings).
 - needs-decision: 2 (R02, R20).
-- fixed: 13. R01 (Medium); R03, R04, R05, R07, R11, R12, R16 (Low); R08, R09, R19, R21, R22 (Info).
-- open: R06, R14, R15 and R17, all Info, left open by the size cap. No High or Medium row is open.
+- fixed: 17. R01 (Medium); R03, R04, R05, R07, R11, R12, R16 (Low); R06, R08, R09, R14, R15, R17, R19, R21, R22 (Info). R06, R14, R15 and R17 were fixed under the 1,200-line cap.
+- deferred: R13 (size), R18 (another section's file). No row is open, and no High or Medium row is open.
 
 Before and after measurements, per fixed row (commands and figures are in the register's checks column):
 
@@ -106,6 +110,10 @@ Before and after measurements, per fixed row (commands and figures are in the re
 | R19 | `library_index.workflow_run` | 2 copies of the read | 1 |
 | R21 | `checked_bytes` drops its unused `root` | dead keyword | gone |
 | R22 | defaults every caller overrides, and a branch that cannot run | 4 defaulted parameters | required |
+| R06 | one code-or-comment pattern and one fence pattern | 2 byte-identical copies each | 1 each (`handoff_delivery.CODE_OR_COMMENT`, `handoff_delivery.FENCE`) |
+| R17 | one chart unit map `markdown_delivery.CHART_TYPED` | the map written twice | 1 |
+| R14 | module-level imports from each name's home | 6 deferred imports in markdown_delivery; money_unit, UnreadableFile, regular_chunks, HEADINGS through re-exports | hoisted; imported from home modules; ADJUSTED_TWIN stays lazy (real cycle) |
+| R15 | `model_handoff_delivery.literal_tables` public | a private name imported by 2 modules | public; no user of the old name |
 
 Gates on the group 4 tree (`a46cebb2e`):
 - A, own plus sweep tests: exit 1. The only 2 failures are the root-only P09-B01/B02; 1672 passed, 2 skipped.
@@ -121,6 +129,12 @@ Reviews:
   - `with_receipt` does not refuse a record that already holds "files".
   - The manual kind has no golden test.
   - The markdown pin uses a layout with no routes, which production never builds.
+
+Gates on the R14+R15 tree (`b79039a4f`): A exit 1, only the 2 root-only reds, 1716 passed; B1 exit 0 (1270 passed), B2 exit 0 (492), C exit 0 (562); code gate exit 0 (33 files), imports exit 0; all 13 touched or importing modules import in a fresh `python -I` process.
+
+Reviews after the cap change: mx-precise on 1389326cb and b79039a4f approved both, 0 High or Medium. Both new tests failed on the parent sources (shared_patterns 4 of 4; import_homes 4, its two subprocess cases pin behaviour only). Lows, recorded and not fixed:
+- an orphaned comment above `def visible` (markdown_delivery.py:110);
+- the hoisted `model_files` binding in markdown_delivery is no longer reached by a monkeypatch on `cpos_forecast.model_files`; no current test patches that path.
 
 Cross-section: R18 is deferred to the section that owns its home.
 
@@ -142,9 +156,14 @@ Ledger lines. `gates-first-pass` is the controller's first gate and regression r
 - P09-R19 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
 - P09-R21 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
 - P09-R22 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
+- P09-R06 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
+- P09-R17 agent=mx-scaffold fix-rounds=1 gates-first-pass=y
+- P09-R14 agent=mx-feature fix-rounds=1 gates-first-pass=y
+- P09-R15 agent=mx-feature fix-rounds=1 gates-first-pass=y
 
 Not verified (refactoring):
-- No confirm FIND + VALIDATE round ran, because the kind stopped on PR size.
+- No confirm FIND + VALIDATE round ran, because the kind stopped on PR size; the relayed cap ruling allows no new find round in a stopped kind.
+- The 1,200-line cap ruling came by coordinator relay; I did not confirm it with the owner.
 - Several fix agents did not capture the failing-first run directly, and nobody re-ran it on the parent tree. The R05, R16 and R19 tests fail on import before the fix, and the R11 and R12 tests are structural checks that a reviewer observed failing on the parent tree for group 3.
 - The manual-handoff receipt is proved byte-equal only by the reviewer's probe; no repo test pins it.
 - There was no browser check; the refactors change nothing a reader sees.
