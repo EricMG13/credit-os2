@@ -245,7 +245,9 @@ def edge_css(side: object, name: str) -> str | None:
     return f"border-{name}: {BORDER_CSS[style]} {colour(getattr(side, 'color', None)) or '#000000'}"
 
 
-def cell_style(ws: Worksheet, cell: Any, box: tuple[int, int, int, int]) -> str:
+def cell_style(
+    ws: Worksheet, cell: Any, box: tuple[int, int, int, int], *, holds_picture: bool = False
+) -> str:
     """Inline CSS for a cell; a merged range takes its edges from the cells on those edges."""
     min_col, min_row, max_col, max_row = box
     font, fill, align = cell.font, cell.fill, cell.alignment
@@ -271,9 +273,12 @@ def cell_style(ws: Worksheet, cell: Any, box: tuple[int, int, int, int]) -> str:
         css = edge_css(side, name)
         if css:
             parts.append(css)
-    if align.horizontal in HORIZONTAL:
-        parts.append(f"text-align: {HORIZONTAL[align.horizontal]}")
-    parts.append(f"vertical-align: {VERTICAL.get(align.vertical or 'bottom', 'bottom')}")
+    # Excel draws a picture from its anchor cell's top-left corner whatever the cell's alignment.
+    horizontal = "left" if holds_picture else HORIZONTAL.get(align.horizontal)
+    if horizontal:
+        parts.append(f"text-align: {horizontal}")
+    vertical = "top" if holds_picture else VERTICAL.get(align.vertical or "bottom", "bottom")
+    parts.append(f"vertical-align: {vertical}")
     parts.append("white-space: pre-wrap" if align.wrap_text else "white-space: nowrap")
     if align.indent:
         parts.append(f"padding-left: {int(align.indent) * 9}px")
@@ -288,6 +293,9 @@ def text_of(model: Worksheet, ws: Worksheet, cell: Any) -> str:
         if hit is None:
             return MARKER
         target = model[f"{hit[1]}{hit[2]}"]
+        if target.value is None:
+            # Excel shows an empty mirrored cell as 0, in the mirroring cell's own format.
+            return show_number(0, cell.number_format)
         if isinstance(target.value, str) and target.value.startswith("="):
             return MARKER
         return show_value(target.value, target.number_format, target.coordinate)
@@ -376,7 +384,9 @@ def draw_sheet(
                 attrs += f' rowspan="{box[3] - box[1] + 1}"'
             inner = "" if isinstance(cell, MergedCell) else html.escape(text_of(model, ws, cell))
             inner += "".join(picture_tag(p) for p in placed.get((row, col), []))
-            style = html.escape(cell_style(ws, cell, box), quote=True)
+            style = html.escape(
+                cell_style(ws, cell, box, holds_picture=bool(placed.get((row, col)))), quote=True
+            )
             out.append(f'<td {attrs} style="{style}">{inner}</td>')
         out.append("</tr>")
     out.append("</table>")

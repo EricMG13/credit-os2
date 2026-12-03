@@ -425,3 +425,36 @@ def test_the_logo_is_drawn_at_its_drawings_extent(sample, pages, name):
     assert len(imgs) == 1, (name, len(imgs))
     got = (css_pixels(imgs[0], "width"), css_pixels(imgs[0], "height"))
     assert abs(got[0] - want[0]) <= 1 and abs(got[1] - want[1]) <= 1, (name, got, want)
+
+
+def test_a_mirror_of_an_empty_model_cell_shows_zero_in_the_mirrors_own_format(tmp_path):
+    """Excel shows `=Model!$C$9` over an empty C9 as 0, formatted by the mirroring cell: by hand,
+    `0.0` gives `0.0`, `0.0%` gives `0.0%`, and General gives `0`."""
+    wb = Workbook()
+    wb.active.title = "Snapshot"
+    wb.create_sheet("Model")
+    wb.create_sheet("Inputs")
+    for address, fmt, text in (
+        ("A1", "0.0", "0.0"),
+        ("A2", "0.0%", "0.0%"),
+        ("A3", "General", "0"),
+    ):
+        wb["Snapshot"][address] = "=Model!$C$9"
+        wb["Snapshot"][address].number_format = fmt
+    path = tmp_path / "empty.xlsx"
+    wb.save(path)
+    done = run_tool(path, tmp_path / "out")
+    assert done.returncode == 0, done.stderr
+    page = Page((tmp_path / "out" / "Snapshot.html").read_text(encoding="utf-8"))
+    assert [page.cells[a]["text"].strip() for a in ("A1", "A2", "A3")] == ["0.0", "0.0%", "0"]
+
+
+@pytest.mark.parametrize("name", ["Snapshot", "Model"])
+def test_the_logo_is_left_and_top_aligned_in_its_anchor_cell(pages, name):
+    """Excel draws a oneCellAnchor picture from the anchor cell's top-left corner, so the cell
+    holding the img is not centred even when the stored cell is."""
+    holders = [c["attrs"]["data-cell"] for c in pages[name].cells.values() if c["img"]]
+    assert len(holders) == 1, (name, holders)
+    style = pages[name].style(holders[0])
+    assert style.get("text-align", "left") == "left", (name, style)
+    assert style.get("vertical-align") == "top", (name, style)
