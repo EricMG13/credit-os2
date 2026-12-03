@@ -299,12 +299,16 @@ _RATIO = re.compile(
     rf"{_BEFORE}{_NUMBER}\s*(?:to\s*{_NUMBER}|:\s*(1(?:\.0+)?)){_END}", re.IGNORECASE
 )
 # ponytail: `_SPLIT` refuses a number that a space, a mark or an invisible character splits into
-# a tail that would read as a smaller threshold (`4 . 50x` reads 50). Its ceiling: not caught are
-# a space-only split (`4.5 0x`, `1 5x`), a space before a leading-point decimal (`5 .0x`, ambiguous
-# with `Year 1 .50x`), a comma with a space (`4, 50x`), a one-digit or non-ratio tail after `N. `
-# (ambiguous with list numbering), an interpunct with spaces (`4 · 50x`, ambiguous with
-# `Tier 2 · 25%`) and a split followed by a complete decimal (`FY2026·4.50x` reads 4.50); it
-# refuses `(a) 1. 10 to 1` and `Tier 2·25%` (fail closed). Each needs a grid reader.
+# a tail that would read as a smaller threshold (`4 . 50x` reads 50). Where two readings are
+# plausible it refuses. Refused by design, because each could be a split decimal: `2. 10 to 1`,
+# `1. 15 to 1.00` and `Year 1. 12:1` (2.10, 1.15, 1.12), `Year 1•5x`, `Tier 2·25%`,
+# `(a) 1. 10 to 1`, `Year 2. 10x` and `Year 2. 10 times` (could be 2.10x). Not caught, because
+# each is ambiguous with an ordinary row: a space before a leading-point decimal
+# (`4 .50 to 1.00`, `5 .0x`, versus `Year 1 .50x`, `FY2026 .75 to 1.00`), `4'50 to 1.00`
+# (versus `Q4'25 to 1 April`), `4-50x` (versus a range such as `3-4x`), `4 · 50x` (versus
+# `Tier 2 · 25%`), a space-only split (`4.5 0x`, `1 5x`), `4, 50x`, a one-digit or non-ratio
+# tail after `N. ` (list numbering), and a split followed by a complete decimal
+# (`FY2026·4.50x` reads 4.50). Each needs a grid reader.
 # It runs on `_marked` text, where every invisible character is one NUL; "not followed by a
 # complete decimal" is the lookahead after the tail's first digit.
 _SPLIT = re.compile(
@@ -312,24 +316,29 @@ _SPLIT = re.compile(
     # a. an interpunct-like mark between two digits, no gap ("4·50x")
     [0-9][·⋅∙•‧․．٫・･⸱﹒]
         [0-9](?![0-9]*\.[0-9])
-    # b1. invisible characters between two digits ("4<ZWSP>50x")
+    # b1. invisible characters between two digits ("4<ZWSP>50x"); after a one- or two-digit run
+    # even before a complete decimal ("1<ZWSP>2.5%")
     | [0-9]\x00+[0-9](?![0-9]*\.[0-9])
+    | (?<![0-9])[0-9]{1,2}\x00+[0-9]
     # b2. invisible characters before or after the separator ("5<ZWSP>.0x", "1<ZWSP>,500 x")
     | [0-9]\x00+[.,][0-9]
     # b3. invisible characters after a point inside a number ("1.<ZWSP>50")
     | [0-9]\.\x00+[0-9]
     | [.,]\x00+[0-9]+\s*(?:x|×|times|%|per|to\b|:)
-    # c. a point with a space on both sides between digits ("4 . 50x")
-    | [0-9][ ][.\uff0e][ ][0-9](?![0-9]*\.[0-9])
-    # d. a numerator split before a ratio ("4. 50 to 1.00")
-    | (?<![0-9.,])[0-9]{1,2}[.·][ ][0-9]{2,}(?![.,][0-9])\s*(?:to\s*[0-9]|:\s*1)
-    # e. a denominator split right after a ratio numerator ("3.00 to 1. 50", "4.50 to 1 .50")
-    | [0-9]\s*(?:to|:)\s*[0-9]+(?:[ ]?[.·][ ][0-9]+|·[0-9]+|[ ]\.[0-9]+)
-        (?![0-9]|\s*(?:%|x|×|times|per))
+    # c. a point with a space on both sides between digits ("4 . 50x", "4 . . 50x")
+    | [0-9][ ][.\uff0e](?:[ ][.\uff0e])?[ ][0-9](?![0-9]*\.[0-9])
+    # d. a numerator split before a ratio to one or a multiple ("4. 50 to 1.00", "4. 50x")
+    | (?<![0-9.,])[0-9]{1,2}[.·][ ][0-9]{2,}(?![.,][0-9])
+        \s*(?:to\s*1(?![0-9])|:\s*1(?![0-9])|(?:x|×|times)(?![A-Za-z0-9]))
+    # e. a denominator of one split after it ("3.00 to 1. 50", "4.50 to 1 .50")
+    | [0-9]\s*(?:to|:)\s*1(?:[ ]?[.·][ ][0-9]+|·[0-9]+|[ ]\.[0-9]+)
+        (?![0-9]|[.,][0-9]|\s*(?:%|x|×|times|per))
+    # f. an apostrophe between digits before a threshold word ("4'50x")
+    | [0-9]'[0-9]+(?:\s*(?:x|×|times)(?![A-Za-z0-9])|\s*%|:1(?![0-9]))
     """,
     re.VERBOSE | re.IGNORECASE,
 )
-_INVISIBLE_FILLERS = "ᅟᅠ⠀ㅤﾠ"
+_INVISIBLE_FILLERS = "\u115f\u1160\u2800\u3164\uffa0"
 _SPLIT_REASON = (
     "a number in it is split by a space, mark or invisible character; it cannot be read, "
     "so set threshold_unit to other"
@@ -713,7 +722,7 @@ def _schedule_issues(
         return [f"{found} its governing quote states"]
     issues: list[str] = []
     for quote in _threshold_quotes(row):
-        if _is_split(normalise(quote.quote)):
+        if _is_split(_sentence_context(quote, sources)):
             issues.append(
                 f"{path}: the governing text around threshold_text splits a number with a "
                 "space, mark or invisible character, so its threshold cannot be read; "

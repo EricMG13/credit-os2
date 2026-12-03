@@ -51,6 +51,13 @@ READ = [
     ("fiscal year 2026 4.50x", "multiple", "4.50"),
     ("Test date 12/31/2025 5.25:1.00", "multiple", "5.25"),
     ("2026 50%", "percent", "50"),
+    ("Q4'25 50%", "percent", "50"),
+    ("Q4'25: 5.00x", "multiple", "5.00"),
+    ("Q4'25 to Q1'26 5.00x", "multiple", "5.00"),
+    ("FY25'26: 4.50x", "multiple", "4.50"),
+    ("Section 7.11 . . 4.50 to 1.00", "multiple", "4.50"),
+    ("4 to 1. 21.3 Financial testing", "multiple", "4"),
+    ("4.00:1. 21.3 Financial testing", "multiple", "4.00"),
     ("FY2026 4.50x", "multiple", "4.50"),
     ("Q4 2025 5.00x", "multiple", "5.00"),
     ("31 March 2026 4.50x", "multiple", "4.50"),
@@ -92,10 +99,10 @@ REFUSED = [
     ("5․0x", "multiple"),
     ("5．0x", "multiple"),
     (f"5{ZW}.0x", "multiple"),
-    ("5́.0x", "multiple"),
-    ("5͏.0x", "multiple"),
-    ("5ㅤ.0x", "multiple"),
-    ("4️.50 to 1.00", "multiple"),
+    ("5\u0301.0x", "multiple"),
+    ("5\u034f.0x", "multiple"),
+    ("5\u3164.0x", "multiple"),
+    ("4\ufe0f.50 to 1.00", "multiple"),
     (f"1{ZW},500 x", "multiple"),
     (f"1{ZW},500.5x", "multiple"),
     (f"4{ZW}50x", "multiple"),
@@ -108,6 +115,15 @@ REFUSED = [
     ("4 \uff0e 50x", "multiple"),
     ("4.50 to 1.\u200b50", "multiple"),
     ("4.50:1.\u200b50", "multiple"),
+    ("4. 50x", "multiple"),
+    ("4 . . 50x", "multiple"),
+    (f"1{ZW}2.5%", "percent"),
+    ("4'50x", "multiple"),
+    ("4'50:1.00", "multiple"),
+    ("2. 10 to 1", "multiple"),
+    ("1. 15 to 1.00", "multiple"),
+    ("Year 1. 12:1", "multiple"),
+    ("Year 1•5x", "multiple"),
 ]
 
 
@@ -129,7 +145,7 @@ _SPLIT_QUOTE = "The Leverage Ratio shall not exceed 4. 50 to 1.00"
 @pytest.mark.parametrize(("text", "value"), [("4. 50 to 1.00", "50"), ("4. 50 to 1.00", "4.50")])
 def test_the_validator_refuses_a_split_threshold(text: str, value: str) -> None:
     row = _row(_SPLIT_QUOTE, text, value, "<=")
-    assert _threshold_issues("c", row, [])
+    assert any("split" in issue for issue in _threshold_issues("c", row, []))
 
 
 def test_the_validator_reports_the_split_tail() -> None:
@@ -146,6 +162,8 @@ def test_a_split_step_in_the_sentence_is_still_reported() -> None:
 _Q = "shall not exceed 4.50 to 1.00"
 _LEAD = f"The Leverage Ratio {_Q}"
 _JOINED = [
+    f"{_LEAD} from Q4'25: tested quarterly.",
+    f"{_LEAD} for the 2025'26 to 2026'27 years.",
     f"{_LEAD} for the period from 2025 to 2026. 30 days after delivery the Agent shall notify.",
     f"{_LEAD}, tested by 17:00. 10 Business Days after each Quarter Date the Borrower delivers.",
     f"{_LEAD} as set out in Clauses 21. 10 to 21.14 hereof.",
@@ -170,3 +188,19 @@ def test_step_down_beside_a_grouped_amount_is_still_caught() -> None:
 def test_a_sentence_end_after_a_written_denominator_is_no_split() -> None:
     text = "shall not exceed 4.50 to 1.00. 50% of cash is swept"
     assert parse_threshold(text, "multiple") == (Decimal("4.50"), None)
+
+
+@pytest.mark.parametrize("ratio", ["4 to 1", "4.00:1"])
+def test_a_ratio_then_a_clause_number_is_no_split(ratio: str) -> None:
+    span = f"The Leverage Ratio shall not exceed {ratio}. 21.3 Financial testing"
+    assert _step_issues(span, span, ratio, "4", "multiple") == []
+
+
+@pytest.mark.parametrize("tail", ["1 . 50", "1. 50", "1 .50", f"1.{ZW}50"])
+def test_a_second_step_with_a_split_denominator_is_refused(tail: str) -> None:
+    span = (
+        "The Leverage Ratio shall not exceed 4.50 to 1.00 until 31 March 2026 "
+        f"and 4.50 to {tail} thereafter."
+    )
+    issues = _step_issues(span, "4.50 to 1.00", "4.50 to 1.00", "4.50", "multiple")
+    assert any("split" in issue for issue in issues)
