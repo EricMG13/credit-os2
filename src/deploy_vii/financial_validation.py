@@ -3,6 +3,7 @@
 from collections import defaultdict
 from collections.abc import Iterator, Sequence
 from datetime import date
+from functools import lru_cache
 
 from pydantic import BaseModel, ValidationError
 
@@ -350,9 +351,17 @@ def book_issues(book: FinancialBook) -> tuple[str, ...]:
 
 
 def validate_financial_review(pack: PreparedPack, review: FinancialReview) -> tuple[str, ...]:
+    """Serialising stays per call (so its errors/warnings still happen); the checks are a pure
+    function of the two JSON texts, so identical text is validated once (`_validated`)."""
+    return _validated(pack.model_dump_json(), review.model_dump_json())
+
+
+# Key: the exact JSON text. lru_cache is thread-safe; a double miss recomputes the same value.
+@lru_cache(maxsize=4)
+def _validated(pack_json: str, review_json: str) -> tuple[str, ...]:
     try:
-        pack = PreparedPack.model_validate_json(pack.model_dump_json())
-        review = FinancialReview.model_validate_json(review.model_dump_json())
+        pack = PreparedPack.model_validate_json(pack_json)
+        review = FinancialReview.model_validate_json(review_json)
     except ValidationError as error:
         return (f"Invalid financial contract: {error}",)
     issues: list[str] = []
