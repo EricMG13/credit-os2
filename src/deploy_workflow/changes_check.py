@@ -83,7 +83,7 @@ from deploy_workflow.credit_os_chips import (
     module_names,
 )
 from deploy_workflow.method_scripts import currency_of, scale_of
-from deploy_workflow.reader_summary import cells
+from deploy_workflow.reader_summary import cells, crlf_lines
 
 ISSUER = "What changed: the issuer"
 ANALYSIS = "What changed: the analysis"
@@ -1701,7 +1701,7 @@ def _held_sizes(texts: Sequence[str]) -> frozenset[Decimal]:
     row holds no year as a figure)."""
     found: set[Decimal] = set()
     for text in texts:
-        lines = text.replace("\r\n", "\n").split("\n")
+        lines = crlf_lines(text)
         headers = _header_rows(lines)
         for i, line in enumerate(lines):
             found |= {f.size for f in _figures(line, header=i in headers)}
@@ -1715,7 +1715,7 @@ def cp8_issues(
 ) -> tuple[str, ...]:
     """Every failure of the CP-8 handoff `text` against its comparison pack (none: accepted).
     `held` is the texts CP-8 was sent beside the pack: this run's handoffs and the earlier run's."""
-    lines = text.replace("\r\n", "\n").split("\n")
+    lines = crlf_lines(text)
     tables: dict[str, tuple[list[str], list[list[str]]]] = {}
     issues: list[str] = []
     for title in COLUMNS:
@@ -1820,7 +1820,7 @@ def page_verdicts(text: str | None, pack: Mapping[str, Any]) -> dict[str, Any]:
       and `why`;
     - `ledger`: the count of ledger rows per status (`LEDGER_STATUSES`, then `Other`), or None when
       the ledger has no readable table."""
-    lines = (text or "").replace("\r\n", "\n").split("\n")
+    lines = crlf_lines(text or "")
 
     def rows_of(title: str) -> list[list[str]] | None:
         found = _section(lines, title)

@@ -28,7 +28,7 @@ from deploy_workflow.library_index import (
     read_inside,
     read_pinned,
 )
-from deploy_workflow.reader_summary import cells
+from deploy_workflow.reader_summary import cells, crlf_lines
 
 SEGMENT_SAFE = "$&+:=@"  # What url.PathEscape keeps in one path segment.
 LISTED = {".md", ".txt", ".pdf", ".html", ".htm", ".json", ".csv", ".xlsx"}
@@ -335,7 +335,7 @@ def handoff_metrics(
     """Metrics quoted from the CP-1 chart tables' latest rows; a cell not supplied gives no key.
     A metric whose row a year earlier states the same column in the same unit also carries that
     ``prior`` and the exact ``change``."""
-    lines = text.replace("\r\n", "\n").split("\n")
+    lines = crlf_lines(text)
     metrics: dict[str, dict[str, Any]] = {}
     unordered: set[str] = set()
     for chart, key, column in _METRICS:

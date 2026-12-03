@@ -120,7 +120,7 @@ from deploy_workflow.prose_checks import (
     limitation_texts,
     normalise_limitation,
 )
-from deploy_workflow.reader_summary import cells
+from deploy_workflow.reader_summary import cells, crlf_lines
 from deploy_workflow.recommendation import credit_score, mean_hundredths
 
 log = logging.getLogger(__name__)
@@ -528,7 +528,7 @@ def _tables(text: str) -> list[list[list[str]]]:
     tables: list[list[list[str]]] = []
     run: list[list[str]] = []
     fenced = False
-    for line in text.replace("\r\n", "\n").split("\n"):
+    for line in crlf_lines(text):
         if line.lstrip().startswith(("```", "~~~")):
             fenced = not fenced
         if not fenced and line.lstrip().startswith("|") and line.rstrip().endswith("|"):
@@ -681,7 +681,7 @@ def _row_observation(text: str, labels: Sequence[str]) -> Reading:
 def _read(text: str) -> tuple[dict[str, Observation], dict[str, str]]:
     """The measures a CP-1 handoff states (the five chart measures, then the row measures), and
     the reason for each it holds but cannot use."""
-    lines = text.replace("\r\n", "\n").split("\n")
+    lines = crlf_lines(text)
     found: dict[str, Reading] = {
         key: _chart_observation(lines, chart, column) for key, chart, column in CHART_MEASURES
     }
@@ -831,7 +831,7 @@ def _maturities(text: str) -> tuple[str | None, dict[str, str | None]] | None:
     """(unit, period -> value) of the table directly under the CP-1 debt maturities chart heading;
     None when the heading or that table is absent, has no unit or mixes units (white space aside),
     has a row of another width than its header, or repeats a period."""
-    lines = text.replace("\r\n", "\n").split("\n")
+    lines = crlf_lines(text)
     try:
         start = lines.index(f"### Chart data: {MATURITIES}")
     except ValueError:

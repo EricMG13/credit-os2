@@ -10,6 +10,11 @@ TABLES = (
 )
 
 
+def crlf_lines(text: str) -> list[str]:
+    """Split on LF after folding CRLF; a lone CR is kept (unlike physical_lines)."""
+    return text.replace("\r\n", "\n").split("\n")
+
+
 def cells(line: str) -> list[str]:
     return [cell.strip() for cell in re.split(r"(?<!\\)\|", line.strip()[1:-1])]
 
