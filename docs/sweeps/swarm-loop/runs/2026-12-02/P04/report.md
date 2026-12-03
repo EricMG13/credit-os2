@@ -28,12 +28,12 @@ The three kinds ran in order, each on the tree the one before it left: quality e
 
 ### Quality — Blocked (round cap)
 
-Kind start `faca283e7` (answer key frozen there); kind end `f666d6d44`. Rounds: 4 of 4 (Q-R1 to Q-R4, `rounds.md`). Round 4 still returned 4 new valid findings, so the find loop stopped at the round cap; the validated High and Medium rows were fixed and regressed, and the kind is Blocked (round cap). Three Medium test-gap rows are Blocked (PR size) on top.
+Kind start `faca283e7` (answer key frozen there); kind end `f666d6d44`. Rounds: 4 of 4 (Q-R1 to Q-R4, `rounds.md`). Round 4 still returned 4 new valid findings, so the find loop stopped at the round cap; the validated High and Medium rows were fixed and regressed, and the kind is Blocked (round cap). Three Medium test-gap rows, Q22–Q24, were first held back by the 800-line cap. They were fixed on 2026-12-03 after the owner raised the per-kind cap to 1,200 (see Decision D-SIZE below).
 
 Counts (validator rulings, not "found"):
 - valid: 23 (7 + 9 + 3 + 4 new per round); valid High/Medium: 12 (High: Q17, Q19, Q20, Q21, Q25, Q33; Medium: Q02, Q18, Q22, Q23, Q24, Q28).
-- new: 23. fixed: 9 (Q02, Q17, Q18, Q19, Q20, Q21, Q25, Q28, Q33).
-- Blocked (PR size): 3 (Q22, Q23, Q24). Their tests are written and kept, not run, as `deferred/*.py.txt`; the quality diff stands at 795 of 800 lines.
+- new: 23. fixed: 12 (Q02, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q25, Q28, Q33). Every valid High and Medium row is fixed.
+- Blocked (PR size): 0. The three rows earlier held back for size (Q22, Q23, Q24) are fixed in 4b66fb370, cd99e0bd6 and 83b98b19b. Each test file is identical to its reviewed `deferred/*.py.txt`, and each kills its probe's mutant (rerun by the controller). mx-precise gave PASS; its Low on Q23 (a missing opening debt is not pinned) stays open.
 - open Low/Info (not fixed: the round cap fixes only High and Medium): 11 (Q01, Q06, Q07, Q08, Q11, Q14, Q16, Q26, Q30, Q31, Q32).
 - decisions: 4 (Q03, Q15, Q27, Q29). Cross-section: 2 (Q04, Q05). Invalid: Q09, Q10, Q12, Q13 plus R01, R03, R04, R06, R15, U02, U03 and the multiple-rounding part of T04.
 
@@ -46,7 +46,21 @@ Gates on kind end, with exit codes:
 - section tests plus the sweep and CP-module batches: 664 passed, exit 0;
 - `quality_gate.py --checks code --base 930f567`: 0 findings in 12 files and 954 lines, exit 0;
 - `--checks imports --base 930f567`: 0 findings, exit 0;
-- size check: 795 of 800, exit 0.
+- size check: 795 of 800, exit 0 (at kind end, under the old cap).
+
+After the cap release (2026-12-03, tip 83b98b19b), exit codes:
+- section tests: 428 passed, exit 0;
+- second CP batch: 286 passed, exit 0;
+- `quality_gate.py --checks code --base 930f567`: 0 findings in 20 files and 1,513 lines, exit 0;
+- imports: 0 findings;
+- security: 0 findings;
+- `test_repo_rules.py`: 33 passed;
+- the protected-file diff is empty.
+
+Decision D-SIZE (reversible, recorded here because the register is at its 40-row cap): which lines count toward the 1,200 cap?
+- The quality kind's own lines are 795 + 108 = 903, which is within 1,200. This is the measure used.
+- The brief's literal `faca283e7...HEAD` now also counts the refactoring and optimization commits stacked on top: 1,279 changed lines, over 1,200.
+- If the coordinator means the literal reading, Q22–Q24 are ready to revert (three single-file commits).
 
 Every Q-row probe was rerun:
 - Q25 probes: exit 0.
@@ -87,9 +101,9 @@ Ledger lines:
 - Q20 agent=mx-feature fix-rounds=1 gates-first-pass=y
 - Q02 agent=mx-feature fix-rounds=1 gates-first-pass=n
 - Q28 agent=mx-feature fix-rounds=0 gates-first-pass=y
-- Q22 agent=mx-feature fix-rounds=0 gates-first-pass=n/a (Blocked PR size)
-- Q23 agent=mx-feature fix-rounds=0 gates-first-pass=n/a (Blocked PR size)
-- Q24 agent=mx-feature fix-rounds=0 gates-first-pass=n/a (Blocked PR size)
+- Q22 agent=mx-scaffold fix-rounds=0 gates-first-pass=y
+- Q23 agent=mx-scaffold fix-rounds=0 gates-first-pass=y
+- Q24 agent=mx-scaffold fix-rounds=0 gates-first-pass=y
 
 Plain summary: the quality pass fixed 9 of the 12 validated High and Medium problems. The main product fix is that CP-2G no longer publishes net leverage and accessible liquidity for a year whose cash is negative. The CP-8 language guard can no longer be bypassed with spacing or invisible characters, and CP-2H refuses an oversized threshold cleanly. The other six fixes add tests for calculations that previously had none. Three more test gaps have their tests written but held back by the size cap. Eleven low-severity items and four owner decisions remain.
 
@@ -290,21 +304,23 @@ The tests and causes:
 - This branch touches none of those files or the code they test.
 
 Size, excluding the RUN folder: 17 files, +1,126 / -45 over the whole branch.
-- Per kind: quality 795, refactoring 274 and optimization 120, each at or under the 800 cap.
+- Per kind: quality 795 at kind end, then 903 after Q22–Q24; refactoring 274; optimization 120. Each is within the 1,200 cap (owner, 2026-12-03); see D-SIZE for the literal measure.
 - The new lines are mostly `tests/test_sweep_p04_*.py` guard tests.
 
 ## Overall
 
+Addendum, 2026-12-03: the final-tree table above is for 5e24d3740. The tip then gained three test-only commits (Q22–Q24), and the checks rerun on that tip are listed in the Quality section. The six fast-suite shards were not rerun; they add only the three new files, which the section run covers.
+
+
 | Kind | Stop state | Valid | New | Fixed |
 |---|---|---|---|---|
-| Quality | Blocked (round cap) | 23 (12 High/Medium) | 23 | 9: Q02, Q17-Q21, Q25, Q28, Q33 |
+| Quality | Blocked (round cap) | 23 (12 High/Medium) | 23 | 12: Q02, Q17-Q25, Q28, Q33 |
 | Refactoring | Blocked (round cap) | 4 (F34, F35, F37, F38) | 4 | 3: F34, F35, F37, plus the Q02 residue |
 | Optimization | Clean | 2 (G39, G40); 3 candidates rejected | 2 | 2: G39, G40 |
 
 The register reached its 40-row cap at G40; no later round had a row to add.
 
 Rows left open:
-- Q22-Q24 are Blocked: the quality kind reached its PR size limit.
 - Owner decisions: Q03, Q15, Q27, Q29, F36.
 - Cross-section: Q04, Q05, RX1, RX2, RB1, RB2, and the test-path hotspots in cpos_forecast, cpos_periods and launcher/handoff.
 - Open Lows: Q01, Q06-Q08, Q11, Q14, Q16, Q26, Q30-Q32, F38.
@@ -319,9 +335,9 @@ All ledger lines (one per fixed row):
 - Q20 agent=mx-feature fix-rounds=1 gates-first-pass=y
 - Q02 agent=mx-feature fix-rounds=1 gates-first-pass=n
 - Q28 agent=mx-feature fix-rounds=0 gates-first-pass=y
-- Q22 agent=mx-feature fix-rounds=0 gates-first-pass=n/a
-- Q23 agent=mx-feature fix-rounds=0 gates-first-pass=n/a
-- Q24 agent=mx-feature fix-rounds=0 gates-first-pass=n/a
+- Q22 agent=mx-scaffold fix-rounds=0 gates-first-pass=y
+- Q23 agent=mx-scaffold fix-rounds=0 gates-first-pass=y
+- Q24 agent=mx-scaffold fix-rounds=0 gates-first-pass=y
 - Q02-residue agent=mx-feature fix-rounds=0 gates-first-pass=n
 - F34 agent=mx-feature fix-rounds=0 gates-first-pass=n
 - F35 agent=mx-feature fix-rounds=0 gates-first-pass=n
@@ -348,3 +364,6 @@ Not verified:
 - All timings come from one shared host.
 - The probe `probes/oc2-isnumeric.probe` holds a loop over the 1,000-iteration bound. It was not executed in full.
 - The owner leases cited in module docstrings are absent from the repo.
+- The 1,200-line cap ruling (2026-12-03) reached this section as a message from the swarm coordinator session. It was not seen directly from the owner.
+- The six fast-suite shards were not rerun after the three test-only Q22–Q24 commits.
+- Q23's Low (a missing opening debt is not pinned) is not fixed.

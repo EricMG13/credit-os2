@@ -71,3 +71,10 @@ Confirm notes:
 - O-RC: G40 accepted (normalise 200 -> 100, search 300 -> 200, is_blank 10,900 -> 5,500; `_text` long text 2,505 us IQR 128.5 -> 1,435 us IQR 61, -43%; score 3.0). Fixed in 3c807d87e, mx-precise PASS, mx-adversary no finding.
 - O-RC2: validator reran o4-work-text (exact, twice), o4-work-time (median 1,465.1 us, IQR 87.3), o2-latency-harness (177.8 us, IQR 8.6; baseline 178.5 / 6.1), o3-memory-fixture (54,204 / 61,156 B) and oc2-isnumeric (5.0% gain, under 2 x IQR, score 0.8). 0 new valid, no regression: the optimization kind is Clean.
 - Deviation: `probes/oc2-isnumeric.probe` ends with a full code-point equivalence sweep (~1.1M iterations), over the 1,000-iteration probe bound; the validator ran it without that sweep; the probe is left as committed (probes are not edited) and nothing rests on the sweep.
+
+## Size-cap release (owner, 2026-12-03)
+
+The swarm coordinator relayed an owner ruling: the per-kind size cap is now 1,200 changed lines. The row cap (40), the round cap (4) and the 8-hour cap are unchanged. No find round was started. The quality kind's size-blocked rows Q22–Q24 were fixed with tests only:
+- mx-scaffold implemented them, at 2026-12-03T01:20Z.
+- The controller reran the mutant kills; all three failed on their mutants, as required.
+- mx-precise reviewed and gave PASS on all three, with no High or Medium. Its one Low (Q23) is that a missing opening debt is not pinned. It stays open: the register is at its 40-row cap, so it is noted on Q23's row.
