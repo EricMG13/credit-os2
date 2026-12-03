@@ -1,0 +1,35 @@
+import sys, re, time, statistics, random, hashlib
+sys.path.insert(0,'/home/user/credit-os2/src')
+import deploy_workflow.changes_check as cc
+mode=sys.argv[1]
+_TAIL=re.compile(r"\b(?:%s)$" % "|".join(cc._REFERENCES), re.IGNORECASE)
+def counted_new(text, figure):
+    if cc._COUNT_AFTER.match(text, figure.end): return True
+    j=figure.start
+    if j==0 or not text[j-1].isspace(): return False
+    while j>0 and text[j-1].isspace(): j-=1
+    return bool(_TAIL.search(text[max(0,j-9):j]))
+# equality fuzz
+random.seed(1)
+alpha=["page","Note","SECTION","table","row","item","step","appendix"," ","  ","\n","\t"," "," ","x","12","a","-","pagex","xpage","."]
+from collections import namedtuple
+bad=0
+for _ in range(1000):
+    s="".join(random.choice(alpha) for _ in range(random.randint(1,12)))
+    for st in range(len(s)+1):
+        F=type("F",(),{"start":st,"end":st+1})
+        if cc._counted(s,F)!=counted_new(s,F): bad+=1
+print("fuzz mismatches",bad)
+if mode=='after': cc._counted=counted_new
+pack={"schema":"cpos-changes/3","measures":[],"measure_series":[],"modules":[],"limitations":{"earlier":[],"current":[]}}
+N=int(sys.argv[2])
+line="1 "*N
+text="\n".join(["### What changed: the issuer","","| Measure or fact | Earlier | Current | Cause | Effect on the credit view |","|---|---|---|---|---|","","### What changed: the analysis","","| Module | Status | Cause | Why |","|---|---|---|---|","","### Limitations ledger","","| Earlier ref | Current ref | Limitation | Status | What closed it |","|---|---|---|---|---|","",line,"","## Calculations"])
+n=[0]; real=cc._counted
+def cnt(*a): n[0]+=1; return real(*a)
+r=cc.cp8_issues(text,pack)
+ts=[]
+for _ in range(5):
+    t=time.perf_counter(); r2=cc.cp8_issues(text,pack); ts.append(time.perf_counter()-t)
+q=statistics.quantiles(ts,n=4)
+print(mode,N,"median",statistics.median(ts),"iqr",q[2]-q[0],"hash",hashlib.sha256(repr(r2).encode()).hexdigest()[:12])

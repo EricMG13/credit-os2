@@ -1,0 +1,28 @@
+import sys, re, hashlib
+sys.argv=[sys.argv[0],'CP-2',sys.argv[1]] if len(sys.argv)==2 else sys.argv
+mode=sys.argv[2]; sys.argv=[sys.argv[0],'CP-2']
+import runpy
+import deploy_workflow.handoff_delivery as hd
+sys.path.insert(0,'/home/user/credit-os2/tests'); sys.path.insert(0,'/home/user/credit-os2/src')
+calls=[0]
+real_sub=re.sub
+real=hd.comment_opener
+def fast(line):
+    if "<!--" not in line: return None
+    return real(line)
+if mode=='after': hd.comment_opener=fast
+def counting(*a,**k): calls[0]+=1; return real_sub(*a,**k)
+# timing/hash
+exec(open('/tmp/scratch/of-lat/bench_md.py').read().split("for k,f in fns")[0])
+import statistics,time
+def timed(f,n=5):
+    f(); ts=[]
+    for _ in range(n):
+        t=time.perf_counter(); 
+        for _ in range(20): f()
+        ts.append((time.perf_counter()-t)/20)
+    q=statistics.quantiles(ts,n=4); return statistics.median(ts), q[2]-q[0]
+out=fns['md']()
+h=hashlib.sha256(b"".join(k.encode()+v for k,v in out.items())).hexdigest()
+re.sub=counting; n0=calls[0]; fns['md'](); n=calls[0]-n0; re.sub=real_sub
+print(mode,'md',timed(fns['md']),'re.sub calls',n,h[:16])

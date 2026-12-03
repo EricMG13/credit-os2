@@ -1,0 +1,27 @@
+import sys, time, tempfile, statistics, hashlib, cProfile, pstats, io
+sys.path.insert(0,'/home/user/credit-os2/tests'); sys.path.insert(0,'/home/user/credit-os2/src')
+from pathlib import Path
+from test_cp8_comparison import ALL_DIMENSIONS, RUN, answer
+from test_cpos_launch import answer as cpos_answer, good_task
+from deploy_workflow.handoff_delivery import DeliveryRequest, HandoffInput, comparison_files
+from deploy_workflow.markdown_delivery import markdown_files
+tmp=Path(tempfile.mkdtemp(dir='/tmp/scratch/of-lat'))
+module=sys.argv[1]
+prepared,_,context=good_task(tmp,module)
+raw=cpos_answer(context,list(prepared.plan.layout.routes))
+(tmp/"h.md").write_text(raw)
+handoff=HandoffInput(path="h.md",sha256=hashlib.sha256(raw.encode()).hexdigest())
+routes=tuple(r for r in prepared.layout.routes if r.module_id==module)
+blocks=tuple(dict.fromkeys(r.block_id for r in routes))
+own=prepared.layout.model_copy(update={"blocks":blocks,"routes":routes,"front":()})
+req=DeliveryRequest(run=prepared.plan.run,handoffs={module:handoff},layout=own)
+fns={'md':lambda: markdown_files(req,tmp),'cp8':lambda: comparison_files(RUN,answer(ALL_DIMENSIONS),{})}
+def timed(f):
+    f(); ts=[]
+    for _ in range(5):
+        t=time.perf_counter(); f(); ts.append(time.perf_counter()-t)
+    q=statistics.quantiles(ts,n=4); return statistics.median(ts), q[2]-q[0]
+for k,f in fns.items():
+    print(k,timed(f), len(raw))
+pr=cProfile.Profile(); pr.enable(); fns['md'](); pr.disable()
+s=io.StringIO(); pstats.Stats(pr,stream=s).sort_stats('cumulative').print_stats(28); print(s.getvalue()[:5500])

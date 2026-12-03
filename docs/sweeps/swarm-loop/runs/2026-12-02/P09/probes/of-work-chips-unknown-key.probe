@@ -1,0 +1,47 @@
+import sys,re,time,statistics as st,hashlib,random,unicodedata
+sys.path.insert(0,"/tmp/scratch/of-work")
+import deploy_workflow.credit_os_chips as ch
+orig=ch.UNKNOWN_KEY
+cnt=[0]
+def mk(k): return " ".join(f"Revenue rose in the quarter, Acme Corp, page {i%90+1} and margins fell." for i in range(k))
+def run(k): return ch.scan(mk(k), None, None)
+class Proto:
+    def search(self,text,pos,end):
+        j=end
+        while j>pos and text[j-1].isspace(): j-=1
+        if j<=pos or text[j-1]!=",": return None
+        j-=1
+        while j>pos and text[j-1].isspace(): j-=1
+        i=j
+        while i>pos and (text[i-1].isalnum() or text[i-1]=="_"): i-=1
+        cnt[0]+=end-i
+        return True if i<j and "A"<=text[i]<="Z" else None
+class Wrap:
+    def search(self,text,pos,end): cnt[0]+=end-pos; return orig.search(text,pos,end)
+def timed(k):
+    run(k); ts=[]
+    for _ in range(5):
+        t0=time.perf_counter(); run(k); ts.append(time.perf_counter()-t0)
+    q=st.quantiles(ts,n=4); return st.median(ts),q[2]-q[0]
+for k in (50,200,800):
+    ch.UNKNOWN_KEY=Wrap(); cnt[0]=0; ref=run(k); b1=cnt[0]; cnt[0]=0; run(k); b2=cnt[0]
+    ch.UNKNOWN_KEY=orig; bm=timed(k)
+    ch.UNKNOWN_KEY=Proto(); cnt[0]=0; r=run(k); a1=cnt[0]; cnt[0]=0; run(k); a2=cnt[0]
+    am=timed(k); ch.UNKNOWN_KEY=orig
+    print(k,"chars before",b1,b2,"after",a1,a2,"median before %.4f iqr %.5f | after %.4f iqr %.5f"%(*bm,*am),"equal",r==ref,hashlib.md5(repr(r).encode()).hexdigest()==hashlib.md5(repr(ref).encode()).hexdigest())
+random.seed(1)
+alpha=list("Aab_Z9, \t\n.é  x-:Ä")
+P=Proto(); bad=0
+for _ in range(1000):
+    s="".join(random.choice(alpha) for _ in range(random.randint(0,12)))
+    e=random.randint(0,len(s))
+    if bool(orig.search(s,0,e))!=bool(P.search(s,0,e)): bad+=1; print(repr(s),e)
+print("fuzz mismatches (1000 cases)",bad)
+cps=[c for c in range(0x30000) if chr(c).isspace() or chr(c).isalnum()][:0]
+sample=[0x09,0x0b,0x1c,0x1f,0x85,0xa0,0x1680,0x2003,0x2028,0x3000,0x200b,0xfeff,0xb2,0xbd,0x660,0x5d0,0x4e00,0x2160,0x24b6,0x1d7ce,0x41,0x7a,0x5f,0xc4,0xdf,0x130,0x212a]
+bad=0
+for c in sample:
+    ch_=chr(c)
+    for s in ("A"+ch_+",", "A,"+ch_, "A"+ch_+"B,", ch_+"A,", "x"+ch_+"A , "):
+        if bool(orig.search(s,0,len(s)))!=bool(P.search(s,0,len(s))): bad+=1; print(hex(c),repr(s))
+print("codepoint mismatches",bad)

@@ -1,0 +1,30 @@
+import sys, hashlib, tempfile, pathlib, collections, types
+sys.path.insert(0,'/home/user/credit-os2/tests'); sys.path.insert(0,'/home/user/credit-os2/src')
+from test_cpos_launch import answer as cpos_answer, good_task
+from deploy_workflow.handoff_delivery import DeliveryRequest, HandoffInput, ModelDelivery, ModelPeriod
+from deploy_workflow import markdown_delivery as md, model_handoff_delivery as mhd
+tmp=pathlib.Path(tempfile.mkdtemp(prefix='ofm-'))
+prepared,_,context=good_task(tmp,"CP-2")
+handoffs={}
+mods=["CP-1","CP-2"]
+for m in mods:
+    ctx=dict(context, module_id=m)
+    raw=cpos_answer(ctx,list(prepared.plan.layout.routes))
+    (tmp/f"{m}.md").write_text(raw)
+    handoffs[m]=HandoffInput(path=f"{m}.md", sha256=hashlib.sha256(raw.encode()).hexdigest())
+routes=tuple(r for r in prepared.layout.routes if r.module_id in mods)
+blocks=tuple(dict.fromkeys(r.block_id for r in routes))
+own=prepared.layout.model_copy(update={"blocks":blocks,"routes":routes,"front":()})
+model=ModelDelivery(periods={"p":ModelPeriod(start_date=__import__("datetime").date(2024,1,1),end_date=__import__("datetime").date(2024,12,31),balance_column=None)},anchors={},rows={})
+req=DeliveryRequest(run=prepared.plan.run,handoffs=handoffs,layout=own,model=model)
+reads=collections.Counter(); orig=pathlib.Path.read_bytes
+def rb(self): reads[self.name]+=1; return orig(self)
+pathlib.Path.read_bytes=rb
+class Stop(Exception): pass
+def fake(run,inputs,raw_inputs,*a,**k):
+    reads['__sent']=sum(len(v) for v in raw_inputs.values()); raise Stop
+mhd.build_model=fake
+try: md.markdown_files(req,tmp)
+except Stop: pass
+except Exception as e: print('ERR',repr(e)[:300])
+print(dict(reads))

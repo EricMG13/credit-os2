@@ -1,0 +1,25 @@
+import sys, re, types, hashlib, pathlib
+exec(open('/tmp/scratch/of-mem/model_reads.py').read().split("reads=collections.Counter()")[0])
+import collections
+src=pathlib.Path('/home/user/credit-os2/src/deploy_workflow/markdown_delivery.py').read_text()
+old="{k: (base / v.path).read_bytes() for k, v in inputs.items()},"
+new="{k: next((files[m + '.md'] for m, h in request.handoffs.items() if h is v), None) or (base / v.path).read_bytes() for k, v in inputs.items()},"
+assert src.count(old)==1
+def run(source, label):
+    import importlib.util
+    name='deploy_workflow.md_'+label.strip(); p=pathlib.Path('/tmp/scratch/of-mem/'+name+'.py'); p.write_text(source)
+    spec=importlib.util.spec_from_file_location(name,p); mod=importlib.util.module_from_spec(spec); sys.modules[name]=mod; spec.loader.exec_module(mod)
+    reads=collections.Counter(); orig=pathlib.Path.read_bytes
+    def rb(self): reads[self.name]+=1; return orig(self)
+    pathlib.Path.read_bytes=rb
+    got={}
+    class Stop(Exception): pass
+    def fake(run,inputs,raw_inputs,*a,**k): got.update(raw_inputs); raise Stop
+    mhd.build_model=fake
+    try: mod.markdown_files(req,tmp)
+    except Stop: pass
+    finally: pathlib.Path.read_bytes=orig
+    h=hashlib.sha256(repr(sorted(got.items())).encode()).hexdigest()[:16]
+    print(label,dict(reads),h)
+for i in range(2):
+    run(src,'before'); run(src.replace(old,new),'after ')

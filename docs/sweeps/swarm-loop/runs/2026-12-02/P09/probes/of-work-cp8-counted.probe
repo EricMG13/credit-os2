@@ -1,0 +1,43 @@
+import sys,time,statistics as st,hashlib,re
+import deploy_workflow.changes_check as cc
+pack={"schema":"cpos-changes/3","measures":[],"measure_series":[],"modules":[],"limitations":{"earlier":[],"current":[]}}
+def text(n):
+    line="1 "*n
+    return "\n".join(["### What changed: the issuer","","| Measure or fact | Earlier | Current | Cause | Effect on the credit view |","|---|---|---|---|---|","","### What changed: the analysis","","| Module | Status | Cause | Why |","|---|---|---|---|","","### Limitations ledger","","| Earlier ref | Current ref | Limitation | Status | What closed it |","|---|---|---|---|---|","",line,"","## Calculations"])
+cnt=[0]
+orig_counted=cc._counted
+def proto_counted(t,f):
+    if cc._COUNT_AFTER.match(t,f.end): return True
+    j=f.start
+    while j>0 and t[j-1].isspace(): j-=1
+    cnt[0]+=f.start-max(0,j-8)
+    return j<f.start and bool(_REF.search(t,max(0,j-8),j))
+_REF=re.compile(rf"\b(?:{'|'.join(cc._REFERENCES)})$",re.IGNORECASE)
+class W:
+    pass
+def before_count():
+    # chars scanned by the original prefix search
+    def c(t,f):
+        cnt[0]+=f.start; return orig_counted(t,f)
+    return c
+def run(n): return cc.cp8_issues(text(n),pack)
+def timed(n):
+    run(n); ts=[]
+    for _ in range(5):
+        t0=time.perf_counter(); run(n); ts.append(time.perf_counter()-t0)
+    q=st.quantiles(ts,n=4); return st.median(ts),q[2]-q[0]
+for n in (250,500,1000):
+    cc._counted=before_count(); cnt[0]=0; ref=run(n); b=cnt[0]
+    cc._counted=orig_counted; bm=timed(n)
+    cc._counted=proto_counted; cnt[0]=0; r=run(n); a=cnt[0]; am=timed(n); cc._counted=orig_counted
+    h=lambda x:hashlib.sha256(repr(x).encode()).hexdigest()[:12]
+    print(n,"chars before",b,"after",a,"| before median %.4f iqr %.5f | after %.4f iqr %.5f"%(*bm,*am),"equal",r==ref,h(ref),h(r),len(ref))
+# equivalence fuzz (<=1000 cases) of _counted incl. reference words
+import random; random.seed(2)
+words=["page","Note","SECTION","table","row","item","step","Appendix","x","1","2","  ","\t","ſection","pages"," "," "]
+bad=0
+for _ in range(1000):
+    t="".join(random.choice(words) for _ in range(random.randint(1,8)))+" 12 "+random.choice(["pages","","x"])
+    for f in cc._figures(t,header=False):
+        if orig_counted(t,f)!=proto_counted(t,f): bad+=1; print(repr(t),f)
+print("fuzz mismatches",bad)
