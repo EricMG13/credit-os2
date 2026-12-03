@@ -208,3 +208,50 @@ None from this kind. The rejected candidates are in `rounds.md`:
 Plain summary: optimization looked for time, memory and repeated work in the CP-0 to CP-6 engine modules. One real gain was found and fixed: the phrase screens checked every character for invisibility one at a time. They now remember the answer for each distinct character, which makes the CP-4 threshold check about 46% faster and the screen 77% faster with identical output. Tests in this section are slow because of shared fixtures and modules this section does not own, and one of those repeats work is sent to its owners.
 
 Not verified (optimization): confidence-review, rewrite-tournament, `/sweep` and the pre-merge review were not run by this controller; the GitHub reuse search was skipped (a change inside existing code); no timing on real issuer text or another machine.
+
+## Final tree (`0274ab2ef` product, records to `d92ac7615`)
+
+These checks ran once, on the tree all three kinds left. Its product files are identical to `0274ab2ef`.
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| section batch 1 | 0 | 608 passed, 8 deselected |
+| section batch 2 (`tests/test_cpos_launch.py`) | 0 | 1140 passed, 1 skipped |
+| `uv run python tools/quality_gate.py --checks code --base 930f567` | 0 | 0 findings in 25 changed files |
+| `uv run python tools/quality_gate.py --checks imports` | 0 | 0 findings |
+| `uv run python tools/quality_gate.py --checks security` | 0 | 0 findings |
+| `uv run pytest tests/test_repo_rules.py` | 0 | 33 passed |
+| fast suite shard 0 of 6 | 0 | 2647 passed, 1 skipped |
+| fast suite shard 1 of 6 | 1 | 2726 passed, 4 skipped, 1 failed |
+| fast suite shard 2 of 6 | 1 | 2752 passed, 3 skipped, 1 failed |
+| fast suite shard 3 of 6 | 0 | 2654 passed, 2 skipped |
+| fast suite shard 4 of 6 | 1 | 2666 passed, 4 skipped, 1 failed |
+| fast suite shard 5 of 6 | 1 | 2801 passed, 1 failed |
+| `bash tools/gitleaks_tracked.sh` | not run | the gitleaks binary is not installed in this container |
+| `git diff 930f567...HEAD -- docs/reuse .importlinter tests/known-failures.txt pyproject.toml uv.lock web/package-lock.json` | 0 | empty (0 lines) |
+
+The fast suite ran as `PYTEST_SHARD_INDEX=0..5 PYTEST_SHARD_TOTAL=6 uv run pytest -q -p no:cacheprovider -m "not live and not browser and not slow" tests proof/test_launcher.py`, deselecting the 2 ids in `tests/known-failures.txt`.
+
+The 4 failures are not in `tests/known-failures.txt`. All 4 also fail at base `930f567`, which I ran in a worktree: 4 failed, with the same errors. Both causes are the container:
+- `tests/test_http_base.py::test_ipv6_uncompressed_bind_accepts_canonical_host_header` and `::test_ipv6_server_serves_requests_and_keeps_class_address_family_af_inet` fail with `OSError: [Errno 97] Address family not supported by protocol`, because the container has no IPv6.
+- `tests/test_update_library.py::test_update_library_preserves_prior_refusal_when_staging_cleanup_fails` and `::test_remove_folder_handles_symlinks_files_and_propagates_errors` fail with "DID NOT RAISE OSError" and a missing "Could not remove staging" log. The suite runs as root, so the permission failures they set up never happen.
+
+Neither file imports `deploy_vii`, so this branch did not cause them. They are environment failures, not new defects. The weekly CI run is the place to confirm them.
+
+Changed files since base: the 5 owned modules (`business_context.py`, `cp2_synthesis.py`, `cp3_relative_value.py`, `cp4_legal.py`, `cp6_committee.py`) and 20 new `tests/test_sweep_v4_*.py` files. Nothing outside OWNED was edited. No existing assertion, answer key, probe, CSV or `tests/known-failures.txt` was changed.
+
+## Summary of the three kinds
+
+| Kind | Stop state | Valid | New | Fixed | Decision | Cross-section | Size (changed lines) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| quality | Blocked (round cap) | 22 | 22 | 9 | 6 | 3 | 1,033 (per-commit sum, under the 1,200 ruling) |
+| refactoring | Blocked (round cap) | 26 | 26 | 5 | 6 | 3 | 830 (kind diff) |
+| optimization | Blocked (round cap) | 2 | 2 | 1 | 0 | 1 | 73 (kind diff) |
+
+Owner decisions waiting:
+- quality: V4-Q-03, 04, 08, 13, 16, 20, 21 (deferred);
+- refactoring: V4-R-06, 09, 10, 20, 22, 27.
+
+Cross-section rows for other sections: V4-Q-06, 07, 14, V4-R-14, 15, 16, V4-O-02.
+
+Not verified: confidence-review, rewrite-tournament, `/sweep refactoring discover changed-update`, the pre-merge review (`mx-architect`) and `/code-review`, all left to the PR stage. gitleaks, because its binary is absent. The 4 fast-suite environment failures, which were checked only by matching them against base in this container. The GitHub reuse search, which was skipped for bug fixes and changes inside existing code. Any live or paid model run, and any browser check, because no analyst page changed. Whether the stricter screens change model retry rates.
