@@ -1422,9 +1422,10 @@ def wrapped_lines(text: str, limit: float) -> int:
 def test_rd39_header_and_level_text_stands_on_enough_standard_rows_to_hold_its_lines(headed):
     """RD39 (V-b review M1), RD26: every Snapshot string cell below the KPI strip that is not a
     formula and not shrunk to fit stands on merged rows whose summed height holds its estimated
-    lines: `LINE_POINTS` x lines + 3 points (one line fits the one standard row), a line holding the merge's width in grid columns x
-    `CHARS_PER_UNIT` characters. Today grid headers, part headers and the scorecard level row are
-    one 15-point row whatever their text needs (full H25, AH25, AO25, AJ41)."""
+    lines: `LINE_POINTS` x lines + 3 points (one line fits the one standard row), a line holding
+    the merge's width in grid columns x `CHARS_PER_UNIT` characters. Today grid headers, part
+    headers and the scorecard level row are one 15-point row whatever their text needs (full H25,
+    AH25, AO25, AJ41)."""
     ws = headed.book["Snapshot"]
     strip = max(ws[r["Cell"]].row for r in headed.pick(block="Key figures"))
     default = ws.sheet_format.defaultRowHeight or 15
