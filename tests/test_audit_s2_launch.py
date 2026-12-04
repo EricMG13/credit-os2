@@ -4,6 +4,7 @@ import logging
 
 import pytest
 
+from deploy_workflow import http_base
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.owners.cpos_launch import main
@@ -41,7 +42,7 @@ def test_second_read_success_logs_no_invented_exception_class(tmp_path, monkeypa
     (layout.state / "x.json").write_text("{not json")
     monkeypatch.setattr(runs, "_load", lambda path: object())  # the re-read succeeds
     monkeypatch.setattr(runs, "load_readable", lambda _l: ([], {"x.json"}))
-    with caplog.at_level(logging.ERROR), pytest.raises(Exception):  # noqa: B017
+    with caplog.at_level(logging.ERROR), pytest.raises(http_base.Reply):
         reply(layout, "x")
     text = " ".join(r.getMessage() for r in caplog.records)
     assert "ValueError" not in text

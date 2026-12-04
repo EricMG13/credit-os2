@@ -12,7 +12,7 @@ from react_frontend.run_activity import listing, reply
 
 _CAPPED = (
     "The run reached its spending cap and stopped before the report. "
-    "To try again, choose Use this run’s inputs on the run's page."
+    "To try again, choose Use this run's inputs on the run's page."
 )
 _REJECTED = "The run was not started because its approval was not in place."
 _UNREADABLE = "this run's record cannot be read; ask whoever runs the service to check its log"
@@ -63,3 +63,18 @@ def test_a_run_whose_own_record_cannot_be_read_answers_500_in_words_and_logs_the
     assert "broken" in caplog.text
     assert "JSONDecodeError" in caplog.text
     assert str(tmp_path) not in caught.value.body["error"]
+
+
+def test_reason_sentences_use_one_apostrophe_form():
+    from react_frontend import run_activity
+
+    texts = [v for k, v in vars(run_activity).items() if k.startswith("_") and isinstance(v, str)]
+    texts += [
+        t
+        for v in vars(run_activity).values()
+        if isinstance(v, dict)
+        for t in v.values()
+        if isinstance(t, str)
+    ]
+    assert any("run's" in t for t in texts)
+    assert not [t for t in texts if "’" in t]
