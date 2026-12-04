@@ -50,7 +50,7 @@ from deploy_workflow import credit_snapshot as snap
 from deploy_workflow import credit_snapshot_formulas as fx
 from deploy_workflow.cp2_scorecard import level_text
 from deploy_workflow.credit_os import cashflow as _cashflow
-from deploy_workflow.credit_os_catalogue import period_order
+from deploy_workflow.credit_os_catalogue import cp1_currency, period_order
 from deploy_workflow.method_scripts import _register_start, currency_of
 from deploy_workflow.owners.cp2g import DRIVER_LABEL, DRIVER_UNIT
 from deploy_workflow.owners.cpos_periods import period_of
@@ -874,71 +874,116 @@ def _debt_captions(snapshot: snap.Snapshot) -> dict[tuple[str, str], str]:
     if raw is None:
         return {}
     doc = snap._doc("CP-1", raw)
+    rows = _debt_rows(doc)
+    if rows is None:
+        return {}
     declared = fx.debt_heading_unit(doc)
     units: dict[tuple[str, str], str] = {}
     if declared is not None and doc.sha256 == snapshot.handoff_sha256.get("CP-1"):
-        units = {(fx.CAPITAL, column): declared for column in ("Principal", "Drawn")}
+        cells = [
+            c
+            for b in snapshot.blocks
+            if (b.sheet, b.name) == (SNAPSHOT, fx.CAPITAL)
+            for c in b.cells
+        ]
+        # Capital structure holds one balance date: its columns are never headed by period.
+        found = _debt_column_units(cells, replace(rows, periods=None), declared)
+        units = {(fx.CAPITAL, c): found[c] for c in ("Principal", "Drawn") if c in found}
     block = _model_handoff_blocks(snapshot).get((MODEL, DEBT_FACILITIES))
     if block is not None:
-        units.update(_model_debt_units(doc, block.cells, declared))
+        found = _debt_column_units(block.cells, rows, declared)
+        units.update({(DEBT_FACILITIES, column): unit for column, unit in found.items()})
     return {key: f"{key[1]} ({unit})" for key, unit in units.items()}
 
 
-def _model_debt_units(
-    doc: snap._Doc, cells: Sequence[snap.SnapshotCell], declared: str | None
-) -> dict[tuple[str, str], str]:
-    """The unit of each Model Debt instruments money column. A dated table's columns take each
-    row's own period unit; a column gets a unit only when all its figures share it."""
-    dated = _dated_debt_row_units(doc, declared)
-    found: dict[str, set[str | None]] = {}
-    for cell in cells:
-        if cell.kind != snap.COPIED:
-            continue
-        if dated is None:
-            money, unit = _clean_label(cell.column) in _DEBT_MONEY, declared
-        else:
-            period, _, term = cell.column.partition(" / ")
-            money = (cell.line, period) in dated and (not term or _clean_label(term) in _DEBT_MONEY)
-            unit = dated.get((cell.line, period))
-        if money:
-            found.setdefault(cell.column, set()).add(None if _NOT_MONEY.match(cell.text) else unit)
-    return {
-        (DEBT_FACILITIES, column): unit
-        for column, units in found.items()
-        if len(units) == 1 and (unit := next(iter(units))) is not None
-    }
+@dataclass(frozen=True)
+class _DebtRows:
+    """What T4.18 and its handoff write about the currency and unit of each debt row."""
+
+    currency: dict[int | None, str]  # the `Currency` cell by T4.18 line
+    periods: dict[tuple[int | None, str], str | None] | None  # T4.14 unit by (line, period label)
+    reporting: str  # the statements' currency code, empty when CP-1 states no single one
+    noted: bool  # T4.18 carries prose of its own
 
 
-def _dated_debt_row_units(
-    doc: snap._Doc, declared: str | None
-) -> dict[tuple[int | None, str], str | None] | None:
-    """The unit of each dated T4.18 row by (line, period label); None for an undated table."""
+def _debt_rows(doc: snap._Doc) -> _DebtRows | None:
+    """`periods` is None for an undated table; None altogether when T4.18 cannot be read."""
     try:
         table = doc.register("T4.18")
     except (snap._Absent, ValueError):
         return None
     indexes = {_clean_label(header): index for index, header in enumerate(table.headers)}
-    if "periodid" not in indexes:
-        return None
-    periods = _period_register(doc)
-    found: dict[tuple[int | None, str], str | None] = {}
-    for row in table.rows:
-        period = periods.get(_period_field(row, indexes, "periodid"))
-        if period is not None:
-            currency = _period_field(row, indexes, "currency")
-            found[row.line, period.label] = _period_debt_unit(declared, period.unit, currency)
-    return found
+    periods: dict[tuple[int | None, str], str | None] | None = None
+    if "periodid" in indexes:
+        registered = _period_register(doc)
+        periods = {
+            (row.line, period.label): period.unit
+            for row in table.rows
+            if (period := registered.get(_period_field(row, indexes, "periodid"))) is not None
+        }
+    return _DebtRows(
+        {row.line: _period_field(row, indexes, "currency") for row in table.rows},
+        periods,
+        cp1_currency("\n".join(doc.lines)),
+        fx.debt_noted(doc),
+    )
 
 
-def _period_debt_unit(declared: str | None, registered: str | None, currency: str) -> str | None:
+def _debt_column_units(
+    cells: Sequence[snap.SnapshotCell], rows: _DebtRows, declared: str | None
+) -> dict[str, str]:
+    """The unit of each debt money column among `cells`: a column gets one only when every figure
+    in it is written in that unit. A dated table's columns take each row's own period."""
+    found: dict[str, set[str | None]] = {}
+    for cell in cells:
+        if cell.kind != snap.COPIED:
+            continue
+        if rows.periods is None:
+            term = _clean_label(cell.column)
+            money, unit = term in _DEBT_MONEY, declared
+        else:
+            period, _, rest = cell.column.partition(" / ")
+            term, key = _clean_label(rest), (cell.line, period)
+            money = key in rows.periods and (not term or term in _DEBT_MONEY)
+            unit = _period_debt_unit(declared, rows.periods.get(key), rows.noted)
+        if not money:
+            continue
+        if unit is not None and (
+            _NOT_MONEY.match(cell.text)
+            or not _in_row_currency(unit, rows, cell.line, term, declared is not None)
+        ):
+            unit = None
+        found.setdefault(cell.column, set()).add(unit)
+    return {
+        column: unit
+        for column, units in found.items()
+        if len(units) == 1 and (unit := next(iter(units))) is not None
+    }
+
+
+def _period_debt_unit(declared: str | None, registered: str | None, noted: bool) -> str | None:
     """The T4.18 declaration, else the T4.14 period's currency and unit. None when the two write
-    different money units, or the period's unit is in another currency than the debt row."""
+    different money units, or T4.18 writes prose that declares none the parser reads."""
     period = snap._money_unit_parts(registered) if registered else None
-    if period is None:
-        return declared
     if declared is not None:
-        return declared if snap._money_unit_parts(declared) == period else None
-    return registered if not currency or currency_of(currency) == period[0] else None
+        return declared if period is None or snap._money_unit_parts(declared) == period else None
+    return None if noted or period is None else registered
+
+
+def _in_row_currency(
+    unit: str, rows: _DebtRows, line: int | None, term: str, declared: bool
+) -> bool:
+    """Whether the figure of T4.18 row `line` in column `term` is in `unit`'s currency. The
+    reporting-currency amount is in the statements' currency; any other amount is in its row's own,
+    which a declaration (`declared`) covers when the row names none, and a period unit does not."""
+    parts = snap._money_unit_parts(unit)
+    if parts is None:
+        return False
+    if term == "reportingcurrencyamount":
+        return rows.reporting == parts[0]
+    cell = rows.currency.get(line, "")
+    own = {code for word in re.split(r"[\s,;/&+|()-]+", cell) if (code := currency_of(word))}
+    return own == {parts[0]} or (declared and not own)
 
 
 def _debt_caption(page: _Page, block: str, column: str) -> str:

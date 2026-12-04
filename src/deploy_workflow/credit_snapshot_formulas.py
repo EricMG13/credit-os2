@@ -126,16 +126,17 @@ _MARK = re.compile("⟦([0-9]+)⟧")
 _END = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _A1 = re.compile(r"([A-Z]+)([0-9]+)")
 NO_DEBT_UNIT = "Net debt reporting unit unavailable"
-_UNIT_TALK = re.compile(
-    r"(?i:million|billion|thousand|hundred|\bunits?\b|\bbn\b|\bmm?\b|\bk\b|currenc|dollar"
-    r"|sterling|pound|euro|scale|except|unless|other than|per ?cent)|[$€£%]|\b[A-Z]{3}\b"
-)
 _DEBT_UNIT_SOURCE = re.compile(r"[\w.-]+\.\w+, pages? \d+(?:[–-]\d+)?|calculation C\d+")
 _DEBT_RECONCILIATION_NOTE = (
     "Individual term-tranche carrying values are not allocated; their combined carrying value "
     "is disclosed. The aggregate financing adjustment reconciles principal-equivalent instrument "
     "balances to total carrying-value debt without treating either net proceeds or commitments "
     "as debt."
+)
+_DEBT_FIXED_RATE_NOTE = (
+    "Fixed-rate notes have no scheduled principal payments before maturity; their annual "
+    "amortisation is therefore zero. The term facility is shown at aggregate carrying value "
+    "because tranche-level carrying values are not stated."
 )
 
 
@@ -448,11 +449,13 @@ def principal_unit(doc: snap._Doc) -> str | None:
 
 def debt_heading_unit(doc: snap._Doc) -> str | None:
     """The unit the T4.18 money headings carry: `principal_unit`, or the `All monetary entries in
-    this table are` wording when no later sentence speaks of a unit or an exception. The wider
-    wording heads columns only; % EV still reads `principal_unit`."""
+    this table are` wording when nothing follows it but a retained note known to change no unit
+    (any other sentence might). The wider wording heads columns only; % EV still reads
+    `principal_unit`."""
     strict = principal_unit(doc)
     found = _debt_declaration(doc)
-    if strict is not None or found is None or _UNIT_TALK.search(found[1]):
+    kept = {"", _DEBT_RECONCILIATION_NOTE, _DEBT_FIXED_RATE_NOTE}
+    if strict is not None or found is None or found[1] not in kept:
         return strict
     return _money_unit(r"All monetary entries in this table are (.+)", found[0])
 
@@ -462,9 +465,29 @@ def _money_unit(pattern: str, sentence: str) -> str | None:
     return match[1] if match and snap._money_unit_parts(match[1]) else None
 
 
+def debt_noted(doc: snap._Doc) -> bool:
+    """Whether T4.18 writes any prose besides its table and citation lines, read or not. True also
+    when that cannot be told."""
+    found = _debt_notes(doc, leads=True)
+    return found is None or bool(found[1])
+
+
 def _debt_declaration(doc: snap._Doc) -> tuple[str, str] | None:
-    """The first sentence and the rest of T4.18's one prose line above its table (citation lines
-    aside); None when the register or such a line is not there."""
+    """The first sentence and the rest of T4.18's one prose line above its table (`Lead:` and
+    citation lines aside); None when the register or such a line is not there."""
+    found = _debt_notes(doc, leads=False)
+    if found is None:
+        return None
+    start, notes = found
+    if len(notes) != 1 or notes[0][0] >= start:
+        return None
+    sentence, _, rest = notes[0][1].partition(".")
+    return sentence, rest.strip()
+
+
+def _debt_notes(doc: snap._Doc, *, leads: bool) -> tuple[int, list[tuple[int, str]]] | None:
+    """Where T4.18's table starts, and the section's (line, text) prose outside it other than
+    citation lines, with or without its `Lead:` lines; None when the register cannot be read."""
     try:
         table = doc.register("T4.18")
         section = doc.prose(table.section)
@@ -475,7 +498,7 @@ def _debt_declaration(doc: snap._Doc) -> tuple[str, str] | None:
     # The validated table has a header and separator immediately before its first data row.
     start, end = table.rows[0].line - 2, table.rows[-1].line
     notes = []
-    for number, text in without_lead_lines(section):
+    for number, text in section if leads else without_lead_lines(section):
         line = text.strip()
         if not line or start <= number <= end:
             continue
@@ -485,10 +508,7 @@ def _debt_declaration(doc: snap._Doc) -> tuple[str, str] | None:
         ):
             continue
         notes.append((number, line))
-    if len(notes) != 1 or notes[0][0] >= start:
-        return None
-    sentence, _, rest = notes[0][1].partition(".")
-    return sentence, rest.strip()
+    return start, notes
 
 
 @dataclass

@@ -9,6 +9,7 @@ cells. Expected values are read by hand from the handoff lines.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
@@ -83,17 +84,86 @@ def noted(note):
     return edit
 
 
-def test_every_model_debt_money_heading_carries_the_declared_unit(tmp_path):
-    book, rows = full_case(tmp_path, noted("All money columns below are GBP thousands."))
-    assert headings(book, rows, MODEL_DEBT, (*MONEY, *OTHER)) == {
-        **{column: f"{column} (GBP thousands)" for column in MONEY},
-        **{column: column for column in OTHER},
+def one_currency(note, currency):
+    """The note in place, and all five invented T4.18 instruments stating `currency`."""
+
+    def edit(text):
+        text = noted(note)(text)
+        rows = r"(\| (?:Senior secured|Senior unsecured|Secured) \| )(?:USD|EUR|GBP)( \|)"
+        text, changed = re.subn(rows, rf"\g<1>{currency}\g<2>", text)
+        assert changed == 5
+        return text
+
+    return edit
+
+
+def debt_headings(book, rows):
+    return (
+        headings(book, rows, MODEL_DEBT, (*MONEY, *OTHER)),
+        headings(book, rows, SNAPSHOT_DEBT, ("Principal", "Drawn")),
+    )
+
+
+def headed(columns, unit):
+    return {c: f"{c} ({unit})" if unit and c in MONEY else c for c in columns}
+
+
+def test_every_debt_money_heading_carries_the_declared_unit_of_one_currency_rows(tmp_path):
+    book, rows = full_case(
+        tmp_path, one_currency("All money columns below are GBP thousands.", "GBP")
+    )
+    model, capital = debt_headings(book, rows)
+    assert model == headed((*MONEY, *OTHER), "GBP thousands")
+    assert capital == headed(("Principal", "Drawn"), "GBP thousands")
+
+
+@pytest.mark.parametrize(
+    "note",
+    ["All money columns below are GBP thousands.", "All monetary entries in this table are GBP m."],
+)
+def test_a_column_holding_another_currency_row_names_no_unit(tmp_path, note):
+    # Term Loan B is USD and the 2032 notes EUR; only the reporting-currency column, in the GBP
+    # statements' currency, is still GBP.
+    book, rows = full_case(tmp_path, noted(note))
+    unit = note.removesuffix(".").partition(" are ")[2]
+    model, capital = debt_headings(book, rows)
+    assert model == {
+        **headed((*MONEY, *OTHER), None),
+        "Reporting Currency Amount": f"Reporting Currency Amount ({unit})",
+    }
+    assert capital == headed(("Principal", "Drawn"), None)
+
+
+def test_the_reporting_currency_amount_is_not_headed_with_another_currency(tmp_path):
+    # every instrument is USD, the statements are GBP
+    book, rows = full_case(
+        tmp_path, one_currency("All money columns below are USD millions.", "USD")
+    )
+    model, capital = debt_headings(book, rows)
+    assert model == {
+        **headed((*MONEY, *OTHER), "USD millions"),
+        "Reporting Currency Amount": "Reporting Currency Amount",
+    }
+    assert capital == headed(("Principal", "Drawn"), "USD millions")
+
+
+@pytest.mark.parametrize("currency", ["EUR", "USD / EUR"])
+def test_one_other_currency_row_in_the_retained_table_removes_the_heading_unit(currency):
+    raw = (LIVE / "distressed-CP-1-draft1.md").read_text(encoding="utf-8")
+    row = "| Secured | Senior, equal payment rank with senior debt | USD |"
+    line = next(x for x in raw.split("\n") if x.startswith("| 2033 secured notes |"))
+    assert row in line
+    book, rows = direct(raw.replace(line, line.replace(row, row.replace("USD", currency))).encode())
+    model = ("Carrying Value", "Principal", "Drawn", "Commitment", "Annual Amortisation")
+    assert headings(book, rows, MODEL_DEBT, model) == {c: c for c in model}
+    assert headings(book, rows, SNAPSHOT_DEBT, ("Principal", "Drawn")) == {
+        c: c for c in ("Principal", "Drawn")
     }
 
 
 def test_a_money_column_that_writes_a_percentage_is_not_headed_with_money(tmp_path):
     def edit(text):
-        text = noted("All money columns below are GBP thousands.")(text)
+        text = one_currency("All money columns below are GBP thousands.", "GBP")(text)
         assert "| 2031-03-31 | 6.0 |" in text
         return text.replace("| 2031-03-31 | 6.0 |", "| 2031-03-31 | 1.0% |")
 
@@ -106,7 +176,7 @@ def test_a_money_column_that_writes_a_percentage_is_not_headed_with_money(tmp_pa
 
 def test_a_stated_gap_that_mentions_a_percentage_does_not_remove_the_money_unit(tmp_path):
     def edit(text):
-        text = noted("All money columns below are GBP thousands.")(text)
+        text = one_currency("All money columns below are GBP thousands.", "GBP")(text)
         gap = "| 2029-06-30 | Not supplied: none stated |"
         assert gap in text
         return text.replace(gap, "| 2029-06-30 | Not supplied: 1% step not stated |")
@@ -146,10 +216,17 @@ def test_the_retained_monetary_entries_declaration_heads_both_views(tmp_path):
         "Commitments are in EUR thousands.",
         "Commitment is an exception.",
         "Undrawn lines are shown in millions.",
+        "The Japanese term loan is shown in yen.",
+        "The Swiss bond is stated in Swiss francs.",
+        "Commitments are stated in mn.",
+        "Commitment for the ABL is in '000.",
+        "Annual amortisation is given in basis points of original principal.",
+        "Drawn amounts are at their original issue denomination.",
     ],
 )
 def test_a_declaration_followed_by_a_further_unit_statement_heads_nothing(tmp_path, later):
-    book, rows = full_case(tmp_path, noted(f"All monetary entries in this table are US$m. {later}"))
+    note = f"All monetary entries in this table are US$m. {later}"
+    book, rows = full_case(tmp_path, one_currency(note, "USD"))
     assert headings(book, rows, MODEL_DEBT, MONEY) == {column: column for column in MONEY}
 
 
@@ -204,12 +281,61 @@ def expected_dated(first, second):
         ({"unit": ""}, None, None),
         # the 2025 row states EUR against a USD period: no unit is attributed to that period
         ({"currency": "EUR"}, "USD millions", None),
+        # a declaration without a period unit still does not head a column holding a EUR row
+        (
+            {"unit": "", "note": "\nAll money columns below are USD bn.\n", "currency": "EUR"},
+            "USD bn",
+            None,
+        ),
+        # T4.18 notes the parser cannot read: the period register does not override them
+        ({"note": "\nAll money columns below are in USD thousands.\n"}, None, None),
+        ({"note": "\nAmounts in USD thousands.\n"}, None, None),
+        ({"note": "\nLead: Amounts are in USD thousands.\n"}, None, None),
+        # a row that states no currency gets no currency from its period
+        ({"currency": ""}, "USD millions", None),
         # the debt note and the period register write different scales: neither is chosen
         ({"note": "\nAll money columns below are USD thousands.\n"}, None, None),
     ],
 )
 def test_dated_debt_amounts_are_headed_with_the_written_unit_of_their_period(given, first, second):
     assert dated_headings(**given) == expected_dated(first, second)
+
+
+def test_a_dated_table_without_a_currency_column_gets_no_period_currency():
+    text = DATED.format(unit="millions", note="", currency="USD")
+    for old, new in (
+        (" currency | margin", " margin"),
+        (
+            "| --- | --- | --- | --- | --- | --- | --- |\n| fac_a",
+            "| --- | --- | --- | --- | --- | --- |\n| fac_a",
+        ),
+        ("| USD | 200 bps |", "| 200 bps |"),
+        ("| USD | 250 bps |", "| 250 bps |"),
+    ):
+        assert text.count(old) == 1
+        text = text.replace(old, new)
+    book, rows = direct(text.encode())
+    columns = ("FY2024", "FY2025", "FY2024 / commitment", "FY2025 / commitment")
+    assert headings(book, rows, MODEL_DEBT, columns) == {c: c for c in columns}
+
+
+def test_a_dated_table_period_start_and_end_columns_carry_no_money_unit():
+    text = DATED.format(unit="millions", note="", currency="USD")
+    for old, new in (
+        ("margin_or_coupon |", "margin_or_coupon | period_start | period_end |"),
+        (
+            "| --- | --- | --- | --- | --- | --- | --- |\n| fac_a",
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| fac_a",
+        ),
+        ("| 200 bps |", "| 200 bps | 2024-01-01 | 2024-12-31 |"),
+        ("| 250 bps |", "| 250 bps | 2025-01-01 | 2025-12-31 |"),
+    ):
+        assert text.count(old) == 1
+        text = text.replace(old, new)
+    book, rows = direct(text.encode())
+    columns = ("FY2024 / period start", "FY2024 / period end", "FY2025 / period end")
+    assert headings(book, rows, MODEL_DEBT, columns) == {c: c for c in columns}
+    assert headings(book, rows, MODEL_DEBT, ("FY2024",)) == {"FY2024": "FY2024 (USD millions)"}
 
 
 def with_retained_model(built, gathered, values):
