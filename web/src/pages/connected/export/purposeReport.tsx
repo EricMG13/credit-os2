@@ -1531,25 +1531,22 @@ function archivedPortfolio(
   const status = treatment?.status ?? "unavailable";
   const archiveCut = decided?.cut ?? 0;
   const stop = positionStop(view, run, safe, Boolean(hold));
-  const shown = stop ? null : position;
+  const shown = positionLeft(position, stop);
   const parts = { committee, run, safe, archive, archiveCut, position: shown, hold, status };
   return statingStop(portfolioPurpose(parts), stop);
 }
 
-/**
- * D166 (open with the owner): the one switch for whether the position module's passages and tables
- * print under the committee's hold when the position module itself carries no hold.
- */
-function printsPositionUnderCommitteeHold(): boolean {
-  return true;
-}
-
 const POSITION_NOT_SHOWN =
   "No portfolio passage or table of the security selection module is shown.";
+const PASSAGES_NOT_SHOWN = "No portfolio passage of the security selection module is shown.";
 
-type PositionStop = { restrictions: string[]; sentences: string[] };
+/** `whole` stops the position module's tables as well as its passages. */
+type PositionStop = { whole: boolean; restrictions: string[]; sentences: string[] };
 
-/** Why nothing the position module wrote is printed; undefined when it prints. */
+/**
+ * What of the position module is not printed, and why. Its own hold stops everything it wrote; the
+ * committee's hold alone stops its passages and leaves its held positions (D166).
+ */
 function positionStop(
   view: ReportView,
   run: PublishedRun,
@@ -1559,11 +1556,19 @@ function positionStop(
   const own = decisionTreatment(view, run, "CP-3", "instrument", safe);
   if (own?.held)
     return {
+      whole: true,
       restrictions: [`Instrument preference ${own.status}`],
       sentences: [own.reason, POSITION_NOT_SHOWN],
     };
-  if (!committeeHeld || printsPositionUnderCommitteeHold()) return undefined;
-  return { restrictions: [], sentences: [POSITION_NOT_SHOWN] };
+  if (!committeeHeld || !selectedOutput(view, "CP-3")) return undefined;
+  return { whole: false, restrictions: [], sentences: [PASSAGES_NOT_SHOWN] };
+}
+
+/** The archived position reading with what the stop leaves of it. */
+function positionLeft(position: ReturnType<typeof portfolioExposure>, stop?: PositionStop) {
+  if (!stop) return position;
+  if (stop.whole || !position) return null;
+  return { ...position, observed: undefined, conditions: [], stressCut: 0, withheld: 0 };
 }
 
 /** The report, and the Overview fed from it, saying that the position module is not shown. */
@@ -1611,7 +1616,7 @@ function heldPositions(position: OutputEntry, safe: SafeText) {
   return writtenExhibits(position, heading, "Reported held positions", qualified(safe));
 }
 
-/** The modules' portfolio passages and tables as written, under the committee's recorded hold. */
+/** The committee's passages and the held positions as written, under its recorded hold. */
 function writtenPortfolio(
   view: ReportView,
   run: PublishedRun,
@@ -1621,24 +1626,23 @@ function writtenPortfolio(
   const treatment = decisionTreatment(view, run, "CP-6", "committee", safe);
   const position = selectedOutput(view, "CP-3");
   if (treatment?.status !== "withheld" || !position || !run.asOf) return null;
-  const { passages: findings, withheld } = readPassages(position, PORTFOLIO_HEADINGS, safe);
+  // The position module's passage is not printed (D166); the run still has to hold a readable one.
+  const findings = sectionPassages(position, PORTFOLIO_HEADINGS, safe);
   if (!findings.length || !recordsHoldings(position, run.asOf)) return null;
   const title = "Portfolio decision and sizing";
   const label = "Portfolio action and size withheld";
   const { reason } = treatment;
   const stop = positionStop(view, run, safe, true);
-  const shown = stop ? [] : findings;
-  const holdings = stop ? [] : heldPositions(position, safe);
+  const holdings = stop?.whole ? [] : heldPositions(position, safe);
   const charts = portfolioFigure(committee, run, safe);
   const purpose: Purpose = {
     title,
-    decision: [...shown.map(({ body }) => body), reason],
-    withheld: stop ? 0 : withheld,
+    decision: [reason],
     restrictions: [label],
-    overview: { title, findings: shown, restriction: { label, reason } },
+    overview: { title, findings: [], restriction: { label, reason } },
     charts,
     gap: charts.length ? undefined : "No portfolio limits chart is shown in this report.",
-    missing: stop ? [] : missingTables([["held-positions", holdings]]),
+    missing: stop?.whole ? [] : missingTables([["held-positions", holdings]]),
     exhibits: holdings,
     // The committee's bottom line and key findings carry the held posture, so neither is printed.
     passages: [
