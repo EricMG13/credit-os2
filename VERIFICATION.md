@@ -4,6 +4,33 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-04 — Audit S6: the pinned portfolio template is read from its holdings sheet (#417, `fix/audit-s6-portfolio-template`, merged `9ce8865e1`)
+
+- Scope: E-ST-09. The 8-sheet template is read from `Holdings_Detail` (`pct_nav` as weight; as-of from Mandate, else a single Exposure_Summary date). Two portfolio workbooks read together are refused, not mixed (D244). The template sheet is read whole, so blank rows between positions are skipped. Cells right of the last header are not read (`docs/templates/README.md:21-22`). Non-template workbooks are unchanged.
+- Fidelity: a CLO portfolio replaced with the template shows "As of 2026-05-29 · 5 positions" (browser); stored values equal their cells.
+- Gates: four portfolio test files 322 passed; quality gate 0; review probes `beyond_header`, `edges`, `pm2_blank_rows_two_readers`, `width_edges`, `red_check` exit 0.
+- Reviews: `mx-precise` PASS; `mx-adversary` M1 (mixing) fixed, re-review PASS; finish step 2 no High or Medium; pre-merge `mx-architect` F1 (blank rows truncated) fixed; its re-review found R1 (cells right of the header became a position), fixed via an `mx-autonomous` plan and a fresh `mx-feature`, Opus re-review PASS; `/code-review` and `/security-review` no High or Medium (PR comment at `04221b435`).
+- Ledger: `S6.1: agent=mx-feature fix-rounds=3 gates-first-pass=y`.
+- Not verified: a workbook saved by Excel; the export path right of its header; par typed as text ("1e7") reads as missing; the fallback as-of ignores the date-order setting; `facility_id` not read as an identifier; header cells holding formulas with no cached value; full suite (weekly CI) and Windows CI.
+
+## 2026-12-04 — Audit S10: Credit Snapshot file name, scope limits and 15-digit numbers (#415, `fix/audit-s10-workbook-delivery`, merged `9a488e427`)
+
+- Scope: E-DL-02 download name `credit-snapshot-<issuer_id>-<as_of>.xlsx` (a late workflow-read failure is logged and falls back); E-DL-06 existing output folder exits 2 with one line; E-DL-03 scope limits under the reader rule; E-DL-04 computed cells written as numbers rounded to 15 significant digits, half-even (D144), Sources keeps exact text. Module-written figures are never rounded.
+- Fidelity: base vs candidate cell dump of the three fixture cases identical; on the stressed model 7 cells text to number, each equal to an independent `Decimal.quantize` oracle (`p2_dump.py`, `p2_compare.py` exit 0).
+- Gates: S10, fidelity and formulas 235 passed; workbook and snapshot 545 passed; `test_react_frontend -k "snapshot or deliverable or workbook"` 31 passed; quality gate 0. Mutation: 20 mutants, 16 killed, 2 equivalent, 2 justified (thousands-comma formats, none in any workbook row).
+- Reviews: `mx-precise` per task PASS; `mx-adversary` S10.3 FAIL, fixed, PASS; finish step 2 PASS; pre-merge `mx-architect` one Medium (a test patched `workflow_run` globally) fixed, Opus re-review PASS; `/code-review` and `/security-review` no High or Medium.
+- Ledger: `S10.1: agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `S10.2: agent=mx-feature fix-rounds=0 gates-first-pass=n`; `S10.3: agent=mx-feature fix-rounds=1 gates-first-pass=n`.
+- Not verified: the workbook opened in Excel (no LibreOffice; cells checked by hand evaluation); a rounded median can draw whole (`675`, stored value unchanged; owner list); main's 500 on an OSError reading `workflow.json` (owner list); a 16-digit whole number in a General cell may draw in scientific notation (stored value right); a live download header; a real retained run.
+
+## 2026-12-04 — Audit S8: compact period labels on Overview, Forecast span and Financial foundation (#413 merged `85f7d1fbf`, #414 merged `287156035`)
+
+- Scope: E-RP-08, display only, under the period exception in `docs/rulings/2026-11-30-redo-review.md`. Draw sites use compact periods (`FY2026` to `FY26`); the Forecast span compacts each end, with an en dash when both are forecast (`FY25E–FY28E`), else an arrow. Keys, comparisons, drawer notes and gap reasons keep the written period. #414 also tightens two test negatives (`/FY(20)?24/`).
+- Fidelity: Impeccable finish review PASS on Overview structure, Forecast span, Foundation tiles, drawer and Evidence at `203d707a9`; split check: both parts together equal that tree merged onto main. `proof:connected` 2/2 (Chrome, Edge) on #414's head `2945c8871`, run by the coordinator after the debt-label key moved to `FY26` (not in the PR bodies).
+- Gates: vitest `report` and `visuals` 422 files, 4780 tests; tsc, eslint, prettier, quality gate 0.
+- Reviews: `mx-precise` PASS on S8.1 and its fix rounds; finish step 2 PASS; pre-merge `mx-architect` PASS; `/code-review` one Medium (the joined span compacted to "LTM FY28E") fixed in round 3 via an `mx-autonomous` plan and a fresh `mx-feature`, Opus re-review PASS; `/security-review` not run (display only).
+- Ledger: `S8.1: agent=mx-feature fix-rounds=3 gates-first-pass=n`; `S8 Low1: agent=mx-scaffold fix-rounds=0 gates-first-pass=y`.
+- Not verified: restated and original columns of one year compact to the same label (owner list); the compacted "Forecast years" basis value has no unit test (browser only); a browser run on the split heads (Impeccable ran on `203d707a9`); full web suite (weekly CI).
+
 ## 2026-12-04 — Audit S16: Coverage report state reads Unverified as the Library does (#381, `fix/audit-s16-coverage-state`)
 
 - Scope: candidate `885838486` (head `88583848649`), stacked on #378 (S11) at `545aa193a`; open, not merged. Coverage "Report state" reads Unverified for a published run whose publication is not verified (D194, carrying owner D146); `run_state` in `react_frontend/coverage.py` follows the Library's order; the filter offers Delivered, Partial, Unverified, Test preview. The parity pin in `tests/test_screens_parity_round.py` is re-keyed from "Delivered" to "Unverified" for a not-verified record, as D194 requires. Merge order: after #377 (S1) and #378 (S11).
@@ -945,48 +972,3 @@ security` 0; quality gate `--base 261b58e6c` 0; gitleaks 0. Scoped review (`mx-f
 
 - S4 B405 fix: agent=S4's controller (implementer per S4's ledger) fix-rounds=0 gates-first-pass=y; review agent=mx-feature PASS.
 - Not verified: the helpers `portfolio_export` imports (`xlsx_content`, `csv_text`, `rv_quotes`) were not read for other `SyntaxError` sources; CI result until written.
-
-## 2026-12-02 — Design grill D-4: end-batch docs items needing no further landing (`68e2a7dc3`)
-
-Spec and `02` (identical where quoted; `compare_1_9.py` identical, 468 lines each): §1.5 Recommendation row
-names §1.9.5's set (D-1b); C-R17 in §1.7.7; C-R18 and C-D4-3 in §4 Financial foundation; §3.2 item 6 names
-CP-2G's FY-only columns (C-D4-1); the §4 Forward credit model header example reads `<base>A | FY25E | …`
-(C-D4-2). C-R14 and C-R15 were already recorded (D-2e, D-2f). `01` records D-4 and C-D4-1 to C-D4-4; `03` §11
-no longer lists D-1b. `test_repo_rules.py` 32 passed. C-R13's final values wait for L-S2a.
-
-- D-4/D-4b docs: agent=mx-architect fix-rounds=0 gates-first-pass=y model=opus/claude-opus-5-5 (Fable limited until 07:00) effort=xhigh/unverified cost=subscription.
-- Not verified: the batched docs review (end); "vs LTM" examples in §1.2, §1.7.1 and §4 are inert for CP-2G under C-D4-1 and left as written; Markdown rendering.
-
-## 2026-12-02 — Design grill D-3: rulings since D-2f recorded (docs only)
-
-`01`, `02`, `03` and the spec record every coordinator ruling made since D-2f and the owner's T8 round-4
-ruling: C-R13 to C-R19, C-S7-6 to C-S7-9, C-S3-1, the S1/S3/S4/S5/S6 session rulings, the landing checklist
-additions, and the rulings on D-3's own contradiction checks (C-D3-1 to C-D3-8, C-D3b-1 to C-D3b-4: Next
-event sortable by the owner's G-19; the ladder's first level one fixed row with basis word tags; an unreadable
-desk keeps last good data with §6.2's stale mark; additive §1.9 amendments under the owner's /goal, reported
-to the owner). §1.9.8 gains `DataTable`'s optional `rowCount` and `rowIndex(row)` (S5 Q12), identical in `02`
-and the spec (`compare_1_9.py`: identical, 468 lines each). `03` §4/§6: L-S4b1 without T8, L-S4b1-T8 held
-for the owner, L-S7b lands with S3-T15; §5 adds the later routings; §11 lists the owner's open T8 findings.
-`test_repo_rules.py` 32 passed. No session branch edits these four files.
-
-- D-3/D-3b/D-3c docs passes: agent=mx-architect fix-rounds=0 gates-first-pass=y model=opus/claude-opus-5-5 (Fable limited until 07:00, owner routing 2026-12-01) effort=xhigh/unverified cost=subscription.
-- Not verified: the batched docs review (`mx-feature`) runs with the end-batch docs pass; Markdown rendering.
-
-## 2026-12-02 — Design grill L-S1c (token pass on unowned files, rail home link, class coverage in CI)
-
-`design/base` `41ed2788a` → `a965e8c0f`. `design/s1-foundation` `87f362da0`, `77f9f9de3`, `ece067ed6`, `b3472cbde`,
-`f5c531195` (S1's files tree-equal to `f5c531195`). T9a: `text-action` used as text → pastel blue ink, ≤14 px
-grey → `text-small-strong`, white → theme tokens, in the files no session owns (ruled to L-S1c) and the
-`clean-sheet-{ops,report,signal}.css` small text; one moved expectation marked `// O-25`
-(`ForecastStatement.test.tsx`). T9b: rail logo is the home link "Credit OS home" (Q3); `base/button-group`
-draws no shadow or ring (G-18). T9c: class coverage runs on the built stylesheets in `test:scripts`, so CI
-fails on a class with no rule (T9a's first commit had used a missing class in 42 places, which vitest and CI
-passed). Gates on `a965e8c0f`: `npm --prefix web run gates` 0 (754 files, 11,549 tests); `proof:connected`
-0 (Chrome and Edge, this Mac); quality gate `--base 41ed2788a` 0 (no Python); Fallow 0; gitleaks 0. S1's
-render check: 5 failures per theme, all S2's Overview summary rows (fixed on S2's branch, lands with L-S2a/b).
-
-- S1-T9a token pass: agent=mx-scaffold fix-rounds=1 gates-first-pass=n model=sonnet/unverified effort=low/unverified wall=39m cost=subscription.
-- S1-T9b rail home link, button group: agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/unverified effort=medium/unverified wall=16m cost=subscription.
-- S1-T9c class coverage in CI: agent=mx-feature+mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/unverified effort=medium+low/unverified wall=9m cost=subscription.
-- Not verified: the security job (red on `design/base` since the #313 merge for `rv_book.py` B405; S4 fixes it in L-S4b1); render check by the coordinator; Impeccable (end of run).
-
