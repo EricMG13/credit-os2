@@ -557,6 +557,14 @@ def open_workbook(built, tmp_path):
     return Opened(built, path)
 
 
+HISTORY_CARD = "Historical performance"  # RD30: one merged cell, one passage per line
+
+
+def holds_line(cell, text: str) -> bool:
+    """RD30: the cell value is the passages joined by line breaks; `text` is one exact line."""
+    return isinstance(cell.value, str) and text in cell.value.split("\n")
+
+
 def holds(cell, text: str) -> bool:
     """The cell shows the handoff's text: as text, or, when it holds a number, as its digits (the
     number rule, then the stored number through the cell's own format)."""
@@ -1081,7 +1089,12 @@ def test_sources_rows_are_of_known_kinds_and_one_per_cell(built, tmp_path):
     opened = open_workbook(built, tmp_path)
     assert {r["Kind"] for r in opened.rows} <= {*SOURCE_KINDS, "context"}
     # RC34: several `context` rows may hang on one label cell; every other kind is one per cell
-    figures = [r for r in opened.on_sheets() if r["Kind"] != "context"]
+    # RD30, RD38d: the Historical performance card is one cell with one Sources row per passage
+    figures = [
+        r for r in opened.on_sheets() if r["Kind"] != "context" and r["Block"] != HISTORY_CARD
+    ]
+    card = [r for r in opened.on_sheets() if r["Block"] == HISTORY_CARD and r["Kind"] == "copied"]
+    assert len({(r["Sheet"], r["Cell"]) for r in card}) <= 1, card
     assert max(Counter((r["Sheet"], r["Cell"]) for r in figures).values()) == 1
     for row in opened.on_sheets():
         if row["Kind"] == "context":  # attached to the row's label cell
@@ -1349,20 +1362,28 @@ def test_every_copied_sources_row_is_the_handoff_text(built, tmp_path):
             assert text.split("\n")[0].split(": ")[0] == held[0], row
         else:
             assert text in held, row
-        assert holds(opened.cell(row["Sheet"], row["Cell"]), text), row
+        shown = opened.cell(row["Sheet"], row["Cell"])
+        assert (holds_line if row["Block"] == HISTORY_CARD else holds)(shown, text), row
         assert row["Handoff sha256"] == cs.sha256(raw_file.encode("utf-8")), row
         assert (row["Run"], row["As of"]) == (opened.built.case.run_id, opened.built.case.as_of)
 
 
 def test_every_expected_entry_is_written_with_its_kind_and_value(built, tmp_path):
     opened = open_workbook(built, tmp_path)
+    last_passage = -1
     for entry in opened.expected["entries"]:
         if gather_only(opened.expected, entry):
             continue  # gathered, kept on the Model or Sources, not drawn (CS-R10, CS-R15)
         if entry.get("model_only"):
             continue  # RD14: the Snapshot draws no cell for it; the Model's own key checks it
         cell, origin = opened.value_of(entry)
-        if entry["kind"] == "copied":
+        if entry["kind"] == "copied" and entry["block"] == HISTORY_CARD:
+            # RD30, RD38d: each passage is an exact line of the card, in the key's voice order
+            assert holds_line(cell, entry["value"]), entry
+            at = cell.value.split("\n").index(entry["value"])
+            assert at > last_passage, (entry, "out of voice order")
+            last_passage = at
+        elif entry["kind"] == "copied":
             assert holds(cell, entry["value"]), entry
             if origin is not None and origin["Line"] is not None:
                 # a mirror of a gap or of a shared Model cell has no handoff line of its own

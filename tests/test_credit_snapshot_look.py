@@ -706,7 +706,8 @@ def test_rd21_every_figure_cell_is_ink_right_aligned_bold_only_on_a_subtotal_ita
         colour = rgb6(cell.font.color)
         assert colour not in BLUE_INKS, (where, colour)
         quiet = [QUIET] if style == "memo" and not is_tile_value(r) else []
-        quiet += [QUIET, GAP_INK] if style == TARGET_GAP and not is_tile_value(r) else []
+        quiet += [GAP_INK] if style == TARGET_GAP else []  # a gap tile: RD38a
+        quiet += [QUIET] if style == TARGET_GAP and not is_tile_value(r) else []
         assert colour in (None, INK, *quiet), (where, colour)
         if style == "memo" and r["Sheet"] == "Model":  # RD36, RD34b: a memo row is quiet, not ink
             assert colour == QUIET, (where, colour)
@@ -717,15 +718,23 @@ def test_rd21_every_figure_cell_is_ink_right_aligned_bold_only_on_a_subtotal_ita
 
 
 def test_rd21_a_tile_value_is_bold_14_in_ink_and_right_aligned(vis):
-    """RD21, RD35a: tile values stay bold 14 and turn from dark blue to ink; a gap tile is gap ink
-    `52525B`, still bold 14 and right. Today `1E3A8A`, left."""
+    """RD21, RD35a, RD38a: tile values stay bold 14 and turn from dark blue to ink; a gap tile (`–`,
+    or a mirror of a Model gap) is gap ink `52525B`, still bold 14 and right."""
     tiles = [r for r in vis.on("Snapshot") if is_tile_value(r)]
+    model_gaps = {r["Cell"] for r in vis.on("Model", Kind="gap")}
     assert len(tiles) >= 5, (vis.case.name, len(tiles))
     for r in tiles:
         font = vis.book["Snapshot"][r["Cell"]].font
         where = (vis.case.name, r["Cell"], r["Column"])
         assert (bool(font.b), font.sz) == (True, 14), where
-        gap = r["Kind"] == "gap" or vis.book["Snapshot"][r["Cell"]].value == "–"
+        value = vis.book["Snapshot"][r["Cell"]].value
+        mirror = MODEL_REF.match(value) if isinstance(value, str) else None
+        # RD38a: a tile whose `=Model!` target is a Model gap (a Sources `gap` row) is a gap tile
+        gap = (
+            r["Kind"] == "gap"
+            or value == "–"
+            or (mirror is not None and mirror[1] + mirror[2] in model_gaps)
+        )
         # RD35a: a gap tile (`–`) is gap ink, bold 14, right-aligned (RD22: a gap reads as a gap)
         assert rgb6(font.color) in ((GAP_INK,) if gap else (None, INK)), (where, rgb6(font.color))
         assert vis.book["Snapshot"][r["Cell"]].alignment.horizontal == "right", where

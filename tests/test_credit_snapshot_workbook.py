@@ -1204,25 +1204,40 @@ def test_the_heat_strip_is_one_cell_per_factor_with_a_three_colour_scale_and_no_
     scale = next(item.sqref for item in sheet.conditional_formatting if item.rules[0].colorScale)
     strip = CellRange(str(scale))
     assert {(sheet[r["Cell"]].row, sheet[r["Cell"]].column) for r in levels} == set(strip.cells)
-    # Each factor name is a label cell directly above its level.
+    # RD25, RD38b: no name row above the levels (the full name is in the level's comment)
     for r in levels:
         above = sheet.cell(sheet[r["Cell"]].row - 1, sheet[r["Cell"]].column)
-        assert above.value == r["Row"]
+        assert above.value != r["Row"], r["Row"]
 
 
-def test_the_basis_of_a_factor_is_the_comment_on_its_level(book, full):
-    built, _ = full
+KEY_FACTORS = json.loads((cs.FIXTURES / "expected_layout.json").read_text("utf-8"))["snapshot"][
+    "scorecard_factors"
+]
+
+
+def handoff_basis(built) -> dict[str, str]:
+    """Each factor's name and basis from the T2.13 table of the fixture CP-2 handoff (RD38b): the
+    names are the handoff's, not the writer's."""
     lines = cs.physical_lines(built.handoff_text["CP-2"])
     start = next(i for i, line in enumerate(lines) if "T2.13" in line)
     basis = {}
     for line in lines[start:]:
         cells = cs.pipe_cells(line) if line.lstrip().startswith("|") else []
-        if len(cells) == 3 and cells[0] in FACTORS:
+        if len(cells) == 3 and cells[0] in KEY_FACTORS:
             basis[cells[0]] = cells[2]
+    assert len(basis) == 17
+    return basis
+
+
+def test_the_basis_of_a_factor_is_the_comment_on_its_level(book, full):
+    """RD25, RD38b: the comment on a level starts with the full factor name, then the basis."""
+    built, _ = full
+    basis = handoff_basis(built)
     assert set(basis) == set(FACTORS)
     for factor in FACTORS:
         comment = cell_of(book, block="Scorecard", row=factor, column="Level").comment
-        assert comment is not None and comment.text == basis[factor]
+        assert comment is not None and comment.text.startswith(factor), factor
+        assert comment.text[len(factor) :].lstrip(" \n:–—-") == basis[factor], factor
         assert "CP-" not in comment.text and ".pdf" not in comment.text
     assessed = cell_of(
         book, block="Assessments", row="Management", column="View", sheet="Inputs"
@@ -1562,13 +1577,21 @@ def with_basis(snapshot, basis):
     ],
 )
 def test_a_basis_naming_a_module_file_or_hash_has_no_comment_but_a_sources_row(full, leaky):
-    _, snapshot = full
+    """RD25, RD38b: a leaky basis never reaches a comment: a scorecard level's comment is its full
+    factor name alone (Inputs assessments keep no comment); the basis stays on its Sources row."""
+    built, snapshot = full
+    names = set(handoff_basis(built))
     book = load_workbook(io.BytesIO(writer.workbook_bytes(with_basis(snapshot, leaky))))
-    for block, home in (("Scorecard", "Snapshot"), ("Assessments", "Inputs")):
-        assert all(
-            book[home][r["Cell"]].comment is None
-            for r in listed(book, block, kind="copied", sheet=home)
-        )
+    levels = listed(book, "Scorecard", column="Level", kind="copied")
+    assert {r["Row"] for r in levels} == names
+    for r in levels:
+        comment = book["Snapshot"][r["Cell"]].comment
+        assert comment is not None and comment.text == r["Row"], r["Row"]
+        assert leaky not in comment.text
+    assert all(
+        book["Inputs"][r["Cell"]].comment is None
+        for r in listed(book, "Assessments", kind="copied", sheet="Inputs")
+    )
     kept = [r for r in sources(book) if r["Column"] == "Row basis"]
     assert len(kept) == 20  # 17 factors and 3 assessments (RD2: Credit direction is the tile line)
     assert {r["Handoff text"] for r in kept} == {leaky}
@@ -1580,17 +1603,21 @@ def test_a_run_id_in_a_basis_has_no_comment(full):
     book = load_workbook(
         io.BytesIO(writer.workbook_bytes(with_basis(snapshot, f"run {snapshot.run_id} says")))
     )
-    assert (
-        book["Snapshot"][listed(book, "Scorecard", row="Scale", column="Level")[0]["Cell"]].comment
-        is None
-    )
+    comment = book["Snapshot"][
+        listed(book, "Scorecard", row="Scale", column="Level")[0]["Cell"]
+    ].comment
+    assert comment is not None and comment.text == "Scale"  # RD25, RD38b: the name alone
+    assert snapshot.run_id not in comment.text
 
 
 def test_a_clean_basis_keeps_its_comment_and_has_a_sources_row(book):
     comment = cell_of(book, block="Scorecard", row="Scale", column="Level").comment
-    assert comment is not None
+    assert comment is not None and comment.text.startswith("Scale")  # RD25, RD38b
     rows = [r for r in sources(book) if r["Column"] == "Row basis" and r["Row"] == "Scale"]
-    assert [r["Handoff text"] for r in rows] == [comment.text]
+    assert (
+        len(rows) == 1
+        and comment.text[len("Scale") :].lstrip(" \n:–—-") == (rows[0]["Handoff text"])
+    )
 
 
 @pytest.mark.parametrize(
@@ -1719,22 +1746,40 @@ def test_text_keeps_the_general_format_and_no_range_merges_a_single_cell(book):
             )
 
 
+PROSE_COLUMNS = ("Value", "Mechanism", "Text", "Event", "Credit relevance")  # RD26's cards
+
+
 def test_a_long_copied_text_makes_its_row_taller_than_a_single_line(book):
-    reference = cell_of(book, sheet="Inputs", block="Confirmation", row="Analyst", column="Value")
-    single_line = reference.parent.row_dimensions[reference.row].height
-    tall = 0
+    """RD26, RD38c: on the Snapshot every row has the one standard height (the most common one
+    below the KPI strip) and a longer copied text spans more merged rows than a shorter one of the
+    same merge width (a one-line text spans one row)."""
+    sheet = book["Snapshot"]
+    strip = max(sheet[r["Cell"]].row for r in listed(book, "Key figures") if r["Kind"] != "context")
+    default = sheet.sheet_format.defaultRowHeight or 15
+    heights = {
+        row: sheet.row_dimensions[row].height or default for row in range(strip + 1, sheet.max_row)
+    }
+    standard = max(set(heights.values()), key=list(heights.values()).count)
+    assert {row: h for row, h in heights.items() if h != standard} == {}
+    spans = []  # (merge width, text length, merged rows)
     for row, cell in text_cells(book):
         text = row["Handoff text"] or ""
-        sheet = book[row["Sheet"]]
-        span = next(
-            (m.max_col - m.min_col + 1 for m in sheet.merged_cells.ranges if cell.coordinate in m),
-            1,
-        )
-        width = next(x.column_width for x in writer.LAYOUTS if x.sheet == row["Sheet"])
-        if len(text) > span * width * 1.15 and "\n" not in text:
-            tall += 1
-            assert sheet.row_dimensions[cell.row].height > single_line, row
-    assert tall > 0
+        if row["Sheet"] != "Snapshot" or row["Kind"] != "copied" or "\n" in text:
+            continue
+        if row["Column"] not in PROSE_COLUMNS:  # a label or table cell takes its row's height
+            continue
+        merge = next((m for m in sheet.merged_cells.ranges if cell.coordinate in m), None)
+        if merge is not None and merge.min_row > strip:
+            spans.append(
+                (merge.max_col - merge.min_col + 1, len(text), merge.max_row - merge.min_row + 1)
+            )
+    stricter = 0
+    for width, length, rows in spans:
+        for other_width, other_length, other_rows in spans:
+            if width == other_width and length > other_length:
+                assert rows >= other_rows, (width, length, rows, other_length, other_rows)
+                stricter += rows > other_rows
+    assert stricter > 0
 
 
 def test_a_scorecard_level_written_another_way_is_listed_as_written_on_sources(full):

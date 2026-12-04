@@ -588,6 +588,8 @@ BASE_LABELS_REDRAWN = {
     *("Unsecured leverage", "Pro forma interest", "Pro forma interest cover", "Liquidity (cash)"),
     *("Net Cash from Operating Activities", "Net Cash Change", "Cash & Equivalents", "Total Debt"),
     *("FY2025 / 2025-12-31", "FY2024 / 2024-12-31", "Cash, FY2025 / 2025-12-31"),
+    # RD30: the Historical performance heads are gone; the passages are lines of one card
+    *("Bottom line 1", "Bottom line 2", "Key findings 1", "Key findings 2", "Key findings 3"),
     *("Net debt / EBITDA, FY2025 / 2025-12-31", "EBITDA / cash interest, FY2025 / 2025-12-31"),
 }
 
