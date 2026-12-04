@@ -386,10 +386,10 @@ describe("R16-8: a figure in another unit is not compared with the group", () =>
   const liqAt = async () => {
     await rowOf("Issuer A");
     fireEvent.click(screen.getByText("Columns"));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Liquidity" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Liquidity (cash + undrawn)" }));
     return screen
       .getAllByRole("columnheader")
-      .indexOf(screen.getByRole("columnheader", { name: "Liquidity" }));
+      .indexOf(screen.getByRole("columnheader", { name: "Liquidity (cash + undrawn)" }));
   };
 
   it("marks a member against the median and none for the other unit", async () => {

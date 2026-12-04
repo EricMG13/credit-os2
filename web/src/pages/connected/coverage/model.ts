@@ -369,19 +369,31 @@ export type Column = {
 /** The fifteen default columns (3.5); the catalogue in `columnChooser.ts` owns the list. */
 export const DEFAULT_COLUMNS: readonly string[] = DEFAULT_COLUMN_KEYS;
 
+/** A name compared for a clash: lower case, "Int" written out. */
+const bareName = (text: string) => text.trim().toLowerCase().replace(/^int /, "interest ");
+
 /**
  * What a reader is shown for each Coverage data field: its label, with the module's name added where
- * two fields share one label (L8), so a reported and a stressed figure are told apart.
+ * two fields share one label (L8), so a reported and a stressed figure are told apart, and where the
+ * label is a fixed column's name (the computed Liquidity, CP-1's Int cover), so the chooser never lists
+ * two columns by one name (E-CV-08). A field's own catalogue heading is not a clash.
  */
 export function fieldNames(data: Coverage): ReadonlyMap<string, string> {
   const fields = dataFields(data);
+  const headings = COVERAGE_COLUMNS.filter((item) => !item.key.startsWith("delta:")).map((item) =>
+    bareName(item.header.replace(/\(.*\)/, "")),
+  );
+  const own = new Set(COVERAGE_COLUMNS.map((item) => item.key));
   const shared = new Set(
     fields.map((item) => item.label).filter((label, at, all) => all.indexOf(label) !== at),
   );
+  const named = (item: Field) =>
+    shared.has(item.label) ||
+    (!own.has(`fact:${item.id}`) && headings.includes(bareName(item.label)));
   return new Map(
     fields.map((item) => [
       item.id,
-      shared.has(item.label) ? `${item.label} (${moduleName(item.module)})` : item.label,
+      named(item) ? `${item.label} (${moduleName(item.module)})` : item.label,
     ]),
   );
 }
