@@ -37,7 +37,7 @@ export const section = (heading: string, line: number, block: Table) => ({
 });
 
 /** The level-3 section whose first passage `blocked()` reads. */
-export const bottomLine = (text: string) => ({
+export const bottomLineSection = (text: string) => ({
   heading: "Bottom line",
   level: 3,
   line: 3,

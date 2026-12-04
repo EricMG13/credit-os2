@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OutputEntry } from "../publishedReport";
 import { EVENT_HEADERS } from "../visuals/EventLane";
 import { buildCalendar, Calendar } from "./Calendar";
-import { bottomLine, entry, section, table } from "./overview/rows.fixture";
+import { bottomLineSection, entry, section, table } from "./overview/rows.fixture";
 
 afterEach(() => {
   cleanup();
@@ -21,7 +21,7 @@ function handoff(words: string, state?: OutputEntry["output"]["state"]): OutputE
     [],
     [
       { heading: "Findings", level: 2, line: 1, blocks: [] },
-      bottomLine(words),
+      bottomLineSection(words),
       section("Events: Financing", 18, events),
     ],
   );
