@@ -197,10 +197,10 @@ function cellRender(
             : {})}
         />
       ),
-    gap: (row, field, reason) => (
+    gap: (row, field, reason, withValue = false) => (
       <NoteMark
         state="gap"
-        dash
+        dash={!withValue}
         label={`${row.issuer} ${GAP_FIELDS[field] ?? field}: gap`}
         text={reason}
       />

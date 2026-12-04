@@ -19,7 +19,7 @@ export type LibraryCellRender = {
   /** The figure's one source control. Optional: a caller without a source reader draws none. */
   trace?: (figure: FigureCell, row: LibraryTableRow) => ReactNode;
   /** A gap the reply states for `field` (e.g. "securedLev"), drawn in the cell of a missing value. */
-  gap?: (row: LibraryTableRow, field: string, reason: string) => ReactNode;
+  gap?: (row: LibraryTableRow, field: string, reason: string, withValue?: boolean) => ReactNode;
   /** The `–` of a Next event that is not known (no payload, unreadable table, invalid as-of date), with its note. */
   unreadable?: (row: LibraryTableRow) => ReactNode;
   /** The control that shows the sentences qualifying a next event's date, in full. */
@@ -55,10 +55,12 @@ function textCell(
   return issuerCell(({ row }) => {
     const value = read(row);
     if (value === null) return missing(render, row, field);
+    const reason = gapReason(row, field);
     return (
       <span className="inline-flex items-center gap-2 whitespace-nowrap">
         <span>{value}</span>
         {row.stale ? <StaleMark /> : null}
+        {reason === undefined ? null : render.gap?.(row, field, reason, true)}
       </span>
     );
   });

@@ -295,11 +295,16 @@ export function filterLibraryRows(
   );
 }
 
-/** Collator order with "Unclassified" last. */
-const compareSector = (a: string, b: string, sign: 1 | -1 = 1) =>
-  Number(a === UNCLASSIFIED) - Number(b === UNCLASSIFIED) || sign * compareText(a, b);
+const NOT_KNOWN = "Sector not known";
 
-/** Groups run A to Z, or Z to A when the table is sorted by Sector L1 descending; "Unclassified" is last either way. */
+/** 0 for a named sector, 1 for "Sector not known", 2 for "Unclassified": the last two never sort among the named. */
+const sectorRank = (sector: string) => (sector === UNCLASSIFIED ? 2 : sector === NOT_KNOWN ? 1 : 0);
+
+/** Collator order with "Sector not known", then "Unclassified", after every named sector. */
+const compareSector = (a: string, b: string, sign: 1 | -1 = 1) =>
+  sectorRank(a) - sectorRank(b) || sign * compareText(a, b);
+
+/** Groups run A to Z, or Z to A when the table is sorted by Sector L1 descending; "Sector not known" then "Unclassified" are last either way. */
 export function groupLibraryRows(
   rows: readonly LibraryTableRow[],
   direction: LibrarySort["direction"] = "ascending",

@@ -112,10 +112,11 @@ type Sectors = Pick<LibraryTableRow, "sectorL1" | "sectorL2" | "rating" | "stale
 
 const NOT_KNOWN: Sectors = { sectorL1: "Sector not known", sectorL2: null, rating: null };
 
-/** The RV book's stated reasons for a missing sector or rating, as gaps. */
+/** The RV book's stated reasons for a missing sector or rating, as gaps. The reply's sector reason explains the missing Sector L2 and is never attached to a cell that holds a value. */
 function reasonGaps(held: RvIssuer | undefined): Gap[] {
   const gaps: Gap[] = [];
-  if (held?.sectorReason) gaps.push({ field: "sectorL1", reason: held.sectorReason });
+  if (held?.sectorReason && !held.sectorL2)
+    gaps.push({ field: "sectorL2", reason: held.sectorReason });
   if (held?.ratingReason) gaps.push({ field: "rating", reason: held.ratingReason });
   return gaps;
 }
@@ -131,13 +132,19 @@ function runSectorOf(
   return held?.sectorReason === NO_RV_ROW && sectorStated(sector) ? { runSector: sector } : {};
 }
 
+/** Why a row reads "Sector not known" under a readable desk: its run has no record to take the issuer key from. */
+const NO_RUN_RECORD: Gap = {
+  field: "sectorL1",
+  reason: "This issuer has no published run record to look up in the RV book.",
+};
+
 function sectorsOf(
   index: LibraryReply,
   issuerKey: string | undefined,
 ): { sectors: Sectors; gaps: Gap[]; held?: RvIssuer } {
   const desk = libraryDesk(index);
-  if ((desk !== "configured" && desk !== "last good") || issuerKey === undefined)
-    return { sectors: NOT_KNOWN, gaps: [] };
+  if (desk !== "configured" && desk !== "last good") return { sectors: NOT_KNOWN, gaps: [] };
+  if (issuerKey === undefined) return { sectors: NOT_KNOWN, gaps: [NO_RUN_RECORD] };
   const held = index.rv?.issuers[issuerKey];
   const sectors: Sectors = held
     ? { sectorL1: held.sectorL1, sectorL2: held.sectorL2 ?? null, rating: held.indexRating ?? null }
