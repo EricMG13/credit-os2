@@ -87,3 +87,33 @@ it("prints downside and break-point tables whatever their columns, with no deliv
   expect(screen.getByRole("heading", { name: "Downside stress" })).toBeInTheDocument();
   expect(container.textContent).not.toMatch(/Historical|No (?:downside stress|break points) table/);
 });
+
+const CELLS_NOT_SHOWN =
+  'This report does not show what the module wrote in the cells of this table that read "Withheld".';
+
+function maturityWithSource(resources: string) {
+  const { snapshot, add } = findings("covenant_refinancing");
+  add("CP-3C", [
+    text("Bottom line", "Funding need is near."),
+    table(
+      "Refinancing need by maturity",
+      ["Window", "Debt maturing", "Committed resources", "Reporting unit", "Source"],
+      [["Within 24 months", "646", resources, "USD million", "annual-report.pdf, pages 43–45"]],
+    ),
+  ]);
+  return snapshot;
+}
+
+it("keeps a row's figures and unit when only its undrawn Source column holds a reference", () => {
+  const { container } = open(maturityWithSource("310"), "covenant-refinancing");
+  expect(screen.getByRole("cell", { name: "646" })).toBeInTheDocument();
+  expect(screen.getByRole("cell", { name: "310" })).toBeInTheDocument();
+  expect(container.textContent).not.toMatch(/Withheld|annual-report|pages 43/);
+});
+
+it("says in words that cells are withheld when a drawn cell cannot be printed", () => {
+  open(maturityWithSource("310, see facility.pdf"), "covenant-refinancing");
+  expect(screen.getAllByRole("cell", { name: "Withheld" }).length).toBeGreaterThan(0);
+  expect(screen.queryByRole("cell", { name: "646" })).toBeNull();
+  expect(screen.getByText(CELLS_NOT_SHOWN)).toBeVisible();
+});

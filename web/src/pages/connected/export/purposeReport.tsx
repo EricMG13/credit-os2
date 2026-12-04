@@ -4,6 +4,7 @@ import { ScatterPlot } from "@/components/chart/ScatterPlot";
 import { reportDate, scopeLabel } from "../issuerEntry";
 import {
   classifySections,
+  displayColumns,
   methodNote,
   readParagraph,
   readerText,
@@ -303,6 +304,9 @@ function findingTable(
   return addresses.length === 1 ? table : undefined;
 }
 
+const CELLS_NOT_SHOWN =
+  'This report does not show what the module wrote in the cells of this table that read "Withheld".';
+
 function exhibit(
   table: Table | undefined,
   title: string,
@@ -315,15 +319,17 @@ function exhibit(
     return [];
   const released = qualifications.filter((body) => Boolean(safe(body)));
   const unresolved = withhold || released.length !== qualifications.length;
-  const data = printableTable(table, unresolved).table;
-  const rows = data.rows.map((row) =>
-    row.cells.every((cell) => !cell.trim() || safe(cell))
-      ? row
-      : {
-          ...row,
-          cells: row.cells.map((cell, at) => (at === 0 && safe(cell) ? cell : "Withheld")),
-        },
-  );
+  const printed = printableTable(table, unresolved);
+  const data = printed.table;
+  // A column the page does not draw, such as Source, withholds nothing in the columns it does draw.
+  const columns = displayColumns(data.headers, false, table.rows);
+  const rows = data.rows.map((row) => {
+    if (columns.every((at) => !row.cells[at]?.trim() || safe(row.cells[at]))) return row;
+    const cells = row.cells.map((cell, at) =>
+      !columns.includes(at) || (at === columns[0] && safe(cell)) ? cell : "Withheld",
+    );
+    return { ...row, cells };
+  });
   const notes = [...(note ? [note] : []), ...released];
   // Each sentence speaks only of what the page lacks. With no note printed over the table, that is
   // its basis; under a printed note it is the cells, which read "Withheld", and nothing is said of
@@ -331,11 +337,14 @@ function exhibit(
   if (withhold)
     notes.push(
       notes.length
-        ? 'This report does not show what the module wrote in the cells of this table that read "Withheld".'
+        ? CELLS_NOT_SHOWN
         : "The observation basis for this table is not shown in this report.",
     );
-  else if (unresolved)
-    notes.push("Some observation qualifications are only available in Evidence.");
+  else {
+    if (unresolved) notes.push("Some observation qualifications are only available in Evidence.");
+    const gated = rows.some((row, at) => row !== data.rows[at]);
+    if (gated || printed.withheld) notes.push(CELLS_NOT_SHOWN);
+  }
   return [{ title, table: { ...data, rows }, notes }];
 }
 
