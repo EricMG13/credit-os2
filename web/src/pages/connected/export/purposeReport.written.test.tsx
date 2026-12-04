@@ -192,16 +192,35 @@ function portfolio(basis?: string, held = true) {
   return snapshot;
 }
 
-it("prints another issuer's portfolio passages whole, under the hold and without the held bottom line", () => {
-  const { container } = open(portfolio(), "portfolio-decision");
-  expect(screen.getByText(EXPOSURE)).toBeVisible();
-  expect(screen.getByText(STRESS)).toBeVisible();
+const PASSAGES_NOT_SHOWN = "No portfolio passage of the security selection module is shown.";
+
+it("states the position passages as not shown under the committee hold alone (D166)", () => {
+  const snapshot = portfolio();
+  const sections =
+    snapshot.workspace.handoffs[
+      snapshot.workspace.outputs[`${folder}/CP-3-selected.md`]?.sha256 ?? ""
+    ];
+  sections?.push(
+    table(
+      "T3C.0 — Actual held-instrument evidence",
+      ["Instrument", "Par USD"],
+      [["Note A", "750"]],
+      60,
+    ),
+  );
+  const run = snapshot.workspace.runs[folder];
+  if (!run) throw new Error("Missing run");
+  const { container } = open(snapshot, "portfolio-decision");
+  expect(container.textContent).not.toMatch(/USD 1,000,000|USD 600,000|Add to the position/);
+  expect(screen.getByText(PASSAGES_NOT_SHOWN)).toBeVisible();
+  expect(screen.getByRole("cell", { name: "750" })).toBeInTheDocument();
   expect(screen.getByText("Committee action requires more work.")).toBeVisible();
   expect(screen.getByText("The challenge is that exit depth is untested.")).toBeVisible();
   expect(screen.getByText("No mandate was supplied.")).toBeVisible();
-  expect(screen.getByText("No held-positions table is shown in this report.")).toBeVisible();
   expect(screen.getByText("No portfolio limits chart is shown in this report.")).toBeVisible();
-  expect(container.textContent).not.toContain("Add to the position.");
+  const overview = specialistOverview(buildReportView(snapshot, folder, run), run, (t) => t);
+  expect(overview?.findings).toEqual([]);
+  expect(overview?.restriction?.reason).toContain(PASSAGES_NOT_SHOWN);
 });
 
 it("offers no portfolio PDF for written passages without a recorded hold", () => {
@@ -277,4 +296,46 @@ it.each([
   open(portfolio(basis), "portfolio-decision");
   expect(screen.getByText("No portfolio limits chart is shown in this report.")).toBeVisible();
   expect(screen.queryByText("1.10%")).toBeNull();
+});
+
+const RETAINED_EXPOSURE =
+  "LQD reported 33,773,000 USD par of five ARCC notes at a combined 33,762,233.40 USD value, 0.109532894% of matching fund NAV. This measures the named issuer's held exposure; a small NAV share alone does not prove unused capacity, diversification compliance or easy exit. Two notes maturing in2029 account for 17,698,117.83 USD, 52.419866957% of this issuer holding's value; this is the fund's ARCC maturity grouping, not ARCC's total refinancing wall.";
+const HELD = ["1", "US04010LBB80", "2028-06-15", "5.25", "1000", "990", "0.01", "10"];
+
+it("states a retained exposure passage as not shown under the hold and keeps its holdings", () => {
+  const { snapshot, run, add } = findings("portfolio_decision");
+  run.assessmentScope = "unverified";
+  run.methodChanges = ["Earlier methods"];
+  const heads = "XML ordinal / CUSIP|ISIN|Maturity|Reported coupon %|Par USD|Value USD";
+  const gate = ["Input", "Available / Missing", "Source", "Limitation", "Portfolio Impact"];
+  const limitation = "Historical fund report, not current trade inventory";
+  add("CP-3", [
+    text("Portfolio view", RETAINED_EXPOSURE),
+    table(
+      "T3C.0 — Actual held-instrument evidence",
+      `${heads}|Reported %NAV|Value on loan USD`.split("|"),
+      [HELD],
+    ),
+    table(
+      "T3C.1 — Portfolio Input Gate",
+      gate,
+      [["Holdings and denominator", `Available for${date}`, "Book", limitation, "Observations"]],
+      40,
+    ),
+  ]);
+  const committee = add("CP-6", [text("Bottom line", "Add to the position.")]);
+  if (!committee) throw new Error("Missing committee fixture");
+  run.actionTreatment = {
+    "CP-6": {
+      output: committee.id,
+      sha256: committee.sha256,
+      scope: "committee",
+      state: "withheld",
+      reason: "Committee action requires more work.",
+    },
+  };
+  const { container } = open(snapshot, "portfolio-decision");
+  expect(container.textContent).not.toContain("LQD reported");
+  expect(screen.getByText(PASSAGES_NOT_SHOWN)).toBeVisible();
+  expect(screen.getByRole("cell", { name: "US04010LBB80" })).toBeInTheDocument();
 });
