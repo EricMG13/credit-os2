@@ -223,11 +223,9 @@ const IN_OR_FROM = /^[,\s]*(?:in|from)\b/i;
 /** Whether a text names a dotted register code. */
 export const holdsCode = (text: string) => ANY_CODE.test(text);
 
-/** Prose as the page draws it: without the source it cites and the register codes it names, each
- * with its bracket or the word that cites it. Empty, so the surface links to Evidence, where a
- * code stands in the sentence itself, where more than one in/from citation is cut, or where the
- * cut leaves no clean sentence. */
-export function proseWithoutMachinery(text: string, pathway?: string | null) {
+/** The text without the register codes it brackets, cites or uses to name rows; null where a code
+ * stays in it, or where more than one in/from citation would be cut. */
+function withoutCodes(text: string) {
   let located = 0;
   const codeless = text
     .replace(POSSESSIVE_CODE, "()")
@@ -237,7 +235,16 @@ export function proseWithoutMachinery(text: string, pathway?: string | null) {
       return lead || !trail ? "" : ",";
     })
     .replace(LABEL_CODE, "");
-  if (located > 1 || holdsCode(codeless)) return "";
+  return located > 1 || holdsCode(codeless) ? null : codeless;
+}
+
+/** Prose as the page draws it: without the source it cites and the register codes it names, each
+ * with its bracket or the word that cites it. Empty, so the surface links to Evidence, where a
+ * code stands in the sentence itself, where more than one in/from citation is cut, or where the
+ * cut leaves no clean sentence. */
+export function proseWithoutMachinery(text: string, pathway?: string | null) {
+  const codeless = withoutCodes(text);
+  if (codeless === null) return "";
   const { masked, unmask } = holdFigures(codeless);
   const bare = withoutReference(masked)
     .replace(/\s{2,}/g, " ")
@@ -395,14 +402,26 @@ function cellWords(cell: string) {
   return !inexact.length && !containsReference(bare) ? bare : "";
 }
 
-/** The table with each cell that cites a source inside words of its own holding those words alone,
- * so the page draws them (the source is on the row's trace); a cell that is only a reference stays. */
+/** A cell without the register codes it cites, under the prose rule; as written where that leaves
+ * no clean words, so a cell is never emptied or withheld for a code. */
+function cellWithoutCodes(cell: string) {
+  if (!holdsCode(cell)) return cell;
+  const cut = withoutCodes(cell)
+    ?.replace(/\s{2,}/g, " ")
+    .trim();
+  return cut && !brokenBy(cut, cell) ? cut : cell;
+}
+
+/** The table with each cell that cites a source or a register code inside words of its own holding
+ * those words alone, so the page draws them (both are on the row's trace); a cell that is only a
+ * reference or a code stays. */
 export function tableWithCellWords(table: Table): Table {
   return {
     ...table,
     rows: table.rows.map((row) => ({
       ...row,
-      cells: row.cells.map((cell) => {
+      cells: row.cells.map((written) => {
+        const cell = cellWithoutCodes(written);
         if (!containsReference(cell) || withoutReferences(cell)) return cell;
         return cellWords(cell) || cell;
       }),

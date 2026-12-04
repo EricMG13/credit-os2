@@ -62,3 +62,20 @@ describe("C6-S: what round 1 and 2 drew stays", () => {
     },
   );
 });
+
+describe("D-WRP2-108: a cited register code leaves a cell, its figures kept", () => {
+  it.each([
+    ["Maturity as set out (T4.18)", "Maturity as set out"],
+    ["1,871 (T4.18)", "1,871"],
+    ["Not supplied in T4.18", "Not supplied"],
+    ["Maturity as set out (T4.18) (filing.pdf p. 3)", "Maturity as set out"],
+    ["P2.5 billion", "P2.5 billion"],
+    ["(1,234)", "(1,234)"],
+    ["Term loan (restated)", "Term loan (restated)"],
+    // No clean words are left: the cell stays as written, never emptied.
+    ["(T4.18)", "(T4.18)"],
+    ["Per T4.18 the covenant is not met.", "Per T4.18 the covenant is not met."],
+  ])("%s", (cell, expected) => {
+    expect(drawn(cell)).toBe(expected);
+  });
+});
