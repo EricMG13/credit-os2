@@ -195,7 +195,8 @@ export function LegacyVisuals({
         </PublishedSource>
       ) : undefined;
     const first = cards === true && primary !== undefined && title === primary;
-    const key = `${category}-${title}-${String(line)}${written ? "" : `-${String(at)}`}`;
+    // An untitled drawing adds its position, so two of them never share a key.
+    const key = [category, title, String(line), ...(written ? [] : [at])].join("-");
     if (gap || absent || line === undefined || !publishedTable) {
       return entry(first, (wide) => (
         <section key={key} className={`${TRACE_HOST} grid min-w-0 gap-2${box}${wide}`}>
