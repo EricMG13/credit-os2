@@ -1480,12 +1480,14 @@ def test_rd41_a_gap_line_is_a_wholly_absent_block_under_its_head_and_shareholder
                     and r["Kind"] not in ("gap", "label", "context", "reason")
                     and r["Row"] != "(title)"
                 ]
-                assert others == [], (where, others[:2])
+                # a Model table's gap line stands under its own section head (RD41a)
+                assert name == "Model" or others == [], (where, others[:2])
                 above = vis.box(name, cell.coordinate)[0] - 1
                 heads = [
                     r
                     for r in vis.pick(sheet=name)
-                    if r["Row"] == "(title)" and vis.box(name, r["Cell"])[2] == above
+                    if (r["Row"] == "(title)" or r["Kind"] in ("title", "head"))
+                    and vis.box(name, r["Cell"])[2] == above
                 ]
                 assert heads, (where, "no block head directly above")
     sheet = vis.book["Snapshot"]

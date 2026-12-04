@@ -495,18 +495,25 @@ def test_an_unperioded_instrument_table_keeps_its_principals_on_the_model():
     assert {111.0, 222.0} <= of_handoffs(CP_1=table).numbers()
 
 
-def test_absent_segment_and_adjustment_tables_draw_no_gap_line_and_keep_their_reasons(full):
-    """RC35 (M2), CS-R2, RD23, RD41: `full` has no T4.10, T4.16 or T4.17 register; the Model's
-    present Income statement block draws no `Not available for this run.` line for them (RD41: a
-    gap line only for a wholly absent block under its head), and each reason (the register
-    missing) is a `Reason` row on Sources."""
+def test_absent_model_tables_draw_their_own_head_with_the_gap_line_directly_below(full):
+    """RC35 (M2), CS-R2, RD23, RD41, RD41a: `full` has no T4.10, T4.16 or T4.17 register; each
+    absent Model table draws its own section head (`Segment data`, `Operating KPIs`, `EBITDA
+    adjustments`) with `Not available for this run.` directly below it, outside the present Income
+    statement block (nothing under Structuring EBITDA); the reason (the register missing) is a
+    `Reason` row on Sources."""
     lines = [
         found["Cell"]
         for rows in full.sources.values()
         for found in rows
         if found["Kind"] == "gap" and found["Column"] in ("Text", "Bridge")
     ]
-    assert lines == [], lines
+    assert len(lines) == 3, lines
+    heads = []
+    for cell in lines:
+        assert full.ws[cell].value == "Not available for this run.", cell
+        above = full.ws.cell(row=full.ws[cell].row - 1, column=full.ws[cell].column).value
+        heads.append(above)
+    assert sorted(heads, key=str) == ["EBITDA adjustments", "Operating KPIs", "Segment data"], heads
     book = full.book["Sources"]
     head = [c.value for c in book[1]]
     reasons = [
