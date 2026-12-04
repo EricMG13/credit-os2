@@ -956,7 +956,9 @@ def test_credit_snapshot_downloads_for_an_admitted_finished_run(
     assert headers["Content-Type"] == (
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     )
-    assert headers["Content-Disposition"] == 'attachment; filename="credit-snapshot.xlsx"'
+    assert headers["Content-Disposition"] == (
+        f'attachment; filename="credit-snapshot-{built.case.issuer_id}-{built.case.as_of}.xlsx"'
+    )
     assert headers["Cache-Control"] == "no-store"
     assert load_workbook(io.BytesIO(body)).sheetnames == list(cs.SHEETS)
     assert _tree(built.folder) == before
