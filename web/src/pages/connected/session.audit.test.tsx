@@ -1,28 +1,25 @@
 // Audit E-SH-11: a 401 on a connected page's data request shows the session-ended card in the
 // page region, rail drawn, no load-error alert. Texts come from SPEC-targets.md (SH-067).
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sessionEndedStore } from "./api";
 import { ConnectedApp } from "./ConnectedApp";
 
-const ACCOUNT = { id: 7, display_name: "Ada L", profile_type: "admin" };
 const ENDED = { name: "Your session has ended" };
 
-/** `/auth/me` answers the account; every other `/connected/` read answers `answer`. */
+/**
+ * The real service's answers once the session has ended: `/auth/me` is 401 as well as every other
+ * read (the gate refuses before routing), and local work-PC mode says so in the 401 body.
+ */
 function serve(options: { local?: boolean; status?: number; unreachable?: boolean } = {}) {
+  const refusal = { error: "sign in first", ...(options.local ? { mode: "local" } : {}) };
   vi.stubGlobal(
     "fetch",
     vi.fn((input: RequestInfo | URL) => {
       const path = typeof input === "string" ? input : input instanceof URL ? input.pathname : "";
-      if (path === "/auth/me")
-        return Promise.resolve(
-          Response.json({ account: { ...ACCOUNT, ...(options.local ? { local: true } : {}) } }),
-        );
       if (options.unreachable) return Promise.reject(new TypeError("Failed to fetch"));
-      if (path.startsWith("/connected/"))
-        return Promise.resolve(
-          Response.json({ error: "sign in first" }, { status: options.status ?? 401 }),
-        );
+      if (path.startsWith("/connected/") || path === "/auth/me")
+        return Promise.resolve(Response.json(refusal, { status: options.status ?? 401 }));
       return Promise.resolve(new Response(null, { status: 404 }));
     }),
   );
@@ -68,6 +65,33 @@ describe("a 401 with sign-in on", () => {
     expect(screen.queryByRole("link", { name: "Sign in again" })).toBeNull();
     expect(document.querySelector('a[href="/auth/start"]')).toBeNull();
     expect(screen.getByRole("navigation", { name: "Areas" })).toBeVisible();
+  });
+});
+
+describe("the flag after the session is valid again", () => {
+  it("clears when a restored page re-reads the account, so the card goes", async () => {
+    serve();
+    render(<ConnectedApp path="/runs" mode="live" signIn />);
+    expect(await screen.findByRole("heading", ENDED)).toBeVisible();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const path = typeof input === "string" ? input : input instanceof URL ? input.pathname : "";
+        return Promise.resolve(
+          path === "/auth/me"
+            ? Response.json({ account: { id: 7, display_name: "Ada L", profile_type: "admin" } })
+            : Response.json({ notifications: [], unread: 0 }),
+        );
+      }),
+    );
+    const restored = new Event("pageshow") as PageTransitionEvent;
+    Object.defineProperty(restored, "persisted", { value: true });
+    act(() => {
+      window.dispatchEvent(restored);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("heading", ENDED)).toBeNull();
+    });
   });
 });
 

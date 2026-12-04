@@ -358,7 +358,13 @@ export async function request<T>(
 // `requestAhead` and plain `fetch`, so the notice is taken from `fetch` itself: every GET of
 // `/connected/` or `/api/` that answers 401 ends the session for the whole app, once, here.
 let sessionEnded = false;
+let sessionLocal = false;
 const sessionListeners = new Set<() => void>();
+const tell = () => {
+  sessionListeners.forEach((listener) => {
+    listener();
+  });
+};
 
 export const sessionEndedStore = {
   subscribe: (listener: () => void) => {
@@ -368,9 +374,14 @@ export const sessionEndedStore = {
     };
   },
   snapshot: () => sessionEnded,
-  /** Clears the notice; the app does this only in tests, a real session ends until reload. */
+  /** Local work-PC mode, as the service's 401 body says (`mode: "local"`): no sign-in page there. */
+  local: () => sessionLocal,
+  /** The session is valid again (an account read succeeded), or a test starts clean. */
   reset: () => {
+    if (!sessionEnded) return;
     sessionEnded = false;
+    sessionLocal = false;
+    tell();
   },
 };
 
@@ -382,6 +393,17 @@ function isConnectedRead(input: RequestInfo | URL, init?: RequestInit) {
   return pathname.startsWith("/connected/") || pathname.startsWith("/api/");
 }
 
+async function isLocalRefusal(response: Response) {
+  try {
+    const body: unknown = await response.clone().json();
+    return typeof body === "object" && body !== null && "mode" in body && body.mode === "local";
+  } catch (failure) {
+    // A 401 that is not JSON names no mode: the standard card shows. Logged, not hidden.
+    console.warn("A 401 reply had no readable body to name the sign-in mode", failure);
+    return false;
+  }
+}
+
 const watchedFetch = Symbol("sessionWatchedFetch");
 
 /** Wraps `fetch` once so a 401 on a connected data read is reported to `sessionEndedStore`. */
@@ -391,10 +413,9 @@ export function watchSessionEnd() {
   const watched: typeof fetch = async (input, init) => {
     const response = await inner(input, init);
     if (response.status === 401 && isConnectedRead(input, init) && !sessionEnded) {
+      sessionLocal = await isLocalRefusal(response);
       sessionEnded = true;
-      sessionListeners.forEach((listener) => {
-        listener();
-      });
+      tell();
     }
     return response;
   };
@@ -623,7 +644,7 @@ export const submit = (id: string, answers: Answers, digest: string, shownCap: s
   request<{ run: string }>(`${submission(id)}/submit`, postShownCap({ answers, digest }, shownCap));
 /** A 200 reply is the documented shape: `runs` a list of rows each with a `modules` list, and
  * `ended`, when sent, a list. Anything else is a failed read for every page that reads it. */
-function isActivity(value: unknown): value is Activity {
+export function isActivity(value: unknown): value is Activity {
   if (typeof value !== "object" || value === null) return false;
   const { runs, ended } = value as { runs?: unknown; ended?: unknown };
   return (

@@ -190,30 +190,11 @@ export function preloadPage(path: string, readOnly: boolean, signal = false): Pr
 }
 
 /**
- * The page region once a data request has answered 401 under sign-in. Local work-PC mode (the
- * account the service reports carries `local`) has no sign-in page, so it offers Reload instead.
+ * The page region once a data request has answered 401 under sign-in. Local work-PC mode has no
+ * sign-in page, so the service's 401 says so (`mode: "local"`) and the card offers Reload.
  */
-function SessionEnded({ bleed }: { bleed: boolean }) {
-  const [local, setLocal] = useState<boolean>();
-  useEffect(() => {
-    const controller = new AbortController();
-    void readAccount(controller.signal).then(
-      (account) => {
-        if (!controller.signal.aborted) setLocal(account?.local === true);
-      },
-      (error: unknown) => {
-        if (controller.signal.aborted) return;
-        // Fail-open, logged: with the mode unknown the standard sign-in card is shown.
-        console.warn("Could not read the account to choose the session-ended card", error);
-        setLocal(false);
-      },
-    );
-    return () => {
-      controller.abort();
-    };
-  }, []);
-  if (local === undefined) return <LoadingPage bleed={bleed} />;
-  return <SessionExpiredRecovery local={local} />;
+function SessionEnded() {
+  return <SessionExpiredRecovery local={sessionEndedStore.local()} />;
 }
 
 function areaOf(route: Route): Area | null {
@@ -314,8 +295,8 @@ function useAdminNavigation(signedIn: boolean, revision: string) {
     const controller = new AbortController();
     void readAccount(controller.signal).then(
       (account) => {
-        if (!controller.signal.aborted)
-          setAdminRevision(account?.profile_type === "admin" ? revision : null);
+        if (!controller.signal.aborted) if (account) sessionEndedStore.reset(); // a valid session again: drop the ended notice
+        setAdminRevision(account?.profile_type === "admin" ? revision : null);
       },
       (error: unknown) => {
         if (controller.signal.aborted) return;
@@ -435,7 +416,7 @@ export function ConnectedApp({
     >
       <PreviewReport value={setPreview}>
         {signedIn && sessionEnded ? (
-          <SessionEnded bleed={bleed} />
+          <SessionEnded />
         ) : (
           <Suspense fallback={<LoadingPage bleed={bleed} />}>
             <CurrentPage
