@@ -50,6 +50,8 @@ type Purpose = {
   restrictions?: string[];
   charts?: ReactElement[];
   gap?: string;
+  /** A sentence for each table the report does not show. */
+  missing?: string[];
   exhibits?: Exhibit[];
   passages?: PurposeSection[];
   overview?: SpecialistOverview;
@@ -111,7 +113,8 @@ function ProseLines({ items }: { items: readonly string[] }) {
 }
 
 function PurposeReport({ purpose, pathway }: { purpose: Purpose; pathway?: string | null }) {
-  const { title, decision, withheld = 0, restrictions, charts, gap, passages, exhibits } = purpose;
+  const { title, decision, withheld = 0, restrictions, charts, passages, exhibits } = purpose;
+  const notShown = [...(purpose.gap ? [purpose.gap] : []), ...(purpose.missing ?? [])];
   return (
     <div className="issuer-front-page grid min-w-0 gap-5">
       <section className="issuer-front-page-decision grid gap-2 border-b border-border-hairline pb-4">
@@ -127,7 +130,9 @@ function PurposeReport({ purpose, pathway }: { purpose: Purpose; pathway?: strin
         {withheld > 0 && <p>{withheldLine(withheld)}</p>}
       </section>
       {charts}
-      {gap && <p>{gap}</p>}
+      {notShown.map((sentence) => (
+        <p key={sentence}>{sentence}</p>
+      ))}
       {exhibits?.map(({ title, table, notes }) => (
         <section key={title} className="grid min-w-0 gap-2">
           <h3 className="font-display text-h4">{title}</h3>
@@ -926,6 +931,56 @@ function tableNotes(entry: OutputEntry | undefined, table: Table | undefined, sa
   return { notes, released: UNIT_NOTE.test(plainText(notes[0] ?? "")) };
 }
 
+/** Every table the module wrote under the heading among its findings; none when one is ragged. */
+function headedTables(entry: OutputEntry, heading: string) {
+  const tables = classifySections(entry.sections)
+    .filter(
+      ({ role, section }) =>
+        (role === "finding" || role === "drawing") && section.heading === heading,
+    )
+    .flatMap(({ section }) => section.blocks)
+    .filter((block): block is Table => block.type === "table");
+  const whole = tables.every((table) =>
+    table.rows.every((row) => row.cells.length === table.headers.length),
+  );
+  return whole ? tables : [];
+}
+
+type BuildExhibit = (entry: OutputEntry, table: Table, title: string) => Exhibit[];
+
+/** The module's tables under the heading as exhibits; a second one is numbered. */
+function writtenExhibits(
+  entry: OutputEntry | undefined,
+  heading: string,
+  title: string,
+  build: BuildExhibit,
+) {
+  if (!entry) return [];
+  return headedTables(entry, heading).flatMap((table, at) =>
+    build(entry, table, at ? `${title}, table ${String(at + 1)}` : title),
+  );
+}
+
+/**
+ * A table printed with the text of its own section. When the section holds a second table, nothing
+ * says which one a paragraph qualifies: none is printed over either and their amounts are withheld.
+ */
+function qualified(safe: SafeText): BuildExhibit {
+  return (entry, table, title) => {
+    const section = entry.sections.find(({ blocks }) => blocks.includes(table));
+    const notes = section ? sectionParagraphs(section).map(({ body }) => body) : [];
+    const shared =
+      notes.length > 0 && section?.blocks.filter((b) => b.type === "table").length !== 1;
+    return exhibit(table, title, safe, undefined, shared ? [] : notes, shared);
+  };
+}
+
+function missingTables(slots: readonly (readonly [string, readonly Exhibit[]])[]) {
+  return slots
+    .filter(([, found]) => !found.length)
+    .map(([name]) => `No ${name} table is shown in this report.`);
+}
+
 export function covenantRefinancing(
   view: ReportView,
   run: PublishedRun,
@@ -939,23 +994,37 @@ export function covenantRefinancing(
   const covenant = chosenPassage(view, run, legal, ["Bottom line"], safe);
   const lead = opening.body ?? refinancing.body ?? covenant.body;
   if (!lead) return null;
-  const maturities = findingTable(funding, "Refinancing need by maturity", [
-    "Local facility label",
-    "June principal, USD m",
-    "Inside 18-month horizon",
-  ]);
-  const runway = findingTable(cash, "Liquidity and cash runway", [
-    "Decision driver",
-    "Evidence-supported base",
-  ]);
-  // The runway table prints its notes only with its amounts. The funding-gap table prints notes
-  // that pass the check even while its amounts are withheld for want of the unit sentence.
-  const runwayNotes = tableNotes(cash, runway, safe);
-  const scenarios = findingTable(cash, "Funding gap", [
-    "Case / horizon",
-    "Floor-preserving revolver requirement",
-  ]);
-  const scenarioNotes = tableNotes(cash, scenarios, safe);
+  const maturities = writtenExhibits(
+    funding,
+    "Refinancing need by maturity",
+    "Refinancing need by maturity",
+    qualified(safe),
+  );
+  // The runway table prints its notes only with its amounts. The liquidity module's funding-gap
+  // table prints notes that pass the check even while its amounts are withheld for want of the unit
+  // sentence. The refinancing module's funding-gap register carries its currency and scale.
+  const runway = writtenExhibits(
+    cash,
+    "Liquidity and cash runway",
+    "Liquidity and cash runway",
+    (entry, table, title) => {
+      const { notes, released } = tableNotes(entry, table, safe);
+      return exhibit(table, title, safe, undefined, released ? notes : [], !released);
+    },
+  );
+  const illustrations = writtenExhibits(
+    cash,
+    "Funding gap",
+    "Funding gap illustrations",
+    (entry, table, title) => {
+      const { notes, released } = tableNotes(entry, table, safe);
+      return exhibit(table, title, safe, undefined, notes, !released);
+    },
+  );
+  const gaps = [
+    ...writtenExhibits(funding, "Funding gap", "Funding gap", qualified(safe)),
+    ...illustrations,
+  ];
   // The not-shown sentence is decided by the same lookups that draw the headroom chart and table.
   const headroomHeading = "Chart data: covenant headroom";
   const headroomChart = ownerChart(legal, headroomHeading, safe);
@@ -982,26 +1051,12 @@ export function covenantRefinancing(
     gap: charts.length
       ? undefined
       : "No maturity, covenant headroom or liquidity chart is shown in this report.",
-    exhibits: [
-      ...exhibit(maturities, "Refinancing need by maturity", safe),
-      ...exhibit(
-        runway,
-        "Liquidity and cash runway",
-        safe,
-        undefined,
-        runwayNotes.released ? runwayNotes.notes : [],
-        !runwayNotes.released,
-      ),
-      ...exhibit(
-        scenarios,
-        "Funding gap illustrations",
-        safe,
-        undefined,
-        scenarioNotes.notes,
-        !scenarioNotes.released,
-      ),
-      ...headroomTable,
-    ],
+    missing: missingTables([
+      ["refinancing need by maturity", maturities],
+      ["liquidity and cash runway", runway],
+      ["funding gap", gaps],
+    ]),
+    exhibits: [...maturities, ...runway, ...gaps, ...headroomTable],
     passages: [
       chosenSection("Liquidity view", opening, lead),
       chosenSection("Refinancing need", refinancing, lead),
@@ -1031,14 +1086,8 @@ export function distressedRestructuring(
   const path = chosenPassage(view, run, workout, ["Bottom line"], safe);
   const lead = opening.body ?? path.body;
   if (!lead) return null;
-  const stress = findingTable(downside, "Downside stress", [
-    "Scenario and assumption",
-    "FCF, USD thousand",
-  ]);
-  const breaks = findingTable(downside, "Break points", [
-    "Rank / break",
-    "EBITDA decline required",
-  ]);
+  const stress = writtenExhibits(downside, "Downside stress", "Downside stress", qualified(safe));
+  const breaks = writtenExhibits(downside, "Break points", "Break points", qualified(safe));
   // The not-shown sentence is decided by the same lookups that draw the recovery chart and table.
   const recoveryHeading = "Chart data: recovery by class";
   const recoveryChart = ownerChart(workout, recoveryHeading, safe);
@@ -1075,11 +1124,11 @@ export function distressedRestructuring(
         : ["No class recovery table is shown in this report."],
     charts,
     gap: charts.length ? undefined : "A runway or recovery chart is not shown in this report.",
-    exhibits: [
-      ...exhibit(stress, "Historical downside stress", safe),
-      ...exhibit(breaks, "Break points", safe),
-      ...recoveryTable,
-    ],
+    missing: missingTables([
+      ["downside stress", stress],
+      ["break points", breaks],
+    ]),
+    exhibits: [...stress, ...breaks, ...recoveryTable],
     passages: [
       chosenSection("Distress gate", opening, lead),
       chosenSection("Restructuring path", path, lead),
