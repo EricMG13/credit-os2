@@ -1,7 +1,8 @@
-"""The quality loop's records tool: `anchors` (plan sections 3 to 5).
+"""The quality loop's records tool: `anchors` and `merge [--check]` (plan sections 3 to 5).
 
-`anchors` reads the entry points out of the code (`anchor-sources.json`). Every problem is
-printed and any problem exits 1.
+`anchors` reads the entry points out of the code (`anchor-sources.json`). `merge` validates the
+per-area fragments, checks that anchors, crawled controls and product files are covered, derives
+statuses and writes `quality-loop.csv`. Every problem is printed and any problem exits 1.
 Standard library only. Anchors are a floor: an entry point built from computed strings is missed.
 """
 
@@ -9,6 +10,8 @@ from __future__ import annotations
 
 import argparse
 import ast
+import csv
+import io
 import itertools
 import json
 import re
@@ -16,15 +19,72 @@ import subprocess  # nosec B404
 import sys
 import tomllib
 from collections.abc import Callable, Iterator
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 AUDIT = "docs/audit/2026-12-04-quality-loop"
+HEADER_LINE = (
+    "Feature ID,Feature Name,User Story,Expected Behaviour,Edge Cases,Test Cases,"
+    "Current Status,Defect Count,Severity,Notes,Last Tested Date"
+)
+CATEGORIES = {
+    "H": "happy",
+    "E": "error",
+    "B": "boundary",
+    "I": "invalid",
+    "S": "security",
+    "P": "performance",
+    "R": "width",
+    "J": "journey",
+}
+WAIVERS = ("hostile-input", "needs-paid-run", "needs-credentials", "needs-work-pc")
+NOT_APPLICABLE = ("desktop-only", "no-stated-budget", "no-auth-surface", "no-input")
+DESKTOP_ONLY = "N/A: desktop only (DESIGN.md, owner 2026-11-25)"
+RESULT_STATUSES = ("Pass", "Fail", "Blocked", "Not run")
+SEVERITIES = ("Critical", "High", "Medium", "Low", "UX")  # highest first
+CLOSED = ("Verified", "Not reproduced", "Waived")
+DEFECT_STATUSES = ("Imported", "Open", "Fixing", "Fixed", "Low batch", "Owner", *CLOSED)
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 ROUTE_PREFIXES = ("/api/", "/connected/", "/auth/", "/signal/")
 LITERAL_GROUP = re.compile(r"\(((?:[\w/-]|\\.)+(?:\|(?:[\w/-]|\\.)+)*)\)(\?)?")
 WRAPPED = re.compile(r"(.*)\(\?:((?:[^()]|\([^()]*\))*)\)\?")
 
+
+def _schema(text: str, lists: str = "", **enums: tuple[str, ...]) -> dict[str, Any]:
+    fields: dict[str, Any] = dict.fromkeys(text.split(), str)
+    fields.update(dict.fromkeys(lists.split(), list))
+    return {**fields, **enums}
+
+
+SCHEMAS: dict[str, dict[str, Any]] = {
+    "features": _schema(
+        "id name user_story expected notes",
+        "edge_cases dependencies assumptions anchors files",
+        scope=("shipped", "inventory"),
+    ),
+    "cases": _schema(
+        "id feature_id title steps expected ref assertion disposition",
+        category=tuple(CATEGORIES.values()),
+        method=("pytest", "vitest", "node-test", "browser"),
+        server=("none", "proof", "live-harness", "preview", "from-disk"),
+        origin=("existing", "new"),
+    ),
+    "defects": _schema(
+        "id feature_id case_id title reproduction expected actual root_cause_hypothesis "
+        "root_cause origin fix",
+        "history",
+        severity=SEVERITIES,
+        kind=("ordinary", *WAIVERS),
+        status=DEFECT_STATUSES,
+    ),
+    "controls": _schema("screen state role name"),
+    "results": {
+        **_schema("case_id sha executed_at", status=RESULT_STATUSES),
+        "iteration": int,
+        "source": dict,
+    },
+}
 
 type Row = dict[str, Any]
 type Found = list[tuple[str, str, int]]  # anchor, file, line
@@ -63,6 +123,20 @@ class Repo:
 
     def shipped(self) -> list[str]:
         return [name for name in self.product if self.area_of(name) != "INV"]
+
+    def area_problems(self) -> list[str]:
+        """Every product file has an area, and apart from the `priority` areas (matched first)
+        and the `remainder` areas (what is left) no two areas claim one file."""
+        problems = []
+        for name in self.product:
+            claims = self.claims(name)
+            if not claims:
+                problems.append(f"{name} matches no area")
+            elif claims[0].get("role") != "priority":
+                own = [area["id"] for area in claims if not area.get("role")]
+                if len(own) > 1:
+                    problems.append(f"{name} is claimed by {' and '.join(own)}")
+        return problems
 
 
 def _matches(name: str, globs: list[str]) -> bool:
@@ -465,18 +539,324 @@ def anchors(repo: Repo) -> tuple[list[Row], list[str]]:
     return [rows[anchor] for anchor in sorted(rows)], problems
 
 
+# --- merge -----------------------------------------------------------------------------------
+
+
+def _field_problem(key: str, kind: Any, value: Any) -> str | None:
+    if isinstance(kind, tuple):
+        return None if value in kind else f"{key} {value!r} not in {list(kind)}"
+    if kind is list:
+        good = isinstance(value, list) and all(isinstance(item, str) for item in value)
+        return None if good else f"{key} must be a list of strings"
+    return None if type(value) is kind else f"{key} must be {kind.__name__}"
+
+
+def read_rows(path: Path, kind: str, where: str, problems: list[str]) -> list[Row]:
+    """The rows of one JSON Lines file that fit the schema; each other row is a problem."""
+    rows = []
+    schema = SCHEMAS[kind]
+    for number, line in enumerate(path.read_text(encoding="utf-8").split("\n"), 1):
+        if not line.strip():
+            continue
+        at = f"{where}:{number}"
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError as error:
+            problems.append(f"{at}: not JSON: {error.msg}")
+            continue
+        if not isinstance(row, dict):
+            problems.append(f"{at}: not an object")
+            continue
+        found = [f"missing field {key}" for key in schema if key not in row]
+        found += [f"unknown field {key}" for key in row if key not in schema]
+        checks = (_field_problem(k, v, row[k]) for k, v in schema.items() if k in row)
+        found += [problem for problem in checks if problem]
+        problems += [f"{at}: {problem}" for problem in found]
+        if not found:
+            rows.append({**row, "_at": at})
+    return rows
+
+
+def fragments(repo: Repo, problems: list[str]) -> dict[str, list[Row]]:
+    rows: dict[str, list[Row]] = {kind: [] for kind in SCHEMAS if kind != "results"}
+    areas = {area["id"] for area in repo.areas}
+    base = repo.audit / "fragments"
+    for path in sorted(p for p in base.rglob("*") if p.is_file()):
+        where = path.relative_to(repo.audit).as_posix()
+        parts = path.relative_to(base).parts
+        if len(parts) != 2 or path.suffix != ".jsonl" or path.stem not in rows:
+            problems.append(f"unexpected file {where}")
+        elif parts[0] not in areas:
+            problems.append(f"{where}: unknown area {parts[0]}")
+        else:
+            found = read_rows(path, path.stem, where, problems)
+            rows[path.stem] += [{**row, "_area": parts[0]} for row in found]
+    return rows
+
+
+def _by_id(rows: list[Row], pattern: Callable[[Row], str], problems: list[str]) -> dict[str, Row]:
+    found: dict[str, Row] = {}
+    for row in rows:
+        if not re.fullmatch(pattern(row), row["id"]):
+            problems.append(f"{row['_at']}: bad id {row['id']} (want {pattern(row)})")
+        if row["id"] in found:
+            problems.append(f"{row['_at']}: duplicate id {row['id']}")
+        found.setdefault(row["id"], row)
+    return found
+
+
+def _feature_pattern(row: Row) -> str:
+    return rf"F-{row['_area']}-\d{{{2 if row['_area'] == 'JNY' else 3}}}"
+
+
+def _case_pattern(row: Row) -> str:
+    """`T-<AREA>-<feature number>-<K><NN>`, K the letter of the case's category."""
+    number = row["feature_id"].rsplit("-", 1)[-1]
+    digits = rf"0?{re.escape(number)}" if row["_area"] == "JNY" else re.escape(number)
+    letter = next(k for k, name in CATEGORIES.items() if name == row["category"])
+    return rf"T-{row['_area']}-{digits}-{letter}\d\d"
+
+
+def _removed(feature: Row) -> bool:
+    return bool(re.match(r"Removed: \S", feature["notes"]))
+
+
+def _link_problems(row: Row, features: dict[str, Row]) -> list[str]:
+    feature = features.get(row["feature_id"])
+    if feature is None:
+        return [f"{row['_at']}: unknown feature {row['feature_id']}"]
+    if feature["_area"] != row["_area"]:
+        return [f"{row['_at']}: {row['feature_id']} belongs to area {feature['_area']}"]
+    return []
+
+
+def _case_problems(row: Row, features: dict[str, Row]) -> list[str]:
+    problems = _link_problems(row, features)
+    allowed = ["run", *(f"Waived:{c}" for c in WAIVERS), *(f"N/A:{r}" for r in NOT_APPLICABLE)]
+    if row["disposition"] not in allowed:
+        problems.append(f"{row['_at']}: disposition {row['disposition']!r} is not allowed")
+    if "\n" in row["title"]:
+        problems.append(f"{row['_at']}: title must be one line")
+    if features.get(row["feature_id"], {}).get("scope") == "inventory":
+        problems.append(f"{row['_at']}: inventory feature {row['feature_id']} carries cases")
+    return problems
+
+
+def _defect_problems(row: Row, features: dict[str, Row], cases: dict[str, Row]) -> list[str]:
+    problems = _link_problems(row, features)
+    if row["case_id"] and row["case_id"] not in cases:
+        problems.append(f"{row['_at']}: unknown case {row['case_id']}")
+    elif row["case_id"] and cases[row["case_id"]]["feature_id"] != row["feature_id"]:
+        problems.append(f"{row['_at']}: case {row['case_id']} is of another feature")
+    if row["status"] == "Waived" and row["kind"] == "ordinary":
+        problems.append(f"{row['_at']}: Waived needs a waiver code in kind")
+    return problems
+
+
+def records(repo: Repo, problems: list[str]) -> tuple[dict[str, Row], list[Row], list[Row], Any]:
+    """Features by id, cases, defects and controls, with ids and links checked."""
+    rows = fragments(repo, problems)
+    features = _by_id(rows["features"], _feature_pattern, problems)
+    cases = _by_id(rows["cases"], _case_pattern, problems)
+    _by_id(rows["defects"], lambda row: rf"D-{row['_area']}-\d{{3}}", problems)
+    for row in features.values():
+        if (row["_area"] == "INV") != (row["scope"] == "inventory"):
+            problems.append(f"{row['_at']}: inventory scope belongs to INV and only to it")
+        if not _removed(row):
+            missing = sorted(set(row["files"]) - set(repo.tracked))
+            problems += [f"{row['_at']}: untracked file {name}" for name in missing]
+    for row in rows["cases"]:
+        problems += _case_problems(row, features)
+    for row in rows["defects"]:
+        problems += _defect_problems(row, features, cases)
+    return features, list(cases.values()), rows["defects"], rows["controls"]
+
+
+def _result_problems(row: Row, number: str) -> list[str]:
+    problems = []
+    if str(row["iteration"]) != number:
+        problems.append(f"iteration {row['iteration']} in file {number}")
+    if not re.fullmatch(r"[0-9a-f]{40}", row["sha"]):
+        problems.append("sha must be 40 hex digits")
+    ran = row["status"] in ("Pass", "Fail")
+    path, digest = (str(row["source"].get(key, "")) for key in ("path", "sha256"))
+    if ran and not (path and re.fullmatch(r"[0-9a-f]{64}", digest)):
+        problems.append(f"{row['status']} needs a result file and its sha256")
+    if ran or row["executed_at"]:
+        try:
+            zone = datetime.fromisoformat(row["executed_at"]).tzinfo
+        except ValueError:
+            zone = None
+        if zone is None:
+            problems.append(f"executed_at {row['executed_at']!r} is not ISO 8601 with a zone")
+    return [f"{row['_at']}: {problem}" for problem in problems]
+
+
+def results(repo: Repo, cases: list[Row], problems: list[str]) -> tuple[dict[str, list[Row]], str]:
+    """Result rows by case, oldest iteration first, and the current candidate: the one SHA of the
+    highest iteration."""
+    known = {row["id"] for row in cases}
+    by_case: dict[str, list[Row]] = {}
+    candidate = ""
+    paths = list((repo.audit / "results").glob("*.jsonl"))
+    problems += [f"results file {p.name} is not <iteration>.jsonl" for p in paths if not _number(p)]
+    for path in sorted(filter(_number, paths), key=_number):
+        rows = read_rows(path, "results", f"results/{path.name}", problems)
+        seen: set[str] = set()
+        for row in rows:
+            problems += _result_problems(row, path.stem)
+            if row["case_id"] not in known:
+                problems.append(f"{row['_at']}: unknown case {row['case_id']}")
+            if row["case_id"] in seen:
+                problems.append(f"{row['_at']}: second result for {row['case_id']}")
+            seen.add(row["case_id"])
+            by_case.setdefault(row["case_id"], []).append(row)
+        shas = sorted({row["sha"] for row in rows})
+        if len(shas) > 1:
+            problems.append(f"results/{path.name}: more than one sha: {', '.join(shas)}")
+        candidate = shas[0] if shas else candidate
+    return by_case, candidate
+
+
+def _number(path: Path) -> int:
+    return int(path.stem) if re.fullmatch(r"[1-9]\d*", path.stem) else 0
+
+
+def coverage_problems(repo: Repo, features: dict[str, Row], controls: list[Row]) -> list[str]:
+    live = [row for row in features.values() if not _removed(row)]
+    ships = [row for row in live if row["scope"] == "shipped"]  # inventory covers inventory only
+    anchored = {anchor for row in ships for anchor in row["anchors"]}
+    listed = {anchor for row in live for anchor in row["anchors"]}
+    found, problems = anchors(repo)
+    problems += [
+        f"uncovered anchor {a['anchor']} ({a['file']}:{a['line']})"
+        for a in found
+        if a["anchor"] not in anchored
+    ]
+    for row in controls:
+        control = f"control:{row['screen']}|{row['role']}|{row['name']}"
+        if control not in (listed if row["_area"] == "INV" else anchored):
+            problems.append(f"{row['_at']}: no feature anchors {control}")
+    shipped = repo.shipped()
+    inventoried = {name for row in live if row not in ships for name in row["files"]}
+    problems += [
+        f"no inventory row cites {name}"
+        for name in repo.product
+        if name not in shipped and name not in inventoried
+    ]
+    cited = {name for row in ships for name in row["files"]}
+    for entry in repo.load("dependency-only"):
+        if not entry.get("reason"):
+            problems.append(f"dependency-only entry needs a reason: {entry.get('file')}")
+        elif entry.get("file") not in shipped:
+            problems.append(f"dependency-only names no shipped file: {entry.get('file')}")
+        else:
+            cited.add(entry["file"])
+    problems += [f"no feature cites {name}" for name in shipped if name not in cited]
+    return problems + repo.area_problems()
+
+
+def case_status(case: Row, history: list[Row], candidate: str) -> str:
+    kind, _, reason = case["disposition"].partition(":")
+    if kind == "Waived":
+        return f"Waived: {reason}"
+    if kind == "N/A":
+        return DESKTOP_ONLY if reason == "desktop-only" else f"N/A: {reason}"
+    if not history:
+        return "Not run"
+    latest = history[-1]
+    # A pass counts only on the current candidate; an older failure stays until it is re-run.
+    if latest["status"] == "Pass" and latest["sha"] != candidate:
+        return "Not run"
+    return str(latest["status"])
+
+
+def feature_status(feature: Row, cases: list[tuple[Row, str]]) -> str:
+    if _removed(feature):
+        return "Removed"
+    if feature["scope"] == "inventory":
+        return "Inventory only"
+    states = {status.partition(":")[0] for _, status in cases} - {"N/A"}
+    if "Fail" in states:
+        return "Fail"
+    if states & {"Not run", "Blocked"}:
+        return "Partial"
+    if "Pass" in states:
+        happy = any(case["category"] == "happy" and status == "Pass" for case, status in cases)
+        return "Pass" if happy else "Partial"
+    return "Waived" if states else "Untested"
+
+
+def _csv_row(
+    feature: Row, cases: list[Row], defects: list[Row], history: dict[str, list[Row]], sha: str
+) -> list[str]:
+    own = sorted((c for c in cases if c["feature_id"] == feature["id"]), key=lambda c: str(c["id"]))
+    states = [(case, case_status(case, history.get(case["id"], []), sha)) for case in own]
+    found = [d for d in defects if d["feature_id"] == feature["id"]]
+    open_now = [d["severity"] for d in found if d["status"] not in CLOSED]
+    tested = [r["executed_at"] for c in own for r in history.get(c["id"], []) if r["executed_at"]]
+    notes = [
+        ("Dependencies: ", "; ".join(feature["dependencies"])),
+        ("Assumptions: ", "; ".join(feature["assumptions"])),
+        ("Scope: ", feature["scope"]),
+        ("Anchors: ", "; ".join(feature["anchors"])),
+        ("", feature["notes"]),
+    ]
+    return [
+        feature["id"],
+        feature["name"],
+        feature["user_story"],
+        feature["expected"],
+        "\n".join(feature["edge_cases"]),
+        "\n".join(f"{c['id']} [{c['category']}] {c['title']} — {state}" for c, state in states),
+        feature_status(feature, states),
+        str(sum(d["status"] != "Not reproduced" for d in found)),
+        min(open_now, key=SEVERITIES.index, default=""),
+        "\n".join(head + value for head, value in notes if value),
+        max(tested, key=datetime.fromisoformat, default=""),
+    ]
+
+
+def merge(repo: Repo, check: bool) -> list[str]:
+    problems: list[str] = []
+    features, cases, defects, controls = records(repo, problems)
+    history, candidate = results(repo, cases, problems)
+    problems += coverage_problems(repo, features, controls)
+    if problems:
+        return problems
+    order = [area["id"] for area in repo.areas]
+    ordered = sorted(features.values(), key=lambda f: (order.index(f["_area"]), f["id"]))
+    text = io.StringIO(newline="")
+    writer = csv.writer(text)  # RFC 4180: CRLF rows, quotes doubled
+    writer.writerow(HEADER_LINE.split(","))
+    writer.writerows(_csv_row(f, cases, defects, history, candidate) for f in ordered)
+    data = text.getvalue().encode("utf-8")
+    path = repo.audit / "quality-loop.csv"
+    if not check:
+        path.write_bytes(data)
+    elif not path.is_file() or path.read_bytes() != data:
+        return [f"{path.name} differs from the fragments; run merge"]
+    print(f"merge: {len(ordered)} features, {len(cases)} cases, {len(defects)} defects")
+    return []
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="ql", description="Quality loop records.")
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[4])
     commands = parser.add_subparsers(dest="command", required=True)
     extract = commands.add_parser("anchors", help="extract entry points into anchors.json")
     extract.add_argument("--out", type=Path, help="default: anchors.json in the audit folder")
+    merged = commands.add_parser("merge", help="validate the fragments and write the CSV")
+    merged.add_argument("--check", action="store_true", help="compare with the tracked CSV")
     args = parser.parse_args(argv)
     repo = Repo(args.root)
-    rows, problems = anchors(repo)
-    out = args.out or repo.audit / "anchors.json"
-    out.write_text(json.dumps(rows, indent=1) + "\n", encoding="utf-8")
-    print(f"anchors: {len(rows)} written to {out}")
+    if args.command == "merge":
+        problems = merge(repo, args.check)
+    else:
+        rows, problems = anchors(repo)
+        out = args.out or repo.audit / "anchors.json"
+        out.write_text(json.dumps(rows, indent=1) + "\n", encoding="utf-8")
+        print(f"anchors: {len(rows)} written to {out}")
     for problem in problems:
         print(problem)
     if problems:
