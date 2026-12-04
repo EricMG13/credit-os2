@@ -35,7 +35,7 @@ function StandingLine({ entry, view }: { entry: StandingPortfolio; view: Standin
             color="secondary"
             className={TARGET}
             aria-label={`Fetch latest holdings: ${entry.name}`}
-            isDisabled={work !== undefined}
+            isDisabled={work !== undefined || view.synthetic}
             onPress={() => {
               view.fetchLatest(entry.key);
             }}

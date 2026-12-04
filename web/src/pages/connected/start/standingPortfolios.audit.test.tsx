@@ -110,6 +110,8 @@ describe("a fresh root (E-ST-01)", () => {
     expect(await lineOf(JNK)).toHaveTextContent(note);
     expect(await lineOf("CLO portfolio")).not.toHaveTextContent(note);
     expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: `Fetch latest holdings: ${LVLN}` })).toBeDisabled();
+    expect(screen.getByRole("button", { name: `Fetch latest holdings: ${JNK}` })).toBeDisabled();
   });
 
   it("shows a failure only after the analyst pressed the fetch", async () => {
