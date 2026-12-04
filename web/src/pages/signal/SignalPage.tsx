@@ -2,6 +2,7 @@ import { RememberFeedThread } from "./threadOrigin";
 // One Signal address: picks the scene, then what the frame holds.
 import { UNLINKED_KEY } from "./settings/IssuerLinks";
 import {
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -14,6 +15,7 @@ import { Alert } from "@/components/alert/Alert";
 import { EmptyState } from "@/components/application/empty-state/empty-state";
 import { useSource } from "../source";
 import {
+  SignalActionsContext,
   SignalPageWriteContext,
   STALE_SENTENCE,
   useSignalActions,
@@ -439,6 +441,9 @@ function useNotice(page: string) {
   useEffect(() => {
     shown.current = page;
   }, [page]);
+  const clear = useCallback(() => {
+    setSaid((last) => ({ ...last, text: "" }));
+  }, []);
   const say = (text: string, refusal: boolean) => {
     setSaid((last) => ({ count: last.count + 1, text, refusal, page: shown.current }));
   };
@@ -450,9 +455,7 @@ function useNotice(page: string) {
     note: (text: string) => {
       say(text, false);
     },
-    clear: () => {
-      setSaid((last) => ({ ...last, text: "" }));
-    },
+    clear,
   };
 }
 
@@ -485,6 +488,22 @@ function SceneView({
           },
           note: notice.note,
         };
+  // Every write a control under the frame makes through the service takes the last sentence away
+  // when it starts, whichever page or dialog sends it (Settings' forms write through the actions).
+  const clear = notice.clear;
+  const writing = useMemo(
+    () =>
+      actions === null
+        ? null
+        : {
+            ...actions,
+            write: (request: SignalWrite) => {
+              clear();
+              return actions.write(request);
+            },
+          },
+    [actions, clear],
+  );
   const sent = (request: (id: string, on: boolean) => SignalWrite) =>
     actions === null ? null : (id: string, on: boolean) => actions.write(request(id, on));
   const topics = useChoices(sent(writes.follow), notice.refuse);
@@ -557,23 +576,25 @@ function SceneView({
   const held = scene.snapshot.logos;
   const sample = useMemo(() => (held === null ? null : heldLogos(held)), [held]);
   return (
-    <SignalLogosContext value={actions === null ? sample : asked}>
-      <SignalPageWriteContext value={page}>
-        <SignalFrame scene={scene} current={current} follows={follows}>
-          {notice.said === null ? null : (
-            // It stays in view, 8px under the Channels strip where there is one (the frame's
-            // `--strip`): the control pressed may be far down the page.
-            <div
-              key={notice.said.count}
-              className="sticky top-[calc(var(--strip,0px)+0.5rem)] z-10 mb-4"
-            >
-              <Alert tone={notice.said.refusal ? "error" : "info"} title={notice.said.text} />
-            </div>
-          )}
-          <RememberFeedThread value={remember}>{body}</RememberFeedThread>
-          {overlay}
-        </SignalFrame>
-      </SignalPageWriteContext>
-    </SignalLogosContext>
+    <SignalActionsContext value={writing}>
+      <SignalLogosContext value={actions === null ? sample : asked}>
+        <SignalPageWriteContext value={page}>
+          <SignalFrame scene={scene} current={current} follows={follows}>
+            {notice.said === null ? null : (
+              // It stays in view, 8px under the Channels strip where there is one (the frame's
+              // `--strip`): the control pressed may be far down the page.
+              <div
+                key={notice.said.count}
+                className="sticky top-[calc(var(--strip,0px)+0.5rem)] z-10 mb-4"
+              >
+                <Alert tone={notice.said.refusal ? "error" : "info"} title={notice.said.text} />
+              </div>
+            )}
+            <RememberFeedThread value={remember}>{body}</RememberFeedThread>
+            {overlay}
+          </SignalFrame>
+        </SignalPageWriteContext>
+      </SignalLogosContext>
+    </SignalActionsContext>
   );
 }
