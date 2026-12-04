@@ -175,12 +175,35 @@ describe("E-SH-10 Admin console copy", () => {
     ).toBeVisible();
   });
 
-  it("draws the sentence in near-black small text (T0.4)", async () => {
+  it("draws the sentence in secondary-ink small text (T0.5 L3)", async () => {
     stub({ "/connected/context": () => new Response("{}", { status: 500 }) });
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     render(<AdminConsole mode="live" readOnly={false} signIn signal={false} />);
     const line = await screen.findByText(/Use the Account menu in the left rail/);
-    expect(line.className).toContain("text-[var(--cs-ink)]");
+    expect(line.className).toContain("text-[var(--cs-ink-secondary)]");
+    expect(line.className).not.toContain("text-[var(--cs-ink)]");
+  });
+
+  it("local mode: says the profile is set by whoever starts the service, no passcode (T0.5 L1)", async () => {
+    stub({
+      "/auth/me": () =>
+        Response.json({
+          account: { id: 4, display_name: "Casey", profile_type: "admin", local: true },
+        }),
+      "/connected/context": () =>
+        Response.json({
+          run: { as_of: "2026-11-28", pathway: "credit_snapshot", case_kind: "public" },
+          identity: { issuer_name: "", issuer_id: "" },
+          copilot_models: {},
+          submission_caps_usd: { credit_snapshot: "30" },
+          run_access: { can_prepare: true, analyst_name: "Ada" },
+        }),
+    });
+    render(<AdminConsole mode="live" readOnly={false} signIn signal={false} />);
+    expect(
+      await screen.findByText("This device's profile is set by whoever starts the service."),
+    ).toBeVisible();
+    expect(screen.queryByText(/apply an Admin passcode/)).toBeNull();
   });
 });
 

@@ -24,6 +24,8 @@ const READ_AT_STORAGE_KEY = "credit-os:notifications-read-at";
 
 /** How often the closed bell reads the unread count again (R17-32), besides on mount and focus. */
 const UNREAD_POLL_MS = 60_000;
+const READ_FAILED = "Could not load screen notifications.";
+const MARK_FAILED = "Could not mark screen notifications read.";
 
 const ENDED_LABELS: Record<EndedRun["status"], "Failed" | "Capped" | "Rejected" | "Interrupted"> = {
   failed: "Failed",
@@ -213,13 +215,14 @@ export function NotificationsBell({
         setScreens(found);
         // A drawer read is done on success; a quiet poll only clears an earlier failure.
         setScreensRead((was) => (quiet && was === "pending" ? was : "done"));
-        setScreensError(null);
+        // A good read ends a read failure only; a failed mark-read stays until one succeeds.
+        setScreensError((was) => (was === READ_FAILED ? null : was));
       },
       (failure: unknown) => {
         if (controller.signal.aborted) return;
         console.warn("Notifications could not read /connected/notifications", failure);
         if (!quiet) {
-          setScreensError("Could not load screen notifications.");
+          setScreensError(READ_FAILED);
           setScreensRead("failed");
         }
       },
@@ -292,6 +295,7 @@ export function NotificationsBell({
     // unread. The server marks them; the list shows them read only once it did.
     markScreenNotificationsRead(loaded).then(
       () => {
+        setScreensError((was) => (was === MARK_FAILED ? null : was));
         const marked = new Set(loaded);
         setScreens((held) =>
           (held ?? []).map((item) => (marked.has(item.id) ? { ...item, read: true } : item)),
@@ -299,7 +303,7 @@ export function NotificationsBell({
       },
       (failure: unknown) => {
         console.warn("Notifications drawer could not mark screen notifications read", failure);
-        setScreensError("Could not mark screen notifications read.");
+        setScreensError(MARK_FAILED);
       },
     );
   };

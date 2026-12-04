@@ -131,6 +131,16 @@ describe("a profile revision change keeps the last verdict until the new read se
     expect(screen.getByRole("heading", { level: 1, name: "Workspace" })).toBeVisible();
   });
 
+  it("keeps a non-admin's /admin not-found view without a loading flash (T0.5)", async () => {
+    serve("reader");
+    render(<ConnectedApp path="/admin" mode="live" signIn />);
+    await screen.findByRole("heading", { level: 1, name: "Page not found" });
+    serve("loading");
+    restore();
+    expect(screen.queryByRole("status", { name: "Loading this page" })).toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
+  });
+
   it("draws no Admin content for a downgraded admin while the re-read is held", async () => {
     serve("admin");
     render(<ConnectedApp path="/admin" mode="live" signIn />);

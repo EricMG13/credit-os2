@@ -194,7 +194,13 @@ export function preloadPage(path: string, readOnly: boolean, signal = false): Pr
  * sign-in page, so the service's 401 says so (`mode: "local"`) and the card offers Reload.
  */
 function SessionEnded() {
-  return <SessionExpiredRecovery local={sessionEndedStore.local()} />;
+  // Subscribed, so learning `mode: "local"` from the 401 body redraws a card already drawn.
+  const local = useSyncExternalStore(
+    sessionEndedStore.subscribe,
+    sessionEndedStore.local,
+    sessionEndedStore.local,
+  );
+  return <SessionExpiredRecovery local={local} />;
 }
 
 function areaOf(route: Route): Area | null {
