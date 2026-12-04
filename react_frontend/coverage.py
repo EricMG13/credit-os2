@@ -408,7 +408,8 @@ def _run_cells(
 _ASSESSMENT_PATHWAYS = ("credit_snapshot", "deep_credit_assessment", "lite_credit_assessment")
 _NOT_A_LEAD = ("CP-3", "CP-6", "CP-8")
 _SHA256 = re.compile(r"[a-f0-9]{64}")
-DELIVERED, PARTIAL, TEST_PREVIEW = "Delivered", "Partial", "Test preview"
+DELIVERED, UNVERIFIED = "Delivered", "Unverified"
+PARTIAL, TEST_PREVIEW = "Partial", "Test preview"
 
 
 def _published_lead(
@@ -433,8 +434,9 @@ def _published_lead(
 
 def run_state(workspace: dict[str, Any], record: dict[str, Any], key: str, preview: bool) -> str:
     """The Library's run state word for a published run (R17-18; `libraryRows/group.ts`
-    `runStateOf`): Test preview in a preview; Partial where the run's scope is partial or it is a
-    verified report that is not an issuer assessment (`isIssuerAssessment`); else Delivered."""
+    `groupIssuers`): Test preview in a preview; Partial where the run's scope is partial or it is a
+    verified report that is not an issuer assessment (`isIssuerAssessment`); Unverified where the
+    publication is not verified; else Delivered."""
     if preview:
         return TEST_PREVIEW
     verified = record.get("publicationVerified") is True
@@ -446,7 +448,9 @@ def run_state(workspace: dict[str, Any], record: dict[str, Any], key: str, previ
         pathway in _ASSESSMENT_PATHWAYS
         or (pathway == "custom" and lead is not None and lead["module"] == "CP-2")
     )
-    return PARTIAL if scope == "partial" or (verified and not assessment) else DELIVERED
+    if scope == "partial" or (verified and not assessment):
+        return PARTIAL
+    return DELIVERED if verified else UNVERIFIED
 
 
 def _run_facts(

@@ -915,7 +915,7 @@ export const NO_FILTERS: Filters = {
 };
 
 /** The Library's report-state words a run carries (R17-18), in the order the rail offers them. */
-export const REPORT_STATES = ["Delivered", "Partial", "Test preview"] as const;
+export const REPORT_STATES = ["Delivered", "Unverified", "Partial", "Test preview"] as const;
 
 /** The pathways the rows' newest runs follow: the id a screen saves (R17-19) and the title drawn. */
 export function pathwaysOf(rows: readonly Row[]): { id: string; title: string }[] {

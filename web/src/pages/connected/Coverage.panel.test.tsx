@@ -726,11 +726,11 @@ describe("R17-18/19/31: report state and pathway filters, and a market range's r
     const [a, b] = reply.issuers;
     serve({ ...reply, issuers: [a, { ...b, runs: [{ ...b?.runs[0], state: "Unverified" }] }] });
     render(<Coverage />);
-    await rowOf("Issuer A");
+    await rowOf("Issuer B");
     fireEvent.click((await openChip("Report state")).getByRole("button", { name: "Unverified" }));
     await closeChip();
-    expect(screen.queryByRole("link", { name: "Issuer A" })).toBeNull();
     expect(gridRegion().getByRole("link", { name: "Issuer B" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Issuer A" })).toBeNull();
   });
 
   it("shows the pathway's title as the filter and filters on it", async () => {
