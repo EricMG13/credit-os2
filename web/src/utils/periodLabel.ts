@@ -92,7 +92,9 @@ function labelBody(
   if (parsed.span === "half") return `H${String(month / 6)}-${yy}${marker}`;
   if (parsed.span === "date") {
     const dated = datedLabel(parsed.end, kind, notation.fiscalYearEnd);
-    return dated.endsWith("E") ? dated : `${dated}${marker}`;
+    // An event or as-of date is drawn to the day: a marker glued to its year would misread.
+    const bare = kind === "event" || kind === "as-of" || dated.endsWith("E");
+    return bare ? dated : `${dated}${marker}`;
   }
   if (parsed.span === "month") return `${monthLabel(parsed.end)}${marker}`;
   if (/^CY\s*\d/i.test(name)) return `CY${yy}${estimate}`;

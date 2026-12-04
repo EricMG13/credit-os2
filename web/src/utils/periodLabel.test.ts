@@ -22,7 +22,11 @@ it.each<[string, PeriodNotation, string]>([
   ["LTM Jun 2026E", {}, "LTM Jun-26E"],
   ["NTM Jun 2026", {}, "NTM Jun-26"],
   ["Jun 2026E", { end: "2026-06-30", showEndMonth: true }, "Jun-26E"],
-])("keeps the forecast marker of %s (%j) as %s", (written, notation, expected) => {
+  // A day-precision event or as-of date takes no marker glued to its year.
+  ["Guidance 2026-03-31", { kind: "event" }, "31 Mar 2026"],
+  ["2026-03-31 forecast", { kind: "as-of" }, "31 Mar 2026"],
+  ["Budget 2026-12-31", {}, "Dec-26E"],
+])("draws the interim or dated label %s (%j) as %s", (written, notation, expected) => {
   expect(periodLabel(written, notation)).toBe(expected);
 });
 
