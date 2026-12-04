@@ -35,15 +35,39 @@ function legacyFacts(formula: string) {
   return [grower?.[1] ?? "", grower?.[2] ?? "", ratio ?? ""];
 }
 
+const CAPACITY = ["Estimated Capacity", "Usage"] as const;
+
+/** A basket's name as the CP-4 checker compares it with T4C.5: without Markdown marks. */
+const basketName = (cell: string) => cell.replace(/[*`]/g, "").trim();
+
+/**
+ * Formula, capacity and usage as written in the one T4C.5 row that names this basket exactly;
+ * empty when none does. Two or more such rows: none is picked and the cells say so.
+ */
+function registerCapacity(register: Table | undefined, basket: string) {
+  if (!register) return { formula: "", written: ["", ""] };
+  const name = uniqueColumnOf(register, "Basket / Test");
+  const rows = register.rows.filter(
+    ({ cells }) => basketName(cells[name] ?? "") === basketName(basket),
+  );
+  if (rows.length > 1) {
+    const notice = `Not drawn: ${String(rows.length)} capacity rows share this name`;
+    return { formula: "", written: [notice, notice], notice };
+  }
+  const [formula = "", ...written] = ["Formula", ...CAPACITY].map(
+    (header) => rows[0]?.cells[uniqueColumnOf(register, header)] ?? "",
+  );
+  return { formula, written };
+}
+
 function basketTable(entry: OutputEntry): Table | null {
   const typed = tableWith(entry, CORE);
+  const register = registerTable(entry, "T4C.5", ["Basket / Test"]);
   const legacy = registerTable(entry, "T4C.5", ["Basket / Test", "Capacity Type", "Formula"]);
   const table = typed ?? legacy;
   if (!table?.rows.length) return null;
   const names = typed ? CORE : ["Basket / Test", "Capacity Type", "Formula"];
-  const columns = [...names, "Estimated Capacity", "Usage"].map((name) =>
-    uniqueColumnOf(table, name),
-  );
+  const columns = [...names, ...CAPACITY].map((name) => uniqueColumnOf(table, name));
   if (columns.slice(0, names.length).some((at) => at < 0)) return null;
   const headers = [...BASKET_HEADERS, ...(typed ? [] : ["Written formula"])];
   return {
@@ -52,12 +76,17 @@ function basketTable(entry: OutputEntry): Table | null {
     rows: table.rows.map(({ line, cells }) => {
       const written = columns.map((at) => cells[at] ?? "");
       const [basket = "", type = ""] = written;
+      // The checked typed table has no capacity or usage column: the method keeps both in T4C.5.
+      const joined = typed ? registerCapacity(register, basket) : undefined;
       const formula = typed ? "" : stated(written[2] ?? "");
       const [floor = "", share = "", test = ""] = typed
         ? written.slice(2, 5)
         : legacyFacts(formula);
-      const capacity = written[names.length] ?? "";
-      const usage = written[names.length + 1] ?? "";
+      const [capacity = "", usage = ""] = CAPACITY.map((_header, at) => {
+        const own = names.length + at;
+        return (columns[own] ?? -1) < 0 ? (joined?.written[at] ?? "") : (written[own] ?? "");
+      });
+      const repeated = stated(joined ? joined.formula : formula).toLowerCase();
       return {
         line,
         cells: [
@@ -66,7 +95,7 @@ function basketTable(entry: OutputEntry): Table | null {
           valueOf(floor),
           valueOf(share),
           stated(test),
-          stated(capacity).toLowerCase() === formula.toLowerCase() ? "" : valueOf(capacity),
+          stated(capacity).toLowerCase() === repeated ? "" : valueOf(capacity),
           // Written words that qualify a figure ("… not allocated to this basket") stay with it.
           valueOf(usage),
         ]
