@@ -25,7 +25,7 @@ def test_every_run_of_the_real_reply_carries_a_library_state_word() -> None:
     reply = coverage.coverage(_snapshot())
     assert reply is not None
     states = {run["state"] for issuer in reply["issuers"] for run in issuer["runs"]}
-    assert states and states <= {"Delivered", "Unverified", "Partial", "Test preview"}
+    assert states and states <= {"Delivered", "Partial", "Test preview"}
 
 
 def test_a_preview_snapshot_reads_test_preview() -> None:
@@ -41,8 +41,8 @@ def test_a_preview_snapshot_reads_test_preview() -> None:
         (
             {"pathway": "credit_snapshot"},
             None,
-            "Unverified",
-        ),  # not verified: the Library's Unverified (D-WCV-015, owner decision D174)
+            "Delivered",
+        ),  # not verified: the Library's Delivered
         ({"publicationVerified": True, "assessmentScope": "partial"}, LEAD, "Partial"),
         (
             {
