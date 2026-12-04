@@ -111,6 +111,38 @@ def test_react_page_routes_serve_the_build(hosted: _Server, web: Path) -> None:
         assert request(hosted, path)[0] == 404
 
 
+def test_an_unknown_address_in_a_browser_gets_the_app_page_with_404(hosted: _Server) -> None:
+    page = request(hosted, "/")[1]
+    status, body, headers = request(hosted, "/nope", headers={"Accept": "text/html,*/*"})
+    assert status == 404
+    assert headers["Content-Type"].startswith("text/html")
+    assert body == page
+    assert headers["X-Frame-Options"] == "DENY"
+    assert headers["Content-Security-Policy"] == "frame-ancestors 'none'"
+    assert headers["Cache-Control"] == "no-store"
+    status, body, headers = request(hosted, "/nope", headers={"Accept": "application/json"})
+    assert status == 404
+    assert not headers["Content-Type"].startswith("text/html")
+    assert json.loads(body) == {"error": "not found"}
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/connected/nope",
+        "/api/nope",
+        "/library/downloads/missing",
+        "/signal/api",
+        "/assets/nope.js",
+    ],
+)
+def test_an_unknown_api_or_file_address_keeps_its_plain_404(hosted: _Server, path: str) -> None:
+    status, body, headers = request(hosted, path, headers={"Accept": "text/html"})
+    assert status == 404
+    assert not headers["Content-Type"].startswith("text/html")
+    assert body != request(hosted, "/")[1]
+
+
 def _form_template() -> dict[str, Any]:
     """The example case the start form opens from: its settings, but no issuer (J2-002)."""
     template = json.loads((PROJECT / "cases/context/research-minimal.json").read_bytes())

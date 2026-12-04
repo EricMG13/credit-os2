@@ -149,6 +149,18 @@ def test_no_session_refuses_data_and_redirects_pages(on: Server) -> None:
     assert send(on, "/", "HEAD")[0] == 501
 
 
+def test_no_session_on_an_unknown_address_stays_401_for_a_browser(on: Server) -> None:
+    connection = HTTPConnection("127.0.0.1", on.server_address[1], timeout=5)
+    try:
+        connection.request("GET", "/nope", headers={"Accept": "text/html"})
+        reply = connection.getresponse()
+        status, body = reply.status, reply.read()
+    finally:
+        connection.close()
+    assert status == 401
+    assert json.loads(body) == {"error": "sign in first"}
+
+
 def test_no_session_on_the_signal_routes(on: Server) -> None:
     assert send(on, "/signal")[0] == 303
     assert send(on, "/signal/api/me")[0] == 401

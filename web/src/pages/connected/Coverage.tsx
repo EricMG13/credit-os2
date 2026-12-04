@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { AlertTriangle, BarChartSquare02, SearchLg } from "@untitledui/icons";
 import { Callout } from "@/components/alert/Alert";
 import { Skeleton } from "@/components/gap/Skeleton";
@@ -131,6 +131,8 @@ function Dashboard({ data: served }: { data: Reply }) {
   const [blockPick, setBlockPick] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [saveError, setSaveError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const savingNow = useRef(false);
   const [notice, setNotice] = useState("");
   const [added, setAdded] = useState<ScreenRecord[]>([]);
   // The screen last applied and the page state it produced: its chip stays pressed while the page shows it.
@@ -192,7 +194,9 @@ function Dashboard({ data: served }: { data: Reply }) {
   };
   const save = () => {
     const title = name.trim();
-    if (!title) return;
+    if (!title || savingNow.current) return;
+    savingNow.current = true;
+    setSaving(true);
     setSaveError("");
     saveScreen(
       recordOf(title, {
@@ -206,9 +210,13 @@ function Dashboard({ data: served }: { data: Reply }) {
       (saved) => {
         setAdded((list) => [...list, saved]);
         setName("");
+        savingNow.current = false;
+        setSaving(false);
       },
       (error: unknown) => {
         setSaveError(error instanceof Error ? error.message : "The screen could not be saved.");
+        savingNow.current = false;
+        setSaving(false);
       },
     );
   };
@@ -298,7 +306,7 @@ function Dashboard({ data: served }: { data: Reply }) {
                   setName(event.target.value);
                 }}
               />
-              <button type="submit" disabled={!name.trim()}>
+              <button type="submit" disabled={saving || !name.trim()}>
                 Save screen
               </button>
             </form>

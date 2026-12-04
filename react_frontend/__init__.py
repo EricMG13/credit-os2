@@ -620,6 +620,34 @@ def _market_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoute
         raise reply
 
 
+_PAGE_HEADERS = {
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Security-Policy": "frame-ancestors 'none'",
+    "X-Frame-Options": "DENY",
+    "Cache-Control": "no-store",
+}
+_NOT_ADDRESSES = (
+    "/connected/",
+    "/api/",
+    "/signal/api/",
+    "/auth/",
+    "/assets/",
+    "/connected-assets/",
+    "/fonts/",
+    "/library/",
+)
+_NOT_ADDRESS_PATHS = frozenset({"/signal/api", "/data.js", "/activity.js", "/symbol.svg"})
+
+
+def _is_browser_address(path: str, accept: str) -> bool:
+    """Whether an unanswered GET is a page address a browser asked for (not an API or file path)."""
+    return (
+        "text/html" in accept
+        and path not in _NOT_ADDRESS_PATHS
+        and not path.startswith(_NOT_ADDRESSES)
+    )
+
+
 def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
     path = url.path
     handler._auth_get(url)
@@ -632,16 +660,7 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
     if path in auth_gate.LIBRARY_PATHS:
         raise http_base.Reply(308, b"", {"Location": "/"})
     if _app_page(path, signal=routes.signal is not None, sign_in=handler.accounts is not None):
-        raise http_base.Reply(
-            200,
-            routes.page,
-            {
-                "Content-Type": "text/html; charset=utf-8",
-                "Content-Security-Policy": "frame-ancestors 'none'",
-                "X-Frame-Options": "DENY",
-                "Cache-Control": "no-store",
-            },
-        )
+        raise http_base.Reply(200, routes.page, _PAGE_HEADERS)
     signal_host.divert(routes.signal, handler, url)
     _auth_me(handler.accounts, path, handler.account, local=handler.local_user_id is not None)
     run_access = _run_access(handler.accounts, handler.account)
@@ -662,6 +681,9 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
         raise handler._file(base, relative, direct=direct, cache_control=cache)
     _require_run_preparer(handler, "GET", path)
     service.Handler._get(handler, url)
+    if _is_browser_address(path, handler.headers.get("Accept", "")):
+        # An unknown address typed in a browser: the app's own "Page not found" screen, still 404.
+        raise http_base.Reply(404, routes.page, _PAGE_HEADERS)
 
 
 def _handler(
