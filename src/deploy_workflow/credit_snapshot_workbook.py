@@ -1134,20 +1134,61 @@ def _model_source_financials(snapshot: snap.Snapshot) -> list[snap.SnapshotCell]
         cells.extend(_source_financial_gap(doc, "T4.9", error))
     else:
         cells.extend(_named_gaps(_calculation_register_cells(calculations), "T4.9"))
-    unique: dict[tuple[str, str], snap.SnapshotCell] = {}
+    return _merged_source_rows(cells)
+
+
+# A statement line's context columns, and how the T4.9 status and limitations columns end.
+_SOURCE_NOTES = {"reportedbasis", "trenddirection", "limitation"}
+_SOURCE_NOTE_ENDS = (" status", " limitations")
+
+
+def _is_source_figure(cell: snap.SnapshotCell) -> bool:
+    return not (
+        cell.column in fx.TAIL_COLUMNS
+        or _clean_label(cell.column) in _SOURCE_NOTES
+        or cell.column.endswith(_SOURCE_NOTE_ENDS)
+    )
+
+
+def _merged_source_rows(cells: Sequence[snap.SnapshotCell]) -> list[snap.SnapshotCell]:
+    """One row per line item. A row's unit and currency are those of the first line that puts a
+    figure on it, and no figure joins a row unless its line writes the same two (or, like the row,
+    none): otherwise it is set apart on a row that carries its own."""
+    tails: dict[tuple[str, str | None, int | None], list[snap.SnapshotCell]] = {}
     for cell in cells:
-        identity = (cell.row, cell.column)
-        existing = unique.get(identity)
-        if existing is None or existing.text == cell.text:
-            unique.setdefault(identity, cell)
-            continue
-        renamed = f"{cell.row} ({cell.text})"
-        unique[(renamed, cell.column)] = replace(cell, row=renamed)
-        # the row set apart keeps the unit and currency its own source row writes
-        source = (cell.row, cell.section, cell.line)
-        for own in cells:
-            if own.column in fx.TAIL_COLUMNS and (own.row, own.section, own.line) == source:
-                unique.setdefault((renamed, own.column), replace(own, row=renamed))
+        if cell.column in fx.TAIL_COLUMNS:
+            tails.setdefault((cell.row, cell.section, cell.line), []).append(cell)
+
+    def written(cell: snap.SnapshotCell) -> frozenset[tuple[str, str]]:
+        own = tails.get((cell.row, cell.section, cell.line), [])
+        return frozenset((c.column, c.text) for c in own)
+
+    held: dict[str, frozenset[tuple[str, str]]] = {}  # row name -> its unit and currency
+    for cell in cells:
+        if _is_source_figure(cell):
+            held.setdefault(cell.row, written(cell))
+    unique: dict[tuple[str, str], snap.SnapshotCell] = {}
+
+    def free(name: str, cell: snap.SnapshotCell) -> bool:
+        existing = unique.get((name, cell.column))
+        return existing is None or existing.text == cell.text
+
+    for cell in cells:
+        own, name = written(cell), cell.row
+        if _is_source_figure(cell):
+            number = 1
+            while held.setdefault(name, own) != own or not free(name, cell):
+                number += 1
+                name = f"{cell.row} ({cell.text})" + (f" ({number - 1})" if number > 2 else "")
+        elif not free(name, cell):
+            name = f"{cell.row} ({cell.text})"
+        elif cell.column in fx.TAIL_COLUMNS and held.setdefault(name, own) != own:
+            continue  # another line's unit or currency does not label this row's figures
+        unique.setdefault((name, cell.column), replace(cell, row=name))
+        # a row set apart keeps the unit and currency its own source row writes
+        if name != cell.row and held.setdefault(name, own) == own:
+            for tail in tails.get((cell.row, cell.section, cell.line), []):
+                unique.setdefault((name, tail.column), replace(tail, row=name))
     return list(unique.values())
 
 

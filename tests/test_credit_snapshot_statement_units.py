@@ -4,7 +4,8 @@ SYNTHETIC: the invented "Northbridge" case (`tests/credit_snapshot_case.py`) wit
 replaced, and the retained TransDigm CP-1 (as of 2024-09-30) for the repeated line item. Scope: the
 saved workbook, re-opened with openpyxl. Expected values are read by hand from the handoff lines:
 CP-1.md line 15 `EBITDA (Reported)` (FY2025 312.4), line 16 `EBITDA (Adjusted)` (FY2025 351.2);
-the TransDigm file lines 140 (cash flow) and 190 (balance sheet) `Accounts payable`.
+the TransDigm file lines 140 (cash flow: FY2024 -11, FY2023 12) and 190 (balance sheet: FY2024
+323, FY2023 305) `Accounts payable`.
 """
 
 from __future__ import annotations
@@ -112,3 +113,81 @@ def test_a_repeated_statement_line_item_keeps_its_own_unit_on_model(tmp_path):
             assert str(drawn(book, rows, *where, period)) == row.split("(")[1].rstrip(")")
             assert drawn(book, rows, *where, "Unit") == unit
             assert source(rows, *where, "Unit")["Line"] == 190
+
+
+MILLIONS, THOUSANDS, BILLIONS = "USD millions", "USD thousands", "USD billions"
+
+
+def payables(tmp_path, edit):
+    """The figures and unit Model > Source financials draws on each `Accounts payable` row that
+    holds a figure, as (row, column): (drawn text, handoff line)."""
+
+    def edited(text):
+        lines = text.split("\n")
+        assert lines[139].startswith("| Accounts payable | -11 | 12 | USD millions |")
+        assert lines[189].startswith("| Accounts payable | 323 | 305 | USD millions |")
+        edit(lines)
+        return "\n".join(lines)
+
+    book, rows = saved(tmp_path, "tdg_cp1", edited)
+    listed = [
+        r
+        for r in rows
+        if (r["Sheet"], r["Block"]) == ("Model", "Source financials")
+        and r["Row"].startswith("Accounts payable")
+    ]
+    holding = {r["Row"] for r in listed if r["Column"].startswith("FY")}
+    return {
+        (r["Row"], r["Column"]): (
+            str(drawn(book, rows, "Model", "Source financials", r["Row"], r["Column"])),
+            r["Line"],
+        )
+        for r in listed
+        if r["Row"] in holding and (r["Column"] == "Unit" or r["Column"].startswith("FY"))
+    }
+
+
+def row_of(name, line, unit, **figures):
+    cells = {(name, period): (value, line) for period, value in figures.items()}
+    if unit is not None:
+        cells[name, "Unit"] = (unit, line)
+    return cells
+
+
+def test_a_period_the_first_line_leaves_blank_is_not_filled_under_its_unit(tmp_path):
+    def edit(lines):
+        lines[139] = lines[139].replace("| -11 | 12 |", "| -11 |  |")
+        lines[189] = lines[189].replace(MILLIONS, THOUSANDS)
+
+    assert payables(tmp_path, edit) == {
+        **row_of("Accounts payable", 140, MILLIONS, FY2024="-11"),
+        **row_of("Accounts payable (323)", 190, THOUSANDS, FY2024="323"),
+        **row_of("Accounts payable (305)", 190, THOUSANDS, FY2023="305"),
+    }
+
+
+def test_a_first_line_that_writes_no_unit_is_not_labelled_with_a_later_lines(tmp_path):
+    def edit(lines):
+        lines[139] = lines[139].replace(f"| {MILLIONS} |", "|  |")
+        lines[189] = lines[189].replace(MILLIONS, THOUSANDS)
+
+    assert payables(tmp_path, edit) == {
+        **row_of("Accounts payable", 140, None, FY2024="-11", FY2023="12"),
+        **row_of("Accounts payable (323)", 190, THOUSANDS, FY2024="323"),
+        **row_of("Accounts payable (305)", 190, THOUSANDS, FY2023="305"),
+    }
+
+
+def test_a_set_apart_row_never_mixes_two_lines_in_different_units(tmp_path):
+    def edit(lines):
+        third = lines[189].replace(f"| 323 | 305 | {MILLIONS} |", f"| 7 | 323 | {BILLIONS} |")
+        assert third != lines[189]
+        lines.insert(190, third)
+
+    assert payables(tmp_path, edit) == {
+        **row_of("Accounts payable", 140, MILLIONS, FY2024="-11", FY2023="12"),
+        **row_of("Accounts payable (323)", 190, MILLIONS, FY2024="323"),
+        **row_of("Accounts payable (305)", 190, MILLIONS, FY2023="305"),
+        **row_of("Accounts payable (7)", 191, BILLIONS, FY2024="7"),
+        **row_of("Accounts payable (323) (2)", 191, BILLIONS, FY2023="323"),
+    }
