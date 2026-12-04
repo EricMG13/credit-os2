@@ -1,5 +1,6 @@
-import { useId } from "react";
+import { createContext, useContext, useEffect, useId, useState } from "react";
 import { RequestError } from "../api";
+import { readAccount } from "../account";
 import { field, label } from "../layout";
 import { refusalProblems } from "./plain";
 import { ANALYST_NAME_RULE } from "./analystName";
@@ -239,8 +240,49 @@ export function invalidMessage(
   if (control instanceof HTMLInputElement) {
     if (validity.rangeUnderflow || validity.rangeOverflow || validity.stepMismatch)
       return control.type === "date"
-        ? `Enter a date on or before ${control.max}.`
+        ? field === "cutoff"
+          ? cutoffAfterAsOf(control.max)
+          : `Enter a date on or before ${control.max}.`
         : `Enter a whole number from ${control.min} to ${control.max}.`;
   }
   return undefined;
+}
+
+/** The one wording of a research cutoff after the as-of date, whichever check finds it. */
+export const cutoffAfterAsOf = (asOf: string) =>
+  `Research cutoff must be on or before the as-of date (${asOf}).`;
+
+const ADMIN_SETS_NAME = "An Admin must set your analyst name before you can review a run.";
+const LOCAL_NAME_MISSING =
+  'No analyst name is set for this device. Restart the service with --local-user "First Last" to prepare runs.';
+
+/** What the analyst-name slot says when a signed-in profile has no analyst name. */
+const AnalystNameGap = createContext(ADMIN_SETS_NAME);
+export const AnalystNameGapProvider = AnalystNameGap.Provider;
+export const useAnalystNameGap = () => useContext(AnalystNameGap);
+
+/**
+ * The sentence for a missing analyst name: on a local work-PC session (`/auth/me` says `local`) no
+ * Admin can set one, so it says how to restart the service. If the session cannot be read the
+ * Admin sentence stands (fail-open, logged): it is the wording for every signed-in session.
+ */
+export function useAnalystNameGapSentence(missing: boolean) {
+  const [local, setLocal] = useState(false);
+  useEffect(() => {
+    if (!missing) return;
+    const abort = new AbortController();
+    readAccount(abort.signal).then(
+      (account) => {
+        setLocal(account?.local === true);
+      },
+      (failure: unknown) => {
+        if (!abort.signal.aborted)
+          console.warn("Local work-PC mode could not be read; the Admin wording stands.", failure);
+      },
+    );
+    return () => {
+      abort.abort();
+    };
+  }, [missing]);
+  return missing && local ? LOCAL_NAME_MISSING : ADMIN_SETS_NAME;
 }

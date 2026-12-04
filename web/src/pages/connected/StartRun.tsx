@@ -96,6 +96,9 @@ import {
   stepOfField,
   focusField,
   withoutFields,
+  cutoffAfterAsOf,
+  AnalystNameGapProvider,
+  useAnalystNameGapSentence,
 } from "./start/fields";
 import { IntakePanels } from "./start/IntakePanels";
 import { useComparisonPortfolio } from "./start/referencePortfolio";
@@ -280,7 +283,15 @@ export function StartRun({
         const prior = await getPriorInputs(from);
         return { ...runOptions, initial: { run: from, prior }, profileRevision };
       } catch (failure) {
-        return { ...runOptions, warning: errorText(failure), profileRevision };
+        // The service refuses an ID it holds no run for with 404; the page says what that means here.
+        const unknown = failure instanceof RequestError && failure.status === 404;
+        return {
+          ...runOptions,
+          warning: unknown
+            ? "No earlier run was found with that ID. The form is empty."
+            : errorText(failure),
+          profileRevision,
+        };
       }
     },
     [from, profileRevision, signIn],
@@ -615,6 +626,7 @@ function IntakeForm({
     fetchAll: addPublicDocuments,
   });
   const effectiveSubmittedBy = signIn ? (runAccess?.analyst_name ?? "") : submittedBy.trim();
+  const analystNameGap = useAnalystNameGapSentence(signIn && effectiveSubmittedBy === "");
 
   function clearProblem(...fields: FieldKey[]) {
     setFieldError((previous) => withoutFields(previous, fields));
@@ -942,8 +954,19 @@ function IntakeForm({
   }
 
   async function copyLatest() {
+    if (activeRef.current) return;
+    // An earlier lookup's notice goes when a new lookup starts or fails its check.
+    setPriorNote("");
+    setError("");
     if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(issuerId)) {
-      setError("Enter an issuer ID before looking up its latest run.");
+      setFieldError(
+        new FieldProblem(
+          "issuer_id",
+          issuerId === ""
+            ? "Enter an issuer ID before looking up its latest run."
+            : "Enter an issuer ID using letters a–z, digits or hyphens.",
+        ),
+      );
       return;
     }
     await withDraft("copy", copyLatestWork);
@@ -978,17 +1001,21 @@ function IntakeForm({
 
   function checkResearchCutoff() {
     if (run.cutoff && run.cutoff > run.as_of)
-      throw new FieldProblem("cutoff", "Research cutoff must be on or before the as-of date.");
+      throw new FieldProblem("cutoff", cutoffAfterAsOf(run.as_of));
   }
 
   function checkEarningsPeriods() {
-    if (earnings) {
-      for (const [key, title] of [
+    if (!earnings) return;
+    const blank = (
+      [
         ["current_period", "Current period"],
         ["prior_period", "Prior period"],
-      ] as const)
-        if (!run[key]) throw new FieldProblem(key, `${title} is required for Earnings Update.`);
-    }
+      ] as const
+    )
+      .filter(([key]) => !run[key])
+      .map(([key, title]) => [key, `${title} is required for Earnings Update.`] as const);
+    const [first, ...rest] = blank;
+    if (first) throw new FieldProblem(first[0], first[1], undefined, undefined, new Map(rest));
   }
 
   function makeAnswers(result: Reading, details: Record<string, unknown>, id: string): Answers {
@@ -1042,7 +1069,7 @@ function IntakeForm({
       );
     }
     if (signIn && !isAnalystName(effectiveSubmittedBy))
-      throw new Error("an Admin must set your analyst name");
+      throw new FieldProblem("submitted_by", analystNameGap);
     if (!signIn && !isAnalystName(submittedBy.trim()))
       throw new FieldProblem("submitted_by", ANALYST_NAME_RULE);
     const details = reviewContextDetails();
@@ -1651,34 +1678,36 @@ function IntakeForm({
   useStepHistory(review ? "review" : step, showPlace);
 
   return (
-    <IntakePanels
-      step={step}
-      review={review}
-      error={error}
-      otherProblems={otherProblems}
-      accepted={accepted}
-      approved={approved}
-      checksComplete={checksComplete === true}
-      busy={busy}
-      submitUncertain={submitUncertain}
-      capText={capText}
-      cap={cap}
-      synthetic={synthetic}
-      view={view}
-      folderInput={folderInput}
-      title={title}
-      previous={previous}
-      next={next}
-      readiness={readiness}
-      focusHeading={moved}
-      onAccept={acceptReviewItems}
-      onApprove={setApproved}
-      onEdit={editReviewedInputs}
-      onModules={changeReviewedModules}
-      onSubmit={submitReviewedRun}
-      onAdvance={advanceCurrentStep}
-      onPrevious={returnToPreviousStep}
-    />
+    <AnalystNameGapProvider value={analystNameGap}>
+      <IntakePanels
+        step={step}
+        review={review}
+        error={error}
+        otherProblems={otherProblems}
+        accepted={accepted}
+        approved={approved}
+        checksComplete={checksComplete === true}
+        busy={busy}
+        submitUncertain={submitUncertain}
+        capText={capText}
+        cap={cap}
+        synthetic={synthetic}
+        view={view}
+        folderInput={folderInput}
+        title={title}
+        previous={previous}
+        next={next}
+        readiness={readiness}
+        focusHeading={moved}
+        onAccept={acceptReviewItems}
+        onApprove={setApproved}
+        onEdit={editReviewedInputs}
+        onModules={changeReviewedModules}
+        onSubmit={submitReviewedRun}
+        onAdvance={advanceCurrentStep}
+        onPrevious={returnToPreviousStep}
+      />
+    </AnalystNameGapProvider>
   );
 }
 
