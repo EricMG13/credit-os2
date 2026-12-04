@@ -402,29 +402,44 @@ function cellWords(cell: string) {
   return !inexact.length && !containsReference(bare) ? bare : "";
 }
 
-/** A cell without the register codes it cites, under the prose rule; as written where that leaves
- * no clean words, so a cell is never emptied or withheld for a code. */
+/** The brackets that close a cell: a code cited before them ends its phrase ("in T4.18 (restated)"). */
+const CLOSING_BRACKETS = /(?:\s*\((?:[^()]|\([^()]*\))*\))+$/;
+
+/** A cell without the register codes it cites, under the prose rule, its closing brackets kept; as
+ * written where that leaves no clean words, so a cell is never emptied or withheld for a code. */
 function cellWithoutCodes(cell: string) {
   if (!holdsCode(cell)) return cell;
-  const cut = withoutCodes(cell)
+  const bare = cell.replace(CODE_BRACKET, "");
+  const closing = CLOSING_BRACKETS.exec(bare)?.[0] ?? "";
+  // Brackets that name a code, or are all the cell holds, are read with the words.
+  const kept = holdsCode(closing) || closing === bare ? "" : closing;
+  const cut = withoutCodes(bare.slice(0, bare.length - kept.length))
     ?.replace(/\s{2,}/g, " ")
     .trim();
-  return cut && !brokenBy(cut, cell) ? cut : cell;
+  return cut && !brokenBy(cut, cell) ? `${cut}${kept}` : cell;
+}
+
+/** Whether a text is register codes and punctuation, with no word or figure of its own. */
+const onlyCodes = (text: string) =>
+  holdsCode(text) && !/[\p{L}\p{N}]/u.test(text.replace(new RegExp(DOTTED, "g"), ""));
+
+/** A cell that cites a source inside words of its own as those words; a cell that is only a
+ * reference, or a reference and register codes, stays as written. */
+function cellWithoutReference(cell: string) {
+  if (!containsReference(cell) || withoutReferences(cell)) return cell;
+  const words = cellWords(cell);
+  return words && !onlyCodes(words) ? words : cell;
 }
 
 /** The table with each cell that cites a source or a register code inside words of its own holding
  * those words alone, so the page draws them (both are on the row's trace); a cell that is only a
- * reference or a code stays. */
+ * reference or a code stays. The reference is cut first: a code before it then ends its phrase. */
 export function tableWithCellWords(table: Table): Table {
   return {
     ...table,
     rows: table.rows.map((row) => ({
       ...row,
-      cells: row.cells.map((written) => {
-        const cell = cellWithoutCodes(written);
-        if (!containsReference(cell) || withoutReferences(cell)) return cell;
-        return cellWords(cell) || cell;
-      }),
+      cells: row.cells.map((cell) => cellWithoutCodes(cellWithoutReference(cell))),
     })),
   };
 }

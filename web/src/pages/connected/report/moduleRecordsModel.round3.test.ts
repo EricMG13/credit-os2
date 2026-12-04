@@ -75,6 +75,16 @@ describe("D-WRP2-108: a cited register code leaves a cell, its figures kept", ()
     // No clean words are left: the cell stays as written, never emptied.
     ["(T4.18)", "(T4.18)"],
     ["Per T4.18 the covenant is not met.", "Per T4.18 the covenant is not met."],
+    // A file reference or a qualification after the code.
+    ["Maturity as set out (T4.18, filing.pdf p. 3)", "Maturity as set out"],
+    ["Maturity as set out (filing.pdf p. 3) (T4.18)", "Maturity as set out"],
+    ["Not supplied in T4.18 (filing.pdf p. 3)", "Not supplied"],
+    ["1,871 per T4.18 (filing.pdf p. 3)", "1,871"],
+    ["1,871 per T4.18 (restated, filing.pdf p. 3)", "1,871 (restated)"],
+    ["Undrawn in T4.18 (restated)", "Undrawn (restated)"],
+    ["Undrawn in T4.18 (restated (IFRS 16)) (1,234)", "Undrawn (restated (IFRS 16)) (1,234)"],
+    // Nothing but the code and the reference: the cell stays a reference, drawn "In Evidence".
+    ["(T4.18, filing.pdf p. 3)", "(T4.18, filing.pdf p. 3)"],
   ])("%s", (cell, expected) => {
     expect(drawn(cell)).toBe(expected);
   });
