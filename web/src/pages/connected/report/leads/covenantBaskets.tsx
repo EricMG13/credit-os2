@@ -67,7 +67,8 @@ function basketTable(entry: OutputEntry): Table | null {
           valueOf(share),
           stated(test),
           stated(capacity).toLowerCase() === formula.toLowerCase() ? "" : valueOf(capacity),
-          /\bnot (?:allocated|attributed|classified) to\b/i.test(usage) ? "" : valueOf(usage),
+          // Written words that qualify a figure ("… not allocated to this basket") stay with it.
+          valueOf(usage),
         ]
           .map((cell) => cell || "–")
           .concat(typed ? [] : [test ? "" : formula]),
