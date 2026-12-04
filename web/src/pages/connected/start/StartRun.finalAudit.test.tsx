@@ -438,6 +438,8 @@ describe("final audit: connected intake", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Use inputs from latest run" }));
     await screen.findByText(/Using an earlier run as a starting point/);
+    // D-WST-001: with no SEC filing fetched, the carry reports none as dropped.
+    expect(screen.queryByText(/SEC filings fetched .* were dropped/)).toBeNull();
     fireEvent.change(screen.getByLabelText("As-of date"), { target: { value: "2026-10-31" } });
     fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ana L" } });
     await purpose();

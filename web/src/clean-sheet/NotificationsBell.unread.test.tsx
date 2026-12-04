@@ -166,6 +166,16 @@ describe("the bell's unread count without opening (R17-32)", () => {
     expect(bell()).toHaveAccessibleName("Notifications");
   });
 
+  it("still says All caught up when both reads answer with nothing (D-WSH-003)", async () => {
+    serve({ notes: [] });
+    render(<NotificationsBell readOnly={false} signal={false} watch />);
+    act(() => {
+      bell().click();
+    });
+    await settle();
+    expect(screen.getByText("All caught up")).toBeInTheDocument();
+  });
+
   it("keeps the last count and says why in the console when a read fails", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const state: { notes: ReturnType<typeof note>[]; status?: number } = {
