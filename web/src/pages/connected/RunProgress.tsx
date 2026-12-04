@@ -59,6 +59,8 @@ const WORDS = {
 const RESTARTABLE: readonly RunStatus[] = ["failed", "capped", "rejected", "interrupted"];
 
 const POLL_MS = 2000;
+/** How often an ended run that can be resumed, and is not yet, is read again (E-RN-03). */
+const RESUME_WATCH_MS = 30_000;
 /** How long a finished run's report may be missing before the page says none was published. */
 const REPORT_WAIT_MS = 10_000;
 
@@ -169,6 +171,22 @@ export function RunProgress({
     let finishedAt: number | undefined = rechecks > 0 ? 0 : undefined;
     const cancelled = () => signal.aborted;
     const waitOver = () => Date.now() - (finishedAt ?? Date.now()) >= REPORT_WAIT_MS;
+    // A hidden tab does not read; it asks again when the tab is shown.
+    let waitingForTab = false;
+    const onVisibility = () => {
+      if (waitingForTab && document.visibilityState !== "hidden") {
+        waitingForTab = false;
+        void poll();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    function watchForResume() {
+      if (cancelled()) return;
+      timer = setTimeout(() => {
+        if (document.visibilityState === "hidden") waitingForTab = true;
+        else void poll();
+      }, RESUME_WATCH_MS);
+    }
     function schedule() {
       if (!cancelled())
         timer = setTimeout(() => {
@@ -201,6 +219,10 @@ export function RunProgress({
         setProblem(undefined);
         if (next.status === "queued" || next.status === "running") {
           schedule();
+        } else if (RESTARTABLE.includes(next.status)) {
+          // Another session may resume this run: keep reading until it is resumed.
+          const { resumable, active_resume }: RunWithResume = next;
+          if (resumable && !active_resume) watchForResume();
         } else if (next.status === "finished") {
           finishedAt ??= Date.now();
           // Decided once per look: the same answer chooses the state and whether to look again.
@@ -221,6 +243,7 @@ export function RunProgress({
     return () => {
       controller.abort();
       clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [id, retries, rechecks]);
 

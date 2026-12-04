@@ -181,13 +181,7 @@ export function WaitingRow({ run, held }: { run: LiveRunWithResume; held: string
 }
 
 /** A run that stopped without a report: its state, when, and the reason in words on the row. */
-export function EndedRow({
-  run,
-  canPrepare = true,
-}: {
-  run: EndedRunWithResume;
-  canPrepare?: boolean;
-}) {
+export function EndedRow({ run, canPrepare }: { run: EndedRunWithResume; canPrepare: boolean }) {
   const reason = (
     <p className="reading-copy text-small text-text-secondary wrap-anywhere">
       {serviceText(run.reason, run.pathway) || "The run record gives no reason."}
