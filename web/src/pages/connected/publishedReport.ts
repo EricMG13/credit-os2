@@ -249,6 +249,8 @@ export type PublishedRun = {
   executionMode?:
     "host-session" | "retained-response-replay" | "synthetic" | "live-provider" | null;
   forecastReplay?: ForecastReplay;
+  /** Why the run withheld its forward model, as its completion record states it. */
+  forecastWithheld?: string;
   actionTreatment?: Partial<Record<"CP-6" | "CP-3", ActionTreatment>>;
   folder: string;
   issuer: string;

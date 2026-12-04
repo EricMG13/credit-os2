@@ -7,8 +7,10 @@ import json
 from decimal import Decimal
 from pathlib import Path
 
+import pytest
 from test_cpos_launch import answer, context_file, forecast_block, issuer_folder
 
+from deploy_workflow import library_index, update_library
 from deploy_workflow.owners import cpos_launch
 from deploy_workflow.owners.cpos import HandoffTask, run_handoffs
 
@@ -123,11 +125,12 @@ def _thousands_cp1(context: dict, routes: list, unit: dict) -> str:
     return "\n".join(lines).replace("## Calculations", f"{block}\n## Calculations", 1)
 
 
-def _delivered(tmp_path: Path, unit: dict) -> tuple[Path, dict]:
+def _delivered(tmp_path: Path, unit: dict, run: Path | None = None) -> tuple[Path, dict]:
+    """``run``: one folder both prepared and delivered into, as the service's runs are."""
     prepared = cpos_launch.prepare(
         context_file(tmp_path, "covenant_refinancing"),
         issuer_folder(tmp_path),
-        tmp_path / "prepared",
+        run or tmp_path / "prepared",
         config="sol-medium",
         cap="15",
         modules=("CP-1", "CP-MODEL"),
@@ -152,7 +155,7 @@ def _delivered(tmp_path: Path, unit: dict) -> tuple[Path, dict]:
         assert cpos_launch.LAYER1_FORECAST_BLOCK.encode() in task.instructions
         return _thousands_cp1(context, routes, unit).encode()
 
-    out = tmp_path / "out"
+    out = run or tmp_path / "out"
     delivery = run_handoffs(
         manifest, out, execute=execute, check=cpos_launch.checker(prepared.layout), events=out
     )
@@ -183,3 +186,24 @@ def test_the_same_block_with_its_scale_is_published_in_millions(tmp_path: Path) 
     folder, completion = _delivered(tmp_path, {"scale": 1000, "currency": "USD"})
     assert completion["cp_forecast_published"] is True, completion["forecast_failure"]
     _assert_published_in_millions(folder)
+
+
+@pytest.mark.parametrize("unit", [{}, {"scale": 1000, "currency": "USD"}], ids=["none", "stated"])
+def test_the_library_run_states_why_its_model_was_withheld(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unit: dict
+) -> None:
+    """D-ORC-016: the Forecast page can name the missing scale only if the published run carries
+    the reason the completion record states; a run whose model was published carries none."""
+    monkeypatch.setattr(library_index, "ANSWERED", library_index.ANSWERED | {"synthetic"})
+    engine = tmp_path / "engine"
+    (engine / "runs").mkdir(parents=True)
+    _, completion = _delivered(tmp_path, unit, engine / "runs" / "20250401-090000-01")
+    assert update_library.update_library(engine).excluded == []
+    data = (engine / "library" / "data.js").read_text(encoding="utf-8")
+    payload = data.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";")
+    (run,) = json.loads(payload)["workspace"]["runs"].values()
+    if unit:
+        assert "forecastWithheld" not in run
+    else:
+        assert "scale" in completion["forecast_failure"]
+        assert run["forecastWithheld"] == completion["forecast_failure"]

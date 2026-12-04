@@ -85,6 +85,7 @@ import {
 import { SourcesAndUses } from "./ForecastCash";
 import { PublishedModelTile, ScopeTile } from "./ForecastScopeTile";
 import { Bento, GapNote, Tile } from "./overview/Tile";
+import { readerReason } from "./overview/reason";
 
 type Model = ReturnType<typeof buildReportView>["models"][number];
 type Replay = NonNullable<ReturnType<typeof buildReportView>["previewForecast"]>;
@@ -416,6 +417,22 @@ function CaseTile({
         <p className="text-small text-text-secondary">Choose a case to see these figures.</p>
       )}
     </Tile>
+  );
+}
+
+/** Why the page has no model. A model the run withheld is said to be, with the reason the run
+ * recorded; a reason of many lines (a validation report) or one the reader rule keeps off a
+ * working page is said not to be shown. */
+function NoModel({ withheld }: { withheld: string | undefined }) {
+  if (!withheld)
+    return <InlineLimitation>No forecast model was published for this run.</InlineLimitation>;
+  const reason = withheld.includes("\n") ? null : readerReason(withheld);
+  return (
+    <InlineLimitation tone="warning">
+      {reason === null
+        ? "The forward model was withheld from this run. Its recorded reason cannot be shown here."
+        : `The forward model was withheld from this run: ${reason.replace(/\.$/u, "")}.`}
+    </InlineLimitation>
   );
 }
 
@@ -991,9 +1008,7 @@ export function Forecast({
             ) : undefined
           }
         >
-          {!model && !replay && (
-            <InlineLimitation>No forecast model was published for this run.</InlineLimitation>
-          )}
+          {!model && !replay && <NoModel withheld={run.forecastWithheld} />}
           {model && !input && (
             <InlineLimitation tone="warning">
               The model could not be matched to a single readable record of its inputs. Check
