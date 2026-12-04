@@ -160,7 +160,7 @@ describe("E-RN-06 Start new run from these files", () => {
   });
 });
 
-describe("E-RN-07 Use this run’s inputs", () => {
+describe("E-RN-07 Use this run's inputs", () => {
   const routes = { [`/connected/activity/${RUN_ID}`]: run() };
   it("Reader sees no button on an ended run page", async () => {
     setSignIn(true);
@@ -168,19 +168,19 @@ describe("E-RN-07 Use this run’s inputs", () => {
     render(<RunProgress id={RUN_ID} mode="live" />);
     await screen.findByRole("alert");
     await new Promise((r) => setTimeout(r, 50));
-    expect(screen.queryByRole("link", { name: "Use this run’s inputs" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Use this run's inputs" })).toBeNull();
   });
   it("hidden while the profile loads", async () => {
     setSignIn(true);
     stub("never", routes);
     render(<RunProgress id={RUN_ID} mode="live" />);
     await screen.findByRole("alert");
-    expect(screen.queryByRole("link", { name: "Use this run’s inputs" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Use this run's inputs" })).toBeNull();
   });
   it("Analyst sees it", async () => {
     setSignIn(true);
     stub("preparer", routes);
     render(<RunProgress id={RUN_ID} mode="live" />);
-    expect(await screen.findByRole("link", { name: "Use this run’s inputs" })).toBeVisible();
+    expect(await screen.findByRole("link", { name: "Use this run's inputs" })).toBeVisible();
   });
 });

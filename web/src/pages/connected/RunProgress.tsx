@@ -182,19 +182,25 @@ export function RunProgress({
       }
     };
     document.addEventListener("visibilitychange", onVisibility);
-    // Every re-read waits its turn, and a tab hidden by then reads once when it is shown.
-    function readAfter(ms: number) {
+    // Every re-read waits its turn. With `pauseHidden`, a tab hidden by then reads once when it is
+    // shown; without it the read goes ahead (a running run keeps updating in a background tab, RN-028).
+    function readAfter(ms: number, pauseHidden: boolean) {
       if (cancelled()) return;
       timer = setTimeout(() => {
-        if (document.visibilityState === "hidden") waitingForTab = true;
+        if (pauseHidden && document.visibilityState === "hidden") waitingForTab = true;
         else void poll();
       }, ms);
     }
     const watchForResume = () => {
-      readAfter(RESUME_WATCH_MS);
+      readAfter(RESUME_WATCH_MS, true);
     };
+    // The poll of a live run and of a report still being written reads whatever the visibility.
     const schedule = () => {
-      readAfter(POLL_MS);
+      readAfter(POLL_MS, false);
+    };
+    // The retry of a failed read waits for a visible tab.
+    const retry = () => {
+      readAfter(POLL_MS, true);
     };
     async function reportState(giveUp: boolean): Promise<ReportState> {
       try {
@@ -243,7 +249,7 @@ export function RunProgress({
         setWhy(
           found === "failed" && failure instanceof RequestError ? asSentence(failure.message) : "",
         );
-        if (found !== "missing") schedule();
+        if (found !== "missing") retry();
       }
     }
     void poll();
@@ -349,7 +355,7 @@ export function RunProgress({
                   aria-describedby="run-restart-note"
                   className="max-md:min-h-11"
                 >
-                  Use this run’s inputs
+                  Use this run's inputs
                 </Button>
               )}
             </div>
@@ -434,7 +440,7 @@ export function RunProgress({
                         aria-describedby="run-restart-note"
                         className="max-md:min-h-11"
                       >
-                        Use this run’s inputs
+                        Use this run's inputs
                       </Button>
                       <span className="text-small text-text-primary">{restartNote}</span>
                     </div>

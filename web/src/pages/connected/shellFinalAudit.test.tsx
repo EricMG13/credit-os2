@@ -177,10 +177,10 @@ describe("Run activity batch findings", () => {
 });
 
 describe("Run progress batch findings", () => {
-  it("J2-009 says Use this run’s inputs opens a separate run with its own cap", async () => {
+  it("J2-009 says Use this run's inputs opens a separate run with its own cap", async () => {
     reply(run);
     render(<RunProgress id={run.id} mode="synthetic" />);
-    expect(await screen.findByRole("link", { name: "Use this run’s inputs" })).toHaveAttribute(
+    expect(await screen.findByRole("link", { name: "Use this run's inputs" })).toHaveAttribute(
       "href",
       "/start?from=north-run",
     );
