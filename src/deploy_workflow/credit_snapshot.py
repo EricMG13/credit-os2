@@ -2650,10 +2650,22 @@ def _references(
     for summary in rp.list_portfolios(standing, own):
         store = standing if summary.scope == "standing" else own
         reference = rp.STANDING.get(summary.key) if summary.scope == "standing" else None
-        found.append(
-            (reference or rp.custom(summary.name, key=summary.key), _stored(store, summary.key))
-        )
+        stored = _stored(store, summary.key)
+        if reference is None:
+            declared = _declared_type(stored)
+            reference = rp.custom(summary.name, key=summary.key, asset_type=declared)
+        found.append((reference, stored))
     return tuple(found)
+
+
+def _declared_type(stored: rp.Portfolio | StoreGap | None) -> rp.AssetType | None:
+    """The asset type a stored custom set was declared to hold. A custom file's positions are all
+    read as their reference's `asset_type`, so it is the one type they carry; None when none was
+    declared or no set can be read."""
+    if not isinstance(stored, rp.Portfolio):
+        return None
+    types = {position.asset_type for position in stored.positions}
+    return types.pop() if len(types) == 1 else None
 
 
 def _stored(store: rp.Store | None, key: str) -> rp.Portfolio | StoreGap | None:
