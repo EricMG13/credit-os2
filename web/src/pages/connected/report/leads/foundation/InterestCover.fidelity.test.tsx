@@ -103,7 +103,7 @@ it.each([
     ).toEqual(["3x", "5x"]);
     expect(interestCover(input)?.change?.text ?? null).toBe(compared ? "2" : null);
     expect(tile.querySelector('[data-part="change"]')?.textContent ?? null).toBe(
-      compared ? "FY2024 to FY2025: +2x" : null, // G-7
+      compared ? "FY24 to FY25: +2x" : null, // G-7
     );
     // G-7, C-S3-5: the badge's name carries direction and tone.
     expect(
@@ -118,10 +118,10 @@ it.each([
     fireEvent.click(within(tile).getByRole("button", { name: /Table view/ }));
     const coverTable = within(tile).getByRole("table");
     expect(
-      within(coverTable).getByRole("row", { name: "FY2024 3 Detail is in Evidence." }),
+      within(coverTable).getByRole("row", { name: "FY24 3 Detail is in Evidence." }),
     ).toBeVisible();
     expect(
-      within(coverTable).getByRole("row", { name: "FY2025 5 Detail is in Evidence." }),
+      within(coverTable).getByRole("row", { name: "FY25 5 Detail is in Evidence." }),
     ).toBeVisible();
     expect(tile).not.toHaveTextContent("per the annual report");
   },
@@ -191,15 +191,15 @@ it.each([
       [...cover.querySelectorAll('[data-part="value"]')].map((node) => node.textContent),
     ).toEqual(["3x", "5x"]);
     expect(cover.querySelector('[data-part="change"]')?.textContent ?? null).toBe(
-      compared ? "FY2024 to FY2025: +2x" : null, // G-7
+      compared ? "FY24 to FY25: +2x" : null, // G-7
     );
     expect(cover.querySelectorAll('[data-part="link"]')).toHaveLength(compared ? 1 : 0);
     expect(within(cover).getByRole("link", { name: /Source for interest cover/ })).toBeVisible();
 
     fireEvent.click(within(cover).getByRole("button", { name: /Table view/ }));
     const coverTable = within(cover).getByRole("table");
-    const priorLabel = compared ? "FY2024" : earlierPeriod;
-    const latestLabel = compared ? "FY2025" : laterPeriod;
+    const priorLabel = compared ? "FY24" : earlierPeriod;
+    const latestLabel = compared ? "FY25" : laterPeriod;
     expect(
       within(coverTable).getByRole("row", { name: `${priorLabel} 3 ${shownPrior}` }),
     ).toBeVisible();

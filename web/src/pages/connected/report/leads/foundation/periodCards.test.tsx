@@ -73,9 +73,9 @@ it("a card with no figures of the chosen kind is not drawn, and the chips stay i
 it("Earnings and debt draws the LTM period alone after pressing LTM", () => {
   renderModulePage("CP-1", "Financial foundation", ltmCp1());
   const card = () => textOf(screen.getByRole("region", { name: "Earnings and debt" }));
-  expect(card()).toMatch(/FY2024/);
+  expect(card()).toMatch(/FY24/);
   press("LTM");
-  expect(card()).toMatch(/LTM Dec-2024/);
+  expect(card()).toMatch(/LTM Dec-24/);
   expect(card()).not.toMatch(/FY2024/);
   expect(card()).not.toMatch(/FY2023/);
 });
