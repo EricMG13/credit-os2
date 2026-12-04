@@ -686,8 +686,10 @@ def section_key(title: str) -> str | None:
 
 
 def is_breach_status(status: str) -> bool:
-    """A status that says the limit is breached: it names a breach (`Breach`, `In breach`)."""
-    return "breach" in folded(status)
+    """A status that says the limit is breached: it names a breach (`Breach`, `In breach`). The
+    whole statuses `No breach` and `Not in breach` say it is not."""
+    text = folded(status)
+    return "breach" in text and text not in ("no breach", "not in breach")
 
 
 def _is_title(row: Sequence[str]) -> bool:
