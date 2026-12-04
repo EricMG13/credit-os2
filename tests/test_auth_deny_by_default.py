@@ -332,6 +332,18 @@ class Spies:
         for name in ("_get", "_post", "_delete"):
             monkeypatch.setattr(handler, name, self._wrap(name, getattr(handler, name)))
         monkeypatch.setattr(signal_host, "divert", self._wrap("divert", signal_host.divert))
+        # the market route answers its own anonymous 401, so without this spy a gate bypass on
+        # its four own-answer rows (CV-069) would leave calls == [] (#390 review M1)
+        # (GET, POST and DELETE reach it on every request, and their rows pin their own calls)
+        original = react_frontend._market_request
+        calls = self.calls
+
+        def market_spy(handler: Any, *args: Any, **kwargs: Any) -> Any:
+            if handler.command in ("PATCH", "PUT", "HEAD", "OPTIONS"):
+                calls.append("market")
+            return original(handler, *args, **kwargs)
+
+        monkeypatch.setattr(react_frontend, "_market_request", market_spy)
 
     def _wrap(self, name: str, original: Callable[..., Any]) -> Any:
         calls = self.calls
@@ -395,9 +407,11 @@ def _market_own_answer(path: str, method: str) -> bool:
     return method in ("PATCH", "PUT", "HEAD", "OPTIONS") and _own_path(path) == MARKET_PATH
 
 
-def _closed_status(path: str, method: str) -> int:
-    """The status a session-holding reader gets on a row with no handler of its own."""
-    return 403 if _market_own_answer(path, method) else 501
+def _closed_row(path: str, method: str) -> tuple[list[str], int]:
+    """The routes run and status a session-holding reader gets on a PUT, PATCH, HEAD or OPTIONS
+    row outside Signal's table: the market route runs and refuses a non-admin (403); every other
+    path gets the server's 501 with no route run."""
+    return (["market"], 403) if _market_own_answer(path, method) else ([], 501)
 
 
 def expected_without_session(path: str, method: str, *, hosted: bool) -> int | None:
@@ -689,7 +703,7 @@ def _assert_configured_session_row(
     elif _under_signal_api(path):
         assert calls == ["divert"], row
     else:
-        assert calls == [] and status == _closed_status(path, method), row
+        assert (calls, status) == _closed_row(path, method), row
 
 
 @pytest.mark.parametrize("index", range(len(CONFIGURED_SHARDS)))
@@ -799,9 +813,9 @@ def test_the_same_rows_reach_their_routes_with_a_session(
         elif hosted and _under_signal_api(path):
             assert calls == ["divert"], row
         else:
-            assert calls == [] and status == _closed_status(path, method), row
+            assert (calls, status) == _closed_row(path, method), row
         fired += bool(calls)
-        refused += status == _closed_status(path, method)
+        refused += status == 501
     assert fired == client.sent - refused
     assert refused > 0
 
