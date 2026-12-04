@@ -16,6 +16,17 @@ it.each([
   "Capex % of revenue",
   "Book-to-bill",
   "Subscribers (000s)",
+  // A money word in a label that is no money amount.
+  "Weighted average cost of debt",
+  "Cost of debt",
+  "Liquidity runway (months)",
+  "Cash runway",
+  "Debt maturity (years)",
+  "Average debt maturity",
+  "Debt tenor (years)",
+  "Sales volume (kt)",
+  "Sales volumes",
+  "Revenue CAGR",
 ])("draws %s as written, with no money unit", (label) => {
   const section = {
     heading: "T4.4 Financial performance",

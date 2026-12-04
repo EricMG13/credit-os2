@@ -521,7 +521,7 @@ const isMargin = (label: string) => /margin/i.test(label);
 // REF_CP-1B_05) that names no ratio, rate, count or per-unit figure, and no cell carries its own
 // x, % or bps mark. Any other row states no unit.
 const MONEY_LABEL =
-  /\b(?:revenue|sales|cogs|cost of|gross profit|sg&a|opex|operating (?:expenses?|profit|income)|ebitda|ebit|d&a|depreciation|amorti[sz]ation|interest (?:paid|expense|income)|cash interest|tax(?:es)? paid|cash taxes|capex|capital expenditure|working[- ]capital|wc change|cash flow|ocf|fcf|dcf|net income|income|profit|debt|cash|liquidity)\b/i;
+  /\b(?:revenue|sales|cogs|cost of (?:sales|goods(?: sold)?|revenue)|gross profit|sg&a|opex|operating (?:expenses?|profit|income)|ebitda|ebit|d&a|depreciation|amorti[sz]ation|interest (?:paid|expense|income)|cash interest|tax(?:es)? paid|cash taxes|capex|capital expenditure|working[- ]capital|wc change|cash flow|ocf|fcf|dcf|net income)\b/i;
 // Takes precedence over the money label.
 const NOT_MONEY_LABELS = [
   /\b(?:leverage|coverage|cover|ratio|multiple|dscr|fccr|icr|ltv|dso|dpo|dio|eps|arpu)\b/i,
@@ -531,6 +531,9 @@ const NOT_MONEY_LABELS = [
   /\bdebt[\s-]*(?:\/|to[\s-])\s*(?:[\w-]+\s+){0,2}(?:ebitda\w*|equity|capital|assets)\b/i,
   /\/\s*(?:[\w-]+\s+){0,2}(?:ebitda\w*|interest|debt|fixed charges)\b/i,
   /\bto[\s-]+(?:(?:total|net|gross|adjusted)\s+)?debt\b/i,
+  // A bracket that names no money scale or basis states the row's own measure (`(months)`, `(kt)`).
+  /\((?![^)]*\b(?:usd|eur|gbp|chf|jpy|m|mn|bn|millions?|billions?|thousands?|reported|adjusted|signed|net|gross)\b)[^)]*\)/i,
+  /\b(?:volumes?|cagr|runway|maturity|tenor|duration|wacc|cost of debt|price)\b/i,
 ];
 const MARKED_CELL = /^[(+\-−\s]*\d[\d,]*(?:\.\d+)?\s*\)?\s*(?:%|×|x\b|bps\b)/i;
 
