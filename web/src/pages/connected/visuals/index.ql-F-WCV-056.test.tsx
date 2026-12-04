@@ -1,4 +1,4 @@
-// D-WCV-005 (T-WCV-056-E02). Descriptors and sections have the shape
+// D-WCV-005 (T-WCV-056-E02) and D-WCV-006 (T-WCV-056-E03). Descriptors and sections have the shape
 // `reader_fields` writes (src/deploy_workflow/credit_os/handoff_fields.py:404-580); table headers
 // are the producer's own (CHART_LAST_COLUMNS, STEP_HEADERS, EVENT_HEADERS). Figures are synthetic.
 import { cleanup, render, screen } from "@testing-library/react";
@@ -88,5 +88,16 @@ describe("ql F-WCV-056", () => {
       <LegacyVisuals output={{ charts: [bridge("Liquidity bridge", 20)] }} sections={[below]} />,
     );
     expect(note()).not.toMatch(FALSE_CAUSE);
+  });
+
+  it("An untitled or unmatched drawing leaves a stated gap", () => {
+    const sections = [
+      table(20, STEP, [step("Opening", "100"), step("Change", "20"), step("Closing", "120")]),
+    ];
+    render(<LegacyVisuals output={{ charts: [bridge("Absent table", 99)] }} sections={sections} />);
+    expect.soft(screen.queryAllByRole("note"), "chart at an absent table line").toHaveLength(1);
+    cleanup();
+    render(<LegacyVisuals output={{ charts: [bridge("", 20)] }} sections={sections} />);
+    expect.soft(screen.queryAllByRole("note"), "chart with no title").toHaveLength(1);
   });
 });
