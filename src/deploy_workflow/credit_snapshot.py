@@ -2526,7 +2526,7 @@ def _execution(completion: Mapping[str, object], folder: Path) -> dict[str, str]
         _, workflow, _ = li.workflow_run(folder)
     except li.Refused:
         return {str(module): str(how) for module, how in held.items()}
-    shown = li.displayed_execution(folder, workflow, held)
+    shown = li.displayed_execution(folder, workflow, held, unproven_on_refusal=True)
     return {str(module): str(how) for module, how in shown.items()}
 
 
