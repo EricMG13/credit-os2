@@ -144,7 +144,7 @@ MODEL_LABEL_WIDTH = 38.0  # the Model's frozen label column
 MODEL_PERIOD_WIDTH = 11.0
 FIRST_BAND = 4
 LINE_POINTS = 12.0
-ROW_POINTS = 15.0  # RD26: the one height of every Snapshot row below the KPI strip: one figure line
+ROW_POINTS = 15.0  # RD26: a Model row and a card's text-row unit; the Snapshot's own is row_height
 MAX_HEIGHT = 409.0
 CHARS_PER_UNIT = 1.15
 A3_PRINTABLE = (1154.6, 805.9)  # A3 landscape less 0.25 in margins, in points (CS-R14)
@@ -576,33 +576,49 @@ def _drawn_text(spec: _Put) -> str:
     return shown if isinstance(shown, str) else ""
 
 
-def _block_tops(sources: Sequence[tuple[str, str, _Put]], names: Sequence[str]) -> list[int]:
-    """The first row of each named Snapshot block, from the cells it drew, top to bottom. A block
-    that drew no cell (the chart's room) has no top and is not a place to break."""
-    tops: dict[str, int] = {}
+def _block_spans(
+    ws: Any, sources: Sequence[tuple[str, str, _Put]], names: Sequence[str]
+) -> list[tuple[int, int]]:
+    """The first and last row of each named Snapshot block, from the cells it drew (a merged
+    cell counts to the bottom of its merge), top to bottom. A block that drew no cell (the
+    chart's room) has no span and is not a place to break."""
+    spans: dict[str, tuple[int, int]] = {}
     for sheet, address, spec in sources:
         if sheet == SNAPSHOT and spec.block in names:
             row = int(re.sub(r"[A-Z]+", "", address))
-            tops[spec.block] = min(row, tops.get(spec.block, row))
-    return sorted(set(tops.values()))
+            bottom = max(
+                [row, *(m.max_row for m in ws.merged_cells.ranges if address in m)],
+            )
+            top, low = spans.get(spec.block, (row, bottom))
+            spans[spec.block] = (min(top, row), max(low, bottom))
+    return sorted(set(spans.values()))
 
 
-def _page_breaks(heights: Mapping[int, float], tops: Sequence[int], page: float) -> list[int]:
-    """The rows a page should start at so no full-width block straddles two pages: walking the
-    blocks in order, a block that does not fit what is left of the page it would run onto starts
-    a new one. The title band repeats on every page after the first, so it takes room there. A
-    block taller than a page cannot be helped and is left to the printer."""
+def _page_breaks(
+    heights: Mapping[int, float], spans: Sequence[tuple[int, int]], page: float
+) -> list[int]:
+    """The rows a page should start at, by the rule of CS-R14 (RD32): a break goes before a
+    full-width block only when that block itself would straddle two pages where it falls, so it
+    is moved whole to the next page. The sheet is walked row by row as a printer pages it (a page
+    ends when the next row does not fit); the title band repeats on every page after the first
+    and takes room there. A block taller than a page cannot be helped and is left to the
+    printer."""
     last = max(heights)
     title = sum(heights[r] for r in range(1, TITLE_ROWS + 1))
     starts: list[int] = []
-    spans = [*zip(tops, [*tops[1:], last + 1], strict=True)]
-    used = sum(heights[r] for r in range(1, tops[0])) if tops else 0.0
-    for top, end in spans:
-        block = sum(heights[r] for r in range(top, end))
-        if used > (0.0 if not starts else title) and used + block > page:
-            starts.append(top)
+    tops = {top: bottom for top, bottom in spans}
+    used = 0.0
+    for row in range(1, last + 1):
+        floor = title if starts else 0.0
+        if row in tops and used > floor:
+            block = sum(heights[r] for r in range(row, tops[row] + 1))
+            if used + block > page and block + title <= page:
+                starts.append(row)
+                used = title
+                floor = title
+        if used + heights[row] > page and used > floor:
             used = title
-        used += block
+        used += heights[row]
     return starts
 
 
@@ -684,8 +700,8 @@ class _Page:
         """RD26: how many standard rows the cells of one row of a card need, each `(column, span,
         spec)`. The estimate: a line holds `width * CHARS_PER_UNIT` characters (the width of the
         merge in grid columns, as `_height` judges it); n lines need `n * LINE_POINTS + 3` points
-        and a standard row has ROW_POINTS. A figure, a gap's dash or a row above the standard
-        rhythm needs one."""
+        and a standard row has the layout's row_height. A figure, a gap's dash or a row above the
+        standard rhythm needs one."""
         if self.standard_from is None or row < self.standard_from:
             return 1
         need = 1
@@ -5425,8 +5441,8 @@ class _Book:
             estimate,
             SCALE_FLOOR,
         )
-        tops = _block_tops(page.book.sources, full)
-        for top in _page_breaks(heights, tops, printable_h * max(width / printable_w, 1.0)):
+        spans = _block_spans(ws, page.book.sources, full)
+        for top in _page_breaks(heights, spans, printable_h * max(width / printable_w, 1.0)):
             ws.row_breaks.append(_breaks.Break(id=top - 1))
 
     def _set_up(self, ws: Any, layout: _Layout) -> None:
