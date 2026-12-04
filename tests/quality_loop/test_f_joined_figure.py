@@ -162,6 +162,26 @@ def test_the_declared_host_itself_still_passes(declared: str, source: str) -> No
     assert check_outgoing_query(f"https://{declared}/news", files, allowed_terms=allowed) is None
 
 
+@pytest.mark.parametrize(
+    ("declared", "query"),
+    [
+        ("ir.163.com", "ir.163.com.37481926"),
+        ("Studio425 Holdings", "studio425 holdings.37481926"),
+        ("Studio425 Holdings", "studio425.37481926"),
+        ("nbh-2024", "nbh-2024.37481926"),
+        ("Studio425 Holdings", "studio425.37,481,926"),
+    ],
+)
+def test_a_dot_after_a_declared_name_hides_no_figure(declared: str, query: str) -> None:
+    allowed = ("Northbridge", declared)
+    assert check_outgoing_query(query, FILES, allowed_terms=allowed) is not None
+
+
+def test_a_decimal_after_a_declared_name_is_still_read() -> None:
+    files = {"a-pack.txt": "Ratio 0.85."}
+    assert check_outgoing_query("studio425.85", files, allowed_terms=("Studio425",)) is not None
+
+
 @pytest.mark.parametrize("joined", ["", "a"])
 def test_a_very_long_digit_run_is_read_and_does_not_fail_other_calls(joined: str) -> None:
     run = "1" * 5000

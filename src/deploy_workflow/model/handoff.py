@@ -1876,12 +1876,14 @@ def _filename_leak(
 
 def _without_coded_names(variant: str, declared: Sequence[str]) -> str:
     """``variant`` without the declared names, and words in them, that mix letters and digits
-    ("studio425", "ir.163.com"), so a declared name is not read as a figure."""
+    ("studio425", "ir.163.com"), so a declared name is not read as a figure. A dot directly after
+    one goes with it, so the digits behind are read whole; they stay readable as a decimal too."""
     for term in declared:
         name = _normalise_leak_text(term)
         for word in (name, *_ALLOWED_TOKEN.findall(name)):
             if any(c.isdigit() for c in word) and any(c.isalpha() for c in word):
-                variant = re.sub(rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9])", " ", variant)
+                pattern = rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9])(?:\.(?=(\d+)))?"
+                variant = re.sub(pattern, lambda m: f"\n.{m[1]}\n" if m[1] else " ", variant)
     return variant
 
 
