@@ -256,3 +256,70 @@ def test_debt_principal_and_drawn_get_no_unit_where_the_table_writes_no_scale(tm
     assert debt_headings(tmp_path, note) == {
         (sheet, column): column for sheet, _ in DEBT_VIEWS for column in DEBT_COLUMNS
     }
+
+
+NO_NET_DEBT_UNIT = "Net debt reporting unit unavailable"
+
+
+def equity_unit(tmp_path, edit):
+    """The workbook's Equity input unit cell, with what a cell its formula reads draws, and its
+    address."""
+    book, rows = saved(tmp_path, "full", edit)
+
+    def at(block, row, column):
+        cell = book["Snapshot"][source(rows, "Snapshot", block, row, column)["Cell"]]
+        shown = drawn(book, rows, "Snapshot", block, row, column)
+        return shown, f"Snapshot!${cell.column_letter}${cell.row}"
+
+    return book["Snapshot"][
+        source(rows, "Snapshot", "Equity value", "Equity input unit", "Value")["Cell"]
+    ].value, at
+
+
+def without_net_debt(text):
+    head, heading, rest = text.partition("### Net debt data\n")
+    assert heading
+    return head + rest[rest.index("\n#") + 1 :]
+
+
+@pytest.mark.parametrize("unit", ["GBP millions", "USD thousands"])
+def test_an_enterprise_value_from_ebitda_alone_names_the_unit_ebitda_is_written_in(tmp_path, unit):
+    value, at = equity_unit(tmp_path, lambda t: without_net_debt(t).replace("GBP millions", unit))
+    written, ebitda_unit = at("Financials", "EBITDA (Reported)", "Unit")
+    _, period = at("Equity value", "EV period", "Value")
+    _, equity = at("Equity value", "Equity value", "Value")
+    assert written == unit
+    named = f'IF(ISNUMBER({equity}),"{NO_NET_DEBT_UNIT}","EBITDA (Reported) unit: "&{ebitda_unit})'
+    assert value == (
+        f'=IF({period}="FY2025",{named},IF({period}="FY2024",{named},"Select an EBITDA period"))'
+    )
+
+
+def test_only_a_period_without_net_debt_names_the_ebitda_unit(tmp_path):
+    def edit(text):
+        lines = text.split("\n")
+        assert lines[78].startswith("| FY2024 / 2024-12-31 | 1,380.0 | 150.0 | 1,230.0 |")
+        del lines[78]
+        return "\n".join(lines)
+
+    value, at = equity_unit(tmp_path, edit)
+    _, ebitda_unit = at("Financials", "EBITDA (Reported)", "Unit")
+    _, period = at("Equity value", "EV period", "Value")
+    _, equity = at("Equity value", "Equity value", "Value")
+    _, net_debt_unit = at("Capital structure totals", "Net debt", "Unit")
+    named = f'IF(ISNUMBER({equity}),"{NO_NET_DEBT_UNIT}","EBITDA (Reported) unit: "&{ebitda_unit})'
+    assert value == (
+        f'=IF({period}="FY2025",{net_debt_unit},'
+        f'IF({period}="FY2024",{named},"Select a net debt period"))'
+    )
+
+
+def test_an_enterprise_value_with_no_written_ebitda_unit_names_none(tmp_path):
+    def edit(text):
+        lines = without_net_debt(text).split("\n")
+        assert lines[14].startswith("| EBITDA (Reported) |")
+        lines[14] = lines[14].replace("| GBP millions |", "|  |")
+        return "\n".join(lines)
+
+    value, _ = equity_unit(tmp_path, edit)
+    assert value == NO_NET_DEBT_UNIT

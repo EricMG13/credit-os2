@@ -125,6 +125,7 @@ Ref = At | Span
 _MARK = re.compile("⟦([0-9]+)⟧")
 _END = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _A1 = re.compile(r"([A-Z]+)([0-9]+)")
+NO_DEBT_UNIT = "Net debt reporting unit unavailable"
 _DEBT_UNIT_SOURCE = re.compile(r"[\w.-]+\.\w+, pages? \d+(?:[–-]\d+)?|calculation C\d+")
 _DEBT_RECONCILIATION_NOTE = (
     "Individual term-tranche carrying values are not allocated; their combined carrying value "
@@ -996,7 +997,7 @@ class _Builder:
             self.analyst(At(SNAPSHOT, EQUITY, "EV period", "Value")),
             self.analyst(At(SNAPSHOT, EQUITY, "EV currency", "Value")),
         ]
-        extra.append(self._equity_unit(debt_units))
+        extra.append(self._equity_unit(debt_units, [p for p in earnings_units if p not in debt]))
         self.add(SNAPSHOT, EQUITY, extra)
         if _listable(labels):
             self.dropdown(SNAPSHOT, EQUITY, "Value", tuple(labels), "EV period")
@@ -1047,11 +1048,7 @@ class _Builder:
             return None
         [row] = rows
         written = row.cells[unit]
-        observed = [
-            cell
-            for cell in self._cells(SNAPSHOT, "Financials")
-            if (cell.row, cell.column, cell.kind) == (name, "Unit", snap.COPIED)
-        ]
+        observed = self._earnings_unit_cells()
         if len(observed) != 1 or not _matches_source(observed[0], table, row, written):
             return None
         return table, row, unit
@@ -1083,16 +1080,36 @@ class _Builder:
                 found[label] = basis
         return found
 
-    def _equity_unit(self, units: dict[str, snap.SnapshotCell]) -> snap.SnapshotCell:
+    def _equity_unit(
+        self, units: dict[str, snap.SnapshotCell], earned: Sequence[str]
+    ) -> snap.SnapshotCell:
+        """The selected period's net debt unit. In an `earned` period, one with verified EBITDA and
+        no net debt, Enterprise value can only be the multiple times EBITDA: unless an equity
+        value is entered, the cell names the unit EBITDA is written in."""
         at = At(SNAPSHOT, EQUITY, "Equity input unit", "Value")
-        if not units:
-            return _gap(at, "Net debt reporting unit unavailable")
+        if not (units or earned):
+            return _gap(at, NO_DEBT_UNIT)
         d = _Draft()
         period = d(At(SNAPSHOT, EQUITY, "EV period", "Value"))
-        selected = '"Select a net debt period"'
-        for label, source in reversed(units.items()):
-            selected = f"IF({period}={_literal(label)},{d(_at(source))},{selected})"
+        selected = '"Select a net debt period"' if units else '"Select an EBITDA period"'
+        shown = {label: _at(source) for label, source in units.items()}
+        for label, source in reversed([*shown.items(), *((p, None) for p in earned)]):
+            value = d(source) if source is not None else self._earnings_unit_text(d)
+            selected = f"IF({period}={_literal(label)},{value},{selected})"
         return self.formula(at, d, f"={selected}")
+
+    def _earnings_unit_text(self, d: _Draft) -> str:
+        equity = d(At(SNAPSHOT, EQUITY, "Equity value", "Value"))
+        [written] = self._earnings_unit_cells()  # one: `_reported_earnings` verified it
+        named = f'"EBITDA (Reported) unit: "&{d(_at(written))}'
+        return f"IF(ISNUMBER({equity}),{_literal(NO_DEBT_UNIT)},{named})"
+
+    def _earnings_unit_cells(self) -> list[snap.SnapshotCell]:
+        return [
+            cell
+            for cell in self._cells(SNAPSHOT, "Financials")
+            if (cell.row, cell.column, cell.kind) == ("EBITDA (Reported)", "Unit", snap.COPIED)
+        ]
 
     def _period_units(
         self, doc: snap._Doc, amounts: Mapping[str, snap.SnapshotCell]
