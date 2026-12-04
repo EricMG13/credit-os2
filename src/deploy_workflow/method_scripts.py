@@ -346,12 +346,36 @@ def figure(cell: str, tables: types.ModuleType, suffix: str = "") -> tuple[float
     return float(value), (len(digits) - decimal - 1 if decimal >= 0 else 0)
 
 
+_MONTHS = r"(?<![\d.,])(?:1|3|6|9|12|15|18|24|36)\s?m(?![a-z])"
+# A month count is a period, not millions, after a period word (`next 12m`, `LTM 12m`) or the
+# comma that ends a unit (`EUR, 12m`), or before one (`12m forward`) unless a currency leads it.
+_MONTHS_AFTER = re.compile(
+    r"(?:\b(?:next|last|past|prior|coming|following|trailing|forward|rolling|first|ltm|ntm)"
+    rf"(?:\s+the)?[\s-]*|(?<=[,;]\s)){_MONTHS}"
+)
+_MONTHS_BEFORE = re.compile(
+    rf"{_MONTHS}(?=[\s-]*(?:ltm|ntm|forward|fwd|trailing|period|horizon|window|ahead)\b)"
+)
+
+
+def unscaled_periods(text: str) -> str:
+    """The casefolded text with each period written in months (`next 12m`) taken out."""
+
+    def period(found: re.Match[str]) -> str:
+        lead = re.search(r"(?:([$€£])|(?<![a-z])([a-z]{3}))[\s(-]*$", found.string[: found.start()])
+        money = lead is not None and (lead[1] is not None or lead[2].upper() in ISO_4217)
+        return found[0] if money else "|"
+
+    return _MONTHS_BEFORE.sub(period, _MONTHS_AFTER.sub("|", text.casefold()))
+
+
 def scale_of(cell: str) -> str | None:
     """`m`, `bn`, `k` or `units` as a Scale cell (or the end of a currency-and-scale cell) states
-    it; None when it states none of them."""
-    words = re.findall(r"[a-z]+", _plain(cell).casefold().replace("us$", " "))
+    it; None when it states none of them. A period written in months states no scale."""
+    text = unscaled_periods(_plain(cell))
+    words = re.findall(r"[a-z]+", text.replace("us$", " "))
     found = {_SCALES[w] for w in words if w in _SCALES}
-    glued = re.search(r"(?:[$€£]|\b[a-z]{3})(m|mn|bn|k)$", _plain(cell).casefold().replace(" ", ""))
+    glued = re.search(r"(?:[$€£]|\b[a-z]{3})(m|mn|bn|k)$", text.replace(" ", ""))
     found |= {_SCALES[glued[1]]} if glued else set()
     return found.pop() if len(found) == 1 else None
 
