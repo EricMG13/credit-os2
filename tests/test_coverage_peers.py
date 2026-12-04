@@ -101,3 +101,13 @@ def test_unclassified_sector_is_not_stated_and_never_matches() -> None:
     issuers[2]["sector"] = ""
     assert not cp.sector_stated("Unclassified") and not cp.sector_stated(" ")
     assert cp.sector_stated("Airlines")
+
+
+def test_one_figure_written_twice_still_stands_and_words_beside_it_do_not() -> None:
+    # B writes the same number twice, in two spellings: one figure. C writes a number and words
+    # for the field: no figure, as the saved screens read it.
+    issuers, facts, groups, buckets = _inputs(["X", "P1", "P2"])
+    facts += [{**facts[1], "text": "4.50"}, {**facts[2], "text": "not meaningful"}]
+    out = cp.peers_reply(issuers, facts, groups, buckets, {})[GID]
+    assert [(p["issuer"], p["netLeverage"]) for p in out["X"]["peers"]] == [("P1", "4.5")]
+    assert out["P1"]["netLeverage"] == "4.5" and out["P2"]["netLeverage"] is None

@@ -78,15 +78,20 @@ def _leverage(text: str) -> Decimal | None:
 
 
 def _stated(facts: Sequence[Mapping[str, Any]]) -> dict[tuple[str, str], tuple[Decimal, str]]:
-    """(group, issuer) -> the stated net leverage as a number and as written."""
-    found: dict[tuple[str, str], tuple[Decimal, str]] = {}
+    """(group, issuer) -> the one stated net leverage as a number and as written; two different
+    figures, or none, is no figure (the rule of `react_frontend.screens`)."""
+    written: dict[tuple[str, str], set[str]] = {}
     for fact in facts:
         if fact.get("field") != NET_LEVERAGE or fact.get("gap") or fact.get("row") is not None:
             continue
-        group = fact.get("group")
-        value = _leverage(str(fact.get("text", "")))
-        if group and value is not None:
-            found.setdefault((group, fact["issuer"]), (value, fact["text"]))
+        if group := fact.get("group"):
+            written.setdefault((group, fact["issuer"]), set()).add(str(fact.get("text", "")))
+    found: dict[tuple[str, str], tuple[Decimal, str]] = {}
+    for key, texts in written.items():
+        figures = {_leverage(text) for text in texts}
+        value = figures.pop() if len(figures) == 1 else None
+        if value is not None:
+            found[key] = (value, min(texts))
     return found
 
 
