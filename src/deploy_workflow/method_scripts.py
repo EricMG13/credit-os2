@@ -785,9 +785,14 @@ class _Funding:
     unread: tuple[str, ...] = ()  # a committed facility's cells the liquidity needs and lacks
 
 
+def _no_figure(cell: str, tables: types.ModuleType) -> bool:
+    """A cell that states no figure: a stated gap, a null word or `—`."""
+    return blank(cell, tables) or said_none(cell) or _plain(cell) in NOT_APPLICABLE
+
+
 def _value(cell: str, tables: types.ModuleType, suffix: str = "") -> float | None:
     """A figure, or None for a cell that states none (never zero); raises `_NotChecked`."""
-    if blank(cell, tables) or _plain(cell) in NOT_APPLICABLE:
+    if _no_figure(cell, tables):
         return None
     read = figure(cell, tables, suffix)
     if isinstance(read, str):
@@ -888,7 +893,9 @@ def _read_funding(text: str, tables: types.ModuleType) -> _Funding:
     if isinstance(table, str) or isinstance(cols, str):
         raise _NotChecked(str(cols))
     rows = _funding_rows(table, cols["Line"])
-    money = [r for k, r in rows.items() if k != "horizon" and not blank(r[cols["Amount"]], tables)]
+    money = [
+        r for k, r in rows.items() if k != "horizon" and not _no_figure(r[cols["Amount"]], tables)
+    ]
     currency, scale = _money_unit(money, cols, f"`### {FUNDING_HEADING}`")
 
     def single(line: str, column: str, suffix: str = "") -> float | None:
