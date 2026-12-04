@@ -517,7 +517,22 @@ def _bracketed(number_format: str) -> str:
 
 
 def _lines(text: str, chars: float) -> int:
-    return sum(max(1, math.ceil(len(part) / max(chars, 1.0))) for part in text.split("\n"))
+    """RD39a: the lines `text` takes at `chars` characters a line, wrapped on word boundaries (a
+    word longer than a line breaks across lines; a line break starts a new line)."""
+    limit = max(chars, 1.0)
+    total = 0
+    for paragraph in text.split("\n"):
+        used, lines = 0, 1
+        for word in paragraph.split():
+            need = len(word) + (1 if used else 0)
+            if used and used + need > limit:
+                lines, used = lines + 1, 0
+                need = len(word)
+            while need > limit:
+                lines, need = lines + 1, need - int(limit)
+            used += need
+        total += lines
+    return total
 
 
 def _cell_value(spec: _Put, figure: snap.Figure | None) -> int | float | str | None:
@@ -681,7 +696,7 @@ class _Page:
             )
             lines = _lines(text, width * CHARS_PER_UNIT)
             if lines > 1:
-                need = max(need, math.ceil((LINE_POINTS * lines + 3) / ROW_POINTS))
+                need = max(need, math.ceil((LINE_POINTS * lines + 3) / self.layout.row_height))
         return need
 
     def _gap_face(self, spec: _Put) -> tuple[str, list[str]]:
@@ -1018,17 +1033,26 @@ def _part_weights(part: _Part) -> list[float]:
     return weights
 
 
-def _part_header(page: _Page, frame: _Frame, part: _Part, spans: list[int]) -> None:
+def _part_header(page: _Page, frame: _Frame, part: _Part, spans: list[int]) -> int:
     block = _block_of(part)
     name = _header_name(page, block)
     col, offset = frame.left, 0
+    heads = []
+    for i, span in zip(part.indexes, spans[1 if part.labelled else 0 :], strict=True):
+        column = part.table.columns[i]
+        heads.append((col + (spans[0] if part.labelled else 0), span, column))
+        col += span
+    puts = [(c, s, _Put(block, name, h, LABEL, h, "header")) for c, s, h in heads]
+    down = page.rows_for(frame.top, puts)  # RD39: the standard rows the header text needs
+    col = frame.left
     if part.labelled:
-        page.blank(frame.top, col, spans[0], "blank")
+        page.blank(frame.top, col, spans[0], "blank", down)
         col, offset = col + spans[0], 1
     for i, span in zip(part.indexes, spans[offset:], strict=True):
         column = part.table.columns[i]
-        page.put(frame.top, col, span, _Put(block, name, column, LABEL, column, "header"))
+        page.put(frame.top, col, span, _Put(block, name, column, LABEL, column, "header"), down)
         col += span
+    return down
 
 
 def _block_of(part: _Part) -> str:
@@ -1096,21 +1120,23 @@ def _part(page: _Page, frame: _Frame, part: _Part, spans: list[int] | None = Non
     row = frame.top
     mirrored = page.layout.sheet == SNAPSHOT and _block_of(part) in MIRRORED_BLOCKS
     if part.header:
-        _part_header(page, frame, part, spans)
+        down = _part_header(page, frame, part, spans)
         if mirrored:
-            _tint_selected(page, frame, part, spans, row)
-        row += 1
+            _tint_selected(page, frame, part, spans, (row, down))
+        row += down
     for label, cells in part.table.rows:
         row = _part_row(page, frame, part, spans, (row, label, cells))
     return row
 
 
-def _tint_selected(page: _Page, frame: _Frame, part: _Part, spans: list[int], row: int) -> None:
+def _tint_selected(
+    page: _Page, frame: _Frame, part: _Part, spans: list[int], at: tuple[int, int]
+) -> None:
     """The LTM column's header carries the accent tint, like its figures (Styling)."""
     col = frame.left + (spans[0] if part.labelled else 0)
     for i, span in zip(part.indexes, spans[1 if part.labelled else 0 :], strict=True):
         if part.table.columns[i].startswith("LTM"):
-            page.tint(row, col, span, BLUE_TINT)
+            page.tint(at[0], col, span, BLUE_TINT, at[1])
         col += span
 
 
@@ -1133,22 +1159,26 @@ def _strip(page: _Page, frame: _Frame, cells: Sequence[snap.SnapshotCell]) -> in
     level's comment, ahead of the row's basis."""
     row = frame.top
     for chunk in _chunks(len(cells), frame.width):
+        down = page.rows_for(
+            row, [(frame.left + n, 1, _as_put(cells[i])) for n, i in enumerate(chunk)]
+        )  # RD39: the level row stands on the rows its text needs
         for position, i in enumerate(chunk):
             cell = cells[i]
             col = frame.left + position
-            page.put(row, col, 1, _as_put(cell))
+            level = _as_put(cell)
+            page.put(row, col, 1, level, down)
             page.lead_comment(row, col, cell.row)
             short = tpl.SCORECARD_SHORT_LABELS.get(cell.row, cell.row)
             page.put(
-                row + 1,
+                row + down,
                 col,
                 1,
                 _Put(cell.block, cell.row, "Short label", LABEL, short, "strip_short"),
             )
         last = frame.left + len(chunk) - 1
         first, end = (_utils.get_column_letter(n) for n in (frame.left, last))
-        page.ws.conditional_formatting.add(f"{first}{row}:{end}{row}", _heat())
-        row += 2
+        page.ws.conditional_formatting.add(f"{first}{row}:{end}{row + down - 1}", _heat())
+        row += down + 1
     return row
 
 
@@ -1312,21 +1342,27 @@ def _grid_spans(table: _Spec, rows: Sequence[_GridRow], width: int) -> list[int]
     return [1 if c in grouped else next(shares) for c in columns]
 
 
-def _grid_header(page: _Page, frame: _Frame, table: _Spec, spans: Sequence[int]) -> None:
-    """The header row; a merged header covers its two grouped columns."""
+def _grid_header(page: _Page, frame: _Frame, table: _Spec, spans: Sequence[int]) -> int:
+    """The header row, standing on the standard rows its text needs (RD39); a merged header
+    covers its two grouped columns. The rows it stands on."""
     columns, groups = table.columns, table.groups
     second = {pair[1] for pair in groups.values()}
     name = _header_name(page, table.block)
     col = frame.left
+    heads: list[tuple[int, int, _Put]] = []
     for column, span in zip(columns, spans, strict=True):
         group = next((g for g, pair in groups.items() if pair[0] == column), None)
         if group is not None:
             wide = span + spans[columns.index(groups[group][1])]
-            page.put(frame.top, col, wide, _Put(table.block, name, group, LABEL, group, "header"))
+            heads.append((col, wide, _Put(table.block, name, group, LABEL, group, "header")))
         elif column not in second:
             head = table.heads.get(column, column)
-            page.put(frame.top, col, span, _Put(table.block, name, column, LABEL, head, "header"))
+            heads.append((col, span, _Put(table.block, name, column, LABEL, head, "header")))
         col += span
+    down = page.rows_for(frame.top, heads)
+    for at, span, spec in heads:
+        page.put(frame.top, at, span, spec, down)
+    return down
 
 
 def _grid(page: _Page, frame: _Frame, table: _Spec, rows: Sequence[_GridRow]) -> int:
@@ -1334,8 +1370,7 @@ def _grid(page: _Page, frame: _Frame, table: _Spec, rows: Sequence[_GridRow]) ->
     spread over the frame's width by the length of their text. The next free row."""
     block, columns = table.block, table.columns
     spans = _grid_spans(table, rows, frame.width)
-    _grid_header(page, frame, table, spans)
-    row = frame.top + 1
+    row = frame.top + _grid_header(page, frame, table, spans)
     for item in rows:
         placed, col = [], frame.left
         for i, (column, span) in enumerate(zip(columns, spans, strict=True)):
