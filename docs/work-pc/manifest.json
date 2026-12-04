@@ -53,7 +53,7 @@
   ".impeccable/surfaces/web-src-pages-connected-startrun-tsx.md": "23257c17ab6ac10d5792d44992c19e5fcc78afc6",
   ".importlinter": "6153d3c55727a28075e2c3924e2646b8bb571f7d",
   ".python-version": "4de75f8d77a3e872d8883636a5d65deefb47fbe6",
-  "AGENTS.md": "6cbb0105e406ddd0b9ad869bc0f4dd7246ec2076",
+  "AGENTS.md": "4972e039bfc8fc0e7bb98956822de389a2f96f22",
   "CLAUDE.md": "f1ebba06f5df9a2abc53227ac9c26a6acbc91a8b",
   "DESIGN.md": "b19d99754826653768f4cc14277bb67efdb45d96",
   "GEMINI.md": "9147da311ebf6f55e08c065a673c36c069628a81",
@@ -61,7 +61,7 @@
   "PRODUCT.md": "a722bda31cacb81eadaba3d8b37347ff336be4be",
   "README.md": "65a0370fc09c671d14b0ea498306f73938cae6b3",
   "Run-React-Proof.cmd": "2d1eb15245dcb4fcbebf043e31bd59ae322f2a91",
-  "VERIFICATION.md": "861b8df1b20d0737089a8d756de7d3e750cad4f2",
+  "VERIFICATION.md": "044ff26eedf7c2c9ee8d8186ef7774725ad60726",
   "apps/issuer-library/README.md": "c6b82e59fdf959bc0c6a6ca83a124b295c1e1fa7",
   "apps/issuer-library/credit_os/SOURCE.md": "8482616e80d277b249c146accbe20ca5053508af",
   "apps/issuer-library/engine/run_workflow.py": "56f39bb92ff81c784ed30203494b8c0313d2abf0",
@@ -2289,7 +2289,7 @@
   "docs/superpowers/specs/2026-11-25-signal-one-process.md": "1f25b74ec5d3ddde4942c70e328db1156b1229e2",
   "docs/superpowers/specs/2026-11-26-coverage-analytics.md": "47f0f81e3383fb00ed79d66bf5aca03f79010328",
   "docs/superpowers/specs/2026-11-26-sign-in-and-accounts.md": "533e07afb06e68e28fc02f89699476f1478b332b",
-  "docs/superpowers/specs/2026-11-27-dev-coordinator.md": "dc5a1aa8bf5972fdb3d9bd7104a4c3cf1aa90746",
+  "docs/superpowers/specs/2026-11-27-dev-coordinator.md": "c90d51cdc455fd4836f7b773587bb63de858c34f",
   "docs/superpowers/specs/2026-11-29-weaker-modules-upgrade.md": "c598c7ac17606157a64a01eb027573ae9372c17e",
   "docs/superpowers/specs/2026-11-30-public-filings-at-run-start.md": "5d2ee75c51419b4faefd7462570000c89c018633",
   "docs/superpowers/specs/2026-11-30-redo-redesign.md": "a89c10962884ae76d07665d6d53d397ad8f85a80",
@@ -5716,7 +5716,7 @@
   "web/vite.connected.config.ts": "0b492c1b2438f1694ff4eabca3d3ab0a1d94aa52",
   "web/vitest.config.ts": "7ef0af97263b5492a78d8702d4a5336a7bef98f2"
  },
- "head": "17a51c82898c552269b97eafeb43cdef3bbfacf2",
- "head_date": "2026-12-03T16:22:51Z",
- "last_pack": 124
+ "head": "bed23c88732e300e0c592f41296e054b04e484a7",
+ "head_date": "2026-12-04T11:08:55Z",
+ "last_pack": 125
 }
