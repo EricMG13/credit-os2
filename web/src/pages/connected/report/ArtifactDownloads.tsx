@@ -4,7 +4,7 @@ import { GapText } from "@/pages/library/parts/GapText";
 import { useResource } from "../useResource";
 import { Tile } from "./overview/Tile";
 
-type FileLink = { label: string; href: string };
+type FileLink = { label: string; href: string; sha256?: string };
 
 const NOT_LISTED = "The original model and calculation files could not be listed.";
 
@@ -40,7 +40,7 @@ export function ArtifactDownloads({ folder }: { folder: string }) {
           aria-label="Model and calculation file list"
           className="divide-y divide-border-hairline rounded-ds-md border border-border-hairline"
         >
-          {value.map(({ label, href }) => (
+          {value.map(({ label, href, sha256 }) => (
             <li key={href} className="flex flex-wrap items-center justify-between gap-3 px-4 py-2">
               <Button
                 href={href}
@@ -50,7 +50,13 @@ export function ArtifactDownloads({ folder }: { folder: string }) {
               >
                 {label}
               </Button>
-              <GapText>No hash published</GapText>
+              {sha256 ? (
+                <span title={sha256} className="font-mono text-small text-text-secondary">
+                  {sha256.slice(0, 12)}
+                </span>
+              ) : (
+                <GapText>No hash published</GapText>
+              )}
             </li>
           ))}
         </ul>
