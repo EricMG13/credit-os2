@@ -670,7 +670,7 @@ class _Builder:
         by_key = {key: period for period in self.periods if (key := _pkey(period)) is not None}
         figs = {}
         for period in self.periods:
-            earlier = by_key.get(_earlier(_pkey(period)) or ("", 0, 0))
+            earlier = self._year_earlier(period, by_key)
             if earlier is None:
                 figs[period] = _gap(tr.NO_YEAR_EARLIER)
                 continue
@@ -678,6 +678,19 @@ class _Builder:
                 tr.change, self._own((section, base), period), self._own((section, base), earlier)
             )
         self._put(section, row, figs)
+
+    def _year_earlier(self, period: str, by_key: dict[tuple[str, int, int], str]) -> str | None:
+        """The column a YoY compares with (CS-R6): a Base or Downside year takes the same
+        scenario's previous year when on the sheet, else the last historic year; LTM takes
+        Prior LTM when on the sheet."""
+        key = _pkey(period)
+        if key is None:
+            return "Prior LTM" if period.startswith("LTM") and "Prior LTM" in self.periods else None
+        if key[0] == "SCENARIO":
+            same = f"{period.partition(' FY')[0]} FY{key[1] - 1}"
+            if same in self.periods:
+                return same
+        return by_key.get(_earlier(key) or ("", 0, 0))
 
     def _margin(self, section: str, base: str, row: str) -> None:
         self._put(
@@ -1112,29 +1125,42 @@ class _Builder:
         the computed one (CS-R7): the register's reported-basis metrics, the app model's ratio on
         the EBITDA the forecast inputs name, and the pro forma cover."""
         placed = dict(figs)
+        drawn: set[str] = set()
         for key, group in self.src.register.items():
             if _REGISTER_RATIOS.get(key) == row:
-                self._place(placed, key, group)
+                drawn |= self._place(placed, key, group)
         if self.named_reported:
             for label, group in self.src.app.items():
                 if _APP_RATIOS.get(label) == row:
-                    self._place(placed, label, group, app=True)
+                    self._place(placed, label, group, app=True, keep=drawn)
         return self._written_pro_forma(row, placed)
 
-    def _place(self, figs: dict[str, _Fig], source: str, group: _Group, app: bool = False) -> None:
+    def _place(
+        self,
+        figs: dict[str, _Fig],
+        source: str,
+        group: _Group,
+        app: bool = False,
+        keep: set[str] | None = None,
+    ) -> set[str]:
         """Put the figures of `group` on the row where they are drawn: a column where Adj. EBITDA
         is reported EBITDA and that is not a part-year one (RC21b). Only a drawn cell counts as
-        placed (RC21c); the app's gaps in such a column are computed over, so they count too."""
+        placed (RC21c); the app's gaps in such a column are computed over, so they count too.
+        A column in `keep` (the register drew it, CS-R3) is left to that figure; the app's cell
+        there stays unplaced and is shown under As reported. Returns the columns drawn."""
+        drawn: set[str] = set()
         for period, cells in group.cells.items():
             if period not in self.case1:
                 continue
             fig = _stated(cells, group.unit)
             if fig.kind == snap.COPIED and fig.value is not None:
-                if self._kind(period) in ("FY", "OWN", "SCENARIO"):
+                if self._kind(period) in ("FY", "OWN", "SCENARIO") and period not in (keep or ()):
                     figs[period] = fig
                     self.placed.add((source, period))
+                    drawn.add(period)
             elif app and fig.kind == snap.GAP:
                 self.placed.add((source, period))
+        return drawn
 
     def _written_pro_forma(self, row: str, figs: dict[str, _Fig]) -> dict[str, _Fig]:
         cell = self.src.pro_forma.get("Pro forma interest cover")

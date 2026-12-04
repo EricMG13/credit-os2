@@ -435,7 +435,6 @@ CHIP_COLOURS = ("93C5FD", "DBEAFE", "F4F4F5", "FED7AA", "FDBA74")
 _LEFT = _styles.Alignment(horizontal="left", vertical="top", wrap_text=True)
 _RIGHT = _styles.Alignment(horizontal="right", vertical="top", wrap_text=True)
 _CENTRE = _styles.Alignment(horizontal="center", vertical="center", wrap_text=True)
-_MIDDLE = _styles.Alignment(horizontal="left", vertical="center", wrap_text=True)
 # RD44: a scorecard short label wraps in its cell, on a row high enough for its lines
 _SHORT = _styles.Alignment(horizontal="center", vertical="top", wrap_text=True)
 # a look whose alignment is its own, not the figure/text/centred rule
