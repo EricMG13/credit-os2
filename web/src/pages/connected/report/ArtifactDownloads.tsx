@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { GapText } from "@/pages/library/parts/GapText";
 import { useResource } from "../useResource";
@@ -6,18 +6,32 @@ import { Tile } from "./overview/Tile";
 
 type FileLink = { label: string; href: string; sha256?: string };
 
+/** How long "Copied" stays after a successful copy. */
+const COPIED_MS = 2000;
+
 const NOT_LISTED = "The original model and calculation files could not be listed.";
 
 /** The 12-character prefix, the full hash by title, and a named control that copies all 64. */
 function FileHash({ value, name }: { value: string; name: string }) {
-  const [failed, setFailed] = useState(false);
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(
+    () => () => {
+      clearTimeout(timer.current);
+    },
+    [],
+  );
   const copy = async () => {
+    clearTimeout(timer.current);
     try {
       await navigator.clipboard.writeText(value);
-      setFailed(false);
+      setState("copied");
+      timer.current = setTimeout(() => {
+        setState("idle");
+      }, COPIED_MS);
     } catch (error) {
       console.warn("Clipboard unavailable for SHA-256 copy.", error);
-      setFailed(true);
+      setState("failed");
     }
   };
   return (
@@ -25,16 +39,19 @@ function FileHash({ value, name }: { value: string; name: string }) {
       <span title={value} className="font-mono text-small text-text-secondary">
         {value.slice(0, 12)}
       </span>
-      <button
-        type="button"
+      <Button
+        size="sm"
+        color="secondary"
         onClick={() => {
           void copy();
         }}
         aria-label={`Copy SHA-256 for ${name}`}
-        className="min-h-8 cursor-pointer rounded-ds-xs border border-border-subtle px-2 text-caption text-text-secondary max-[480px]:min-h-11"
       >
-        {failed ? "Copy failed" : "Copy"}
-      </button>
+        Copy
+      </Button>
+      <span aria-live="polite" className="text-caption text-text-secondary">
+        {state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : ""}
+      </span>
     </span>
   );
 }

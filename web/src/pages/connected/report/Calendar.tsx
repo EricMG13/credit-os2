@@ -25,7 +25,7 @@ import {
 import { publishedTables, word } from "../visuals/visualData";
 import { Bento, GapNote, Tile, Well } from "./overview/Tile";
 import { foldRows, type FoldedEvent } from "./overview/DatesRow";
-import { PublishedSource } from "./PublishedTrace";
+import { PublishedSource, type PublishedTraceContext } from "./PublishedTrace";
 
 type EventLocation = { owner: string; href: string };
 export type CalendarRow = EventLocation & { cells: string[]; from: number; to: number };
@@ -271,12 +271,36 @@ function statusLane(status: string | undefined) {
   return EVENT_LANES.find((lane) => status === lane || status.startsWith(`${lane} — `));
 }
 
-function EventSource({ href, name }: { href: string; name: string }) {
+function EventSource({
+  href,
+  name,
+  context,
+}: {
+  href: string;
+  name: string;
+  context?: PublishedTraceContext;
+}) {
   return (
-    <PublishedSource href={href} name={name} linkLabel={`Source for ${name}`}>
+    <PublishedSource href={href} name={name} linkLabel={`Source for ${name}`} context={context}>
       View source
     </PublishedSource>
   );
+}
+
+/**
+ * One trace control for a folded event. It opens the first recording module's row; the drawer lists
+ * every recording module's written row, by module name, so none is lost behind the one control.
+ */
+function foldedTrace(rows: CalendarRow[], name: string): PublishedTraceContext | undefined {
+  if (rows.length < 2) return undefined;
+  return {
+    heading: name,
+    statement: "",
+    details: rows.map(({ owner, cells }) => ({
+      label: `Recorded by ${owner}`,
+      value: [cells[0] && eventDateLabel(cells[0]), cells[4], cells[5]].filter(Boolean).join(" · "),
+    })),
+  };
 }
 
 const TABLE_HEAD = ["Event", "Date", "Status", "Credit relevance", "Module", "Evidence trace"];
@@ -326,7 +350,7 @@ function RecordedBy({ owners }: { owners: string[] }) {
   if (owners.length <= 1) return <span className="min-w-0">{only || <Missing />}</span>;
   return (
     <span className="min-w-0">
-      {`Recorded by ${String(owners.length)} modules`}
+      <span title={owners.join(", ")}>{`Recorded by ${String(owners.length)} modules`}</span>
       <span className="sr-only">{`: ${owners.join(", ")}`}</span>
     </span>
   );
@@ -391,9 +415,15 @@ function EventsTable({
                 <RecordedBy owners={[...new Set(rows.map((row) => row.owner))]} />
               </td>
               <td data-label="Evidence trace" className={CELL}>
-                {rows.map(({ href, owner }) => (
-                  <EventSource key={href} href={href} name={`${eventName(cells)} · ${owner}`} />
-                ))}
+                {rows[0] && (
+                  <EventSource
+                    href={rows[0].href}
+                    name={
+                      rows.length > 1 ? eventName(cells) : `${eventName(cells)} · ${rows[0].owner}`
+                    }
+                    context={foldedTrace(rows, eventName(cells))}
+                  />
+                )}
               </td>
             </tr>
           );

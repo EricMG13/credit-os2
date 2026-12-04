@@ -74,13 +74,12 @@ it("draws one event several modules record once, keeps every row trace and shows
   expect(
     markers.getByRole("button", { name: /Consent outcome, 15 Apr 2027, day/ }),
   ).toHaveAttribute("data-event-category", "Scenario");
-  expect(table.getByRole("link", { name: "Source for Notes due · Liquidity" })).toHaveAttribute(
+  // One trace control for the folded event: the first recording module's row (the drawer lists all).
+  expect(table.getAllByRole("link", { name: /^Source for Notes due/ })).toHaveLength(1);
+  expect(table.getByRole("link", { name: "Source for Notes due" })).toHaveAttribute(
     "href",
     `/report/retained%20case#evidence/CP-2D-1~${"2".repeat(64)}-22`,
   );
-  expect(
-    table.getByRole("link", { name: "Source for Notes due · Refinancing & LME" }),
-  ).toHaveAttribute("href", `/report/retained%20case#evidence/CP-3C-2~${"3".repeat(64)}-22`);
   expect(figure.queryByText(/approval\.pdf|agreement\.pdf|Earlier revision/)).toBeNull();
   expect(table.getAllByText("30 Sep 2026")).toHaveLength(1); // §1.1 day notation.
   expect(table.getByText("Not supplied: publication date was absent")).toBeInTheDocument();

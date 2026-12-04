@@ -234,7 +234,7 @@ function EventItem({ event, index }: { event: Event; index: number }) {
         )}
         <Recorded modules={owners(event)} />
       </div>
-      {/* One trace an event: the first module's row. The Calendar holds every module's row. */}
+      {/* One trace an event: the first module's row. The Calendar also draws one control per folded event and lists every module's row in its drawer. */}
       {row && (
         <PublishedSource
           href={row.href}
