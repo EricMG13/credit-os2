@@ -253,7 +253,7 @@ export function RunProgress({
     run?.status === "finished" && report !== "pending" && report !== "ready"
       ? REPORT_PROBLEMS[report]
       : undefined;
-  const mayRestart = restartable || report === "ready" || report === "absent";
+  const mayRestart = canPrepare && (restartable || report === "ready" || report === "absent");
   const restartNote = (
     <span id="run-restart-note">
       Review the inputs in a new draft. The new run has its own spending cap.
@@ -395,18 +395,20 @@ export function RunProgress({
                       </div>
                     )
                   )}
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <Button
-                      size="sm"
-                      color="secondary"
-                      href={`/start?from=${encodeURIComponent(id)}`}
-                      aria-describedby="run-restart-note"
-                      className="max-md:min-h-11"
-                    >
-                      Use this run’s inputs
-                    </Button>
-                    <span className="text-small text-text-primary">{restartNote}</span>
-                  </div>
+                  {canPrepare && (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <Button
+                        size="sm"
+                        color="secondary"
+                        href={`/start?from=${encodeURIComponent(id)}`}
+                        aria-describedby="run-restart-note"
+                        className="max-md:min-h-11"
+                      >
+                        Use this run’s inputs
+                      </Button>
+                      <span className="text-small text-text-primary">{restartNote}</span>
+                    </div>
+                  )}
                 </div>
               }
             >

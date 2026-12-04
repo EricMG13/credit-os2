@@ -237,12 +237,14 @@ export function EndedRow({
                 Resume stopped run
               </TextLink>
             )}
-            <TextLink
-              href={`/start?from=${encodeURIComponent(run.id)}`}
-              className="min-h-8 items-center font-normal text-text-secondary max-[480px]:min-h-11"
-            >
-              Start new run from these files
-            </TextLink>
+            {canPrepare && (
+              <TextLink
+                href={`/start?from=${encodeURIComponent(run.id)}`}
+                className="min-h-8 items-center font-normal text-text-secondary max-[480px]:min-h-11"
+              >
+                Start new run from these files
+              </TextLink>
+            )}
           </div>
         </div>
       ) : (
