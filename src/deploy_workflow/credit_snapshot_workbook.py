@@ -40,7 +40,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from decimal import Decimal, localcontext
+from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
 from typing import Any
 
 from deploy_vii.period_order import PeriodClass, parse_period
@@ -301,6 +301,24 @@ def _lines(text: str, chars: float) -> int:
     return sum(max(1, math.ceil(len(part) / max(chars, 1.0))) for part in text.split("\n"))
 
 
+def rounded_figure(text: str) -> snap.Figure | None:
+    """A plain decimal beyond `snap.MAX_DIGITS` significant digits as a number rounded half-even to
+    that many (owner D144): the figure a computed cell holds, its exact text kept on Sources. None
+    for text that is not a plain decimal or already fits (`snap.figure` takes those)."""
+    if snap._PLAIN.fullmatch(text) is None or snap.figure(text) is not None:
+        return None
+    plain = text.replace(",", "")
+    if plain.startswith("-") and not Decimal(plain):
+        return None
+    rounded = Context(prec=snap.MAX_DIGITS, rounding=ROUND_HALF_EVEN).plus(Decimal(plain))
+    exponent = int(rounded.as_tuple().exponent)
+    decimals = max(0, -exponent)
+    return snap.Figure(
+        float(rounded) if decimals else int(rounded),
+        ("#,##0" if "," in text else "0") + (f".{'0' * decimals}" if decimals else ""),
+    )
+
+
 def _cell_value(spec: _Put, figure: snap.Figure | None) -> int | float | str | None:
     if figure is not None:
         return figure.value
@@ -337,6 +355,8 @@ class _Page:
             figure = snap.figure(spec.text)  # a constant is a number where it is one
         else:
             figure = item.figure if item is not None else None
+            if figure is None and item is not None and item.kind == snap.COMPUTED:
+                figure = rounded_figure(item.text)  # D144: a computed figure is a number
         value = _cell_value(spec, figure)
         first = self.ws.cell(row=row, column=col)
         self._paint(row, col, span, spec, isinstance(value, int | float))
@@ -2860,7 +2880,8 @@ def _append_model_amount(
                 FINANCIALS,
                 row,
                 output.period,
-                snap.COPIED,
+                # The model computes these amounts: one beyond 15 digits is a computed number.
+                snap.COMPUTED if rounded_figure(output.amount) is not None else snap.COPIED,
                 output.amount,
                 "Model output",
                 output.source,
