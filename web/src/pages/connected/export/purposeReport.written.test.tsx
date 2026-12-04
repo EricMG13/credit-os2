@@ -1,11 +1,15 @@
 // D155: a purpose report prints from the modules' own tables and passages as written, and names any
 // exhibit it does not show. SYNTHETIC publications; headings and columns follow the producers
-// (cp3c.py T3D.1, the CP-3C `### Funding gap` register).
+// (cp3c.py T3D.1, the CP-3C `### Funding gap` register, CP-3B T3C.1, the CP-6 owner chart table).
 import { cleanup, screen } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
-import { context, date, open, publication, table, text } from "./purposeReport.fixture";
+import { afterEach, expect, it, vi } from "vitest";
+import { context, date, folder, open, publication, table, text } from "./purposeReport.fixture";
+import { reportExports } from "./reportExport";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 /** A publication whose module handoffs open with `## Findings`. */
 function findings(pathway: string) {
@@ -116,4 +120,105 @@ it("says in words that cells are withheld when a drawn cell cannot be printed", 
   expect(screen.getAllByRole("cell", { name: "Withheld" }).length).toBeGreaterThan(0);
   expect(screen.queryByRole("cell", { name: "646" })).toBeNull();
   expect(screen.getByText(CELLS_NOT_SHOWN)).toBeVisible();
+});
+
+const EXPOSURE =
+  "The fund holds USD 1,000,000 par of two Synthetic Borrower notes. Both mature in 2029.";
+const STRESS = "At 40% of par the holding would lose USD 600,000.";
+
+function portfolio(basis?: string, held = true) {
+  const { snapshot, run, add } = findings("portfolio_decision");
+  const position = text("Portfolio Fit", STRESS, 12);
+  add("CP-3", [
+    text("Portfolio view", EXPOSURE),
+    position,
+    {
+      ...table(
+        "T3C.1 - Register",
+        ["Input", "Available / Missing", "Source", "Limitation", "Portfolio Impact"],
+        [["Current holdings / exposure", `Available as at ${date}`, "Book", "None", "Sizing"]],
+      ),
+    },
+  ]);
+  const committee = add("CP-6", [
+    text("Bottom line", "Add to the position."),
+    text("Committee challenge", "The challenge is that exit depth is untested.", 12),
+    text("Limitations", "No mandate was supplied.", 14),
+    ...(basis
+      ? [
+          table(
+            "Chart data: portfolio limits",
+            [
+              "Limit",
+              "Current exposure",
+              "Proposed exposure",
+              "Limit value",
+              "Reporting unit",
+              "Basis and limitation",
+            ],
+            [["Largest obligor", "1.10", "1.90", "3.00", "% NAV", basis]],
+          ),
+        ]
+      : []),
+  ]);
+  if (!committee) throw new Error("Missing committee fixture");
+  if (basis) committee.charts = [{ kind: "limits", title: "Portfolio limits", table: 20 }];
+  if (held)
+    run.actionTreatment = {
+      "CP-6": {
+        output: committee.id,
+        sha256: committee.sha256,
+        scope: "committee",
+        state: "withheld",
+        reason: "Committee action requires more work.",
+      },
+    };
+  vi.stubGlobal("fetch", () =>
+    Promise.resolve(
+      Response.json({
+        basis: {
+          folder,
+          output: committee.id,
+          sha256: committee.sha256,
+          asOf: date,
+          tableLines: [20],
+        },
+      }),
+    ),
+  );
+  return snapshot;
+}
+
+it("prints another issuer's portfolio passages whole, under the hold and without the held bottom line", () => {
+  const { container } = open(portfolio(), "portfolio-decision");
+  expect(screen.getByText(EXPOSURE)).toBeVisible();
+  expect(screen.getByText(STRESS)).toBeVisible();
+  expect(screen.getByText("Committee action requires more work.")).toBeVisible();
+  expect(screen.getByText("The challenge is that exit depth is untested.")).toBeVisible();
+  expect(screen.getByText("No mandate was supplied.")).toBeVisible();
+  expect(screen.getByText("No held-positions table is shown in this report.")).toBeVisible();
+  expect(screen.getByText("No portfolio limits chart is shown in this report.")).toBeVisible();
+  expect(container.textContent).not.toContain("Add to the position.");
+});
+
+it("offers no portfolio PDF for written passages without a recorded hold", () => {
+  expect(reportExports(portfolio(undefined, false), folder, "live").options).toEqual([]);
+});
+
+it("draws the limits chart for a basis of any wording that states no figure but a date", async () => {
+  const { container } = open(
+    portfolio(`Compliance monitor dated ${date}; shares of fund net asset value.`),
+    "portfolio-decision",
+  );
+  expect(
+    await screen.findByRole("figure", { name: "Portfolio exposure and limits" }),
+  ).toBeInTheDocument();
+  expect(screen.getByText("1.10%")).toBeInTheDocument();
+  expect(container.textContent).not.toContain("1.90");
+});
+
+it("draws no limits chart when the basis states a figure that could be the withheld proposal", () => {
+  open(portfolio("The monitor supports moving to 1.90% of NAV."), "portfolio-decision");
+  expect(screen.getByText("No portfolio limits chart is shown in this report.")).toBeVisible();
+  expect(screen.queryByText("1.10%")).toBeNull();
 });

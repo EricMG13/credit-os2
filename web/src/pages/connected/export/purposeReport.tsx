@@ -1231,14 +1231,10 @@ function PortfolioExhibit({
   );
 }
 
-// The historical fixture has a published, standalone current-exposure qualification.
-// A free-form combined proposal/limit qualification has no verified way to separate the scopes.
-function separableLimitBasis(text: string, date: string | null) {
-  const known =
-    /^Synthetic Compliance_Monitor snapshot as of (\d{4}-\d{2}-\d{2})\.(?: Proposal is illustrative\.)?$/.exec(
-      text,
-    );
-  return known?.[1] === date;
+// The proposed exposure column is withheld, and delivery cannot tell from its words whether a basis
+// restates it. So a basis or note is printed only when it states no figure besides a date.
+function statesNoFigure(text: string) {
+  return !/\d/.test(text.replace(/\b\d{4}-\d{2}-\d{2}\b/g, ""));
 }
 
 function portfolioFigure(entry: OutputEntry, run: PublishedRun, safe: SafeText) {
@@ -1262,25 +1258,14 @@ function portfolioFigure(entry: OutputEntry, run: PublishedRun, safe: SafeText) 
   if (
     clean.withheld ||
     !safeTable(clean.table, safe) ||
-    !clean.table.rows.every(
-      ({ cells }) =>
-        ["Max single issuer exposure", "Max unrated exposure", "Single issuer", "Unrated"].includes(
-          cells[0] ?? "",
-        ) && separableLimitBasis(cells[basis] ?? "", run.asOf),
-    ) ||
-    notes.some((note) => !safe(note) || !separableLimitBasis(note, run.asOf))
+    !clean.table.rows.every(({ cells }) => statesNoFigure(cells[basis] ?? "")) ||
+    notes.some((note) => !safe(note) || !statesNoFigure(note))
   )
     return [];
   const proposal = clean.table.headers.indexOf("Proposed exposure");
   const rows = clean.table.rows.map((row) => ({
     ...row,
-    cells: row.cells.map((cell, at) =>
-      at === proposal
-        ? "Withheld"
-        : at === basis
-          ? cell.replace(/ Proposal is illustrative\.$/, "")
-          : cell,
-    ),
+    cells: row.cells.map((cell, at) => (at === proposal ? "Withheld" : cell)),
   }));
   return [
     <PortfolioBasisProvider key={heading} folder={run.folder} enabled>
@@ -1289,6 +1274,8 @@ function portfolioFigure(entry: OutputEntry, run: PublishedRun, safe: SafeText) 
   ];
 }
 
+// The readers from here to `archivedPortfolio` serve only earlier-format runs: their passages hold
+// recommendations no record clears, so only the retained run's verified wording is printed.
 const PORTFOLIO_EXPOSURE =
   /^(LQD reported [\d,]+ USD par of five ARCC notes at a combined [\d,]+\.\d+ USD value, \d+\.\d+% of matching fund NAV\. This measures the named issuer's held exposure; a small NAV share alone does not prove unused capacity, diversification compliance or easy exit\. Two notes maturing in\d{4} account for [\d,]+\.\d+ USD, \d+\.\d+% of this issuer holding's value; this is the fund's ARCC maturity grouping, not ARCC's total refinancing wall\.)/;
 
@@ -1464,7 +1451,6 @@ interface PortfolioParts {
   committee: OutputEntry;
   run: PublishedRun;
   safe: SafeText;
-  archived: boolean;
   archive: NonNullable<ReturnType<typeof archivedPortfolioDecision>>["passage"] | undefined;
   archiveCut: number;
   position: ReturnType<typeof portfolioExposure>;
@@ -1473,7 +1459,7 @@ interface PortfolioParts {
 }
 
 function portfolioPurpose(parts: PortfolioParts): Purpose {
-  const { committee, run, safe, archived, archive, archiveCut, position, hold, status } = parts;
+  const { committee, run, safe, archive, archiveCut, position, hold, status } = parts;
   const challenge = archive
     ? archivedCommitteeChallenge(committee, safe)
     : { rows: [], withheld: 0 };
@@ -1494,8 +1480,8 @@ function portfolioPurpose(parts: PortfolioParts): Purpose {
   // The decision is chosen from the archived posture passages and the exposure passages: those the
   // check left out are counted once, here, although the stress section reads the exposure passages
   // too.
-  const read = archived ? readPassages(committee, ["Final Sizing Posture"], safe) : undefined;
-  const posture = read ? read.withheld + read.passages.length - (archive ? 1 : 0) : 0;
+  const read = readPassages(committee, ["Final Sizing Posture"], safe);
+  const posture = read.withheld + read.passages.length - (archive ? 1 : 0);
   return {
     title,
     decision: [...findings.map(({ body }) => body), ...(hold ? [hold] : [])],
@@ -1520,15 +1506,13 @@ function portfolioPurpose(parts: PortfolioParts): Purpose {
   };
 }
 
-export function portfolioDecision(
+function archivedPortfolio(
   view: ReportView,
   run: PublishedRun,
   safe: SafeText,
+  committee: OutputEntry,
 ): Purpose | null {
-  const committee = selectedOutput(view, "CP-6");
-  if (!committee) return null;
-  const archived = earlierScope(run);
-  const decided = archived ? archivedPortfolioDecision(committee, safe) : undefined;
+  const decided = archivedPortfolioDecision(committee, safe);
   const archive = decided?.passage;
   const treatment = decisionTreatment(view, run, "CP-6", "committee", safe);
   const hold = treatment?.status === "withheld" ? treatment.reason : "";
@@ -1538,15 +1522,86 @@ export function portfolioDecision(
   if (!historicalFinding && !position?.observed) return null;
   const status = treatment?.status ?? "unavailable";
   const archiveCut = decided?.cut ?? 0;
-  return portfolioPurpose({
-    committee,
-    run,
-    safe,
-    archived,
-    archive,
-    archiveCut,
-    position,
-    hold,
-    status,
-  });
+  return portfolioPurpose({ committee, run, safe, archive, archiveCut, position, hold, status });
+}
+
+const PORTFOLIO_HEADINGS = ["Portfolio view", "Portfolio Fit", "Portfolio fit"];
+const INPUT_GATE = "Input|Available / Missing|Source|Limitation|Portfolio Impact";
+
+/** The portfolio input gate (T3C.1, wherever the module put it) records holdings dated `date`. */
+function recordsHoldings(position: OutputEntry, date: string) {
+  return classifySections(position.sections)
+    .filter(({ role, section }) => role !== "hidden" && /^T3C\.1(?!\d)/.test(section.heading))
+    .flatMap(({ section }) => section.blocks)
+    .some(
+      (block) =>
+        block.type === "table" &&
+        block.headers.join("|") === INPUT_GATE &&
+        block.rows.some(
+          ({ cells: [input = "", available = ""] }) =>
+            /\bholdings?\b/i.test(input) &&
+            /^Available\b/.test(available) &&
+            available.includes(date),
+        ),
+    );
+}
+
+/** The modules' portfolio passages and tables as written, under the committee's recorded hold. */
+function writtenPortfolio(
+  view: ReportView,
+  run: PublishedRun,
+  safe: SafeText,
+  committee: OutputEntry,
+): Purpose | null {
+  const treatment = decisionTreatment(view, run, "CP-6", "committee", safe);
+  const position = selectedOutput(view, "CP-3");
+  if (treatment?.status !== "withheld" || !position || !run.asOf) return null;
+  const { passages: findings, withheld } = readPassages(position, PORTFOLIO_HEADINGS, safe);
+  if (!findings.length || !recordsHoldings(position, run.asOf)) return null;
+  const title = "Portfolio decision and sizing";
+  const label = "Portfolio action and size withheld";
+  const { reason } = treatment;
+  const retained = portfolioHoldings(position, safe);
+  const holdings = retained.length
+    ? retained
+    : writtenExhibits(
+        position,
+        "T3C.0 — Actual held-instrument evidence",
+        "Reported held positions",
+        qualified(safe),
+      );
+  const charts = portfolioFigure(committee, run, safe);
+  return {
+    title,
+    decision: [...findings.map(({ body }) => body), reason],
+    withheld,
+    restrictions: [label],
+    overview: { title, findings, restriction: { label, reason } },
+    charts,
+    gap: charts.length ? undefined : "No portfolio limits chart is shown in this report.",
+    missing: missingTables([["held-positions", holdings]]),
+    exhibits: holdings,
+    // The committee's bottom line and key findings carry the held posture, so neither is printed.
+    passages: [
+      passageSection("Committee challenge", committee, ["Committee challenge"], safe),
+      passageSection(
+        "Contrary evidence and change triggers",
+        committee,
+        ["Contrary evidence and what would change the view"],
+        safe,
+      ),
+      passageSection("Limitations", committee, ["Limitations"], safe),
+    ],
+  };
+}
+
+export function portfolioDecision(
+  view: ReportView,
+  run: PublishedRun,
+  safe: SafeText,
+): Purpose | null {
+  const committee = selectedOutput(view, "CP-6");
+  if (!committee) return null;
+  const legacy = earlierScope(run) && archivedPortfolio(view, run, safe, committee);
+  return legacy || writtenPortfolio(view, run, safe, committee);
 }
