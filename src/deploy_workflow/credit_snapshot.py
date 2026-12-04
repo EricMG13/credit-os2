@@ -105,6 +105,17 @@ UNCLASSIFIED = "unclassified"
 RV_MODULE = "RV worksheet"
 NO_MARKET = "no market data sheet supplied"
 NO_MARKET_ROWS = "no rows for this issuer in the market data sheet"
+REFRESH_FAILED = (
+    "The Sector RV Bloomberg refresh failed, so the stale workbook is withheld and none of its "
+    "rows are read."
+)
+RECEIPT_UNREADABLE = (
+    "The record of the Sector RV Bloomberg refresh could not be read, so whether a workbook was "
+    "withheld is not known."
+)
+SOURCES_UNTRUSTED = (
+    "No market data is read: the run's record of its supplied sources could not be verified."
+)
 MARKET_COLUMNS = srv.MARKET_COLUMNS
 IDENTIFIERS = ("FIGI", "Bloomberg ID")
 
@@ -406,8 +417,10 @@ class MarketSheet:
 
 @dataclass(frozen=True)
 class MarketGap:
-    """The run's sources are not read (the workflow pin did not verify): why, logged."""
+    """Market data that is not read, logged: `text` says why in reader words (no file name),
+    `reason` is the technical cause, for Sources."""
 
+    text: str
     reason: str
 
 
@@ -1182,7 +1195,9 @@ def _market(run: _Run, mk: _Maker) -> list[SnapshotCell]:
     """Every sheet row of the run's RV worksheet that names the issuer (names compared ignoring
     case and spaces), nine columns as entered. No prices, moves or ratings."""
     sheets = run.run.market
-    if isinstance(sheets, MarketGap) or not sheets:
+    if isinstance(sheets, MarketGap):
+        return [mk.gap("Gap", "Text", sheets.text, sheets.reason)]
+    if not sheets:
         return [mk.gap("Gap", "Text", NO_MARKET)]
     matched = run.matched()
     if not matched:
@@ -2652,14 +2667,14 @@ def _failed_rv_gap(folder: Path) -> MarketGap | None:
     except (OSError, ValueError, TypeError) as error:
         reason = f"Sector RV Bloomberg refresh receipt unreadable: {error}"
         _LOG.warning("credit snapshot: %s", reason)
-        return MarketGap(reason)
+        return MarketGap(RECEIPT_UNREADABLE, reason)
     failed = [item for item in receipts if item.status == "failed"]
     if not failed:
         return None
     details = "; ".join(f"{item.source_name}: {item.reason or 'refresh failed'}" for item in failed)
     reason = f"Sector RV Bloomberg refresh failed: {details}"
     _LOG.warning("credit snapshot: %s", reason)
-    return MarketGap(reason)
+    return MarketGap(REFRESH_FAILED, reason)
 
 
 def _market_sheets(
@@ -2672,7 +2687,7 @@ def _market_sheets(
     if isinstance(sources, str):
         reason = f"{sources}, so the sources it pins are not trusted"
         _LOG.warning("credit snapshot: no market data sheet is read: %s", reason)
-        return MarketGap(reason)
+        return MarketGap(SOURCES_UNTRUSTED, reason)
     found: list[MarketSheet] = []
     for name, pin in sources.items():
         if name != "context":
