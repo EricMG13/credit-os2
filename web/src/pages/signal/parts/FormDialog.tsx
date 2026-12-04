@@ -26,8 +26,17 @@ const TITLE_ID = "signal-form-title";
 type ChoiceOption = { id: string; label: string };
 type Common = { key: string; label: string; hint?: string };
 export type FormField =
-  /** `missing`: the sentence shown when the field is left empty; without it the field is optional. */
-  | (Common & { kind: "text" | "area"; value?: string; missing?: string; maxLength?: number })
+  /**
+   * `missing`: the sentence shown when the field is left empty; without it the field is optional.
+   * `list`: the text is a comma-separated list, empty when it holds no item (" , " is empty).
+   */
+  | (Common & {
+      kind: "text" | "area";
+      value?: string;
+      missing?: string;
+      list?: true;
+      maxLength?: number;
+    })
   | (Common & { kind: "choice"; options: readonly (string | ChoiceOption)[]; value: string })
   | (Common & { kind: "switches"; options: readonly string[]; value: readonly string[] });
 
@@ -52,6 +61,10 @@ type Props = {
   /** Where focus goes once the dialog has gone: the control that opened it. */
   onGone: () => void;
 };
+
+function isEmpty(text: string, list: boolean): boolean {
+  return (list ? text.split(",").join("") : text).trim() === "";
+}
 
 function start(fields: readonly FormField[]): FormValues {
   const values: FormValues = { text: {}, chosen: {} };
@@ -183,7 +196,7 @@ function Form({
         field.kind !== "switches" &&
         field.kind !== "choice" &&
         field.missing !== undefined &&
-        (values.text[field.key] ?? "").trim() === "",
+        isEmpty(values.text[field.key] ?? "", field.list === true),
     );
     setMissing(empty?.key ?? null);
     if (empty === undefined) run(() => onSend(values));

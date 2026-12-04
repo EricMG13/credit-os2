@@ -497,6 +497,8 @@ function SceneView({
         ? null
         : {
             ...actions,
+            // The automatic read marks are silent when refused and must not take a shown refusal away.
+            automatic: actions.write,
             write: (request: SignalWrite) => {
               clear();
               return actions.write(request);

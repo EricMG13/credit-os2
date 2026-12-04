@@ -214,7 +214,8 @@ function useThreadRead(threadId: string, unread: boolean) {
   const asOf = useSignalAsOf();
   useEffect(() => {
     // A refusal changes nothing the reader did, so nothing is said about it.
-    if (actions !== null && unread) void actions.write(writes.readThread(threadId, asOf));
+    if (actions !== null && unread)
+      void (actions.automatic ?? actions.write)(writes.readThread(threadId, asOf));
   }, [actions, threadId, unread, asOf]);
 }
 
