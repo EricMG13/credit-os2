@@ -125,7 +125,7 @@ describe("cash ladder: the accepted CP-1, FY2024 bars and FY2023 beneath", () =>
   it("titles the tile plainly and names the periods in the kicker", () => {
     const { tile } = draw(cp1Entry());
     expect(within(tile).getByRole("heading", { level: 3 }).textContent).toBe("Cash conversion");
-    expect(tile.textContent).toContain("Cash conversion · $m, FY2024; FY2023 beneath");
+    expect(tile.textContent).toContain("Cash conversion · $m, FY24; FY23 beneath");
     // G-8: with notes, the one source control is a button that opens them.
     expect(sourceControls(tile)).toHaveLength(1);
     expect(sourceControls(tile)[0]).toBe(within(tile).getByRole("button", { name: /^Sources ·/ }));
@@ -254,12 +254,7 @@ describe("cash ladder: the accepted CP-1, FY2024 bars and FY2023 beneath", () =>
       "1,198",
       "−762",
     ]);
-    expect(parts(tile, "legend-text")).toEqual([
-      "FY2024 level",
-      "Decrease",
-      "Not stated",
-      "FY2023",
-    ]);
+    expect(parts(tile, "legend-text")).toEqual(["FY24 level", "Decrease", "Not stated", "FY23"]);
   });
 
   it("draws the stated repurchase gap as the hatched slot with its reason, never dropped", () => {
@@ -281,14 +276,14 @@ describe("cash ladder: the accepted CP-1, FY2024 bars and FY2023 beneath", () =>
   it("reads every figure in its aria-label, the earlier in brackets", () => {
     const { svg } = draw(cp1Entry());
     expect(svg?.getAttribute("aria-label")).toBe(
-      "Cash conversion, $m, FY2024, FY2023 in brackets: EBITDA (Adjusted) 4,173 (FY2023 3,395), Cash Interest Paid 1,158, decrease (FY2023 1,160), Cash taxes paid 539, decrease (FY2023 260), Net Cash from Operating Activities 2,045 (FY2023 1,375), Capital expenditures −165, decrease (FY2023 −139), Levered free cash flow 1,880 (FY2023 1,236), Dividends and dividend equivalent payments −2,038, decrease (FY2023 −38), Repurchases of common stock not stated: — (FY2023 and FY2024), Discretionary cash flow after distributions −158 (FY2023 1,198), Acquisition of businesses, net of cash acquired −2,347, decrease (FY2023 −762). Axis starts at −4,000.",
+      "Cash conversion, $m, FY24, FY23 in brackets: EBITDA (Adjusted) 4,173 (FY23 3,395), Cash Interest Paid 1,158, decrease (FY23 1,160), Cash taxes paid 539, decrease (FY23 260), Net Cash from Operating Activities 2,045 (FY23 1,375), Capital expenditures −165, decrease (FY23 −139), Levered free cash flow 1,880 (FY23 1,236), Dividends and dividend equivalent payments −2,038, decrease (FY23 −38), Repurchases of common stock not stated: — (FY2023 and FY2024), Discretionary cash flow after distributions −158 (FY23 1,198), Acquisition of businesses, net of cash acquired −2,347, decrease (FY23 −762). Axis starts at −4,000.",
     );
   });
 
   it("opens the table view from the button: every stated figure as written", () => {
     const { tile } = draw(cp1Entry());
     expect(openTable(tile)).toEqual([
-      ["Step", "FY2023", "FY2024", "Kind"],
+      ["Step", "FY23", "FY24", "Kind"],
       ["EBITDA (Adjusted)", "3,395", "4,173", "Level"],
       ["Cash Interest Paid", "1,160", "1,158", "Deduction, as paid"],
       ["Cash taxes paid", "260", "539", "Deduction, as paid"],
@@ -321,7 +316,7 @@ describe("cash ladder: the accepted CP-1, FY2024 bars and FY2023 beneath", () =>
 describe("cash ladder: other real handoffs and mutations", () => {
   it("relative value, one period: bars only, no earlier ticks, its own label forms", () => {
     const { tile, all } = draw(relativeValueCp1Entry());
-    expect(tile.textContent).toContain("Cash conversion · $m, FY2024");
+    expect(tile.textContent).toContain("Cash conversion · $m, FY24");
     expect(tile.textContent).not.toContain("beneath");
     expect(all("[data-prior]")).toHaveLength(0);
     expect(spans(all("rect[data-bar]"))).toEqual([
@@ -336,8 +331,8 @@ describe("cash ladder: other real handoffs and mutations", () => {
       ["Acquisition of businesses, net of cash acquired", -158, -2505],
     ]);
     expect(parts(tile, "reason")).toEqual(["—"]);
-    expect(parts(tile, "legend-text")).toEqual(["FY2024 level", "Decrease", "Not stated"]);
-    expect(openTable(tile)[0]).toEqual(["Step", "FY2024", "Kind"]);
+    expect(parts(tile, "legend-text")).toEqual(["FY24 level", "Decrease", "Not stated"]);
+    expect(openTable(tile)[0]).toEqual(["Step", "FY24", "Kind"]);
     expectNoPlug(tile);
   });
 
@@ -370,7 +365,7 @@ describe("cash ladder: other real handoffs and mutations", () => {
       ],
     });
     const { tile, all } = draw(entry);
-    expect(tile.textContent).toContain("Cash conversion · $m, FY2024; FY2023 beneath");
+    expect(tile.textContent).toContain("Cash conversion · $m, FY24; FY23 beneath");
     // G-8: the source control is a button; the Evidence link is in its dialog.
     expect(openSources(tile).getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
       "href",
@@ -524,7 +519,7 @@ describe("cash ladder: other real handoffs and mutations", () => {
   it("three periods: every stated period is drawn, oldest first; an all-gap period is its gap line", () => {
     const { tile } = draw(threePeriodCp1());
     expect(tile.textContent).not.toContain("table view");
-    expect(tile.textContent).toContain("Cash conversion · $m, FY2022, FY2023, FY2024");
+    expect(tile.textContent).toContain("Cash conversion · $m, FY22, FY23, FY24");
     const ladders = [...tile.querySelectorAll("[data-ladder], [data-ladder-gap]")];
     expect(
       ladders.map(
@@ -547,7 +542,7 @@ describe("cash ladder: other real handoffs and mutations", () => {
     expect(reasons.length).toBeGreaterThan(0); // C-S3-1
     for (const reason of reasons) expect(reason).toContain("outside the comparison scope"); // C-S3-1
     const rows = openTable(tile);
-    expect(rows[0]).toEqual(["Step", "FY2022", "FY2023", "FY2024", "Kind"]);
+    expect(rows[0]).toEqual(["Step", "FY22", "FY23", "FY24", "Kind"]);
     // C-D3-3: one fixed first row, "EBITDA", each figure carrying its own basis word; no dash.
     expect(rows[1]).toEqual([
       "EBITDA",
@@ -583,9 +578,7 @@ describe("cash ladder: other real handoffs and mutations", () => {
         : table,
     );
     const { tile } = draw(renamed);
-    expect(tile.textContent).toContain(
-      "Cash conversion · $m, FY2023, FY2024, LTM Jun-2025, FY2025E",
-    );
+    expect(tile.textContent).toContain("Cash conversion · $m, FY23, FY24, LTM Jun-25, FY25E");
     const ladders = [...tile.querySelectorAll("[data-ladder], [data-ladder-gap]")];
     expect(
       ladders.map(
@@ -594,7 +587,7 @@ describe("cash ladder: other real handoffs and mutations", () => {
     ).toEqual(["FY2023", "FY2024", "LTM Jun-2025", "FY2025E"]);
     expect(tile.querySelectorAll("[data-prior]")).toHaveLength(0);
     const rows = openTable(tile);
-    expect(rows[0]).toEqual(["Step", "FY2023", "FY2024", "LTM Jun-2025", "FY2025E", "Kind"]);
+    expect(rows[0]).toEqual(["Step", "FY23", "FY24", "LTM Jun-25", "FY25E", "Kind"]);
     expect(rows.find(([step]) => step === "Net Cash from Operating Activities")).toEqual([
       "Net Cash from Operating Activities",
       "Not stated",
@@ -727,7 +720,7 @@ describe("cash ladder: nothing stated (round 4b)", () => {
       "Levered free cash flow",
     ])
       expect(all).toContain(label);
-    expect(openTable(tile)[0]).toEqual(["Step", "FY2023", "FY2024", "Kind"]);
+    expect(openTable(tile)[0]).toEqual(["Step", "FY23", "FY24", "Kind"]);
   });
   it("lists a stated figure that cannot be placed once per period, and the gaps merged by reason", () => {
     // The proof shape: EBITDA a gap, Cash Interest Paid 125 in both periods, everything else a gap.
@@ -750,8 +743,8 @@ describe("cash ladder: nothing stated (round 4b)", () => {
     expect(tile.querySelector("svg[role=img]")).toBeNull();
     expect(tile.textContent).not.toMatch(/1\.0|0\.2|not placed:/);
     expect([...tile.querySelectorAll("[data-unplaced]")].map((item) => item.textContent)).toEqual([
-      "Cash Interest Paid 125, FY2024: not placed, an earlier step is not stated",
-      "Cash Interest Paid 125, FY2023: not placed, an earlier step is not stated",
+      "Cash Interest Paid 125, FY24: not placed, an earlier step is not stated",
+      "Cash Interest Paid 125, FY23: not placed, an earlier step is not stated",
     ]);
     expect(
       [...tile.querySelectorAll("[data-gap-lines] [data-gap]")].map((c) =>
@@ -801,7 +794,7 @@ describe("cash ladder: the first level names its basis (C-S3-1, C-D3-3)", () => 
     expect(num(prior ?? undefined, "data-to")).toBe(410);
     const figure = tile.querySelector("svg[role=img]");
     expect(figure?.getAttribute("aria-label")).toContain(
-      "EBITDA (Reported) 500 (FY2023 410 Adjusted)",
+      "EBITDA (Reported) 500 (FY23 410 Adjusted)",
     ); // C-D3-3
     expect(parts(tile, "prior-value")[0]).toBe("410 Adjusted"); // C-D3-3
     expect(tile.querySelector('[data-label="EBITDA (Adjusted)"]')).toBeNull(); // C-D3-3

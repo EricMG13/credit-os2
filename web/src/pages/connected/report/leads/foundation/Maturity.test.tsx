@@ -124,7 +124,7 @@ describe("MaturityTile on the accepted handoff", () => {
   it("says every amount in the aria-label, and nothing else", () => {
     const tile = draw(cp1Entry());
     expect(within(tile).getByRole("img").getAttribute("aria-label")).toBe(
-      "Debt maturities, $m: FY2025 580, FY2026 92, FY2027 92, FY2028 6,637, FY2029 4,768, Thereafter 12,637.",
+      "Debt maturities, $m: FY25 580, FY26 92, FY27 92, FY28 6,637, FY29 4,768, Thereafter 12,637.",
     );
   });
   it("draws all SVG text at 11 px or more", () => {
@@ -145,11 +145,11 @@ describe("MaturityTile on the accepted handoff", () => {
       .map((row) => [...row.querySelectorAll("th, td")].map((cell) => cell.textContent));
     expect(rows).toEqual([
       ["Period", "Amount"],
-      ["FY2025", "580"],
-      ["FY2026", "92"],
-      ["FY2027", "92"],
-      ["FY2028", "6,637"],
-      ["FY2029", "4,768"],
+      ["FY25", "580"],
+      ["FY26", "92"],
+      ["FY27", "92"],
+      ["FY28", "6,637"],
+      ["FY29", "4,768"],
       ["Thereafter", "12,637"],
     ]);
     // Every basis note of this table cites a page ("Annual p153"): none is drawn.
@@ -165,7 +165,7 @@ describe("MaturityTile on the other retained handoffs", () => {
     expectNote(tile, "subordinated November 2027 maturity falls in FY2028.");
     expect(tile.textContent).not.toMatch(/2 px minimum/);
     expect(within(tile).getByRole("img").getAttribute("aria-label")).toBe(
-      "Debt maturities, $m: FY2025 93, FY2026 92, FY2027 92, FY2028 6,637, FY2029 4,768, Thereafter 12,637.",
+      "Debt maturities, $m: FY25 93, FY26 92, FY27 92, FY28 6,637, FY29 4,768, Thereafter 12,637.",
     );
   });
   it("draws no distressed note that cites a calculation or filing page", () => {
@@ -227,7 +227,7 @@ describe("MaturityTile states (synthetic, from the module contract)", () => {
       ]),
     );
     expect(num(bar(tile, "FY2025"), "height")).toBe(0);
-    expect(within(tile).getByRole("img").getAttribute("aria-label")).toContain("FY2025 0,");
+    expect(within(tile).getByRole("img").getAttribute("aria-label")).toContain("FY25 0,");
     expect(tile.textContent).not.toMatch(/2 px minimum/);
   });
   it("keeps a reason that names a source in Evidence", () => {
@@ -395,7 +395,7 @@ describe("wallLayout at the real widths", () => {
       (el) => el.textContent === "-100" || el.textContent === "−100",
     );
     const negLabel = [...tile.querySelectorAll('[data-part="label"]')].find(
-      (el) => el.textContent === "FY2025",
+      (el) => el.textContent === "FY25",
     );
     expect(negValue).toBeDefined();
     expect(negLabel).toBeDefined();

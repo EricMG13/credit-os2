@@ -24,7 +24,7 @@ type TypedState = {
   unknownFields?: number;
 };
 /** The Library's run state word for a published run, computed by the server (R17-18). */
-type RunState = "Delivered" | "Partial" | "Test preview";
+type RunState = "Delivered" | "Partial" | "Unverified" | "Test preview";
 export type CoverageRun = {
   key: string;
   folder: string;

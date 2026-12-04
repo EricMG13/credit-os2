@@ -65,12 +65,10 @@ describe("periodStrip", () => {
 
 describe("periodsCaption: the line drawn for plain periods", () => {
   it("names the stated periods of the accepted handoff and of the one-period draft", () => {
-    expect(periodsCaption(cp1Entry())).toBe("Each figure in its stated period: FY2023, FY2024");
-    expect(periodsCaption(relativeValueCp1Entry())).toBe(
-      "Each figure in its stated period: FY2024",
-    );
+    expect(periodsCaption(cp1Entry())).toBe("Each figure in its stated period: FY23, FY24");
+    expect(periodsCaption(relativeValueCp1Entry())).toBe("Each figure in its stated period: FY24");
     expect(periodsCaption(distressedCp1Entry())).toBe(
-      "Each figure in its stated period: FY2023, FY2024",
+      "Each figure in its stated period: FY23, FY24",
     );
   });
   it("is null where the full strip is needed: three periods, another kind, or a gap period", () => {

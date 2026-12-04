@@ -1084,3 +1084,92 @@ describe("B7: Trend opens on the most common unit", () => {
     ]);
   });
 });
+
+describe("F8: a double submit saves one screen", () => {
+  const holdSave = () => {
+    const posts: unknown[] = [];
+    let settle: (response: Response) => void = () => undefined;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((address: string, init?: RequestInit) => {
+        if (address.includes("/connected/screens")) {
+          if (init?.method === "POST") {
+            posts.push(JSON.parse(init.body as string));
+            return new Promise<Response>((resolve) => {
+              settle = resolve;
+            });
+          }
+          return Promise.resolve(new Response("{}", { status: 404 }));
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify(build(["a"], [fact("a", NET, "6.53", "x")])), {
+            status: 200,
+          }),
+        );
+      }),
+    );
+    return {
+      posts,
+      settle: (response: Response) => {
+        settle(response);
+      },
+    };
+  };
+  const submitTwice = async () => {
+    await rowOf("Issuer A");
+    const input = screen.getByLabelText("Name for this screen");
+    fireEvent.change(input, { target: { value: "Watch" } });
+    const button = screen.getByRole("button", { name: "Save screen" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    return button as HTMLButtonElement;
+  };
+  const settleSaved = async (held: ReturnType<typeof holdSave>) => {
+    await act(async () => {
+      held.settle(
+        new Response(JSON.stringify({ id: "s1", owner: "u", ...(held.posts[0] as object) }), {
+          status: 200,
+        }),
+      );
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getAllByText("Watch")).toHaveLength(1);
+    });
+  };
+
+  it("sends one request while pending, disables the button, then adds one chip", async () => {
+    const held = holdSave();
+    render(<Coverage />);
+    const button = await submitTwice();
+    expect(held.posts).toHaveLength(1);
+    expect(button.disabled).toBe(true);
+    await settleSaved(held);
+    expect(screen.getByLabelText<HTMLInputElement>("Name for this screen").value).toBe("");
+  });
+
+  it("keeps a name typed while the save was pending", async () => {
+    const held = holdSave();
+    render(<Coverage />);
+    await submitTwice();
+    fireEvent.change(screen.getByLabelText("Name for this screen"), {
+      target: { value: "Watch 2" },
+    });
+    await settleSaved(held);
+    expect(screen.getByLabelText<HTMLInputElement>("Name for this screen").value).toBe("Watch 2");
+  });
+
+  it("keeps the name and re-enables the button when the save fails", async () => {
+    const held = holdSave();
+    render(<Coverage />);
+    const button = await submitTwice();
+    await act(async () => {
+      held.settle(new Response("{}", { status: 500 }));
+      await Promise.resolve();
+    });
+    await screen.findByRole("alert");
+    expect(held.posts).toHaveLength(1);
+    expect(screen.getByLabelText<HTMLInputElement>("Name for this screen").value).toBe("Watch");
+    expect(button.disabled).toBe(false);
+  });
+});
