@@ -140,6 +140,10 @@ _GROWTH_WORDS = re.compile(r"\bgrowth\b|\bchange\b|\byoy\b|year on year")
 # The Formula multiplies by 100: percent only. A `%` or `per cent` in the words (`EBITDA margin %`)
 # does not say which: the value is then a fraction or a percentage.
 _PERCENT = re.compile(r"[x×*]\s*100\b")
+# Words that leave a percentage open on a leverage or coverage quotient (`_is_multiple`).
+_PERCENT_WORDS = re.compile(r"%|\bper ?cent")
+_DEBT_WORDS = re.compile(r"\b(?:debt|principal|borrowings)\b")
+_EBIT_WORDS = re.compile(r"\bebit")  # EBIT, EBITDA, EBITDAR; not `debit`
 _POSITIVE_FAMILY = re.compile(r"leverage|cover|/[^|]*\b(?:ebitda|interest|debt)\b")
 _QUOTIENT = re.compile(r"/|÷|\bdivided by\b|\bover\b|\bratio\b|\bmargin\b|\bconversion\b")
 
@@ -217,13 +221,33 @@ def _reads_growth(formula: str, words: str, n: float | None = None, d: float | N
     return "growth" if re.search(r"[^\W\d_]", original) else "either"
 
 
+def _is_multiple(words: str) -> bool:
+    """The row's name or Formula divides debt or principal by EBITDA (leverage), or EBIT or EBITDA
+    by interest (coverage): a quotient that is read as a multiple."""
+    for part in words.split("|"):
+        halves = _NUMERATOR_END.split(part, maxsplit=1)
+        if len(halves) == 1:
+            halves = _OVER.split(part, maxsplit=1)
+        if len(halves) == 1:
+            continue
+        top, bottom = halves
+        if _DEBT_WORDS.search(top) and "interest" not in top and "ebitda" in bottom:
+            return True
+        if _EBIT_WORDS.search(top) and "interest" in bottom:
+            return True
+    return False
+
+
 def _forms(q: _Quotient, stated: str, script: types.ModuleType) -> list[tuple[str, float, float]]:
     """The readings the row's words allow: (form, the script's value, its rounding bound), in
     percent as well unless the row says it is not. The Formula's own words choose ratio, growth or
-    either (`_reads_growth`) and, where they say, percent or not."""
+    either (`_reads_growth`) and, where they say, percent or not. A leverage or coverage ratio
+    (`_is_multiple`) is a percentage only where the Formula says x 100, the figure carries `%` or
+    the row's words say percent."""
     slack = quotient_slack(q.n, q.hn, q.d, q.hd)
     percent = bool(_PERCENT.search(q.text)) or _plain(stated).rstrip(") ").endswith("%")
     multiple = _plain(stated).rstrip(") ").lower().endswith("x")
+    bare = not percent and not _PERCENT_WORDS.search(q.text) and _is_multiple(q.text)
     out: list[tuple[str, float, float]] = []
     for name in ("ratio", "growth"):
         if q.reading not in (name, "either"):
@@ -232,7 +256,8 @@ def _forms(q: _Quotient, stated: str, script: types.ModuleType) -> list[tuple[st
         if value is None:
             continue
         out += [] if percent else [(name, value, slack)]
-        out += [] if multiple else [(f"{name} in percent", value * 100, slack * 100)]
+        if not (multiple or (bare and name == "ratio")):
+            out.append((f"{name} in percent", value * 100, slack * 100))
     return out
 
 
