@@ -10,6 +10,22 @@ it.each(answerKey)("draws %s (%j) as %s", (written, notation, expected) => {
   expect(periodLabel(written, notation ?? undefined)).toBe(expected);
 });
 
+it.each<[string, PeriodNotation, string]>([
+  ["Q1 2026E", {}, "Q1-26E"],
+  ["1H26F", {}, "H1-26F"],
+  ["9M26E", {}, "9M-26E"],
+  ["9M26A", {}, "9M-26"],
+  ["Q1 2026 (E)", {}, "Q1-26E"],
+  ["Q1 2026 forecast", {}, "Q1-26E"],
+  ["Jun 2026E", {}, "Jun-26E"],
+  ["PF Q1 2026E", {}, "PF Q1-26E"],
+  ["LTM Jun 2026E", {}, "LTM Jun-26E"],
+  ["NTM Jun 2026", {}, "NTM Jun-26"],
+  ["Jun 2026E", { end: "2026-06-30", showEndMonth: true }, "Jun-26E"],
+])("keeps the forecast marker of %s (%j) as %s", (written, notation, expected) => {
+  expect(periodLabel(written, notation)).toBe(expected);
+});
+
 it("orders the untouched written labels even when a compact label loses an exact date", () => {
   const labels = fc.oneof(
     fc.integer({ min: 1900, max: 2099 }).map((year) => `FY${String(year)}`),
