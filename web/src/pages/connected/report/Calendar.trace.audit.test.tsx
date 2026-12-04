@@ -67,6 +67,7 @@ it("draws one trace control for an event three modules record and lists all thre
   for (const module of ["Liquidity", "Refinancing & LME", "Legal & covenants"]) {
     expect(drawer.getByText(`Recorded by ${module}`)).toBeInTheDocument();
   }
+  expect(drawer.getAllByText("15 Apr 2027 · Scheduled — Contract · agreement.pdf")).toHaveLength(3);
   expect(within(cell).getByText("Recorded by 3 modules")).toHaveAttribute(
     "title",
     "Liquidity, Refinancing & LME, Legal & covenants",

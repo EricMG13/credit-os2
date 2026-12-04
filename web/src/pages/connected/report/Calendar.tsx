@@ -28,7 +28,13 @@ import { foldRows, type FoldedEvent } from "./overview/DatesRow";
 import { PublishedSource, type PublishedTraceContext } from "./PublishedTrace";
 
 type EventLocation = { owner: string; href: string };
-export type CalendarRow = EventLocation & { cells: string[]; from: number; to: number };
+/** `written` keeps the status and source as recorded: only the one trace drawer shows them. */
+export type CalendarRow = EventLocation & {
+  cells: string[];
+  written: { status: string; source: string };
+  from: number;
+  to: number;
+};
 type UnplacedEvent = { href: string; cells: string[]; unreadable?: boolean };
 type CalendarGap = EventLocation & { title: string; reason: string; unplaced?: UnplacedEvent[] };
 
@@ -110,7 +116,9 @@ function placeEvents(block: Table, entry: OutputEntry, folder: string, owner: st
   const rows: CalendarRow[] = events.flatMap(({ index, from, to }) => {
     const at = readable[index] ?? -1;
     const row = block.rows[at];
-    return row ? [{ owner, href: href(at), cells: eventDisplay(row.cells), from, to }] : [];
+    if (!row) return [];
+    const written = { status: row.cells[4] ?? "", source: row.cells[5] ?? "" };
+    return [{ owner, href: href(at), cells: eventDisplay(row.cells), written, from, to }];
   });
   const unplaced: UnplacedEvent[] = block.rows.flatMap(({ cells }, index) => {
     if (placed.has(index)) return [];
@@ -296,9 +304,11 @@ function foldedTrace(rows: CalendarRow[], name: string): PublishedTraceContext |
   return {
     heading: name,
     statement: "",
-    details: rows.map(({ owner, cells }) => ({
+    details: rows.map(({ owner, cells, written }) => ({
       label: `Recorded by ${owner}`,
-      value: [cells[0] && eventDateLabel(cells[0]), cells[4], cells[5]].filter(Boolean).join(" · "),
+      value: [cells[0] && eventDateLabel(cells[0]), written.status, written.source]
+        .filter(Boolean)
+        .join(" · "),
     })),
   };
 }

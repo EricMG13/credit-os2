@@ -15,16 +15,19 @@ const NOT_LISTED = "The original model and calculation files could not be listed
 function FileHash({ value, name }: { value: string; name: string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(
-    () => () => {
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
       clearTimeout(timer.current);
-    },
-    [],
-  );
+    };
+  }, []);
   const copy = async () => {
     clearTimeout(timer.current);
     try {
       await navigator.clipboard.writeText(value);
+      if (!mounted.current) return;
       setState("copied");
       timer.current = setTimeout(() => {
         setState("idle");
