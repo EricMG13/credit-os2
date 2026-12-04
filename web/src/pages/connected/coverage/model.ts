@@ -206,6 +206,10 @@ export const MEASURES: readonly { id: Measure; label: string }[] = [
   { id: "yield", label: "3Y yield" },
 ];
 
+/** Whether any instrument of the RV book carries a 3Y spread; the book writes none today (C-S4-T5b-L3). */
+export const rvBookHasSpread = (market: Market | null | undefined): boolean =>
+  (market?.instruments ?? []).some((item) => marketText(item.spread, "spread") !== null);
+
 /**
  * A market value as exact decimal text; null if missing or not a plain figure. One trailing percent
  * sign is accepted for yield only (R15-17): a DM or spread written with `%` is not read as bps.
