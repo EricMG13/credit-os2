@@ -1528,7 +1528,8 @@ def test_computed_cells_equal_recommendation_on_the_same_inputs(built, tmp_path)
     computed = [
         e for e in expected["entries"] if e["kind"] == "computed" and not gather_only(expected, e)
     ]
-    assert all(cs.same_figure(opened.text_of(e), e["value"]) for e in computed)
+    # RD51(a): a computed gap marker is `–` with its text in the comment; any other figure is exact
+    assert all(figure_entry_holds(opened.value_of(e)[0], e) for e in computed)
     text = opened.built.handoff_text.get("CP-2")
     credit = {e["value"] for e in computed if e["block"] == "Credit Score"}
     if text is None:
