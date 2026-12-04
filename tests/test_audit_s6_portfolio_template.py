@@ -192,3 +192,28 @@ def test_a_workbook_without_holdings_detail_is_not_a_template():
     with pytest.raises(rp.PortfolioFileError) as refused:
         read(saved(book))
     assert "Holdings_Detail" not in str(refused.value)
+
+
+def test_blank_rows_between_the_templates_positions_do_not_end_the_holdings():
+    path = BOOKS[0]
+    rows, _ = cells(path)
+    book = load_workbook(path)
+    sheet = book["Holdings_Detail"]
+    sheet.insert_rows(4, amount=2)  # two blank rows between the second and third positions
+    sheet.insert_rows(7, amount=2)  # and two more further down
+    raw = saved(book)
+    shifted = [
+        r
+        for r in load_workbook(io.BytesIO(raw), data_only=True)["Holdings_Detail"].iter_rows(
+            min_row=2, values_only=True
+        )
+        if r[0]
+    ]
+    assert len(shifted) == len(rows) >= 4
+    found = read(raw)
+    assert len(found.positions) == len(shifted)
+    for position, row in zip(found.positions, shifted, strict=True):
+        assert position.par == Decimal(str(row[3]))
+        assert position.market_value == Decimal(str(row[4]))
+        assert position.weight == Decimal(str(row[5]))
+    assert "Below the holdings table" not in reason(found)

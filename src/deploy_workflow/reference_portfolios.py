@@ -585,6 +585,7 @@ def _template_table(files: Mapping[str, bytes]) -> _Table | None:
         return replace(
             table,
             columns=columns,
+            whole=True,  # the template's sheet is one table: blank rows between positions skip
             far=pe.far_cells(raw, _TEMPLATE_HOLDINGS),
             dated=_template_as_of(summary, None),
         )
