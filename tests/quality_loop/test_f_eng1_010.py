@@ -2,7 +2,9 @@
 
 from datetime import date
 
-from deploy_vii.inputs.portfolio_export import validate_export
+import pytest
+
+from deploy_vii.inputs.portfolio_export import is_breach_status, validate_export
 from tools import synthetic_portfolio_exports as synth
 
 RUN_DATE = date(2025, 3, 31)
@@ -23,3 +25,20 @@ def test_no_breach_status() -> None:
     assert any(
         p.startswith("C-04") and "is breached; the status says Not in breach" in p for p in over
     ), over
+
+
+# Owner decision D168: only the whole statuses are compliant.
+@pytest.mark.parametrize(
+    ("status", "breach"),
+    [
+        ("No breach", False),
+        ("  not IN   breach ", False),
+        ("Not in breach", False),
+        ("No breach.", True),
+        ("No breach; cure pending after breach", True),
+        ("In breach", True),
+        ("Not cured in hard breach", True),
+    ],
+)
+def test_only_the_whole_status_is_compliant(status: str, breach: bool) -> None:
+    assert is_breach_status(status) is breach
