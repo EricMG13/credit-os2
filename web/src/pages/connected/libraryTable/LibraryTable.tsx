@@ -454,7 +454,7 @@ export function LibraryTable({
           ...(measured.pinned > 0 ? { scrollPaddingLeft: measured.pinned } : {}),
         }}
         // Scroll anchoring would move scrollTop when the spacers change; the window owns it.
-        className="overflow-auto outline-focus-ring [overflow-anchor:none] [&_table:focus-visible]:outline-2"
+        className="overflow-auto outline-focus-ring [overflow-anchor:none] [&_table:focus-visible]:outline-2 [&_table:focus-visible]:outline-focus-ring"
         {...keys}
       >
         <div aria-hidden="true" style={{ height: rowWindow.before }} />

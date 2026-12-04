@@ -100,3 +100,12 @@ describe("E-LB-09 a library over the 10,000-row cap", () => {
     expect(screen.queryByText(/Showing the first 10,000 rows/)).toBeNull();
   });
 });
+
+describe("S1.3 review L1 focus ring on the focused table", () => {
+  it("colours the focused table's outline with the focus ring", async () => {
+    serve(5);
+    render(<ReportLibrary />);
+    const box = await screen.findByRole("region", { name: "Library" });
+    expect(box.className).toContain("[&_table:focus-visible]:outline-focus-ring");
+  });
+});
