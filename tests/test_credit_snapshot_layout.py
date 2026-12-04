@@ -1385,3 +1385,64 @@ def below_floor_breaks_are_the_literal_ones(o: Opened) -> None:
     assert ws.page_setup.fitToWidth == 1 and ws.page_setup.fitToHeight == 0, o.name
     committed = {b.id + 1 for b in ws.row_breaks.brk}  # a break after row n starts row n + 1
     assert committed == literal_breaks(o), (o.name, sorted(committed), sorted(literal_breaks(o)))
+
+
+# --- Key fix 16 (RD39): header and level text fits its rows ---------------------------------------
+
+HEADER_CASES = ("full", "no_scorecard", "tdg_cp1", "interim", "interim_unclassified")
+
+
+@pytest.fixture(scope="module", params=HEADER_CASES)
+def headed(request, tmp_path_factory) -> Opened:
+    return _build(tmp_path_factory, request.param)
+
+
+def wrapped_lines(text: str, limit: float) -> int:
+    """Lines of `text` at `limit` characters a line with greedy word wrap (a word longer than a
+    line breaks across lines; a line break starts a new line). The key's own count, not the
+    writer's `_lines`."""
+    total = 0
+    for paragraph in text.split("\n"):
+        used, lines = 0, 1
+        for word in paragraph.split():
+            need = len(word) + (1 if used else 0)
+            if used and used + need > limit:
+                lines, used = lines + 1, 0
+                need = len(word)
+            while need > limit:  # a word longer than the line
+                lines, need = lines + 1, need - int(limit)
+            used += need
+        total += lines
+    return total
+
+
+def test_rd39_header_and_level_text_stands_on_enough_standard_rows_to_hold_its_lines(headed):
+    """RD39 (V-b review M1), RD26: every Snapshot string cell below the KPI strip that is not a
+    formula and not shrunk to fit stands on merged rows whose summed height holds its estimated
+    lines: `LINE_POINTS` x lines + 3 points (one line fits the one standard row), a line holding the merge's width in grid columns x
+    `CHARS_PER_UNIT` characters. Today grid headers, part headers and the scorecard level row are
+    one 15-point row whatever their text needs (full H25, AH25, AO25, AJ41)."""
+    ws = headed.book["Snapshot"]
+    strip = max(ws[r["Cell"]].row for r in headed.pick(block="Key figures"))
+    default = ws.sheet_format.defaultRowHeight or 15
+    widths = column_widths(ws)
+    shapes = {(m.min_row, m.min_col): m for m in ws.merged_cells.ranges}
+    short = []
+    for row in ws.iter_rows(min_row=strip + 1):
+        for cell in row:
+            if not isinstance(cell.value, str) or cell.value.startswith("="):
+                continue
+            if cell.alignment.shrink_to_fit:
+                continue
+            box = shapes.get((cell.row, cell.column))
+            last_col = box.max_col if box else cell.column
+            last_row = box.max_row if box else cell.row
+            width = sum(widths[i] for i in range(cell.column, last_col + 1))
+            have = sum(
+                ws.row_dimensions[r].height or default for r in range(cell.row, last_row + 1)
+            )
+            lines = wrapped_lines(cell.value, width * writer.CHARS_PER_UNIT)
+            need = writer.LINE_POINTS * lines + 3 if lines > 1 else 0  # one line: one standard row
+            if need > have + 0.01:
+                short.append((cell.coordinate, cell.value[:30], need, have))
+    assert short == [], (headed.name, short)
