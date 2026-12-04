@@ -183,6 +183,7 @@ LAYOUTS = (
         (
             (("Credit Score", 3), (fx.CREDIT_SCORE, 3), (CONFIRMATION, 3), (REFERENCE_UNIT, 3)),
             ((INSTRUMENTS, 12),),
+            (("Market data withheld", 12),),
             (("Market identifiers", 12),),
             (("Quotes as entered", 12),),
             (("Reference medians", 12),),

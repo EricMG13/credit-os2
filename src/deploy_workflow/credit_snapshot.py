@@ -429,7 +429,8 @@ class SnapshotRun:
     """A verified finished run, as `gather` needs it. `handoffs` are each module's verified bytes.
     `context` is the run's pinned context, None when the run pins none, or a `ContextGap`.
     `references` pairs each reference with its stored portfolio, None for "no reference stored",
-    or a `StoreGap` for one that cannot be read."""
+    or a `StoreGap` for one that cannot be read. `market_withheld`: the run's Sector RV refresh
+    failed (or its receipt cannot be read) although other market sheets are read."""
 
     issuer: str
     as_of: str
@@ -441,6 +442,7 @@ class SnapshotRun:
     market: tuple[MarketSheet, ...] | MarketGap = ()
     execution: Mapping[str, str] = field(default_factory=dict)  # module -> how it was answered
     model_files: Mapping[str, bytes] = field(default_factory=dict)
+    market_withheld: MarketGap | None = None
 
 
 @dataclass(frozen=True)
@@ -1209,6 +1211,12 @@ def _market(run: _Run, mk: _Maker) -> list[SnapshotCell]:
         for sheet, row in matched
         for column in MARKET_COLUMNS
     ]
+
+
+def _market_withheld(run: _Run, mk: _Maker) -> list[SnapshotCell]:
+    """What was withheld beside the market sheets that are read; hidden when nothing was."""
+    gap = run.run.market_withheld
+    return [] if gap is None else [mk.gap("Gap", "Text", gap.text, gap.reason)]
 
 
 # --- Prose, peers, strengths ----------------------------------------------------------------------
@@ -2457,6 +2465,7 @@ _BLOCKS: tuple[tuple[str, str, Builder], ...] = (
     ("Snapshot", "Investment thesis", _analyst((("Thesis", "Value"),))),
     ("Inputs", "Credit Score", _credit_score),
     ("Inputs", "Instruments", _instruments),
+    ("Inputs", "Market data withheld", _market_withheld),
     ("Inputs", "Market identifiers", _market),
     ("Inputs", "Quotes as entered", _quotes),
     ("Inputs", "Reference medians", _median_inputs),
@@ -2525,6 +2534,9 @@ def load_run(folder: Path, stores: Sequence[rp.Store]) -> SnapshotRun:
         for module, pin in delivered["handoffs"].items()
     }
     sources = _trusted_sources(folder, completion, identity)
+    market = _market_sheets(folder, sources)
+    # With no sheet read, `market` itself is the failed refresh's gap.
+    withheld = _failed_rv_gap(folder) if isinstance(market, tuple) and market else None
     return SnapshotRun(
         issuer=identity["issuer_name"],
         as_of=identity["as_of"],
@@ -2533,7 +2545,8 @@ def load_run(folder: Path, stores: Sequence[rp.Store]) -> SnapshotRun:
         handoffs=handoffs,
         context=_context(folder, sources, identity),
         references=_references(stores),
-        market=_market_sheets(folder, sources),
+        market=market,
+        market_withheld=withheld,
         execution=_execution(completion),
         model_files={
             name: li.read_pinned(folder, f"{delivered['folder']}/{name}", delivered["files"][name])
