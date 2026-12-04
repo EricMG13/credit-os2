@@ -1530,8 +1530,16 @@ def test_rd44_the_scorecard_strip_spans_the_right_half_without_overlap(full):
         assert label.value == short
         width = sum(widths[i] for i in range(box[1], box[3] + 1))
         lines = wrapped_lines(short, width * writer.CHARS_PER_UNIT)
-        have = sum(sheet.row_dimensions[r].height or default for r in range(box[2] + 1, box[2] + 2))
+        # RD48(1): the label's height is its merged range's (a wrapped label stands on two merged
+        # standard rows, RD39), never one taller row
+        merged = next((m for m in sheet.merged_cells.ranges if label.coordinate in m), None)
+        top, bottom = (merged.min_row, merged.max_row) if merged else (label.row, label.row)
+        if merged is not None:
+            assert (merged.min_col, merged.max_col) == (box[1], box[3]), (short, merged)
+        have = sum(sheet.row_dimensions[r].height or default for r in range(top, bottom + 1))
         assert lines == 1 or writer.LINE_POINTS * lines + 3 <= have, (short, lines, have)
+        if lines > 1:
+            assert bottom - top + 1 >= 2, (short, lines, top, bottom)
 
 
 def test_rd44_a_level_not_scored_is_a_dash_in_gap_look_with_its_reason_in_the_comment(full):

@@ -589,15 +589,21 @@ def holds_line(cell, text: str) -> bool:
     return isinstance(cell.value, str) and text in cell.value.split("\n")
 
 
+RATIO_FORMAT = '0.00"x"'  # RD43, RD48
+
+
 def holds(cell, text: str) -> bool:
     """The cell shows the handoff's text: as text, or, when it holds a number, as its digits (the
     number rule, then the stored number through the cell's own format)."""
     if isinstance(cell.value, int | float) and not isinstance(cell.value, bool):
         plain = text.replace(",", "")
+        face = cs.render_number(cell.value, cell.number_format)
+        if cell.number_format == RATIO_FORMAT:
+            face = face.removesuffix("x")  # RD43, RD48: the `x` is notation, not a new figure
         return (
             cs.is_plain_decimal(text)
             and Decimal(repr(cell.value)) == Decimal(plain)  # the stored number is the figure
-            and cs.render_number(cell.value, cell.number_format) == plain  # and shows its digits
+            and face == plain  # and shows its digits
         )
     return cell.value == text
 

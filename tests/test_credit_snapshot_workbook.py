@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import itertools
 import json
 import re
 from dataclasses import replace
@@ -1211,7 +1212,19 @@ def test_the_heat_strip_is_one_cell_per_factor_with_a_three_colour_scale_and_no_
     last = {anchors.get((c.row, c.column), c.row) for c in cells}
     assert len(last) == 1, last  # every level cell stands on the same merged rows
     assert (strip.min_row, strip.max_row) == (cells[0].row, last.pop()), str(strip)
-    assert {c.column for c in cells} == set(range(strip.min_col, strip.max_col + 1))
+    # RD48(2): the 17 level cells are merged ranges that tile the strip: each starts where the
+    # previous ends (no gap, no overlap), widths as even as the grid allows (counts differ by <= 1)
+    boxes = [
+        next((m for m in sheet.merged_cells.ranges if c.coordinate in m), CellRange(c.coordinate))
+        for c in cells
+    ]
+    spans = sorted((m.min_col, m.max_col) for m in boxes)
+    assert len(spans) == 17, spans
+    assert spans[0][0] == strip.min_col and spans[-1][1] == strip.max_col, (spans, str(strip))
+    for (_, end), (start, _) in itertools.pairwise(spans):
+        assert start == end + 1, spans
+    counts = [end - start + 1 for start, end in spans]
+    assert max(counts) - min(counts) <= 1, counts
     # RD25, RD38b: no name row above the levels (the full name is in the level's comment)
     for r in levels:
         above = sheet.cell(sheet[r["Cell"]].row - 1, sheet[r["Cell"]].column)

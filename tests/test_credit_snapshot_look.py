@@ -1039,7 +1039,8 @@ def test_rd43_every_as_reported_figure_is_right_aligned_ink_and_a_multiple_row_h
 
 
 def test_rd46_peers_rows_are_tinted_whole_labels_bold_and_figures_have_a_separator(vis):
-    """RD46 (Lows), RD31, CS-6, RD28: every cell of the issuer's Peers row is tinted `EFF6FF`;
+    """RD46 (Lows), RD31, CS-6, RD28: every cell of the issuer's Peers row but an analyst-input
+    cell is tinted `EFF6FF` (RD48: an analyst cell keeps no fill and its dotted blue underline);
     the Capital structure `Total debt` and `Enterprise value` labels are bold ink; Capital
     structure Outstanding and the EBITDA bridge Amount figures carry `#,##0`."""
     block = "Peers and relative value"
@@ -1048,6 +1049,11 @@ def test_rd46_peers_rows_are_tinted_whole_labels_bold_and_figures_have_a_separat
         for r in vis.on("Snapshot", Block=block, Row=instrument):
             cell = vis.book["Snapshot"][r["Cell"]]
             where = (vis.case.name, instrument, r["Column"], r["Cell"])
+            if r["Kind"] == "analyst":  # RD48(4): an analyst-input cell keeps the analyst look
+                assert cell.fill.fill_type is None, where
+                assert cell.border.bottom.style == "dotted", where
+                assert rgb6(cell.border.bottom.color) == ACCENT, where
+                continue
             assert (cell.fill.fill_type, rgb6(cell.fill.fgColor)) == ("solid", TINT), where
     for r in vis.on("Snapshot", Block="Capital structure", Column="Row label"):
         if r["Row"] in ("Total debt", "Enterprise value"):

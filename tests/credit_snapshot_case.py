@@ -728,7 +728,7 @@ def pipe_cells(line: str) -> list[str]:
 
 
 PLAIN_NUMBER = re.compile(r"-?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?")
-FORMAT = re.compile(r"^(0|#,##0)((?:\.0+)?)(?:;\(\1\2\))?$")
+FORMAT = re.compile(r'^(0|#,##0)((?:\.0+)?)("x"|)(?:;\(\1\2\3\))?$')
 
 
 def is_plain_decimal(text: str) -> bool:
@@ -743,14 +743,15 @@ def is_plain_decimal(text: str) -> bool:
 def render_number(value: object, number_format: str) -> str:
     """A stored number as its cell format shows it, thousands separators and brackets dropped: the
     digits a reader sees, with a minus sign for a negative. Raises for a format the plan does not
-    allow: `General` is not one; `0`, `0.0...`, `#,##0`, `#,##0.0...` and the bracketed `;(...)`
-    pair of each are."""
+    allow: `General` is not one; `0`, `0.0...`, `#,##0`, `#,##0.0...` (RD48: `#,##0.0` and the
+    bridge's `#,##0.0;(#,##0.0)`), the bracketed `;(...)` pair of each, and the ratio `0.00"x"`
+    (RD43, RD48: 2 dp then `x`) are."""
     found = FORMAT.match(number_format)
     if found is None or isinstance(value, bool) or not isinstance(value, int | float):
         raise AssertionError(f"cannot render {value!r} in format {number_format!r}")
     exact = Decimal(repr(value))
     places = max(len(found[2]) - 1, 0)
-    return f"{exact:.{places}f}"
+    return f"{exact:.{places}f}" + ("x" if found[3] else "")
 
 
 def shown(value: object, number_format: str = "General") -> str:
