@@ -4,7 +4,7 @@ import type { WaterfallRow } from "@/pages/connected/report/leads/kit/marks/Wate
 // TransDigm FY2024 retained replay, 20261125-162721-01. Raw evidence strings stay in the source pane.
 export const filing = "TDG_2024-09-30_10-K_0001260221-24-000083_tdg-20240930.htm.jsonl";
 
-export const supports = [
+export const operatingPaths = [
   {
     nodes: [
       "Proprietary installed components",
@@ -13,9 +13,6 @@ export const supports = [
     ],
     links: ["Management language", "Analyst interpretation"],
   },
-] as const satisfies readonly CreditPath[];
-
-export const pressures = [
   {
     nodes: ["Certification requirements", "Supply continuity dependency", "Cash-flow volatility"],
     links: ["Documentary fact", "Analyst interpretation"],

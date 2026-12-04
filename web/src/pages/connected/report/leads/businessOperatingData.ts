@@ -2,31 +2,19 @@ import type { CreditPath } from "@/components/path/CreditFlow";
 import type { Edge } from "./read";
 
 type Evidence = CreditPath["links"][number];
-type Lane = "supports" | "pressures";
-
 const EVIDENCE = new Map<string, Evidence>([
   ["management language", "Management language"],
   ["documentary fact", "Documentary fact"],
   ["analyst interpretation", "Analyst interpretation"],
 ]);
 
-const SUPPORT =
-  /^(?:supports?|strengthens?|improves?) (?:credit resilience|debt[- ]service (?:capacity|resilience)|(?:cash[- ]flow )?durability)\b/i;
-const PRESSURE =
-  /^(?:disruption can delay|makes? .{1,70} harder to absorb|weakens? (?:credit|resilience)|reduces? .{0,40}cushion|raises? .{0,50}risk)\b/i;
-const NEGATED = /\b(?:no evidence|does not|not established|unproven|only if|unless)\b/i;
-
-function lane(edge: Edge): Lane | null {
-  const text = edge.relationship;
-  if (NEGATED.test(text)) return null;
-  const supports = SUPPORT.test(text);
-  const pressures = PRESSURE.test(text);
-  return supports === pressures ? null : supports ? "supports" : "pressures";
-}
-
-/** Join only written edges through their stored identity. Unclassified edges retain their own table. */
+/**
+ * Join only written edges through their stored identity, each path ending where the map ends. The
+ * map's shape has no field that states a side, and no wording is read for one (D212). Edges in no
+ * path are returned for their own list.
+ */
 export function businessOperating(edges: readonly Edge[]) {
-  const paths: Record<Lane, CreditPath[]> = { supports: [], pressures: [] };
+  const paths: CreditPath[] = [];
   const used = new Set<number>();
   const outgoing = new Map<string, Edge[]>();
   for (const edge of edges) {
@@ -44,9 +32,8 @@ export function businessOperating(edges: readonly Edge[]) {
     for (const second of outgoing.get(middle) ?? []) {
       const target = second.toKey ?? second.to;
       const link = EVIDENCE.get(second.type.toLowerCase());
-      const direction = lane(second);
-      if (!link || !direction || target === from || target === middle) continue;
-      paths[direction].push({
+      if (!link || outgoing.has(target) || target === from || target === middle) continue;
+      paths.push({
         nodes: [first.from, first.to, second.to],
         links: [source, link],
         details: [
@@ -58,5 +45,5 @@ export function businessOperating(edges: readonly Edge[]) {
       used.add(second.line);
     }
   }
-  return { ...paths, remaining: edges.filter((edge) => !used.has(edge.line)) };
+  return { paths, remaining: edges.filter((edge) => !used.has(edge.line)) };
 }

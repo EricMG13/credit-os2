@@ -9,7 +9,7 @@ const TITLE = "Operating model to credit";
 
 export function BusinessOperating({ lead, map }: { lead: LeadProps; map: MapRead }) {
   const href = leadHref(lead);
-  const paths = map.state === "ready" ? businessOperating(map.edges) : null;
+  const flow = map.state === "ready" ? businessOperating(map.edges) : null;
   const line = map.state === "absent" ? undefined : map.line;
   return (
     <LeadFigure
@@ -20,16 +20,17 @@ export function BusinessOperating({ lead, map }: { lead: LeadProps; map: MapRead
       table={map.state === "ready" ? edgeTable(map.edges, href) : undefined}
       figure={
         <div className="grid min-w-0 gap-4">
-          <CreditFlow
-            supports={paths?.supports ?? []}
-            pressures={paths?.pressures ?? []}
-            source={(sourceLine, relationship) => (
-              <Trace href={href(sourceLine)} name={relationship} />
-            )}
-          />
-          {map.state === "ready" && paths ? (
-            (paths.remaining.length > 0 || map.gaps.length > 0) && (
-              <NodeList label={TITLE} edges={paths.remaining} gaps={map.gaps} href={href} />
+          {flow && flow.paths.length > 0 && (
+            <CreditFlow
+              paths={flow.paths}
+              source={(sourceLine, relationship) => (
+                <Trace href={href(sourceLine)} name={relationship} />
+              )}
+            />
+          )}
+          {map.state === "ready" && flow ? (
+            (flow.remaining.length > 0 || map.gaps.length > 0) && (
+              <NodeList label={TITLE} edges={flow.remaining} gaps={map.gaps} href={href} />
             )
           ) : (
             <MissingValue
