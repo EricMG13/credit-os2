@@ -5510,7 +5510,8 @@ def test_cp_model_without_cp2g_publishes_a_model_from_cp1s_block(tmp_path, provi
         capsys,
         None,
         modules=modules,
-        cp1_block=layer1_block(),
+        # A new publication needs the block's unit (D-ORC-016); CP-1 prints `US$m`.
+        cp1_block=layer1_block(scale=1, currency="USD"),
         pathway="covenant_refinancing",
     )
     assert code == 0, seen.err

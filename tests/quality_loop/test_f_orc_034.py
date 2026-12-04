@@ -12,25 +12,40 @@ from test_cpos_launch import answer, context_file, forecast_block, issuer_folder
 from deploy_workflow.owners import cpos_launch
 from deploy_workflow.owners.cpos import HandoffTask, run_handoffs
 
-# The helper's rows -> the same issuer a tenth the size; each must be found exactly once.
-_SWAPS = r"""
+# The helper's rows -> the same issuer a tenth the size (`old>new`, one a line, `~` a new row);
+# each must be found exactly once.
+_SWAPS = """
 | FY2026 | 500 |>| FY2026 | 50 |
 | FY2028 | 1,250 |>| FY2028 | 125 |
 | FY2023 | 300 | 450 |>| FY2023 | 30 | 45 |
 | FY2024 | 275 | 400 |>| FY2024 | 27.5 | 40 |
 | FY2023 | 1500 | 300 | 1200 |>| FY2023 | 150 | 30 | 120 |
 | FY2024 | 1400 | 275 | 1125 |>| FY2024 | 140 | 27.5 | 112.5 |
-| EBITDA (Reported) | 400 | 500 | USD millions |>| Revenue | 210000 | 225000 | USD thousands | Synthetic. | annual.txt |\n| EBITDA (Reported) | 40000 | 50000 | USD thousands |
-| Cash Interest Paid | 125 | 125 | USD millions |>| Cash Taxes Paid | 4500 | 6000 | USD thousands | Synthetic. | annual.txt |\n| Change in Working Capital | 2000 | (4000) | USD thousands | Synthetic. | annual.txt |\n| Capital Expenditures | (8000) | (9000) | USD thousands | Synthetic. | annual.txt |\n| Cash Interest Paid | 12500 | 12500 | USD thousands |
+| EBITDA (Reported) | 400 | 500 | USD millions |>\
+| Revenue | 210000 | 225000 | USD thousands | Synthetic. | annual.txt |~\
+| EBITDA (Reported) | 40000 | 50000 | USD thousands |
+| Cash Interest Paid | 125 | 125 | USD millions |>\
+| Cash Taxes Paid | 4500 | 6000 | USD thousands | Synthetic. | annual.txt |~\
+| Change in Working Capital | 2000 | (4000) | USD thousands | Synthetic. | annual.txt |~\
+| Capital Expenditures | (8000) | (9000) | USD thousands | Synthetic. | annual.txt |~\
+| Cash Interest Paid | 12500 | 12500 | USD thousands |
 | Total Debt | 1500 | 1400 | USD millions |>| Total Debt | 150000 | 140000 | USD thousands |
-| Cash & Equivalents | 300 | 275 | USD millions |>| Cash & Equivalents | 30000 | 27500 | USD thousands |
-| Total debt / EBITDA | n / d | 1500 | annual.txt | 400 |>| Total debt / EBITDA | n / d | 150 | annual.txt | 40 |
-| Total debt / EBITDA | n / d | 1400 | annual.txt | 500 |>| Total debt / EBITDA | n / d | 140 | annual.txt | 50 |
-| Net debt / EBITDA | n / d | 1200 | annual.txt | 400 |>| Net debt / EBITDA | n / d | 120 | annual.txt | 40 |
-| Net debt / EBITDA | n / d | 1125 | annual.txt | 500 |>| Net debt / EBITDA | n / d | 112.5 | annual.txt | 50 |
-| EBITDA / cash interest | n / d | 400 | annual.txt | 125 |>| EBITDA / cash interest | n / d | 40 | annual.txt | 12.5 |
-| EBITDA / cash interest | n / d | 500 | annual.txt | 125 |>| EBITDA / cash interest | n / d | 50 | annual.txt | 12.5 |
-| FY2024 | Not supplied: synthetic | Not supplied: synthetic | 1400 |>| FY2024 | Not supplied: synthetic | Not supplied: synthetic | 140 |
+| Cash & Equivalents | 300 | 275 | USD millions |>\
+| Cash & Equivalents | 30000 | 27500 | USD thousands |
+| Total debt / EBITDA | n / d | 1500 | annual.txt | 400 |>\
+| Total debt / EBITDA | n / d | 150 | annual.txt | 40 |
+| Total debt / EBITDA | n / d | 1400 | annual.txt | 500 |>\
+| Total debt / EBITDA | n / d | 140 | annual.txt | 50 |
+| Net debt / EBITDA | n / d | 1200 | annual.txt | 400 |>\
+| Net debt / EBITDA | n / d | 120 | annual.txt | 40 |
+| Net debt / EBITDA | n / d | 1125 | annual.txt | 500 |>\
+| Net debt / EBITDA | n / d | 112.5 | annual.txt | 50 |
+| EBITDA / cash interest | n / d | 400 | annual.txt | 125 |>\
+| EBITDA / cash interest | n / d | 40 | annual.txt | 12.5 |
+| EBITDA / cash interest | n / d | 500 | annual.txt | 125 |>\
+| EBITDA / cash interest | n / d | 50 | annual.txt | 12.5 |
+| FY2024 | Not supplied: synthetic | Not supplied: synthetic | 1400 |>\
+| FY2024 | Not supplied: synthetic | Not supplied: synthetic | 140 |
 | FY2023 | 2,100 | 410 |>| FY2023 | 210 | 41 |
 | FY2024 | 2,250 | Not supplied>| FY2024 | 225 | Not supplied
 | Senior secured term loan | 1 | Yes | 1,200 |>| Senior secured term loan | 1 | Yes | 120 |
@@ -41,11 +56,12 @@ _SWAPS = r"""
 | Issuer-adjusted EBITDA | 430 |>| Issuer-adjusted EBITDA | 43 |
 """
 # Coverage rows, "metric period amount" (spaces in a metric written as `_`).
-_COVERAGE = """revenue FY2023 210;EBITDA_reported FY2023 40;EBITDA_adjusted FY2023 41;capex FY2023 8;
-FCF FY2023 17;working_capital FY2023 2;total_debt FY2023 150;net_debt FY2023 120;cash FY2023 30;
-undrawn_committed_facilities FY2023 45;revenue FY2024 225;EBITDA_reported FY2024 50;
-capex FY2024 9;FCF FY2024 18.5;working_capital FY2024 -4;total_debt FY2024 140;
-net_debt FY2024 112.5;cash FY2024 27.5;undrawn_committed_facilities FY2024 40"""
+_COVERAGE = """revenue FY2023 210;EBITDA_reported FY2023 40;EBITDA_adjusted FY2023 41;
+capex FY2023 8;FCF FY2023 17;working_capital FY2023 2;total_debt FY2023 150;
+net_debt FY2023 120;cash FY2023 30;undrawn_committed_facilities FY2023 45;
+revenue FY2024 225;EBITDA_reported FY2024 50;capex FY2024 9;FCF FY2024 18.5;
+working_capital FY2024 -4;total_debt FY2024 140;net_debt FY2024 112.5;cash FY2024 27.5;
+undrawn_committed_facilities FY2024 40"""
 _OPERANDS = {
     "revenue": ("225000", "Revenue"),
     "ebitda": ("50000", "EBITDA (Reported)"),
@@ -70,7 +86,7 @@ _RATIOS = {
 def _thousands_cp1(context: dict, routes: list, unit: dict) -> str:
     text = answer(context, routes)
     for line in _SWAPS.strip().splitlines():
-        old, new = line.replace(r"\n", "\n").split(">")
+        old, new = line.replace("~", "\n").split(">")
         assert text.count(old) == 1, old
         text = text.replace(old, new)
     amounts = {}

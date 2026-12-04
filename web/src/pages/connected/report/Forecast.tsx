@@ -422,10 +422,11 @@ function CaseTile({
 function modelUnits(model: ForecastResult, input: ForecastInput, view: View) {
   const published = word(record(model.cashflow).units);
   if (published || !input) return published;
-  // The model publisher normalizes accepted monetary operands to millions. Older inputs
-  // without a currency use the same run's Financial foundation reporting currency.
+  // The publisher normalizes the amounts of inputs that state a scale to millions; without
+  // one they were published as written, in a unit nothing records, so none is claimed. Inputs
+  // that state a scale and no currency use the run's Financial foundation reporting currency.
   const { currency, scale } = input.value;
-  if (scale != null && scale !== 1 && scale !== 1000) return "";
+  if (scale !== 1 && scale !== 1000) return "";
   if (typeof currency === "string" && /^[A-Z]{3}$/u.test(currency)) return `${currency} millions`;
   if (currency != null) return "";
   const card = view.catalogue;
