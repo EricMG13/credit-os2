@@ -44,6 +44,7 @@ from decimal import Decimal, localcontext
 from typing import Any
 
 from deploy_vii.period_order import PeriodClass, parse_period
+from deploy_workflow import credit_os_chips as chips
 from deploy_workflow import credit_snapshot as snap
 from deploy_workflow import credit_snapshot_formulas as fx
 from deploy_workflow.cp2_scorecard import level_text
@@ -2536,10 +2537,13 @@ def _model_assumptions(snapshot: snap.Snapshot) -> snap.Block | None:
     _append_driver_assumptions(cells, units_added, base_scope)
     _append_downside_assumptions(cells, units_added, forecast, outputs, base_scope)
     _append_facility_assumptions(cells, forecast)
-    _append_forecast_limits(cells, forecast)
+    names = chips.module_names(snapshot.pathway)
+    _append_forecast_limits(cells, forecast, names)
     history = calculation.get("history")
     if isinstance(history, dict):
-        _append_scope_limits(cells, history.get("limits"), "History scope", "calculation.json")
+        _append_scope_limits(
+            cells, history.get("limits"), "History scope", "calculation.json", names
+        )
     _append_downside_shock(cells, forecast)
     if not cells:
         return None
@@ -2606,28 +2610,35 @@ def _append_downside_shock(cells: list[snap.SnapshotCell], forecast: dict[str, A
                 )
 
 
-def _append_forecast_limits(cells: list[snap.SnapshotCell], forecast: dict[str, Any]) -> None:
+def _append_forecast_limits(
+    cells: list[snap.SnapshotCell], forecast: dict[str, Any], names: Mapping[str, str]
+) -> None:
     _append_scope_limits(
-        cells, forecast.get("scope_limits"), "Forecast scope", "forecast_exact.json"
+        cells, forecast.get("scope_limits"), "Forecast scope", "forecast_exact.json", names
     )
 
 
 def _append_scope_limits(
-    cells: list[snap.SnapshotCell], limits: Any, label: str, source: str
+    cells: list[snap.SnapshotCell], limits: Any, label: str, source: str, names: Mapping[str, str]
 ) -> None:
+    """The scope limits a model file states, a module code drawn as the module's name (the cell is
+    then computed and `written` keeps the exact text for Sources, as `_Maker.copied` does)."""
     if isinstance(limits, list) and len(limits) <= 100:
         for index, limitation in enumerate(limits, start=1):
             if isinstance(limitation, str) and limitation.strip():
+                shown = snap.drawn_text(limitation, names)
+                changed = shown != limitation
                 cells.append(
                     snap.SnapshotCell(
                         MODEL,
                         ASSUMPTIONS,
                         f"{label} limit {index}",
                         label,
-                        snap.COPIED,
-                        limitation,
+                        snap.COMPUTED if changed else snap.COPIED,
+                        shown,
                         "Model output",
                         source,
+                        written=limitation if changed else None,
                     )
                 )
 
