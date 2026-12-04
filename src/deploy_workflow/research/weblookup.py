@@ -767,6 +767,16 @@ class WebLookup:
         # Ten-digit CIKs SEC's company search returned to this instance (D169). Held in memory
         # only: a new process starts with none, so a resumed run must search again.
         self._searched_ciks: set[str] = set()
+        # Addresses this instance's web search returned, as returned (D209). In memory only too.
+        self._searched_urls: set[str] = set()
+
+    def record_web_search(self, urls: Iterable[str]) -> None:
+        """Keep the addresses a web search returned, unaltered."""
+        self._searched_urls.update(urls)
+
+    def returned_by_web_search(self, url: str) -> bool:
+        """Whether ``url`` is, character for character, an address a web search returned."""
+        return url in self._searched_urls
 
     def returned_by_company_search(self, cik: str) -> bool:
         """Whether ``cik`` (1 to 10 digits and nothing else) is one a company search returned."""

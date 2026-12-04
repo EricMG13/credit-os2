@@ -1145,6 +1145,7 @@ class ModuleTools:
             return f"ERROR: {result.reason}"
         if self.lookup is not None:
             self.lookup.record_discovered(hit.url for hit in result.hits)
+            self.lookup.record_web_search(hit.url for hit in result.hits)
         self._web_search_event(provider=result.provider, hits=len(result.hits))
         return format_search_frame(result)
 
@@ -1173,9 +1174,10 @@ class ModuleTools:
     def _block_outgoing(self, tool: str, text: str, *, cik_field: bool = False) -> str | None:
         """Pre-flight leak blocker for outbound queries and URLs; never logs raw query text.
 
-        One exception (owner decision D169): in the ``cik`` field of ``sec_filing_list`` and
-        ``sec_concept_facts``, a number SEC's company search returned in this run is not blocked
-        as a source figure. A source file name still blocks it."""
+        Two exceptions to the source figure rule; a source file name still blocks both. In the
+        ``cik`` field of ``sec_filing_list`` and ``sec_concept_facts``, a number SEC's company
+        search returned in this run (owner decision D169). In ``fetch_page``, an address exactly
+        as this run's web search returned it (D209)."""
         files = {
             name: "\n".join(s["pages"])
             for name, s in self.sources.items()
@@ -1190,10 +1192,9 @@ class ModuleTools:
         if blocked is None:
             return None
         category, _detail = blocked
-        if (
-            cik_field
-            and category == "source_figure"
-            and self._lookup().returned_by_company_search(text)
+        if category == "source_figure" and (
+            (cik_field and self._lookup().returned_by_company_search(text))
+            or (tool == "fetch_page" and self._lookup().returned_by_web_search(text))
         ):
             return None
         if self.events is not None:
