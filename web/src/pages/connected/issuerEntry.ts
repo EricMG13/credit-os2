@@ -41,6 +41,15 @@ export function issuerPassageBody(text: string) {
   );
 }
 
+/**
+ * The state word of a published report that is not a partial one: only a verified publication is
+ * Delivered. The Library row and Signal's Library card both read it from here.
+ */
+export function publicationState(run: { publicationVerified?: boolean }, preview: boolean) {
+  if (preview) return "Test preview";
+  return run.publicationVerified === true ? "Delivered" : "Unverified";
+}
+
 export function scopeLabel(run: LibraryRun) {
   if (run.publicationVerified === true) {
     if (run.assessmentScope === "standard") return "Standard pathway scope";
