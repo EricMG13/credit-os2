@@ -1685,9 +1685,13 @@ _FILING_STOPWORDS = frozenset(
     }
 )
 _ALLOWED_TOKEN = re.compile(r"[a-z0-9]{2,}")
+_STANDALONE_NUMBER = re.compile(
+    r"(?<![A-Za-z0-9.])((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)"
+    r"(?=[A-Za-z]*(?![A-Za-z0-9]|\.\d))"
+)
 _NUMBER = re.compile(r"(?<![0-9.])((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?!\.?\d)")
-# Letters never shield a figure ("cash425", "425x2"). Read twice: a dot after letters is either
-# punctuation ("no.425") or a decimal point ("usd.85").
+# Letters never shield a figure ("cash425", "425x2"). Read with the letters removed, twice: a dot
+# after letters is either punctuation ("no.425") or a decimal point ("usd.85").
 _LETTERS = (re.compile(r"[a-z]+"), re.compile(r"[a-z]+\.?"))
 
 
@@ -1719,18 +1723,29 @@ def _canonical_figure(token: str) -> str | None:
             value = Decimal(raw).normalize()
     except DecimalException:
         return None
-    if value == value.to_integral_value():
-        integral = int(value)
-        return None if _is_benign_number(integral) else str(integral)
-    return format(value, "f")
+    if value == value.to_integral_value() and value <= 2100 and _is_benign_number(int(value)):
+        return None
+    return format(value, "f")  # not str(int(value)), which refuses more than 4300 digits
 
 
-def _private_figures(text: str) -> set[str]:
-    """Extract canonical private numeric tokens, excluding bare years and trivial counts."""
-    normal = _normalise_leak_text(text)
-    tokens = [tok for letters in _LETTERS for tok in _NUMBER.findall(letters.sub(" ", normal))]
+def _canonical_figures(tokens: Sequence[str]) -> set[str]:
     candidates = [cand for tok in tokens for cand in (tok, *(tok.split(",") if "," in tok else ()))]
     return {fig for cand in candidates if (fig := _canonical_figure(cand)) is not None}
+
+
+def _standalone_figures(text: str) -> set[str]:
+    """The figures of ``text`` that no letter, digit or dot runs into from the left."""
+    return _canonical_figures(_STANDALONE_NUMBER.findall(_normalise_leak_text(text)))
+
+
+def _private_figures(text: str, declared: Sequence[str] = ()) -> set[str]:
+    """Extract canonical private numeric tokens, excluding bare years and trivial counts: the
+    standalone figures, and those read with the letters removed. The two readings split a comma
+    grouping differently, so neither replaces the other. ``declared`` names are left out of the
+    second reading only."""
+    unnamed = _without_coded_names(_normalise_leak_text(text), declared)
+    joined = [tok for letters in _LETTERS for tok in _NUMBER.findall(letters.sub(" ", unnamed))]
+    return _standalone_figures(text) | _canonical_figures(joined)
 
 
 def _query_variants(text: str) -> tuple[str, ...]:
@@ -1782,13 +1797,14 @@ def _filename_leak(
     return None
 
 
-def _without_coded_names(variant: str, allowed_terms: Sequence[str]) -> str:
-    """``variant`` without the declared words that mix letters and digits ("studio425"), so a
-    declared name is not read as a figure and its digits are not cleared on their own."""
-    for term in allowed_terms:
-        for word in _ALLOWED_TOKEN.findall(_normalise_leak_text(term)):
-            if not word.isdigit() and not word.isalpha():
-                variant = re.sub(rf"(?<![a-z0-9]){word}(?![a-z0-9])", " ", variant)
+def _without_coded_names(variant: str, declared: Sequence[str]) -> str:
+    """``variant`` without the declared names, and words in them, that mix letters and digits
+    ("studio425", "ir.163.com"), so a declared name is not read as a figure."""
+    for term in declared:
+        name = _normalise_leak_text(term)
+        for word in (name, *_ALLOWED_TOKEN.findall(name)):
+            if any(c.isdigit() for c in word) and any(c.isalpha() for c in word):
+                variant = re.sub(rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9])", " ", variant)
     return variant
 
 
@@ -1807,10 +1823,9 @@ def check_outgoing_query(
     variants = _query_variants(text)
     if found := _filename_leak(variants, files, allowed_terms):
         return found
-    unnamed = [_without_coded_names(v, allowed_terms) for v in variants]
-    variant_figs = [_private_figures(v) for v in unnamed]
-    declared = _normalise_leak_text(" ".join(allowed_terms))
-    allowed_figures = _private_figures(_without_coded_names(declared, allowed_terms))
+    variant_figs = [_private_figures(v, allowed_terms) for v in variants]
+    # A declared name clears only what stands alone in it: never digits joined to its letters.
+    allowed_figures = _standalone_figures(" ".join(allowed_terms))
     targets = {fig for figs in variant_figs for fig in figs if fig not in allowed_figures}
     if not targets:
         return None

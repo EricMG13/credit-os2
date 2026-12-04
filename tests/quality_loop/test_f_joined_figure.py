@@ -117,3 +117,55 @@ def test_the_searched_cik_exception_is_unchanged(tmp_path: Path) -> None:
     assert tools.sec_concept_facts(CIK, f"Cik{CIK}").startswith(BLOCKED)
     assert tools.sec_filing_list(f"CIK{CIK}").startswith(BLOCKED)
     assert net.requests == sent
+
+
+@pytest.mark.parametrize(
+    ("query", "source"),
+    [
+        ("1,234,567x9", "EBITDA 1234."),
+        ("12,345,678a1", "Debt 12345."),
+        ("usd9,416,345,424,x", "Line 416345424."),
+        ("11,308,123e1", "Line 11308."),
+        ("8,304,123xx.5", "Line 8304."),
+        ("157,955,123m29", "Line 157955."),
+    ],
+)
+def test_a_comma_grouped_number_beside_letters_stays_blocked(query: str, source: str) -> None:
+    blocked = check_outgoing_query(query, {"lender-pack.txt": source})
+    assert blocked is not None and blocked[0] == "source_figure", blocked
+
+
+@pytest.mark.parametrize(
+    ("declared", "source", "query"),
+    [
+        ("ir.163.com", "Revenue 163.", "163"),
+        ("ir.163.com", "Revenue 163.", "revenue 163 outlook"),
+        ("investor.7-eleven.com", "Ratio 0.7.", "ratio 0.7"),
+        ("ir.1800flowers.com", "Stores 1800.", "1800flowers results"),
+        ("ir.1800flowers.com", "Stores 1800.", "stores 1800"),
+    ],
+)
+def test_a_declared_host_clears_no_figure_written_outside_it(
+    declared: str, source: str, query: str
+) -> None:
+    allowed = ("Northbridge", declared)
+    assert check_outgoing_query(query, {"lender-pack.txt": source}, allowed_terms=allowed)
+
+
+@pytest.mark.parametrize(
+    ("declared", "source"),
+    [("ir.163.com", "Revenue 163."), ("investor.7-eleven.com", "Ratio 0.7.")],
+)
+def test_the_declared_host_itself_still_passes(declared: str, source: str) -> None:
+    allowed = ("Northbridge", declared)
+    files = {"lender-pack.txt": source}
+    assert check_outgoing_query(f"https://{declared}/news", files, allowed_terms=allowed) is None
+
+
+@pytest.mark.parametrize("joined", ["", "a"])
+def test_a_very_long_digit_run_is_read_and_does_not_fail_other_calls(joined: str) -> None:
+    run = "1" * 5000
+    files = {"a-pack.txt": f"Ref {joined}{run} end"}
+    assert check_outgoing_query("outlook 4251", files) is None
+    blocked = check_outgoing_query(f"{joined}{run}", files)
+    assert blocked is not None and blocked[0] == "source_figure"
