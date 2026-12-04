@@ -120,14 +120,27 @@ describe("a profile revision change keeps the last verdict until the new read se
     });
   };
 
-  it("keeps the console while the re-read is pending", async () => {
+  it("keeps a non-admin view without a loading flash while the re-read is pending", async () => {
+    serve("reader");
+    render(<ConnectedApp path="/workspace" mode="live" signIn />);
+    await screen.findByRole("heading", { level: 1, name: "Workspace" });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    serve("loading");
+    restore();
+    expect(screen.queryByRole("status", { name: "Loading this page" })).toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: "Workspace" })).toBeVisible();
+  });
+
+  it("draws no Admin content for a downgraded admin while the re-read is held", async () => {
     serve("admin");
     render(<ConnectedApp path="/admin" mode="live" signIn />);
     await screen.findByRole("heading", { level: 1, name: "Admin console" });
     serve("loading");
     restore();
-    expect(screen.queryByRole("status", { name: "Loading this page" })).toBeNull();
-    expect(screen.getByRole("heading", { level: 1, name: "Admin console" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Admin console" })).toBeNull();
+    serve("reader");
+    restore();
+    expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
   });
 
   it("fails closed when the re-read fails", async () => {

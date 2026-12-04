@@ -321,9 +321,10 @@ function useAdminAccess(signedIn: boolean, revision: string): AdminAccess {
     };
   }, [signedIn, revision]);
   if (!signedIn) return "off";
-  // The last verdict stands while a new revision's read settles (no flash, no remount); it is
-  // replaced by the new verdict, and a failed read replaces it with "other" (fail closed).
-  if (!verdict) return "loading";
+  // A non-admin verdict stands while a new revision's read settles (no flash, no remount: showing
+  // less is safe). An admin verdict does not: the profile may have been downgraded, so it is
+  // "loading" until the re-read settles. A failed read is "other" (fail closed).
+  if (!verdict || (verdict.admin && verdict.revision !== revision)) return "loading";
   return verdict.admin ? "admin" : "other";
 }
 
