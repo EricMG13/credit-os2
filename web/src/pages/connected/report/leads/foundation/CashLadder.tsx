@@ -1,3 +1,4 @@
+import { periodLabel } from "@/utils/periodLabel";
 import type { WaterfallRow } from "../kit/marks";
 import { unplacedNotes } from "../kit/tables";
 import { CardFigureTile, CardGapTile } from "../parts";
@@ -43,9 +44,9 @@ function Ladder({
           width={width}
           label={ladderReading(rows, data, periods)}
           legend={{
-            level: `${periods.current} level`,
+            level: `${periodLabel(periods.current)} level`,
             gap: "Not stated",
-            ...(periods.prior ? { prior: periods.prior } : {}),
+            ...(periods.prior ? { prior: periodLabel(periods.prior) } : {}),
           }}
         />
       )}
@@ -138,12 +139,14 @@ export function CashLadderTile({ lead }: { lead: LeadProps }) {
             data-ladder-gap={each.current}
             className="text-caption wrap-anywhere text-gap-text"
           >
-            {`${each.current}: ${gapReasons(rows).join(" ")}`}
+            {`${periodLabel(each.current)}: ${gapReasons(rows).join(" ")}`}
           </p>
         ) : (
           <div key={each.current} data-ladder={each.current} className="flex flex-col gap-1">
             {drawn.length > 1 && (
-              <h4 className="text-caption font-medium text-text-primary">{each.current}</h4>
+              <h4 className="text-caption font-medium text-text-primary">
+                {periodLabel(each.current)}
+              </h4>
             )}
             <Ladder data={data} periods={each} rows={rows} />
           </div>

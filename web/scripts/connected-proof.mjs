@@ -1422,9 +1422,10 @@ async function checkReadingLayout(report, page, channel) {
 async function checkDebtEvidence(report, modules, artifacts, channel, page) {
   await modules.getByRole("link", { name: /^Financial foundation, Delivered/u }).click();
   const debt = report.getByRole("region", { name: "Debt maturities", exact: true });
+  // Drawn periods are compact (ruling 2026-11-30-redo-review, E-RP-08); the drawer keeps the written period.
   assert.equal(
     await debt.getByRole("img", { name: /^Debt maturities, \$m: / }).getAttribute("aria-label"),
-    "Debt maturities, $m: FY2026 500, FY2027 not supplied, FY2028 1,250.",
+    "Debt maturities, $m: FY26 500, FY27 not supplied, FY28 1,250.",
   );
   await debt.screenshot({ path: path.join(artifacts, `${channel}-debt-maturities.png`) });
   await showTable(debt, "Debt maturities");
