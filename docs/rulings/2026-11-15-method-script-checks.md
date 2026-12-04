@@ -606,3 +606,14 @@ Asked four questions with the options and a recommendation each, the owner chose
 - Completeness findings for the twelve modules outside the register scope: "Record-only
   (Recommended)", until a real run shows the headers models write.
 - This batch to `main`: "Open and merge (Recommended)", when its checks are green.
+
+## Amendment, 2026-12-04: CP-1C period lag (owner decision D170)
+
+Owner, in the quality loop: "Contradict a lag only from a written date or stated year end; report
+fiscal labels as not checked". Branch `ql/fix-medium-inputs-2`
+(`deploy_workflow.method_scripts_cp1c`), not merged to `main` when this was written: the
+comparability check contradicts a peer period that lags the issuer's LTM end by more than six
+months only when both period ends are written as calendar dates (a day, month and year, or a
+month and year). Where either is a fiscal label alone (a fiscal year, half, nine months or
+quarter), no lag is computed and the peer's row is reported "not checked", with the reason that a
+fiscal label states no year end.

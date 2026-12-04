@@ -249,3 +249,28 @@ Decisions were taken on screenshots of a synthetic run, a retained TransDigm tes
 FY2024 evidence (USD 0, not a delivery) and partial swarm runs. No decision was tested on a
 completed live report. The typed module output (D-15, D-34, D-38, D-41, D-44) needs new runs;
 paid execution stays a separate, explicit action.
+
+## Amendment, 2026-12-04: the flow figures of D-26 and D-29 (owner decisions D202, D212)
+
+D-26 and D-29 made the flow figures "one two-lane diagram (supports credit, pressures credit)".
+Two owner decisions taken in the quality loop replace the two lanes. Each quoted line is the
+option the owner chose. The behaviour stated is what the named local branch does; neither branch
+was merged to `main` when this was written. It is display only.
+
+- **D202, the stress map (Downside).** Owner: "One neutral lane unless the handoff states a side;
+  re-key the two tests that assert both headings". Branch `ql/fix-high-stress-lanes`: the Stress
+  flow figure draws the map in one lane headed "Stress paths". The "Supports credit" and
+  "Pressures credit" headings and the sentence "No supporting paths in this stress map." are no
+  longer drawn. The row of `web/src/pages/connected/report/leads/draws.test.tsx` that asserted
+  both headings asserts the one heading and the absence of the two.
+- **D212, the operating model (Business).** Owner: "Yes: one neutral lane unless the handoff states
+  a side". Branch `ql/fix-medium-operating-flow`: "Operating model to credit" draws its paths in
+  one lane headed "Operating paths", and no relationship wording is read to place a path on a
+  side or to keep it out. The row of `web/src/pages/connected/report/leads/cp1a.test.tsx` that
+  read the two lanes reads the one.
+- On both branches the map a handoff writes has no field that states a side, so every run draws
+  the neutral lane. Drawing sides for a handoff that states one is decided, and is not built on
+  either branch.
+
+The rest of D-26 and D-29 stands: each node once, the line style showing the kind of evidence,
+and the corporate and debt structure chart.

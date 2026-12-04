@@ -54,3 +54,40 @@ default-off lookup on private cases, detection-only URL flagging, and PDF refusa
    - `CP-DR` writes a locked `research_plan.json` (4–6 credit diligence questions beyond uploaded
      files) inside the executor's attempt directory and runs a persisted host coverage and
      bear-case gate before accepting the handoff.
+
+## Amendment, 2026-12-04: the pre-flight leak blocker (owner decisions D169, D200, D208, D209, D213)
+
+Five owner decisions taken in the quality loop amend the pre-flight leak blocker of decision 3
+(`check_outgoing_query`). Each quoted line is the option the owner chose. The behaviour stated is
+what the named local branch does; none of the branches was merged to `main` when this was written.
+This amendment authorises no paid call. Refusal events still omit the raw blocked text.
+
+- **D169, a company number from SEC's own search.** Owner: "Yes, narrowly: only the company-number
+  field of the two SEC tools, for a number SEC's own company search returned in this run". Branch
+  `ql/fix-medium-inputs-2`: in the `cik` field of `sec_filing_list` and `sec_concept_facts`, a
+  number that `sec_company_search` returned earlier in the same run is not refused as a source
+  figure. The other fields of those tools and every other tool keep the rule of decision 3, and a
+  number that matches a source file name is still refused. The returned numbers are held in the
+  run's process only, so a resumed run searches again before the number is accepted.
+- **D200, letters do not shield a figure.** Owner: "A: letters never shield a figure, on both
+  source and outgoing sides; drop 0x425 from that test row". Branch `ql/fix-high-tag-figure-r1`: a
+  figure is read whether or not letters are written directly against it, in the outgoing text and
+  in the run's files alike; the earlier reading of a figure that stands alone is kept beside it.
+  The clean-query row `Northbridge Holdings cp2 t4 0x425` in `tests/test_cpdr_websearch.py`
+  becomes `Northbridge Holdings cp2 t4`.
+- **D208, generic document words.** Owner: "Exempt a short fixed list of generic document words;
+  keep blocking whole names, stems and distinctive words". Branch `ql/fix-medium-leak-blocker`: a
+  word of a source file name that is on a closed list of 30 words for a document's kind, held in
+  the code, does not cause a refusal by itself. A whole file name, a whole stem and every word not
+  on the list are refused as before.
+- **D209, an address the run's web search returned.** Owner: "Let the run fetch an address exactly
+  as its own web search returned it; keep the strict rule for everything the model writes". Same
+  branch: `fetch_page` does not refuse, as carrying a source figure, an address that is character
+  for character one `web_search` returned in the same run. Any other address, and the text of
+  every other tool call, keeps the rule of decision 3; an address that matches a source file name
+  is still refused. The returned addresses are held in the run's process only. The fetch rules of
+  decision 2 are unchanged.
+- **D213, dot grouping.** Owner: "Yes: read dot grouping only with two or more dots or a comma
+  decimal tail". Same branch: a number written with dots as thousands separators is read as one
+  whole figure only when it has two or more dots, or a comma followed by decimals; one dot
+  followed by three digits is read as a decimal.

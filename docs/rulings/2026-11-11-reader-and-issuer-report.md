@@ -414,3 +414,23 @@ operational/capacity units), the Fidelity check (scale-equivalent shorthand and 
 rounding in reader passages only, with strict exact copy preserved in `CP-L10` Key figures), and
 the addition of Check 11 (banning legacy textbook headings under `## Findings`).
 
+
+## Amendment, 2026-12-04: forecast inputs on Evidence, and Bloomberg codes in names (owner decisions D203, D216)
+
+Two owner decisions taken in the quality loop. Each quoted line is the option the owner chose.
+Both are display only.
+
+- **D203, forecast inputs are an Evidence-only exception.** Owner: "Record it as an Evidence-only
+  exception in a ruling and waive the defect". The Forecast module (CP-2G) writes a section headed
+  "Forecast inputs (machine-readable)" for the calculation. The rule is that text written for
+  another module is drawn nowhere. The exception: the Evidence page may search and draw that one
+  section, as the model's recorded inputs. No other page draws it, and every other section written
+  for another module is still drawn nowhere. This is the behaviour already on `main`
+  (`web/src/pages/connected/report/evidenceDrawn.ts`), which existing tests assert; nothing is
+  built for it. The quality loop's defect D-WRP2-002 (case T-WRP2-020-S02) is waived. `AGENTS.md`
+  still says "text written for another module is drawn nowhere" without naming this exception;
+  this record does not change that sentence.
+- **D216, a closing Bloomberg code in a name.** Owner: "Yes: strip the closing Bloomberg code from
+  names everywhere outside Evidence and the trace drawer, and re-key that test". This records the
+  decision only: the code was still being written on branch `ql/fix-medium-report-ids` when this
+  was recorded, so no built behaviour is stated here.
