@@ -420,6 +420,7 @@ export function NotificationsBell({
               <ScreenNotificationSection items={screenItems} onFollow={follow} />
 
               {!error &&
+                screensError === null &&
                 activity &&
                 liveRuns.length === 0 &&
                 endedRuns.length === 0 &&
