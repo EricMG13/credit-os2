@@ -1,7 +1,7 @@
 // Audit E-SH-07 / E-SH-08: the Workspace "Admin" card and the /admin console are drawn for an
 // Admin profile only (SPEC-targets.md SH-052, SH-060). Loading and a failed profile read draw
 // neither, and the /admin page makes no request for caps, models or posture unless it is Admin.
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConnectedApp } from "./ConnectedApp";
 
@@ -108,5 +108,34 @@ describe("/admin by URL (E-SH-08)", () => {
     render(<ConnectedApp path="/admin" mode="live" />);
     expect(await screen.findByRole("heading", { level: 1, name: "Admin console" })).toBeVisible();
     expect(requested).not.toContain("/auth/me");
+  });
+});
+
+describe("a profile revision change keeps the last verdict until the new read settles (T0.4 R3)", () => {
+  const restore = () => {
+    const event = new Event("pageshow") as PageTransitionEvent;
+    Object.defineProperty(event, "persisted", { value: true });
+    act(() => {
+      window.dispatchEvent(event);
+    });
+  };
+
+  it("keeps the console while the re-read is pending", async () => {
+    serve("admin");
+    render(<ConnectedApp path="/admin" mode="live" signIn />);
+    await screen.findByRole("heading", { level: 1, name: "Admin console" });
+    serve("loading");
+    restore();
+    expect(screen.queryByRole("status", { name: "Loading this page" })).toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: "Admin console" })).toBeVisible();
+  });
+
+  it("fails closed when the re-read fails", async () => {
+    serve("admin");
+    render(<ConnectedApp path="/admin" mode="live" signIn />);
+    await screen.findByRole("heading", { level: 1, name: "Admin console" });
+    serve("failed");
+    restore();
+    expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
   });
 });

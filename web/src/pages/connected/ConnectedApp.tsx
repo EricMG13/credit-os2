@@ -321,7 +321,9 @@ function useAdminAccess(signedIn: boolean, revision: string): AdminAccess {
     };
   }, [signedIn, revision]);
   if (!signedIn) return "off";
-  if (verdict?.revision !== revision) return "loading";
+  // The last verdict stands while a new revision's read settles (no flash, no remount); it is
+  // replaced by the new verdict, and a failed read replaces it with "other" (fail closed).
+  if (!verdict) return "loading";
   return verdict.admin ? "admin" : "other";
 }
 

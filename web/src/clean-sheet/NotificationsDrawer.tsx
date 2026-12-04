@@ -211,7 +211,9 @@ export function NotificationsBell({
       (found) => {
         if (controller.signal.aborted) return;
         setScreens(found);
-        if (!quiet) setScreensRead("done");
+        // A drawer read is done on success; a quiet poll only clears an earlier failure.
+        setScreensRead((was) => (quiet && was === "pending" ? was : "done"));
+        setScreensError(null);
       },
       (failure: unknown) => {
         if (controller.signal.aborted) return;
@@ -420,7 +422,7 @@ export function NotificationsBell({
               )}
 
               {screensError !== null && (
-                <p role="alert" className="text-small text-[var(--cs-danger,var(--cs-ink))]">
+                <p role="alert" className="text-small text-[var(--color-error-text)]">
                   {screensError}
                 </p>
               )}

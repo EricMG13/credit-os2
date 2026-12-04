@@ -389,7 +389,8 @@ function isConnectedRead(input: RequestInfo | URL, init?: RequestInit) {
   const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
   if (method !== "GET") return false;
   const href = input instanceof Request ? input.url : String(input);
-  const { pathname } = new URL(href, window.location.href);
+  const { pathname, origin } = new URL(href, window.location.href);
+  if (origin !== window.location.origin) return false;
   return pathname.startsWith("/connected/") || pathname.startsWith("/api/");
 }
 
@@ -412,10 +413,14 @@ export function watchSessionEnd() {
   if ((inner as unknown as Record<symbol, boolean>)[watchedFetch]) return;
   const watched: typeof fetch = async (input, init) => {
     const response = await inner(input, init);
-    if (response.status === 401 && isConnectedRead(input, init) && !sessionEnded) {
-      sessionLocal = await isLocalRefusal(response);
+    if (response.status === 401 && isConnectedRead(input, init)) {
+      // The flag is set before the await so a concurrent 401 cannot start a second ending;
+      // `sessionLocal` is only ever upgraded to true by a later reply, never reset.
+      const first = !sessionEnded;
       sessionEnded = true;
-      tell();
+      const local = await isLocalRefusal(response);
+      if (local) sessionLocal = true;
+      if (first || local) tell();
     }
     return response;
   };

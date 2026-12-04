@@ -68,8 +68,8 @@ describe("E-SH-04 palette", () => {
 });
 
 describe("E-SH-05 drawer", () => {
-  const open = async () => {
-    render(<NotificationsBell readOnly={false} signal={false} />);
+  const open = async (watch = false) => {
+    render(<NotificationsBell readOnly={false} signal={false} watch={watch} />);
     fireEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
     return screen.findByRole("dialog", { name: "Notifications" });
   };
@@ -90,6 +90,24 @@ describe("E-SH-05 drawer", () => {
     );
     expect(within(dialog).queryByText("All caught up")).toBeNull();
     expect(within(dialog).queryByText(/No saved-screen alerts/)).toBeNull();
+    // T0.4: the failure line carries the app's error tone
+    expect(within(dialog).getByRole("alert").className).toContain("--color-error-text");
+  });
+
+  it("a later good quiet poll clears the failed screen read (T0.4)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    let screens = () => new Response("{}", { status: 500 });
+    stub({
+      "/connected/activity": () => Response.json({ updated: ACTIVITY.updated, runs: [] }),
+      "/connected/notifications": () => screens(),
+    });
+    const dialog = await open(true);
+    await within(dialog).findByText("Could not load screen notifications.");
+    screens = () => Response.json({ notifications: [], unread: 0 });
+    fireEvent.focus(window);
+    await waitFor(() => {
+      expect(within(dialog).queryByText("Could not load screen notifications.")).toBeNull();
+    });
   });
 });
 
@@ -155,6 +173,14 @@ describe("E-SH-10 Admin console copy", () => {
         "Use the Account menu in the left rail to view your active Reader, Analyst, or Admin role, apply an Admin passcode, or sign out.",
       ),
     ).toBeVisible();
+  });
+
+  it("draws the sentence in near-black small text (T0.4)", async () => {
+    stub({ "/connected/context": () => new Response("{}", { status: 500 }) });
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    render(<AdminConsole mode="live" readOnly={false} signIn signal={false} />);
+    const line = await screen.findByText(/Use the Account menu in the left rail/);
+    expect(line.className).toContain("text-[var(--cs-ink)]");
   });
 });
 

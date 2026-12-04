@@ -276,7 +276,7 @@ export function AdminConsole({
                 Account &amp; passcode elevation
               </h2>
             </div>
-            <p className="text-small text-[var(--cs-ink-secondary)]">
+            <p className="text-small text-[var(--cs-ink)]">
               {signIn
                 ? "Use the Account menu in the left rail to view your active Reader, Analyst, or Admin role, apply an Admin passcode, or sign out."
                 : "Sign-in enforcement is off in this local session; account passcodes are managed when Entra sign-in is enabled."}
