@@ -649,14 +649,14 @@ describe("K1-5: T5-L2, a liquidity gap is a dash and a source control with its r
 
   it("A has a figure: $750m, no source control", () => {
     draw(data(), IDS);
-    const cell = cellOf("Issuer A", "Liquidity");
+    const cell = cellOf("Issuer A", "Liquidity (cash + undrawn)");
     expect(cell.textContent).toContain("$750m");
     expect(cell.querySelector("[data-trace-state]")).toBeNull();
   });
 
   it.each([["Issuer B"], ["Issuer C"]])("%s has none: a dash and one gap button", (name) => {
     draw(data(), IDS);
-    const cell = cellOf(name, "Liquidity");
+    const cell = cellOf(name, "Liquidity (cash + undrawn)");
     expect(cell.textContent).toContain("–");
     expect(cell.textContent).not.toContain("$");
     const buttons = within(cell).getAllByRole("button");
@@ -669,9 +669,13 @@ describe("K1-5: T5-L2, a liquidity gap is a dash and a source control with its r
   it("pressing B's opens the dialog of its reason, in the panel's own sentence (SidePanel.tsx:56, :59, :94)", async () => {
     draw(data(), IDS);
     fireEvent.click(
-      within(cellOf("Issuer B", "Liquidity")).getByRole("button", { name: "Sources · 1 gap" }),
+      within(cellOf("Issuer B", "Liquidity (cash + undrawn)")).getByRole("button", {
+        name: "Sources · 1 gap",
+      }),
     );
-    const dialog = await screen.findByRole("dialog", { name: "Sources for Issuer B · Liquidity" });
+    const dialog = await screen.findByRole("dialog", {
+      name: "Sources for Issuer B · Liquidity (cash + undrawn)",
+    });
     expect(dialog).toHaveTextContent("No figure in this period group.");
   });
 
