@@ -80,6 +80,8 @@ describe("M1 (E-ST-11): the Custom walkthroughs as a grid in a Well", () => {
   it("is drawn only when Custom selection is the chosen pathway", () => {
     render(<PurposeFields view={purposeView("credit_snapshot")} />);
     expect(screen.queryByRole("table", { name: "Custom selection walkthroughs" })).toBeNull();
+    expect(screen.queryByText(/Structural priority/)).toBeNull();
+    expect(screen.queryByLabelText("Custom selection walkthroughs")).toBeNull();
   });
 
   it("names each walkthrough once: the general note no longer lists them", () => {

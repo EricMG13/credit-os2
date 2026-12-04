@@ -98,7 +98,7 @@ function CustomWalkthroughs() {
         <tbody className="divide-y divide-border-hairline">
           {CUSTOM_WALKTHROUGHS.map((walkthrough) => (
             <tr key={walkthrough.name}>
-              <th scope="row" className={cx(CELL, "font-medium text-text-primary")}>
+              <th scope="row" className={cx(CELL, "text-left font-medium text-text-primary")}>
                 {walkthrough.name}
               </th>
               <td className={CELL}>

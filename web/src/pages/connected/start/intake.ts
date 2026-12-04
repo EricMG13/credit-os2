@@ -287,6 +287,8 @@ export type IntakeView = {
   ignored: Map<string, string>;
   shownDocs: DocumentRecord[];
   sectorRv?: Reading["sector_rv"];
+  /** Sources the service read no text from; a row for one is not shown as inspected. */
+  unread?: readonly string[];
   read: boolean;
   inspections: number;
   attachments: Partial<Record<Attachment, string>>;
@@ -531,9 +533,11 @@ export function placeOf(state: unknown): Place | undefined {
   return PLACES.find((place) => place === state.startRun);
 }
 
-export function documentsRead(inspected: number, ignored: number) {
-  const noun = inspected === 1 ? "document" : "documents";
-  return `${String(inspected)} ${noun} inspected, ${String(ignored)} ignored.`;
+export function documentsRead(inspected: number, ignored: number, unread = 0) {
+  const read = inspected - unread;
+  const noun = read === 1 ? "document" : "documents";
+  const gap = unread > 0 ? `${String(unread)} could not be read, ` : "";
+  return `${String(read)} ${noun} inspected, ${gap}${String(ignored)} ignored.`;
 }
 
 /** One file's bytes, read on their own so no two reads overlap. */

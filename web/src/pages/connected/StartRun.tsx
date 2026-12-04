@@ -1557,6 +1557,7 @@ function IntakeForm({
     ignored,
     shownDocs,
     sectorRv: reading?.sector_rv,
+    unread: reading?.unread,
     read: reading !== undefined,
     inspections,
     attachments,

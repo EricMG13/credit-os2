@@ -80,6 +80,7 @@ function documentBadge({
   repeat,
   reason,
   description,
+  unread,
   pendingCopy,
   copied,
   sameAs,
@@ -87,12 +88,14 @@ function documentBadge({
   repeat?: string;
   reason?: string;
   description?: string;
+  unread?: boolean;
   pendingCopy: DocumentRow["pendingCopy"];
   copied: DocumentRow["copied"];
   sameAs: DocumentRow["sameAs"];
 }) {
   if (repeat) return { color: "error", text: "Repeated content" } as const;
   if (reason) return { color: "error", text: "Ignored" } as const;
+  if (unread) return { color: "warning", text: "No text read" } as const;
   if (description) return { color: "success", text: "Inspected" } as const;
   if (sameAs) return { color: "gray", text: "Not carried" } as const;
   if (pendingCopy) return { color: "gray", text: "Will be copied" } as const;
@@ -105,6 +108,10 @@ function factsOf(description: string | undefined, kind: string | undefined) {
   const words = kind.replaceAll("_", " ");
   return description === words ? "" : description.replace(`${words} · `, "");
 }
+
+/** How many of the shown documents the service read no text from. */
+const unreadShown = (view: IntakeView) =>
+  view.shownDocs.filter((doc) => view.unread?.includes(doc.source)).length;
 
 function IntakeDocumentRow({
   row,
@@ -121,10 +128,14 @@ function IntakeDocumentRow({
   const description = stored ? view.inspected.get(stored) : undefined;
   const record = stored ? view.shownDocs.find((doc) => storedName(doc) === stored) : undefined;
   const family = record?.kind ? documentFamily(record.kind) : null;
-  const badge = documentBadge({ repeat, reason, description, pendingCopy, copied, sameAs });
+  const unread = record !== undefined && view.unread?.includes(record.source) === true;
+  const badge = documentBadge({ repeat, reason, description, unread, pendingCopy, copied, sameAs });
   const uploading = view.busy === "documents" && file !== undefined && !stored;
   const facts =
     reason ||
+    (unread
+      ? `No text could be read from ${name}. A scanned or damaged file cannot be analysed.`
+      : undefined) ||
     factsOf(description, record?.kind) ||
     (sameAs ? `Same content as ${sameAs}, so it is not carried.` : undefined);
   return (
@@ -432,7 +443,7 @@ export function DocumentFields({
         <p role="status" className="text-small text-text-small-strong empty:hidden">
           {view.read && view.documentRows.length > 0 ? (
             <span key={view.inspections}>
-              {documentsRead(view.shownDocs.length, view.ignored.size)}
+              {documentsRead(view.shownDocs.length, view.ignored.size, unreadShown(view))}
             </span>
           ) : null}
         </p>
