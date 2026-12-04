@@ -1,6 +1,14 @@
 import { SlideoutMenu } from "@/components/application/slideout-menus/slideout-menu";
 import { Table as KitTable } from "@/components/application/table/table";
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  Fragment,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { Missing } from "@/components/gap/Missing";
 import { TRACE_HOST, TraceButton } from "@/pages/library/parts/TraceControl";
 import { cx } from "@/utils/cx";
@@ -25,7 +33,7 @@ import {
 } from "../visuals/EventLane";
 import { publishedTables, word } from "../visuals/visualData";
 import { Bento, GapNote, Tile, Well } from "./overview/Tile";
-import { foldRows, type FoldedEvent } from "./overview/DatesRow";
+import { foldRows, recordedBy, recordingModules, type FoldedEvent } from "./overview/DatesRow";
 import { PublishedSource } from "./PublishedTrace";
 
 type EventLocation = { owner: string; href: string };
@@ -151,7 +159,13 @@ function tableProblem(block: Table, blocks: Block[], readable: ReturnType<typeof
 
 export function buildCalendar(entries: OutputEntry[], folder: string, pathway?: string | null) {
   const calendars = entries.map((entry) => entryCalendar(entry, folder, pathway));
-  const rows = calendars.flatMap(({ rows }) => rows);
+  const read = (text: string) => readerText(text, pathway);
+  const rows = calendars
+    .flatMap(({ rows }) => rows)
+    .map((row) => ({
+      ...row,
+      written: { status: read(row.written.status), source: read(row.written.source) },
+    }));
   const gaps = calendars.flatMap(({ gaps }) => gaps);
   rows.sort((a, b) => a.from - b.from || a.to - b.to);
   return { rows, gaps, folder };
@@ -290,11 +304,7 @@ function EventSource({ href, name }: { href: string; name: string }) {
 
 /** The written date, status and source of each recording module's row, in that order. */
 function writtenFields({ cells, written }: CalendarRow) {
-  return [
-    cells[0] ? eventDateLabel(cells[0]) : "",
-    readerText(written.status),
-    readerText(written.source),
-  ];
+  return [cells[0] ? eventDateLabel(cells[0]) : "", written.status, written.source];
 }
 
 /**
@@ -304,6 +314,7 @@ function writtenFields({ cells, written }: CalendarRow) {
  */
 function FoldedSources({ rows, name }: { rows: CalendarRow[]; name: string }) {
   const [isOpen, setOpen] = useState(false);
+  const modules = recordingModules(rows);
   const fields = rows.map(writtenFields);
   const shared = (at: number) => {
     const first = fields[0]?.[at] ?? "";
@@ -327,7 +338,9 @@ function FoldedSources({ rows, name }: { rows: CalendarRow[]; name: string }) {
         aria-label={`Sources for ${name}`}
       >
         <SlideoutMenu.Header onClose={close}>
-          <p className="pr-10 text-caption text-text-tertiary">{`Recorded by ${String(rows.length)} modules`}</p>
+          <p className="pr-10 text-caption text-text-tertiary">
+            {recordedBy(modules.map(({ owner }) => owner))}
+          </p>
           <h2 className="pr-10 text-h4 text-balance wrap-anywhere text-text-primary">{name}</h2>
         </SlideoutMenu.Header>
         <SlideoutMenu.Content>
@@ -343,25 +356,28 @@ function FoldedSources({ rows, name }: { rows: CalendarRow[]; name: string }) {
             )}
           </p>
           <ul className="grid gap-3">
-            {rows.map((row, index) => (
-              <li
-                key={row.href}
-                className="flex flex-col gap-1 border-t border-border-hairline pt-3"
-              >
-                <a
-                  href={row.href}
-                  onClick={close}
-                  className="text-small font-medium text-pastel-blue-ink underline"
-                >
-                  {`Recorded by ${row.owner}`}
-                </a>
-                {(fields[index] ?? []).map((value, at) =>
-                  shared(at) || fields.every((field) => field[at] === "") ? null : (
-                    <span key={at} className="text-small text-text-secondary">
-                      {value || <Missing />}
-                    </span>
-                  ),
-                )}
+            {modules.map(({ owner, rows: own }) => (
+              <li key={owner} className="flex flex-col gap-1 border-t border-border-hairline pt-3">
+                {own.map((row, k) => (
+                  <Fragment key={row.href}>
+                    <a
+                      href={row.href}
+                      onClick={close}
+                      className="text-small font-medium text-pastel-blue-ink underline"
+                    >
+                      {own.length > 1
+                        ? `Recorded by ${owner} (${String(k + 1)} of ${String(own.length)})`
+                        : `Recorded by ${owner}`}
+                    </a>
+                    {writtenFields(row).map((value, at) =>
+                      shared(at) || fields.every((field) => field[at] === "") ? null : (
+                        <span key={at} className="text-small text-text-secondary">
+                          {value || <Missing />}
+                        </span>
+                      ),
+                    )}
+                  </Fragment>
+                ))}
               </li>
             ))}
           </ul>
@@ -418,7 +434,7 @@ function RecordedBy({ owners }: { owners: string[] }) {
   if (owners.length <= 1) return <span className="min-w-0">{only || <Missing />}</span>;
   return (
     <span className="min-w-0">
-      <span title={owners.join(", ")}>{`Recorded by ${String(owners.length)} modules`}</span>
+      <span title={owners.join(", ")}>{recordedBy(owners)}</span>
       <span className="sr-only">{`: ${owners.join(", ")}`}</span>
     </span>
   );
@@ -480,7 +496,7 @@ function EventsTable({
                 {relevance ? <span className="cs-cal-kind">{relevance}</span> : <Missing />}
               </td>
               <td data-label="Module" className={CELL}>
-                <RecordedBy owners={[...new Set(rows.map((row) => row.owner))]} />
+                <RecordedBy owners={recordingModules(rows).map(({ owner }) => owner)} />
               </td>
               <td data-label="Evidence trace" className={CELL}>
                 {rows.length > 1 ? (
