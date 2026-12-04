@@ -1,4 +1,4 @@
-"""`ql.py run` and `results` (quality loop plan, sections 5 and 12).
+"""`ql.py run`, `results` and `exit-check` (quality loop plan, sections 1, 5, 10 and 12).
 
 The result files below copy the shapes pytest 9.1.1, vitest 4.1.12 and Node 24 write; expected
 statuses are literals from the plan.
@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_quality_loop_tools import AUDIT, Fixture, case, ql
+from test_quality_loop_tools import AUDIT, Fixture, case, defect, feature, ql
 
 EVIDENCE = ".superpowers/sdd/quality-loop/evidence"
 KEYS = [
@@ -199,6 +199,92 @@ def test_bad_manifests_write_nothing(
     assert not (repo.root / AUDIT / "results/1.jsonl").exists()
 
 
+def test_vitest_node_and_journey_results(repo: Fixture) -> None:
+    vitest = (
+        '<testsuites name="vitest tests"><testsuite name="src/a.test.ts">'
+        '<testcase classname="src/a.test.ts" name="s &gt; ok"/>'
+        '<testcase classname="src/a.test.ts" name="s &gt; later"><skipped/></testcase></testsuite>'
+        '<testsuite name="src/b.test.ts"><testcase classname="src/b.test.ts" name="src/b.test.ts">'
+        "<failure/></testcase></testsuite></testsuites>"
+    )
+    script = f'file="{repo.root}/web/scripts/n.test.mjs"'
+    node = (
+        f'<testsuites><testsuite name="s"><testcase name="ok" {script}/></testsuite>'
+        f'<testcase name="todo" {script}><skipped type="todo"/><failure/></testcase></testsuites>'
+    )
+    journey = {
+        "script": "web/scripts/ql-journey-j1.mjs",
+        "tests": [{"name": "a", "status": "passed"}],
+        "complete": True,
+    }
+    refs = {
+        "vitest": [
+            "web/src/a.test.ts::s > ok",
+            "web/src/a.test.ts::s > later",
+            "web/src/b.test.ts::x",
+        ],
+        "node-test": ["web/scripts/n.test.mjs::s > ok", "web/scripts/n.test.mjs::todo"],
+        "browser": ["web/scripts/ql-journey-j1.mjs", "web/scripts/ql-journey-j1.mjs::a"],
+    }
+    flat = [(method, ref) for method, group in refs.items() for ref in group]
+    repo.rows(
+        "SVC", "cases", [case(f"H{n:02}", method=m, ref=r) for n, (m, r) in enumerate(flat, 1)]
+    )
+    evidence(repo, "vitest.xml", vitest)
+    evidence(repo, "web-scripts.xml", node)
+    evidence(repo, "journey-j1.json", json.dumps(journey))
+    assert results(repo) == 0
+    assert statuses(repo) == ["Pass", "Not run", "Blocked", "Pass", "Not run", "Pass", "Pass"]
+
+
+@pytest.mark.parametrize("other", ["", "<failure/>"])
+@pytest.mark.parametrize("method", ["vitest", "node-test"])
+def test_a_vitest_or_node_run_that_exits_1_passes_nothing(
+    repo: Fixture, method: str, other: str
+) -> None:
+    """Neither file shows an unhandled error beside a real failure, so exit 1 is never enough."""
+    if method == "vitest":
+        file, name = "web/a.test.js", "vitest.xml"
+        rows = '<testcase classname="a.test.js" name="ok"/>'
+        rows += f'<testcase classname="a.test.js" name="other">{other}</testcase>'
+        text = f'<testsuites name="vitest tests"><testsuite>{rows}</testsuite></testsuites>'
+    else:
+        file, name = "web/n.test.mjs", "web-scripts.xml"
+        at = f'file="{repo.root}/{file}"'
+        rows = f'<testcase name="ok" {at}/><testcase name="other" {at}>{other}</testcase>'
+        text = f"<testsuites>{rows}</testsuites>"
+    cases_are(repo, f"{file}::ok", f"{file}::other", method=method)
+    evidence(repo, name, text, exit_code=1)
+    assert results(repo) == 0
+    assert statuses(repo) == ["Blocked", "Fail" if other else "Blocked"]
+
+
+@pytest.mark.parametrize(
+    ("complete", "other", "code", "expected"),
+    [
+        (True, "passed", 0, ["Pass", "Pass", ""]),
+        (True, "failed", 1, ["Fail", "Pass", ""]),
+        (True, "passed", 1, ["Blocked", "Blocked", ""]),
+        (None, "failed", 1, ["Fail", "Blocked", "Blocked"]),
+        (None, "passed", 0, ["Blocked", "Blocked", "Blocked"]),
+        (False, "passed", 0, ["Blocked", "Blocked", "Blocked"]),
+    ],
+)
+def test_a_journey_passes_only_when_it_says_it_finished(
+    repo: Fixture, complete: bool | None, other: str, code: int, expected: list[str]
+) -> None:
+    script = "web/scripts/ql-journey-j1.mjs"
+    steps = [{"name": "a", "status": "passed"}, {"name": "b", "status": other}]
+    journey: dict[str, Any] = {"script": script, "tests": steps}
+    if complete is not None:
+        journey["complete"] = complete
+    refs = [script, f"{script}::a", f"{script}::unreached"][: 3 if expected[2] else 2]
+    cases_are(repo, *refs, method="browser")
+    evidence(repo, "journey-j1.json", json.dumps(journey), exit_code=code)
+    assert results(repo) == 0
+    assert statuses(repo) == expected[: len(refs)]
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -220,6 +306,175 @@ def test_a_malformed_manifest_is_a_listed_problem(
     (folder(repo) / "manifest-pytest.json").write_text(text)
     assert results(repo) == 1
     assert "manifest-pytest.json: malformed" in capsys.readouterr().out
+    hand_row(repo)
+    assert repo.run("exit-check") == 1
+    assert "manifest-pytest.json: malformed" in capsys.readouterr().out
+
+
+def test_tap_and_a_vitest_expected_failure_are_refused(
+    repo: Fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo.put("web/src/a.test.ts", 'it.fails("ok", () => {});\n')
+    commit(repo)
+    cases_are(repo, "web/src/a.test.ts::ok", method="vitest")
+    evidence(repo, "web-scripts.tap", "TAP version 13\nok 1 - ok\n")
+    assert results(repo) == 1
+    printed = capsys.readouterr().out
+    assert "--test-reporter=junit" in printed
+    assert "web/src/a.test.ts uses .fails" in printed
+
+
+# --- merge and exit-check against the evidence -----------------------------------------------
+
+
+def hand_row(repo: Fixture, **over: Any) -> None:
+    digest = hashlib.sha256(pytest_xml(("test_ok", "pass")).encode()).hexdigest()
+    row = {
+        "case_id": "T-SVC-001-H01",
+        "iteration": 1,
+        "sha": git(repo.root, "rev-parse", "HEAD"),
+        "status": "Pass",
+        "source": {"path": "1/pytest.xml", "sha256": digest},
+        "executed_at": "2026-12-04T10:01:00+00:00",
+    }
+    repo.results([{**row, **over}])
+
+
+@pytest.mark.parametrize(
+    ("ran", "over", "manifest"),
+    [
+        (None, {}, {}),  # the folder exists, the file does not
+        ("fail", {}, {}),
+        ("pass", {"sha": "a" * 40}, {}),
+        ("pass", {"source": {"path": "1/pytest.xml", "sha256": "0" * 64}}, {}),
+        ("pass", {}, {"manifest": None}),
+    ],
+)
+def test_a_hand_written_pass_fails_merge_and_exit_check(
+    repo: Fixture,
+    capsys: pytest.CaptureFixture[str],
+    ran: str | None,
+    over: dict[str, Any],
+    manifest: dict[str, Any],
+) -> None:
+    cases_are(repo, REF)
+    folder(repo).mkdir(parents=True)
+    if ran:
+        text = pytest_xml(("test_ok", ran))
+        if ran == "fail":
+            over = {
+                "source": {
+                    "path": "1/pytest.xml",
+                    "sha256": hashlib.sha256(text.encode()).hexdigest(),
+                }
+            }
+        evidence(repo, "pytest.xml", text, **manifest)
+    hand_row(repo, **over)
+    assert repo.run() == 1
+    assert "T-SVC-001-H01: Pass is not borne out" in capsys.readouterr().out
+    assert repo.run("exit-check") == 1
+
+
+def test_without_the_evidence_folder_merge_says_so_and_exit_check_fails(
+    repo: Fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cases_are(repo, REF)
+    hand_row(repo)
+    assert repo.run() == 0
+    assert "1 Pass result(s) not checked: no evidence folder" in capsys.readouterr().out
+    assert repo.run("exit-check") == 1
+    assert "evidence folder absent" in capsys.readouterr().out
+    hand_row(repo, source={"path": "no/such/file.xml", "sha256": "0" * 64})
+    assert repo.run() == 1
+    assert "source path must be 1/<result file>" in capsys.readouterr().out
+
+
+def finished(repo: Fixture, **cases: Any) -> None:
+    """A candidate that meets the exit: one happy case, one waived, one journey, all run."""
+    journey = "web/scripts/ql-journey-j1.mjs"
+    commit(repo)
+    repo.rows(
+        "SVC",
+        "cases",
+        [case("H01", ref=REF), case("E01", disposition="Waived:needs-paid-run")],
+    )
+    repo.rows("JNY", "features", [feature(id="F-JNY-01", anchors=[], files=[])])
+    walk = case(
+        "H01", id="T-JNY-01-J01", feature_id="F-JNY-01", category="journey", method="browser"
+    )
+    happy = {**walk, "id": "T-JNY-01-H01", "category": "happy"}
+    repo.rows("JNY", "cases", [{**walk, "ref": journey}, {**happy, "ref": journey}])
+    evidence(repo, "pytest.xml", pytest_xml(("test_ok", "pass")))
+    done = {"script": journey, "tests": [{"name": "a", "status": "passed"}], "complete": True}
+    evidence(repo, "journey-j1.json", json.dumps(done))
+    assert results(repo) == 0
+
+
+def test_exit_check_passes_a_finished_candidate_and_prints_the_counts(
+    repo: Fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    finished(repo)
+    assert repo.run() == 0
+    capsys.readouterr()
+    assert repo.run("exit-check") == 0
+    printed = capsys.readouterr().out
+    head = git(repo.root, "rev-parse", "HEAD")
+    for needle in (
+        f"exit criteria met on candidate {head} with 1 waived cases",
+        "anchors covered: 1/1",
+        "controls covered: 0/0",
+        "features by status: Pass 2",
+        "cases happy: Pass 2",
+        "cases error: Waived 1",
+        "features tested in iteration 1: 2 (JNY 1, SVC 1)",
+        "waived and N/A cases: Waived: needs-paid-run 1",
+    ):
+        assert needle in printed
+    assert "complete" not in printed
+
+
+@pytest.mark.parametrize(
+    ("change", "needle"),
+    [
+        ("defect", "defect D-SVC-001 is Owner"),
+        ("low", "defect D-SVC-001 is Low batch"),
+        ("not-run", "case T-SVC-001-E01 is Not run"),
+        ("no-happy", "F-SVC-002: no executed happy case passed"),
+        ("moved", "differs from the candidate: react_frontend/__init__.py"),
+        ("no-journey", "no journey case"),
+        ("anchor", "uncovered anchor"),
+    ],
+)
+def test_exit_check_names_each_gap(
+    repo: Fixture, capsys: pytest.CaptureFixture[str], change: str, needle: str
+) -> None:
+    finished(repo)
+    if change in ("defect", "low"):
+        repo.rows(
+            "SVC", "defects", [defect(1, "Low", "Owner" if change == "defect" else "Low batch")]
+        )
+    if change == "not-run":
+        repo.rows("SVC", "cases", [case("H01", ref=REF), case("E01")])
+    if change == "no-happy":
+        repo.rows("SVC", "features", [feature(), feature(2, anchors=[], files=[])])
+    if change == "moved":
+        repo.put(
+            "react_frontend/__init__.py",
+            (repo.root / "react_frontend/__init__.py").read_text() + "\n",
+        )
+    if change == "no-journey":
+        repo.rows("JNY", "cases", [])
+        repo.rows("JNY", "features", [])
+        (repo.root / AUDIT / "results/1.jsonl").write_text(
+            (repo.root / AUDIT / "results/1.jsonl").read_text().split("\n", 2)[2]
+        )
+    if change == "anchor":
+        repo.rows("SVC", "features", [feature(anchors=[])])
+    capsys.readouterr()
+    assert repo.run("exit-check") == 1
+    printed = capsys.readouterr().out
+    assert needle in printed
+    assert "exit criteria met" not in printed
 
 
 def test_there_is_no_sha_argument(repo: Fixture) -> None:

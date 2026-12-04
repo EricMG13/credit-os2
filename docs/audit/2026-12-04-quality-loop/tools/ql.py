@@ -1,11 +1,11 @@
-"""The quality loop's records tool: `anchors`, `merge [--check]`, `run` and `results`
-(plan sections 3 to 5 and 12).
+"""The quality loop's records tool: `anchors`, `merge [--check]`, `run`, `results` and
+`exit-check` (plan sections 3 to 5, 10 and 12).
 
 `anchors` reads the entry points out of the code (`anchor-sources.json`). `merge` validates the
 per-area fragments, checks that anchors, crawled controls and product files are covered, derives
 statuses and writes `quality-loop.csv`. `run` is the only way a suite is executed (offline, from a
-clean tree, leaving a manifest) and `results` derives result rows from that evidence. Every problem
-is printed and any problem exits 1.
+clean tree, leaving a manifest), `results` derives result rows from that evidence, and
+`exit-check` says whether the loop may stop. Every problem is printed and any problem exits 1.
 Standard library only. Anchors are a floor: an entry point built from computed strings is missed.
 """
 
@@ -827,11 +827,15 @@ def _csv_row(
     ]
 
 
-def merge(repo: Repo, check: bool) -> list[str]:
+def merge(repo: Repo, check: bool, base: Path) -> list[str]:
     problems: list[str] = []
     features, cases, defects, controls = records(repo, problems)
     history, candidate = results(repo, cases, problems)
     problems += coverage_problems(repo, features, controls)
+    unproven, unchecked = evidence_problems(repo, cases, history, candidate, base)
+    problems += unproven
+    if unchecked:
+        print(f"merge: {unchecked} Pass result(s) not checked: no evidence folder under {base}")
     if problems:
         return problems
     order = [area["id"] for area in repo.areas]
@@ -850,7 +854,7 @@ def merge(repo: Repo, check: bool) -> list[str]:
     return []
 
 
-# --- evidence: run and results ---------------------------------------------------------------
+# --- evidence: run, results and exit-check ---------------------------------------------------
 
 EVIDENCE = ".superpowers/sdd/quality-loop/evidence"  # gitignored; one folder per iteration
 KEY_VARIABLES = (
@@ -1008,11 +1012,39 @@ def _pytest_hit(case: ET.Element) -> tuple[str, str, str, str]:
     return "pytest", name, "", "Blocked" if case.find("error") is not None else _outcome(case)
 
 
-def _xml_hits(data: bytes) -> list[tuple[str, str, str, str]]:
+def _vitest_hit(case: ET.Element) -> tuple[str, str, str, str]:
+    file, name = case.get("classname", ""), case.get("name", "")
+    if name != file:
+        return "vitest", f"web/{file}", name, _outcome(case)
+    return "vitest", f"web/{file}", "", "Blocked"
+
+
+def _node_hits(
+    node: ET.Element, root: str, suites: str = ""
+) -> Iterator[tuple[str, str, str, str]]:
+    for child in node:
+        name = child.get("name", "")
+        if child.tag == "testsuite":
+            yield from _node_hits(child, root, f"{suites}{name} > ")
+        elif child.tag == "testcase":
+            file = PurePosixPath(child.get("file", "")).relative_to(root).as_posix()
+            status = _outcome(child)
+            if status == "Fail" and PurePosixPath(name).name == PurePosixPath(file).name:
+                yield "node-test", file, "", "Blocked"  # the file itself did not load or finish
+            else:
+                yield "node-test", file, suites + name, status
+
+
+def _xml_hits(data: bytes, root: str) -> list[tuple[str, str, str, str]]:
     top = ET.fromstring(data)  # nosec B314
-    if top.find("testsuite[@name='pytest']") is None:
-        raise ValueError("not a pytest JUnit file")
-    return [_pytest_hit(case) for case in top.iter("testcase")]
+    found = list(top.iter("testcase"))
+    if top.find("testsuite[@name='pytest']") is not None:
+        return [_pytest_hit(case) for case in found]
+    if top.get("name") == "vitest tests":
+        return [_vitest_hit(case) for case in found]
+    if all(case.get("file") for case in found):
+        return list(_node_hits(top, root))
+    raise ValueError("not a pytest, vitest or Node JUnit file")
 
 
 def _load_manifest(path: Path) -> Row | None:
@@ -1031,6 +1063,20 @@ def _finished(code: int, found: list[tuple[str, str, str, str]]) -> bool:
     beside a real failure, so for them only 0 counts."""
     own = all(hit[0] in ("pytest", "browser") for hit in found)
     return code == 0 or (code == 1 and own and any(h[3] in ("Fail", "Blocked") for h in found))
+
+
+def _journey_hits(data: bytes) -> list[tuple[str, str, str, str]]:
+    words = {"passed": "Pass", "failed": "Fail", "skipped": "Not run"}
+    journey = json.loads(data)
+    try:
+        script = str(journey["script"])
+        found = [("browser", script, str(t["name"]), words[t["status"]]) for t in journey["tests"]]
+    except (KeyError, TypeError) as error:
+        raise ValueError(f"not a journey result: {error!r}") from error
+    if journey.get("complete") is True:
+        return found
+    held = [(*hit[:3], "Blocked" if hit[3] == "Pass" else hit[3]) for hit in found]
+    return [*held, ("browser", script, "", "Blocked")]  # steps it never reached
 
 
 class Evidence:
@@ -1053,7 +1099,10 @@ class Evidence:
             wrong = f"manifests name more than one HEAD: {heads}" if heads else "no run manifest"
             self.problems.append(wrong)
         for path in sorted(folder.glob("*")):
-            if path.suffix == ".xml":
+            if path.suffix == ".tap":
+                why = "TAP names no file for a passing test; use --test-reporter=junit"
+                self.problems.append(f"{path.name}: {why}")
+            elif path.suffix == ".xml" or path.match("journey-*.json"):
                 self._read(path)
         self.missing_shards = self._missing_shards()
 
@@ -1074,8 +1123,9 @@ class Evidence:
         manifest = self.manifests.get(path.stem)
         if manifest and manifest["results"].get(path.name) != self.digests[path.name]:
             self.problems.append(f"{path.name} is not the file its run wrote")
+        root = str(manifest["root"] if manifest else self.repo.root.resolve())
         try:
-            found = _xml_hits(data)
+            found = _journey_hits(data) if path.suffix == ".json" else _xml_hits(data, root)
         except (ValueError, ET.ParseError) as error:
             self.problems.append(f"{path.name}: cannot be read: {error}")
             return
@@ -1100,6 +1150,10 @@ class Evidence:
                     ran.add(index)
         return any(ran != set(range(total)) for total, ran in done.items())
 
+    def _expects_failure(self, path: str) -> bool:
+        text = self.repo.read(path) if path in self.repo.tracked else ""
+        return bool(re.search(r"\b(?:it|test|describe)\.fails\b|\bfails:\s*true\b", text))
+
     def judge(self, case: Row) -> tuple[str, str, str]:
         """The status of a case, the result file that shows it, and an error if its ref is wrong."""
         method, ref = case["method"], case["ref"]
@@ -1108,6 +1162,8 @@ class Evidence:
             return "Not run", "", ""
         if method != "browser" and not name:
             return "", "", f"{case['id']}: ref {ref} names no test"
+        if method == "vitest" and self._expects_failure(path):
+            return "", "", f"{case['id']}: {path} uses .fails, which vitest reports as a pass"
         module = file = path
         if method == "pytest":
             head, bracket, tail = name.partition("[")
@@ -1151,6 +1207,14 @@ class Evidence:
             "executed_at": self.ended.get(source, ""),
         }, error
 
+    def disproof(self, case: Row, claimed: Row) -> str:
+        """Why the folder does not bear out a result row; "" when it does."""
+        derived, error = self.row(case)
+        if self.problems or error:
+            return "; ".join(filter(None, [*self.problems, error]))
+        differ = [key for key, value in derived.items() if claimed[key] != value]
+        return f"it gives another {', '.join(differ)} ({derived['status']})" if differ else ""
+
 
 def write_results(repo: Repo, iteration: int, folder: Path) -> list[str]:
     problems: list[str] = []
@@ -1175,8 +1239,148 @@ def write_results(repo: Repo, iteration: int, folder: Path) -> list[str]:
     return []
 
 
+def evidence_problems(
+    repo: Repo, cases: list[Row], history: dict[str, list[Row]], sha: str, base: Path
+) -> tuple[list[str], int]:
+    """Checks every result that counts as a Pass against its evidence folder. The folders are not
+    tracked: the number that could not be checked for want of one is returned too, which `merge`
+    prints and `exit-check` fails on."""
+    problems: list[str] = []
+    folders: dict[int, Evidence] = {}
+    unchecked = 0
+    for case in cases:
+        rows = history.get(case["id"])
+        if case["disposition"] != "run" or not rows:
+            continue
+        row = rows[-1]
+        if (row["status"], row["sha"]) != ("Pass", sha):
+            continue
+        number = row["iteration"]
+        folder = base / str(number)
+        if not folder.is_dir():
+            unchecked += 1
+            continue
+        if number not in folders:
+            folders[number] = Evidence(repo, folder, number)
+        if why := folders[number].disproof(case, row):
+            problems.append(f"{row['_at']}: {case['id']}: Pass is not borne out by {folder}: {why}")
+    return problems, unchecked
+
+
 def _tally(counts: Counter[str]) -> str:
     return ", ".join(f"{key} {number}" for key, number in sorted(counts.items())) or "none"
+
+
+def _tree_gaps(repo: Repo, sha: str) -> list[str]:
+    """Coverage is read from this checkout: its product and test files must be the candidate's."""
+    command = ["git", "-C", str(repo.root), "diff", "--name-only", "-z", sha, "--"]
+    done = subprocess.run(command, capture_output=True, check=False)  # nosec B603
+    if done.returncode:
+        return [f"candidate {sha} cannot be compared: {done.stderr.decode('utf-8').strip()}"]
+    globs = repo.config["product"] + repo.config["tests"]
+    names = done.stdout.decode("utf-8").split("\0")
+    return [f"differs from the candidate: {n}" for n in names if n and _matches(n, globs)]
+
+
+type Pairs = dict[str, list[tuple[Row, str]]]  # feature id: its cases with their status
+
+
+def _case_gaps(features: list[Row], pairs: Pairs) -> list[str]:
+    gaps = []
+    journeys = 0
+    for feature in features:
+        states = pairs[feature["id"]]
+        if feature["scope"] == "shipped":
+            status = feature_status(feature, states)
+            if status in ("Untested", "Partial", "Fail"):
+                gaps.append(f"{feature['id']}: status is {status}")
+            if not any(c["category"] == "happy" and s == "Pass" for c, s in states):
+                gaps.append(f"{feature['id']}: no executed happy case passed")
+        for case, state in states:
+            journey = feature["_area"] == "JNY" or case["category"] == "journey"
+            journeys += journey
+            if state.partition(":")[0] in ("Fail", "Not run", "Blocked") or (
+                journey and state != "Pass"
+            ):
+                gaps.append(f"case {case['id']} is {state}")
+    return gaps if journeys else [*gaps, "no journey case"]
+
+
+def _coverage_counts(repo: Repo, features: list[Row], controls: list[Row]) -> None:
+    anchored = {anchor for f in features if f["scope"] == "shipped" for anchor in f["anchors"]}
+    listed = {anchor for f in features for anchor in f["anchors"]}
+    found = anchors(repo)[0]
+    print(f"anchors covered: {sum(a['anchor'] in anchored for a in found)}/{len(found)}")
+    names = [(c["_area"], f"control:{c['screen']}|{c['role']}|{c['name']}") for c in controls]
+    hit = sum(name in (listed if area == "INV" else anchored) for area, name in names)
+    print(f"controls covered: {hit}/{len(names)}")
+
+
+def _record_counts(
+    features: list[Row], pairs: Pairs, defects: list[Row], history: dict[str, list[Row]]
+) -> None:
+    statuses = Counter(feature_status(f, pairs[f["id"]]) for f in features)
+    print(f"features by status: {_tally(statuses)}")
+    every = [pair for f in features for pair in pairs[f["id"]]]
+    for category in CATEGORIES.values():
+        states = Counter(s.partition(":")[0] for c, s in every if c["category"] == category)
+        print(f"cases {category}: {_tally(states)}")
+    latest = max((r["iteration"] for rows in history.values() for r in rows), default=0)
+    ran = {
+        case["id"]
+        for case, _ in every
+        for r in history.get(case["id"], [])
+        if r["iteration"] == latest and r["executed_at"]
+    }
+    tested = [f["_area"] for f in features if any(c["id"] in ran for c, _ in pairs[f["id"]])]
+    print(f"features tested in iteration {latest}: {len(tested)} ({_tally(Counter(tested))})")
+    origins = Counter(
+        f"{d['severity']} {d['origin'] if d['origin'] in ('loop', 'regression') else 'imported'}"
+        for d in defects
+    )
+    print(f"defects by severity and origin: {_tally(origins)}")
+    print(f"defects by status: {_tally(Counter(d['status'] for d in defects))}")
+    excused = Counter(s for _, s in every if s.startswith(("Waived", "N/A")))
+    print(f"waived and N/A cases: {_tally(excused)}")
+
+
+def exit_check(repo: Repo, base: Path, against: str) -> list[str]:
+    """Plan section 10. Prints the counts, and the exit statement only when nothing is missing."""
+    gaps: list[str] = []
+    features, cases, defects, controls = records(repo, gaps)
+    history, sha = results(repo, cases, gaps)
+    gaps += coverage_problems(repo, features, controls)
+    gaps += _tree_gaps(repo, sha) if sha else ["no result rows: nothing was executed"]
+    unproven, unchecked = evidence_problems(repo, cases, history, sha, base)
+    gaps += unproven
+    if unchecked:
+        gaps.append(f"{unchecked} Pass result(s): evidence folder absent under {base}")
+    live = [f for f in features.values() if not _removed(f)]
+    pairs: Pairs = {f["id"]: [] for f in live}
+    for case in cases:
+        if case["feature_id"] in pairs:
+            state = case_status(case, history.get(case["id"], []), sha)
+            pairs[case["feature_id"]].append((case, state))
+    gaps += _case_gaps(live, pairs)
+    gaps += [f"defect {d['id']} is {d['status']}" for d in defects if d["status"] not in CLOSED]
+    merged = subprocess.run(  # nosec B603 B607
+        ["git", "-C", str(repo.root), "merge-base", against, sha or "HEAD"],
+        capture_output=True,
+        check=False,
+    )
+    print(f"candidate: {sha or 'none'}")
+    print(f"base: {merged.stdout.decode().strip() or f'not resolved from {against}'}")
+    _coverage_counts(repo, live, controls)
+    _record_counts(live, pairs, defects, history)
+    for number in sorted({r["iteration"] for rows in history.values() for r in rows}):
+        paths = sorted((base / str(number)).glob("manifest-*.json"))
+        rows = {p.stem.removeprefix("manifest-"): _load_manifest(p) or {} for p in paths}
+        codes = (f"{name}={row.get('exit_code', 'malformed')}" for name, row in rows.items())
+        print(f"run exit codes of iteration {number}: {', '.join(codes) or 'no manifest'}")
+    if not gaps:
+        waived = sum(s.startswith("Waived") for states in pairs.values() for _, s in states)
+        print(f"exit criteria met on candidate {sha} with {waived} waived cases")
+    return gaps
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -1187,6 +1391,10 @@ def _parser() -> argparse.ArgumentParser:
     extract.add_argument("--out", type=Path, help="default: anchors.json in the audit folder")
     merged = commands.add_parser("merge", help="validate the fragments and write the CSV")
     merged.add_argument("--check", action="store_true", help="compare with the tracked CSV")
+    done = commands.add_parser("exit-check", help="may the loop stop? prints counts and gaps")
+    done.add_argument("--base", default="origin/main", help="ref the candidate is measured from")
+    for command in (merged, done):
+        command.add_argument("--evidence", type=Path, help=f"default: <root>/{EVIDENCE}")
     ran = commands.add_parser(
         "run",
         help="run a suite offline and record it",
@@ -1207,10 +1415,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "run":
         return run(args.root, args.iteration, args.name, args.argv)
     repo = Repo(args.root)
+    base = getattr(args, "evidence", None) or repo.root / EVIDENCE
     if args.command == "merge":
-        problems = merge(repo, args.check)
+        problems = merge(repo, args.check, base)
     elif args.command == "results":
         problems = write_results(repo, args.iteration, args.folder)
+    elif args.command == "exit-check":
+        problems = exit_check(repo, base, args.base)
     else:
         rows, problems = anchors(repo)
         out = args.out or repo.audit / "anchors.json"
