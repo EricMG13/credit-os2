@@ -1456,7 +1456,7 @@ export function LeveragePath({
   const noteControl = noteTrace && pageNotes.length > 0 ? noteTrace(pageNotes) : undefined;
   // The axis runs from the first period drawn, reported or forecast, to the last forecast period.
   const span = forecast.length
-    ? `, ${slots[0]?.label ?? ""} to ${forecast.at(-1)?.label ?? ""}`
+    ? `, ${periodLabel(`${slots[0]?.label ?? ""} to ${forecast.at(-1)?.label ?? ""}`)}`
     : "";
   return (
     <Tile
