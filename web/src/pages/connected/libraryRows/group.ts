@@ -7,6 +7,7 @@ import {
 import {
   isIssuerAssessment,
   issuerGroups,
+  publicationState,
   relatedIssuerReports,
   reportDate,
   scopeLabel,
@@ -14,7 +15,8 @@ import {
 } from "../issuerEntry";
 import { asOfDate, shortAsOfDate } from "../runFigures";
 
-export type RunState = "Delivered" | "Partial" | "Test preview" | "No report published";
+export type RunState =
+  "Delivered" | "Unverified" | "Partial" | "Test preview" | "No report published";
 
 /** Another published report of the issuer the row links to: newer, or of the same as-of date. */
 type RelatedReport = { catalogue: CatalogueRun; run: LibraryRun; timing: string };
@@ -52,6 +54,7 @@ export type IssuerGroup = {
 
 export const RUN_STATES: readonly RunState[] = [
   "Delivered",
+  "Unverified",
   "Partial",
   "Test preview",
   "No report published",
@@ -142,11 +145,9 @@ export function groupIssuers(index: LibraryIndex, pathway = "all"): IssuerGroup[
         (published?.publicationVerified === true && !isIssuerAssessment(published)));
     const state: RunState = !published
       ? "No report published"
-      : index.preview
-        ? "Test preview"
-        : isPartial
-          ? "Partial"
-          : "Delivered";
+      : isPartial && !index.preview
+        ? "Partial"
+        : publicationState(published, Boolean(index.preview));
     return [
       {
         key,

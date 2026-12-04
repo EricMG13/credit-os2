@@ -21,7 +21,7 @@ it("groups an unpublished newest run alone, with no report to open, apart from t
   const groups = groupIssuers(index);
   expect(groups.map((group) => [group.newest.id, group.state, group.linked?.id])).toEqual([
     ["g-2026", "No report published", undefined],
-    ["g-2025", "Delivered", "g-2025"],
+    ["g-2025", "Unverified", "g-2025"],
   ]);
 });
 
