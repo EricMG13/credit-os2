@@ -3429,6 +3429,7 @@
    "column": "Level",
    "kind": "copied",
    "value": "Not scored",
+   "comment": "Not supplied: no reliable market share data.",
    "module": "CP-2",
    "line": 35
   },

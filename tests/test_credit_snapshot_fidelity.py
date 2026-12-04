@@ -560,6 +560,30 @@ def open_workbook(built, tmp_path):
 HISTORY_CARD = "Historical performance"  # RD30: one merged cell, one passage per line
 
 
+# RD40, RD44: the texts a module writes to say a figure is missing. The writer draws such a copied
+# cell as a gap: `–` with the module's own text in the cell comment. The pattern is the key's own
+# copy of the ruling, not the writer's.
+GAP_MARKER = re.compile(
+    r"^(Not supplied|Not applicable|Not calculable)|^(–|n\.a\.|Not scored)$|source dash"
+)
+GAP_FACE = "–"
+NOT_SCORED = "Not scored"
+
+
+def is_marker(text: object) -> bool:
+    return isinstance(text, str) and bool(GAP_MARKER.search(text))
+
+
+def gap_comment(cell, text: str, reason: str | None = None) -> bool:
+    """RD40, RD44: a marker's face is `–` and its comment holds the module's text exactly; a level
+    `Not scored` has no text of its own to show, so its comment holds the line's reason (RD23)."""
+    if cell.value != GAP_FACE or cell.comment is None:
+        return False
+    if text == NOT_SCORED:
+        return reason in cell.comment.text.split("\n")
+    return cell.comment.text == text
+
+
 def holds_line(cell, text: str) -> bool:
     """RD30: the cell value is the passages joined by line breaks; `text` is one exact line."""
     return isinstance(cell.value, str) and text in cell.value.split("\n")
@@ -1363,7 +1387,11 @@ def test_every_copied_sources_row_is_the_handoff_text(built, tmp_path):
         else:
             assert text in held, row
         shown = opened.cell(row["Sheet"], row["Cell"])
-        assert (holds_line if row["Block"] == HISTORY_CARD else holds)(shown, text), row
+        if is_marker(text) and row["Sheet"] in ("Snapshot", "Model"):
+            # RD40, RD47a: Sources keeps the handoff's text; the cell is `–` with it in the comment
+            assert gap_comment(shown, text, held[-1]), (row, shown.value, shown.comment)
+        else:
+            assert (holds_line if row["Block"] == HISTORY_CARD else holds)(shown, text), row
         assert row["Handoff sha256"] == cs.sha256(raw_file.encode("utf-8")), row
         assert (row["Run"], row["As of"]) == (opened.built.case.run_id, opened.built.case.as_of)
 
@@ -1384,7 +1412,17 @@ def test_every_expected_entry_is_written_with_its_kind_and_value(built, tmp_path
             assert at > last_passage, (entry, "out of voice order")
             last_passage = at
         elif entry["kind"] == "copied":
-            assert holds(cell, entry["value"]), entry
+            if (entry["block"], entry["value"]) == ("Financials", GAP_FACE):
+                # K2 (RC8): a dash a table writes is a gap cell on the Model, whose comment is
+                # the gap's reason (RD23), not a copied marker's text
+                assert cell.value == GAP_FACE and cell.comment is not None, entry
+                assert cell.comment.text.strip(), entry
+            elif is_marker(entry["value"]):
+                # RD40, RD47b: `–` on the face, the old expected value as the comment (a level
+                # `Not scored`: the entry's `comment`, the line's reason)
+                assert gap_comment(cell, entry["value"], entry.get("comment")), entry
+            else:
+                assert holds(cell, entry["value"]), entry
             if origin is not None and origin["Line"] is not None:
                 # a mirror of a gap or of a shared Model cell has no handoff line of its own
                 assert (origin["Module"], int(origin["Line"])) == (entry["module"], entry["line"])

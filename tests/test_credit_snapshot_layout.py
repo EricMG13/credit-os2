@@ -1490,22 +1490,28 @@ def test_rd41_a_gap_line_is_a_wholly_absent_block_under_its_head_and_shareholder
                     and vis.box(name, r["Cell"])[2] == above
                 ]
                 assert heads, (where, "no block head directly above")
+    # RD47g: the row is found by its Sources Block `Shareholders` (a Sources row has no Block
+    # `Company profile`); its value cell is the text, or `–` with its reason when it is missing
     sheet = vis.book["Snapshot"]
-    profile = vis.pick(block="Company profile")
-    labels = [r for r in profile if sheet[r["Cell"]].value == "Shareholders"]
-    assert labels, (vis.name, "Shareholders label")
-    row = sheet[labels[0]["Cell"]].row
-    shown = [c.value for c in sheet[row] if c.value is not None and c.value != "Shareholders"]
+    value = vis.one(block="Shareholders", row="Shareholders", column="Value")
+    cell = sheet[value["Cell"]]
+    row = [c.value for c in sheet[cell.row] if c.value is not None]
+    assert "Shareholders" in row, (vis.name, row)
+    shown = [v for v in row if v != "Shareholders"]
     assert shown and GAP_LINE not in shown, (vis.name, shown)
+    if value["Kind"] == "gap":
+        assert cell.value == "–", (vis.name, cell.value)
+        assert cell.comment is not None and cell.comment.text.strip(), (vis.name, cell.comment)
+        reasons = vis.pick("Sources", block="Shareholders", row="Shareholders", column="Reason")
+        assert reasons, (vis.name, "reason not on Sources")
+    else:
+        assert value["Kind"] == "copied" and cell.value, (vis.name, value)
 
 
-def test_rd44_the_scorecard_strip_spans_the_right_half_without_overlap_and_a_gap_level_is_a_dash(
-    full,
-):
+def test_rd44_the_scorecard_strip_spans_the_right_half_without_overlap(full):
     """RD44 (M5), RD39, RD23: the 17 level cells run from the right half's first column to its
     last; no two merge boxes overlap; each short label fits its cell by the key's wrap estimate and
-    stands on merged rows holding its lines; a level that is a gap is `–` in gap look with the
-    reason in its comment."""
+    stands on merged rows holding its lines. (The gap level is the next test, RD47h.)"""
     sheet = full.book["Snapshot"]
     widths = column_widths(sheet)
     default = sheet.sheet_format.defaultRowHeight or 15
@@ -1526,11 +1532,28 @@ def test_rd44_the_scorecard_strip_spans_the_right_half_without_overlap_and_a_gap
         lines = wrapped_lines(short, width * writer.CHARS_PER_UNIT)
         have = sum(sheet.row_dimensions[r].height or default for r in range(box[2] + 1, box[2] + 2))
         assert lines == 1 or writer.LINE_POINTS * lines + 3 <= have, (short, lines, have)
-    for factor in SNAP["scorecard_factors"]:
-        for r in full.pick(block="Scorecard", row=factor, kind="gap"):
-            cell = sheet[r["Cell"]]
-            assert cell.value == "–" and cell.comment is not None and cell.comment.text.strip(), r
-            assert cell.font.color is not None and cell.font.color.rgb[-6:] == "52525B", r
+
+
+def test_rd44_a_level_not_scored_is_a_dash_in_gap_look_with_its_reason_in_the_comment(full):
+    """RD44 (M5), RD40, RD47h, RD23: the handoff's level `Not scored` stays a copied Sources row
+    (its text unchanged); its cell is `–` in gap look (`52525B`, not italic) and the comment holds
+    the reason the line gives. A level is a copied cell, never kind gap, so the key picks the cells
+    whose handoff text is `Not scored` and fails when the case has none."""
+    sheet = full.book["Snapshot"]
+    cells = [
+        r
+        for r in full.pick(block="Scorecard", column="Level", kind="copied")
+        if r["Handoff text"] == "Not scored"
+    ]
+    assert cells, "no case row has a level `Not scored`"
+    for r in cells:
+        cell = sheet[r["Cell"]]
+        line = cs.physical_lines(cs.CASES["full"].handoffs[r["Module"]].read_text("utf-8"))
+        reason = cs.pipe_cells(line[r["Line"] - 1])[-1]  # `Not supplied: no reliable ...`
+        assert cell.value == "–", (r, cell.value)
+        assert cell.comment is not None and reason in cell.comment.text.split("\n"), (r, reason)
+        assert cell.font.color is not None and cell.font.color.rgb[-6:] == "52525B", r
+        assert not cell.font.i, r
 
 
 def test_rd45_snapshot_financials_and_balance_sheet_heads_carry_the_models_unit_text(vis):

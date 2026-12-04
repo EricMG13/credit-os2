@@ -204,8 +204,9 @@ WRITTEN_FY2024 = "FY2024 / 2024-12-31"
 
 def test_a_register_gap_written_as_text_is_drawn_as_that_text_on_the_model_and_the_snapshot(full):
     """RC21d, case `full`: the register's FY2024 `EBITDA / cash interest` and `Adjusted EBITDA /
-    cash interest` are `Not calculable: no FY2024 cash interest`. The Model's As reported cell
-    holds that text (kind copied). The Snapshot no longer draws it: the Totals block and the
+    cash interest` are `Not calculable: no FY2024 cash interest`. RD40, RD47c: the Model's As
+    reported cell is drawn as a gap, `–`, and its comment is that text exactly (its Sources row
+    keeps the text, kind copied). The Snapshot no longer draws it: the Totals block and the
     Financials rows are gone (CS-R10 `gather_only` home Model, RD14 `model_only`), so the base's
     four mirrors have no Snapshot cell and the text lives on the Model alone (key fix 11)."""
     sheet = full.book["Snapshot"]
@@ -216,13 +217,12 @@ def test_a_register_gap_written_as_text_is_drawn_as_that_text_on_the_model_and_t
         if resolved(full.book, c.value) == NOT_CALCULABLE
     ]
     assert shown == [], shown
-    assert (
-        full.cell("As reported", "EBITDA / cash interest", WRITTEN_FY2024).value == NOT_CALCULABLE
-    )
-    assert (
-        full.cell("As reported", "Adjusted EBITDA / cash interest", WRITTEN_FY2024).value
-        == NOT_CALCULABLE
-    )
+    for label in ("EBITDA / cash interest", "Adjusted EBITDA / cash interest"):
+        cell = full.cell("As reported", label, WRITTEN_FY2024)
+        assert cell.value == "–", (label, cell.value)
+        assert cell.comment is not None and cell.comment.text == NOT_CALCULABLE, label
+        (source,) = full.sources["As reported", label, WRITTEN_FY2024]
+        assert (source["Kind"], source["Handoff text"]) == ("copied", NOT_CALCULABLE), source
 
 
 # --- RC39: the Net debt table's repeated measures -------------------------------------------------
@@ -601,6 +601,29 @@ BASE_LABELS_REDRAWN = {
 }
 
 
+# RD40: the texts a module writes to say a figure is missing (the key's own copy of the ruling; a
+# level `Not scored` keeps its reason as the comment, RD44, and is pinned in the layout key)
+BASE_MARKER = re.compile(r"^(Not supplied|Not applicable|Not calculable)|^(–|n\.a\.)$|source dash")
+
+
+def gap_marker_kept(book, value, dash_comments, header, rows) -> bool | None:
+    """RD40, RD47c, RD44: None when the frozen base value is no gap marker. A marker the base drew
+    as the face is now `–` with the base text, exactly, as that cell's comment (the frozen base is
+    not edited); a level `Not scored` is a `–` cell whose copied Sources row keeps the text."""
+    if not isinstance(value, str):
+        return None
+    if BASE_MARKER.search(value):
+        return value in dash_comments
+    if value == "Not scored":
+        held = [
+            book[r[0]][r[1]]
+            for r in rows
+            if r[2] == "copied" and r[header.index("Handoff text")] == value
+        ]
+        return any(c.value == "–" and c.comment is not None for c in held)
+    return None
+
+
 @pytest.mark.parametrize("name", ["no_scorecard", "full"])
 def test_the_snapshot_sheet_shows_what_the_base_showed(name, tmp_path):
     """RC35 (L1), key fix 11: every value of the base commit d27292996's Snapshot, frozen in
@@ -611,7 +634,7 @@ def test_the_snapshot_sheet_shows_what_the_base_showed(name, tmp_path):
     the base names base addresses, so it is exempt (the formulas key pins formulas)."""
     book = of_case(name, tmp_path).book
     frozen = json.loads((FIXTURES / f"base_snapshot_values_{name}.json").read_text("utf-8"))
-    shown, text = set(), []
+    shown, text, dash_comments = set(), [], set()
     for sheet in ("Snapshot", "Model", "Inputs", "Matrix"):
         for row in book[sheet].iter_rows():
             for c in row:
@@ -620,12 +643,18 @@ def test_the_snapshot_sheet_shows_what_the_base_showed(name, tmp_path):
                     shown.add(value)
                     if isinstance(value, str):
                         text.append(value)
+                    if value == "–" and c.comment is not None:
+                        dash_comments.add(c.comment.text)  # RD40: a marker's text is the comment
     blob = "\n".join(text)
     header, *rows = list(book["Sources"].values)
     kept = "\n".join(str(r[header.index("Handoff text")]) for r in rows)
     lost = []
     for coordinate, value in frozen.items():
         if isinstance(value, str) and value.startswith("FORMULA "):
+            continue
+        marked = gap_marker_kept(book, value, dash_comments, header, rows)
+        if marked is not None:
+            lost += [] if marked else [(coordinate, value)]
             continue
         if value in shown or (isinstance(value, str) and value in blob):
             continue

@@ -758,7 +758,8 @@ def borders(cell):
 def test_rd22_no_cell_has_a_dashed_border_and_a_gap_is_a_quiet_dash(vis):
     """RD22 (V2): on the Snapshot and the Model no cell has a dashed border (the dashed box stays
     on `Inputs` and `Matrix`); a gap in a table is `52525B`, not italic, right-aligned in a figure
-    column and left in a text column. Today the gap box is dashed and italic."""
+    column (RD42: the block's figure columns by name) and left in a text column. Today the gap box
+    is dashed and italic."""
     for name in ("Snapshot", "Model"):
         for row in vis.book[name].iter_rows():
             for cell in row:
@@ -784,7 +785,9 @@ def test_rd22_no_cell_has_a_dashed_border_and_a_gap_is_a_quiet_dash(vis):
             assert not cell.font.i, (where, "italic")
             if r["Block"] == "Key figures":  # the RD21 tile test owns tile alignment (RD35a, RD37)
                 continue
-            if (r["Block"], r["Column"]) in numeric:
+            if (r["Block"], r["Column"]) in numeric or r["Column"] in FIGURE_COLUMNS.get(
+                r["Block"], ()
+            ):  # RD42, RD47d: a figure column is the block's own, by name
                 assert cell.alignment.horizontal == "right", (where, cell.alignment.horizontal)
             else:
                 assert cell.alignment.horizontal in (None, "general", "left"), where

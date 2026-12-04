@@ -1716,13 +1716,54 @@ def text_cells(book):
             yield row, book[row["Sheet"]][row["Cell"]]
 
 
+# RD42: a block's figure columns by name, the key's own copy of the ruling (also pinned in
+# test_credit_snapshot_look.py); RD43: a figure written as text in an As reported row
+FIGURE_COLUMN_NAMES = {
+    "Capital structure": {"Principal", "Spread (bps)", "% EV", "Structuring multiple", "Multiple"}
+    | {"Bid", "Ask"},
+    "Peers and relative value": {"Margin", "Mid", "1M change", "YTD change", "3Y DM"}
+    | {"Net leverage", "EBITDA margin"},
+}
+AS_REPORTED_TEXT_FIGURE = re.compile(r"^\(?-?[0-9][0-9,]*(\.[0-9]+)?\)?(%|x)?$")
+
+
+def right_by_ruling(row, cell, figure_columns: set) -> bool:
+    """RD22, RD42, RD43: a number is right; a gap `–` is right in a figure column (one the block
+    names, or one that holds a figure elsewhere in the run) and left in a text column; a figure
+    written as text in an As reported row is right; other text is left."""
+    text = row["Handoff text"] or ""
+    if snap.figure(text) is not None:
+        return True
+    if cell.value == "–":
+        return (
+            row["Column"] in FIGURE_COLUMN_NAMES.get(row["Block"], ())
+            or (row["Sheet"], row["Block"], row["Column"]) in figure_columns
+        )
+    return (row["Sheet"], row["Block"]) == ("Model", "As reported") and bool(
+        AS_REPORTED_TEXT_FIGURE.match(text)
+    )
+
+
 def test_a_number_is_right_aligned_a_title_or_header_centred_and_other_text_left(book):
-    numbers = [
-        c for row, c in text_cells(book) if snap.figure(row["Handoff text"] or "") is not None
+    """RD47e: a gap face in a figure column (RD42) and an As reported text figure (RD43) are right
+    with the numbers; every other text stays left."""
+    cells = list(text_cells(book))
+    figure_columns = {
+        (row["Sheet"], row["Block"], row["Column"])
+        for row, _ in cells
+        if snap.figure(row["Handoff text"] or "") is not None
+    }
+    right = [(row, c) for row, c in cells if right_by_ruling(row, c, figure_columns)]
+    numbers = [c for _, c in right]
+    assert len(numbers) > 100 and {c.alignment.horizontal for c in numbers} == {"right"}, [
+        (row["Sheet"], c.coordinate, row["Block"], row["Column"], c.value)
+        for row, c in right
+        if c.alignment.horizontal != "right"
     ]
-    assert len(numbers) > 100 and {c.alignment.horizontal for c in numbers} == {"right"}
-    words = [c for row, c in text_cells(book) if snap.figure(row["Handoff text"] or "") is None]
+    words = [c for row, c in cells if not right_by_ruling(row, c, figure_columns)]
     assert len(words) > 100 and {c.alignment.horizontal for c in words} == {"left"}
+    gaps = [c for row, c in right if c.value == "–"]
+    assert gaps, "no gap face sits in a figure column of this run"
     # CS-3, CS-R13, parked: the logo is at the band's left; the title "{issuer}: Credit Snapshot" is
     # in row 1 to its right, in Arial 14 bold, left-aligned beside the logo (approved mock), not
     # centred across the band. Its column is pinned in test_credit_snapshot_layout.py.
@@ -1999,18 +2040,39 @@ def test_a_missing_pinned_context_puts_no_path_or_hash_on_the_reader_sheets(tmp_
     ]
     assert not [v for v in shown if re.search(r"inputs/|[0-9a-f]{64}|sha256", v, re.IGNORECASE)]
     sentence = "The run's inputs at run start could not be read."
-    # ratings and new issue are Snapshot blocks: the plain sentence (RD23, RD34c); quotes are on
-    # `Inputs`, whose text is unchanged; the reason for all three is on Sources below
+    # RD41, RD47f: the new issue is a wholly absent block, so it keeps the plain line (RD23, RD34c)
+    # under its head, one line on the Snapshot; the ratings are a missing row of the present
+    # Company profile, so they are the row's label and `–` with the sentence as the comment and on
+    # Sources (the Shareholders row is a `–` row the same way when it is the one missing); quotes
+    # are on `Inputs`, whose text is unchanged; the reason for all three is on Sources below
     on_snapshot = [c.value for row in opened["Snapshot"].iter_rows() for c in row]
-    assert sum(v == "Not available for this run." for v in on_snapshot) >= 2
+    assert sum(v == "Not available for this run." for v in on_snapshot) == 1
     assert sum(v == sentence for v in shown) == 1 and sentence not in on_snapshot
+    sheet = opened["Snapshot"]
+    (ratings,) = [
+        r
+        for r in sources(opened)
+        if (r["Sheet"], r["Block"], r["Column"], r["Kind"])
+        == ("Snapshot", "Corporate ratings", "Value", "gap")
+    ]
+    face = sheet[ratings["Cell"]]
+    assert face.value == "–" and face.comment is not None and face.comment.text == sentence
+    assert sheet.cell(row=face.row, column=1).value == "Corporate ratings"
     reasons = [
         r
         for r in sources(opened)
         if r["Column"] == "Reason"
         and r["Block"] in {"Corporate ratings", "New issue", "Quotes as entered"}
     ]
-    assert len(reasons) == 3 and all("inputs/" in r["Handoff text"] for r in reasons)
+    paths = [r for r in reasons if "inputs/" in r["Handoff text"]]
+    assert sorted(r["Block"] for r in paths) == [
+        "Corporate ratings",
+        "New issue",
+        "Quotes as entered",
+    ]
+    # RD47f: the ratings `–` row keeps the reader sentence on Sources too, beside the logged path
+    assert [r["Block"] for r in reasons if r not in paths] == ["Corporate ratings"]
+    assert [r["Handoff text"] for r in reasons if r not in paths] == [sentence]
     assert any("inputs/" in r.getMessage() for r in caplog.records)
 
 
