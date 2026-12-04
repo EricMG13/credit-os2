@@ -1732,6 +1732,12 @@ _NUMBER = re.compile(r"(?<![0-9.])((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?
 # Letters never shield a figure ("cash425", "425x2"). Read with the letters removed, twice: a dot
 # after letters is either punctuation ("no.425") or a decimal point ("usd.85").
 _LETTERS = (re.compile(r"[a-z]+"), re.compile(r"[a-z]+\.?"))
+# Thousands written with one separator: dot, space (NFKC folds the no-break spaces to it) or
+# apostrophe. Looked for at every digit run, so a neighbouring column cannot hide a figure; at
+# most seven groups. Group 3 is a decimal tail after another separator.
+_GROUPED = re.compile(
+    r"(?<!\d)(?=([1-9]\d{0,2}([ .'’])\d{3}(?:\2\d{3}){0,5}(?!\d))(?:(?!\2)[.,](\d+))?)"
+)
 
 
 def _strip_invisible_and_marks(text: str) -> str:
@@ -1777,14 +1783,33 @@ def _standalone_figures(text: str) -> set[str]:
     return _canonical_figures(_STANDALONE_NUMBER.findall(_normalise_leak_text(text)))
 
 
+def _grouped_numbers(text: str, cleared: set[str]) -> list[str]:
+    """The numbers a thousands grouping may spell: its first two groups, first three, and so on
+    (the next column of a table can look like a further group), and the whole with its tail. Groups
+    that are each a ``cleared`` figure are declared names side by side, not one number."""
+    found = []
+    for match in _GROUPED.finditer(text):
+        written, separator, tail = match.groups()
+        groups = written.split(separator)
+        found += [
+            "".join(groups[:size])
+            for size in range(2, len(groups) + 1)
+            if not cleared.issuperset(groups[:size])
+        ]
+        if tail:
+            found.append(f"{''.join(groups)}.{tail}")
+    return found
+
+
 def _private_figures(text: str, declared: Sequence[str] = ()) -> set[str]:
     """Extract canonical private numeric tokens, excluding bare years and trivial counts: the
-    standalone figures, and those read with the letters removed. The two readings split a comma
-    grouping differently, so neither replaces the other. ``declared`` names are left out of the
-    second reading only."""
+    standalone figures, those read with the letters removed, and thousands groupings read whole.
+    The readings split a grouping differently, so none replaces another. ``declared`` names are
+    left out of all but the first."""
     unnamed = _without_coded_names(_normalise_leak_text(text), declared)
-    joined = [tok for letters in _LETTERS for tok in _NUMBER.findall(letters.sub(" ", unnamed))]
-    return _standalone_figures(text) | _canonical_figures(joined)
+    other = [tok for letters in _LETTERS for tok in _NUMBER.findall(letters.sub(" ", unnamed))]
+    grouped = _grouped_numbers(unnamed, _standalone_figures(" ".join(declared)))
+    return _standalone_figures(text) | _canonical_figures([*other, *grouped])
 
 
 def _query_variants(text: str) -> tuple[str, ...]:
