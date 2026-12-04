@@ -55,6 +55,10 @@ MARKET_COLUMNS = (
     "Margin",
     "Maturity",
 )
+# One header, written either way, for all three readers of a desk RV book (Coverage, the Credit
+# Snapshot, this inspection; owner decision D207): a tab holding both repeats it. `rv_book` takes
+# its alias from here, the lowest layer all three can import (`.importlinter`).
+BLOOMBERG_HEADERS = ("Bloomberg ID", "Bloomberg")
 DATE_COLUMN_NAMES = frozenset(
     {"as of", "as of date", "date", "observation date", "market date", "pricing date"}
 )
@@ -445,7 +449,9 @@ def market_index(head: Sequence[pe.Cell]) -> dict[str, int] | None:
     heads = [_fold(cell.text) for cell in head]
     index: dict[str, int] = {}
     for column in MARKET_COLUMNS:
-        hits = [i for i, name in enumerate(heads) if name == _fold(column)]
+        forms = BLOOMBERG_HEADERS if column in BLOOMBERG_HEADERS else (column,)
+        folded = {_fold(form) for form in forms}
+        hits = [i for i, name in enumerate(heads) if name in folded]
         if len(hits) > 1:
             return None
         if hits:

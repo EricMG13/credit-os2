@@ -2647,7 +2647,8 @@ def _market_sheets(
     folder: Path, sources: Mapping[str, object] | str
 ) -> tuple[MarketSheet, ...] | MarketGap:
     """Every pinned source (the context aside) that is an RV worksheet: a CSV or a workbook sheet
-    whose first non-empty row has `FIGI`, `Bloomberg ID` and `Company` or `Borrower Name` headers.
+    whose first non-empty row has `FIGI`, `Bloomberg ID` (or `Bloomberg`) and `Company` or
+    `Borrower Name` headers.
     A source that cannot be read as a sheet is skipped with a logged reason (the documented
     fail-open: a PDF or a text file is a source too); a pin that did not verify gives no sheet."""
     if isinstance(sources, str):
