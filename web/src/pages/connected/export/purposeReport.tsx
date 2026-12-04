@@ -1626,9 +1626,10 @@ function writtenPortfolio(
   const treatment = decisionTreatment(view, run, "CP-6", "committee", safe);
   const position = selectedOutput(view, "CP-3");
   if (treatment?.status !== "withheld" || !position || !run.asOf) return null;
-  // The position module's passage is not printed (D166); the run still has to hold a readable one.
-  const findings = sectionPassages(position, PORTFOLIO_HEADINGS, safe);
-  if (!findings.length || !recordsHoldings(position, run.asOf)) return null;
+  // The position module's passage is never printed here (D166), so the print check does not decide
+  // whether there is a report; the module still has to have written one.
+  const written = writtenPassages(position, PORTFOLIO_HEADINGS);
+  if (!written.length || !recordsHoldings(position, run.asOf)) return null;
   const title = "Portfolio decision and sizing";
   const label = "Portfolio action and size withheld";
   const { reason } = treatment;
