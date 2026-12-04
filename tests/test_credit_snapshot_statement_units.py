@@ -191,3 +191,68 @@ def test_a_set_apart_row_never_mixes_two_lines_in_different_units(tmp_path):
         **row_of("Accounts payable (7)", 191, BILLIONS, FY2024="7"),
         **row_of("Accounts payable (323) (2)", 191, BILLIONS, FY2023="323"),
     }
+
+
+DEBT_NOTE = (
+    "All money columns below are in the instrument's own currency unless the Reporting Currency "
+    "Amount column says otherwise."
+)
+DEBT_COLUMNS = ("Principal", "Drawn")
+DEBT_VIEWS = (("Snapshot", "Capital structure"), ("Model", "Debt instruments"))
+
+
+def debt_headings(tmp_path, note):
+    """The headings drawn over Term Loan B's Principal and Drawn figures (CP-1.md line 50, both
+    600.0), per view, with the T4.18 prose line (line 46) replaced by `note`."""
+
+    def edit(text):
+        assert text.split("\n")[45] == DEBT_NOTE
+        return text.replace(DEBT_NOTE, note)
+
+    book, rows = saved(tmp_path, "full", edit)
+    found = {}
+    for sheet, block in DEBT_VIEWS:
+        for column in DEBT_COLUMNS:
+            figure = book[sheet][source(rows, sheet, block, "Term Loan B", column)["Cell"]]
+            assert float(drawn(book, rows, sheet, block, "Term Loan B", column)) == 600.0
+            (heading,) = [
+                r
+                for r in rows
+                if (r["Sheet"], r["Block"], r["Column"]) == (sheet, block, column)
+                and r["Row"].startswith("(header")
+            ]
+            cell = book[sheet][heading["Cell"]]
+            assert cell.column == figure.column and cell.row < figure.row
+            found[sheet, column] = cell.value
+    return found
+
+
+@pytest.mark.parametrize(
+    ("note", "unit"),
+    [
+        ("All money columns below are GBP thousands.", "GBP thousands"),
+        ("All money columns below are USD millions at the annual end.", "USD millions"),
+        ("All money columns below are EUR bn.", "EUR bn"),
+    ],
+)
+def test_debt_principal_and_drawn_are_headed_with_the_unit_the_debt_table_writes(
+    tmp_path, note, unit
+):
+    assert debt_headings(tmp_path, note) == {
+        (sheet, column): f"{column} ({unit})" for sheet, _ in DEBT_VIEWS for column in DEBT_COLUMNS
+    }
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        DEBT_NOTE,  # currency only, no scale
+        "All money columns below are GBP.",
+        "All money columns below are GBP thousands. Drawn is an exception and uses millions.",
+        "",
+    ],
+)
+def test_debt_principal_and_drawn_get_no_unit_where_the_table_writes_no_scale(tmp_path, note):
+    assert debt_headings(tmp_path, note) == {
+        (sheet, column): column for sheet, _ in DEBT_VIEWS for column in DEBT_COLUMNS
+    }

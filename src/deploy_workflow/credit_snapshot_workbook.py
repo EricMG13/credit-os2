@@ -634,7 +634,11 @@ def _part_header(page: _Page, frame: _Frame, part: _Part, spans: list[int]) -> N
         col, offset = col + spans[0], 1
     for i, span in zip(part.indexes, spans[offset:], strict=True):
         column = part.table.columns[i]
-        caption = "Liquidity (cash)" if (block, column) == (fx.KEY_FIGURES, "Liquidity") else column
+        caption = (
+            "Liquidity (cash)"
+            if (block, column) == (fx.KEY_FIGURES, "Liquidity")
+            else page.book.debt_captions.get((block, column), column)
+        )
         page.put(frame.top, col, span, _Put(block, name, column, LABEL, caption, "header"))
         col += span
 
@@ -852,6 +856,26 @@ def _measure_captions(snapshot: snap.Snapshot) -> dict[str, str]:
         c.row: f"{c.row} ({units[c.section, c.line]})"
         for c in cells.get(fx.MEASURES, ())
         if (c.section, c.line) in units
+    }
+
+
+def _debt_captions(snapshot: snap.Snapshot) -> dict[tuple[str, str], str]:
+    """The Principal and Drawn headings that carry the unit T4.18 writes, `<column> (<unit>)`, by
+    (block, column). Capital structure takes it only from the handoff the run pinned."""
+    raw = snapshot.model_handoffs.get("CP-1")
+    if raw is None:
+        return {}
+    doc = snap._doc("CP-1", raw)
+    unit = fx.principal_unit(doc)
+    if unit is None:
+        return {}
+    blocks = [DEBT_FACILITIES]
+    if doc.sha256 == snapshot.handoff_sha256.get("CP-1"):
+        blocks.append(fx.CAPITAL)
+    return {
+        (block, column): f"{column} ({unit})"
+        for block in blocks
+        for column in ("Principal", "Drawn")
     }
 
 
@@ -3035,6 +3059,7 @@ class _Book:
     def __init__(self, snapshot: snap.Snapshot) -> None:
         self.snapshot = snapshot
         self.measure_captions = _measure_captions(snapshot)
+        self.debt_captions = _debt_captions(snapshot)
         self.sources: list[tuple[str, str, _Put]] = []
         self.bases: list[snap.SnapshotCell] = []
         self.writtens: list[snap.SnapshotCell] = []

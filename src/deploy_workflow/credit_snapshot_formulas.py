@@ -431,6 +431,39 @@ def _label(sheet: str, block: str, row: str, column: str, text: str) -> snap.Sna
 # --- The builder -------------------------------------------------------------------------------
 
 
+def principal_unit(doc: snap._Doc) -> str | None:
+    """T4.18 principal is as printed: only its own explicit money declaration sets its scale. The
+    declared unit as written; None when the register or its declaration states none."""
+    try:
+        table = doc.register("T4.18")
+        section = doc.prose(table.section)
+    except (snap._Absent, ValueError):
+        return None
+    if len(section) > 1000:
+        return None
+    # The validated table has a header and separator immediately before its first data row.
+    start, end = table.rows[0].line - 2, table.rows[-1].line
+    notes = []
+    for number, text in without_lead_lines(section):
+        line = text.strip()
+        if not line or start <= number <= end:
+            continue
+        if line.startswith("Basis:") and all(
+            _DEBT_UNIT_SOURCE.fullmatch(ref.strip())
+            for ref in line.removeprefix("Basis:").split(";")
+        ):
+            continue
+        notes.append((number, line))
+    if len(notes) != 1 or notes[0][0] >= start:
+        return None
+    sentence, _, rest = notes[0][1].partition(".")
+    # The retained reconciliation describes carrying-value allocation without changing units.
+    if rest.strip() not in {"", _DEBT_RECONCILIATION_NOTE}:
+        return None
+    match = re.fullmatch(r"All money columns below are (.+?)(?: at the annual end)?", sentence)
+    return match[1] if match and snap._money_unit_parts(match[1]) else None
+
+
 @dataclass
 class _Builder:
     snapshot: snap.Snapshot
@@ -1088,38 +1121,9 @@ class _Builder:
         return found
 
     def _principal_basis(self) -> tuple[str, str] | None:
-        """T4.18 principal is as printed: only its own explicit money declaration sets its scale."""
         doc = self._pinned_cp1()
-        if doc is None:
-            return None
-        try:
-            table = doc.register("T4.18")
-            section = doc.prose(table.section)
-        except ValueError:
-            return None
-        if len(section) > 1000:
-            return None
-        # The validated table has a header and separator immediately before its first data row.
-        start, end = table.rows[0].line - 2, table.rows[-1].line
-        notes = []
-        for number, text in without_lead_lines(section):
-            line = text.strip()
-            if not line or start <= number <= end:
-                continue
-            if line.startswith("Basis:") and all(
-                _DEBT_UNIT_SOURCE.fullmatch(ref.strip())
-                for ref in line.removeprefix("Basis:").split(";")
-            ):
-                continue
-            notes.append((number, line))
-        if len(notes) != 1 or notes[0][0] >= start:
-            return None
-        sentence, _, rest = notes[0][1].partition(".")
-        # The retained reconciliation describes carrying-value allocation without changing units.
-        if rest.strip() not in {"", _DEBT_RECONCILIATION_NOTE}:
-            return None
-        match = re.fullmatch(r"All money columns below are (.+?)(?: at the annual end)?", sentence)
-        return snap._money_unit_parts(match[1]) if match else None
+        unit = None if doc is None else principal_unit(doc)
+        return None if unit is None else snap._money_unit_parts(unit)
 
     def _pinned_cp1(self) -> snap._Doc | None:
         raw = self.snapshot.model_handoffs.get("CP-1")
