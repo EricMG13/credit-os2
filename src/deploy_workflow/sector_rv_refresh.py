@@ -318,10 +318,12 @@ class WorkPcCommandRefresher:
                 adapter_name=self.adapter_name,
             )
         except (OSError, UnicodeDecodeError) as error:
+            _LOG.warning("Work PC Bloomberg refresh failed to start: %s", error)
             return RefresherReply(
                 ok=False,
                 reset_confirmed=False,
-                reason=sanitize_text(f"Work PC Bloomberg refresh failed to start: {error}"),
+                # The kind only: `sanitize_text` leaves part of a path that holds a space.
+                reason=f"Work PC Bloomberg refresh failed to start: {type(error).__name__}",
                 adapter_name=self.adapter_name,
             )
         return _parse_command_output(done, self.adapter_name)
@@ -635,7 +637,8 @@ def _read_regular_output(output_path: Path) -> tuple[bytes | None, str]:
                 return None, f"refreshed workbook exceeds {MAX_BYTES // (1024 * 1024)} MB limit"
             raw = stream.read(MAX_BYTES + 1)
     except OSError as error:
-        return None, sanitize_text(f"refreshed workbook could not be read safely: {error}")
+        _LOG.warning("refreshed workbook %s could not be read: %s", output_path, error)
+        return None, f"refreshed workbook could not be read safely: {type(error).__name__}"
     if len(raw) > MAX_BYTES:
         return None, f"refreshed workbook exceeds {MAX_BYTES // (1024 * 1024)} MB limit"
     return raw, ""
@@ -1038,7 +1041,9 @@ def load_receipt_document(path: Path) -> tuple[str, bool, tuple[RefreshReceipt, 
     try:
         payload = json.loads(path.read_bytes().decode("utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise ValueError(f"cannot read {RECEIPT_FILENAME}: {error}") from error
+        # Published as a gap's reason: an OSError's own text holds the server's path.
+        why = type(error).__name__ if isinstance(error, OSError) else error
+        raise ValueError(f"cannot read {RECEIPT_FILENAME}: {why}") from error
     if not isinstance(payload, dict) or payload.get("schema_version") != SCHEMA_VERSION:
         raise ValueError(f"invalid {RECEIPT_FILENAME} schema_version")
     case_kind = payload.get("case_kind", "")
