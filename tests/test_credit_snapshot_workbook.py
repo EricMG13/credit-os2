@@ -1328,6 +1328,24 @@ def test_figures_the_rule_refuses_stay_text(book, row, column, text):
     assert cell.value == text and cell.data_type == "s"
 
 
+def grouped(number_format: str) -> str:
+    """RD48a: the rule's format with thousands grouping added to each section."""
+    return ";".join(part.replace("0", "#,##0", 1) for part in number_format.split(";"))
+
+
+GROUPED_COLUMNS = {
+    ("Capital structure", "Outstanding"),
+    ("Capital structure", "Principal"),
+    ("EBITDA bridge", "Amount"),
+}
+
+
+def test_grouped_adds_thousands_to_each_section():
+    assert grouped("0.0") == "#,##0.0"
+    assert grouped("0.0;(0.0)") == "#,##0.0;(#,##0.0)"
+    assert grouped("0.00") == "#,##0.00"
+
+
 def test_every_number_has_the_format_the_number_rule_chose_and_never_general(book):
     seen = 0
     for row in sources(book):
@@ -1351,6 +1369,8 @@ def test_every_number_has_the_format_the_number_rule_chose_and_never_general(boo
             # Styling table (2026-12-03): negatives in brackets by number format; the bridge's
             # `Other adjustments` -2.0 is one (test_credit_snapshot_layout.py)
             expected = f"{expected};({expected})"
+        if row["Sheet"] == "Snapshot" and (row["Block"], row["Column"]) in GROUPED_COLUMNS:
+            expected = grouped(expected)  # RD48a, RD46: a column look, the rule unchanged
         if row["Sheet"] == "Model" and row["Block"] in BRACKETED_MODEL_BLOCKS:
             # the template sections and As reported bracket their negatives (plan row C4, RC7); a
             # ratio or a day count has its own format, so only the figure and a set format are keyed
