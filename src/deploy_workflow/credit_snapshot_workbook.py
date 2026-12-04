@@ -46,6 +46,7 @@ from typing import Any
 from deploy_vii.period_order import PeriodClass, parse_period
 from deploy_workflow import credit_snapshot as snap
 from deploy_workflow import credit_snapshot_formulas as fx
+from deploy_workflow import drawn_names as dn
 from deploy_workflow.cp2_scorecard import level_text
 from deploy_workflow.credit_os import cashflow as _cashflow
 from deploy_workflow.credit_os_catalogue import period_order
@@ -95,6 +96,7 @@ SOURCE_FINANCIALS, BRIDGE = "Source financials", "EBITDA bridge"
 ADJUSTMENTS = "EBITDA adjustments"
 DEBT_FACILITIES, ASSUMPTIONS = "Debt instruments", "Assumptions"
 HEADER_BLOCK, NEW_ISSUE, INSTRUMENTS = "Header", "New issue", "Instruments"
+AS_WRITTEN_COLUMNS = (*snap.IDENTIFIERS, "Facility id")  # never redrawn
 CONFIRMATION, REFERENCE_UNIT, RUBRIC = "Confirmation", "Reference unit", "Risk rubric"
 INSTRUMENT_INPUTS = (
     *("Type", "Rating bucket", "Level (bp)", "Price", "FIGI", "Bloomberg ID", "Facility rating"),
@@ -331,13 +333,16 @@ class _Page:
         self.headers: Counter[str] = Counter()
 
     def put(self, row: int, col: int, span: int, spec: _Put) -> str:
-        """Write `spec` at (row, col), merged over `span` grid columns; return its address."""
+        """Write `spec` at (row, col), merged over `span` grid columns; return its address. A
+        name is drawn without its closing code (D216); Sources lists `spec` as written."""
         item = spec.item
         if spec.kind == RULE:
             figure = snap.figure(spec.text)  # a constant is a number where it is one
         else:
             figure = item.figure if item is not None else None
         value = _cell_value(spec, figure)
+        if isinstance(value, str):
+            value = self.book.drawn(spec, value)
         first = self.ws.cell(row=row, column=col)
         self._paint(row, col, span, spec, isinstance(value, int | float))
         first.value = value
@@ -2924,6 +2929,21 @@ def _bands(
 # --- The book -------------------------------------------------------------------------------------
 
 
+def _drawn_names(snapshot: snap.Snapshot, blocks: Iterable[snap.Block]) -> dn.Names:
+    """Each handoff numbers its own names, as its page does. A name no handoff's table writes (a
+    deal term entered at run start, a forecast facility) is numbered over all of them and then the
+    workbook's own rows, so it never takes a handoff name's drawn form."""
+    shown = [
+        text
+        for block in blocks
+        for cell in block.cells
+        for text in (cell.row, cell.written or cell.text)
+    ]
+    handoffs = snapshot.handoff_names
+    every = [text for texts in handoffs.values() for text in texts]
+    return dn.Names({**handoffs, "workbook": (*every, *shown)})
+
+
 class _Book:
     def __init__(self, snapshot: snap.Snapshot) -> None:
         self.snapshot = snapshot
@@ -2934,6 +2954,19 @@ class _Book:
         self.plan = fx.Plan({}, (), (), ())
         self.formula_text: dict[tuple[str, str], str] = {}
         self.places: dict[tuple[str, str, str, str], str] = {}  # cells with no Sources row
+        self.names = dn.Names({})
+
+    def drawn(self, spec: _Put, text: str) -> str:
+        """`text` of `spec` as its sheet draws it. Identifier cells, the market sheet's own rows
+        and prose paragraphs are drawn as written."""
+        item = spec.item
+        if spec.column in AS_WRITTEN_COLUMNS or spec.block in snap._PROSE_BLOCKS:
+            return text
+        if item is None:
+            return self.names.label(text)
+        if item.module == snap.RV_MODULE:
+            return text
+        return self.names.draw(text, item.module, item.written)
 
     def add_source(self, sheet: str, cell: str, spec: _Put) -> None:
         self.sources.append((sheet, cell, spec))
@@ -2946,6 +2979,7 @@ class _Book:
 
     def build(self) -> bytes:
         self.plan = fx.extend(self.snapshot, _blocks(self.snapshot))
+        self.names = _drawn_names(self.snapshot, self.plan.found.values())
         self._link_financials_to_model()
         axis = _model_periods(self.plan.found)
         first = True

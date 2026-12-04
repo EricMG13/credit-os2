@@ -1,0 +1,100 @@
+"""Market identifiers in drawn names (owner, D216): a Bloomberg code closing a security or
+instrument name leaves the deliverables. The pages draw the same rule
+(`web/src/pages/connected/drawnNames.ts`).
+
+Only the drawing changes. Keys, joins, calculations, identifier cells, retained handoffs, Sources
+and trace text keep the written name.
+
+Drawn forms are decided once over a source (a handoff), as the pages decide them: each name and
+code has one form, however it is spelled (`X / BL1`, `X / BL1 Corp`, `X, BL1`), numbered in the
+order first written (`· 2`, `· 3`) past any text the source writes and any form another pair has.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping, Sequence
+
+from deploy_workflow.credit_os.source import source_table_cells, table_row
+
+# A code after "/" or "," (`StandardAero B1 / BL4793859`, `... / I38940US Index`,
+# `Tranche J, BL466719 Corp`), or after "sheet" (`provisional sheet BL466719 Corp`); closing bold
+# marks are kept.
+_CLOSING = (
+    re.compile(r"(.*?\S)(?: / |, )(BL[0-9]+(?: Corp)?|I[0-9]+US(?: Index)?)(\*\*)?"),
+    re.compile(r"(.*\bsheet) (BL[0-9]+ Corp)(\*\*)?"),
+)
+# A code standing in a name: what is left of such a name is no name without it.
+_HOLDS_CODE = re.compile(r"\b(?:BL[0-9]{4,}|I[0-9]{4,}US)\b", re.ASCII)
+# A row label made from a name: the name, then a repeat number, an id or a rate's caption.
+_LABEL = re.compile(r"(.*?)((?: \([^()]*\)| reference rate| interest rate)*)", re.DOTALL)
+
+
+def _closing(text: str) -> tuple[str, str, str] | None:
+    """(the name without its closing code, the code, closing bold marks), or None for any other
+    text. A name that is only a code, opens with one or lists them stays as written."""
+    for pattern in _CLOSING:
+        found = pattern.fullmatch(text)
+        if found and not _HOLDS_CODE.search(found[1]):
+            code = found[2].removesuffix(" Corp").removesuffix(" Index")
+            return found[1], code, found[3] or ""
+    return None
+
+
+def _bare(text: str) -> str:
+    return text.replace("**", "")
+
+
+def _places(texts: Iterable[str]) -> dict[tuple[str, str], str]:
+    """Each (name, code) `texts` writes -> what its drawn name takes after it ("" or ` · 2`)."""
+    written = [_bare(text) for text in texts]
+    taken = {text for text in written if _closing(text) is None}
+    places: dict[tuple[str, str], str] = {}
+    for text in written:
+        found = _closing(text)
+        if found is None or found[:2] in places:
+            continue
+        drawn, place = found[0], 1
+        while drawn in taken:
+            place += 1
+            drawn = f"{found[0]} · {place}"
+        taken.add(drawn)
+        places[found[:2]] = drawn[len(found[0]) :]
+    return places
+
+
+def table_texts(lines: Sequence[str]) -> tuple[str, ...]:
+    """Every cell of every pipe-table row of a handoff's lines, in the order written."""
+    return tuple(
+        cell.replace(r"\|", "|")
+        for line in lines
+        if (row := table_row(line)) is not None
+        for cell in source_table_cells(row)
+    )
+
+
+class Names:
+    """The drawn names of some sources: each source's texts in the order it writes them. A name is
+    numbered by the source asked for, else by the first source that writes it."""
+
+    def __init__(self, sources: Mapping[str, Sequence[str]]) -> None:
+        self._places = {source: _places(texts) for source, texts in sources.items()}
+
+    def draw(self, text: str, source: str | None = None, written: str | None = None) -> str:
+        """`text` as drawn; any text with no closing code is returned as it is. `written` is the
+        handoff's own text when `text` already differs from it."""
+        found = _closing(text)
+        if found is None:
+            return text
+        own = _closing(_bare(written or text))
+        key = own[:2] if own else None
+        ordered = (self._places.get(source or "", {}), *self._places.values())
+        place = next((places[key] for places in ordered if key in places), "")
+        return f"{found[0]}{place}{found[2]}"
+
+    def label(self, label: str) -> str:
+        """A row label as drawn: the name in it drawn, what follows the name kept."""
+        found = _LABEL.fullmatch(label)
+        if found is None:
+            return label
+        return self.draw(found[1]) + found[2]

@@ -52,6 +52,7 @@ from deploy_vii.report_view import (
     build_index,
     pathways,
 )
+from deploy_workflow.drawn_names import Names, table_texts
 from deploy_workflow.handoff_delivery import (
     CODE_OR_COMMENT,
     FENCE,
@@ -464,10 +465,19 @@ def _portfolio_call(
     )
 
 
+def _handoff_names(module_id: str, raw: bytes | None) -> Names:
+    """The names a module's handoff writes in its tables; none for a module without one."""
+    if raw is None:
+        return Names({})
+    lines = hide_comments(physical_lines(raw.decode()), module_id, strip_inline=False)
+    return Names({module_id: table_texts(hide_fenced(lines))})
+
+
 def _yield_observations(
-    module: ModuleView, table: ReportTable, as_of: date
+    module: ModuleView, table: ReportTable, as_of: date, names: Names
 ) -> tuple[ModuleView, tuple[str, ...], tuple[_ChartPoint, ...]]:
-    """Type explicit yield cells for the existing figure; retain the literal table unchanged."""
+    """Type explicit yield cells for the existing figure; retain the literal table unchanged. The
+    figure and its table draw each instrument without a closing code (D216); facts keep it."""
     if (
         module.module_id not in {"CP-3", "CP-3D"}
         or table.row_header != "Instrument"
@@ -533,7 +543,7 @@ def _yield_observations(
                 value_class="source",
             )
         )
-        category = f"{maturity.text} · {row.label}"
+        category = f"{maturity.text} · {names.draw(row.label)}"
         rows.append(
             TableRow(row_id=f"r{index}", label=f"{category} · {basis.text}", fact_ids=(fact_id,))
         )
@@ -737,9 +747,15 @@ def _handoff_money(raw: bytes | None) -> str | None:
 
 
 def _numeric_observations(
-    module: ModuleView, table: ReportTable, route: MarkdownRoute, money: str | None = None
+    module: ModuleView,
+    table: ReportTable,
+    route: MarkdownRoute,
+    money: str | None = None,
+    names: Names | None = None,
 ) -> tuple[ModuleView, tuple[str, ...], tuple[_ChartPoint, ...], str]:
-    """Copy explicitly selected cells into the existing charts without calculating finance."""
+    """Copy explicitly selected cells into the existing charts without calculating finance. With
+    `names`, series and categories are drawn without a closing code (D216); selectors, facts and
+    ordering use the written text."""
     columns = [column.label for column in table.columns]
     labels = [row.label for row in table.rows]
     if (
@@ -760,6 +776,7 @@ def _numeric_observations(
     values: list[Fact] = []
     rows: list[TableRow] = []
     points: list[_ChartPoint] = []
+    draw = (names or Names({})).draw
     for row in selected:
         for column in route.value_columns:
             source = facts[row.fact_ids[columns.index(column)]]
@@ -831,14 +848,16 @@ def _numeric_observations(
                     denominator=source.denominator,
                 )
             )
-            rows.append(
-                TableRow(row_id=f"r{len(rows)}", label=f"{series} · {category}", fact_ids=(fid,))
-            )
+            label = f"{draw(series)} · {draw(category)}"
+            rows.append(TableRow(row_id=f"r{len(rows)}", label=label, fact_ids=(fid,)))
             points.append(_ChartPoint(series=series, category=category, fact_id=fid))
     if not points:
         raise ValueError("markdown_chart: no selected observations")
-    all_series = tuple(dict.fromkeys(p.series for p in points))
-    chronological = _chronological(tuple(points))
+    chronological = tuple(
+        replace(p, series=draw(p.series), category=draw(p.category))
+        for p in _chronological(tuple(points))
+    )
+    all_series = tuple(dict.fromkeys(draw(p.series) for p in points))
     if module.module_id == "CP-MODEL":
         return module, all_series, chronological, label_unit
     typed = ReportTable(
@@ -1144,7 +1163,10 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
             money = (
                 _handoff_money(files.get(module.module_id + ".md")) if _is_money(route) else None
             )
-            updated, series, points, label_unit = _numeric_observations(module, table, route, money)
+            names = _handoff_names(module.module_id, files.get(module.module_id + ".md"))
+            updated, series, points, label_unit = _numeric_observations(
+                module, table, route, money, names
+            )
             if module.module_id != "CP-MODEL":
                 module_views[module_views.index(module)] = updated
                 typed = updated.tables[-1]
@@ -1171,7 +1193,8 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
         if route.block_id == "yield-against-maturity":
             if route.kind != "table" or route.block_id in yield_charts:
                 raise ValueError("markdown_yield: exactly one complete source table required")
-            updated, series, points = _yield_observations(module, table, request.run.as_of)
+            names = _handoff_names(module.module_id, files.get(module.module_id + ".md"))
+            updated, series, points = _yield_observations(module, table, request.run.as_of, names)
             module_views[module_views.index(module)] = updated
             typed = updated.tables[-1]
             source_of[(module.module_id, typed.table_id)] = table.table_id

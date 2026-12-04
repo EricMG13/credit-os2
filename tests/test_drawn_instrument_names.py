@@ -1,0 +1,275 @@
+"""D216 (owner): a closing Bloomberg code leaves every drawn name in the Python deliverables;
+Sources, identifier cells, keys and calculations keep the written text.
+
+SYNTHETIC: every name and code here is invented on the key's "Northbridge" run
+(`credit_snapshot_case.py`, read and never edited). Expected values are written from the rule, not
+from the code under test: only a code closing a name after " / " or ", " (or "BL… Corp" after
+"sheet") goes; within one handoff each name and code has one drawn form, whatever its spelling,
+which no other pair and no written text shares (" · 2", " · 3"), in the order first written.
+"""
+
+from __future__ import annotations
+
+import io
+import re
+from dataclasses import replace
+from datetime import date
+
+import credit_snapshot_case as cs
+import pytest
+from openpyxl import load_workbook
+
+from deploy_vii.context import load_context
+from deploy_workflow import credit_snapshot as snap
+from deploy_workflow import credit_snapshot_workbook as writer
+from deploy_workflow.markdown_delivery import _numeric_observations, _yield_observations
+
+CODE = re.compile(r"BL[0-9]{4,}|I[0-9]{4,}US")
+
+
+@pytest.mark.parametrize(
+    ("written", "drawn"),
+    [
+        ("Synthetic peer B1 / BL4793859", "Synthetic peer B1"),
+        ("Synthetic loan index / I38940US", "Synthetic loan index"),
+        ("Synthetic loan index / I38940US Index", "Synthetic loan index"),
+        ("Synthetic peer K / BL522943 Corp", "Synthetic peer K"),
+        ("Synthetic label; Tranche J, BL466719 Corp", "Synthetic label; Tranche J"),
+        ("Tranche J; provisional sheet BL466719 Corp", "Tranche J; provisional sheet"),
+        ("**Synthetic peer B1 / BL4793859**", "**Synthetic peer B1**"),
+        ("1L TL B 2031 SOFR+250 / BL4793859", "1L TL B 2031 SOFR+250"),
+        ("Synthetic Class I / II notes", "Synthetic Class I / II notes"),
+        ("Synthetic BL2 holdings", "Synthetic BL2 holdings"),
+        ("1,871", "1,871"),
+        ("BL466719 Corp", "BL466719 Corp"),
+        ("BL466719 Corp / J", "BL466719 Corp / J"),
+        ("BL466719 Corp, BL522943 Corp", "BL466719 Corp, BL522943 Corp"),
+    ],
+)
+def test_only_a_closing_code_leaves_a_name(written, drawn):
+    from deploy_workflow.drawn_names import Names
+
+    assert Names({"CP-1": (written,)}).draw(written, "CP-1") == drawn
+
+
+def test_spellings_of_one_name_and_code_draw_alike():
+    from deploy_workflow.drawn_names import Names
+
+    written = (
+        "Peer A / BL1111111",
+        "Peer A / BL2222222",
+        "Peer A / BL1111111 Corp",
+        "Peer A, BL1111111",
+        "**Peer A / BL2222222 Corp**",
+        "Loan index / I38940US",
+        "Loan index / I38940US Index",
+    )
+    names = Names({"CP-3": written})
+    assert [names.draw(text, "CP-3") for text in written] == [
+        "Peer A",
+        "Peer A · 2",
+        "Peer A",
+        "Peer A",
+        "**Peer A · 2**",
+        "Loan index",
+        "Loan index",
+    ]
+
+
+def test_a_coded_name_never_draws_as_a_text_the_handoff_writes_or_draws_elsewhere():
+    from deploy_workflow.drawn_names import Names
+
+    written = (
+        *("Peer A / BL1111111", "Peer A · 2"),
+        *("Peer A / BL2222222", "Peer A"),
+        *("Peer A · 2 / BL3333333", "–"),
+    )
+    names = Names({"CP-3": written})
+    assert [names.draw(text, "CP-3") for text in written] == [
+        *("Peer A · 3", "Peer A · 2"),
+        *("Peer A · 4", "Peer A"),
+        *("Peer A · 2 · 2", "–"),
+    ]
+
+
+def test_one_handoff_gives_each_name_one_drawn_form_and_never_a_shared_one():
+    from deploy_workflow.drawn_names import Names
+
+    written = (
+        "Peer A / BL1111111",
+        "Peer A / BL2222222",
+        "Peer A / BL1111111",  # the same written name: the same drawn form
+        "Peer B / BL3333333",
+        "Peer B",  # written without a code anywhere in the handoff: it keeps the bare name
+        "Peer C · 2",
+        "Peer C / BL4444444",
+        "Peer C / BL5555555",
+    )
+    names = Names({"CP-3": written})
+    assert [names.draw(text, "CP-3") for text in written] == [
+        "Peer A",
+        "Peer A · 2",
+        "Peer A",
+        "Peer B · 2",
+        "Peer B",
+        "Peer C · 2",
+        "Peer C",
+        "Peer C · 3",
+    ]
+
+
+RENAMED = {
+    "| Term Loan B | Term loan |": "| Term Loan B / BL1111111 | Term loan |",
+    "| Revolving Credit Facility |": "| Revolving Credit Facility, BL2222222 Corp |",
+    "| 4.50% Senior Notes 2030 |": "| Term Loan B / BL3333333 |",
+    "| 6.25% Senior Notes 2032 |": "| 6.25% Senior Notes 2032 / I38940US Index |",
+    "| Receivables facility |": "| BL466719 Corp |",
+}
+DRAWN = (
+    "Term Loan B",
+    "Revolving Credit Facility",
+    "Term Loan B · 2",
+    "6.25% Senior Notes 2032",
+    "BL466719 Corp",  # a name that is only a code stays as written
+)
+WRITTEN = (
+    "Term Loan B / BL1111111",
+    "Revolving Credit Facility, BL2222222 Corp",
+    "Term Loan B / BL3333333",
+    "6.25% Senior Notes 2032 / I38940US Index",
+)
+DEAL_TERM = "Senior Notes 2032, BL7777777"
+IDENTIFIER = "Synthetic identifier / BL5555555 Corp"
+
+
+@pytest.fixture(scope="module")
+def built(tmp_path_factory):
+    """The key's every-module run with coded T4.18 names, a coded deal-term instrument and a
+    Bloomberg ID cell that itself closes with a code."""
+    root = tmp_path_factory.mktemp("drawn")
+    text = cs.CASES["full"].handoffs["CP-1"].read_text(encoding="utf-8")
+    for old, new in RENAMED.items():
+        assert text.count(old) == 1
+        text = text.replace(old, new)
+    (root / "CP-1.md").write_text(text, encoding="utf-8")
+    case = cs.CASES["full"]
+    case = replace(case, handoffs={**case.handoffs, "CP-1": root / "CP-1.md"})
+    made = cs.build_case(root / "run", case)
+    run = snap.load_run(made.folder, made.stores.both())
+    context = cs.context_bytes().replace(b'"Senior Notes 2032"', f'"{DEAL_TERM}"'.encode())
+    market = tuple(
+        replace(
+            sheet,
+            rows=tuple(
+                replace(row, cells={**row.cells, "Bloomberg ID": IDENTIFIER}) for row in sheet.rows
+            ),
+        )
+        for sheet in run.market
+    )
+    snapshot = snap.gather(replace(run, context=load_context(context), market=market))
+    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
+    return snapshot, book
+
+
+def strings(sheet):
+    return [c.value for row in sheet.iter_rows() for c in row if isinstance(c.value, str)]
+
+
+@pytest.mark.slow
+def test_no_reader_sheet_draws_a_closing_code(built):
+    _, book = built
+    for name in ("Snapshot", "Model", "Inputs", "Matrix"):
+        coded = {
+            text
+            for text in strings(book[name])
+            if CODE.search(text)
+            and text not in (IDENTIFIER, "BL466719 Corp")
+            # a row label made from the code-only name
+            and not text.startswith("BL466719 Corp")
+        }
+        assert coded == set(), name
+    for name in ("Snapshot", "Model", "Inputs", "Matrix"):
+        drawn = set(strings(book[name]))
+        assert set(DRAWN) <= drawn, (name, set(DRAWN) - drawn)
+    assert "Senior Notes 2032" in strings(book["Snapshot"])
+
+
+@pytest.mark.slow
+def test_sources_identifiers_and_the_gathered_cells_keep_the_written_text(built):
+    snapshot, book = built
+    sources = set(strings(book["Sources"]))
+    assert {*WRITTEN, DEAL_TERM} <= sources
+    assert not any("Term Loan B · 2" in text for text in sources)
+    gathered = {c.text for c in snapshot.cells()}
+    assert {*WRITTEN, DEAL_TERM} <= gathered
+    rows = list(book["Sources"].iter_rows(min_row=2, values_only=True))
+    identifiers = [r for r in rows if r[5] == "Bloomberg ID" and r[9] == IDENTIFIER]
+    assert identifiers
+    for sheet, address, *_ in identifiers:
+        assert book[sheet][address].value == IDENTIFIER
+
+
+def literal(table: str):
+    from deploy_workflow.markdown_delivery import literal_module
+
+    raw = (
+        "# CP-3\n\n## Request\nAsk.\n\n## Sources\nSrc.\n\n"
+        f"## Findings\n{table}\n\n## Calculations\nCalc.\n\n## Gaps\nNone.\n\n"
+        "## Next module\nCP-2\n"
+    ).encode()
+    view = literal_module("CP-3", raw)[0]
+    return view, next(t for t in view.tables if t.table_id.startswith("raw-")), raw
+
+
+def yields(*names):
+    lines = ["| Instrument | Maturity | Price basis | Yield, % |", "|---|---|---|---|"]
+    lines += [
+        f"| {name} | 2031-12-31 | {basis} | 5.91 |"
+        for name in names
+        for basis in ("Assume clean", "Assume dirty")
+    ]
+    return "\n".join(lines)
+
+
+def test_the_yield_chart_draws_names_without_codes_and_keeps_the_facts_written():
+    from deploy_workflow.drawn_names import Names, table_texts
+
+    view, table, raw = literal(yields("Peer loan / BL1111111", "Peer loan / BL2222222"))
+    names = Names({"CP-3": table_texts(raw.decode().split("\n"))})
+    updated, _, points = _yield_observations(view, table, date(2025, 3, 31), names)
+    assert sorted({p.category for p in points}) == [
+        "2031-12-31 · Peer loan",
+        "2031-12-31 · Peer loan · 2",
+    ]
+    typed = updated.tables[-1]
+    assert not any(CODE.search(row.label) for row in typed.rows)
+    labels = {f.label for f in updated.facts if f.table_id == typed.table_id}
+    assert labels == {"Peer loan / BL1111111", "Peer loan / BL2222222"}
+
+
+def test_a_strip_chart_keyed_by_instrument_draws_names_without_codes():
+    from deploy_workflow.drawn_names import Names, table_texts
+    from deploy_workflow.handoff_delivery import MarkdownRoute
+
+    view, table, raw = literal(
+        "| Instrument | DM |\n|---|---|\n| Peer loan / BL1111111 | 2 |\n"
+        "| Peer loan / BL2222222 | 3 |"
+    )
+    route = MarkdownRoute(
+        module_id="CP-3",
+        heading="Findings",
+        kind="chart",
+        block_id="b",
+        figure_id="S.1",
+        value_columns=("DM",),
+        row_labels=("Peer loan / BL1111111", "Peer loan / BL2222222"),
+        chart_unit="x",
+    )
+    names = Names({"CP-3": table_texts(raw.decode().split("\n"))})
+    updated, series, points, _ = _numeric_observations(view, table, route, names=names)
+    assert series == ("Peer loan", "Peer loan · 2")
+    assert [p.series for p in points] == ["Peer loan", "Peer loan · 2"]
+    assert [row.label for row in updated.tables[-1].rows] == [
+        "Peer loan · DM",
+        "Peer loan · 2 · DM",
+    ]
