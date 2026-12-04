@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import csv
 import io
+import itertools
 import json
 import logging
 import re
@@ -1450,3 +1451,125 @@ def test_rd39_header_and_level_text_stands_on_enough_standard_rows_to_hold_its_l
             if need > have + 0.01:
                 short.append((cell.coordinate, cell.value[:30], need, have))
     assert short == [], (headed.name, short)
+
+
+# --- Visual review 2 keys (rulings-D.md RD41 to RD46): red until the visual fix round 2 ----------
+
+GAP_LINE = "Not available for this run."
+
+
+def test_rd41_a_gap_line_is_a_wholly_absent_block_under_its_head_and_shareholders_is_a_row(vis):
+    """RD41 (M2): `Not available for this run.` appears only for a block with no figure or text
+    rows at all, with that block's head drawn in the cell directly above; a present block holds no
+    such line (Model rows under Structuring EBITDA; full row 79). A missing profile Shareholders
+    reads label `Shareholders` and value `–`, not a gap line."""
+    for name in ("Snapshot", "Model"):
+        ws = vis.book[name]
+        for row in ws.iter_rows():
+            for cell in row:
+                if cell.value != GAP_LINE:
+                    continue
+                found = [r for r in vis.pick(sheet=name) if r["Cell"] == cell.coordinate]
+                where = (vis.name, name, cell.coordinate, found[:1])
+                assert found, where
+                block = found[0]["Block"]
+                others = [
+                    r
+                    for r in vis.pick(sheet=name)
+                    if r["Block"] == block
+                    and r["Kind"] not in ("gap", "label", "context", "reason")
+                    and r["Row"] != "(title)"
+                ]
+                assert others == [], (where, others[:2])
+                above = vis.box(name, cell.coordinate)[0] - 1
+                heads = [
+                    r
+                    for r in vis.pick(sheet=name)
+                    if r["Row"] == "(title)" and vis.box(name, r["Cell"])[2] == above
+                ]
+                assert heads, (where, "no block head directly above")
+    sheet = vis.book["Snapshot"]
+    profile = vis.pick(block="Company profile")
+    labels = [r for r in profile if sheet[r["Cell"]].value == "Shareholders"]
+    assert labels, (vis.name, "Shareholders label")
+    row = sheet[labels[0]["Cell"]].row
+    shown = [c.value for c in sheet[row] if c.value is not None and c.value != "Shareholders"]
+    assert shown and GAP_LINE not in shown, (vis.name, shown)
+
+
+def test_rd44_the_scorecard_strip_spans_the_right_half_without_overlap_and_a_gap_level_is_a_dash(
+    full,
+):
+    """RD44 (M5), RD39, RD23: the 17 level cells run from the right half's first column to its
+    last; no two merge boxes overlap; each short label fits its cell by the key's wrap estimate and
+    stands on merged rows holding its lines; a level that is a gap is `–` in gap look with the
+    reason in its comment."""
+    sheet = full.book["Snapshot"]
+    widths = column_widths(sheet)
+    default = sheet.sheet_format.defaultRowHeight or 15
+    levels = []
+    for factor in SNAP["scorecard_factors"]:
+        found = full.pick(block="Scorecard", row=factor, column="Level") or [
+            r for r in full.pick(block="Scorecard", row=factor) if r["Kind"] in ("copied", "gap")
+        ]
+        levels.append(full.box("Snapshot", found[0]["Cell"]))
+    assert levels[0][1] == HALF + 1, levels[0]
+    assert max(b[3] for b in levels) == SNAP["grid"]["columns"], levels[-1]
+    for left, right in itertools.pairwise(levels):
+        assert left[3] < right[1], (left, right)
+    for box, short in zip(levels, SNAP["short_labels"], strict=True):
+        label = sheet.cell(row=box[2] + 1, column=box[1])
+        assert label.value == short
+        width = sum(widths[i] for i in range(box[1], box[3] + 1))
+        lines = wrapped_lines(short, width * writer.CHARS_PER_UNIT)
+        have = sum(sheet.row_dimensions[r].height or default for r in range(box[2] + 1, box[2] + 2))
+        assert lines == 1 or writer.LINE_POINTS * lines + 3 <= have, (short, lines, have)
+    for factor in SNAP["scorecard_factors"]:
+        for r in full.pick(block="Scorecard", row=factor, kind="gap"):
+            cell = sheet[r["Cell"]]
+            assert cell.value == "–" and cell.comment is not None and cell.comment.text.strip(), r
+            assert cell.font.color is not None and cell.font.color.rgb[-6:] == "52525B", r
+
+
+def test_rd45_snapshot_financials_and_balance_sheet_heads_carry_the_models_unit_text(vis):
+    """RD45 (M6), CS-R9: the Snapshot heads of Financials and Balance sheet and credit metrics each
+    hold the unit text the Model corner draws, exactly (full: `GBP millions`)."""
+    unit = vis.book["Model"]["A3"].value
+    assert isinstance(unit, str) and unit.strip(), vis.name
+    for block in ("Financials", "Balance sheet and credit metrics"):
+        titles = [
+            r
+            for r in vis.pick(block=block)
+            if r["Row"] == "(title)" and r["Column"] in (None, "Head", "(title)")
+        ] or [r for r in vis.pick(block=block) if r["Row"] == "(title)"]
+        if not titles:
+            continue
+        head = vis.book["Snapshot"][titles[0]["Cell"]].value
+        assert unit in head, (vis.name, block, head, unit)
+
+
+def test_rd46_spread_and_the_date_are_separate_aligned_columns(vis):
+    """RD46: in Capital structure, the Spread and the ISO date never share a cell, and each sits in
+    its own column: every instrument's Spread cell starts at one column and its date cell at
+    another, the two merge boxes disjoint."""
+    iso = re.compile(r"\d{4}-\d{2}-\d{2}")
+    spreads = {
+        vis.box("Snapshot", r["Cell"])[1:4:2]
+        for r in vis.pick(block="Capital structure", column="Spread (bps)")
+        if r["Row"] != "(header)"
+    }
+    dates = {
+        vis.box("Snapshot", r["Cell"])[1:4:2]
+        for r in vis.pick(block="Capital structure", column="Maturity")
+        if r["Row"] != "(header)"
+    }
+    assert len(spreads) <= 1 and len(dates) <= 1, (vis.name, spreads, dates)
+    for r in vis.pick(block="Capital structure", column="Spread (bps)"):
+        value = vis.book["Snapshot"][r["Cell"]].value
+        assert not (isinstance(value, str) and iso.search(value)), (vis.name, r["Cell"], value)
+    for r in vis.pick(block="Capital structure", column="Maturity"):
+        value = vis.book["Snapshot"][r["Cell"]].value
+        assert not (isinstance(value, (int, float)) and r["Row"] != "(header)"), (
+            vis.name,
+            r["Cell"],
+        )

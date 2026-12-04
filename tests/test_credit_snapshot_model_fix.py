@@ -495,18 +495,18 @@ def test_an_unperioded_instrument_table_keeps_its_principals_on_the_model():
     assert {111.0, 222.0} <= of_handoffs(CP_1=table).numbers()
 
 
-def test_absent_segment_and_adjustment_tables_keep_their_one_sentence_gap_lines(full):
-    """RC35 (M2), CS-R2, RD23, RD34c: `full` has no T4.10, T4.16 or T4.17 register; the Model draws
-    one gap line for each, `Not available for this run.`, and its reason (the register missing) is
-    a `Reason` row on Sources."""
+def test_absent_segment_and_adjustment_tables_draw_no_gap_line_and_keep_their_reasons(full):
+    """RC35 (M2), CS-R2, RD23, RD41: `full` has no T4.10, T4.16 or T4.17 register; the Model's
+    present Income statement block draws no `Not available for this run.` line for them (RD41: a
+    gap line only for a wholly absent block under its head), and each reason (the register
+    missing) is a `Reason` row on Sources."""
     lines = [
         found["Cell"]
         for rows in full.sources.values()
         for found in rows
         if found["Kind"] == "gap" and found["Column"] in ("Text", "Bridge")
     ]
-    assert len(lines) == 3, lines
-    assert {full.ws[cell].value for cell in lines} == {"Not available for this run."}
+    assert lines == [], lines
     book = full.book["Sources"]
     head = [c.value for c in book[1]]
     reasons = [

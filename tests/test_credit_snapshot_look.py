@@ -949,3 +949,111 @@ def test_rd31_v10_the_issuers_instrument_rows_in_peers_are_bold_ink_and_tinted(v
             assert cell.font.b, where
             assert rgb6(cell.font.color) in (None, INK), (where, rgb6(cell.font.color))
             assert (cell.fill.fill_type, rgb6(cell.fill.fgColor)) == ("solid", TINT), where
+
+
+# --- Visual review 2 keys (rulings-D.md RD40 to RD46): red until the visual fix round 2 -----------
+
+GAP_MARKER = re.compile(r"^(Not supplied|Not applicable|Not calculable)|^(–|n\.a\.)$|source dash")
+# RD42: a block's figure columns by name, from `expected_layout.json` (the Capital structure
+# headers and `peers_columns`: every column but the names, FIGI, ratings and the text verdict)
+FIGURE_COLUMNS = {
+    "Capital structure": {"Principal", "Spread (bps)", "% EV", "Structuring multiple", "Multiple"}
+    | {"Bid", "Ask"},
+    "Peers and relative value": {"Margin", "Mid", "1M change", "YTD change", "3Y DM"}
+    | {"Net leverage", "EBITDA margin"},
+}
+TEXT_FIGURE = re.compile(r"^\(?-?[0-9][0-9,]*(\.[0-9]+)?\)?(%|x)?$")
+RATIO_LABEL = re.compile(r"/ (adjusted )?EBITDA$|/ cash interest$|interest cover", re.IGNORECASE)
+
+
+def handoff_cells(case: cs.Case, module: str, line: int) -> list[str]:
+    raw = cs.physical_lines(case.handoffs[module].read_text(encoding="utf-8"))[line - 1]
+    return cs.pipe_cells(raw) if raw.lstrip().startswith("|") else [raw]
+
+
+def test_rd40_a_module_written_gap_marker_is_a_dash_with_the_text_in_the_comment(vis):
+    """RD40 (M1): a copied cell whose handoff text is a gap marker (`Not supplied`, `Not
+    applicable`, `Not calculable`, `–`, `n.a.`, `source dash`) shows `–` in gap ink, not italic;
+    its comment holds the module's text exactly; its Sources row stays kind copied with the
+    handoff's own text. Today the marker text is the face (Capital structure Outstanding, Spread;
+    Model Debt instruments and As reported)."""
+    seen = 0
+    for name in ("Snapshot", "Model"):
+        for r in vis.on(name, Kind="copied"):
+            text = r["Handoff text"]
+            if not (isinstance(text, str) and GAP_MARKER.search(text)):
+                continue
+            if r["Module"] not in vis.case.handoffs or r["Line"] is None:
+                continue
+            assert text in handoff_cells(vis.case, r["Module"], int(r["Line"])), r
+            cell = vis.book[name][r["Cell"]]
+            where = (vis.case.name, name, r["Cell"], r["Block"], r["Row"], r["Column"])
+            assert cell.value == "–", (where, cell.value)
+            assert rgb6(cell.font.color) == GAP_INK and not cell.font.i, where
+            assert cell.comment is not None and text in cell.comment.text, where
+            seen += 1
+    assert seen or vis.case.name == "interim", vis.case.name
+
+
+def test_rd42_a_gap_in_a_blocks_figure_column_is_right_aligned(vis):
+    """RD42 (M3): a gap `–` in a column the block defines as a figure column (by name) is
+    right-aligned whether or not the run holds a number there: Capital structure Structuring
+    multiple and Multiple, Peers Net leverage and EBITDA margin. Tiles keep RD37's exemption."""
+    seen = 0
+    for block, columns in FIGURE_COLUMNS.items():
+        for r in vis.on("Snapshot", Block=block):
+            cell = vis.book["Snapshot"][r["Cell"]]
+            if r["Column"] in columns and r["Row"] != "(header)" and cell.value == "–":
+                where = (vis.case.name, block, r["Row"], r["Column"], r["Cell"])
+                assert cell.alignment.horizontal == "right", (where, cell.alignment.horizontal)
+                seen += 1
+    assert seen or vis.case.name == "interim", vis.case.name
+
+
+def test_rd43_every_as_reported_figure_is_right_aligned_ink_and_a_multiple_row_has_the_x(vis):
+    """RD43 (M4), RD21, RD28: on the Model's As reported rows every figure cell, a number or a
+    figure written as text (`(40.0)`, `11.9%`, `3.73x`), is right-aligned in ink; a numeric cell in
+    a row whose written cells carry `x`, or whose label is a multiple, has a format with `x`.
+    Today written text figures are left and a written multiple has no `x`."""
+    rows = {}
+    for r in vis.on("Model", Block="As reported"):
+        if r["Kind"] in ("copied", "computed") and r["Column"] not in ("Type", "Unit", "Security"):
+            rows.setdefault(r["Row"], []).append(r)
+    assert rows, vis.case.name
+    for label, cells in rows.items():
+        shown = [(r, vis.book["Model"][r["Cell"]]) for r in cells]
+        written_x = any(isinstance(c.value, str) and c.value.endswith("x") for _, c in shown)
+        for r, cell in shown:
+            value = cell.value
+            figure = is_number(value) or (isinstance(value, str) and TEXT_FIGURE.match(value))
+            if not figure:
+                continue
+            where = (vis.case.name, label, r["Column"], r["Cell"], value)
+            assert cell.alignment.horizontal == "right", (where, cell.alignment.horizontal)
+            assert rgb6(cell.font.color) in (None, INK), (where, rgb6(cell.font.color))
+            if is_number(value) and (written_x or RATIO_LABEL.search(label)):
+                assert "x" in cell.number_format, (where, cell.number_format)
+
+
+def test_rd46_peers_rows_are_tinted_whole_labels_bold_and_figures_have_a_separator(vis):
+    """RD46 (Lows), RD31, CS-6, RD28: every cell of the issuer's Peers row is tinted `EFF6FF`;
+    the Capital structure `Total debt` and `Enterprise value` labels are bold ink; Capital
+    structure Outstanding and the EBITDA bridge Amount figures carry `#,##0`."""
+    block = "Peers and relative value"
+    names = {r["Row"] for r in vis.on("Snapshot", Block=block, Column="Row label")}
+    for instrument in names - {"Index"} - {f"Peer {n}" for n in range(1, 10)}:
+        for r in vis.on("Snapshot", Block=block, Row=instrument):
+            cell = vis.book["Snapshot"][r["Cell"]]
+            where = (vis.case.name, instrument, r["Column"], r["Cell"])
+            assert (cell.fill.fill_type, rgb6(cell.fill.fgColor)) == ("solid", TINT), where
+    for r in vis.on("Snapshot", Block="Capital structure", Column="Row label"):
+        if r["Row"] in ("Total debt", "Enterprise value"):
+            cell = vis.book["Snapshot"][r["Cell"]]
+            where = (vis.case.name, r["Row"], r["Cell"])
+            assert cell.font.b and rgb6(cell.font.color) in (None, INK), where
+    for block, column in (("Capital structure", "Principal"), ("EBITDA bridge", "Amount")):
+        for r in vis.on("Snapshot", Block=block, Column=column):
+            cell = vis.book["Snapshot"][r["Cell"]]
+            if r["Row"] != "(header)" and is_figure(cell):
+                where = (vis.case.name, block, r["Row"], r["Cell"], cell.number_format)
+                assert "#,##0" in cell.number_format, where

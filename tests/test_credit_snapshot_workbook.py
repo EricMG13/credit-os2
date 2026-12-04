@@ -1253,10 +1253,9 @@ def test_the_basis_of_a_factor_is_the_comment_on_its_level(book, full):
     assert assessed is not None and assessed.text
 
 
-def test_a_not_scored_factor_is_text_and_a_scored_one_is_a_number(book):
-    assert (
-        cell_of(book, block="Scorecard", row="Market share", column="Level").value == "Not scored"
-    )
+def test_a_not_scored_factor_is_a_dash_and_a_scored_one_is_a_number(book):
+    not_scored = cell_of(book, block="Scorecard", row="Market share", column="Level")
+    assert not_scored.value == "–" and not_scored.comment is not None  # RD44, RD23
     scale = cell_of(book, block="Scorecard", row="Scale", column="Level")
     assert scale.value == 2 and scale.number_format == "0"
 
