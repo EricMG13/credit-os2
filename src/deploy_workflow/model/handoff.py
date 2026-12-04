@@ -1685,10 +1685,10 @@ _FILING_STOPWORDS = frozenset(
     }
 )
 _ALLOWED_TOKEN = re.compile(r"[a-z0-9]{2,}")
-_STANDALONE_NUMBER = re.compile(
-    r"(?<![A-Za-z0-9.])((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)"
-    r"(?=[A-Za-z]*(?![A-Za-z0-9]|\.\d))"
-)
+_NUMBER = re.compile(r"(?<![0-9.])((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?!\.?\d)")
+# Letters never shield a figure ("cash425", "425x2"). Read twice: a dot after letters is either
+# punctuation ("no.425") or a decimal point ("usd.85").
+_LETTERS = (re.compile(r"[a-z]+"), re.compile(r"[a-z]+\.?"))
 
 
 def _strip_invisible_and_marks(text: str) -> str:
@@ -1727,7 +1727,8 @@ def _canonical_figure(token: str) -> str | None:
 
 def _private_figures(text: str) -> set[str]:
     """Extract canonical private numeric tokens, excluding bare years and trivial counts."""
-    tokens = _STANDALONE_NUMBER.findall(_normalise_leak_text(text))
+    normal = _normalise_leak_text(text)
+    tokens = [tok for letters in _LETTERS for tok in _NUMBER.findall(letters.sub(" ", normal))]
     candidates = [cand for tok in tokens for cand in (tok, *(tok.split(",") if "," in tok else ()))]
     return {fig for cand in candidates if (fig := _canonical_figure(cand)) is not None}
 
@@ -1781,6 +1782,16 @@ def _filename_leak(
     return None
 
 
+def _without_coded_names(variant: str, allowed_terms: Sequence[str]) -> str:
+    """``variant`` without the declared words that mix letters and digits ("studio425"), so a
+    declared name is not read as a figure and its digits are not cleared on their own."""
+    for term in allowed_terms:
+        for word in _ALLOWED_TOKEN.findall(_normalise_leak_text(term)):
+            if not word.isdigit() and not word.isalpha():
+                variant = re.sub(rf"(?<![a-z0-9]){word}(?![a-z0-9])", " ", variant)
+    return variant
+
+
 def check_outgoing_query(
     text: str,
     files: Mapping[str, str],
@@ -1796,8 +1807,10 @@ def check_outgoing_query(
     variants = _query_variants(text)
     if found := _filename_leak(variants, files, allowed_terms):
         return found
-    variant_figs = [_private_figures(v) for v in variants]
-    allowed_figures = _private_figures(" ".join(allowed_terms))
+    unnamed = [_without_coded_names(v, allowed_terms) for v in variants]
+    variant_figs = [_private_figures(v) for v in unnamed]
+    declared = _normalise_leak_text(" ".join(allowed_terms))
+    allowed_figures = _private_figures(_without_coded_names(declared, allowed_terms))
     targets = {fig for figs in variant_figs for fig in figs if fig not in allowed_figures}
     if not targets:
         return None
