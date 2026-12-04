@@ -1231,10 +1231,18 @@ function PortfolioExhibit({
   );
 }
 
-// The proposed exposure column is withheld, and delivery cannot tell from its words whether a basis
-// restates it. So a basis or note is printed only when it states no figure besides a date.
-function statesNoFigure(text: string) {
-  return !/\d/.test(text.replace(/\b\d{4}-\d{2}-\d{2}\b/g, ""));
+const ISO_DATE = /\b\d{4}-\d{2}-\d{2}\b/g;
+
+// A limits basis or note is printed only when it is dated the run's as-of date. The proposed
+// exposure column is withheld, and delivery cannot tell from its words whether the text restates
+// it, so it must also state no figure besides that date.
+function currentBasis(text: string, asOf: string | null) {
+  const dates: string[] = text.match(ISO_DATE) ?? [];
+  return (
+    dates.length > 0 &&
+    dates.every((date) => date === asOf) &&
+    !/\d/.test(text.replace(ISO_DATE, ""))
+  );
 }
 
 function portfolioFigure(entry: OutputEntry, run: PublishedRun, safe: SafeText) {
@@ -1258,8 +1266,8 @@ function portfolioFigure(entry: OutputEntry, run: PublishedRun, safe: SafeText) 
   if (
     clean.withheld ||
     !safeTable(clean.table, safe) ||
-    !clean.table.rows.every(({ cells }) => statesNoFigure(cells[basis] ?? "")) ||
-    notes.some((note) => !safe(note) || !statesNoFigure(note))
+    !clean.table.rows.every(({ cells }) => currentBasis(cells[basis] ?? "", run.asOf)) ||
+    notes.some((note) => !safe(note) || !currentBasis(note, run.asOf))
   )
     return [];
   const proposal = clean.table.headers.indexOf("Proposed exposure");
@@ -1522,7 +1530,56 @@ function archivedPortfolio(
   if (!historicalFinding && !position?.observed) return null;
   const status = treatment?.status ?? "unavailable";
   const archiveCut = decided?.cut ?? 0;
-  return portfolioPurpose({ committee, run, safe, archive, archiveCut, position, hold, status });
+  const stop = positionStop(view, run, safe, Boolean(hold));
+  const shown = stop ? null : position;
+  const parts = { committee, run, safe, archive, archiveCut, position: shown, hold, status };
+  return statingStop(portfolioPurpose(parts), stop);
+}
+
+/**
+ * D166 (open with the owner): the one switch for whether the position module's passages and tables
+ * print under the committee's hold when the position module itself carries no hold.
+ */
+function printsPositionUnderCommitteeHold(): boolean {
+  return true;
+}
+
+const POSITION_NOT_SHOWN =
+  "No portfolio passage or table of the security selection module is shown.";
+
+type PositionStop = { restrictions: string[]; sentences: string[] };
+
+/** Why nothing the position module wrote is printed; undefined when it prints. */
+function positionStop(
+  view: ReportView,
+  run: PublishedRun,
+  safe: SafeText,
+  committeeHeld: boolean,
+): PositionStop | undefined {
+  const own = decisionTreatment(view, run, "CP-3", "instrument", safe);
+  if (own?.held)
+    return {
+      restrictions: [`Instrument preference ${own.status}`],
+      sentences: [own.reason, POSITION_NOT_SHOWN],
+    };
+  if (!committeeHeld || printsPositionUnderCommitteeHold()) return undefined;
+  return { restrictions: [], sentences: [POSITION_NOT_SHOWN] };
+}
+
+/** The report, and the Overview fed from it, saying that the position module is not shown. */
+function statingStop(purpose: Purpose, stop: PositionStop | undefined): Purpose {
+  const { overview } = purpose;
+  if (!stop || !overview) return purpose;
+  const { label = "Portfolio passages not shown", reason, source } = overview.restriction ?? {};
+  return {
+    ...purpose,
+    decision: [...purpose.decision, ...stop.sentences],
+    restrictions: [...(purpose.restrictions ?? []), ...stop.restrictions],
+    overview: {
+      ...overview,
+      restriction: { label, reason: [reason, ...stop.sentences].filter(Boolean).join(" "), source },
+    },
+  };
 }
 
 const PORTFOLIO_HEADINGS = ["Portfolio view", "Portfolio Fit", "Portfolio fit"];
@@ -1546,6 +1603,14 @@ function recordsHoldings(position: OutputEntry, date: string) {
     );
 }
 
+/** The retained holdings shape where it matches, else the table as the module wrote it. */
+function heldPositions(position: OutputEntry, safe: SafeText) {
+  const retained = portfolioHoldings(position, safe);
+  if (retained.length) return retained;
+  const heading = "T3C.0 — Actual held-instrument evidence";
+  return writtenExhibits(position, heading, "Reported held positions", qualified(safe));
+}
+
 /** The modules' portfolio passages and tables as written, under the committee's recorded hold. */
 function writtenPortfolio(
   view: ReportView,
@@ -1561,25 +1626,19 @@ function writtenPortfolio(
   const title = "Portfolio decision and sizing";
   const label = "Portfolio action and size withheld";
   const { reason } = treatment;
-  const retained = portfolioHoldings(position, safe);
-  const holdings = retained.length
-    ? retained
-    : writtenExhibits(
-        position,
-        "T3C.0 — Actual held-instrument evidence",
-        "Reported held positions",
-        qualified(safe),
-      );
+  const stop = positionStop(view, run, safe, true);
+  const shown = stop ? [] : findings;
+  const holdings = stop ? [] : heldPositions(position, safe);
   const charts = portfolioFigure(committee, run, safe);
-  return {
+  const purpose: Purpose = {
     title,
-    decision: [...findings.map(({ body }) => body), reason],
-    withheld,
+    decision: [...shown.map(({ body }) => body), reason],
+    withheld: stop ? 0 : withheld,
     restrictions: [label],
-    overview: { title, findings, restriction: { label, reason } },
+    overview: { title, findings: shown, restriction: { label, reason } },
     charts,
     gap: charts.length ? undefined : "No portfolio limits chart is shown in this report.",
-    missing: missingTables([["held-positions", holdings]]),
+    missing: stop ? [] : missingTables([["held-positions", holdings]]),
     exhibits: holdings,
     // The committee's bottom line and key findings carry the held posture, so neither is printed.
     passages: [
@@ -1593,6 +1652,7 @@ function writtenPortfolio(
       passageSection("Limitations", committee, ["Limitations"], safe),
     ],
   };
+  return statingStop(purpose, stop);
 }
 
 export function portfolioDecision(
@@ -1602,6 +1662,8 @@ export function portfolioDecision(
 ): Purpose | null {
   const committee = selectedOutput(view, "CP-6");
   if (!committee) return null;
-  const legacy = earlierScope(run) && archivedPortfolio(view, run, safe, committee);
-  return legacy || writtenPortfolio(view, run, safe, committee);
+  // An earlier-format run the retained readers decline has no report: its passages are not verified.
+  return earlierScope(run)
+    ? archivedPortfolio(view, run, safe, committee)
+    : writtenPortfolio(view, run, safe, committee);
 }

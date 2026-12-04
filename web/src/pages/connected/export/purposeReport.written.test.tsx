@@ -226,7 +226,8 @@ it("draws no limits chart when the basis states a figure that could be the withh
   expect(screen.queryByText("1.10%")).toBeNull();
 });
 
-const POSITION_NOT_SHOWN = "No portfolio passage or table of the security selection module is shown.";
+const POSITION_NOT_SHOWN =
+  "No portfolio passage or table of the security selection module is shown.";
 
 /** The portfolio publication with a hold recorded on the position module too. */
 function holdPosition(snapshot: Snapshot) {

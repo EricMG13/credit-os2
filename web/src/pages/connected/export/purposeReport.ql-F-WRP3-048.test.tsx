@@ -5,77 +5,18 @@
 // control below is the same run with that file's retained-case sentence, so the passage's wording
 // is the only difference.
 import { expect, it } from "vitest";
-import type { PublishedRun, Section, Snapshot, Table } from "../publishedReport";
+import { context, date, folder, publication, table, text } from "./purposeReport.fixture";
 import { reportExports } from "./reportExport";
-
-const folder = "verified-fixture";
-const date = "2025-11-30";
 
 const RETAINED =
   "LQD reported 33,773,000 USD par of five ARCC notes at a combined 33,762,233.40 USD value, 0.109532894% of matching fund NAV. This measures the named issuer's held exposure; a small NAV share alone does not prove unused capacity, diversification compliance or easy exit. Two notes maturing in2029 account for 17,698,117.83 USD, 52.419866957% of this issuer holding's value; this is the fund's ARCC maturity grouping, not ARCC's total refinancing wall.";
 const OTHER = "The fund holds USD 1,000,000 par of two Synthetic Borrower notes.";
 
-function text(heading: string, value: string, line = 10): Section {
-  return {
-    heading,
-    level: 3,
-    line: line - 1,
-    blocks: [{ type: "text", line, end: line, text: value }],
-  };
-}
-
-function table(heading: string, headers: string[], cells: string[][], line = 20): Section {
-  const block: Table = {
-    type: "table",
-    line,
-    headers,
-    rows: cells.map((values, index) => ({ line: line + index + 2, cells: values })),
-  };
-  return { heading, level: 3, line: line - 1, blocks: [block] };
-}
-
 function offered(exposure: string) {
-  const run: PublishedRun = {
-    issuer: "Synthetic Borrower",
-    pathway: "portfolio_decision",
-    folder,
-    asOf: date,
-    period: "",
-    title: "",
-    publicationVerified: true,
-    assessmentScope: "partial",
-    modules: {},
-    evidence: {
-      sources: [],
-      unused: [],
-      unrecorded: [],
-      noSourcesModules: [],
-      handoffs: [],
-      zip: null,
-      downloads: [],
-      record: { hashes: [], instructions: [], calls: [], cap: null },
-    },
-  };
-  const snapshot: Snapshot = {
-    reportFolder: folder,
-    catalogue: { real: [] },
-    workspace: { runs: { [folder]: run }, outputs: {}, handoffs: {}, models: [] },
-    chips: {},
-  };
-  function add(module: string, sections: Section[]) {
-    const id = `${folder}/${module}-selected.md`;
-    const sha256 = (Object.keys(snapshot.workspace.outputs).length + 1)
-      .toString(16)
-      .padStart(64, "a");
-    snapshot.workspace.outputs[id] = { id, run: folder, module, sha256, label: "", href: "" };
-    snapshot.workspace.handoffs[sha256] = [
-      { level: 2, heading: "Findings", line: 3, blocks: [] },
-      ...sections,
-    ];
-    run.modules[module] = { outputs: [id], default: id };
-    return { id, sha256 };
-  }
+  const { snapshot, run, add } = publication("portfolio_decision");
+  run.issuer = "Synthetic Borrower";
   add("CP-3", [
+    context("Findings"),
     text("Portfolio view", exposure),
     table(
       "T3C.1 — Portfolio Input Gate",
@@ -91,7 +32,10 @@ function offered(exposure: string) {
       ],
     ),
   ]);
-  const committee = add("CP-6", [text("Bottom line", "Evaluate the portfolio exposure.")]);
+  const committee = add("CP-6", [
+    context("Findings"),
+    text("Bottom line", "Evaluate the portfolio exposure."),
+  ]);
   run.actionTreatment = {
     "CP-6": {
       output: committee.id,
