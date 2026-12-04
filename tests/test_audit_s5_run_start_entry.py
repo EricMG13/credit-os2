@@ -72,16 +72,17 @@ def _stop(proc: subprocess.Popen[str]) -> None:
         proc.stderr.close()
 
 
-def test_starts_prints_serving_and_stops_cleanly(tmp_path: Path) -> None:
-    proc = _start(tmp_path / "r")
-    try:
-        assert proc.stderr is not None
-        line = _read_line(proc.stderr)
-        assert re.fullmatch(r"serving http://127\.0\.0\.1:\d+/\n", line), line
-        proc.send_signal(signal.SIGINT)
-        assert proc.wait(timeout=60) == 0
-    finally:
-        _stop(proc)
+def test_starts_prints_serving_and_stops_cleanly() -> None:
+    with tempfile.TemporaryDirectory() as folder:
+        proc = _start(Path(folder) / "r")
+        try:
+            assert proc.stderr is not None
+            line = _read_line(proc.stderr)
+            assert re.fullmatch(r"serving http://127\.0\.0\.1:\d+/\n", line), line
+            proc.send_signal(signal.SIGINT)
+            assert proc.wait(timeout=60) == 0
+        finally:
+            _stop(proc)
 
 
 def test_sigint_the_moment_the_line_is_read_exits_0_without_traceback() -> None:
