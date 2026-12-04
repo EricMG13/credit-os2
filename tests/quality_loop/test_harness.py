@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from harness import Harness, live_harness
 
-from deploy_workflow.accounts import passcodes, registration, sessions
+from deploy_workflow.accounts import passcodes
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
@@ -75,38 +75,118 @@ def test_it_is_the_live_application_on_loopback_over_temporary_folders(web: Path
     assert not [folder for folder in folders if folder.exists()]
 
 
-def test_a_local_account_registers_signs_in_is_promoted_and_signs_out(web: Path) -> None:
-    """The account's life through the application's own functions, each state read back over
-    HTTP. The passcode and sign-out *routes* are not served here: see the next test."""
-    with live_harness(web=web) as app:
-        account = app.account("Dana", "Reyes", "reader")
-        cookie = app.sign_in(account)
-        assert me(app, cookie) == {
-            "id": account.id,
-            "display_name": "Dana Reyes",
-            "profile_type": "reader",
-        }
-        token = cookie.partition("=")[2]
-        db = account_store.open_db(app.accounts_dir)
-        try:
-            passcodes.set_passcode(db, "analyst", passcode="analyst-passcode-1", now=NOW)
-            attempt, rotated = registration.redeem_passcode_and_rotate(
-                db, token, passcode="analyst-passcode-1", now=datetime.now(UTC)
-            )
-            assert attempt == "analyst" and rotated is not None
-            assert me(app, cookie) is None  # the old session ended with the promotion
-            cookie = f"credit_os_session={rotated}"
-            assert me(app, cookie) == {
-                "id": account.id,
-                "display_name": "Dana Reyes",
-                "profile_type": "analyst",
-            }
-            sessions.end_session(db, rotated)
-        finally:
-            db.close()
-        assert me(app, cookie) is None
-        status, headers, _ = app.call("GET", "/", cookie=cookie)
+def on_localhost(app: Harness) -> dict[str, str]:
+    """The sign-in page's own host: the identity routes keep their cookies on ``localhost``."""
+    return {"Host": f"localhost:{app.port}"}
+
+
+def set_passcode(app: Harness, profile_type: str, passcode: str) -> None:
+    """As the owner does from the accounts command line: no route sets a passcode."""
+    db = account_store.open_db(app.accounts_dir)
+    try:
+        passcodes.set_passcode(db, profile_type, passcode=passcode, now=NOW)
+    finally:
+        db.close()
+
+
+def redeem(app: Harness, cookie: str, passcode: str) -> str:
+    """The new session cookie ``POST /auth/passcode`` answers a right passcode with."""
+    status, headers, body = app.call(
+        "POST", "/auth/passcode", cookie=cookie, body={"passcode": passcode}
+    )
+    assert status == 200, body
+    return headers["Set-Cookie"].partition(";")[0]
+
+
+def test_an_account_registers_is_promoted_and_signs_out_through_the_servers_routes(
+    web: Path,
+) -> None:
+    """TEST-ONLY identity (owner ruling D132): Microsoft is replaced by the loopback provider of
+    ``tests/auth_provider.py``; every route and store is the application's own."""
+    with live_harness(web=web, test_only_identity=True) as app:
+        assert app.label == "live-harness, TEST-ONLY loopback identity provider"
+        set_passcode(app, "analyst", "analyst-passcode-1")
+        status, _, page = app.call("GET", "/sign-in", headers=on_localhost(app))
+        assert status == 200 and b"Sign in with your work account" in page
+        cookie = app.register_by_identity()
+        reader = {"id": 1, "display_name": "A. Kovac", "profile_type": "reader"}
+        assert me(app, cookie) == reader  # the provider's one identity, registered as a Reader
+        status, _, body = app.call(
+            "POST", "/auth/passcode", cookie=cookie, body={"passcode": "not-the-passcode"}
+        )
+        assert (status, body) == (403, b'{"error": "wrong passcode"}')
+        promoted = redeem(app, cookie, "analyst-passcode-1")
+        assert me(app, cookie) is None  # the old session ended with the promotion
+        assert me(app, promoted) == {**reader, "profile_type": "analyst"}
+        status, _, _ = app.call("POST", "/auth/sign-out", cookie=promoted)
+        assert status == 204
+        assert me(app, promoted) is None
+        status, headers, _ = app.call("GET", "/", cookie=promoted)
         assert (status, headers["Location"]) == (303, "/sign-in")
+        again = app.register_by_identity()
+        assert me(app, again) == {**reader, "profile_type": "analyst"}  # the same account
+
+
+def listed(app: Harness, cookie: str) -> list[tuple[object, ...]]:
+    status, _, body = app.call("GET", "/auth/accounts", cookie=cookie)
+    assert status == 200, body
+    return [
+        (row["id"], row["display_name"], row["profile_type"], row["disabled"])
+        for row in json.loads(body)["accounts"]
+    ]
+
+
+def changed(app: Harness, cookie: str, action: str, body: object = None) -> dict[str, object]:
+    """Account 2 as an Admin's ``action`` on it answers."""
+    status, _, raw = app.call("POST", f"/auth/accounts/2/{action}", cookie=cookie, body=body)
+    assert status == 200, raw
+    account: dict[str, object] = json.loads(raw)["account"]
+    return account
+
+
+def test_an_admin_lists_disables_enables_and_changes_accounts_through_the_servers_routes(
+    web: Path,
+) -> None:
+    """TEST-ONLY identity (owner ruling D132): the routes J-09 drives."""
+    with live_harness(web=web, test_only_identity=True) as app:
+        set_passcode(app, "admin", "admin-passcode-12")
+        admin = redeem(app, app.register_by_identity(), "admin-passcode-12")
+        target = app.account("Tess", "Target", "reader")
+        theirs = app.sign_in(target)
+        assert listed(app, admin) == [
+            (1, "A. Kovac", "admin", False),
+            (2, "Tess Target", "reader", False),
+        ]
+        status, _, body = app.call("POST", "/auth/accounts/1/disable", cookie=theirs)
+        assert (status, body) == (403, b'{"error": "only an Admin can do this"}')
+        promoted = changed(app, admin, "profile-type", {"profile_type": "analyst"})
+        assert promoted["profile_type"] == "analyst"
+        assert changed(app, admin, "analyst-name", {"analyst_name": "Tess T"}) == {
+            "id": 2,
+            "analyst_name_override": "Tess T",
+        }
+        theirs = app.sign_in(target)
+        status, _, body = app.call("GET", "/connected/context", cookie=theirs)
+        assert status == 200
+        assert json.loads(body)["run_access"] == {"can_prepare": True, "analyst_name": "Tess T"}
+        assert changed(app, admin, "disable")["disabled"] is True
+        assert me(app, theirs) is None
+        assert listed(app, admin)[1] == (2, "Tess Target", "analyst", True)
+        assert changed(app, admin, "enable")["disabled"] is False
+        assert listed(app, admin)[1] == (2, "Tess Target", "analyst", False)
+        assert me(app, app.sign_in(target)) == {
+            "id": 2,
+            "display_name": "Tess Target",
+            "profile_type": "analyst",
+        }
+
+
+def test_the_identity_provider_is_off_unless_asked_for(web: Path) -> None:
+    with live_harness(web=web) as app:
+        assert app.label == "live-harness"
+        assert app.server.auth_config is None
+        with pytest.raises(RuntimeError, match="test_only_identity"):
+            app.register_by_identity()
 
 
 @pytest.mark.parametrize(
@@ -120,14 +200,13 @@ def test_a_local_account_registers_signs_in_is_promoted_and_signs_out(web: Path)
         ("POST", "/auth/accounts/1/disable"),
     ],
 )
-def test_without_configured_entra_no_sign_in_or_account_administration_route_exists(
+def test_by_default_no_sign_in_or_account_administration_route_exists(
     web: Path, method: str, path: str
 ) -> None:
-    """``make_server`` builds these routes only where Entra is configured, and the harness gives
-    the server an empty environment. So journeys that need them (J-02, J-09) cannot run here."""
+    """``make_server`` builds these routes only where Entra is configured, and by default the
+    harness gives the server an empty environment."""
     with live_harness(web=web) as app:
         cookie = app.sign_in(app.account("Ad", "Min", "admin"))
-        assert app.server.auth_config is None
         status, _, body = app.call(method, path, cookie=cookie)
         assert (status, json.loads(body)) == (404, {"error": "not found"})
 
@@ -240,3 +319,15 @@ def test_the_parents_keys_come_back_when_the_block_fails(
         assert "OPENAI_API_KEY" not in os.environ
         raise RuntimeError("the test's own")
     assert os.environ["OPENAI_API_KEY"] == "synthetic-parent-value"
+
+
+def test_the_environment_is_put_back_exactly_as_it_was(
+    web: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LANG", "before")
+    monkeypatch.delenv("ADDED_INSIDE", raising=False)
+    before = dict(os.environ)
+    with live_harness(web=web):
+        os.environ["ADDED_INSIDE"] = "added"
+        os.environ["LANG"] = "changed inside"
+    assert dict(os.environ) == before
