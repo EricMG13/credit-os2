@@ -438,6 +438,9 @@ def _form_template(*, synthetic: bool) -> dict[str, Any]:
     template["identity"].update(issuer_name="", issuer_id="")
     if synthetic:
         template["run"]["case_kind"] = "synthetic"
+        # The canned handoffs carry April 2025 periods; the form must open on a date a Full
+        # walkthrough admits (proof.admission.FULL_DATES), not the example case's own date.
+        template["run"]["as_of"] = "2025-04-30"
     return template
 
 
