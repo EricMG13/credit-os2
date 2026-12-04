@@ -79,3 +79,14 @@ def test_market_gap_states_failed_refresh(tmp_path: Path) -> None:
     texts = _texts(snapshot)
     assert any("refresh failed" in text for text in texts), (gap.text, gap.written)
     assert "no market data sheet supplied" not in gap.text
+
+
+def test_failed_book_disclosed_beside_other_sheet(tmp_path: Path) -> None:
+    source = rv_file(tmp_path, [rv_row("SYN1", "ABCDEFGHIJK1")])
+    built = cs.build_case(tmp_path / "case", replace(cs.CASES["full"], sources=(source,)))
+    _failed_receipt(built.folder, "formula_rv.xlsx", "down")
+    snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
+    assert ids(snapshot, LOAN_B)["Bloomberg ID"].text == "SYN1"  # the CSV rows are listed
+    said = [t for t in _texts(snapshot) if "formula_rv.xlsx" in t]
+    assert said, "no cell of the workbook names the withheld workbook formula_rv.xlsx"
+    assert any("fail" in t.lower() or "withheld" in t.lower() for t in said), said
