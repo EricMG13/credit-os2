@@ -198,9 +198,12 @@ export function RunProgress({
     const schedule = () => {
       readAfter(POLL_MS, false);
     };
-    // The retry of a failed read waits for a visible tab.
+    // The retry of a failed read waits for a visible tab only when the last good read was an ended
+    // run (the resumable watch). After a live or report-pending read the retry goes ahead whatever
+    // the visibility (RN-028); before any good read it still waits (E-RN-03, CR-4).
+    let lastReadLive = false;
     const retry = () => {
-      readAfter(POLL_MS, true);
+      readAfter(POLL_MS, !lastReadLive);
     };
     async function reportState(giveUp: boolean): Promise<ReportState> {
       try {
@@ -227,6 +230,8 @@ export function RunProgress({
         );
         setProblem(undefined);
         setWhy("");
+        lastReadLive =
+          next.status === "queued" || next.status === "running" || next.status === "finished";
         if (next.status === "queued" || next.status === "running") {
           schedule();
         } else if (RESTARTABLE.includes(next.status)) {
