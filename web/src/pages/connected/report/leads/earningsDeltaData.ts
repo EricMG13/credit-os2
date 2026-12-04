@@ -463,7 +463,7 @@ type Statement =
     }
   | { kind: "gap"; reason: string; line?: number };
 
-const UNIT_SENTENCE = /All money amounts are ([^.;]+?)\s*(?:[.;]|$)/i;
+const UNIT_SENTENCE = /All money amounts are (?:in\s+)?([^.;]+?)\s*(?:[.;]|$)/i;
 const ANNUAL = /^(FY|CY)?\s?(\d{4})$/i;
 
 /** The periods a statement table's headers state, annual ones apart from any other (`LTM Dec-2024`). */
@@ -516,6 +516,23 @@ function statement(entry: OutputEntry): Statement {
 const PERCENT_CELL = /^(-?\d+(?:\.\d+)?)\s*%$/;
 const isMargin = (label: string) => /margin/i.test(label);
 
+// The heading's sentence states the unit of money amounts only. A row is not one where its label
+// names a ratio, rate, count or per-unit figure, or a cell carries its own x, % or bps mark.
+const NOT_MONEY_LABELS = [
+  /\b(?:leverage|coverage|cover|ratio|multiple|dscr|fccr|icr|ltv|dso|dpo|dio|eps|arpu)\b/i,
+  /\b(?:headcount|count|number of|days|yield|cash conversion)\b/i,
+  /\((?:x|%|bps)\)|\bper (?:share|unit|user|subscriber|customer|employee|store)\b/i,
+  /(?<!run[- ])\brate\b|\bgrowth(?: rate)?\s*(?:$|[(,])/i,
+  /\bdebt[\s-]*(?:\/|to[\s-])\s*(?:[\w-]+\s+){0,2}(?:ebitda\w*|equity|capital|assets)\b/i,
+  /\/\s*(?:[\w-]+\s+){0,2}(?:ebitda\w*|interest|(?:total|net|gross) debt|fixed charges)\b/i,
+  /^(?:total )?(?:employees|subscribers|customers|stores|shares outstanding)$/i,
+];
+const MARKED_CELL = /^[(+\-−\s]*\d[\d,]*(?:\.\d+)?\s*\)?\s*(?:%|×|x\b|bps\b)/i;
+
+const isMoney = (label: string, cells: readonly (string | undefined)[]) =>
+  !NOT_MONEY_LABELS.some((pattern) => pattern.test(label.trim())) &&
+  !cells.some((cell) => MARKED_CELL.test((cell ?? "").trim()));
+
 function percentSide(cell: string | undefined): Side {
   const text = (cell ?? "").trim().replaceAll("−", "-");
   const found = PERCENT_CELL.exec(text);
@@ -525,7 +542,7 @@ function percentSide(cell: string | undefined): Side {
   return side(cell);
 }
 
-/** Money rows (both periods plain numbers) or margin rows (a percent sign in every stated cell). */
+/** Non-margin rows (money, or with no unit) or margin rows (a percent sign in every stated cell). */
 function statementPairs(entry: OutputEntry, margins: boolean): PairFigure {
   const read = statement(entry);
   if (read.kind === "gap")
@@ -551,8 +568,11 @@ function statementPairs(entry: OutputEntry, margins: boolean): PairFigure {
   const pairs = rows.map((row, at) => {
     const [priorCell, currentCell] = cells[at] ?? [];
     const stateds = change < 0 || !read.statedAgrees ? undefined : row.cells[change];
+    // A row that is no money amount has no stated unit: it takes neither the symbol nor the scale.
+    const money = !margins && isMoney(row.cells[0] ?? "", [priorCell, currentCell]);
+    const rowUnit = margins || money ? unitName : "";
     return {
-      unit: unitName,
+      unit: rowUnit,
       pair: pairOf({
         label: readable(row.cells[0] ?? ""),
         line: row.line,
@@ -560,8 +580,8 @@ function statementPairs(entry: OutputEntry, margins: boolean): PairFigure {
         currentPeriod: current.label,
         prior: margins ? percentSide(priorCell) : side(priorCell),
         current: margins ? percentSide(currentCell) : side(currentCell),
-        unit: unitName,
-        sourceUnit: margins ? "%" : (unit ?? ""),
+        unit: rowUnit,
+        sourceUnit: margins ? "%" : money ? (unit ?? "") : "",
         statedCell: stateds,
         others: others.map((column) => ({
           period: column.label,

@@ -1575,6 +1575,63 @@ describe("EarningsDeltaLead gaps", () => {
   });
 });
 
+describe("rows that are no money amount under the unit sentence", () => {
+  // Synthetic rows. The expected unit is written by hand: the sentence states money amounts only.
+  const unitOf = (label: string) => {
+    const rows = [[label, "100", "120"]];
+    const { movers } = earningsDelta(delta(earningsTable(["Line Item", "FY2023", "FY2024"], rows)));
+    if (movers.kind !== "ready") throw new Error("expected movers");
+    return movers.groups[0]?.unit;
+  };
+
+  it.each([
+    "Net leverage",
+    "Total debt / EBITDA",
+    "Net debt / adjusted EBITDA",
+    "Debt-to-equity",
+    "EBITDA / cash interest",
+    "Interest cover",
+    "Fixed charge coverage",
+    "Effective tax rate",
+    "Revenue growth",
+    "Cash conversion",
+    "Receivable days",
+    "Store count",
+    "Employees",
+    "Dividend per share",
+  ])("gives %s no money unit", (label) => {
+    expect(unitOf(label)).toBe("");
+  });
+
+  it.each([
+    "Revenue",
+    "Levered FCF",
+    "Growth capex",
+    "Run-rate EBITDA",
+    "Employee costs",
+    "Adjustments to EBITDA",
+    "Short-term / long-term debt",
+    "Corporate costs",
+    "Total capex, signed outflow",
+  ])("keeps the money unit on %s", (label) => {
+    expect(unitOf(label)).toBe("$m");
+  });
+
+  it("gives a row whose cell carries its own mark no money unit, whatever its label", () => {
+    const { movers } = earningsDelta(
+      delta(
+        earningsTable(
+          ["Line Item", "FY2023", "FY2024", "YoY Change (Abs)"],
+          [["Gearing", "5.2x", "4.8", "-0.4"]],
+        ),
+      ),
+    );
+    if (movers.kind !== "ready") throw new Error("expected movers");
+    const [pair] = movers.groups.flatMap(({ drawn }) => drawn);
+    expect(pair).toMatchObject({ sourceUnit: "", change: { text: "−0.4", basis: "stated" } });
+  });
+});
+
 describe("a stated change written in basis points", () => {
   // Synthetic handoff (the S9a probe's shape): the module states +50 bps and 100 basis points.
   const bps = earningsTable(
