@@ -3084,29 +3084,59 @@ def mandate_findings(
     export: Export, claims: Mapping[str, Claim], findings: Findings
 ) -> list[tuple[str, date]]:
     """The capital structure against its stated total and the collateral; returns the mandate's
-    as-of dates for staleness."""
+    as-of dates for staleness. A capital-structure cell that cannot be read as an amount is
+    reported, never taken as zero: with a tranche unread, the total is not compared with the
+    tranches' sum."""
     file = export.files.get("mandate", "")
     tranches: list[tuple[int, Quantity]] = []
     total: tuple[int, str, Quantity] | None = None
     collateral: Quantity | None = None
     dates: list[tuple[str, date]] = []
+    complete = True
     for number, row in export.mandate[1:]:
         section, name, value = (_cell_text(row, i) for i in (0, 1, 2))
         if any(word in folded(name) for word in _AS_OF_FIELDS) and (when := text_date(value)):
             dates.append((file, when))
-        amount = leading_amount(value) if "capital" in folded(section) else None
-        if amount is None or amount.percent:
+        if "capital" not in folded(section) or not (name or value):
             continue
-        if "total" in folded(name):
+        kind = _capital_kind(name)
+        amount = leading_amount(value)
+        if amount is None or (kind == "total" and amount.percent):
+            problem = (
+                f"the capital structure row {name} '{value}' cannot be read as an amount; not "
+                f"coerced, so {_UNREAD_CAPITAL[kind]}"
+            )
+            findings.add(file, "Mandate", f"row {number}", problem, "unit")
+            complete = complete and kind != "tranche"
+        elif amount.percent:
+            continue
+        elif kind == "total":
             total = (number, value, amount)
-        elif any(word in folded(name) for word in ("nav", "collateral", "par")):
+        elif kind == "collateral":
             collateral = amount
         else:
             tranches.append((number, amount))
     if total is not None:
         base = claims["nav"].value if "nav" in claims else collateral
-        _capital(file, total, tranches, base, findings)
+        _capital(file, total, tranches if complete else (), base, findings)
     return dates
+
+
+# What an unread capital-structure amount leaves unchecked, by the kind of its row.
+_UNREAD_CAPITAL: Mapping[str, str] = {
+    "total": "neither the tranches' sum nor the collateral is checked against it",
+    "collateral": "it is not used as the collateral",
+    "tranche": "the total is not compared with the tranches' sum",
+}
+
+
+def _capital_kind(name: str) -> str:
+    """A capital-structure row by its field name: `total`, `collateral` or `tranche`."""
+    if "total" in folded(name):
+        return "total"
+    if any(word in folded(name) for word in ("nav", "collateral", "par")):
+        return "collateral"
+    return "tranche"
 
 
 def _capital(

@@ -2442,3 +2442,23 @@ def test_a_percent_cell_stored_beyond_a_double_does_not_break_the_check():
     assert done == 2
     report = validate_export({synth.BOOK: out.getvalue()}, run_date=synth.AS_OF)
     assert report.files
+
+
+def test_an_unread_tranche_is_reported_and_the_total_is_not_compared_with_a_partial_sum():
+    spec = synth.clean()
+    place = next(i for i, row in enumerate(spec.mandate) if row[1] == "Class B Notes")
+    spec.mandate[place][2] = "TBC"
+    found = [f for f in findings(spec) if f[1] == "Mandate"]
+    problem = (
+        "the capital structure row Class B Notes 'TBC' cannot be read as an amount; not "
+        "coerced, so the total is not compared with the tranches' sum"
+    )
+    assert [(f[2], f[3]) for f in found] == [(f"row {place + 1}", problem)]
+
+
+def test_an_unread_collateral_amount_is_reported():
+    spec = synth.clean()
+    spec.mandate.insert(-1, ["Capital Structure", "Collateral Par", "#N/A N/A", ""])
+    problems = [f[3] for f in findings(spec) if f[1] == "Mandate"]
+    assert len(problems) == 1
+    assert "Collateral Par '#N/A N/A' cannot be read" in problems[0]
