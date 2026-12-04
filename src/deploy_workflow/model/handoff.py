@@ -1155,22 +1155,27 @@ class ModuleTools:
     def sec_filing_list(self, cik: str) -> str:
         if not isinstance(cik, str):
             return "ERROR: cik must be text"
-        if (blocked := self._block_outgoing("sec_filing_list", cik)) is not None:
+        if (blocked := self._block_outgoing("sec_filing_list", cik, cik_field=True)) is not None:
             return blocked
         return self._web_result(self._lookup().filing_list(cik), "sec_filing_list")
 
     def sec_concept_facts(self, cik: str, tag: str, taxonomy: str = "us-gaap") -> str:
         if not all(isinstance(v, str) for v in (cik, tag, taxonomy)):
             return "ERROR: cik, tag and taxonomy must be text"
-        for candidate in (cik, tag, taxonomy):
-            if (blocked := self._block_outgoing("sec_concept_facts", candidate)) is not None:
+        for candidate, cik_field in ((cik, True), (tag, False), (taxonomy, False)):
+            blocked = self._block_outgoing("sec_concept_facts", candidate, cik_field=cik_field)
+            if blocked is not None:
                 return blocked
         return self._web_result(
             self._lookup().concept_facts(cik, tag, taxonomy), "sec_concept_facts"
         )
 
-    def _block_outgoing(self, tool: str, text: str) -> str | None:
-        """Pre-flight leak blocker for outbound queries and URLs; never logs raw query text."""
+    def _block_outgoing(self, tool: str, text: str, *, cik_field: bool = False) -> str | None:
+        """Pre-flight leak blocker for outbound queries and URLs; never logs raw query text.
+
+        One exception (owner decision D169): in the ``cik`` field of ``sec_filing_list`` and
+        ``sec_concept_facts``, a number SEC's company search returned in this run is not blocked
+        as a source figure. A source file name still blocks it."""
         files = {
             name: "\n".join(s["pages"])
             for name, s in self.sources.items()
@@ -1185,6 +1190,12 @@ class ModuleTools:
         if blocked is None:
             return None
         category, _detail = blocked
+        if (
+            cik_field
+            and category == "source_figure"
+            and self._lookup().returned_by_company_search(text)
+        ):
+            return None
         if self.events is not None:
             digest = hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:12]
             append_event(
