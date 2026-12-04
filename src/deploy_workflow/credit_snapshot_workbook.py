@@ -53,7 +53,7 @@ from deploy_workflow import credit_snapshot as snap
 from deploy_workflow import credit_snapshot_formulas as fx
 from deploy_workflow import credit_snapshot_model as pm
 from deploy_workflow import credit_snapshot_template as tpl
-from deploy_workflow.cp2_scorecard import level_text
+from deploy_workflow.cp2_scorecard import NOT_SCORED, level_text
 from deploy_workflow.credit_os import cashflow as _cashflow
 from deploy_workflow.credit_os_catalogue import period_order
 from deploy_workflow.method_scripts import _register_start
@@ -500,6 +500,30 @@ def _is_figure_cell(cell: Any) -> bool:
     return False
 
 
+_GAP_MARKER = re.compile(
+    r"^(Not supplied|Not applicable|Not calculable)|^(–|n\.a\.|Not scored)$|source dash"
+)
+
+
+def _is_marker(spec: _Put) -> bool:
+    """RD40: a copied cell whose handoff text is a gap marker the module wrote (`Not supplied: ...`,
+    `Not applicable`, `Not calculable`, a dash, `n.a.`, a level `Not scored`, RD44). It is drawn
+    as a gap; its text stays in the comment and on Sources as copied."""
+    return spec.kind == snap.COPIED and spec.shown is None and bool(_GAP_MARKER.search(spec.text))
+
+
+# RD42: the columns a block defines as figures, by name, whether or not a run holds a number there
+FIGURE_COLUMNS = {
+    "Capital structure": frozenset(
+        {"Principal", "Spread (bps)", fx.PERCENT_EV, "Structuring multiple", "Multiple"}
+        | {"Bid", "Ask"}
+    ),
+    "Peers and relative value": frozenset(
+        {"Margin", "Mid", "1M change", "YTD change", "3Y DM", "Net leverage", "EBITDA margin"}
+    ),
+}
+
+
 def _set_horizontal(cell: Any, horizontal: str) -> None:
     """The cell's alignment with only its horizontal part changed."""
     a = cell.alignment
@@ -644,11 +668,19 @@ class _Page:
         value = spec.shown if spec.shown is not None else _cell_value(spec, figure)
         reasons: list[str] = []
         face = None  # what a gap on the Snapshot or the Model shows instead of its reason
+        marker = _is_marker(spec) and self.layout.sheet in (SNAPSHOT, MODEL)
         if spec.kind == snap.GAP and spec.shown is None and self.layout.sheet in (SNAPSHOT, MODEL):
             face, reasons = self._gap_face(spec)
             value = face
+        elif marker:
+            # RD40: the module's own text goes to the comment; a level's reason is its basis (RD44)
+            face, reasons = fx.DASH, [] if spec.text == NOT_SCORED else [spec.text]
+            value = face
         first = self.ws.cell(row=row, column=col)
         self._paint(row, col, (span, rows), spec, isinstance(value, int | float))
+        if marker:
+            font = first.font
+            first.font = _font(GAP_INK, bold=bool(font.bold), size=int(font.size))
         first.value = value
         if isinstance(value, str):
             first.data_type = "s"  # copied text is never a formula or an error value
@@ -1467,6 +1499,17 @@ def _field(
         col += span
 
 
+def _missing_row(
+    page: _Page, frame: _Frame, row: int, cell: snap.SnapshotCell, home: str | None = None
+) -> int:
+    """RD41: a row missing inside a present block (the shareholders, the peer list) is that row's
+    label and a gap `–`, its reason in the comment and on Sources; no gap line without a head.
+    The next free row."""
+    named = replace(cell, row=cell.block, column="Value")
+    _field(page, frame, row, (home or cell.block, cell.block), [named])
+    return row + 1
+
+
 def _profile(page: _Page, frame: _Frame, blocks: Sequence[snap.Block]) -> int:
     """Company profile (CS-R10): company, sector, country, the shareholders in one cell of lines,
     the three agencies' ratings in one row, then the issuer FIGI; the rest of the Header block's
@@ -1485,7 +1528,7 @@ def _profile(page: _Page, frame: _Frame, blocks: Sequence[snap.Block]) -> int:
             continue
         inner = replace(frame, top=row)
         if _is_gap_line(block.cells):
-            row = _gap_line(page, inner, block.cells[0])
+            row = _missing_row(page, inner, row, block.cells[0], HEADER_BLOCK)
         elif name == "Shareholders":
             for label, cells in _by_row(block.cells):
                 _field(page, frame, row, (name, label), cells)
@@ -1710,9 +1753,9 @@ def _peers(page: _Page, frame: _Frame, blocks: Sequence[snap.Block]) -> int:
         if cell.column == fx.PEER_ISSUER:
             continue
         if (cell.row, cell.column) == (GAP_LINE_ROW, GAP_LINE_COLUMN):
-            end = _gap_line(
-                page, replace(frame, top=end), cell
-            )  # a peer list that could not be read
+            # RD41: the peer list is a wholly absent block: its own head, then its one line
+            end = _title(page, replace(frame, top=end), cell.block)
+            end = _gap_line(page, replace(frame, top=end), cell)
         else:
             _kept(page, end - 1, frame.left, cell)
     for cell in spare:
@@ -4614,6 +4657,20 @@ def _gap_lines(index: _Legacy, blocks: Sequence[snap.Block]) -> dict[str, list[s
     return found
 
 
+_NAMED_TABLE = re.compile(r"^The (.+?) table could not be read")
+
+
+def _line_head(line: snap.SnapshotCell, section: str) -> str:
+    """RD41a: the head an absent table's gap line stands under: the table it names (the section's
+    own title when the line names none)."""
+    if line.row == FINANCIALS:
+        return next((k for k in _FINANCIALS_LINES if k in line.text), section)
+    if line.row == GAP_LINE_ROW:
+        named = _NAMED_TABLE.match(line.text)
+        return named.group(1) if named else section
+    return line.row
+
+
 def _with_line_sections(
     blocks: Sequence[snap.Block], lines: Mapping[str, list[snap.SnapshotCell]]
 ) -> tuple[snap.Block, ...]:
@@ -5092,28 +5149,27 @@ class _Book:
         row += 1
         rows = _by_row(block.cells)
         styles = _row_styles(block.name, [name for name, _ in rows])
+        lines: list[snap.SnapshotCell] = []
         for name, cells in rows:
             if _is_gap_line(cells):
-                key = _model_key("line", snap.GAP, None)
-                page.put(
-                    row,
-                    1,
-                    span,
-                    _Put(block.name, name, cells[0].column, snap.GAP, cells[0].text, key, cells[0]),
-                )
+                lines.append(cells[0])  # drawn after the section's rows, under its own head
             else:
                 self._model_row(
                     page, model, (block.name, name), (cells, styles[name]), (row, columns)
                 )
-            row += 1
-        for line in model.lines.get(block.name, []):
+                row += 1
+        extra = model.lines.get(block.name, [])
+        bare = len(lines) == len(rows) and not extra  # only gap lines: the title is their head
+        lines.extend(extra)
+        for line in lines:
+            head = _line_head(line, block.name)
+            if not (bare and head == block.name):
+                title = _Put(block.name, "(title)", "Title", LABEL, head, "title")
+                page.put(row, 1, span, title)  # RD41a: an absent table draws its own head
+                row += 1
             key = _model_key("line", snap.GAP, None)
-            page.put(
-                row,
-                1,
-                span,
-                _Put(block.name, line.row, line.column, snap.GAP, line.text, key, line),
-            )
+            put = _Put(block.name, line.row, line.column, snap.GAP, line.text, key, line)
+            page.put(row, 1, span, put)
             row += 1
         return row
 
@@ -5305,10 +5361,13 @@ class _Book:
             }
             for at, address, spec in self.sources:
                 tile = spec.look == "tile_gap"  # RD35a: a gap tile value is right-aligned
-                if at == name and spec.kind == snap.GAP and not (tile or _is_gap_line_spec(spec)):
-                    _set_horizontal(
-                        sheet[address], "right" if (spec.block, spec.column) in figures else "left"
-                    )
+                gap = spec.kind == snap.GAP or _is_marker(spec)  # RD40: a marker is drawn as a gap
+                if at == name and gap and not (tile or _is_gap_line_spec(spec)):
+                    right = (
+                        spec.block,
+                        spec.column,
+                    ) in figures or spec.column in FIGURE_COLUMNS.get(spec.block, ())
+                    _set_horizontal(sheet[address], "right" if right else "left")
 
     def _growth_formatting(self, sheet: str, address: str, spec: _Put, value: Any) -> None:
         """RC41: a growth figure (a YoY row, the revenue-growth driver) shows a decline in red by
