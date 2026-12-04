@@ -1045,9 +1045,16 @@ def _propose(
             raise Conflict(f"source url {url!r} already exists")
         try:
             cur = db.execute(
-                "INSERT INTO sources(name, kind, url, state, proposed_by, created_at)"
-                " VALUES(?, ?, ?, 'proposed', ?, ?)",
-                (name, kind, url, proposed_by, _utc_text(datetime.now(UTC))),
+                "INSERT INTO sources(id, name, kind, url, state, proposed_by, created_at)"
+                " VALUES(?, ?, ?, ?, 'proposed', ?, ?)",
+                (
+                    fresh_id(db, "sources"),
+                    name,
+                    kind,
+                    url,
+                    proposed_by,
+                    _utc_text(datetime.now(UTC)),
+                ),
             )
         except sqlite3.IntegrityError as exc:
             raise Conflict(f"source url {url!r} already exists") from exc
@@ -1064,9 +1071,9 @@ def insert_source(db: sqlite3.Connection, name: str, kind: str, url: str, propos
     if _spelled_otherwise(db, url):
         raise Conflict(f"source url {url!r} already exists")
     cur = db.execute(
-        "INSERT INTO sources(name, kind, url, state, proposed_by, created_at)"
-        " VALUES(?, ?, ?, 'proposed', ?, ?)",
-        (name, kind, url, proposed_by, _utc_text(datetime.now(UTC))),
+        "INSERT INTO sources(id, name, kind, url, state, proposed_by, created_at)"
+        " VALUES(?, ?, ?, ?, 'proposed', ?, ?)",
+        (fresh_id(db, "sources"), name, kind, url, proposed_by, _utc_text(datetime.now(UTC))),
     )
     assert cur.lastrowid is not None
     return cur.lastrowid

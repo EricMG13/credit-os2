@@ -10,7 +10,7 @@ from pathlib import Path
 
 from test_signal_cli import run
 
-from deploy_workflow.signal.store import open_db, sources
+from deploy_workflow.signal.store import open_db, propose_source, sources
 
 
 def _add(root: Path) -> None:
@@ -43,3 +43,22 @@ def test_an_approved_source_is_still_reported_as_paused(tmp_path):
     code, out = run(tmp_path, "issuers", "remove", "1")
     assert (code, out) == (0, "issuer 1 removed; its filing source 1 is paused\n")
     assert "paused" in run(tmp_path, "sources", "list")[1]
+
+
+def test_the_replacing_source_gets_its_own_number_and_the_old_number_approves_nothing(tmp_path):
+    # D-SIG-064: source 1 was proposed by the add; the new CIK's proposal is source 2, so the
+    # owner's "approve 1", written down for the old CIK, cannot approve the new one.
+    _add(tmp_path)
+    code, out = run(tmp_path, "issuers", "edit", "1", "--cik", "0001260221")
+    said = "issuer 1 changed: Altice USA; its filing source 1 is deleted"
+    assert (code, out) == (0, f"{said}; its filing source 2 waits for the owner\n")
+    assert run(tmp_path, "sources", "approve", "1")[0] == 2
+    with closing(open_db(tmp_path)) as db:
+        assert [(row["id"], row["state"]) for row in sources(db)] == [(2, "proposed")]
+
+
+def test_a_hand_proposal_does_not_take_a_deleted_filing_sources_number(tmp_path):
+    _add(tmp_path)
+    assert run(tmp_path, "issuers", "remove", "1")[0] == 0
+    with closing(open_db(tmp_path)) as db:
+        assert propose_source(db, "Wire", "news", "https://wire.example/feed", "x") == 2
