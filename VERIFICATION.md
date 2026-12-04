@@ -7,11 +7,11 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 ## 2026-12-04 — Audit S6: the pinned portfolio template is read from its holdings sheet (#417, `fix/audit-s6-portfolio-template`, merged `9ce8865e1`)
 
 - Scope: E-ST-09. The 8-sheet template is read from `Holdings_Detail` (`pct_nav` as weight; as-of from Mandate, else a single Exposure_Summary date). Two portfolio workbooks read together are refused, not mixed (D244). The template sheet is read whole, so blank rows between positions are skipped. Cells right of the last header are not read (`docs/templates/README.md:21-22`). Non-template workbooks are unchanged.
-- Fidelity: a CLO portfolio replaced with the template shows "As of 2026-05-29 · 5 positions" (browser, 1440x900); stored par, market value and weight equal their cells (openpyxl oracle).
+- Fidelity: a CLO portfolio replaced with the template shows "As of 2026-05-29 · 5 positions" (browser); stored values equal their cells.
 - Gates: four portfolio test files 322 passed; quality gate 0; review probes `beyond_header`, `edges`, `pm2_blank_rows_two_readers`, `width_edges`, `red_check` exit 0.
-- Reviews: `mx-precise` PASS; `mx-adversary` M1 (mixing) fixed, re-review PASS; finish step 2 no High or Medium; pre-merge `mx-architect` F1 (blank rows truncated) fixed; its re-review found R1 (cells right of the header became a position), fixed via an `mx-autonomous` plan and a fresh `mx-feature`, Opus re-review PASS; `/code-review` and `/security-review` no High or Medium.
+- Reviews: `mx-precise` PASS; `mx-adversary` M1 (mixing) fixed, re-review PASS; finish step 2 no High or Medium; pre-merge `mx-architect` F1 (blank rows truncated) fixed; its re-review found R1 (cells right of the header became a position), fixed via an `mx-autonomous` plan and a fresh `mx-feature`, Opus re-review PASS; `/code-review` and `/security-review` no High or Medium (PR comment at `04221b435`).
 - Ledger: `S6.1: agent=mx-feature fix-rounds=3 gates-first-pass=y`.
-- Not verified: a workbook saved by Excel; the export path right of its header; par typed as text ("1e7") reads as missing; the fallback as-of ignores the date-order setting; full suite (weekly CI).
+- Not verified: a workbook saved by Excel; the export path right of its header; par typed as text ("1e7") reads as missing; the fallback as-of ignores the date-order setting; `facility_id` not read as an identifier; header cells holding formulas with no cached value; full suite (weekly CI) and Windows CI.
 
 ## 2026-12-04 — Audit S10: Credit Snapshot file name, scope limits and 15-digit numbers (#415, `fix/audit-s10-workbook-delivery`, merged `9a488e427`)
 
@@ -20,16 +20,16 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - Gates: S10, fidelity and formulas 235 passed; workbook and snapshot 545 passed; `test_react_frontend -k "snapshot or deliverable or workbook"` 31 passed; quality gate 0. Mutation: 20 mutants, 16 killed, 2 equivalent, 2 justified (thousands-comma formats, none in any workbook row).
 - Reviews: `mx-precise` per task PASS; `mx-adversary` S10.3 FAIL, fixed, PASS; finish step 2 PASS; pre-merge `mx-architect` one Medium (a test patched `workflow_run` globally) fixed, Opus re-review PASS; `/code-review` and `/security-review` no High or Medium.
 - Ledger: `S10.1: agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `S10.2: agent=mx-feature fix-rounds=0 gates-first-pass=n`; `S10.3: agent=mx-feature fix-rounds=1 gates-first-pass=n`.
-- Not verified: the workbook opened in Excel (no LibreOffice; cells checked by hand evaluation); a rounded median can draw whole (`675`, stored value unchanged; owner list); main's 500 on an OSError reading `workflow.json` (owner list); a live download header.
+- Not verified: the workbook opened in Excel (no LibreOffice; cells checked by hand evaluation); a rounded median can draw whole (`675`, stored value unchanged; owner list); main's 500 on an OSError reading `workflow.json` (owner list); a 16-digit whole number in a General cell may draw in scientific notation (stored value right); a live download header; a real retained run.
 
 ## 2026-12-04 — Audit S8: compact period labels on Overview, Forecast span and Financial foundation (#413 merged `85f7d1fbf`, #414 merged `287156035`)
 
 - Scope: E-RP-08, display only, under the period exception in `docs/rulings/2026-11-30-redo-review.md`. Draw sites use compact periods (`FY2026` to `FY26`); the Forecast span compacts each end, with an en dash when both are forecast (`FY25E–FY28E`), else an arrow. Keys, comparisons, drawer notes and gap reasons keep the written period. #414 also tightens two test negatives (`/FY(20)?24/`).
-- Fidelity: Impeccable finish review PASS on Overview structure, Forecast span, Foundation tiles, drawer and Evidence at `203d707a9`; split check: both parts together equal that tree merged onto main. `proof:connected` 2/2 (Chrome, Edge) after the debt-label key moved to `FY26`.
+- Fidelity: Impeccable finish review PASS on Overview structure, Forecast span, Foundation tiles, drawer and Evidence at `203d707a9`; split check: both parts together equal that tree merged onto main. `proof:connected` 2/2 (Chrome, Edge) on #414's head `2945c8871`, run by the coordinator after the debt-label key moved to `FY26` (not in the PR bodies).
 - Gates: vitest `report` and `visuals` 422 files, 4780 tests; tsc, eslint, prettier, quality gate 0.
 - Reviews: `mx-precise` PASS on S8.1 and its fix rounds; finish step 2 PASS; pre-merge `mx-architect` PASS; `/code-review` one Medium (the joined span compacted to "LTM FY28E") fixed in round 3 via an `mx-autonomous` plan and a fresh `mx-feature`, Opus re-review PASS; `/security-review` not run (display only).
 - Ledger: `S8.1: agent=mx-feature fix-rounds=3 gates-first-pass=n`; `S8 Low1: agent=mx-scaffold fix-rounds=0 gates-first-pass=y`.
-- Not verified: restated and original columns of one year compact to the same label (owner list); the compacted "Forecast years" basis value has no unit test (browser only); full web suite (weekly CI).
+- Not verified: restated and original columns of one year compact to the same label (owner list); the compacted "Forecast years" basis value has no unit test (browser only); a browser run on the split heads (Impeccable ran on `203d707a9`); full web suite (weekly CI).
 
 ## 2026-12-04 — Audit S16: Coverage report state reads Unverified as the Library does (#381, `fix/audit-s16-coverage-state`)
 
@@ -972,4 +972,3 @@ security` 0; quality gate `--base 261b58e6c` 0; gitleaks 0. Scoped review (`mx-f
 
 - S4 B405 fix: agent=S4's controller (implementer per S4's ledger) fix-rounds=0 gates-first-pass=y; review agent=mx-feature PASS.
 - Not verified: the helpers `portfolio_export` imports (`xlsx_content`, `csv_text`, `rv_quotes`) were not read for other `SyntaxError` sources; CI result until written.
-
