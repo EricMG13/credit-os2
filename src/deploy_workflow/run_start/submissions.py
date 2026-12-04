@@ -2100,7 +2100,7 @@ def _collect_accepted_prefix(
             1,
             (),
             accepted=MappingProxyType(dict(accepted_bytes)),
-            accepted_before=True,  # `_read_accepted_fp` returns only a response with no issues
+            prior_issues=(),  # `_read_accepted_fp` returns only a response with no issues
         )
         if cpos._checked_handoff(task, resp_bytes, check_fn):
             break

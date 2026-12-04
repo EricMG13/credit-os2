@@ -182,3 +182,48 @@ def test_a_resume_into_a_new_folder_keeps_an_accepted_block(tmp_path):
         accepted[module_id], _ = cpos._handoff(task, old, lambda _, r=raw: r, lambda *_: (), 1)
     found, _ = submissions._collect_accepted_prefix(old, prepared, "default", False)
     assert [item.module_id for item in found] == list(prepared.ordered)
+
+
+def _as_before(check):
+    """`check` as it judged before the scale rule: the same, without that one issue."""
+    return lambda task, raw: tuple(i for i in check(task, raw) if ASKED not in i)
+
+
+def _never(_):
+    raise AssertionError("resume called the executor")
+
+
+def _two_attempts(tmp_path, first_check_is_old: bool):
+    """A pre-pin CP-2G run: attempt 1 sent back, attempt 2 accepted."""
+    cp1 = _cp1("USD thousands")
+    task, good, check = _resumed(tmp_path, cp1, named_forecast_block())
+    if first_check_is_old:  # sent back for the dropped source hashes alone
+        head, _, tail = good.decode().partition("## Sources\n\n")
+        first = f"{head}## Sources\n\n{tail.split(chr(10) * 2, 1)[1]}".encode()
+        judge = _as_before(check)
+    else:  # sent back for the missing scale, then repaired
+        first, judge = good, check
+        (tmp_path / "b").mkdir()
+        _, good, _ = _resumed(tmp_path / "b", cp1, named_forecast_block(scale=1000, currency="USD"))
+    answers = {1: first, 2: good}
+    response, _ = cpos._handoff(task, tmp_path / "run", lambda t: answers[t.attempt], judge, 2)
+    assert response == good != first
+    return task, good, check
+
+
+@pytest.mark.parametrize("first_check_is_old", [True, False], ids=["old checker", "new rule"])
+def test_a_run_accepted_on_its_second_attempt_resumes_in_its_folder(tmp_path, first_check_is_old):
+    task, accepted, check = _two_attempts(tmp_path, first_check_is_old)
+    assert cpos._handoff(task, tmp_path / "run", _never, check, 2)[0] == accepted
+
+
+def test_a_response_retained_but_never_reviewed_gets_the_rule(tmp_path):
+    task, raw, check = _resumed(tmp_path, _cp1("USD thousands"), named_forecast_block())
+
+    def interrupted(*_):
+        raise RuntimeError("stopped before the review")
+
+    with pytest.raises(RuntimeError):
+        _accept(tmp_path, task, raw, interrupted)
+    with pytest.raises(ValueError, match="cpos_module_failed: CP-2G: .*state `scale`"):
+        cpos._handoff(task, tmp_path / "run", _never, check, 1)

@@ -2240,7 +2240,7 @@ def checker(layout: MarkdownLayout) -> Check:
         pin = f"\n\n{cpos_forecast.FORECAST_LINES_PIN}.".encode()
         require_lines = pin in task.instructions.partition(METHOD_MARK.encode())[0]
         forecast = _forecast_issues(
-            task, text, require_lines=require_lines, accepted_before=task.accepted_before
+            task, text, require_lines=require_lines, prior=task.prior_issues
         )
         return (*issues, *forecast)
 
@@ -2368,7 +2368,11 @@ def _reported_year_issues(
 
 
 def _forecast_issues(
-    task: HandoffTask, text: str, *, require_lines: bool = False, accepted_before: bool = False
+    task: HandoffTask,
+    text: str,
+    *,
+    require_lines: bool = False,
+    prior: tuple[str, ...] | None = None,
 ) -> tuple[str, ...]:
     """Live run tdg-forecast-004 (2026-11-10): a forecast block delivery cannot parse is sent
     back for repair here, not dropped after payment. Declining (all null) stays the method's call
@@ -2410,7 +2414,7 @@ def _forecast_issues(
         _unnamed_flow_issues(inputs)
         or _reported_year_issues(task, inputs)
         or (
-            *(() if accepted_before else _unstated_scale(task, inputs)),
+            *_unstated_scale(task, inputs, prior),
             *_unstated_currency(inputs),
             *_shock_issues(task, inputs),
             *_downside_issues(task, text, inputs),
@@ -2638,9 +2642,12 @@ def _unstated_currency(inputs: cpos_forecast.ForecastInputs) -> tuple[str, ...]:
     return (f"Forecast inputs: {asked}.",)
 
 
-def _unstated_scale(task: HandoffTask, inputs: cpos_forecast.ForecastInputs) -> tuple[str, ...]:
+def _unstated_scale(
+    task: HandoffTask, inputs: cpos_forecast.ForecastInputs, prior: tuple[str, ...] | None
+) -> tuple[str, ...]:
     """A new block without `scale` is read as millions: over a CP-1 in another unit it is sent
-    back, whatever its pinned instructions asked (a run prepared before them and resumed)."""
+    back, whatever its pinned instructions asked (a run prepared before them and resumed). A
+    response judged before (`prior`, its issues then) is given this one only if it was then."""
     if not cpos_forecast.unscaled_other_unit(inputs, task.handoffs["CP-1"].decode("utf-8")):
         return ()
     asked = (
@@ -2650,7 +2657,8 @@ def _unstated_scale(task: HandoffTask, inputs: cpos_forecast.ForecastInputs) -> 
         "the currency CP-1 reports its figures in. If you cannot, set every driver's values to "
         "[null, null, null] and say why in scope_limits."
     )
-    return (f"Forecast inputs: {asked}",)
+    issue = f"Forecast inputs: {asked}"
+    return (issue,) if prior is None or issue in prior else ()
 
 
 def _cap(text: str) -> Decimal:

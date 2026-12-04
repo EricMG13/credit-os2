@@ -302,6 +302,27 @@ def _retain_method_checks(path: Path, task: HandoffTask, response: bytes) -> Non
         _retain_review(path, json.dumps(record, sort_keys=True, indent=2).encode())
 
 
+def _judge(
+    task: HandoffTask,
+    response: bytes,
+    check: Callable[[HandoffTask, bytes], tuple[str, ...]],
+    review_path: Path,
+) -> tuple[str, ...]:
+    """The issues of `response`, rechecked as it was first judged where that review is retained.
+    One sent back then and clean on that recheck would be newly accepted, so it is checked as
+    never judged."""
+    if not review_path.exists():
+        return _checked_handoff(task, response, check)
+    previous = json.loads(review_path.read_bytes())
+    if previous["response_sha256"] != _sha(response):
+        raise ValueError(f"cpos_response_changed: {task.module_id}")
+    prior = tuple(previous["issues"])
+    feedback = _checked_handoff(replace(task, prior_issues=prior), response, check)
+    if prior and not feedback:
+        return _checked_handoff(task, response, check)
+    return feedback
+
+
 def _handoff(  # noqa: PLR0913 - existing signature
     task: HandoffTask,
     directory: Path,
@@ -351,12 +372,7 @@ def _handoff(  # noqa: PLR0913 - existing signature
             _put(response_path, response)
         if retained is not None and response != retained:
             raise ValueError(f"cpos_response_changed: {task.module_id}")
-        if review_path.exists():
-            previous = json.loads(review_path.read_bytes())
-            if previous["response_sha256"] != _sha(response):
-                raise ValueError(f"cpos_response_changed: {task.module_id}")
-            current = replace(current, accepted_before=previous.get("issues") == [])
-        feedback = _checked_handoff(current, response, check)
+        feedback = _judge(current, response, check, review_path)
         review = {"response_sha256": _sha(response), "issues": feedback}
         _retain_review(review_path, json.dumps(review, sort_keys=True, indent=2).encode())
         _retain_method_checks(folder / f"{attempt}{method_scripts.RECORD_SUFFIX}", task, response)
