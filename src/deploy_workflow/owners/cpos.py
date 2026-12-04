@@ -69,7 +69,12 @@ from deploy_workflow.handoff_delivery import (
     verify_delivery,
     verify_files,
 )
-from deploy_workflow.library_index import Refused, completion_records, delivery_folder
+from deploy_workflow.library_index import (
+    Refused,
+    completion_records,
+    delivery_folder,
+    displayed_execution,
+)
 from deploy_workflow.method_scripts_cp1b import period_columns_pinned
 from deploy_workflow.method_specs import METHOD_MARK
 from deploy_workflow.model.budget import BudgetExhausted, OverrunStop, RunStopped
@@ -1231,7 +1236,9 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             history=forecast,  # a new run publishes the history record with its forecast
             changes=changes,
             changes_note=changes_note if not_produced is not None else None,
-            module_execution=_module_execution(ordered, retained, request)
+            module_execution=_delivered_execution(
+                directory, request, _module_execution(ordered, retained, request)
+            )
             if request.layout is not None
             else None,
             model=None
@@ -1342,6 +1349,18 @@ def _module_execution(
 ) -> dict[str, Literal["host-session", "retained-response-replay", "synthetic", "live-provider"]]:
     """How each module was produced: a retained handoff is a replay whatever the run's mode."""
     return {m: "retained-response-replay" if m in retained else request.execution for m in ordered}
+
+
+def _delivered_execution(
+    directory: Path, request: HandoffPlan, execution: Mapping[str, str]
+) -> dict[str, Any]:
+    """The words a delivered module carries: a run whose call log shows adapter calls only reads
+    ``synthetic`` where it recorded ``live-provider``, by the one rule the app, the Library and the
+    workbook share (E-DL-08b). A run resumed from another run, with no call log of its own, reads
+    the kind its resume chain shows (E-DL-08c, `library_index.chain_execution`). The completion
+    record keeps the recorded value."""
+    workflow = {"run": request.run.model_dump(mode="json"), "instructions": request.instructions}
+    return displayed_execution(directory, workflow, execution)
 
 
 def _require_live_route(config: str) -> None:
