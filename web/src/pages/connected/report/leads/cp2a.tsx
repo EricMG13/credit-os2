@@ -6,7 +6,7 @@ import type { OutputEntry } from "../../publishedReport";
 import { edgeMap } from "../../visuals/EdgeMap";
 import { Bento } from "../overview/Tile";
 import { withDraws } from "./draws";
-import { edgeTable, LeadFigure, LeadGap, Trace, WrittenSections } from "./parts";
+import { edgeTable, LeadFigure, LeadGap, RowsNotDrawn, Trace, WrittenSections } from "./parts";
 import { drawsNothing, leadHref, mapOf, type MapRead } from "./read";
 import { slotSections } from "./foundation/financialSlots";
 import type { LeadProps, ModuleSlot } from "./types";
@@ -101,6 +101,7 @@ function StressFlow({
         >
           <h4 className="text-small font-medium text-text-primary">{LANE}</h4>
           {graph}
+          <RowsNotDrawn label={FLOW} gaps={map.gaps} href={href} />
         </section>
       }
       table={edgeTable(map.edges, href)}
