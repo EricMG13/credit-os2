@@ -809,7 +809,7 @@ function useForecastCases(
     : offered;
   const published = cases.filter(({ mode }) => mode === undefined);
   const current =
-    cases.find(({ key }) => key === chosenCase) ??
+    cases.find(({ key, mode }) => key === chosenCase && mode !== "missing") ??
     published.find(({ rawGroup }) => rawGroup === BASE_GROUP) ??
     published.find(({ rawGroup }) => rawGroup === publishedCases[0]?.rawGroup);
   const caseMode = current?.mode ?? "one";
