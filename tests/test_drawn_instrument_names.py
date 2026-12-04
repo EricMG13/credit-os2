@@ -92,6 +92,32 @@ def test_a_coded_name_never_draws_as_a_text_the_handoff_writes_or_draws_elsewher
     ]
 
 
+def test_a_cell_that_bolds_only_its_code_is_a_written_text_and_takes_no_place():
+    from deploy_workflow.drawn_names import Names
+
+    written = ("Z / **BL6000**", "Z / BL7000", "Z / BL6000")
+    names = Names({"CP-3": written})
+    assert [names.draw(text, "CP-3") for text in written] == ["Z / **BL6000**", "Z", "Z · 2"]
+
+
+@pytest.mark.parametrize(
+    ("written", "drawn"),
+    [
+        # As the pages' patterns read characters: a line separator ends no name's run, a byte
+        # order mark is a space, and only ASCII letters and digits make "sheet" part of a word.
+        ("Z W / BL1234", "Z W / BL1234"),
+        ("Z W / BL1234", "Z W / BL1234"),
+        ("Q﻿ / BL1234", "Q﻿ / BL1234"),
+        ("Q\x85 / BL1234", "Q\x85"),
+        ("ésheet BL1234 Corp", "ésheet"),
+    ],
+)
+def test_a_name_holding_unusual_characters_is_read_as_the_pages_read_it(written, drawn):
+    from deploy_workflow.drawn_names import Names
+
+    assert Names({"CP-3": (written,)}).draw(written, "CP-3") == drawn
+
+
 def test_one_handoff_gives_each_name_one_drawn_form_and_never_a_shared_one():
     from deploy_workflow.drawn_names import Names
 

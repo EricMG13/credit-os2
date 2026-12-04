@@ -17,12 +17,18 @@ from collections.abc import Iterable, Mapping, Sequence
 
 from deploy_workflow.credit_os.source import source_table_cells, table_row
 
+# What the pages' patterns mean by `.` and `\S` (JavaScript's, which differ from Python's): any
+# character but a line break, and any character but white space, a byte order mark included.
+_ANY = r"[^\n\r\u2028\u2029]"
+_NOT_SPACE = r"[^\t\n\x0b\x0c\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]"
 # A code after "/" or "," (`StandardAero B1 / BL4793859`, `... / I38940US Index`,
 # `Tranche J, BL466719 Corp`), or after "sheet" (`provisional sheet BL466719 Corp`); closing bold
 # marks are kept.
 _CLOSING = (
-    re.compile(r"(.*?\S)(?: / |, )(BL[0-9]+(?: Corp)?|I[0-9]+US(?: Index)?)(\*\*)?"),
-    re.compile(r"(.*\bsheet) (BL[0-9]+ Corp)(\*\*)?"),
+    re.compile(
+        rf"({_ANY}*?{_NOT_SPACE})(?: / |, )(BL[0-9]+(?: Corp)?|I[0-9]+US(?: Index)?)(\*\*)?"
+    ),
+    re.compile(rf"({_ANY}*\bsheet) (BL[0-9]+ Corp)(\*\*)?", re.ASCII),
 )
 # A code standing in a name: what is left of such a name is no name without it.
 _HOLDS_CODE = re.compile(r"\b(?:BL[0-9]{4,}|I[0-9]{4,}US)\b", re.ASCII)
@@ -45,21 +51,26 @@ def _bare(text: str) -> str:
     return text.replace("**", "")
 
 
+def _key(found: tuple[str, str, str]) -> tuple[str, str]:
+    """(the name without bold marks, the code) of what `_closing` found."""
+    return _bare(found[0]), found[1]
+
+
 def _places(texts: Iterable[str]) -> dict[tuple[str, str], str]:
     """Each (name, code) `texts` writes -> what its drawn name takes after it ("" or ` · 2`)."""
-    written = [_bare(text) for text in texts]
-    taken = {text for text in written if _closing(text) is None}
+    read = [(text, _closing(text)) for text in texts]  # tested as written, bold marks and all
+    taken = {_bare(text) for text, found in read if found is None}
     places: dict[tuple[str, str], str] = {}
-    for text in written:
-        found = _closing(text)
-        if found is None or found[:2] in places:
+    for _, found in read:
+        if found is None or (key := _key(found)) in places:
             continue
-        drawn, place = found[0], 1
+        name, place = key[0], 1
+        drawn = name
         while drawn in taken:
             place += 1
-            drawn = f"{found[0]} · {place}"
+            drawn = f"{name} · {place}"
         taken.add(drawn)
-        places[found[:2]] = drawn[len(found[0]) :]
+        places[key] = drawn[len(name) :]
     return places
 
 
@@ -86,8 +97,8 @@ class Names:
         found = _closing(text)
         if found is None:
             return text
-        own = _closing(_bare(written or text))
-        key = own[:2] if own else None
+        own = _closing(written or text)
+        key = _key(own) if own else None
         ordered = (self._places.get(source or "", {}), *self._places.values())
         place = next((places[key] for places in ordered if key in places), "")
         return f"{found[0]}{place}{found[2]}"
