@@ -55,12 +55,12 @@ function textCell(
   return issuerCell(({ row }) => {
     const value = read(row);
     if (value === null) return missing(render, row, field);
-    const reason = gapReason(row, field);
+    const note = row.gaps?.find((gap) => gap.field === field && gap.besideValue);
     return (
       <span className="inline-flex items-center gap-2 whitespace-nowrap">
         <span>{value}</span>
         {row.stale ? <StaleMark /> : null}
-        {reason === undefined ? null : render.gap?.(row, field, reason, true)}
+        {note ? render.gap?.(row, field, note.reason, true) : null}
       </span>
     );
   });

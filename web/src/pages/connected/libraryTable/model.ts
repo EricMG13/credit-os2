@@ -69,6 +69,8 @@ export type LibraryTableRow = {
   gaps?: {
     field: string;
     reason: string;
+    /** Drawn beside a value: only the note on a "Sector not known" row with no run record. */
+    besideValue?: true;
     line?: number;
     source?: { output: string; sha256: string };
   }[];

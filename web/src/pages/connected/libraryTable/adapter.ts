@@ -136,6 +136,7 @@ function runSectorOf(
 const NO_RUN_RECORD: Gap = {
   field: "sectorL1",
   reason: "This issuer has no published run record to look up in the RV book.",
+  besideValue: true,
 };
 
 function sectorsOf(
