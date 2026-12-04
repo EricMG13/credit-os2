@@ -11,8 +11,7 @@ afterEach(() => {
 });
 
 const messages = () =>
-  screen
-    .getAllByRole("status")
+  [...screen.getAllByRole("status"), ...screen.queryAllByRole("alert")]
     .map((node) => node.textContent)
     .filter((text) => text.trim() !== "");
 

@@ -158,7 +158,7 @@ type Sync = {
   isCurrent: (ticket: number) => boolean;
   /** Marks an admin action pending; returns the call that marks it finished, told whether its reply was applied. */
   hold: () => (applied: boolean) => void;
-  /** Starting an action calls this: every sub-form removes its previous result message. */
+  /** Called when an action starts and again when it finishes: every sub-form removes its previous result message. */
   announce: () => void;
   /** Registers a sub-form's message clearer; returns the call that removes it. */
   listen: (clear: () => void) => () => void;

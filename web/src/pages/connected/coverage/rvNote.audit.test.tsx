@@ -2,6 +2,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { GridView } from "./GridView";
 import { allColumns, rowsOf, type Column, type Reply } from "./model";
+import { COVERAGE_COLUMNS } from "../coverageBento/columnChooser";
 import { build, fact, NET } from "./replyFixture";
 
 afterEach(() => {
@@ -71,6 +72,42 @@ describe("E-CV-11 RV-book header note on an older period group", () => {
     await settle();
     for (const name of ["3Y DM", "YTM", "Δ 1M"]) {
       expect(described(name), name).not.toHaveAccessibleDescription(/RV book, read/);
+    }
+  });
+});
+
+describe("E-CV-11 every market and rating column is an RV-book column", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-04T15:00:00+00:00"));
+  });
+  // The chooser's own "market" group, read from the catalogue, plus the four ratings read from the book.
+  const MARKET = COVERAGE_COLUMNS.filter((item) => item.group === "market");
+  const RATINGS = [
+    ["Composite rating", "rating"],
+    ["Moody's", "agency:moodys"],
+    ["S&P", "agency:sp"],
+    ["Fitch", "agency:fitch"],
+  ] as const;
+  const CASES = [...MARKET.map((item) => [item.header, item.key] as const), ...RATINGS];
+
+  it.each(CASES)("%s (%s) carries the note", async (header, key) => {
+    draw(data(), OLDER, ["issuer", key]);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByRole("columnheader", { name: header })).toHaveAccessibleDescription(
+      expect.stringContaining(NOTE),
+    );
+  });
+
+  it("the classification columns carry none", async () => {
+    draw(data(), OLDER, ["rv:bics", "rv:l3", "rv:sub-group"]);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    for (const header of screen.getAllByRole("columnheader")) {
+      expect(header).not.toHaveAccessibleDescription(/RV book, read/);
     }
   });
 });

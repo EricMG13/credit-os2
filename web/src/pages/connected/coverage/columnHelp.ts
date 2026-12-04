@@ -3,7 +3,12 @@ import { deskState, readTimeText } from "./rvReply";
 
 const MEDIAN = "△ above · ▽ below · ○ at the group median (computed; three or more).";
 
-const isRvBookColumn = (column: Column) => column.measure !== undefined || column.rv !== undefined;
+/** The columns the cell reads from the RV book (`shownIn`): market measures, `rv:` cells and the four ratings. */
+const isRvBookColumn = (column: Column) =>
+  column.id.startsWith("mkt:") ||
+  column.rv !== undefined ||
+  column.id === "rating" ||
+  column.agency !== undefined;
 
 /**
  * The note an RV-book column's heading carries when the chosen period group is older than the newest:
