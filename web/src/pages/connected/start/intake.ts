@@ -681,6 +681,15 @@ export function lostSubmitText(failure: unknown) {
   return `${lead} Submitting again is safe. The service starts one run for this approval and returns that run if it already exists.`;
 }
 
+/**
+ * A sign-in (401) or permission (403) refusal of Submit is made before the service reads the
+ * request, so that attempt started nothing. It says nothing about an earlier attempt whose reply
+ * was lost: after one, the outcome stays unknown.
+ */
+export function refusedUnread(failure: unknown, earlierUnknown: boolean): failure is RequestError {
+  return !earlierUnknown && failure instanceof RequestError && [401, 403].includes(failure.status);
+}
+
 function newestPeriod(reading?: Reading) {
   return (
     (reading?.documents ?? [])

@@ -85,6 +85,7 @@ import {
   lostSubmitText,
   REFETCH,
   FILINGS_LEFT,
+  refusedUnread,
   startingContext,
   carriedLegal,
   carriedModules,
@@ -1275,6 +1276,9 @@ function IntakeForm({
           setError(
             `${asSentence(lostDraftText(failure, heldFetched))} Review the run again before submitting.`,
           );
+        } else if (refusedUnread(failure, uncertainRef.current)) {
+          // The draft, the review and the approval stand: Submit again once access is restored.
+          setError(`${asSentence(failure.message)} The run did not start.`);
         } else {
           uncertainRef.current = true;
           setSubmitUncertain(true);
