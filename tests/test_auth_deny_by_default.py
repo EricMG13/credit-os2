@@ -403,7 +403,8 @@ def _market_own_answer(path: str, method: str) -> bool:
     """CV-069 (#390): PATCH, PUT, HEAD and OPTIONS on the market path are answered by the market
     route itself, not the server's 501. Without a session the gate still answers first (401); with
     a reader's session the route's own account check answers 403 (never 405, which needs an
-    Admin). No other path or method is special-cased."""
+    Admin). No other path or method is special-cased.
+    Ruling: docs/rulings/2026-12-04-market-route-other-methods.md."""
     return method in ("PATCH", "PUT", "HEAD", "OPTIONS") and _own_path(path) == MARKET_PATH
 
 
