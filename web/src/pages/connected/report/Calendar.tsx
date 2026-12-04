@@ -24,11 +24,9 @@ import {
 } from "../visuals/EventLane";
 import { publishedTables, word } from "../visuals/visualData";
 import { Bento, GapNote, Tile, Well } from "./overview/Tile";
-import { foldRows, type FoldedEvent } from "./overview/DatesRow";
+import { type CalendarRow, type EventLocation, type FoldedEvent, foldRows } from "./calendarRows";
 import { PublishedSource } from "./PublishedTrace";
 
-type EventLocation = { owner: string; href: string };
-export type CalendarRow = EventLocation & { cells: string[]; from: number; to: number };
 type UnplacedEvent = { href: string; cells: string[]; unreadable?: boolean };
 type CalendarGap = EventLocation & { title: string; reason: string; unplaced?: UnplacedEvent[] };
 
