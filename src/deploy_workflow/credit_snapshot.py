@@ -2692,18 +2692,34 @@ def _failed_rv_gap(folder: Path) -> MarketGap | None:
     except (OSError, ValueError, TypeError) as error:
         _LOG.warning("credit snapshot: Sector RV Bloomberg refresh receipt unreadable: %s", error)
         # The reason is drawn on Sources and an OSError's own text holds the server's path.
-        cause = error.__cause__ if isinstance(error.__cause__, OSError) else error
-        why = cause.strerror if isinstance(cause, OSError) and cause.strerror else str(cause)
+        why = error.strerror if isinstance(error, OSError) and error.strerror else error
         return MarketGap(
             RECEIPT_UNREADABLE, f"Sector RV Bloomberg refresh receipt unreadable: {why}"
         )
     failed = [item for item in receipts if item.status == "failed"]
     if not failed:
         return None
-    details = "; ".join(f"{item.source_name}: {item.reason or 'refresh failed'}" for item in failed)
-    reason = f"Sector RV Bloomberg refresh failed: {details}"
-    _LOG.warning("credit snapshot: %s", reason)
-    return MarketGap(REFRESH_FAILED, reason)
+    for item in failed:
+        _LOG.warning(
+            "credit snapshot: Sector RV Bloomberg refresh failed: %s: %s",
+            item.source_name,
+            item.reason,
+        )
+    details = "; ".join(f"{item.source_name}: {_receipt_detail(item.reason)}" for item in failed)
+    return MarketGap(REFRESH_FAILED, f"Sector RV Bloomberg refresh failed: {details}")
+
+
+def _receipt_detail(reason: str) -> str:
+    """A failed receipt's reason as Sources may draw it. The reason can be the refresh command's
+    own message, and `sector_rv_refresh.sanitize_text` replaces a path only up to its first space,
+    so one with a replaced path or a separator of its own (a vendor `#N/A` token aside) is not
+    drawn; the log keeps it."""
+    if not reason:
+        return "refresh failed"
+    rest = reason.replace("#N/A", "")
+    if any(mark in rest for mark in ("[path]", "/", "\\")):
+        return "refresh failed (its message names a path and is not shown)"
+    return reason
 
 
 def _market_sheets(

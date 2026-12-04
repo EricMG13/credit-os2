@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import sys
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -61,6 +62,51 @@ def test_an_unreadable_receipt_is_stated_without_the_run_folder(tmp_path: Path) 
     texts = [str(v) for sheet in book.worksheets for row in sheet.values for v in row if v]
     assert any("receipt unreadable" in text for text in texts)
     assert not [text for text in texts if str(tmp_path) in text]
+
+
+def _workbook_after_adapter_failure(tmp_path: Path, stderr: str) -> list[str]:
+    """Every text of the workbook of a run whose Sector RV refresh command, run as the launcher
+    runs it, exited 1 saying `stderr`."""
+    script = tmp_path / "adapter.py"
+    script.write_text(f"import sys\nsys.stderr.write({stderr!r})\nsys.exit(1)\n", "utf-8")
+    receipt, _ = srv.refresh_workbook(
+        "formula_rv.xlsx",
+        b"synthetic",
+        run_id="r",
+        as_of="2026-03-31",
+        refresher=srv.WorkPcCommandRefresher((sys.executable, str(script))),
+    )
+    built = cs.build_case(tmp_path / "case", replace(cs.CASES["full"], sources=()))
+    check = srv.SectorRvCheck(case_kind="private", refresh_configured=True, workbooks=(receipt,))
+    (built.folder / srv.RECEIPT_FILENAME).write_bytes(srv.receipt_json_bytes(check))
+    snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
+    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
+    return [str(v) for sheet in book.worksheets for row in sheet.values for v in row if v]
+
+
+@pytest.mark.parametrize(
+    ("stderr", "private"),
+    [
+        ("cannot load /Users/Jane Doe/Bloomberg Add-in/blp.xll", ("Doe", "Add-in", "blp")),
+        ("cannot load C:\\Users\\Jane Doe\\AppData\\blp.xll", ("Doe", "AppData", "blp")),
+        ("cannot open /Users/jdoe/Quarterly Zzqxbook.xlsx", ("jdoe", "Zzqxbook")),
+        ("cannot open file:///Users/jdoe/blp.xll", ("jdoe", "blp")),
+    ],
+)
+def test_an_adapter_message_with_a_path_keeps_every_part_of_it_off_the_workbook(
+    tmp_path: Path, stderr: str, private: tuple[str, ...]
+) -> None:
+    texts = _workbook_after_adapter_failure(tmp_path, stderr)
+    assert any("formula_rv.xlsx: refresh failed" in text for text in texts)
+    assert not [text for text in texts for part in private if part in text]
+
+
+@pytest.mark.parametrize("stderr", ["bbg offline", "cell RV!C2 holds fatal token #N/A Review"])
+def test_an_adapter_message_without_a_path_is_still_given_on_sources(
+    tmp_path: Path, stderr: str
+) -> None:
+    texts = _workbook_after_adapter_failure(tmp_path, stderr)
+    assert any(f"formula_rv.xlsx: {stderr}" in text for text in texts)
 
 
 def test_no_failed_refresh_draws_no_withheld_block(tmp_path: Path) -> None:
