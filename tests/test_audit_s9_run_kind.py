@@ -14,7 +14,7 @@ from pathlib import Path
 
 import credit_snapshot_case as cs
 import pytest
-from library_fixtures import make_run, method
+from library_fixtures import make_run, method, model_call, rewrite_completion
 from openpyxl import load_workbook
 
 from deploy_workflow import credit_snapshot as snap
@@ -25,39 +25,8 @@ STAMP = "2026-11-01T10:00:00Z"
 
 
 def call(run: dict, module: str, *, model: str = "synthetic", request: str = "synthetic") -> dict:
-    return {
-        "schema_version": "model-call/1",
-        "run_id": run["run_id"],
-        "case_id": run["issuer_id"],
-        "pathway": run["pathway"],
-        "module_id": module,
-        "step_id": "step-1",
-        "attempt": 0,
-        "call_index": 0,
-        "config_id": run["run_id"],  # the fixture's run id carries no configuration suffix
-        "provider": "synthetic",
-        "requested_model": "gpt-6.1-sol",
-        "reported_model": model,
-        "requested_effort": "medium",
-        "invocation_digest": "a" * 64,
-        "request_id": request,
-        "http_status": 200,
-        "started_at": STAMP,
-        "first_byte_at": STAMP,
-        "finished_at": STAMP,
-        "input_tokens": 1,
-        "cached_read_tokens": 0,
-        "cache_write_tokens": 0,
-        "output_tokens": 1,
-        "reasoning_tokens": 0,
-        "reserved_usd": "0",
-        "settled_usd": "0",
-        "cost_status": "computed",
-        "tool_calls": [],
-        "submit_sha256": None,
-        "error_class": None,
-        "error": None,
-    }
+    """A schema-valid call record carrying the adapter's marks (a real call: pass other values)."""
+    return model_call(run, module, provider="synthetic", reported_model=model, request_id=request)
 
 
 def write_calls(folder: Path, lines: list[str]) -> None:
@@ -87,9 +56,18 @@ def test_library_module_rows_call_a_synthetic_run_a_synthetic_test(tmp_path):
     assert set(recorded["module_execution"].values()) == {"live-provider"}
 
 
-def test_library_keeps_a_run_with_real_provider_calls_as_model_provider(tmp_path):
-    make_run(tmp_path, "run-a")  # the fixture's calls name a real model
-    assert library_modules(tmp_path) == ["Model provider", "Model provider"]
+def test_library_keeps_a_run_with_real_provider_calls_as_model_provider(tmp_path, caplog):
+    make_run(tmp_path, "run-a")  # the fixture's calls are valid and name a real model
+    with caplog.at_level(logging.WARNING, logger="deploy_workflow.library_index"):
+        assert library_modules(tmp_path) == ["Model provider", "Model provider"]
+    assert caplog.records == []  # read as a real log, not by the logged fail-open
+
+
+def test_a_synthetic_run_leaves_a_host_session_module_as_it_is(tmp_path):
+    folder = make_run(tmp_path, "run-a")
+    rewrite_completion(folder, lambda r: r["module_execution"].update({"CP-1": "host-session"}))
+    synthetic_calls(folder)
+    assert library_modules(tmp_path) == ["Synthetic test", "Host session"]
 
 
 def test_a_retained_live_run_whose_log_cannot_be_read_stays_live_and_is_logged(tmp_path, caplog):
@@ -153,6 +131,12 @@ def test_the_workbook_still_reads_real_provider_calls_as_model_provider(built):
     assert "Model provider" in source
 
 
+def test_the_workbook_reads_real_calls_from_a_valid_log_not_the_fail_open(built, caplog):
+    with caplog.at_level(logging.WARNING, logger="deploy_workflow.library_index"):
+        run_kind_cells(built.folder, built.stores.both())
+    assert caplog.records == []
+
+
 RUN = {"run_id": "nbg-2025-03-31-p-sol", "issuer_id": "nbg", "pathway": "p", "as_of": "2025-03-31"}
 
 
@@ -165,6 +149,31 @@ def test_the_shared_rule_binds_calls_to_the_run_config_and_modules():
     assert synthetic_run(pure(ok), RUN, ["CP-1"]) is True
     assert synthetic_run(pure({**ok, "config_id": "copilot-sol"}), RUN, ["CP-1"]) is True
     assert synthetic_run(None, RUN, ["CP-1"]) is False
-    for bad in ({**ok, "config_id": "other"}, {**ok, "case_id": "x"}, {**ok, "module_id": "CP-9"}):
+    for bad in (
+        {**ok, "config_id": "other"},
+        {**ok, "case_id": "x"},
+        {**ok, "module_id": "CP-9"},
+        {**ok, "request_id": "req_1"},  # marked model, real request: a mixed call
+        {**ok, "reported_model": "gpt-6.1-sol"},  # marked request, real model
+        {**ok, "config_id": RUN["run_id"]},  # the whole run id is not the configuration
+        {**ok, "config_id": "copilot-copilot-sol"},
+        {**ok, "run_id": "other-run"},
+        {**ok, "pathway": "other"},
+    ):
         with pytest.raises(Refused):
             synthetic_run(pure(bad), RUN, ["CP-1"])
+
+
+def test_the_shared_rule_refuses_a_log_over_the_record_cap():
+    ok = {**call(RUN, "CP-1"), "config_id": "sol"}
+    assert synthetic_run(pure(*[ok] * 1000), RUN, ["CP-1"]) is True
+    with pytest.raises(Refused):
+        synthetic_run(pure(*[ok] * 1001), RUN, ["CP-1"])
+
+
+def test_a_run_id_that_names_a_copilot_configuration_accepts_only_that_configuration():
+    run = {**RUN, "run_id": "nbg-2025-03-31-p-copilot-sol"}
+    ok = {**call(run, "CP-1"), "config_id": "copilot-sol"}
+    assert synthetic_run(pure(ok), run, ["CP-1"]) is True
+    with pytest.raises(Refused):
+        synthetic_run(pure({**ok, "config_id": "copilot-copilot-sol"}), run, ["CP-1"])

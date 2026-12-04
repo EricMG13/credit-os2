@@ -659,7 +659,14 @@ def synthetic_run(
         raise Refused("workflow run identity is incomplete")
     # The run id is ``<issuer>-<as-of>-<pathway>-<config>``; a run begun before the Copilot cutover
     # carries the configuration without its ``copilot-`` prefix.
-    config = str(run_id).removeprefix(f"{issuer}-{as_of}-{pathway}-")
+    prefix = f"{issuer}-{as_of}-{pathway}-"
+    config = str(run_id).removeprefix(prefix)
+    # A run id without that shape (a hand-built fixture) names its own configuration.
+    configs = (
+        {config}
+        if config == run_id or config.startswith("copilot-")
+        else {config, f"copilot-{config}"}
+    )
     for call in calls:
         if (
             call.reported_model != _SYNTHETIC
@@ -667,7 +674,7 @@ def synthetic_run(
             or call.run_id != run_id
             or call.case_id != issuer
             or call.pathway != pathway
-            or call.config_id not in (config, f"copilot-{config}")
+            or call.config_id not in configs
             or call.module_id not in modules
         ):
             raise Refused("synthetic adapter call provenance is inconsistent")
@@ -679,9 +686,9 @@ def displayed_execution(
 ) -> dict[str, Any]:
     """The modules' execution as readers describe it. A run whose call log shows adapter calls only
     made no provider call: each module the files record as ``live-provider`` reads ``synthetic``,
-    the app's own rule (`run_provenance.synthetic_run`). Nothing recorded is rewritten. A log that
-    is missing leaves the record as it is; one that is unreadable or inconsistent does the same and
-    is logged, never guessed at."""
+    the one rule the app, the Library and the workbook share (`synthetic_run`). Nothing recorded is
+    rewritten. A log that is missing leaves the record as it is; one that is unreadable or
+    inconsistent does the same and is logged, never guessed at."""
     run, instructions = workflow.get("run"), workflow.get("instructions")
     if not isinstance(run, dict) or not os.path.lexists(folder / "live" / "calls.jsonl"):
         return dict(execution)
