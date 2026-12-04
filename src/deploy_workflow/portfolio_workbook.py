@@ -62,10 +62,12 @@ _LAYOUT = (
 @dataclass(frozen=True)
 class Workbook:
     """A template workbook (`source` is its name) or the fund's export (`source` names its files,
-    `report` is an `ExportReport`)."""
+    `report` is an `ExportReport`). `unread`: an `.xlsx` whose sheet names cannot be read, so
+    nothing says it is a portfolio workbook; its report is the reading failure."""
 
     source: str
     report: ValidationReport
+    unread: bool = False
 
     @property
     def export(self) -> bool:
@@ -175,12 +177,14 @@ def check(
         return PortfolioCheck(collected=False, declared=declared)
     templates: dict[str, bytes] = {}
     corrupt: dict[str, Exception] = {}
+    unread: set[str] = set()
     for name, raw in sorted(files.items()):
         if not name.lower().endswith(".xlsx"):
             continue
         sheets = _read_sheets(raw, sized=False)
         if isinstance(sheets, Exception):
             corrupt[name] = sheets
+            unread.add(name)
         elif len(set(sheets) & set(SIGNATURE)) >= SIGNATURE_LEAST:
             # The size limit applies to a portfolio workbook only: any other `.xlsx` is not ours
             # to report on, however large.
@@ -194,7 +198,7 @@ def check(
     # same `xlsx_content` and would fail on it again.
     reports = {name: _validate_workbook(name, raw, run_date) for name, raw in templates.items()}
     reports |= {name: _unreadable(name, error) for name, error in corrupt.items()}
-    found = [Workbook(name, reports[name]) for name in sorted(reports)]
+    found = [Workbook(name, reports[name], name in unread) for name in sorted(reports)]
     handled = set(templates) | set(corrupt)
     rest = {name: raw for name, raw in files.items() if name not in handled}
     roles = recognise(rest)
@@ -327,14 +331,27 @@ def _export_text(book: Workbook, as_of: date) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _unread_text(book: Workbook) -> str:
+    return (
+        f"Source `{book.source}` cannot be read as an .xlsx workbook, so the launcher does not "
+        "know whether it is a portfolio workbook and has checked nothing in it.\n"
+        f"{_result(book)}Take no fund mandate, exposure or compliance limit from it; record it "
+        "under `## Gaps`.\n"
+    )
+
+
 def instructions(found: PortfolioCheck, module: str, as_of: date) -> str:
     """What `module` is told about the portfolio workbook; "" when nothing applies."""
     if not found.collected or module not in TOLD:
         return ""
     if not found.workbooks:
         return _none_text(found, module)
+    books = tuple(book for book in found.workbooks if not book.unread)
+    unread = "".join(_unread_text(book) for book in found.workbooks if book.unread)
+    if not books:
+        return unread + "\n"
     lead = ""
-    if len(found.workbooks) > 1:
+    if len(books) > 1:
         lead += (
             "Portfolio sources: more than one portfolio workbook or export is among the "
             "sources. Establish which one is the fund this run's decision is for.\n"
@@ -347,10 +364,11 @@ def instructions(found: PortfolioCheck, module: str, as_of: date) -> str:
         )
     body = "".join(
         (_export_text if book.export else _template_text)(book, as_of) + _result(book)
-        for book in found.workbooks
+        for book in books
     )
-    duty = _DUTY[module] if found.failing else _PASSED.get(module, "")
-    return lead + body + (duty + "\n" if duty else "") + "\n"
+    failing = any(not book.report.ok for book in books)
+    duty = _DUTY[module] if failing else _PASSED.get(module, "")
+    return lead + body + (duty + "\n" if duty else "") + unread + "\n"
 
 
 def readiness_lines(found: PortfolioCheck) -> tuple[str, ...]:
