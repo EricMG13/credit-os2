@@ -435,14 +435,19 @@ concern display only.
   these two decisions. The quality loop's defect D-WRP2-002 (case T-WRP2-020-S02) is waived.
 - **D216, a closing Bloomberg code in a name.** Owner: "Yes: strip the closing Bloomberg code from
   names everywhere outside Evidence and the trace drawer, and re-key that test". Branch
-  `ql/fix-medium-report-ids` (commit `aaca42bc7`), not merged to `main` when this was written: in
+  `ql/fix-medium-report-ids` (commit `957764f9e`), not merged to `main` when this was written: in
   the tables of a handoff as the issuer library's pages draw them, a Bloomberg code that closes a
   name, in one of the written forms the code lists (`web/src/pages/connected/drawnNames.ts`), is
   left off; a name that is only a code, opens with one or lists several stays as written. Evidence
-  and the trace drawer read the cell as written. Where leaving codes off would make names in a
-  column (or in the header row) alike, repeats are numbered after the name (" · 2" onwards), by
-  the order in which the handoff first writes each code; a name the column also writes without a
-  code keeps the unnumbered form.
+  and the trace drawer read the cell as written. Each written pair of a name and a code has one
+  drawn form, decided once over every header and cell of the handoff's tables and used in every
+  one of them. The spellings of one name and code with " / " or ", " before the code, and with or
+  without a trailing "Corp" or "Index", draw alike. Where more than one form would share a base
+  name, they are numbered after the name (" · 2" onwards) in the order the handoff's tables first
+  write the codes, the first keeping the unnumbered name if it is free; a numbered form stays
+  numbered in every table, including one where nothing else would be alike. A drawn form never
+  takes text that a header or cell of those tables writes without a closing code, or the form
+  given to another pair.
 - **D228, the project instructions.** Owner: "Yes: add one sentence for each to the
   ruling-amendment pull request". `AGENTS.md` names the forecast inputs exception and D216 in its
   list of delivery exceptions.
