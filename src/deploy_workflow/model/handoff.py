@@ -1685,6 +1685,44 @@ _FILING_STOPWORDS = frozenset(
     }
 )
 _ALLOWED_TOKEN = re.compile(r"[a-z0-9]{2,}")
+# Owner decision D208: words about a document's kind, which alone do not mark a query as carrying
+# a file name. A closed list of at most 30; never a company, deal, project, person or product
+# name. A whole file name or stem stays blocked even when every word of it is here.
+_GENERIC_DOCUMENT_WORDS = frozenset(
+    {
+        "account",
+        "accounts",
+        "agreement",
+        "amendment",
+        "certificate",
+        "compliance",
+        "credit",
+        "debt",
+        "draft",
+        "earnings",
+        "executed",
+        "facility",
+        "final",
+        "financial",
+        "indenture",
+        "interim",
+        "loan",
+        "memo",
+        "memorandum",
+        "model",
+        "notes",
+        "offering",
+        "prospectus",
+        "quarterly",
+        "results",
+        "schedule",
+        "sec",
+        "sheet",
+        "statement",
+        "term",
+    }
+)
+_WORD_BREAK = r"[\W_]+"
 _STANDALONE_NUMBER = re.compile(
     r"(?<![A-Za-z0-9.])((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)"
     r"(?=[A-Za-z]*(?![A-Za-z0-9]|\.\d))"
@@ -1771,7 +1809,8 @@ def _filename_tokens(name: str, allowed: set[str]) -> list[str]:
         return []
     base = norm.removesuffix(".jsonl") if norm.endswith(_CONVERTED_JSONL_SUFFIXES) else norm
     stem = PurePath(base).stem
-    candidates = [norm, *([stem] if len(stem) >= 2 else []), *_ALLOWED_TOKEN.findall(stem)]
+    words = [w for w in _ALLOWED_TOKEN.findall(stem) if w not in _GENERIC_DOCUMENT_WORDS]
+    candidates = [norm, *([stem] if len(stem) >= 2 else []), *words]
     return [
         tok
         for tok in dict.fromkeys(candidates)
@@ -1779,6 +1818,16 @@ def _filename_tokens(name: str, allowed: set[str]) -> list[str]:
         and tok not in allowed
         and not (tok.isdigit() and _is_benign_number(int(tok)))
     ]
+
+
+def _token_pattern(token: str) -> str:
+    """``token`` as written; a name or stem holding a generic document word also with its words
+    joined any other way ("debt-schedule"), as that word no longer blocks on its own."""
+    words = [w for w in re.split(_WORD_BREAK, token) if w]
+    written = re.escape(token)
+    if len(words) < 2 or _GENERIC_DOCUMENT_WORDS.isdisjoint(words):
+        return written
+    return f"(?:{written}|{_WORD_BREAK.join(map(re.escape, words))})"
 
 
 def _filename_leak(
@@ -1791,7 +1840,7 @@ def _filename_leak(
     }
     for name in files:
         for token in _filename_tokens(name, allowed):
-            pattern = re.compile(rf"(?<![A-Za-z0-9]){re.escape(token)}(?![A-Za-z0-9])")
+            pattern = re.compile(rf"(?<![A-Za-z0-9]){_token_pattern(token)}(?![A-Za-z0-9])")
             if any(pattern.search(variant) for variant in variants):
                 return "source_filename", f"matched source file token {token!r}"
     return None

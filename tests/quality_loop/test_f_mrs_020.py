@@ -5,7 +5,13 @@ sec_concept_facts, and only a number SEC's company search returned in this run."
 import json
 from pathlib import Path
 
-from deploy_workflow.model.handoff import ModuleTools, check_outgoing_query
+import pytest
+
+from deploy_workflow.model.handoff import (
+    _GENERIC_DOCUMENT_WORDS,
+    ModuleTools,
+    check_outgoing_query,
+)
 from tests.test_cpdr_websearch import _leak_tools
 from tests.test_weblookup import Answer, FakeNet, ok
 
@@ -97,3 +103,47 @@ def test_a_source_file_named_for_the_number_is_still_blocked(tmp_path: Path) -> 
     assert reply.startswith(BLOCKED)
     assert "category: source_filename" in reply
     assert net.requests == sent
+
+
+def test_common_stem_word_allowed() -> None:
+    # SYNTHETIC. The ruling of 2026-11-29 blocks uploaded file names or stems.
+    files = {"Debt schedule.xlsx": ""}
+    for leaked in ("Debt schedule.xlsx", "the debt schedule"):  # the name and the stem stay blocked
+        found = check_outgoing_query(leaked, files)
+        assert found is not None and found[0] == "source_filename", (leaked, found)
+    assert check_outgoing_query("debt maturity wall", files) is None
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "debt-schedule",
+        "debt_schedule 2025",
+        "https://ir.example.com/Debt%20Schedule",
+        "https://ir.example.com/q?d=debt+schedule",
+        "debt.schedule",
+    ],
+)
+def test_a_stem_of_generic_words_stays_blocked_however_it_is_joined(query: str) -> None:
+    found = check_outgoing_query(query, {"Debt schedule.xlsx": ""})
+    assert found is not None and found[0] == "source_filename", found
+
+
+@pytest.mark.parametrize(
+    ("name", "blocked", "allowed"),
+    [
+        ("sec filing.pdf", "sec filing", "https://www.sec.gov/cgi-bin/browse-edgar"),
+        ("Schedule.xlsx", "schedule", "maturity wall"),
+        ("Aurora credit agreement.pdf", "aurora refinancing", "credit agreement amendment"),
+    ],
+)
+def test_whole_stems_and_distinctive_words_stay_blocked(
+    name: str, blocked: str, allowed: str
+) -> None:
+    assert check_outgoing_query(blocked, {name: ""}) is not None
+    assert check_outgoing_query(allowed, {name: ""}) is None
+
+
+def test_the_generic_word_list_is_closed_and_short() -> None:
+    assert len(_GENERIC_DOCUMENT_WORDS) <= 30
+    assert {"lender", "aurora", "project", "apollo"}.isdisjoint(_GENERIC_DOCUMENT_WORDS)
