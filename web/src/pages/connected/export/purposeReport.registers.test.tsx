@@ -89,3 +89,33 @@ it("states the gap when the register under the id holds other columns", () => {
     screen.getByText("No refinancing need by maturity table is shown in this report."),
   ).toBeVisible();
 });
+
+function bridge(rows: string[][]) {
+  const headers = ["Bridge Item", "Amount", "Source / Calculation"];
+  return table("T2E.5 — 12-Month Liquidity Bridge", headers, rows);
+}
+const CELLS_WITHHELD = /in the cells of this table that read .Withheld/;
+
+it("never draws a register cell that still names a register row, and says cells are withheld", () => {
+  const rows = [
+    ["Beginning accessible liquidity", "400", "Sum of T2E.2.r01 and T2E.2.r02"],
+    ["Cash taxes", "8 (T2E.3.r05)", "Reported"],
+  ];
+  const { snapshot } = report("covenant_refinancing", "CP-2D", [bridge(rows)]);
+  const { container } = open(snapshot, "covenant-refinancing");
+  expect(container.textContent).not.toMatch(/T2E/);
+  expect(screen.getByRole("cell", { name: "8" })).toBeInTheDocument();
+  expect(screen.queryByRole("cell", { name: "400" })).toBeNull();
+  expect(screen.getAllByRole("cell", { name: "Withheld" })).toHaveLength(2);
+  expect(screen.getByText(CELLS_WITHHELD)).toBeVisible();
+});
+
+it("leaves out a register note that names a register row, and withholds what it qualifies", () => {
+  const noted = bridge([["Cash taxes", "8", "Reported"]]);
+  noted.blocks.push({ type: "text", line: 28, end: 28, text: "Opening cash ties to T2E.2.r01." });
+  const { snapshot } = report("covenant_refinancing", "CP-2D", [noted]);
+  const { container } = open(snapshot, "covenant-refinancing");
+  expect(container.textContent).not.toMatch(/T2E|Opening cash ties/);
+  expect(screen.queryByRole("cell", { name: "8" })).toBeNull();
+  expect(screen.getByText(CELLS_WITHHELD)).toBeVisible();
+});
