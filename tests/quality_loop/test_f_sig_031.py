@@ -5,9 +5,12 @@ nothing is fetched (adding and removing an issuer reaches no network)."""
 
 from __future__ import annotations
 
+from contextlib import closing
 from pathlib import Path
 
 from test_signal_cli import run
+
+from deploy_workflow.signal.store import open_db, sources
 
 
 def _add(root: Path) -> None:
@@ -28,5 +31,15 @@ def test_a_replaced_never_fetched_source_is_deleted_and_the_new_one_waits(tmp_pa
     assert "is paused" not in out
     assert "its filing source 1 is deleted" in out
     assert "waits for the owner" in out
-    listed = run(tmp_path, "sources", "list")[1]
-    assert "0001702780" not in listed and "0001260221" in listed
+    # `sources list` prints no address, so the stored addresses are read.
+    with closing(open_db(tmp_path)) as db:
+        (url,) = (row["url"] for row in sources(db))
+    assert "CIK=0001260221" in url
+
+
+def test_an_approved_source_is_still_reported_as_paused(tmp_path):
+    _add(tmp_path)
+    assert run(tmp_path, "sources", "approve", "1")[0] == 0
+    code, out = run(tmp_path, "issuers", "remove", "1")
+    assert (code, out) == (0, "issuer 1 removed; its filing source 1 is paused\n")
+    assert "paused" in run(tmp_path, "sources", "list")[1]
