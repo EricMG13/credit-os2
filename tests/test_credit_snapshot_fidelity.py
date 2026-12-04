@@ -564,7 +564,8 @@ HISTORY_CARD = "Historical performance"  # RD30: one merged cell, one passage pe
 # cell as a gap: `–` with the module's own text in the cell comment. The pattern is the key's own
 # copy of the ruling, not the writer's.
 GAP_MARKER = re.compile(
-    r"^(Not supplied|Not applicable|Not calculable)|^(–|n\.a\.|Not scored)$|source dash"
+    r"^(Not supplied|Not applicable|Not calculable)|^(–|n\.a\.|Not scored)$|source dash",
+    re.IGNORECASE,  # RD50(i): delivery writes `not applicable` in lower case
 )
 GAP_FACE = "–"
 NOT_SCORED = "Not scored"
@@ -574,14 +575,17 @@ def is_marker(text: object) -> bool:
     return isinstance(text, str) and bool(GAP_MARKER.search(text))
 
 
-def gap_comment(cell, text: str, reason: str | None = None) -> bool:
+def gap_comment(cell, text: str, reason: str | None = None, level: bool = False) -> bool:
     """RD40, RD44: a marker's face is `–` and its comment holds the module's text exactly; a level
-    `Not scored` has no text of its own to show, so its comment holds the line's reason (RD23)."""
+    `Not scored` has no text of its own to show, so its comment holds the line's reason (RD23). A
+    scorecard level's comment starts with its factor name (RD25, RD38b), so there the marker, or
+    the reason for `Not scored`, is one line of the comment (audit L5)."""
     if cell.value != GAP_FACE or cell.comment is None:
         return False
+    lines = cell.comment.text.split("\n")
     if text == NOT_SCORED:
-        return reason in cell.comment.text.split("\n")
-    return cell.comment.text == text
+        return reason in lines
+    return text in lines if level else cell.comment.text == text
 
 
 def holds_line(cell, text: str) -> bool:
@@ -598,8 +602,8 @@ def holds(cell, text: str) -> bool:
     if isinstance(cell.value, int | float) and not isinstance(cell.value, bool):
         plain = text.replace(",", "")
         face = cs.render_number(cell.value, cell.number_format)
-        if cell.number_format == RATIO_FORMAT:
-            face = face.removesuffix("x")  # RD43, RD48: the `x` is notation, not a new figure
+        if any(part.endswith('"x"') for part in cell.number_format.split(";")):
+            face = face.removesuffix("x")  # RD43, RD48: the `x` is notation, not a new figure (L3)
         return (
             cs.is_plain_decimal(text)
             and Decimal(repr(cell.value)) == Decimal(plain)  # the stored number is the figure
@@ -1395,11 +1399,27 @@ def test_every_copied_sources_row_is_the_handoff_text(built, tmp_path):
         shown = opened.cell(row["Sheet"], row["Cell"])
         if is_marker(text) and row["Sheet"] in ("Snapshot", "Model"):
             # RD40, RD47a: Sources keeps the handoff's text; the cell is `–` with it in the comment
-            assert gap_comment(shown, text, held[-1]), (row, shown.value, shown.comment)
+            level = (row["Block"], row["Column"]) == ("Scorecard", "Level")
+            assert gap_comment(shown, text, held[-1], level), (row, shown.value, shown.comment)
         else:
             assert (holds_line if row["Block"] == HISTORY_CARD else holds)(shown, text), row
         assert row["Handoff sha256"] == cs.sha256(raw_file.encode("utf-8")), row
         assert (row["Run"], row["As of"]) == (opened.built.case.run_id, opened.built.case.as_of)
+
+
+def marker_entry_holds(cell, entry: dict) -> bool:
+    """RD40, RD47b, RD51(a): `–` on the face, the old expected value as the comment (a level
+    `Not scored`: the entry's `comment`, the line's reason); a marker delivery writes (kind
+    computed, e.g. `not applicable`) reads the same way."""
+    level = (entry["block"], entry["column"]) == ("Scorecard", "Level")
+    return gap_comment(cell, entry["value"], entry.get("comment"), level)
+
+
+def figure_entry_holds(cell, entry: dict) -> bool:
+    """A computed or formula entry shows its figure; a computed marker (RD51(a)) reads as a gap."""
+    if entry["kind"] == "computed" and is_marker(entry["value"]):
+        return marker_entry_holds(cell, entry)
+    return cs.same_figure(cs.shown(cell.value, cell.number_format), entry["value"])
 
 
 def test_every_expected_entry_is_written_with_its_kind_and_value(built, tmp_path):
@@ -1424,9 +1444,7 @@ def test_every_expected_entry_is_written_with_its_kind_and_value(built, tmp_path
                 assert cell.value == GAP_FACE and cell.comment is not None, entry
                 assert cell.comment.text.strip(), entry
             elif is_marker(entry["value"]):
-                # RD40, RD47b: `–` on the face, the old expected value as the comment (a level
-                # `Not scored`: the entry's `comment`, the line's reason)
-                assert gap_comment(cell, entry["value"], entry.get("comment")), entry
+                assert marker_entry_holds(cell, entry), entry
             else:
                 assert holds(cell, entry["value"]), entry
             if origin is not None and origin["Line"] is not None:
@@ -1438,8 +1456,7 @@ def test_every_expected_entry_is_written_with_its_kind_and_value(built, tmp_path
             # shows which word is pinned in test_credit_snapshot_look.py (PLACEHOLDER_AT)
             assert cell.value in (None, "", *PLACEHOLDER_WORDS), entry
         else:
-            text = cs.shown(cell.value, cell.number_format)
-            assert cs.same_figure(text, entry["value"]), entry
+            assert figure_entry_holds(cell, entry), entry
         if entry.get("number"):
             assert isinstance(cell.value, int | float), entry
 

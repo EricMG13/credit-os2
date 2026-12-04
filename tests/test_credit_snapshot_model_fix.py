@@ -603,7 +603,9 @@ BASE_LABELS_REDRAWN = {
 
 # RD40: the texts a module writes to say a figure is missing (the key's own copy of the ruling; a
 # level `Not scored` keeps its reason as the comment, RD44, and is pinned in the layout key)
-BASE_MARKER = re.compile(r"^(Not supplied|Not applicable|Not calculable)|^(–|n\.a\.)$|source dash")
+BASE_MARKER = re.compile(
+    r"^(Not supplied|Not applicable|Not calculable)|^(–|n\.a\.)$|source dash", re.IGNORECASE
+)  # RD50(i): case-insensitive; delivery's `not applicable` is a marker too (RD51(a))
 
 
 def gap_marker_kept(book, value, dash_comments, header, rows) -> bool | None:

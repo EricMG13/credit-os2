@@ -1432,12 +1432,10 @@ def test_rd39_header_and_level_text_stands_on_enough_standard_rows_to_hold_its_l
     default = ws.sheet_format.defaultRowHeight or 15
     widths = column_widths(ws)
     shapes = {(m.min_row, m.min_col): m for m in ws.merged_cells.ranges}
-    short = []
+    short, unwrapped = [], []
     for row in ws.iter_rows(min_row=strip + 1):
         for cell in row:
             if not isinstance(cell.value, str) or cell.value.startswith("="):
-                continue
-            if cell.alignment.shrink_to_fit:
                 continue
             box = shapes.get((cell.row, cell.column))
             last_col = box.max_col if box else cell.column
@@ -1450,7 +1448,39 @@ def test_rd39_header_and_level_text_stands_on_enough_standard_rows_to_hold_its_l
             need = writer.LINE_POINTS * lines + 3 if lines > 1 else 0  # one line: one standard row
             if need > have + 0.01:
                 short.append((cell.coordinate, cell.value[:30], need, have))
+            # RD50(f): a text cell that needs more than one line wraps onto its merged rows, and is
+            # never shrunk to fit (the unit cells, RD24, included); otherwise it runs into its
+            # neighbour
+            if lines > 1 and not (cell.alignment.wrap_text and not cell.alignment.shrink_to_fit):
+                unwrapped.append((cell.coordinate, cell.value[:30], lines))
     assert short == [], (headed.name, short)
+    assert unwrapped == [], (headed.name, unwrapped)
+
+
+def test_rd50f_a_model_row_label_wraps_within_its_own_row_and_the_row_holds_its_lines(headed):
+    """RD50(f), RD51(d), V6, V7: every Model row label wraps (`wrap_text`) within its own row, not
+    on merged rows (no merged rows on the Model); that row is at least `LINE_POINTS` x lines + 3
+    points tall for the key's greedy line count at the label column's width x `CHARS_PER_UNIT`.
+    The title (B1) is the one cell that stays on one line (RD29). Today a label does not wrap
+    although its row is tall enough (tdg_cp1 A19, A20, A123)."""
+    ws = headed.book["Model"]
+    widths = column_widths(ws)
+    default = ws.sheet_format.defaultRowHeight or 15
+    labels = [r for r in headed.pick(sheet="Model", column="Row label") if r["Kind"] == "label"]
+    assert labels, headed.name
+    multi = 0
+    for r in labels:
+        cell = ws[r["Cell"]]
+        where = (headed.name, cell.coordinate, str(cell.value)[:30])
+        box = headed.box("Model", cell.coordinate)
+        assert box[0] == box[2], (where, "merged rows on the Model", box)
+        assert cell.alignment.wrap_text is True, where
+        lines = wrapped_lines(str(cell.value), widths[cell.column] * writer.CHARS_PER_UNIT)
+        have = ws.row_dimensions[cell.row].height or default
+        if lines > 1:
+            multi += 1
+            assert have + 0.01 >= writer.LINE_POINTS * lines + 3, (where, lines, have)
+    assert multi or headed.name != "tdg_cp1", headed.name
 
 
 # --- Visual review 2 keys (rulings-D.md RD41 to RD46): red until the visual fix round 2 ----------
@@ -1490,6 +1520,20 @@ def test_rd41_a_gap_line_is_a_wholly_absent_block_under_its_head_and_shareholder
                     and vis.box(name, r["Cell"])[2] == above
                 ]
                 assert heads, (where, "no block head directly above")
+                if name == "Model":  # audit L2: the line stands under the head of the absent
+                    # table, not under its present section's own head (the Sources Block keeps
+                    # the present section), and a section head or a blank row follows it (RD41a)
+                    top = vis.box(name, cell.coordinate)
+                    head_text = ws.cell(row=top[0] - 1, column=top[1]).value
+                    assert head_text != found[0]["Block"], (where, head_text)
+                    after = ws.cell(row=top[2] + 1, column=top[1])
+                    heads_after = [
+                        r
+                        for r in vis.pick(sheet=name)
+                        if r["Cell"] == after.coordinate
+                        and (r["Row"] == "(title)" or r["Kind"] in ("title", "head"))
+                    ]
+                    assert after.value is None or heads_after, (where, after.value)
     # RD47g: the row is found by its Sources Block `Shareholders` (a Sources row has no Block
     # `Company profile`); its value cell is the text, or `–` with its reason when it is missing
     sheet = vis.book["Snapshot"]
@@ -1606,3 +1650,21 @@ def test_rd46_spread_and_the_date_are_separate_aligned_columns(vis):
             vis.name,
             r["Cell"],
         )
+        if r["Row"] != "(header)":  # a left date after the right-aligned Spread figure: set apart
+            align = vis.book["Snapshot"][r["Cell"]].alignment
+            assert align.horizontal == "left" and (align.indent or 0) >= 1, (
+                vis.name,
+                r["Cell"],
+                align.horizontal,
+                align.indent,
+            )
+    # the same gap between Peers `EBITDA margin` (right) and the left `Position vs issuer` text
+    for r in vis.pick(block="Peers and relative value", column="Position vs issuer"):
+        if r["Row"] != "(header)":
+            align = vis.book["Snapshot"][r["Cell"]].alignment
+            assert align.horizontal == "left" and (align.indent or 0) >= 1, (
+                vis.name,
+                r["Cell"],
+                align.horizontal,
+                align.indent,
+            )

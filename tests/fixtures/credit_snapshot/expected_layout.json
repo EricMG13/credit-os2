@@ -439,7 +439,7 @@
      "section": "Cash flow",
      "row": "Net cash flow"
     },
-    "style": "plain"
+    "style": "subtotal"
    }
   ],
   "balance_rows": [
@@ -457,7 +457,7 @@
      "section": "Balance sheet",
      "row": "Total debt"
     },
-    "style": "plain"
+    "style": "subtotal"
    },
    {
     "label": "Net debt",
@@ -505,7 +505,7 @@
      "section": "Balance sheet",
      "row": "Liquidity"
     },
-    "style": "plain"
+    "style": "memo"
    }
   ],
   "periods": {

@@ -100,17 +100,17 @@
   {"label": "CFO", "mirrors": {"section": "Cash flow", "row": "CFO"}, "style": "subtotal"},
   {"label": "Capex", "mirrors": {"section": "Cash flow", "row": "Capex and intangibles"}, "style": "plain"},
   {"label": "FCF", "mirrors": {"section": "Cash flow", "row": "FCF"}, "style": "subtotal"},
-  {"label": "Net change in cash", "mirrors": {"section": "Cash flow", "row": "Net cash flow"}, "style": "plain"}
+  {"label": "Net change in cash", "mirrors": {"section": "Cash flow", "row": "Net cash flow"}, "style": "subtotal"}
  ],
  "snapshot_balance_and_credit_metrics": [
   {"label": "Cash", "mirrors": {"section": "Balance sheet", "row": "Cash"}, "style": "plain"},
-  {"label": "Total debt", "mirrors": {"section": "Balance sheet", "row": "Total debt"}, "style": "plain"},
+  {"label": "Total debt", "mirrors": {"section": "Balance sheet", "row": "Total debt"}, "style": "subtotal"},
   {"label": "Net debt", "mirrors": {"section": "Balance sheet", "row": "Net debt"}, "style": "subtotal"},
   {"label": "LTM Adj. EBITDA", "mirrors": {"section": "Credit metrics", "row": "LTM Adj. EBITDA"}, "style": "memo"},
   {"label": "Senior secured leverage", "mirrors": {"section": "Credit metrics", "row": "Senior secured leverage"}, "style": "plain"},
   {"label": "Net leverage", "mirrors": {"section": "Credit metrics", "row": "Net leverage"}, "style": "subtotal"},
   {"label": "Interest cover", "mirrors": {"section": "Credit metrics", "row": "Interest cover"}, "style": "plain"},
-  {"label": "Liquidity", "mirrors": {"section": "Balance sheet", "row": "Liquidity"}, "style": "plain"}
+  {"label": "Liquidity", "mirrors": {"section": "Balance sheet", "row": "Liquidity"}, "style": "memo"}
  ],
  "snapshot_periods": {"fiscal_years": 3, "then": ["prior YTD", "YTD", "LTM", "PF"], "tint": "LTM", "rule": "CS-R9: a column the Model lacks is not drawn"}
 }

@@ -272,9 +272,14 @@ def test_synthetic_add_back_ids_drive_snapshot_and_model_classification_and_tota
     for step, want in (
         ("Different description", "unrealised"),
         ("Negative adjustment", "realised"),
-        ("Reported EBITDA", "not applicable"),
+        ("Reported EBITDA", None),
     ):
-        assert cell_of(book, block="EBITDA bridge", row=step, column="Classification").value == want
+        step_cell = cell_of(book, block="EBITDA bridge", row=step, column="Classification")
+        if want is None:  # RD51(a): delivery's `not applicable` is a marker, text in the comment
+            assert step_cell.value == "–"
+            assert step_cell.comment is not None and "not applicable" in step_cell.comment.text
+        else:
+            assert step_cell.value == want
     assert (
         cell_of(book, block="EBITDA bridge", row="Structuring EBITDA", column="Value").value == 145
     )
@@ -1302,9 +1307,9 @@ def test_strengths_and_weaknesses_face_each_other_with_glyphs(book):
     [
         ("Revenue", "FY2025", 1234.5, "#,##0.0;(#,##0.0)"),
         ("Revenue", "FY2024", 1180.0, "#,##0.0;(#,##0.0)"),
-        ("Net Cash from Investing Activities", "FY2025", -85.2, "0.0;(0.0)"),
-        ("Net Cash from Investing Activities", "FY2024", -70.4, "0.0;(0.0)"),
-        ("Opening Cash", "FY2024", 62.0, "0.0;(0.0)"),
+        ("Net Cash from Investing Activities", "FY2025", -85.2, "#,##0.0;(#,##0.0)"),
+        ("Net Cash from Investing Activities", "FY2024", -70.4, "#,##0.0;(#,##0.0)"),
+        ("Opening Cash", "FY2024", 62.0, "#,##0.0;(#,##0.0)"),  # RD50(a): As reported groups too
     ],
 )
 def test_financials_figures_keep_their_decimals_and_show_negatives_in_brackets(
@@ -1337,6 +1342,7 @@ GROUPED_COLUMNS = {
     ("Capital structure", "Outstanding"),
     ("Capital structure", "Principal"),
     ("EBITDA bridge", "Amount"),
+    ("EBITDA bridge", "Value"),  # RD50(h): the fixed rows too
 }
 
 
@@ -1590,7 +1596,7 @@ def test_a_table_wider_than_its_card_is_cut_into_slices_and_loses_nothing(full):
     assert len({r["Cell"] for r in rows}) == 60
     assert book["Snapshot"].max_column <= 48  # CS-R1: the grid is 48 columns; no slice widens it
     one = cell_of(book, block="Financials", row="Widget sales", column="P30", sheet="Model")
-    assert (one.value, one.number_format) == (1.5, "0.0;(0.0)")
+    assert (one.value, one.number_format) == (1.5, "#,##0.0;(#,##0.0)")  # RD50(a)
 
 
 # --- Fix round 1: leaky Basis, one-sided strengths ------------------------------------------------
@@ -1757,13 +1763,30 @@ FIGURE_COLUMN_NAMES = {
     "Peers and relative value": {"Margin", "Mid", "1M change", "YTD change", "3Y DM"}
     | {"Net leverage", "EBITDA margin"},
 }
-AS_REPORTED_TEXT_FIGURE = re.compile(r"^\(?-?[0-9][0-9,]*(\.[0-9]+)?\)?(%|x)?$")
+# RD50(b): a figure written as text in any Model figure row (a unit suffix allowed) is a text figure
+MODEL_TEXT_FIGURE = re.compile(r"^\(?-?[0-9][0-9,]*(\.[0-9]+)?\)?(%|x|m|bn|k)?$")
+MODEL_PERIOD_COLUMN = re.compile(r"(^|[^0-9])(19|20)[0-9]{2}([^0-9]|$)|^(LTM|PF)\b")
+
+
+def is_model_period_column(column: str) -> bool:
+    """RD50(b): a Model column that names a year, LTM or PF (a status or limitations column of the
+    As reported block names a year too but holds words)."""
+    return bool(MODEL_PERIOD_COLUMN.search(column)) and not column.endswith(
+        ("status", "limitations")
+    )
+
+
+def is_scorecard_level(row) -> bool:
+    """RD50(g), CS-R10: a strip level cell is centred over its label, in neither list below."""
+    return (row["Sheet"], row["Block"], row["Column"]) == ("Snapshot", "Scorecard", "Level")
 
 
 def right_by_ruling(row, cell, figure_columns: set) -> bool:
-    """RD22, RD42, RD43: a number is right; a gap `–` is right in a figure column (one the block
-    names, or one that holds a figure elsewhere in the run) and left in a text column; a figure
-    written as text in an As reported row is right; other text is left."""
+    """RD22, RD42, RD50(b): a number is right; a gap `–` is right in a figure column (one the block
+    names, one that holds a figure elsewhere in the run, or any Model period column) and left in a
+    text column; a figure written as text in any Model figure row is right; other text is left."""
+    if is_scorecard_level(row):
+        return False
     text = row["Handoff text"] or ""
     if snap.figure(text) is not None:
         return True
@@ -1771,14 +1794,17 @@ def right_by_ruling(row, cell, figure_columns: set) -> bool:
         return (
             row["Column"] in FIGURE_COLUMN_NAMES.get(row["Block"], ())
             or (row["Sheet"], row["Block"], row["Column"]) in figure_columns
+            or (row["Sheet"] == "Model" and is_model_period_column(row["Column"]))
         )
-    return (row["Sheet"], row["Block"]) == ("Model", "As reported") and bool(
-        AS_REPORTED_TEXT_FIGURE.match(text)
+    return (
+        row["Sheet"] == "Model"
+        and (is_model_period_column(row["Column"]) or row["Block"] == "As reported")
+        and bool(MODEL_TEXT_FIGURE.match(text))
     )
 
 
 def test_a_number_is_right_aligned_a_title_or_header_centred_and_other_text_left(book):
-    """RD47e: a gap face in a figure column (RD42) and an As reported text figure (RD43) are right
+    """RD47e, RD50(b): a gap face in a figure column (RD42) and a Model text figure (RD43) are right
     with the numbers; every other text stays left."""
     cells = list(text_cells(book))
     figure_columns = {
@@ -1793,8 +1819,14 @@ def test_a_number_is_right_aligned_a_title_or_header_centred_and_other_text_left
         for row, c in right
         if c.alignment.horizontal != "right"
     ]
-    words = [c for row, c in cells if not right_by_ruling(row, c, figure_columns)]
+    words = [
+        c
+        for row, c in cells
+        if not right_by_ruling(row, c, figure_columns) and not is_scorecard_level(row)
+    ]
     assert len(words) > 100 and {c.alignment.horizontal for c in words} == {"left"}
+    levels = [c for row, c in cells if is_scorecard_level(row)]
+    assert levels and {c.alignment.horizontal for c in levels} == {"center"}  # RD50(g)
     gaps = [c for row, c in right if c.value == "–"]
     assert gaps, "no gap face sits in a figure column of this run"
     # CS-3, CS-R13, parked: the logo is at the band's left; the title "{issuer}: Credit Snapshot" is
