@@ -61,7 +61,7 @@ from deploy_workflow.changes_check import cp8_issues
 from deploy_workflow.context import CONTEXT_SOURCE_ID, RunContext, load_context
 from deploy_workflow.cp2_scorecard import PLACEMENT as SCORECARD_PLACEMENT
 from deploy_workflow.cp2_scorecard import scorecard_faults
-from deploy_workflow.credit_os_chips import MODULE_NAMES
+from deploy_workflow.credit_os_chips import MODULE_NAMES, module_names
 from deploy_workflow.docx_text import docx_text
 from deploy_workflow.handoff_delivery import (
     BLANK_SPLITS,
@@ -1567,6 +1567,40 @@ def _with_test_scope(
 # The screen-test changes `prepare` accepts; each needs its own grant on a ruling (`main`).
 TEST_ADAPTATIONS = (TEST_DISTRESS_GRANT,)
 
+# Each context pin slice, the module it is for and what it pins, in the analyst's words.
+_PIN_SLICES = (
+    ("cp2a", "CP-2A", "downside scenarios"),
+    ("cp2d", "CP-2D", "liquidity horizon and minimum cash"),
+    ("cp2e", "CP-2E", "rate shocks, FX shocks and hedge ratio"),
+    ("cp3c", "CP-3C", "repricing step-up"),
+    ("cp3d", "CP-3D", "recovery rate"),
+    ("cp4c", "CP-4C", "EV multiple"),
+)
+
+
+def _refuse_unenforced_pins(settings: RunContext, ordered: Sequence[str]) -> None:
+    """Refuse a context that pins a value no check will hold a handoff to (owner decision D157):
+    only CP-2A's scenarios are held (`_pinned_scenario_issues`), and only on a run that includes
+    CP-2A. One `<json.path>: <message>` problem per slice, joined as `ContextRefused` joins them,
+    which the run start form reads."""
+    names = module_names(settings.run.pathway)
+    problems = []
+    for key, module, what in _PIN_SLICES:
+        if getattr(settings.assumptions, key) is None or (key == "cp2a" and module in ordered):
+            continue
+        why = (
+            f"this run does not include {names[module]}, so it cannot enforce the pinned {what}."
+            if key == "cp2a"
+            else f"this run cannot enforce the pinned {what}: the {names[module]} report is not "
+            "checked against the pin."
+        )
+        problems.append(
+            f"assumptions.{key}: {why} Untick Pin {names[module]} under Scenario assumptions "
+            "(in a context file, set this entry to null) and try again."
+        )
+    if problems:
+        raise LaunchRefused("; ".join(problems))
+
 
 def prepare(  # noqa: PLR0913 - one keyword per run setting
     context: Path,
@@ -1816,6 +1850,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     requested = requested or ordered
     if unknown := [m for m in ordered if m not in METHODS]:
         raise LaunchRefused(f"--modules: no launchable method for {', '.join(unknown)}")
+    _refuse_unenforced_pins(settings, ordered)  # before anything is refreshed or written
     recorded_lookup = recorded_web_lookup(directory / "live" / "loop.json")
     effective_lookup = settled_web_lookup(
         web_lookup, ordered, settings.run.case_kind, recorded_lookup
