@@ -252,6 +252,8 @@ export function invalidMessage(
 export const cutoffAfterAsOf = (asOf: string) =>
   `Research cutoff must be on or before the as-of date (${asOf}).`;
 
+/** Said in the name slot when Review run is pressed before `/auth/me` has answered. */
+const NAME_PENDING = "Checking your analyst name.";
 const ADMIN_SETS_NAME = "An Admin must set your analyst name before you can review a run.";
 const LOCAL_NAME_MISSING =
   'No analyst name is set for this device. Restart the service with --local-user "First Last" to prepare runs.';
@@ -260,7 +262,7 @@ const LOCAL_NAME_MISSING =
 const AnalystNameGap = createContext("");
 export const AnalystNameGapProvider = AnalystNameGap.Provider;
 export const useAnalystNameGap = () => useContext(AnalystNameGap);
-export { ADMIN_SETS_NAME };
+export { NAME_PENDING };
 
 /**
  * The sentence for a missing analyst name, empty until `/auth/me` has answered so that no wrong

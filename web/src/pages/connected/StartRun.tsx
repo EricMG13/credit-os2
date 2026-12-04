@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type SubmitEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type SubmitEvent } from "react";
 import { Badge } from "@/components/base/badges/badges";
 import { Alert } from "@/components/alert/Alert";
 import { Button } from "@/components/base/buttons/button";
@@ -98,7 +98,7 @@ import {
   withoutFields,
   cutoffAfterAsOf,
   AnalystNameGapProvider,
-  ADMIN_SETS_NAME,
+  NAME_PENDING,
   useAnalystNameGapSentence,
 } from "./start/fields";
 import { IntakePanels } from "./start/IntakePanels";
@@ -629,6 +629,27 @@ function IntakeForm({
   const effectiveSubmittedBy = signIn ? (runAccess?.analyst_name ?? "") : submittedBy.trim();
   const analystNameGap = useAnalystNameGapSentence(signIn && effectiveSubmittedBy === "");
 
+  // A refusal on the empty analyst name is worded from the account read as it settles: it never
+  // keeps the wording it was raised with (E-ST-04). Not refocused when only the words change.
+  const shownProblem = useMemo(
+    () =>
+      signIn &&
+      effectiveSubmittedBy === "" &&
+      fieldError?.field === "submitted_by" &&
+      analystNameGap &&
+      fieldError.message !== analystNameGap
+        ? new FieldProblem(
+            "submitted_by",
+            analystNameGap,
+            fieldError.others,
+            fieldError.offer,
+            fieldError.also,
+            false,
+          )
+        : fieldError,
+    [signIn, effectiveSubmittedBy, fieldError, analystNameGap],
+  );
+
   function clearProblem(...fields: FieldKey[]) {
     setFieldError((previous) => withoutFields(previous, fields));
   }
@@ -1070,7 +1091,7 @@ function IntakeForm({
       );
     }
     if (signIn && !isAnalystName(effectiveSubmittedBy))
-      throw new FieldProblem("submitted_by", analystNameGap || ADMIN_SETS_NAME);
+      throw new FieldProblem("submitted_by", analystNameGap || NAME_PENDING);
     if (!signIn && !isAnalystName(submittedBy.trim()))
       throw new FieldProblem("submitted_by", ANALYST_NAME_RULE);
     const details = reviewContextDetails();
@@ -1639,7 +1660,7 @@ function IntakeForm({
     },
     toggleModule,
     chooseModules,
-    problem: fieldError,
+    problem: shownProblem,
     idNote: reviewIssuerNote(review, settledSlug),
     missing: missingAtLastReview(lastReview, run.pathway, issuerId),
     selectionProblem,

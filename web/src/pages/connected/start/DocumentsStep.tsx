@@ -566,7 +566,7 @@ export function DocumentFields({
         view.submittedBy ? (
           <p className="text-small text-text-small-strong">{`Your analyst name: ${view.submittedBy}`}</p>
         ) : (
-          <AnalystNameGapNote />
+          <AnalystNameGapNote problem={view.problem} />
         )
       ) : (
         <div className="grid gap-1.5">
@@ -627,8 +627,9 @@ export function DocumentFields({
 }
 
 /** The analyst-name slot of a signed-in profile with no name: a warning, announced, that Review run points at. */
-function AnalystNameGapNote() {
-  const sentence = useAnalystNameGap();
+function AnalystNameGapNote({ problem }: { problem: IntakeView["problem"] }) {
+  // The slot is drawn whenever Review run has refused on it, so the focus has somewhere to land.
+  const sentence = useAnalystNameGap() || problemOn(problem, "submitted_by");
   if (!sentence) return null;
   return (
     <p

@@ -17,7 +17,7 @@ const context = {
   submission_caps_usd: caps,
 };
 
-type Served = Record<string, () => Response>;
+type Served = Record<string, () => Response | Promise<Response>>;
 
 function serve(extra: Served = {}) {
   const calls: string[] = [];
@@ -226,6 +226,32 @@ describe("E-ST-04: the account read", () => {
     );
     expect(await screen.findByText(LOCAL)).toBeVisible();
     expect(screen.queryByText(ADMIN)).toBeNull();
+  }, 30000);
+
+  it("focuses the name slot for a Review run pressed before /auth/me answers, then words it for a local session", async () => {
+    let release: (answer: Response) => void = () => {};
+    serve({
+      "/connected/context": () =>
+        Response.json({ ...context, run_access: { can_prepare: true, analyst_name: null } }),
+      "/auth/me": () =>
+        new Promise<Response>((resolve) => {
+          release = resolve;
+        }),
+    });
+    render(<ConnectedApp path="/start" mode="live" signIn />);
+    await toContext(null, false);
+    fireEvent.click(screen.getByRole("button", { name: "Review run" }));
+    await screen.findByRole("heading", { name: "Documents" });
+    await waitFor(() => {
+      expect(document.querySelector("[data-field='submitted_by']")).toHaveFocus();
+    });
+    release(
+      Response.json({
+        account: { id: 1, display_name: "T", profile_type: "analyst", local: true },
+      }),
+    );
+    expect(await screen.findByRole("button", { name: new RegExp("--local-user") })).toBeVisible();
+    expect(screen.queryByText(/Admin/)).toBeNull();
   }, 30000);
 
   it("logs a non-OK /auth/me and then shows the Admin sentence", async () => {
