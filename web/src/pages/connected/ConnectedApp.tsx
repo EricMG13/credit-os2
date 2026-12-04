@@ -266,8 +266,7 @@ function CurrentPage({
     );
   if (route.kind === "help") return <HelpPage signal={route.signal} readOnly={readOnly} />;
   if (route.kind === "workspace") return <Workspace signal={route.signal} admin={admin} />;
-  if (route.kind === "landing")
-    return <LandingPage readOnly={readOnly} signIn={signedIn} signal={signal} />;
+  if (route.kind === "landing") return <LandingPage readOnly={readOnly} signal={signal} />;
   if (route.kind === "admin")
     return <AdminConsole mode={mode} readOnly={readOnly} signIn={signedIn} signal={signal} />;
   if (route.kind === "library") return <ReportLibrary readOnly={readOnly} />;
@@ -365,7 +364,8 @@ export function ConnectedApp({
   const route: Route =
     routed.kind === "admin" && adminAccess === "other" ? { kind: "missing" } : routed;
   const prior = new URLSearchParams(search).get("from");
-  const title = routeTitle(route);
+  // While the profile read is pending /admin shows the loading page, so it takes no console title.
+  const title = route.kind === "admin" && adminAccess === "loading" ? "Loading" : routeTitle(route);
   useLayoutEffect(watchSessionEnd, []);
   useEffect(() => {
     const onPageShow = (event: PageTransitionEvent) => {

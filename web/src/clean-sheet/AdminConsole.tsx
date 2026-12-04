@@ -278,7 +278,7 @@ export function AdminConsole({
             </div>
             <p className="text-small text-[var(--cs-ink-secondary)]">
               {signIn
-                ? "Use the Account control in the top bar to view your active Reader, Analyst, or Admin role, apply an Admin passcode, or sign out."
+                ? "Use the Account menu in the left rail to view your active Reader, Analyst, or Admin role, apply an Admin passcode, or sign out."
                 : "Sign-in enforcement is off in this local session; account passcodes are managed when Entra sign-in is enabled."}
             </p>
           </section>

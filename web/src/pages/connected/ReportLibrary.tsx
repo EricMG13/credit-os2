@@ -97,7 +97,7 @@ const REPORT_QUICK_ITEMS: readonly PaletteDestination[] = [
   })),
   {
     id: "report-history",
-    label: "Runs",
+    label: "Run history",
     href: "#history",
     group: "Destinations" as const,
     keywords: "history earlier runs",

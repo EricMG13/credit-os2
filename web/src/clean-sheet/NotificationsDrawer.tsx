@@ -188,6 +188,8 @@ export function NotificationsBell({
   // null: none to show (signed out, or no saved screens here); read from the server, not storage.
   const [screens, setScreens] = useState<readonly ScreenNotification[] | null>(null);
   const [screensError, setScreensError] = useState<string | null>(null);
+  // The drawer's own screen read: "All caught up" needs it done and not failed (E-SH-05).
+  const [screensRead, setScreensRead] = useState<"pending" | "done" | "failed">("pending");
   const [readAt, setReadAt] = useState<string | null>(() => readStoredReadAt());
   const abortRef = useRef<AbortController | null>(null);
   const quietRef = useRef<AbortController | null>(null);
@@ -203,15 +205,21 @@ export function NotificationsBell({
       setLoading(true);
       setError(false);
       setScreensError(null);
+      setScreensRead("pending");
     }
     void getScreenNotifications(controller.signal).then(
       (found) => {
-        if (!controller.signal.aborted) setScreens(found);
+        if (controller.signal.aborted) return;
+        setScreens(found);
+        if (!quiet) setScreensRead("done");
       },
       (failure: unknown) => {
         if (controller.signal.aborted) return;
         console.warn("Notifications could not read /connected/notifications", failure);
-        if (!quiet) setScreensError("Could not load screen notifications.");
+        if (!quiet) {
+          setScreensError("Could not load screen notifications.");
+          setScreensRead("failed");
+        }
       },
     );
     try {
@@ -420,6 +428,7 @@ export function NotificationsBell({
               <ScreenNotificationSection items={screenItems} onFollow={follow} />
 
               {!error &&
+                screensRead === "done" &&
                 activity &&
                 liveRuns.length === 0 &&
                 endedRuns.length === 0 &&

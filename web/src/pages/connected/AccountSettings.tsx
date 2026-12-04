@@ -123,8 +123,9 @@ function SignedInSettings({ signal }: { signal: boolean }) {
               requires Analyst or Admin access.
             </p>
             <p className={copy}>
-              Ask your administrator for an Analyst code. Open the account menu under your name and
-              enter it in Access passcode.
+              {account.local
+                ? "This device’s profile is set by whoever starts the service."
+                : "Ask your administrator for an Analyst code. Open the account menu under your name and enter it in Access passcode."}
             </p>
           </>
         ) : (

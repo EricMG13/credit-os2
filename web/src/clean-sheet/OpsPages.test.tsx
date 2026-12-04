@@ -72,7 +72,8 @@ describe("LandingPage", () => {
     ).toBeVisible();
     expect(screen.getByRole("link", { name: "Open Library" })).toHaveAttribute("href", "/");
     expect(screen.getAllByRole("link", { name: "Start run" }).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/auth/start");
+    // E-SH-06: a viewer with a session is never offered "Sign in" (`/auth/start` is 404 in local mode).
+    expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull();
     const readiness = screen.getByRole("region", { name: "Workspace readiness" });
     expect(await within(readiness).findByText("2")).toBeVisible();
     expect(within(readiness).getByText("Active runs").nextElementSibling).toHaveTextContent("1");
@@ -89,7 +90,7 @@ describe("LandingPage", () => {
     stubRoutes({
       "/connected/library": () => Response.json({ error: "down" }, { status: 503 }),
     });
-    render(<LandingPage readOnly signIn={false} signal={false} />);
+    render(<LandingPage readOnly signal={false} />);
     expect(screen.getByText("Preview mode:")).toBeVisible();
     expect(await screen.findByText("Unavailable")).toBeVisible();
     expect(warn).toHaveBeenCalled();
