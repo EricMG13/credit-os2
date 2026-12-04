@@ -110,6 +110,35 @@ function entry(first: boolean, draw: Entry["draw"]): Entry {
   return { first, draw };
 }
 
+function tableLine(value: unknown) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
+/** Why a drawing with no stated gap of its own has nothing to set out; empty when it has. */
+function unplaceable(
+  category: Drawing["category"],
+  title: string,
+  line: number | undefined,
+  found: boolean,
+) {
+  const cause = !title
+    ? "it has no title"
+    : line === undefined
+      ? "it names no table"
+      : found
+        ? ""
+        : "its table is missing or cannot be read";
+  return cause && `The ${NOUN[category]} is not drawn because ${cause}.`;
+}
+
+/** The module's own gap words; where they cite a source, its leading words and the way to Evidence. */
+function statedGap(gap: string, evidence: boolean) {
+  const lead = /^(Not supplied|Not calculated|Not assessable|Not established|Withheld)\b/i;
+  return evidence && containsReference(gap)
+    ? `${lead.exec(gap)?.[1] ?? "Not established"}. See Evidence.`
+    : readerText(gap);
+}
+
 interface LegacyVisualsProps {
   output: unknown;
   sections?: unknown;
@@ -149,40 +178,33 @@ export function LegacyVisuals({
     return compareLines(a, b);
   });
   const box = cards ? " rounded-xl border border-border-hairline bg-surface-card p-5" : "";
-  const entries = drawings.flatMap(({ descriptor, category }): Entry[] => {
-    const title = word(descriptor.title ?? descriptor.lane ?? descriptor.name);
-    const line = descriptor.table;
-    if (!title || typeof line !== "number" || !Number.isSafeInteger(line) || line <= 0) return [];
-    const link = evidenceHref?.(line);
+  const entries = drawings.map(({ descriptor, category }, at): Entry => {
+    const written = word(descriptor.title ?? descriptor.lane ?? descriptor.name);
+    const title = written || `Untitled ${NOUN[category]}`;
+    const line = tableLine(descriptor.table);
+    const publishedTable = line === undefined ? undefined : tables.get(line);
+    const gap = word(descriptor.gap);
+    // A drawing that cannot be set out keeps its place and says why; it is never dropped.
+    const absent = gap ? "" : unplaceable(category, written, line, publishedTable !== undefined);
+    // A line that names no readable table is no source to link to.
+    const link = line === undefined || (!gap && !publishedTable) ? undefined : evidenceHref?.(line);
     const actions =
       link && !print ? (
         <PublishedSource href={link} name={title}>
           Source table
         </PublishedSource>
       ) : undefined;
-    const gap = word(descriptor.gap);
     const first = cards === true && primary !== undefined && title === primary;
-    const key = `${category}-${title}-${String(line)}`;
-    if (gap) {
-      return [
-        entry(first, (wide) => (
-          <section key={key} className={`${TRACE_HOST} grid min-w-0 gap-2${box}${wide}`}>
-            <Heading className="font-display text-h4 first-letter:uppercase">{title}</Heading>
-            <GapPanel
-              role="note"
-              reason={
-                (link || print) && containsReference(gap)
-                  ? `${/^(Not supplied|Not calculated|Not assessable|Not established|Withheld)\b/i.exec(gap)?.[1] ?? "Not established"}. See Evidence.`
-                  : readerText(gap)
-              }
-            />
-            {actions}
-          </section>
-        )),
-      ];
+    const key = `${category}-${title}-${String(line)}${written ? "" : `-${String(at)}`}`;
+    if (gap || absent || line === undefined || !publishedTable) {
+      return entry(first, (wide) => (
+        <section key={key} className={`${TRACE_HOST} grid min-w-0 gap-2${box}${wide}`}>
+          <Heading className="font-display text-h4 first-letter:uppercase">{title}</Heading>
+          <GapPanel role="note" reason={absent || statedGap(gap, Boolean(link) || print)} />
+          {actions}
+        </section>
+      ));
     }
-    const publishedTable = tables.get(line);
-    if (!publishedTable) return [];
     const table = {
       ...publishedTable,
       evidenceInDrawer: Boolean(link) || print,
@@ -212,53 +234,51 @@ export function LegacyVisuals({
       frame,
     });
     const limits = category === "chart" && descriptor.kind === "limits";
-    return [
-      entry(first, (wide) => (
-        <div
-          className={`${TRACE_HOST} grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2${box}${wide}`}
-          key={key}
-        >
-          {chart ?? (
-            <>
-              <Heading className="font-display text-h4 first-letter:uppercase">{title}</Heading>
-              {actions}
-              {limits && loading ? (
-                <p role="status" className="text-small text-text-secondary">
-                  Loading the portfolio limits.
+    return entry(first, (wide) => (
+      <div
+        className={`${TRACE_HOST} grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2${box}${wide}`}
+        key={key}
+      >
+        {chart ?? (
+          <>
+            <Heading className="font-display text-h4 first-letter:uppercase">{title}</Heading>
+            {actions}
+            {limits && loading ? (
+              <p role="status" className="text-small text-text-secondary">
+                Loading the portfolio limits.
+              </p>
+            ) : limits && failed ? (
+              <>
+                <p role="note" className="text-small text-text-secondary">
+                  The portfolio basis could not be loaded.
                 </p>
-              ) : limits && failed ? (
-                <>
-                  <p role="note" className="text-small text-text-secondary">
-                    The portfolio basis could not be loaded.
-                  </p>
-                  {!print && <ChartTable caption={title} {...chartTable(table)} />}
-                </>
-              ) : (
-                <>
-                  <GapPanel
-                    role="note"
-                    reason={
-                      limits
-                        ? "The portfolio limits could not be checked against the mandate for this run."
-                        : refusal
-                    }
-                  />
-                  {!print && <ChartTable caption={title} {...chartTable(table)} />}
-                </>
-              )}
-            </>
-          )}
-          {!print && qualified.has(descriptor) && (
-            <ChartQualifications
-              category={category}
-              sections={sourceSections}
-              line={line}
-              evidenceHref={evidenceHref}
-            />
-          )}
-        </div>
-      )),
-    ];
+                {!print && <ChartTable caption={title} {...chartTable(table)} />}
+              </>
+            ) : (
+              <>
+                <GapPanel
+                  role="note"
+                  reason={
+                    limits
+                      ? "The portfolio limits could not be checked against the mandate for this run."
+                      : refusal
+                  }
+                />
+                {!print && <ChartTable caption={title} {...chartTable(table)} />}
+              </>
+            )}
+          </>
+        )}
+        {!print && qualified.has(descriptor) && (
+          <ChartQualifications
+            category={category}
+            sections={sourceSections}
+            line={line}
+            evidenceHref={evidenceHref}
+          />
+        )}
+      </div>
+    ));
   });
   // At lg the cards sit two to a row: the primary card, and a card left alone in its row, take both.
   const wides = widths(entries.map((e) => e.first));
