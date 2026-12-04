@@ -87,7 +87,7 @@ CITATION_RULE = (
     "must be in the span its locator names. Copy a run that is contiguous in the SOURCE block "
     "as printed; never reassemble a sentence across interleaved table text. Never continue a "
     "quote onto the next page. Start and end each quote at a word boundary; never begin or end "
-    "partway through a number (quote `4.50x`, not `50x`)."
+    "partway through a number and keep its sign or brackets (quote `4.50x`, not `50x`)."
 )
 # S13 A04: what `prose.bare_figures` refuses beyond a numeric token outside a label.
 FIGURE_WORDS_RULE = (
@@ -699,8 +699,8 @@ CP3_RUN_TEXT_RULE = (
 )
 CP3_PROHIBITED_RULE = (
     "No instrument action, peer ranking or recovery conclusion in any text field: never buy, "
-    "sell, overweight, underweight, recommend or switch into or out of an instrument, never rank "
-    "the issuer against peers (buy the notes, we would sell) and never state an expected "
+    "sell, overweight, underweight, recommend or switch into or out of an instrument (buy the "
+    "notes, we would sell), never rank the issuer against peers and never state an expected "
     "recovery (recovery will be 40%, expected recoveries); an intra-issuer "
     "preference (preferred, prefer the term loan) is allowed."
 )

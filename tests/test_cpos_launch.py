@@ -2626,7 +2626,7 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # measures d4d9969b... with that contract. R07 adds the covenant Coverage and basket rules
 # and shortens the shared transport wording before METHOD_MARK. The constant keeps its name.
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
-    "1628fa6dec7f325117c8ad4592090256c4da8061aaa5b9a762a1fdf068ab4f85"
+    "b644183ef007a02b007dc904d8cabc5e6d12ba812c316f88798aaf655e78d813"
 )
 
 
@@ -11530,7 +11530,7 @@ def test_every_prose_module_carries_the_2026_11_28_institutional_voice_rules(tmp
             "6.375%",
             "MW, GW, tonnes",
             "$250mm",
-            "`## Calculations`, write one expression per row of numbers and `+ - × / ( )` only",
+            "`## Calculations`, one expression per row: numbers, `+ - × /`, grouping brackets",
             "Single cutoff disclosure:",
         ):
             assert phrase in head, (module, phrase)

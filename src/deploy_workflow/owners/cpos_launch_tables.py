@@ -280,8 +280,8 @@ CASH_BRIDGE_RULE = (
     "`Cash Taxes Paid` as positive amounts paid; `Change in Working Capital`, "
     "`Other Operating Items` and `Capital Expenditures` signed as cash flows (an outflow "
     "as `-40`, not `(40)`); `Net Cash from Operating Activities`; and `Free Cash Flow` (after "
-    "capital expenditures). Write `Not supplied: <reason>` for an unstated step. Never "
-    "compute a step or residual to balance it. Write the Coverage data "
+    "capex). Write `Not supplied: <reason>` for an unstated step. Never "
+    "compute a step or residual to balance the bridge. Write the Coverage data "
     "`working capital` field as the period's change in working capital as written.\n\n"
 )
 
