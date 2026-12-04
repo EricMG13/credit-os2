@@ -120,7 +120,7 @@ from deploy_workflow.research.weblookup import (
     web_handoff_issues,
 )
 from deploy_workflow.research.websearch import WebSearchClient, format_search_frame
-from deploy_workflow.run_events import append_event
+from deploy_workflow.run_events import ModuleNotAccepted, append_event, listed_reason, reason_field
 from deploy_workflow.workflow import _put
 
 log = logging.getLogger(__name__)
@@ -1468,7 +1468,11 @@ class ModuleTools:
         writes_left = MAX_WRITES - self.writes
         if self.events is not None:
             append_event(
-                self.events, "draft_rejected", module=self.task.module_id, writes_left=writes_left
+                self.events,
+                "draft_rejected",
+                module=self.task.module_id,
+                writes_left=writes_left,
+                **reason_field(listed_reason(issues)),
             )
         asked = (
             ""
@@ -2500,7 +2504,10 @@ class HandoffExecutor:
                         "rejected draft with edit_handoff.",
                     )
                 )
-        raise RuntimeError(f"cpos_live_not_accepted: {task.module_id} not accepted within bounds")
+        raise ModuleNotAccepted(
+            f"cpos_live_not_accepted: {task.module_id} not accepted within bounds",
+            module.rejected[-1][1] if module.rejected else (),
+        )
 
     def _web_lookup(self, task: HandoffTask) -> WebLookup:
         """The run's one WebLookup, made at the first module that is offered it."""

@@ -84,7 +84,7 @@ from deploy_workflow.model.run_lock import RunDirBusy, _single_writer
 from deploy_workflow.owners import cpos_forecast, cpos_history
 from deploy_workflow.owners.cpos_history import comparison_builder
 from deploy_workflow.owners.cpos_launch_tables import CASH_BRIDGE_PIN, cash_bridge_flags
-from deploy_workflow.run_events import append_event, stop_reason
+from deploy_workflow.run_events import ResponseRefused, append_event, stop_fields
 from deploy_workflow.run_scopes import PUBLIC_S1A_MODULES
 from deploy_workflow.workflow import _put
 
@@ -362,8 +362,10 @@ def _handoff(  # noqa: PLR0913 - existing signature
         if not feedback:
             return response, str(response_path.relative_to(directory))
         if retained is not None:
-            raise ValueError(f"cpos_retained_rejected: {task.module_id}: {'; '.join(feedback)}")
-    raise ValueError(f"cpos_module_failed: {task.module_id}: {'; '.join(feedback)}")
+            message = f"cpos_retained_rejected: {task.module_id}: {'; '.join(feedback)}"
+            raise ResponseRefused(message, feedback)
+    message = f"cpos_module_failed: {task.module_id}: {'; '.join(feedback)}"
+    raise ResponseRefused(message, feedback)
 
 
 def _with_web_checks(
@@ -1681,7 +1683,7 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
                 # Only emitted while holding _single_writer(directory) after HandoffExecutor
                 # succeeded (excluding RunDirBusy if live/ was independently locked); a refused
                 # second launch never writes "stopped" into the active run's log.
-                append_event(directory, "stopped", reason=stop_reason(stop))
+                append_event(directory, "stopped", **stop_fields(stop))
             try:
                 _release(adapter, executor)
             except Exception as failure:  # noqa: BLE001 -- noted on the propagating stop

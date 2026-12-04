@@ -279,6 +279,7 @@ from deploy_workflow.research.weblookup import (
     usable_user_agent,
 )
 from deploy_workflow.research.websearch import configured_provider, usable_search_key
+from deploy_workflow.run_events import CheckerReason, ReasonedIssue
 from deploy_workflow.run_expectations import (
     Item,
     edges_for,
@@ -2158,7 +2159,7 @@ def _source_gate_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     if task.module_id != "CP-4" or _blocked_at_gate(text):
         return ()
     if no_legal_documents(load_context(task.sources[CONTEXT_SOURCE_ID])):
-        return (_SOURCE_GATE,)
+        return (ReasonedIssue(_SOURCE_GATE, CheckerReason.NO_AGREEMENT_CHOSEN),)
     return ()
 
 
