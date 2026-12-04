@@ -262,52 +262,59 @@ function Dashboard({ data: served }: { data: Reply }) {
     <BentoCard key="strip" size="table" span={12} title="Screens and filters" rows={cardRows.strip}>
       <div ref={measure("strip")} className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
-          <div className="cs-cov-screens" role="group" aria-label="Saved screens">
-            {listed.length > 0 ? (
-              listed.map((screen) => (
-                <Chip
-                  key={screen.id}
-                  pressed={
-                    applied?.id === screen.id &&
-                    applied.seen === shownState(pick, columnIds, sort, filters)
-                  }
-                  onPress={() => {
-                    apply(screen);
-                  }}
-                >
-                  {screen.name}
-                </Chip>
-              ))
-            ) : (
-              <span className="text-small text-text-small-strong">
-                {screens.error ? "Saved screens could not be loaded." : "No saved screens"}
-              </span>
-            )}
-            <form
-              className="cs-cov-save"
-              onSubmit={(event) => {
-                event.preventDefault();
-                save();
-              }}
-            >
-              <input
-                aria-label="Name for this screen"
-                placeholder="Name this screen"
-                value={name}
-                onChange={(event) => {
-                  setName(event.target.value);
+          {/* D-WCV-013: no list (still loading, none offered, or failed), no chips and no save. */}
+          {screens.value ? (
+            <div className="cs-cov-screens" role="group" aria-label="Saved screens">
+              {listed.length > 0 ? (
+                listed.map((screen) => (
+                  <Chip
+                    key={screen.id}
+                    pressed={
+                      applied?.id === screen.id &&
+                      applied.seen === shownState(pick, columnIds, sort, filters)
+                    }
+                    onPress={() => {
+                      apply(screen);
+                    }}
+                  >
+                    {screen.name}
+                  </Chip>
+                ))
+              ) : (
+                <span className="text-small text-text-small-strong">No saved screens</span>
+              )}
+              <form
+                className="cs-cov-save"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  save();
                 }}
-              />
-              <button type="submit" disabled={!name.trim()}>
-                Save screen
-              </button>
-            </form>
-            {saveError && (
-              <span role="alert" className="text-small text-gap-text">
-                {saveError}
+              >
+                <input
+                  aria-label="Name for this screen"
+                  placeholder="Name this screen"
+                  value={name}
+                  onChange={(event) => {
+                    setName(event.target.value);
+                  }}
+                />
+                <button type="submit" disabled={!name.trim()}>
+                  Save screen
+                </button>
+              </form>
+              {saveError && (
+                <span role="alert" className="text-small text-gap-text">
+                  {saveError}
+                </span>
+              )}
+            </div>
+          ) : (
+            screens.error && (
+              <span className="text-small text-text-small-strong">
+                Saved screens could not be loaded.
               </span>
-            )}
-          </div>
+            )
+          )}
           <ReadLine state={desk} stale={fileStale} />
           {data.newsError && (
             // R16-33: styled as the stale pill; the reply's own words stay on the News cells and the filter.

@@ -459,7 +459,7 @@ it("opens on ?issuer= with the panel open, in a group that holds the issuer", as
 });
 
 it("says there are no saved screens when the service has none, and lists chips when it does", async () => {
-  serve(build([{ key: "a" }]));
+  serve(build([{ key: "a" }]), []);
   render(<Coverage />);
   expect(await screen.findByText("No saved screens")).toBeTruthy();
   cleanup();
