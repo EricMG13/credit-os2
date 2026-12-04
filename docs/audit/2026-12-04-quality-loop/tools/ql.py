@@ -6,6 +6,9 @@ per-area fragments, checks that anchors, crawled controls and product files are 
 statuses and writes `quality-loop.csv`. `run` is the only way a suite is executed (offline, from a
 clean tree, leaving a manifest), `results` derives result rows from that evidence, and
 `exit-check` says whether the loop may stop. Every problem is printed and any problem exits 1.
+Two things only the owner decides, each with `decision` (D<number>) and `decision_reason`: a
+defect `Waived` with `waiver: owner-decision`, and a planned new case with the disposition
+`Not written:owner-decision`, which never counts as run or passed.
 Standard library only. Anchors are a floor: an entry point built from computed strings is missed.
 """
 
@@ -53,6 +56,10 @@ RESULT_STATUSES = ("Pass", "Fail", "Blocked", "Not run")
 SEVERITIES = ("Critical", "High", "Medium", "Low", "UX")  # highest first
 CLOSED = ("Verified", "Not reproduced", "Waived")
 DEFECT_STATUSES = ("Imported", "Open", "Fixing", "Fixed", "Low batch", "Owner", *CLOSED)
+OWNER = "owner-decision"  # the waiver code of a defect, and the reason a case is not written
+NOT_WRITTEN = f"Not written:{OWNER}"
+DECISION = ("decision", "decision_reason")
+DECISION_ID = r"D[1-9][0-9]*"
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 ROUTE_PREFIXES = ("/api/", "/connected/", "/auth/", "/signal/")
 LITERAL_GROUP = re.compile(r"\(((?:[\w/-]|\\.)+(?:\|(?:[\w/-]|\\.)+)*)\)(\?)?")
@@ -72,7 +79,7 @@ SCHEMAS: dict[str, dict[str, Any]] = {
         scope=("shipped", "inventory"),
     ),
     "cases": _schema(
-        "id feature_id title steps expected ref assertion disposition",
+        "id feature_id title steps expected ref assertion disposition decision decision_reason",
         category=tuple(CATEGORIES.values()),
         method=("pytest", "vitest", "node-test", "browser"),
         server=("none", "proof", "live-harness", "preview", "from-disk"),
@@ -80,8 +87,9 @@ SCHEMAS: dict[str, dict[str, Any]] = {
     ),
     "defects": _schema(
         "id feature_id case_id title reproduction expected actual root_cause_hypothesis "
-        "root_cause origin fix",
+        "root_cause origin fix decision decision_reason",
         "history",
+        waiver=(OWNER,),
         severity=SEVERITIES,
         kind=("ordinary", *WAIVERS),
         status=DEFECT_STATUSES,
@@ -94,7 +102,8 @@ SCHEMAS: dict[str, dict[str, Any]] = {
     },
 }
 
-OPTIONAL = ("inventory_reason",)  # asked only of an inventory feature outside area INV
+# Asked only of an inventory feature outside area INV, and of the two owner decisions.
+OPTIONAL = ("inventory_reason", "waiver", *DECISION)
 
 type Row = dict[str, Any]
 type Found = list[tuple[str, str, int]]  # anchor, file, line
@@ -664,10 +673,27 @@ def _link_problems(row: Row, features: dict[str, Row]) -> list[str]:
     return []
 
 
+def _decision_problems(row: Row, claimed: bool, form: str) -> list[str]:
+    """An owner decision names its id and reason; nothing else carries either field."""
+    at = row["_at"]
+    if not claimed:
+        return [f"{at}: {key} without an {OWNER}" for key in DECISION if key in row]
+    problems = []
+    if not re.fullmatch(DECISION_ID, row.get("decision", "")):
+        problems.append(f"{at}: {form} needs a decision D<number>, not {row.get('decision', '')!r}")
+    if not row.get("decision_reason", "").strip():
+        problems.append(f"{at}: {form} needs a decision_reason")
+    return problems
+
+
 def _case_problems(row: Row, features: dict[str, Row]) -> list[str]:
     problems = _link_problems(row, features)
     allowed = ["run", *(f"Waived:{c}" for c in WAIVERS), *(f"N/A:{r}" for r in NOT_APPLICABLE)]
-    if row["disposition"] not in allowed:
+    unwritten = row["disposition"] == NOT_WRITTEN
+    problems += _decision_problems(row, unwritten, NOT_WRITTEN)
+    if unwritten and row["origin"] != "new":
+        problems.append(f"{row['_at']}: only a planned new case can be not written")
+    if row["disposition"] not in (*allowed, NOT_WRITTEN):
         problems.append(f"{row['_at']}: disposition {row['disposition']!r} is not allowed")
     if "\n" in row["title"]:
         problems.append(f"{row['_at']}: title must be one line")
@@ -691,8 +717,40 @@ def _defect_problems(row: Row, features: dict[str, Row], cases: dict[str, Row]) 
     if feature and _unreached(feature) and row["severity"] != "Low":
         at = f"{row['_at']}: inventory feature {row['feature_id']}"
         problems.append(f"{at} has a {row['severity']} defect; its defects are Low")
-    if row["status"] == "Waived" and row["kind"] == "ordinary":
-        problems.append(f"{row['_at']}: Waived needs a waiver code in kind")
+    owned = "waiver" in row
+    problems += _decision_problems(row, owned, f"waiver {OWNER}")
+    if owned and row["status"] != "Waived":
+        problems.append(f"{row['_at']}: waiver {OWNER} needs status Waived, not {row['status']}")
+    if row["status"] == "Waived" and row["kind"] == "ordinary" and not owned:
+        problems.append(f"{row['_at']}: Waived needs a waiver code in kind or waiver")
+    case = cases.get(row["case_id"])
+    return problems + (_unwritten_defect(row, case) if case else [])
+
+
+def _unwritten_defect(row: Row, case: Row) -> list[str]:
+    """A defect whose case was not written is neither serious and open, nor closed by running."""
+    if case["disposition"] != NOT_WRITTEN:
+        return []
+    status, severity = row["status"], row["severity"]
+    if status not in CLOSED and severity in ("Critical", "High"):
+        why = f"case {case['id']} of an open {severity} defect cannot be not written"
+    elif status in ("Verified", "Not reproduced"):
+        why = f"{status} needs an executed case; {case['id']} is not written"
+    else:
+        return []
+    return [f"{row['_at']}: {why}"]
+
+
+def _recorded_problems(repo: Repo, cases: list[Row]) -> list[str]:
+    """A case with a result row in any iteration was written. Asked here, before `results` could
+    rewrite an iteration without the row."""
+    unwritten = {case["id"] for case in cases if case["disposition"] == NOT_WRITTEN}
+    problems: list[str] = []
+    for path in sorted((repo.audit / "results").glob("*.jsonl")) if unwritten else []:
+        for row in read_rows(path, "results", f"results/{path.name}", problems):
+            if row["case_id"] in unwritten:
+                why = f"{row['case_id']} is not written but has a recorded result"
+                problems.append(f"{row['_at']}: {why}")
     return problems
 
 
@@ -711,6 +769,7 @@ def records(repo: Repo, problems: list[str]) -> tuple[dict[str, Row], list[Row],
         problems += _case_problems(row, features)
     for row in rows["defects"]:
         problems += _defect_problems(row, features, cases)
+    problems += _recorded_problems(repo, list(cases.values()))
     return features, list(cases.values()), rows["defects"], rows["controls"]
 
 
@@ -806,6 +865,8 @@ def case_status(case: Row, history: list[Row], candidate: str) -> str:
         return f"Waived: {reason}"
     if kind == "N/A":
         return DESKTOP_ONLY if reason == "desktop-only" else f"N/A: {reason}"
+    if kind == "Not written":
+        return f"Not written: owner decision {_stated(case, 'decision')}"
     if not history:
         return "Not run"
     latest = history[-1]
@@ -818,7 +879,8 @@ def case_status(case: Row, history: list[Row], candidate: str) -> str:
 def feature_status(feature: Row, cases: list[tuple[Row, str]]) -> str:
     if _removed(feature):
         return "Removed"
-    states = {status.partition(":")[0] for _, status in cases} - {"N/A"}
+    every = {status.partition(":")[0] for _, status in cases}
+    states = every - {"N/A", "Not written"}
     if "Fail" in states:
         return "Fail"
     if states & {"Not run", "Blocked"}:
@@ -828,7 +890,30 @@ def feature_status(feature: Row, cases: list[tuple[Row, str]]) -> str:
     if "Pass" in states:
         happy = any(case["category"] == "happy" and status == "Pass" for case, status in cases)
         return "Pass" if happy else "Partial"
-    return "Waived" if states else "Untested"
+    return "Waived" if states and "Not written" not in every else "Untested"
+
+
+def _stated(row: Row, key: str) -> str:
+    """A decision field on one line. `exit-check` also prints refused records, which may lack it."""
+    return " ".join(str(row.get(key, "")).split()) or "(missing)"
+
+
+def _owner_decisions(cases: list[Row], defects: list[Row]) -> list[str]:
+    """The cases not written, counted by decision and reason, and each defect the owner waived."""
+    unwritten = Counter(
+        tuple(_stated(case, key) for key in DECISION)
+        for case in cases
+        if case["disposition"] == NOT_WRITTEN
+    )
+    waived = [
+        ": ".join([d["id"], *(_stated(d, key) for key in DECISION)])
+        for d in defects
+        if d.get("waiver") == OWNER
+    ]
+    lines = [f"cases not written by owner decision: {unwritten.total()}"] if unwritten else []
+    lines += [f"{key}: {number}: {why}" for (key, why), number in sorted(unwritten.items())]
+    lines += [f"defects waived by owner decision: {len(waived)}"] if waived else []
+    return lines + sorted(waived)
 
 
 def _csv_row(
@@ -845,6 +930,7 @@ def _csv_row(
         ("Scope: ", feature["scope"]),
         ("Inventory reason: ", _reason(feature)),
         ("Anchors: ", "; ".join(feature["anchors"])),
+        ("", "\n".join(line[0].upper() + line[1:] for line in _owner_decisions(own, found))),
         ("", feature["notes"]),
     ]
     return [
@@ -885,6 +971,8 @@ def merge(repo: Repo, check: bool, base: Path) -> list[str]:
         path.write_bytes(data)
     elif not path.is_file() or path.read_bytes() != data:
         return [f"{path.name} differs from the fragments; run merge"]
+    for line in _owner_decisions(cases, defects):
+        print(line)
     print(f"merge: {len(ordered)} features, {len(cases)} cases, {len(defects)} defects")
     return []
 
@@ -1189,16 +1277,9 @@ class Evidence:
         text = self.repo.read(path) if path in self.repo.tracked else ""
         return bool(re.search(r"\b(?:it|test|describe)\.fails\b|\bfails:\s*true\b", text))
 
-    def judge(self, case: Row) -> tuple[str, str, str]:
-        """The status of a case, the result file that shows it, and an error if its ref is wrong."""
-        method, ref = case["method"], case["ref"]
-        path, _, name = ref.partition("::")
-        if not ref:
-            return "Not run", "", ""
-        if method != "browser" and not name:
-            return "", "", f"{case['id']}: ref {ref} names no test"
-        if method == "vitest" and self._expects_failure(path):
-            return "", "", f"{case['id']}: {path} uses .fails, which vitest reports as a pass"
+    def _testcases(self, method: str, path: str, name: str) -> tuple[list[Hit], list[Hit], str]:
+        """The testcases of a ref's file, those the ref names (all of them for a bare journey
+        script), and the test name as the result file writes it."""
         module = file = path
         if method == "pytest":
             head, bracket, tail = name.partition("[")
@@ -1218,6 +1299,26 @@ class Evidence:
             and h.file == file
             and (h.name == name or not name or (family and h.name.startswith(family)))
         ]
+        return here, found, name
+
+    def holds_test(self, case: Row) -> bool:
+        """Whether a result file holds a testcase the ref names, whatever its outcome."""
+        path, _, name = case["ref"].partition("::")
+        if not path or (case["method"] != "browser" and not name):
+            return False  # the ref names no test
+        return bool(self._testcases(case["method"], path, name)[1])
+
+    def judge(self, case: Row) -> tuple[str, str, str]:
+        """The status of a case, the result file that shows it, and an error if its ref is wrong."""
+        method, ref = case["method"], case["ref"]
+        path, _, name = ref.partition("::")
+        if not ref:
+            return "Not run", "", ""
+        if method != "browser" and not name:
+            return "", "", f"{case['id']}: ref {ref} names no test"
+        if method == "vitest" and self._expects_failure(path):
+            return "", "", f"{case['id']}: {path} uses .fails, which vitest reports as a pass"
+        here, found, name = self._testcases(method, path, name)
         split = method == "pytest" and self.missing_shards
         split = split and (not found or any(h.name != name for h in found))
         found += [h for h in here if not h.name]  # the whole file was skipped or did not load
@@ -1263,6 +1364,8 @@ def write_results(repo: Repo, iteration: int, folder: Path) -> list[str]:
             row, error = evidence.row(case)
             rows.append(row)
             problems += [error] if error else []
+        elif case["disposition"] == NOT_WRITTEN and evidence.holds_test(case):
+            problems.append(f"{case['id']} is not written but its test is in this evidence")
     problems += evidence.problems
     if problems:
         return problems
@@ -1416,6 +1519,8 @@ def exit_check(repo: Repo, base: Path, against: str) -> list[str]:
     _coverage_counts(repo, live, controls)
     _record_counts(live, pairs, defects, history)
     _print_unreached(live)
+    for line in _owner_decisions(cases, defects):
+        print(line)
     for number in sorted({r["iteration"] for rows in history.values() for r in rows}):
         paths = sorted((base / str(number)).glob("manifest-*.json"))
         rows = {p.stem.removeprefix("manifest-"): _load_manifest(p) or {} for p in paths}
@@ -1423,7 +1528,11 @@ def exit_check(repo: Repo, base: Path, against: str) -> list[str]:
         print(f"run exit codes of iteration {number}: {', '.join(codes) or 'no manifest'}")
     if not gaps:
         waived = sum(s.startswith("Waived") for states in pairs.values() for _, s in states)
-        print(f"exit criteria met on candidate {sha} with {waived} waived cases")
+        unwritten = sum(case["disposition"] == NOT_WRITTEN for case in cases)
+        owned = sum(d.get("waiver") == OWNER for d in defects)
+        also = f", {unwritten} cases not written and {owned} defects waived by owner decision"
+        tail = also if unwritten or owned else ""
+        print(f"exit criteria met on candidate {sha} with {waived} waived cases{tail}")
     return gaps
 
 

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_quality_loop_tools import AUDIT, Fixture, case, defect, feature, ql
+from test_quality_loop_tools import AUDIT, Fixture, case, defect, feature, ql, result
 
 EVIDENCE = ".superpowers/sdd/quality-loop/evidence"
 KEYS = [
@@ -670,3 +670,265 @@ def test_a_real_pytest_run_end_to_end(repo: Fixture) -> None:
     assert results(repo) == 0
     assert statuses(repo) == ["Pass", "Not run", "Not run", "Fail"]
     assert repo.run() == 0
+
+
+# --- owner decisions: a waived defect (D167) and a case not written (D193) --------------------
+
+WHY = "the expression alone cannot tell the figures apart"
+SAMPLE = "outside the owner's sample of 100"
+SKIPPED: dict[str, Any] = {
+    "disposition": "Not written:owner-decision",
+    "decision": "D193",
+    "decision_reason": SAMPLE,
+}
+BAD_DECISIONS: list[tuple[dict[str, Any], str]] = [
+    ({"decision": None}, "needs a decision D<number>"),
+    ({"decision": ""}, "needs a decision D<number>"),
+    ({"decision": "D"}, "needs a decision D<number>"),
+    ({"decision": "D0"}, "needs a decision D<number>"),
+    ({"decision": "167"}, "needs a decision D<number>"),
+    ({"decision": "d167"}, "needs a decision D<number>"),
+    ({"decision": "D167 "}, "needs a decision D<number>"),
+    ({"decision": "D167\n"}, "needs a decision D<number>"),
+    ({"decision": "D167a"}, "needs a decision D<number>"),
+    ({"decision": "D-QL-1"}, "needs a decision D<number>"),
+    ({"decision": "D167, D193"}, "needs a decision D<number>"),
+    ({"decision": "D١٦٧"}, "needs a decision D<number>"),
+    ({"decision": 167}, "decision must be str"),
+    ({"decision_reason": None}, "needs a decision_reason"),
+    ({"decision_reason": " \n "}, "needs a decision_reason"),
+    ({"decision_reason": 1}, "decision_reason must be str"),
+]
+
+
+def changed(row: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
+    """`row` with `over` applied; a None value removes the field."""
+    return {k: v for k, v in {**row, **over}.items() if v is not None}
+
+
+def owner_waived(severity: str = "Medium", **over: Any) -> dict[str, Any]:
+    row = {**defect(1, severity, "Waived"), "waiver": "owner-decision"}
+    return changed({**row, "decision": "D167", "decision_reason": WHY}, over)
+
+
+def not_written(key: str = "E02", **over: Any) -> dict[str, Any]:
+    return changed(case(key, **SKIPPED), over)
+
+
+def refused(repo: Fixture, capsys: pytest.CaptureFixture[str], needle: str) -> None:
+    """No command that reads the records accepts them."""
+    folder(repo).mkdir(parents=True, exist_ok=True)
+    for command in (["merge"], ["exit-check"], ["results", "--iteration", "1", str(folder(repo))]):
+        capsys.readouterr()
+        assert repo.run(*command) == 1, command
+        printed = capsys.readouterr().out
+        assert needle in printed, command
+        assert "exit criteria met" not in printed
+
+
+@pytest.mark.parametrize(
+    "kind",
+    ["ordinary", "hostile-input", "needs-paid-run", "needs-credentials", "needs-work-pc"],
+)
+def test_an_owner_decision_waives_a_defect_of_any_kind(repo: Fixture, kind: str) -> None:
+    repo.rows("SVC", "defects", [owner_waived(kind=kind)])
+    assert repo.run() == 0
+    row = repo.table()[0]
+    assert row["Severity"] == ""
+    assert f"Defects waived by owner decision: 1\nD-SVC-001: D167: {WHY}" in row["Notes"]
+
+
+@pytest.mark.parametrize(
+    ("row", "needle"),
+    [
+        *((owner_waived(**over), needle) for over, needle in BAD_DECISIONS),
+        (owner_waived(waiver=None, decision=None, decision_reason=None), "needs a waiver code"),
+        (owner_waived(waiver=None), "Waived needs a waiver code"),
+        (owner_waived(waiver=None, kind="hostile-input"), "decision without an owner-decision"),
+        (owner_waived(waiver=""), "waiver '' not in"),
+        (owner_waived(waiver="D167"), "waiver 'D167' not in"),
+        (owner_waived(waiver=None, kind="owner-decision"), "kind 'owner-decision' not in"),
+        ({**defect(1, "Low", "Open"), "decision": "D167"}, "decision without an owner-decision"),
+        (
+            {**defect(1, "Low", "Open"), "decision_reason": ""},
+            "decision_reason without an owner-decision",
+        ),
+        *(
+            (owner_waived(status=status), "waiver owner-decision needs status Waived")
+            for status in ("Imported", "Open", "Fixing", "Fixed", "Low batch", "Owner", "Verified")
+        ),
+    ],
+)
+def test_an_owner_waiver_without_its_decision_is_refused(
+    repo: Fixture, capsys: pytest.CaptureFixture[str], row: dict[str, Any], needle: str
+) -> None:
+    repo.rows("SVC", "defects", [row])
+    refused(repo, capsys, needle)
+
+
+@pytest.mark.parametrize(
+    ("row", "needle"),
+    [
+        *((not_written(**over), needle) for over, needle in BAD_DECISIONS),
+        *(
+            (not_written(disposition=word), f"disposition '{word}' is not allowed")
+            for word in (
+                "Not written",
+                "Not written:",
+                "Not written:D193",
+                "Not written:hostile-input",
+                "Waived:owner-decision",
+                "N/A:owner-decision",
+            )
+        ),
+        (case("E02", decision="D193"), "decision without an owner-decision"),
+        (
+            case("E02", disposition="Waived:needs-paid-run", decision_reason=SAMPLE),
+            "decision_reason without an owner-decision",
+        ),
+        (case("E02", waiver="owner-decision"), "unknown field waiver"),
+        (not_written(origin="existing"), "only a planned new case can be not written"),
+    ],
+)
+def test_a_case_not_written_without_its_decision_is_refused(
+    repo: Fixture, capsys: pytest.CaptureFixture[str], row: dict[str, Any], needle: str
+) -> None:
+    repo.rows("SVC", "cases", [row])
+    refused(repo, capsys, needle)
+
+
+@pytest.mark.parametrize("status", ["Pass", "Fail", "Blocked", "Not run"])
+def test_a_case_with_a_recorded_result_cannot_be_not_written(
+    repo: Fixture, capsys: pytest.CaptureFixture[str], status: str
+) -> None:
+    """`results` refuses too: rewriting the iteration would otherwise drop the row."""
+    repo.rows("SVC", "cases", [not_written()])
+    repo.results([result("E02", status)], 2)
+    before = (repo.root / AUDIT / "results/2.jsonl").read_text()
+    refused(repo, capsys, "T-SVC-001-E02 is not written but has a recorded result")
+    out = repo.root / EVIDENCE / "2"
+    out.mkdir(parents=True)
+    assert repo.run("results", "--iteration", "2", str(out)) == 1
+    assert "has a recorded result" in capsys.readouterr().out
+    assert (repo.root / AUDIT / "results/2.jsonl").read_text() == before
+
+
+@pytest.mark.parametrize(
+    ("method", "ref"),
+    [
+        ("pytest", "tests/test_a.py::test_new"),
+        ("browser", "web/scripts/ql-journey-j1.mjs::a"),
+        ("browser", "web/scripts/ql-journey-j1.mjs"),
+    ],
+)
+@pytest.mark.parametrize("outcome", ["passed", "failed", "skipped"])
+def test_a_case_not_written_whose_test_ran_is_refused(
+    repo: Fixture, capsys: pytest.CaptureFixture[str], method: str, ref: str, outcome: str
+) -> None:
+    repo.rows("SVC", "cases", [not_written(method=method, ref=ref)])
+    if method == "pytest":
+        evidence(repo, "pytest.xml", pytest_xml(("test_new", outcome[:4])))
+    else:
+        steps = [{"name": "a", "status": outcome}]
+        journey = {"script": "web/scripts/ql-journey-j1.mjs", "tests": steps, "complete": True}
+        evidence(repo, "journey-j1.json", json.dumps(journey))
+    assert results(repo) == 1
+    assert (
+        "T-SVC-001-E02 is not written but its test is in this evidence" in capsys.readouterr().out
+    )
+    assert not (repo.root / AUDIT / "results/1.jsonl").exists()
+
+
+@pytest.mark.parametrize("severity", ["Critical", "High"])
+@pytest.mark.parametrize("status", ["Imported", "Open", "Fixing", "Fixed", "Low batch", "Owner"])
+def test_the_case_of_an_open_critical_or_high_defect_cannot_be_not_written(
+    repo: Fixture, capsys: pytest.CaptureFixture[str], severity: str, status: str
+) -> None:
+    repo.rows("SVC", "cases", [not_written()])
+    repo.rows("SVC", "defects", [{**defect(1, severity, status), "case_id": "T-SVC-001-E02"}])
+    refused(repo, capsys, f"case T-SVC-001-E02 of an open {severity} defect cannot be not written")
+
+
+@pytest.mark.parametrize("status", ["Verified", "Not reproduced"])
+def test_no_defect_is_closed_by_a_case_that_was_not_written(
+    repo: Fixture, capsys: pytest.CaptureFixture[str], status: str
+) -> None:
+    repo.rows("SVC", "cases", [not_written()])
+    repo.rows("SVC", "defects", [{**defect(1, "High", status), "case_id": "T-SVC-001-E02"}])
+    refused(repo, capsys, f"{status} needs an executed case; T-SVC-001-E02 is not written")
+
+
+@pytest.mark.parametrize(
+    "row", [defect(1, "Medium", "Open"), defect(1, "Low", "Open"), owner_waived("High")]
+)
+def test_other_defects_leave_their_case_free_to_be_not_written(
+    repo: Fixture, row: dict[str, Any]
+) -> None:
+    repo.rows("SVC", "cases", [not_written()])
+    repo.rows("SVC", "defects", [{**row, "case_id": "T-SVC-001-E02"}])
+    assert repo.run() == 0
+
+
+def test_not_written_is_listed_never_passed_and_does_not_alone_block_exit(
+    repo: Fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """One ref names a file that ran and holds no such test: that is not an unmatched ref."""
+    finished(repo)
+    repo.rows(
+        "SVC",
+        "cases",
+        [
+            case("H01", ref=REF),
+            case("E01", disposition="Waived:needs-paid-run"),
+            not_written("E02", ref="tests/test_a.py::test_never_written"),
+            not_written("E03", ref="web/scripts/ql-journey-j1.mjs::/x@1024", method="browser"),
+        ],
+    )
+    repo.rows("SVC", "defects", [{**owner_waived(), "case_id": "T-SVC-001-E02"}])
+    assert results(repo) == 0
+    assert statuses(repo) == ["Pass", "Pass", "Pass"]  # the two journey cases and H01 only
+    cases_line = f"cases not written by owner decision: 2\nD193: 2: {SAMPLE}"
+    defect_line = f"defects waived by owner decision: 1\nD-SVC-001: D167: {WHY}"
+    capsys.readouterr()
+    assert repo.run() == 0
+    printed = capsys.readouterr().out
+    assert cases_line in printed
+    assert defect_line in printed
+    row = next(r for r in repo.table() if r["Feature ID"] == "F-SVC-001")
+    assert "T-SVC-001-E02 [error] title E02 — Not written: owner decision D193" in row["Test Cases"]
+    assert f"Cases not written by owner decision: 2\nD193: 2: {SAMPLE}" in row["Notes"]
+    assert row["Current Status"] == "Pass"
+    assert repo.run("exit-check") == 0
+    printed = capsys.readouterr().out
+    assert cases_line in printed
+    assert defect_line in printed
+    assert "cases error: Not written 2, Waived 1" in printed
+    assert "features tested in iteration 1: 2" in printed
+    assert "with 1 waived cases, 2 cases not written and 1 defects waived by owner" in printed
+
+
+@pytest.mark.parametrize("other", [[], [case("E01", disposition="Waived:needs-paid-run")]])
+def test_a_feature_with_nothing_run_and_a_case_not_written_is_untested(
+    repo: Fixture, capsys: pytest.CaptureFixture[str], other: list[dict[str, Any]]
+) -> None:
+    repo.rows("SVC", "cases", [not_written("H01"), *other])
+    assert repo.run() == 0
+    assert repo.table()[0]["Current Status"] == "Untested"
+    assert repo.run("exit-check") == 1
+    printed = capsys.readouterr().out
+    assert "F-SVC-001: status is Untested" in printed
+    assert "F-SVC-001: no executed happy case passed" in printed
+
+
+def test_a_journey_case_not_written_still_blocks_exit(
+    repo: Fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Section 10: every journey case is Pass; an owner decision here does not change that."""
+    finished(repo)
+    path = repo.root / AUDIT / "fragments/JNY/cases.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    extra = {**rows[0], "id": "T-JNY-01-J02", "ref": "", "origin": "new", **SKIPPED}
+    repo.rows("JNY", "cases", [*rows, extra])
+    capsys.readouterr()
+    assert repo.run("exit-check") == 1
+    assert "case T-JNY-01-J02 is Not written: owner decision D193" in capsys.readouterr().out
