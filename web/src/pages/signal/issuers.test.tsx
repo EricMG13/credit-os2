@@ -280,7 +280,7 @@ describe("the market post", () => {
   it("is under All only: no other tab shows it", () => {
     show("/signal/issuers/feed/latest");
     expect(headlines()[0]).toBe(MARKET);
-    for (const name of ["Regulators", "News", "Ratings", "Research", "Filings"]) {
+    for (const name of ["Regulatory cases", "News", "Rating actions", "Research", "Filings"]) {
       fireEvent.click(tab(name));
       expect(page().queryByRole("heading", { level: 2, name: MARKET })).toBeNull();
     }

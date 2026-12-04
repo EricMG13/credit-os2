@@ -12,9 +12,12 @@ export function ModerationActions({
   source,
   onModerate,
   revision,
+  named = false,
 }: {
   revision?: string;
-  source: Pick<SignalSource, "id" | "state">;
+  /** Name each button for its source (a table row's buttons; the proposals list sits under the name). */
+  named?: boolean;
+  source: Pick<SignalSource, "id" | "state"> & { name?: string };
   onModerate: Moderate;
 }) {
   const approve =
@@ -30,6 +33,7 @@ export function ModerationActions({
       <Button
         color="secondary"
         size="sm"
+        aria-label={named ? `Approve: ${source.name ?? ""}` : undefined}
         isDisabled={source.state === "Approved"}
         onPress={() => void onModerate(approve, "Source approved.")}
       >
@@ -38,6 +42,7 @@ export function ModerationActions({
       <Button
         color="secondary"
         size="sm"
+        aria-label={named ? `Pause: ${source.name ?? ""}` : undefined}
         isDisabled={source.state === "Paused"}
         onPress={() => void onModerate(pause, "Source paused.")}
       >
