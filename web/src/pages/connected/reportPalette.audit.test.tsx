@@ -1,11 +1,14 @@
 // Audit E-RP-01 (SPEC-targets.md RP-013): with a report open the palette never lists two options
 // with the same visible label; the report's history item is "Run history" (href #history).
 import { cleanup, configure, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { ConnectedApp } from "./ConnectedApp";
 
 // The first render of the whole reader can pass the 1 s default on a busy machine.
 configure({ asyncUtilTimeout: 5000 });
+
+// Load the lazily imported page module once, so no test waits on it inside its 5 s find.
+beforeAll(() => import("./ReportLibrary"), 60000);
 
 afterEach(() => {
   cleanup();
@@ -78,6 +81,7 @@ it(
     const history = within(palette).getByRole("option", { name: /Run history/ });
     expect(history.closest("a") ?? history.querySelector("a")).toHaveAttribute("href", "#history");
     expect(labels.filter((label) => label.startsWith("Runs")).length).toBeLessThanOrEqual(1);
+    expect(labels).toEqual([...new Set(labels)]);
   },
 );
 

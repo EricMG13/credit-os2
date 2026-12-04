@@ -60,7 +60,7 @@ afterEach(() => {
 });
 
 describe("LandingPage", () => {
-  it("renders live readiness counts, capability tiles, and sign-in/start CTAs", async () => {
+  it("renders live readiness counts, capability tiles, and a start CTA with no Sign in link", async () => {
     stubRoutes({
       "/connected/library": () =>
         Response.json({ catalogue: { real: [{ id: "a" }, { id: "b" }] } }),
