@@ -10,6 +10,7 @@ the TransDigm file lines 140 (cash flow: FY2024 -11, FY2023 12) and 190 (balance
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from io import BytesIO
 
@@ -201,13 +202,21 @@ DEBT_COLUMNS = ("Principal", "Drawn")
 DEBT_VIEWS = (("Snapshot", "Capital structure"), ("Model", "Debt instruments"))
 
 
-def debt_headings(tmp_path, note):
+def debt_headings(tmp_path, note, currency=None):
     """The headings drawn over Term Loan B's Principal and Drawn figures (CP-1.md line 50, both
-    600.0), per view, with the T4.18 prose line (line 46) replaced by `note`."""
+    600.0), per view, with the T4.18 prose line (line 46) replaced by `note`; with `currency`, all
+    five instruments stating it (as written they are USD, GBP and EUR, so no column has one)."""
 
     def edit(text):
         assert text.split("\n")[45] == DEBT_NOTE
-        return text.replace(DEBT_NOTE, note)
+        text = text.replace(DEBT_NOTE, note)
+        if currency is not None:
+            instruments = (
+                r"(\| (?:Senior secured|Senior unsecured|Secured) \| )(?:USD|EUR|GBP)( \|)"
+            )
+            text, changed = re.subn(instruments, rf"\g<1>{currency}\g<2>", text)
+            assert changed == 5
+        return text
 
     book, rows = saved(tmp_path, "full", edit)
     found = {}
@@ -238,7 +247,7 @@ def debt_headings(tmp_path, note):
 def test_debt_principal_and_drawn_are_headed_with_the_unit_the_debt_table_writes(
     tmp_path, note, unit
 ):
-    assert debt_headings(tmp_path, note) == {
+    assert debt_headings(tmp_path, note, unit[:3]) == {
         (sheet, column): f"{column} ({unit})" for sheet, _ in DEBT_VIEWS for column in DEBT_COLUMNS
     }
 
