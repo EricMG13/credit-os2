@@ -41,7 +41,7 @@ from zipfile import BadZipFile, LargeZipFile
 
 from deploy_vii.contracts import Span
 from deploy_vii.inputs.csv_text import CsvDecodeError, decode_csv_text
-from deploy_vii.inputs.rv_quotes import Issue, ValidationReport, sheet_cells
+from deploy_vii.inputs.rv_quotes import Issue, ValidationReport, sheet_cells, shown_text
 from deploy_vii.preparation import UNREADABLE_XLSX, Refusal, WorkbookRefused, xlsx_content
 
 _LOG = logging.getLogger(__name__)
@@ -531,7 +531,7 @@ def _cell(span: Span, date1904: bool, cached: bool) -> Cell:
         numeric = numeric and span.cached_value is not None
     dated = numeric and _is_date_format(span.number_format)
     return Cell(
-        text.strip(),
+        shown_text(span.data_type, text.strip()),
         numeric,
         dated,
         numeric and _is_percent_format(span.number_format),

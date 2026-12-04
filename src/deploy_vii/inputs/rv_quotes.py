@@ -305,6 +305,15 @@ def sheet_cells(
     return grids, issues
 
 
+_BOOLEANS = {"1": "TRUE", "0": "FALSE"}
+
+
+def shown_text(data_type: str | None, stored: str) -> str:
+    """A cell's text as a reader of figures takes it: a TRUE/FALSE cell (`t="b"`, stored 1 or 0)
+    is the word Excel shows, so it is never read as the number."""
+    return _BOOLEANS.get(stored, stored) if data_type == "b" else stored
+
+
 def text(grid: Mapping[tuple[int, int], Span], column: int, row: int) -> str:
     span = grid.get((column, row))
     return "" if span is None else span.text.strip()
@@ -354,7 +363,7 @@ def row_findings(
     flagged: set[str] = set()
     for column, name in enumerate(COLUMNS, 1):
         span = grid.get((column, row))
-        values[name] = "" if span is None else span.text.strip()
+        values[name] = "" if span is None else shown_text(span.data_type, span.text.strip())
         if span is not None and span.formula is not None:
             problem = (
                 f"{name} holds a formula; prepare freezes stored values and never recalculates"
