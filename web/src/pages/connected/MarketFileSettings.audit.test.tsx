@@ -30,4 +30,29 @@ describe("one result message at a time", () => {
       expect(messages()).toEqual(["Binding cleared."]);
     });
   });
+
+  it("overlapping save and clear leave at most one message", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const current = status({ bindings: [KESTREL], aliases: [] });
+    let releaseSave: () => void = () => {};
+    stubFetch((call, index) => {
+      if (index === 0) return { body: current };
+      if (call.method === "POST" && (call.body as { action?: string }).action === undefined)
+        return new Promise((resolve) => {
+          releaseSave = () => {
+            resolve({ body: current });
+          };
+        });
+      return { body: current };
+    });
+    render(<MarketFileSettings />);
+    fireEvent.click(await screen.findByRole("button", { name: "Save settings" }));
+    fireEvent.click(screen.getByRole("button", { name: /clear binding for kestrel/i }));
+    await screen.findByText("Binding cleared.");
+    releaseSave();
+    await screen.findByText("Market file settings saved.");
+    await waitFor(() => {
+      expect(messages().length).toBeLessThanOrEqual(1);
+    });
+  });
 });

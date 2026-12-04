@@ -186,9 +186,11 @@ function useAdminAction(sync: Sync) {
     try {
       const updated = await request<Status>(API, init);
       applied = sync.apply(ticket, updated, true);
+      sync.announce();
       setMessage(done);
       return updated;
     } catch (failure) {
+      sync.announce();
       setError(errorText(failure));
       return null;
     } finally {
