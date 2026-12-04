@@ -6,6 +6,7 @@ import { cx } from "@/utils/cx";
 import type { OutputEntry, Table } from "../../publishedReport";
 import { namedRow, namedTable } from "../../reportView";
 import { rangeTicks, ticks } from "../../visuals/visualData";
+import { withoutInstrumentCode } from "../../drawnNames";
 import { SecurityBasis } from "../Securities";
 import { difference, readCell } from "./kit/numbers";
 import { CompactGap, GapCell, LeadTile, Trace, statedGap } from "./parts";
@@ -15,7 +16,6 @@ import {
   sectionParagraphs,
   uniqueColumnOf,
   withStatedUnit,
-  withoutInstrumentCode,
 } from "./read";
 
 const GROUPS = { Issuer: "Issuer reference", Peer: "Peers", Benchmark: "Benchmarks" } as const;

@@ -36,6 +36,7 @@ import {
 import { ReportEvidence } from "./report/Evidence";
 import { getRun, moduleName, PATHWAYS, RequestError, type Mode, type ConnectedRun } from "./api";
 import { buildReportView, runMoneyUnit, type ReportView } from "./reportView";
+import { writtenView } from "./drawnNames";
 import { reportDate } from "./issuerEntry";
 import { Calendar, buildCalendar } from "./report/Calendar";
 import { ReportChanges, ComparisonTable } from "./report/Changes";
@@ -397,8 +398,8 @@ const ReportPage = memo(function ReportPage({
             <ReportEvidence
               snapshot={snapshot}
               run={run}
-              entries={view.entries}
-              view={view}
+              entries={writtenView(view).entries}
+              view={writtenView(view)}
               models={view.models}
               target={parts.join("/")}
               mode={mode}

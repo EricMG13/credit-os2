@@ -172,14 +172,6 @@ export function sectionParagraphs(entry: OutputEntry, heading: string): Paragrap
     .filter((paragraph) => paragraph.text !== "");
 }
 
-/**
- * A name without the market identifier written at its end ("StandardAero B1 / BL4793859", a
- * "/ I38940US" index, "provisional sheet BL466719 Corp"): ids are drawn only on Evidence and the
- * trace, which keep the written cell.
- */
-export const withoutInstrumentCode = (text: string) =>
-  text.replace(/ \/ (?:BL\d+(?: Corp)?|I\d+US)$/, "").replace(/(sheet) BL\d+ Corp$/, "$1");
-
 /** A register row's name for the reader: its own words, or its place when it has none. */
 export const rowName = (text: string, index: number) => text || `Row ${String(index + 1)}`;
 

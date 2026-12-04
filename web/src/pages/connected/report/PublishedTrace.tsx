@@ -12,6 +12,7 @@ import { TraceButton } from "@/pages/library/parts/TraceControl";
 import { TraceCitations, TraceMetadata } from "@/pages/library/parts/TraceCitations";
 import { LocalTrace, TraceDrawer } from "@/pages/library/parts/TraceDrawer";
 import type { SourcedTrace } from "@/pages/library/parts/TraceParts";
+import { writtenEntry } from "../drawnNames";
 import { handoffBlockAt, traceForLine } from "../ReportContent";
 import { lineIsHidden } from "./evidenceDrawn";
 import { citationsAt, lineTraceNotes } from "./traceCitations";
@@ -277,8 +278,10 @@ export function PublishedTraceProvider({
 function findTraceLocation(entries: OutputEntry[], token: string) {
   const at = resolveEvidenceLocation(entries, token);
   if (at?.line === undefined || lineIsHidden(at.entry, at.line)) return undefined;
-  const found = handoffBlockAt(at.entry, at.line);
-  return found ? { ...at, line: at.line, found } : undefined;
+  // The drawer reads the handoff as written, whichever form the page was handed.
+  const entry = writtenEntry(at.entry);
+  const found = handoffBlockAt(entry, at.line);
+  return found ? { ...at, entry, line: at.line, found } : undefined;
 }
 
 export function PublishedSource({

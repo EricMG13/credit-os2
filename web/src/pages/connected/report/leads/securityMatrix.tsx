@@ -4,6 +4,7 @@ import { StatusChip, recommendationRole, relativeValueRole } from "@/components/
 import { periodLabel } from "@/utils/periodLabel";
 import type { OutputEntry, Table } from "../../publishedReport";
 import { namedTable } from "../../reportView";
+import { withoutInstrumentCode } from "../../drawnNames";
 import { SecurityBasis } from "../Securities";
 import { GapCell, LeadGap, LeadTile, Trace, statedGap } from "./parts";
 import {
@@ -14,7 +15,6 @@ import {
   sectionParagraphs,
   uniqueColumnOf,
   withStatedUnit,
-  withoutInstrumentCode,
 } from "./read";
 
 const LEGACY = [

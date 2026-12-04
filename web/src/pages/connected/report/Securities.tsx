@@ -16,6 +16,7 @@ import {
   unitLabel,
 } from "../publishedReport";
 import { namedTable } from "../reportView";
+import { withoutInstrumentCode } from "../drawnNames";
 import { amount, distinct } from "../visuals/visualData";
 import { GapCell, KeyValues, LeadFigure, statedGap, TableOrCards, Trace } from "./leads/parts";
 import { PublishedSource } from "./PublishedTrace";
@@ -25,7 +26,6 @@ import {
   registerTable,
   rowName,
   sectionParagraphs,
-  withoutInstrumentCode,
   type Paragraph,
 } from "./leads/read";
 import { pricesAsOf, type InstrumentRow } from "./leads/instrumentRows";
