@@ -31,7 +31,7 @@ function entry(module: string, cells: string[], selected = true): OutputEntry {
   };
 }
 
-it("keeps same-date contributions distinct with their original row traces and separate date precision", () => {
+it("draws one event several modules record once, keeps every row trace and shows precision as written", () => {
   entrySequence = 0;
   const event = [
     "2027-Q2",

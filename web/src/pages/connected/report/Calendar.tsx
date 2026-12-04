@@ -297,8 +297,7 @@ const CELL = cx(
   "max-[800px]:before:text-caption max-[800px]:before:text-text-tertiary max-[800px]:before:content-[attr(data-label)]",
 );
 
-function DateCell({ cells }: { cells: string[] }) {
-  const published = cells[2];
+function DateCell({ cells, published }: { cells: string[]; published: (string | undefined)[] }) {
   return (
     <td data-label="Date" className={CELL}>
       <span className="min-w-0">
@@ -308,11 +307,14 @@ function DateCell({ cells }: { cells: string[] }) {
         <span className="text-text-tertiary">{cells[1]}</span>
         <span className="text-caption text-text-tertiary">
           {" · Published "}
-          <span
-            className={published && /^\d/.test(published) ? "cs-num whitespace-nowrap" : undefined}
-          >
-            {published ? eventDateLabel(published) : "–"}
-          </span>
+          {published.map((date, index) => (
+            <span key={date ?? ""}>
+              {index > 0 && ", "}
+              <span className={date && /^\d/.test(date) ? "cs-num whitespace-nowrap" : undefined}>
+                {date ? eventDateLabel(date) : "–"}
+              </span>
+            </span>
+          ))}
         </span>
       </span>
     </td>
@@ -372,7 +374,7 @@ function EventsTable({
               >
                 {eventName(cells)}
               </th>
-              <DateCell cells={cells} />
+              <DateCell cells={cells} published={[...new Set(rows.map((row) => row.cells[2]))]} />
               <td data-label="Status" className={CELL}>
                 {status ? (
                   <span className="cs-cal-status" data-lane={statusLane(status)}>

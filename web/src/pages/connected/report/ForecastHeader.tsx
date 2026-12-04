@@ -72,6 +72,7 @@ export function ForecastCaseSwitch({
         options={cases.map(({ key, name, hatched, absent }) => ({
           value: key ?? name,
           label: hatched ? `${name}: ${absent ?? ""}` : name,
+          disabled: hatched,
         }))}
       />
     </div>

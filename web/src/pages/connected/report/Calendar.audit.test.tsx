@@ -99,3 +99,19 @@ it("keeps the routine-signature filter checked on return to the same run, and cl
   ).not.toBeChecked();
   expect(screen.getByRole("rowheader", { name: "10-K filing signature" })).toBeInTheDocument();
 });
+
+// Ride-along (S7.1 review): a folded row draws each distinct written Published date.
+it("draws each distinct published date of a folded event once and never a made-up word", () => {
+  sequence = 0;
+  const later = [...NOTES];
+  later[2] = "2026-10-31";
+  const calendar = buildCalendar(
+    [entry("CP-2D", NOTES), entry("CP-3C", later), entry("CP-4", NOTES)],
+    "published run",
+  );
+  render(<Calendar calendar={calendar} />);
+  const table = within(screen.getByRole("table", { name: "Published events" }));
+  expect(table.getAllByText("30 Sep 2026")).toHaveLength(1);
+  expect(table.getAllByText("31 Oct 2026")).toHaveLength(1);
+  expect(table.queryByText(/various/i)).toBeNull();
+});
