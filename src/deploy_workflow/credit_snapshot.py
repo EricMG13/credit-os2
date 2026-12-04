@@ -2690,9 +2690,13 @@ def _failed_rv_gap(folder: Path) -> MarketGap | None:
     try:
         receipts = srv.load_receipt(receipt_path)
     except (OSError, ValueError, TypeError) as error:
-        reason = f"Sector RV Bloomberg refresh receipt unreadable: {error}"
-        _LOG.warning("credit snapshot: %s", reason)
-        return MarketGap(RECEIPT_UNREADABLE, reason)
+        _LOG.warning("credit snapshot: Sector RV Bloomberg refresh receipt unreadable: %s", error)
+        # The reason is drawn on Sources and an OSError's own text holds the server's path.
+        cause = error.__cause__ if isinstance(error.__cause__, OSError) else error
+        why = cause.strerror if isinstance(cause, OSError) and cause.strerror else str(cause)
+        return MarketGap(
+            RECEIPT_UNREADABLE, f"Sector RV Bloomberg refresh receipt unreadable: {why}"
+        )
     failed = [item for item in receipts if item.status == "failed"]
     if not failed:
         return None

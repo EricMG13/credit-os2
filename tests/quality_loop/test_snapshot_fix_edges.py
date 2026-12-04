@@ -52,6 +52,17 @@ def test_failed_refresh_names_the_file_on_sources_only(tmp_path: Path, beside: b
     assert sum("Bloomberg refresh failed" in text for text in inputs) == 1
 
 
+def test_an_unreadable_receipt_is_stated_without_the_run_folder(tmp_path: Path) -> None:
+    """An OSError's own text holds the server's path: it must not reach the workbook."""
+    built = cs.build_case(tmp_path, replace(cs.CASES["full"], sources=()))
+    (built.folder / srv.RECEIPT_FILENAME).mkdir()  # reading a directory raises an OSError
+    snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
+    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
+    texts = [str(v) for sheet in book.worksheets for row in sheet.values for v in row if v]
+    assert any("receipt unreadable" in text for text in texts)
+    assert not [text for text in texts if str(tmp_path) in text]
+
+
 def test_no_failed_refresh_draws_no_withheld_block(tmp_path: Path) -> None:
     source = rv_file(tmp_path, [rv_row("SYN1", "ABCDEFGHIJK1")])
     built = cs.build_case(tmp_path / "case", replace(cs.CASES["full"], sources=(source,)))
