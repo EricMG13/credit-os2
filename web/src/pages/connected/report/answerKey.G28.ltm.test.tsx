@@ -122,7 +122,7 @@ describe("G-28 LTM: the Cash conversion card", () => {
     // No longer the FY2024 500 / 275 pair.
     expect(text).not.toMatch(/EBITDA \(Reported\)\s*500/);
     expect(text).not.toMatch(/Activities\s*275/);
-    expect(text).not.toMatch(/FY24/);
+    expect(text).not.toMatch(/FY(20)?24/);
   });
 });
 

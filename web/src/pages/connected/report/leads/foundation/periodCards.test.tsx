@@ -76,8 +76,8 @@ it("Earnings and debt draws the LTM period alone after pressing LTM", () => {
   expect(card()).toMatch(/FY24/);
   press("LTM");
   expect(card()).toMatch(/LTM Dec-24/);
-  expect(card()).not.toMatch(/FY2024/);
-  expect(card()).not.toMatch(/FY2023/);
+  expect(card()).not.toMatch(/FY(20)?24/);
+  expect(card()).not.toMatch(/FY(20)?23/);
 });
 
 const PAIR = [
