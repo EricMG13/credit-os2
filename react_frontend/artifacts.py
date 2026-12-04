@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,7 @@ NAMES = {
     "calculation.json": "Calculation JSON",
     "forecast_exact.json": "Exact forecast JSON",
 }
+_LOG = logging.getLogger(__name__)
 RECEIPT_LIMIT = 1 << 20
 LINK = re.compile(r"\.\./runs/([^/]+)/deliveries/([0-9a-f]{64})/([^/]+)")
 
@@ -56,9 +58,15 @@ def published_hash(file: Path, name: str) -> str | None:
     try:
         files = json.loads(raw).get("files")
     except (ValueError, AttributeError):
+        _LOG.warning("delivery.json beside %s is not a JSON object; no hash published", file)
         return None
     stated = files.get(name) if isinstance(files, dict) else None
-    return stated if stated == hashlib.sha256(data).hexdigest() else None
+    if stated is not None and stated != hashlib.sha256(data).hexdigest():
+        _LOG.warning(
+            "delivery.json hash for %s differs from the served bytes; none published", file
+        )
+        return None
+    return stated
 
 
 def entries(available: dict[tuple[str, str], Path], folder: str) -> list[dict[str, str]]:
