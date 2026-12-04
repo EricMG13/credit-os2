@@ -205,8 +205,9 @@ WRITTEN_FY2024 = "FY2024 / 2024-12-31"
 def test_a_register_gap_written_as_text_is_drawn_as_that_text_on_the_model_and_the_snapshot(full):
     """RC21d, case `full`: the register's FY2024 `EBITDA / cash interest` and `Adjusted EBITDA /
     cash interest` are `Not calculable: no FY2024 cash interest`. The Model's As reported cell
-    holds that text (kind copied), and so do the Snapshot's mirrors of it, as before: four
-    Snapshot cells in all, two in the Totals block and two in Financials (the base draws four)."""
+    holds that text (kind copied). The Snapshot no longer draws it: the Totals block and the
+    Financials rows are gone (CS-R10 `gather_only` home Model, RD14 `model_only`), so the base's
+    four mirrors have no Snapshot cell and the text lives on the Model alone (key fix 11)."""
     sheet = full.book["Snapshot"]
     shown = [
         c.coordinate
@@ -214,7 +215,7 @@ def test_a_register_gap_written_as_text_is_drawn_as_that_text_on_the_model_and_t
         for c in row
         if resolved(full.book, c.value) == NOT_CALCULABLE
     ]
-    assert len(shown) == 4, shown
+    assert shown == [], shown
     assert (
         full.cell("As reported", "EBITDA / cash interest", WRITTEN_FY2024).value == NOT_CALCULABLE
     )
@@ -242,10 +243,12 @@ def snapshot_source(book, block, row, column):
 def test_the_net_debt_tables_gross_debt_is_not_drawn_again_and_the_snapshot_links_total_debt(full):
     """RC39, 13.3 item 20, case `full`: Net debt data `Gross debt` FY2025 1,450.0 equals T4.6 `Total
     Debt` FY2025 1,450.0, so As reported holds no `Gross debt` row and the Snapshot's Financials
-    `Gross debt` FY2025 mirrors the Balance sheet `Total debt` FY2025 cell."""
+    `Gross debt` FY2025 mirrored the Balance sheet `Total debt` FY2025 cell. Key fix 11 (CS-R9, RD14:
+    the Financials `Gross debt` row is no longer drawn): the Snapshot's `Balance sheet and credit
+    metrics` `Total debt` FY2025 is that mirror."""
     assert not [key for key in full.sources if key[:2] == ("As reported", "Gross debt")]
     total = full.sources["Balance sheet", "Total debt", "FY2025"][0]["Cell"]
-    mirror = snapshot_source(full.book, "Financials", "Gross debt", "FY2025 / 2025-12-31")
+    mirror = snapshot_source(full.book, "Balance sheet and credit metrics", "Total debt", "FY2025")
     assert full.book["Snapshot"][mirror["Cell"]].value == f"=Model!${total[0]}${total[1:]}"
     assert full.ws[total].value == 1450.0
 
@@ -297,8 +300,10 @@ def test_a_net_debt_measure_in_another_currency_is_kept_and_not_linked_to_the_ba
     """D70, RC2b, RC39, 13.3 item 20: the Balance sheet is GBP millions, the Net debt table USD
     millions, and the digits agree (Cash 174.3; Gross debt 1,450.0 against Total debt 1,450.0). A
     figure in another currency is not a repeat. (1) The USD figure stays on the Model under As
-    reported with its own `USD millions` Unit row; (2) the Snapshot's Financials mirror of it does
-    not point at the GBP Balance sheet cell, and its Unit cell reads USD millions."""
+    reported with its own `USD millions` Unit row; (2) the Snapshot's Financials mirror of it no
+    longer exists (CS-R9, RD14), so the Snapshot's `Balance sheet and credit metrics` row for the
+    GBP twin mirrors the GBP Balance sheet cell and no Snapshot cell mirrors the USD one (key fix
+    11)."""
     book = of_handoffs(CP_1=net_debt_clash(NET_DEBT_USD))
     column = "FY2025 / 2025-12-31"
     kept = book.sources.get(("As reported", measure, column), [])
@@ -308,13 +313,13 @@ def test_a_net_debt_measure_in_another_currency_is_kept_and_not_linked_to_the_ba
     assert unit["Handoff text"] == "USD millions"
     gbp = book.sources["Balance sheet", twin, "FY2025"][0]["Cell"]
     assert book.ws[gbp].value == digits  # the GBP figure is a different one with equal digits
-    mirror = snapshot_source(book.book, "Financials", measure, column)
+    mirror = snapshot_source(book.book, "Balance sheet and credit metrics", twin, "FY2025")
     formula = book.book["Snapshot"][mirror["Cell"]].value
-    assert formula != f"=Model!${gbp[0]}${gbp[1:]}", "linked to the GBP Balance sheet cell"
-    assert formula == f"=Model!${kept[0]['Cell'][0]}${kept[0]['Cell'][1:]}"
-    own_unit = snapshot_source(book.book, "Financials", measure, "Unit")
-    shown = resolved(book.book, book.book["Snapshot"][own_unit["Cell"]].value)
-    assert shown == "USD millions"
+    assert formula == f"=Model!${gbp[0]}${gbp[1:]}", "the GBP row mirrors the GBP cell"
+    usd = f"=Model!${kept[0]['Cell'][0]}${kept[0]['Cell'][1:]}"
+    assert not [
+        c.coordinate for row in book.book["Snapshot"].iter_rows() for c in row if c.value == usd
+    ], "a Snapshot cell mirrors the USD figure"
 
 
 # --- RC40: computed ratio display formats ---------------------------------------------------------
@@ -547,25 +552,80 @@ def test_no_tdg_row_is_drawn_twice(tdg):
     ]
 
 
+# Key fix 11 (RD14, CS-R9, CS-R10, CS-R15, RD23): the base Snapshot's cells moved with PR D, so the
+# frozen file is compared by value, not by address. A base value must be shown somewhere on the
+# reader sheets (Snapshot, Model, Inputs, Matrix), or be one of these, each by its ruling.
+# Data the Snapshot no longer draws and Sources keeps (the value must be on a Sources row):
+BASE_DATA_ON_SOURCES = {
+    # RD23: a cell gap shows `–`, its reason is on Sources
+    *("needs add-back ids in the bridge", "not in handoff", "no peers named"),
+    *("Strengths and weaknesses are not in this run.", "The credit scorecard is not in this run."),
+    # CS-R10 (not drawn, kept on a Sources context row): status, why it matters, credit impact,
+    # the rating dates
+    *("Expected", "Pending", "Signals a debt-funded step up in borrowing."),
+    *("Leaves the 2027 term loan unrefinanced.", "2026-03-10", "2026-03-12"),
+}
+# Dropped by ruling, not kept on Sources: CS-R10 draws a shareholder as `Owner / class: Economic
+# interest` and nothing else (the credit-relevance sentence is not drawn); RC35 M3 never draws a
+# gap reason as a unit, so `unit not in handoff` has no cell.
+BASE_TEXT_DROPPED = {
+    "The sponsor can direct financial policy.",
+    "The free float limits the sponsor's room to add debt.",
+    "unit not in handoff",
+}
+# Words that named a base row, column or block and are not data: the Snapshot's blocks and rows were
+# renamed, folded into one table or dropped (CS-1, CS-R9, CS-R10, CS-R15; RD10, RD14: the Financials
+# rows with their unit suffixes, the Totals block and the two relative value blocks are gone).
+BASE_LABELS_REDRAWN = {
+    *("Header", "Key figures", "Reading", "Direction", "Credit Direction", "Corporate ratings"),
+    *("Near-term events", "Strengths and weaknesses", "Monitoring triggers", "New issue"),
+    *("Capital structure totals", "EBITDA measures", "Relative value: loans"),
+    *("Relative value: bonds", "Peer issuer", "Peer 1", "Peer 2", "Peer 3", "Peer 4", "Peer 5"),
+    *("Why It Matters", "Credit Impact", "Owner / class", "Economic interest", "Control"),
+    *("Outlook", "Rating", "As of", "Size (m)", "Talk spread low (bps)", "px"),
+    *("Talk spread high (bps)", "Index median (bp)", "Direction"),
+    *("EBITDA (Reported)", "EBITDA (Adjusted)", "Gross debt", "Senior debt", "Senior leverage"),
+    *("Unsecured leverage", "Pro forma interest", "Pro forma interest cover", "Liquidity (cash)"),
+    *("Net Cash from Operating Activities", "Net Cash Change", "Cash & Equivalents", "Total Debt"),
+    *("FY2025 / 2025-12-31", "FY2024 / 2024-12-31", "Cash, FY2025 / 2025-12-31"),
+    *("Net debt / EBITDA, FY2025 / 2025-12-31", "EBITDA / cash interest, FY2025 / 2025-12-31"),
+}
+
+
 @pytest.mark.parametrize("name", ["no_scorecard", "full"])
 def test_the_snapshot_sheet_shows_what_the_base_showed(name, tmp_path):
-    """RC35 (L1): the Snapshot's displayed values (a `=Model!` mirror resolved) equal the base
-    commit d27292996's, cell for cell, frozen in `base_snapshot_values_<case>.json` (built from
-    that commit's writer; no Snapshot cell moves)."""
+    """RC35 (L1), key fix 11: every value of the base commit d27292996's Snapshot, frozen in
+    `base_snapshot_values_<case>.json` (built from that commit's writer), is still shown on a reader
+    sheet (a `=Model!` mirror resolved; the new home of a moved cell is the Snapshot mirror, the
+    Model, `Inputs` or `Matrix`), or is a reason or a not-drawn value kept on Sources, or a label
+    the redesign renamed or dropped (the two sets above, each by its ruling). A formula string of
+    the base names base addresses, so it is exempt (the formulas key pins formulas)."""
     book = of_case(name, tmp_path).book
     frozen = json.loads((FIXTURES / f"base_snapshot_values_{name}.json").read_text("utf-8"))
-    got = {}
-    for row in book["Snapshot"].iter_rows():
-        for c in row:
-            if c.value is not None:
-                value = resolved(book, c.value)
-                got[c.coordinate] = (
-                    f"FORMULA {value}"
-                    if isinstance(value, str) and value.startswith("=")
-                    else value
-                )
-    assert {k: v for k, v in got.items() if frozen.get(k) != v} == {k: frozen.get(k) for k in []}
-    assert sorted(got) == sorted(frozen)
+    shown, text = set(), []
+    for sheet in ("Snapshot", "Model", "Inputs", "Matrix"):
+        for row in book[sheet].iter_rows():
+            for c in row:
+                if c.value is not None:
+                    value = resolved(book, c.value)
+                    shown.add(value)
+                    if isinstance(value, str):
+                        text.append(value)
+    blob = "\n".join(text)
+    header, *rows = list(book["Sources"].values)
+    kept = "\n".join(str(r[header.index("Handoff text")]) for r in rows)
+    lost = []
+    for coordinate, value in frozen.items():
+        if isinstance(value, str) and value.startswith("FORMULA "):
+            continue
+        if value in shown or (isinstance(value, str) and value in blob):
+            continue
+        if value in BASE_DATA_ON_SOURCES and value in kept:
+            continue
+        if value in BASE_LABELS_REDRAWN or value in BASE_TEXT_DROPPED:
+            continue
+        lost.append((coordinate, value))
+    assert lost == [], lost
 
 
 SAVINGS_1D = (

@@ -836,7 +836,7 @@ def test_synthetic_model_skips_absent_periods_and_traces_model_currency_to_exact
         pin,
     )
     assert (model[missing["Cell"]].value, missing["Kind"], missing["Section"]) == (
-        "n.a.",
+        "–",  # RD23, RD35b: the face is the dash; the reason `gap` is on Sources (asserted below)
         "gap",
         "calculation.json",
     )

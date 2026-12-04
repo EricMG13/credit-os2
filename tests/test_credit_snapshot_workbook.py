@@ -203,7 +203,11 @@ def test_synthetic_add_back_amount_is_shown_with_a_linkage_gap(full):
     status = cell_of(
         book, block="EBITDA bridge", row="Restructuring costs", column="Classification"
     )
-    assert status.value == snap.NEEDS_ADD_BACK_IDS
+    assert status.value == "–"  # RD23, RD35b: the face is the dash, the reason is on Sources
+    (why,) = listed(
+        book, "EBITDA bridge", sheet="Sources", row="Restructuring costs", column="Reason"
+    )
+    assert why["Handoff text"] == snap.NEEDS_ADD_BACK_IDS
     # RC22: the Model carries the unclassified amount on the Income statement with its reason
     amount = cell_of(
         book,
@@ -1409,7 +1413,9 @@ def test_hidden_blocks_leave_no_title_or_row(tmp_path):
     blocks = {r["Block"] for r in sources(book)}
     assert not blocks & {"New issue", "Quotes as entered", "Assessments", "Monitoring triggers"}
     (gap,) = listed(book, "Scorecard", kind="gap")
-    assert gap["Row"] == "Gap" and book["Snapshot"][gap["Cell"]].value == gap["Handoff text"]
+    assert gap["Row"] == "Gap"
+    assert book["Snapshot"][gap["Cell"]].value == "Not available for this run."  # RD23, RD35b
+    assert gap["Handoff text"] == "The credit scorecard is not in this run."  # reason on Sources
     assert not listed(book, "Reference unit", sheet="Inputs")  # no stored reference
 
 

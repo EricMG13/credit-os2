@@ -641,11 +641,25 @@ def is_number(value) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool)
 
 
+MEMO_SLOT_SUFFIX = " (unclassified)"  # RC10: the template's `unrealised add-back` slot row `when`
+MARKER_STYLE = {
+    r["issuer"]: r["style"]
+    for s in TEMPLATE["model"]["sections"]
+    for r in s["rows"]
+    if "issuer" in r
+}
+
+
 def model_style(block: str, row: str) -> str | None:
-    """The CS-6 style of a Model row: the template's, a YoY row is a ratio, any other row the
-    template does not name (a segment, add-back or facility row) is an indented plain row."""
+    """The CS-6 style of a Model row: the template's; a YoY row is a ratio; an add-back the
+    bridge classifies neither way (its label suffixed `(unclassified)`, RC10) sits in the template's
+    `unrealised add-back` slot, a memo row (RD36); any other row the template does not name (a
+    segment, realised add-back or facility row) is an indented plain row. The case list holds no
+    unrealised add-back row, which would also be memo."""
     if block not in SECTIONS:
         return None
+    if row.endswith(MEMO_SLOT_SUFFIX):
+        return MARKER_STYLE["unrealised add-back"]
     return ROW_STYLE.get((block, row)) or ("ratio" if row.endswith(" YoY") else "indent")
 
 
@@ -694,6 +708,8 @@ def test_rd21_every_figure_cell_is_ink_right_aligned_bold_only_on_a_subtotal_ita
         quiet = [QUIET] if style == "memo" and not is_tile_value(r) else []
         quiet += [QUIET, GAP_INK] if style == TARGET_GAP and not is_tile_value(r) else []
         assert colour in (None, INK, *quiet), (where, colour)
+        if style == "memo" and r["Sheet"] == "Model":  # RD36, RD34b: a memo row is quiet, not ink
+            assert colour == QUIET, (where, colour)
         assert cell.alignment.horizontal == "right", (where, cell.alignment.horizontal)
         if style not in (None, TARGET_GAP) and not is_tile_value(r):
             assert bool(cell.font.b) is (style == "subtotal"), (where, style, "bold")
@@ -701,15 +717,29 @@ def test_rd21_every_figure_cell_is_ink_right_aligned_bold_only_on_a_subtotal_ita
 
 
 def test_rd21_a_tile_value_is_bold_14_in_ink_and_right_aligned(vis):
-    """RD21: tile values stay bold 14 and turn from dark blue to ink. Today `1E3A8A`, left."""
+    """RD21, RD35a: tile values stay bold 14 and turn from dark blue to ink; a gap tile is gap ink
+    `52525B`, still bold 14 and right. Today `1E3A8A`, left."""
     tiles = [r for r in vis.on("Snapshot") if is_tile_value(r)]
     assert len(tiles) >= 5, (vis.case.name, len(tiles))
     for r in tiles:
         font = vis.book["Snapshot"][r["Cell"]].font
         where = (vis.case.name, r["Cell"], r["Column"])
         assert (bool(font.b), font.sz) == (True, 14), where
-        assert rgb6(font.color) in (None, INK), (where, rgb6(font.color))
+        gap = r["Kind"] == "gap" or vis.book["Snapshot"][r["Cell"]].value == "–"
+        # RD35a: a gap tile (`–`) is gap ink, bold 14, right-aligned (RD22: a gap reads as a gap)
+        assert rgb6(font.color) in ((GAP_INK,) if gap else (None, INK)), (where, rgb6(font.color))
         assert vis.book["Snapshot"][r["Cell"]].alignment.horizontal == "right", where
+
+
+def is_figure(cell) -> bool:
+    """A figure cell for RD22's figure-column test (RD35c): a number, a `=Model!` mirror, or a
+    formula the sheet formats as a number (a Snapshot formula of a figure row)."""
+    value = cell.value
+    if is_number(value):
+        return True
+    if isinstance(value, str) and value.startswith("="):
+        return bool(MODEL_REF.match(value)) or cell.number_format not in ("General", "@")
+    return False
 
 
 def borders(cell):
@@ -735,7 +765,7 @@ def test_rd22_no_cell_has_a_dashed_border_and_a_gap_is_a_quiet_dash(vis):
         numeric = {
             (r["Block"], r["Column"])
             for r in rows
-            if r["Kind"] != "gap" and is_number(vis.book[name][r["Cell"]].value)
+            if r["Kind"] != "gap" and is_figure(vis.book[name][r["Cell"]])
         }
         gaps = [r for r in rows if r["Kind"] == "gap" and r["Column"] not in GAP_LINE_COLUMNS]
         for r in gaps:
@@ -747,6 +777,12 @@ def test_rd22_no_cell_has_a_dashed_border_and_a_gap_is_a_quiet_dash(vis):
                 assert cell.alignment.horizontal == "right", (where, cell.alignment.horizontal)
             else:
                 assert cell.alignment.horizontal in (None, "general", "left"), where
+    for r, cell, style in figure_cells(vis):  # RD35c: a mirror of a Model gap reads as a gap
+        mirror = MODEL_REF.match(cell.value) if isinstance(cell.value, str) else None
+        if style == TARGET_GAP and vis.book["Model"][mirror[1] + mirror[2]].value == "–":
+            where = (vis.case.name, r["Cell"], r["Block"], r["Row"], r["Column"])
+            assert not cell.font.i, (where, "italic")
+            assert cell.alignment.horizontal == "right", (where, cell.alignment.horizontal)
 
 
 def reader_text(v: Visual):
