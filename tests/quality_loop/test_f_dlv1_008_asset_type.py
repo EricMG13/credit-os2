@@ -49,5 +49,6 @@ def test_custom_portfolio_declared_asset_type(tmp_path: Path) -> None:
         book[r["Sheet"]][r["Cell"]].value
         for r in rows
         if (r["Block"], r["Row"]) == ("Eligible types", "Desk loans")
+        and r["Column"].startswith("Type ")
     ]
     assert types == ["loan"]
