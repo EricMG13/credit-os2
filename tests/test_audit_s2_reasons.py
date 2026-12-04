@@ -10,10 +10,7 @@ from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from react_frontend.run_activity import listing, reply
 
-_CAPPED = (
-    "The run reached its spending cap and stopped before the report. "
-    "To try again, choose Use this run's inputs on the run's page."
-)
+_CAPPED = "The run reached its spending cap and stopped before the report."
 _REJECTED = "The run was not started because its approval was not in place."
 _UNREADABLE = "this run's record cannot be read; ask whoever runs the service to check its log"
 

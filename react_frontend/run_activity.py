@@ -188,7 +188,7 @@ _NOT_REBUILT = (
     "service's log."
 )
 # What ``runs.outcome`` stores as "stopped at the cap" and the scheduler as "approval not in place".
-_CAPPED = f"The run reached its spending cap and stopped before the report. {_TRY_AGAIN}"
+_CAPPED = "The run reached its spending cap and stopped before the report."
 _REJECTED = "The run was not started because its approval was not in place."
 _UNREADABLE_RECORD = (
     "this run's record cannot be read; ask whoever runs the service to check its log"
